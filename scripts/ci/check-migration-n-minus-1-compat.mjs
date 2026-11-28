@@ -14,12 +14,18 @@
  *   - RENAME TABLE
  *   - ADD COLUMN ... NOT NULL without DEFAULT (or GENERATED ALWAYS)
  * when the affected table/column/function is still referenced in server/src/
- * (or src/ for shared RPCs/tables).
+ * (or src/ for shared RPCs/tables), plus two-phase data-constraint safety on
+ * any existing table (not created earlier in the same migration):
+ *   - ALTER TABLE <t> ADD [CONSTRAINT <name>] CHECK (...) without NOT VALID
+ *   - ALTER TABLE <t> ADD [CONSTRAINT <name>] FOREIGN KEY (...) REFERENCES ... without NOT VALID
+ *   - ALTER TABLE <t> ALTER [COLUMN] <c> SET NOT NULL (unless column was added with DEFAULT/GENERATED in the same migration)
  *
  * Safe expand-and-contract migrations pass cleanly:
  *   - ADD COLUMN ... (nullable)
  *   - ADD COLUMN ... NOT NULL DEFAULT ...
  *   - ADD COLUMN ... GENERATED ALWAYS AS (...) STORED NOT NULL
+ *   - ADD CONSTRAINT ... CHECK (...) NOT VALID / FOREIGN KEY (...) NOT VALID + separate VALIDATE CONSTRAINT
+ *   - Constraints / SET NOT NULL on tables created earlier in the same migration
  *   - CREATE OR REPLACE FUNCTION preserving signature
  *   - Operations on unreferenced or pg_temp.* objects
  *   - Explicitly annotated "-- @n-minus-1-safe: <reason (>= 10 chars)>"
@@ -363,7 +369,11 @@ function extractExecuteDynamicSql(stmt) {
 /**
  * Extract potentially N-1 breaking DDL operations from a migration file.
  */
-export function extractBreakingDdlOps(sql, depth = 0) {
+export function extractBreakingDdlOps(
+  sql,
+  depth = 0,
+  ctx = { createdTables: new Set(), columnsAddedWithDefault: new Set() }
+) {
   const text = ddlStatementText(sql);
   const statements = splitTopLevel(text, ';');
   const ops = [];
@@ -375,7 +385,24 @@ export function extractBreakingDdlOps(sql, depth = 0) {
     // 0. Dynamic SQL via EXECUTE '...' / EXECUTE format('...', ...)
     if (/^EXECUTE\b/i.test(stmt) && depth < 4) {
       for (const dynSql of extractExecuteDynamicSql(stmt)) {
-        ops.push(...extractBreakingDdlOps(dynSql, depth + 1));
+        ops.push(...extractBreakingDdlOps(dynSql, depth + 1, ctx));
+      }
+      continue;
+    }
+
+    // 0b. Track tables created earlier in the SAME migration file so constraints
+    //     and SET NOT NULL on newly created tables pass cleanly.
+    const createTbl = new RegExp(
+      `^CREATE\\s+(?:(?:GLOBAL|LOCAL)\\s+)?(?:(TEMP|TEMPORARY)\\s+|UNLOGGED\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${NAME_RE}\\b`,
+      'i'
+    ).exec(stmt);
+    if (createTbl) {
+      const isTemp = Boolean(createTbl[1]);
+      const { schema, name } = splitSchemaName(createTbl[2]);
+      ctx.createdTables.add(`${schema}.${name}`);
+      if (isTemp) {
+        ctx.createdTables.add(`pg_temp.${name}`);
+        ctx.createdTables.add(`public.${name}`);
       }
       continue;
     }
@@ -450,6 +477,7 @@ export function extractBreakingDdlOps(sql, depth = 0) {
     if (alterTbl) {
       const { schema, name: table } = splitSchemaName(alterTbl[1]);
       if (schema === 'pg_temp') continue;
+      const tableKey = `${schema}.${table}`;
       const clauses = splitTopLevel(alterTbl[2], ',');
       for (const clause of clauses) {
         // RENAME TO <new_table>
@@ -523,6 +551,78 @@ export function extractBreakingDdlOps(sql, depth = 0) {
           continue;
         }
 
+        // ALTER [COLUMN] <col> SET NOT NULL on an existing table/column not added with DEFAULT in same migration
+        const setNotNull = new RegExp(
+          `^ALTER\\s+(?:COLUMN\\s+)?${IDENT_RE}\\s+SET\\s+NOT\\s+NULL\\b`,
+          'i'
+        ).exec(clause);
+        if (setNotNull) {
+          const column = unquote(setNotNull[1]);
+          const colKey = `${tableKey}.${column}`;
+          if (!ctx.createdTables.has(tableKey) && !ctx.columnsAddedWithDefault.has(colKey)) {
+            ops.push({
+              kind: 'ALTER_COLUMN_SET_NOT_NULL',
+              schema,
+              table,
+              column,
+              target: colKey,
+            });
+          }
+          continue;
+        }
+
+        // ADD [CONSTRAINT <name>] CHECK (...) without NOT VALID on an existing table
+        const addCheck = new RegExp(
+          `^ADD\\s+(?:CONSTRAINT\\s+${IDENT_RE}\\s+)?CHECK\\s*\\(`,
+          'i'
+        ).exec(clause);
+        if (addCheck) {
+          const constraint = addCheck[1] ? unquote(addCheck[1]) : null;
+          const openParenIdx = addCheck[0].length - 1;
+          const afterParenIdx = balancedAfterOpenParen(clause, openParenIdx);
+          const tail = clause.slice(afterParenIdx);
+          const hasNotValid = /\bNOT\s+VALID\b/i.test(tail);
+          if (!hasNotValid && !ctx.createdTables.has(tableKey)) {
+            ops.push({
+              kind: 'ADD_CHECK_WITHOUT_NOT_VALID',
+              schema,
+              table,
+              ...(constraint ? { constraint } : {}),
+              target: constraint ? `${tableKey}.${constraint}` : tableKey,
+            });
+          }
+          continue;
+        }
+
+        // ADD [CONSTRAINT <name>] FOREIGN KEY (...) REFERENCES ... without NOT VALID on an existing table
+        const addFk = new RegExp(
+          `^ADD\\s+(?:CONSTRAINT\\s+${IDENT_RE}\\s+)?FOREIGN\\s+KEY\\s*\\(`,
+          'i'
+        ).exec(clause);
+        if (addFk) {
+          const constraint = addFk[1] ? unquote(addFk[1]) : null;
+          const openParenIdx = addFk[0].length - 1;
+          const afterColsIdx = balancedAfterOpenParen(clause, openParenIdx);
+          const rest = clause.slice(afterColsIdx);
+          const refMatch = new RegExp(`\\bREFERENCES\\s+${NAME_RE}\\s*(\\()?`, 'i').exec(rest);
+          if (refMatch) {
+            let tailStart = refMatch.index + refMatch[0].length;
+            if (refMatch[2]) tailStart = balancedAfterOpenParen(rest, tailStart - 1);
+            const tail = rest.slice(tailStart);
+            const hasNotValid = /\bNOT\s+VALID\b/i.test(tail);
+            if (!hasNotValid && !ctx.createdTables.has(tableKey)) {
+              ops.push({
+                kind: 'ADD_FOREIGN_KEY_WITHOUT_NOT_VALID',
+                schema,
+                table,
+                ...(constraint ? { constraint } : {}),
+                target: constraint ? `${tableKey}.${constraint}` : tableKey,
+              });
+            }
+          }
+          continue;
+        }
+
         // ADD [COLUMN] [IF NOT EXISTS] <col> <type> ... NOT NULL (without DEFAULT or GENERATED)
         const addCol = new RegExp(
           `^ADD\\s+(?:COLUMN\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?${IDENT_RE}\\s+([\\s\\S]+)$`,
@@ -535,6 +635,9 @@ export function extractBreakingDdlOps(sql, depth = 0) {
           const hasNotNull = /\bNOT\s+NULL\b/i.test(def);
           const hasDefault = /\bDEFAULT\b/i.test(def);
           const hasGenerated = /\bGENERATED\s+(?:ALWAYS|BY\s+DEFAULT)\b/i.test(def);
+          if (hasDefault || hasGenerated) {
+            ctx.columnsAddedWithDefault.add(`${tableKey}.${col}`);
+          }
           if (hasNotNull && !hasDefault && !hasGenerated) {
             ops.push({
               kind: 'ADD_COLUMN_NOT_NULL_NO_DEFAULT',
@@ -722,6 +825,27 @@ export function checkMigrationNMinus1Compat(file, sql, index) {
         reason: `${op.kind} on ${op.target} breaks N-1 serving code referencing "${op.table}" and "${op.column}"`,
         references: matched.slice(0, 5),
       });
+    } else if (op.kind === 'ADD_CHECK_WITHOUT_NOT_VALID') {
+      const refs = index.filesReferencing(op.table);
+      violations.push({
+        ...op,
+        reason: `ADD CHECK constraint on existing table ${op.target} without NOT VALID takes an ACCESS EXCLUSIVE full-table validation lock and fails on live row violations; use two-phase ADD CONSTRAINT ... CHECK (...) NOT VALID followed by VALIDATE CONSTRAINT`,
+        references: refs.slice(0, 5),
+      });
+    } else if (op.kind === 'ADD_FOREIGN_KEY_WITHOUT_NOT_VALID') {
+      const refs = index.filesReferencing(op.table);
+      violations.push({
+        ...op,
+        reason: `ADD FOREIGN KEY constraint on existing table ${op.target} without NOT VALID takes an ACCESS EXCLUSIVE full-table validation lock and fails on live row violations; use two-phase ADD CONSTRAINT ... FOREIGN KEY (...) REFERENCES ... NOT VALID followed by VALIDATE CONSTRAINT`,
+        references: refs.slice(0, 5),
+      });
+    } else if (op.kind === 'ALTER_COLUMN_SET_NOT_NULL') {
+      const refs = index.filesReferencing(op.table);
+      violations.push({
+        ...op,
+        reason: `ALTER COLUMN ${op.column} SET NOT NULL on existing table ${op.schema}.${op.table} takes an ACCESS EXCLUSIVE full-table validation lock and fails on live NULL rows; use two-phase ADD CONSTRAINT ... CHECK (${op.column} IS NOT NULL) NOT VALID followed by VALIDATE CONSTRAINT`,
+        references: refs.slice(0, 5),
+      });
     }
   }
 
@@ -778,13 +902,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (failures.length > 0) {
     for (const f of failures) {
       for (const v of f.violations) {
-        console.error(
-          `[n-minus-1-compat] REFUSED ${f.file}: ${v.reason} (refs: ${v.references.join(', ')})`
-        );
+        const refSuffix = v.references?.length ? ` (refs: ${v.references.join(', ')})` : '';
+        console.error(`[n-minus-1-compat] REFUSED ${f.file}: ${v.reason}${refSuffix}`);
       }
     }
     console.error(
-      '[n-minus-1-compat] Use expand-and-contract DDL (nullable column / DEFAULT / CREATE OR REPLACE) or add "-- @n-minus-1-safe: <reason>" after verifying zero serving N-1 callers.'
+      '[n-minus-1-compat] Use expand-and-contract DDL (nullable column / DEFAULT / CREATE OR REPLACE / two-phase NOT VALID -> VALIDATE CONSTRAINT) or add "-- @n-minus-1-safe: <reason>" after verifying zero serving N-1 callers and zero live violating rows.'
     );
     process.exit(1);
   }

@@ -372,6 +372,142 @@ class DraftRevertBadCommitTest(unittest.TestCase):
             self.assertEqual(tokens[title_idx], plan["prTitle"])
             self.assertNotIn(f'--title "{plan["prTitle"]}"', gh_cmd)
 
+    def test_verify_revert_tree_clean_tip_and_above_and_conflict_and_readonly(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo_dir = Path(td) / "repo"
+            repo_dir.mkdir()
+            shas = init_test_repo(repo_dir)
+
+            def git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", *args],
+                    cwd=str(repo_dir),
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+
+            def snapshot_objects() -> set[str]:
+                obj_dir = repo_dir / ".git" / "objects"
+                return {
+                    str(p.relative_to(obj_dir))
+                    for p in obj_dir.rglob("*")
+                    if p.is_file()
+                }
+
+            def failing_runs_for(target_sha: str) -> dict:
+                return {
+                    "workflow_runs": [
+                        {
+                            "id": 551122,
+                            "head_sha": target_sha,
+                            "head_branch": "main",
+                            "event": "push",
+                            "path": ".github/workflows/engine-release-prequalification.yml",
+                            "status": "completed",
+                            "conclusion": "failure",
+                            "updated_at": "2026-11-28T10:00:00Z",
+                        }
+                    ]
+                }
+
+            # Case 1: Clean single-commit revert at tip (base == good, reverting good) ->
+            # revertTreeClean=True, restoresParentTree=True, zero repo mutations.
+            before_status = git("status", "--porcelain")
+            before_objects = snapshot_objects()
+            parent_tree = git("rev-parse", f"{shas['good']}^1^{{tree}}")
+            code, plan = MOD.build_draft_revert_plan(
+                repo_root=repo_dir,
+                sha=shas["good"],
+                base_ref="main",
+                prequal_runs=failing_runs_for(shas["good"]),
+                failure_log_text="",
+            )
+            self.assertEqual(code, 0)
+            self.assertIs(plan["revertTreeClean"], True)
+            self.assertIs(plan["restoresParentTree"], True)
+            self.assertEqual(plan["revertTreeVerification"]["parentTree"], parent_tree)
+            self.assertEqual(plan["revertTreeVerification"]["resultingTree"], parent_tree)
+            self.assertEqual(plan["revertTreeVerification"]["conflicts"], [])
+            self.assertIn("revertTreeClean", plan["prBody"])
+            self.assertEqual(git("status", "--porcelain"), before_status)
+            self.assertEqual(snapshot_objects(), before_objects)
+
+            # Case 2: Clean revert of `bad` underneath unrelated `good` ->
+            # revertTreeClean=True, restoresParentTree=False (good remains applied).
+            code2, plan2 = MOD.build_draft_revert_plan(
+                repo_root=repo_dir,
+                sha=shas["bad"],
+                base_ref="main",
+                prequal_runs=failing_runs_for(shas["bad"]),
+                failure_log_text="",
+            )
+            self.assertEqual(code2, 0)
+            self.assertIs(plan2["revertTreeClean"], True)
+            self.assertIs(plan2["restoresParentTree"], False)
+            self.assertEqual(plan2["revertTreeVerification"]["conflicts"], [])
+            self.assertEqual(snapshot_objects(), before_objects)
+
+            # Case 3: Conflicting revert when a later commit edits the same file as `bad`.
+            (repo_dir / "server" / "src" / "bad.ts").write_text(
+                "export const broken = false;\nexport const extra = 2;\n",
+                encoding="utf-8",
+            )
+            git("add", ".")
+            git("commit", "-m", "fix: edit bad.ts on top of bad commit")
+            before_conflict_objects = snapshot_objects()
+            code3, plan3 = MOD.build_draft_revert_plan(
+                repo_root=repo_dir,
+                sha=shas["bad"],
+                base_ref="main",
+                prequal_runs=failing_runs_for(shas["bad"]),
+                failure_log_text="",
+            )
+            self.assertEqual(code3, 0)
+            self.assertIs(plan3["revertTreeClean"], False)
+            self.assertIs(plan3["restoresParentTree"], False)
+            self.assertIn("server/src/bad.ts", plan3["revertTreeVerification"]["conflicts"])
+            self.assertEqual(git("status", "--porcelain"), "")
+            self.assertEqual(snapshot_objects(), before_conflict_objects)
+
+            # Case 4: --no-verify-revert-tree disables check and fails open to 'unknown'.
+            prequal_json = Path(td) / "pq.json"
+            prequal_json.write_text(json.dumps(failing_runs_for(shas["bad"])), encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(SCRIPT),
+                    "--repo-root",
+                    str(repo_dir),
+                    "--base-ref",
+                    "main",
+                    "--sha",
+                    shas["bad"],
+                    "--prequal-runs-json",
+                    str(prequal_json),
+                    "--no-verify-revert-tree",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            plan4 = json.loads(proc.stdout)
+            self.assertEqual(plan4["revertTreeClean"], "unknown")
+            self.assertEqual(plan4["restoresParentTree"], "unknown")
+
+            # Case 5: Root commit (no first parent) fails open cleanly to 'unknown'.
+            code5, plan5 = MOD.build_draft_revert_plan(
+                repo_root=repo_dir,
+                sha=shas["serving"],
+                base_ref="main",
+                prequal_runs=failing_runs_for(shas["serving"]),
+                failure_log_text="",
+            )
+            self.assertEqual(code5, 0)
+            self.assertEqual(plan5["revertTreeClean"], "unknown")
+            self.assertEqual(plan5["restoresParentTree"], "unknown")
+
 
 if __name__ == "__main__":
     unittest.main()

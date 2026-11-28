@@ -21,11 +21,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import runpy
 import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -314,6 +316,21 @@ def format_pr_body(plan: dict[str, Any]) -> str:
     else:
         lines.append("- (bad commit is currently at tip of base ref)")
 
+    tree_check = plan.get("revertTreeVerification") or {}
+    lines.extend([
+        "",
+        "## Revert Tree Verification (Read-Only)",
+        "",
+        f"- `revertTreeClean`: `{plan.get('revertTreeClean', 'unknown')}`",
+        f"- `restoresParentTree`: `{plan.get('restoresParentTree', 'unknown')}`",
+    ])
+    if tree_check.get("reason"):
+        lines.append(f"- Assessment: {tree_check['reason']}")
+    if tree_check.get("conflicts"):
+        lines.append("- Conflicting paths:")
+        for cpath in tree_check["conflicts"]:
+            lines.append(f"  - `{cpath}`")
+
     lines.extend([
         "",
         "## Operator Execution Plan (Dry-Run Generated)",
@@ -333,6 +350,149 @@ def format_pr_body(plan: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def verify_revert_tree(
+    repo_root: str | Path,
+    sha: str,
+    base_sha: str,
+    *,
+    enabled: bool = True,
+) -> dict[str, Any]:
+    """Read-only git merge-tree check for reverting `sha` onto `base_sha`.
+
+    Never mutates the working tree, index, refs, or repository `.git/objects`:
+    any synthesized merge-tree object is written only to an ephemeral
+    GIT_OBJECT_DIRECTORY backed by GIT_ALTERNATE_OBJECT_DIRECTORIES pointing at
+    the repository's objects store.
+
+    Fails open cleanly to 'unknown' if disabled, shallow/root commit, or
+    git plumbing is unavailable.
+    """
+    unknown_base: dict[str, Any] = {
+        "revertTreeClean": "unknown",
+        "restoresParentTree": "unknown",
+        "parentSha": "",
+        "parentTree": "",
+        "resultingTree": "",
+        "conflicts": [],
+        "reason": "",
+    }
+    if not enabled:
+        return {**unknown_base, "reason": "disabled via --no-verify-revert-tree"}
+
+    root = Path(repo_root)
+    try:
+        rc, parent_out, _ = _run_git(root, "rev-parse", "--verify", "--quiet", f"{sha}^1^{{commit}}")
+    except UnreadableError:
+        return {**unknown_base, "reason": "unable to inspect first parent commit"}
+    parent_sha = parent_out.strip()
+    if rc != 0 or not HEX_SHA.fullmatch(parent_sha):
+        return {
+            **unknown_base,
+            "reason": "commit has no accessible first parent (root commit or shallow clone)",
+        }
+
+    try:
+        rc, parent_tree_out, _ = _run_git(root, "rev-parse", "--verify", "--quiet", f"{parent_sha}^{{tree}}")
+    except UnreadableError:
+        return {**unknown_base, "parentSha": parent_sha, "reason": "parent tree unreadable"}
+    parent_tree = parent_tree_out.strip()
+    if rc != 0 or not HEX_SHA.fullmatch(parent_tree):
+        return {**unknown_base, "parentSha": parent_sha, "reason": "parent tree unreadable"}
+
+    try:
+        rc, obj_out, _ = _run_git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+        if rc != 0 or not obj_out.strip():
+            rc, rel_out, _ = _run_git(root, "rev-parse", "--git-path", "objects")
+            objects_dir = str((root / rel_out.strip()).resolve()) if rc == 0 and rel_out.strip() else ""
+        else:
+            objects_dir = obj_out.strip()
+    except UnreadableError:
+        return {
+            **unknown_base,
+            "parentSha": parent_sha,
+            "parentTree": parent_tree,
+            "reason": "git objects directory unreadable",
+        }
+    if not objects_dir or not Path(objects_dir).is_dir():
+        return {
+            **unknown_base,
+            "parentSha": parent_sha,
+            "parentTree": parent_tree,
+            "reason": "git objects directory unavailable",
+        }
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="draft-revert-merge-tree-") as tmp_obj_dir:
+            env = os.environ.copy()
+            existing_alt = env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES", "")
+            env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = (
+                f"{objects_dir}{os.pathsep}{existing_alt}" if existing_alt else objects_dir
+            )
+            env["GIT_OBJECT_DIRECTORY"] = tmp_obj_dir
+            proc = subprocess.run(
+                [
+                    "git",
+                    "--no-replace-objects",
+                    "merge-tree",
+                    "--write-tree",
+                    "--name-only",
+                    "--no-messages",
+                    f"--merge-base={sha}",
+                    base_sha,
+                    parent_sha,
+                ],
+                cwd=str(root),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+    except (OSError, subprocess.SubprocessError):
+        return {
+            **unknown_base,
+            "parentSha": parent_sha,
+            "parentTree": parent_tree,
+            "reason": "git merge-tree unavailable or timed out",
+        }
+
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if proc.returncode == 0 and lines and HEX_SHA.fullmatch(lines[0]):
+        resulting_tree = lines[0]
+        restores_parent = resulting_tree == parent_tree
+        return {
+            "revertTreeClean": True,
+            "restoresParentTree": restores_parent,
+            "parentSha": parent_sha,
+            "parentTree": parent_tree,
+            "resultingTree": resulting_tree,
+            "conflicts": [],
+            "reason": (
+                "revert cleanly restores first-parent tree with zero conflicts"
+                if restores_parent
+                else "revert applies cleanly on top of base ref with zero conflicts (subsequent commits remain intact)"
+            ),
+        }
+    if proc.returncode == 1 and lines and HEX_SHA.fullmatch(lines[0]):
+        resulting_tree = lines[0]
+        conflicts = sorted({line for line in lines[1:] if line})
+        return {
+            "revertTreeClean": False,
+            "restoresParentTree": False,
+            "parentSha": parent_sha,
+            "parentTree": parent_tree,
+            "resultingTree": resulting_tree,
+            "conflicts": conflicts,
+            "reason": f"revert has merge conflict(s) against {base_sha[:12]} ({len(conflicts)} path(s))",
+        }
+
+    return {
+        **unknown_base,
+        "parentSha": parent_sha,
+        "parentTree": parent_tree,
+        "reason": f"git merge-tree returned unexpected status rc={proc.returncode}",
+    }
+
+
 def build_draft_revert_plan(
     *,
     repo_root: str | Path,
@@ -347,6 +507,7 @@ def build_draft_revert_plan(
     max_tail_lines: int = DEFAULT_MAX_TAIL_LINES,
     max_tail_chars: int = DEFAULT_MAX_TAIL_CHARS,
     dry_run: bool = True,
+    verify_tree: bool = True,
 ) -> tuple[int, dict[str, Any]]:
     root = Path(repo_root)
     if not HEX_SHA.fullmatch(sha or ""):
@@ -503,6 +664,8 @@ def build_draft_revert_plan(
         f"gh pr create --draft --base main --head {shlex.quote(branch_name)} --title {shlex.quote(pr_title)} --body-file <PR_BODY_FILE>",
     ]
 
+    tree_check = verify_revert_tree(root, sha, base_sha, enabled=verify_tree)
+
     plan: dict[str, Any] = {
         "schemaVersion": 1,
         "ok": True,
@@ -510,6 +673,9 @@ def build_draft_revert_plan(
         "dryRun": dry_run,
         "baseRef": base_ref,
         "baseSha": base_sha,
+        "revertTreeClean": tree_check["revertTreeClean"],
+        "restoresParentTree": tree_check["restoresParentTree"],
+        "revertTreeVerification": tree_check,
         "badCommit": {
             "sha": sha,
             "shortSha": short_sha,
@@ -544,6 +710,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-failures", type=int, default=1, help="Minimum confirmed failed runs required (default: 1)")
     parser.add_argument("--max-tail-lines", type=int, default=DEFAULT_MAX_TAIL_LINES)
     parser.add_argument("--max-tail-chars", type=int, default=DEFAULT_MAX_TAIL_CHARS)
+    parser.add_argument(
+        "--verify-revert-tree",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Run read-only git merge-tree check to verify conflict-free revert (default: enabled)",
+    )
     parser.add_argument("--dry-run", action="store_true", default=True, help="Emit plan only without mutating git (always default)")
     parser.add_argument("--write-payload", default="", help="Optional output path to save JSON draft payload")
     parser.add_argument("--write-pr-body", default="", help="Optional output path to save Markdown PR body")
@@ -584,6 +756,7 @@ def main(argv: list[str] | None = None) -> int:
             max_tail_lines=args.max_tail_lines,
             max_tail_chars=args.max_tail_chars,
             dry_run=bool(args.dry_run),
+            verify_tree=bool(args.verify_revert_tree),
         )
     except UnreadableError as exc:
         err = {

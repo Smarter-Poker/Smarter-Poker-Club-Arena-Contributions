@@ -18,11 +18,19 @@
  *   4. All Wave A-4 telemetry, host-posture, draft-revert, wire-protocol, and
  *      chaos-test files stay strictly outside CONTROL_INPUTS (zero certificate
  *      blast radius).
+ *   5. Post-Window First Green Anchor (CONTROL_INPUTS PR at :12 with prequal=success
+ *      and Backup status=none + immediate broken server/ PR at :18 failing Backup):
+ *      step-down-past-held-migration.py steps down cleanly from failed c2 to c1
+ *      (even with no prior Backup certificate on c1) and refuses to step below c1
+ *      to c0 (whose CONTROL_INPUTS differ).
+ *   6. draft-revert-bad-commit.py emits revertTreeClean: true (and restoresParentTree: true)
+ *      via read-only git merge-tree for a clean single-commit revert.
  */
 import { describe, expect, it } from 'vitest';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { mergeWindowOpen } from '../scripts/ci/migration-merge-window.mjs';
 import {
   controlLists,
   isReleaseControlPath,
@@ -32,9 +40,12 @@ import {
 const ROOT = resolve(__dirname, '..');
 const TMP_BASE = join(ROOT, 'node_modules', '.tmp');
 const STEP_DOWN = join(ROOT, 'scripts', 'release', 'step-down-past-held-migration.py');
+const DRAFT_REVERT = join(ROOT, 'scripts', 'release', 'draft-revert-bad-commit.py');
 const NEXT_CAND = join(ROOT, 'scripts', 'release', 'next-candidate-after-cycle.py');
 const SELECT_DAILY = join(ROOT, 'scripts', 'ci', 'select-daily-engine.py');
 const PREQUAL_PY = join(ROOT, 'scripts', 'ci', 'read-engine-prequalification.py');
+const INSTALLED_TOOL = join(ROOT, 'server', 'scripts', 'engine-release-installed-migrations.py');
+const SCHEMA_EVIDENCE = join(ROOT, 'server', 'standby', 'schema-evidence.py');
 
 const SHA_A = 'a'.repeat(40);
 
@@ -491,6 +502,333 @@ print(json.dumps(out))
       // Sanity check: actual control files ARE still classified true (guard cannot be a no-op)
       expect(isReleaseControlPath('scripts/ci/select-daily-engine.py', parsedLists)).toBe(true);
       expect(isReleaseControlPath('.github/workflows/backup-engine.yml', parsedLists)).toBe(true);
+    });
+  });
+
+  describe('5. Post-Window First Green Anchor (CONTROL_INPUTS at :12 + Immediate Broken Server PR at :18)', () => {
+    it('steps down from failed c2 to uncertified prequalified c1 and refuses to cross CONTROL_INPUTS boundary to c0', () => {
+      // Confirm :12 after a 3-hourly cycle (07:12 CST = 13:12Z on 2026-11-28) sits inside the open merge window.
+      expect(mergeWindowOpen(Date.parse('2026-11-28T13:12:00Z'), 'three-hourly')).toBe(true);
+
+      mkdirSync(TMP_BASE, { recursive: true });
+      const workDir = mkdtempSync(join(TMP_BASE, 'chaos-post-window-anchor-'));
+      try {
+        const repoDir = join(workDir, 'repo');
+        mkdirSync(repoDir, { recursive: true });
+
+        const cleanEnv = Object.fromEntries(
+          Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))
+        );
+
+        const git = (args: string[]): string => {
+          const r = spawnSync('git', ['-C', repoDir, ...args], {
+            encoding: 'utf8',
+            env: cleanEnv,
+          });
+          expect(r.status, `git ${args.join(' ')}: ${r.stderr}`).toBe(0);
+          return r.stdout.trim();
+        };
+
+        const commitFiles = (message: string, files: Record<string, string>): string => {
+          for (const [rel, content] of Object.entries(files)) {
+            const full = join(repoDir, rel);
+            mkdirSync(resolve(full, '..'), { recursive: true });
+            writeFileSync(full, content, 'utf8');
+          }
+          git(['add', '-A']);
+          git(['commit', '-q', '-m', message]);
+          return git(['rev-parse', 'HEAD']);
+        };
+
+        git(['init', '-q', '-b', 'main']);
+        git(['config', 'user.email', 'chaos@smarter.poker']);
+        git(['config', 'user.name', 'Chaos Law Harness']);
+        git(['config', 'commit.gpgsign', 'false']);
+
+        // serving -> c0 (pre-window green server commit, old CONTROL_INPUTS)
+        //         -> c1 (:12 post-seal CONTROL_INPUTS PR; prequal=success, Backup=none)
+        //         -> c2 (:18 broken server/ PR; Backup=failure)
+        const serving = commitFiles('chore: serving baseline', {
+          'server/src/engine.ts': 'export const version = 0;\n',
+          '.github/workflows/stage-engine-release.yml': 'name: stage-v0\n',
+        });
+        const c0 = commitFiles('feat: pre-window green server commit (c0)', {
+          'server/src/engine.ts': 'export const version = 1;\n',
+        });
+        const c1 = commitFiles('ci: post-seal merge window CONTROL_INPUTS PR at :12 (c1)', {
+          '.github/workflows/stage-engine-release.yml': 'name: stage-v1\n',
+        });
+        const c2 = commitFiles('feat: broken server PR at :18 (c2)', {
+          'server/src/broken.ts': 'throw new Error("broken at :18");\n',
+        });
+        const HELD_MIG_VER = '20261128192000';
+        const c3 = commitFiles('db: later held migration above failed c2 (c3)', {
+          [`supabase/migrations/${HELD_MIG_VER}_held_after_c2.sql`]: 'SELECT 1;\n',
+        });
+
+        // Build real production.json fixture matching server/standby/schema-evidence.py SIGNATURES.
+        const prodPath = join(workDir, 'production.json');
+        const prodGen = spawnSync(
+          'python3',
+          [
+            '-B',
+            '-c',
+            `import importlib.util, json
+spec = importlib.util.spec_from_file_location('se', ${JSON.stringify(SCHEMA_EVIDENCE)})
+se = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(se)
+with open(${JSON.stringify(prodPath)}, 'w', encoding='utf-8') as f:
+    json.dump({'migrations': [['20260101000000', 'fixture']], 'functions': {s: s for s in se.SIGNATURES}}, f)
+`,
+          ],
+          { encoding: 'utf8', env: cleanEnv }
+        );
+        expect(prodGen.status, prodGen.stderr).toBe(0);
+
+        const REPO = 'Smarter-Software-PIQ/Smarter-Poker-Club-Arena';
+        const makeRoutedGhDir = (
+          prequalBySha: Record<string, string>,
+          backupBySha: Record<string, string | null>
+        ): string => {
+          const dir = mkdtempSync(join(workDir, 'gh-router-'));
+          const fixturePath = join(dir, 'fixture.json');
+          writeFileSync(
+            fixturePath,
+            JSON.stringify({ repo: REPO, prequal: prequalBySha, backup: backupBySha }),
+            'utf8'
+          );
+          const ghScript = join(dir, 'gh');
+          writeFileSync(
+            ghScript,
+            `#!/usr/bin/env python3
+import json, re, sys
+with open(${JSON.stringify(fixturePath)}, encoding='utf-8') as f:
+    data = json.load(f)
+endpoint = sys.argv[2] if len(sys.argv) > 2 else ''
+m_pq = re.search(r'head_sha=([0-9a-f]{40})', endpoint)
+if 'engine-release-prequalification.yml/runs' in endpoint and m_pq:
+    sha = m_pq.group(1)
+    concl = data['prequal'].get(sha)
+    if not concl:
+        print(json.dumps({'workflow_runs': []}))
+    else:
+        print(json.dumps({'workflow_runs': [{
+            'id': 123456,
+            'head_sha': sha,
+            'head_branch': 'main',
+            'event': 'push',
+            'path': '.github/workflows/engine-release-prequalification.yml',
+            'status': 'completed',
+            'conclusion': concl,
+            'repository': {'full_name': data['repo']},
+        }]}))
+    sys.exit(0)
+m_st = re.search(r'/commits/([0-9a-f]{40})/statuses', endpoint)
+if m_st:
+    sha = m_st.group(1)
+    st = data['backup'].get(sha)
+    if not st:
+        print(json.dumps([]))
+    else:
+        print(json.dumps([{'context': 'backup-engine/certified', 'state': st}]))
+    sys.exit(0)
+sys.exit(1)
+`,
+            'utf8'
+          );
+          chmodSync(ghScript, 0o755);
+          return dir;
+        };
+
+        const runStepDown = (ghDir: string, extraArgs: string[]) =>
+          spawnSync(
+            'python3',
+            [
+              '-B',
+              STEP_DOWN,
+              '--serving',
+              serving,
+              '--repo',
+              REPO,
+              '--prequal',
+              PREQUAL_PY,
+              '--installed-tool',
+              INSTALLED_TOOL,
+              '--production',
+              prodPath,
+              ...extraArgs,
+            ],
+            {
+              cwd: repoDir,
+              encoding: 'utf8',
+              env: {
+                ...cleanEnv,
+                PATH: `${ghDir}:${cleanEnv.PATH ?? '/usr/bin:/bin'}`,
+              },
+            }
+          );
+
+        // Phase A: c0 (green+certified, OLD controls), c1 (prequal=success, Backup=none, NEW controls),
+        //          c2 (prequal=success, Backup=failure, NEW controls).
+        const ghPhaseA = makeRoutedGhDir(
+          { [c0]: 'success', [c1]: 'success', [c2]: 'success', [c3]: 'success' },
+          { [c0]: 'success', [c1]: null, [c2]: 'failure', [c3]: null }
+        );
+
+        // A1: Stepping down from failed c2 MUST select c1 (even though c1 has no Backup cert yet).
+        const resA1 = runStepDown(ghPhaseA, [
+          '--sha',
+          c2,
+          '--control',
+          c2,
+          '--producer',
+          c2,
+          '--skip-failed-prequal',
+        ]);
+        expect(resA1.status, resA1.stdout + resA1.stderr).toBe(0);
+        expect(resA1.stdout.trim()).toBe(`fallback=${c1}`);
+
+        // A2: Stepping down from held migration c3 above failed c2 MUST skip c2 (Backup=failure)
+        //     and land on uncertified prequalified anchor c1.
+        const resA2 = runStepDown(ghPhaseA, [
+          '--sha',
+          c3,
+          '--control',
+          c3,
+          '--producer',
+          c3,
+          '--pending',
+          HELD_MIG_VER,
+        ]);
+        expect(resA2.status, resA2.stdout + resA2.stderr).toBe(0);
+        expect(resA2.stdout.trim()).toBe(`fallback=${c1}`);
+
+        // Phase B1: If c1 ALSO fails (prequal=failure), step-down from c2 MUST refuse to step
+        //           below c1 to c0 even though c0 is green and Backup-certified (CONTROL_INPUTS differ).
+        const ghPhaseB = makeRoutedGhDir(
+          { [c0]: 'success', [c1]: 'failure', [c2]: 'success' },
+          { [c0]: 'success', [c1]: 'failure', [c2]: 'failure' }
+        );
+        const resB1 = runStepDown(ghPhaseB, [
+          '--sha',
+          c2,
+          '--control',
+          c2,
+          '--producer',
+          c2,
+          '--skip-failed-prequal',
+        ]);
+        expect(resB1.status, resB1.stdout + resB1.stderr).toBe(1);
+        expect(resB1.stdout.trim()).toMatch(/^reason=/);
+        expect(resB1.stdout).toContain('different release controls');
+        expect(resB1.stdout).not.toContain(`fallback=${c0}`);
+
+        // Phase B2: Direct step-down below c1 MUST refuse c0 because CONTROL_INPUTS differ.
+        const resB2 = runStepDown(ghPhaseA, [
+          '--sha',
+          c1,
+          '--control',
+          c1,
+          '--producer',
+          c1,
+          '--skip-failed-prequal',
+        ]);
+        expect(resB2.status, resB2.stdout + resB2.stderr).toBe(1);
+        expect(resB2.stdout.trim()).toMatch(/^reason=/);
+        expect(resB2.stdout).toContain('release controls that differ');
+        expect(resB2.stdout).not.toContain(`fallback=${c0}`);
+      } finally {
+        rmSync(workDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('6. draft-revert-bad-commit.py clean ancestor-tree fast-track verification', () => {
+    it('emits revertTreeClean: true and restoresParentTree: true for a clean single-commit revert without mutating git', () => {
+      mkdirSync(TMP_BASE, { recursive: true });
+      const workDir = mkdtempSync(join(TMP_BASE, 'chaos-draft-revert-'));
+      try {
+        const repoDir = join(workDir, 'repo');
+        mkdirSync(repoDir, { recursive: true });
+        const cleanEnv = Object.fromEntries(
+          Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))
+        );
+        const git = (args: string[]): string => {
+          const r = spawnSync('git', ['-C', repoDir, ...args], {
+            encoding: 'utf8',
+            env: cleanEnv,
+          });
+          expect(r.status, `git ${args.join(' ')}: ${r.stderr}`).toBe(0);
+          return r.stdout.trim();
+        };
+
+        git(['init', '-q', '-b', 'main']);
+        git(['config', 'user.email', 'chaos@smarter.poker']);
+        git(['config', 'user.name', 'Chaos Law Harness']);
+        git(['config', 'commit.gpgsign', 'false']);
+
+        mkdirSync(join(repoDir, 'server', 'src'), { recursive: true });
+        writeFileSync(join(repoDir, 'server', 'src', 'engine.ts'), 'export const ok = true;\n');
+        git(['add', '-A']);
+        git(['commit', '-q', '-m', 'chore: serving baseline']);
+        const serving = git(['rev-parse', 'HEAD']);
+        const servingTree = git(['rev-parse', `${serving}^{tree}`]);
+
+        writeFileSync(join(repoDir, 'server', 'src', 'culprit.ts'), 'export const bad = 1;\n');
+        git(['add', '-A']);
+        git(['commit', '-q', '-m', 'feat: culprit broken commit']);
+        const culprit = git(['rev-parse', 'HEAD']);
+
+        const runsPath = join(workDir, 'backup-runs.json');
+        writeFileSync(
+          runsPath,
+          JSON.stringify({
+            workflow_runs: [
+              {
+                id: 901234,
+                head_sha: culprit,
+                head_branch: 'main',
+                event: 'push',
+                path: '.github/workflows/backup-engine.yml',
+                status: 'completed',
+                conclusion: 'failure',
+                updated_at: '2026-11-28T18:18:00Z',
+              },
+            ],
+          }),
+          'utf8'
+        );
+
+        const proc = spawnSync(
+          'python3',
+          [
+            '-B',
+            DRAFT_REVERT,
+            '--repo-root',
+            repoDir,
+            '--base-ref',
+            'main',
+            '--sha',
+            culprit,
+            '--serving',
+            serving,
+            '--backup-runs-json',
+            runsPath,
+          ],
+          { encoding: 'utf8', env: cleanEnv }
+        );
+        expect(proc.status, proc.stdout + proc.stderr).toBe(0);
+        const plan = JSON.parse(proc.stdout);
+        expect(plan.ok).toBe(true);
+        expect(plan.revertTreeClean).toBe(true);
+        expect(plan.restoresParentTree).toBe(true);
+        expect(plan.revertTreeVerification.parentTree).toBe(servingTree);
+        expect(plan.revertTreeVerification.resultingTree).toBe(servingTree);
+        expect(plan.revertTreeVerification.conflicts).toEqual([]);
+        expect(git(['status', '--porcelain'])).toBe('');
+      } finally {
+        rmSync(workDir, { recursive: true, force: true });
+      }
     });
   });
 });
