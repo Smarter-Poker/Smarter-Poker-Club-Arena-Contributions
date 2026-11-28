@@ -497,10 +497,17 @@ test.describe('Production Kings Club Players', () => {
     await expect(page).toHaveURL(/[?&]sort=name(?:&|$)/);
     await expect(directory.getByRole('listitem').first()).toBeVisible({ timeout: 30_000 });
 
+    const rosterExportToggle = page.getByRole('button', { name: 'Roster Export', exact: true });
+    const changeHistoryToggle = page.getByRole('button', { name: 'Change History', exact: true });
+    await expect(rosterExportToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(changeHistoryToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.roster-records')).toHaveCount(0);
+    await rosterExportToggle.click();
     await expect(page.getByRole('note', { name: 'Export Scope' })).toContainText(
       'All Matching Players Across Every Page'
     );
     await expect(page.getByRole('status', { name: 'Roster Operations' })).toBeVisible();
+    await changeHistoryToggle.click();
     const history = page.locator('.player-history');
     const initialHistory = page.waitForResponse((response) =>
       response.url().includes('/rpc/ca_club_player_history')
@@ -777,7 +784,7 @@ test.describe('Production Kings Club Players', () => {
       await expectContainedControls(
         page,
         '.members-roster-footer',
-        '.members-roster-footer .members-columns, .members-roster-footer .roster-records__actions button'
+        '.members-roster-footer .roster-records__toggles button, .members-roster-footer .members-columns, .members-roster-footer .roster-records__actions button'
       );
       // Permission-specific controls are checked whenever the actual viewer
       // can see them; the required search and sort checks always execute.
@@ -849,9 +856,14 @@ test.describe('Production Kings Club Players', () => {
       axe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact || ''))
     ).toEqual([]);
 
-    // The roster footer (Roster Export, its readouts, actions, scope note and
-    // Metric Definitions, then Change History) on its own, with the
-    // disclosure open so its contents are scanned too.
+    // Both Roster Export and Change History start hidden by default behind the
+    // compact footer toggle bar; open them to scan their contents too.
+    const rosterExportToggle = page.getByRole('button', { name: 'Roster Export', exact: true });
+    const changeHistoryToggle = page.getByRole('button', { name: 'Change History', exact: true });
+    await expect(rosterExportToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.roster-records')).toHaveCount(0);
+    await rosterExportToggle.click();
+    if (await changeHistoryToggle.count()) await changeHistoryToggle.click();
     const rosterRecords = page.locator('.roster-records');
     await expect(rosterRecords.first()).toBeVisible();
     const definitions = page.locator('.roster-records__disclosure');
@@ -887,6 +899,9 @@ test.describe('Production Kings Club Players', () => {
     const probe = observeMembersPath(page);
     await openMembers(page, probe);
 
+    const changeHistoryToggle = page.getByRole('button', { name: 'Change History', exact: true });
+    await expect(changeHistoryToggle).toHaveAttribute('aria-expanded', 'false');
+    await changeHistoryToggle.click();
     const clubHistory = page.locator('.player-history');
     await clubHistory.locator('summary').click();
     await expect(

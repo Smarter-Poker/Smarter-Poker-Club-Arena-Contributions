@@ -70,6 +70,8 @@ async function ready() {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  const toggle = screen.getByRole('button', { name: 'Roster Export', exact: true });
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
   expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
 }
 beforeEach(() => {
@@ -272,9 +274,70 @@ it('does not expose export controls or export scope to a viewer without export p
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  fireEvent.click(screen.getByRole('button', { name: 'Roster Export', exact: true }));
   expect(screen.queryByRole('button', { name: 'Export CSV' })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Export Scope')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Change History', exact: true })
+  ).not.toBeInTheDocument();
   expect(f.export).not.toHaveBeenCalled();
+});
+
+it('hides Roster Export and Change History by default and reveals each only when toggled', async () => {
+  const view = render(tree());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+
+  const exportToggle = screen.getByRole('button', { name: 'Roster Export', exact: true });
+  const historyToggle = screen.getByRole('button', { name: 'Change History', exact: true });
+  expect(exportToggle).toHaveAttribute('aria-expanded', 'false');
+  expect(historyToggle).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Export CSV' })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Export Scope')).not.toBeInTheDocument();
+  expect(screen.queryByText('Metric Definitions')).not.toBeInTheDocument();
+  expect(screen.queryByText('Club Player Change History')).not.toBeInTheDocument();
+
+  fireEvent.click(exportToggle);
+  expect(exportToggle).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
+  expect(screen.getByText('Metric Definitions')).toBeInTheDocument();
+  expect(screen.queryByText('Club Player Change History')).not.toBeInTheDocument();
+
+  fireEvent.click(historyToggle);
+  expect(historyToggle).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText('Club Player Change History')).toBeInTheDocument();
+
+  // Switching clubs or viewers returns both sections to hidden by default.
+  fireEvent.click(screen.getByRole('button', { name: 'Club B' }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByRole('button', { name: 'Roster Export', exact: true })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  );
+  expect(screen.getByRole('button', { name: 'Change History', exact: true })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  );
+  expect(screen.queryByRole('button', { name: 'Export CSV' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Club Player Change History')).not.toBeInTheDocument();
+
+  // Selecting a row and exporting from the top bulk bar reveals the export receipt.
+  fireEvent.click(screen.getByRole('checkbox', { name: /Loaded Player/i }));
+  const pending = deferred();
+  f.export.mockReturnValue(pending.promise);
+  fireEvent.click(screen.getByRole('button', { name: 'Export Selected', exact: true }));
+  expect(screen.getByRole('button', { name: 'Roster Export', exact: true })).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  );
+  expect(screen.getByRole('status', { name: 'Export Operation' })).toHaveAttribute(
+    'data-operation-state',
+    'preparing'
+  );
+  view.unmount();
 });
 
 it.each(['denied', 'revoked'])(

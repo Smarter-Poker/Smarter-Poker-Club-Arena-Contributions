@@ -5,6 +5,25 @@
    workspace has no rule for (the disclosures, the history fields and the
    audit records), using the workspace's own chrome art and inks. */
 
+/* ── Footer section toggles (hidden by default, Dan 2026-11-28) ──────── */
+.arena-workspace .roster-records__toggles {
+  margin: 0;
+}
+
+.arena-workspace .roster-records__toggles > button {
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.arena-workspace .roster-records__toggles > button:active {
+  filter: brightness(0.86);
+}
+
+.arena-workspace .roster-records__toggles > button:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 2px;
+}
+
 .arena-workspace .roster-records {
   display: flex;
   flex-direction: column;

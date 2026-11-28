@@ -121,6 +121,8 @@ async function ready() {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  const toggle = screen.getByRole('button', { name: 'Roster Export', exact: true });
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
   expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
 }
 beforeEach(() => {

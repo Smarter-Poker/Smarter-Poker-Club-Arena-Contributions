@@ -70,6 +70,8 @@ async function ready() {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  const toggle = screen.getByRole('button', { name: 'Roster Export', exact: true });
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
   expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
 }
 beforeEach(() => {
@@ -224,6 +226,7 @@ it('never offers Export All Matching without export permission', async () => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  fireEvent.click(screen.getByRole('button', { name: 'Roster Export', exact: true }));
   expect(screen.queryByRole('button', { name: /Export All Matching/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Cancel Export' })).not.toBeInTheDocument();
   expect(f.export).not.toHaveBeenCalled();
