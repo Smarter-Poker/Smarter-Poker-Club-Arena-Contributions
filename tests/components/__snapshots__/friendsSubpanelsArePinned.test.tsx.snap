@@ -1,0 +1,171 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`FriendActivityFeed is pinned before opt-in arena dress > empty 1`] = `
+{
+  "controls": [],
+  "money": {
+    "figures": [],
+    "hooks": [],
+  },
+  "regions": [],
+  "text": "Verified Events | Friend Activity | Live | ⌁ | No Recent Friend Activity. New Hands, Achievements, And Missions Will Appear Live.",
+}
+`;
+
+exports[`FriendActivityFeed is pinned before opt-in arena dress > error 1`] = `
+{
+  "controls": [
+    "button|button|Retry Activity|",
+  ],
+  "money": {
+    "figures": [],
+    "hooks": [],
+  },
+  "regions": [
+    "div|alert|",
+  ],
+  "text": "Verified Events | Friend Activity | Live | Live Friend Activity Could Not Be Reached.",
+}
+`;
+
+exports[`FriendActivityFeed is pinned before opt-in arena dress > loading 1`] = `
+{
+  "controls": [],
+  "money": {
+    "figures": [],
+    "hooks": [],
+  },
+  "regions": [
+    "div|status|Loading Friend Activity",
+  ],
+  "text": "Verified Events | Friend Activity | Live",
+}
+`;
+
+exports[`FriendActivityFeed is pinned before opt-in arena dress > ready 1`] = `
+{
+  "controls": [
+    "a||ButtonMasher|",
+    "a||Open ButtonMasher's Profile|",
+    "a||Open RiverRat's Profile|",
+    "a||RiverRat|",
+  ],
+  "money": {
+    "figures": [
+      "12m ago",
+      "3h ago",
+    ],
+    "hooks": [
+      "data-discover=true",
+      "data-discover=true",
+      "data-discover=true",
+      "data-discover=true",
+    ],
+  },
+  "regions": [
+    "a||Open RiverRat's Profile",
+    "a||Open ButtonMasher's Profile",
+  ],
+  "text": "Verified Events | Friend Activity | Live | unlocked | Royal Flush Master | 12m ago | completed mission | Play Fifty Hands | 3h ago",
+}
+`;
+
+exports[`FriendChallengesPanel is pinned before opt-in arena dress > empty 1`] = `
+{
+  "controls": [],
+  "money": {
+    "figures": [],
+    "hooks": [],
+  },
+  "regions": [],
+  "text": "◇ | No Challenges Yet | Choose Challenge Beside A Friend To Start A Streak, Mission, Spin, Or Hand Race.",
+}
+`;
+
+exports[`FriendChallengesPanel is pinned before opt-in arena dress > error 1`] = `
+{
+  "controls": [
+    "button|button|Retry|",
+  ],
+  "money": {
+    "figures": [],
+    "hooks": [],
+  },
+  "regions": [
+    "div|alert|",
+  ],
+  "text": "! | Challenge Link Interrupted | Challenge Records Could Not Be Reached.",
+}
+`;
+
+exports[`FriendChallengesPanel is pinned before opt-in arena dress > loading 1`] = `
+{
+  "controls": [],
+  "money": {
+    "figures": [],
+    "hooks": [],
+  },
+  "regions": [
+    "div|status|",
+  ],
+  "text": "Syncing Challenge Ledger…",
+}
+`;
+
+exports[`FriendChallengesPanel is pinned before opt-in arena dress > ready (incoming, active, sent, history) 1`] = `
+{
+  "controls": [
+    "button|button|Accept|",
+    "button|button|Decline|",
+  ],
+  "money": {
+    "figures": [
+      "1",
+      "5h 20m left",
+      "1",
+      "2d 3h left",
+      "42",
+      "31",
+      "1",
+      "45m left",
+      "1",
+      "12",
+      "8",
+    ],
+    "hooks": [],
+  },
+  "regions": [],
+  "text": "Incoming | 1 | ▲ | Streak Battle | pending | RiverRat | Challenged You · | 5h 20m left | Active | 1 | ♠ | Hand Grinder | active | Versus | ButtonMasher | · | 2d 3h left | You | 42 | ButtonMasher | 31 | Sent | 1 | ◎ | Mission Race | pending | Waiting For | SetMiner | · | 45m left | History | 1 | ▦ | Spin Master | completed | You won against RiverRat | · | 12 | - | 8",
+}
+`;
+
+exports[`FriendSuggestions is pinned before opt-in arena dress > ready 1`] = `
+{
+  "controls": [
+    "a||AceHigh|",
+    "a||Queen Of Hearts Long Name Player|",
+    "a|||",
+    "a|||",
+    "button|button|Add Friend|",
+    "button|button|Add Friend|",
+    "button|button|Dismiss AceHigh|",
+    "button|button|Dismiss Queen Of Hearts Long Name Player|",
+  ],
+  "money": {
+    "figures": [
+      "2",
+    ],
+    "hooks": [
+      "data-discover=true",
+      "data-discover=true",
+      "data-discover=true",
+      "data-discover=true",
+    ],
+  },
+  "regions": [
+    "button||Dismiss AceHigh",
+    "button||Dismiss Queen Of Hearts Long Name Player",
+  ],
+  "text": "Discovery Signal | Players You May Know | 2 | Matches | Member Of Kings Club | Played Together Recently",
+}
+`;

@@ -10,6 +10,7 @@ import { chunkSocialProfileIds } from '../../utils/socialGraph';
 const ACTIVITY_ID_CHUNK = 100;
 import { reportError } from '../../utils/errorReporter';
 import './FriendActivityFeed.css';
+import './FriendActivityFeedArena.css';
 
 interface FeedFriend {
   user_id: string;
@@ -28,7 +29,13 @@ interface ActivityItem {
   icon: string;
 }
 
-export default function FriendActivityFeed({ friends }: { friends: FeedFriend[] }) {
+export default function FriendActivityFeed({
+  friends,
+  arena,
+}: {
+  friends: FeedFriend[];
+  arena?: boolean;
+}) {
   const { user } = useAuthUser();
   const [activities, setActivities] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -224,13 +231,20 @@ export default function FriendActivityFeed({ friends }: { friends: FeedFriend[] 
     }, 1500);
   });
 
+  const rootClass = arena
+    ? 'friend-activity-feed friend-activity-feed--arena arena-case arena-ops-case'
+    : 'friend-activity-feed';
+
   if (loading) {
     return (
-      <section className="friend-activity-feed" aria-labelledby="friend-activity-title">
+      <section className={rootClass} aria-labelledby="friend-activity-title">
         <ActivityHeader />
         <div className="activity-skeleton-list" role="status" aria-label="Loading Friend Activity">
           {Array.from({ length: 3 }).map((_, index) => (
-            <div className="activity-skeleton" key={index}>
+            <div
+              className={arena ? 'activity-skeleton arena-ledger-row' : 'activity-skeleton'}
+              key={index}
+            >
               <span />
               <div>
                 <i />
@@ -244,14 +258,21 @@ export default function FriendActivityFeed({ friends }: { friends: FeedFriend[] 
   }
 
   if (error) {
+    const retryButton = (
+      <button type="button" onClick={loadRealActivities}>
+        Retry Activity
+      </button>
+    );
     return (
-      <section className="friend-activity-feed" aria-labelledby="friend-activity-title">
+      <section className={rootClass} aria-labelledby="friend-activity-title">
         <ActivityHeader />
         <div className="activity-state is-error" role="alert">
           <p>{error}</p>
-          <button type="button" onClick={loadRealActivities}>
-            Retry Activity
-          </button>
+          {arena ? (
+            <div className="activity-state-keys arena-switch arena-ops-primary">{retryButton}</div>
+          ) : (
+            retryButton
+          )}
         </div>
       </section>
     );
@@ -259,7 +280,7 @@ export default function FriendActivityFeed({ friends }: { friends: FeedFriend[] 
 
   if (activities.length === 0) {
     return (
-      <section className="friend-activity-feed" aria-labelledby="friend-activity-title">
+      <section className={rootClass} aria-labelledby="friend-activity-title">
         <ActivityHeader />
         <div className="activity-state">
           <span aria-hidden="true">⌁</span>
@@ -270,11 +291,14 @@ export default function FriendActivityFeed({ friends }: { friends: FeedFriend[] 
   }
 
   return (
-    <section className="friend-activity-feed" aria-labelledby="friend-activity-title">
+    <section className={rootClass} aria-labelledby="friend-activity-title">
       <ActivityHeader />
       <div className="activity-list">
         {activities.map((item) => (
-          <article className="activity-item" key={item.id}>
+          <article
+            className={arena ? 'activity-item arena-ledger-row' : 'activity-item'}
+            key={item.id}
+          >
             <Link
               className="activity-avatar"
               to={`/profile/${item.userId}`}

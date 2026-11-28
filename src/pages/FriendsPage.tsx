@@ -879,8 +879,8 @@ export default function FriendsPage() {
                 </button>
               </div>
             </div>
-            <FriendActivityFeed friends={friends} />
-            <FriendSuggestions />
+            <FriendActivityFeed friends={friends} arena />
+            <FriendSuggestions arena />
           </div>
         )}
 
@@ -892,7 +892,7 @@ export default function FriendsPage() {
             aria-labelledby="friends-tab-challenges"
           >
             {user?.id ? (
-              <FriendChallengesPanel userId={user.id} />
+              <FriendChallengesPanel userId={user.id} arena />
             ) : (
               <div className="friends-empty">
                 <p>Sign In To View Friend Challenges.</p>

@@ -52,8 +52,8 @@ describe('Community Command Center information architecture', () => {
 
   it('removes the dead recent-player placeholder and consolidates discovery under Activity', () => {
     expect(FRIENDS).not.toContain('RecentPlayers');
-    expect(FRIENDS).toContain('<FriendActivityFeed friends={friends} />');
-    expect(FRIENDS).toContain('<FriendSuggestions />');
+    expect(FRIENDS).toContain('<FriendActivityFeed friends={friends} arena />');
+    expect(FRIENDS).toContain('<FriendSuggestions arena />');
     expect(existsSync(resolve(process.cwd(), 'src/components/social/RecentPlayers.tsx'))).toBe(
       false
     );

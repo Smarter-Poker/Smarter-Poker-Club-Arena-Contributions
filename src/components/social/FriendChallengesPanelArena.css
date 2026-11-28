@@ -1,0 +1,232 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   FRIEND CHALLENGES PANEL — Opt-in #SmarterDesign dress (batch P5b, 2026-11-28)
+
+   Applies only when a host inside .arena-workspace passes `arena` (FriendsPage).
+   Sections share the Connections case with arena-section-title hairlines,
+   arena-ledger-row cards, and arena-switch / arena-ops-primary action keys.
+   Default callers keep FriendChallengesPanel.css unchanged.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.arena-workspace .challenge-panel--arena {
+  display: grid;
+  gap: 14px;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-section {
+  display: grid;
+  gap: 6px;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-section > h3 {
+  margin: 0;
+  color: #f1f5fc;
+  font:
+    800 18px/1.1 'Arial Narrow',
+    Arial,
+    sans-serif;
+  letter-spacing: -0.25px;
+  text-transform: none;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-section > h3 span {
+  color: #9fbacc;
+  font:
+    11px/1.2 Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-card-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-card {
+  padding: 10px 12px;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-card.is-history {
+  opacity: 0.86;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-card-heading > span {
+  color: #74dfff;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-card-heading strong {
+  color: #f1f5fc;
+  font:
+    700 14px/1.2 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-card-heading small {
+  padding: 2px 6px;
+  border: 1px solid #476079;
+  border-radius: 0;
+  background: #040d17;
+  color: #9fbacc;
+  font:
+    700 10px/1.2 'Arial Narrow',
+    Arial,
+    sans-serif;
+  letter-spacing: 0.03em;
+  text-transform: capitalize;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-card.is-incoming .challenge-card-heading small {
+  border-color: #ffd700;
+  color: #ffe98a;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-card.is-active .challenge-card-heading small {
+  border-color: #74dfff;
+  color: #74dfff;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-card > p {
+  margin: 8px 0 0;
+  color: #9fbacc;
+  font:
+    12px/1.45 Arial,
+    sans-serif;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-card > p strong {
+  color: #f1f5fc;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-actions {
+  display: flex;
+  gap: 4px;
+  margin: 10px 0 0;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-actions > button {
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-progress {
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-progress label {
+  color: #9fbacc;
+  font:
+    700 12px/1.2 'Arial Narrow',
+    Arial,
+    sans-serif;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-progress label span {
+  color: #74dfff;
+  font:
+    800 13px/1.1 'Arial Narrow',
+    Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-progress progress {
+  height: 8px;
+  border: 1px solid #253e57;
+  border-radius: 0;
+  background: #040d17;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-progress progress::-webkit-progress-bar {
+  background: #040d17;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-progress progress::-webkit-progress-value {
+  background: #74dfff;
+  box-shadow: none;
+}
+
+.arena-workspace .challenge-panel--arena .challenge-progress progress::-moz-progress-bar {
+  background: #74dfff;
+}
+
+.arena-workspace .challenge-panel-state--arena {
+  min-height: 180px;
+  gap: 8px;
+  padding: 24px 16px;
+  border: 1px solid #253e57;
+  border-radius: 0;
+  background: #040d17;
+  color: #9fbacc;
+}
+
+.arena-workspace .challenge-panel-state--arena > span:not(.challenge-panel-loader) {
+  color: #74dfff;
+  font-size: 1.6rem;
+}
+
+.arena-workspace .challenge-panel-state--arena h3 {
+  margin: 0;
+  color: #f1f5fc;
+  font:
+    800 20px/1.1 'Arial Narrow',
+    Arial,
+    sans-serif;
+  text-transform: none;
+}
+
+.arena-workspace .challenge-panel-state--arena p {
+  margin: 0;
+  color: #9fbacc;
+  font:
+    13px/1.5 Arial,
+    sans-serif;
+}
+
+.arena-workspace .challenge-panel-state--arena.is-error {
+  border-color: #f02849;
+}
+
+.arena-workspace .challenge-panel-state--arena.is-error > span:not(.challenge-panel-loader),
+.arena-workspace .challenge-panel-state--arena.is-error h3 {
+  color: #ff5b6e;
+}
+
+.arena-workspace .challenge-panel-state--arena .challenge-state-keys {
+  min-width: 180px;
+  margin: 4px 0 0;
+}
+
+.arena-workspace .challenge-panel-state--arena .challenge-state-keys > button {
+  margin-top: 0;
+  padding: 6px 14px;
+  border: 0;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.arena-workspace .challenge-panel-state--arena .challenge-panel-loader {
+  border-color: #253e57;
+  border-top-color: #74dfff;
+}
+
+.arena-workspace .challenge-panel--arena button:focus-visible,
+.arena-workspace .challenge-panel-state--arena button:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 2px;
+}
+
+@media (max-width: 700px) {
+  .arena-workspace .challenge-panel--arena .challenge-card-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

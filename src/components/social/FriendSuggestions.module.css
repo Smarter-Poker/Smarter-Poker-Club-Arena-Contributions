@@ -189,3 +189,146 @@
     min-height: 44px;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   OPT-IN #SMARTERDESIGN DRESS (batch P5b, 2026-11-28)
+   Scoped strictly to :global(.arena-workspace) .arena so non-arena callers
+   keep the stylesheet above unchanged.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+:global(.arena-workspace) .arena {
+  overflow: visible;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--arena-panel);
+  box-shadow: none;
+}
+
+:global(.arena-workspace) .arena .heading {
+  padding: 0 3px 6px;
+  border-bottom: 1px solid #253e57;
+}
+
+:global(.arena-workspace) .arena .heading span {
+  margin-bottom: 2px;
+  color: #74dfff;
+  font:
+    700 10px/1.2 'Arial Narrow',
+    Arial,
+    sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: none;
+}
+
+:global(.arena-workspace) .arena .title {
+  color: #f1f5fc;
+  font:
+    800 18px/1.1 'Arial Narrow',
+    Arial,
+    sans-serif;
+  letter-spacing: -0.25px;
+  text-transform: none;
+}
+
+:global(.arena-workspace) .arena .heading small {
+  color: #9fbacc;
+  font:
+    700 11px/1.2 'Arial Narrow',
+    Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+:global(.arena-workspace) .arena .scrollContainer {
+  gap: 6px;
+  padding: 2px 0 4px;
+}
+
+:global(.arena-workspace) .arena .card {
+  min-height: 220px;
+  padding: 16px 10px 10px;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:global(.arena-workspace) .arena .card::before {
+  display: none;
+}
+
+:global(.arena-workspace) .arena .dismissBtn {
+  top: 2px;
+  right: 2px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 0;
+  color: #9fbacc;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+:global(.arena-workspace) .arena .dismissBtn:active {
+  filter: brightness(0.86);
+}
+
+:global(.arena-workspace) .arena .avatar {
+  border-color: #476079;
+  background: var(--arena-tile);
+  box-shadow: none;
+}
+
+:global(.arena-workspace) .arena .name {
+  color: #f1f5fc;
+  font:
+    700 14px/1.2 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+}
+
+:global(.arena-workspace) .arena .reason {
+  color: #9fbacc;
+  font:
+    12px/1.35 Arial,
+    sans-serif;
+}
+
+:global(.arena-workspace) .arena .onlineDot {
+  background: #35d95a;
+  box-shadow: none;
+}
+
+:global(.arena-workspace) .arena .addKeys {
+  width: 100%;
+  margin: auto 0 0;
+}
+
+:global(.arena-workspace) .arena .addBtn {
+  min-height: 44px;
+  margin-top: 0;
+  border: 0;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+
+:global(.arena-workspace) .arena button:focus-visible,
+:global(.arena-workspace) .arena a:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+  :global(.arena-workspace) .arena .scrollContainer {
+    grid-auto-columns: minmax(144px, calc(50% - 3px));
+    padding: 2px 0 4px;
+  }
+
+  :global(.arena-workspace) .arena .card {
+    padding: 16px 8px 10px;
+  }
+}

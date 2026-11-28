@@ -1,0 +1,173 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   FRIEND ACTIVITY FEED — Opt-in #SmarterDesign dress (batch P5b, 2026-11-28)
+
+   Applies only when a host inside .arena-workspace passes `arena` (FriendsPage).
+   Every rim comes from ArenaWorkspace.css (--arena-frame, --arena-row,
+   --arena-stat, --arena-active) and ArenaOps.css (.arena-ops-case,
+   .arena-ops-primary). Default callers keep FriendActivityFeed.css unchanged.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.arena-workspace .friend-activity-feed--arena {
+  overflow: visible;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--arena-panel);
+  box-shadow: none;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-header {
+  padding: 0 3px 6px;
+  border-bottom: 1px solid #253e57;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-header span {
+  margin-bottom: 2px;
+  color: #74dfff;
+  font:
+    700 10px/1.2 'Arial Narrow',
+    Arial,
+    sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: none;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-header h3 {
+  color: #f1f5fc;
+  font:
+    800 18px/1.1 'Arial Narrow',
+    Arial,
+    sans-serif;
+  letter-spacing: -0.25px;
+  text-transform: none;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-header > strong {
+  color: #35d95a;
+  font:
+    700 11px/1.2 'Arial Narrow',
+    Arial,
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-header > strong i {
+  box-shadow: none;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-list,
+.arena-workspace .friend-activity-feed--arena .activity-skeleton-list {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-item {
+  padding: 8px 10px;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-avatar {
+  border-color: #476079;
+  background: var(--arena-tile);
+  color: #f1f5fc;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-avatar i {
+  border-color: #476079;
+  background: #040d17;
+  color: #74dfff;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-content {
+  gap: 3px;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-content p {
+  color: #dce5ef;
+  font:
+    13px/1.4 Arial,
+    sans-serif;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-content a {
+  color: #f1f5fc;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-content strong {
+  color: #74dfff;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-content time {
+  color: #9fbacc;
+  font:
+    11px/1.2 Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-skeleton {
+  min-height: 60px;
+  padding: 8px 10px;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-skeleton > span {
+  border: 1px solid #476079;
+  background: #040d17;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-skeleton i {
+  border-radius: 0;
+  background: #12273b;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-state {
+  min-height: 120px;
+  gap: 8px;
+  padding: 18px 14px;
+  border: 1px solid #253e57;
+  border-radius: 0;
+  background: #040d17;
+  color: #9fbacc;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-state > span {
+  color: #74dfff;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-state p {
+  margin: 0;
+  color: #9fbacc;
+  font:
+    13px/1.45 Arial,
+    sans-serif;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-state.is-error {
+  border-color: #f02849;
+  color: #ff5b6e;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-state.is-error p {
+  color: #ff5b6e;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-state-keys {
+  min-width: 180px;
+  margin: 4px 0 0;
+}
+
+.arena-workspace .friend-activity-feed--arena .activity-state-keys > button {
+  margin-top: 0;
+  padding: 6px 14px;
+  border: 0;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.arena-workspace .friend-activity-feed--arena a:focus-visible,
+.arena-workspace .friend-activity-feed--arena button:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 2px;
+}

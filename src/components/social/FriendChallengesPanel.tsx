@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase';
 import { reportError } from '../../utils/errorReporter';
 import { useToast } from '../common/Toast';
 import './FriendChallengesPanel.css';
+import './FriendChallengesPanelArena.css';
 
 const TYPE_META: Record<string, { label: string; icon: string }> = {
   streak_battle: { label: 'Streak Battle', icon: '▲' },
@@ -45,7 +46,13 @@ function ChallengeHeader({ row }: { row: ChallengeRow }) {
   );
 }
 
-export default function FriendChallengesPanel({ userId }: { userId: string }) {
+export default function FriendChallengesPanel({
+  userId,
+  arena,
+}: {
+  userId: string;
+  arena?: boolean;
+}) {
   const toast = useToast();
   const isMounted = useIsMounted();
   const [rows, setRows] = useState<ChallengeRow[]>([]);
@@ -124,9 +131,13 @@ export default function FriendChallengesPanel({ userId }: { userId: string }) {
     }
   };
 
+  const stateClass = arena
+    ? 'challenge-panel-state challenge-panel-state--arena'
+    : 'challenge-panel-state';
+
   if (loading) {
     return (
-      <div className="challenge-panel-state" role="status">
+      <div className={stateClass} role="status">
         <span className="challenge-panel-loader" />
         <p>Syncing Challenge Ledger…</p>
       </div>
@@ -134,21 +145,28 @@ export default function FriendChallengesPanel({ userId }: { userId: string }) {
   }
 
   if (error) {
+    const retryButton = (
+      <button type="button" onClick={load}>
+        Retry
+      </button>
+    );
     return (
-      <div className="challenge-panel-state is-error" role="alert">
+      <div className={`${stateClass} is-error`} role="alert">
         <span aria-hidden="true">!</span>
         <h3>Challenge Link Interrupted</h3>
         <p>{error}</p>
-        <button type="button" onClick={load}>
-          Retry
-        </button>
+        {arena ? (
+          <div className="challenge-state-keys arena-switch arena-ops-primary">{retryButton}</div>
+        ) : (
+          retryButton
+        )}
       </div>
     );
   }
 
   if (rows.length === 0) {
     return (
-      <div className="challenge-panel-state">
+      <div className={stateClass}>
         <span aria-hidden="true">◇</span>
         <h3>No Challenges Yet</h3>
         <p>Choose Challenge Beside A Friend To Start A Streak, Mission, Spin, Or Hand Race.</p>
@@ -173,22 +191,34 @@ export default function FriendChallengesPanel({ userId }: { userId: string }) {
     };
   };
 
+  const headingClass = arena ? 'arena-section-title' : undefined;
+  const cardClass = (modifier?: string) => {
+    const parts = ['challenge-card'];
+    if (modifier) parts.push(modifier);
+    if (arena) parts.push('arena-ledger-row');
+    return parts.join(' ');
+  };
+
   return (
-    <div className="challenge-panel">
+    <div className={arena ? 'challenge-panel challenge-panel--arena' : 'challenge-panel'}>
       {incoming.length > 0 && (
         <section className="challenge-section" aria-labelledby="challenge-incoming">
-          <h3 id="challenge-incoming">
+          <h3 id="challenge-incoming" className={headingClass}>
             Incoming <span>{incoming.length}</span>
           </h3>
           <div className="challenge-card-list">
             {incoming.map((row) => (
-              <article className="challenge-card is-incoming" key={row.id}>
+              <article className={cardClass('is-incoming')} key={row.id}>
                 <ChallengeHeader row={row} />
                 <p>
                   <strong>{names[row.challenger_id] || 'A Friend'}</strong> Challenged You ·{' '}
                   {timeLeft(row.expires_at)}
                 </p>
-                <div className="challenge-actions">
+                <div
+                  className={
+                    arena ? 'challenge-actions arena-switch arena-ops-primary' : 'challenge-actions'
+                  }
+                >
                   <button
                     className="is-accept"
                     type="button"
@@ -213,7 +243,7 @@ export default function FriendChallengesPanel({ userId }: { userId: string }) {
 
       {active.length > 0 && (
         <section className="challenge-section" aria-labelledby="challenge-active">
-          <h3 id="challenge-active">
+          <h3 id="challenge-active" className={headingClass}>
             Active <span>{active.length}</span>
           </h3>
           <div className="challenge-card-list">
@@ -221,7 +251,7 @@ export default function FriendChallengesPanel({ userId }: { userId: string }) {
               const { myProgress, theirProgress, opponentName } = versus(row);
               const scale = Math.max(1, myProgress, theirProgress);
               return (
-                <article className="challenge-card is-active" key={row.id}>
+                <article className={cardClass('is-active')} key={row.id}>
                   <ChallengeHeader row={row} />
                   <p>
                     Versus <strong>{opponentName}</strong> · {timeLeft(row.expires_at)}
@@ -245,12 +275,12 @@ export default function FriendChallengesPanel({ userId }: { userId: string }) {
 
       {outgoing.length > 0 && (
         <section className="challenge-section" aria-labelledby="challenge-sent">
-          <h3 id="challenge-sent">
+          <h3 id="challenge-sent" className={headingClass}>
             Sent <span>{outgoing.length}</span>
           </h3>
           <div className="challenge-card-list">
             {outgoing.map((row) => (
-              <article className="challenge-card" key={row.id}>
+              <article className={cardClass()} key={row.id}>
                 <ChallengeHeader row={row} />
                 <p>
                   Waiting For <strong>{names[row.challengee_id] || 'Your Friend'}</strong> ·{' '}
@@ -264,7 +294,7 @@ export default function FriendChallengesPanel({ userId }: { userId: string }) {
 
       {history.length > 0 && (
         <section className="challenge-section" aria-labelledby="challenge-history">
-          <h3 id="challenge-history">
+          <h3 id="challenge-history" className={headingClass}>
             History <span>{history.length}</span>
           </h3>
           <div className="challenge-card-list">
@@ -279,7 +309,7 @@ export default function FriendChallengesPanel({ userId }: { userId: string }) {
                       ? `You won against ${opponentName}`
                       : `${opponentName} won`;
               return (
-                <article className="challenge-card is-history" key={row.id}>
+                <article className={cardClass('is-history')} key={row.id}>
                   <ChallengeHeader row={row} />
                   <p>
                     <strong>{result}</strong> · {myProgress}-{theirProgress}
