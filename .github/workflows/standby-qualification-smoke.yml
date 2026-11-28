@@ -1,0 +1,53 @@
+name: Standby Qualification Smoke
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server/standby/**'
+      - 'scripts/ci/fixtures/**'
+      - 'scripts/ci/test-satellite-qualifiers.py'
+      - 'server/scripts/test-satellite-qualifiers.py'
+      - 'server/Dockerfile'
+      - 'scripts/ci/smoke-qualification-node-context.py'
+      - '.github/workflows/standby-qualification-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standby-qualification-smoke-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  standby_qualification_smoke:
+    name: Standby Qualification Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Use the production Node major
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.2'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Standby qualification unit tests (FM1 dockerignore + fail-fast guards)
+        run: python3 -B -m unittest -v server/standby/test_qualify_tournament_freeze_fixes.py
+
+      - name: Standby shell syntax check
+        run: bash -n server/standby/standby-engine.sh server/standby/standby-trials.sh
+
+      - name: Install root dev dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: DR posture Vitest suite
+        run: npx vitest run tests/dr-posture.test.ts
+
+      - name: Qualification.node Docker build context smoke
+        run: python3 -B scripts/ci/smoke-qualification-node-context.py --ref HEAD
