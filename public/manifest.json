@@ -10,10 +10,22 @@
   "scope": "/",
   "icons": [
     {
-      "src": "/hub/club-arena/poker-chip-logo.png",
+      "src": "/hub/club-arena/smarter-crest-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/hub/club-arena/smarter-crest-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/hub/club-arena/smarter-crest-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
   "categories": ["games", "entertainment"],

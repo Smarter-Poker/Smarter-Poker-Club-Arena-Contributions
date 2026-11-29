@@ -37,7 +37,12 @@ describe('the manifest points at the sub-path', () => {
     expect(out.start_url).toBe('/hub/club-arena');
     expect(out.scope).toBe('/hub/club-arena');
     expect(out.id).toBe('/hub/club-arena');
-    expect(out.icons[0].src).toBe('/hub/club-arena/poker-chip-logo.png');
+    expect(out.icons[0].src).toBe('/hub/club-arena/smarter-crest-192.png');
+    expect(
+      out.icons
+        .map((i: { src: string }) => i.src)
+        .every((s: string) => s.startsWith('/hub/club-arena/'))
+    ).toBe(true);
     expect(out.name).toBe(source.name);
   });
 
@@ -47,7 +52,7 @@ describe('the manifest points at the sub-path', () => {
     const out = stampManifest(source, base);
     expect(out.start_url).toBe('/');
     expect(out.scope).toBe('/');
-    expect(out.icons[0].src).toBe('/poker-chip-logo.png');
+    expect(out.icons[0].src).toBe('/smarter-crest-192.png');
   });
 
   it('a base without slashes is normalised', () => {
