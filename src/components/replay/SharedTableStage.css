@@ -100,21 +100,34 @@
    shrink hero cards, villain cards, bust avatars, dealer button, and pot
    text BEFORE scale(fit) shrinks them a second time. */
 
-/* 1. Avatars: restore the live 600px table's full bust scale & slot size. */
+/* 1. Avatars: restore the live 600px table's full bust scale & slot size.
+      No :where() wrappers so specificity stays strictly above SeatSlot.css. */
 .table-page.shared-table-stage[data-seats] .seat-wrapper {
   --sp-bust-scale: 1.95;
 }
-.table-page.shared-table-stage:where([data-seats='6'], [data-seats='9']) .seat-wrapper {
+.table-page.shared-table-stage[data-seats='6'][data-hero='false'] .seat-wrapper {
   --sp-bust-scale: 2.1;
 }
-.table-page.shared-table-stage[data-seats='6'][data-hero='false'] .seat-wrapper {
-  --sp-bust-scale: 2.25;
+.table-page.shared-table-stage[data-seats='7'] .seat-wrapper,
+.table-page.shared-table-stage[data-seats='8'] .seat-wrapper,
+.table-page.shared-table-stage[data-seats='9'] .seat-wrapper {
+  --sp-bust-scale: 1.65;
 }
 .table-page.shared-table-stage[data-seats='6'] .seat--hero {
   --seat-avatar-hero-ratio: 1;
 }
 .table-page.shared-table-stage[data-seats] .seat-wrapper .seat {
   --seat-avatar-full: clamp(56px, calc(var(--table-w, 528px) * 0.158), 124px);
+  --seat-avatar-base: var(--seat-avatar-full);
+}
+.table-page.shared-table-stage[data-seats='7'] .seat-wrapper:not(.seat-wrapper--hero) .seat,
+.table-page.shared-table-stage[data-seats='8'] .seat-wrapper:not(.seat-wrapper--hero) .seat,
+.table-page.shared-table-stage[data-seats='9'] .seat-wrapper:not(.seat-wrapper--hero) .seat {
+  --seat-avatar-full: clamp(
+    48px,
+    min(calc(var(--table-w, 528px) * 0.14), calc(var(--table-h, 745px) * 0.092)),
+    76px
+  );
   --seat-avatar-base: var(--seat-avatar-full);
 }
 .table-page.shared-table-stage[data-seats] .seat__name {
@@ -125,11 +138,17 @@
 }
 
 /* 2. Hero cards: exact board-card size (64:92) for every variant (NLH/PLO4/5/6),
-      both private and revealed, independent of the narrow replay 100vw. */
+      both private and revealed, independent of the narrow replay 100vw/50vw. */
 .table-page.shared-table-stage[data-seats] .seat.seat--hero {
   --sp-card2-w: var(--sp-board-card-w, clamp(50px, calc(var(--table-w, 528px) * 0.135), 100px));
   --sp-card2-h: calc(var(--sp-card2-w) * 92 / 64);
   --sp-card2-step: calc(var(--sp-card2-w) * 0.72);
+}
+/* Neutralize SeatSlot.css's 50vw PLO6 fan shift: the recorded 600px surface
+   already has horizontal room for a 6-card board-sized hero fan. */
+.table-page.shared-table-stage[data-seats]
+  .seat.seat--hero:has(> .seat__cards--hero[data-card-count='6']) {
+  --sp-hero-fan-shift: 0px;
 }
 .table-page.shared-table-stage[data-seats] .seat.seat--hero .seat__cards--hero {
   --sp-hero-card-w: var(--sp-board-card-w, var(--sp-card2-w));
@@ -182,28 +201,42 @@
   --vh-card-h: max(24px, calc(var(--seat-avatar-size, 84px) * 0.48));
   --vh-card-w: calc(var(--vh-card-h) * 64 / 92);
 }
-.table-page.shared-table-stage:where([data-seats='6'], [data-seats='9'])
+.table-page.shared-table-stage[data-seats='6']
+  .seat--cards-left
+  .seat__cards--opponent:not(.seat__cards--revealed),
+.table-page.shared-table-stage[data-seats='9']
   .seat--cards-left
   .seat__cards--opponent:not(.seat__cards--revealed) {
   right: auto;
   left: calc(50% + var(--seat-avatar-size, 84px) / 2 + 4px);
   --vh-dir: 1;
 }
-.table-page.shared-table-stage:where([data-seats='6'], [data-seats='9'])
+.table-page.shared-table-stage[data-seats='6']
+  .seat--cards-right
+  .seat__cards--opponent:not(.seat__cards--revealed),
+.table-page.shared-table-stage[data-seats='9']
   .seat--cards-right
   .seat__cards--opponent:not(.seat__cards--revealed) {
   left: auto;
   right: calc(50% + var(--seat-avatar-size, 84px) / 2 + 4px);
   --vh-dir: -1;
 }
-.table-page.shared-table-stage:where([data-seats='6'], [data-seats='9'])
+.table-page.shared-table-stage[data-seats='6']
+  .seat--cards-left
+  .seat__cards--opponent:not(.seat__cards--revealed)
+  .seat__card,
+.table-page.shared-table-stage[data-seats='9']
   .seat--cards-left
   .seat__cards--opponent:not(.seat__cards--revealed)
   .seat__card {
   left: calc(var(--vh-i, 0) * var(--vh-step));
   right: auto;
 }
-.table-page.shared-table-stage:where([data-seats='6'], [data-seats='9'])
+.table-page.shared-table-stage[data-seats='6']
+  .seat--cards-right
+  .seat__cards--opponent:not(.seat__cards--revealed)
+  .seat__card,
+.table-page.shared-table-stage[data-seats='9']
   .seat--cards-right
   .seat__cards--opponent:not(.seat__cards--revealed)
   .seat__card {

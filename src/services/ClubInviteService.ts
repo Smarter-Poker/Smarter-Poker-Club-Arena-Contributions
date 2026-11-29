@@ -26,8 +26,10 @@ import { toWebPath } from '../lib/signIn';
 import { normalizeInviteCode } from '../lib/inviteCode';
 
 export const CLUB_INVITE_STORAGE_KEY = 'sp-club-invite';
+export const CLUB_INVITE_COOKIE_NAME = 'sp_club_invite';
 export const DEVICE_ID_STORAGE_KEY = 'sp-device-id';
-export const CLUB_INVITE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const CLUB_INVITE_TTL_SECONDS = 30 * 24 * 60 * 60;
+export const CLUB_INVITE_TTL_MS = CLUB_INVITE_TTL_SECONDS * 1000;
 
 /**
  * fn_club_share_figures supplies the wording for every invite surface.
@@ -183,33 +185,71 @@ export function getDeviceId(): string | null {
   }
 }
 
-export function readPendingInviteCode(
-  now = Date.now()
-): { code: string; firstSeen: number } | null {
+function readInviteCookie(now: number): { code: string; firstSeen: number } | null {
   try {
-    const raw = window.localStorage.getItem(CLUB_INVITE_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { code?: unknown; firstSeen?: unknown };
-    const code = normalizeInviteCode(parsed.code);
-    const firstSeen = Number(parsed.firstSeen);
-    if (!code || !Number.isFinite(firstSeen) || now - firstSeen >= CLUB_INVITE_TTL_MS) return null;
-    return { code, firstSeen };
+    if (typeof document === 'undefined' || !document.cookie) return null;
+    for (const part of document.cookie.split(';')) {
+      const trimmed = part.trim();
+      if (!trimmed.startsWith(`${CLUB_INVITE_COOKIE_NAME}=`)) continue;
+      const raw = decodeURIComponent(trimmed.slice(CLUB_INVITE_COOKIE_NAME.length + 1));
+      const [codePart, tsPart] = raw.split('.');
+      const code = normalizeInviteCode(codePart);
+      const firstSeen = Number(tsPart);
+      if (!code || !Number.isFinite(firstSeen) || now - firstSeen >= CLUB_INVITE_TTL_MS) {
+        return null;
+      }
+      return { code, firstSeen };
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-/** First link wins: a live stored invite is never replaced. */
+export function readPendingInviteCode(
+  now = Date.now()
+): { code: string; firstSeen: number } | null {
+  try {
+    const raw = window.localStorage.getItem(CLUB_INVITE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { code?: unknown; firstSeen?: unknown };
+      const code = normalizeInviteCode(parsed.code);
+      const firstSeen = Number(parsed.firstSeen);
+      if (!code || !Number.isFinite(firstSeen) || now - firstSeen >= CLUB_INVITE_TTL_MS) {
+        return null;
+      }
+      return { code, firstSeen };
+    }
+  } catch {
+    /* fall through to cookie */
+  }
+  return readInviteCookie(now);
+}
+
+/** First link wins: a live stored invite is never replaced. Persists to both
+ *  localStorage and the World Hub `sp_club_invite` attribution cookie so a
+ *  visitor who signs up later (or navigates via Sign In -> Sign Up) still
+ *  credits the sender. */
 export function rememberInviteCode(code: string, firstSeen = Date.now()): void {
   const normalized = normalizeInviteCode(code);
   if (!normalized || readPendingInviteCode()) return;
+  const ts = Math.trunc(firstSeen);
   try {
     window.localStorage.setItem(
       CLUB_INVITE_STORAGE_KEY,
-      JSON.stringify({ code: normalized, firstSeen })
+      JSON.stringify({ code: normalized, firstSeen: ts })
     );
   } catch {
-    /* private browsing: the database claim below is what counts */
+    /* private browsing: the attribution cookie and database claim still count */
+  }
+  try {
+    if (typeof document !== 'undefined') {
+      const secure =
+        typeof window !== 'undefined' && window.location?.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `${CLUB_INVITE_COOKIE_NAME}=${normalized}.${ts}; Max-Age=${CLUB_INVITE_TTL_SECONDS}; Path=/; SameSite=Lax${secure}`;
+    }
+  } catch {
+    /* ignore */
   }
 }
 
@@ -220,7 +260,9 @@ export function clearPendingInviteCode(): void {
     /* ignore */
   }
   try {
-    document.cookie = 'sp_club_invite=; Max-Age=0; Path=/; SameSite=Lax';
+    if (typeof document !== 'undefined') {
+      document.cookie = `${CLUB_INVITE_COOKIE_NAME}=; Max-Age=0; Path=/; SameSite=Lax`;
+    }
   } catch {
     /* ignore */
   }

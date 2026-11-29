@@ -71,6 +71,7 @@
  */
 
 import { toDeckCards, type StoredCard, type DeckCard } from './deckCards';
+import { sortCardsByRank } from '../lib/tableCardDisplay';
 import { bestFive, bestLow, cardKey, isEightOrBetterVariant } from './handEvaluator';
 import { derivePositions, smallBlindSeat, bigBlindSeat } from './pokerPositions';
 import {
@@ -1034,9 +1035,13 @@ export function buildReplay(input: ReplayInput): ReplayModel {
   }
 
   // ── hole cards, showdown ruling ───────────────────────────────────────────
+  // Pre-sort every player's hole cards high-to-low (A -> 2) at the canonical
+  // model boundary using the live table's sortCardsByRank helper so Hero and
+  // Villain hands always display pre-sorted across table, rundown, and clip
+  // surfaces. Community boards stay strictly in deal order (Flop -> Turn -> River).
   const holeByUser = new Map<string, DeckCard[]>();
   for (const [uid, cards] of Object.entries(input.holeCards || {})) {
-    const deck = toDeckCards(cards);
+    const deck = sortCardsByRank(toDeckCards(cards)) as DeckCard[];
     if (deck.length > 0) holeByUser.set(uid, deck);
   }
   /* The viewer's own unrevealed cards. Kept apart from `holeByUser` on
@@ -1045,7 +1050,7 @@ export function buildReplay(input: ReplayInput): ReplayModel {
   const privateByUser = new Map<string, DeckCard[]>();
   for (const [uid, cards] of Object.entries(input.privateHoleCards || {})) {
     if (holeByUser.has(uid)) continue;
-    const deck = toDeckCards(cards);
+    const deck = sortCardsByRank(toDeckCards(cards)) as DeckCard[];
     if (deck.length > 0) privateByUser.set(uid, deck);
   }
   // The viewer's own fold draws their own cards; nobody else's does.

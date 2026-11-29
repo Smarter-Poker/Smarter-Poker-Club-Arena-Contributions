@@ -55,7 +55,7 @@
  * ordinary link and still needs `h=`; a malformed payload is not a clip either.
  */
 
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { decodeHandFromUrl, type ShareableHand } from '../../components/table/ShareHand';
 import HandReplay, { type ReplaySource } from '../../components/replay/HandReplay';
@@ -66,6 +66,7 @@ import ArenaWorkspaceHeader from '../../components/lobby/ArenaWorkspaceHeader';
 import '../../components/ops/ArenaOps.css';
 import '../../components/club/ClubPageSection.css';
 import { normalizeInviteCode } from '../../lib/inviteCode';
+import { rememberInviteCode } from '../../services/ClubInviteService';
 import { hasLocalSession } from '../../lib/authUtils';
 import { signInUrl, toWebPath } from '../../lib/signIn';
 import { IS_NATIVE_BUILD } from '../../lib/appBase';
@@ -162,6 +163,16 @@ export default function SharedHandReplayPage({
     [clipPayload, hand]
   );
 
+  const invite = normalizeInviteCode(inviteOverride ?? params.get('i'));
+
+  /* Attach the sender's verified referral/invite cookie (`sp_club_invite`) and
+     localStorage attribution as soon as a visitor opens a shared hand link so
+     subsequent sign-up credits the sender even if the viewer signs up later or
+     navigates via Sign In -> Create Account. */
+  useEffect(() => {
+    if (!clipPayload && invite) rememberInviteCode(invite);
+  }, [clipPayload, invite]);
+
   if (!source) {
     return (
       <div className="arena-workspace shared-replay-workspace">
@@ -213,7 +224,6 @@ export default function SharedHandReplayPage({
    * signup; either way Sign In and Create Account return here afterwards.
    * Signed-in players see nothing extra.
    */
-  const invite = normalizeInviteCode(inviteOverride ?? params.get('i'));
   const here =
     typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '/';
   const showJoin = !hasLocalSession();

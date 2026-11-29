@@ -16,8 +16,10 @@ vi.mock('../../src/lib/supabase', () => ({ supabase: { rpc: vi.fn() } }));
 
 import { parseAppUrl } from '../../src/lib/native/deepLinks';
 import {
+  CLUB_INVITE_COOKIE_NAME,
   CLUB_INVITE_STORAGE_KEY,
   CLUB_INVITE_TTL_MS,
+  clearPendingInviteCode,
   normalizeInviteCode,
   readPendingInviteCode,
   rememberInviteCode,
@@ -89,13 +91,21 @@ describe('invite codes', () => {
 });
 
 describe('the stored invite: first link wins for 30 days', () => {
-  beforeEach(() => window.localStorage.clear());
+  beforeEach(() => clearPendingInviteCode());
 
-  it('keeps the first code and ignores a second', () => {
+  it('keeps the first code and ignores a second, writing both localStorage and sp_club_invite cookie', () => {
     const t = Date.now();
     rememberInviteCode('ABC2345', t - 2000);
     rememberInviteCode('XYZ6789', t - 1000);
-    expect(readPendingInviteCode()).toEqual({ code: 'ABC2345', firstSeen: t - 2000 });
+    expect(readPendingInviteCode()).toEqual({ code: 'ABC2345', firstSeen: Math.trunc(t - 2000) });
+    expect(document.cookie).toContain(`${CLUB_INVITE_COOKIE_NAME}=ABC2345.${Math.trunc(t - 2000)}`);
+  });
+
+  it('reads sp_club_invite cookie when localStorage is empty (World Hub -> Club Arena handoff)', () => {
+    const t = Math.trunc(Date.now() - 5000);
+    rememberInviteCode('ABC2345', t);
+    window.localStorage.removeItem(CLUB_INVITE_STORAGE_KEY);
+    expect(readPendingInviteCode()).toEqual({ code: 'ABC2345', firstSeen: t });
   });
 
   it('expires after 30 days, and then a new link may replace it', () => {
@@ -277,6 +287,7 @@ describe('share & invite deep sweep', () => {
   });
 
   it('the in-app sign-up carries the invite like the web sign-up does', () => {
+    clearPendingInviteCode();
     const fromPath = inviteSignupMetadata('/i/ABC2345');
     expect(fromPath.club_invite_code).toBe('ABC2345');
     expect(Number.isNaN(Date.parse(fromPath.club_invite_first_seen))).toBe(false);
@@ -296,7 +307,7 @@ describe('share & invite deep sweep', () => {
       club_invite_code: 'XYZ6789',
       club_invite_first_seen: new Date(t).toISOString(),
     });
-    window.localStorage.clear();
+    clearPendingInviteCode();
     expect(inviteSignupMetadata('/')).toEqual({});
   });
 });
