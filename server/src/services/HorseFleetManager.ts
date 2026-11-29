@@ -189,6 +189,9 @@ import {
   horseMaximumBuyIn,
   isMaximumHorseCashStake,
   horseCashMinimum,
+  horseCashMaximum,
+  isFixedLimitVariant,
+  limitBuyInUnit,
   gameLaneFor,
   horseHash,
   isNightParkedTable,
@@ -4277,7 +4280,16 @@ export class HorseFleetManager {
                this, blinds were read solely to size a buy-in, and 64 of 210
                horses sat across multiple stakes in 48 hours, one at 0.10/0.20
                and 25.00/50.00 both. */
+            /* A LIMIT GAME IS NEVER REFUSED FOR ITS STAKE (owner 2026-11-29:
+               "HORSES ARE ALLOWED TO PLAY ANY LIMIT GAME, REGUARDLESS OF THE
+               '1/2 LIMIT' LAW"). The stake tag is drawn from a roll counted in
+               100 big blind buy-ins and the merit band from chip blinds, so
+               both read a 5/10 limit game as a 5/10 no-limit one. At a limit
+               table the roll is the stake gate, as it is at the arena: the
+               bankroll gate below, counted in the limit game's own buy-in.
+               The variant tag above still decides WHO plays limit games. */
             let stakeOk = bankrollOnly ? true : tagAllowsStake(tag, Number(table.big_blind));
+            if (isFixedLimitVariant(table.game_variant)) stakeOk = true;
             /* A TAG WITH NO GAME LEFT IN IT FALLS THROUGH TO THE BAND
                (2026-09-06). `tagAllowsStake` is exact, and a tag drawn into a
                band whose every rung the operator has closed refuses every
@@ -4398,7 +4410,8 @@ export class HorseFleetManager {
               const ref = referenceBuyIn(
                 table.big_blind,
                 Number((table as any).min_buy_in) || undefined,
-                Number((table as any).max_buy_in) || undefined
+                Number((table as any).max_buy_in) || undefined,
+                limitBuyInUnit(table)
               );
               if (
                 isMaximumHorseCashStake(table)
@@ -5399,7 +5412,8 @@ export class HorseFleetManager {
           const r = referenceBuyIn(
             Number(t.big_blind),
             Number((t as any).min_buy_in) || undefined,
-            Number((t as any).max_buy_in) || undefined
+            Number((t as any).max_buy_in) || undefined,
+            limitBuyInUnit(t)
           );
           if (r > 0 && r < cheapestRef) cheapestRef = r;
         }
@@ -6312,7 +6326,11 @@ export class HorseFleetManager {
     note: (e: BankrollEvent) => void = bankrollEvent
   ): number {
     const minB = horseCashMinimum(table, Number(table.min_buy_in) || table.big_blind * 40);
-    const maxB = Number(table.max_buy_in) || table.big_blind * 200;
+    /* A LIMIT TABLE WITH NO CONFIGURED MAXIMUM (owner 2026-11-29): 200 big
+       blinds is a no-limit default, not that table's setting, so the Horse
+       brings the limit buy-in unit, the number its bar was counted in. Every
+       other table: the same maximum as before. See horseCashMaximum. */
+    const maxB = horseCashMaximum(table, Number(table.max_buy_in) || table.big_blind * 200);
     // Owner October 26: every entry chooses the table maximum. A bankroll
     // that cannot carry that amount declines this seat rather than buying short.
     const buyIn = horseMaximumBuyIn(minB, maxB);

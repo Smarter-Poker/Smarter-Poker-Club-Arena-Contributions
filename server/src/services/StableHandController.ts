@@ -600,11 +600,14 @@ export function planFloor(snap: FloorSnapshot): FloorPlan {
       if (p.mayOpen > 0 && !snap.killed && !clusteredVariants.has(variant)) {
         plan.open.push({ hostId: host.hostId, variant, band: 'low', count: p.mayOpen });
       }
-      ts.filter((t) => t.bb > 2).forEach((t) =>
-        plan.alerts.push(
-          `exotic_above_half host=${host.hostId} variant=${variant} table=${t.tableId} bb=${t.bb}`
-        )
-      );
+      /* A LIMIT GAME ABOVE 1/2 IS NOT AN ALERT (owner 2026-11-29): the <= 1/2
+         ceiling is the non-limit exotics' and never applies to a limit game. */
+      if (!isLimitGame(variant))
+        ts.filter((t) => t.bb > 2).forEach((t) =>
+          plan.alerts.push(
+            `exotic_above_half host=${host.hostId} variant=${variant} table=${t.tableId} bb=${t.bb}`
+          )
+        );
     }
 
     /* ── LATE NIGHT: FEWER TABLES, MORE PLAYERS AT EACH ────────────────

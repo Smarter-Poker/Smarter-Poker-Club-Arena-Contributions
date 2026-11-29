@@ -78,6 +78,87 @@ export function horseMaximumBuyIn(minBuyIn: number, maxBuyIn: number): number {
 }
 
 /**
+ * A LIMIT GAME IS COUNTED IN ITS OWN BUY-IN (owner November 29, 2026).
+ *
+ * Dan, 3:07 PM Chicago, verbatim: "5/10 IS LIMIT NOT NO LIMIT, THE STAKES BUY
+ * INS ARE LOWER TO WHAT 20 BIGS I THINK? HORSES ARE ALLOWED TO PLAY ANY LIMIT
+ * GAME, REGUARDLESS OF THE '1/2 LIMIT' LAW. THAT SHOULD NEVER APPLY TO LIMIT
+ * GAMES"
+ *
+ * A no-limit buy-in is priced at 100 big blinds because a whole stack can go
+ * in on one hand. A fixed-limit stack cannot, and a limit table says so in
+ * its own settings: every fixed-limit cash table carries a configured minimum
+ * (50 big blinds on the day of the ruling) and no maximum. That configured
+ * minimum is the limit game's BUY-IN UNIT. The licence (StableHand
+ * `isLicensed`), the temperament bar (HorseBankroll `referenceBuyIn` and
+ * `canSit`) and the chips a Horse brings (`horseCashMaximum`) are all counted
+ * in it. The multipliers (20 to license, 12 / 25 / 40 by temperament) are the
+ * ones every other game uses.
+ *
+ * Measured before this existed: two 5/10 fixed-limit games (minimum 500, no
+ * maximum) were created on November 3 and never dealt a hand. They were
+ * priced as no-limit games: a bar of 12,000 to 40,000 chips by temperament on
+ * a 1,000 chip reference, a 20,000 chip licence, and a 2,000 chip (200 big
+ * blind) entry that had to fit inside 3 to 10 percent of the roll, which asks
+ * a standard Horse for 40,000 chips to sit in a game whose own minimum is 500.
+ *
+ * NULL MEANS "NO LIMIT UNIT", and every caller then does exactly what it did
+ * before this rule:
+ *   - a row that is not a fixed-limit cash table (a tournament, a Sit & Go, a
+ *     no-limit or pot-limit game);
+ *   - a limit table with no configured minimum (the 100 big blind unit stays);
+ *   - a 1/2 table: the October 31 order (`isMaximumHorseCashStake`) names a
+ *     stake, not a variant, and keeps every 1/2 purchase at the legal maximum.
+ */
+export const FIXED_LIMIT_CASH_VARIANTS: ReadonlySet<string> = new Set(['flh', 'flo8']);
+
+export function isFixedLimitVariant(variant: unknown): boolean {
+  return FIXED_LIMIT_CASH_VARIANTS.has(
+    String(variant ?? '')
+      .trim()
+      .toLowerCase()
+  );
+}
+
+export interface LimitUnitTable {
+  game_variant?: unknown;
+  small_blind?: unknown;
+  big_blind?: unknown;
+  min_buy_in?: unknown;
+  max_buy_in?: unknown;
+  tournament_id?: unknown;
+  is_tournament?: unknown;
+}
+
+/** The buy-in unit of a fixed-limit cash table, in chips, or null. */
+export function limitBuyInUnit(table: LimitUnitTable | null | undefined): number | null {
+  if (!table) return null;
+  if (table.tournament_id != null || table.is_tournament === true) return null;
+  if (!isFixedLimitVariant(table.game_variant)) return null;
+  if (isMaximumHorseCashStake(table)) return null;
+  const min = Number(table.min_buy_in);
+  return Number.isFinite(min) && min > 0 ? min : null;
+}
+
+/**
+ * The most a Horse brings to a cash table. `fallback` is what the caller used
+ * before (the configured maximum, or 200 big blinds where there is none) and
+ * is returned untouched for every game but one: a fixed-limit table that
+ * configures NO maximum. The 200 big blind figure is a no-limit default, not
+ * a setting of that table, so there the Horse brings the limit buy-in unit,
+ * which is the same number its bar was counted in. A limit table that does
+ * configure a maximum keeps the October 26 order (the table maximum).
+ */
+export function horseCashMaximum(
+  table: LimitUnitTable | null | undefined,
+  fallback: number
+): number {
+  const configured = Number(table?.max_buy_in);
+  if (Number.isFinite(configured) && configured > 0) return fallback;
+  return limitBuyInUnit(table) ?? fallback;
+}
+
+/**
  * Is this horse inside its daily activity window right now? Window start and
  * length (10-17h) derive from the id hash — stable day to day.
  */

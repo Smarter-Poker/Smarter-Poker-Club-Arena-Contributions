@@ -55,7 +55,13 @@
  */
 
 import { createHash } from 'node:crypto';
-import { horseCashMinimum, horseMaximumBuyIn, isMaximumHorseCashStake } from './HorseBehavior.js';
+import {
+  horseCashMaximum,
+  horseCashMinimum,
+  horseMaximumBuyIn,
+  isMaximumHorseCashStake,
+  limitBuyInUnit,
+} from './HorseBehavior.js';
 import { bankrollPolicyFor, rebuyDecision, referenceBuyIn } from './HorseBankroll.js';
 import { bankrollEvent } from './HorseBankrollTelemetry.js';
 
@@ -190,12 +196,26 @@ export async function horseRebuyAmount(req: HorseRebuyRequest): Promise<number> 
     },
     Number(req.minBuyIn) > 0 ? Number(req.minBuyIn) : legacy
   );
+  /* A limit game reloads in its own buy-in (owner 2026-11-29): with no
+     configured maximum the reload is the limit unit, the amount the Horse sat
+     with, and the roll is asked for that unit. Null for every other game. */
+  const limitTable = {
+    game_variant: req.variant,
+    small_blind: req.smallBlind,
+    big_blind: bigBlind,
+    min_buy_in: req.minBuyIn,
+    max_buy_in: req.maxBuyIn,
+  };
+  const limitUnit = limitBuyInUnit(limitTable);
   const maxB = horseMaximumBuyIn(
     minB,
-    Number(req.maxBuyIn) > 0 ? Number(req.maxBuyIn) : bigBlind > 0 ? bigBlind * 200 : 400
+    horseCashMaximum(
+      limitTable,
+      Number(req.maxBuyIn) > 0 ? Number(req.maxBuyIn) : bigBlind > 0 ? bigBlind * 200 : 400
+    )
   );
   if (maxB <= 0) return 0;
-  const ref = referenceBuyIn(bigBlind, minB, maxB);
+  const ref = referenceBuyIn(bigBlind, minB, maxB, limitUnit);
 
   if (!clubId || !userId) return maxB; // unknown club -> fail open
 

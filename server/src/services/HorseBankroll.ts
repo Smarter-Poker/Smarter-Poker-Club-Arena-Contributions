@@ -137,10 +137,24 @@ export function bankrollPolicyFor(horseId: string): BankrollPolicy {
  * player sitting a 1/2 game with an 80 minimum and a 400 maximum is normally
  * buying in for about 100bb, and pricing the bankroll rule off the MINIMUM
  * would let a horse sit games it cannot actually play at a normal stack.
+ *
+ * A FIXED-LIMIT GAME IS THE EXCEPTION (owner November 29, 2026: "5/10 IS
+ * LIMIT NOT NO LIMIT, THE STAKES BUY INS ARE LOWER"). Its normal stack IS its
+ * configured minimum, so a caller holding a limit cash table passes
+ * `limitBuyInUnit(table)` (HorseBehavior) as `limitUnit` and that is the
+ * reference. Omitted, null or not positive, nothing here changes: every
+ * no-limit and pot-limit game, and every tournament, is priced as before.
  */
-export function referenceBuyIn(bigBlind: number, minBuyIn?: number, maxBuyIn?: number): number {
+export function referenceBuyIn(
+  bigBlind: number,
+  minBuyIn?: number,
+  maxBuyIn?: number,
+  limitUnit?: number | null
+): number {
   const bb = Number(bigBlind);
   if (!Number.isFinite(bb) || bb <= 0) return 0;
+  if (typeof limitUnit === 'number' && Number.isFinite(limitUnit) && limitUnit > 0)
+    return limitUnit;
   const standard = bb * 100;
   const lo =
     Number.isFinite(Number(minBuyIn)) && Number(minBuyIn) > 0 ? Number(minBuyIn) : standard;

@@ -800,11 +800,16 @@ describe('Dan 2026-09-04 - Omaha 8 is PLO8o, and limit games stay available', ()
     expect(over.keep.sort()).toEqual(['a', 'b']);
   });
 
-  it('applies the 1/2 ceiling to limit games too, because flo8 is Omaha 8', async () => {
+  /* Owner 2026-11-29: "HORSES ARE ALLOWED TO PLAY ANY LIMIT GAME, REGUARDLESS
+     OF THE '1/2 LIMIT' LAW. THAT SHOULD NEVER APPLY TO LIMIT GAMES". This test
+     used to pin the opposite ("applies the 1/2 ceiling to limit games too,
+     because flo8 is Omaha 8"); the newer ruling wins for limit games. See
+     horsesPlayAnyLimitGame.law.test.ts. */
+  it('never applies the 1/2 ceiling to a limit game', async () => {
     const { planLimitGames } = await import('./StableHand.js');
     const p = planLimitGames([{ tableId: 'hi', variant: 'flo8', bb: 5, seated: 3 }], 100);
-    expect(p.close).toEqual(['hi']);
-    expect(p.keep).toEqual([]);
+    expect(p.close).toEqual([]);
+    expect(p.keep).toEqual(['hi']);
   });
 
   it('does not open a limit table for fewer than four horses', async () => {

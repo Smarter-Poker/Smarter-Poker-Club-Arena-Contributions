@@ -26,6 +26,7 @@
  * once for the count and once for the chair is counted once.
  */
 import { bankrollPolicyFor, canOpenAnotherTable } from './HorseBankroll.js';
+import { limitBuyInUnit } from './HorseBehavior.js';
 import type { BankrollEvent } from './HorseBankrollTelemetry.js';
 import { evaluateSit, gameKey, TWO_HOUR_WINDOW_MS, type SitRejection } from './StableHand.js';
 import {
@@ -252,6 +253,8 @@ export function sitVerdictFor(
       clubId: seatClub,
       tableHostId: String(table.club_id ?? ''),
       bb: Number(table.big_blind) || 0,
+      /* A limit game's licence is counted in its own buy-in (2026-11-29). */
+      limitBuyInUnit: limitBuyInUnit(table),
       available: balance,
       /* The session-start balance is what the 50% cap is measured against.
          An unknown one falls back to the balance now, which is the same

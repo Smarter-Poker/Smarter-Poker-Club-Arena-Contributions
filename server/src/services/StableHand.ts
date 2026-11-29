@@ -17,7 +17,11 @@
  */
 
 import { createHash } from 'crypto';
-import { stakeBandForBigBlind, type HorseStakeBand } from './HorseBehavior.js';
+import {
+  FIXED_LIMIT_CASH_VARIANTS,
+  stakeBandForBigBlind,
+  type HorseStakeBand,
+} from './HorseBehavior.js';
 
 /* ------------------------------------------------------------------ */
 /* Identity                                                            */
@@ -615,11 +619,12 @@ const NON_EXOTIC = new Set(['nlh', 'nlhe', 'plo', 'plo4', 'plo5', 'plo6']);
 /* LIMIT GAMES - Dan 2026-09-04: "OMAHA 8 IS PLO8o. and we should have a
    handful of limit games open and available."
 
-   Two rulings in one sentence, and they pull in opposite directions unless
-   the cap is read carefully:
+   Two rulings in one sentence:
 
-   1. `flo8` (Fixed Limit Omaha 8-or-better) IS Omaha 8, so it belongs to the
-      PLO8o exotic family and inherits the exotic ceiling: never above 1/2.
+   1. `flo8` (Fixed Limit Omaha 8-or-better) IS Omaha 8, so it is of the
+      PLO8o family. On September 4 that was read as "it inherits the exotic
+      ceiling: never above 1/2". THAT READING IS OVERRULED FOR LIMIT GAMES,
+      see the November 29 ruling below.
    2. Limit games must nonetheless stay OPEN AND AVAILABLE, so they cannot be
       folded into `plo8`'s cap of 2 - the pot-limit tables would consume the
       whole allowance and the fixed-limit floor would go dark, which is the
@@ -627,8 +632,23 @@ const NON_EXOTIC = new Set(['nlh', 'nlhe', 'plo', 'plo4', 'plo5', 'plo6']);
 
    So each limit variant carries its OWN cap of 2 and its own floor of 1.
    Across two variants and two hosts that is up to 8 limit tables with at
-   least 2 always lit: a handful, open, and available. */
-export const LIMIT_VARIANTS = new Set(['flh', 'flo8']);
+   least 2 always lit: a handful, open, and available.
+
+   THE <= 1/2 CEILING NEVER APPLIES TO A LIMIT GAME - Dan 2026-11-29, 3:07 PM
+   Chicago, verbatim: "5/10 IS LIMIT NOT NO LIMIT, THE STAKES BUY INS ARE
+   LOWER TO WHAT 20 BIGS I THINK? HORSES ARE ALLOWED TO PLAY ANY LIMIT GAME,
+   REGUARDLESS OF THE '1/2 LIMIT' LAW. THAT SHOULD NEVER APPLY TO LIMIT GAMES"
+
+   The newer ruling wins for limit games, at every stake:
+     - `planLimitGames` closes no limit table for its blinds. Its cap and its
+       floor above are counts, not stakes, and stay exactly as they were.
+     - The seat gates count a limit game's bankroll bar in the game's own
+       buy-in (`limitBuyInUnit`, HorseBehavior) and not in 100 big blinds.
+     - The fleet's stake tag and merit band do not refuse a limit table: the
+       bankroll is the stake gate there (HorseFleetManager).
+   The ceiling stays exactly as it is for the non-limit exotics
+   (`planExoticTrim`, EXOTIC_MAX_BB): the ruling names limit games only. */
+export const LIMIT_VARIANTS = new Set<string>(FIXED_LIMIT_CASH_VARIANTS);
 export const LIMIT_MAX_TABLES_PER_VARIANT = 2;
 export const LIMIT_MIN_TABLES_PER_VARIANT = 1;
 
@@ -636,8 +656,9 @@ export function isLimitGame(variant: string): boolean {
   return LIMIT_VARIANTS.has((variant || '').trim().toLowerCase());
 }
 
-/** `flo8` is Omaha 8 and therefore of the PLO8o family, which is what earns
- *  it the <= 1/2 ceiling. It is still capped separately - see above. */
+/** `flo8` is Omaha 8 and therefore of the PLO8o family. That is a statement
+ *  about the game, not about its stake: since 2026-11-29 the <= 1/2 ceiling
+ *  does not reach a limit game (see above). It is counted separately too. */
 export function isOmahaEightFamily(variant: string): boolean {
   const v = (variant || '').trim().toLowerCase();
   return v === 'flo8' || canonicalExotic(variant) === 'plo8';
@@ -910,6 +931,21 @@ export function bi100(bb: number): number {
   return 100 * bb;
 }
 
+/**
+ * The buy-in a game's bankroll bar is counted in.
+ *
+ * 100 big blinds for every game but one: a fixed-limit cash table is counted
+ * in its own configured minimum (owner 2026-11-29: "5/10 IS LIMIT NOT NO
+ * LIMIT, THE STAKES BUY INS ARE LOWER"). The caller holding the table passes
+ * `limitBuyInUnit(table)` from HorseBehavior; null, omitted or not positive
+ * is "no limit unit" and the answer is `bi100(bb)`, as it always was.
+ */
+export function buyInUnitFor(bb: number, limitUnit?: number | null): number {
+  return typeof limitUnit === 'number' && Number.isFinite(limitUnit) && limitUnit > 0
+    ? limitUnit
+    : bi100(bb);
+}
+
 /* SECTION 8.1 IS RETIRED. Dan 2026-09-04: "YOU CAN IGNORE THE 10,000 SEED,
    AND USE THEIR CURRENT BALANCES."
 
@@ -933,9 +969,13 @@ export function availableOf(balance: number, chipsOnOpenTables: number): number 
  * enough for 2/5 anyway. There is no clamp. Twenty buy-ins of the game is
  * what licenses a horse to sit in it, at every rung of the ladder, and that
  * is the only thing this asks.
+ *
+ * "Of the game" is literal (2026-11-29): a fixed-limit cash table's buy-in is
+ * its own configured minimum, handed in as `limitUnit` (see buyInUnitFor).
+ * Twenty of those, not twenty no-limit stacks.
  */
-export function isLicensed(available: number, bb: number): boolean {
-  return available >= BUYINS_TO_LICENSE * bi100(bb);
+export function isLicensed(available: number, bb: number, limitUnit?: number | null): boolean {
+  return available >= BUYINS_TO_LICENSE * buyInUnitFor(bb, limitUnit);
 }
 
 /**
@@ -1024,21 +1064,26 @@ export function buyInFor(req: BuyInRequest): number | null {
   return null;
 }
 
-export function shouldStepDown(available: number, currentBb: number): boolean {
-  return available < BUYINS_TO_STEP_DOWN * bi100(currentBb);
+export function shouldStepDown(
+  available: number,
+  currentBb: number,
+  limitUnit?: number | null
+): boolean {
+  return available < BUYINS_TO_STEP_DOWN * buyInUnitFor(currentBb, limitUnit);
 }
 
 export function mayStepUp(
   available: number,
   nextBb: number,
-  consecutiveQualifyingDays: number
+  consecutiveQualifyingDays: number,
+  limitUnit?: number | null
 ): boolean {
   /* The ONLY ceiling: the ladder's own top rung. There is no rung above
      25/50 to step up into, so a request to is a request to play a game the
      platform does not deal. Everything below it is decided by the roll. */
   if (!stakeIsWithinLadder(nextBb)) return false;
   return (
-    available >= BUYINS_TO_STEP_UP * bi100(nextBb) &&
+    available >= BUYINS_TO_STEP_UP * buyInUnitFor(nextBb, limitUnit) &&
     consecutiveQualifyingDays >= STEP_UP_CONSECUTIVE_DAYS
   );
 }
@@ -1073,11 +1118,13 @@ export function mayRebuyInSeat(opts: {
   currentCommit: number;
   rebuyAmount: number;
   inTwoHourWindow: boolean;
+  /** `limitBuyInUnit(table)` for a fixed-limit cash table; see buyInUnitFor. */
+  limitUnit?: number | null;
 }): boolean {
   if (opts.stackBb >= 40) return false;
   if (opts.rebuysTaken >= MAX_INSEAT_REBUYS) return false;
   if (opts.inTwoHourWindow) return false;
-  if (!isLicensed(opts.available - opts.rebuyAmount, opts.bb)) return false;
+  if (!isLicensed(opts.available - opts.rebuyAmount, opts.bb, opts.limitUnit)) return false;
   return commitAllows(opts.sessionStartBalance, opts.currentCommit, opts.rebuyAmount);
 }
 
@@ -1301,6 +1348,13 @@ export interface SitRequest {
   tableHostId: string;
   bb: number;
   /**
+   * The buy-in unit of a fixed-limit cash table (`limitBuyInUnit(table)`,
+   * HorseBehavior), or null / omitted for every other game. The licence is
+   * twenty buy-ins OF THE GAME: a limit game's buy-in is its own configured
+   * minimum, not 100 big blinds (owner 2026-11-29).
+   */
+  limitBuyInUnit?: number | null;
+  /**
    * The wallet's balance, or NULL when it could not be read.
    *
    * NULL IS NOT ZERO (2026-09-11). HorseSitVerdict fed this gate
@@ -1369,7 +1423,7 @@ export function evaluateSit(r: SitRequest): SitRejection {
      refuses a seat the wallet cannot cover, so an unread roll is safe for the
      wallet; what it must not do is refuse on a number nobody measured. */
   if (r.available === null) return 'ok';
-  if (!isLicensed(r.available, r.bb)) return 'brm';
+  if (!isLicensed(r.available, r.bb, r.limitBuyInUnit)) return 'brm';
   if (!commitAllows(r.sessionStartBalance ?? r.available, r.currentCommit, r.buyIn)) return 'brm';
   return 'ok';
 }
@@ -1385,9 +1439,10 @@ export function evaluateSit(r: SitRequest): SitRejection {
 export function pickWallet(
   candidates: Array<{ clubId: string; available: number; liveSeats: number }>,
   bb: number,
-  horseId: string
+  horseId: string,
+  limitUnit?: number | null
 ): string | null {
-  const legal = candidates.filter((c) => isLicensed(c.available, bb));
+  const legal = candidates.filter((c) => isLicensed(c.available, bb, limitUnit));
   if (legal.length === 0) return null;
   legal.sort(
     (a, b) =>
@@ -1472,20 +1527,21 @@ export interface LimitPlan {
 }
 
 /**
- * Keeps a handful of limit tables lit. Same <= 1/2 ceiling as the exotics
- * (flo8 is Omaha 8), same fewest-seated-first trim, but its own cap and a
- * FLOOR: if a limit variant has no legal table and there are horses to seat,
- * one is opened. "Available" has to mean a player can actually find one.
+ * Keeps a handful of limit tables lit. Same fewest-seated-first trim as the
+ * exotics, but its own cap and a FLOOR: if a limit variant has no table and
+ * there are horses to seat, one is opened. "Available" has to mean a player
+ * can actually find one.
+ *
+ * NO STAKE CEILING (owner 2026-11-29: "HORSES ARE ALLOWED TO PLAY ANY LIMIT
+ * GAME, REGUARDLESS OF THE '1/2 LIMIT' LAW. THAT SHOULD NEVER APPLY TO LIMIT
+ * GAMES"). This used to put every limit table above 1/2 on the close list,
+ * "the same <= 1/2 ceiling as the exotics". A limit table is never closed
+ * for its blinds; only the count cap below can list one, and the planner is
+ * handed fleet tables only (a must-move game's tables never reach it).
  */
 export function planLimitGames(tables: ExoticTable[], taggedLegalHorses: number): LimitPlan {
   const close: string[] = [];
-  const legal = tables.filter((t) => {
-    if (t.bb > EXOTIC_MAX_BB) {
-      close.push(t.tableId);
-      return false;
-    }
-    return true;
-  });
+  const legal = [...tables];
 
   legal.sort((a, b) => a.seated - b.seated || a.tableId.localeCompare(b.tableId));
   while (legal.length > LIMIT_MAX_TABLES_PER_VARIANT) {

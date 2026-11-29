@@ -1,0 +1,3 @@
+# server/src/services/horsesPlayAnyLimitGame.law.test.ts
+
+Owner November 29, 2026: Horses may play any fixed-limit cash game, and the 1/2 stake ceiling never applies to a limit game. The limit planner closes no limit table for its blinds and raises no alert for one; a limit game is licensed (20 buy-ins) and held to the temperament bar (12 / 25 / 40 buy-ins) in its own buy-in, the configured minimum of the table, and a Horse brings that amount where the table sets no maximum. The non-limit exotic variants keep the 1/2 ceiling, and no-limit, pot-limit, 1/2 tables, tournaments and Sit & Go are priced exactly as before.

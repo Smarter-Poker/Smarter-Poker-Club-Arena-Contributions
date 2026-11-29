@@ -65,6 +65,7 @@ import {
 } from './HorseGameWaitlistYield.js';
 import {
   cashTableFill,
+  horseCashMaximum,
   isNightParkedTable,
   isRetiringTable,
   pruneSeatChangeMemo,
@@ -1695,7 +1696,14 @@ export class HorseSessionRotator {
       // whatever the table said: a 0.50 game with a 200 minimum priced its
       // reload, its swing and its session verdict off 50.
       const tableMin = Number(t?.min_buy_in) > 0 ? Number(t.min_buy_in) : bb * 40;
-      const tableMax = Number(t?.max_buy_in) > 0 ? Number(t.max_buy_in) : bb * 200;
+      /* A limit table with no configured maximum tops up to its own buy-in
+         unit, not to a no-limit 200 big blinds (owner 2026-11-29). The unit
+         is that table's configured minimum, so the reference below, which is
+         clamped between the two, is the unit as well. */
+      const tableMax = horseCashMaximum(
+        t,
+        Number(t?.max_buy_in) > 0 ? Number(t.max_buy_in) : bb * 200
+      );
       const buyIn = referenceBuyIn(bb, tableMin, tableMax);
       for (const seat of tableSeats) {
         if (!this.lifecycleIsCurrent(generation)) return;
@@ -1895,7 +1903,10 @@ export class HorseSessionRotator {
 
       const bb = Number(tableRow?.big_blind) || 2;
       const tableMin = Number(tableRow?.min_buy_in) > 0 ? Number(tableRow.min_buy_in) : bb * 40;
-      const tableMax = Number(tableRow?.max_buy_in) > 0 ? Number(tableRow.max_buy_in) : bb * 200;
+      const tableMax = horseCashMaximum(
+        tableRow,
+        Number(tableRow?.max_buy_in) > 0 ? Number(tableRow.max_buy_in) : bb * 200
+      );
       const buyIn = referenceBuyIn(bb, tableMin, tableMax);
 
       /* Who may be asked to leave this table at all: a horse, not already on
