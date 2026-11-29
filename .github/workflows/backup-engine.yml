@@ -1474,7 +1474,7 @@ jobs:
           scp -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "$RUNNER_TEMP/bundle.tgz" "root@$STANDBY_HOST:/var/lib/club-arena-standby/bundle.tgz"
           ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" 'set -e; cd /var/lib/club-arena-standby; rm -rf seed; tar -xzf bundle.tgz;
             git -C /opt/club-arena fetch -q origin; git -C /opt/club-arena show origin/main:server/standby/standby-engine.sh > /usr/local/sbin/standby-engine; chmod +x /usr/local/sbin/standby-engine; mkdir -p /usr/local/share/club-arena-standby; git -C /opt/club-arena show origin/main:server/standby/schema-evidence.py > /usr/local/share/club-arena-standby/schema-evidence.py; git -C /opt/club-arena show origin/main:server/standby/standby-owners.sql > /usr/local/share/club-arena-standby/owners.sql; git -C /opt/club-arena show origin/main:server/standby/standby-placeholders.sql > /usr/local/share/club-arena-standby/placeholders.sql && git -C /opt/club-arena show origin/main:server/standby/standby-trials.sh > /usr/local/share/club-arena-standby/standby-trials.sh && git -C /opt/club-arena show origin/main:server/standby/qualify-tournament-freeze-fixes.py > /usr/local/share/club-arena-standby/qualify-tournament-freeze-fixes.py;
-            standby-engine restore schema.dump; standby-engine seed seed'
+            BACKUP_COW_SNAPSHOT=1 standby-engine restore schema.dump; BACKUP_COW_SNAPSHOT=1 standby-engine seed seed'
 
       # A BOOKING MADE WHILE THIS RUN WAITED STILL GOES FIRST (2026-11-21).
       # The plan step asks backup-candidate-priority.py once, at plan time.
@@ -1629,6 +1629,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/read-engine-prequalification.py
             scripts/release/step-down-past-held-migration.py
+            scripts/release/draft-revert-bad-commit.py
             server/scripts
             server/standby/schema-evidence.py
           sparse-checkout-cone-mode: false
@@ -1644,11 +1645,65 @@ jobs:
           git merge-base --is-ancestor "$SHA" "$CONTROL_SHA"
           python3 -B server/scripts/engine-release-activation-floor.py daily-compatibility \
             --repo . --target "$SHA" --control "$CONTROL_SHA" --deadline 0 > compatibility.json
+      - name: Resolve pre-staged GHCR image digest for candidate
+        id: prestaged
+        if: needs.refresh.result == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.refresh.outputs.sha || needs.plan.outputs.sha }}
+          CONTROL_SHA: ${{ needs.refresh.outputs.control_sha || needs.plan.outputs.control_sha }}
+        run: |
+          set -uo pipefail
+          PRESTAGED_IMAGE_REF=''
+          if [[ "${SHA:-}" =~ ^[0-9a-f]{40}$ ]] && [[ "${CONTROL_SHA:-}" =~ ^[0-9a-f]{40}$ ]] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+            pq_json=$(python3 -B scripts/ci/read-engine-prequalification.py \
+              --repo "$GITHUB_REPOSITORY" --target "$SHA" --control "$CONTROL_SHA" \
+              --cutoff "$(date +%s)" 2>/dev/null) || pq_json=''
+            if [ -n "$pq_json" ]; then
+              PRESTAGED_IMAGE_REF=$(PQ_JSON="$pq_json" SHA="$SHA" REPO="$GITHUB_REPOSITORY" python3 -B - <<'PY' 2>/dev/null || echo ''
+          import json, os, re
+          REF_RE = re.compile(r"^ghcr\.io/[a-zA-Z0-9._/-]+@sha256:[0-9a-f]{64}$")
+          DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+          sha = os.environ["SHA"]
+          owner = os.environ["REPO"].split("/", 1)[0].lower()
+          data = json.loads(os.environ["PQ_JSON"])
+          if not isinstance(data, dict) or data.get("targetSha") != sha:
+              raise SystemExit(0)
+          ref = ""
+          for key in ("prestagedImageRef", "ghcrImageRef", "imageRef"):
+              val = data.get(key)
+              if isinstance(val, str) and REF_RE.fullmatch(val):
+                  ref = val
+                  break
+          if not ref:
+              for key in ("ghcrImageDigest", "imageDigest", "imageId"):
+                  val = data.get(key)
+                  if isinstance(val, str) and DIGEST_RE.fullmatch(val):
+                      cand = f"ghcr.io/{owner}/club-arena-engine@{val}"
+                      if REF_RE.fullmatch(cand):
+                          ref = cand
+                          break
+          if ref:
+              print(ref)
+          PY
+              )
+            fi
+          fi
+          [[ "$PRESTAGED_IMAGE_REF" =~ ^ghcr\.io/[a-zA-Z0-9._/-]+@sha256:[0-9a-f]{64}$ ]] || PRESTAGED_IMAGE_REF=''
+          echo "ref=$PRESTAGED_IMAGE_REF" >> "$GITHUB_OUTPUT"
+          if [ -n "$PRESTAGED_IMAGE_REF" ]; then
+            echo "Pre-staged GHCR image ref resolved for $SHA: $PRESTAGED_IMAGE_REF"
+          else
+            echo "No pre-staged GHCR image ref available for $SHA; standby-engine will use local BuildKit build."
+          fi
       - name: Build, boot, crash, soak and judge on the Backup Engine
         id: certify
         env:
           SSH_KEY: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
           SHA: ${{ needs.refresh.outputs.sha || needs.plan.outputs.sha }}
+          PRESTAGED_IMAGE_REF: ${{ steps.prestaged.outputs.ref }}
           REFRESH_RESULT: ${{ needs.refresh.result }}
           EVENT: ${{ github.event_name }}
           FREEZE_BASELINE: ${{ needs.plan.outputs.freeze_baseline }}
@@ -1774,9 +1829,10 @@ jobs:
           if [ -n "$BACKUP_FALLBACK_SHA" ]; then
             echo "3rd-SHA fallback pin: keeping certified ancestor $BACKUP_FALLBACK_SHA during Backup disk reclaim."
           fi
+          [[ "${PRESTAGED_IMAGE_REF:-}" =~ ^ghcr\.io/[a-zA-Z0-9._/-]+@sha256:[0-9a-f]{64}$ ]] || PRESTAGED_IMAGE_REF=''
           : > certificate.out
           ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 "root@$STANDBY_HOST" \
-            "git -C /opt/club-arena fetch -q origin && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-engine.sh > /usr/local/sbin/standby-engine && chmod +x /usr/local/sbin/standby-engine && mkdir -p /usr/local/share/club-arena-standby && git -C /opt/club-arena show $CONTROL_SHA:server/standby/schema-evidence.py > /usr/local/share/club-arena-standby/schema-evidence.py && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-owners.sql > /usr/local/share/club-arena-standby/owners.sql && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-placeholders.sql > /usr/local/share/club-arena-standby/placeholders.sql && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-trials.sh > /usr/local/share/club-arena-standby/standby-trials.sh && git -C /opt/club-arena show $CONTROL_SHA:server/standby/qualify-tournament-freeze-fixes.py > /usr/local/share/club-arena-standby/qualify-tournament-freeze-fixes.py && git -C /opt/club-arena show $CONTROL_SHA:server/standby/player-reconnect.mjs > /usr/local/share/club-arena-standby/player-reconnect.mjs && BACKUP_FALLBACK_SHA='${BACKUP_FALLBACK_SHA:-}' standby-engine certify $SHA 900" \
+            "git -C /opt/club-arena fetch -q origin && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-engine.sh > /usr/local/sbin/standby-engine && chmod +x /usr/local/sbin/standby-engine && mkdir -p /usr/local/share/club-arena-standby && git -C /opt/club-arena show $CONTROL_SHA:server/standby/schema-evidence.py > /usr/local/share/club-arena-standby/schema-evidence.py && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-owners.sql > /usr/local/share/club-arena-standby/owners.sql && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-placeholders.sql > /usr/local/share/club-arena-standby/placeholders.sql && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-trials.sh > /usr/local/share/club-arena-standby/standby-trials.sh && git -C /opt/club-arena show $CONTROL_SHA:server/standby/qualify-tournament-freeze-fixes.py > /usr/local/share/club-arena-standby/qualify-tournament-freeze-fixes.py && git -C /opt/club-arena show $CONTROL_SHA:server/standby/player-reconnect.mjs > /usr/local/share/club-arena-standby/player-reconnect.mjs && BACKUP_FALLBACK_SHA='${BACKUP_FALLBACK_SHA:-}' PRESTAGED_IMAGE_REF='${PRESTAGED_IMAGE_REF:-}' BACKUP_COW_SNAPSHOT=1 standby-engine certify $SHA 900" \
             > certificate.out 2>&1 &
           ssh_pid=$!
           yielded=0
@@ -1938,6 +1994,7 @@ jobs:
           if-no-files-found: error
       - name: Publish the verdict on the exact commit
         if: always()
+        id: verdict
         env:
           {
             GH_TOKEN: '${{ github.token }}',
@@ -2015,7 +2072,53 @@ jobs:
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
           fi
           echo "$state: $desc"
+          echo "state=$state" >> "${GITHUB_OUTPUT:-/dev/null}"
           [ "$state" = success ]
+      - name: Triage culprit commit on consecutive deterministic failure (read-only)
+        id: revert_triage
+        if: always() && steps.verdict.outputs.state == 'failure' && steps.certify.outputs.yielded != '1' && needs.refresh.outputs.deferred != '1'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.refresh.outputs.sha || needs.plan.outputs.sha }}
+        run: |
+          set -uo pipefail
+          [[ "${SHA:-}" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          triage_md=$(mktemp)
+          trap 'rm -f "$triage_md"' EXIT
+          serving_sha=$(curl -fsS --max-time 10 -H 'Cache-Control: no-cache' https://engine.smarter.poker/health 2>/dev/null \
+            | python3 -c 'import json,sys; s=json.load(sys.stdin).get("releaseSha") or ""; print(s)' 2>/dev/null) || serving_sha=''
+          [[ "$serving_sha" =~ ^[0-9a-f]{40}$ ]] || serving_sha=''
+          args=(
+            --sha "$SHA"
+            --repo "${GITHUB_REPOSITORY:-}"
+            --repo-root .
+            --base-ref origin/main
+            --min-failures 2
+            --dry-run
+            --write-pr-body "$triage_md"
+          )
+          if [ -n "$serving_sha" ]; then
+            args+=(--serving "$serving_sha")
+          fi
+          if [ -s certificate.out ]; then
+            args+=(--failure-log-file certificate.out)
+          fi
+          if python3 -B scripts/release/draft-revert-bad-commit.py "${args[@]}" >/dev/null 2>&1 && [ -s "$triage_md" ]; then
+            {
+              echo ""
+              echo "---"
+              echo "### Automatic Read-Only Culprit Revert Triage (Consecutive Failure)"
+              echo ""
+              head -c 16000 "$triage_md"
+              echo ""
+            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            echo "Culprit revert triage appended to step summary for $SHA."
+          else
+            echo "No multi-failure culprit revert plan emitted for $SHA (fewer than 2 confirmed failures or unreadable)."
+          fi
+          exit 0
       - name: Release exclusive Backup host turn
         if: always()
         env:
