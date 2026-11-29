@@ -6,6 +6,7 @@ import { BaseSequencer, type WorkspaceSpec } from 'vitest/node';
 
 import {
   assignMeasuredShards,
+  longestFirst,
   parseMeasuredDurations,
   preloadFor,
 } from './src/testing/measuredShards';
@@ -16,28 +17,46 @@ import { TEST_TIMEOUT_MS } from './src/testing/waitBudget';
 // has the measurement). An unreadable table keeps Vitest's own split: all eight
 // jobs of a run read the same commit, so they still agree with each other.
 class MeasuredShardSequencer extends BaseSequencer {
-  async shard(files: WorkspaceSpec[]): Promise<WorkspaceSpec[]> {
-    const { root, shard } = this.ctx.config;
-    let durations: ReturnType<typeof parseMeasuredDurations> = null;
-    let table = '';
+  private table(): { text: string; durations: ReturnType<typeof parseMeasuredDurations> } {
     try {
-      table = readFileSync(
+      const text = readFileSync(
         new URL('./src/testing/measuredTestDurations.json', import.meta.url),
         'utf8'
       );
-      durations = parseMeasuredDurations(table);
+      return { text, durations: parseMeasuredDurations(text) };
     } catch {
-      durations = null;
+      return { text: '', durations: null };
     }
+  }
+
+  private path(spec: WorkspaceSpec): string {
+    return relative(this.ctx.config.root, spec.moduleId).split(sep).join('/');
+  }
+
+  async shard(files: WorkspaceSpec[]): Promise<WorkspaceSpec[]> {
+    const { shard } = this.ctx.config;
+    const { text, durations } = this.table();
     if (!shard || durations === null) return super.shard(files);
-    const path = (spec: WorkspaceSpec) => relative(root, spec.moduleId).split(sep).join('/');
     const assigned = assignMeasuredShards(
-      files.map(path),
+      files.map((spec) => this.path(spec)),
       shard.count,
       durations,
-      preloadFor(table, process.env)
+      preloadFor(text, process.env)
     );
-    return files.filter((spec) => assigned.get(path(spec)) === shard.index);
+    return files.filter((spec) => assigned.get(this.path(spec)) === shard.index);
+  }
+
+  // The longest files start first: a run cannot end before its longest file
+  // does (src/testing/measuredShards.ts, longestFirst).
+  async sort(files: WorkspaceSpec[]): Promise<WorkspaceSpec[]> {
+    const { durations } = this.table();
+    if (durations === null) return super.sort(files);
+    const byPath = new Map<string, WorkspaceSpec[]>();
+    for (const spec of files) {
+      const path = this.path(spec);
+      byPath.set(path, [...(byPath.get(path) ?? []), spec]);
+    }
+    return longestFirst([...byPath.keys()], durations).flatMap((path) => byPath.get(path)!);
   }
 }
 

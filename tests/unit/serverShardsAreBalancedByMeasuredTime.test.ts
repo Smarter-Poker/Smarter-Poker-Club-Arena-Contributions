@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   assignMeasuredShards,
+  longestFirst,
   parseMeasuredDurations,
   preloadFor,
   PER_FILE_OVERHEAD_MS,
@@ -142,7 +143,25 @@ describe('the server shards are balanced by measured time', () => {
     expect(config).toContain('sequence: { sequencer: MeasuredShardSequencer }');
     expect(config).toContain('class MeasuredShardSequencer extends BaseSequencer');
     expect(config).toContain('if (!shard || durations === null) return super.shard(files);');
-    expect(config).toContain('preloadFor(table, process.env)');
+    expect(config).toContain('preloadFor(text, process.env)');
+    expect(config).toContain('if (durations === null) return super.sort(files);');
+  });
+
+  it('the longest files start first, and no file is lost or repeated by the ordering', () => {
+    // Run 46313725868: a 445-second file started near the end and its shard took 1,169 s.
+    const ordered = longestFirst(files, durations);
+    expect([...ordered].sort()).toEqual(files);
+    for (let i = 1; i < ordered.length; i++)
+      expect(weight(ordered[i - 1])).toBeGreaterThanOrEqual(weight(ordered[i]));
+    const slowest = Object.entries(durations).sort((a, b) => b[1] - a[1])[0][0];
+    if (files.includes(slowest)) expect(ordered[0]).toBe(slowest);
+    expect(longestFirst([...files].reverse(), durations)).toEqual(ordered);
+    // Within every shard too: the first file a shard starts is its longest.
+    const assigned = assignMeasuredShards(files, 8, durations);
+    for (let shard = 1; shard <= 8; shard++) {
+      const mine = ordered.filter((f) => assigned.get(f) === shard);
+      expect(weight(mine[0])).toBe(Math.max(...mine.map(weight)));
+    }
   });
 
   it('the refresh reads the line Vitest prints and keeps the median of slow files', () => {

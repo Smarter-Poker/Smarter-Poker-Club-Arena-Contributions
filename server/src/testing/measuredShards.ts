@@ -100,6 +100,26 @@ export function assignMeasuredShards(
   return assigned;
 }
 
+/**
+ * THE LONGEST FILES START FIRST (2026-11-29, the first balanced run).
+ *
+ * Prequalification run 46313725868 was the first with balanced shards. Seven
+ * shards finished in 555 to 931 seconds; shard 1 took 1,169. Its work was not
+ * larger. One file in it runs a single 445-second test
+ * (HorseV54RiverBluffPlo6Evaluation.test.ts), Vitest starts files in order of
+ * file size when it has no cache, and that file was started near the end: the
+ * shard waited 445 seconds for it after everything else was done.
+ *
+ * A shard cannot finish before its longest file does, so that file must be
+ * the first to start. This orders a run's files by measured duration, longest
+ * first. Unmeasured files keep a stable order after the measured ones.
+ */
+export function longestFirst(paths: readonly string[], durations: MeasuredDurations): string[] {
+  return [...paths].sort(
+    (a, b) => weight(b, durations) - weight(a, durations) || (a < b ? -1 : a > b ? 1 : 0)
+  );
+}
+
 /** The table as read from disk, or null when it is not a usable table (the caller then keeps Vitest's own split). */
 export function parseMeasuredDurations(text: string): MeasuredDurations | null {
   let parsed: unknown;
