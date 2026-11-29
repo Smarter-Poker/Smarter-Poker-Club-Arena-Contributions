@@ -152,8 +152,28 @@ log_restore_missing_role() {
 cmd_restore() {
   local dump="$1"; [ -s "$dump" ] || die "missing dump $dump"
   assert_isolated || return 1
+  if [ "${BACKUP_COW_SNAPSHOT:-0}" = 1 ] && [ "${_STANDBY_IN_SNAPSHOT_FALLBACK:-0}" != 1 ]; then
+    local snap_dir="${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}"
+    if validate_copy_snapshot "$snap_dir" "$dump" >/dev/null 2>&1; then
+      log "restore: matching CoW snapshot found at $snap_dir; attempting fast CoW restore"
+      if _STANDBY_IN_SNAPSHOT_FALLBACK=1 cmd_restore_snapshot "$dump" "" "$snap_dir"; then
+        python3 - "$STATE_DIR/database.json" "$STATE_DIR/.restored-from-snapshot" <<'PY_SNAP_MARK'
+import json, os, sys
+db = json.load(open(sys.argv[1]))
+marker = {'dumpSha256': db.get('dumpSha256'), 'schemaEvidenceSha256': db.get('schemaEvidenceSha256')}
+with open(sys.argv[2] + '.new', 'w') as out:
+    json.dump(marker, out)
+os.replace(sys.argv[2] + '.new', sys.argv[2])
+PY_SNAP_MARK
+        return 0
+      fi
+      log "restore: CoW snapshot restore failed; falling back to full pg_restore"
+    else
+      log "restore: no matching CoW snapshot at $snap_dir; running full pg_restore"
+    fi
+  fi
   stop_for_restore || return 1
-  rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json" || return 1
+  rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json" "$STATE_DIR/.restored-from-snapshot" || return 1
   python3 -B "$SCHEMA_EVIDENCE_TOOL" verify-dump "$STATE_DIR/schema-evidence.json" "$dump" >/dev/null || return 1
   log "restore: dropping app schemas and loading $(basename "$dump")"
   # Database-level event triggers depend on public functions; drop them first.
@@ -231,6 +251,25 @@ cmd_restore() {
 cmd_seed() {
   local dir="$1"; [ -f "$dir/manifest.json" ] || die "missing seed bundle $dir"
   assert_isolated || return 1
+  if [ "${BACKUP_COW_SNAPSHOT:-0}" = 1 ] && [ -f "$STATE_DIR/.restored-from-snapshot" ] && [ -f "$STATE_DIR/seed.json" ] && [ -f "$STATE_DIR/database.json" ]; then
+    if assert_valid_copy >/dev/null 2>&1 && python3 - "$STATE_DIR/.restored-from-snapshot" "$STATE_DIR/database.json" <<'PY_SNAP_CHECK'
+import json, sys
+marker = json.load(open(sys.argv[1]))
+db = json.load(open(sys.argv[2]))
+assert isinstance(marker.get('dumpSha256'), str) and len(marker['dumpSha256']) == 64
+assert isinstance(marker.get('schemaEvidenceSha256'), str) and len(marker['schemaEvidenceSha256']) == 64
+assert marker['dumpSha256'] == db.get('dumpSha256')
+assert marker['schemaEvidenceSha256'] == db.get('schemaEvidenceSha256')
+PY_SNAP_CHECK
+    then
+      rm -f "$STATE_DIR/.restored-from-snapshot"
+      log "seed: copy already restored and validated from CoW snapshot; skipping redundant seed"
+      cat "$STATE_DIR/seed.json"
+      return 0
+    fi
+    rm -f "$STATE_DIR/.restored-from-snapshot"
+  fi
+  rm -f "$STATE_DIR/.restored-from-snapshot"
   log "seed: loading $(python3 -c "import json;print(len(json.load(open('$dir/manifest.json'))['copied']))" ) tables (horse accounts and platform structure only)"
   assert_restore_quiet || return 1
   rm -f "$STATE_DIR/seed.json" || return 1
@@ -341,6 +380,16 @@ PY_VALID
   [ "$?" = 0 ] || return 1
   printf '{"cashClusterParentsValidated":true,"authFixtureVersion":2,"seededAt":"%s","tablesLoaded":%s,"tablesFailed":%s,"cashTables":%s,"horses":%s,"seatedHorses":%s}\n' \
     "$(date -u +%FT%TZ)" "$loaded" "$failed" "$tables" "$horses" "$seats" | tee "$STATE_DIR/seed.json"
+  if [ "${BACKUP_COW_SNAPSHOT:-0}" = 1 ]; then
+    if ! cmd_snapshot_copy "${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}" >/dev/null; then
+      log "seed: WARNING best-effort CoW snapshot capture failed (continuing with validated copy)"
+    fi
+  fi
+}
+
+cmd_refresh() {
+  local dump="$1" seed_dir="$2"
+  cmd_restore "$dump" && cmd_seed "$seed_dir"
 }
 
 # Opt-in Copy-on-Write (CoW) local snapshot & fast-reset helpers (2026-11-28).
@@ -561,7 +610,7 @@ cmd_restore_snapshot() {
     local why="$1"
     log "snapshot: $why; falling back to full restore + seed"
     if [ -n "$dump" ] && [ -s "$dump" ] && [ -n "$seed_dir" ] && [ -f "$seed_dir/manifest.json" ]; then
-      cmd_restore "$dump" && cmd_seed "$seed_dir"
+      _STANDBY_IN_SNAPSHOT_FALLBACK=1 cmd_restore "$dump" && cmd_seed "$seed_dir"
       return $?
     fi
     return 1
@@ -635,6 +684,29 @@ PY_SNAP_DONE
 cmd_build() {
   local sha="$1"; valid_sha "$sha"
   if docker image inspect "$IMAGE_REPO:$sha" >/dev/null 2>&1; then echo "$IMAGE_REPO:$sha"; return; fi
+  local prestaged_ref="${PRESTAGED_IMAGE_REF:-}"
+  if [ -z "$prestaged_ref" ] && [ -n "${PRESTAGED_IMAGE_DIGEST:-}" ]; then
+    prestaged_ref="${PRESTAGED_IMAGE_REPO:-ghcr.io/smarter-software-piq/club-arena-engine}@${PRESTAGED_IMAGE_DIGEST}"
+  fi
+  if [ -n "$prestaged_ref" ]; then
+    if [[ ! "$prestaged_ref" =~ ^ghcr\.io/[a-zA-Z0-9._/-]+(:[a-zA-Z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]] || [[ "$prestaged_ref" == *".."* ]]; then
+      log "prestaged pull fallback: invalid ref format ($prestaged_ref)"
+    elif ! docker pull "$prestaged_ref" >> "$LOG_DIR/build-$sha.log" 2>&1; then
+      log "prestaged pull fallback: docker pull failed for $prestaged_ref"
+    else
+      local pulled_rev
+      pulled_rev=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$prestaged_ref" 2>/dev/null || true)
+      if [ "$pulled_rev" != "$sha" ]; then
+        log "prestaged pull fallback: revision label mismatch (expected=$sha actual=${pulled_rev:-missing}) for $prestaged_ref"
+      elif ! docker tag "$prestaged_ref" "$IMAGE_REPO:$sha" >> "$LOG_DIR/build-$sha.log" 2>&1; then
+        log "prestaged pull fallback: docker tag failed for $prestaged_ref -> $IMAGE_REPO:$sha"
+      else
+        log "build: reused prestaged image $prestaged_ref as $IMAGE_REPO:$sha (revision=$sha)"
+        echo "$IMAGE_REPO:$sha"
+        return 0
+      fi
+    fi
+  fi
   git -C "$REPO_DIR" fetch -q origin || return 1
   git -C "$REPO_DIR" cat-file -e "$sha^{commit}" || die "unknown commit $sha"
   local ctx; ctx=$(mktemp -d /tmp/standby-ctx.XXXXXX) || return 1
@@ -2023,6 +2095,7 @@ mkdir -p "$CERT_DIR" "$LOG_DIR" "$STATE_DIR/engine-alerts" "$STATE_DIR/horse-jou
 case "${1:-}" in
   restore) cmd_restore "${2:?dump}" ;;
   seed)    cmd_seed "${2:?seed_dir}" ;;
+  refresh) cmd_refresh "${2:?dump}" "${3:?seed_dir}" ;;
   snapshot-copy) cmd_snapshot_copy "${2:-}" ;;
   restore-snapshot) cmd_restore_snapshot "${2:-}" "${3:-}" "${4:-}" ;;
   build)   cmd_build "${2:?sha}" ;;

@@ -25,6 +25,7 @@ import { supabaseServerHeaders } from '../../scripts/ci/supabase-auth-headers.mj
 import { assertClubArenaRepository } from '../../scripts/ci/repository-identity.mjs';
 import { promoDigestLines } from './promo-digest.mjs';
 import { digestRecipients } from './estate-digest-recipients.mjs';
+import { readCutoverReadinessLine } from './cutover-readiness-digest.mjs';
 
 const REPO = process.env.REPO || 'Smarter-Poker/Smarter-Poker-Club-Arena';
 const WH_REPO = process.env.WH_REPO || 'Smarter-Poker/Smarter-Poker-World-Hub';
@@ -111,6 +112,9 @@ await tryStep('publish', async () => {
         : `Production serves ${live}; main is ${tip}; ancestry unreadable - if this persists, check production-integrity audit issues.`
     );
   }
+});
+await tryStep('cutover readiness', async () => {
+  item(readCutoverReadinessLine({ repo: REPO, env: process.env }));
 });
 
 // ── 2. Merge + Actions volume (the cost proxy) ─────────────────────────────

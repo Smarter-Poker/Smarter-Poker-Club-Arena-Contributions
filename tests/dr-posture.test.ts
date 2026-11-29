@@ -1732,4 +1732,236 @@ describe('CoW snapshot/restore helper binds schema evidence and falls back fail-
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout.trim()).toBe('rc=1 preserved=pg-v1');
   });
+
+  it('BACKUP_COW_SNAPSHOT=1 auto-captures best-effort on cmd_seed, fast-restores matching dumpSha on cmd_restore, and falls back on mismatch or boot error', () => {
+    const result = standbyShell(
+      `
+      assert_isolated() { return 0; }
+      assert_restore_quiet() { return 0; }
+      verify_schema_evidence() { return 0; }
+      log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+      mkdir -p "$STATE_DIR/pgdata" "$STATE_DIR/seed"
+      printf 'pg-v1-seeded' > "$STATE_DIR/pgdata/PG_VERSION"
+      printf '{"copied":[]}' > "$STATE_DIR/seed/manifest.json"
+      PGDATA_HOST_DIR="$STATE_DIR/pgdata"
+      SNAPSHOT_DIR="$STATE_DIR/snap"
+      docker() {
+        case "$1" in
+          ps) echo '' ;;
+          inspect) echo false ;;
+          exec|cp|restart|stop|start) return 0 ;;
+        esac
+        return 0
+      }
+      psql_db() { echo 1; return 0; }
+      # 1) Create a validated snapshot first (simulating end of full restore+seed).
+      cmd_snapshot_copy "$SNAPSHOT_DIR" >/dev/null
+      printf 'mutated-before-restore' > "$STATE_DIR/pgdata/PG_VERSION"
+
+      # 2) cmd_restore with BACKUP_COW_SNAPSHOT=1 and matching dump+schema-evidence MUST take CoW fast path!
+      BACKUP_COW_SNAPSHOT=1 cmd_restore "$STATE_DIR/schema.dump" > "$STATE_DIR/restore1.json"
+      echo "RESTORE1_PGDATA=$(cat "$STATE_DIR/pgdata/PG_VERSION")"
+      echo "RESTORE1_JSON=$(cat "$STATE_DIR/restore1.json")"
+
+      # 3) Subsequent cmd_seed with BACKUP_COW_SNAPSHOT=1 skips redundant seed because CoW snapshot already validated it!
+      BACKUP_COW_SNAPSHOT=1 cmd_seed "$STATE_DIR/seed" > "$STATE_DIR/seed1.json"
+      echo "SEED1_SKIPPED=$(grep -c 'skipping redundant seed' "$STATE_DIR/log" || true)"
+
+      # 4) Mismatched dumpSha256 falls back to full pg_restore path (verify-dump fails fast on dummy schema-evidence tool -> proves full path entered!).
+      printf 'different-dump-content' > "$STATE_DIR/other.dump"
+      python3() {
+        if [[ "$*" == *"verify-dump"* ]]; then
+          echo "ENTERED_FULL_PG_RESTORE_ON_MISMATCH" >> "$STATE_DIR/fallback-hit"
+          return 1
+        fi
+        command python3 "$@"
+      }
+      rc_mismatch=0
+      BACKUP_COW_SNAPSHOT=1 cmd_restore "$STATE_DIR/other.dump" >/dev/null || rc_mismatch=$?
+      echo "MISMATCH_RC=$rc_mismatch"
+      cat "$STATE_DIR/fallback-hit" 2>/dev/null || true
+    `,
+      snapshotValidCopy
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('RESTORE1_PGDATA=pg-v1-seeded');
+    expect(result.stdout).toContain('"restoredFromSnapshot": true');
+    expect(result.stdout).toContain('SEED1_SKIPPED=1');
+    expect(result.stdout).toContain('ENTERED_FULL_PG_RESTORE_ON_MISMATCH');
+  });
+
+  it('BACKUP_COW_SNAPSHOT=1 auto-captures snapshot best-effort at end of cmd_seed without failing cmd_seed if capture errors', () => {
+    const result = standbyShell(
+      `
+      assert_isolated() { return 0; }
+      assert_restore_quiet() { return 0; }
+      verify_schema_evidence() { return 0; }
+      log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+      mkdir -p "$STATE_DIR/seed"
+      printf '{"copied":[]}' > "$STATE_DIR/seed/manifest.json"
+      printf 'id\\n' > "$STATE_DIR/seed/auth.users.csv"
+      printf 'id\\n' > "$STATE_DIR/seed/public.clubs.csv"
+      docker() { return 0; }
+      psql_db() { echo 1; return 0; }
+      cmd_snapshot_copy() { echo "CALLED_SNAP_COPY:$1" >> "$STATE_DIR/snap-calls"; return 1; }
+      BACKUP_COW_SNAPSHOT=1 SNAPSHOT_DIR="$STATE_DIR/snap" cmd_seed "$STATE_DIR/seed" > "$STATE_DIR/seed-out.json"
+      echo "SEED_RC=$?"
+      cat "$STATE_DIR/snap-calls"
+      grep -o 'WARNING best-effort CoW snapshot capture failed' "$STATE_DIR/log"
+    `,
+      snapshotValidCopy
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('SEED_RC=0');
+    expect(result.stdout).toContain('CALLED_SNAP_COPY:');
+    expect(result.stdout).toContain('WARNING best-effort CoW snapshot capture failed');
+  });
+
+  it('cmd_restore with BACKUP_COW_SNAPSHOT=1 preserves #12380 old_pgdata recovery and falls back to full pg_restore when snapshot fails to boot', () => {
+    const result = standbyShell(
+      `
+      assert_isolated() { return 0; }
+      verify_schema_evidence() { return 0; }
+      log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+      mkdir -p "$STATE_DIR/pgdata" "$STATE_DIR/seed"
+      printf 'known-good-pg' > "$STATE_DIR/pgdata/PG_VERSION"
+      PGDATA_HOST_DIR="$STATE_DIR/pgdata"
+      SNAPSHOT_DIR="$STATE_DIR/snap"
+      echo 0 > "$STATE_DIR/start-count"
+      docker() {
+        case "$1" in
+          ps) echo '' ;;
+          inspect) echo false ;;
+          start)
+            local c; c=$(($(cat "$STATE_DIR/start-count") + 1)); echo "$c" > "$STATE_DIR/start-count"
+            if [ "$c" -eq 2 ]; then return 1; fi
+            ;;
+        esac
+        return 0
+      }
+      psql_db() { echo 1; return 0; }
+      cmd_snapshot_copy "$SNAPSHOT_DIR" >/dev/null
+      printf 'bad-snap-pg' > "$SNAPSHOT_DIR/pgdata/PG_VERSION"
+      printf 'known-good-pg' > "$STATE_DIR/pgdata/PG_VERSION"
+      # Intercept full pg_restore entry point after fallback to prove both old_pgdata recovery and full fallback entry.
+      python3() {
+        if [[ "$*" == *"verify-dump"* ]]; then
+          echo "FALLBACK_PGDATA=$(cat "$STATE_DIR/pgdata/PG_VERSION")" >> "$STATE_DIR/fallback-hit"
+          return 1
+        fi
+        command python3 "$@"
+      }
+      rc=0
+      BACKUP_COW_SNAPSHOT=1 cmd_restore "$STATE_DIR/schema.dump" || rc=$?
+      cat "$STATE_DIR/fallback-hit" 2>/dev/null || true
+      echo "FALLBACK_LOG=$(grep -c 'CoW snapshot restore failed; falling back to full pg_restore' "$STATE_DIR/log" || true)"
+    `,
+      snapshotValidCopy
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('FALLBACK_PGDATA=known-good-pg');
+    expect(result.stdout).toContain('FALLBACK_LOG=1');
+  });
+});
+
+describe('GHCR pre-staged image reuse in cmd_build with strict revision verification and fail-safe fallback', () => {
+  const sha = 'a'.repeat(40);
+  const validDigest = `sha256:${'b'.repeat(64)}`;
+  const validRef = `ghcr.io/smarter-software-piq/club-arena-engine@${validDigest}`;
+
+  it('reuses PRESTAGED_IMAGE_REF when ref format is valid and org.opencontainers.image.revision matches $sha exactly', () => {
+    const result = standbyShell(`
+      log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+      git() { echo "UNEXPECTED_GIT_CALL:$*" >&2; return 1; }
+      docker() {
+        case "$1:$2" in
+          image:inspect)
+            if [[ "$*" == *"org.opencontainers.image.revision"* ]]; then
+              echo "${sha}"
+              return 0
+            fi
+            return 1
+            ;;
+          pull:*)
+            echo "PULLED:$2" >> "$STATE_DIR/ops"
+            return 0
+            ;;
+          tag:*)
+            echo "TAGGED:$2->$3" >> "$STATE_DIR/ops"
+            return 0
+            ;;
+          build:*)
+            echo "UNEXPECTED_LOCAL_BUILD" >> "$STATE_DIR/ops"
+            return 1
+            ;;
+        esac
+        return 1
+      }
+      out=$(PRESTAGED_IMAGE_REF="${validRef}" cmd_build "${sha}")
+      echo "OUT=$out"
+      cat "$STATE_DIR/ops"
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(`OUT=club-arena-engine-standby:${sha}`);
+    expect(result.stdout).toContain(`PULLED:${validRef}`);
+    expect(result.stdout).toContain(`TAGGED:${validRef}->club-arena-engine-standby:${sha}`);
+    expect(result.stdout).not.toContain('UNEXPECTED_LOCAL_BUILD');
+  });
+
+  it.each([
+    ['invalid-registry', `docker.io/evil/engine@${validDigest}`, 'valid', true],
+    ['missing-digest', 'ghcr.io/smarter-software-piq/club-arena-engine:latest', 'valid', true],
+    ['path-traversal', `ghcr.io/smarter-software-piq/../engine@${validDigest}`, 'valid', true],
+    ['pull-failure', validRef, 'valid', false],
+    ['missing-label', validRef, '', true],
+    ['revision-mismatch', validRef, 'c'.repeat(40), true],
+  ])(
+    'falls back cleanly to local docker build on %s',
+    (_caseName, ref, labelValue, pullSucceeds) => {
+      const actualLabel = labelValue === 'valid' ? sha : labelValue;
+      const result = standbyShell(`
+        log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+        git() {
+          case "$3" in
+            fetch|cat-file) return 0 ;;
+            archive)
+              local tmp; tmp=$(mktemp -d "$STATE_DIR/arch.XXXXXX")
+              mkdir -p "$tmp/server"
+              tar -C "$tmp" -cf - server
+              rm -rf "$tmp"
+              return 0
+              ;;
+          esac
+          return 0
+        }
+        docker() {
+          case "$1:$2" in
+            image:inspect)
+              if [[ "$*" == *"org.opencontainers.image.revision"* ]]; then
+                printf '%s\\n' "${actualLabel}"
+                return 0
+              fi
+              return 1
+              ;;
+            pull:*)
+              ${pullSucceeds ? 'return 0' : 'return 1'}
+              ;;
+            build:*)
+              echo "LOCAL_BUILD_RAN" >> "$STATE_DIR/ops"
+              return 0
+              ;;
+          esac
+          return 1
+        }
+        out=$(PRESTAGED_IMAGE_REF="${ref}" cmd_build "${sha}")
+        echo "OUT=$out"
+        cat "$STATE_DIR/ops"
+        grep -o 'prestaged pull fallback:' "$STATE_DIR/log" | head -1
+      `);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain(`OUT=club-arena-engine-standby:${sha}`);
+      expect(result.stdout).toContain('LOCAL_BUILD_RAN');
+      expect(result.stdout).toContain('prestaged pull fallback:');
+    }
+  );
 });

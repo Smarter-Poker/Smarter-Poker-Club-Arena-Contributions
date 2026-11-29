@@ -271,6 +271,81 @@ class PostCutoverBaselineDiffTest(unittest.TestCase):
         self.assertEqual(el_reg["post"], 40.0)
         self.assertTrue(el_reg["regressed"])
 
+    def test_warmup_mode_defers_jit_and_deal_rate_but_enforces_hard_slos_and_rss(self):
+        pre = healthy_snapshot()
+        post_cold = healthy_snapshot(
+            eventLoopDelay={"p99Ms": 95.0},        # +400% cold JIT spike
+            liveHorseDecision={"lastComputeMs": 120.0},  # +566% cold JIT spike
+            dealRate={"tablesExpectedDealing": 10, "handsInWindow": 5},  # -97.5% empty window at :03
+        )
+
+        # Steady-state (default) MUST flag all 3 and exit 2, recording mode="steady_state".
+        steady = MOD.compare_snapshots(pre, post_cold)
+        self.assertEqual(steady["mode"], "steady_state")
+        self.assertEqual(steady["exitCode"], 2)
+        self.assertEqual(steady["verdict"], "warning")
+        self.assertIn("- Mode: `steady_state`", steady["markdownSummary"])
+        self.assertNotIn("\u2014", steady["markdownSummary"])
+
+        # Warmup mode MUST defer those 3 metrics as warmup_deferred (advisory only) and exit 0.
+        warmup = MOD.compare_snapshots(pre, post_cold, warmup_mode=True)
+        self.assertEqual(warmup["mode"], "warmup")
+        self.assertEqual(warmup["exitCode"], 0)
+        self.assertEqual(warmup["verdict"], "healthy")
+        self.assertEqual(warmup["warnings"], [])
+        self.assertIn("- Mode: `warmup`", warmup["markdownSummary"])
+        self.assertNotIn("\u2014", warmup["markdownSummary"])
+        by_name = {r["name"]: r for r in warmup["regressions"]}
+        for deferred in ("eventLoopDelay.p99Ms", "liveHorseDecision.lastComputeMs", "dealRate.handsPerTable"):
+            self.assertEqual(by_name[deferred]["status"], "warmup_deferred")
+            self.assertFalse(by_name[deferred]["regressed"])
+        self.assertEqual(by_name["memory.rssMb"]["status"], "ok")
+
+        # Warmup mode MUST still enforce memory.rssMb strictly (exit 2 on RSS regression).
+        post_rss_bad = healthy_snapshot(
+            memory={"rssMb": 1600.0},              # +33.3% (> 25% above 1200MB baseline)
+            eventLoopDelay={"p99Ms": 95.0},
+            liveHorseDecision={"lastComputeMs": 120.0},
+            dealRate={"tablesExpectedDealing": 10, "handsInWindow": 5},
+        )
+        rss_warmup = MOD.compare_snapshots(pre, post_rss_bad, warmup_mode=True)
+        self.assertEqual(rss_warmup["mode"], "warmup")
+        self.assertEqual(rss_warmup["exitCode"], 2)
+        self.assertEqual(rss_warmup["verdict"], "warning")
+        self.assertEqual(len(rss_warmup["warnings"]), 1)
+        self.assertIn("memory.rssMb", rss_warmup["warnings"][0])
+
+        # Warmup mode MUST still enforce ALL 6 hard SLOs strictly (exit 1 on any breach).
+        for bad_override in (
+            {"liveness": "degraded"},
+            {"stalledTableCount": 1},
+            {"blockedSettlementCount": 1},
+            {"tournamentManagersQuarantined": 1},
+            {"settlementStatus": "degraded"},
+            {"wholeFleetStalled": True},
+        ):
+            breach = MOD.compare_snapshots(pre, healthy_snapshot(**bad_override), warmup_mode=True)
+            self.assertEqual(breach["mode"], "warmup")
+            self.assertEqual(breach["exitCode"], 1, f"expected hard SLO breach for {bad_override}")
+            self.assertEqual(breach["verdict"], "breach")
+
+        # CLI --warmup-mode flag end-to-end check.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pre_path = root / "pre.json"
+            post_path = root / "post.json"
+            pre_path.write_text(json.dumps(pre), encoding="utf-8")
+            post_path.write_text(json.dumps(post_cold), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, "-B", str(SCRIPT), "--pre", str(pre_path), "--post", str(post_path), "--warmup-mode"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            parsed = json.loads(proc.stdout)
+            self.assertEqual(parsed["mode"], "warmup")
+            self.assertEqual(parsed["verdict"], "healthy")
+
 
 if __name__ == "__main__":
     unittest.main()

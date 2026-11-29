@@ -35,6 +35,11 @@ DEFAULT_HORSE_COMPUTE_PCT = 35.0
 DEFAULT_HORSE_COMPUTE_FLOOR_MS = 10.0
 DEFAULT_DEAL_RATE_DROP_PCT = 25.0
 DEFAULT_MIN_TABLES_FOR_DEAL_RATE = 3
+WARMUP_DEFERRED_METRICS = frozenset({
+    "eventLoopDelay.p99Ms",
+    "liveHorseDecision.lastComputeMs",
+    "dealRate.handsPerTable",
+})
 
 
 class InputError(Exception):
@@ -324,11 +329,13 @@ def _check_deal_rate_regression(
 
 def format_markdown(receipt: dict[str, Any]) -> str:
     verdict = receipt["verdict"].upper()
+    mode = receipt.get("mode", "steady_state")
     pre_sha = receipt["preMeta"].get("releaseSha") or "unknown"
     post_sha = receipt["postMeta"].get("releaseSha") or "unknown"
     lines = [
         f"## Post-Cutover Baseline Diff: {verdict}",
         "",
+        f"- Mode: `{mode}`",
         f"- Pre-cutover release: `{pre_sha}`",
         f"- Post-cutover release: `{post_sha}`",
         f"- Exit code: `{receipt['exitCode']}`",
@@ -395,6 +402,7 @@ def compare_snapshots(
     horse_compute_floor_ms: float = DEFAULT_HORSE_COMPUTE_FLOOR_MS,
     deal_rate_drop_pct: float = DEFAULT_DEAL_RATE_DROP_PCT,
     min_tables_for_deal_rate: int = DEFAULT_MIN_TABLES_FOR_DEAL_RATE,
+    warmup_mode: bool = False,
 ) -> dict[str, Any]:
     if not isinstance(pre, dict) or not isinstance(post, dict):
         raise InputError("both pre and post snapshots must be JSON objects")
@@ -467,7 +475,18 @@ def compare_snapshots(
         ),
     ]
 
+    if warmup_mode:
+        for reg in regressions:
+            if reg["name"] in WARMUP_DEFERRED_METRICS:
+                reg["steadyStateStatus"] = reg["status"]
+                reg["status"] = "warmup_deferred"
+                reg["regressed"] = False
+                reg["note"] = (
+                    f"warmup_deferred (advisory at :03; steady-state check at :15; observed: {reg['note']})"
+                )
+
     warnings = [f"{r['name']}: {r['note']}" for r in regressions if r["regressed"]]
+    mode = "warmup" if warmup_mode else "steady_state"
 
     if breaches:
         verdict = "breach"
@@ -481,6 +500,7 @@ def compare_snapshots(
 
     receipt: dict[str, Any] = {
         "schemaVersion": 1,
+        "mode": mode,
         "verdict": verdict,
         "exitCode": exit_code,
         "preMeta": _meta(pre),
@@ -532,12 +552,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--min-tables-for-deal-rate", type=int, default=DEFAULT_MIN_TABLES_FOR_DEAL_RATE
     )
+    parser.add_argument(
+        "--warmup-mode",
+        action="store_true",
+        help=(
+            "Immediate :03 post-swap warmup mode: enforce all 6 hard SLOs and memory.rssMb strictly, "
+            "and mark eventLoopDelay.p99Ms, liveHorseDecision.lastComputeMs, and dealRate.handsPerTable "
+            "as warmup_deferred (advisory only)."
+        ),
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    mode = "warmup" if args.warmup_mode else "steady_state"
     try:
         pre = load_snapshot(args.pre, "pre")
         post = load_snapshot(args.post, "post")
@@ -552,15 +582,17 @@ def main(argv: list[str] | None = None) -> int:
             horse_compute_floor_ms=args.horse_compute_floor_ms,
             deal_rate_drop_pct=args.deal_rate_drop_pct,
             min_tables_for_deal_rate=args.min_tables_for_deal_rate,
+            warmup_mode=args.warmup_mode,
         )
     except InputError as exc:
         err_receipt = {
             "schemaVersion": 1,
+            "mode": mode,
             "verdict": "unreadable",
             "exitCode": EXIT_UNREADABLE,
             "error": str(exc),
         }
-        md = f"## Post-Cutover Baseline Diff: UNREADABLE\n\n- Error: {exc}\n"
+        md = f"## Post-Cutover Baseline Diff: UNREADABLE\n\n- Mode: `{mode}`\n- Error: {exc}\n"
         if args.json_out:
             Path(args.json_out).write_text(json.dumps(err_receipt, indent=2) + "\n", encoding="utf-8")
         if args.markdown_out:
