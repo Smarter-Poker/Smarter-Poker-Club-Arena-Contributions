@@ -279,9 +279,9 @@ describe('the carried time changes no decision', () => {
 
 describe('one read per boot', () => {
   type Harness = {
-    owedSinceBeforeBoot: Promise<unknown> | null;
-    readOwedSinceBeforeBoot: (bootIso: string) => Promise<unknown>;
-    takeOwedSinceBeforeBoot: () => Promise<Record<string, string>>;
+    beatBeforeBoot: Promise<unknown> | null;
+    readBeatBeforeBoot: (bootIso: string) => Promise<unknown>;
+    takeBeatBeforeBoot: () => Promise<{ owedSince: Record<string, string> }>;
   };
   const harness = () => new HorseFleetManager() as unknown as Harness;
   const BOOT = '2026-11-28T07:04:50.000Z';
@@ -310,7 +310,7 @@ describe('one read per boot', () => {
       error: null,
     });
     const fleet = harness();
-    expect(await fleet.readOwedSinceBeforeBoot(BOOT)).toEqual({
+    expect(await fleet.readBeatBeforeBoot(BOOT)).toMatchObject({
       beatAt: LAST_BEAT,
       owedSince: { A: OWED_AT_10PM },
     });
@@ -334,14 +334,14 @@ describe('one read per boot', () => {
       heartbeats(answer);
       vi.spyOn(Date, 'now').mockReturnValue(NOW);
       const fleet = harness();
-      fleet.owedSinceBeforeBoot = fleet.readOwedSinceBeforeBoot(BOOT);
-      expect(await fleet.takeOwedSinceBeforeBoot()).toEqual({});
+      fleet.beatBeforeBoot = fleet.readBeatBeforeBoot(BOOT);
+      expect((await fleet.takeBeatBeforeBoot()).owedSince).toEqual({});
     }
     vi.restoreAllMocks();
     vi.spyOn(supabase, 'from').mockImplementation((() => {
       throw new Error('no client');
     }) as never);
-    expect(await harness().readOwedSinceBeforeBoot(BOOT)).toBeNull();
+    expect(await harness().readBeatBeforeBoot(BOOT)).toBeNull();
   });
 
   it('the first seating cycle takes it; no cycle after that reads or takes anything', async () => {
@@ -352,19 +352,19 @@ describe('one read per boot', () => {
     vi.spyOn(Date, 'now').mockReturnValue(NOW);
     const fleet = harness();
     /* a fleet that was never started holds no read: seedAllTables alone asks nothing */
-    expect(fleet.owedSinceBeforeBoot).toBeNull();
-    fleet.owedSinceBeforeBoot = fleet.readOwedSinceBeforeBoot(BOOT);
-    expect(await fleet.takeOwedSinceBeforeBoot()).toEqual({ A: OWED_AT_10PM });
-    expect(fleet.owedSinceBeforeBoot).toBeNull();
-    expect(await fleet.takeOwedSinceBeforeBoot()).toEqual({});
+    expect(fleet.beatBeforeBoot).toBeNull();
+    fleet.beatBeforeBoot = fleet.readBeatBeforeBoot(BOOT);
+    expect((await fleet.takeBeatBeforeBoot()).owedSince).toEqual({ A: OWED_AT_10PM });
+    expect(fleet.beatBeforeBoot).toBeNull();
+    expect((await fleet.takeBeatBeforeBoot()).owedSince).toEqual({});
     expect(db.spy).toHaveBeenCalledTimes(1);
     /* too old by the time the first seating cycle runs: nothing */
     const late = harness();
-    late.owedSinceBeforeBoot = late.readOwedSinceBeforeBoot(BOOT);
+    late.beatBeforeBoot = late.readBeatBeforeBoot(BOOT);
     vi.spyOn(Date, 'now').mockReturnValue(
       Date.parse(LAST_BEAT) + VARIETY_OWED_CARRY_MAX_AGE_MS + 1
     );
-    expect(await late.takeOwedSinceBeforeBoot()).toEqual({});
+    expect((await late.takeBeatBeforeBoot()).owedSince).toEqual({});
   });
 
   it('the wiring: start() makes the only read, and a cycle awaits it only while it is untaken', () => {
@@ -372,11 +372,11 @@ describe('one read per boot', () => {
     const count = (needle: string) => fleet.split(needle).length - 1;
     /* the heartbeat table is read in one place, and that place is called once, by start() */
     expect(count(".from('ca_horse_fleet_heartbeat')")).toBe(1);
-    expect(count('this.readOwedSinceBeforeBoot(')).toBe(1);
+    expect(count('this.readBeatBeforeBoot(')).toBe(1);
     const start = fleet.indexOf('  async start(): Promise<void> {');
     const stop = fleet.indexOf('  stop(): Promise<void> {');
     const call = fleet.indexOf(
-      'this.owedSinceBeforeBoot = this.readOwedSinceBeforeBoot(new Date().toISOString());'
+      'this.beatBeforeBoot = this.readBeatBeforeBoot(new Date().toISOString());'
     );
     expect(start).toBeGreaterThan(-1);
     expect(stop).toBeGreaterThan(start);
@@ -384,16 +384,14 @@ describe('one read per boot', () => {
     expect(call).toBeLessThan(stop);
     expect(call).toBeLessThan(fleet.indexOf('await this.ensureAllTablesExist();', start));
     /* the cycle: nothing awaited once taken, nothing taken by a withheld cycle */
-    expect(count('this.takeOwedSinceBeforeBoot()')).toBe(1);
+    expect(count('this.takeBeatBeforeBoot()')).toBe(1);
     expect(fleet).toContain(
-      'cycleWithheld || !this.owedSinceBeforeBoot ? {} : await this.takeOwedSinceBeforeBoot();\n' +
+      'cycleWithheld || !this.beatBeforeBoot ? null : await this.takeBeatBeforeBoot();\n' +
         '      if (!readIsCurrent()) return;\n' +
-        '      this.varietyOwedSinceByGame = varietyOwedSince({'
+        '      const owedSinceCarried = carriedOverBoot?.owedSince ?? {};'
     );
     /* taken means gone: the field is cleared before the read is awaited */
-    expect(fleet).toContain(
-      'const read = this.owedSinceBeforeBoot;\n    this.owedSinceBeforeBoot = null;'
-    );
+    expect(fleet).toContain('const read = this.beatBeforeBoot;\n    this.beatBeforeBoot = null;');
   });
 });
 

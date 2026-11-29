@@ -226,8 +226,10 @@ export type VarietyStartFailure = 'cap_blocked' | 'own_reason';
 
 /**
  * Which games rest, and which last failed for a reason of their own.
- * Process-local and deliberately forgetful: a restart or a new leader simply
- * asks every game again, which is the safe direction.
+ * The rest is process-local and deliberately forgetful: a restart or a new
+ * leader simply asks every game again, which is the safe direction. The
+ * own-reason mark is NOT safe to forget (2026-11-29): it is what stops the
+ * drain, so it is carried over a restart (carriedCannotStart, carryCannotStart).
  *
  * The own-reason mark outlives the rest on purpose. The rest (5 min) lets
  * depth proceed; the mark keeps the drain from emptying a table for the game
@@ -280,6 +282,20 @@ export class VarietyStartMemory {
     const keep = new Set(games);
     for (const gameId of [...this.ownReasonAt.keys()])
       if (!keep.has(gameId)) this.ownReasonAt.delete(gameId);
+  }
+
+  /**
+   * The marks of the process that stopped for the release (carriedCannotStart),
+   * given once, by the first seating cycle. Only a game owed now takes one, and
+   * a mark this process already holds keeps its own time. It is the mark and
+   * nothing else: no rest is carried, so the game is tried at once whenever the
+   * cap admits it, and from here the mark is an ordinary one (noteStarted, a
+   * cap refusal and forgetAllBut clear it as they clear any other).
+   */
+  carryCannotStart(marked: Iterable<string>, owedGames: Iterable<string>, nowMs: number): void {
+    const owed = new Set(owedGames);
+    for (const gameId of marked)
+      if (owed.has(gameId) && !this.ownReasonAt.has(gameId)) this.ownReasonAt.set(gameId, nowMs);
   }
 }
 
@@ -770,6 +786,17 @@ export const VARIETY_OWED_CARRY_CEILING_MS = 90 * 24 * 60 * 60_000;
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:?\d{2})$/;
 
+/** The one freshness rule for everything carried over a restart: the beat has
+ *  a full ISO time, is not from the future and is at most
+ *  VARIETY_OWED_CARRY_MAX_AGE_MS old. */
+function beatBeforeBootIsFresh(beatAt: unknown, nowMs: number): boolean {
+  if (typeof beatAt !== 'string' || !ISO_TIME.test(beatAt)) return false;
+  const beatMs = Date.parse(beatAt);
+  if (!Number.isFinite(beatMs)) return false;
+  const age = nowMs - beatMs;
+  return age >= 0 && age <= VARIETY_OWED_CARRY_MAX_AGE_MS;
+}
+
 export function carriedOwedSince(input: {
   /** The newest heartbeat written before this process booted: its beat_at and
    *  its detail.variety_owed_since, as read. Null: no beat, or the read failed. */
@@ -778,11 +805,7 @@ export function carriedOwedSince(input: {
 }): Record<string, string> {
   const out: Record<string, string> = {};
   const hb = input.heartbeat;
-  if (!hb || typeof hb.beatAt !== 'string' || !ISO_TIME.test(hb.beatAt)) return out;
-  const beatMs = Date.parse(hb.beatAt);
-  if (!Number.isFinite(beatMs)) return out;
-  const age = input.nowMs - beatMs;
-  if (!(age >= 0 && age <= VARIETY_OWED_CARRY_MAX_AGE_MS)) return out;
+  if (!hb || !beatBeforeBootIsFresh(hb.beatAt, input.nowMs)) return out;
   const map = hb.owedSince;
   if (map === null || typeof map !== 'object' || Array.isArray(map)) return out;
   for (const [game, value] of Object.entries(map as Record<string, unknown>)) {
@@ -793,6 +816,51 @@ export function carriedOwedSince(input: {
     out[game] = new Date(ms).toISOString();
   }
   return out;
+}
+
+/**
+ * A GAME THAT CANNOT START STAYS MARKED THROUGH A RELEASE (2026-11-29). PURE.
+ *
+ * Why it broke: the cannot-start mark (VarietyStartMemory) lived only in the
+ * fleet process, which restarts at every release, and nothing puts it back
+ * while the room is full: a game the hourly cap does not admit is not tried,
+ * so it cannot fail for its own reason again. Measured on the 10 PM CST
+ * release of 2026-11-28: the room was full (40 of 40) and the only games owed
+ * were the two 5/10 fixed-limit games no Horse can fund, both marked for
+ * hours before the stop. The restarted fleet held no marks, so the drain
+ * released two Horse-only tables for them (10:05:19 PM and 10:06:44 PM, named
+ * until 10:18:13 PM; six Horses walked off one and it closed). The marks came
+ * back only after a slot had been freed and the start failed once more.
+ *
+ * The heartbeat already carries the marks, so the same one row the fleet
+ * reads at boot for the first-owed times (carriedOwedSince) is the mark
+ * memory of the process that stopped. This returns the games that beat
+ * marked, under the same freshness bound; VarietyStartMemory.carryCannotStart
+ * keeps one only for a game owed on the first seating cycle.
+ *
+ * Two lists are read, and a game named by either is carried:
+ *   - `marks` (detail.variety_start_marks): every marked game, owed or
+ *     resting. A marked game is off the published owed list for 5 minutes
+ *     after each failed try, and a stop inside that rest must not lose it;
+ *   - `cannotStart` (detail.variety_cannot_start): the marked games that
+ *     were owed. It is the only list a beat written before this build has.
+ * A beat that fails the bound, or a list that is not an array, carries
+ * nothing from it; an entry that is not a non-empty string is skipped. The
+ * drain then frees a slot for the game, which is what it did before this.
+ */
+export function carriedCannotStart(input: {
+  /** The newest heartbeat written before this process booted, as read. */
+  heartbeat: { beatAt: unknown; marks: unknown; cannotStart: unknown } | null;
+  nowMs: number;
+}): string[] {
+  const hb = input.heartbeat;
+  if (!hb || !beatBeforeBootIsFresh(hb.beatAt, input.nowMs)) return [];
+  const out = new Set<string>();
+  for (const list of [hb.marks, hb.cannotStart]) {
+    if (!Array.isArray(list)) continue;
+    for (const game of list) if (typeof game === 'string' && game) out.add(game);
+  }
+  return [...out];
 }
 
 /**
