@@ -522,6 +522,42 @@ sys.exit(0)
 PY_DB_CONNS
 }
 
+# THE RIG PROVES ITS OWN SIGN-IN BEFORE IT JUDGES A BUILD (2026-11-29).
+# On 2026-11-29 the copy's auth service was broken by the rig itself (a snapshot
+# helper restarted the database under it) and two healthy builds were refused as
+# "player_session_unavailable": the 16:00 cycle kept serving. A fault of the rig
+# is not a verdict on the build. Before the witness needs it, the auth service
+# is asked one question that reads its database. If it cannot answer it is given
+# 30 seconds, then every database dependent is restarted once and it is given
+# 60 more. The check only repairs: the witness still runs, and only when the
+# witness then fails too does the trial end with the cause
+# "rig_auth_unavailable", which names the rig and never the build.
+rig_auth_answers() {
+  docker exec "$CONTAINER" node -e '
+    const base = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!base || !key) process.exit(2);
+    fetch(base + "/auth/v1/admin/users?page=1&per_page=1", {
+      headers: { apikey: key, authorization: "Bearer " + key },
+      signal: AbortSignal.timeout(5000),
+    }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1));
+  ' >/dev/null 2>&1
+}
+wait_rig_auth() {  # seconds
+  local end=$((SECONDS + $1))
+  until rig_auth_answers; do
+    (( SECONDS < end )) || return 1
+    sleep 2
+  done
+}
+ensure_rig_auth() {
+  wait_rig_auth "${RIG_AUTH_FIRST_WAIT:-30}" && return 0
+  log "rig: the copy's auth service does not answer; restarting the database's dependents once"
+  restart_db_dependents || log "rig: a database dependent did not restart"
+  wait_rig_auth "${RIG_AUTH_SECOND_WAIT:-60}" && { log "rig: the auth service answers after the restart"; return 0; }
+  log "rig: the auth service still does not answer; this is a fault of the Backup rig, not of the build"
+  return 1
+}
+
 start_player_witness() {
   local from=$1 to=$2 row table user seat script=/usr/local/share/club-arena-standby/player-reconnect.mjs
   row=$(psql_db -Atc "select s.table_id,s.user_id,s.seat_number from public.table_seats s join public.profiles p on p.id=s.user_id where p.is_horse and s.left_at is null and exists (select from public.hand_history h where h.table_id=s.table_id and h.created_at > now()-interval '5 minutes') order by s.table_id,s.seat_number limit 1") || return 1
@@ -674,7 +710,15 @@ trial_swap() {
   build_end=$(date +%s)
   witness_t0=$(date +%s)
   if [ -n "${witness_dir:-}" ]; then
-    start_player_witness "$from" "$to" || { trial_verdict swap fail ',"reason":"player_session_unavailable"'; return 1; }
+    # The self-check repairs; it never refuses by itself. If its own question is
+    # ever wrong, the witness below still decides exactly as it did before.
+    local rig_auth=answers
+    ensure_rig_auth || rig_auth=silent
+    start_player_witness "$from" "$to" || {
+      if [ "$rig_auth" = silent ]; then trial_verdict swap fail ',"reason":"rig_auth_unavailable"'
+      else trial_verdict swap fail ',"reason":"player_session_unavailable"'; fi
+      return 1
+    }
   fi
   witness_end=$(date +%s)
   local seats_before count_before post_boot seat_owner target_id adoption_state

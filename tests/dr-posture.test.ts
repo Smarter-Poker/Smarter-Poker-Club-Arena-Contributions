@@ -1534,6 +1534,74 @@ ${c.timesync}TS_EOF
   });
 });
 
+// 2026-11-29: the rig broke its own auth service and refused two healthy builds
+// as "player_session_unavailable". A fault of the rig is not a verdict on a build.
+describe('the Backup rig proves its own sign-in before it judges a build', () => {
+  const rig = (answersAfter: string) => `
+      source "${root('server/standby/standby-trials.sh')}"
+      log() { echo "$*" >> "$STATE_DIR/log"; }
+      sleep() { :; }
+      RIG_AUTH_FIRST_WAIT=0; RIG_AUTH_SECOND_WAIT=0
+      : > "$STATE_DIR/ops"
+      docker() {
+        case "$1" in
+          exec)
+            echo "ask" >> "$STATE_DIR/ops"
+            case "${answersAfter}" in
+              always) return 0 ;;
+              restart) grep -q '^restart:' "$STATE_DIR/ops" ;;
+              never) return 1 ;;
+            esac ;;
+          ps) printf '%s\\n' supabase_db_standby club-arena-engine-standby supabase_kong_standby supabase_auth_standby ;;
+          restart) echo "restart:$2" >> "$STATE_DIR/ops" ;;
+        esac
+      }
+      rc=0; ensure_rig_auth || rc=$?
+      echo "rc=$rc restarts=$(grep -c '^restart:' "$STATE_DIR/ops" || true) asks=$(grep -c '^ask' "$STATE_DIR/ops" || true)"
+      cat "$STATE_DIR/log" 2>/dev/null || true
+    `;
+
+  it('asks once and touches nothing when the auth service answers', () => {
+    const result = standbyShell(rig('always'));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('rc=0 restarts=0 asks=1');
+  });
+
+  it('repairs the rig once, by restarting the database dependents, and then proceeds', () => {
+    const result = standbyShell(rig('restart'));
+    expect(result.status, result.stderr).toBe(0);
+    // kong and auth, never the database or the engine.
+    expect(result.stdout).toContain('rc=0 restarts=2');
+    expect(result.stdout).toContain('the auth service answers after the restart');
+  });
+
+  it('names the rig, not the build, when it cannot be repaired, after exactly one repair', () => {
+    const result = standbyShell(rig('never'));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('rc=1 restarts=2');
+    expect(result.stdout).toContain('a fault of the Backup rig, not of the build');
+  });
+
+  it('runs before the witness in trial_swap, never refuses by itself, and has its own cause', () => {
+    const trials = readFileSync(root('server/standby/standby-trials.sh'), 'utf8');
+    const check = trials.indexOf('ensure_rig_auth || rig_auth=silent');
+    const witness = trials.indexOf('start_player_witness "$from" "$to" || {');
+    expect(check).toBeGreaterThan(0);
+    expect(witness).toBeGreaterThan(check);
+    const refusal = trials.slice(witness, trials.indexOf('return 1', witness));
+    expect(refusal).toContain(
+      `if [ "$rig_auth" = silent ]; then trial_verdict swap fail ',"reason":"rig_auth_unavailable"'`
+    );
+    expect(refusal).toContain(
+      `else trial_verdict swap fail ',"reason":"player_session_unavailable"'; fi`
+    );
+    // The self-check alone ends no trial.
+    expect(trials).not.toMatch(/ensure_rig_auth \|\| \{[^}]*return 1/);
+    // The question reads the auth service's database: a health ping would not have seen 2026-11-29.
+    expect(trials).toContain('/auth/v1/admin/users?page=1&per_page=1');
+  });
+});
+
 describe('CoW snapshot/restore helper binds schema evidence and falls back fail-closed', () => {
   const dumpSha = createHash('sha256').update('fixture').digest('hex');
   const snapshotValidCopy = {
