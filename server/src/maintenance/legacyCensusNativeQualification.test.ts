@@ -2,6 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
+// The proof itself keeps its 215 seconds. The extra 210 cover the bounded image
+// fetch that now happens before it (tests/operations/qualification-image.mjs,
+// worst case 208 seconds), so a slow registry cannot eat the proof's time.
+const IMAGE_FETCH_ALLOWANCE_MS = 210000;
+
 // The existing required Linux server shards must execute the production runtime.
 // macOS prechecks cannot substitute their native timing for this qualification.
 it.skipIf(process.platform !== 'linux')(
@@ -10,7 +15,7 @@ it.skipIf(process.platform !== 'linux')(
     const run = spawnSync(process.execPath, ['tests/operations/legacy-census-container.mjs'], {
       cwd: resolve('..'),
       encoding: 'utf8',
-      timeout: 215000,
+      timeout: 215000 + IMAGE_FETCH_ALLOWANCE_MS,
       killSignal: 'SIGKILL',
       maxBuffer: 524288,
     });
@@ -26,5 +31,5 @@ it.skipIf(process.platform !== 'linux')(
     });
     expect(Object.keys(receipt.results).sort()).toEqual(['interruption', 'loaded', 'projection']);
   },
-  225000
+  225000 + IMAGE_FETCH_ALLOWANCE_MS
 );

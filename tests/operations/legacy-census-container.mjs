@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { ensureQualificationImage } from './qualification-image.mjs';
 
 const image =
   'node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5';
@@ -46,6 +47,8 @@ for(const scenario of ['projection','interruption','loaded']) {
 }
 console.log(JSON.stringify({ok:true,nativeVersion:process.version,platform:process.platform,results}));
 `;
+// Fetched here, with its own bounded retries, so the registry is never on the proof's clock.
+ensureQualificationImage(image);
 let result;
 try {
   result = spawnSync(
@@ -57,6 +60,8 @@ try {
       name,
       '--label',
       `${label}=${witness}`,
+      '--pull',
+      'never',
       '--network',
       'none',
       '--read-only',
