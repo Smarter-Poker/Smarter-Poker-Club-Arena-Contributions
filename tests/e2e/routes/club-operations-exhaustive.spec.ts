@@ -106,9 +106,19 @@ test.describe('Reserved Admin - every Club Operations registry route', () => {
         await expect(calendar).toBeVisible();
         await calendar.getByRole('button', { name: 'Cancel', exact: true }).click();
       }
-      await expect(page.getByRole('navigation', { name: 'Club Operations Sections' })).toBeVisible({
-        timeout: 20_000,
-      });
+      // Dan 2026-11-29: Player Management carries no Club Operations strip;
+      // it is reached from the hamburger menu instead.
+      if (operation.id === 'players') {
+        await expect(
+          page.getByRole('navigation', { name: 'Club Operations Sections' })
+        ).toHaveCount(0);
+      } else {
+        await expect(
+          page.getByRole('navigation', { name: 'Club Operations Sections' })
+        ).toBeVisible({
+          timeout: 20_000,
+        });
+      }
       await expect(
         page.locator('#main-content').getByText(operation.marker, { exact: false }).first(),
         `${path} never rendered its own positive content marker`
@@ -139,7 +149,7 @@ test.describe('Reserved Admin - conditional club hamburger doors', () => {
     { group: 'Club Operations', label: 'Agent Dashboard', target: '/agent-dashboard' },
     {
       group: 'Club Operations',
-      label: 'Operations Center',
+      label: 'Club Operations',
       target: `/clubs/${CLUB_ID}/operations`,
     },
     {

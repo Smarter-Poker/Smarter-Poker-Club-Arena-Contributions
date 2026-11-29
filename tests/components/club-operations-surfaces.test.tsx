@@ -216,7 +216,7 @@ describe('the rail carries the queue into every tool', () => {
 
   it('renders nothing at all for a viewer who is not club staff', async () => {
     access = makeAccess({ isClubStaff: false, canViewFinance: false, canControlClub: false });
-    const { container } = mountRail(`/clubs/${SLUG}/members`);
+    const { container } = mountRail(`/clubs/${SLUG}/reports`);
     await waitFor(() => expect(container.querySelector('nav')).toBeNull());
     expect(rpcMock).not.toHaveBeenCalled();
   });
@@ -238,6 +238,18 @@ describe('the rail carries the queue into every tool', () => {
     '/clubs/diamond-arena/tournaments',
     '/clubs/002c2d27-9584-4e52-835a-bb2be148fc81/members',
   ])('never mounts the operations rail on the Diamond player route %s', async (path) => {
+    const { container } = mountRail(path);
+    await waitFor(() => expect(container.querySelector('nav')).toBeNull());
+    expect(rpcMock).not.toHaveBeenCalled();
+  });
+
+  /* Dan 2026-11-29: "CLUB OPERATIONS, IS NOT SUPPOSED TO APPEAR ON TOP OF THE
+     PLAYER MANAGEMENT PAGE, ITS SUPPOSED TO BE INSIDE THE HAMBURGER MENU." */
+  it.each([
+    `/clubs/${SLUG}/members`,
+    `/clubs/${SLUG}/members/user-1`,
+    `/clubs/${SLUG}/members/user-1/statistics`,
+  ])('never mounts the operations rail on Player Management %s, even for staff', async (path) => {
     const { container } = mountRail(path);
     await waitFor(() => expect(container.querySelector('nav')).toBeNull());
     expect(rpcMock).not.toHaveBeenCalled();

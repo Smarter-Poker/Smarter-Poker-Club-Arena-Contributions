@@ -274,6 +274,18 @@ export function getClubArenaNavigation({
     }
 
     if (isClubStaff) {
+      /* Dan 2026-11-29: Club Operations lives in this menu, not as a strip on
+         top of Player Management, so it is the first staff door here and
+         carries the name he knows it by. */
+      operationItems.push({
+        label: 'Club Operations',
+        path: clubPath('/operations'),
+        description: canControlClub
+          ? 'People, Finance, Safety, And Club Controls'
+          : canViewFinance
+            ? 'People, Finance, Reports, And Settlement'
+            : 'Players, Agents, Reports, And Announcements',
+      });
       /**
        * PHASE 7 — the agent dashboard had no door anywhere.
        *
@@ -302,15 +314,6 @@ export function getClubArenaNavigation({
         label: 'Advertise Your Club',
         path: clubPath('/advertise'),
         description: 'Buy A Picture On The Lobby Strip Or Session Summary, Paid In Diamonds',
-      });
-      operationItems.push({
-        label: 'Operations Center',
-        path: clubPath('/operations'),
-        description: canControlClub
-          ? 'People, Finance, Safety, And Club Controls'
-          : canViewFinance
-            ? 'People, Finance, Reports, And Settlement'
-            : 'Players, Agents, Reports, And Announcements',
       });
     }
 

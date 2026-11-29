@@ -15,9 +15,23 @@ import { isDiamondArenaClubKey } from '../../lib/constants';
  * is ClubOperationsRailBody, loaded only when the answer is yes. See the note
  * at the top of that file.
  */
+/**
+ * PLAYER MANAGEMENT CARRIES NO RAIL (Dan 2026-11-29): "CLUB OPERATIONS, IS NOT
+ * SUPPOSED TO APPEAR ON TOP OF THE PLAYER MANAGEMENT PAGE, ITS SUPPOSED TO BE
+ * INSIDE THE HAMBURGER MENU." Player Management and the player records under
+ * it open straight onto the page; staff reach Club Operations from the
+ * hamburger menu's Club Operations link. Pinned by
+ * tests/club-operations-is-not-on-player-management.law.test.ts.
+ */
+export function isPlayerManagementRoute(pathname: string): boolean {
+  return /^\/clubs\/[^/]+\/members(?:\/|$)/.test(pathname);
+}
+
 export default function ClubOperationsRail() {
   const location = useLocation();
-  const clubId = getClubOperationContext(location.pathname);
+  const clubId = isPlayerManagementRoute(location.pathname)
+    ? null
+    : getClubOperationContext(location.pathname);
   const isDiamondArena = isDiamondArenaClubKey(clubId);
   const access = useClubNavigationAccess(clubId);
 
