@@ -117,6 +117,7 @@ export type EquityFn = (
   variant: string
 ) => { equity: number };
 import { isReadOnlyStatement } from './RiverBluffLiveReport.js';
+import type { PooledSaved } from './HorseDailyDecisionGradePooled.js';
 
 export const REPORT_SCHEMA = 'horse-daily-decision-grade/v1';
 export const VARIANTS = ['nlh', 'plo4', 'plo5', 'plo6'] as const;
@@ -684,7 +685,19 @@ export interface Stat {
    * of a call: the flag rule's p-value corrects for it (oneSidedP).
    */
   skew?: number | null;
+  /**
+   * Kept only where a hand carries more than one decision of the row (n above hands), from
+   * 2026-11-29: [sum c^2, sum r c, sum r^2 c, sum r c^2, sum c^3] over the row's hands, c =
+   * the hand's decisions and r = its residual (its total minus mean x c). Not read by the
+   * daily rule. With them the pooled section can re-centre this row on a several-day mean
+   * exactly (HorseDailyDecisionGradePooled.ts); where every hand has one decision they are
+   * [hands, 0, sum r^2, 0, hands] and are not stored.
+   */
+  moments?: [number, number, number, number, number];
 }
+
+/** A row with one person excluded, as ClassRow.without keeps it. */
+export type Excluded = Tested & Pick<Stat, 'moments'>;
 
 /** Mean with a cluster-robust standard error (one cluster per hand). */
 export function clusteredStat(values: ReadonlyArray<{ cluster: string; x: number }>): Stat {
@@ -704,10 +717,16 @@ export function clusteredStat(values: ReadonlyArray<{ cluster: string; x: number
   if (k < 2) return { n, clusters: k, total, mean, se: null };
   let ss = 0;
   let s3 = 0;
+  const moments: [number, number, number, number, number] = [0, 0, 0, 0, 0];
   for (const [sum, count] of sums.values()) {
     const r = sum - mean * count;
     ss += r * r;
     s3 += r * r * r;
+    moments[0] += count * count;
+    moments[1] += r * count;
+    moments[2] += r * r * count;
+    moments[3] += r * count * count;
+    moments[4] += count * count * count;
   }
   return {
     n,
@@ -716,6 +735,7 @@ export function clusteredStat(values: ReadonlyArray<{ cluster: string; x: number
     mean,
     se: Math.sqrt((k / (k - 1)) * ss) / n,
     skew: ss > 0 ? s3 / k / Math.pow(ss / k, 1.5) : null,
+    ...(n !== k ? { moments } : {}),
   };
 }
 
@@ -939,6 +959,14 @@ export interface ClassRow extends Stat {
   watch?: boolean;
   /** the same row with its own most frequent person excluded; kept only when that person is over ONE_PERSON_SHARE of it */
   withoutTopPerson?: Tested | null;
+  /**
+   * The same row with each person it is against excluded in turn, by table alias
+   * (2026-11-29; absent in reports written before, and in the person-excluded tables).
+   * Not read by the daily rule. The pooled section (HorseDailyDecisionGradePooled.ts)
+   * reads it to know a row's most frequent person over several days and the row without
+   * that person. A person's decisions in the row = n - without[alias].n.
+   */
+  without?: Record<string, Excluded>;
 }
 
 /**
@@ -1062,7 +1090,9 @@ export const rollupKey = (d: GradedDecision): string =>
  */
 export function classTable(
   decisions: readonly GradedDecision[],
-  keyOf: (d: GradedDecision) => string = classKey
+  keyOf: (d: GradedDecision) => string = classKey,
+  /** also keep each row with every person excluded in turn (`without`), for the pooled section */
+  people = false
 ): ClassRow[] {
   const groups = new Map<string, GradedDecision[]>();
   for (const d of decisions) {
@@ -1094,6 +1124,24 @@ export function classTable(
         skew: w.skew,
       };
     }
+    if (people) {
+      row.without = {};
+      for (const alias of [...counts.keys()].sort()) {
+        const w = clusteredStat(
+          ds
+            .filter((d) => !d.persons.includes(alias))
+            .map((d) => ({ cluster: d.hand, x: d.lossBb as number }))
+        );
+        row.without[alias] = {
+          n: w.n,
+          clusters: w.clusters,
+          mean: w.mean,
+          se: w.se,
+          skew: w.skew,
+          ...(w.moments ? { moments: w.moments } : {}),
+        };
+      }
+    }
     rows.push(row);
   }
   rows.sort((a, b) => b.total - a.total || a.key.localeCompare(b.key));
@@ -1118,6 +1166,20 @@ export function mostFrequentPerson(
   for (const e of counts)
     if (!best || e[1] > best[1] || (e[1] === best[1] && e[0] < best[0])) best = e;
   return best ? { alias: best[0], n: best[1], share: best[1] / graded } : null;
+}
+
+/**
+ * Graded decisions per person (table alias), counted as mostFrequentPerson counts them.
+ * Stored with each section from 2026-11-29 so the pooled section knows the most frequent
+ * person of several days exactly.
+ */
+export function personCounts(decisions: readonly GradedDecision[]): Record<string, number> {
+  const counts = new Map<string, number>();
+  for (const d of decisions) {
+    if (d.lossBb === null) continue;
+    for (const p of new Set(d.persons)) counts.set(p, (counts.get(p) ?? 0) + 1);
+  }
+  return Object.fromEntries([...counts].sort((a, b) => a[0].localeCompare(b[0])));
 }
 
 export interface GameRow {
@@ -1242,6 +1304,8 @@ export interface Section {
   classesExcludingTopPerson: ClassRow[];
   rollup: ClassRow[];
   rollupExcludingTopPerson: ClassRow[];
+  /** graded decisions per person (2026-11-29; absent in reports written before) */
+  people?: Record<string, number>;
 }
 
 export interface Report {
@@ -1262,6 +1326,12 @@ export interface Report {
   range?: RangeSection | null;
   /** the flag rule this report was decided under and what it tested (2026-11-28; absent before) */
   flagRule?: FlagRuleNote;
+  /**
+   * "Last 7 days pooled" as printed in this report (2026-11-29; absent before): the pooled
+   * families and their tested and marked rows. A later report never reads it; it pools from
+   * the one-day rows of each saved report.
+   */
+  pooled?: PooledSaved;
 }
 
 export interface FlagRuleNote {
@@ -1463,18 +1533,19 @@ function section(name: Section['name'], decisions: GradedDecision[]): Section {
     gradedOnChipsInCards: decisions.filter(
       (d) => d.lossBb !== null && d.personCards === 'chips_in_all_in'
     ).length,
-    classes: classTable(decisions),
+    classes: classTable(decisions, classKey, true),
     topPerson: top,
     classesExcludingTopPerson: top
       ? classTable(decisions.filter((d) => !d.persons.includes(top.alias)))
       : [],
-    rollup: classTable(decisions, rollupKey),
+    rollup: classTable(decisions, rollupKey, true),
     rollupExcludingTopPerson: top
       ? classTable(
           decisions.filter((d) => !d.persons.includes(top.alias)),
           rollupKey
         )
       : [],
+    people: personCounts(decisions),
   };
 }
 
@@ -1666,7 +1737,13 @@ const bb100 = (s: Stat) =>
 export function renderMarkdown(
   r: Report,
   changes: Change[] | null,
-  previousLabel: string | null
+  previousLabel: string | null,
+  /**
+   * "Last 7 days pooled" (HorseDailyDecisionGradePooled.ts): one header paragraph that
+   * declares the pooled families apart from the daily ones, and the section itself, which
+   * is the last thing in the report. Without it the report is the one-day report, to the byte.
+   */
+  pooled?: { header: readonly string[]; section: readonly string[] } | null
 ): string {
   const L: string[] = [];
   const startMs = Date.parse(r.start);
@@ -1718,6 +1795,7 @@ export function renderMarkdown(
       ''
     );
   }
+  if (pooled) L.push(...pooled.header);
   for (const s of r.sections) {
     L.push(
       `## ${s.name === 'cash' ? 'Cash games (Lightning pools and tables kept apart in every class)' : 'Tournaments (chips per big blind, not prize equity)'}`,
@@ -1871,6 +1949,7 @@ export function renderMarkdown(
         ''
       );
   }
+  if (pooled) L.push('', ...pooled.section);
   return L.join('\n') + '\n';
 }
 
@@ -2423,6 +2502,8 @@ export interface RangeSection {
   rollupG2ExcludingTopPerson: ClassRow[];
   /** every range-graded decision of the group in one row, with and without the top person */
   overall: ClassRow[];
+  /** range-graded decisions per person (2026-11-29; absent in reports written before) */
+  people?: Record<string, number>;
 }
 
 export function rangeSection(decisions: readonly RangeGradedDecision[]): RangeSection {
@@ -2463,16 +2544,17 @@ export function rangeSection(decisions: readonly RangeGradedDecision[]): RangeSe
     },
     validation: validateRangeGrade(decisions),
     topPerson: top,
-    rollupG1: classTable(g1, rangeRollupKey),
+    rollupG1: classTable(g1, rangeRollupKey, true),
     rollupG1ExcludingTopPerson: classTable(drop(g1), rangeRollupKey),
-    rollupG2: classTable(g2, rangeRollupKey),
+    rollupG2: classTable(g2, rangeRollupKey, true),
     rollupG2ExcludingTopPerson: classTable(drop(g2), rangeRollupKey),
     overall: [
-      ...classTable(g1, () => 'ALL G1 (postflop + preflop_closing)'),
+      ...classTable(g1, () => 'ALL G1 (postflop + preflop_closing)', true),
       ...classTable(drop(g1), () => 'ALL G1, most frequent person excluded'),
-      ...classTable(g2, () => 'ALL G2 (preflop_r1)'),
+      ...classTable(g2, () => 'ALL G2 (preflop_r1)', true),
       ...classTable(drop(g2), () => 'ALL G2, most frequent person excluded'),
     ],
+    people: personCounts(all),
   };
 }
 
