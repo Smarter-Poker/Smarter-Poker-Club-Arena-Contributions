@@ -4,7 +4,15 @@ import type { ReactNode } from 'react';
 export default function TableFelt({ src, children }: { src?: string; children: ReactNode }) {
   return (
     <div className="table-felt">
-      <img className="table-art" src={src} alt="" draggable={false} decoding="sync" />
+      <img
+        className="table-art"
+        src={src}
+        alt=""
+        draggable={false}
+        decoding="sync"
+        loading="eager"
+        fetchPriority="high"
+      />
       <div className="table-rail">
         <div className="table-surface">{children}</div>
       </div>

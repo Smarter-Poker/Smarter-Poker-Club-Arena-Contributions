@@ -17,6 +17,7 @@ import {
 import type { ReplayModel, ReplayVerb } from '../../utils/handReplay';
 import type { ReplayFrame } from '../../utils/replayFrames';
 import type { FrameMotion } from '../../utils/replayMotion';
+import { madeLabelFor, runWinnerLabel } from '../../utils/replayLabels';
 import { rotateSeatsForHero, seatLayoutFor, seatPixelMap } from '../../lib/tableSeatGeometry';
 import { resolveBackgroundLayers, resolveSkin } from '../../lib/tableTheme';
 import { publicReplayAvatar } from '../../lib/publicReplayAvatar';
@@ -30,15 +31,18 @@ import { FaceDeckContext } from '../table/faceDeckContext';
 import CommunityCards from '../table/CommunityCards';
 import {
   betChipOffsetPx,
+  boardCardWidthPx,
   chipCollectOffsetPx,
   fitSeatToViewport,
   seatPodPx,
+  tabledCardWidthPx,
   POT_ANCHOR_PCT,
   PORTRAIT_CARD_LANE_MAX_VIEWPORT_PX,
 } from '../table/tableGeometry';
 import logo from '../../assets/smarter-poker-letter-logo.png';
 import '../../styles/table-design-tokens.css';
 import '../../pages/TablePage.css';
+import '../table/TableVisualHotfix.css';
 import './HandReplay.css';
 import './SharedTableStage.css';
 
@@ -209,6 +213,15 @@ export default function SharedTableStage({
     if (action) actions.set(row.seat, action);
   }
   const actingSeat = streetRows.slice(rowIndex + 1).find((row) => seatAction(row.verb))?.seat;
+  const isRecordedPortrait = size.viewport <= 480 && size.h > size.w;
+  const boardCardW = boardCardWidthPx(size.w, size.viewport, isRecordedPortrait);
+  const tabledCardW = tabledCardWidthPx(
+    size.w,
+    size.viewport,
+    isRecordedPortrait,
+    ring.length,
+    size.h > size.w
+  );
   return (
     <TableAnimationClock.Provider value={readAnimationSpeed}>
       <FaceDeckContext.Provider value={appearance?.faceDeck}>
@@ -233,6 +246,8 @@ export default function SharedTableStage({
               {
                 '--table-w': size.w + 'px',
                 '--table-h': size.h + 'px',
+                ...(boardCardW > 0 ? { '--sp-board-card-w': boardCardW + 'px' } : {}),
+                ...(tabledCardW > 0 ? { '--sp-tabled-card-w': tabledCardW + 'px' } : {}),
                 ...(hasGeometry && fittedSurface
                   ? {
                       position: 'absolute',
@@ -259,7 +274,11 @@ export default function SharedTableStage({
                         margin: 0,
                       }
                     : {}),
-              } as CSSProperties & Record<'--table-w' | '--table-h', string>
+              } as CSSProperties &
+                Record<
+                  '--table-w' | '--table-h' | '--sp-board-card-w' | '--sp-tabled-card-w',
+                  string
+                >
             }
           >
             <TableFelt src={resolveSkin(appearance?.skin ?? '')}>
@@ -277,6 +296,13 @@ export default function SharedTableStage({
                     {boards.length > 1 && board.length > 0 && (
                       <div className="community-area__run-header">
                         <span className="community-area__run-badge">Run {index + 1}</span>
+                        {frame.isShowdown &&
+                          (() => {
+                            const runWinner = runWinnerLabel(model, index);
+                            return runWinner ? (
+                              <span className="community-area__run-winner">{runWinner}</span>
+                            ) : null;
+                          })()}
                       </div>
                     )}
                     <CommunityCards
@@ -367,6 +393,11 @@ export default function SharedTableStage({
               const action = actions.get(p.seat) ?? null;
               const stack = frame.stacks[p.seat];
               const winner = frame.isShowdown && p.won > 0;
+              const showMade =
+                !!knownCards?.length &&
+                ((frame.isShowdown && (own || revealed)) ||
+                  (revealed && frame.streetKey !== 'preflop' && frame.key !== 'deal'));
+              const madeLabel = showMade ? madeLabelFor(model, frame, p.userId, knownCards) : null;
               const bet = betChipOffsetPx(spot, markerSize, pods[index]);
               const collect = chipCollectOffsetPx(spot, markerSize, pods[index]);
               const pos = {
@@ -433,6 +464,13 @@ export default function SharedTableStage({
                   />
                   {own && !revealed && !!cards?.length && (
                     <span className="hr-seat__private">{privateOwnerTag}</span>
+                  )}
+                  {madeLabel && (
+                    <span
+                      className={`shared-table-stage__made${winner ? ' shared-table-stage__made--winner' : ''}`}
+                    >
+                      {madeLabel}
+                    </span>
                   )}
                 </div>
               );

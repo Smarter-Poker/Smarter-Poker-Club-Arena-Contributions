@@ -127,6 +127,9 @@ describe('/replay?clip=1 with the injected payload', () => {
     /* The transport and the seat strip the arena shows. */
     expect(document.querySelector('.hand-replay__controls')).not.toBeNull();
     expect(document.querySelector('.hand-replay__seats')).not.toBeNull();
+    /* Clip mode never renders the interactive tap-to-play cue or share button. */
+    expect(document.querySelector('.hr-play-cue')).toBeNull();
+    expect(document.querySelector('.hr-share-btn')).toBeNull();
     /* Every screen name; nobody is a seat number. */
     expect(document.body.textContent).toContain('kingfish');
     expect(document.body.textContent).toContain('Emerson');
@@ -247,6 +250,86 @@ describe('without the payload, the page is what it is today', () => {
     );
     expect(badges).toEqual(['Run 1', 'Run 2', 'Run 3']);
     expect(document.querySelector('.shared-table-stage')?.getAttribute('data-boards')).toBe('3');
+  });
+
+  it('supports tap-to-play cue, swipe stepping, facing pot odds, made-hand labels, and one-tap share', async () => {
+    const showdownRow: ClipRow = {
+      ...ROW,
+      hole_cards: { [HERO]: ['Ah', 'Ad'], [VILLAIN]: ['Kh', 'Kd'] },
+      showdown: [
+        { user_id: HERO, seat: 1, mucked: false, reveal_order: 0, hand_name: 'Pair Of Aces' },
+        { user_id: VILLAIN, seat: 2, mucked: false, reveal_order: 1, hand_name: 'Pair Of Kings' },
+      ],
+    };
+    const hand = shareableFromModel(buildReplay(replayInputFromRow(showdownRow)), {
+      id: ROW.id,
+      tableName: 'Kingfish Club',
+      heroUserId: HERO,
+    });
+    const writeText = vi.fn(async () => {});
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const origShare = Object.getOwnPropertyDescriptor(navigator, 'share');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: undefined,
+    });
+    try {
+      await openPage(`?h=${encodeHand(hand)}`);
+      await screen.findByText('Hand #77');
+
+      // TableFelt prioritizes skin art loading on slow mobile networks.
+      const art = document.querySelector('.shared-table-stage .table-art');
+      expect(art?.getAttribute('loading')).toBe('eager');
+
+      // Frame 0 shows the tap-to-play discovery cue and Share button.
+      expect(document.querySelector('.hr-play-cue')).not.toBeNull();
+      const shareBtn = screen.getByRole('button', { name: 'Share Replay Link' });
+      fireEvent.click(shareBtn);
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      expect((await screen.findByRole('button', { name: 'Link Copied' })).textContent).toBe(
+        'Copied'
+      );
+
+      // Swiping left on the stage advances one frame and dismisses the play cue.
+      const hit = document.querySelector('.hand-replay__stage-hit')!;
+      fireEvent.touchStart(hit, { touches: [{ clientX: 240, clientY: 200 }] });
+      fireEvent.touchEnd(hit, { changedTouches: [{ clientX: 160, clientY: 205 }] });
+      expect(document.querySelector('.hr-play-cue')).toBeNull();
+      expect(document.querySelector('.hand-replay__scrub-label')?.textContent).toMatch(/^2\s*\//);
+
+      // Swiping right steps back to frame 1.
+      fireEvent.touchStart(hit, { touches: [{ clientX: 140, clientY: 200 }] });
+      fireEvent.touchEnd(hit, { changedTouches: [{ clientX: 230, clientY: 204 }] });
+      expect(document.querySelector('.hand-replay__scrub-label')?.textContent).toMatch(/^1\s*\//);
+
+      // Stepping onto a call decision displays To Call / Pot Odds in the caption.
+      const scrub = screen.getByLabelText('Replay Position') as HTMLInputElement;
+      let sawFacing = false;
+      const total = Number(scrub.max);
+      for (let i = 0; i <= total; i++) {
+        fireEvent.change(scrub, { target: { value: String(i) } });
+        if (document.querySelector('.hand-replay__caption-facing')) {
+          sawFacing = true;
+          break;
+        }
+      }
+      expect(sawFacing).toBe(true);
+
+      // Showdown renders made-hand pills on revealed seats right on the table.
+      fireEvent.change(scrub, { target: { value: String(total) } });
+      expect(document.querySelectorAll('.shared-table-stage__made').length).toBeGreaterThanOrEqual(
+        1
+      );
+    } finally {
+      if (origClipboard) Object.defineProperty(navigator, 'clipboard', origClipboard);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+      if (origShare) Object.defineProperty(navigator, 'share', origShare);
+      else delete (navigator as { share?: unknown }).share;
+    }
   });
 
   it('clip=1 alone still needs h=', async () => {

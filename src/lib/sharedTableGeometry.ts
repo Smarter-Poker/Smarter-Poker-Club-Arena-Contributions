@@ -80,7 +80,7 @@ export function fitRecordedTableLayout(
   const bottomAvail = Math.max(0, layout.h - (layout.y + layout.feltH));
   const padLeft = Math.min(leftAvail, Math.max(40, layout.feltW * 0.12));
   const padRight = Math.min(rightAvail, Math.max(40, layout.feltW * 0.12));
-  const padTop = Math.min(topAvail, Math.max(68, layout.feltH * 0.11));
+  const padTop = Math.min(topAvail, Math.max(96, layout.feltH * 0.145));
   const padBottom = Math.min(bottomAvail, Math.max(100, layout.feltH * 0.15));
   const cropW = padLeft + layout.feltW + padRight;
   const cropH = padTop + layout.feltH + padBottom;

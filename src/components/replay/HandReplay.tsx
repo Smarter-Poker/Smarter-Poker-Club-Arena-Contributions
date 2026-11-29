@@ -59,7 +59,6 @@ import {
   facingAt,
   frameCue,
   frameMotion,
-  preflopHoleLabel,
   readReplayRate,
   replayBeatMs,
   streetJumps,
@@ -68,6 +67,7 @@ import {
   type ReplayCue,
   type ReplayRate,
 } from '../../utils/replayMotion';
+import { madeLabelFor, perRunHandLabel } from '../../utils/replayLabels';
 import { blindLabel, gameTypeLabel, moneyForHand, stamp } from '../../utils/handFormat';
 import { recordedFrameOffsets } from '../../lib/sharedBoardTiming';
 import { getAnimationSpeed } from '../../utils/animationSpeed';
@@ -75,6 +75,7 @@ import { soundService } from '../../services/SoundService';
 import { useAuthUser } from '../../hooks/useAuthUser';
 import { reportError } from '../../utils/errorReporter';
 import { fitClipRate, type ClipFit } from '../../lib/clipMode';
+import { shareLink } from '../../lib/share';
 import SharedTableStage from './SharedTableStage';
 import type { SharedTableAppearance } from '../../lib/sharedTableAppearance';
 import './HandReplay.css';
@@ -350,57 +351,6 @@ function buttonSeatOf(model: ReplayModel, seats: number[]): number | null {
   return named ? Number(named.seat) : null;
 }
 
-/**
- * The made hand a seat's cards show on THIS frame's street: the model's own
- * per-street evaluation (the same evaluator that names the showdown), the
- * showdown's name on the final frame, and before the flop the holding itself.
- */
-function madeLabelFor(
-  model: ReplayModel,
-  frame: ReplayFrame,
-  userId: string,
-  hole: DeckCard[] | null
-): string | null {
-  if (!hole || hole.length === 0) return null;
-  if (frame.key === 'deal' || frame.streetKey === 'preflop') return preflopHoleLabel(hole);
-  /* EVERY BOARD ON THE SHOWDOWN FRAME (2026-09-13). The per-street evaluation
-     is against board one, which is every board until the all-in - the runs
-     share that prefix. On the frame that shows the runs side by side a seat
-     that reads one board's hand under three boards is a mislabel; there the
-     per-board record names each run. */
-  if (frame.isShowdown && model.boards.length > 1) {
-    const perRun = perRunHandLabel(model, userId);
-    if (perRun) return perRun;
-  }
-  const street = model.streets.find((st) => st.key === frame.streetKey);
-  const made = street?.madeHands.find((m) => m.userId === userId)?.name;
-  if (made) return made;
-  if (frame.isShowdown) {
-    const row = model.showdown.find((r) => r.userId === userId && r.boardIndex === 0 && !r.low);
-    return row?.handName ?? null;
-  }
-  return null;
-}
-
-/**
- * "Run 1 Two Pair · Run 2 Flush" for a seat on a multi-board hand, from the
- * showdown rows (one per board and half). Null when the seat has no rows.
- */
-function perRunHandLabel(model: ReplayModel, userId: string): string | null {
-  const rows = model.showdown
-    .filter((r) => r.userId === userId && !r.low && r.handName)
-    .sort((a, b) => a.boardIndex - b.boardIndex);
-  if (rows.length === 0) return null;
-  return rows
-    .map((r) => {
-      const low = model.showdown.find(
-        (x) => x.userId === userId && x.low && x.boardIndex === r.boardIndex && x.handName
-      );
-      return `Run ${r.boardIndex + 1} ${r.handName}${low ? ` · ${low.handName}` : ''}`;
-    })
-    .join(' · ');
-}
-
 function Felt({
   model,
   frame,
@@ -665,11 +615,23 @@ export default function HandReplay({
   });
   const step = cursor.step;
   const [isPlaying, setIsPlaying] = useState(false);
+  const [hasInteracted, setHasInteracted] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+  const shareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressStageClickRef = useRef(false);
   const [rate, setRate] = useState<ReplayRate>(() =>
     /* A clip's rate is chosen by the fit below, never by a remembered setting. */
     clipMode ? 1 : readReplayRate(typeof window !== 'undefined' ? window.localStorage : null)
   );
   const playbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
+    },
+    []
+  );
 
   const go = useCallback((next: number | ((s: number) => number), motion: boolean) => {
     setCursor((c) => {
@@ -696,6 +658,7 @@ export default function HandReplay({
       setLoadFailed(false);
       setCursor({ step: 0, motion: false });
       setIsPlaying(false);
+      setHasInteracted(false);
       /* A hand supplied outright is already here: no fetch, and no loading
          state to sit in. */
       if (propSource) {
@@ -873,25 +836,81 @@ export default function HandReplay({
   }, [isPlaying, tab, step, last, frames, frame, rate, go, clipMode, offsets, presentationEnd]);
 
   const togglePlay = useCallback(() => {
+    setHasInteracted(true);
     if (step >= last) go(0, false);
     setIsPlaying((p) => !p);
   }, [step, last, go]);
 
   const stepForward = useCallback(() => {
+    setHasInteracted(true);
     setIsPlaying(false);
     go((s) => Math.min(last, s + 1), true);
   }, [last, go]);
   const stepBack = useCallback(() => {
+    setHasInteracted(true);
     setIsPlaying(false);
     go((s) => Math.max(0, s - 1), false);
   }, [go]);
   const jumpTo = useCallback(
     (index: number) => {
+      setHasInteracted(true);
       setIsPlaying(false);
       go(Math.max(0, Math.min(last, index)), false);
     },
     [last, go]
   );
+
+  const onStageTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      if (clipMode || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    },
+    [clipMode]
+  );
+
+  const onStageTouchEnd = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      if (clipMode || !touchStartRef.current || e.changedTouches.length === 0) return;
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      const end = e.changedTouches[0];
+      const dx = end.clientX - start.x;
+      const dy = end.clientY - start.y;
+      if (Math.abs(dx) >= 36 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        suppressStageClickRef.current = true;
+        if (dx < 0) stepForward();
+        else stepBack();
+      } else if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+        suppressStageClickRef.current = true;
+      }
+    },
+    [clipMode, stepForward, stepBack]
+  );
+
+  const onStageClick = useCallback(() => {
+    if (clipMode) return;
+    if (suppressStageClickRef.current) {
+      suppressStageClickRef.current = false;
+      return;
+    }
+    togglePlay();
+  }, [clipMode, togglePlay]);
+
+  const shareReplayLink = useCallback(async () => {
+    if (typeof window === 'undefined') return;
+    const url = window.location.href;
+    const title =
+      source?.handNumber == null || source.handNumber === ''
+        ? 'Smarter Poker Hand Replay'
+        : `Hand #${source.handNumber} · Smarter Poker`;
+    const outcome = await shareLink({ source: 'HandReplay.share', title, url });
+    if (outcome === 'copied') {
+      setShareCopied(true);
+      if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
+      shareTimerRef.current = setTimeout(() => setShareCopied(false), 2000);
+    }
+  }, [source?.handNumber]);
 
   /**
    * ═══════════════════════════════════════════════════════════════════════
@@ -1057,6 +1076,7 @@ export default function HandReplay({
     );
   }
 
+  const isSharedStage = source.sharedTable !== undefined;
   const gameVariant = gameTypeLabel(model.gameVariant) || source.gameType || '';
   const variant = source.model.tournamentId ? `Tournament · ${gameVariant}` : gameVariant;
   /* The persisted reveal record: who showed, who mucked, in what order. The
@@ -1114,38 +1134,50 @@ export default function HandReplay({
           and focus follows selection - the same pattern
           `tests/unit/tournamentLobbyShellIsAccessible.test.ts` pins for the
           tournament lobby. */}
-        <div
-          className="hand-replay__tabs"
-          role="tablist"
-          aria-label="Replay View"
-          onKeyDown={onTabsKeyDown}
-        >
-          <button
-            type="button"
-            role="tab"
-            id="hr-tab-replay"
-            aria-controls="hr-panel-replay"
-            aria-selected={tab === 'replay'}
-            tabIndex={tab === 'replay' ? 0 : -1}
-            ref={replayTabRef}
-            className={`hr-tab${tab === 'replay' ? ' hr-tab--active' : ''}`}
-            onClick={() => setTab('replay')}
+        <div className="hand-replay__header-actions">
+          <div
+            className="hand-replay__tabs"
+            role="tablist"
+            aria-label="Replay View"
+            onKeyDown={onTabsKeyDown}
           >
-            Replay
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="hr-tab-rundown"
-            aria-controls="hr-panel-rundown"
-            aria-selected={tab === 'rundown'}
-            tabIndex={tab === 'rundown' ? 0 : -1}
-            ref={rundownTabRef}
-            className={`hr-tab${tab === 'rundown' ? ' hr-tab--active' : ''}`}
-            onClick={() => setTab('rundown')}
-          >
-            Rundown
-          </button>
+            <button
+              type="button"
+              role="tab"
+              id="hr-tab-replay"
+              aria-controls="hr-panel-replay"
+              aria-selected={tab === 'replay'}
+              tabIndex={tab === 'replay' ? 0 : -1}
+              ref={replayTabRef}
+              className={`hr-tab${tab === 'replay' ? ' hr-tab--active' : ''}`}
+              onClick={() => setTab('replay')}
+            >
+              Replay
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="hr-tab-rundown"
+              aria-controls="hr-panel-rundown"
+              aria-selected={tab === 'rundown'}
+              tabIndex={tab === 'rundown' ? 0 : -1}
+              ref={rundownTabRef}
+              className={`hr-tab${tab === 'rundown' ? ' hr-tab--active' : ''}`}
+              onClick={() => setTab('rundown')}
+            >
+              Rundown
+            </button>
+          </div>
+          {isSharedStage && (
+            <button
+              type="button"
+              className={`hr-share-btn${shareCopied ? ' hr-share-btn--copied' : ''}`}
+              aria-label={shareCopied ? 'Link Copied' : 'Share Replay Link'}
+              onClick={() => void shareReplayLink()}
+            >
+              {shareCopied ? 'Copied' : 'Share'}
+            </button>
+          )}
         </div>
       </header>
 
@@ -1171,40 +1203,77 @@ export default function HandReplay({
           id="hr-panel-replay"
           aria-labelledby="hr-tab-replay"
         >
-          {frame &&
-            motion &&
-            (source.sharedTable !== undefined ? (
-              <SharedTableStage
-                model={model}
-                frame={frame}
-                motion={motion}
-                heroId={heroId}
-                privateOwnerTag={privateOwnerTag}
-                appearance={source.sharedTable}
-                playing={isPlaying}
-                rate={rate}
-                offset={
-                  finishedTimeline && step === last && !isPlaying
-                    ? presentationEnd
-                    : (offsets?.[step] ?? 0)
-                }
-                holeCount={holdingSize(model)}
-              />
-            ) : (
-              <Felt
-                model={model}
-                frame={frame}
-                prev={prevFrame}
-                motion={motion}
-                heroId={heroId}
-                privateOwnerTag={privateOwnerTag}
-              />
-            ))}
+          {frame && motion && (
+            <div
+              className={`hand-replay__stage-hit${isSharedStage ? ' hand-replay__stage-hit--interactive' : ''}`}
+              onTouchStart={!clipMode ? onStageTouchStart : undefined}
+              onTouchEnd={!clipMode ? onStageTouchEnd : undefined}
+              onClick={!clipMode ? onStageClick : undefined}
+            >
+              {isSharedStage ? (
+                <SharedTableStage
+                  model={model}
+                  frame={frame}
+                  motion={motion}
+                  heroId={heroId}
+                  privateOwnerTag={privateOwnerTag}
+                  appearance={source.sharedTable ?? null}
+                  playing={isPlaying}
+                  rate={rate}
+                  offset={
+                    finishedTimeline && step === last && !isPlaying
+                      ? presentationEnd
+                      : (offsets?.[step] ?? 0)
+                  }
+                  holeCount={holdingSize(model)}
+                />
+              ) : (
+                <Felt
+                  model={model}
+                  frame={frame}
+                  prev={prevFrame}
+                  motion={motion}
+                  heroId={heroId}
+                  privateOwnerTag={privateOwnerTag}
+                />
+              )}
+              {isSharedStage && !hasInteracted && !isPlaying && at === 0 && frames.length > 1 && (
+                <button
+                  type="button"
+                  className="hr-play-cue"
+                  aria-label="Play Hand Replay"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    togglePlay();
+                  }}
+                >
+                  <span className="hr-play-cue__icon" aria-hidden="true">
+                    ▶
+                  </span>
+                  <span>Play</span>
+                </button>
+              )}
+            </div>
+          )}
 
-          <div className="hand-replay__caption" aria-live="polite">
-            <span className="hand-replay__caption-street">{frame?.streetLabel}</span>
-            <span className="hand-replay__caption-text">{frame?.caption}</span>
-          </div>
+          {(() => {
+            const stageFacing =
+              source.sharedTable !== undefined && frame ? facingAt(prevFrame, frame) : null;
+            return (
+              <div className="hand-replay__caption" aria-live="polite">
+                <span className="hand-replay__caption-street">{frame?.streetLabel}</span>
+                <span className="hand-replay__caption-text">{frame?.caption}</span>
+                {stageFacing && (
+                  <span
+                    className="hand-replay__caption-facing"
+                    aria-label={`To Call ${money(stageFacing.toCall)}, Pot Odds ${stageFacing.potOddsPct}%`}
+                  >
+                    Call {money(stageFacing.toCall)} · {stageFacing.potOddsPct}%
+                  </span>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Street jumps: land on the deal, or the first frame of a street. */}
           <div className="hand-replay__jumps" role="group" aria-label="Jump To Street">

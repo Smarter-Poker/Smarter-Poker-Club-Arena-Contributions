@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { applyObservedActionTimes } from '@/lib/sharedTableAppearance';
 import { readBoardTiming, recordedFrameOffsets } from '@/lib/sharedBoardTiming';
 import { fitRecordedTableLayout, readTableGeometry } from '@/lib/sharedTableGeometry';
+import { runWinnerLabel } from '@/utils/replayLabels';
+import type { ReplayModel } from '@/utils/handReplay';
 import { particleRandom, readSharedThrows, throwSeed } from '@/lib/sharedThrows';
 import { magicEightBallAnswer } from '@/throwables/identity';
 import type { ReplayFrame } from '@/utils/replayFrames';
@@ -249,5 +251,66 @@ describe('mobile hand replayer table framing', () => {
     expect(body).toMatch(/max-width:\s*none;/);
     expect(body).toMatch(/max-height:\s*none;/);
     expect(body).toMatch(/margin:\s*0;/);
+    // Cellular felt silhouette fallback & landscape stage sizing stay present.
+    expect(css).toContain('.table-page.shared-table-stage .table-felt::before');
+    expect(css).toContain('@media (max-height: 540px) and (orientation: landscape)');
+  });
+
+  it('formats per-run showdown winners for single, split, and hi-lo multi-board pots', () => {
+    const baseModel = {
+      players: [],
+      showdown: [
+        {
+          seat: 1,
+          userId: 'u1',
+          name: 'Rake710',
+          boardIndex: 0,
+          isWinner: true,
+          low: false,
+          handName: 'Full House',
+        },
+        {
+          seat: 2,
+          userId: 'u2',
+          name: 'WooWoo',
+          boardIndex: 1,
+          isWinner: true,
+          low: false,
+          handName: 'Flush',
+        },
+        {
+          seat: 1,
+          userId: 'u1',
+          name: 'Rake710',
+          boardIndex: 1,
+          isWinner: true,
+          low: true,
+          handName: '7-6-4-3-A Low',
+        },
+      ],
+    } as unknown as ReplayModel;
+    expect(runWinnerLabel(baseModel, 0)).toBe('Rake710 · Full House');
+    expect(runWinnerLabel(baseModel, 1)).toBe('Hi: WooWoo · Flush · Lo: Rake710 · 7-6-4-3-A Low');
+    expect(runWinnerLabel(baseModel, 2)).toBeNull();
+  });
+
+  it('keeps hero/villain cards board-sized, bust avatars full-scale, and pot text single-line on narrow phones', () => {
+    const tsx = readFileSync(
+      resolve(__dirname, '../../src/components/replay/SharedTableStage.tsx'),
+      'utf8'
+    );
+    const css = readFileSync(
+      resolve(__dirname, '../../src/components/replay/SharedTableStage.css'),
+      'utf8'
+    );
+    expect(tsx).toContain("import '../table/TableVisualHotfix.css'");
+    expect(tsx).toContain("'--sp-board-card-w'");
+    expect(tsx).toContain("'--sp-tabled-card-w'");
+    expect(css).toContain('--sp-hero-card-w: var(--sp-board-card-w');
+    expect(css).toContain('--vh-card-w: var(--sp-board-card-w');
+    expect(css).toContain('--sp-bust-scale: 1.95');
+    expect(css).toContain('--dealer-btn-size:');
+    expect(css).toMatch(/\.pot-display__amount\s*\{[^}]*white-space:\s*nowrap/);
+    expect(css).toMatch(/\.pot-display__amount\s*\{[^}]*overflow-wrap:\s*normal/);
   });
 });

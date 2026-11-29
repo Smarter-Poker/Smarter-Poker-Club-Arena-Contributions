@@ -1,6 +1,7 @@
 .table-page.shared-table-stage {
   position: relative;
   inset: auto;
+  z-index: 1;
   width: 100%;
   height: clamp(480px, 78dvh, 860px);
   min-height: 0;
@@ -32,6 +33,14 @@
   margin: 0;
   container-type: size;
   --table-w: min(75vw, 48dvh);
+  /* Proportional live-table chip & dealer-puck tokens sized off the recorded
+     felt width (--table-w), immune to narrow replay-viewport media queries. */
+  --cp-chip-size: clamp(14px, calc(var(--table-w, 528px) * 0.044), 28px);
+  --cp-chip-slice: calc(var(--cp-chip-size) * 0.25);
+  --cp-chip-overlap: calc(var(--cp-chip-slice) - var(--cp-chip-size));
+  --cp-inner-ring-size: calc(var(--cp-chip-size) * 0.54);
+  --cp-notch-width: calc(var(--cp-chip-size) * 0.25);
+  --dealer-btn-size: clamp(42px, calc(var(--table-w, 528px) * 0.088), 58px);
 }
 .table-page.shared-table-stage[data-seats='7'] .shared-table-stage__surface.table-scaler,
 .table-page.shared-table-stage[data-seats='8'] .shared-table-stage__surface.table-scaler,
@@ -62,6 +71,237 @@
   width: 100%;
 }
 
+/* Slow-network / cellular felt silhouette fallback strictly inside the opaque
+   oval of every table skin, behind .table-art so it never pokes outside a
+   loaded skin PNG while giving an instant table frame before the image decodes. */
+.table-page.shared-table-stage .table-felt::before {
+  content: '';
+  position: absolute;
+  inset: 7% 12%;
+  border-radius: 50% / 34%;
+  background: radial-gradient(ellipse at center, #0f4d33 0%, #08301f 78%);
+  border: 3px solid rgba(214, 173, 82, 0.35);
+  box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.55);
+  z-index: 0;
+  pointer-events: none;
+}
+.table-page.shared-table-stage .table-art {
+  z-index: 1;
+}
+.table-page.shared-table-stage .table-rail {
+  z-index: 2;
+}
+
+/* ── Live-table proportions inside the scaled recorded stage ────────────────
+   Live Club Arena phones render at a 600px desktop-reference viewport
+   (min-width: 481px), whereas the shared replay page renders in the phone's
+   native ~375-430px viewport and CSS-scales the recorded surface to fit.
+   Without these stage-scoped tokens, <=480px media queries and 100vw caps
+   shrink hero cards, villain cards, bust avatars, dealer button, and pot
+   text BEFORE scale(fit) shrinks them a second time. */
+
+/* 1. Avatars: restore the live 600px table's full bust scale & slot size. */
+.table-page.shared-table-stage[data-seats] .seat-wrapper {
+  --sp-bust-scale: 1.95;
+}
+.table-page.shared-table-stage:where([data-seats='6'], [data-seats='9']) .seat-wrapper {
+  --sp-bust-scale: 2.1;
+}
+.table-page.shared-table-stage[data-seats='6'][data-hero='false'] .seat-wrapper {
+  --sp-bust-scale: 2.25;
+}
+.table-page.shared-table-stage[data-seats='6'] .seat--hero {
+  --seat-avatar-hero-ratio: 1;
+}
+.table-page.shared-table-stage[data-seats] .seat-wrapper .seat {
+  --seat-avatar-full: clamp(56px, calc(var(--table-w, 528px) * 0.158), 124px);
+  --seat-avatar-base: var(--seat-avatar-full);
+}
+.table-page.shared-table-stage[data-seats] .seat__name {
+  font-size: clamp(13px, calc(var(--table-w, 528px) * 0.028), 17px);
+}
+.table-page.shared-table-stage[data-seats] .seat__stack {
+  font-size: clamp(15px, calc(var(--table-w, 528px) * 0.034), 20px);
+}
+
+/* 2. Hero cards: exact board-card size (64:92) for every variant (NLH/PLO4/5/6),
+      both private and revealed, independent of the narrow replay 100vw. */
+.table-page.shared-table-stage[data-seats] .seat.seat--hero {
+  --sp-card2-w: var(--sp-board-card-w, clamp(50px, calc(var(--table-w, 528px) * 0.135), 100px));
+  --sp-card2-h: calc(var(--sp-card2-w) * 92 / 64);
+  --sp-card2-step: calc(var(--sp-card2-w) * 0.72);
+}
+.table-page.shared-table-stage[data-seats] .seat.seat--hero .seat__cards--hero {
+  --sp-hero-card-w: var(--sp-board-card-w, var(--sp-card2-w));
+  --sp-hero-card-h: calc(var(--sp-hero-card-w) * 92 / 64);
+  --sp-hero-card-step: calc(var(--sp-hero-card-w) * 0.72);
+}
+.table-page.shared-table-stage[data-seats]
+  .seat.seat--hero
+  .seat__cards--hero:has(> *:nth-child(4)) {
+  --sp-hero-card-w: var(--sp-board-card-w, var(--sp-card2-w));
+  --sp-hero-card-h: calc(var(--sp-hero-card-w) * 92 / 64);
+  --sp-hero-card-step: calc(var(--sp-hero-card-w) * 0.48);
+}
+.table-page.shared-table-stage[data-seats]
+  .seat.seat--hero
+  .seat__cards--hero:has(> *:nth-child(5)) {
+  --sp-hero-card-w: var(--sp-board-card-w, var(--sp-card2-w));
+  --sp-hero-card-h: calc(var(--sp-hero-card-w) * 92 / 64);
+  --sp-hero-card-step: calc(var(--sp-hero-card-w) * 0.45);
+}
+.table-page.shared-table-stage[data-seats]
+  .seat.seat--hero
+  .seat__cards--hero:has(> *:nth-child(6)) {
+  --sp-hero-card-w: var(--sp-board-card-w, var(--sp-card2-w));
+  --sp-hero-card-h: calc(var(--sp-hero-card-w) * 92 / 64);
+  --sp-hero-card-step: calc(var(--sp-hero-card-w) * 0.42);
+}
+.table-page.shared-table-stage[data-seats]
+  .seat.seat--hero
+  .seat__cards--hero.seat__cards--revealed {
+  --sp-hero-card-w: var(--sp-board-card-w, var(--sp-card2-w));
+  --sp-hero-card-h: calc(var(--sp-hero-card-w) * 92 / 64);
+  --sp-hero-card-step: calc(var(--sp-hero-card-w) * 0.5);
+}
+
+/* 3. Villain cards: board-card size when shown down, and live-proportioned
+      fanned backs beside the enlarged bust portraits while live in the hand. */
+.table-page.shared-table-stage[data-seats] .seat .seat__cards--opponent.seat__cards--revealed,
+.table-page.shared-table-stage[data-seats]
+  .seat
+  .seat__cards.seat__cards--revealed:is([data-card-count='5'], [data-card-count='6']) {
+  --vh-card-w: var(--sp-board-card-w, max(24px, calc(var(--table-w, 528px) * 0.135)));
+  --vh-card-h: calc(var(--vh-card-w) * 92 / 64);
+  --vh-step-f: 0.45;
+  --sp-hero-card-w: var(--vh-card-w);
+  --sp-hero-card-h: var(--vh-card-h);
+  --sp-hero-card-step: calc(var(--vh-card-w) * 0.45);
+}
+.table-page.shared-table-stage[data-seats] .seat__cards--opponent:not(.seat__cards--revealed) {
+  --vh-card-h: max(24px, calc(var(--seat-avatar-size, 84px) * 0.48));
+  --vh-card-w: calc(var(--vh-card-h) * 64 / 92);
+}
+.table-page.shared-table-stage:where([data-seats='6'], [data-seats='9'])
+  .seat--cards-left
+  .seat__cards--opponent:not(.seat__cards--revealed) {
+  right: auto;
+  left: calc(50% + var(--seat-avatar-size, 84px) / 2 + 4px);
+  --vh-dir: 1;
+}
+.table-page.shared-table-stage:where([data-seats='6'], [data-seats='9'])
+  .seat--cards-right
+  .seat__cards--opponent:not(.seat__cards--revealed) {
+  left: auto;
+  right: calc(50% + var(--seat-avatar-size, 84px) / 2 + 4px);
+  --vh-dir: -1;
+}
+.table-page.shared-table-stage:where([data-seats='6'], [data-seats='9'])
+  .seat--cards-left
+  .seat__cards--opponent:not(.seat__cards--revealed)
+  .seat__card {
+  left: calc(var(--vh-i, 0) * var(--vh-step));
+  right: auto;
+}
+.table-page.shared-table-stage:where([data-seats='6'], [data-seats='9'])
+  .seat--cards-right
+  .seat__cards--opponent:not(.seat__cards--revealed)
+  .seat__card {
+  right: calc(var(--vh-i, 0) * var(--vh-step));
+  left: auto;
+}
+
+/* 4. Pot pill & street bet amounts: sized off --table-w so narrow phone
+      @media (max-width: 480px) / (max-width: 380px) rules never crush or
+      vertically wrap the scaled pot text. */
+.table-page.shared-table-stage[data-seats] .pot-display__main {
+  max-width: none;
+  white-space: nowrap;
+  padding: 6px 18px;
+  gap: 10px;
+  border: 1.5px solid rgba(255, 215, 0, 0.35);
+  background: rgba(8, 10, 18, 0.86);
+}
+.table-page.shared-table-stage[data-seats] .pot-display__label {
+  font-size: clamp(12px, calc(var(--table-w, 528px) * 0.028), 18px);
+  white-space: nowrap;
+}
+.table-page.shared-table-stage[data-seats] .pot-display__amount {
+  font-size: clamp(18px, calc(var(--table-w, 528px) * 0.046), 28px);
+  font-weight: 800;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.table-page.shared-table-stage[data-seats] .pot-display__side-pot-amount {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.table-page.shared-table-stage[data-seats] .pot-display__street {
+  padding: 4px 14px;
+  white-space: nowrap;
+}
+.table-page.shared-table-stage[data-seats] .pot-display__street-amount {
+  font-size: clamp(14px, calc(var(--table-w, 528px) * 0.036), 22px);
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.table-page.shared-table-stage[data-seats] .cp-amount,
+.table-page.shared-table-stage[data-seats] .cp--compact .cp-amount {
+  font-size: clamp(14px, calc(var(--table-w, 528px) * 0.033), 20px) !important;
+}
+
+/* Keep the sender's private-card tag legible and clear of both the enlarged
+   hero portrait and the position badge by anchoring it beneath the hero plate. */
+.table-page.shared-table-stage[data-seats] .hr-seat__private {
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(214, 173, 82, 0.78);
+  background: rgba(6, 10, 16, 0.92);
+  color: #f6d57a;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  z-index: 12;
+}
+.table-page.shared-table-stage[data-seats]
+  .seat-wrapper:has(.shared-table-stage__made)
+  .hr-seat__private {
+  display: none;
+}
+
+/* Made-hand readout under revealed seats at showdown / postflop. */
+.shared-table-stage__made {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 14;
+  max-width: 210px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(214, 173, 82, 0.65);
+  background: rgba(6, 10, 16, 0.92);
+  color: #f6d57a;
+  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.shared-table-stage__made--winner {
+  border-color: rgba(63, 185, 80, 0.75);
+  color: #6ee787;
+}
+
 .shared-table-stage__credit {
   margin: 0.4rem 0;
   font-size: 0.75rem;
@@ -70,6 +310,23 @@
 
 @media (max-width: 640px) {
   .table-page.shared-table-stage {
-    height: clamp(410px, 60dvh, 540px);
+    height: clamp(440px, 64dvh, 585px);
+  }
+
+  /* Scale up position badges inside the CSS-scaled surface so SB/BB/UTG/CO/MP
+     stay crisp on narrow screens. */
+  .table-page.shared-table-stage[data-seats] .seat__position-badge {
+    font-size: 0.85rem;
+    padding: 3px 7px;
+    background: rgba(6, 10, 16, 0.94);
+    border-color: rgba(255, 255, 255, 0.28);
+  }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  .table-page.shared-table-stage {
+    height: calc(100dvh - 130px);
+    min-height: 230px;
+    max-height: 400px;
   }
 }

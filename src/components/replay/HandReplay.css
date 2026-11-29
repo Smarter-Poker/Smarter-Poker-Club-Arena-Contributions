@@ -128,10 +128,47 @@
   color: var(--hr-muted);
 }
 
+.hand-replay__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .hand-replay__tabs {
   display: flex;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.hr-share-btn {
+  padding: 8px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--hr-gunmetal);
+  background: linear-gradient(180deg, var(--hr-panel-raised), var(--hr-panel));
+  color: var(--hr-blue-hot);
+  font-family: var(--hr-display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(185, 202, 215, 0.12);
+  white-space: nowrap;
+}
+
+.hr-share-btn--copied {
+  border-color: rgba(63, 185, 80, 0.55);
+  color: var(--hr-up);
+}
+
+.hr-share-btn:focus-visible {
+  outline: 2px solid var(--hr-blue);
+  outline-offset: 2px;
+}
+
+.hr-share-btn:active {
+  transform: translateY(1px);
 }
 
 .hr-tab {
@@ -172,6 +209,56 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px 12px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.hand-replay__stage-hit {
+  position: relative;
+  width: 100%;
+}
+
+.hand-replay__stage-hit--interactive {
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.hr-play-cue {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(138, 210, 255, 0.72);
+  background: rgba(6, 12, 20, 0.86);
+  color: #f4f9ff;
+  font-family: var(--hr-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(185, 202, 215, 0.25);
+}
+
+.hr-play-cue__icon {
+  color: var(--hr-blue-hot);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.hr-play-cue:focus-visible {
+  outline: 2px solid var(--hr-blue);
+  outline-offset: 2px;
+}
+
+.hr-play-cue:active {
+  transform: translate(-50%, -50%) scale(0.97);
 }
 
 .hand-replay__rundown {
@@ -440,6 +527,8 @@
 }
 
 .hand-replay__caption-text {
+  flex: 1 1 auto;
+  min-width: 0;
   font-family: var(--hr-display);
   font-size: 15px;
   font-weight: 600;
@@ -447,6 +536,20 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.hand-replay__caption-facing {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(58, 168, 255, 0.42);
+  background: rgba(58, 168, 255, 0.12);
+  color: var(--hr-blue-hot);
+  font-family: var(--hr-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .hand-replay__controls {
@@ -593,53 +696,80 @@
   .hand-replay__header {
     flex-direction: column;
     align-items: stretch;
-    gap: 8px;
-    padding: 10px 10px 8px;
+    gap: 6px;
+    padding: 7px 10px 7px;
+  }
+
+  .hand-replay__eyebrow {
+    font-size: 9px;
   }
 
   .hand-replay__title {
-    font-size: 1.1rem;
-    line-height: 1.15;
+    font-size: 1.05rem;
+    line-height: 1.1;
+  }
+
+  .hand-replay__when {
+    font-size: 9px;
+  }
+
+  .hand-replay__header-actions {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .hand-replay__tabs {
+    flex: 1 1 auto;
   }
 
   .hand-replay__tabs .hr-tab {
     flex: 1;
-    padding: 7px 10px;
-    min-height: 36px;
-  }
-
-  .hand-replay__stage {
-    gap: 8px;
-    padding: 6px 6px calc(12px + env(safe-area-inset-bottom, 0px));
-  }
-
-  .hand-replay__caption {
-    gap: 8px;
-    padding: 6px 10px;
+    padding: 5px 8px;
     min-height: 32px;
   }
 
+  .hr-share-btn {
+    padding: 5px 10px;
+    min-height: 32px;
+  }
+
+  .hand-replay__stage {
+    gap: 6px;
+    padding: 4px 2px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .hand-replay__caption {
+    gap: 6px;
+    padding: 5px 9px;
+    min-height: 30px;
+  }
+
   .hand-replay__caption-text {
-    font-size: 14px;
+    font-size: 13px;
+  }
+
+  .hand-replay__caption-facing {
+    font-size: 9px;
+    padding: 1px 6px;
   }
 
   .hand-replay__controls {
-    gap: 6px 5px;
+    gap: 5px 5px;
   }
 
   .hand-replay__scrub {
     flex: 1 0 100%;
     order: -1;
-    min-height: 28px;
+    min-height: 24px;
   }
 
   .hr-btn--icon {
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
   }
 
   .hr-btn--play {
-    width: 46px;
+    width: 44px;
   }
 
   .player-hand-ranking {
@@ -1230,7 +1360,7 @@
 
   .hr-jump {
     flex-shrink: 0;
-    padding: 5px 9px;
+    padding: 4px 8px;
   }
 
   .hand-replay__rate {
@@ -1238,11 +1368,80 @@
   }
 
   .hr-rate {
-    padding: 6px 8px;
-    min-height: 36px;
+    padding: 5px 8px;
+    min-height: 34px;
   }
 
   .hr-facing {
     font-size: 10px;
+  }
+}
+
+/* ── Mobile landscape split: table on the left, controls & seats on the right ── */
+@media (max-height: 540px) and (orientation: landscape) {
+  .hand-replay__header {
+    flex-direction: row;
+    align-items: center;
+    padding: 6px 10px;
+    gap: 8px;
+  }
+
+  .hand-replay__when {
+    display: none;
+  }
+
+  .hand-replay__title {
+    font-size: 1.05rem;
+    line-height: 1.1;
+  }
+
+  .hand-replay__tabs .hr-tab,
+  .hr-share-btn {
+    padding: 5px 10px;
+    min-height: 30px;
+  }
+
+  .hand-replay__stage {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    column-gap: 10px;
+    row-gap: 6px;
+    padding: 6px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    align-items: start;
+  }
+
+  .hand-replay__stage-hit {
+    grid-column: 1;
+    grid-row: 1 / 5;
+  }
+
+  .hand-replay__caption,
+  .hand-replay__jumps,
+  .hand-replay__controls,
+  .hand-replay__seats {
+    grid-column: 2;
+  }
+
+  .hand-replay__jumps {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 0 0 2px;
+    gap: 4px;
+  }
+
+  .hand-replay__jumps::-webkit-scrollbar {
+    display: none;
+  }
+
+  .hr-jump {
+    flex-shrink: 0;
+    padding: 4px 8px;
+  }
+
+  .hand-replay__seats {
+    max-height: 132px;
+    overflow-y: auto;
   }
 }

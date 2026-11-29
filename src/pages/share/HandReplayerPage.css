@@ -32,7 +32,30 @@
 }
 
 @media (max-width: 480px) {
+  .arena-workspace.hand-replayer-workspace .hand-replayer-shell {
+    gap: 5px;
+  }
+
+  .arena-workspace.hand-replayer-workspace .arena-workspace-mast {
+    min-height: 44px;
+    padding: 4px 10px;
+    gap: 8px;
+  }
+
+  .arena-workspace.hand-replayer-workspace .arena-mast-medallion {
+    width: 32px;
+  }
+
+  .arena-workspace.hand-replayer-workspace .arena-mast-lettering span {
+    display: none;
+  }
+
+  .arena-workspace.hand-replayer-workspace .arena-mast-lettering h1 {
+    font-size: 1.15rem;
+    line-height: 1.1;
+  }
+
   .arena-workspace.hand-replayer-workspace .hand-replayer-page {
-    padding: 10px 8px;
+    padding: 2px 0;
   }
 }
