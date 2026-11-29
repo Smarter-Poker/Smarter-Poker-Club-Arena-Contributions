@@ -405,6 +405,46 @@ snapshot_pgdata_dir() {
   docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Source}}{{end}}{{end}}' "$DB_CONTAINER" 2>/dev/null
 }
 
+# EVERY SERVICE THAT HOLDS A DATABASE CONNECTION RESTARTS WITH THE DATABASE (2026-11-29).
+# The snapshot helpers below stop and start the database container. Until
+# 2026-11-29 they then restarted only the REST service. The copy's auth service
+# kept its dead connections and answered its next request with 500, so the first
+# two certifications on a freshly restored copy after BACKUP_COW_SNAPSHOT=1 went
+# live (runs 46307999770 and 46309935114) were refused 11 and 21 seconds after a
+# healthy boot as "player_session_unavailable": the fixture player could not sign
+# in. Every running service on the isolated network except the database and the
+# engine is restarted, by listing, so a service added to the stack later is
+# covered without naming it here. Nothing outside the isolated network is touched.
+_DB_CONTAINER_BOUNCED=0
+restart_db_dependents() {
+  local names name failed=0
+  names=$(docker ps --filter "network=$NETWORK" --format '{{.Names}}') || return 1
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    case "$name" in "$DB_CONTAINER"|"$CONTAINER") continue ;; esac
+    if ! docker restart "$name" >/dev/null 2>&1; then
+      log "snapshot: could not restart $name after the database restarted"
+      failed=1
+    fi
+  done <<< "$names"
+  return "$failed"
+}
+# Runs a snapshot helper, then restarts the database's dependents when (and
+# only when) that helper stopped the database, whatever the helper returned.
+with_db_dependents_restarted() {
+  # A helper can call another (the full-restore fallback seeds, and seeding
+  # captures a snapshot): the outer call's own stop is remembered across it.
+  local rc=0 outer="$_DB_CONTAINER_BOUNCED"
+  _DB_CONTAINER_BOUNCED=0
+  "$@" || rc=$?
+  if [ "$_DB_CONTAINER_BOUNCED" = 1 ]; then
+    wait_db_ready 60 >/dev/null 2>&1 || true
+    restart_db_dependents || { log "snapshot: a database dependent did not restart"; [ "$rc" != 0 ] || rc=1; }
+  fi
+  _DB_CONTAINER_BOUNCED="$outer"
+  return "$rc"
+}
+
 wait_db_ready() {
   local deadline=$(( $(date +%s) + ${1:-60} ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
@@ -422,7 +462,8 @@ copy_tree_cow() {
   cp -a --reflink=auto "$src/." "$dst/" 2>/dev/null || cp -a "$src/." "$dst/"
 }
 
-cmd_snapshot_copy() {
+cmd_snapshot_copy() { with_db_dependents_restarted _cmd_snapshot_copy "$@"; }
+_cmd_snapshot_copy() {
   local snap_dir="${1:-${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}}"
   local pgdata staging prev_snap db_stopped=0
   assert_isolated || return 1
@@ -434,6 +475,7 @@ cmd_snapshot_copy() {
   rm -rf -- "$staging" || return 1
   mkdir -p "$staging" || return 1
   psql_db -qc 'CHECKPOINT' >/dev/null 2>&1 || true
+  _DB_CONTAINER_BOUNCED=1
   if ! docker stop -t 60 "$DB_CONTAINER" >/dev/null 2>&1 \
      || [ "$(docker inspect -f '{{.State.Running}}' "$DB_CONTAINER" 2>/dev/null)" != false ]; then
     rm -rf -- "$staging"
@@ -602,7 +644,8 @@ print(json.dumps({
 PY_SNAP_VALIDATE
 }
 
-cmd_restore_snapshot() {
+cmd_restore_snapshot() { with_db_dependents_restarted _cmd_restore_snapshot "$@"; }
+_cmd_restore_snapshot() {
   local dump="${1:-$STATE_DIR/schema.dump}" seed_dir="${2:-}" snap_dir="${3:-${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}}"
   local validation pgdata tmp_pgdata old_pgdata
   assert_isolated || return 1
@@ -626,6 +669,7 @@ cmd_restore_snapshot() {
   fi
   stop_for_restore || return 1
   rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json" || return 1
+  _DB_CONTAINER_BOUNCED=1
   if ! docker stop -t 60 "$DB_CONTAINER" >/dev/null 2>&1 \
      || [ "$(docker inspect -f '{{.State.Running}}' "$DB_CONTAINER" 2>/dev/null)" != false ]; then
     docker start "$DB_CONTAINER" >/dev/null 2>&1 || true

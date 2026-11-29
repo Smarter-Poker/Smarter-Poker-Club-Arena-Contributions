@@ -1582,6 +1582,89 @@ describe('CoW snapshot/restore helper binds schema evidence and falls back fail-
     expect(receipt.dumpSha256).toBe(dumpSha);
   });
 
+  // 2026-11-29, Backup runs 46307999770 and 46309935114: the helpers restarted
+  // the database and only the REST service. The auth service answered 500 and a
+  // healthy candidate was refused as player_session_unavailable, twice.
+  const stackDocker = `
+      docker() {
+        case "$1" in
+          ps)
+            if [ "$2" = --filter ]; then
+              [ "$3" = "network=$NETWORK" ] || { echo "unexpected filter $3" >&2; return 1; }
+              printf '%s\\n' supabase_db_standby club-arena-engine-standby supabase_kong_standby supabase_rest_standby supabase_auth_standby supabase_realtime_standby
+            else echo ''; fi ;;
+          stop) echo "stop:$4" >> "$STATE_DIR/ops" ;;
+          inspect) echo false ;;
+          start) echo "start:$2" >> "$STATE_DIR/ops" ;;
+          restart) echo "restart:$2" >> "$STATE_DIR/ops" ;;
+        esac
+        return 0
+      }`;
+  const dependents = [
+    'restart:supabase_kong_standby',
+    'restart:supabase_rest_standby',
+    'restart:supabase_auth_standby',
+    'restart:supabase_realtime_standby',
+  ];
+
+  it('every service on the isolated network restarts after the snapshot helpers restart the database', () => {
+    const result = standbyShell(
+      `
+      assert_isolated() { return 0; }
+      verify_schema_evidence() { return 0; }
+      log() { :; }
+      mkdir -p "$STATE_DIR/pgdata" "$STATE_DIR/seed"
+      printf 'pg-marker-v1' > "$STATE_DIR/pgdata/PG_VERSION"
+      PGDATA_HOST_DIR="$STATE_DIR/pgdata"
+      ${stackDocker}
+      psql_db() { echo 1; return 0; }
+      cmd_snapshot_copy "$STATE_DIR/snap" >/dev/null
+      echo "--- restore" >> "$STATE_DIR/ops"
+      cmd_restore_snapshot "$STATE_DIR/schema.dump" "$STATE_DIR/seed" "$STATE_DIR/snap" >/dev/null
+      cat "$STATE_DIR/ops"
+    `,
+      snapshotValidCopy
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const [capture, restore] = result.stdout.trim().split('--- restore\n');
+    for (const phase of [capture, restore]) {
+      const ops = phase.trim().split('\n');
+      const started = ops.lastIndexOf('start:supabase_db_standby');
+      expect(started, phase).toBeGreaterThanOrEqual(0);
+      // After the database is back, and never the database or the engine itself.
+      for (const dependent of dependents)
+        expect(ops.lastIndexOf(dependent), `${dependent} in ${phase}`).toBeGreaterThan(started);
+      expect(ops).not.toContain('restart:supabase_db_standby');
+      expect(ops).not.toContain('restart:club-arena-engine-standby');
+    }
+  });
+
+  it('the dependents restart even when the capture fails after stopping the database, and not when it never stopped it', () => {
+    const result = standbyShell(
+      `
+      assert_isolated() { return 0; }
+      verify_schema_evidence() { return 0; }
+      log() { :; }
+      mkdir -p "$STATE_DIR/pgdata" "$STATE_DIR/seed"
+      printf 'pg-marker-v1' > "$STATE_DIR/pgdata/PG_VERSION"
+      PGDATA_HOST_DIR="$STATE_DIR/pgdata"
+      ${stackDocker}
+      psql_db() { echo 1; return 0; }
+      copy_tree_cow() { return 1; }
+      rc=0; cmd_snapshot_copy "$STATE_DIR/snap" >/dev/null || rc=$?
+      echo "failed-capture rc=$rc"
+      cat "$STATE_DIR/ops"; : > "$STATE_DIR/ops"
+      rc=0; cmd_restore_snapshot "$STATE_DIR/schema.dump" "" "$STATE_DIR/no-such-snapshot" >/dev/null 2>&1 || rc=$?
+      echo "refused-restore rc=$rc ops=$(wc -l < "$STATE_DIR/ops" | tr -d ' ')"
+    `,
+      snapshotValidCopy
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('failed-capture rc=1');
+    for (const dependent of dependents) expect(result.stdout).toContain(dependent);
+    expect(result.stdout).toContain('refused-restore rc=1 ops=0');
+  });
+
   it.each([
     'missing-manifest',
     'schema-evidence-drift',
