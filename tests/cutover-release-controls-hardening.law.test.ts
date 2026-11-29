@@ -493,4 +493,477 @@ CREATE POLICY training_bad ON public.training_x FOR SELECT USING (EXISTS (SELECT
     );
     expect(res.status).toBe(1);
   });
+
+  it('9. retain-engine-images.sh performs bounded release-owned inode hygiene without touching active intakes or protected dirs', () => {
+    const retainPath = join(ROOT, 'server/scripts/retain-engine-images.sh');
+    const retainSrc = read('server/scripts/retain-engine-images.sh');
+    expect(retainSrc).toContain('CONTROL_STAGING_ROOT');
+    expect(retainSrc).toContain('BUILD_CONTEXTS_ROOT');
+    expect(retainSrc).toContain('INTAKE_REQUESTS_ROOT');
+    expect(retainSrc).toContain(
+      'docker builder prune --force --filter until=168h --keep-storage 10GB'
+    );
+    const retainCode = retainSrc
+      .split('\n')
+      .filter((l) => !/^\s*#/.test(l))
+      .join('\n');
+    expect(retainCode).not.toMatch(/docker\s+system\s+prune/);
+
+    const bash4 = ['/opt/homebrew/bin/bash', '/usr/local/bin/bash', '/bin/bash'].find((p) => {
+      const probe = spawnSync(p, ['-c', 'echo "${BASH_VERSINFO[0]}"'], { encoding: 'utf8' });
+      return probe.status === 0 && Number(probe.stdout.trim()) >= 4;
+    });
+    expect(bash4, 'Bash 4+ required to execute retain-engine-images.sh').toBeTruthy();
+
+    mkdirSync(TMP_BASE, { recursive: true });
+    const dir = mkdtempSync(join(TMP_BASE, 'retain-inode-'));
+    try {
+      const binDir = join(dir, 'bin');
+      const controlDir = join(dir, 'control');
+      const leaseRoot = join(dir, 'engine-image-leases');
+      const stagingRoot = join(dir, 'control-staging');
+      const buildContextsRoot = join(dir, 'engine-build-contexts');
+      const intakeRoot = join(dir, 'engine-intake-requests');
+      const releaseReqRoot = join(dir, 'engine-release-requests');
+      const horseDir = join(dir, 'horse-decisions');
+      const hvhDir = join(dir, 'hvh-preserve-20261128');
+      const archiveDir = join(dir, 'restoration-archive-20261128');
+      for (const d of [
+        binDir,
+        controlDir,
+        leaseRoot,
+        stagingRoot,
+        buildContextsRoot,
+        intakeRoot,
+        releaseReqRoot,
+        horseDir,
+        hvhDir,
+        archiveDir,
+      ]) {
+        mkdirSync(d, { recursive: true });
+      }
+
+      const desiredSha = 'a'.repeat(40);
+      const oldEpoch = Math.floor(Date.now() / 1000) - 3 * 86400; // 72h old (> 24h)
+      const freshEpoch = Math.floor(Date.now() / 1000) - 3600; // 1h old (< 24h)
+
+      // Active intake referencing 11111-1 by filename and 22222-1 by file content
+      writeFileSync(join(intakeRoot, '11111-1.request'), '11111-1\n');
+      writeFileSync(join(intakeRoot, 'active-note.intent'), `stage=${stagingRoot}/22222-1\n`);
+
+      const makeAgedDir = (parent: string, name: string, epoch: number) => {
+        const p = join(parent, name);
+        mkdirSync(p, { recursive: true });
+        writeFileSync(join(p, 'marker.txt'), name);
+        utimesSync(join(p, 'marker.txt'), epoch, epoch);
+        utimesSync(p, epoch, epoch);
+        return p;
+      };
+
+      const activeByName = makeAgedDir(stagingRoot, '11111-1', oldEpoch);
+      const activeByBody = makeAgedDir(stagingRoot, '22222-1', oldEpoch);
+      const staleStaging = makeAgedDir(stagingRoot, '33333-1', oldEpoch);
+      const freshStaging = makeAgedDir(stagingRoot, '44444-1', freshEpoch);
+      const protectedInsideStaging = makeAgedDir(stagingRoot, 'horse-decisions', oldEpoch);
+      const hvhInsideStaging = makeAgedDir(stagingRoot, 'hvh-preserve-keep', oldEpoch);
+
+      const staleCtx = makeAgedDir(buildContextsRoot, 'ctx-stale-1', oldEpoch);
+      const freshCtx = makeAgedDir(buildContextsRoot, 'ctx-fresh-1', freshEpoch);
+
+      writeFileSync(join(horseDir, 'journal.jsonl'), '{}\n');
+      writeFileSync(join(hvhDir, 'keep.txt'), 'keep\n');
+      writeFileSync(join(archiveDir, 'keep.txt'), 'keep\n');
+      utimesSync(horseDir, oldEpoch, oldEpoch);
+      utimesSync(hvhDir, oldEpoch, oldEpoch);
+      utimesSync(archiveDir, oldEpoch, oldEpoch);
+
+      // Copy retain-engine-images.sh into controlDir alongside fake engine-release-seal.py
+      writeFileSync(join(controlDir, 'retain-engine-images.sh'), retainSrc, { mode: 0o755 });
+      writeFileSync(
+        join(controlDir, 'engine-release-seal.py'),
+        `#!/usr/bin/env bash\n[ "$1" = get ] && [ "$2" = desired-sha ] && echo "${desiredSha}"\n`,
+        { mode: 0o755 }
+      );
+
+      // Shims: id (root), flock, timeout, docker (fails builder prune to prove best-effort || true)
+      writeFileSync(
+        join(binDir, 'id'),
+        `#!/usr/bin/env bash\nif [ "\${1:-}" = -u ]; then echo 0; else /usr/bin/id "$@"; fi\n`,
+        { mode: 0o755 }
+      );
+      writeFileSync(join(binDir, 'flock'), `#!/usr/bin/env bash\nexit 0\n`, { mode: 0o755 });
+      writeFileSync(
+        join(binDir, 'timeout'),
+        `#!/usr/bin/env bash\nwhile [[ "\${1:-}" == --* ]]; do shift; done\nshift\nexec "$@"\n`,
+        { mode: 0o755 }
+      );
+      const dockerLog = join(dir, 'docker.calls');
+      writeFileSync(dockerLog, '');
+      writeFileSync(
+        join(binDir, 'docker'),
+        `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${JSON.stringify(dockerLog)}
+case "$1 $2" in
+  "container inspect")
+    if [[ "$*" == *"sp.release.sha"* ]]; then echo "${desiredSha}"; else echo "sha256:${'b'.repeat(64)}"; fi ;;
+  "ps -a") printf 'club-arena-engine:${desiredSha}\\t${'1'.repeat(64)}\\tUp 1h\\n' ;;
+  "image ls")
+    if [[ "$*" == *"dangling=true"* ]]; then exit 0; fi
+    printf 'club-arena-engine:${desiredSha}\\tsha256:${'b'.repeat(64)}\\n' ;;
+  "builder prune")
+    echo "simulated builder prune failure" >&2
+    exit 1 ;;
+  *) exit 1 ;;
+esac
+`,
+        { mode: 0o755 }
+      );
+
+      const res = spawnSync(bash4!, [join(controlDir, 'retain-engine-images.sh')], {
+        encoding: 'utf8',
+        env: {
+          PATH: `${binDir}:${process.env.PATH}`,
+          ENGINE_RELEASE_IMAGE_LEASE_ROOT: leaseRoot,
+          ENGINE_BUILD_LOCK_FILE: join(dir, 'build.lock'),
+          CONTROL_STAGING_ROOT: stagingRoot,
+          BUILD_CONTEXTS_ROOT: buildContextsRoot,
+          INTAKE_REQUESTS_ROOT: intakeRoot,
+          ENGINE_RELEASE_REQUEST_ROOT: releaseReqRoot,
+        },
+      });
+      expect(res.status, `stdout=${res.stdout}\nstderr=${res.stderr}`).toBe(0);
+
+      // Stale unreferenced staging & build-context dirs ARE pruned
+      expect(() => statSync(staleStaging)).toThrow();
+      expect(() => statSync(staleCtx)).toThrow();
+
+      // Active-intake-referenced (even >24h), fresh (<24h), and protected dirs are NEVER deleted
+      expect(statSync(activeByName).isDirectory()).toBe(true);
+      expect(statSync(activeByBody).isDirectory()).toBe(true);
+      expect(statSync(freshStaging).isDirectory()).toBe(true);
+      expect(statSync(protectedInsideStaging).isDirectory()).toBe(true);
+      expect(statSync(hvhInsideStaging).isDirectory()).toBe(true);
+      expect(statSync(freshCtx).isDirectory()).toBe(true);
+      expect(statSync(join(horseDir, 'journal.jsonl')).isFile()).toBe(true);
+      expect(statSync(join(hvhDir, 'keep.txt')).isFile()).toBe(true);
+      expect(statSync(join(archiveDir, 'keep.txt')).isFile()).toBe(true);
+      expect(statSync(join(intakeRoot, '11111-1.request')).isFile()).toBe(true);
+
+      // Best-effort docker builder prune ran with exact bounded flags and NEVER docker system prune
+      const calls = readFileSync(dockerLog, 'utf8');
+      expect(calls).toContain('builder prune --force --filter until=168h --keep-storage 10GB');
+      expect(calls).not.toContain('system prune');
+
+      // Stdout logs reclaimed counts and root inode percentage without breaking clean summary
+      expect(res.stdout).toMatch(/inode hygiene:.*1 stale control-staging.*1 stale build-context/i);
+      expect(res.stdout).toMatch(/root inode usage:\s*\S+/i);
+      expect(res.stdout).not.toContain('skipped');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('10. --canary-recovery enforces all 5 fail-closed rollback guards and runs immediate recovery break with full safe cutover', () => {
+    const installerSrc = read('server/scripts/install-engine-drill.sh');
+    const txSrc = read('server/scripts/engine-release-transaction.sh');
+    expect(installerSrc).toContain('--canary-recovery');
+    expect(txSrc).toContain('canary_recovery_guard_check() {');
+    expect(txSrc).toContain('canary_recovery_window_admitted() {');
+    expect(txSrc).toContain('request_canary_recovery_break() {');
+    expect(txSrc).toContain('canary_recovery=immediate');
+
+    mkdirSync(TMP_BASE, { recursive: true });
+    const dir = mkdtempSync(join(TMP_BASE, 'canary-recovery-'));
+    try {
+      const priorSha = '1'.repeat(40);
+      const currentSha = '2'.repeat(40);
+      const olderSha = '3'.repeat(40);
+      const controlSha = '4'.repeat(40);
+      const nowEpoch = 1800000000;
+
+      // Extract real drill + canary-recovery functions from engine-release-transaction.sh
+      const fnStart = txSrc.indexOf('drill_git() {');
+      const fnEnd = txSrc.indexOf('create_image_lease() {');
+      expect(fnStart).toBeGreaterThan(-1);
+      expect(fnEnd).toBeGreaterThan(fnStart);
+      const drillAndCanaryFns = txSrc.slice(fnStart, fnEnd);
+
+      const runCase = (opts: {
+        drillMode: string;
+        canaryRecovery: string;
+        targetSha: string;
+        sealAgeSeconds: number | null;
+        auditPriorSha?: string;
+        attestRc?: number;
+        ownerStop?: boolean;
+        invoke: string;
+      }) => {
+        const sub = mkdtempSync(join(dir, 'case-'));
+        const bin = join(sub, 'bin');
+        const stateDir = join(sub, 'state');
+        const resultsDir = join(sub, 'results');
+        mkdirSync(bin, { recursive: true });
+        mkdirSync(stateDir, { recursive: true });
+        mkdirSync(resultsDir, { recursive: true });
+
+        if (opts.ownerStop) {
+          writeFileSync(join(stateDir, 'owner-stop-engine-replacement'), '');
+        }
+        const sealFile = join(stateDir, 'engine-release-seal.json');
+        const auditFile = join(stateDir, 'engine-release-audit.jsonl');
+        writeFileSync(
+          sealFile,
+          JSON.stringify({
+            schema: 1,
+            generation: 7,
+            desired: {
+              sha: currentSha,
+              imageId: `sha256:${'a'.repeat(64)}`,
+              legacyUnlabelled: false,
+            },
+            highWaterSha: currentSha,
+            updatedAt: opts.sealAgeSeconds === null ? nowEpoch : nowEpoch - opts.sealAgeSeconds,
+          })
+        );
+        if (opts.sealAgeSeconds !== null) {
+          writeFileSync(
+            auditFile,
+            JSON.stringify({
+              at: nowEpoch - opts.sealAgeSeconds,
+              event: 'commit',
+              generation: 7,
+              mode: 'deploy',
+              desired: { sha: currentSha, imageId: `sha256:${'a'.repeat(64)}` },
+              previous: {
+                sha: opts.auditPriorSha ?? priorSha,
+                imageId: `sha256:${'b'.repeat(64)}`,
+              },
+            }) + '\n'
+          );
+        }
+
+        const fakeSeal = join(sub, 'fake-seal');
+        writeFileSync(
+          fakeSeal,
+          `#!/usr/bin/env bash
+if [ "$1" = attest-committed-sha ]; then exit ${opts.attestRc ?? 0}; fi
+if [ "$1" = get ] && [ "$2" = desired-sha ]; then echo "${currentSha}"; exit 0; fi
+if [ "$1" = get ] && [ "$2" = high-water-sha ]; then echo "${currentSha}"; exit 0; fi
+exit 1
+`,
+          { mode: 0o755 }
+        );
+
+        const dockerCalls = join(sub, 'docker.calls');
+        writeFileSync(dockerCalls, '');
+        writeFileSync(
+          join(bin, 'timeout'),
+          `#!/usr/bin/env bash\nwhile [[ "\${1:-}" == --* ]]; do shift; done\nshift\nexec "$@"\n`,
+          { mode: 0o755 }
+        );
+        writeFileSync(
+          join(bin, 'curl'),
+          `#!/usr/bin/env bash
+printf '{"running":true,"releaseSha":"%s","liveness":"ok","maintenance":{"active":false,"recoveryWindowReady":true,"recoveryWindowProtocol":"engine-recovery-window-v1","recoveryWindowCauseRequired":true,"stoppedCustodyStuckTables":0,"restartPrecheck":{"persistent":{}}}}\n' "${currentSha}"
+`,
+          { mode: 0o755 }
+        );
+        writeFileSync(
+          join(bin, 'docker'),
+          `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${JSON.stringify(dockerCalls)}
+cat >/dev/null
+printf 'status=accepted\\n'
+`,
+          { mode: 0o755 }
+        );
+
+        const script = `
+set -Eeuo pipefail
+date() {
+  if [ "\${1:-}" = +%s ]; then echo "${nowEpoch}";
+  elif [ "\${1:-}" = +%s%3N ]; then echo "${nowEpoch}000";
+  else /bin/date "$@"; fi
+}
+die() { echo "FATAL: $*" >&2; exit 1; }
+acquire_engine_lock() { LOCK_HELD=1; }
+release_engine_lock() { LOCK_HELD=0; }
+source_target_is_current() { return 0; }
+LOCK_HELD=0
+CONTAINER=club-arena-engine
+RUN_ID=99999-1
+CONTROL_SHA=${controlSha}
+ACTOR=tester
+RUN_URL=https://github.com/Smarter-Software-PIQ/Smarter-Poker-Club-Arena/actions/runs/99999
+INVOCATION_ID=${'f'.repeat(32)}
+BREAK_END_EPOCH=$((${nowEpoch} + 420))
+DRILL_REASON='post-swap canary SLO breach rollback test'
+DRILL_PREVIOUS_DESIRED=${currentSha}
+DRILL_MODE=${JSON.stringify(opts.drillMode)}
+CANARY_RECOVERY=${JSON.stringify(opts.canaryRecovery)}
+SHA=${JSON.stringify(opts.targetSha)}
+RELEASE_SEAL=${JSON.stringify(fakeSeal)}
+ENGINE_RELEASE_STATE_DIR=${JSON.stringify(stateDir)}
+ENGINE_RELEASE_STATE_FILE=${JSON.stringify(sealFile)}
+ENGINE_RELEASE_AUDIT_FILE=${JSON.stringify(auditFile)}
+ENGINE_DRILL_RESULT_DIR=${JSON.stringify(resultsDir)}
+CANARY_BREAK_REQUESTED=0
+CANARY_RECOVERY_IMMEDIATE=0
+CANARY_RECOVERY_ANNOUNCED_MS=0
+CANARY_RECOVERY_SEAL_AGE_SECONDS=''
+CANARY_RECOVERY_PRIOR_SHA=''
+CANARY_RECOVERY_FALLBACK_LOGGED=0
+CANARY_RECOVERY_NEXT_EVALUATION=0
+${drillAndCanaryFns}
+${opts.invoke}
+`;
+        const res = spawnSync('bash', ['-c', script], {
+          encoding: 'utf8',
+          env: { PATH: `${bin}:${process.env.PATH}` },
+        });
+        return {
+          ...res,
+          dockerCalls: readFileSync(dockerCalls, 'utf8'),
+          resultsDir,
+        };
+      };
+
+      // Guard 1: Rejected (hard fail) for forward release and rollforward!
+      const fwd = runCase({
+        drillMode: '',
+        canaryRecovery: '1',
+        targetSha: priorSha,
+        sealAgeSeconds: 120,
+        invoke: 'canary_recovery_guard_check announce',
+      });
+      expect(fwd.status).not.toBe(0);
+      expect(fwd.stderr).toContain('DRILL_MODE=rollback');
+
+      const rf = runCase({
+        drillMode: 'rollforward',
+        canaryRecovery: '1',
+        targetSha: priorSha,
+        sealAgeSeconds: 120,
+        invoke: 'canary_recovery_guard_check announce',
+      });
+      expect(rf.status).not.toBe(0);
+      expect(rf.stderr).toContain('DRILL_MODE=rollback');
+
+      // Guard 2: Rejected (falls back to scheduled break) when seal age > 900s!
+      const staleSeal = runCase({
+        drillMode: 'rollback',
+        canaryRecovery: '1',
+        targetSha: priorSha,
+        sealAgeSeconds: 901,
+        invoke: 'request_canary_recovery_break; echo "IMM=$CANARY_RECOVERY_IMMEDIATE"',
+      });
+      expect(staleSeal.status, staleSeal.stderr).toBe(0);
+      expect(staleSeal.stdout).toContain('canary_recovery=fallback_scheduled');
+      expect(staleSeal.stdout).toContain('IMM=0');
+      expect(staleSeal.dockerCalls).toBe('');
+
+      // Guard 2b: Rejected when audit commit timestamp is missing/unreadable!
+      const missingAudit = runCase({
+        drillMode: 'rollback',
+        canaryRecovery: '1',
+        targetSha: priorSha,
+        sealAgeSeconds: null,
+        invoke: 'request_canary_recovery_break; echo "IMM=$CANARY_RECOVERY_IMMEDIATE"',
+      });
+      expect(missingAudit.status, missingAudit.stderr).toBe(0);
+      expect(missingAudit.stdout).toContain('canary_recovery=fallback_scheduled');
+      expect(missingAudit.stdout).toContain('IMM=0');
+      expect(missingAudit.dockerCalls).toBe('');
+
+      // Guard 3: Rejected when target SHA != immediately-prior sealed SHA!
+      const wrongTarget = runCase({
+        drillMode: 'rollback',
+        canaryRecovery: '1',
+        targetSha: olderSha,
+        sealAgeSeconds: 120,
+        invoke: 'request_canary_recovery_break; echo "IMM=$CANARY_RECOVERY_IMMEDIATE"',
+      });
+      expect(wrongTarget.status, wrongTarget.stderr).toBe(0);
+      expect(wrongTarget.stdout).toContain('canary_recovery=fallback_scheduled');
+      expect(wrongTarget.stdout).toContain('IMM=0');
+      expect(wrongTarget.dockerCalls).toBe('');
+
+      // Guard 3b: Rejected when attest-committed-sha fails!
+      const unattested = runCase({
+        drillMode: 'rollback',
+        canaryRecovery: '1',
+        targetSha: priorSha,
+        sealAgeSeconds: 120,
+        attestRc: 1,
+        invoke: 'request_canary_recovery_break; echo "IMM=$CANARY_RECOVERY_IMMEDIATE"',
+      });
+      expect(unattested.status, unattested.stderr).toBe(0);
+      expect(unattested.stdout).toContain('canary_recovery=fallback_scheduled');
+      expect(unattested.stdout).toContain('IMM=0');
+      expect(unattested.dockerCalls).toBe('');
+
+      // Guards 1+2+3+4+5 ALL PASS: announces immediate safe recovery break (>=120s notice, 180s break start target), admits window, writes auditable receipt!
+      const admitted = runCase({
+        drillMode: 'rollback',
+        canaryRecovery: '1',
+        targetSha: priorSha,
+        sealAgeSeconds: 180,
+        invoke: [
+          'request_canary_recovery_break',
+          'canary_recovery_window_admitted',
+          'echo "ADMITTED_WINDOW=$CANARY_RECOVERY_IMMEDIATE AGE=$CANARY_RECOVERY_SEAL_AGE_SECONDS PRIOR=$CANARY_RECOVERY_PRIOR_SHA"',
+          'record_drill_receipt sealed 1-abcd1234',
+        ].join('\n'),
+      });
+      expect(admitted.status, `stdout=${admitted.stdout}\nstderr=${admitted.stderr}`).toBe(0);
+      expect(admitted.dockerCalls).toContain('exec -i club-arena-engine node -');
+      expect(admitted.stdout).toContain('canary_recovery=immediate');
+      expect(admitted.stdout).toContain('seal_age_seconds=180');
+      expect(admitted.stdout).toContain(`prior_sha=${priorSha}`);
+      expect(admitted.stdout).toContain('ADMITTED_WINDOW=1 AGE=180');
+      expect(admitted.stdout).toContain(
+        `ENGINE_CANARY_RECOVERY=immediate seal_age_seconds=180 prior_sha=${priorSha}`
+      );
+      const receiptJson = JSON.parse(
+        readFileSync(join(admitted.resultsDir, '99999-1.json'), 'utf8')
+      ) as Record<string, unknown>;
+      expect(receiptJson.canaryRecovery).toBe('immediate');
+      expect(receiptJson.canaryRecoverySealAgeSeconds).toBe(180);
+      expect(receiptJson.canaryRecoveryPriorSha).toBe(priorSha);
+
+      // Verify install-engine-drill.sh rejects --canary-recovery with --mode rollforward
+      const rejectInstall = spawnSync(
+        'bash',
+        [
+          '-c',
+          `id() { [ "\${1:-}" = -u ] && echo 0 || /usr/bin/id "$@"; }; export -f id; bash ${JSON.stringify(join(ROOT, 'server/scripts/install-engine-drill.sh'))} --mode rollforward --canary-recovery --target-sha ${priorSha} --control-sha ${controlSha} --run-id 99999-1 --actor tester --reason-b64 ${Buffer.from('rollforward must reject canary').toString('base64')} --not-after-epoch ${nowEpoch + 3600}`,
+        ],
+        { encoding: 'utf8' }
+      );
+      expect(rejectInstall.status).not.toBe(0);
+      expect(rejectInstall.stderr).toContain('canary-recovery');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('11. auto-deploy-hetzner.yml passes --canary-recovery on canary breach and --warmup-mode on :03 diff while post-cutover-receipt.yml stays steady-state', () => {
+    const deployDoc = parse(DEPLOY_WF) as {
+      jobs: { deploy: { steps: Array<{ id?: string; run?: string }> } };
+    };
+    const steps = deployDoc.jobs.deploy.steps;
+    const canaryRun = String(steps.find((s) => s.id === 'canary')?.run ?? '');
+    const diffRun = String(steps.find((s) => s.id === 'baseline_diff')?.run ?? '');
+
+    expect(canaryRun).toContain('install-engine-drill.sh');
+    expect(canaryRun).toContain('--mode rollback');
+    expect(canaryRun).toContain('--canary-recovery');
+
+    expect(diffRun).toContain('scripts/release/post-cutover-baseline-diff.py');
+    expect(diffRun).toContain('--warmup-mode');
+
+    // Steady-state :15 receipt workflow must NOT pass --warmup-mode
+    expect(RECEIPT_WF).toContain('scripts/release/post-cutover-baseline-diff.py');
+    expect(RECEIPT_WF).not.toContain('--warmup-mode');
+  });
 });

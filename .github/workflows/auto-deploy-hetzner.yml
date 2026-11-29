@@ -1325,17 +1325,17 @@ jobs:
             | tar --no-same-owner -xf - -C "$RB_STAGE"
           chmod 0755 "$RB_STAGE/server/scripts/"*.sh
           "$RB_STAGE/server/scripts/install-engine-drill.sh" \
-            --mode rollback --target-sha "$ROLLBACK_SHA" --control-sha "$CONTROL_SHA" \
+            --mode rollback --canary-recovery --target-sha "$ROLLBACK_SHA" --control-sha "$CONTROL_SHA" \
             --run-id "$RB_RUN_KEY" --actor "$RB_ACTOR" --reason-b64 "$RB_REASON_B64" \
             --not-after-epoch "$RB_NOT_AFTER"
-          echo "DETERMINISTIC CANARY ROLLBACK HANDED TO SEALED INTAKE: target $ROLLBACK_SHA (run $RB_RUN_KEY)."
+          echo "DETERMINISTIC CANARY ROLLBACK HANDED TO SEALED INTAKE: target $ROLLBACK_SHA (run $RB_RUN_KEY, canary-recovery=immediate)."
           for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
             ! systemctl is-enabled "club-arena-engine-intake-v1@$RB_RUN_KEY.service" >/dev/null 2>&1 && break
             sleep 1
           done
           REMOTE
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-            echo "- **Automatic Rollback:** Handed deterministic rollback to sealed intake (\`install-engine-drill.sh --mode rollback\`, run \`$RB_RUN_KEY\`) after canary hard SLO breach." >> "$GITHUB_STEP_SUMMARY" || true
+            echo "- **Automatic Rollback:** Handed deterministic rollback to sealed intake (\`install-engine-drill.sh --mode rollback --canary-recovery\`, run \`$RB_RUN_KEY\`) after canary hard SLO breach." >> "$GITHUB_STEP_SUMMARY" || true
           fi
           exit 1
 
@@ -1352,9 +1352,14 @@ jobs:
           curl -fsS --max-time 15 -H 'Cache-Control: no-cache, no-store' \
             "$ENGINE_URL/health?nocache=$(date +%s%N)" -o "$POST_FILE" || : > "$POST_FILE"
           set +e
+          WARMUP_ARGS=()
+          if python3 -B scripts/release/post-cutover-baseline-diff.py --help 2>/dev/null | grep -q -- '--warmup-mode'; then
+            WARMUP_ARGS+=(--warmup-mode)
+          fi
           python3 -B scripts/release/post-cutover-baseline-diff.py \
             --pre "$PRE_FILE" --post "$POST_FILE" \
-            --json-out "$DIFF_JSON" --markdown-out "$DIFF_MD"
+            --json-out "$DIFF_JSON" --markdown-out "$DIFF_MD" \
+            "${WARMUP_ARGS[@]}"
           DIFF_RC=$?
           set -e
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -r "$DIFF_MD" ]; then

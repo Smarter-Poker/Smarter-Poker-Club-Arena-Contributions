@@ -166,13 +166,13 @@ python3() {
   });
   it('checks the host clock before checkpoint, certificate and actual replacement', () => {
     expect(transaction).toContain(
-      'maintenance_certificate() {\n  daily_cutover_clock || nov7_owner_admitted || return 1'
+      'maintenance_certificate() {\n  daily_cutover_clock || nov7_owner_admitted || { [ "${CANARY_RECOVERY:-0}" = 1 ] && canary_recovery_window_admitted; } || return 1'
     );
     expect(transaction).toContain(
       'legacy_checkpoint_countdown() {\n  daily_cutover_clock || return 1'
     );
     expect(transaction).toContain(
-      "PREPARED=1\nrequire_backup_certificate || die 'exact target Backup certificate is not currently successful; no replacement authorized'\ndaily_cutover_clock || nov7_owned_countdown || die 'engine replacement requires the daily window or the reserved Nov 7 countdown'"
+      "PREPARED=1\nrequire_backup_certificate || die 'exact target Backup certificate is not currently successful; no replacement authorized'\ndaily_cutover_clock || nov7_owned_countdown || { [ \"${CANARY_RECOVERY:-0}\" = 1 ] && canary_recovery_window_admitted; } || die 'engine replacement requires the daily window, the reserved Nov 7 countdown, or an admitted canary recovery rollback'"
     );
     expect(transaction).toContain('request_recovery_window() {\n  nov7_owner_admitted || return 0');
   });

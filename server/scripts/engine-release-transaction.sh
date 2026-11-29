@@ -440,12 +440,18 @@ CONTROL_SHA="$(tr -d '\r\n' < "$CONTROL_DIR/control-sha")" \
 DRILL_FILE="$REQUEST_ROOT/$RUN_ID.drill"
 DRILL_MODE=''
 DRILL_REASON=''
+CANARY_RECOVERY="${CANARY_RECOVERY:-0}"
+case "$CANARY_RECOVERY" in
+  0|1) ;;
+  *) die 'canary-recovery flag is invalid' ;;
+esac
 if [ -e "$DRILL_FILE" ] || [ -L "$DRILL_FILE" ]; then
   [ -f "$DRILL_FILE" ] && [ ! -L "$DRILL_FILE" ] || die 'engine drill record is not a regular file'
   [ "$(stat -c '%u:%a' "$DRILL_FILE")" = '0:600' ] \
     || die 'engine drill record ownership or mode is invalid'
   mapfile -t DRILL_LINES < "$DRILL_FILE" || die 'engine drill record is unreadable'
-  [ "${#DRILL_LINES[@]}" = 5 ] || die 'engine drill record has an invalid field count'
+  [ "${#DRILL_LINES[@]}" = 5 ] || [ "${#DRILL_LINES[@]}" = 6 ] \
+    || die 'engine drill record has an invalid field count'
   [ "${DRILL_LINES[0]}" = engine-drill-v1 ] || die 'engine drill record schema is unknown'
   DRILL_MODE="${DRILL_LINES[1]}"
   case "$DRILL_MODE" in
@@ -457,7 +463,15 @@ if [ -e "$DRILL_FILE" ] || [ -L "$DRILL_FILE" ]; then
   DRILL_REASON="${DRILL_LINES[4]}"
   [ "${#DRILL_REASON}" -ge 12 ] && validate_actor "$DRILL_REASON" \
     || die 'engine drill reason must be 12 to 128 printable characters'
+  if [ "${#DRILL_LINES[@]}" = 6 ]; then
+    [ "${DRILL_LINES[5]}" = canary-recovery ] || die 'engine drill record option is unknown'
+    [ "$DRILL_MODE" = rollback ] || die 'canary-recovery is permitted only with DRILL_MODE=rollback'
+    CANARY_RECOVERY=1
+  fi
   echo "[engine-release-transaction] ENGINE DRILL $DRILL_MODE of $SHA under run $RUN_ID: $DRILL_REASON"
+fi
+if [ "$CANARY_RECOVERY" = 1 ] && [ "$DRILL_MODE" != rollback ]; then
+  die 'canary-recovery is permitted only with DRILL_MODE=rollback'
 fi
 # Only a rollback drill prepares the seal's audited rollback mode; a roll
 # forward is an ordinary deploy of the high-water.
@@ -470,6 +484,13 @@ elif [ -n "$DRILL_MODE" ]; then
   SEAL_PREPARE_REASON="engine drill $DRILL_MODE: $DRILL_REASON"
 fi
 DRILL_PREVIOUS_DESIRED=''
+CANARY_BREAK_REQUESTED=0
+CANARY_RECOVERY_IMMEDIATE=0
+CANARY_RECOVERY_ANNOUNCED_MS=0
+CANARY_RECOVERY_SEAL_AGE_SECONDS=''
+CANARY_RECOVERY_PRIOR_SHA=''
+CANARY_RECOVERY_FALLBACK_LOGGED=0
+CANARY_RECOVERY_NEXT_EVALUATION=0
 ROLLBACK_MAX_RUNTIME_SECONDS=14400
 if [ "$DRILL_MODE" = rollback ]; then
   if [ -z "${ENGINE_RELEASE_MAX_RUNTIME_SECONDS:-}" ]; then
@@ -1530,7 +1551,7 @@ certified_recovery_read() {
 }
 
 maintenance_certificate() {
-  daily_cutover_clock || nov7_owner_admitted || return 1
+  daily_cutover_clock || nov7_owner_admitted || { [ "${CANARY_RECOVERY:-0}" = 1 ] && canary_recovery_window_admitted; } || return 1
   # The minimum break remaining is the strict MIN_BREAK_REMAINING_MS unless the
   # caller names another; the only caller that does is the read straight after
   # a legacy checkpoint, which passes LEGACY_MIN_BREAK_REMAINING_MS.
@@ -2985,6 +3006,9 @@ record_drill_receipt() {
     DRILL_CONTROL_SHA="$CONTROL_SHA" DRILL_ACTOR="$ACTOR" DRILL_RUN_URL="$RUN_URL" \
     DRILL_INVOCATION_ID="$INVOCATION_ID" DRILL_BREAK_END_EPOCH="${BREAK_END_EPOCH:-0}" \
     DRILL_PREVIOUS_DESIRED="${DRILL_PREVIOUS_DESIRED:-}" \
+    DRILL_CANARY_RECOVERY_IMMEDIATE="${CANARY_RECOVERY_IMMEDIATE:-0}" \
+    DRILL_CANARY_RECOVERY_SEAL_AGE="${CANARY_RECOVERY_SEAL_AGE_SECONDS:-}" \
+    DRILL_CANARY_RECOVERY_PRIOR_SHA="${CANARY_RECOVERY_PRIOR_SHA:-}" \
     timeout --signal=TERM --kill-after=1s 10s python3 - <<'PY'
 import json, os, time
 env = os.environ
@@ -3006,6 +3030,12 @@ record = {
     "breakEndEpoch": int(env["DRILL_BREAK_END_EPOCH"]),
     "completedAt": int(time.time()),
 }
+if env.get("DRILL_CANARY_RECOVERY_IMMEDIATE") == "1":
+    record["canaryRecovery"] = "immediate"
+    if env.get("DRILL_CANARY_RECOVERY_SEAL_AGE", "").isdigit():
+        record["canaryRecoverySealAgeSeconds"] = int(env["DRILL_CANARY_RECOVERY_SEAL_AGE"])
+    if env.get("DRILL_CANARY_RECOVERY_PRIOR_SHA"):
+        record["canaryRecoveryPriorSha"] = env["DRILL_CANARY_RECOVERY_PRIOR_SHA"]
 path = os.path.join(directory, env["DRILL_RUN_ID"] + ".json")
 temporary = path + ".tmp." + str(os.getpid())
 with open(temporary, "w", encoding="utf-8") as handle:
@@ -3026,6 +3056,303 @@ PY
   echo "ENGINE_DRILL_MODE=$DRILL_MODE"
   echo "ENGINE_DRILL_RESULT=$result"
   echo "ENGINE_DRILL_INSTANCE=$instance"
+  if [ "${CANARY_RECOVERY_IMMEDIATE:-0}" = 1 ]; then
+    echo "ENGINE_CANARY_RECOVERY=immediate seal_age_seconds=${CANARY_RECOVERY_SEAL_AGE_SECONDS:-unknown} prior_sha=${CANARY_RECOVERY_PRIOR_SHA:-unknown}"
+    echo "[engine-release-transaction] canary_recovery=immediate receipt_result=$result seal_age_seconds=${CANARY_RECOVERY_SEAL_AGE_SECONDS:-unknown} prior_sha=${CANARY_RECOVERY_PRIOR_SHA:-unknown}"
+  fi
+}
+
+# Owner-authorized immediate sub-5-minute canary-recovery rollback (2026-11-28,
+# chat 80b1b9da-cdfb-48db-a1ae-34129477d4aa). Strictly opt-in via
+# --canary-recovery / CANARY_RECOVERY=1 and permitted ONLY for DRILL_MODE=rollback
+# when the currently-running release was sealed <= 900s ago AND target $SHA is
+# the exact immediately-prior sealed SHA attested on this host. Executes the
+# full safe cutover protocol (>=120s player notice, hand completion, table
+# freeze, swap, independent verification, and thaw inside ~3-5 minutes).
+CANARY_RECOVERY_MAX_SEAL_AGE_SECONDS=900
+CANARY_RECOVERY_BREAK_START_SECONDS=180
+CANARY_RECOVERY_NOTICE_SECONDS=120
+CANARY_RECOVERY_ACTIVE_BREAK_MAX_SECONDS=480
+
+canary_recovery_guard_check() {
+  local phase="${1:-announce}" now_epoch state_dir state_file audit_file probe_out seal_age prior_sha
+  if [ "${CANARY_RECOVERY:-0}" != 1 ]; then
+    return 1
+  fi
+  if [ "${DRILL_MODE:-}" != rollback ]; then
+    die 'canary-recovery is permitted only with DRILL_MODE=rollback'
+  fi
+  [[ "${SHA:-}" =~ ^[0-9a-f]{40}$ ]] || return 1
+  now_epoch="$(date +%s)"
+  state_dir="${ENGINE_RELEASE_STATE_DIR:-/var/lib/club-arena}"
+  state_file="${ENGINE_RELEASE_STATE_FILE:-$state_dir/engine-release-seal.json}"
+  audit_file="${ENGINE_RELEASE_AUDIT_FILE:-$state_dir/engine-release-audit.jsonl}"
+
+  if ! probe_out="$(timeout --signal=TERM --kill-after=1s 10s python3 - \
+      "$state_dir" "$state_file" "$audit_file" "$SHA" "$now_epoch" \
+      "$CANARY_RECOVERY_MAX_SEAL_AGE_SECONDS" "$phase" \
+      "${CANARY_RECOVERY_ANNOUNCED_MS:-0}" "$CANARY_RECOVERY_ACTIVE_BREAK_MAX_SECONDS" <<'PY'
+import json, os, re, sys
+
+state_dir, state_file, audit_file, target_sha, now_s, max_age_s, phase, announced_ms_s, active_max_s = sys.argv[1:10]
+sha_re = re.compile(r"^[0-9a-f]{40}$")
+if not sha_re.fullmatch(target_sha):
+    print("REFUSE target_sha_invalid")
+    raise SystemExit(1)
+
+try:
+    now_epoch = int(now_s)
+    max_age = int(max_age_s)
+    announced_ms = int(announced_ms_s)
+    active_max = int(active_max_s)
+except ValueError:
+    print("REFUSE clock_invalid")
+    raise SystemExit(1)
+
+# Fail closed if owner-stop-engine-replacement exists or state dir unreadable.
+try:
+    dir_fd = os.open(state_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            os.stat("owner-stop-engine-replacement", dir_fd=dir_fd, follow_symlinks=False)
+            print("REFUSE owner_stop_active")
+            raise SystemExit(1)
+        except FileNotFoundError:
+            pass
+    finally:
+        os.close(dir_fd)
+except OSError:
+    print("REFUSE state_dir_unreadable")
+    raise SystemExit(1)
+
+try:
+    state = json.loads(open(state_file, "r", encoding="utf-8").read())
+except (OSError, ValueError):
+    print("REFUSE seal_state_unreadable")
+    raise SystemExit(1)
+
+if not isinstance(state, dict):
+    print("REFUSE seal_state_invalid")
+    raise SystemExit(1)
+
+desired = state.get("desired")
+generation = state.get("generation")
+if not isinstance(desired, dict) or not sha_re.fullmatch(str(desired.get("sha", ""))):
+    print("REFUSE seal_desired_unreadable")
+    raise SystemExit(1)
+if not isinstance(generation, int) or generation < 1:
+    print("REFUSE seal_generation_invalid")
+    raise SystemExit(1)
+current_sha = desired["sha"]
+if current_sha == target_sha:
+    print("REFUSE target_already_desired")
+    raise SystemExit(1)
+
+try:
+    with open(audit_file, "r", encoding="utf-8") as fh:
+        raw_lines = fh.read().splitlines()
+except OSError:
+    print("REFUSE audit_log_unreadable")
+    raise SystemExit(1)
+
+matched = None
+for line in raw_lines:
+    if not line.strip():
+        continue
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        print("REFUSE audit_log_corrupt")
+        raise SystemExit(1)
+    if not isinstance(rec, dict):
+        continue
+    if (
+        rec.get("event") == "commit"
+        and rec.get("generation") == generation
+        and isinstance(rec.get("desired"), dict)
+        and rec["desired"].get("sha") == current_sha
+    ):
+        matched = rec
+
+if matched is None:
+    print("REFUSE commit_audit_missing")
+    raise SystemExit(1)
+
+sealed_at = matched.get("at")
+previous = matched.get("previous")
+if not isinstance(sealed_at, int) or sealed_at <= 0:
+    print("REFUSE seal_timestamp_unreadable")
+    raise SystemExit(1)
+if not isinstance(previous, dict) or not sha_re.fullmatch(str(previous.get("sha", ""))):
+    print("REFUSE prior_sha_unreadable")
+    raise SystemExit(1)
+prior_sha = previous["sha"]
+
+if prior_sha == current_sha:
+    print("REFUSE prior_sha_equals_current")
+    raise SystemExit(1)
+if target_sha != prior_sha:
+    print(f"REFUSE target_not_immediate_prior expected={prior_sha} got={target_sha}")
+    raise SystemExit(1)
+
+seal_age = now_epoch - sealed_at
+if seal_age < 0:
+    print(f"REFUSE seal_timestamp_in_future age={seal_age}")
+    raise SystemExit(1)
+
+if phase == "cutover" and announced_ms > 0:
+    announced_epoch = announced_ms // 1000
+    announced_age = announced_epoch - sealed_at
+    since_announced = now_epoch - announced_epoch
+    if announced_age < 0 or announced_age > max_age:
+        print(f"REFUSE announced_seal_age_exceeded age={announced_age}")
+        raise SystemExit(1)
+    if since_announced < 0 or since_announced > active_max:
+        print(f"REFUSE recovery_break_window_expired elapsed={since_announced}")
+        raise SystemExit(1)
+    print(f"OK {announced_age} {prior_sha}")
+    raise SystemExit(0)
+
+if seal_age > max_age:
+    print(f"REFUSE seal_age_exceeded age={seal_age} max={max_age}")
+    raise SystemExit(1)
+
+print(f"OK {seal_age} {prior_sha}")
+PY
+  )"; then
+    CANARY_RECOVERY_LAST_REFUSAL="${probe_out#REFUSE }"
+    [ -n "$CANARY_RECOVERY_LAST_REFUSAL" ] || CANARY_RECOVERY_LAST_REFUSAL='guard_probe_failed'
+    return 1
+  fi
+
+  read -r _status seal_age prior_sha <<< "$probe_out"
+  if [ "$_status" != OK ] || ! [[ "$seal_age" =~ ^[0-9]+$ ]] || ! [[ "$prior_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    CANARY_RECOVERY_LAST_REFUSAL='guard_output_invalid'
+    return 1
+  fi
+
+  if ! timeout --signal=TERM --kill-after=1s 10s \
+      "$RELEASE_SEAL" attest-committed-sha --sha "$SHA" >/dev/null 2>&1; then
+    CANARY_RECOVERY_LAST_REFUSAL='attest_committed_sha_failed'
+    return 1
+  fi
+
+  CANARY_RECOVERY_SEAL_AGE_SECONDS="$seal_age"
+  CANARY_RECOVERY_PRIOR_SHA="$prior_sha"
+  CANARY_RECOVERY_LAST_REFUSAL=''
+  return 0
+}
+
+canary_recovery_window_admitted() {
+  [ "${CANARY_RECOVERY:-0}" = 1 ] || return 1
+  [ "${DRILL_MODE:-}" = rollback ] || die 'canary-recovery is permitted only with DRILL_MODE=rollback'
+  [ "${CANARY_RECOVERY_IMMEDIATE:-0}" = 1 ] || return 1
+  canary_recovery_guard_check cutover || return 1
+  return 0
+}
+
+request_canary_recovery_break() {
+  local now now_ms health stuck persistent cause_required outcome status
+  [ "${CANARY_RECOVERY:-0}" = 1 ] || return 0
+  [ "${DRILL_MODE:-}" = rollback ] || die 'canary-recovery is permitted only with DRILL_MODE=rollback'
+  [ "${CANARY_BREAK_REQUESTED:-0}" = 0 ] || return 0
+
+  if ! canary_recovery_guard_check announce; then
+    if [ "${CANARY_RECOVERY_FALLBACK_LOGGED:-0}" = 0 ]; then
+      CANARY_RECOVERY_FALLBACK_LOGGED=1
+      echo "[engine-release-transaction] canary_recovery=fallback_scheduled reason=${CANARY_RECOVERY_LAST_REFUSAL:-unknown}; waiting for next scheduled break"
+    fi
+    return 0
+  fi
+
+  now="$(date +%s)"
+  [ "$now" -ge "${CANARY_RECOVERY_NEXT_EVALUATION:-0}" ] || return 0
+
+  health="$(curl -sS --max-time 5 http://127.0.0.1:8080/health 2>/dev/null)" || return 0
+  printf '%s' "$health" | python3 -c '
+import json,sys
+d=json.load(sys.stdin); m=d.get("maintenance") or {}
+raise SystemExit(0 if d.get("running") is True and m.get("active") is False and m.get("recoveryWindowReady") is True and m.get("recoveryWindowProtocol")=="engine-recovery-window-v1" else 1)
+' || return 0
+
+  stuck="$(printf '%s' "$health" | python3 -c '
+import json, sys
+m = json.load(sys.stdin).get("maintenance") or {}
+v = m.get("stoppedCustodyStuckTables")
+print(v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0)
+' 2>/dev/null)" || stuck=0
+  persistent="$(printf '%s' "$health" | python3 -c '
+import json, sys
+p = (json.load(sys.stdin).get("maintenance") or {}).get("restartPrecheck")
+if not isinstance(p, dict): print(""); raise SystemExit(0)
+q = p.get("persistent")
+if not isinstance(q, dict): print("unreadable"); raise SystemExit(0)
+bad = {k: v for k, v in q.items() if not (type(v) is int and v == 0)}
+print(",".join("%s=%s" % (k, bad[k]) for k in sorted(bad)))
+' 2>/dev/null)" || persistent=unreadable
+  if [ -n "$persistent" ] || [ "$stuck" != 0 ]; then
+    CANARY_RECOVERY_NEXT_EVALUATION=$(( now + 15 ))
+    return 0
+  fi
+
+  acquire_engine_lock 'canary recovery rollback announcement'
+  source_target_is_current
+  if ! canary_recovery_guard_check announce; then
+    release_engine_lock
+    if [ "${CANARY_RECOVERY_FALLBACK_LOGGED:-0}" = 0 ]; then
+      CANARY_RECOVERY_FALLBACK_LOGGED=1
+      echo "[engine-release-transaction] canary_recovery=fallback_scheduled reason=${CANARY_RECOVERY_LAST_REFUSAL:-unknown}; waiting for next scheduled break"
+    fi
+    return 0
+  fi
+  health="$(curl -sS --max-time 5 http://127.0.0.1:8080/health 2>/dev/null)" || {
+    release_engine_lock
+    return 0
+  }
+  cause_required="$(printf '%s' "$health" | python3 -c '
+import json,sys
+print(1 if (json.load(sys.stdin).get("maintenance") or {}).get("recoveryWindowCauseRequired") is True else 0)
+' 2>/dev/null)" || cause_required=1
+  now_ms="$(date +%s%3N)"
+  [[ "$now_ms" =~ ^[1-9][0-9]{12}$ ]] || {
+    release_engine_lock
+    return 0
+  }
+
+  outcome="$(timeout --signal=TERM --kill-after=1s 20s docker exec -i "$CONTAINER" \
+    node - "$now_ms" urgent "$cause_required" <<'NODE'
+const announcedAt = Number(process.argv[2]);
+const cause = process.argv[3];
+const causeRequired = process.argv[4] === "1";
+const key = process.env.INTERNAL_API_KEY;
+if (!key) process.exit(1);
+fetch('http://127.0.0.1:8080/internal/maintenance-recovery-window', {
+  method: 'POST',
+  headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+  body: JSON.stringify(causeRequired ? { announcedAt, cause } : { announcedAt }),
+  signal: AbortSignal.timeout(15000),
+}).then(async (r) => {
+  const d = await r.json();
+  if (!r.ok) process.exit(1);
+  console.log('status=' + (d.status || 'unknown'));
+}).catch(() => process.exit(1));
+NODE
+  )" || outcome='status=unknown'
+  status="${outcome#status=}"
+  release_engine_lock
+
+  case "$status" in
+    accepted|active|pending|use_hourly)
+      CANARY_BREAK_REQUESTED=1
+      CANARY_RECOVERY_IMMEDIATE=1
+      CANARY_RECOVERY_ANNOUNCED_MS="$now_ms"
+      echo "[engine-release-transaction] canary_recovery=immediate status=$status seal_age_seconds=$CANARY_RECOVERY_SEAL_AGE_SECONDS prior_sha=$CANARY_RECOVERY_PRIOR_SHA target_sha=$SHA break_start_seconds=$CANARY_RECOVERY_BREAK_START_SECONDS notice_seconds=$CANARY_RECOVERY_NOTICE_SECONDS announced_at_ms=$CANARY_RECOVERY_ANNOUNCED_MS"
+      ;;
+    *)
+      CANARY_RECOVERY_NEXT_EVALUATION=$(( $(date +%s) + 15 ))
+      echo "[engine-release-transaction] canary_recovery=deferred status=$status seal_age_seconds=$CANARY_RECOVERY_SEAL_AGE_SECONDS prior_sha=$CANARY_RECOVERY_PRIOR_SHA"
+      ;;
+  esac
 }
 
 create_image_lease() {
@@ -3690,6 +4017,7 @@ while :; do
   if [ "$LEGACY_CHECKPOINT_REQUIRED" != 1 ] && [ "$CERTIFICATE_RC" -ne 0 ]; then
     refuse_unready_window_doors
     request_recovery_window
+    [ "${CANARY_RECOVERY:-0}" != 1 ] || request_canary_recovery_break
     bounded_sleep 5
     continue
   fi
@@ -3992,7 +4320,7 @@ done
 [[ "$TOKEN" =~ ^[0-9a-f]{64}$ ]] || die 'release seal did not issue a valid one-use token'
 PREPARED=1
 require_backup_certificate || die 'exact target Backup certificate is not currently successful; no replacement authorized'
-daily_cutover_clock || nov7_owned_countdown || die 'engine replacement requires the daily window or the reserved Nov 7 countdown'
+daily_cutover_clock || nov7_owned_countdown || { [ "${CANARY_RECOVERY:-0}" = 1 ] && canary_recovery_window_admitted; } || die 'engine replacement requires the daily window, the reserved Nov 7 countdown, or an admitted canary recovery rollback'
 MUTATION_STARTED=1
 assert_time_remaining
 assert_break_proof_time

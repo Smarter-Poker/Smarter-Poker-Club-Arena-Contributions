@@ -31,8 +31,25 @@ PY
 }
 
 [ "$(id -u)" = 0 ] || die 'must run as root'
+CANARY_RECOVERY="${CANARY_RECOVERY:-0}"
+case "$CANARY_RECOVERY" in
+  0|1) ;;
+  *) die 'invalid CANARY_RECOVERY value' ;;
+esac
+POSITIONAL_ARGS=()
+CANARY_FLAG_SEEN=0
+for arg in "$@"; do
+  if [ "$arg" = --canary-recovery ]; then
+    [ "$CANARY_FLAG_SEEN" = 0 ] || die 'duplicate --canary-recovery flag'
+    CANARY_FLAG_SEEN=1
+    CANARY_RECOVERY=1
+  else
+    POSITIONAL_ARGS+=("$arg")
+  fi
+done
+set -- "${POSITIONAL_ARGS[@]}"
 [ "$#" = 14 ] \
-  || die 'usage: install-engine-drill.sh --mode MODE --target-sha SHA --control-sha SHA --run-id RUN --actor ACTOR --reason-b64 REASON --not-after-epoch EPOCH'
+  || die 'usage: install-engine-drill.sh --mode MODE [--canary-recovery] --target-sha SHA --control-sha SHA --run-id RUN --actor ACTOR --reason-b64 REASON --not-after-epoch EPOCH'
 [ "$1" = --mode ] && [ "$3" = --target-sha ] && [ "$5" = --control-sha ] \
   && [ "$7" = --run-id ] && [ "$9" = --actor ] && [ "${11}" = --reason-b64 ] \
   && [ "${13}" = --not-after-epoch ] || die 'invalid argument order'
@@ -47,6 +64,9 @@ case "$MODE" in
   rollback|rollforward) ;;
   *) die 'drill mode must be rollback or rollforward' ;;
 esac
+if [ "$CANARY_RECOVERY" = 1 ] && [ "$MODE" != rollback ]; then
+  die 'canary-recovery is permitted only with --mode rollback'
+fi
 [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]] || die 'target SHA is invalid'
 [[ "$CONTROL_SHA" =~ ^[0-9a-f]{40}$ ]] || die 'control SHA is invalid'
 [[ "$RUN_ID" =~ ^[1-9][0-9]*-[1-9][0-9]*$ ]] || die 'run key is invalid'
@@ -88,8 +108,13 @@ TMP_FILE="$REQUEST_ROOT/.$RUN_ID.drill.$$"
 trap 'rm -f -- "${TMP_FILE:-}"' EXIT
 trap 'exit 76' HUP INT TERM
 umask 077
-printf '%s\n%s\n%s\n%s\n%s\n' \
-  engine-drill-v1 "$MODE" "$TARGET_SHA" "$CONTROL_SHA" "$REASON" > "$TMP_FILE"
+if [ "$CANARY_RECOVERY" = 1 ]; then
+  printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
+    engine-drill-v1 "$MODE" "$TARGET_SHA" "$CONTROL_SHA" "$REASON" canary-recovery > "$TMP_FILE"
+else
+  printf '%s\n%s\n%s\n%s\n%s\n' \
+    engine-drill-v1 "$MODE" "$TARGET_SHA" "$CONTROL_SHA" "$REASON" > "$TMP_FILE"
+fi
 fsync_paths "$TMP_FILE"
 if ! ln -- "$TMP_FILE" "$DRILL_FILE" 2>/dev/null; then
   [ -f "$DRILL_FILE" ] && [ ! -L "$DRILL_FILE" ] \
