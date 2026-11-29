@@ -150,6 +150,6 @@
 
 @media (max-width: 480px) {
   .arena-workspace.shared-replay-workspace .shared-replay {
-    padding: 10px 8px;
+    padding: 4px;
   }
 }

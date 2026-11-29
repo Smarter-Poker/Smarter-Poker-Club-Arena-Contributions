@@ -12,7 +12,7 @@
  * and an unreadable link says so.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, screen, waitFor } from '@testing-library/react';
+import { render, cleanup, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -219,6 +219,34 @@ describe('without the payload, the page is what it is today', () => {
     expect(
       document.querySelector('.shared-table-stage .seat__avatar-img')?.getAttribute('src')
     ).toContain('/avatars/table/free_sample');
+  });
+
+  it('keeps empty multi-run deal frames clean and badges Run 1..N once boards deal', async () => {
+    const multiRunRow: ClipRow = {
+      ...ROW,
+      community_cards: ['7c', '2c', '9h', 'Kd', 'Tc'],
+      rit_boards: [
+        ['7c', '2c', '9h', '6d', '5h'],
+        ['7c', '2c', '9h', '7h', '9s'],
+      ],
+    };
+    const hand = shareableFromModel(buildReplay(replayInputFromRow(multiRunRow)), {
+      id: ROW.id,
+      tableName: 'Kingfish Club',
+      heroUserId: HERO,
+    });
+    await openPage(`?h=${encodeHand(hand)}`);
+    await screen.findByText('Hand #77');
+    // On DEAL (frame 0) no community cards are out yet: no floating Run 1/2/3 labels.
+    expect(document.querySelectorAll('.community-area__run-badge')).toHaveLength(0);
+    expect(document.querySelector('.shared-table-stage')?.getAttribute('data-boards')).toBeNull();
+    // Jump to Flop: all three runs are visible and use the styled run badge.
+    fireEvent.click(screen.getByRole('button', { name: 'Flop' }));
+    const badges = [...document.querySelectorAll('.community-area__run-badge')].map(
+      (b) => b.textContent
+    );
+    expect(badges).toEqual(['Run 1', 'Run 2', 'Run 3']);
+    expect(document.querySelector('.shared-table-stage')?.getAttribute('data-boards')).toBe('3');
   });
 
   it('clip=1 alone still needs h=', async () => {

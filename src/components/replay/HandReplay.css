@@ -593,10 +593,59 @@
   .hand-replay__header {
     flex-direction: column;
     align-items: stretch;
+    gap: 8px;
+    padding: 10px 10px 8px;
+  }
+
+  .hand-replay__title {
+    font-size: 1.1rem;
+    line-height: 1.15;
   }
 
   .hand-replay__tabs .hr-tab {
     flex: 1;
+    padding: 7px 10px;
+    min-height: 36px;
+  }
+
+  .hand-replay__stage {
+    gap: 8px;
+    padding: 6px 6px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .hand-replay__caption {
+    gap: 8px;
+    padding: 6px 10px;
+    min-height: 32px;
+  }
+
+  .hand-replay__caption-text {
+    font-size: 14px;
+  }
+
+  .hand-replay__controls {
+    gap: 6px 5px;
+  }
+
+  .hand-replay__scrub {
+    flex: 1 0 100%;
+    order: -1;
+    min-height: 28px;
+  }
+
+  .hr-btn--icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .hr-btn--play {
+    width: 46px;
+  }
+
+  .player-hand-ranking {
+    grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.2fr) auto;
+    gap: 6px;
+    padding: 6px 8px;
   }
 
   /**
@@ -1166,8 +1215,31 @@
 }
 
 @media (max-width: 480px) {
+  .hand-replay__jumps {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 0 2px 2px;
+    gap: 5px;
+  }
+
+  .hand-replay__jumps::-webkit-scrollbar {
+    display: none;
+  }
+
+  .hr-jump {
+    flex-shrink: 0;
+    padding: 5px 9px;
+  }
+
   .hand-replay__rate {
-    margin-left: 0;
+    margin-left: auto;
+  }
+
+  .hr-rate {
+    padding: 6px 8px;
+    min-height: 36px;
   }
 
   .hr-facing {

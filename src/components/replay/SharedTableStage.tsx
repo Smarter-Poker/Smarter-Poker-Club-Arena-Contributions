@@ -21,6 +21,7 @@ import { rotateSeatsForHero, seatLayoutFor, seatPixelMap } from '../../lib/table
 import { resolveBackgroundLayers, resolveSkin } from '../../lib/tableTheme';
 import { publicReplayAvatar } from '../../lib/publicReplayAvatar';
 import type { SharedTableAppearance } from '../../lib/sharedTableAppearance';
+import { fitRecordedTableLayout } from '../../lib/sharedTableGeometry';
 import SeatSlot, { type LastAction, type PositionBadge } from '../table/SeatSlot';
 import PotDisplay from '../table/PotDisplay';
 import TableFelt from '../table/TableFelt';
@@ -118,7 +119,10 @@ export default function SharedTableStage({
     geometry && layout
       ? { w: geometry.width, h: geometry.height, left: layout.x, viewport: layout.viewport }
       : measured;
-  const fit = layout ? Math.min(measured.viewport / layout.w, measured.stageHeight / layout.h) : 1;
+  const fittedSurface =
+    geometry && layout
+      ? fitRecordedTableLayout(measured.viewport, measured.stageHeight, geometry)
+      : null;
   useLayoutEffect(() => {
     const element = scaler.current;
     if (!element) return;
@@ -126,13 +130,22 @@ export default function SharedTableStage({
       const rect = element.getBoundingClientRect();
       const stage = element.parentElement?.getBoundingClientRect();
       if (stage?.width && rect.width && rect.height) {
-        setSize({
+        const next = {
           w: rect.width,
           h: rect.height,
           left: rect.left - stage.left,
           viewport: stage.width,
           stageHeight: stage.height,
-        });
+        };
+        setSize((prev) =>
+          Math.abs(prev.w - next.w) < 0.5 &&
+          Math.abs(prev.h - next.h) < 0.5 &&
+          Math.abs(prev.left - next.left) < 0.5 &&
+          Math.abs(prev.viewport - next.viewport) < 0.5 &&
+          Math.abs(prev.stageHeight - next.stageHeight) < 0.5
+            ? prev
+            : next
+        );
       }
     };
     measure();
@@ -187,6 +200,7 @@ export default function SharedTableStage({
   const awardSlot = motion.potTo.length === 1 ? seats[motion.potTo[0] - 1] : null;
   const destination = awardSlot && fitted[awardSlot.visualIndex];
   const boards = [frame.board, ...frame.extraBoards];
+  const visibleBoards = boards.filter((board) => board.length > 0).length;
   const streetRows = model.streets.find((street) => street.key === frame.streetKey)?.rows ?? [];
   const rowIndex = frame.row ? streetRows.indexOf(frame.row) : -1;
   const actions = new Map<number, LastAction>();
@@ -203,7 +217,7 @@ export default function SharedTableStage({
           aria-label={frame.caption}
           data-button-theme={appearance?.buttonSkin ?? 'classic-white'}
           data-seats={ring.length}
-          data-boards={boards.length > 1 ? boards.length : undefined}
+          data-boards={visibleBoards > 1 ? visibleBoards : undefined}
           data-hero={!!heroSeat}
           style={
             {
@@ -219,21 +233,30 @@ export default function SharedTableStage({
               {
                 '--table-w': size.w + 'px',
                 '--table-h': size.h + 'px',
-                ...(hasGeometry && layout
+                ...(hasGeometry && fittedSurface
                   ? {
                       position: 'absolute',
-                      left: (measured.viewport - layout.w * fit) / 2 + layout.x * fit,
-                      top: (measured.stageHeight - layout.h * fit) / 2 + layout.y * fit,
-                      width: geometry.width,
-                      height: geometry.height,
+                      left: fittedSurface.left,
+                      top: fittedSurface.top,
+                      width: fittedSurface.width,
+                      height: fittedSurface.height,
+                      maxWidth: 'none',
+                      maxHeight: 'none',
+                      minWidth: 0,
+                      minHeight: 0,
+                      margin: 0,
+                      aspectRatio: 'auto',
                       transformOrigin: '0 0',
-                      transform: `scale(${(fit * layout.feltW) / geometry.width}, ${(fit * layout.feltH) / geometry.height})`,
+                      transform: `scale(${fittedSurface.scaleX}, ${fittedSurface.scaleY})`,
                     }
                   : hasGeometry
                     ? {
                         aspectRatio: geometry.width + '/' + geometry.height,
                         height: 'auto',
                         width: 'min(80cqw, calc(77cqh * ' + geometry.width / geometry.height + '))',
+                        maxWidth: 'none',
+                        maxHeight: 'none',
+                        margin: 0,
                       }
                     : {}),
               } as CSSProperties & Record<'--table-w' | '--table-h', string>
@@ -245,8 +268,17 @@ export default function SharedTableStage({
               </div>
               <div className="community-area shared-table-stage__boards">
                 {boards.map((board, index) => (
-                  <div key={index}>
-                    {boards.length > 1 && <span>Run {index + 1}</span>}
+                  <div
+                    key={index}
+                    className={
+                      boards.length > 1 ? 'community-area__run' : 'shared-table-stage__board'
+                    }
+                  >
+                    {boards.length > 1 && board.length > 0 && (
+                      <div className="community-area__run-header">
+                        <span className="community-area__run-badge">Run {index + 1}</span>
+                      </div>
+                    )}
                     <CommunityCards
                       cards={board}
                       stage={

@@ -13,28 +13,63 @@
   background-size: cover;
   pointer-events: none;
 }
-.shared-table-stage.table-page .shared-table-stage__surface.table-scaler {
+/* Specificity (0,5,0) stays strictly above TablePage.css's (0,4,0) mobile
+   .table-scaler overrides regardless of CSS chunk order. Without max-width:
+   none and margin: 0, TablePage.css clamps the recorded 528px surface to the
+   phone's ~336px stage BEFORE transform: scale() runs and shifts it down with
+   the live-table short-ring drop. */
+.table-page.shared-table-stage[data-seats] .shared-table-stage__surface.table-scaler {
   position: relative;
   inset: auto;
   transform: none;
-  width: min(80%, 48dvh);
-  height: 77%;
+  width: min(80cqw, calc(77cqh * 0.63));
+  height: auto;
+  aspect-ratio: 605 / 960;
+  max-width: none;
   max-height: none;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
   container-type: size;
   --table-w: min(75vw, 48dvh);
+}
+.table-page.shared-table-stage[data-seats='7'] .shared-table-stage__surface.table-scaler,
+.table-page.shared-table-stage[data-seats='8'] .shared-table-stage__surface.table-scaler,
+.table-page.shared-table-stage[data-seats='9'] .shared-table-stage__surface.table-scaler {
+  width: min(80cqw, calc(77cqh * 0.605));
+  aspect-ratio: 605 / 1000;
+}
+/* Neutralize live spectator max-width: 48vw so observer replays keep the full
+   recorded board lane inside the scaled surface. */
+.table-page.shared-table-stage[data-seats] .community-area {
+  max-width: none;
 }
 .shared-table-stage__boards {
   position: absolute;
   z-index: 5;
 }
-.shared-table-stage__boards > div {
+.shared-table-stage__boards > .shared-table-stage__board {
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
+}
+.shared-table-stage__boards > .community-area__run {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
 }
 
 .shared-table-stage__credit {
   margin: 0.4rem 0;
   font-size: 0.75rem;
   text-align: center;
+}
+
+@media (max-width: 640px) {
+  .table-page.shared-table-stage {
+    height: clamp(410px, 60dvh, 540px);
+  }
 }

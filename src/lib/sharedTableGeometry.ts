@@ -52,6 +52,50 @@ export function readTableGeometry(value: unknown): SharedTableGeometry | undefin
   };
 }
 
+export interface FittedTableSurface {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  scaleX: number;
+  scaleY: number;
+  fit: number;
+}
+
+/**
+ * Fits a recorded live-table layout into the replay stage without preserving
+ * nonexistent live-table chrome (desktop side walls, top HUD, or bottom action
+ * bar) that would otherwise shrink and offset the felt on a mobile screen.
+ */
+export function fitRecordedTableLayout(
+  stageW: number,
+  stageH: number,
+  geometry: SharedTableGeometry
+): FittedTableSurface | null {
+  const layout = geometry.layout;
+  if (!layout || stageW <= 0 || stageH <= 0) return null;
+  const leftAvail = Math.max(0, layout.x);
+  const rightAvail = Math.max(0, layout.w - (layout.x + layout.feltW));
+  const topAvail = Math.max(0, layout.y);
+  const bottomAvail = Math.max(0, layout.h - (layout.y + layout.feltH));
+  const padLeft = Math.min(leftAvail, Math.max(40, layout.feltW * 0.12));
+  const padRight = Math.min(rightAvail, Math.max(40, layout.feltW * 0.12));
+  const padTop = Math.min(topAvail, Math.max(68, layout.feltH * 0.11));
+  const padBottom = Math.min(bottomAvail, Math.max(100, layout.feltH * 0.15));
+  const cropW = padLeft + layout.feltW + padRight;
+  const cropH = padTop + layout.feltH + padBottom;
+  const fit = Math.min(stageW / cropW, stageH / cropH);
+  return {
+    left: (stageW - cropW * fit) / 2 + padLeft * fit,
+    top: (stageH - cropH * fit) / 2 + padTop * fit,
+    width: geometry.width,
+    height: geometry.height,
+    scaleX: (fit * layout.feltW) / geometry.width,
+    scaleY: (fit * layout.feltH) / geometry.height,
+    fit,
+  };
+}
+
 export function captureTableGeometry(
   element: HTMLElement | null,
   seats: { x: number; y: number }[]
