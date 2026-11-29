@@ -1,6 +1,45 @@
-import { defineConfig } from 'vitest/config';
+import { readFileSync } from 'node:fs';
+import { relative, sep } from 'node:path';
 
+import { defineConfig } from 'vitest/config';
+import { BaseSequencer, type WorkspaceSpec } from 'vitest/node';
+
+import {
+  assignMeasuredShards,
+  parseMeasuredDurations,
+  preloadFor,
+} from './src/testing/measuredShards';
 import { TEST_TIMEOUT_MS } from './src/testing/waitBudget';
+
+// A sharded run places each file by its measured duration, not by a hash of
+// its name, so the eight shards carry equal work (src/testing/measuredShards.ts
+// has the measurement). An unreadable table keeps Vitest's own split: all eight
+// jobs of a run read the same commit, so they still agree with each other.
+class MeasuredShardSequencer extends BaseSequencer {
+  async shard(files: WorkspaceSpec[]): Promise<WorkspaceSpec[]> {
+    const { root, shard } = this.ctx.config;
+    let durations: ReturnType<typeof parseMeasuredDurations> = null;
+    let table = '';
+    try {
+      table = readFileSync(
+        new URL('./src/testing/measuredTestDurations.json', import.meta.url),
+        'utf8'
+      );
+      durations = parseMeasuredDurations(table);
+    } catch {
+      durations = null;
+    }
+    if (!shard || durations === null) return super.shard(files);
+    const path = (spec: WorkspaceSpec) => relative(root, spec.moduleId).split(sep).join('/');
+    const assigned = assignMeasuredShards(
+      files.map(path),
+      shard.count,
+      durations,
+      preloadFor(table, process.env)
+    );
+    return files.filter((spec) => assigned.get(path(spec)) === shard.index);
+  }
+}
 
 const requestedWorkers = process.env.VITEST_MAX_THREADS;
 const requestedForks =
@@ -15,6 +54,7 @@ export default defineConfig({
     ...(forkBudget === undefined
       ? {}
       : { poolOptions: { forks: { maxForks: forkBudget, minForks: 1 } } }),
+    sequence: { sequencer: MeasuredShardSequencer },
     globals: false,
     environment: 'node',
     include: ['src/**/*.test.ts', 'src/testing/horseRegression/**/*.test.mjs'],
