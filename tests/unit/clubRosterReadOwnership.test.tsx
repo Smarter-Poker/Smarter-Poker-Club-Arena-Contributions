@@ -478,10 +478,6 @@ it('reconciles private roster changes before TTL while retaining loaded pages an
   expect(screen.getByRole('status', { name: 'Roster Operations' })).toHaveTextContent(
     '2 Loaded Of 2'
   );
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Select First' }));
-  expect(screen.getByRole('status', { name: 'Roster Operations' })).toHaveTextContent(
-    '1 Loaded Players Selected'
-  );
   const reads = f.page.mock.calls.length;
   const summaries = f.summary.mock.calls.length;
   changed = true;
@@ -492,7 +488,6 @@ it('reconciles private roster changes before TTL while retaining loaded pages an
   expect(f.page.mock.calls.length).toBe(reads + 2);
   expect(f.summary).toHaveBeenCalledTimes(summaries + 1);
   expect(screen.getByRole('button', { name: /Open Changed Second/ })).toBeInTheDocument();
-  expect(screen.getByRole('checkbox', { name: 'Select Changed First' })).toBeChecked();
   expect(screen.getByRole('status', { name: 'Roster Operations' })).toHaveTextContent(
     '2 Loaded Of 2'
   );

@@ -5,23 +5,78 @@
    workspace has no rule for (the disclosures, the history fields and the
    audit records), using the workspace's own chrome art and inks. */
 
-/* ── Footer section toggles (hidden by default, Dan 2026-11-28) ──────── */
-.arena-workspace .roster-records__toggles {
-  margin: 0;
+/* ── Dedicated Roster Export / Change History navigation & picklist ──── */
+.arena-workspace .roster-records__nav {
+  display: flex;
+  align-items: center;
 }
 
-.arena-workspace .roster-records__toggles > button {
-  font-size: 13px;
+.arena-workspace .roster-records__back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  color: #74dfff;
+  font:
+    700 13px/1 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+  text-decoration: none;
+}
+
+.arena-workspace .roster-records__back:focus-visible,
+.arena-workspace .roster-records__pickrow input:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 2px;
+}
+
+.arena-workspace .roster-records__picklist {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.arena-workspace .roster-records__pickrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  color: #f1f5fc;
   cursor: pointer;
 }
 
-.arena-workspace .roster-records__toggles > button:active {
-  filter: brightness(0.86);
+.arena-workspace .roster-records__pickrow input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  accent-color: #1678ec;
 }
 
-.arena-workspace .roster-records__toggles > button:focus-visible {
-  outline: 2px solid #9ae5ff;
-  outline-offset: 2px;
+.arena-workspace .roster-records__pickname {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font:
+    700 14px/1.2 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+}
+
+.arena-workspace .roster-records__pickrole {
+  flex: 0 0 auto;
+  color: #9fbacc;
+  font:
+    700 11px/1.2 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
 }
 
 .arena-workspace .roster-records {

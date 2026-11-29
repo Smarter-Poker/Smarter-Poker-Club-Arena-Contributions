@@ -187,6 +187,8 @@ const CashierStatementsPage = lazyWithRetry(() => import('./pages/CashierStateme
 const SuperAgentDashboard = lazyWithRetry(() => import('./pages/SuperAgentDashboard'));
 const AchievementsPage = lazyWithRetry(() => import('./pages/AchievementsPage'));
 const ClubPlayersDoor = lazyWithRetry(() => import('./pages/ClubPlayersDoor'));
+const ClubRosterExportPage = lazyWithRetry(() => import('./pages/club/ClubRosterExportPage'));
+const ClubChangeHistoryPage = lazyWithRetry(() => import('./pages/club/ClubChangeHistoryPage'));
 const ClubMemberDoor = lazyWithRetry(() => import('./pages/ClubMemberDoor'));
 const PlayerStatisticsPage = lazyWithRetry(() => import('./pages/PlayerStatisticsPage'));
 const PromoVaultPage = lazyWithRetry(() => import('./pages/PromoVaultPage'));
@@ -1624,6 +1626,30 @@ function FullApp() {
                       <ClubMemberGuard>
                         <PageErrorBoundary pageName="Club Members">
                           <ClubPlayersDoor />
+                        </PageErrorBoundary>
+                      </ClubMemberGuard>
+                    </AuthGuard>
+                  }
+                />
+                <Route
+                  path="clubs/:clubId/roster-export"
+                  element={
+                    <AuthGuard>
+                      <ClubMemberGuard>
+                        <PageErrorBoundary pageName="Roster Export">
+                          <ClubRosterExportPage />
+                        </PageErrorBoundary>
+                      </ClubMemberGuard>
+                    </AuthGuard>
+                  }
+                />
+                <Route
+                  path="clubs/:clubId/change-history"
+                  element={
+                    <AuthGuard>
+                      <ClubMemberGuard>
+                        <PageErrorBoundary pageName="Change History">
+                          <ClubChangeHistoryPage />
                         </PageErrorBoundary>
                       </ClubMemberGuard>
                     </AuthGuard>

@@ -376,8 +376,12 @@ describe('Player Command resilience wiring', () => {
   });
 
   it('does not export a previous query while the visible search is still settling', () => {
-    expect(PAGE).toContain('searchQuery.trim() !== debouncedSearch.trim()');
-    expect(PAGE).toContain('isExporting || searchIsSettling');
+    const EXPORT_PAGE = readFileSync(
+      resolve(__dirname, '../../src/pages/club/ClubRosterExportPage.tsx'),
+      'utf8'
+    );
+    expect(EXPORT_PAGE).toContain('searchQuery.trim() !== debouncedSearch.trim()');
+    expect(EXPORT_PAGE).toContain('isExporting || searchIsSettling');
   });
 
   it('exposes virtualized roster positions as one accessible list', () => {

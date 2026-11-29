@@ -57,16 +57,18 @@ export default function PlayerChangeHistory({
   playerId: routePlayerId,
   viewerId: accountId,
   enabled,
+  defaultOpen = false,
 }: {
   clubId: string;
   playerId?: string;
   viewerId: string;
   enabled: boolean;
+  defaultOpen?: boolean;
 }) {
   const clubId = routeClubId.toLowerCase();
   const playerId = routePlayerId?.toLowerCase();
   const viewerId = accountId.toLowerCase();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [kind, setKind] = useState<HistoryKind>('all');
   const [fromDraft, setFromDraft] = useState('');
   const [toDraft, setToDraft] = useState('');

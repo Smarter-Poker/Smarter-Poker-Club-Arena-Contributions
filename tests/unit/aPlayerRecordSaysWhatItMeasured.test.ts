@@ -43,6 +43,7 @@ const MEMBER = readFileSync('src/pages/MemberManagementPage.tsx', 'utf8');
 const STATS = readFileSync('src/pages/PlayerStatisticsPage.tsx', 'utf8');
 const PRODUCTION_PLAYERS = readFileSync('tests/e2e/production-club-members.spec.ts', 'utf8');
 const ROSTER = readFileSync('src/pages/ClubMembersPage.tsx', 'utf8');
+const ROSTER_EXPORT = readFileSync('src/pages/club/ClubRosterExportPage.tsx', 'utf8');
 const SERVICE = readFileSync('src/services/ClubRosterService.ts', 'utf8');
 
 const fn = (name: string) => {
@@ -232,7 +233,7 @@ describe('the roster', () => {
   });
 
   it('surfaces the export refusal the server gave', () => {
-    expect(ROSTER).toContain("safeErrorMessage(error, 'Could Not Export The Roster')");
+    expect(ROSTER_EXPORT).toContain("safeErrorMessage(error, 'Could Not Export The Roster')");
   });
 });
 

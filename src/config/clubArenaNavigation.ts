@@ -314,6 +314,19 @@ export function getClubArenaNavigation({
       });
     }
 
+    if (canControlClub) {
+      operationItems.push({
+        label: 'Roster Export',
+        path: clubPath('/roster-export'),
+        description: 'Export Club Roster CSV And Metric Definitions',
+      });
+      operationItems.push({
+        label: 'Change History',
+        path: clubPath('/change-history'),
+        description: 'Club Player Role, Status, Note, And Export History',
+      });
+    }
+
     groups.push({
       label: 'Club Operations',
       items: operationItems,

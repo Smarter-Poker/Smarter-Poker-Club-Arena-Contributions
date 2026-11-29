@@ -403,14 +403,14 @@ it('restores a legal near-end position in a shorter roster viewport', async () =
     9200
   );
 });
-it('never restores selected members or export actions after leaving the roster', async () => {
+it('never exposes or restores selected members or export actions on the player roster', async () => {
   render(tree());
   await settle();
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Player 0' }));
+  expect(screen.queryByRole('checkbox', { name: 'Select Player 0' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /^Open Player 0,/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Back To Roster' }));
   await settle();
-  expect(screen.getByRole('checkbox', { name: 'Select Player 0' })).not.toBeChecked();
+  expect(screen.queryByRole('checkbox', { name: 'Select Player 0' })).not.toBeInTheDocument();
   expect(f.export).not.toHaveBeenCalled();
   expect(f.csv).not.toHaveBeenCalled();
   const values = [localStorage, sessionStorage]

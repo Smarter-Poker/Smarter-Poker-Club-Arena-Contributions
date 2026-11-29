@@ -50,22 +50,12 @@ import type { TutorialStep } from '../components/help/PageHelp';
 import MemberTransactionHistory from '../components/club/MemberTransactionHistory';
 import RoleBadge, { roleColor } from '../components/club/RoleBadge';
 import RosterConnectionStatus from '../components/club/RosterConnectionStatus';
-import PlayerChangeHistory from '../components/club/PlayerChangeHistory';
-import { ChangeHistoryCase, RosterExportCase } from '../components/club/RosterRecords';
-import { exportToCSV } from '../lib/export';
 import { ClubNotFoundError, resolveClubUUIDStrict } from '../utils/strictClubIdResolver';
 import { reportError } from '../utils/errorReporter';
-import { safeErrorMessage } from '../utils/safeErrorMessage';
 import { type RosterConnectionState } from '../utils/rosterReadReliability';
 import { countFigure, feeFigure, formatWalletChips, winLossChips } from '../utils/format';
 import { useRosterWinLoss } from '../hooks/useRosterWinLoss';
 import { titleCase } from '../utils/titleCase';
-import {
-  MAX_ROSTER_SELECTION,
-  loadedRosterSelection,
-  selectLoadedRoster,
-  allLoadedSelected,
-} from '../utils/rosterSelection';
 import { AGENT_ROLES, clubLevel, roleLabel } from '../types/clubRoles';
 import ClubRosterService, {
   type RosterCursor,
@@ -209,21 +199,6 @@ export const liveRosterRefreshPolicy = { minIntervalMs: 180_000 };
 const LIVE_REFRESH_DEBOUNCE_MS = 1200;
 type SummaryFreshness = 'loading' | 'fresh' | 'stale' | 'failed';
 type RosterLoadOptions = { forceSummary?: boolean; preserveWindow?: boolean };
-type ExportOperation = {
-  owner: object;
-  state: 'preparing' | 'success' | 'empty' | 'error' | 'cancelled';
-  /** 'all' is Export All Matching: every matching player, ignoring a selection. */
-  mode: 'auto' | 'all';
-  /** The matching total the page showed when the export was requested. */
-  matchingTotal: number;
-  filter: RosterFilter;
-  sort: RosterSort;
-  selectedCount: number;
-  searchApplied: boolean;
-  auditId?: string;
-  rowCount?: number;
-  message?: string;
-};
 
 const DEFAULT_SUMMARY: RosterSummary = {
   viewer_role: 'player',
@@ -328,9 +303,6 @@ export default function ClubMembersPage() {
   const [columns, setColumns] = useState<Set<OptionalColumn>>(
     () => new Set(defaultRosterWorkspace().columns)
   );
-  const [selectedIds, setSelected] = useState<Set<string>>(new Set());
-  const selectionQuery = JSON.stringify([routeClub, user?.id, searchQuery, filter, sortKey]);
-  const selectionQueryRef = useRef(selectionQuery);
   const loadedMemberIds = useMemo(() => members.map((row) => row.user_id), [members]);
   /* ACTIVE NOW MOVES AS IT HAPPENS (Dan, 2026-11-12). The seat answer and the
      presence door are watched once a minute (never a roster re-read, which
@@ -346,24 +318,9 @@ export default function ClubMembersPage() {
     [members, liveSeats, presence, sortKey, searchQuery]
   );
   const liveStates = useLiveStates(members, liveSeats, presence);
-  const selectionQueryCurrent = selectionQueryRef.current === selectionQuery;
-  const selected = useMemo(
-    () =>
-      selectionQueryCurrent
-        ? loadedRosterSelection(selectedIds, loadedMemberIds)
-        : new Set<string>(),
-    [selectionQueryCurrent, selectedIds, loadedMemberIds]
-  );
-  const loadedSelected = useMemo(
-    () => allLoadedSelected(selected, loadedMemberIds),
-    [selected, loadedMemberIds]
-  );
-  const [exportOperation, setExportOperation] = useState<ExportOperation | null>(null);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [isExporting, setIsExporting] = useState(false);
-  const [exportingAll, setExportingAll] = useState(false);
   const [loadSlow, setLoadSlow] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [notFound, setNotFound] = useState(false);
@@ -376,8 +333,6 @@ export default function ClubMembersPage() {
   );
   const [realtimeRetries, setRealtimeRetries] = useState({ members: 0, wallet: 0, audit: 0 });
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [rosterExportOpen, setRosterExportOpen] = useState(false);
-  const [changeHistoryOpen, setChangeHistoryOpen] = useState(false);
   const [recordRevision, setRecordRevision] = useState(0);
   const [recordRetry, setRecordRetry] = useState(0);
   const recordDegradedRef = useRef(false);
@@ -413,7 +368,6 @@ export default function ClubMembersPage() {
   const requestEpochRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const activePageReadRef = useRef<AbortController | null>(null);
-  const exportAbortRef = useRef<AbortController | null>(null);
   const exportScopeKey = `${routeClub}:${user?.id ?? ''}`;
   const exportScopeRef = useRef({ key: exportScopeKey });
   // Rotate during render: an old answer cannot land between a scope change
@@ -542,11 +496,6 @@ export default function ClubMembersPage() {
       lastWrittenUrlRef.current?.query === searchParams.toString();
     const explicitFilter = !inheritedUrl && searchParams.has('view');
     const explicitSort = !inheritedUrl && searchParams.has('sort');
-    exportAbortRef.current?.abort();
-    exportAbortRef.current = null;
-    setIsExporting(false);
-    setExportOperation(null);
-    setExportingAll(false);
     abortRef.current?.abort();
     moreAbortRef.current?.abort();
     summaryAbortRef.current?.abort();
@@ -555,8 +504,6 @@ export default function ClubMembersPage() {
     refreshTimerRef.current = null;
     requestEpochRef.current += 1;
     setHistoryOpen(false);
-    setRosterExportOpen(false);
-    setChangeHistoryOpen(false);
     setResolvedClubId(null);
     membersRef.current = [];
     setMembers([]);
@@ -568,7 +515,6 @@ export default function ClubMembersPage() {
     setSummary(DEFAULT_SUMMARY);
     setSummaryAvailable(false);
     setSummaryFreshness('loading');
-    setSelected(new Set());
     setCursor(null);
     setHasMore(false);
     setFilteredTotal(0);
@@ -695,7 +641,6 @@ export default function ClubMembersPage() {
       setLoading(true);
       setLoadError(false);
       setLoadSlow(false);
-      if (!preserveWindow) setSelected(new Set());
       setDataFreshness('loading');
       if (!summaryAvailableRef.current) setSummaryFreshness('loading');
 
@@ -765,16 +710,6 @@ export default function ClubMembersPage() {
         page: pageRequest,
         onSummary: (nextSummary) => {
           if (!isCurrent()) return;
-          // A confirmed denial retires the pending receipt, even when the
-          // account and club have not changed. An unreadable summary does not.
-          if (!nextSummary?.capabilities.can_export) {
-            exportAbortRef.current?.abort();
-            exportAbortRef.current = null;
-            setIsExporting(false);
-            setExportOperation(null);
-            setExportingAll(false);
-            setSelected(new Set());
-          }
           if (!nextSummary) {
             controller.abort();
             requestEpochRef.current += 1;
@@ -813,12 +748,6 @@ export default function ClubMembersPage() {
           membersRef.current = nextRows;
           setMembers(nextRows);
           setRecordRevision((revision) => revision + 1);
-          if (preserveWindow) {
-            const eligible = new Set(
-              nextRows.filter((row) => row.can_view_financials).map((row) => row.user_id)
-            );
-            setSelected((current) => new Set([...current].filter((id) => eligible.has(id))));
-          }
           directoryAvailableRef.current = true;
           setDirectoryAvailable(true);
           setCursor(page.next_cursor);
@@ -1063,7 +992,6 @@ export default function ClubMembersPage() {
       abortRef.current?.abort();
       moreAbortRef.current?.abort();
       summaryAbortRef.current?.abort();
-      exportAbortRef.current?.abort();
     },
     []
   );
@@ -1444,32 +1372,6 @@ export default function ClubMembersPage() {
     if (!sorts.includes(sortKey)) setSortKey(DEFAULT_ROSTER_SORT);
   }, [filter, filters, summaryFreshness, sortKey, sorts]);
 
-  useEffect(() => {
-    selectionQueryRef.current = selectionQuery;
-    setSelected(new Set());
-  }, [selectionQuery]);
-  useEffect(() => {
-    setSelected((current) => {
-      const next = loadedRosterSelection(current, loadedMemberIds);
-      return next.size === current.size && [...next].every((id) => current.has(id))
-        ? current
-        : next;
-    });
-  }, [loadedMemberIds]);
-
-  const toggleSelected = useCallback((id: string) => {
-    if (!membersRef.current.some((row) => row.user_id === id)) return;
-    setSelected((current) => {
-      const next = loadedRosterSelection(
-        current,
-        membersRef.current.map((row) => row.user_id)
-      );
-      if (next.has(id)) next.delete(id);
-      else if (next.size < MAX_ROSTER_SELECTION) next.add(id);
-      return next;
-    });
-  }, []);
-
   const toggleColumn = useCallback((column: OptionalColumn) => {
     setColumns((current) => {
       const next = new Set(current);
@@ -1537,157 +1439,6 @@ export default function ClubMembersPage() {
     ]
   );
 
-  /* EXPORT ALL MATCHING (2026-11-27). 'auto' is the original control: the
-     selection when there is one, otherwise every matching player. 'all' always
-     reads every player matching the current search, filter and sort, whatever
-     is selected and however many pages are loaded. Both go through the same
-     authorized, audited server read (ca_club_members_export with no user ids),
-     which already returns every match in one response, so nothing is paged on
-     the client and the CSV row count is the server's matching count. */
-  const handleExport = useCallback(
-    async (mode: 'auto' | 'all' = 'auto') => {
-      if (
-        !resolvedClubId ||
-        !summary.capabilities.can_export ||
-        isExporting ||
-        exportAbortRef.current !== null ||
-        (mode === 'auto' && selectedIds.size > 0 && selected.size === 0) ||
-        searchQuery.trim() !== debouncedSearch.trim()
-      )
-        return;
-      const controller = new AbortController();
-      const scope = exportScopeRef.current;
-      exportAbortRef.current = controller;
-      const ownsExport = () =>
-        !controller.signal.aborted &&
-        exportScopeRef.current === scope &&
-        exportAbortRef.current === controller;
-      // These describe this request, even if the viewer changes controls while
-      // the authorized export is being prepared. They are not a snapshot time.
-      const exportQuery = { search: debouncedSearch.trim().slice(0, 120), filter, sort: sortKey };
-      const exportSelection = mode === 'auto' && selected.size ? [...selected] : null;
-      const requestedAt = new Date().toISOString();
-      const operation = {
-        owner: scope,
-        state: 'preparing' as const,
-        mode,
-        matchingTotal: filteredTotal,
-        filter: exportQuery.filter,
-        sort: exportQuery.sort,
-        selectedCount: exportSelection?.length ?? 0,
-        searchApplied: exportQuery.search.length > 0,
-      };
-      setRosterExportOpen(true);
-      setExportOperation(operation);
-      setIsExporting(true);
-      setExportingAll(mode === 'all');
-      try {
-        const result = await ClubRosterService.exportRoster(
-          resolvedClubId,
-          exportQuery,
-          exportSelection,
-          controller.signal
-        );
-        if (!ownsExport()) return;
-        /* AN EMPTY ROSTER PRODUCES NO FILE. `exportToCSV` returns early when the
-         row array is empty (src/lib/export.ts), so "0 Players Exported" was a
-         success message for a download that never started. ClubFinancialsPage
-         already checks its export's return value; this one now says which of
-         the two happened. */
-        if (result.rows.length === 0) {
-          setExportOperation({
-            ...operation,
-            state: 'empty',
-            auditId: result.audit_id,
-            rowCount: result.row_count,
-          });
-          toast.error('There Are No Players To Export For That Filter.');
-          return;
-        }
-        const completedAt = new Date().toISOString();
-        exportToCSV(
-          result.rows.map((row) => ({
-            ...row,
-            role: roleLabel(row.role as any),
-            export_club_id: resolvedClubId,
-            export_scope: exportSelection ? 'selected_matching' : 'all_matching',
-            export_filter: exportQuery.filter,
-            export_sort: exportQuery.sort,
-            export_search: exportQuery.search,
-            export_selected_count: exportSelection?.length ?? 0,
-            export_row_count: result.row_count,
-            export_requested_at_utc: requestedAt,
-            export_completed_at_utc: completedAt,
-            export_audit_id: result.audit_id,
-            export_activity_period: 'All Recorded Activity',
-            export_units: 'Club Chips',
-          })),
-          `club-roster-${new Date().toISOString().slice(0, 10)}.csv`
-        );
-        toast.success(`${result.row_count.toLocaleString()} Players Exported`);
-        setExportOperation({
-          ...operation,
-          state: 'success',
-          auditId: result.audit_id,
-          rowCount: result.row_count,
-        });
-      } catch (error) {
-        if (!ownsExport()) return;
-        reportError(error, 'ClubMembersPage.export');
-        // The RPC's own refusal (the 5,000-selection cap, for one) is the
-        // useful part of the message.
-        toast.error(safeErrorMessage(error, 'Could Not Export The Roster'));
-        setExportOperation({
-          ...operation,
-          state: 'error',
-          message: safeErrorMessage(error, 'Could Not Export The Roster'),
-        });
-      } finally {
-        if (ownsExport()) {
-          exportAbortRef.current = null;
-          setIsExporting(false);
-          setExportingAll(false);
-        }
-      }
-    },
-    [
-      debouncedSearch,
-      filter,
-      filteredTotal,
-      isExporting,
-      resolvedClubId,
-      searchQuery,
-      selected,
-      selectedIds,
-      sortKey,
-      summary.capabilities.can_export,
-      toast,
-    ]
-  );
-
-  /* Cancel stops the read and starts no download. The server may already
-     have recorded the request in the audit trail; the receipt says only what
-     this page knows: no CSV was started. */
-  const cancelExport = useCallback(() => {
-    const controller = exportAbortRef.current;
-    if (!controller) return;
-    controller.abort();
-    exportAbortRef.current = null;
-    setIsExporting(false);
-    setExportingAll(false);
-    setExportOperation((current) =>
-      current && current.owner === exportScopeRef.current && current.state === 'preparing'
-        ? { ...current, state: 'cancelled' }
-        : current
-    );
-  }, []);
-
-  const canViewChangeHistory = Boolean(
-    resolvedClubId &&
-    user?.id &&
-    !accessDenied &&
-    ['owner', 'co_owner', 'admin'].includes(summary.viewer_role)
-  );
   const hasVerifiedDirectory = directoryAvailable;
   const searchIsSettling = searchQuery.trim() !== debouncedSearch.trim();
   const stat = (value: number) => {
@@ -1867,31 +1618,9 @@ export default function ClubMembersPage() {
             ? loadedQuery && sameRosterQuery(loadedQuery, currentWorkspace) && !searchIsSettling
               ? `${members.length.toLocaleString()} Loaded Of ${filteredTotal.toLocaleString()} Matching Players`
               : `Showing ${members.length.toLocaleString()} Previously Verified Players. Current Filter And Search Not Yet Verified.`
-            : 'Directory Not Yet Verified.'}{' '}
-          {summary.capabilities.can_export
-            ? `${selected.size.toLocaleString()} Loaded Players Selected. Selection Limit ${MAX_ROSTER_SELECTION.toLocaleString()}.`
-            : ''}
+            : 'Directory Not Yet Verified.'}
         </p>
       </section>
-
-      {summary.capabilities.can_export && selected.size > 0 && (
-        <div className="members-bulk" role="region" aria-label="Selected Players">
-          <strong>{selected.size.toLocaleString()} Selected</strong>
-          <button type="button" onClick={() => setSelected(selectLoadedRoster(loadedMemberIds))}>
-            Select Loaded
-          </button>
-          <button type="button" onClick={() => setSelected(new Set())}>
-            Clear
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExport()}
-            disabled={loading || isRefreshing || isExporting || searchIsSettling}
-          >
-            Export Selected
-          </button>
-        </div>
-      )}
 
       {liveSeats.seats.length > 0 && !notFound && !accessDenied && (
         <LiveNowStrip
@@ -2038,11 +1767,11 @@ export default function ClubMembersPage() {
                 total={filteredTotal}
                 query={debouncedSearch}
                 onOpen={openMember}
-                selectable={summary.capabilities.can_export}
+                selectable={false}
                 simpleMode
                 showColumns
-                selected={selected.has(member.user_id)}
-                onSelect={toggleSelected}
+                selected={false}
+                onSelect={() => {}}
                 columns={columns}
                 winLoss={winLoss.get(member.user_id)}
                 winLossUnavailable={winLoss.unavailable.has(member.user_id)}
@@ -2058,125 +1787,6 @@ export default function ClubMembersPage() {
             <div aria-hidden="true" style={{ height: virtual.paddingBottom }} />
             <div ref={virtual.sentinelRef} className="members-sentinel" />
           </div>
-        )}
-      </div>
-      <div className="members-roster-footer">
-        <div
-          className="arena-switch roster-records__toggles"
-          role="group"
-          aria-label="Roster Footer Tools"
-        >
-          <button
-            type="button"
-            className={rosterExportOpen ? 'active' : undefined}
-            aria-expanded={rosterExportOpen}
-            onClick={() => setRosterExportOpen((open) => !open)}
-          >
-            Roster Export
-          </button>
-          {canViewChangeHistory && (
-            <button
-              type="button"
-              className={changeHistoryOpen ? 'active' : undefined}
-              aria-expanded={changeHistoryOpen}
-              onClick={() => setChangeHistoryOpen((open) => !open)}
-            >
-              Change History
-            </button>
-          )}
-        </div>
-        {rosterExportOpen && (
-          <RosterExportCase
-            loadedCount={members.length}
-            matchingTotal={filteredTotal}
-            isLoadingMore={isLoadingMore}
-            canExport={summary.capabilities.can_export}
-            selectedCount={selected.size}
-            loadedSelected={loadedSelected}
-            onToggleLoaded={() =>
-              setSelected(loadedSelected ? new Set() : selectLoadedRoster(loadedMemberIds))
-            }
-            onExport={() => void handleExport()}
-            onExportAll={() => void handleExport('all')}
-            onCancelExport={cancelExport}
-            exportDisabled={loading || isRefreshing || isExporting || searchIsSettling}
-            isExporting={isExporting}
-            exportingAll={exportingAll}
-            definitions={
-              <>
-                <p>Downlines: Players In The Recursive Downline, Excluding This Player.</p>
-                <p>
-                  Player Wallet: Current Club Member Chip Balance. Agent Wallet: Current Active
-                  Agent Chip Balance. Wallets Are An Optional Column And Never Replace Fees.
-                </p>
-                <p>
-                  Fees Generated (Indiv. Fees): Cash Game Rake Attributed To This Player Plus Their
-                  Tournament Entry Fees. Downline Fees: Fees Generated By The Recursive Downline
-                  Only, Excluding This Player.
-                </p>
-                <p>
-                  Fees Are Read From The Club Fee Ledgers That Pay Agents And Rakeback. They Count
-                  From The Week Of October 12, 2026 (Monday Midnight Pacific) And Keep Accumulating
-                  From Then On, With No Weekly Reset. Wallets And Fees Are In Club Chips.
-                </p>
-                <p>
-                  Recent Activity Uses Login Time When Available, Otherwise Presence Or Club
-                  Activity Time. Online Includes Players At A Live Table Or With Fresh Presence.
-                </p>
-                <p>
-                  Select Loaded Selects Only Players Already Loaded. Export Without A Selection
-                  Reads All Authorized Matches Across Every Page. A Selection Is Further Limited By
-                  The Current Filter And Search. Export All Matching Ignores The Selection And Reads
-                  Every Authorized Match Across Every Page.
-                </p>
-              </>
-            }
-            receipt={
-              exportOperation &&
-              exportOperation.owner === exportScopeRef.current &&
-              summary.capabilities.can_export && (
-                <p
-                  role="status"
-                  aria-label="Export Operation"
-                  aria-live="polite"
-                  data-operation-state={exportOperation.state}
-                >
-                  {exportOperation.state === 'preparing'
-                    ? exportOperation.selectedCount
-                      ? 'Preparing Export.'
-                      : `Preparing Export Of All ${exportOperation.matchingTotal.toLocaleString()} Matching Players.`
-                    : exportOperation.state === 'success'
-                      ? `${exportOperation.rowCount?.toLocaleString()} Players Exported. CSV Prepared. Download Requested.`
-                      : exportOperation.state === 'empty'
-                        ? 'No Matching Players. No CSV Download Started.'
-                        : exportOperation.state === 'cancelled'
-                          ? 'Export Cancelled. No CSV Download Started.'
-                          : `Export Failed. ${titleCase(exportOperation.message ?? 'Could Not Export The Roster')}`}{' '}
-                  {exportOperation.selectedCount
-                    ? `${exportOperation.selectedCount.toLocaleString()} Selected Loaded Players.`
-                    : exportOperation.mode === 'all'
-                      ? 'Export All Matching: Every Matching Player Across Every Page, Ignoring Any Selection.'
-                      : 'All Matching Players Across Every Page.'}{' '}
-                  Filter: {FILTER_LABEL[exportOperation.filter]}. Sort:{' '}
-                  {exportOperation.searchApplied
-                    ? 'Player Name Matches'
-                    : SORT_LABEL[exportOperation.sort]}
-                  . Search: {exportOperation.searchApplied ? 'Applied' : 'None'}.
-                  {exportOperation.auditId ? ` Audit Reference: ${exportOperation.auditId}.` : ''}
-                </p>
-              )
-            }
-          />
-        )}
-        {canViewChangeHistory && changeHistoryOpen && resolvedClubId && user?.id && (
-          <ChangeHistoryCase>
-            <PlayerChangeHistory
-              key={`history:${resolvedClubId}:${user.id}`}
-              clubId={resolvedClubId}
-              viewerId={user.id}
-              enabled={canViewChangeHistory}
-            />
-          </ChangeHistoryCase>
         )}
       </div>
     </div>

@@ -209,8 +209,12 @@ describe('Players tab large-roster performance and cache integrity', () => {
   });
 
   it('keeps export locked until the server grants export capability', () => {
-    expect(PAGE).toContain('summary.capabilities.can_export');
-    expect(PAGE).toContain('ClubRosterService.exportRoster');
+    const EXPORT_PAGE = readFileSync(
+      resolve(__dirname, '../../src/pages/club/ClubRosterExportPage.tsx'),
+      'utf8'
+    );
+    expect(EXPORT_PAGE).toContain('summary.capabilities.can_export');
+    expect(EXPORT_PAGE).toContain('ClubRosterService.exportRoster');
     expect(PRIVACY_MIGRATION).toContain("'export_club_roster'");
   });
 

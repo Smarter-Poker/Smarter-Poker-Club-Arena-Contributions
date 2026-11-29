@@ -34,21 +34,24 @@ vi.mock('../../src/services/ClubRosterService', () => ({
 vi.mock('../../src/lib/export', () => ({ exportToCSV: f.csv }));
 vi.mock('../../src/utils/errorReporter', () => ({ reportError: f.report, reportWarning: vi.fn() }));
 import ClubMembersPage from '../../src/pages/ClubMembersPage';
+import ClubRosterExportPage from '../../src/pages/club/ClubRosterExportPage';
+import ClubChangeHistoryPage from '../../src/pages/club/ClubChangeHistoryPage';
+import { getClubArenaNavigation } from '../../src/config/clubArenaNavigation';
 
 function Harness() {
   const navigate = useNavigate();
   return (
     <>
-      <button onClick={() => navigate('/clubs/club-a/members')}>Club A</button>
-      <button onClick={() => navigate('/clubs/club-b/members')}>Club B</button>
+      <button onClick={() => navigate('/clubs/club-a/roster-export')}>Club A</button>
+      <button onClick={() => navigate('/clubs/club-b/roster-export')}>Club B</button>
       <Routes>
-        <Route path="/clubs/:clubId/members" element={<ClubMembersPage />} />
+        <Route path="/clubs/:clubId/roster-export" element={<ClubRosterExportPage />} />
       </Routes>
     </>
   );
 }
 const tree = () => (
-  <MemoryRouter initialEntries={['/clubs/club-a/members']}>
+  <MemoryRouter initialEntries={['/clubs/club-a/roster-export']}>
     <Harness />
   </MemoryRouter>
 );
@@ -70,8 +73,6 @@ async function ready() {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  const toggle = screen.getByRole('button', { name: 'Roster Export', exact: true });
-  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
   expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
 }
 beforeEach(() => {
@@ -274,70 +275,96 @@ it('does not expose export controls or export scope to a viewer without export p
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Roster Export', exact: true }));
   expect(screen.queryByRole('button', { name: 'Export CSV' })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Export Scope')).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole('button', { name: 'Change History', exact: true })
-  ).not.toBeInTheDocument();
   expect(f.export).not.toHaveBeenCalled();
 });
 
-it('hides Roster Export and Change History by default and reveals each only when toggled', async () => {
-  const view = render(tree());
+it('removes Roster Export and Change History from Player Management and exposes them in the hamburger menu', async () => {
+  const membersView = render(
+    <MemoryRouter initialEntries={['/clubs/club-a/members']}>
+      <Routes>
+        <Route path="/clubs/:clubId/members" element={<ClubMembersPage />} />
+      </Routes>
+    </MemoryRouter>
+  );
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-
-  const exportToggle = screen.getByRole('button', { name: 'Roster Export', exact: true });
-  const historyToggle = screen.getByRole('button', { name: 'Change History', exact: true });
-  expect(exportToggle).toHaveAttribute('aria-expanded', 'false');
-  expect(historyToggle).toHaveAttribute('aria-expanded', 'false');
+  expect(
+    screen.queryByRole('button', { name: 'Roster Export', exact: true })
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Change History', exact: true })
+  ).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Export CSV' })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Export Scope')).not.toBeInTheDocument();
   expect(screen.queryByText('Metric Definitions')).not.toBeInTheDocument();
   expect(screen.queryByText('Club Player Change History')).not.toBeInTheDocument();
+  expect(document.querySelector('.roster-records')).toBeNull();
+  membersView.unmount();
 
-  fireEvent.click(exportToggle);
-  expect(exportToggle).toHaveAttribute('aria-expanded', 'true');
-  expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
-  expect(screen.getByText('Metric Definitions')).toBeInTheDocument();
-  expect(screen.queryByText('Club Player Change History')).not.toBeInTheDocument();
+  const ownerPaths = getClubArenaNavigation({ clubId: 'club-a', clubRole: 'owner' }).flatMap(
+    (group) => group.items.map((item) => ({ label: item.label, path: item.path }))
+  );
+  expect(ownerPaths).toContainEqual({
+    label: 'Roster Export',
+    path: '/clubs/club-a/roster-export',
+  });
+  expect(ownerPaths).toContainEqual({
+    label: 'Change History',
+    path: '/clubs/club-a/change-history',
+  });
 
-  fireEvent.click(historyToggle);
-  expect(historyToggle).toHaveAttribute('aria-expanded', 'true');
-  expect(screen.getByText('Club Player Change History')).toBeInTheDocument();
+  for (const role of ['member', 'agent', 'super_agent']) {
+    const nonControlPaths = getClubArenaNavigation({ clubId: 'club-a', clubRole: role }).flatMap(
+      (group) => group.items.map((item) => item.path)
+    );
+    expect(nonControlPaths).not.toContain('/clubs/club-a/roster-export');
+    expect(nonControlPaths).not.toContain('/clubs/club-a/change-history');
+  }
 
-  // Switching clubs or viewers returns both sections to hidden by default.
-  fireEvent.click(screen.getByRole('button', { name: 'Club B' }));
+  const historyView = render(
+    <MemoryRouter initialEntries={['/clubs/club-a/change-history']}>
+      <Routes>
+        <Route path="/clubs/:clubId/change-history" element={<ClubChangeHistoryPage />} />
+      </Routes>
+    </MemoryRouter>
+  );
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(screen.getByRole('button', { name: 'Roster Export', exact: true })).toHaveAttribute(
-    'aria-expanded',
-    'false'
-  );
-  expect(screen.getByRole('button', { name: 'Change History', exact: true })).toHaveAttribute(
-    'aria-expanded',
-    'false'
-  );
-  expect(screen.queryByRole('button', { name: 'Export CSV' })).not.toBeInTheDocument();
-  expect(screen.queryByText('Club Player Change History')).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { level: 1, name: 'Change History' })).toBeInTheDocument();
+  expect(screen.getByText('Club Player Change History')).toBeInTheDocument();
+  historyView.unmount();
 
-  // Selecting a row and exporting from the top bulk bar reveals the export receipt.
-  fireEvent.click(screen.getByRole('checkbox', { name: /Loaded Player/i }));
-  const pending = deferred();
-  f.export.mockReturnValue(pending.promise);
-  fireEvent.click(screen.getByRole('button', { name: 'Export Selected', exact: true }));
-  expect(screen.getByRole('button', { name: 'Roster Export', exact: true })).toHaveAttribute(
-    'aria-expanded',
-    'true'
+  f.summary.mockResolvedValueOnce({
+    viewer_role: 'player',
+    capabilities: {
+      can_view_financials: false,
+      can_export: false,
+      can_manage_members: false,
+      can_view_notes: false,
+    },
+    counts: { total: 1, online: 0, seated: 0, agents: 0, admins: 0 },
+    data_version: null,
+    page_size: 80,
+  });
+  const deniedHistoryView = render(
+    <MemoryRouter initialEntries={['/clubs/club-a/change-history']}>
+      <Routes>
+        <Route path="/clubs/:clubId/change-history" element={<ClubChangeHistoryPage />} />
+      </Routes>
+    </MemoryRouter>
   );
-  expect(screen.getByRole('status', { name: 'Export Operation' })).toHaveAttribute(
-    'data-operation-state',
-    'preparing'
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByText('Club Player Change History')).not.toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Change History Is Available Only To Club Staff.'
   );
-  view.unmount();
+  deniedHistoryView.unmount();
 });
 
 it.each(['denied', 'revoked'])(

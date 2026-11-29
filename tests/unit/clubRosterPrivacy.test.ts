@@ -25,7 +25,10 @@ const NOTE_PARITY = readFileSync(
   ),
   'utf8'
 );
-const PAGE = readFileSync(resolve(__dirname, '../../src/pages/ClubMembersPage.tsx'), 'utf8');
+const EXPORT_PAGE = readFileSync(
+  resolve(__dirname, '../../src/pages/club/ClubRosterExportPage.tsx'),
+  'utf8'
+);
 const CACHE = readFileSync(resolve(__dirname, '../../src/lib/rosterCache.ts'), 'utf8');
 const MANAGEMENT = readFileSync(
   resolve(__dirname, '../../src/pages/MemberManagementPage.tsx'),
@@ -61,7 +64,7 @@ describe('club roster privacy contract', () => {
     expect(MIGRATION).toContain('Roster Export Requires Club Staff Access');
     expect(MIGRATION).toContain('Roster Export Requires An Auditable Actor');
     expect(MIGRATION).toContain("'export_club_roster'");
-    expect(PAGE).toContain('ClubRosterService.exportRoster');
+    expect(EXPORT_PAGE).toContain('ClubRosterService.exportRoster');
   });
 
   it('closes direct note writes and routes the UI through the audited RPC', () => {

@@ -33,22 +33,22 @@ vi.mock('../../src/services/ClubRosterService', () => ({
 }));
 vi.mock('../../src/lib/export', () => ({ exportToCSV: f.csv }));
 vi.mock('../../src/utils/errorReporter', () => ({ reportError: f.report, reportWarning: vi.fn() }));
-import ClubMembersPage from '../../src/pages/ClubMembersPage';
+import ClubRosterExportPage from '../../src/pages/club/ClubRosterExportPage';
 
 function Harness() {
   const navigate = useNavigate();
   return (
     <>
-      <button onClick={() => navigate('/clubs/club-a/members')}>Club A</button>
-      <button onClick={() => navigate('/clubs/club-b/members')}>Club B</button>
+      <button onClick={() => navigate('/clubs/club-a/roster-export')}>Club A</button>
+      <button onClick={() => navigate('/clubs/club-b/roster-export')}>Club B</button>
       <Routes>
-        <Route path="/clubs/:clubId/members" element={<ClubMembersPage />} />
+        <Route path="/clubs/:clubId/roster-export" element={<ClubRosterExportPage />} />
       </Routes>
     </>
   );
 }
 const tree = () => (
-  <MemoryRouter initialEntries={['/clubs/club-a/members']}>
+  <MemoryRouter initialEntries={['/clubs/club-a/roster-export']}>
     <Harness />
   </MemoryRouter>
 );
@@ -78,8 +78,6 @@ async function ready() {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  const toggle = screen.getByRole('button', { name: 'Roster Export', exact: true });
-  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
   expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
 }
 beforeEach(() => {

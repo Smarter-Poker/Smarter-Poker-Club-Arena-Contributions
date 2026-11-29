@@ -497,25 +497,24 @@ test.describe('Production Kings Club Players', () => {
     await expect(page).toHaveURL(/[?&]sort=name(?:&|$)/);
     await expect(directory.getByRole('listitem').first()).toBeVisible({ timeout: 30_000 });
 
-    const rosterExportToggle = page.getByRole('button', { name: 'Roster Export', exact: true });
-    const changeHistoryToggle = page.getByRole('button', { name: 'Change History', exact: true });
-    await expect(rosterExportToggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(changeHistoryToggle).toHaveAttribute('aria-expanded', 'false');
+    // Roster Export and Change History were moved off Player Management into
+    // the Hamburger Menu (Dan 2026-11-28).
     await expect(page.locator('.roster-records')).toHaveCount(0);
-    await rosterExportToggle.click();
-    await expect(page.getByRole('note', { name: 'Export Scope' })).toContainText(
-      'All Matching Players Across Every Page'
-    );
+    await expect(page.getByRole('button', { name: 'Roster Export', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Change History', exact: true })).toHaveCount(0);
     await expect(page.getByRole('status', { name: 'Roster Operations' })).toBeVisible();
-    await changeHistoryToggle.click();
-    const history = page.locator('.player-history');
+
     const initialHistory = page.waitForResponse((response) =>
       response.url().includes('/rpc/ca_club_player_history')
     );
     let historyTopic = '';
     try {
       await historyJoin.observation.qualify(async () => {
-        await history.locator('summary').click();
+        await page.locator('button[aria-label="Open Menu"]').first().click();
+        const drawer = page.getByRole('dialog', { name: 'Poker Arena' });
+        await expect(drawer).toBeVisible({ timeout: 10_000 });
+        await drawer.getByRole('button', { name: /Change History/i }).click();
+        await expect(page).toHaveURL(/\/clubs\/kings-club\/change-history(?:[/?#]|$)/);
         const initialHistoryResponse = await initialHistory;
         expect(initialHistoryResponse.ok()).toBe(true);
         const historyScope = await initialHistoryResponse.json();
@@ -531,6 +530,17 @@ test.describe('Production Kings Club Players', () => {
     } finally {
       historyJoin.dispose();
     }
+
+    await page.locator('button[aria-label="Open Menu"]').first().click();
+    const exportDrawer = page.getByRole('dialog', { name: 'Poker Arena' });
+    await expect(exportDrawer).toBeVisible({ timeout: 10_000 });
+    await exportDrawer.getByRole('button', { name: /Roster Export/i }).click();
+    await expect(page).toHaveURL(/\/clubs\/kings-club\/roster-export(?:[/?#]|$)/);
+    await expect(page.getByRole('note', { name: 'Export Scope' })).toContainText(
+      'All Matching Players Across Every Page'
+    );
+    const exportSort = page.getByRole('combobox', { name: 'Sort Players' });
+    await completeNextPageRead(probe, () => exportSort.selectOption('name'), 'export name sort');
     const exportResponse = page.waitForResponse((response) =>
       response.url().includes('/rpc/ca_club_members_export')
     );
@@ -548,6 +558,8 @@ test.describe('Production Kings Club Players', () => {
     const requestScope = response.request().postDataJSON();
     expect(requestScope).toMatchObject({ p_filter: 'all', p_sort: 'name', p_user_ids: null });
     const download = await exportDownload;
+    await page.getByRole('link', { name: /Back To Players/ }).click();
+    await expect(page).toHaveURL(/\/clubs\/kings-club\/members(?:[/?#]|$)/);
     const downloadPath = await download.path();
     expect(downloadPath).toBeTruthy();
     const csv = await readFile(downloadPath!, 'utf8');
@@ -781,11 +793,6 @@ test.describe('Production Kings Club Players', () => {
         '.members-display-controls',
         '.members-display-controls select, .members-display-controls .members-columns'
       );
-      await expectContainedControls(
-        page,
-        '.members-roster-footer',
-        '.members-roster-footer .roster-records__toggles button, .members-roster-footer .members-columns, .members-roster-footer .roster-records__actions button'
-      );
       // Permission-specific controls are checked whenever the actual viewer
       // can see them; the required search and sort checks always execute.
       for (const control of await page
@@ -856,14 +863,14 @@ test.describe('Production Kings Club Players', () => {
       axe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact || ''))
     ).toEqual([]);
 
-    // Both Roster Export and Change History start hidden by default behind the
-    // compact footer toggle bar; open them to scan their contents too.
-    const rosterExportToggle = page.getByRole('button', { name: 'Roster Export', exact: true });
-    const changeHistoryToggle = page.getByRole('button', { name: 'Change History', exact: true });
-    await expect(rosterExportToggle).toHaveAttribute('aria-expanded', 'false');
+    // Roster Export and Change History are no longer on Player Management;
+    // verify the Roster Export page from the Hamburger Menu passes Axe too.
     await expect(page.locator('.roster-records')).toHaveCount(0);
-    await rosterExportToggle.click();
-    if (await changeHistoryToggle.count()) await changeHistoryToggle.click();
+    await page.locator('button[aria-label="Open Menu"]').first().click();
+    const drawer = page.getByRole('dialog', { name: 'Poker Arena' });
+    await expect(drawer).toBeVisible({ timeout: 10_000 });
+    await drawer.getByRole('button', { name: /Roster Export/i }).click();
+    await expect(page).toHaveURL(/\/clubs\/kings-club\/roster-export(?:[/?#]|$)/);
     const rosterRecords = page.locator('.roster-records');
     await expect(rosterRecords.first()).toBeVisible();
     const definitions = page.locator('.roster-records__disclosure');
@@ -899,11 +906,12 @@ test.describe('Production Kings Club Players', () => {
     const probe = observeMembersPath(page);
     await openMembers(page, probe);
 
-    const changeHistoryToggle = page.getByRole('button', { name: 'Change History', exact: true });
-    await expect(changeHistoryToggle).toHaveAttribute('aria-expanded', 'false');
-    await changeHistoryToggle.click();
+    await page.locator('button[aria-label="Open Menu"]').first().click();
+    const historyDrawer = page.getByRole('dialog', { name: 'Poker Arena' });
+    await expect(historyDrawer).toBeVisible({ timeout: 10_000 });
+    await historyDrawer.getByRole('button', { name: /Change History/i }).click();
+    await expect(page).toHaveURL(/\/clubs\/kings-club\/change-history(?:[/?#]|$)/);
     const clubHistory = page.locator('.player-history');
-    await clubHistory.locator('summary').click();
     await expect(
       clubHistory
         .getByRole('status')
@@ -917,7 +925,8 @@ test.describe('Production Kings Club Players', () => {
         .filter({ hasText: /Recorded Changes Loaded|No Recorded Changes Match/ })
     ).toBeVisible({ timeout: 15_000 });
     await expect(clubHistory.getByRole('alert')).toHaveCount(0);
-    await clubHistory.locator('summary').click();
+    await page.getByRole('link', { name: /Back To Players/ }).click();
+    await expect(page).toHaveURL(/\/clubs\/kings-club\/members(?:[/?#]|$)/);
 
     const directory = page.getByRole('list', { name: 'Club Member Directory' });
     const firstMember = directory.getByRole('listitem').first();
