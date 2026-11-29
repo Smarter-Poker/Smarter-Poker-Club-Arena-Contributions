@@ -36,6 +36,7 @@ import {
 } from './HandContinuationLane.js';
 import type { PrivateHandContinuation } from './PrivateHandContinuation.js';
 import { retainHandContinuation } from '../services/supabase/handContinuation.js';
+import { runWithEventDbPriority } from '../services/supabase/eventDatabaseBulkhead.js';
 import { CooperativeHandPause } from './CooperativeHandPause.js';
 import { CooperativeHandTimers } from './CooperativeHandTimers.js';
 import {
@@ -539,16 +540,24 @@ export abstract class ServerTableEngineBase {
     }
     const prepared = batch.sequence === 0 && batch.events.length === 0 && handStarted === false;
     if (prepared) this.preparedOriginalRetentionUnconfirmed = true;
-    const retained = retainHandContinuation(
-      original,
-      authority.generation,
-      seats,
-      batch,
-      () =>
-        this.lifecycleCanMutate() &&
-        this.isCurrentEngine() &&
-        this.handCount === Number(original.hand_number)
-    );
+    const retainCall = () =>
+      retainHandContinuation(
+        original,
+        authority.generation,
+        seats,
+        batch,
+        () =>
+          this.lifecycleCanMutate() &&
+          this.isCurrentEngine() &&
+          this.handCount === Number(original.hand_number)
+      );
+    // Mid-hand action continuation batches (sequence >= 2) do not sit on the
+    // between-hands gap critical path: route them to the 'midhand' bulkhead
+    // tier so between-hands dealing/settlement/seat-move ('high') calls never
+    // queue behind ~35/sec mid-hand action writes, while still beating 'normal'
+    // background sweep scans (incident 1e532243 Phase 6).
+    const retained =
+      batch.sequence >= 2 ? runWithEventDbPriority('midhand', retainCall) : retainCall();
     this.trackWeeklyPayoutOriginalWork(retained);
     await retained;
     // State copied from these exact retained bytes, never a later controller

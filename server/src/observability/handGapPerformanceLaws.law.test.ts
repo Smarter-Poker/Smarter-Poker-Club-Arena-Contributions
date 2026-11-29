@@ -227,4 +227,76 @@ describe('hand-gap performance & anti-regression laws (1e532243)', () => {
     expect(alertsSrc).toContain('poker_event_loop_delay_p99_ms > 150');
     expect(alertsSrc).toContain('poker_main_event_loop_governor_scale < 1');
   });
+
+  it('pins Phase 6 bounded /proc/self/maps read, persistent Supabase keep-alive pool, zero-clone per-decision queue check & detached observation enqueue, O(1) streamed ownPublicHistory, 3-tier midhand bulkhead isolation, and 3-way single-wave balancer prefetch (1e532243 Phase 6)', () => {
+    const procMemSrc = readServer('src/observability/processMemory.ts');
+    const supabaseClientSrc = readServer('src/services/supabase/client.ts');
+    const turnsSrc = readServer('src/engine/ServerTableEngineTurns.ts');
+    const dealingSrc = readServer('src/engine/ServerTableEngineDealing.ts');
+    const baseSrc = readServer('src/engine/ServerTableEngineBase.ts');
+    const hdClientSrc = readServer('src/engine/horseDecision/client.ts');
+    const hdLaneSrc = readServer('src/engine/horseDecision/lane.ts');
+    const historySrc = readServer('src/engine/horseDecision/ownPublicHistory.ts');
+    const bulkheadSrc = readServer('src/services/supabase/eventDatabaseBulkhead.ts');
+    const tmBaseSrc = readServer('src/tournament/TournamentManagerBase.ts');
+    const tmSrc = readServer('src/tournament/TournamentManager.ts');
+    const tmElimSrc = readServer('src/tournament/TournamentManagerEliminations.ts');
+
+    // 1. Bounded chunked /proc/self/maps scan stopping at [heap] (never full readFileSync of 1.93 MB).
+    expect(procMemSrc).toContain('readMainArenaBytesFromPath');
+    expect(procMemSrc).toContain('PROC_MAPS_READ_CHUNK_BYTES');
+    expect(procMemSrc).not.toContain("readFileSync('/proc/self/maps'");
+
+    // 2. Persistent undici keep-alive Agent on Supabase fetch (30s/60s, 128 conns) preventing TIME_WAIT TLS churn.
+    expect(supabaseClientSrc).toContain('SUPABASE_KEEP_ALIVE_TIMEOUT_MS = 30_000');
+    expect(supabaseClientSrc).toContain('SUPABASE_KEEP_ALIVE_MAX_TIMEOUT_MS = 60_000');
+    expect(supabaseClientSrc).toContain('SUPABASE_MAX_CONNECTIONS = 128');
+    expect(supabaseClientSrc).toContain('createSupabaseKeepAliveDispatcher');
+    expect(supabaseClientSrc).toContain('resolveSupabaseKeepAliveDispatcher');
+
+    // 3. Zero-allocation oldestQueuedAgeMs on per-decision hot path, no double-clone enqueue, no JSON.parse(serializeRecoveryState).
+    expect(hdClientSrc).toContain('oldestQueuedAgeMs(now = Date.now()): number | null');
+    expect(hdLaneSrc).toContain('export function liveHorseDecisionOldestQueuedAgeMs()');
+    expect(turnsSrc).toContain('liveHorseDecisionOldestQueuedAgeMs()');
+    expect(turnsSrc).not.toContain('liveHorseDecisionWorkerStatus()');
+    expect(dealingSrc).not.toContain(
+      'JSON.parse(preparedController.serializeRecoveryState()).handStarted'
+    );
+
+    // 4. Streamed chunked canonical SHA-256 and O(1) maintained status() counters in HorseOwnPublicHistoryCache.
+    expect(historySrc).toContain('HISTORY_DIGEST_CHUNK_CHARS');
+    expect(historySrc).not.toContain('function canonicalHistoryValue(');
+    expect(sliceMethod(historySrc, 'status(): HorseOwnPublicHistoryCacheStatus')).not.toContain(
+      'for (const entry of this.entries.values())'
+    );
+
+    // 5. 3-tier EventDatabaseBulkhead ('high' > 'midhand' > 'normal') isolating mid-hand continuation writes (seq >= 2) from between-hands gap RPCs.
+    expect(bulkheadSrc).toContain("export type EventDbPriority = 'high' | 'midhand' | 'normal';");
+    expect(bulkheadSrc).toContain('midhandQueue');
+    expect(bulkheadSrc).toContain('priority="midhand"');
+    expect(sliceMethod(baseSrc, 'protected async retainOriginalBatch(')).toContain(
+      "batch.sequence >= 2 ? runWithEventDbPriority('midhand', retainCall) : retainCall()"
+    );
+
+    // 6. 3-way single-wave balancer prefetch (tables + table_seats + tournament_players), multi-table final-table count skip, and open-reg satellite count skip.
+    expect(tmBaseSrc).toContain('includeRoster = false');
+    expect(tmBaseSrc).toContain('prefetchRosterOnNextBoardRead');
+    expect(tmSrc).toContain('this.liveTournamentTableIdsWithPlayers(true)');
+    expect(tmSrc).toContain('prefetched?.roster');
+    const prepFresh = sliceMethod(tmSrc, 'private async prepareFreshTableBalance(');
+    expect(prepFresh).toContain('this.prefetchRosterOnNextBoardRead = true;');
+    expect(tmBaseSrc).toContain(
+      'this.prefetchRosterOnNextBoardRead && this.tableEngines.size >= 2'
+    );
+    expect(prepFresh.indexOf('this.liveTournamentTableIdsWithPlayers()')).toBeLessThan(
+      prepFresh.indexOf("from('tournament_players')")
+    );
+    const h4h = tmElimSrc.slice(
+      tmElimSrc.indexOf('handForHandStage:'),
+      tmElimSrc.indexOf('if (completedStage(9))')
+    );
+    expect(
+      h4h.indexOf('if (isSatellite && !this.prizePoolFinalized) break handForHandStage;')
+    ).toBeLessThan(h4h.indexOf("from('tournament_players')"));
+  });
 });

@@ -6,10 +6,14 @@
  * cache, the /health block, and - the part that matters for an alert - that
  * the always-on registry carries every memory gauge from the first scrape.
  */
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   sampleProcessMemory,
   processMemoryHealth,
+  readMainArenaBytesFromPath,
   resetProcessMemorySampleForTests,
   type ProcessMemorySample,
 } from './processMemory.js';
@@ -182,5 +186,34 @@ describe('the always-on registry carries the memory gauges', () => {
     expect(value('poker_engine_available_memory_bytes')).toBe(s.availableBytes);
     expect(value('poker_engine_threads')).toBe(s.threads);
     expect(value('poker_engine_native_main_arena_bytes')).toBe(s.nativeMainArenaBytes);
+  });
+});
+
+describe('readMainArenaBytesFromPath bounded chunked /proc/self/maps reader (1e532243 Phase 6)', () => {
+  it('parses [heap] even when split across a chunk boundary and returns -1 when absent or unreadable', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'proc-maps-test-'));
+    try {
+      // Pad before [heap] so chunkBytes=256 splits the [heap] line itself across chunks.
+      const padLines = Array.from(
+        { length: 6 },
+        (_, i) => `0040${i}000-0040${i + 1}000 r-xp 00000000 08:01 12345 /usr/bin/node\n`
+      ).join('');
+      const heapLine = '55a000000000-55a038000000 rw-p 00000000 00:00 0          [heap]\n';
+      const tail = '7f0000000000-7f0000100000 rw-p 00000000 00:00 0\n'.repeat(20_000);
+      const mapsFile = join(dir, 'maps');
+      writeFileSync(mapsFile, padLines + heapLine + tail, 'utf8');
+
+      // Exact extent: 0x38000000 = 939,524,096 bytes, found even with a 256-byte chunk split.
+      expect(readMainArenaBytesFromPath(mapsFile, 256)).toBe(0x38000000);
+      expect(readMainArenaBytesFromPath(mapsFile, 8192)).toBe(0x38000000);
+
+      const noHeapFile = join(dir, 'maps-no-heap');
+      writeFileSync(noHeapFile, padLines + tail.slice(0, 4096), 'utf8');
+      expect(readMainArenaBytesFromPath(noHeapFile, 256, 2048)).toBe(-1);
+
+      expect(readMainArenaBytesFromPath(join(dir, 'missing-maps'))).toBe(-1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

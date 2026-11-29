@@ -734,4 +734,19 @@ describe('HA-10878-1 lifecycle: a starting lane resolves the switch state before
       await stop(t.workers);
     }
   });
+
+  it('reads oldestQueuedAgeMs across shards without invoking status() cloning (1e532243 Phase 6)', async () => {
+    const { liveHorseDecisionOldestQueuedAgeMs } = await import('./lane.js');
+    expect(liveHorseDecisionOldestQueuedAgeMs()).toBeNull();
+    const t = booting(() => Promise.resolve(null));
+    try {
+      for (const worker of t.workers) worker.emit(ready());
+      const lane = await t.lane;
+      const statusSpy = vi.spyOn(lane, 'status');
+      expect(liveHorseDecisionOldestQueuedAgeMs()).toBeNull();
+      expect(statusSpy).not.toHaveBeenCalled();
+    } finally {
+      await stop(t.workers);
+    }
+  });
 });

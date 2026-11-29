@@ -143,7 +143,7 @@ import {
   getLiveHorseDecisionWorker,
   HorseDecisionAbortedError,
   horseDecisionFallbackReason,
-  liveHorseDecisionWorkerStatus,
+  liveHorseDecisionOldestQueuedAgeMs,
   markHorseDecisionRejection,
   type FastHorseDecisionResult,
   type LiveHorseDecisionSnapshot,
@@ -4922,10 +4922,10 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
         // `secondLookHoldUntil`, which never passes the clock less its margin
         // (or a protected deadline). A worker fallback is a liveness action,
         // not a read, and never earns one.
-        const workerStatusForSecondLook = liveHorseDecisionWorkerStatus();
+        const oldestQueuedAgeMs = liveHorseDecisionOldestQueuedAgeMs();
         const pipelineUnderPressure =
-          typeof workerStatusForSecondLook?.oldestQueuedAgeMs === 'number' &&
-          workerStatusForSecondLook.oldestQueuedAgeMs >= DECISION_QUEUE_AGE_DISTRESS_MS;
+          typeof oldestQueuedAgeMs === 'number' &&
+          oldestQueuedAgeMs >= DECISION_QUEUE_AGE_DISTRESS_MS;
         const skipSecondLookForPressure =
           pipelineUnderPressure || isHorseDecisionShardBusy(this.tableId);
         const turnBudgetMs =

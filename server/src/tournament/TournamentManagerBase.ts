@@ -4130,6 +4130,10 @@ export abstract class TournamentManagerBase {
       stack: number | null;
       seat_number: number | null;
     }>;
+    roster?: Array<{
+      table_id: string | null;
+      seat_number: number | null;
+    }>;
   } | null = null;
 
   /**
@@ -5859,7 +5863,14 @@ export abstract class TournamentManagerBase {
    * `tableEngines` for a button seat, which defaults to 0 — an engineless
    * table has always been representable, it was simply never in the list.
    */
-  protected async liveTournamentTableIdsWithPlayers(): Promise<string[] | null> {
+  protected prefetchRosterOnNextBoardRead = false;
+
+  protected async liveTournamentTableIdsWithPlayers(
+    includeRoster = false
+  ): Promise<string[] | null> {
+    const withRoster =
+      includeRoster || (this.prefetchRosterOnNextBoardRead && this.tableEngines.size >= 2);
+    this.prefetchRosterOnNextBoardRead = false;
     const lifecycle = this.captureLifecycleToken();
     const capturedEpoch = this.balanceBoardEpoch;
     const capturedAtMs = Date.now();
@@ -5868,13 +5879,15 @@ export abstract class TournamentManagerBase {
       label,
       shouldContinue: () => this.lifecycleIsCurrent(lifecycle),
     });
-    // Both queries filter directly by this tournament_id and are independent;
-    // run them in parallel and project the columns loadBalancerTables also
-    // needs so the follow-up board load skips duplicate tables/table_seats
-    // scans on the same epoch (incident 1e532243).
+    // Independent tournament-scoped reads run in parallel and project the
+    // columns loadBalancerTables also needs so the follow-up board load skips
+    // duplicate scans on the same epoch (incident 1e532243). When
+    // includeRoster is true (Phase 6), tournament_players joins the same wave
+    // so prepareFreshTableBalance / boundary planning completes in 1 RTT wave.
     const [
       { rows: liveTables, complete: tablesComplete },
       { rows: seats, complete: seatsComplete },
+      rosterResult,
     ] = await Promise.all([
       fetchAllRows((cursor, limit) => {
         let query = supabase
@@ -5902,6 +5915,19 @@ export abstract class TournamentManagerBase {
         if (cursor) query = query.gt('id', cursor);
         return query;
       }, options('Tournament.balance_live_seats')),
+      withRoster
+        ? fetchAllRows((cursor, limit) => {
+            let query = supabase
+              .from('tournament_players')
+              .select('id, table_id, seat_number')
+              .eq('tournament_id', this.tournamentId)
+              .in('status', ['registered', 'playing'])
+              .order('id', { ascending: true })
+              .limit(limit);
+            if (cursor) query = query.gt('id', cursor);
+            return query;
+          }, options('Tournament.balance_live_roster'))
+        : Promise.resolve(null),
     ]);
     if (!tablesComplete) return null;
     const ids = liveTables.map((t: { id: string }) => t.id).filter(Boolean);
@@ -5935,6 +5961,19 @@ export abstract class TournamentManagerBase {
           stack: s.stack ?? null,
           seat_number: s.seat_number ?? null,
         })),
+        ...(rosterResult?.complete
+          ? {
+              roster: (
+                rosterResult.rows as Array<{
+                  table_id?: string | null;
+                  seat_number?: number | null;
+                }>
+              ).map((r) => ({
+                table_id: r.table_id ?? null,
+                seat_number: r.seat_number ?? null,
+              })),
+            }
+          : {}),
       };
     }
     return ids.filter((id) => holding.has(id));

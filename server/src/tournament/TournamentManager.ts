@@ -3385,6 +3385,10 @@ export class TournamentManager extends TournamentManagerEliminations {
       stack: number | null;
       seat_number: number | null;
     }>;
+    roster?: Array<{
+      table_id: string | null;
+      seat_number: number | null;
+    }>;
   } | null {
     const prefetch = this.lastLiveBoardPrefetch;
     this.lastLiveBoardPrefetch = null;
@@ -3403,7 +3407,10 @@ export class TournamentManager extends TournamentManagerEliminations {
       tables.push(row);
     }
     const seats = prefetch.seats.filter((s) => wanted.has(s.table_id));
-    return { tables, seats };
+    const roster = prefetch.roster
+      ? prefetch.roster.filter((r) => r.table_id !== null && wanted.has(r.table_id))
+      : undefined;
+    return roster !== undefined ? { tables, seats, roster } : { tables, seats };
   }
 
   private async loadBalancerTables(
@@ -3481,21 +3488,23 @@ export class TournamentManager extends TournamentManagerEliminations {
             `Tournament.${label}.seats(${this.tournamentId.slice(0, 8)})`,
             BALANCER_SEAT_CHUNK
           ),
-      selectInChunks<{
-        table_id: string | null;
-        seat_number: number | null;
-      }>(
-        tableIds,
-        (batch) =>
-          supabase
-            .from('tournament_players')
-            .select('table_id, seat_number')
-            .eq('tournament_id', this.tournamentId)
-            .in('status', ['registered', 'playing'])
-            .in('table_id', batch),
-        `Tournament.${label}.roster(${this.tournamentId.slice(0, 8)})`,
-        BALANCER_SEAT_CHUNK
-      ),
+      prefetched?.roster
+        ? Promise.resolve({ complete: true as const, rows: prefetched.roster })
+        : selectInChunks<{
+            table_id: string | null;
+            seat_number: number | null;
+          }>(
+            tableIds,
+            (batch) =>
+              supabase
+                .from('tournament_players')
+                .select('table_id, seat_number')
+                .eq('tournament_id', this.tournamentId)
+                .in('status', ['registered', 'playing'])
+                .in('table_id', batch),
+            `Tournament.${label}.roster(${this.tournamentId.slice(0, 8)})`,
+            BALANCER_SEAT_CHUNK
+          ),
     ]);
     if (!this.eliminationMutationAllowed()) return null;
     if (!tableRead.complete || !seatRead.complete || !rosterRead.complete) {
@@ -4247,117 +4256,10 @@ export class TournamentManager extends TournamentManagerEliminations {
 
   private async prepareFreshTableBalance(): Promise<TournamentBalanceProgress | void> {
     if (!this.eliminationMutationAllowed()) return;
-    // Final Table is a durable MTT lifecycle transition, never a visual label
-    // inferred from player count or a single-table fixed-format event.
-    if (
-      !this.isFinalTable &&
-      this.durableTournamentBreaks.size === 0 &&
-      mayBecomeFinalTable(this.tournamentCache)
-    ) {
-      const { count: remainingPlayers, error: remainingPlayersErr } = await supabase
-        .from('tournament_players')
-        .select('*', { count: 'exact', head: true })
-        .eq('tournament_id', this.tournamentId)
-        .eq('status', 'playing');
+    if (this.pendingFinalTableAnnouncement) {
+      await this.continueFinalTableAnnouncement();
       if (!this.eliminationMutationAllowed()) return;
-
-      const finalTableSize = Math.min(
-        10,
-        Math.max(2, Number(this.tournamentCache?.table_size) || 9)
-      );
-      if (remainingPlayersErr || remainingPlayers === null) {
-        reportError(
-          new Error(
-            `[Tournament:${this.tournamentId.slice(0, 8)}] final-table headcount unreadable (${remainingPlayersErr?.message ?? 'null count'}) - final-table state left unchanged`
-          ),
-          'Tournament.final_table_count_unavailable'
-        );
-        this.requestUrgentEliminationSweepAfter(TournamentManagerBase.BALANCE_REDRIVE_MS);
-      } else if (remainingPlayers > 0 && remainingPlayers <= finalTableSize) {
-        const liveTables = await this.countLiveTablesWithPlayers();
-        if (!this.eliminationMutationAllowed()) return;
-        if (hasReachedFinalTableShape(remainingPlayers, finalTableSize, liveTables)) {
-          const transition = await claimFinalTableTransition(
-            {
-              persistIfUnset: async (ownershipToken) => {
-                const { data, error } = await supabase
-                  .rpc('fn_claim_final_table_transition', {
-                    p_tournament_id: this.tournamentId,
-                    p_ownership_token: ownershipToken,
-                  })
-                  .maybeSingle();
-                const receipt = data as { state?: unknown } | null;
-                const state = typeof receipt?.state === 'string' ? receipt.state : null;
-                return {
-                  changed: state === 'announcement_owned',
-                  error: error
-                    ? new Error(error.message)
-                    : state === 'announcement_owned' || state === 'already_persisted'
-                      ? null
-                      : new Error('final-table transition claim returned no valid state'),
-                };
-              },
-              readPersisted: async () => {
-                const { data, error } = await supabase
-                  .rpc('fn_read_final_table_transition', {
-                    p_tournament_id: this.tournamentId,
-                  })
-                  .maybeSingle();
-                const receipt = data as {
-                  triggered?: unknown;
-                  ownership_token?: unknown;
-                  announced_at?: unknown;
-                } | null;
-                return {
-                  triggered: error || !receipt ? null : receipt.triggered === true,
-                  ownershipToken:
-                    error || !receipt || typeof receipt.ownership_token !== 'string'
-                      ? null
-                      : receipt.ownership_token,
-                  announced: error || !receipt ? null : receipt.announced_at != null,
-                  error: error
-                    ? new Error(error.message)
-                    : !receipt
-                      ? new Error('tournament final-table row is unavailable')
-                      : null,
-                };
-              },
-            },
-            this.finalTableTransitionOwner
-          );
-          if (!this.eliminationMutationAllowed()) return;
-          if (transition.state === 'retry') {
-            reportError(
-              new Error(
-                `[Tournament:${this.tournamentId.slice(0, 8)}] could not claim final_table_triggered (${transition.error.message})`
-              ),
-              'Tournament.final_table_flag_write_failed'
-            );
-            this.requestUrgentEliminationSweepAfter(TournamentManagerBase.BALANCE_REDRIVE_MS);
-          } else {
-            this.isFinalTable = true;
-            if (this.tournamentCache) this.tournamentCache.final_table_triggered = true;
-            if (transition.state === 'newly_persisted') {
-              console.log(
-                `[Tournament:${this.tournamentId.slice(0, 8)}] FINAL TABLE reached with ${remainingPlayers} players on one table`
-              );
-              this.pendingFinalTableAnnouncement = {
-                playerCount: remainingPlayers,
-                delivered: false,
-              };
-              if (!this.eliminationMutationAllowed()) return;
-            }
-          }
-        } else if (liveTables !== null && liveTables > 1) {
-          console.log(
-            `[Tournament:${this.tournamentId.slice(0, 8)}] ${remainingPlayers} players left but still spread over ${liveTables} tables - NOT the final table until the balancer consolidates`
-          );
-        }
-      }
     }
-
-    await this.continueFinalTableAnnouncement();
-    if (!this.eliminationMutationAllowed()) return;
 
     /* A TABLE WITH ONE PLAYER NEVER GETS AN ENGINE (2026-09-10).
        This read `this.tableEngines`, which holds only tables that are DEALING.
@@ -4367,9 +4269,15 @@ export class TournamentManager extends TournamentManagerEliminations {
        every live table holding one funded player and no table holding two, the
        worst of them 36 players on 36 tables. Ask the database which tables
        still hold players; loadBalancerTables already reads everything else from
-       there and only wants tableEngines for a button seat, which defaults. */
+       there and only wants tableEngines for a button seat, which defaults.
+       Passing includeRoster=true (incident 1e532243 Phase 6) fetches tables,
+       table_seats, and tournament_players in one 3-way wave so loadBalancerTables
+       needs zero extra serial RTTs, and reading liveTableIds first avoids the
+       redundant tournament_players final-table count on every multi-table sweep
+       (where hasReachedFinalTableShape requires liveTables === 1). */
     const initialBoardEpoch = this.balanceBoardEpoch;
     const initialBoardReadAtMs = Date.now();
+    this.prefetchRosterOnNextBoardRead = true;
     const liveTableIds = await this.liveTournamentTableIdsWithPlayers();
     if (!this.eliminationMutationAllowed()) return;
     if (liveTableIds === null) {
@@ -4377,7 +4285,120 @@ export class TournamentManager extends TournamentManagerEliminations {
       this.requestUrgentEliminationSweepAfter(TournamentManagerBase.BALANCE_REDRIVE_MS);
       return;
     }
-    if (liveTableIds.length <= 1) return { kind: 'planning-complete' };
+    if (liveTableIds.length <= 1) {
+      // Final Table is a durable MTT lifecycle transition, never a visual label
+      // inferred from player count or a single-table fixed-format event.
+      if (
+        !this.isFinalTable &&
+        this.durableTournamentBreaks.size === 0 &&
+        mayBecomeFinalTable(this.tournamentCache)
+      ) {
+        const { count: remainingPlayers, error: remainingPlayersErr } = await supabase
+          .from('tournament_players')
+          .select('*', { count: 'exact', head: true })
+          .eq('tournament_id', this.tournamentId)
+          .eq('status', 'playing');
+        if (!this.eliminationMutationAllowed()) return;
+
+        const finalTableSize = Math.min(
+          10,
+          Math.max(2, Number(this.tournamentCache?.table_size) || 9)
+        );
+        if (remainingPlayersErr || remainingPlayers === null) {
+          reportError(
+            new Error(
+              `[Tournament:${this.tournamentId.slice(0, 8)}] final-table headcount unreadable (${remainingPlayersErr?.message ?? 'null count'}) - final-table state left unchanged`
+            ),
+            'Tournament.final_table_count_unavailable'
+          );
+          this.requestUrgentEliminationSweepAfter(TournamentManagerBase.BALANCE_REDRIVE_MS);
+        } else if (remainingPlayers > 0 && remainingPlayers <= finalTableSize) {
+          const liveTables = await this.countLiveTablesWithPlayers();
+          if (!this.eliminationMutationAllowed()) return;
+          if (hasReachedFinalTableShape(remainingPlayers, finalTableSize, liveTables)) {
+            const transition = await claimFinalTableTransition(
+              {
+                persistIfUnset: async (ownershipToken) => {
+                  const { data, error } = await supabase
+                    .rpc('fn_claim_final_table_transition', {
+                      p_tournament_id: this.tournamentId,
+                      p_ownership_token: ownershipToken,
+                    })
+                    .maybeSingle();
+                  const receipt = data as { state?: unknown } | null;
+                  const state = typeof receipt?.state === 'string' ? receipt.state : null;
+                  return {
+                    changed: state === 'announcement_owned',
+                    error: error
+                      ? new Error(error.message)
+                      : state === 'announcement_owned' || state === 'already_persisted'
+                        ? null
+                        : new Error('final-table transition claim returned no valid state'),
+                  };
+                },
+                readPersisted: async () => {
+                  const { data, error } = await supabase
+                    .rpc('fn_read_final_table_transition', {
+                      p_tournament_id: this.tournamentId,
+                    })
+                    .maybeSingle();
+                  const receipt = data as {
+                    triggered?: unknown;
+                    ownership_token?: unknown;
+                    announced_at?: unknown;
+                  } | null;
+                  return {
+                    triggered: error || !receipt ? null : receipt.triggered === true,
+                    ownershipToken:
+                      error || !receipt || typeof receipt.ownership_token !== 'string'
+                        ? null
+                        : receipt.ownership_token,
+                    announced: error || !receipt ? null : receipt.announced_at != null,
+                    error: error
+                      ? new Error(error.message)
+                      : !receipt
+                        ? new Error('tournament final-table row is unavailable')
+                        : null,
+                  };
+                },
+              },
+              this.finalTableTransitionOwner
+            );
+            if (!this.eliminationMutationAllowed()) return;
+            if (transition.state === 'retry') {
+              reportError(
+                new Error(
+                  `[Tournament:${this.tournamentId.slice(0, 8)}] could not claim final_table_triggered (${transition.error.message})`
+                ),
+                'Tournament.final_table_flag_write_failed'
+              );
+              this.requestUrgentEliminationSweepAfter(TournamentManagerBase.BALANCE_REDRIVE_MS);
+            } else {
+              this.isFinalTable = true;
+              if (this.tournamentCache) this.tournamentCache.final_table_triggered = true;
+              if (transition.state === 'newly_persisted') {
+                console.log(
+                  `[Tournament:${this.tournamentId.slice(0, 8)}] FINAL TABLE reached with ${remainingPlayers} players on one table`
+                );
+                this.pendingFinalTableAnnouncement = {
+                  playerCount: remainingPlayers,
+                  delivered: false,
+                };
+                if (!this.eliminationMutationAllowed()) return;
+              }
+            }
+          } else if (liveTables !== null && liveTables > 1) {
+            console.log(
+              `[Tournament:${this.tournamentId.slice(0, 8)}] ${remainingPlayers} players left but still spread over ${liveTables} tables - NOT the final table until the balancer consolidates`
+            );
+          }
+        }
+      }
+
+      await this.continueFinalTableAnnouncement();
+      if (!this.eliminationMutationAllowed()) return;
+      return { kind: 'planning-complete' };
+    }
 
     // ── FIX 154: Build BalancerTable[] from a bounded live DB snapshot ──
     const balancerTables = await this.loadBalancerTables(liveTableIds, 'balanceInitial');
@@ -5035,7 +5056,7 @@ export class TournamentManager extends TournamentManagerEliminations {
     const preparedAtMs = Date.now();
     const promise = (async () => {
       try {
-        const liveTableIds = await this.liveTournamentTableIdsWithPlayers();
+        const liveTableIds = await this.liveTournamentTableIdsWithPlayers(true);
         if (liveTableIds === null || epoch !== this.balanceBoardEpoch) return;
         const tables =
           liveTableIds.length > 1
@@ -5325,7 +5346,7 @@ export class TournamentManager extends TournamentManagerEliminations {
     if (prepared) {
       ({ liveTableIds, tables } = prepared);
     } else {
-      liveTableIds = await this.liveTournamentTableIdsWithPlayers();
+      liveTableIds = await this.liveTournamentTableIdsWithPlayers(true);
       if (!balanceAllowed()) {
         defer();
         return;

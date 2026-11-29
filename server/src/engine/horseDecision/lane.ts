@@ -631,6 +631,16 @@ export class LiveHorseDecisionWorkerPool implements LiveHorseDecisionLane {
     return this.readyPromise;
   }
 
+  /** Zero-allocation max oldest queued age across all shards (incident 1e532243 Phase 6). */
+  oldestQueuedAgeMs(now = Date.now()): number | null {
+    let maxAge: number | null = null;
+    for (let i = 0; i < this.clients.length; i++) {
+      const age = this.clients[i]!.oldestQueuedAgeMs(now);
+      if (age !== null && (maxAge === null || age > maxAge)) maxAge = age;
+    }
+    return maxAge;
+  }
+
   status(): LiveHorseDecisionLaneStatus {
     const all = this.clients.map((client) => client.status());
     const caches = all.flatMap((s) => (s.mainHistoryCache ? [s.mainHistoryCache] : []));
@@ -1004,6 +1014,10 @@ const stoppedLaneStatus = (): LiveHorseDecisionLaneStatus => ({
 
 export function liveHorseDecisionWorkerStatus(): LiveHorseDecisionLaneStatus {
   return singleton?.status() ?? stoppedLaneStatus();
+}
+
+export function liveHorseDecisionOldestQueuedAgeMs(): number | null {
+  return singleton?.oldestQueuedAgeMs() ?? null;
 }
 
 export async function stopLiveHorseDecisionWorker(): Promise<void> {

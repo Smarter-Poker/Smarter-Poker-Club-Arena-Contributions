@@ -654,4 +654,67 @@ describe('priority queueing for hand-path and seat-move RPCs (1e532243)', () => 
     expect(seen).toBe('high');
     expect(getEventDbPriorityOverride()).toBeUndefined();
   });
+
+  it('orders between-hands high strictly ahead of midhand continuations, and midhand ahead of normal sweeps with bounded anti-starvation and midhand metrics (1e532243 Phase 6)', async () => {
+    const bulkhead = new EventDatabaseBulkhead({
+      log: () => {},
+      now,
+      maxPerEvent: 1,
+      minPerEvent: 1,
+    });
+    const cold = bulkhead.toPrometheusLines().join('\n');
+    expect(cold).toContain('poker_event_db_bulkhead_parked_by_priority{priority="midhand"} 0');
+    expect(cold).toContain('poker_event_db_bulkhead_oldest_parked_ms{priority="midhand"} 0');
+    expect(cold).toContain('poker_event_db_bulkhead_queue_wait_ms_count{priority="midhand"} 0');
+
+    const order: string[] = [];
+    const holder = ask(bulkhead, STUCK);
+    const enqueue = (label: string, priority: EventDbPriority) =>
+      (bulkhead.acquire(STUCK, undefined, priority) as Promise<EventDbPermit>).then((permit) => {
+        order.push(label);
+        return permit;
+      });
+
+    const n1 = enqueue('normal-1', 'normal');
+    await vi.advanceTimersByTimeAsync(10);
+    const m1 = enqueue('midhand-1', 'midhand');
+    const m2 = enqueue('midhand-2', 'midhand');
+    await vi.advanceTimersByTimeAsync(10);
+    const h1 = enqueue('high-1', 'high');
+    const h2 = enqueue('high-2', 'high');
+
+    const parkedLines = bulkhead.toPrometheusLines().join('\n');
+    expect(parkedLines).toContain(
+      'poker_event_db_bulkhead_parked_by_priority{priority="midhand"} 2'
+    );
+    expect(parkedLines).toContain(
+      'poker_event_db_bulkhead_oldest_parked_ms{priority="midhand"} 10'
+    );
+
+    bulkhead.release(holder.permit!, 'ok');
+    bulkhead.release(await h1, 'ok');
+    bulkhead.release(await h2, 'ok');
+    bulkhead.release(await m1, 'ok');
+    bulkhead.release(await m2, 'ok');
+    bulkhead.release(await n1, 'ok');
+
+    expect(order).toEqual(['high-1', 'high-2', 'midhand-1', 'midhand-2', 'normal-1']);
+    const afterLines = bulkhead.toPrometheusLines().join('\n');
+    expect(afterLines).toContain(
+      'poker_event_db_bulkhead_queue_wait_ms_count{priority="midhand"} 2'
+    );
+
+    // Midhand waiter abort & shutdown cleanup leave zero leaked slots.
+    const hold2 = ask(bulkhead, STUCK);
+    const ac = new AbortController();
+    const abortedMid = ask(bulkhead, STUCK, ac.signal, 'midhand');
+    const shutdownMid = ask(bulkhead, STUCK, undefined, 'midhand');
+    ac.abort(new Error('supabase_timeout'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(abortedMid.error).toBeInstanceOf(Error);
+    bulkhead.openForShutdown();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(shutdownMid.permit?.key).toBeNull();
+    bulkhead.release(hold2.permit!, 'ok');
+  });
 });

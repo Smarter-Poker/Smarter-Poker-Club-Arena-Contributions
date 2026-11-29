@@ -5022,7 +5022,7 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
           permit.binding.table_id === this.tableId &&
           permit.binding.hand_number === String(handNumber) &&
           this.handCount === handNumber &&
-          JSON.parse(preparedController.serializeRecoveryState()).handStarted === false;
+          preparedController.getLifecyclePhase().handStarted === false;
         unstartedCause ??= attempt.cause;
       }
     } catch (error) {
@@ -5521,7 +5521,7 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
       if (!original && this.discardPreparedHandForPause()) return;
       if (
         original &&
-        JSON.parse(preparedController.serializeRecoveryState()).handStarted === false &&
+        preparedController.getLifecyclePhase().handStarted === false &&
         this.isNextHandPaused() &&
         !this.isNextHandPausedOnlyByUnclaimedTournamentMove()
       ) {

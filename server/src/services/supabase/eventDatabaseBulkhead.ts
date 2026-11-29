@@ -112,7 +112,16 @@ export const EVENT_DB_BACKOFF_MAX_MS = 2_000;
  * far below it; past it the call is refused as a timeout at once. */
 export const EVENT_DB_MAX_PARKED = 512;
 
-export type EventDbPriority = 'high' | 'normal';
+/**
+ * Bulkhead queue tiers (incident 1e532243):
+ *  - `high`: between-hands gap critical path (dealing, settlement, post-commit
+ *    obligations, F06 begin/allocate/finish, seat moves, operator floor, seq 0/1)
+ *  - `midhand`: in-hand F06 continuation persistence (`sequence >= 2`, ~35/sec)
+ *    which does not sit on the between-hands gap; admitted strictly ahead of
+ *    `normal` background sweeps but never head-of-line blocking `high`
+ *  - `normal`: background tournament sweeps, rebuys, and capacity scans
+ */
+export type EventDbPriority = 'high' | 'midhand' | 'normal';
 
 const eventDbPriorityOverride = new AsyncLocalStorage<EventDbPriority>();
 
@@ -257,7 +266,9 @@ interface EventState {
   slowStreak: number;
   lastLoggedAt: number;
   consecutiveHighServed: number;
+  consecutiveMidhandServed: number;
   readonly highQueue: Waiter[];
+  readonly midhandQueue: Waiter[];
   readonly normalQueue: Waiter[];
   readonly coolingTimers: Set<ReturnType<typeof setTimeout>>;
 }
@@ -319,6 +330,11 @@ export class EventDatabaseBulkhead {
   private refusedFullTotal = 0;
   private readonly waitByPriority: Record<EventDbPriority, WaitHistogram> = {
     high: { buckets: new Array(EVENT_DB_QUEUE_WAIT_BUCKETS_MS.length).fill(0), count: 0, sum: 0 },
+    midhand: {
+      buckets: new Array(EVENT_DB_QUEUE_WAIT_BUCKETS_MS.length).fill(0),
+      count: 0,
+      sum: 0,
+    },
     normal: { buckets: new Array(EVENT_DB_QUEUE_WAIT_BUCKETS_MS.length).fill(0), count: 0, sum: 0 },
   };
 
@@ -361,7 +377,9 @@ export class EventDatabaseBulkhead {
         slowStreak: 0,
         lastLoggedAt: Number.NEGATIVE_INFINITY,
         consecutiveHighServed: 0,
+        consecutiveMidhandServed: 0,
         highQueue: [],
+        midhandQueue: [],
         normalQueue: [],
         coolingTimers: new Set(),
       };
@@ -378,6 +396,7 @@ export class EventDatabaseBulkhead {
       state.inFlight++;
       this.totalInFlight++;
       state.consecutiveHighServed = 0;
+      state.consecutiveMidhandServed = 0;
       return permit;
     }
     if (this.parkedCount(state) >= this.maxParked) {
@@ -387,7 +406,12 @@ export class EventDatabaseBulkhead {
       throw new Error('supabase_timeout');
     }
     this.parkedTotal++;
-    const targetQueue = priority === 'high' ? state.highQueue : state.normalQueue;
+    const targetQueue =
+      priority === 'high'
+        ? state.highQueue
+        : priority === 'midhand'
+          ? state.midhandQueue
+          : state.normalQueue;
     const enqueuedAt = this.now();
     return new Promise<EventDbPermit>((resolve, reject) => {
       const waiter: Waiter = {
@@ -500,7 +524,11 @@ export class EventDatabaseBulkhead {
       for (const timer of state.coolingTimers) clearTimeout(timer);
       state.coolingTimers.clear();
       state.cooling = 0;
-      for (const waiter of [...state.highQueue.splice(0), ...state.normalQueue.splice(0)]) {
+      for (const waiter of [
+        ...state.highQueue.splice(0),
+        ...state.midhandQueue.splice(0),
+        ...state.normalQueue.splice(0),
+      ]) {
         if (waiter.onAbort) waiter.signal?.removeEventListener('abort', waiter.onAbort);
         waiter.permit.released = true;
         waiter.resolve(PASS_THROUGH);
@@ -536,18 +564,25 @@ export class EventDatabaseBulkhead {
     this.sweepRecoveredEvents(nowMs);
     let parkedCurrent = 0;
     let parkedHigh = 0;
+    let parkedMidhand = 0;
     let parkedNormal = 0;
     let oldestHighMs = 0;
+    let oldestMidhandMs = 0;
     let oldestNormalMs = 0;
     let coolingCurrent = 0;
     let throttledEvents = 0;
     for (const state of this.events.values()) {
       parkedCurrent += this.parkedCount(state);
       parkedHigh += state.highQueue.length;
+      parkedMidhand += state.midhandQueue.length;
       parkedNormal += state.normalQueue.length;
       if (state.highQueue.length > 0) {
         const age = Math.max(0, nowMs - state.highQueue[0].enqueuedAt);
         if (age > oldestHighMs) oldestHighMs = age;
+      }
+      if (state.midhandQueue.length > 0) {
+        const age = Math.max(0, nowMs - state.midhandQueue[0].enqueuedAt);
+        if (age > oldestMidhandMs) oldestMidhandMs = age;
       }
       if (state.normalQueue.length > 0) {
         const age = Math.max(0, nowMs - state.normalQueue[0].enqueuedAt);
@@ -569,10 +604,12 @@ export class EventDatabaseBulkhead {
       '# HELP poker_event_db_bulkhead_parked_by_priority Current parked event-scoped database calls split by queue priority',
       '# TYPE poker_event_db_bulkhead_parked_by_priority gauge',
       `poker_event_db_bulkhead_parked_by_priority{priority="high"} ${parkedHigh}`,
+      `poker_event_db_bulkhead_parked_by_priority{priority="midhand"} ${parkedMidhand}`,
       `poker_event_db_bulkhead_parked_by_priority{priority="normal"} ${parkedNormal}`,
       '# HELP poker_event_db_bulkhead_oldest_parked_ms Milliseconds the oldest currently parked bulkhead call has waited per priority; 0 when none',
       '# TYPE poker_event_db_bulkhead_oldest_parked_ms gauge',
       `poker_event_db_bulkhead_oldest_parked_ms{priority="high"} ${Math.round(oldestHighMs)}`,
+      `poker_event_db_bulkhead_oldest_parked_ms{priority="midhand"} ${Math.round(oldestMidhandMs)}`,
       `poker_event_db_bulkhead_oldest_parked_ms{priority="normal"} ${Math.round(oldestNormalMs)}`,
       '# HELP poker_event_db_bulkhead_cooling_current Current bulkhead slots cooling after database congestion',
       '# TYPE poker_event_db_bulkhead_cooling_current gauge',
@@ -595,7 +632,7 @@ export class EventDatabaseBulkhead {
       '# HELP poker_event_db_bulkhead_queue_wait_ms Milliseconds parked event-scoped database calls waited in the bulkhead queue before admission, split by priority',
       '# TYPE poker_event_db_bulkhead_queue_wait_ms histogram',
     ];
-    for (const priority of ['high', 'normal'] as const) {
+    for (const priority of ['high', 'midhand', 'normal'] as const) {
       const h = this.waitByPriority[priority];
       for (let i = 0; i < EVENT_DB_QUEUE_WAIT_BUCKETS_MS.length; i++) {
         lines.push(
@@ -639,18 +676,30 @@ export class EventDatabaseBulkhead {
         }
       }
       if (!bestKey || !bestState) return;
+      const hasHigh = bestState.highQueue.length > 0;
+      const hasMidhand = bestState.midhandQueue.length > 0;
+      const hasNormal = bestState.normalQueue.length > 0;
+      const hasLowerThanHigh = hasMidhand || hasNormal;
       let waiter: Waiter;
       if (
-        bestState.highQueue.length > 0 &&
-        (bestState.normalQueue.length === 0 ||
-          bestState.consecutiveHighServed < EVENT_DB_HIGH_PRIORITY_BURST_LIMIT)
+        hasHigh &&
+        (!hasLowerThanHigh || bestState.consecutiveHighServed < EVENT_DB_HIGH_PRIORITY_BURST_LIMIT)
       ) {
         waiter = bestState.highQueue.shift()!;
-        bestState.consecutiveHighServed =
-          bestState.normalQueue.length > 0 ? bestState.consecutiveHighServed + 1 : 0;
+        bestState.consecutiveHighServed = hasLowerThanHigh
+          ? bestState.consecutiveHighServed + 1
+          : 0;
+      } else if (
+        hasMidhand &&
+        (!hasNormal || bestState.consecutiveMidhandServed < EVENT_DB_HIGH_PRIORITY_BURST_LIMIT)
+      ) {
+        waiter = bestState.midhandQueue.shift()!;
+        bestState.consecutiveHighServed = 0;
+        bestState.consecutiveMidhandServed = hasNormal ? bestState.consecutiveMidhandServed + 1 : 0;
       } else {
         waiter = bestState.normalQueue.shift()!;
         bestState.consecutiveHighServed = 0;
+        bestState.consecutiveMidhandServed = 0;
       }
       if (waiter.onAbort) waiter.signal?.removeEventListener('abort', waiter.onAbort);
       const waitedMs = Math.max(0, this.now() - waiter.enqueuedAt);
@@ -727,7 +776,7 @@ export class EventDatabaseBulkhead {
   }
 
   private parkedCount(state: EventState): number {
-    return state.highQueue.length + state.normalQueue.length;
+    return state.highQueue.length + state.midhandQueue.length + state.normalQueue.length;
   }
 
   private forgetIfIdle(key: string, state: EventState): void {

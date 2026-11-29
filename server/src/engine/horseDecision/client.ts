@@ -829,6 +829,24 @@ export class LiveHorseDecisionWorkerClient {
     return this.readyPromise;
   }
 
+  /**
+   * Zero-allocation hot-path read of oldest waiting job age (incident 1e532243
+   * Phase 6). Avoids status()'s 8x structuredClone(upgradeManifest/solverStores)
+   * and O(N) history-cache scans on every horse decision.
+   */
+  oldestQueuedAgeMs(now = Date.now()): number | null {
+    let oldestEnqueuedAt = Infinity;
+    for (let i = 1; i < this.inFlight.length; i++) {
+      const job = this.inFlight[i]!;
+      if (!job.settled && job.enqueuedAt < oldestEnqueuedAt) oldestEnqueuedAt = job.enqueuedAt;
+    }
+    for (let i = 0; i < this.queue.length; i++) {
+      const job = this.queue[i]!;
+      if (!job.settled && job.enqueuedAt < oldestEnqueuedAt) oldestEnqueuedAt = job.enqueuedAt;
+    }
+    return oldestEnqueuedAt === Infinity ? null : Math.max(0, now - oldestEnqueuedAt);
+  }
+
   status(): LiveHorseDecisionWorkerStatus {
     const now = Date.now();
     const active = this.inFlight[0] ?? null;
@@ -1363,7 +1381,12 @@ export class LiveHorseDecisionWorkerClient {
         planBinding: structuredClone(owner.binding),
         reason,
       },
-      'ACK'
+      'ACK',
+      undefined,
+      false,
+      undefined,
+      false,
+      true
     ).catch(() => noteFire('phase15_plan_retirement_unconfirmed'));
   }
 
@@ -1393,6 +1416,9 @@ export class LiveHorseDecisionWorkerClient {
         },
         'ACK',
         undefined,
+        true,
+        undefined,
+        false,
         true
       ).catch(() => noteFire('phase15_discard_capture_unavailable'));
     } catch {
@@ -2671,6 +2697,9 @@ export class LiveHorseDecisionWorkerClient {
               },
               'ACK',
               undefined,
+              true,
+              undefined,
+              false,
               true
             ).catch(() => noteFire('phase15_journal_capture_unavailable'));
         });

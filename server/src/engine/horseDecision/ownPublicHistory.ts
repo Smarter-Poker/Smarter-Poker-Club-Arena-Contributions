@@ -285,22 +285,63 @@ function validWindow(value: unknown, availableAtMs: number): value is HorseOwnPu
   }
   return Buffer.byteLength(JSON.stringify(value)) <= MAX_BYTES;
 }
-/** Journal storage orders object keys; transport insertion order is not
- * evidence. Preserve array order while binding every validated field. */
-function canonicalHistoryValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalHistoryValue);
-  if (object(value))
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [key, canonicalHistoryValue(value[key])])
-    );
-  return value;
+/**
+ * Journal storage orders object keys; transport insertion order is not
+ * evidence. Preserve array order while binding every validated field.
+ *
+ * STREAMED CANONICAL DIGEST (incident 1e532243 Phase 6):
+ * Feeds sorted canonical JSON directly into SHA-256 in 8 KB string chunks
+ * instead of allocating ~10,000 intermediate `Object.fromEntries` objects and
+ * a full 160 KB string on the main thread for every history packet load.
+ * Produces byte-identical SHA-256 digests to `JSON.stringify(canonical(v))`.
+ */
+const HISTORY_DIGEST_CHUNK_CHARS = 8_192;
+
+function digestOf(value: HorseOwnPublicHistoryWindow & { availableAtMs: number }): string {
+  const hash = createHash('sha256');
+  let chunk = '';
+  const write = (s: string) => {
+    chunk += s;
+    if (chunk.length >= HISTORY_DIGEST_CHUNK_CHARS) {
+      hash.update(chunk);
+      chunk = '';
+    }
+  };
+  const visit = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      write('[');
+      for (let i = 0; i < v.length; i++) {
+        if (i > 0) write(',');
+        const el = v[i];
+        if (el === undefined) write('null');
+        else visit(el);
+      }
+      write(']');
+      return;
+    }
+    if (object(v)) {
+      write('{');
+      const ks = Object.keys(v).sort();
+      let first = true;
+      for (let i = 0; i < ks.length; i++) {
+        const k = ks[i]!;
+        const prop = v[k];
+        if (prop === undefined) continue;
+        if (!first) write(',');
+        first = false;
+        write(JSON.stringify(k));
+        write(':');
+        visit(prop);
+      }
+      write('}');
+      return;
+    }
+    write(JSON.stringify(v));
+  };
+  visit(value);
+  if (chunk.length > 0) hash.update(chunk);
+  return hash.digest('hex');
 }
-const digestOf = (value: HorseOwnPublicHistoryWindow & { availableAtMs: number }) =>
-  createHash('sha256')
-    .update(JSON.stringify(canonicalHistoryValue(value)))
-    .digest('hex');
 export function makeOwnPublicHistoryPacket(
   value: unknown,
   availableAtMs: number
@@ -343,20 +384,58 @@ export interface HorseOwnPublicHistoryCacheStatus {
   retainedSerializedUtf8Bytes: number;
 }
 
+type CacheEntry = {
+  packet?: HorseOwnPublicHistoryPacket;
+  serialized?: { payload: Buffer; digest: string; availableAtMs: number; utf8Bytes: number };
+  readRefusal?: { cutoffMs: number; reason: HorseHistoryReadReason };
+  acknowledged: boolean;
+  settled: boolean;
+  retryAfterMs: number;
+  reason: HorseHistoryReadReason;
+};
+
 export class HorseOwnPublicHistoryCache {
   private disposed = false;
-  private readonly entries = new Map<
-    string,
-    {
-      packet?: HorseOwnPublicHistoryPacket;
-      serialized?: { payload: Buffer; digest: string; availableAtMs: number; utf8Bytes: number };
-      readRefusal?: { cutoffMs: number; reason: HorseHistoryReadReason };
-      acknowledged: boolean;
-      settled: boolean;
-      retryAfterMs: number;
-      reason: HorseHistoryReadReason;
+  private readonly entries = new Map<string, CacheEntry>();
+  private decodedPacketCount = 0;
+  private serializedPacketCount = 0;
+  private acknowledgedCount = 0;
+  private pendingCount = 0;
+  private retainedSerializedUtf8Bytes = 0;
+
+  private addEntryCounters(entry: CacheEntry): void {
+    if (entry.packet) this.decodedPacketCount++;
+    if (entry.serialized) {
+      this.serializedPacketCount++;
+      this.retainedSerializedUtf8Bytes += entry.serialized.utf8Bytes;
     }
-  >();
+    if (entry.acknowledged) this.acknowledgedCount++;
+    if (!entry.settled) this.pendingCount++;
+  }
+
+  private removeEntryCounters(entry: CacheEntry): void {
+    if (entry.packet) this.decodedPacketCount--;
+    if (entry.serialized) {
+      this.serializedPacketCount--;
+      this.retainedSerializedUtf8Bytes -= entry.serialized.utf8Bytes;
+    }
+    if (entry.acknowledged) this.acknowledgedCount--;
+    if (!entry.settled) this.pendingCount--;
+  }
+
+  private setEntry(key: string, entry: CacheEntry): void {
+    const existing = this.entries.get(key);
+    if (existing) this.removeEntryCounters(existing);
+    this.entries.set(key, entry);
+    this.addEntryCounters(entry);
+  }
+
+  private deleteEntry(key: string): void {
+    const existing = this.entries.get(key);
+    if (!existing) return;
+    this.removeEntryCounters(existing);
+    this.entries.delete(key);
+  }
 
   constructor(
     private readonly load: HorseOwnPublicHistoryLoader,
@@ -416,27 +495,19 @@ export class HorseOwnPublicHistoryCache {
     if (!known && this.entries.size >= this.maxEntries) {
       const oldest = this.entries.keys().next().value!;
       this.retentionBudget.release(this.entries.get(oldest)!);
-      this.entries.delete(oldest);
+      this.deleteEntry(oldest);
       // Receipt (#9387 family): the bounded history cache evicted its oldest entry.
       noteFire('horse_history_cache_entry_bound_evicted');
     }
     if (known) this.retentionBudget.release(known);
-    const entry: {
-      packet?: HorseOwnPublicHistoryPacket;
-      serialized?: { payload: Buffer; digest: string; availableAtMs: number; utf8Bytes: number };
-      readRefusal?: { cutoffMs: number; reason: HorseHistoryReadReason };
-      acknowledged: boolean;
-      settled: boolean;
-      retryAfterMs: number;
-      reason: HorseHistoryReadReason;
-    } = {
+    const entry: CacheEntry = {
       acknowledged: false,
       settled: false,
       reason: 'loading',
       retryAfterMs: cutoffMs + HORSE_HISTORY_RETRY_COOLDOWN_MS,
     };
     const evict = () => {
-      if (this.entries.get(key) === entry) this.entries.delete(key);
+      if (this.entries.get(key) === entry) this.deleteEntry(key);
       entry.packet = undefined;
       entry.serialized = undefined;
     };
@@ -450,14 +521,15 @@ export class HorseOwnPublicHistoryCache {
       noteFire('horse_history_retention_refused');
       entry.settled = true;
       entry.retryAfterMs = this.now() + HORSE_HISTORY_RETRY_COOLDOWN_MS;
-      this.entries.set(key, entry);
+      this.setEntry(key, entry);
       return undefined;
     }
-    this.entries.set(key, entry);
+    this.setEntry(key, entry);
     activeLoads++;
     const settle = () => {
       if (entry.settled) return;
       entry.settled = true;
+      if (this.entries.get(key) === entry) this.pendingCount--;
       activeLoads--;
       try {
         entry.retryAfterMs = this.now() + HORSE_HISTORY_RETRY_COOLDOWN_MS;
@@ -475,7 +547,9 @@ export class HorseOwnPublicHistoryCache {
           if (packet && horseObserverReadContextKey(packet.context) === key) {
             const bytes = Buffer.byteLength(JSON.stringify(packet));
             if (bytes <= HISTORY_PACKET_MAX_BYTES && reserve(bytes)) {
+              const hadPacket = entry.packet !== undefined;
               entry.packet = packet;
+              if (!hadPacket && this.entries.get(key) === entry) this.decodedPacketCount++;
               entry.reason = 'packet_ready';
             } else {
               if (bytes > HISTORY_PACKET_MAX_BYTES) entry.reason = 'packet_size_refused';
@@ -490,6 +564,9 @@ export class HorseOwnPublicHistoryCache {
         .catch(() => {
           // Both transport rejection and response-processing failure leave
           // this observer explicitly unavailable, never a partial history.
+          if (entry.packet !== undefined && this.entries.get(key) === entry) {
+            this.decodedPacketCount--;
+          }
           entry.packet = undefined;
           if (entry.reason === 'loading') entry.reason = 'load_rejected';
           this.retentionBudget.release(entry);
@@ -502,28 +579,18 @@ export class HorseOwnPublicHistoryCache {
     }
     return undefined;
   }
-  /** Only bounded scalar entry metadata is visited; payloads are not serialized here. */
+  /** O(1) scalar status from maintained counters; never scans entries or payloads (1e532243 Phase 6). */
   status(): HorseOwnPublicHistoryCacheStatus {
-    const result: HorseOwnPublicHistoryCacheStatus = {
+    return {
       owner: 'main',
       entries: this.entries.size,
       maxEntries: this.maxEntries,
-      decodedPacketCount: 0,
-      serializedPacketCount: 0,
-      acknowledgedCount: 0,
-      pendingCount: 0,
-      retainedSerializedUtf8Bytes: 0,
+      decodedPacketCount: this.decodedPacketCount,
+      serializedPacketCount: this.serializedPacketCount,
+      acknowledgedCount: this.acknowledgedCount,
+      pendingCount: this.pendingCount,
+      retainedSerializedUtf8Bytes: this.retainedSerializedUtf8Bytes,
     };
-    for (const entry of this.entries.values()) {
-      if (entry.packet) result.decodedPacketCount++;
-      if (entry.serialized) {
-        result.serializedPacketCount++;
-        result.retainedSerializedUtf8Bytes += entry.serialized.utf8Bytes;
-      }
-      if (entry.acknowledged) result.acknowledgedCount++;
-      if (!entry.settled) result.pendingCount++;
-    }
-    return result;
   }
   /** Terminal client close only. A worker's null ACK is NOT cache disposal. */
   dispose(): void {
@@ -535,6 +602,11 @@ export class HorseOwnPublicHistoryCache {
       entry.serialized = undefined;
     }
     this.entries.clear();
+    this.decodedPacketCount = 0;
+    this.serializedPacketCount = 0;
+    this.acknowledgedCount = 0;
+    this.pendingCount = 0;
+    this.retainedSerializedUtf8Bytes = 0;
   }
   state(context: HorseObserverReadContext): 'pending' | 'available' | 'unavailable' {
     if (this.disposed) return 'unavailable';
@@ -589,8 +661,12 @@ export class HorseOwnPublicHistoryCache {
     const key = horseObserverReadContextKey(context);
     const entry = key ? this.entries.get(key) : undefined;
     if (!entry) return;
+    const wasAck = entry.acknowledged;
     entry.acknowledged =
       digest !== null && digest === (entry.packet?.digest ?? entry.serialized?.digest);
+    if (entry.acknowledged !== wasAck) {
+      this.acknowledgedCount += entry.acknowledged ? 1 : -1;
+    }
     if (
       entry.acknowledged &&
       entry.packet &&
@@ -603,6 +679,8 @@ export class HorseOwnPublicHistoryCache {
       // (incident 1e532243 Phase 5).
       // Each client owns its ACK; another worker never acknowledges this one.
       const payload = Buffer.from(JSON.stringify(entry.packet), 'utf8');
+      const hadSerialized = entry.serialized !== undefined;
+      const oldBytes = entry.serialized?.utf8Bytes ?? 0;
       entry.serialized = {
         payload,
         utf8Bytes: payload.byteLength,
@@ -610,6 +688,9 @@ export class HorseOwnPublicHistoryCache {
         availableAtMs: entry.packet.availableAtMs,
       };
       entry.packet = undefined;
+      this.decodedPacketCount--;
+      if (!hadSerialized) this.serializedPacketCount++;
+      this.retainedSerializedUtf8Bytes += payload.byteLength - oldBytes;
     }
   }
 }

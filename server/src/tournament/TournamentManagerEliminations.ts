@@ -2443,6 +2443,16 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
             this.tournamentCache.variant === 'spin' ||
             this.tournamentCache.tournament_type === 'SPIN';
           if (!isSpin) {
+            const isSatellite =
+              String(this.tournamentCache.variant ?? '').toLowerCase() === 'satellite' ||
+              String(this.tournamentCache.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
+              Boolean(this.tournamentCache.satellite_target_id);
+            // A satellite's bubble is its immutable award plan created only
+            // once entry closes (prizePoolFinalized). Skipping before the
+            // playing-count query avoids an unused PostgREST RTT on every
+            // open-registration satellite sweep (incident 1e532243 Phase 6).
+            if (isSatellite && !this.prizePoolFinalized) break handForHandStage;
+
             this.noteEliminationSweepStep('db:tournament_players');
             const { count: playingNow, error: playingNowErr } = await supabase
               .from('tournament_players')
@@ -2474,10 +2484,6 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
               return; // the finally block clears isProcessingEliminations
             }
 
-            const isSatellite =
-              String(this.tournamentCache.variant ?? '').toLowerCase() === 'satellite' ||
-              String(this.tournamentCache.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-              Boolean(this.tournamentCache.satellite_target_id);
             let payoutCount = 0;
 
             if (isSatellite) {

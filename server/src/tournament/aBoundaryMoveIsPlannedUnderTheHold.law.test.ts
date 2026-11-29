@@ -1392,5 +1392,90 @@ describe('a boundary move is planned under the hold', () => {
       expect(readsAtTheBoundary()).toBe(0);
       expect(m.executePlayerMoves).toHaveBeenCalledTimes(1);
     });
+
+    it('prefetches tables, table_seats, and tournament_players in one 3-way wave when includeRoster=true so loadBalancerTables makes zero Wave-2 queries and skips final-table count on multi-table sweeps (1e532243 Phase 6)', async () => {
+      const a = table(0, 6);
+      const b = table(1, 6);
+      const { m } = manager([a, b]);
+      m.isFinalTable = false;
+      m.tournamentCache = { format_contract: 'mtt-v2', table_size: 9 };
+      delete m.liveTournamentTableIdsWithPlayers;
+      delete m.loadBalancerTables;
+
+      const queriedRelations: string[] = [];
+      let headCountQueries = 0;
+      vi.spyOn(supabase, 'from').mockImplementation(((relation: string) => {
+        queriedRelations.push(relation);
+        let isHead = false;
+        const q: Record<string, unknown> = {};
+        q.select = (_cols: string, opts?: { head?: boolean }) => {
+          if (opts?.head) isHead = true;
+          return q;
+        };
+        for (const name of ['eq', 'in', 'is', 'order', 'gt', 'limit']) q[name] = () => q;
+        q.then = (resolve: (value: unknown) => unknown) => {
+          if (isHead) {
+            headCountQueries++;
+            return Promise.resolve({ count: 12, error: null }).then(resolve);
+          }
+          if (relation === 'tables') {
+            return Promise.resolve({
+              data: [
+                { id: a.tableId, max_players: 9 },
+                { id: b.tableId, max_players: 9 },
+              ],
+              error: null,
+            }).then(resolve);
+          }
+          if (relation === 'table_seats') {
+            return Promise.resolve({
+              data: [...a.players, ...b.players].map((p, idx) => ({
+                id: id(9000 + idx),
+                table_id: idx < a.players.length ? a.tableId : b.tableId,
+                user_id: p.userId,
+                stack: p.stack,
+                seat_number: p.seat,
+              })),
+              error: null,
+            }).then(resolve);
+          }
+          return Promise.resolve({
+            data: [...a.players, ...b.players].map((p, idx) => ({
+              id: id(9500 + idx),
+              table_id: idx < a.players.length ? a.tableId : b.tableId,
+              seat_number: p.seat,
+            })),
+            error: null,
+          }).then(resolve);
+        };
+        return q;
+      }) as never);
+
+      const liveIds = await m.liveTournamentTableIdsWithPlayers(true);
+      expect(liveIds).toEqual([a.tableId, b.tableId]);
+      expect(queriedRelations.sort()).toEqual(['table_seats', 'tables', 'tournament_players']);
+
+      // Wave 2 consumes the complete 3-way same-epoch prefetch with ZERO DB queries.
+      queriedRelations.length = 0;
+      const loaded = await m.loadBalancerTables(liveIds, 'balanceInitial');
+      expect(queriedRelations).toEqual([]);
+      expect(loaded).toHaveLength(2);
+      expect(loaded[0].playerCount).toBe(6);
+
+      // Multi-table prepareFreshTableBalance skips the redundant tournament_players head count.
+      queriedRelations.length = 0;
+      headCountQueries = 0;
+      await m.prepareFreshTableBalance();
+      expect(headCountQueries).toBe(0);
+      expect(queriedRelations.sort()).toEqual(['table_seats', 'tables', 'tournament_players']);
+
+      // Single-table / final-table prepareFreshTableBalance does NOT speculatively prefetch tournament_players.
+      const single = manager([a]);
+      single.m.isFinalTable = true;
+      delete single.m.liveTournamentTableIdsWithPlayers;
+      queriedRelations.length = 0;
+      await single.m.prepareFreshTableBalance();
+      expect(queriedRelations.sort()).toEqual(['table_seats', 'tables']);
+    });
   });
 });

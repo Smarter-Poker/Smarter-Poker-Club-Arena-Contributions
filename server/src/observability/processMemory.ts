@@ -14,9 +14,14 @@
  * claiming a cost bound; never use a live heap traversal to investigate it.
  */
 
-import { readFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
 import { getHeapStatistics } from 'node:v8';
 import { totalmem } from 'node:os';
+
+/** Bounded chunk size for streaming `/proc/self/maps` until `[heap]` is found. */
+export const PROC_MAPS_READ_CHUNK_BYTES = 8_192;
+/** Hard byte ceiling so a non-brk allocator without `[heap]` cannot stall the loop. */
+export const PROC_MAPS_SCAN_LIMIT_BYTES = 512 * 1024;
 
 export interface ProcessMemorySample {
   /** Resident set size of the whole process, every isolate and every arena. */
@@ -67,17 +72,74 @@ function readProcStatus(): { rssAnon: number; threads: number } {
  * Current [heap] virtual mapping extent from the VMA list in /proc/self/maps.
  * Avoid smaps and its per-mapping page accounting. The whole-process RSS
  * series must be read separately; this extent cannot stand in for RSS.
+ *
+ * STREAMED IN BOUNDED CHUNKS (incident 1e532243 Phase 6):
+ * Live production /proc/self/maps with 8 worker isolates + 42 threads grows to
+ * ~40,000 VMAs (~1.93 MB). Reading the whole file synchronously blocked the
+ * main event loop for ~24 ms every 5 seconds even though `[heap]` sits near
+ * line 9 (~500 bytes in). Reading 8 KB chunks and stopping immediately on
+ * `[heap]` (with a bounded 512 KB ceiling and trailing-line carryover across
+ * chunk boundaries) reduces this to <0.05 ms while returning the exact same
+ * byte extent.
  */
-function readMainArenaBytes(): number {
+export function readMainArenaBytesFromPath(
+  mapsPath = '/proc/self/maps',
+  chunkBytes = PROC_MAPS_READ_CHUNK_BYTES,
+  scanLimitBytes = PROC_MAPS_SCAN_LIMIT_BYTES
+): number {
+  let fd: number | null = null;
   try {
-    const text = readFileSync('/proc/self/maps', 'utf8');
-    const line = /^([0-9a-f]+)-([0-9a-f]+) .*\[heap\]\s*$/m.exec(text);
-    if (!line) return -1;
-    const bytes = Number.parseInt(line[2], 16) - Number.parseInt(line[1], 16);
-    return Number.isFinite(bytes) && bytes >= 0 ? bytes : -1;
+    fd = openSync(mapsPath, 'r');
+    const buf = Buffer.allocUnsafe(Math.max(256, chunkBytes));
+    let totalRead = 0;
+    let carry = '';
+    const heapLineRe = /^([0-9a-f]+)-([0-9a-f]+) .*\[heap\]\s*$/;
+    while (totalRead < scanLimitBytes) {
+      const toRead = Math.min(buf.length, scanLimitBytes - totalRead);
+      const n = readSync(fd, buf, 0, toRead, null);
+      if (n <= 0) break;
+      totalRead += n;
+      const text = carry + buf.toString('utf8', 0, n);
+      let lineStart = 0;
+      for (;;) {
+        const nl = text.indexOf('\n', lineStart);
+        if (nl === -1) break;
+        const line = text.slice(lineStart, nl);
+        if (line.includes('[heap]')) {
+          const match = heapLineRe.exec(line);
+          if (match) {
+            const bytes = Number.parseInt(match[2], 16) - Number.parseInt(match[1], 16);
+            return Number.isFinite(bytes) && bytes >= 0 ? bytes : -1;
+          }
+        }
+        lineStart = nl + 1;
+      }
+      carry = text.slice(lineStart);
+      if (carry.length > 4096) carry = carry.slice(-4096);
+    }
+    if (carry.includes('[heap]')) {
+      const match = heapLineRe.exec(carry);
+      if (match) {
+        const bytes = Number.parseInt(match[2], 16) - Number.parseInt(match[1], 16);
+        return Number.isFinite(bytes) && bytes >= 0 ? bytes : -1;
+      }
+    }
+    return -1;
   } catch {
     return -1;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        /* ignore close failure on /proc descriptor */
+      }
+    }
   }
+}
+
+function readMainArenaBytes(): number {
+  return readMainArenaBytesFromPath('/proc/self/maps');
 }
 
 function memoryScalar(read: () => number, zeroIsUnknown = false): number {

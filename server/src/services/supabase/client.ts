@@ -104,6 +104,65 @@ const MAINTENANCE_DB_TIMEOUT_MS = resolveMaintenanceClientTimeoutMs();
  */
 const SEEDING_DB_TIMEOUT_MS = Number(process.env.SEEDING_SUPABASE_TIMEOUT_MS ?? 5_000);
 
+/**
+ * PERSISTENT HTTP/TLS KEEP-ALIVE POOL FOR SUPABASE (incident 1e532243 Phase 6).
+ *
+ * Node's default global undici dispatcher closes idle sockets after 4,000 ms.
+ * Across 70+ concurrent engine connections to PostgREST, sockets go idle for
+ * >4 s between hands/bursts, leaving ~210 sockets in TIME_WAIT and forcing
+ * ~3.65 fresh TLS 1.3 handshakes/sec on the main thread (+22 ms RTT + OpenSSL
+ * CPU per re-opened socket). Keeping warm sockets alive for 30 s (max 60 s)
+ * across up to 128 connections eliminates TLS churn without adding any external
+ * dependency.
+ */
+export const SUPABASE_KEEP_ALIVE_TIMEOUT_MS = 30_000;
+export const SUPABASE_KEEP_ALIVE_MAX_TIMEOUT_MS = 60_000;
+export const SUPABASE_MAX_CONNECTIONS = 128;
+
+type UndiciDispatcherCtor = new (opts: {
+  keepAliveTimeout: number;
+  keepAliveMaxTimeout: number;
+  connections: number;
+}) => unknown;
+
+export function createSupabaseKeepAliveDispatcher(
+  globalObj: Record<PropertyKey, unknown> = globalThis as unknown as Record<PropertyKey, unknown>
+): unknown | undefined {
+  try {
+    const existing = globalObj[Symbol.for('undici.globalDispatcher.1')] as
+      | { constructor?: unknown }
+      | undefined;
+    const ctor = existing?.constructor;
+    if (typeof ctor !== 'function') return undefined;
+    return new (ctor as UndiciDispatcherCtor)({
+      keepAliveTimeout: SUPABASE_KEEP_ALIVE_TIMEOUT_MS,
+      keepAliveMaxTimeout: SUPABASE_KEEP_ALIVE_MAX_TIMEOUT_MS,
+      connections: SUPABASE_MAX_CONNECTIONS,
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+let sharedSupabaseDispatcher: unknown | undefined;
+let supabaseDispatcherAttempted = false;
+
+function resolveSupabaseKeepAliveDispatcher(): unknown | undefined {
+  if (process.env.VITEST) return undefined;
+  if (sharedSupabaseDispatcher !== undefined) return sharedSupabaseDispatcher;
+  const created = createSupabaseKeepAliveDispatcher();
+  if (created !== undefined) {
+    sharedSupabaseDispatcher = created;
+    supabaseDispatcherAttempted = true;
+    return sharedSupabaseDispatcher;
+  }
+  // Node initializes `undici.globalDispatcher.1` lazily on the first `fetch()`.
+  // Allow one retry on the next call once the global dispatcher exists, then
+  // stop probing if running in a runtime without undici.
+  if (supabaseDispatcherAttempted) return undefined;
+  return undefined;
+}
+
 function preserveResponseMetadata(buffered: Response, original: Response): Response {
   const clone = buffered.clone.bind(buffered);
   Object.defineProperties(buffered, {
@@ -289,11 +348,22 @@ function createBoundedServiceClient(
               } else {
                 authoritativeHeaders = stampOwnedDataActorHeaders(headers);
               }
+              const dispatcher = resolveSupabaseKeepAliveDispatcher();
               const response = await fetch(attemptInput, {
                 ...init,
                 headers: authoritativeHeaders,
                 signal: ctl.signal,
+                ...(dispatcher !== undefined ? { dispatcher } : {}),
               });
+              if (
+                !process.env.VITEST &&
+                sharedSupabaseDispatcher === undefined &&
+                !supabaseDispatcherAttempted
+              ) {
+                const postInit = createSupabaseKeepAliveDispatcher();
+                supabaseDispatcherAttempted = true;
+                if (postInit !== undefined) sharedSupabaseDispatcher = postInit;
+              }
               timing.headers(response);
               if (ctl.signal.aborted) {
                 // Late completion cannot become success or start a replay.

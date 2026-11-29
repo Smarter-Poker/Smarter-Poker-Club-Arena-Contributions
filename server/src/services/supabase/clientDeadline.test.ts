@@ -439,3 +439,27 @@ describe('database transport compatibility', () => {
     }
   }, 15000);
 });
+
+describe('persistent HTTP/TLS keep-alive dispatcher for Supabase (1e532243 Phase 6)', () => {
+  it('constructs a shared Agent with 30s/60s keep-alive and 128 connections, and falls back to undefined cleanly', async () => {
+    const mod = await import('./client.js');
+    const seenOpts: unknown[] = [];
+    class FakeAgent {
+      constructor(opts: unknown) {
+        seenOpts.push(opts);
+      }
+    }
+    const sym = Symbol.for('undici.globalDispatcher.1');
+    const dispatcher = mod.createSupabaseKeepAliveDispatcher({ [sym]: new FakeAgent({}) });
+    expect(dispatcher).toBeInstanceOf(FakeAgent);
+    expect(seenOpts[1]).toEqual({
+      keepAliveTimeout: mod.SUPABASE_KEEP_ALIVE_TIMEOUT_MS,
+      keepAliveMaxTimeout: mod.SUPABASE_KEEP_ALIVE_MAX_TIMEOUT_MS,
+      connections: mod.SUPABASE_MAX_CONNECTIONS,
+    });
+    expect(mod.SUPABASE_KEEP_ALIVE_TIMEOUT_MS).toBeGreaterThanOrEqual(30_000);
+    expect(mod.SUPABASE_KEEP_ALIVE_MAX_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000);
+    expect(mod.SUPABASE_MAX_CONNECTIONS).toBeGreaterThanOrEqual(128);
+    expect(mod.createSupabaseKeepAliveDispatcher({})).toBeUndefined();
+  });
+});
