@@ -383,10 +383,25 @@
   box-sizing: border-box;
   position: relative;
   background: var(--arena-panel);
-  border: 0;
+  background-origin: border-box;
+  background-clip: border-box;
+  /* Paint the chrome-case 9-slice directly on the real case element using
+     explicit longhands (never an empty ::before layer with var() shorthand) so
+     iOS Safari never drops card frames on mobile. Using border-width: 1px with
+     border-image-width: 19px paints the full 19px frame without shrinking
+     content width on narrow mobile pages (e.g. 320px .members-list overrides).
+     1px border + 11px padding = exact 12px inset.
+     Guarded by tests/border-image-declares-solid-border.law.test.ts. */
+  border-style: solid;
+  border-width: 1px;
+  border-color: transparent;
+  border-image-source: url('./console-art/chrome-case.webp');
+  border-image-slice: 41;
+  border-image-width: 19px;
+  border-image-repeat: stretch;
   border-radius: 0;
   box-shadow: none;
-  padding: 12px;
+  padding: 11px;
   margin: 7px 0;
 }
 .arena-workspace .arena-case::before,
@@ -395,17 +410,7 @@
 .arena-workspace .mm-card::before,
 .arena-workspace .stats-command-deck::before,
 .arena-workspace .stats-intelligence-brief::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-  box-sizing: border-box;
-  border-style: solid;
-  border-width: 19px;
-  border-color: transparent;
-  border-image: var(--arena-frame) 41 / 19px stretch;
-  background: none;
+  content: none;
 }
 .arena-workspace .arena-section-title,
 .arena-workspace .members-console__heading h2 {
@@ -1031,7 +1036,7 @@
   margin-block: 5px 0;
   transform: rotate(225deg);
 }
-.arena-trade .cashier-my-wallets.arena-case::before {
+.arena-trade .cashier-my-wallets.arena-case {
   border-image-width: 15px;
 }
 @media (max-width: 500px) {

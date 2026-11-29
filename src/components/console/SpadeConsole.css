@@ -677,28 +677,32 @@ input.sc-check__box:disabled {
   isolation: isolate;
   box-sizing: border-box;
   max-width: var(--sc-max);
-  padding: 14px 14px 16px;
+  /* Paint the chrome-case 9-slice border-image directly on the real console
+     element using explicit longhands (never an empty ::before pseudo-element
+     and never border-image shorthand with var()). Empty ::before layers inside
+     container-type: inline-size / transformed carousel slots still dropped on
+     iOS Safari even with solid borders; direct element border-image (matching
+     .sc__pill) paints reliably across every mobile WebKit compositor.
+     1px border + 13px/15px padding = exact 14px/14px/16px inset without
+     shrinking child width if a caller overrides padding.
+     Guarded by tests/border-image-declares-solid-border.law.test.ts. */
+  padding: 13px 13px 15px;
   gap: 12px;
   color: var(--sd-ink);
   font-family: 'Rajdhani', 'Roboto Condensed', Inter, system-ui, sans-serif;
   background: var(--sd-panel), #030b14;
-}
-/* Explicit separate border-style/border-width/border-color before border-image:
-   CSS Backgrounds & Borders L3 requires a non-none border-style for border-image
-   to paint, and iOS Safari drops border-image on composited ::before layers when
-   border-style is omitted (computed "none", border-width "0px"). Guarded by
-   tests/border-image-declares-solid-border.law.test.ts. */
-.sc.sc--sd.sc--sd::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  box-sizing: border-box;
-  pointer-events: none;
+  background-origin: border-box;
+  background-clip: border-box;
   border-style: solid;
-  border-width: 19px;
+  border-width: 1px;
   border-color: transparent;
-  border-image: var(--sd-case) 41 / 19px stretch;
+  border-image-source: url('/assets/club-buttons/console/smarterdesign-v1/chrome-case.webp');
+  border-image-slice: 41;
+  border-image-width: 19px;
+  border-image-repeat: stretch;
+}
+.sc.sc--sd.sc--sd::before {
+  content: none;
 }
 
 /* Head: lettering on the left, the pill and the X on the right. */

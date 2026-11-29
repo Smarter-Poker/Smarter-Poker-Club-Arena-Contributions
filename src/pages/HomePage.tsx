@@ -63,7 +63,6 @@ import type { UserClub, ClubStats } from '../components/home/CarouselSection';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
 import { STORAGE_KEYS } from '../lib/storage';
-import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
 import '../components/ops/ArenaOps.css';
 /* Before the module sheet: SpadeConsole.css must load first so this page's
    .consoleNarrow (--sc-max) can narrow the modal consoles it lays out. */
@@ -1442,23 +1441,9 @@ function HomePageInner() {
                 MAIN CONTENT — Scrollable card layout
             ═══════════════════════════════════════════════════════════════════════ */}
       <div className={styles.mainContent}>
-        <div className={styles.mastWrap}>
-          <ArenaWorkspaceHeader
-            area="dashboard"
-            title="Poker Arena"
-            summary="Open Your Clubs, Join Or Create A Private Club, Or Find A Player Seated At A Live Table."
-            steps={[
-              {
-                title: 'Club Carousel',
-                body: 'Swipe Through Your Clubs And Tap Any Club Card To Enter Its Lobby.',
-              },
-              {
-                title: 'Quick Actions',
-                body: 'Use Create A Club, Find A Player, Or Join A Club Directly Above The Carousel.',
-              },
-            ]}
-          />
-        </div>
+        {/* Dan 2026-11-28: no image header banner above the action bar on the Poker Arena lobby;
+            keep a screen-reader h1 so landmark/heading accessibility stays intact. */}
+        <h1 className={styles.srOnly}>Poker Arena</h1>
         {/* ═══════════════════════════════════════════════════════════════════════
                     HORIZONTAL ACTION BAR — Dan 2026-10-23: Create A Club, Find A Player
                     and Join A Club lead the arena again; the Play Poker plate is retired.

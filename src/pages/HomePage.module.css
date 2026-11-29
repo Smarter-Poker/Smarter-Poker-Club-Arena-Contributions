@@ -36,9 +36,6 @@
     ),
     url('/images/bg-vault.jpg') center center / cover no-repeat;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  /* Enhancement #6: Parallax perspective context */
-  perspective: 1200px;
-  perspective-origin: center 30%;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════════
@@ -142,8 +139,6 @@
   overflow-x: clip;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
-  /* Enhancement #6: Content stays flat in parallax context */
-  transform: translateZ(0);
   gap: 0;
 }
 
@@ -375,10 +370,21 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  animation: homePageScaleIn 0.7s ease-out 100ms both;
+  /* Opacity-only entrance (no transform fill-mode: both) so .sp-carousel__item
+     remains the sole transform GPU layer around ClubCardPanel on iOS Safari. */
+  animation: homePageCardFadeIn 0.35s ease-out;
   /* The painted card owns its silhouette; the wrapper paints no backdrop. */
   z-index: 10;
   transition: transform 0.25s ease;
+}
+
+@keyframes homePageCardFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* FEATURED CLUB label — sits ABOVE the card, not overlaid */
@@ -1473,24 +1479,9 @@
   }
 
   .clubCarousel {
-    /* gap / scroll-padding-inline are dead here: the strip is neither a flex
-       row nor a scroll container any more. Removed rather than left to read
-       like live layout. */
-    /* Measured live at 24px bottom: 36px above the cards, 44px below. The
-       carousel centres its track, so trimming 8px off the bottom padding
-       moves the midpoint 4px down and the two gaps meet at 40px. */
-    padding: 8px 12px 16px 12px;
-    /* Dan 2026-08-24 round 3: "THERE SHOULD BE THE EXACT SAME AMOUNT OF
-       SPACING BETWEEN THE ACTION BAR AND THE 5 BOTTOM CARDS. THE CARDS SHOULD
-       BE PERFECTLY SPACED BETWEEN THEM." Auto margins on both sides of the
-       carousel split the column's free space into two equal shares — one
-       above the cards, one below — so the carousel sits exactly centred
-       between the console and the footer at any viewport height. */
-    /* Take every pixel between the console and the footer and centre the
-       cards inside it. Auto margins did this too, but only until a negative
-       crop margin moved the region's top edge — measured live: 38px of
-       overlap above, 44px of gap below. Growing into the gap and centring
-       makes the two gaps equal by construction at any viewport height. */
+    /* Edge-to-edge on mobile so side club cards bleed cleanly to the screen
+       bezel rather than clipping their frames 14-20px inside the viewport. */
+    padding: 8px 0 16px 0;
     flex: 1 1 auto;
     display: flex;
     flex-direction: column;
@@ -1549,8 +1540,9 @@
        24px of dots + gap, plus 12px of padding = 36px below the cards but
        only 8px above them, so centring the box left the cards sitting high.
        Matching the top padding to what the dots occupy below puts the CARDS
-       — not the box — in the middle. */
-    padding: 36px 8px 12px 8px;
+       — not the box — in the middle. Zero horizontal padding keeps side card
+       frames extending to the viewport edge instead of slicing mid-screen. */
+    padding: 36px 0 12px 0;
   }
 
   .ctaCard {
@@ -2342,13 +2334,7 @@
   }
 }
 
-/* #SmarterDesign Batch H1: lobby mast and state cases in the arena chrome kit. */
-.mastWrap {
-  width: 100%;
-  max-width: 960px;
-  margin: 6px auto 0;
-}
-
+/* #SmarterDesign Batch H1: lobby state cases in the arena chrome kit. */
 .stateCase {
   width: 100%;
   max-width: 520px;

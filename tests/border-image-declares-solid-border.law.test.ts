@@ -101,21 +101,51 @@ describe('border-image frames declare explicit solid borders for iOS Safari', ()
     ).toEqual([]);
   });
 
-  it('SpadeConsole .sc.sc--sd.sc--sd::before declares explicit separate border properties before border-image', () => {
+  it('SpadeConsole .sc.sc--sd.sc--sd paints chrome-case border-image directly on the real element using explicit longhands (never ::before)', () => {
     const css = stripComments(
       readFileSync(join(ROOT, 'src/components/console/SpadeConsole.css'), 'utf8')
     );
-    const match = css.match(/\.sc\.sc--sd\.sc--sd::before\s*\{([^}]*)\}/);
+    const match = css.match(/\.sc\.sc--sd\.sc--sd\s*\{([^}]*)\}/);
     expect(match).not.toBeNull();
     const body = match![1];
     expect(body).toMatch(/box-sizing\s*:\s*border-box\s*;/);
     expect(body).toMatch(/border-style\s*:\s*solid\s*;/);
-    expect(body).toMatch(/border-width\s*:\s*19px\s*;/);
+    expect(body).toMatch(/border-width\s*:\s*[1-9]\d*px\s*;/);
     expect(body).toMatch(/border-color\s*:\s*transparent\s*;/);
-    expect(body).toMatch(/border-image\s*:\s*var\(--sd-case\)\s+41\s*\/\s*19px\s+stretch\s*;/);
+    expect(body).toMatch(
+      /border-image-source\s*:\s*url\(['"]?\/assets\/club-buttons\/console\/smarterdesign-v1\/chrome-case\.webp['"]?\)\s*;/
+    );
+    expect(body).toMatch(/border-image-slice\s*:\s*41\s*;/);
+    expect(body).toMatch(/border-image-width\s*:\s*19px\s*;/);
+    expect(body).toMatch(/border-image-repeat\s*:\s*stretch\s*;/);
+
+    const beforeMatch = css.match(/\.sc\.sc--sd\.sc--sd::before\s*\{([^}]*)\}/);
+    if (beforeMatch) {
+      expect(beforeMatch[1]).toMatch(/content\s*:\s*none\s*;/);
+      expect(beforeMatch[1]).not.toMatch(/border-image/);
+    }
   });
 
-  it('ClubCardPanel does not nest a redundant GPU compositing layer inside the carousel item', () => {
+  it('ArenaWorkspace .arena-case paints chrome-case border-image directly on the real element using explicit longhands (never ::before)', () => {
+    const css = stripComments(
+      readFileSync(join(ROOT, 'src/components/lobby/ArenaWorkspace.css'), 'utf8')
+    );
+    const match = css.match(/\.arena-workspace\s+\.arena-case,[^{]*\{([^}]*)\}/);
+    expect(match).not.toBeNull();
+    const body = match![1];
+    expect(body).toMatch(/box-sizing\s*:\s*border-box\s*;/);
+    expect(body).toMatch(/border-style\s*:\s*solid\s*;/);
+    expect(body).toMatch(/border-width\s*:\s*[1-9]\d*px\s*;/);
+    expect(body).toMatch(/border-color\s*:\s*transparent\s*;/);
+    expect(body).toMatch(
+      /border-image-source\s*:\s*url\(['"]?\.\/console-art\/chrome-case\.webp['"]?\)\s*;/
+    );
+    expect(body).toMatch(/border-image-slice\s*:\s*41\s*;/);
+    expect(body).toMatch(/border-image-width\s*:\s*19px\s*;/);
+    expect(body).toMatch(/border-image-repeat\s*:\s*stretch\s*;/);
+  });
+
+  it('ClubCardPanel and HomePage carousel wrapper do not nest redundant GPU compositing layers inside the carousel item', () => {
     const css = stripComments(
       readFileSync(join(ROOT, 'src/components/club/ClubCardPanel.css'), 'utf8')
     );
@@ -124,5 +154,12 @@ describe('border-image frames declare explicit solid borders for iOS Safari', ()
     const body = match![1];
     expect(body).not.toMatch(/translateZ\(|translate3d\(/);
     expect(body).not.toMatch(/backface-visibility\s*:/);
+
+    const homeCss = stripComments(
+      readFileSync(join(ROOT, 'src/pages/HomePage.module.css'), 'utf8')
+    );
+    const cardMatch = homeCss.match(/(?:^|[\s}])\.carouselCardFeatured\s*\{([^}]*)\}/);
+    expect(cardMatch).not.toBeNull();
+    expect(cardMatch![1]).not.toMatch(/homePageScaleIn/);
   });
 });

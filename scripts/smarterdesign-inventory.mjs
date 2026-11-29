@@ -124,6 +124,12 @@ const EXCLUDED = [
   /* The front door keeps its own dress. */
   ['src/pages/AuthPage.tsx', 'The front door keeps its own dress.'],
   ['src/pages/InvitePage.tsx', 'The front door keeps its own dress.'],
+  /* Dan 2026-11-28: Poker Arena lobby omits the ArenaWorkspaceHeader image mast
+     above the action bar and club carousel (keeps arena-workspace + arena-case states). */
+  [
+    'src/pages/HomePage.tsx',
+    'Dan 2026-11-28: Poker Arena lobby omits the ArenaWorkspaceHeader image mast above the action bar and club carousel.',
+  ],
 ];
 /** Every EXCLUDED key must still match a routed page; the law test holds it. */
 export const EXCLUDED_KEYS = EXCLUDED.map(([key]) => key);

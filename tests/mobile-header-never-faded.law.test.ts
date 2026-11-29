@@ -48,13 +48,17 @@ describe('mobile global header is never faded or blurred on iOS', () => {
     );
   });
 
-  it('GlobalHeader.module.css never uses backdrop-filter, filter, mask-image, or resting opacity < 1', () => {
+  it('GlobalHeader never renders a .frameFinish dimming veil, clip-path, backdrop-filter, filter, mask-image, or resting opacity < 1', () => {
+    const tsx = read('src/components/navigation/GlobalHeader.tsx');
+    expect(tsx).not.toContain('frameFinish');
+    expect(tsx).not.toContain('outerFrameFinish');
+    expect(tsx).toContain("addEventListener('pageshow'");
+
     const css = stripComments(read('src/components/navigation/GlobalHeader.module.css'));
     expect(css).not.toMatch(/(?:-webkit-)?backdrop-filter\s*:/i);
     expect(css).not.toMatch(/(?:-webkit-)?mask(?:-image)?\s*:/i);
-
-    const frameFinish = ruleBody(css, '.frameFinish');
-    expect(frameFinish).toMatch(/background\s*:\s*rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0?\.55\s*\)/);
+    expect(css).not.toMatch(/clip-path\s*:/i);
+    expect(css).not.toContain('.frameFinish');
 
     const headerRule = ruleBody(css, '.header');
     const artworkRule = ruleBody(css, '.desktopArtwork');

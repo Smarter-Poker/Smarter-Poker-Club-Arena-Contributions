@@ -52,7 +52,6 @@ const html = `
   <body>
   <header class="header" data-artwork="approved-global-header">
     <picture><source media="(max-width: 600px)" srcset="data:image/png;base64,${mobileArt}" width="1435" height="168" /><img class="desktopArtwork" alt="" width="1648" height="168" src="data:image/png;base64,${art}" /></picture>
-    <span class="frameFinish outerFrameFinish" aria-hidden="true"></span><span class="frameFinish leftFrameFinish" aria-hidden="true"></span><span class="frameFinish rightFrameFinish" aria-hidden="true"></span>
     <div class="headerControls">
       <div class="headerRight">
         <button class="artButton profileBtn" aria-label="My Profile">
@@ -190,60 +189,30 @@ test.describe('Club Arena header portrait frame', () => {
   });
 });
 
-test('the footer-dark finish changes metal while preserving controls, logo and blue shines', async ({
+test('the global header renders crisp un-faded rails, controls, logo and blue shines at mobile and desktop widths', async ({
   page,
 }) => {
   for (const width of [393, 1680]) {
     await page.setViewportSize({ width, height: 300 });
     await page.setContent(html);
     await page.waitForFunction(() => [...document.images].every((image) => image.complete));
-    const finished = await sharp(await page.screenshot())
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    await page.locator('.frameFinish').evaluateAll((nodes) =>
-      nodes.forEach((node) => {
-        (node as HTMLElement).style.display = 'none';
-      })
-    );
-    const original = await sharp(await page.screenshot())
+    await expect(page.locator('.frameFinish')).toHaveCount(0);
+    const rendered = await sharp(await page.screenshot())
       .raw()
       .toBuffer({ resolveWithObject: true });
     const planeWidth = width <= 600 ? 1435 : 1648;
     const planeHeight = width <= 600 ? (width * 168) / 1435 : 96;
     const sx = width / planeWidth;
     const sy = planeHeight / 168;
-    const regions =
-      width <= 600
-        ? [
-            [24, 24, 450, 116],
-            [590, 40, 250, 90],
-            [955, 30, 456, 110],
-          ]
-        : [
-            [24, 24, 480, 116],
-            [586, 24, 459, 116],
-            [1124, 24, 500, 116],
-          ];
-    regions.push([planeWidth * 0.47, 0, planeWidth * 0.1, 20]);
-    for (const [x, y, w, h] of regions) {
-      for (let row = Math.ceil(y * sy); row < Math.floor((y + h) * sy); row++) {
-        const start = (row * width + Math.ceil(x * sx)) * finished.info.channels;
-        const end = (row * width + Math.floor((x + w) * sx)) * finished.info.channels;
-        expect(
-          finished.data.subarray(start, end).equals(original.data.subarray(start, end)),
-          `${width}px: protected interior changed`
-        ).toBe(true);
-      }
-    }
-    let before = 0,
-      after = 0;
+    // The top chrome rail must remain crisp and bright (at 393px 1x DPR the
+    // 1435px rail downscales to ~150; a 55% dark veil would crush it below 75).
+    let railPeak = 0;
     for (let row = Math.ceil(2 * sy); row < Math.floor(20 * sy); row++) {
       for (let col = Math.ceil(100 * sx); col < Math.floor(450 * sx); col++) {
-        const i = (row * width + col) * finished.info.channels;
-        before += original.data[i] + original.data[i + 1] + original.data[i + 2];
-        after += finished.data[i] + finished.data[i + 1] + finished.data[i + 2];
+        const i = (row * width + col) * rendered.info.channels;
+        railPeak = Math.max(railPeak, rendered.data[i], rendered.data[i + 1], rendered.data[i + 2]);
       }
     }
-    expect(after, `${width}px: the frame must visibly darken`).toBeLessThan(before * 0.7);
+    expect(railPeak, `${width}px: header rail must remain crisp and unfaded`).toBeGreaterThan(120);
   }
 });

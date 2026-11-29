@@ -61,9 +61,11 @@ describe('#SmarterDesign Batch H1 arena dress is scoped', () => {
     expect(code).toMatch(/overflow-x:\s*hidden;\s*overflow-x:\s*clip;/);
   });
 
-  it('HomePage wears arena-workspace and ArenaWorkspaceHeader, with SpadeConsole limited to its two modals', () => {
+  it('HomePage wears arena-workspace without the ArenaWorkspaceHeader image mast, with SpadeConsole limited to its two modals', () => {
     expect(HOME_TSX).toContain('arena-workspace');
-    expect(HOME_TSX).toContain('<ArenaWorkspaceHeader');
+    // Dan 2026-11-28: the Poker Arena image header banner is removed from the lobby.
+    expect(HOME_TSX).not.toContain('<ArenaWorkspaceHeader');
+    expect(HOME_TSX).not.toContain('ArenaWorkspaceHeader');
     const consoles = [...HOME_TSX.matchAll(/<SpadeConsole\b[\s\S]*?>/g)].map((m) => m[0]);
     expect(consoles).toHaveLength(2);
     for (const tag of consoles) {

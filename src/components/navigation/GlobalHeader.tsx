@@ -103,6 +103,15 @@ export default function GlobalHeader({ inTab = null }: { inTab?: InTabLobbyNav |
   const [menuOpen, setMenuOpen] = useState(false);
   const [isNavigatingAway, setIsNavigatingAway] = useState(false);
 
+  // iOS Safari bfcache restores the previous React state on Back navigation.
+  // Clear isNavigatingAway on pageshow so the header can never stay faded at
+  // opacity: 0.5 after returning from the World Hub.
+  useEffect(() => {
+    const clearAway = () => setIsNavigatingAway(false);
+    window.addEventListener('pageshow', clearAway);
+    return () => window.removeEventListener('pageshow', clearAway);
+  }, []);
+
   /*
    * The off-route table action bar is fixed, so CSS cannot discover the
    * responsive raster header's rendered height on its own. Publish the real
@@ -393,11 +402,6 @@ export default function GlobalHeader({ inTab = null }: { inTab?: InTabLobbyNav |
           />
         </picture>
 
-        {/* Shade only the existing frame pixels to match the footer's dark metal.
-            The controls and portrait render above this finish, unchanged. */}
-        <span className={`${styles.frameFinish} ${styles.outerFrameFinish}`} aria-hidden="true" />
-        <span className={`${styles.frameFinish} ${styles.leftFrameFinish}`} aria-hidden="true" />
-        <span className={`${styles.frameFinish} ${styles.rightFrameFinish}`} aria-hidden="true" />
         <div className={styles.headerControls}>
           <div className={styles.headerLeft}>
             <button
