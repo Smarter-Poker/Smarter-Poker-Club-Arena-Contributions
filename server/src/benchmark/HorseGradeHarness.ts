@@ -726,8 +726,10 @@ function hasDraw(s: LeagueSeatSpot, flop: boolean): boolean {
 export interface GradeOpenerSpec {
   base: HorseDecideOpts;
   /** nobluff: value only; balanced: value + the balanced bluff share; overbluff: value + every weak blocker/draw + 40%
-   *  of the other weak hands; folder: folds every bet on these streets without the top 10% */
-  kind: 'nobluff' | 'balanced' | 'overbluff' | 'folder';
+   *  of the other weak hands; folder: folds every bet on these streets without the top 10%;
+   *  riverbluff (l11-river): value only on the turn, then EVERY hand on a river after a checked-through turn;
+   *  barrel3 (l11-river): every hand on the flop, the turn and the river (the three-street bluffer) */
+  kind: 'nobluff' | 'balanced' | 'overbluff' | 'folder' | 'riverbluff' | 'barrel3';
   /** the streets it opens on: the lane harnesses' turn+river probes, or the flop probe (flop-pp) */
   streets: 'turn_river' | 'flop';
   /** wager size, share of the pot (default 0.8 turn/river, 1.0 flop) */
@@ -751,7 +753,12 @@ export const gradeOpenerPolicy =
     const players = o.players ?? 'hu';
     const can = (s: LeagueSeatSpot, a: string) => s.legalActions.includes(a);
     return (s) => {
-      const mine = flop ? s.stage === 'flop' : s.stage === 'turn' || s.stage === 'river';
+      const mine =
+        o.kind === 'barrel3'
+          ? s.stage === 'flop' || s.stage === 'turn' || s.stage === 'river'
+          : flop
+            ? s.stage === 'flop'
+            : s.stage === 'turn' || s.stage === 'river';
       if (!mine) return horse(s, o.base);
       if (o.kind === 'folder') {
         if (s.toCall > 0) return omahaBeaten(s) < 0.1 ? H.call(s) : { action: 'fold' };
@@ -760,10 +767,21 @@ export const gradeOpenerPolicy =
       const seatOk = players === 'any' || (players === 'hu' ? s.liveCount === 2 : s.liveCount >= 3);
       if (s.toCall > 0 || !seatOk || !can(s, 'bet')) return horse(s, o.base);
       const out = () => H.wager(s, s.myBet + FRAC * s.pot);
+      if (o.kind === 'barrel3') return out();
+      if (
+        o.kind === 'riverbluff' &&
+        s.stage === 'river' &&
+        !s.history.some(
+          (a) =>
+            a.stage === 'turn' &&
+            (a.action === 'bet' || a.action === 'raise' || a.action === 'all_in')
+        )
+      )
+        return out();
       const bs = omahaBeaten(s);
       if (bs < VALUE) return out();
       const weak = bs > 0.5;
-      if (o.kind === 'nobluff') return { action: 'check' };
+      if (o.kind === 'nobluff' || o.kind === 'riverbluff') return { action: 'check' };
       if (o.kind === 'balanced') {
         const b1 = FRAC / (1 + 2 * FRAC);
         const share = flop ? 1 - (1 - b1) ** 3 : s.stage === 'turn' ? 1 - (1 - b1) * (1 - b1) : b1;

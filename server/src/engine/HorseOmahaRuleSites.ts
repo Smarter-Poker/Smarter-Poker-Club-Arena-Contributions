@@ -583,7 +583,7 @@ export const OMAHA_OPTION_CLASSES: Readonly<Record<string, OmahaOptionRuling>> =
     "facing the first wager of a turn or river street, the bettor's non-value share is priced from his own lifetime public first-wager frequency against the population's, shrunk n / (n + k) with the measured k; no record is the population prior exactly (default OFF)"
   ),
   omahaStrongHandCheckIsPriced: priced(
-    "a heads-up first-to-act turn or river value bet is priced beside the check (the bet on the measured answer curve moved by his own public fold record, the check on his stab frequency and measured stab size) and taken as a check with the probability the comparison's standard error gives; held, not graded (default OFF)"
+    "a heads-up single-raised turn value bet with nothing to call (either position) is priced beside the check, each branch with its river, on people's measured answers, stabs and river bets moved by his own lifetime public record, and taken as a check with probability Phi(dEV / error); v2 2026-11-29 lane l11-river (default OFF)"
   ),
   omahaRiverBetFoldIsHisRecord: priced(
     "the answer curve the two river bet rules price a heads-up river bet with is the population's with its fold share multiplied by the opponent's own lifetime public fold record at a river's first wager over the population's, shrunk n / (n + k) with the measured k; no record is the population curve exactly (default OFF)"

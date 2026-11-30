@@ -1468,7 +1468,7 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   ),
   flag(
     'omahaStrongHandCheckIsPriced',
-    "EMERG lane STAB-DEFENCE 2026-11-20. HELD: development build, not graded; do not switch on. PLO4/PLO5 cash, turn and river, heads-up, the Horse first to act with nothing to call; default off (read === true). A final value bet is priced beside the check: the bet on the measured answer curve moved by the opponent's own lifetime public fold record to a street's first wager (n / (n + k), k turn 27.8, river 75.9), the check on his stab frequency and his measured stab size; the check is taken with the probability the comparison and its standard error give. It changes only a bet into a check. No identity. HorseOmahaStrongHandCheck.ts",
+    "v2 PLO-OWNER lead-11 lane l11-river 2026-11-29 (v1 EMERG lane STAB-DEFENCE 2026-11-20 was never graded or switched on). PLO4/PLO5 cash, THE TURN, heads-up, single-raised preflop, nothing to call, either position; default off (read === true). A final value bet is priced beside the check with each branch's river on PEOPLE's measured play (answer curve to a Horse turn bet, turn stab and river first-wager rates and non-value shares, people's answer to a Horse river bet; l11-river out/fit1b.json, out/fit2.json), the opponent's own lifetime public first-wager record moving the rates as an odds ratio (k 14.2); the check is taken with probability Phi(dEV / error), a hash draw. It changes only a bet into a check. No identity. HorseOmahaStrongHandCheckRange.ts",
     'V94'
   ),
   flag(
@@ -6770,7 +6770,7 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   receipt(
     'omaha_strong_hand_check_priced',
     'HorseLogic wager_rules (omahaStrongHandCheckRule, omahaStrongHandCheckIsPriced)',
-    'a PLO4/PLO5 cash turn or river decision, heads-up, the Horse first to act, in which a final value bet became the check the priced comparison chose',
+    'a PLO4/PLO5 cash heads-up single-raised turn decision with nothing to call in which a final value bet became the check the priced comparison (both rivers on people) chose',
     'V94'
   ),
   receipt(

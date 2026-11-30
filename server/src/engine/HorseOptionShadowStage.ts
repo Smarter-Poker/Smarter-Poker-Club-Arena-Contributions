@@ -191,6 +191,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['flop']),
   }),
+  // lead-11 lane l11-river 2026-11-29: the heads-up single-raised turn value bet priced beside the check (turn only)
+  omahaStrongHandCheckIsPriced: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['turn']),
+  }),
   omahaFacingBetFieldIsJoint: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['turn', 'river']),
@@ -390,7 +395,6 @@ export const OPTION_SHADOW_STAGE_UNSTAGED: Readonly<Record<string, string>> = Ob
   omahaReraisedCallVsRaisePriced: PREDATES,
   omahaPreflopJamFacingReraiseIsPriced: PREDATES,
   omahaPairedBoardFoldRespectsPrice: PREDATES,
-  omahaStrongHandCheckIsPriced: PREDATES,
   omahaTurnStabDefenceIsPriced: PREDATES,
   omahaRiverBluffCatchIsPriced: PREDATES,
   // the inline-shadow fixture of anOptionInShadowNeverChangesTheActedDecision.test.ts and the staged fixture of

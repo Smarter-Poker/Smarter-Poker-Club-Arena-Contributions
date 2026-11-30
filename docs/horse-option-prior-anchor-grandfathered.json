@@ -44,7 +44,6 @@
     "omahaSampledRaiseIsPricedAtEverySize",
     "omahaSmallBetIsPriced",
     "omahaStabDefenceIsPriced",
-    "omahaStrongHandCheckIsPriced",
     "omahaTurnRiverRaiseIsPriced",
     "omahaTurnSetSizeIsPriced",
     "omahaTurnStabDefenceIsPriced",

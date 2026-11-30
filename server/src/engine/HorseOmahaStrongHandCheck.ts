@@ -60,6 +60,7 @@ import {
   type OmahaStabDefenceRecord,
 } from './HorseOmahaStabDefence.js';
 import { hasRiverNuts } from './HorseRiverNuts.js';
+import { omahaStrongHandCheckRangeRule } from './HorseOmahaStrongHandCheckRange.js';
 
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -422,9 +423,11 @@ export interface OmahaStrongHandCheckResult {
 }
 
 /**
- * The option's one entry. `on` is the option (read `=== true` by the caller); `recordOf` returns the opponent's
- * lifetime public first-wager record for the street or null (the population). Every decision that is not a bet in the
- * spot is returned as given (the same object).
+ * The option's one entry (v2 since 2026-11-29, lane l11-river: HorseOmahaStrongHandCheckRange.ts). `on` is the option
+ * (read `=== true` by the caller); `recordOf` returns the opponent's lifetime public first-wager record for the street
+ * or null (people). The decision is the v2 turn range-protection price; the v1 comparison above (omahaStrongHandCheck,
+ * never graded, never switched on) is no longer the option's decision. `recordsOf` gives v2 his lifetime fold records
+ * (his stab-size record is not read). Every decision that is not a bet in the spot is returned as given (the same object).
  */
 export function omahaStrongHandCheckRule(
   decision: HorseDecision,
@@ -435,31 +438,6 @@ export function omahaStrongHandCheckRule(
   recordOf: (opponent: SeatPlayer, street: 'turn' | 'river') => OmahaStabDefenceRecord | null,
   recordsOf?: (opponent: SeatPlayer, street: 'turn' | 'river') => OmahaStrongHandCheckRecords | null
 ): OmahaStrongHandCheckResult {
-  const same: OmahaStrongHandCheckResult = { decision, priced: false, changed: false };
-  if (!on || (decision.action !== 'bet' && decision.action !== 'all_in')) return same;
-  try {
-    const spot = omahaStrongHandCheckSpot(hero, gs);
-    if (!spot) return same;
-    const amount = fin(decision.amount) ? (decision.amount as number) : hero.stack;
-    let record: OmahaStabDefenceRecord | null = null;
-    try {
-      record = recordOf(spot.opponent, spot.street);
-    } catch {
-      record = null;
-    }
-    let records: OmahaStrongHandCheckRecords | null = null;
-    try {
-      records = recordsOf ? recordsOf(spot.opponent, spot.street) : null;
-    } catch {
-      records = null;
-    }
-    const verdict = omahaStrongHandCheck(hero, gs, spot, amount, rake, record, undefined, records);
-    if (!verdict) return same;
-    if (verdict.action !== 'check') return { decision, priced: true, changed: false, verdict };
-    const checked: HorseDecision = { ...decision, action: 'check' };
-    delete checked.amount;
-    return { decision: checked, priced: true, changed: true, verdict };
-  } catch {
-    return same;
-  }
+  const r = omahaStrongHandCheckRangeRule(decision, hero, gs, on, rake, recordOf, recordsOf);
+  return { decision: r.decision, priced: r.priced, changed: r.changed };
 }

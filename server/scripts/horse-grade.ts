@@ -3,7 +3,8 @@
  *   npx tsx scripts/horse-grade.ts mirror <variant> <seats> <stackBB> <pairs> <seed> <onJson>
  *   npx tsx scripts/horse-grade.ts probe <kind> <variant> <seats> <stackBB> <deals> <seed> <onJson>
  * kinds: caller (calls every postflop bet, never bets), neverfold (the production Horse that never folds postflop),
- *        people (people-calibrated PLO answers), nobluff | balanced | overbluff | folder (turn/river opener),
+ *        people (people-calibrated PLO answers), nobluff | balanced | overbluff | folder | riverbluff (turn/river opener;
+ *        riverbluff: value only on the turn, every hand on a river after a checked turn) | barrel3 (every hand flop, turn, river),
  *        flop-nobluff | flop-balanced | flop-overbluff | flop-folder (flop opener)
  * env: OPTS_FILE = JSON {"opts": {...}} the base options (the live switch rows; default none), FORK=0 (probe: two
  *      persistent worlds instead of the fork), NOOP=0 (no same-seed no-op arm), MEMORY=off, FRAC, VALUE, PLAYERS=hu|mw|any.

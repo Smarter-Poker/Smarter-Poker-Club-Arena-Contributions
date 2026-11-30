@@ -77,6 +77,9 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   // the people-priced flop facing-bet equity (2026-11-28): one scope check and a scan of the flop actions on the
   // number the priced flop pressure cap has already computed
   omahaFlopFacingBetEquityIsPeoplePriced: 'engine/anOmahaFlopPeoplePricedEquityIsFast.law.test.ts',
+  // the turn range protection (2026-11-29, lane l11-river): one card-impact turn read with two amounts' worth of
+  // closed-form river terms, only where the final turn answer is a heads-up single-raised bet with nothing to call
+  omahaStrongHandCheckIsPriced: 'engine/anOmahaStrongHandCheckRangeIsFast.law.test.ts',
   // the line-split turn prior inside the facing-bet price (2026-11-27): one line scan, one cell lookup and, with
   // telemetry on, the second verdict that names omaha_turn_line_prior_changed
   omahaTurnFacingBetPriorIsLineSplit: 'engine/anOmahaTurnLinePriorIsFast.law.test.ts',
@@ -144,7 +147,6 @@ export const OPTION_COST_GRANDFATHERED: ReadonlySet<string> = new Set([
   '07f32864f5ff',
   '0bbef92f8ca9',
   '0c983d466938',
-  '177eee89e796',
   '1909d77a005a',
   '1a578e010d7a',
   '23b54b25600b',

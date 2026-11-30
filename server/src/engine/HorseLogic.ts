@@ -4327,12 +4327,13 @@ export interface HorseDecideOpts {
    * value than he holds), shrunk by n / (n + k) from his first hand, the population prior exactly with no
    * record. One formula for every opponent; no hand class, size band, position or kind. Never PLO6. Default OFF. */
   omahaStabDefenceIsPriced?: boolean;
-  /** EMERG lane STAB-DEFENCE-2 2026-11-20. PLO4/PLO5 cash, turn and river, heads-up, the Horse acts first with
-   * nothing to call: a final value bet is priced beside the check (HorseOmahaStrongHandCheck: bet on the measured
-   * fold-by-size curve; check on the opponent's stab frequency, the population's moved by his lifetime public
-   * record with n / (n + k), and the non-value share that frequency allows) and the check is taken with the
-   * probability the comparison gives (indifference mix, deterministic draw). It changes only a bet into a check.
-   * One formula for every opponent; no hand class, size band, position or kind. Never PLO6. Default OFF. */
+  /** v2 2026-11-29 (PLO-OWNER lead-11 lane l11-river; v1 EMERG lane STAB-DEFENCE-2 2026-11-20 never graded). PLO4/PLO5
+   * cash, THE TURN, heads-up, single-raised preflop, nothing to call (either position): a final value bet is priced
+   * beside the check with each branch's river (HorseOmahaStrongHandCheckRange: people's answer curve to a Horse turn
+   * bet, people's turn stab and river first-wager rates and non-value shares, his lifetime public record moving the
+   * rates as an odds ratio) and the check is taken with probability Phi(dEV / error) (deterministic draw). It changes
+   * only a bet into a check. One formula for every opponent; no hand class, size band, position or kind. Never PLO6.
+   * Default OFF. */
   omahaStrongHandCheckIsPriced?: boolean;
   /** HORSE DECISIONS lane 2026-11-19 (audits A and B of the 48-hour slice: the
    * largest loss class is a fold with the price met; the facing-bet verdict's
@@ -21702,9 +21703,9 @@ export class HorseLogic {
         noteFire('omaha_river_current_nuts_call_floor');
         noteDecisionRuleReceipt('omaha_river_current_nuts_call_floor', tripsBoat, nutsFloored);
       }
-      // EMERG lane STAB-DEFENCE-2 2026-11-20 (omahaStrongHandCheckIsPriced, default off): PLO4/PLO5 cash turn and
-      // river, heads-up, the Horse acts first: a final value bet is priced beside the check on the opponent's stab
-      // frequency and taken as a check with the probability the comparison gives (HorseOmahaStrongHandCheck.ts). It
+      // omahaStrongHandCheckIsPriced (default off; v2 lane l11-river 2026-11-29): PLO4/PLO5 cash turn, heads-up,
+      // single-raised, nothing to call: a final value bet is priced beside the check with both rivers on people's
+      // measured play and taken as a check with probability Phi(dEV / error) (HorseOmahaStrongHandCheckRange.ts). It
       // changes only a bet into a check, and never a bet the two river rules above have just made.
       const strongCheckOn = opts.omahaStrongHandCheckIsPriced === true;
       const strongCheck = omahaStrongHandCheckRule(
