@@ -27,3 +27,14 @@ it('recognizes the real PostgREST-wrapped browser abort without relaxing server 
   );
   expect(arenaAccessFailure({ message: 'AbortError: refused', code: '42501' })).toBe('service');
 });
+
+// 2026-11-29: an edge or gateway page is the service out of reach, not the
+// database answering, so a first read of it re-reads by itself.
+it('reads an edge gateway page as an unreachable service, never a server refusal', () => {
+  expect(
+    arenaAccessFailure(new Error('<html><head><title>504 Gateway Time-out</title></head></html>'))
+  ).toBe('connection');
+  expect(arenaAccessFailure({ message: '502 Bad Gateway', code: '' })).toBe('connection');
+  expect(arenaAccessFailure({ message: 'Service Unavailable' })).toBe('connection');
+  expect(arenaAccessFailure({ message: '<html>refused</html>', code: '42501' })).toBe('service');
+});

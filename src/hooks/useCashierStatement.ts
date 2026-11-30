@@ -1065,6 +1065,16 @@ export function useCashierStatement({
       ...ACCESS_EVENTS.map((type) =>
         masterBus.subscribe(type, (event) => {
           const payload = payloadOf(event);
+          /* A RECHECK CHANGES NOTHING HERE (2026-11-29). A tab return, a
+             network return or an account-channel rejoin announces an access
+             change with `recheck` and no club, which passed sameClub(), so
+             every tab return revoked the statement: it cancelled a download
+             being prepared on the server, threw away every Load More page and
+             flashed "Your Access In This Club Changed" before reading page one
+             again. Nothing is known to have changed, and every page, total and
+             export read that follows still asks the server, which refuses on
+             its own if access was lost. So the rows and the export stay. */
+          if (isObject(payload) && payload.recheck === true) return;
           if (!sameClub(payload)) return;
           if (isObject(payload) && payload.action === 'card_backfill') return;
           revoke('access_changed');

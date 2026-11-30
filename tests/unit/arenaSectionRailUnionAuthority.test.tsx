@@ -301,6 +301,56 @@ describe('ArenaSectionRail union authority', () => {
       await Promise.all([refreshedOversight.promise, refreshedGames.promise]);
     });
   });
+
+  /* 2026-11-29: every tab return announces an access recheck, and the rail
+     used to clear the union doors before re-reading, so the privileged links
+     vanished and came back each time. */
+  it('keeps the union doors through a recheck, and through a recheck that fails', async () => {
+    mocks.canOverseeUnion.mockResolvedValue(true);
+    mocks.isUnionAdmin.mockResolvedValue(true);
+    renderAt(`/unions/${UNION_A}/operations`);
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: 'Table Management' })).toBeInTheDocument()
+    );
+
+    const recheckedOversight = deferred<boolean>();
+    mocks.canOverseeUnion.mockReturnValue(recheckedOversight.promise);
+    mocks.isUnionAdmin.mockRejectedValue(new Error('Failed to fetch'));
+    act(() => {
+      mocks.subscriptions.get('GAME_MANAGEMENT_ACCESS_CHANGED')?.({ recheck: true });
+    });
+    for (const label of [...oversightLinks, 'Table Management']) {
+      expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
+    }
+    await waitFor(() => expect(mocks.canOverseeUnion).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      recheckedOversight.resolve(true);
+      await recheckedOversight.promise;
+    });
+    for (const label of [...oversightLinks, 'Table Management']) {
+      expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
+    }
+  });
+
+  it('a real access change still closes the union doors until the new answer', async () => {
+    mocks.canOverseeUnion.mockResolvedValue(true);
+    mocks.isUnionAdmin.mockResolvedValue(true);
+    renderAt(`/unions/${UNION_A}/operations`);
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: 'Table Management' })).toBeInTheDocument()
+    );
+    const pending = deferred<boolean>();
+    mocks.canOverseeUnion.mockReturnValue(pending.promise);
+    mocks.isUnionAdmin.mockReturnValue(pending.promise);
+    act(() => {
+      mocks.subscriptions.get('GAME_MANAGEMENT_ACCESS_CHANGED')?.({ scope: 'union' });
+    });
+    expect(screen.queryByRole('link', { name: 'Table Management' })).not.toBeInTheDocument();
+    await act(async () => {
+      pending.resolve(false);
+      await pending.promise;
+    });
+  });
   it('never queries UUID authority for a confirmed missing slug', async () => {
     mocks.resolveUnionUUID.mockResolvedValue(null);
     renderAt('/unions/demo');

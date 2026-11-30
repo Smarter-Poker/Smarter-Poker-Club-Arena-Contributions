@@ -304,13 +304,59 @@ function invalidateScope() {
   scopeListeners.forEach((listener) => listener());
 }
 
-function observeScope() {
+/**
+ * A RECHECK IS NOT A CHANGE (2026-11-29). A tab return, a network return or an
+ * account-channel rejoin announces GAME_MANAGEMENT_ACCESS_CHANGED with
+ * `recheck`, and the same account can be announced again by the auth layer.
+ * Both used to run invalidateScope, and every consumer then dropped its
+ * overview and read again from "Reading": the Club Operations tiles, the rail
+ * badges and the Finance and Control figures blanked on every tab return, in
+ * every open tab. Nothing is known to have changed, so the readings stay on
+ * screen and each consumer re-reads them quietly. A refusal is asked again,
+ * because a missed grant is exactly what a recheck is for. Only a different
+ * account, a role change or a real access change clears the figures.
+ */
+const recheckListeners = new Set<() => void>();
+/** The account the shared answers belong to; undefined until one is seen. */
+let observedAccount: string | null | undefined;
+
+function recheckScope() {
+  deniedScopes.clear();
+  recheckListeners.forEach((listener) => listener());
+}
+
+function payloadOf(event: unknown): Record<string, unknown> | null {
+  const payload = (event as { payload?: unknown } | null | undefined)?.payload;
+  return payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
+}
+
+function observeScope(viewerId: string | null) {
+  if (observedAccount === undefined) observedAccount = viewerId;
   if (scopeSubscriptionsStarted) return;
   scopeSubscriptionsStarted = true;
   // The cache outlives routes, so identity/permission invalidation must too.
-  masterBus.subscribe('AUTH_STATE_CHANGED', invalidateScope);
+  masterBus.subscribe('AUTH_STATE_CHANGED', (event) => {
+    const change = payloadOf(event);
+    const account = change
+      ? change.isAuthenticated === true && typeof change.userId === 'string'
+        ? change.userId
+        : null
+      : undefined;
+    if (account !== undefined && account === observedAccount) {
+      recheckScope();
+      return;
+    }
+    if (account !== undefined) observedAccount = account;
+    invalidateScope();
+  });
   masterBus.subscribe('MEMBER_ROLE_CHANGED', invalidateScope);
-  masterBus.subscribe('GAME_MANAGEMENT_ACCESS_CHANGED', invalidateScope);
+  masterBus.subscribe('GAME_MANAGEMENT_ACCESS_CHANGED', (event) => {
+    if (payloadOf(event)?.recheck === true) {
+      recheckScope();
+      return;
+    }
+    invalidateScope();
+  });
 }
 
 /** What a scope the database already refused answers, without asking again. */
@@ -337,6 +383,7 @@ export function mayReadClubOperationsOverview(access: {
 
 /** Exported for tests: forget every shared answer. */
 export function resetClubOperationsOverviewCache(): void {
+  observedAccount = undefined;
   invalidateScope();
 }
 
@@ -399,8 +446,11 @@ export function useClubOperationsOverview(
   const requestRef = useRef(0);
   const clubRef = useRef<string | null>(null);
 
+  // The first account seen seeds the module observer; later calls only check
+  // that it is subscribed.
+  useEffect(() => observeScope(viewerId), [viewerId]);
+
   useEffect(() => {
-    observeScope();
     const changed = () => {
       requestRef.current += 1;
       setOverview(null);
@@ -483,14 +533,26 @@ export function useClubOperationsOverview(
       }
     }, POLL_MS);
 
-    const nudge = () => {
+    // A bus event says something just changed (force). A recheck says only
+    // that something may have been missed: it may reuse an answer a sibling
+    // or the visibility refresh read in the last fifteen seconds, and a
+    // hidden tab leaves it to the visibility refresh. One timer serves both.
+    let forceNext = false;
+    const nudge = (force: boolean) => {
+      forceNext = forceNext || force;
       if (coalesce) return;
       coalesce = setTimeout(() => {
         coalesce = null;
-        if (!disposed) void load({ silent: true, force: true });
+        const forced = forceNext;
+        forceNext = false;
+        if (disposed) return;
+        if (!forced && document.visibilityState === 'hidden') return;
+        void load({ silent: true, force: forced });
       }, COALESCE_MS);
     };
-    const unsubs = BUS_EVENTS.map((event) => masterBus.subscribe(event, nudge));
+    const unsubs = BUS_EVENTS.map((event) => masterBus.subscribe(event, () => nudge(true)));
+    const recheck = () => nudge(false);
+    recheckListeners.add(recheck);
 
     return () => {
       disposed = true;
@@ -500,6 +562,7 @@ export function useClubOperationsOverview(
       clearInterval(poll);
       if (coalesce) clearTimeout(coalesce);
       unsubs.forEach((unsub) => unsub());
+      recheckListeners.delete(recheck);
     };
   }, [clubUUID, load]);
 

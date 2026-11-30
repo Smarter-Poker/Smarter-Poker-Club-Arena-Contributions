@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   getActiveArenaSectionPath,
@@ -38,6 +38,9 @@ export default function ArenaSectionRail() {
   }, [location.pathname]);
   const [unionAuthority, setUnionAuthority] = useState<UnionRailAuthority | null>(null);
   const [authorityRevision, setAuthorityRevision] = useState(0);
+  /** Bumped by a recheck: re-read the union doors without closing them first. */
+  const [authorityRecheck, setAuthorityRecheck] = useState(0);
+  const authorityInputsRef = useRef('');
   /* This is the rail in Dan's 2026-09-02 screenshot — PLAY RECORDS / OVERVIEW
      / TOURNAMENTS / RESULTS / HANDS / SESSIONS / LEADERBOARDS. Its items are
      module-level constants with no club in scope, so every tab was a one-way
@@ -58,13 +61,24 @@ export default function ArenaSectionRail() {
       setAuthorityRevision((current) => current + 1);
     }
   });
-  useMasterBusSubscription('GAME_MANAGEMENT_ACCESS_CHANGED', () => {
-    if (unionRouteRef) setAuthorityRevision((current) => current + 1);
+  useMasterBusSubscription('GAME_MANAGEMENT_ACCESS_CHANGED', (payload) => {
+    if (!unionRouteRef) return;
+    // A recheck re-reads the doors quietly; a real change closes them first.
+    if (payload?.recheck) setAuthorityRecheck((current) => current + 1);
+    else setAuthorityRevision((current) => current + 1);
   });
 
   useEffect(() => {
     let live = true;
-    setUnionAuthority(null);
+    /* A RECHECK KEEPS THE DOORS WHILE IT ASKS (2026-11-29). Every tab return
+       announces an access change with `recheck`; clearing the union authority
+       before re-reading made the privileged links vanish and come back each
+       time. When only the recheck moved, the answer on screen stays until the
+       new one lands, and stays if any part of the read fails. */
+    const inputs = [user?.id ?? '', unionRouteRef ?? '', authorityRevision].join('|');
+    const quiet = authorityInputsRef.current === inputs;
+    authorityInputsRef.current = inputs;
+    if (!quiet) setUnionAuthority(null);
     if (!user?.id || !unionRouteRef) {
       return () => {
         live = false;
@@ -88,6 +102,7 @@ export default function ArenaSectionRail() {
         if (gameManager.status === 'rejected') {
           reportError(gameManager.reason, 'ArenaSectionRail.union_game_authority', { unionId });
         }
+        if (quiet && (overseer.status === 'rejected' || gameManager.status === 'rejected')) return;
         setUnionAuthority({
           unionId,
           unionRef: unionRouteRef,
@@ -109,7 +124,7 @@ export default function ArenaSectionRail() {
     return () => {
       live = false;
     };
-  }, [authorityRevision, unionRouteRef, user?.id]);
+  }, [authorityRecheck, authorityRevision, unionRouteRef, user?.id]);
 
   const authorityForCurrentUnion =
     unionAuthority &&

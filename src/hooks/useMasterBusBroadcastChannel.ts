@@ -19,6 +19,7 @@ import {
   noteRealtimeTransportRecovered,
 } from '../lib/realtimeTransportLoss';
 import { reportError } from '../utils/errorReporter';
+import { readLocalSession } from '../lib/authUtils';
 import {
   claimDegradedToast,
   createDegradationGate,
@@ -45,6 +46,11 @@ interface UseMasterBusBroadcastChannelOptions {
    * Pages must use this instead of toasting from onSubscriptionError.
    */
   degradedToast?: string;
+}
+
+/** One spelling per identity: signed in (as which account), or signed out. */
+function identityKey(isAuthenticated: boolean, userId: string | null | undefined): string {
+  return isAuthenticated ? `account:${userId ?? ''}` : 'signed-out';
 }
 
 export function useMasterBusBroadcastChannel({
@@ -177,7 +183,19 @@ export function useMasterBusBroadcastChannel({
       )
         markUnavailable();
     };
+    /* The identity this binding was made for. Only a different account, or
+       authentication turning on or off, retires it (2026-11-29). Every
+       announcement used to tear the listener down and bind it again, so each
+       tab return flickered every private record channel on every page from
+       live to Connecting and back, and its page re-read behind it. The
+       transport's own identity boundary (RealtimeChannelService) keeps a
+       same-account subscription for exactly the same reason. */
+    const storedAccount = readLocalSession({ allowExpired: true })?.userId ?? null;
+    let boundIdentity: string | null = storedAccount ? identityKey(true, storedAccount) : null;
     const stopIdentity = masterBus.subscribe('AUTH_STATE_CHANGED', (change) => {
+      const nextIdentity = identityKey(change.payload.isAuthenticated, change.payload.userId);
+      if (nextIdentity === boundIdentity) return;
+      boundIdentity = nextIdentity;
       identityAllowsBind = change.payload.isAuthenticated;
       const scope = ++generation;
       remove();

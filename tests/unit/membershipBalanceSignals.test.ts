@@ -113,7 +113,11 @@ describe('the published membership stream carries live wallet invalidations', ()
       expect.objectContaining({ userId: 'user-a' })
     );
   });
-  it('refreshes on subscription recovery and forgets pre-disconnect field baselines', () => {
+  // 2026-11-29: a rejoin no longer forgets the baseline; it compares it with
+  // a read of the account's own rows (aRejoinComparesTheMembershipBaseline).
+  // This fixture has no table reader, so the read fails and only the balance
+  // catch-up every rejoin used to send goes out.
+  it('refreshes balances on subscription recovery when the membership read fails', () => {
     member()({ eventType: 'UPDATE', new: row() });
     flush();
     fixture.emit.mockClear();

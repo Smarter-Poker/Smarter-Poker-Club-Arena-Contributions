@@ -282,3 +282,99 @@ describe('A Refused Overview Is Not Asked Again (2026-11-26)', () => {
     }
   });
 });
+
+/* 2026-11-29: every tab return announced an access recheck (and, before
+   IdentityDNA stopped it, the same account again), and each one blanked the
+   Club Operations tiles, rail badges and Finance/Control figures to
+   "Reading" while they were read again. */
+describe('A Recheck Keeps The Readings On Screen (2026-11-29)', () => {
+  const announce = (event: string, payload: Record<string, unknown>) =>
+    act(() =>
+      mocks.listeners
+        .get(event)
+        ?.forEach((callback) => (callback as (event: unknown) => void)({ payload }))
+    );
+  beforeEach(() => {
+    resetClubOperationsOverviewCache();
+    mocks.rpc.mockReset();
+    mocks.report.mockReset();
+    useUserStore.setState({ user: { id: 'owner' } as never });
+  });
+
+  const mountWithHistory = () => {
+    const history: Array<number | null> = [];
+    const hook = renderHook(() => {
+      const state = useClubOperationsOverview('club');
+      history.push(state.overview ? (state.overview.kpis.club_bank ?? -1) : null);
+      return state;
+    });
+    return { hook, history };
+  };
+  const blankedAfter = (history: Array<number | null>, from: number) =>
+    history.slice(from).includes(null);
+
+  it.each([
+    ['GAME_MANAGEMENT_ACCESS_CHANGED', { userId: 'owner', recheck: true }],
+    ['AUTH_STATE_CHANGED', { userId: 'owner', isAuthenticated: true }],
+  ])('a %s that changes nothing re-reads quietly without blanking', async (event, change) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mocks.rpc
+        .mockResolvedValueOnce({ data: payload(100), error: null })
+        .mockResolvedValueOnce({ data: payload(200), error: null });
+      const { hook, history } = mountWithHistory();
+      await waitFor(() => expect(hook.result.current.overview?.kpis.club_bank).toBe(100));
+      // Past the fifteen-second shared answer, so the recheck has to ask.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(16_000);
+      });
+      const mark = history.length;
+      announce(event, change);
+      expect(hook.result.current.overview?.kpis.club_bank).toBe(100);
+      expect(hook.result.current.loading).toBe(false);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+      });
+      await waitFor(() => expect(hook.result.current.overview?.kpis.club_bank).toBe(200));
+      expect(blankedAfter(history, mark), 'the readings blanked to Reading').toBe(false);
+      expect(mocks.rpc).toHaveBeenCalledTimes(2);
+      hook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a recheck inside the shared window reuses the answer instead of asking again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mocks.rpc.mockResolvedValue({ data: payload(100), error: null });
+      const { hook } = mountWithHistory();
+      await waitFor(() => expect(hook.result.current.overview?.kpis.club_bank).toBe(100));
+      announce('GAME_MANAGEMENT_ACCESS_CHANGED', { userId: 'owner', recheck: true });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+      });
+      expect(mocks.rpc).toHaveBeenCalledTimes(1);
+      hook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['GAME_MANAGEMENT_ACCESS_CHANGED', { userId: 'owner', clubId: 'club', scope: 'club' }],
+    ['AUTH_STATE_CHANGED', { userId: 'someone-else', isAuthenticated: true }],
+    ['AUTH_STATE_CHANGED', { userId: null, isAuthenticated: false }],
+  ])('a real %s still clears the readings first', async (event, change) => {
+    mocks.rpc
+      .mockResolvedValueOnce({ data: payload(100), error: null })
+      .mockResolvedValueOnce({ data: payload(0), error: null });
+    const { hook, history } = mountWithHistory();
+    await waitFor(() => expect(hook.result.current.overview?.kpis.club_bank).toBe(100));
+    const mark = history.length;
+    announce(event, change);
+    await waitFor(() => expect(hook.result.current.overview?.kpis.club_bank).toBe(0));
+    expect(blankedAfter(history, mark)).toBe(true);
+    hook.unmount();
+  });
+});

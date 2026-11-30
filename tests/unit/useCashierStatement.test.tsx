@@ -545,6 +545,55 @@ describe('export', () => {
     expect(downloads.calls).toHaveLength(0);
   });
 
+  /* 2026-11-29: a tab return, network return or account-channel rejoin sends
+     an access recheck with no club. It used to revoke the statement: the
+     export being prepared was cancelled on the server, every Load More page
+     was dropped and "Your Access In This Club Changed" flashed. */
+  it('an access recheck keeps the rows, the loaded pages and the export', async () => {
+    const cursor = { at: 'a', source: 'receipt', id: entryId(1), fp: 'a' };
+    exportRpc({
+      fn_cashier_statement_page: (args) =>
+        ok(args.p_cursor ? page([entry(2)]) : page([entry(1)], cursor)) as never,
+    });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.list.status).toBe('ready'));
+    await act(async () => {
+      await result.current.loadMore();
+    });
+    await act(async () => {
+      await result.current.prepareExport();
+    });
+    expect(result.current.list.rows).toHaveLength(2);
+    expect(result.current.exportView.status).toBe('ready');
+    const pages = callsOf('fn_cashier_statement_page').length;
+    for (const type of ['GAME_MANAGEMENT_ACCESS_CHANGED', 'CLUB_UPDATED', 'MEMBER_UPDATED']) {
+      act(() => busHandler(type)({ payload: { userId: USER, recheck: true } }));
+    }
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.list.status).toBe('ready');
+    expect(result.current.list.refusal).toBeNull();
+    expect(result.current.list.rows).toHaveLength(2);
+    expect(result.current.exportView.status).toBe('ready');
+    expect(callsOf('fn_cashier_statement_export_cancel')).toEqual([]);
+    expect(callsOf('fn_cashier_statement_page')).toHaveLength(pages);
+  });
+
+  it('a real access change without a club still revokes and asks again', async () => {
+    exportRpc();
+    const { result } = mount();
+    await waitFor(() => expect(result.current.list.status).toBe('ready'));
+    await act(async () => {
+      await result.current.prepareExport();
+    });
+    act(() => busHandler('GAME_MANAGEMENT_ACCESS_CHANGED')({ payload: { userId: USER } }));
+    expect(result.current.exportView.status).toBe('idle');
+    await waitFor(() =>
+      expect(callsOf('fn_cashier_statement_export_cancel')).toEqual([{ p_export_id: EXPORT_ID }])
+    );
+  });
+
   it('a new request releases the export prepared for the old one', async () => {
     exportRpc();
     const { result, rerender } = mount();

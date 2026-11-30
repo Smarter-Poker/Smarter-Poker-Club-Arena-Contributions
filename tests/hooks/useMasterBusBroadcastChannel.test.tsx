@@ -240,6 +240,78 @@ describe('useMasterBusBroadcastChannel', () => {
     expect(status).toHaveBeenCalledWith('SUBSCRIBED');
   });
 
+  /* 2026-11-29: every tab return announced the same account again, and each
+     announcement tore the binding down and made it again, so every private
+     record channel on every page flickered live -> Connecting -> live. */
+  it('keeps the binding through an announcement of the account it is bound to', async () => {
+    const status = vi.fn();
+    renderHook(() =>
+      useMasterBusBroadcastChannel({
+        channelName: 'club-roster:11111111-1111-1111-1111-111111111111',
+        event: 'record_changed',
+        onPayload: vi.fn(),
+        onSubscriptionStatus: status,
+      })
+    );
+    await waitFor(() => expect(mocks.privateListener).toBeTypeOf('function'));
+    await act(async () => {
+      mocks.identityListener?.({ payload: { isAuthenticated: true, userId: 'A' } });
+      await Promise.resolve();
+    });
+    expect(mocks.privateRecord).toHaveBeenCalledTimes(2);
+    act(() => mocks.privateListener?.({ type: 'PRIVATE_RECORD_STATUS', ready: true }));
+    status.mockClear();
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        mocks.identityListener?.({ payload: { isAuthenticated: true, userId: 'A' } });
+        await Promise.resolve();
+      });
+    }
+    expect(mocks.privateRecord).toHaveBeenCalledTimes(2);
+    expect(status).not.toHaveBeenCalledWith('CONNECTING');
+    // A different account still retires the binding at once.
+    await act(async () => {
+      mocks.identityListener?.({ payload: { isAuthenticated: true, userId: 'B' } });
+      await Promise.resolve();
+    });
+    expect(status).toHaveBeenCalledWith('CONNECTING');
+    expect(mocks.privateRecord).toHaveBeenCalledTimes(3);
+    // And signing out releases it without binding again.
+    await act(async () => {
+      mocks.identityListener?.({ payload: { isAuthenticated: false, userId: null } });
+      await Promise.resolve();
+    });
+    expect(mocks.privateRecord).toHaveBeenCalledTimes(3);
+  });
+
+  it('treats the account in local storage as the one already bound', async () => {
+    const b64 = (value: unknown) =>
+      btoa(JSON.stringify(value)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+    localStorage.setItem(
+      'smarter-poker-auth',
+      JSON.stringify({
+        access_token: `${b64({ alg: 'HS256' })}.${b64({ sub: 'A', exp: Date.now() / 1000 + 3600 })}.sig`,
+      })
+    );
+    try {
+      renderHook(() =>
+        useMasterBusBroadcastChannel({
+          channelName: 'club-roster:11111111-1111-1111-1111-111111111111',
+          event: 'record_changed',
+          onPayload: vi.fn(),
+        })
+      );
+      await waitFor(() => expect(mocks.privateListener).toBeTypeOf('function'));
+      await act(async () => {
+        mocks.identityListener?.({ payload: { isAuthenticated: true, userId: 'A' } });
+        await Promise.resolve();
+      });
+      expect(mocks.privateRecord).toHaveBeenCalledTimes(1);
+    } finally {
+      localStorage.removeItem('smarter-poker-auth');
+    }
+  });
+
   it.each([
     'club-roster:11111111-1111-1111-1111-111111111111',
     'member-record:11111111-1111-1111-1111-111111111111:22222222-2222-2222-2222-222222222222',

@@ -20,7 +20,10 @@ import ClubMessageManagementPanel from '../components/club/ClubMessageManagement
 import { useToast } from '../components/common/Toast';
 import { confirmDialog } from '../components/common/confirmDialog';
 import { useAuthUser } from '../hooks/useAuthUser';
-import { useMasterBusSubscriptions } from '../hooks/useMasterBusSubscription';
+import {
+  useMasterBusSubscription,
+  useMasterBusSubscriptions,
+} from '../hooks/useMasterBusSubscription';
 import { useCoalescedRefresh } from '../hooks/useCoalescedRefresh';
 import { useGameManagementRealtime } from '../hooks/useGameManagementRealtime';
 import { useFocusTrap } from '../hooks/useFocusTrap';
@@ -1370,9 +1373,27 @@ export default function GameManagementPage({ scope }: { scope: Scope }) {
      fires when the visible management feed has (re)connected and is saying "I
      may have missed something", which is precisely the moment a rate limit
      must not add delay. */
+  /* A RECHECK WAITS ITS TURN (2026-11-29). A tab return, a network return
+     or an account-channel rejoin announces an access change with `recheck`:
+     a signal may have been missed, nothing is known to have changed. It went
+     through refreshNow() like a real change, so every tab return sent the
+     five board reads at once, past the rate limit and even in a hidden tab.
+     A recheck now asks the coalesced, visibility-gated refresh. A real change
+     still refreshes at once. The debounced handler only sees the last payload
+     of a burst, so a real change is remembered as it arrives. */
+  const realAccessChangeRef = useRef(false);
+  useMasterBusSubscription('GAME_MANAGEMENT_ACCESS_CHANGED', (payload) => {
+    if (payload?.recheck !== true) realAccessChangeRef.current = true;
+  });
   useMasterBusSubscriptions(
     ['GAME_MANAGEMENT_ACCESS_CHANGED'],
     () => {
+      const recheckOnly = !realAccessChangeRef.current;
+      realAccessChangeRef.current = false;
+      if (recheckOnly) {
+        requestBoardRefresh();
+        return;
+      }
       refreshBoardNow();
     },
     { debounce: 100 }

@@ -170,20 +170,56 @@ it('shows money in and money out with signs and plain-word labels', async () => 
   expect(screen.getByText('-25')).toBeInTheDocument();
 });
 
-it('reads the statement again when the tab returns and when the wallet changes', async () => {
+/* 2026-11-29: a fresh read remounts the statement and drops every Load More
+   page and the scroll. It ran on every tab return; it now runs only when the
+   wallet is known to have moved, and a move while hidden is read once, on the
+   way back. (This replaces "reads the statement again when the tab returns".) */
+const visibility = (state: 'visible' | 'hidden') => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  document.dispatchEvent(new Event('visibilitychange'));
+};
+
+it('reads the statement again when the wallet changes, never merely because the tab returned', async () => {
   render(<TransactionHistoryPage />);
   await screen.findByText('Tournament Prize');
   expect(backend.rpc).toHaveBeenCalledTimes(1);
 
-  await act(async () => backend.refresh());
-  await waitFor(() => expect(backend.rpc).toHaveBeenCalledTimes(2));
+  await act(async () => {
+    visibility('hidden');
+    visibility('visible');
+    backend.refresh();
+  });
+  expect(backend.rpc).toHaveBeenCalledTimes(1);
 
   for (const event of ['WALLET_REFRESHED', 'BALANCE_UPDATED', 'CHIPS_ADDED']) {
     expect(backend.bus.has(event), event).toBe(true);
   }
   await act(async () => backend.bus.get('BALANCE_UPDATED')?.());
-  await waitFor(() => expect(backend.rpc).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(backend.rpc).toHaveBeenCalledTimes(2));
   expect(await screen.findByText('Tournament Prize')).toBeInTheDocument();
+});
+
+it('a wallet change while the tab is hidden is read once, when it is visible again', async () => {
+  render(<TransactionHistoryPage />);
+  await screen.findByText('Tournament Prize');
+  expect(backend.rpc).toHaveBeenCalledTimes(1);
+  try {
+    await act(async () => {
+      visibility('hidden');
+      backend.bus.get('BALANCE_UPDATED')?.();
+      backend.bus.get('WALLET_REFRESHED')?.();
+    });
+    expect(backend.rpc).toHaveBeenCalledTimes(1);
+    await act(async () => visibility('visible'));
+    await waitFor(() => expect(backend.rpc).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      visibility('hidden');
+      visibility('visible');
+    });
+    expect(backend.rpc).toHaveBeenCalledTimes(2);
+  } finally {
+    visibility('visible');
+  }
 });
 
 it.each(['diamond-arena', '002c2d27-9584-4e52-835a-bb2be148fc81'])(

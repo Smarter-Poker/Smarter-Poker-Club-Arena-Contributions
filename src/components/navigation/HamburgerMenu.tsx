@@ -232,6 +232,9 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
   const [unionManageId, setUnionManageId] = useState<string | null>(null);
   const [gameAuthorityContext, setGameAuthorityContext] = useState('');
   const [gameAccessRevision, setGameAccessRevision] = useState(0);
+  /** Bumped by a recheck: re-read the doors without closing them first. */
+  const [gameAccessRecheck, setGameAccessRecheck] = useState(0);
+  const gameAuthorityInputsRef = useRef('');
 
   // Stripe returns to the route where the player opened Table Studio. The
   // command drawer is mounted globally even while closed, so it is the one
@@ -448,9 +451,26 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
 
   useEffect(() => {
     let cancelled = false;
-    setCanManageGames(false);
-    setUnionManageId(null);
-    setGameAuthorityContext('');
+    /* A RECHECK KEEPS THE DOORS WHILE IT ASKS (2026-11-29). A tab return or
+       an account-channel rejoin announces an access change with `recheck`,
+       and closing the Table Management doors before re-reading made them
+       vanish and come back on every tab return. When nothing but the recheck
+       moved, the answer on screen stays until the new one lands, and stays if
+       the read fails; every other change closes them first, as before. */
+    const inputs = [
+      isOpen,
+      user?.id ?? '',
+      gameAuthorityKey,
+      unionRouteRef ?? '',
+      workspace.clubUUID ?? '',
+    ].join('|');
+    const quiet = gameAuthorityInputsRef.current === inputs;
+    gameAuthorityInputsRef.current = inputs;
+    if (!quiet) {
+      setCanManageGames(false);
+      setUnionManageId(null);
+      setGameAuthorityContext('');
+    }
     if (!isOpen || !user?.id || !gameAuthorityKey) {
       return () => {
         cancelled = true;
@@ -468,12 +488,14 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
           const routeUnionId = await resolveUnionUUID(unionRouteRef);
           if (cancelled) return;
           if (!routeUnionId) {
+            setCanManageGames(false);
             setUnionManageId(null);
             setGameAuthorityContext(gameAuthorityKey);
             return;
           }
           const operator = await unionService.isUnionAdmin(routeUnionId, user.id);
           if (cancelled) return;
+          setCanManageGames(false);
           setUnionManageId(operator ? unionRouteRef : null);
           setGameAuthorityContext(gameAuthorityKey);
           return;
@@ -484,17 +506,21 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
           if (cancelled) return;
           if (!access.unionId) {
             setCanManageGames(access.allowed);
+            setUnionManageId(null);
             setGameAuthorityContext(gameAuthorityKey);
             return;
           }
           const operator = await unionService.isUnionAdmin(access.unionId, user.id);
           if (cancelled) return;
+          setCanManageGames(false);
           setUnionManageId(operator ? access.unionId : null);
           setGameAuthorityContext(gameAuthorityKey);
         }
       } catch (error) {
         if (cancelled) return;
         reportError(error, 'HamburgerMenu.game_management_authority');
+        // A recheck that could not be answered is not an answer: keep the doors.
+        if (quiet) return;
         setCanManageGames(false);
         setUnionManageId(null);
         setGameAuthorityContext(gameAuthorityKey);
@@ -505,12 +531,21 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
     return () => {
       cancelled = true;
     };
-  }, [gameAccessRevision, gameAuthorityKey, isOpen, unionRouteRef, user?.id, workspace.clubUUID]);
+  }, [
+    gameAccessRecheck,
+    gameAccessRevision,
+    gameAuthorityKey,
+    isOpen,
+    unionRouteRef,
+    user?.id,
+    workspace.clubUUID,
+  ]);
 
   useMasterBusSubscription('GAME_MANAGEMENT_ACCESS_CHANGED', (payload) => {
-    if (!payload.clubId || payload.clubId === workspace.clubUUID) {
-      setGameAccessRevision((value) => value + 1);
-    }
+    if (payload.clubId && payload.clubId !== workspace.clubUUID) return;
+    // A recheck re-reads the doors quietly; a real change closes them first.
+    if (payload.recheck) setGameAccessRecheck((value) => value + 1);
+    else setGameAccessRevision((value) => value + 1);
   });
 
   useEffect(() => {

@@ -135,15 +135,23 @@ describe('Arena entry before cached club content mounts', () => {
     await screen.findByText('Private Chip Lobby');
     expect(mocks.access).toHaveBeenCalledTimes(2);
   });
-  it('removes private content if revalidation fails without navigating the host', async () => {
+  /* 2026-11-29: a failed re-check is not an answer, whatever it failed with.
+     This used to remove the page for a sign-in error on a focus re-read; a
+     token the server had not yet seen refreshed is exactly that. A real
+     sign-out still removes it (the sign-out cases below). */
+  it('keeps the verified page when a revalidation fails without an answer', async () => {
     mocks.access
       .mockResolvedValueOnce(chip)
       .mockRejectedValueOnce(new Error('Authentication Required'));
     render(view('chip'));
     await screen.findByText('Private Chip Lobby');
-    fireEvent.focus(window);
-    await waitFor(() => expect(screen.queryByText('Private Chip Lobby')).toBeNull());
-    expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy();
+    await act(async () => {
+      fireEvent.focus(window);
+    });
+    await waitFor(() => expect(mocks.access).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('Private Chip Lobby')).toBeTruthy();
+    expect(screen.queryByText('Access Not Verified')).toBeNull();
+    expect(screen.getByTestId('here').textContent).toBe('/');
   });
 });
 
@@ -223,7 +231,12 @@ describe('a slow or dropped re-check keeps the verified page (2026-10-24)', () =
     [{ code: '57014', message: 'canceling statement due to statement timeout' }],
     [new TypeError('Failed to fetch')],
     [new Error('AbortError: signal is aborted without reason')],
-  ])('keeps the cashier draft through a transient re-check failure: %s', async (error) => {
+    // 2026-11-29: an edge page, an unreadable answer or any other failure is
+    // still not an answer, so it keeps the page too.
+    [new Error('<html><head><title>502 Bad Gateway</title></head></html>')],
+    [new Error('Invalid Arena Access Response')],
+    [new Error('Unexpected database failure')],
+  ])('keeps the cashier draft through a failed re-check: %s', async (error) => {
     mocks.access.mockResolvedValueOnce(chip).mockRejectedValueOnce(error);
     render(draftView());
     fireEvent.change(await screen.findByRole('textbox', { name: 'Amount' }), {
@@ -258,15 +271,38 @@ describe('a slow or dropped re-check keeps the verified page (2026-10-24)', () =
     expect(screen.queryByText('Private Chip Lobby')).toBeNull();
   });
 
-  it('removes private content on an unclassified service failure, as before', async () => {
-    mocks.access
-      .mockResolvedValueOnce(chip)
-      .mockRejectedValueOnce(new Error('Unexpected database failure'));
+  /* 2026-11-29: this used to remove the page for an unclassified failure on
+     a re-check. The page now stays and reads again by itself shortly; the
+     first read of a page still reports such a failure, as before. */
+  it('keeps the page through an unclassified re-check failure and reads again by itself', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mocks.access
+        .mockResolvedValueOnce(chip)
+        .mockRejectedValueOnce(new Error('Unexpected database failure'))
+        .mockResolvedValueOnce({ ...chip, member: false });
+      render(view('chip'));
+      await screen.findByText('Private Chip Lobby');
+      await act(async () => {
+        fireEvent.focus(window);
+      });
+      await waitFor(() => expect(mocks.access).toHaveBeenCalledTimes(2));
+      expect(screen.getByText('Private Chip Lobby')).toBeTruthy();
+      await act(async () => {
+        vi.advanceTimersByTime(15_000);
+      });
+      expect(await screen.findByRole('button', { name: 'Join This Club' })).toBeTruthy();
+      expect(mocks.access).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still reports an unclassified failure on the first read', async () => {
+    mocks.access.mockRejectedValueOnce(new Error('Unexpected database failure'));
     render(view('chip'));
-    await screen.findByText('Private Chip Lobby');
-    fireEvent.focus(window);
-    await waitFor(() => expect(screen.queryByText('Private Chip Lobby')).toBeNull());
     expect(await screen.findByText('Unavailable', { selector: '.sc__pill *' })).toBeTruthy();
+    expect(screen.queryByText('Private Chip Lobby')).toBeNull();
   });
 
   it('re-reads a transient first-read failure by itself, without a Retry tap', async () => {

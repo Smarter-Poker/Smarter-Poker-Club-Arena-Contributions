@@ -23,6 +23,13 @@ export function arenaAccessFailure(error: unknown): ArenaAccessFailure {
   )
     return 'timeout';
   if (/failed to fetch|fetch failed|network|load failed/i.test(message)) return 'connection';
+  // An edge or gateway page (502, 503, 504) is not the database answering:
+  // PostgREST hands the HTML body back as the message, with no SQL code.
+  if (
+    !code &&
+    (/^\s*</.test(message) || /bad gateway|gateway time|service unavailable/i.test(message))
+  )
+    return 'connection';
   return 'service';
 }
 
