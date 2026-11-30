@@ -28,6 +28,8 @@ def run(args,sql=None):
 def q(sql):return run([PG/'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-h',sock,'-U','postgres','-d','postgres'],sql)
 def assert_sql(expression,label):
  assert q('SELECT ('+expression+') IS TRUE;')=='t',label
+# 20261129225316: the most played games get the tables (Dan 2026-11-29). Its own disposable PostgreSQL.
+subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-popular-games-get-the-tables-postgres.py')],check=True)
 try:
  run([PG/'initdb','-D',w/'d','-U','postgres','-A','trust','--no-locale','-E','UTF8'])
  run([PG/'pg_ctl','-D',w/'d','-l',w/'pg.log','-o',f"-h '' -k {sock}",'-w','start'])

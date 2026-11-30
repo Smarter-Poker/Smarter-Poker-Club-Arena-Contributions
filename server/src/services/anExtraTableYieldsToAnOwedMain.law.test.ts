@@ -1146,8 +1146,10 @@ describe('found live on the 7 PM seal: the drain frees slots only for starts the
     expect(fleet).toContain(
       'this.varietyStarts.forgetAllBut([...variety.owedStarts.values(), ...varietyResting]);'
     );
-    /* the holds and the database's feeder opener still read the published list */
-    expect(fleet).toContain('beat.varietyOwedGames = varietyOwedGamesThisCycle(variety, {');
+    /* the holds and the database's feeder opener still read the published
+       list, cut since 2026-11-29 (Dan 16:12, 20261129225316) to the starts
+       the cap admits: HorseVarietyFirst.varietyPlanAdmittedOnly */
+    expect(fleet).toContain('beat.varietyOwedGames = varietyOwedGamesThisCycle(admittedVariety, {');
     expect(fleet).toContain('variety_owed_games: beat.varietyOwedGames,');
   });
 });

@@ -318,17 +318,26 @@ describe('nothing is held in a cycle that cannot make the owed start', () => {
     const fleet = source('./HorseFleetManager.ts');
     const clear = fleet.indexOf('clearVarietyHolds();');
     const read = fleet.indexOf('const hourlyAdmissions = await readHourlyCashAdmissions();');
-    const decide = fleet.indexOf('const varietyHeld = varietyHoldsThisCycle(variety, {');
+    const admitted = fleet.indexOf(
+      'const admittedVariety = varietyPlanAdmittedOnly(variety, (tableId) =>'
+    );
+    const decide = fleet.indexOf('const varietyHeld = varietyHoldsThisCycle(admittedVariety, {');
     const publish = fleet.indexOf('publishVarietyHolds(varietyHeld, horseIdSet, Date.now());');
     const claim = fleet.indexOf(': await this.claimOfferedSeats(');
     expect(clear).toBeGreaterThan(-1);
     expect(read).toBeGreaterThan(clear);
-    expect(decide).toBeGreaterThan(read);
+    expect(admitted).toBeGreaterThan(read);
+    expect(decide).toBeGreaterThan(admitted);
     expect(publish).toBeGreaterThan(decide);
     expect(claim).toBeGreaterThan(publish);
     expect(fleet.slice(decide, publish)).toContain('withheld: !!cycleWithheld,');
-    /* A full cap is not a reason to hold nothing (2026-11-24): the hold no
-       longer asks whether the cap admits an owed table this cycle. */
+    /* AN OWED START IS A START THE CAP ADMITS (Dan 2026-11-29 16:12, "GAMES
+       SHOULD BE CONSOLIDATED INTO SMALLER GAMES WITH MORE PLAYER IN EACH GAME,
+       RATHER THEN MORE GAME TYPES"; migration 20261129225316). This replaces
+       the 2026-11-24 pin that the hold must not ask the admission: the
+       database now admits a more played game's start at a full cap by rank,
+       so the hold asks exactly that, once, from the cycle's own read. */
+    expect(fleet.slice(admitted, decide)).toContain('hourlyAdmissions.has(tableId)');
     expect(fleet.slice(decide, publish)).not.toContain('hourlyAdmissions');
     /* No publication anywhere else, and none of the raw plan. */
     expect(fleet.split('publishVarietyHolds(').length - 1).toBe(1);

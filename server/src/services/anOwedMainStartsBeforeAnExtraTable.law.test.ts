@@ -135,8 +135,12 @@ describe('an owed Main 1 starts before an extra table, at a full cap too', () =>
 
   it('the fleet carries the owed games on its heartbeat from the same decision as the hold', () => {
     const fleet = read('./HorseFleetManager.ts');
-    const decide = fleet.indexOf('const varietyHeld = varietyHoldsThisCycle(variety, {');
-    const owed = fleet.indexOf('beat.varietyOwedGames = varietyOwedGamesThisCycle(variety, {');
+    /* Since 2026-11-29 (Dan 16:12, 20261129225316) both read the plan cut to
+       the starts the cap admits: HorseVarietyFirst.varietyPlanAdmittedOnly. */
+    const decide = fleet.indexOf('const varietyHeld = varietyHoldsThisCycle(admittedVariety, {');
+    const owed = fleet.indexOf(
+      'beat.varietyOwedGames = varietyOwedGamesThisCycle(admittedVariety, {'
+    );
     const publish = fleet.indexOf('publishVarietyHolds(varietyHeld, horseIdSet, Date.now());');
     const claim = fleet.indexOf(': await this.claimOfferedSeats(');
     expect(decide).toBeGreaterThan(-1);
