@@ -139,6 +139,8 @@ export const HORSE_REFERENCE_DECISION_SOURCE_REASONS: Readonly<Record<string, st
       'the generated pot-type river cells read by HorseOmahaRiverPotPrior.ts (people-only export, same fit as HorseOmahaFacingBetPeoplePrior.data.ts)',
     'src/engine/HorseOmahaRiverFrequencyPrior.ts':
       "the default-off river frequency prior (lead-9 lane RFQ 2026-11-27, omahaRiverBetPriorReadsHisFrequency): inside omahaFacingBetEv in PLO4/PLO5 cash, heads-up, a river bet in a single-raised or limped pot: the bettor's own public river first-bet frequency, shrunk to people's measured rate, sets the prior mean of his shown-bet record; fold to call only; public actions only",
+    'src/engine/HorseOmahaRiverLineFrequencyPrior.ts':
+      "the default-off checked-turn river line prior (PLO-OWNER lead-11 lane LINEREC 2026-11-29, omahaRiverCheckedTurnBetReadsHisLineFrequency): inside omahaFacingBetEv in PLO4/PLO5 cash, heads-up, a river bet after a checked-through turn in a single-raised or limped pot: the bettor's own public record on that line, where its lower bound differs from people's, sets the prior mean of his shown-bet record (extra frequency read as value first); fold to call only; public actions only",
     'src/engine/HorseOmahaMultiwayPeopleField.ts':
       'the default-off people-measured multiway field (PLO-OWNER lead-7 2026-11-27, omahaMultiwayFieldIsPeopleMeasured): inside omahaFacingBetEv in PLO4/PLO5 cash, a multiway turn or river call priced with callers at the people-measured caller width and players behind at the people multiway continue rate, each anchored to equilibrium',
     'src/engine/HorseOmahaTurnLinePeoplePrior.ts':

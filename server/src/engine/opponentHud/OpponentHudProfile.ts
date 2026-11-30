@@ -370,10 +370,13 @@ function registry(): string[] {
 /** Every statistic the profile keeps; a new one must be added here AND covered by OpponentHudProfile.test.ts
  *  (the registry law enumerates this list against the tests' coverage table). */
 export const HUD_STATS: readonly string[] = Object.freeze(registry());
-/** The context statistics (MATHCORE-2 opponent layer, STAB-DEFENCE) whose RAW lifetime counts ride in the packet. */
+/** The context statistics (MATHCORE-2 opponent layer, STAB-DEFENCE) whose RAW lifetime counts ride in the packet.
+ *  t.probe / r.probe (lane LINEREC 2026-11-29): his first wager on an unopened street after the previous street
+ *  checked through, the line record omahaRiverCheckedTurnBetReadsHisLineFrequency reads (counted since every
+ *  profile's first hand; only its raw lifetime count is shipped, nothing about the statistic changes). */
 export const HUD_CONTEXT_STATS: readonly string[] = Object.freeze(
   HUD_STATS.filter((s) =>
-    /^[ftr]\.(fb|stab|stabsz|lead)\.|^vs\.|^[ftr]\.(fBet|fRaise|rBet|rRaise)$/.test(s)
+    /^[ftr]\.(fb|stab|stabsz|lead)\.|^vs\.|^[ftr]\.(fBet|fRaise|rBet|rRaise|probe)$/.test(s)
   )
 );
 const STAT_SET = new Set(HUD_STATS);

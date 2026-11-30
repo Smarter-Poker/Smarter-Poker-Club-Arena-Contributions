@@ -38,6 +38,7 @@ import { OMAHA_FACING_BET_PEOPLE_PRIOR_DATA } from './HorseOmahaFacingBetPeopleP
 import { omahaBetSizeBucket } from './HorseOmahaFacingBetEv.js';
 import { omahaEquilibriumAnchor } from './HorseOmahaEquilibriumAnchor.js';
 import { omahaRiverFrequencyPrior } from './HorseOmahaRiverFrequencyPrior.js';
+import { omahaRiverLinePrior } from './HorseOmahaRiverLineFrequencyPrior.js';
 import {
   omahaPeoplePriorHiddenCell,
   omahaPeoplePriorHiddenFraction,
@@ -76,6 +77,10 @@ export interface OmahaPeoplePriorInput {
   /** omahaRiverBetPriorReadsHisFrequency (river bet only): his public heads-up unopened river first-bet record; the
    *  non-value share it implies replaces people's as the prior mean of his shown record (absent / null: unchanged) */
   frequency?: { bets: number; opps: number } | null;
+  /** omahaRiverCheckedTurnBetReadsHisLineFrequency (river bet after a checked-through turn only): his public record on
+   *  that line (HorseMind.omahaCheckedLineRecordOf); the non-value share it allows replaces people's as the prior mean
+   *  of his shown record. Read only when `frequency` is absent (the caller prices the two separately). */
+  lineFrequency?: { bets: number; opps: number } | null;
 }
 export interface OmahaPeoplePriorShare {
   /** the non-value share priced */
@@ -260,7 +265,12 @@ export function omahaPeoplePriorShare(input: OmahaPeoplePriorInput): OmahaPeople
     input.frequency && input.street === 'river' && !input.isRaise
       ? omahaRiverFrequencyPrior(input.frequency, pNT)
       : null;
-  const { ratio, shown } = omahaPeoplePriorRecordRatio(rec, pNT, freq ? freq.nonValue : undefined);
+  const line =
+    !freq && input.lineFrequency && input.street === 'river' && !input.isRaise
+      ? omahaRiverLinePrior(input.lineFrequency, pNT)
+      : null;
+  const priorMean = freq ? freq.nonValue : line ? line.nonValue : undefined;
+  const { ratio, shown } = omahaPeoplePriorRecordRatio(rec, pNT, priorMean);
   const share = clamp(prior * ratio);
   let regions: { core: number; middle: number; bottom: number } | null = null;
   if (base) {

@@ -1327,6 +1327,13 @@
       "prefixes": ["omaha_river_frequency_prior_"],
       "unlessOn": []
     },
+    "omahaRiverCheckedTurnBetReadsHisLineFrequency": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_river_line_frequency_"],
+      "unlessOn": []
+    },
     "omahaFacingBetFieldIsJoint": {
       "releaseDefault": "off",
       "source": "declared",

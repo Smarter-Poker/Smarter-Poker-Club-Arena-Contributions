@@ -1,0 +1,3 @@
+# server/src/engine/opponentHud/anOpponentHudShipsTheCheckedLineRecord.law.test.ts
+
+The decision packet carries each opponent's raw lifetime checked-line record (t.probe / r.probe: his first action on an unopened turn or river after the previous street checked through, and his first wagers among them) as context statistics; hudCheckedLineRecord returns it unshrunk (a hand whose turn was bet is no river opportunity; no packet, another family or no profile is no record), and the production lifetime provider hands the same counts to HorseMind.omahaCheckedLineRecordOf for PLO4/PLO5 turn and river only.

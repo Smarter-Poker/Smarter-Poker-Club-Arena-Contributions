@@ -561,6 +561,9 @@ export const OMAHA_OPTION_CLASSES: Readonly<Record<string, OmahaOptionRuling>> =
   omahaRiverBetPriorReadsHisFrequency: priced(
     "inside the people-measured heads-up river price, a river bet (never a raise) in a single-raised or limped pot: the bettor's own public heads-up river first-bet frequency, shrunk to people's rate by a measured 34 opportunities, sets the prior mean of his shown-bet record (value arrives at people's rate, so a frequency above people's is non-value); his shown bets still dominate as they grow; fold -> call only (default OFF; lead-9 lane RFQ 2026-11-27)"
   ),
+  omahaRiverCheckedTurnBetReadsHisLineFrequency: priced(
+    "inside the people-measured heads-up river price, a river bet (never a raise) in a single-raised or limped pot whose turn checked through: the bettor's own public record on that line (OPPONENT-HUD r.probe), where its two-standard-error lower bound differs from people's measured rate, sets the prior mean of his shown-bet record, his extra frequency read as value first up to every value hand he can hold; his shown bets still dominate as they grow; fold -> call only (default OFF; PLO-OWNER lead-11 lane LINEREC 2026-11-29)"
+  ),
   omahaFacingBetFieldIsJoint: priced(
     'a multiway turn or river call is priced with the bettor, the callers, the earlier all-ins and the players behind (at their measured continue rate) dealt on the same cards from measured ranges (default OFF; PLO-OWNER lead-6 2026-11-24)'
   ),

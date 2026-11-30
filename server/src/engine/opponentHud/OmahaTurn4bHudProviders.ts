@@ -20,6 +20,7 @@ import {
 import {
   decisionHudFamily,
   hudCbetRaiseRecord,
+  hudCheckedLineRecord,
   hudFirstWagerRecord,
   hudLifetimeCount,
 } from './OpponentHud.js';
@@ -27,6 +28,7 @@ import {
 export const omahaLifetimeStreetRecordHudProvider = omahaLifetimeProviderFromHud({
   hudFirstWagerRecord,
   hudLifetimeCount,
+  hudCheckedLineRecord,
 });
 
 export const omahaCbetRaiseHudProvider: OmahaCbetRaiseRecordProvider = {

@@ -1428,6 +1428,15 @@ export interface OmahaLifetimeStreetRecordProvider {
     street: 'turn' | 'river',
     players: 'hu' | 'mw'
   ): { stabs: number; sizeSum: number } | null;
+  /**
+   * his first actions on the street with no wager yet on it AND no wager on the previous street (opps) and the first
+   * wagers among them (bets); players and pot types pooled (OPPONENT-HUD's <t|r>.probe). Optional: absent = no record.
+   */
+  checkedLineWagerRecord?(
+    opponentId: string,
+    game: 'plo4' | 'plo5',
+    street: 'turn' | 'river'
+  ): { bets: number; opps: number } | null;
 }
 /** The in-memory provider (tests and benches; production gets OPPONENT-HUD's). Counts only. */
 export class OmahaLifetimeStreetRecordMemory implements OmahaLifetimeStreetRecordProvider {
@@ -1456,6 +1465,23 @@ export class OmahaLifetimeStreetRecordMemory implements OmahaLifetimeStreetRecor
   }
   private readonly folds = new Map<string, { folds: number; opps: number }>();
   private readonly sizes = new Map<string, { stabs: number; sizeSum: number }>();
+  private readonly lines = new Map<string, { bets: number; opps: number }>();
+  /** one opportunity of the checked-line record (the previous street checked through, this street unopened) */
+  noteCheckedLine(opponentId: string, game: string, street: string, madeFirstWager: boolean): void {
+    const key = `${opponentId}|${game}|${street}`;
+    const c = this.lines.get(key) ?? { bets: 0, opps: 0 };
+    c.opps += 1;
+    if (madeFirstWager) c.bets += 1;
+    this.lines.set(key, c);
+  }
+  checkedLineWagerRecord(
+    opponentId: string,
+    game: 'plo4' | 'plo5',
+    street: 'turn' | 'river'
+  ): { bets: number; opps: number } | null {
+    const c = this.lines.get(`${opponentId}|${game}|${street}`);
+    return c ? { bets: c.bets, opps: c.opps } : null;
+  }
   noteFirstWagerAnswer(
     opponentId: string,
     game: string,
@@ -3494,6 +3520,34 @@ export class HorseMind {
       return null;
     try {
       const r = provider.unopenedWagerRecord(userId, game, street, opponents <= 1 ? 'hu' : 'mw');
+      if (!r) return null;
+      const bets = Number(r.bets);
+      const opps = Number(r.opps);
+      if (!Number.isFinite(bets) || !Number.isFinite(opps) || !(opps > 0) || bets < 0) return null;
+      return { bets: Math.min(bets, opps), opps };
+    } catch {
+      return null;
+    }
+  }
+  /**
+   * CHECKED-LINE RECORD (omahaRiverCheckedTurnBetReadsHisLineFrequency): one opponent's lifetime public count of his
+   * first wagers on an unopened turn / river after the previous street checked through, and of his opportunities,
+   * from the provider above (players and pot types pooled). Counts, not a label: the consumer shrinks them. Null with
+   * no provider, no record, outside PLO4 / PLO5 turn and river, or on any provider error. Pure. One function for
+   * every opponent.
+   */
+  static omahaCheckedLineRecordOf(
+    userId: string,
+    variant: string,
+    street: string
+  ): { bets: number; opps: number } | null {
+    const provider = this.omahaLifetimeStreetRecords;
+    if (!provider?.checkedLineWagerRecord) return null;
+    const game = String(variant ?? '').toLowerCase();
+    if ((game !== 'plo4' && game !== 'plo5') || (street !== 'turn' && street !== 'river'))
+      return null;
+    try {
+      const r = provider.checkedLineWagerRecord(userId, game, street);
       if (!r) return null;
       const bets = Number(r.bets);
       const opps = Number(r.opps);

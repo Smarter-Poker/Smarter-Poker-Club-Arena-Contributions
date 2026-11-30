@@ -38,6 +38,12 @@ export interface OmahaLifetimeHudReads {
     alias: 'x.foldToBet.small' | 'x.foldToBet.big',
     ctx: { street: Street; players: Players }
   ): { n: number; hits: number };
+  /** the checked-line record (OpponentHud.hudCheckedLineRecord); optional: absent = no record */
+  hudCheckedLineRecord?(
+    opponentId: string,
+    family: Game,
+    street: Street
+  ): { bets: number; opps: number } | null;
 }
 
 const ok = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0;
@@ -65,6 +71,15 @@ export function omahaLifetimeProviderFromHud(
         );
         if (!c || !ok(c.n) || !ok(c.hits) || !(c.n > 0)) return null;
         return { folds: Math.min(c.hits, c.n), opps: c.n };
+      } catch {
+        return null;
+      }
+    },
+    checkedLineWagerRecord(opponentId, game, street) {
+      try {
+        const r = hud.hudCheckedLineRecord?.(opponentId, game, street);
+        if (!r || !ok(r.bets) || !ok(r.opps) || !(r.opps > 0)) return null;
+        return { bets: Math.min(r.bets, r.opps), opps: r.opps };
       } catch {
         return null;
       }

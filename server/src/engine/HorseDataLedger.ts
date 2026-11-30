@@ -1417,6 +1417,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaRiverCheckedTurnBetReadsHisLineFrequency',
+    "PLO-OWNER lead-11 lane LINEREC 2026-11-29 (plo-lead7-01TLQer8/l11-linerec/BUILD.md). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. inside omahaFacingBetPriorIsPeopleMeasured's heads-up river price, a river bet (never a raise) in a single-raised or limped pot whose turn checked through: the bettor's own public record on that line (OPPONENT-HUD r.probe: his first river wagers after a checked turn per opportunity), shrunk to people's measured rate, where its two-standard-error lower bound is above people's, mapped to the heads-up line by odds ratio, read as value first up to every value hand he can hold (people-measured), sets the prior mean of his shown-bet record (HorseOmahaRiverLineFrequencyPrior); only a fold becomes a call. Public actions of the bettor and people-only measurements; no identity input.",
+    'V94'
+  ),
+  flag(
     'omahaFacingBetFieldIsJoint',
     "PLO-OWNER lead-6 2026-11-24 (plo-overfold/PLO-OVERFOLD-ROOT-CAUSE.md section 4; multiway/MULTIWAY-AUDIT-AND-PLAN.md section 5). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. a multiway turn or river call is priced with the bettor, the callers, the earlier all-ins and the players behind (at their measured continue rate) dealt on the same cards from measured ranges (default OFF; PLO-OWNER lead-6 2026-11-24). HorseOmahaFacingBetPriced, HorseOmahaPricedJointSample.ts",
     'V94'
@@ -6596,6 +6601,18 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   receipt(
+    'omaha_river_line_frequency_read',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaFacingBetEv)',
+    "the heads-up river bettor's own record on the checked-turn line was read for the price: a river bet after a checked-through turn in a single-raised or limped pot (omahaRiverCheckedTurnBetReadsHisLineFrequency)",
+    'V94'
+  ),
+  receipt(
+    'omaha_river_line_frequency_called',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaFacingBetEv)',
+    'the price with his checked-turn river line record turned the river fold into a call (omahaRiverCheckedTurnBetReadsHisLineFrequency)',
+    'V94'
+  ),
+  receipt(
     'omaha_mw_people_field_priced',
     'HorseLogic omahaFacingBetEvRule (HorseOmahaMultiwayPeopleField)',
     'the facing-bet verdict priced a multiway turn or river call on the people-measured caller width and multiway continue rate (omahaMultiwayFieldIsPeopleMeasured)',
@@ -11552,6 +11569,8 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaRiverBetPriorIsPotTypeSplit: { prefixes: ['omaha_river_pot_prior_'] },
   // the river frequency prior names its own receipts in its description; declared by prefix
   omahaRiverBetPriorReadsHisFrequency: { prefixes: ['omaha_river_frequency_prior_'] },
+  // the checked-turn river line prior names its own receipts in its description; declared by prefix
+  omahaRiverCheckedTurnBetReadsHisLineFrequency: { prefixes: ['omaha_river_line_frequency_'] },
   omahaFlopPressureCapIsPriced: { prefixes: ['omaha_flop_pressure_cap_priced'] },
   // the people-priced bare-overpair continuation names its own receipts in their descriptions; declared by prefix
   omahaBareOverpairContinuationIsPeoplePriced: { prefixes: ['omaha_bare_overpair_people_priced'] },

@@ -65,8 +65,9 @@ const CASH: LeagueGameContext = { gameMode: 'cash', format: 'cash', ante: 0 };
 
 type Street = 'turn' | 'river';
 type Players = 'hu' | 'mw';
-/** street, players, 'small' | 'big' | 'U' (unopened action), 1 = fold (answer) or first wager (unopened) */
-type RecEv = [Street, Players, 'small' | 'big' | 'U', 0 | 1];
+/** street, players, 'small' | 'big' | 'U' (unopened action) | 'L' (unopened action, the previous street checked
+ *  through: the checked-line record), 1 = fold (answer) or first wager (unopened) */
+type RecEv = [Street, Players, 'small' | 'big' | 'U' | 'L', 0 | 1];
 
 /** One simulated world: its own Horse memory, bet-read store, public street record and scripted-seat state. */
 export class GradeWorld {
@@ -79,6 +80,8 @@ export class GradeWorld {
   state: Record<string, unknown> = {};
   learnBetRead = true;
   private acts: Array<Record<string, unknown>> = [];
+  /** the streets of the hand in flight that saw a wager (the checked-line record's previous-street test) */
+  private wagered = new Set<string>();
   private pending: Array<[string, RecEv]> = [];
   private street: {
     stage: HandStage;
@@ -118,6 +121,19 @@ export class GradeWorld {
         return opps > 0 ? { bets, opps } : null;
       },
       stabSizeRecord: () => null,
+      // the checked-line record (OPPONENT-HUD r.probe / t.probe: players pooled)
+      checkedLineWagerRecord(userId: string, _game: string, street: string) {
+        const l = rec.get(userId);
+        if (!l) return null;
+        let opps = 0;
+        let bets = 0;
+        for (const e of l)
+          if (e[0] === street && e[2] === 'L') {
+            opps++;
+            bets += e[3];
+          }
+        return opps > 0 ? { bets, opps } : null;
+      },
       firstWagerFoldRecord(
         userId: string,
         _game: string,
@@ -151,6 +167,10 @@ export class GradeWorld {
           origin: isHuman(e.seatIdx) ? 'player' : 'horse_policy',
           publicNode: { pot: e.pot, toCall: e.toCall },
         });
+        const wagerNow = e.action === 'bet' || e.action === 'raise' || e.action === 'all_in';
+        const prevStage = e.stage === 'river' ? 'turn' : e.stage === 'turn' ? 'flop' : null;
+        const prevChecked = prevStage !== null && !this.wagered.has(prevStage);
+        if (wagerNow) this.wagered.add(e.stage);
         if (e.stage !== 'turn' && e.stage !== 'river') return;
         if (!this.street || this.street.stage !== e.stage)
           this.street = { stage: e.stage, bet: null, answered: new Set() };
@@ -158,8 +178,11 @@ export class GradeWorld {
         const players: Players = e.liveBefore <= 2 ? 'hu' : 'mw';
         const wager = e.action === 'bet' || e.action === 'raise' || e.action === 'all_in';
         if (!s.bet) {
-          if (e.action === 'check' || wager)
+          if (e.action === 'check' || wager) {
             this.pending.push([uid(e.seatIdx), [e.stage, players, 'U', wager ? 1 : 0]]);
+            if (prevChecked)
+              this.pending.push([uid(e.seatIdx), [e.stage, players, 'L', wager ? 1 : 0]]);
+          }
           if (wager)
             s.bet = {
               seat: e.seatIdx,
@@ -183,6 +206,7 @@ export class GradeWorld {
         }
         this.pending = [];
         this.street = null;
+        this.wagered = new Set();
         const acts = this.acts;
         this.acts = [];
         const holdem = variant === 'nlh';

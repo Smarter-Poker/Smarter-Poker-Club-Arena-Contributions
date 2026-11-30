@@ -421,6 +421,26 @@ export function hudLifetimeCountOf(
   }
 }
 /**
+ * THE CHECKED-LINE RECORD (lane LINEREC 2026-11-29; omahaRiverCheckedTurnBetReadsHisLineFrequency): his first
+ * action on the turn or river with no wager yet on it AND no wager on the previous street (opps), and the first
+ * wagers among them (bets): the profile's <t|r>.probe statistic, raw and undecayed, players and pot types pooled.
+ * Null when the decision's packet holds no profile of him or no such opportunity (the consumer then prices people).
+ */
+export function hudCheckedLineRecord(
+  opponentId: string,
+  family: HudFamily,
+  street: 'turn' | 'river'
+): { bets: number; opps: number } | null {
+  try {
+    const pk = installed && installed.family === family ? installed : null;
+    const c = pk?.opp[opponentId]?.lc?.[`${street === 'turn' ? 't' : 'r'}.probe`];
+    if (!c || !(c[0] > 0)) return null;
+    return { bets: Math.min(c[0], c[1]), opps: c[0] };
+  } catch {
+    return null;
+  }
+}
+/**
  * STAB-DEFENCE's record (inbox 02:33Z): his first wagers on unopened postflop action / opportunities on one street,
  * raw and undecayed, split after an opponent checked to him (stab) vs first to act (lead), by players live at his
  * action ('hu' = one opponent). Null when the decision's packet holds no profile of him (the consumer then prices the
