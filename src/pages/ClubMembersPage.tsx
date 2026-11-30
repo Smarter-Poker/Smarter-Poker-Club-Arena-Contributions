@@ -1136,7 +1136,14 @@ export default function ClubMembersPage() {
       markRealtimeFeed('wallet', status);
       const recovered = walletChannelDegradedRef.current;
       walletChannelDegradedRef.current = false;
-      if (recovered) wallets.refresh();
+      /* A RECONNECT WAITS FOR THE 180-SECOND FLOOR (Dan 2026-10-25, "ONCE
+         EVERY 180 SECONDS IS FINE, NOTHING SOONER"; seen again 2026-11-29).
+         Every tab return revives the realtime socket, every channel reports
+         an error, and this used to re-read the wallet of every loaded player
+         one call each the moment it rejoined: 80 member reads in one second,
+         measured live. The structural refresh re-reads the same window,
+         wallets included, in one page read and on the floor. */
+      if (recovered) scheduleStructuralRefresh();
     },
   });
   useMasterBusSubscriptions(['BALANCE_UPDATED'], (value) => {

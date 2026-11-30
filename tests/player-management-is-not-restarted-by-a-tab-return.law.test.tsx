@@ -151,4 +151,16 @@ describe('Player Management is not restarted by a tab return', () => {
       expect(file.indexOf(`${restart}((value) => value + 1)`)).toBeGreaterThan(guard);
     }
   });
+
+  it('a wallet channel rejoin waits for the 180-second floor, never one read per player', () => {
+    // A tab return revives the realtime socket and every channel rejoins. The
+    // wallet rejoin used to read all 80 loaded wallets at once (measured live
+    // 2026-11-29). Behaviour: playerCommandWalletUpdates.test.tsx.
+    const page = source('src/pages/ClubMembersPage.tsx');
+    const start = page.indexOf('channelName: resolvedClubId ? `club-roster-wallet:');
+    const block = page.slice(start, page.indexOf('useMasterBusSubscriptions', start));
+    expect(start).toBeGreaterThan(-1);
+    expect(block).toMatch(/if \(recovered\) scheduleStructuralRefresh\(\);/);
+    expect(block).not.toMatch(/wallets\.refresh\(\);/);
+  });
 });
