@@ -532,29 +532,67 @@ PY_DB_CONNS
 # 60 more. The check only repairs: the witness still runs, and only when the
 # witness then fails too does the trial end with the cause
 # "rig_auth_unavailable", which names the rig and never the build.
-rig_auth_answers() {
+# THE QUESTION WAS WRONG ONCE (2026-11-29, run 46320824674). The first version
+# listed users and required 200. On the Backup host that list did not come back
+# 200 while the auth service was healthy: the check said "does not answer"
+# twice, restarted the dependents twice for nothing, and the witness then signed
+# in normally and the build certified. So the question is now the one the
+# witness itself depends on, a lookup of one user by id, and the answer is read
+# in three ways, never two:
+#   answers  any status below 500 (404 for an id that does not exist is a
+#            healthy auth service reading its database)
+#   silent   a 5xx: the service is reachable and cannot serve (what 2026-11-29's
+#            dead connections returned). Only this repairs, and only this can
+#            name the rig.
+#   unknown  no response at all, or the engine has no key to ask with. Nothing
+#            is restarted and nothing is concluded; the witness decides.
+rig_auth_status() {
   docker exec "$CONTAINER" node -e '
     const base = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!base || !key) process.exit(2);
-    fetch(base + "/auth/v1/admin/users?page=1&per_page=1", {
+    if (!base || !key) { console.log("unknown:no-key"); process.exit(0); }
+    fetch(base + "/auth/v1/admin/users/00000000-0000-0000-0000-000000000000", {
       headers: { apikey: key, authorization: "Bearer " + key },
       signal: AbortSignal.timeout(5000),
-    }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1));
-  ' >/dev/null 2>&1
+    }).then(
+      (r) => console.log(r.status < 500 ? "answers:" + r.status : "silent:" + r.status),
+      (e) => console.log("unknown:" + String((e && e.name) || "error"))
+    );
+  ' 2>/dev/null || echo "unknown:exec"
 }
+# Prints the last reading. Returns 0 as soon as the service answers, 1 when it
+# is still silent at the end, 2 when the last reading is unknown.
 wait_rig_auth() {  # seconds
-  local end=$((SECONDS + $1))
-  until rig_auth_answers; do
-    (( SECONDS < end )) || return 1
+  local end=$((SECONDS + $1)) reading
+  while :; do
+    reading=$(rig_auth_status | tail -n 1)
+    case "$reading" in
+      answers:*) echo "$reading"; return 0 ;;
+      silent:*) ;;
+      *) echo "${reading:-unknown:empty}"; return 2 ;;
+    esac
+    (( SECONDS < end )) || { echo "$reading"; return 1; }
     sleep 2
   done
 }
+# 0: answers. 1: silent after one repair (a rig fault). 2: unknown (no conclusion).
 ensure_rig_auth() {
-  wait_rig_auth "${RIG_AUTH_FIRST_WAIT:-30}" && return 0
-  log "rig: the copy's auth service does not answer; restarting the database's dependents once"
+  local reading rc=0
+  reading=$(wait_rig_auth "${RIG_AUTH_FIRST_WAIT:-30}") || rc=$?
+  [ "$rc" != 0 ] || return 0
+  if [ "$rc" = 2 ]; then
+    log "rig: the sign-in self-check could not be asked ($reading); nothing restarted, the witness decides"
+    return 2
+  fi
+  log "rig: the copy's auth service cannot serve ($reading); restarting the database's dependents once"
   restart_db_dependents || log "rig: a database dependent did not restart"
-  wait_rig_auth "${RIG_AUTH_SECOND_WAIT:-60}" && { log "rig: the auth service answers after the restart"; return 0; }
-  log "rig: the auth service still does not answer; this is a fault of the Backup rig, not of the build"
+  rc=0
+  reading=$(wait_rig_auth "${RIG_AUTH_SECOND_WAIT:-60}") || rc=$?
+  if [ "$rc" = 0 ]; then log "rig: the auth service answers after the restart ($reading)"; return 0; fi
+  if [ "$rc" = 2 ]; then
+    log "rig: after the restart the self-check could not be asked ($reading); the witness decides"
+    return 2
+  fi
+  log "rig: the auth service still cannot serve ($reading); this is a fault of the Backup rig, not of the build"
   return 1
 }
 
@@ -712,8 +750,9 @@ trial_swap() {
   if [ -n "${witness_dir:-}" ]; then
     # The self-check repairs; it never refuses by itself. If its own question is
     # ever wrong, the witness below still decides exactly as it did before.
-    local rig_auth=answers
-    ensure_rig_auth || rig_auth=silent
+    local rig_auth=answers rig_rc=0
+    ensure_rig_auth || rig_rc=$?
+    [ "$rig_rc" != 1 ] || rig_auth=silent
     start_player_witness "$from" "$to" || {
       if [ "$rig_auth" = silent ]; then trial_verdict swap fail ',"reason":"rig_auth_unavailable"'
       else trial_verdict swap fail ',"reason":"player_session_unavailable"'; fi

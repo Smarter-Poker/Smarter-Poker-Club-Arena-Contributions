@@ -1537,7 +1537,8 @@ ${c.timesync}TS_EOF
 // 2026-11-29: the rig broke its own auth service and refused two healthy builds
 // as "player_session_unavailable". A fault of the rig is not a verdict on a build.
 describe('the Backup rig proves its own sign-in before it judges a build', () => {
-  const rig = (answersAfter: string) => `
+  // mode: what the auth service says before a restart / after a restart.
+  const rig = (before: string, after: string) => `
       source "${root('server/standby/standby-trials.sh')}"
       log() { echo "$*" >> "$STATE_DIR/log"; }
       sleep() { :; }
@@ -1547,11 +1548,9 @@ describe('the Backup rig proves its own sign-in before it judges a build', () =>
         case "$1" in
           exec)
             echo "ask" >> "$STATE_DIR/ops"
-            case "${answersAfter}" in
-              always) return 0 ;;
-              restart) grep -q '^restart:' "$STATE_DIR/ops" ;;
-              never) return 1 ;;
-            esac ;;
+            if grep -q '^restart:' "$STATE_DIR/ops"; then reading='${after}'; else reading='${before}'; fi
+            [ "$reading" = exec-fails ] && return 1
+            echo "$reading" ;;
           ps) printf '%s\\n' supabase_db_standby club-arena-engine-standby supabase_kong_standby supabase_auth_standby ;;
           restart) echo "restart:$2" >> "$STATE_DIR/ops" ;;
         esac
@@ -1561,33 +1560,58 @@ describe('the Backup rig proves its own sign-in before it judges a build', () =>
       cat "$STATE_DIR/log" 2>/dev/null || true
     `;
 
-  it('asks once and touches nothing when the auth service answers', () => {
-    const result = standbyShell(rig('always'));
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain('rc=0 restarts=0 asks=1');
-  });
+  it.each(['answers:200', 'answers:404', 'answers:401'])(
+    'asks once and touches nothing when the auth service answers (%s)',
+    (reading) => {
+      const result = standbyShell(rig(reading, reading));
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('rc=0 restarts=0 asks=1');
+    }
+  );
 
-  it('repairs the rig once, by restarting the database dependents, and then proceeds', () => {
-    const result = standbyShell(rig('restart'));
+  it('repairs once on a 5xx, by restarting the database dependents, and then proceeds', () => {
+    const result = standbyShell(rig('silent:500', 'answers:404'));
     expect(result.status, result.stderr).toBe(0);
     // kong and auth, never the database or the engine.
     expect(result.stdout).toContain('rc=0 restarts=2');
-    expect(result.stdout).toContain('the auth service answers after the restart');
+    expect(result.stdout).toContain('cannot serve (silent:500)');
+    expect(result.stdout).toContain('the auth service answers after the restart (answers:404)');
   });
 
-  it('names the rig, not the build, when it cannot be repaired, after exactly one repair', () => {
-    const result = standbyShell(rig('never'));
+  it('names the rig, not the build, only when a 5xx survives exactly one repair', () => {
+    const result = standbyShell(rig('silent:500', 'silent:503'));
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('rc=1 restarts=2');
+    expect(result.stdout).toContain('still cannot serve (silent:503)');
     expect(result.stdout).toContain('a fault of the Backup rig, not of the build');
   });
 
-  it('runs before the witness in trial_swap, never refuses by itself, and has its own cause', () => {
+  // Run 46320824674: the first question was wrong, said "does not answer" on a
+  // healthy host, and restarted the dependents twice for nothing.
+  it.each(['unknown:no-key', 'unknown:TimeoutError', 'exec-fails', 'garbage'])(
+    'restarts nothing and concludes nothing when the question could not be asked (%s)',
+    (reading) => {
+      const result = standbyShell(rig(reading, reading));
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('rc=2 restarts=0 asks=1');
+      expect(result.stdout).toContain('nothing restarted, the witness decides');
+      expect(result.stdout).not.toContain('a fault of the Backup rig');
+    }
+  );
+
+  it('an unknown reading after the repair does not name the rig either', () => {
+    const result = standbyShell(rig('silent:500', 'unknown:TimeoutError'));
+    expect(result.stdout).toContain('rc=2 restarts=2');
+    expect(result.stdout).not.toContain('a fault of the Backup rig');
+  });
+
+  it('runs before the witness in trial_swap, never refuses by itself, and only a surviving 5xx names the rig', () => {
     const trials = readFileSync(root('server/standby/standby-trials.sh'), 'utf8');
-    const check = trials.indexOf('ensure_rig_auth || rig_auth=silent');
+    const check = trials.indexOf('ensure_rig_auth || rig_rc=$?');
     const witness = trials.indexOf('start_player_witness "$from" "$to" || {');
     expect(check).toBeGreaterThan(0);
     expect(witness).toBeGreaterThan(check);
+    expect(trials).toContain('[ "$rig_rc" != 1 ] || rig_auth=silent');
     const refusal = trials.slice(witness, trials.indexOf('return 1', witness));
     expect(refusal).toContain(
       `if [ "$rig_auth" = silent ]; then trial_verdict swap fail ',"reason":"rig_auth_unavailable"'`
@@ -1597,8 +1621,10 @@ describe('the Backup rig proves its own sign-in before it judges a build', () =>
     );
     // The self-check alone ends no trial.
     expect(trials).not.toMatch(/ensure_rig_auth \|\| \{[^}]*return 1/);
-    // The question reads the auth service's database: a health ping would not have seen 2026-11-29.
-    expect(trials).toContain('/auth/v1/admin/users?page=1&per_page=1');
+    // The question is the witness's own dependency (one user by id), and any answer below 500 is an answer.
+    expect(trials).toContain('/auth/v1/admin/users/00000000-0000-0000-0000-000000000000');
+    expect(trials).toContain('r.status < 500 ? "answers:"');
+    expect(trials).not.toContain('per_page=1');
   });
 });
 
