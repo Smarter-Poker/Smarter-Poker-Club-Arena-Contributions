@@ -56,12 +56,13 @@ export const LONE_TABLE_MINUTES = 10;
 export const OPENING_FEEDER_GRACE_MINUTES = 3;
 
 /**
- * A GAME IS NOT BROKEN RIGHT AWAY AFTER A HUMAN LEAVES (Dan 2026-11-11:
- * "20-30 MINUTE MINIMUM TIME TO BREAK A GAME"). A lone horse at a table a
- * playing human left inside the table's human-departure dwell stays seated,
- * so the game is still there to rejoin and the fleet has time to refill it.
- * The default is the top of the owner's window; callers pass the table's own
- * deterministic 20-30 minute dwell (HorseUnionCashPlan).
+ * A GAME IS NOT BROKEN RIGHT AWAY AFTER A HUMAN LEAVES (Dan 2026-11-11, and
+ * 2026-11-29: "NOT A FLAT, A MINIMUM... IT SHOULD VARY FROM 30 MINUTES TO AN
+ * HOUR"). A lone horse at a table a playing human left inside the table's
+ * human-departure dwell stays seated, so the game is still there to rejoin
+ * and the fleet has time to refill it. Callers pass the table's own
+ * deterministic 30-60 minute dwell (HorseUnionCashPlan); the default is the
+ * owner's minimum, never less.
  */
 export const HUMAN_DEPARTURE_DEFAULT_DWELL_MINUTES = 30;
 
@@ -126,7 +127,7 @@ export interface LoneStandSituation {
   minutesSinceLastHand: number | null;
   /** Minutes since a playing human was last seen here; null when never seen. */
   minutesSinceHumanLeft?: number | null;
-  /** This table's human-departure dwell in minutes (20-30); default 30. */
+  /** This table's human-departure dwell in minutes (30-60); default 30. */
   humanLeftDwellMinutes?: number;
 }
 

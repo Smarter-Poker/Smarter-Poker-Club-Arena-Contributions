@@ -3391,6 +3391,10 @@ export class HorseFleetManager {
           seatedAt: (tableId) => (seatsByTable.get(tableId) ?? []).length,
           personSeatedAt: (tableId) =>
             (seatsByTable.get(tableId) ?? []).some((x) => !horseIdSet.has(x.user_id)),
+          personLeftWithinDwellAt: (tableId) => {
+            const row = tables.find((t) => t.id === tableId);
+            return row !== undefined && withinHumanDepartureDwellFor(row, Date.now());
+          },
           personWaitingGames,
           neverHeldGames: new Set([...LIGHTNING_HORSE_SEEDED, ...cashPlanLightningGames]),
           owedGames: drainOwed,
@@ -4093,7 +4097,7 @@ export class HorseFleetManager {
              reads as human: the sparse quarter, and a human's rescue. */
           const humanNeedsRescue = humanAtTable && currentCount < 4;
           /* A TABLE IN ITS POST-HUMAN DWELL IS FILLED FROM THE NEXT STAKE TOO
-             (owner 2026-11-12). Inside the 20-30 minute dwell after the last
+             (owner 2026-11-12). Inside the 30-60 minute dwell after the last
              human left, a short table (under four) waives only the horse's
              PREFERRED-stake tag, exactly as a person short at the table does,
              so on-duty horses who usually play a neighbouring stake keep the

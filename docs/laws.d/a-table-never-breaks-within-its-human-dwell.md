@@ -1,0 +1,3 @@
+# server/src/services/aTableNeverBreaksWithinItsHumanDwell.law.test.ts
+
+Dan 2026-11-29: a table never breaks within 30 minutes of its last human leaving, and each table's wait varies from 30 minutes to an hour ("NOT A FLAT, A MINIMUM... IT SHOULD VARY FROM 30 MINUTES TO AN HOUR"). The engine's humanDepartureDwellMinutes and the database's fn_cash_human_departure_dwell compute the same per-table wait; the hourly cap census counts a table inside its wait as a human table, fn_cash_hourly_table_close refuses it by name, and the engine's variety drain never releases it. Native proof: scripts/ci/test-a-table-keeps-its-last-human-postgres.py.

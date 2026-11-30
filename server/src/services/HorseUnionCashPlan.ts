@@ -232,17 +232,23 @@ export function playingHumansAtCashTable(
   ).length;
 }
 
-/** A GAME DOES NOT BREAK RIGHT AWAY AFTER A HUMAN LEAVES (Dan 2026-11-11:
- * "GAMES SHOULD NEVER BREAK RIGHT AWAY AFTER A HUMAN LEAVES... 20-30 MINUTE
- * MINIMUM TIME TO BREAK A GAME"). The plan remembers, per table, when it last
- * saw a playing human; for that table's own 20-30 minute dwell after the last
- * one leaves, the higher-stakes human exception stays granted, so the horses
- * play on and the fleet keeps seating instead of the table emptying on the
- * cycle after a departure. Deterministic per table so the floor does not
- * break every game on one clock. The memory is in-process: a restart forgets
- * it, which only shortens the dwell across a deploy, never play itself. */
-export const HUMAN_DEPARTURE_DWELL_MIN_MINUTES = 20;
-export const HUMAN_DEPARTURE_DWELL_MAX_MINUTES = 30;
+/** A GAME DOES NOT BREAK RIGHT AWAY AFTER A HUMAN LEAVES. Dan 2026-11-11:
+ * "GAMES SHOULD NEVER BREAK RIGHT AWAY AFTER A HUMAN LEAVES"; Dan 2026-11-29,
+ * after the hourly cap closed PLO5 1/2 Madness one hand after WooWoo busted:
+ * "30 MINUTES IS FINE AND WHAT IT SHOULD BE, NEVER BEFORE THAT" and "NOT A
+ * FLAT, A MINIMUM... IT SHOULD VARY FROM 30 MINUTES TO AN HOUR". The plan
+ * remembers, per table, when it last saw a playing human; for that table's
+ * own 30-60 minute dwell after the last one leaves, the higher-stakes human
+ * exception stays granted, so the horses play on and the fleet keeps seating
+ * instead of the table emptying on the cycle after a departure. Deterministic
+ * per table so the floor does not break every game on one clock. The
+ * database's hourly cap reads the same wait from
+ * public.fn_cash_human_departure_dwell(table) (20261129220330), the same
+ * arithmetic; a-table-never-breaks-within-thirty-minutes-of-its-last-human
+ * .law.test.ts holds the two together. The table row's last_human_seen_at
+ * carries the moment across a restart. */
+export const HUMAN_DEPARTURE_DWELL_MIN_MINUTES = 30;
+export const HUMAN_DEPARTURE_DWELL_MAX_MINUTES = 60;
 const lastPlayingHumanSeenMs = new Map<string, number>();
 
 export function humanDepartureDwellMinutes(tableId: string): number {
@@ -361,8 +367,8 @@ export function horseUnionCashTableAllowed(
   const higherStakes = Number(table.small_blind) > 0.5 || Number(table.big_blind) > 1;
   if (higherStakes && Number.isFinite(playingHumans) && playingHumans > 0) return true;
   // The human exception outlives the last playing human by this table's own
-  // 20-30 minute dwell (Dan 2026-11-11): a game never breaks right away
-  // after a human leaves.
+  // 30-60 minute dwell (Dan 2026-11-29): a game never breaks within 30
+  // minutes of a human leaving.
   if (higherStakes && withinHumanDepartureDwellFor(table, nowMs)) return true;
   const gameId = String(table.cluster_id ?? '');
   const game = games.get(gameId);

@@ -431,6 +431,14 @@ export interface VarietyDrainInput<T extends DrainTable> {
   seatedAt: (tableId: string) => number;
   /** Is a person (not a Horse) seated at this table? */
   personSeatedAt: (tableId: string) => boolean;
+  /**
+   * Did a person leave this table inside its own 30-60 minute dwell
+   * (HorseUnionCashPlan.withinHumanDepartureDwellFor)? Such a table is never
+   * released, exactly like a table with a person seated: Dan 2026-11-29, "30
+   * MINUTES IS FINE AND WHAT IT SHOULD BE, NEVER BEFORE THAT" and "IT SHOULD
+   * VARY FROM 30 MINUTES TO AN HOUR". Absent means no person left recently.
+   */
+  personLeftWithinDwellAt?: (tableId: string) => boolean;
   /** Games with a person on their waiting list. */
   personWaitingGames: ReadonlySet<string>;
   /** Lightning games: never drained (their pool runs its own rings). */
@@ -592,6 +600,11 @@ export function varietyDrainDecision<T extends DrainTable>(
     if (!top || top === lowestMain || (top.role === 'main' && Number(top.main_index) === 1))
       continue;
     if (input.personSeatedAt(String(top.id))) continue;
+    /* A TABLE NEVER BREAKS WITHIN 30-60 MINUTES OF ITS LAST HUMAN (Dan
+       2026-11-29): a table a person just left is not released, and one
+       already being released stops being released the moment a person sits
+       and leaves it. */
+    if (input.personLeftWithinDwellAt?.(String(top.id)) === true) continue;
     /* The game keeps playing: another of its tables is occupied. */
     if (!live.some((t) => t !== top && seated(t) > 0)) continue;
     /* A RELEASED TABLE STAYS RELEASED (2026-11-26). The table already being

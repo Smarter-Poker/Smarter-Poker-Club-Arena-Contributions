@@ -135,13 +135,13 @@ describe('THE STAND RULE: a lone horse leaves a dead table', () => {
     expect(loneStandVerdict(lone({ minutesSinceLastHand: 4 }))).toBe('hand_dealt_recently');
   });
 
-  it('a human left inside the 20-30 minute dwell -> stays (Dan 2026-11-11: no break right after a departure)', () => {
+  it('a human left inside the 30-60 minute dwell -> stays (Dan 2026-11-29: never sooner than 30 minutes)', () => {
     expect(loneStandVerdict(lone({ minutesSinceHumanLeft: 5 }))).toBe('human_recently_left');
     expect(loneStandVerdict(lone({ minutesSinceHumanLeft: 29.5 }))).toBe('human_recently_left');
-    expect(loneStandVerdict(lone({ minutesSinceHumanLeft: 19, humanLeftDwellMinutes: 20 }))).toBe(
+    expect(loneStandVerdict(lone({ minutesSinceHumanLeft: 44, humanLeftDwellMinutes: 45 }))).toBe(
       'human_recently_left'
     );
-    expect(loneStandVerdict(lone({ minutesSinceHumanLeft: 21, humanLeftDwellMinutes: 20 }))).toBe(
+    expect(loneStandVerdict(lone({ minutesSinceHumanLeft: 46, humanLeftDwellMinutes: 45 }))).toBe(
       'stand'
     );
     expect(loneStandVerdict(lone({ minutesSinceHumanLeft: 31 }))).toBe('stand');

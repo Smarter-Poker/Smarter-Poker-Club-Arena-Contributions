@@ -357,7 +357,7 @@ describe('a game does not break right away after a human leaves (Dan 2026-11-11)
     small_blind: 2,
     big_blind: 5,
   };
-  it('keeps the human exception for the table own 20-30 minute dwell after the last human leaves', () => {
+  it('keeps the human exception for the table own 30-60 minute dwell after the last human leaves', () => {
     const dwell = humanDepartureDwellMinutes(String(offPlan.id));
     const t0 = at('2026-11-12T20:00:00-06:00');
     expect(allowed(offPlan, 0, t0)).toBe(false); // no human was ever seen
@@ -386,11 +386,11 @@ describe('a game does not break right away after a human leaves (Dan 2026-11-11)
     expect(allowed(persisted, 0, t1 + 60000)).toBe(true);
     expect(allowed(persisted, 0, t1 + dwell * 60000)).toBe(false);
   });
-  it('every table dwell lands inside the owner 20-30 minute window, deterministically', () => {
-    for (let i = 0; i < 64; i++) {
+  it('every table dwell lands inside the owner 30-60 minute window, deterministically (Dan 2026-11-29)', () => {
+    for (let i = 0; i < 256; i++) {
       const minutes = humanDepartureDwellMinutes(`table-${i}`);
-      expect(minutes).toBeGreaterThanOrEqual(20);
-      expect(minutes).toBeLessThanOrEqual(30);
+      expect(minutes).toBeGreaterThanOrEqual(30);
+      expect(minutes).toBeLessThanOrEqual(60);
       expect(humanDepartureDwellMinutes(`table-${i}`)).toBe(minutes);
     }
   });

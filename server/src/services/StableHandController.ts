@@ -77,7 +77,7 @@ export interface TableSnapshot {
   seatedHorses: YieldCandidate[];
   status: string;
   /**
-   * A person played here within the table's own 20-30 minute dwell (Dan
+   * A person played here within the table's own 30-60 minute dwell (Dan
    * 2026-11-11: "a game never breaks right away after a human leaves").
    * Wind-down leaves such a table alone; undefined reads as not in dwell.
    */
