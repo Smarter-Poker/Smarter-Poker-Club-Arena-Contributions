@@ -60,7 +60,14 @@ jobs:
           if [ "$RELEASE_TEST_SHARD" = 7 ]; then
             npm test -- src/engine/RetainedHistoricalCheckpointQualification.test.ts
           fi
-          npm test -- --exclude src/engine/RetainedHistoricalCheckpointQualification.test.ts --shard="$RELEASE_TEST_SHARD/8"
+          # The loaded census proof walks a 35,000,000-object heap against an unchanged 30-second
+          # production deadline. Inside the sharded run its container shared four cores with the other
+          # test workers and on 2026-11-29 ran out of that deadline (run 46266222140, shard 5), which cost
+          # the 10:00 cycle. It runs once, alone, on shard 5, where the sharded run used to place it.
+          if [ "$RELEASE_TEST_SHARD" = 5 ]; then
+            npm test -- src/maintenance/legacyCensusNativeQualification.test.ts
+          fi
+          npm test -- --exclude src/engine/RetainedHistoricalCheckpointQualification.test.ts --shard="$RELEASE_TEST_SHARD/8" --exclude src/maintenance/legacyCensusNativeQualification.test.ts
 
   prestage:
     if: github.ref == 'refs/heads/main' && !((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')

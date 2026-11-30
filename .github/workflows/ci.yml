@@ -4101,6 +4101,14 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B -m unittest discover -s scripts -p 'test_*public215*.py'
 
+      # 2026-11-29: the loaded census proof holds an unchanged 30-second production
+      # deadline over a 35,000,000-object heap. It runs alone, before the sharded
+      # suite's workers compete for the runner's cores (prequalification run
+      # 46266222140 lost it to them and the 10:00 cycle with it).
+      - name: Loaded legacy census qualifies before competing workloads
+        if: matrix.shard == 2
+        run: npm test -- src/maintenance/legacyCensusNativeQualification.test.ts
+
       - name: Exact retained historical owners qualify before competing workloads
         if: matrix.shard == 2
         run: npm test -- src/engine/RetainedHistoricalCheckpointQualification.test.ts
@@ -4110,7 +4118,7 @@ jobs:
           SERVER_TEST_SHARD: ${{ matrix.shard }}
         run: |
           [[ "$SERVER_TEST_SHARD" =~ ^[1-8]$ ]]
-          npm test -- --exclude src/engine/RetainedHistoricalCheckpointQualification.test.ts --shard="$SERVER_TEST_SHARD/8"
+          npm test -- --exclude src/engine/RetainedHistoricalCheckpointQualification.test.ts --shard="$SERVER_TEST_SHARD/8" --exclude src/maintenance/legacyCensusNativeQualification.test.ts
 
       # Guards the single highest-impact line of the freeze fix. The all-in
       # dead-buttons bug (production hand #1315: 30.1s between a river shove

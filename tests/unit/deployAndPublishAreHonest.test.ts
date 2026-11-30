@@ -57,7 +57,7 @@ describe('the required server check joins independent accounting and engine work
     expect(shards).toMatch(/^ {8}shard: \[1, 2, 3, 4, 5, 6, 7, 8\]$/m);
     expect(shards).not.toMatch(/^\s+(?:include|exclude|continue-on-error):/m);
     expect(shards).toMatch(
-      /^\s+npm test -- --exclude src\/engine\/RetainedHistoricalCheckpointQualification\.test\.ts --shard="\$SERVER_TEST_SHARD\/8"\s*$/m
+      /^\s+npm test -- --exclude src\/engine\/RetainedHistoricalCheckpointQualification\.test\.ts --shard="\$SERVER_TEST_SHARD\/8" --exclude src\/maintenance\/legacyCensusNativeQualification\.test\.ts\s*$/m
     );
     expect(shards).toContain("needs.changes.result != 'success'");
     expect(aggregate).toContain('ACCOUNTING_RESULT: ${{ needs.accounting_postgres.result }}');

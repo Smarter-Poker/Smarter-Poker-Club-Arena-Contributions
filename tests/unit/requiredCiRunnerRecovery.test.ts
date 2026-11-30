@@ -23,6 +23,15 @@ const retainedStep = {
   if: 'matrix.shard == 2',
   run: `npm test -- ${retainedWrapper}`,
 };
+// 2026-11-29: the loaded census proof (35,000,000 objects against an unchanged
+// 30-second production deadline) runs alone on the same shard, directly before
+// the retained owners, and is left out of the sharded run by name.
+const censusWrapper = 'src/maintenance/legacyCensusNativeQualification.test.ts';
+const censusStep = {
+  name: 'Loaded legacy census qualifies before competing workloads',
+  if: 'matrix.shard == 2',
+  run: `npm test -- ${censusWrapper}`,
+};
 const normalizeServer8ShardExpansion = (job: {
   name?: string;
   strategy?: { 'max-parallel'?: number; matrix?: { shard?: number[] } };
@@ -42,13 +51,15 @@ const normalizeRetainedOwnerScheduling = (job: { steps: Array<Record<string, unk
   const index = job.steps.findIndex((step) => step.name === retainedStep.name);
   expect(job.steps.filter((step) => step.name === retainedStep.name)).toHaveLength(1);
   expect(job.steps[index]).toStrictEqual(retainedStep);
+  expect(job.steps.filter((step) => step.name === censusStep.name)).toHaveLength(1);
+  expect(job.steps[index - 1]).toStrictEqual(censusStep);
   const full = job.steps[index + 1];
   expect(full?.name).toBe('Full server test suite');
   expect(full.run).toBe(
-    `[[ "$SERVER_TEST_SHARD" =~ ^[1-8]$ ]]\nnpm test -- --exclude ${retainedWrapper} --shard="$SERVER_TEST_SHARD/8"\n`
+    `[[ "$SERVER_TEST_SHARD" =~ ^[1-8]$ ]]\nnpm test -- --exclude ${retainedWrapper} --shard="$SERVER_TEST_SHARD/8" --exclude ${censusWrapper}\n`
   );
   full.run = '[[ "$SERVER_TEST_SHARD" =~ ^[1-4]$ ]]\nnpm test -- --shard="$SERVER_TEST_SHARD/4"\n';
-  job.steps.splice(index, 1);
+  job.steps.splice(index - 1, 2);
 };
 
 const hourlyCashStep = {
@@ -1913,6 +1924,22 @@ it('refuses missing, duplicated, moved or broadened retained-owner scheduling', 
     },
     (job: any, index: number) => {
       [job.steps[index], job.steps[index + 1]] = [job.steps[index + 1], job.steps[index]];
+    },
+    // The census proof: removed, repeated, moved off the shard, left in the
+    // sharded run, or forgiven.
+    (job: any, index: number) => job.steps.splice(index - 1, 1),
+    (job: any, index: number) => job.steps.push(structuredClone(job.steps[index - 1])),
+    (job: any, index: number) => {
+      job.steps[index - 1].if = 'matrix.shard == 5';
+    },
+    (job: any, index: number) => {
+      job.steps[index + 1].run = job.steps[index + 1].run.replace(
+        ` --exclude ${censusWrapper}`,
+        ''
+      );
+    },
+    (job: any, index: number) => {
+      job.steps[index - 1]['continue-on-error'] = true;
     },
   ]) {
     const job = structuredClone(ci.jobs.server_shards);
