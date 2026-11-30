@@ -154,6 +154,13 @@ export interface RawFact {
   invested: number | null;
   horse: boolean;
   alias: string | null;
+  /**
+   * ca_hand_facts.vpip and saw_flop (read from 2026-11-29): the seat put chips in
+   * voluntarily, the seat saw the flop. Used only to tell the pots a person entered from
+   * the hands a person was merely dealt into. Absent (not null) = the read did not select them.
+   */
+  vpip?: boolean | null;
+  flop?: boolean | null;
 }
 export interface RawHand {
   id: string;
@@ -179,6 +186,13 @@ export interface RawHand {
   final_board?: unknown;
   /** the hand ran the board more than once (no single final board) */
   rit?: boolean | null;
+  /**
+   * hand_history.rake_amount and hand_history.bbj_amount (the Bad Beat Jackpot drop), in
+   * chips (read from 2026-11-29). Both come out of the pot before it is awarded, so every
+   * seat's stored net is after both. Absent (not null) = the read did not select them.
+   */
+  rake?: number | null;
+  bbj?: number | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -196,14 +210,15 @@ export function renderHandsSql(start: string, end: string, horseCardsTable: stri
  (h.tournament_id is not null) as tournament,
  exists(select 1 from lightning_hand lh where lh.hand_history_id = h.id) as ltg,
  (h.bomb_pot is not null and jsonb_typeof(h.bomb_pot) <> 'null') or h.community_cards2 is not null as bomb,
- h.engine_build as build,
+ h.engine_build as build, h.rake_amount as rake, h.bbj_amount as bbj,
  (select jsonb_agg(jsonb_build_object('seat', a->'seat', 'stage', a->'stage', 'action', a->'action',
     'amount', a->'amount', 'origin', a->'origin', 'pot', a->'publicNode'->'pot',
     'toCall', a->'publicNode'->'toCall', 'currentBet', a->'publicNode'->'currentBet',
     'board', a->'publicNode'->'boards'->0, 'seats', a->'publicNode'->'seats') order by o)
     from jsonb_array_elements(h.actions) with ordinality t(a, o)) as acts,
  (select jsonb_agg(jsonb_build_object('uid', f.user_id, 'seat', f.seat, 'net', f.net, 'net_bb', f.net_bb,
-    'invested', f.invested, 'horse', coalesce(p.is_horse, false), 'alias', p.username))
+    'invested', f.invested, 'horse', coalesce(p.is_horse, false), 'alias', p.username,
+    'vpip', f.vpip, 'flop', f.saw_flop))
     from ca_hand_facts f left join profiles p on p.id = f.user_id where f.hand_id = h.id) as facts,
  (select jsonb_agg(jsonb_build_object('uid', c.user_id, 'seat', c.seat, 'cards', c.hole_cards))
     from ${horseCardsTable} c where c.hand_id = h.id) as horse_cards,
@@ -1182,12 +1197,146 @@ export function personCounts(decisions: readonly GradedDecision[]): Record<strin
   return Object.fromEntries([...counts].sort((a, b) => a[0].localeCompare(b[0])));
 }
 
+/** One side (people or Horses) of a results row: the house take it bore and its result before it. */
+export interface HouseTakeSide<S extends Stat = Stat> {
+  /** bb of rake borne */
+  rakeBb: number;
+  /** bb of jackpot drop borne */
+  jackpotBb: number;
+  /**
+   * the side's nets with the take it bore added back, over the same hand-seats and
+   * clustered by hand exactly as the after-take column is (so it pools the same way)
+   */
+  before: S;
+}
+
+/**
+ * THE HOUSE TAKE of a results row (2026-11-29; absent in reports written before, and when
+ * the read did not select rake and jackpot drop).
+ *
+ * WHY. A seat's stored net (ca_hand_facts.net_bb, services/supabase/handFacts.ts) is chips
+ * awarded minus chips put in, and the pot is awarded after BOTH the rake and the Bad Beat
+ * Jackpot drop came out of it. So the results table is after the whole house take, and
+ * the whole take lands on whoever wins the pot. Measured over Nov 22 to Nov 29, 2026 at
+ * Hold'em cash tables (1,729 hands): the table read Horses -20.3 ± 8.7 bb/100, which looks
+ * like a leak; before the house take it is -2.6 ± 8.8 (take borne by Horses 17.7 bb/100 =
+ * rake 14.3 + jackpot drop 3.3). Nets + rake + jackpot drop summed to zero in 1,729 of
+ * 1,729 hands, which is the self-check kept here per row.
+ *
+ * ATTRIBUTION: winner pays, as the net is built. A hand's take is put on the seats that
+ * were awarded chips, in proportion to chips awarded (net + chips put in; chips put in are
+ * already net of an uncalled bet). With one winner that is the whole take; in a split or
+ * side pot each winner carries a share. It is NOT split by who put chips in.
+ */
+export interface HouseTake<S extends Stat = Stat> {
+  /** hands of the row in which every seat's net plus rake plus jackpot drop sums to zero */
+  balanced: number;
+  /** bb by which the other hands (hands - balanced) miss, absolute, summed */
+  missedBb: number;
+  /** hands of the row with a rake or a jackpot drop */
+  handsWithTake: number;
+  persons: HouseTakeSide<S>;
+  horses: HouseTakeSide<S>;
+}
+
+/** One person of a results row, by table alias. */
+export interface VersusPerson<S extends Stat = Stat> {
+  /** that person's own before-take nets, one per hand dealt in */
+  own: S;
+  /** the people's side of the row with every hand that person was dealt into left out */
+  without: S;
+  /** the same over the pots a person entered */
+  withoutEntered?: S;
+}
+
+/**
+ * HORSES AGAINST PEOPLE (2026-11-29; absent in reports written before, and when rake and
+ * jackpot drop were not read).
+ *
+ * WHY. Before the house take every hand sums to zero across its seats, so the chips the
+ * people's side won are exactly the chips the Horses' side lost. A Horse bb/100 averaged
+ * over every Horse hand-seat is something else: most Horses dealt into a hand with a
+ * person are not in the pot against that person, and pots between Horses only move chips
+ * from Horse to Horse and cancel. That average is diluted by them (owner, Nov 29: "this
+ * needs to be compared against human players, not Horses"). So the transfer between the
+ * two SIDES is reported from the people's side: + = people won from the Horses.
+ *
+ * The side total and its per-person-hand-seat statistic are HouseTake.persons.before.
+ * Kept here: the same per hand, the same over the pots a person entered (a person put
+ * chips in voluntarily or saw the flop), and each person's own row with the side
+ * re-computed without that person, so a several-day report can leave out the most
+ * frequent person of the pooled days exactly.
+ */
+export interface Versus<S extends Stat = Stat> {
+  /** the people's side before-take net of each hand (one value per hand) */
+  perHand: S;
+  /** over the hands in which a person entered the pot; absent when vpip / saw_flop were not read */
+  entered?: {
+    /** per person hand-seat, clustered by hand */
+    seats: S;
+    /** per hand */
+    perHand: S;
+  };
+  people: Record<string, VersusPerson<S>>;
+}
+
 export interface GameRow {
   game: string;
   pool: Pool;
   hands: number;
   persons: Stat;
   horses: Stat;
+  take?: HouseTake;
+  versus?: Versus;
+}
+
+/** Stored nets are rounded to the cent, so a hand balances within a cent (measured: all 1,729). */
+export const HOUSE_TAKE_TOLERANCE_CHIPS = 0.011;
+
+/**
+ * One hand's house take and who bore it. `share[i]` is the part of the take borne by
+ * facts[i] (0 to 1, summing to 1 when anybody was awarded chips). `balanced` is the
+ * self-check: every seat has a net, and nets + rake + jackpot drop = 0 within the rounding
+ * of the stored nets, and a take has somebody to land on. `missBb` is how far an
+ * unbalanced hand is off, in big blinds.
+ */
+export function handHouseTake(hand: Pick<RawHand, 'bb' | 'facts' | 'rake' | 'bbj'>): {
+  rake: number;
+  jackpot: number;
+  share: number[];
+  balanced: boolean;
+  missBb: number;
+} {
+  const facts = hand.facts ?? [];
+  const bb = num(hand.bb);
+  const rake = num(hand.rake);
+  const jackpot = num(hand.bbj);
+  const take = rake + jackpot;
+  let sum = 0;
+  let known = facts.length > 0 && bb > 0;
+  let tolerance = HOUSE_TAKE_TOLERANCE_CHIPS;
+  const awarded = facts.map((f) => {
+    if (f.net == null && f.net_bb == null) {
+      known = false;
+      return 0;
+    }
+    // a net kept only in big blinds is rounded to 0.01 bb
+    if (f.net == null) tolerance += 0.005 * bb;
+    const net = f.net != null ? num(f.net) : num(f.net_bb) * bb;
+    sum += net;
+    return Math.max(0, net + num(f.invested));
+  });
+  const all = awarded.reduce((a, b) => a + b, 0);
+  const miss = Math.abs(sum + take);
+  const unplaced = take > EPS && all <= EPS ? take : 0;
+  const balanced = known && miss <= tolerance && unplaced === 0;
+  return {
+    rake,
+    jackpot,
+    share: awarded.map((a) => (all > EPS ? a / all : 0)),
+    balanced,
+    missBb: balanced || bb <= 0 ? 0 : Math.max(miss, unplaced) / bb,
+  };
 }
 
 /** bb/100 of people and of Horses in the hands with a person, per game and pool (bomb pots left out). */
@@ -1200,16 +1349,62 @@ export function gameTable(hands: readonly RawHand[]): GameRow[] {
       hands: number;
       p: Array<{ cluster: string; x: number }>;
       h: Array<{ cluster: string; x: number }>;
+      /** false once a hand came without rake and jackpot drop (the read did not select them) */
+      read: boolean;
+      balanced: number;
+      missedBb: number;
+      handsWithTake: number;
+      take: Record<'p' | 'h', TakeSums>;
+      /** per hand: the people dealt in, each with the before-take net, and whether a person entered the pot */
+      versus: Array<{ id: string; entered: boolean; people: Array<{ alias: string; x: number }> }>;
+      /** false once a person came without vpip / saw_flop */
+      enteredRead: boolean;
     }
   >();
+  type TakeSums = {
+    rakeBb: number;
+    jackpotBb: number;
+    before: Array<{ cluster: string; x: number }>;
+  };
+  const side = (): TakeSums => ({ rakeBb: 0, jackpotBb: 0, before: [] });
   for (const hand of hands) {
     if (hand.bomb || !hand.facts?.some((f) => !f.horse)) continue;
     const pool = poolOf(hand);
     const key = `${hand.g}|${pool}`;
     const g =
-      groups.get(key) ?? groups.set(key, { game: hand.g, pool, hands: 0, p: [], h: [] }).get(key)!;
+      groups.get(key) ??
+      groups
+        .set(key, {
+          game: hand.g,
+          pool,
+          hands: 0,
+          p: [],
+          h: [],
+          read: true,
+          balanced: 0,
+          missedBb: 0,
+          handsWithTake: 0,
+          take: { p: side(), h: side() },
+          versus: [],
+          enteredRead: true,
+        })
+        .get(key)!;
     g.hands += 1;
-    for (const f of hand.facts) {
+    const t = hand.rake === undefined && hand.bbj === undefined ? null : handHouseTake(hand);
+    if (!t) g.read = false;
+    else {
+      if (t.balanced) g.balanced += 1;
+      g.missedBb += t.missBb;
+      if (t.rake + t.jackpot > EPS) g.handsWithTake += 1;
+    }
+    const perBb = num(hand.bb) > 0 ? 1 / num(hand.bb) : 0;
+    const versus: (typeof g.versus)[number] = { id: hand.id, entered: false, people: [] };
+    if (t) g.versus.push(versus);
+    for (const [i, f] of hand.facts.entries()) {
+      if (!f.horse) {
+        if (f.vpip === undefined && f.flop === undefined) g.enteredRead = false;
+        else if (f.vpip || f.flop) versus.entered = true;
+      }
       const x =
         f.net_bb != null
           ? num(f.net_bb)
@@ -1218,8 +1413,54 @@ export function gameTable(hands: readonly RawHand[]): GameRow[] {
             : null;
       if (x === null) continue;
       (f.horse ? g.h : g.p).push({ cluster: hand.id, x });
+      if (!t) continue;
+      const s = g.take[f.horse ? 'h' : 'p'];
+      const rakeBb = t.share[i] * t.rake * perBb;
+      const jackpotBb = t.share[i] * t.jackpot * perBb;
+      s.rakeBb += rakeBb;
+      s.jackpotBb += jackpotBb;
+      s.before.push({ cluster: hand.id, x: x + rakeBb + jackpotBb });
+      if (!f.horse) versus.people.push({ alias: f.alias ?? 'no alias', x: x + rakeBb + jackpotBb });
     }
   }
+  const versusOf = (g: {
+    versus: Array<{ id: string; entered: boolean; people: Array<{ alias: string; x: number }> }>;
+    enteredRead: boolean;
+  }): Versus => {
+    const seats = (hs: typeof g.versus) =>
+      clusteredStat(hs.flatMap((h) => h.people.map((q) => ({ cluster: h.id, x: q.x }))));
+    const perHand = (hs: typeof g.versus) =>
+      clusteredStat(
+        hs
+          .filter((h) => h.people.length > 0)
+          .map((h) => ({ cluster: h.id, x: h.people.reduce((a, q) => a + q.x, 0) }))
+      );
+    const entered = g.versus.filter((h) => h.entered);
+    const people: Versus['people'] = {};
+    const aliases = [...new Set(g.versus.flatMap((h) => h.people.map((q) => q.alias)))].sort();
+    for (const alias of aliases) {
+      const away = (h: (typeof g.versus)[number]) => !h.people.some((q) => q.alias === alias);
+      people[alias] = {
+        own: clusteredStat(
+          g.versus.flatMap((h) =>
+            h.people.filter((q) => q.alias === alias).map((q) => ({ cluster: h.id, x: q.x }))
+          )
+        ),
+        without: seats(g.versus.filter(away)),
+        ...(g.enteredRead ? { withoutEntered: seats(entered.filter(away)) } : {}),
+      };
+    }
+    return {
+      perHand: perHand(g.versus),
+      ...(g.enteredRead ? { entered: { seats: seats(entered), perHand: perHand(entered) } } : {}),
+      people,
+    };
+  };
+  const sideOf = (s: TakeSums) => ({
+    rakeBb: s.rakeBb,
+    jackpotBb: s.jackpotBb,
+    before: clusteredStat(s.before),
+  });
   return [...groups.values()]
     .map((g) => ({
       game: g.game,
@@ -1227,6 +1468,18 @@ export function gameTable(hands: readonly RawHand[]): GameRow[] {
       hands: g.hands,
       persons: clusteredStat(g.p),
       horses: clusteredStat(g.h),
+      ...(g.read
+        ? {
+            take: {
+              balanced: g.balanced,
+              missedBb: g.missedBb,
+              handsWithTake: g.handsWithTake,
+              persons: sideOf(g.take.p),
+              horses: sideOf(g.take.h),
+            },
+            versus: versusOf(g),
+          }
+        : {}),
     }))
     .sort((a, b) => a.pool.localeCompare(b.pool) || a.game.localeCompare(b.game));
 }
@@ -1734,6 +1987,161 @@ const bb100 = (s: Stat) =>
     ? 'n 0'
     : `${f1(100 * s.mean)} ± ${s.se === null ? 'n/a' : (100 * s.se).toFixed(1)} (n ${s.n})`;
 
+/** The mark a "before the house take" cell carries when a hand of its row failed the self-check. */
+export const CHECK_FAILED = 'check failed';
+export const TAKE_HEADERS = [
+  'people: house take borne, bb/100 (rake + jackpot drop)',
+  'Horses: house take borne, bb/100 (rake + jackpot drop)',
+  'people BEFORE the house take, bb/100 ± SE',
+  'Horses BEFORE the house take, bb/100 ± SE',
+] as const;
+
+/**
+ * The four house-take cells of a results row: take borne by people and by Horses, then
+ * each side before the take. `hands` is the hands the take covers. A tournament row with
+ * no rake and no jackpot drop in any hand shows "n/a", never a zero nobody measured.
+ */
+export function takeCells(
+  pool: Pool,
+  hands: number,
+  t: HouseTake | undefined
+): [string, string, string, string] {
+  if (!t) return ['not read', 'not read', 'not read', 'not read'];
+  if (pool === 'tournament' && t.handsWithTake === 0) return ['n/a', 'n/a', 'n/a', 'n/a'];
+  const failed = t.balanced < hands ? ` (${CHECK_FAILED})` : '';
+  const borne = (s: HouseTakeSide) =>
+    s.before.n === 0
+      ? 'n 0'
+      : `${((100 * (s.rakeBb + s.jackpotBb)) / s.before.n).toFixed(1)} (${((100 * s.rakeBb) / s.before.n).toFixed(1)} + ${((100 * s.jackpotBb) / s.before.n).toFixed(1)})`;
+  const was = (s: HouseTakeSide) =>
+    s.before.n === 0
+      ? 'n 0'
+      : `${f1(100 * s.before.mean)} ± ${s.before.se === null ? 'n/a' : (100 * s.before.se).toFixed(1)}${failed}`;
+  return [borne(t.persons), borne(t.horses), was(t.persons), was(t.horses)];
+}
+
+/** A person gets a row of their own from this many hands in a results row. */
+export const VERSUS_PERSON_MIN_HANDS = 30;
+
+/** One row of "Horses against people", one-day or pooled. */
+export interface VersusRow {
+  game: string;
+  pool: Pool;
+  /** the hands the row's take and transfer cover */
+  hands: number;
+  /** what the hands column shows (the pooled table adds the days) */
+  handsCell: string;
+  /** people after the house take, over the same hands */
+  after: Stat;
+  take?: HouseTake;
+  versus?: Versus;
+}
+
+const per100 = (s: Stat, n = true) =>
+  s.n === 0
+    ? 'n 0'
+    : `${f1(100 * s.mean)} ± ${s.se === null ? 'n/a' : (100 * s.se).toFixed(1)}${n ? ` (n ${s.n})` : ''}`;
+
+/** The person with the most hands in a row (ties: first by alias). */
+export function versusTop(v: Versus): { alias: string; hands: number } | null {
+  let best: { alias: string; hands: number } | null = null;
+  for (const [alias, q] of Object.entries(v.people).sort((a, b) => a[0].localeCompare(b[0])))
+    if (!best || q.own.n > best.hands) best = { alias, hands: q.own.n };
+  return best;
+}
+
+/**
+ * "Horses against people, before the house take": the side table, the same with the most
+ * frequent person of each row left out, and the per-person rows. `missing` is what a row
+ * shows when its report does not hold the numbers.
+ */
+export function versusLines(rows: readonly VersusRow[], missing: string): string[] {
+  const L: string[] = [];
+  const failed = (g: VersusRow) =>
+    g.take && g.take.balanced < g.hands ? ` (${CHECK_FAILED})` : '';
+  L.push(
+    '| Game | Pool | hands | people won from (+) or lost to (-) the Horses, bb | per 100 person hand-seats ± SE (n) | per 100 hands ± SE | hands a person entered the pot | bb in those hands | those hands: per 100 person hand-seats ± SE (n) | those hands: per 100 hands ± SE | people AFTER the house take, per 100 person hand-seats ± SE (n) |',
+    '|---|---|---|---|---|---|---|---|---|---|---|'
+  );
+  if (rows.length === 0) L.push('| - | - | 0 | 0 | n 0 | n 0 | 0 | 0 | n 0 | n 0 | n 0 |');
+  for (const g of rows) {
+    const head = `| ${g.game} | ${g.pool} | ${g.handsCell} |`;
+    if (!g.take || !g.versus) {
+      L.push(`${head} ${Array(7).fill(missing).join(' | ')} | ${bb100(g.after)} |`);
+      continue;
+    }
+    const side = g.take.persons.before;
+    const e = g.versus.entered;
+    L.push(
+      `${head} ${f1(side.total)}${failed(g)} | ${per100(side)} | ${per100(g.versus.perHand, false)} | ${e ? `${e.perHand.n} | ${f1(e.seats.total)} | ${per100(e.seats)} | ${per100(e.perHand, false)}` : Array(4).fill(missing).join(' | ')} | ${bb100(g.after)} |`
+    );
+  }
+  const held = rows.filter((g) => g.take && g.versus && versusTop(g.versus));
+  L.push(
+    '',
+    '### The same, most frequent person of each row left out',
+    '',
+    'Every hand that person was dealt into is left out; what remains is the other people against the Horses.',
+    '',
+    '| Game | Pool | person left out (hands of the row) | people won from (+) or lost to (-) the Horses, bb | per 100 person hand-seats ± SE (n) | pots a person entered: per 100 person hand-seats ± SE (n) |',
+    '|---|---|---|---|---|---|'
+  );
+  if (held.length === 0) L.push('| - | - | none | 0 | n 0 | n 0 |');
+  for (const g of held) {
+    const top = versusTop(g.versus!)!;
+    const q = g.versus!.people[top.alias];
+    L.push(
+      `| ${g.game} | ${g.pool} | ${top.alias} (${top.hands} of ${g.hands}) | ${f1(q.without.total)} | ${per100(q.without)} | ${q.withoutEntered ? per100(q.withoutEntered) : missing} |`
+    );
+  }
+  L.push(
+    '',
+    `### By person (table alias; a row from ${VERSUS_PERSON_MIN_HANDS} hands, the rest of a row summed)`,
+    '',
+    '| Game | Pool | person | hands | won from (+) or lost to (-) the table before the house take, bb | per 100 hands ± SE | share of the people-side total |',
+    '|---|---|---|---|---|---|---|'
+  );
+  if (held.length === 0) L.push('| - | - | none | 0 | 0 | n 0 | n/a |');
+  for (const g of held) {
+    const total = g.take!.persons.before.total;
+    const share = (x: number) => (Math.abs(total) < 0.005 ? 'n/a' : pct(x / total));
+    const people = Object.entries(g.versus!.people).sort(
+      (a, b) => b[1].own.total - a[1].own.total || a[0].localeCompare(b[0])
+    );
+    const rest = people.filter(([, q]) => q.own.n < VERSUS_PERSON_MIN_HANDS);
+    for (const [alias, q] of people.filter(([, x]) => x.own.n >= VERSUS_PERSON_MIN_HANDS))
+      L.push(
+        `| ${g.game} | ${g.pool} | ${alias} | ${q.own.n} | ${f1(q.own.total)} | ${per100(q.own, false)} | ${share(q.own.total)} |`
+      );
+    if (rest.length) {
+      const sum = rest.reduce((a, [, q]) => a + q.own.total, 0);
+      L.push(
+        `| ${g.game} | ${g.pool} | ${rest.length} other${rest.length === 1 ? '' : 's'} under ${VERSUS_PERSON_MIN_HANDS} hands | ${rest.reduce((a, [, q]) => a + q.own.n, 0)} | ${f1(sum)} | - | ${share(sum)} |`
+      );
+    }
+  }
+  return L;
+}
+
+/** What "Horses against people" means, printed under it. */
+export const VERSUS_NOTE =
+  "How to read it. Before the house take every hand sums to zero across its seats, so what the people's side won is exactly what the Horses' side lost: flip the sign for the Horses. Pots between Horses only move chips from Horse to Horse; they cancel and are NOT part of this number. The Horse columns of the bb/100 table further down are an average over every Horse dealt in, most of whom were not in the pot against the person, so they are diluted by Horse-against-Horse play: this table is the one that compares Horses against people. \"A person entered the pot\" = a person put chips in voluntarily or saw the flop (ca_hand_facts vpip or saw_flop); in the other hands the person only folded, or was given, the blinds. Tournament rows are chips per big blind, not prize equity, and carry no house take per hand. A person's own row is that person's result against the whole table, other people included.";
+
+/** The self-check sentence under a results table, over the rows that hold the house take. */
+export function selfCheckLine(
+  rows: ReadonlyArray<{ game: string; pool: Pool; hands: number; take?: HouseTake }>
+): string {
+  const held = rows.filter((g) => g.take);
+  if (held.length === 0)
+    return 'Self-check: rake and jackpot drop were not read for these hands, so there is nothing to check.';
+  const hands = held.reduce((a, g) => a + g.hands, 0);
+  const balanced = held.reduce((a, g) => a + g.take!.balanced, 0);
+  const bad = held.filter((g) => g.take!.balanced < g.hands);
+  const head = `Self-check: in ${balanced} of ${hands} hands every seat's net plus the rake plus the jackpot drop sums to zero`;
+  if (bad.length === 0) return `${head}.`;
+  return `${head}; the other ${hands - balanced} miss by ${held.reduce((a, g) => a + g.take!.missedBb, 0).toFixed(2)} bb in total (${bad.map((g) => `${g.game} ${g.pool}: ${g.hands - g.take!.balanced}`).join(', ')}), and the "before" cells of those rows are marked "${CHECK_FAILED}".`;
+}
+
 export function renderMarkdown(
   r: Report,
   changes: Change[] | null,
@@ -1864,17 +2272,34 @@ export function renderMarkdown(
         ''
       );
   }
+  L.push(
+    '## Horses against people, before the house take',
+    '',
+    ...versusLines(
+      r.games.map((g) => ({ ...g, handsCell: String(g.hands), after: g.persons })),
+      'not read'
+    ),
+    '',
+    VERSUS_NOTE,
+    '',
+    selfCheckLine(r.games),
+    ''
+  );
   L.push('## bb/100 in hands with a person, Horses against people', '');
   L.push(
-    '| Game | Pool | hands | people bb/100 ± SE (n hand-seats) | Horses bb/100 ± SE (n hand-seats) |',
-    '|---|---|---|---|---|'
+    `| Game | Pool | hands | people AFTER the house take, bb/100 ± SE (n hand-seats) | Horses AFTER the house take, bb/100 ± SE (n hand-seats) | ${TAKE_HEADERS.join(' | ')} |`,
+    '|---|---|---|---|---|---|---|---|---|'
   );
-  if (r.games.length === 0) L.push('| - | - | 0 | n 0 | n 0 |');
+  if (r.games.length === 0) L.push('| - | - | 0 | n 0 | n 0 | n 0 | n 0 | n 0 | n 0 |');
   for (const g of r.games)
-    L.push(`| ${g.game} | ${g.pool} | ${g.hands} | ${bb100(g.persons)} | ${bb100(g.horses)} |`);
+    L.push(
+      `| ${g.game} | ${g.pool} | ${g.hands} | ${bb100(g.persons)} | ${bb100(g.horses)} | ${takeCells(g.pool, g.hands, g.take).join(' | ')} |`
+    );
   L.push(
     '',
-    'Nets are after rake, so both sides can be negative. Tournament rows are chips per big blind.',
+    'The "after" columns are after rake AND the Bad Beat Jackpot drop (the house take), so both sides can be negative. The house take comes out of the pot, so all of it lands on whoever wins the pot; the "before" columns add it back to the seats that bore it, over the same hand-seats. The "before" columns are the ones to read for play quality. The Horse columns are per Horse hand-seat, so Horse-against-Horse pots dilute them: for Horses against people read the table above. Tournament rows are chips per big blind and carry no house take per hand (n/a).',
+    '',
+    selfCheckLine(r.games),
     ''
   );
   L.push('## Option set at the time (ca_horse_style_switch and its audit)', '');
@@ -1936,6 +2361,12 @@ export function renderMarkdown(
   );
   L.push(
     `- What the flag rule can miss: a small real leak. One day of 10 to 60 decisions cannot separate a 2 SE loss from luck across the rows tested, so such a row is "watch" on its first day and flags only when one of the next two reports repeats it; a leak that shows one day in three, or one under ${FLAG_MIN_EFFECT_BB} bb per decision, stays "watch". The p-value assumes hands are independent; it is corrected for the lopsided shape of a call (many small losses, a few won pots), but a row far more lopsided than that (one hand in ten winning nine times the usual loss) can still look certain on a day without the big pot, so read a flagged row's hands before acting on a single day.`
+  );
+  L.push(
+    '- The house take in the bb/100 table is put on the seats that were awarded chips, in proportion to chips awarded (winner pays, the way the stored net is built); in a split or side pot each winner carries a share. It is not split by who put chips in, so "before the house take" is the result with rake and jackpot drop handed back to the winners, and jackpot payouts are not in it.'
+  );
+  L.push(
+    '- "Horses against people" is the transfer between the two SIDES: people\'s summed before-take net. In a hand with two or more people, the chips people win from each other are inside each person\'s own row but cancel in the side total. It is a result, not a graded decision, and never a flag; "most frequent person left out" drops every hand that person was dealt into.'
   );
   L.push('- Horse-against-Horse hands are not in this report, and it proves nothing about them.');
   if (r.range) {

@@ -90,12 +90,19 @@ import {
   aboveWatchBar,
   applyFlagRule,
   chicagoStamp,
+  selfCheckLine,
+  takeCells,
+  versusLines,
+  TAKE_HEADERS,
+  VERSUS_NOTE,
   type ClassRow,
   type FlagFamily,
+  type HouseTake,
   type Pool,
   type Report,
   type Stat,
   type Tested,
+  type Versus,
 } from './HorseDailyDecisionGrade.js';
 
 /** How many daily windows the pooled section covers, this one included. */
@@ -531,6 +538,18 @@ export interface PooledGameRow {
   days: number;
   persons: PooledStat;
   horses: PooledStat;
+  /**
+   * The house take and the results before it (2026-11-29), pooled over the days of the row
+   * whose saved report holds them: `days` of the row's days, `hands` hands. Absent when no
+   * pooled day holds them. A report written before does not, and is never re-read from
+   * production, so until seven such reports exist this covers fewer days than the row.
+   */
+  take?: HouseTake<PooledStat> & { days: number; hands: number };
+  /**
+   * Horses against people over the same days as `take` (see Versus), with `after`: people
+   * after the house take over those days only, so it sits beside the transfer like for like.
+   */
+  versus?: Versus<PooledStat> & { after: PooledStat };
 }
 
 export interface PooledFamily extends FlagFamily {
@@ -773,17 +792,19 @@ export function poolReports(
   }
   const games = new Map<
     string,
-    { game: string; pool: Pool; hands: number; p: Stat[]; h: Stat[] }
+    { game: string; pool: Pool; hands: number; p: Stat[]; h: Stat[]; takes: TakeDay[] }
   >();
   for (const r of windows)
     for (const g of r.games) {
       const key = `${g.pool}|${g.game}`;
       const x =
         games.get(key) ??
-        games.set(key, { game: g.game, pool: g.pool, hands: 0, p: [], h: [] }).get(key)!;
+        games.set(key, { game: g.game, pool: g.pool, hands: 0, p: [], h: [], takes: [] }).get(key)!;
       x.hands += g.hands;
       x.p.push(g.persons);
       x.h.push(g.horses);
+      if (g.take)
+        x.takes.push({ hands: g.hands, take: g.take, versus: g.versus, after: g.persons });
     }
   return {
     wantedDays: POOL_DAYS,
@@ -833,8 +854,82 @@ export function poolReports(
         days: g.p.length,
         persons: poolStats(g.p.map(dayStat)),
         horses: poolStats(g.h.map(dayStat)),
+        ...(g.takes.length ? { take: poolTake(g.takes) } : {}),
+        ...(g.takes.length && g.takes.every((d) => d.versus)
+          ? { versus: poolVersus(g.takes) }
+          : {}),
       }))
       .sort((a, b) => a.pool.localeCompare(b.pool) || a.game.localeCompare(b.game)),
+  };
+}
+
+interface TakeDay {
+  hands: number;
+  take: HouseTake;
+  versus?: Versus;
+  /** people after the house take that day */
+  after?: Stat;
+}
+
+/**
+ * "Horses against people" of one results row over the days that hold it. Every number is
+ * pooled by poolStats from the day's saved statistic, as one sample of hands. A person's
+ * "without" is pooled from that person's own "without" on the days the person played and
+ * from the whole side on the days the person did not, so the most frequent person of the
+ * pooled days is left out exactly, whoever was the most frequent on any one day.
+ */
+export function poolVersus(days: readonly TakeDay[]): NonNullable<PooledGameRow['versus']> {
+  const of = (pick: (d: TakeDay) => Stat | undefined) =>
+    poolStats(days.flatMap((d) => (pick(d) ? [dayStat(pick(d)!)] : [])));
+  const entered = days.every((d) => d.versus?.entered);
+  const people: Versus<PooledStat>['people'] = {};
+  for (const alias of [...new Set(days.flatMap((d) => Object.keys(d.versus?.people ?? {})))].sort())
+    people[alias] = {
+      own: of((d) => d.versus?.people[alias]?.own),
+      without: of((d) => d.versus?.people[alias]?.without ?? d.take.persons.before),
+      ...(entered
+        ? {
+            withoutEntered: of(
+              (d) => d.versus?.people[alias]?.withoutEntered ?? d.versus?.entered?.seats
+            ),
+          }
+        : {}),
+    };
+  return {
+    perHand: of((d) => d.versus?.perHand),
+    ...(entered
+      ? {
+          entered: {
+            seats: of((d) => d.versus?.entered?.seats),
+            perHand: of((d) => d.versus?.entered?.perHand),
+          },
+        }
+      : {}),
+    people,
+    after: of((d) => d.after),
+  };
+}
+
+/**
+ * The house take of one results row over the days that hold it. Chips borne and the
+ * self-check counts add; each side's result before the take is pooled by poolStats from
+ * the day's saved Stat (n, hands, total, SE, and the moments where a hand has more than
+ * one seat of the side), exactly as the after-take column is.
+ */
+export function poolTake(days: readonly TakeDay[]): NonNullable<PooledGameRow['take']> {
+  const side = (pick: (t: HouseTake) => HouseTake['persons']) => ({
+    rakeBb: days.reduce((a, d) => a + pick(d.take).rakeBb, 0),
+    jackpotBb: days.reduce((a, d) => a + pick(d.take).jackpotBb, 0),
+    before: poolStats(days.map((d) => dayStat(pick(d.take).before))),
+  });
+  return {
+    days: days.length,
+    hands: days.reduce((a, d) => a + d.hands, 0),
+    balanced: days.reduce((a, d) => a + d.take.balanced, 0),
+    missedBb: days.reduce((a, d) => a + d.take.missedBb, 0),
+    handsWithTake: days.reduce((a, d) => a + d.take.handsWithTake, 0),
+    persons: side((t) => t.persons),
+    horses: side((t) => t.horses),
   };
 }
 
@@ -1114,20 +1209,51 @@ export function renderPooled(p: Pooled): string[] {
       );
     }
   }
+  const takeDays = Math.max(0, ...p.games.map((g) => g.take?.days ?? 0));
   L.push(
-    `### Horses against people over the pooled days, bb/100 by game and pool`,
+    '### Horses against people over the pooled days, before the house take',
     '',
-    `Results after rake over ${p.gameDays} day${p.gameDays === 1 ? '' : 's'}, not graded mistakes: both sides can be negative, and a losing row says the Horses lost chips there, not which decision lost them. n is hand-seats. Tournament rows are chips per big blind.`,
+    `Covers only the days whose saved report holds the house take (reports written from Nov 29, 2026; an earlier day is never read again from production): ${takeDays} of ${p.gameDays} at most. The hands column says how many of each row's days and hands. Every column of this table, "after the house take" included, is over those days only.`,
     '',
-    '| Game | Pool | hands | days | people bb/100 ± SE (n hand-seats) | Horses bb/100 ± SE (n hand-seats) |',
-    '|---|---|---|---|---|---|'
+    ...versusLines(
+      p.games.map((g) => ({
+        game: g.game,
+        pool: g.pool,
+        hands: g.take?.hands ?? 0,
+        handsCell: g.take
+          ? `${g.take.hands} (${g.take.days} of ${g.days} day${g.days === 1 ? '' : 's'})`
+          : `0 (0 of ${g.days} day${g.days === 1 ? '' : 's'})`,
+        after: g.versus?.after ?? poolStats([]),
+        take: g.take,
+        versus: g.versus,
+      })),
+      'not kept'
+    ),
+    '',
+    VERSUS_NOTE,
+    ''
   );
-  if (p.games.length === 0) L.push('| - | - | 0 | 0 | n 0 | n 0 |');
+  L.push(
+    `### bb/100 by game and pool over the pooled days, per hand-seat`,
+    '',
+    `Results over ${p.gameDays} day${p.gameDays === 1 ? '' : 's'}, not graded mistakes. The "after" columns are after rake AND the Bad Beat Jackpot drop (the house take): both sides can be negative, and a losing row says the Horses lost chips there, not which decision lost them. n is hand-seats. The Horse columns are per Horse hand-seat, so Horse-against-Horse pots dilute them: for Horses against people read the table above. Tournament rows are chips per big blind and carry no house take per hand (n/a).`,
+    '',
+    `The house take comes out of the pot, so all of it lands on whoever wins the pot; the "before" columns add it back to the seats that bore it. The "before" columns are the ones to read for play quality. They and the house take cover only the days whose saved report holds them (reports written from Nov 29, 2026; an earlier day is never read again from production): "take days" says how many of the row's days, here ${takeDays} of ${p.gameDays} at most, so on a row with fewer take days than days "before" is not "after" plus the take.`,
+    '',
+    `| Game | Pool | hands | days | people AFTER the house take, bb/100 ± SE (n hand-seats) | Horses AFTER the house take, bb/100 ± SE (n hand-seats) | take days (hands) | ${TAKE_HEADERS.join(' | ')} |`,
+    '|---|---|---|---|---|---|---|---|---|---|---|'
+  );
+  if (p.games.length === 0) L.push('| - | - | 0 | 0 | n 0 | n 0 | 0 | n 0 | n 0 | n 0 | n 0 |');
   for (const g of p.games)
     L.push(
-      `| ${g.game} | ${g.pool} | ${g.hands} | ${g.days} | ${bb100(g.persons)} | ${bb100(g.horses)} |`
+      `| ${g.game} | ${g.pool} | ${g.hands} | ${g.days} | ${bb100(g.persons)} | ${bb100(g.horses)} | ${g.take ? `${g.take.days} (${g.take.hands})` : '0'} | ${(g.take ? takeCells(g.pool, g.take.hands, g.take) : ['not kept', 'not kept', 'not kept', 'not kept']).join(' | ')} |`
     );
   L.push(
+    '',
+    selfCheckLine(p.games.flatMap((g) => (g.take ? [{ ...g, hands: g.take.hands }] : []))).replace(
+      'Self-check:',
+      'Self-check over the take days:'
+    ),
     '',
     '### Limits of the pooled section',
     '',
@@ -1136,7 +1262,8 @@ export function renderPooled(p: Pooled): string[] {
     `- Pooled rows of ${FLAG_MIN_N} to ${POOL_MIN_HANDS - 1} hands are not tested (they show "watch" at most), and a loss that needs more than ${POOL_DAYS} days of hands to show is still out of reach.`,
     `- "${LOPSIDED}" costs power on purpose: a row of a very lopsided action (skew -3 needs ${POOL_SKEW_HANDS * 9} hands) is not tested until it has the hands, however large its loss looks.`,
     '- Person-excluded rows are exact for reports written from Nov 29, 2026. For an earlier report only its own most frequent person can be excluded, so a day with a different most frequent person is missing from the excluded tables, and a row whose person cannot be named is held to "one person" rather than flagged.',
-    '- The bb/100 table is results after rake. It is context for the graded tables, never a flag.',
+    '- The bb/100 table is results, after and before the house take (rake and the jackpot drop, put on the seats that were awarded chips in proportion to chips awarded: winner pays). It is context for the graded tables, never a flag.',
+    '- "Horses against people" is the transfer between the two sides: people\'s summed before-take net. With two or more people in a hand, the chips people win from each other are inside each person\'s own row but cancel in the side total. The most frequent person is the one with the most hands in the row over the pooled days; leaving that person out drops every hand that person was dealt into.',
     ''
   );
   return L;

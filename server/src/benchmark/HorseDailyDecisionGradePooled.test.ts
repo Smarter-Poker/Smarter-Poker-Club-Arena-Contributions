@@ -327,7 +327,7 @@ describe('which reports are pooled', () => {
       'Reports pooled for the graded tables: **1 of 7**; for the bb/100 table: 2 of 7'
     );
     expect(md).toContain('bb/100 only (written before the flag rule of Nov 28, 2026');
-    expect(md).toContain('Results after rake over 2 days, not graded mistakes');
+    expect(md).toContain('Results over 2 days, not graded mistakes');
     expect(md).toMatch(
       /\| nlh \| table \| 100 \| 2 \| \+22\.0 ± 30\.2 \(n 100\) \| -22\.0 ± 30\.2 \(n 100\) \|/
     );
