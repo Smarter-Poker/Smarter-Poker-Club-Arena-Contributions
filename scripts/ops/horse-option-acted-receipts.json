@@ -2611,6 +2611,13 @@
       "prefixes": [],
       "unlessOn": []
     },
+    "holdemRiverFacingBetMarginIsPeopleMeanError": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": ["holdem_river_people_prior_mean_error_call"],
+      "prefixes": [],
+      "unlessOn": []
+    },
     "holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced": {
       "releaseDefault": "off",
       "source": "ledger",

@@ -51,6 +51,7 @@ import {
 import {
   holdemFacingBetLineOf,
   holdemFacingBetOwnShares,
+  holdemFacingBetMeanErrorShares,
   holdemFacingBetPotOf,
   holdemFacingBetPrice,
   holdemFacingBetRegionWins,
@@ -6657,6 +6658,14 @@ export interface HorseDecideOpts {
    * (HorseHoldemFacingBetPeoplePrior). How often he bets is not read. It never folds a call, never raises, never
    * acts facing a raise. Off: byte-identical. */
   holdemRiverFacingBetPriorIsPeopleMeasured?: boolean;
+  /** PLO-OWNER lead-11 2026-11-29 (lane nlh; live Nov 28-29 holdemRiverFacingBetPriorIsPeopleMeasured flipped 49 of
+   * 1,634 priced river folds; 50 of 60 recorded folds against people whose call the river prior priced above the fold
+   * were held by its margin): opt-in (`=== true`), default OFF, read only inside holdemRiverFacingBetPriorIsPeopleMeasured
+   * (inert alone). The call's margin becomes the error of the price's MEAN (people's measured cell's sampling error
+   * carried through his own shown bets, HorseHoldemFacingBetPeoplePrior.holdemFacingBetMeanErrorShares) instead of the
+   * spread between bettors. Only adds calls the river prior priced above the fold; never folds a call, never raises.
+   * Off: byte-identical. */
+  holdemRiverFacingBetMarginIsPeopleMeanError?: boolean;
   /** PLO-OWNER lead-10 2026-11-28 (lane nlt; owner order of 2026-11-27 "all overfolding fixes ... No Limit"; owner rule:
    * floating a street is right only when the Horse will continue later, calling and then folding to every later barrel
    * must stop; 30 days of NLH cash against people: the first bet of a heads-up turn after a checked-through flop folds
@@ -36938,7 +36947,24 @@ export class HorseLogic {
         if (tele) noteFire('holdem_river_people_prior_unpriced');
         return decision;
       }
-      if (!price.call) {
+      // holdemRiverFacingBetMarginIsPeopleMeanError (lead-11, default off): the margin is the error of the price's mean
+      let meanErrorCall = false;
+      if (!price.call && opts.holdemRiverFacingBetMarginIsPeopleMeanError === true) {
+        const meanPrice = holdemFacingBetPrice(
+          wins.wins,
+          holdemFacingBetMeanErrorShares(
+            ratio,
+            line,
+            holdemFacingBetPotOf(gs.actionHistory),
+            shares
+          ),
+          winnable,
+          toCall,
+          rakeDrag(pot, gs.bigBlind, gs.rakeConfig, dealtHorseTableSize(gs, player.seat))
+        );
+        meanErrorCall = meanPrice !== null && meanPrice.call;
+      }
+      if (!price.call && !meanErrorCall) {
         if (tele) noteFire('holdem_river_people_prior_fold_stands');
         return decision;
       }
@@ -36953,6 +36979,7 @@ export class HorseLogic {
         return decision;
       }
       if (tele) noteFire('holdem_river_people_prior_call');
+      if (tele && meanErrorCall) noteFire('holdem_river_people_prior_mean_error_call');
       return called;
     } catch {
       if (tele) noteFire('holdem_river_people_prior_unpriced');

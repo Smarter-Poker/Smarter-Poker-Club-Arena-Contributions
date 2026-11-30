@@ -369,6 +369,9 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   // 2026-11-27 PLO-OWNER lead-9 (lane nlof): a fold facing the first bet of a heads-up NLH cash river re-priced on
   // what the bettor's own called river bets were shown to be, then people's measured river first bets (ship dark)
   'holdemRiverFacingBetPriorIsPeopleMeasured',
+  // 2026-11-29 PLO-OWNER lead-11 (lane nlh): inside holdemRiverFacingBetPriorIsPeopleMeasured's price, the call's margin is
+  // the error of the price's mean (people's sampling error), not the spread between bettors (ship dark; inert alone)
+  'holdemRiverFacingBetMarginIsPeopleMeanError',
   // 2026-11-28 PLO-OWNER lead-10 (lane nlt): a fold facing the first bet of a heads-up NLH cash turn after a checked
   // flop priced with the river played to a plan, and the plan's river calls made (ship dark)
   'holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced',
@@ -1227,6 +1230,11 @@ const OVERRIDES: Readonly<Partial<Record<keyof HorseDecideOpts & string, Overrid
     HOLDEM,
     "NLH cash (table and Lightning), heads-up, river, facing the river's first bet",
     "a fold becomes a call when it clears its error on his own shown river bets, then people's measured river bets",
+  ],
+  holdemRiverFacingBetMarginIsPeopleMeanError: [
+    HOLDEM,
+    "NLH cash (table and Lightning), heads-up, river, facing the river's first bet, inside holdemRiverFacingBetPriorIsPeopleMeasured",
+    "the call's margin is the error of the price's mean from people's sampling, not the spread between bettors",
   ],
   holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced: [
     HOLDEM,

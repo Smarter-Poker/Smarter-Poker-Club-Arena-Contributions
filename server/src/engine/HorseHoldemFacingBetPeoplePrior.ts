@@ -178,6 +178,28 @@ export function holdemFacingBetOwnShares(
 }
 
 /**
+ * holdemRiverFacingBetMarginIsPeopleMeanError (lead-11 2026-11-29, default off): the same shares with the bets behind
+ * the error of their MEAN. The call's value is linear in his shares, so the spread of which bettor he is averages out
+ * of its expected value; what does not is the sampling error of people's measured cell (people.n bets), carried into
+ * the posterior mean with weight K_own / (K_own + his bets): n = people.n x ((K_own + his bets) / K_own)^2. With no
+ * record of his: people's cell bets. It is never fewer bets than holdemFacingBetOwnShares counts (people.n is above
+ * K_own x people.n / (K_own + people.n), and people.n x (1 + m / K_own)^2 grows by more than the m bets that count
+ * adds, people.n being at least 20 > K_own / 2), so the margin is never wider than the river prior's own.
+ */
+export function holdemFacingBetMeanErrorShares(
+  ratio: number,
+  line: HoldemFacingBetLine,
+  pot: HoldemFacingBetPot | null,
+  own: HoldemFacingBetShares & { shown: number }
+): HoldemFacingBetShares {
+  const people = holdemFacingBetPeopleShares(ratio, line, pot);
+  const k = HOLDEM_FACING_BET_OWN_PRIOR_BETS;
+  const m = fin(own.shown) && own.shown > 0 ? own.shown : 0;
+  const grow = (k + m) / k;
+  return { share: own.share, n: people.n * grow * grow };
+}
+
+/**
  * The Horse's exact share of wins (ties half) on this river against his holdings of each region, the regions cut by
  * each holding's standing among all the holdings the board and the Horse's cards leave him. Null when the cards do
  * not make a river.

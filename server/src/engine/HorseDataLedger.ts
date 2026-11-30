@@ -3039,6 +3039,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     "Hold'em Strategy"
   ),
   flag(
+    'holdemRiverFacingBetMarginIsPeopleMeanError',
+    "PLO-OWNER lead-11 2026-11-29 (lane nlh; owner: 'all overfolding fixes for PLO4, PLO5 and No Limit'; live Nov 28-29: holdemRiverFacingBetPriorIsPeopleMeasured flipped 49 of 1,634 priced river folds because its margin was the spread between bettors; 30 days of NLH cash against people: 50 of 60 recorded folds whose call was worth more than the fold at the price were held by that margin, and called against people's shown river bets of the same size and line they earn +8.9 +/- 6.6 bb). Default off (read === true), inert unless holdemRiverFacingBetPriorIsPeopleMeasured is on; Evidence in docs/horse-option-authority.d. Inside that option's price only: the call clears the error of the price's MEAN, the sampling error of people's measured cell carried through the bettor's own shown bets (n = people's cell bets x ((K + his bets) / K)^2), instead of the spread between bettors. Only ever adds a call the river prior priced above the fold; never folds a call, never raises.",
+    "Hold'em Strategy"
+  ),
+  flag(
     'holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced',
     "PLO-OWNER lead-10 2026-11-28 (lane nlt; owner: 'all overfolding fixes for PLO4, PLO5 and No Limit'; owner rule: floating a street is right only when the Horse will continue later, calling and then folding to every later barrel must stop; 30 days of NLH cash against people: the first bet of a heads-up turn after a checked-through flop folded the Horse 57.8% of the time against a pure-bluff break-even of 36.3%, +2.26 bb per bet). Default off (read === true), Evidence in docs/horse-option-authority.d. No-limit hold'em cash (table and Lightning), one board, heads-up, the flop checked through, limped and single-raised pots: facing the turn's first bet the brain's fold becomes a call when the call is worth more than the fold with the river played to a plan (HorseHoldemTurnRiverPlan: his turn range from his own turn stabs, then people's measured turn bets with the hidden bets counted, then equilibrium; on every river card his barrel is the part of that range whose make-up matches his river bets after his own turn bet, his own shown river bets, then people's, then equilibrium; the Horse calls it where the river price calls); facing that bettor's first river bet after the call, the brain's fold becomes a call where the same plan calls. Never folds a call, never raises.",
     "Hold'em Strategy"
@@ -10811,6 +10816,12 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'holdem_river_people_prior_fold_stands',
     'HorseLogic.holdemRiverFacingBetOnPeople (holdemRiverFacingBetPriorIsPeopleMeasured)',
     "facing the first bet of a heads-up river the brain's fold was re-priced on the bettor's own shown river bets and people's measured river first bets and the call did not clear its sampling error: the fold stands",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_river_people_prior_mean_error_call',
+    'HorseLogic.holdemRiverFacingBetOnPeople (holdemRiverFacingBetMarginIsPeopleMeanError)',
+    "facing the first bet of a heads-up NLH cash river the brain's fold became a call that the river prior priced above the fold and that clears the error of the price's mean (people's sampling error), not the spread between bettors",
     "Hold'em Strategy"
   ),
   receipt(

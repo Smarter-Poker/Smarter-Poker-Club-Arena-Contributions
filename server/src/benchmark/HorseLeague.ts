@@ -5563,6 +5563,18 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     a: { holdemRiverFacingBetPriorIsPeopleMeasured: true },
     b: {},
   },
+  // 2026-11-29 lead-11 (default OFF): inside the river facing-bet prior, the call's margin is the error of people's
+  // mean; a switches it on over the river prior, b is the river prior alone. Graded by the lane's own cards.
+  {
+    name: 'nlh_holdem_river_facing_bet_margin_is_people_mean_error',
+    variant: 'nlh',
+    pairs: 6000,
+    a: {
+      holdemRiverFacingBetPriorIsPeopleMeasured: true,
+      holdemRiverFacingBetMarginIsPeopleMeanError: true,
+    },
+    b: { holdemRiverFacingBetPriorIsPeopleMeasured: true },
+  },
   // 2026-11-28 lead-10 (default OFF): a fold facing a heads-up NLH cash turn stab after a checked flop priced with the
   // river played to a plan; a switches it on, b is today's brain. Graded by the lane's own mirror, probes and replay.
   {
