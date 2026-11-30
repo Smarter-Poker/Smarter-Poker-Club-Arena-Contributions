@@ -15,6 +15,21 @@
 #   REHEARSAL_PSQL  psql argv prefix for the throwaway database (stdin SQL)
 #   MIG_DIR         directory holding the migration files
 #   CHANGED         file listing the migration paths the pull request adds or modifies
+#   INSTALLED       optional: file of the 14-digit versions production already holds
+#                   (one per line, read by the rehearsal from production itself)
+#
+# A FILE WHOSE VERSION PRODUCTION ALREADY HOLDS DEFINES NOTHING NEW (2026-11-29,
+# pull request #12438). Such a file is a recording of SQL that already ran: the
+# installer never applies it again (the rehearsal reports it INSTALLED and
+# installs nothing), so no body in it can reach production through this pull
+# request. Recording 20261127210438 names fn_guard_managed_game_lifecycle through
+# a pg_get_functiondef rewrite; this check then judged the function that was
+# already in the copy and refused the recording for nine findings that were
+# there before it. With INSTALLED given, a changed file whose version is in it
+# is listed as INSTALLED and its functions are not judged here. The list comes
+# from production, never from the pull request, so a pull request cannot excuse
+# its own new body. Without INSTALLED, or with an unreadable one, every file is
+# judged as before.
 #
 # Exit 0: no errors. Exit 1: at least one function has an error (named).
 # A function plpgsql_check cannot judge (a trigger function with no trigger, an
@@ -26,10 +41,16 @@ read -r -a PSQL <<<"$REHEARSAL_PSQL"
 say() { echo "$*" >&2; echo "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
 
 names=()
+already=()
 while IFS= read -r path; do
   [ -n "$path" ] || continue
   f="$MIG_DIR/$(basename "$path")"
   [ -f "$f" ] || continue
+  version="$(basename "$path" | grep -oE '^[0-9]{14}' || true)"
+  if [ -n "$version" ] && [ -n "${INSTALLED:-}" ] && [ -f "$INSTALLED" ] && grep -qxF "$version" "$INSTALLED"; then
+    already+=("$path")
+    continue
+  fi
   while IFS= read -r q; do names+=("$q"); done < <(
     python3 - "$f" <<'PY'
 import re, sys
@@ -136,6 +157,9 @@ PY
 done < "$CHANGED"
 
 say "### plpgsql_check on the functions this pull request defines"
+for r in ${already[@]+"${already[@]}"}; do
+  say "- INSTALLED \`$r\`: production already holds this version, so the file is never applied again and defines nothing new; not judged here"
+done
 if [ "${#names[@]}" -eq 0 ]; then
   say "- no function definitions in the changed migrations"
   exit 0

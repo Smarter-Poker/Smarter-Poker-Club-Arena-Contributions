@@ -69,3 +69,28 @@ jobs:
           set -euo pipefail
           echo scripts/ci/fixtures/plpgsql-check/20261118202500_named_row_source.sql > "$RUNNER_TEMP/good.txt"
           CHANGED="$RUNNER_TEMP/good.txt" bash scripts/ci/plpgsql-check-changed.sh
+      # 2026-11-29 (#12438): a file production already holds is never applied
+      # again, so it defines nothing new and is not judged. The same defect is
+      # still refused when production does not hold its version, when the list
+      # names another version, and when the list cannot be read.
+      - name: A version production already holds is not judged; every other case still is
+        env:
+          REHEARSAL_PSQL: docker exec -i -e PGPASSWORD=plc-only plc-db psql -U supabase_admin -d postgres
+          MIG_DIR: scripts/ci/fixtures/plpgsql-check
+        run: |
+          set -uo pipefail
+          echo scripts/ci/fixtures/plpgsql-check/20261118164000_ambiguous_row_source_alias.sql > "$RUNNER_TEMP/bad.txt"
+          echo 20261118164000 > "$RUNNER_TEMP/holds.txt"
+          echo 20261118202500 > "$RUNNER_TEMP/other.txt"
+          rc=0
+          CHANGED="$RUNNER_TEMP/bad.txt" INSTALLED="$RUNNER_TEMP/holds.txt" bash scripts/ci/plpgsql-check-changed.sh 2> "$RUNNER_TEMP/held.log" || rc=$?
+          cat "$RUNNER_TEMP/held.log"
+          [ "$rc" -eq 0 ] || { echo "::error::an already-installed version was judged (exit $rc)"; exit 1; }
+          grep -q 'INSTALLED .*20261118164000_ambiguous_row_source_alias.sql' "$RUNNER_TEMP/held.log" \
+            || { echo "::error::the skipped file was not named"; exit 1; }
+          for list in "$RUNNER_TEMP/other.txt" "$RUNNER_TEMP/no-such-file.txt"; do
+            rc=0
+            CHANGED="$RUNNER_TEMP/bad.txt" INSTALLED="$list" bash scripts/ci/plpgsql-check-changed.sh 2> "$RUNNER_TEMP/still.log" || rc=$?
+            [ "$rc" -eq 1 ] && grep -q 'ERROR.*ca_fixture_capture(jsonb).*42702' "$RUNNER_TEMP/still.log" \
+              || { cat "$RUNNER_TEMP/still.log"; echo "::error::the defect was not refused with INSTALLED=$list (exit $rc)"; exit 1; }
+          done

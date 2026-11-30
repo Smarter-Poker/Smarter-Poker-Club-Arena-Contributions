@@ -264,6 +264,9 @@ jobs:
           REHEARSAL_PSQL: docker exec -i window-rehearsal-db psql -U postgres -d postgres
           MIG_DIR: ${{ runner.temp }}/mig
           CHANGED: ${{ runner.temp }}/in/changed.txt
+          # Production's own installed versions: a file production already holds
+          # is never applied again and defines nothing new (#12438).
+          INSTALLED: ${{ runner.temp }}/in/installed.txt
         run: bash scripts/ci/plpgsql-check-changed.sh
       - uses: actions/upload-artifact@v4
         if: always() && needs.scope.outputs.rehearse == 'true'
