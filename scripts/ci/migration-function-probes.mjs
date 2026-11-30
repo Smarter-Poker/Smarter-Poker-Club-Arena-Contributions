@@ -47,13 +47,17 @@
 // version-number cutoff would have let every one of them through.
 // Pinned by tests/a-migration-proves-its-functions-before-commit.law.test.ts.
 
+import { classifyMigration } from './recording-only.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 export const PROBE_LAW_FROM = '20261119030000';
 export const GRANDFATHERED = new Set(
-  readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'probe-law-grandfathered-migrations.txt'), 'utf8')
+  readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), 'probe-law-grandfathered-migrations.txt'),
+    'utf8'
+  )
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean)
@@ -143,7 +147,8 @@ function dollarBodyEnd(sql, from) {
  */
 export function redefinedFunctions(sql) {
   const code = stripLineComments(sql);
-  const re = /create\s+(?:or\s+replace\s+)?function\s+(?:("?)([a-z_][a-z0-9_]*)\1\s*\.\s*)?("?)([a-z_][a-z0-9_]*)\3\s*\(/gi;
+  const re =
+    /create\s+(?:or\s+replace\s+)?function\s+(?:("?)([a-z_][a-z0-9_]*)\1\s*\.\s*)?("?)([a-z_][a-z0-9_]*)\3\s*\(/gi;
   const out = [];
   let m;
   while ((m = re.exec(code))) {
@@ -227,7 +232,13 @@ export function rewrittenFunctions(sql) {
     const name = (m[2] || m[4] || m[6]).toLowerCase();
     const qualified = `${schema}.${name}`;
     const prev = out.get(qualified);
-    out.set(qualified, { schema, name, qualified, definedAt: prev ? prev.definedAt : m.index, endsAt: m.index });
+    out.set(qualified, {
+      schema,
+      name,
+      qualified,
+      definedAt: prev ? prev.definedAt : m.index,
+      endsAt: m.index,
+    });
   }
   return [...out.values()];
 }
@@ -238,7 +249,9 @@ export function functionsNeedingProbe(sql) {
     (f) => SCHEMAS.has(f.schema) && f.definer && f.plpgsql && !f.trigger
   );
   const seen = new Set(created.map((f) => f.qualified));
-  const rewritten = rewrittenFunctions(sql).filter((f) => SCHEMAS.has(f.schema) && !seen.has(f.qualified));
+  const rewritten = rewrittenFunctions(sql).filter(
+    (f) => SCHEMAS.has(f.schema) && !seen.has(f.qualified)
+  );
   return [...created, ...rewritten];
 }
 
@@ -256,14 +269,19 @@ function probeBlocks(sql) {
     }
     const doIdx = m.index + m[0].length + rest.search(/do\s+\$/i);
     const b = dollarBodyEnd(sql, doIdx);
-    out.push({ target: m[1].toLowerCase(), at: m.index, body: b ? sql.slice(b.bodyStart, b.bodyEnd) : null });
+    out.push({
+      target: m[1].toLowerCase(),
+      at: m.index,
+      body: b ? sql.slice(b.bodyStart, b.bodyEnd) : null,
+    });
   }
   return out;
 }
 
 function exemptions(sql) {
   const out = new Map();
-  const re = /^[ \t]*--[ \t]*@probe-exempt:[ \t]*([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)[ \t]+(.*)$/gim;
+  const re =
+    /^[ \t]*--[ \t]*@probe-exempt:[ \t]*([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)[ \t]+(.*)$/gim;
   let m;
   while ((m = re.exec(sql))) out.set(m[1].toLowerCase(), m[2].trim());
   return out;
@@ -281,13 +299,19 @@ export function missingProbes(sql) {
   for (const f of needs) {
     if (exempt.has(f.qualified)) {
       if (exempt.get(f.qualified).length < MIN_EXEMPT_REASON) {
-        problems.push({ fn: f.qualified, reason: `@probe-exempt reason shorter than ${MIN_EXEMPT_REASON} characters` });
+        problems.push({
+          fn: f.qualified,
+          reason: `@probe-exempt reason shorter than ${MIN_EXEMPT_REASON} characters`,
+        });
       }
       continue;
     }
     const mine = probes.filter((p) => p.target === f.qualified);
     if (mine.length === 0) {
-      problems.push({ fn: f.qualified, reason: 'no "-- @probe-for:" DO block executes it before COMMIT' });
+      problems.push({
+        fn: f.qualified,
+        reason: 'no "-- @probe-for:" DO block executes it before COMMIT',
+      });
       continue;
     }
     const call = new RegExp(`\\b${f.schema}\\.${f.name}\\s*\\(`, 'i');
@@ -306,7 +330,30 @@ export function missingProbes(sql) {
   return problems;
 }
 
-/** True when the law binds this migration file name: every file not grandfathered. */
-export function bound(file) {
-  return /^\d{14}_.*\.sql$/.test(file) && !GRANDFATHERED.has(file);
+/**
+ * A RECORDING HAS ALREADY COMMITTED (2026-11-29, pull request #12438). The law
+ * is "prove the body before COMMIT". A verified recording (recording-only.mjs:
+ * a manifest row, and the file byte-identical to the SQL production ran for
+ * that version) committed in production before the file existed, is never
+ * applied again, and cannot gain a probe without ceasing to be byte-identical.
+ * Three recordings of 2026-11-27 rewrite a function through pg_get_functiondef
+ * and were refused here for a probe they can never carry. Only the classifier's
+ * exact "recorded" answer releases a file; "new", "unknown", an unreadable
+ * manifest or a thrown error leaves it bound.
+ */
+export function isVerifiedRecording(file, classify = classifyMigration) {
+  try {
+    return classify(`supabase/migrations/${file}`)?.state === 'recorded';
+  } catch {
+    return false;
+  }
+}
+
+/** True when the law binds this migration file name: every file not grandfathered and not a verified recording. */
+export function bound(file, classify = classifyMigration) {
+  return (
+    /^\d{14}_.*\.sql$/.test(file) &&
+    !GRANDFATHERED.has(file) &&
+    !isVerifiedRecording(file, classify)
+  );
 }

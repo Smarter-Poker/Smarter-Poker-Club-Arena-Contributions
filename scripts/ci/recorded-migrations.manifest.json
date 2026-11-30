@@ -2489,6 +2489,72 @@
       "recoveredFrom": "public.fn_ca_migration_text(20261126185500) md5 29c3b7726155d7b1b5ed873a5dca9a13, equal to the committed file bytes",
       "refusedBy": [],
       "liveVerdict": "Applied with created_by 'antigravity_sql_push:v4' (the World Hub Training Games Arena Lobby favorites) and never committed here, so Installed and merged migrations agree failed on every pull request. Read from production 2026-11-27: public.training_game_favorites exists with RLS on, exactly the three policies the file creates (select_own, insert_own, delete_own, each auth.uid() = user_id), grants to authenticated of SELECT, INSERT and DELETE only, nothing to anon, 0 rows. No money or seat table is touched."
+    },
+    {
+      "version": "20261127203959",
+      "name": "rename_union_mystery_bounty_to_afternoon",
+      "file": "supabase/migrations/20261127203959_rename_union_mystery_bounty_to_afternoon.sql",
+      "md5": "381ce453fa01924e1810364e8ce9e844",
+      "appliedToProductionAt": "2026-11-27",
+      "recoveredOn": "2026-11-29",
+      "recoveredFrom": "public.fn_ca_migration_text(20261127203959) md5 381ce453fa01924e1810364e8ce9e844, equal to the committed file bytes",
+      "refusedBy": [],
+      "liveVerdict": "Applied through the Supabase MCP (created_by the owner's own account, so from Claude chats on it) and never committed here, so Installed and merged migrations agree failed on main and on every pull request once its 24-hour grace ran out (issue #12431). Read from production 2026-11-29 (read-only): public.fn_ca_midway_weekly_catalog() (not SECURITY DEFINER) contains 'Afternoon Mystery Bounty'; exactly one 'Union Mystery Bounty' remains in it, the fixedBoard key restored by 20261127221054. The function body was rewritten in place by string replace: this repository's last definition of it predates the rename, so a later CREATE OR REPLACE from repository text must carry the rename."
+    },
+    {
+      "version": "20261127210438",
+      "name": "allow_prestart_display_rename_and_rename_afternoon_mystery_bounty",
+      "file": "supabase/migrations/20261127210438_allow_prestart_display_rename_and_rename_afternoon_mystery_bounty.sql",
+      "md5": "c71ea9302838b56f3264ff45554a7ff6",
+      "appliedToProductionAt": "2026-11-27",
+      "recoveredOn": "2026-11-29",
+      "recoveredFrom": "public.fn_ca_migration_text(20261127210438) md5 c71ea9302838b56f3264ff45554a7ff6, equal to the committed file bytes",
+      "refusedBy": [],
+      "liveVerdict": "Applied through the Supabase MCP (created_by the owner's own account, so from Claude chats on it) and never committed here, so Installed and merged migrations agree failed on main and on every pull request once its 24-hour grace ran out (issue #12431). Read from production 2026-11-29 (read-only): public.fn_guard_managed_game_lifecycle() (not SECURITY DEFINER, md5 of pg_get_functiondef 904ddd89157efa46894cb6e8e48f8d54) carries the display-name rename allowance gated on current_user = postgres, app.display_rename_rule = on, an unchanged club_id and status ANNOUNCED or REGISTERING. No ANNOUNCED or REGISTERING tournament is still named 'Union Mystery Bounty'. The guard body was rewritten in place by string replace; a later CREATE OR REPLACE from repository text must carry the allowance or drop it on purpose."
+    },
+    {
+      "version": "20261127221054",
+      "name": "afternoon_mystery_bounty_keep_engine_template_key",
+      "file": "supabase/migrations/20261127221054_afternoon_mystery_bounty_keep_engine_template_key.sql",
+      "md5": "e6eebddaa406b547cdf5b9ef3bb774ab",
+      "appliedToProductionAt": "2026-11-27",
+      "recoveredOn": "2026-11-29",
+      "recoveredFrom": "public.fn_ca_migration_text(20261127221054) md5 e6eebddaa406b547cdf5b9ef3bb774ab, equal to the committed file bytes",
+      "refusedBy": [],
+      "liveVerdict": "Applied through the Supabase MCP (created_by the owner's own account, so from Claude chats on it) and never committed here, so Installed and merged migrations agree failed on main and on every pull request once its 24-hour grace ran out (issue #12431). Read from production 2026-11-29 (read-only): the catalog holds '\"fixedBoard\": \"Union Mystery Bounty (PLO5)\"' exactly once (md5 of pg_get_functiondef e5aceb097afae77a6890e460e3c1d0e1); tournament_schedules 574129d4-2592-4732-856e-144bb51bc9f4 is active and f267fb55-1e15-4ef9-b885-b0bcfb28e94d is inactive, as the statement left them."
+    },
+    {
+      "version": "20261127221116",
+      "name": "cancel_empty_duplicate_union_mystery_bounty_nov28",
+      "file": "supabase/migrations/20261127221116_cancel_empty_duplicate_union_mystery_bounty_nov28.sql",
+      "md5": "15db90c2f988722b122d3d45cbeb88d5",
+      "appliedToProductionAt": "2026-11-27",
+      "recoveredOn": "2026-11-29",
+      "recoveredFrom": "public.fn_ca_migration_text(20261127221116) md5 15db90c2f988722b122d3d45cbeb88d5, equal to the committed file bytes",
+      "refusedBy": [],
+      "liveVerdict": "Applied through the Supabase MCP (created_by the owner's own account, so from Claude chats on it) and never committed here, so Installed and merged migrations agree failed on main and on every pull request once its 24-hour grace ran out (issue #12431). Read from production 2026-11-29 (read-only): tournament eab6f974-05a9-4ba0-a331-0d66b4a3578c is CANCELLED with 0 tournament_players rows; it was cancelled through public.atomic_cancel_tournament after the statement's own empty-field check. One-shot data operation on one row: it declares nothing and cannot replay (it would raise on the already-cancelled event)."
+    },
+    {
+      "version": "20261127221125",
+      "name": "cancel_empty_duplicate_union_mystery_bounty_nov30",
+      "file": "supabase/migrations/20261127221125_cancel_empty_duplicate_union_mystery_bounty_nov30.sql",
+      "md5": "f694ab9cf25b077396a80f8bef9973d9",
+      "appliedToProductionAt": "2026-11-27",
+      "recoveredOn": "2026-11-29",
+      "recoveredFrom": "public.fn_ca_migration_text(20261127221125) md5 f694ab9cf25b077396a80f8bef9973d9, equal to the committed file bytes",
+      "refusedBy": [],
+      "liveVerdict": "Applied through the Supabase MCP (created_by the owner's own account, so from Claude chats on it) and never committed here, so Installed and merged migrations agree failed on main and on every pull request once its 24-hour grace ran out (issue #12431). Read from production 2026-11-29 (read-only): tournament dfa199d5-ce24-4966-9726-59b44989a915 is CANCELLED with 0 tournament_players rows; cancelled through public.atomic_cancel_tournament after the statement's own empty-field check. One-shot data operation on one row: it declares nothing and cannot replay."
+    },
+    {
+      "version": "20261128170942",
+      "name": "training_leaderboard_board_v1",
+      "file": "supabase/migrations/20261128170942_training_leaderboard_board_v1.sql",
+      "md5": "bf7d0d5ac9908704c148ed612421cc6f",
+      "appliedToProductionAt": "2026-11-28",
+      "recoveredOn": "2026-11-29",
+      "recoveredFrom": "public.fn_ca_migration_text(20261128170942) md5 bf7d0d5ac9908704c148ed612421cc6f, equal to the committed file bytes",
+      "refusedBy": [],
+      "liveVerdict": "Applied through the Supabase MCP (created_by the owner's own account, so from Claude chats on it) and never committed here, so Installed and merged migrations agree failed on main and on every pull request once its 24-hour grace ran out (issue #12431). Read from production 2026-11-29 (read-only): public.fn_training_leaderboard_board_v1(text, text, text, text, integer, text, integer, uuid) exists, SECURITY DEFINER, owner postgres, search_path=public pinned; EXECUTE is held by service_role and by neither anon nor authenticated, as the statement's own assertion requires. It reads training_verified_leaderboard and profiles and writes nothing."
     }
   ]
 }

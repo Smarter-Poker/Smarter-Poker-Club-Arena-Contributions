@@ -24,7 +24,8 @@ let mod: {
   PROBE_LAW_FROM: string;
   missingProbes: (sql: string) => Array<{ fn: string; reason: string }>;
   functionsNeedingProbe: (sql: string) => Array<{ qualified: string }>;
-  bound: (file: string) => boolean;
+  bound: (file: string, classify?: (path: string) => { state: string }) => boolean;
+  isVerifiedRecording: (file: string, classify?: (path: string) => { state: string }) => boolean;
   GRANDFATHERED: Set<string>;
 };
 
@@ -232,6 +233,36 @@ describe('every bound migration on this branch proves what it redefines', () => 
       expect(f < mod.PROBE_LAW_FROM, f).toBe(true);
       expect(onDisk.has(f), f).toBe(true);
     }
+  });
+
+  // 2026-11-29 (#12438): three recordings of SQL production ran on 2026-11-27
+  // rewrite a function and can never carry a probe (they must stay byte-identical).
+  it('a verified recording is not bound; anything short of "recorded" still is', () => {
+    const file = '20261201000000_a_new_definer.sql';
+    expect(mod.bound(file, () => ({ state: 'new' }))).toBe(true);
+    expect(mod.bound(file, () => ({ state: 'unknown' }))).toBe(true);
+    expect(mod.bound(file, () => ({ state: 'mismatch' }))).toBe(true);
+    expect(
+      mod.bound(file, () => {
+        throw new Error('manifest unreadable');
+      })
+    ).toBe(true);
+    expect(mod.bound(file, () => ({ state: 'recorded' }))).toBe(false);
+    expect(
+      mod.isVerifiedRecording(file, (path) => ({
+        state: path === `supabase/migrations/${file}` ? 'recorded' : 'new',
+      }))
+    ).toBe(true);
+    // On this tree: the recording that rewrites the lifecycle guard is released
+    // by its manifest row and its bytes, and a file with no row is not.
+    const recorded =
+      '20261127210438_allow_prestart_display_rename_and_rename_afternoon_mystery_bounty.sql';
+    expect(mod.isVerifiedRecording(recorded)).toBe(true);
+    expect(mod.bound(recorded)).toBe(false);
+    expect(mod.missingProbes(readFileSync(resolve(DIR, recorded), 'utf8')).length).toBeGreaterThan(
+      0
+    );
+    expect(mod.isVerifiedRecording('20261118202500_no_such_recording.sql')).toBe(false);
   });
 
   it('no bound migration redefines a definer function without a probe', () => {
