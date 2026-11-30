@@ -2,7 +2,7 @@
 
 Built 2026-11-27 by lead-9 worker HUOOP (session 01UxDLnJ) on Dan's order of 2026-11-27 4:48 PM ("#1 priority ... are the over folding bugs ... not just multiway, but also heads up"). Default OFF (read `=== true`), switchable `off / shadow / on_shadow / on`, scopable per game (`horse.omahaGameScope.omahaHiddenBetsArePricedAsGiveUps`; compiled scope 0 = PLO4 and PLO5). It acts only with `omahaPeoplePriorCountsHiddenBets` on (and that one only inside `omahaFacingBetPriorIsPeopleMeasured`). **Evidence NOT MET**: the fixed-harness grades are in `plo-lead7-01TLQer8/l9-huresid/BUILD.md` and the PR body; this file does not authorize switching the option on.
 
-**State: OFF** (registered, no switch row in production; read `=== true`; held off by lead-10). Corrected 2026-11-28 (see "Correction 2026-11-28"): the give-up share now takes the verdict's own realization. **Evidence NOT MET** after the correction: the heads-up bettor-who-bet-the-flop turn cell still over-calls in PLO5 (value-only bettor's gain +1.75 +/- 0.85 over serving, z 2.05, bar 2 SE), and single-raised checked-flop sub-cells stay open (PLO5 big +2.96 +/- 0.97, PLO4 mid +3.40 +/- 1.23). Do not switch on.
+**State: OFF** (registered, no switch row in production; read `=== true`; held off by lead-10). Corrected 2026-11-28 (see "Correction 2026-11-28"): the give-up share now takes the verdict's own realization. **Evidence NOT MET** after the correction: the heads-up bettor-who-bet-the-flop turn cell still over-calls in PLO5 (value-only bettor's gain +1.75 +/- 0.85 over serving, z 2.05, bar 2 SE), and single-raised checked-flop sub-cells stay open (PLO5 big +2.96 +/- 0.97, PLO4 mid +3.40 +/- 1.23). Do not switch on. Corrected again 2026-11-29 (see "Correction 2026-11-29"): it no longer keys re-raised pots. Re-judged under the corrected three-part over-call bar on that build: PLO4 and PLO5 pass all three parts; it still does not close the single-raised checked-flop cells alone (PLO5 0.7-1.1 pot +2.96 +/- 0.97, PLO4 0.4-0.7 pot +3.40 +/- 1.23); with `omahaTurnCheckedFlopRecordIsLineCell` it closes the 0.7-1.1 pot cells of both games (see that file).
 
 ## The Defect It Answers
 
@@ -24,7 +24,7 @@ PLO4/PLO5 cash (tables and Lightning, one board, high only, no bomb pot), heads-
 
 1. The give-up share g of his bets: people's hidden fraction of the same split cell the hidden-bets prior reads (per game, shrunk toward the game-pooled split with the same 30 pseudo-bets), blended with the equilibrium anchor's give-up share over 30 pseudo-bets. The anchor's give-up share is the ONE-street balanced share b: a balanced two-street bettor is (1-b)^2 value, b(1-b) bluffs that bet the river again and b bluffs that stop. His own record moves g with the rest of the share (own record, then people, then anchor). g never exceeds the non-value share q.
 2. The verdict: P(win) = [(q - g) x other + g x bottom + (1 - q) x value] x realization, where bottom is the exact equity against his weakest half of holdings as they rank on the turn (every river card counted). The give-up part takes the same realization as the rest of his range (corrected 2026-11-28; as first merged it took none: see below).
-3. A re-raised pot whose flop CHECKED THROUGH is priced with the hidden-bets prior's checked-line turn cell and this give-up share. Every other re-raised-pot line, and every flop decision in a re-raised pot, stays as before.
+3. Re-raised pots are never priced (corrected 2026-11-29; as first merged a re-raised pot whose flop checked through was priced with the hidden-bets prior's checked-line turn cell and this give-up share: see below).
 
 No clamp, no size rule, no identity input (person or Horse, name, account), no unshown card. It never raises: it only turns folds into calls. Air still folds (it loses to the weakest half too). PLO6, tournaments, the flop, the river, raises and multiway pots are untouched. Receipts `omaha_hidden_give_up_priced`, `omaha_hidden_give_up_priced_call`. Staged for shadow re-decision on the turn.
 
@@ -73,9 +73,23 @@ Fixed harness on the corrected formula (grade worktree = main 13eb7751 + this co
 
 Next design (not built here): realization by line. A give-up does not bet the river, so against it the caller realizes his showdown equity; the rest of the non-value share should carry the realization of the bettor's betting lines only, measured from people's public river lines after a called turn bet.
 
+## Correction 2026-11-29 (PLO-OWNER lead-11 worker TURN, `plo-lead7-01TLQer8/l11-turn/BUILD.md`)
+
+What was wrong. As merged, a re-raised pot whose flop checked through was keyed (`omahaPeoplePriorHiddenReraisedCheckedKeyOf`) and priced with the checked-line cell and the give-up share. Lead-9's evidence for that key was a replay WITHOUT opponent memory (added calls +9.3 +/- 16.7 bb, n 22). The production-shaped replay with opponent memory on (lead-10 grading law; `l10-plx` `replayD` recipe, Oct 27 to Nov 27 nodes, serving rows of 2026-11-29 on main da0b17fb, seeds 1/7/42) gives:
+
+| PLO5 heads-up, re-raised pot, flop checked, turn bet 0.7-1.1 pot (n 204) | serving         | with the key   | without the key |
+| ------------------------------------------------------------------------ | --------------- | -------------- | --------------- |
+| Horse fold (break-even 47%)                                              | 61%             | 43%            | 61%             |
+| zero-equity bluff bb/bet                                                 | +15.37 +/- 4.21 | -4.64 +/- 4.20 | +15.37 +/- 4.21 |
+
+The calls the key adds where the recorded Horse really called lost on the real hands: PLO5 -23.09 +/- 8.52 bb from the call on (n 9, z -2.7; 8 of 9 against one person; 6 of 9 called the turn and folded the river, 2 lost at the showdown, 1 won): part (iii) of the over-call bar FAILS there. The recorded calls this price keeps folding in that cell lost too (-30.93 +/- 2.91, n 6).
+
+What changed. The key is no longer read: `omahaPeoplePriorCountsHiddenBets`' own key (null in a re-raised pot) is the only key, so the option never prices a re-raised pot (its ledger and rule-site text already said so). With the option off nothing changes (flag-off below). Law test: "never prices a re-raised pot, its flop checked through or not".
+
+Over-call bar (corrected, three parts) on this build, E alone: (i) no heads-up turn cell's fold rate falls below break-even by more than 2 SE where serving's did not (bet-flop mid: PLO4 22% vs 34%, n 41, 1.85 SE; PLO5 25% vs 34%, n 48, 1.4 SE): PASS both games; (ii) fixed-harness value-only bettor PLO4 +0.35 +/- 0.46, PLO5 +1.09 +/- 0.90 (2026-11-28 cards on the realization correction; limits -3.0 / -4.0): PASS; (iii) real added calls without the key: +11.47 +/- 14.22 bb (n 6; PLO4 +0.80 +/- 4.80 n 2, PLO5 +16.81 +/- 21.76 n 4): PASS, thin. Checked-flop cells, E alone: PLO5 single-raised 0.7-1.1 pot +2.96 +/- 0.97 (z 3.1) OPEN; PLO4 single-raised 0.7-1.1 +1.78 +/- 0.89 (z 2.0, at the bar), 0.4-0.7 +3.40 +/- 1.23 (z 2.8) OPEN. With `omahaTurnCheckedFlopRecordIsLineCell`: PLO5 +1.89 +/- 0.98 and PLO4 +1.63 +/- 0.90 (0.7-1.1 pot, closed), PLO4 0.4-0.7 +3.40 +/- 1.23 (open). Fixed harness for the pair (this option + that one, corrected): value-only bettor PLO4 -0.84 +/- 0.74, PLO5 -0.72 +/- 0.52 (PASS); people-calibrated responder PLO4 +1.05 +/- 0.66 (PASS), PLO5 -0.61 +/- 0.55 (-1.1 SE, FAIL); mirror heads-up PLO4 -5.95 +/- 2.34 (-2.5 SE, FAIL), PLO5 -1.67 +/- 3.26; mirror 6-max PLO4 -0.04 +/- 0.87, PLO5 -1.36 +/- 1.14; bluffer bots ftk and bp lose more with the pair (changes -0.36 to -0.72 bb per line). E alone on the current base: see l11-turn/BUILD.md (cards queued after the push).
+
 ## Watch And Rollback
 
-- Re-raised pots, flop checked through, turn bet: roll back (switch off) if the realised chips of the calls this option adds against people are below zero by 2 SE after 30 such calls.
 - The whole option: roll back if `omaha_hidden_give_up_priced_call` calls against people lose by 2 SE after 60, or any breaker, error or decision over 50 ms appears in the shadow read.
 
 ## Prior anchor

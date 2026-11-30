@@ -5293,6 +5293,25 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
       omahaHiddenBetsArePricedAsGiveUps: true,
     },
   })),
+  // 2026-11-29 PLO-OWNER lead-11 lane TURN (default OFF, PLO4/PLO5 cash): the heads-up checked-flop turn bettor's own
+  // record is his checked-through cell, the line its people cell measures.
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_turn_checked_flop_record_is_line_cell`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: {
+      omahaFacingBetEv: true,
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaPeoplePriorCountsHiddenBets: true,
+      omahaTurnCheckedFlopRecordIsLineCell: true,
+    },
+    b: {
+      omahaFacingBetEv: true,
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaPeoplePriorCountsHiddenBets: true,
+    },
+  })),
   ...(['plo4', 'plo5'] as const).map((variant) => ({
     name: `${variant}_omaha_multiway_call_needs_nut_share`,
     variant,

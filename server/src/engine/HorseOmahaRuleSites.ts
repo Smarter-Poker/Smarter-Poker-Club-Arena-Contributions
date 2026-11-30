@@ -567,6 +567,9 @@ export const OMAHA_OPTION_CLASSES: Readonly<Record<string, OmahaOptionRuling>> =
   omahaBareOverpairContinuationIsPeoplePriced: priced(
     "heads-up on the flop, the bare big pair that checked out of position and faces one bet (never a re-raised pot) is called or folded on its equity against the bettor's PEOPLE-ONLY measured flop range (people's flop bets of this size, hidden bets counted with the hidden-bets prior, the balanced share behind a thin cell, moved by his own flop record) instead of the sampler's aggressor tiers; realization, rake and margin are the continuation's own, and it never raises"
   ),
+  omahaTurnCheckedFlopRecordIsLineCell: priced(
+    "inside the hidden-bets prior's heads-up turn bet after a flop that checked through (single-raised and limped pots), the bettor's own record that moves the people-measured non-value share is his record of turn bets after a checked flop, the line the people cell measures, instead of all his turn bets of the size; expected value is still computed per hand and the price decides (default OFF; PLO-OWNER lead-11 2026-11-29)"
+  ),
   omahaGiveUpPricedTurnCallIsAtIndifference: priced(
     "inside the give-up price's heads-up turn bet (never a raise, never a re-raised pot), the call is made when the expected value of the call, counted exactly against the people-measured range with the give-up share priced, is zero or more, instead of more than 2% of the final pot; expected value is still computed per hand and it only turns a fold into a call"
   ),

@@ -13,8 +13,9 @@
  *
  * The laws: off (or without the hidden-bets prior) nothing changes; it never acts on a raise, multiway or the river;
  * the give-up share is people's hidden fraction, never more than the non-value share, shrinks with a value-heavy
- * record; it only ever turns a fold into a call (never a raise); a re-raised pot is priced only when its flop
- * checked through; no identity input.
+ * record; it only ever turns a fold into a call (never a raise); a re-raised pot is never priced (correction
+ * 2026-11-29: the re-raised checked-flop key's added calls lost on real hands with opponent memory on, PLO5
+ * -23.1 +/- 8.5 bb, n 9); no identity input.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,6 +32,7 @@ import {
 } from './HorseOmahaFacingBetEv.js';
 import type { Card } from '../types.js';
 import {
+  omahaPeoplePriorFlopPotOf,
   omahaPeoplePriorHiddenFraction,
   omahaPeoplePriorHiddenReraisedCheckedKeyOf,
 } from './HorseOmahaPeoplePriorHidden.js';
@@ -72,6 +74,17 @@ describe('LAW: a hidden bet is priced as a give-up', () => {
       expect(['call', 'all_in']).toContain(b);
     }
     expect(changed).toBeGreaterThan(0);
+  });
+
+  it('never prices a re-raised pot, its flop checked through or not (correction 2026-11-29)', () => {
+    const reraised = runs.filter(
+      (r) => omahaPeoplePriorFlopPotOf(r.s.gs.actionHistory) === 'reraised'
+    );
+    expect(reraised.length).toBeGreaterThan(0);
+    for (const r of reraised) {
+      expect(r.on.fired.has('omaha_hidden_give_up_priced')).toBe(false);
+      expect([r.on.value.action, r.on.value.amount]).toEqual([r.off.action, r.off.amount]);
+    }
   });
 
   it('without the hidden-bets prior the option decides nothing', () => {

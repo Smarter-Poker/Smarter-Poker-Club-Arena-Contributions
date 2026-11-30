@@ -951,3 +951,26 @@ export function omahaBetReadOwnCellOf(
   const c = (laterBarrel ? me.cells2 : me.cells)[street][omahaBetReadBucketOf(potFrac)];
   return { shown: c.shown + (countHidden ? c.hidden : 0), value: c.value };
 }
+
+/**
+ * omahaTurnCheckedFlopRecordIsLineCell (PLO-OWNER lead-11 lane TURN 2026-11-29): his OWN first bets of this street
+ * and size made after a street that checked through (the cell omahaBetReadModeOf reads for the line 'x'), in the same
+ * unit as omahaBetReadOwnCellOf. It is the record of the line the people checked-flop cell measures, so the two are
+ * compared in one unit. Null with no row. Pure read.
+ */
+export function omahaBetReadOwnCheckedCellOf(
+  userId: string | null | undefined,
+  variant: string,
+  street: string,
+  potFrac: number,
+  /** omahaPeoplePriorCountsHiddenBets: his hidden bets count as shown not-value bets (in the record's unit) */
+  countHidden = false
+): { shown: number; value: number } | null {
+  const v = String(variant ?? '').toLowerCase();
+  if (!userId || !OMAHA_BET_READ_VARIANTS.has(v) || !Number.isFinite(potFrac)) return null;
+  if (street !== 'flop' && street !== 'turn' && street !== 'river') return null;
+  const me = rows.get(rowKey(userId, v));
+  if (!me) return null;
+  const c = me.cellsX[street][omahaBetReadBucketOf(potFrac)];
+  return { shown: c.shown + (countHidden ? c.hidden : 0), value: c.value };
+}

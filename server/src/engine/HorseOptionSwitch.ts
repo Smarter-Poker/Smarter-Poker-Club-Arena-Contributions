@@ -477,6 +477,9 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   'omahaBareOverpairContinuationIsPeoplePriced',
   // 2026-11-27 lead-9 lane HU2: the call on a give-up-priced turn bet at EV >= 0, not EV > the margin (ships dark)
   'omahaGiveUpPricedTurnCallIsAtIndifference',
+  // 2026-11-29 PLO-OWNER lead-11 lane TURN: the heads-up checked-flop turn bettor's own record read in the checked-flop
+  // line its people cell measures (ships dark)
+  'omahaTurnCheckedFlopRecordIsLineCell',
   // 2026-11-28 PLO-OWNER lead-10: heads-up single-raised flop facing one bet, the call-or-fold check reads the
   // people-priced equity instead of min(sampler, priced) (ships dark)
   'omahaFlopFacingBetEquityIsPeoplePriced',

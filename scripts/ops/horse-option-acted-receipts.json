@@ -1341,6 +1341,13 @@
       "prefixes": ["omaha_give_up_indifference_"],
       "unlessOn": []
     },
+    "omahaTurnCheckedFlopRecordIsLineCell": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_turn_checked_flop_record_"],
+      "unlessOn": []
+    },
     "omahaMultiwayCallNeedsNutShare": {
       "releaseDefault": "off",
       "source": "declared",

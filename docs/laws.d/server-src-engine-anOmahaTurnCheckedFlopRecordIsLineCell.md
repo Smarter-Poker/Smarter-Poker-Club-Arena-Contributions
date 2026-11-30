@@ -1,0 +1,3 @@
+# server/src/engine/anOmahaTurnCheckedFlopRecordIsLineCell.law.test.ts
+
+omahaTurnCheckedFlopRecordIsLineCell (default OFF) reads a PLO4/PLO5 cash heads-up turn bettor's own record from his checked-through cell (his first turn bets of the size after a checked flop) when the flop checked through and the hidden-bets people prior prices the bet on people's checked-flop cell. The laws: the checked-through cell is exactly his bets after a checked street (all-lines cell = barrels + checked-through on these hands); the option acts only on heads-up turn bets after a checked flop; where his checked-flop record is less value-heavy than his whole record it only turns folds into calls, never a raise; without the hidden-bets prior, and with no record, it changes nothing.
