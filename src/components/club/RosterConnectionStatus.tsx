@@ -10,11 +10,28 @@ interface RosterConnectionStatusProps {
   onRetry: () => void;
 }
 
+/* The club runs on Chicago time: its day turns at 12 AM America/Chicago and
+   every other clock on the club pages reads Chicago. This printed the last
+   verified read in UTC, five or six hours off what the operator's day says. */
+const CHICAGO_READ_STAMP = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Chicago',
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: true,
+});
+
 function syncTime(value: number | null | undefined): string | null {
   if (!value || !Number.isFinite(value)) return null;
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
-  return date.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+  const p = Object.fromEntries(
+    CHICAGO_READ_STAMP.formatToParts(date).map((part) => [part.type, part.value])
+  );
+  return `${p.month} ${p.day}, ${p.year} ${p.hour}:${p.minute}:${p.second} ${p.dayPeriod} Chicago Time`;
 }
 
 export default function RosterConnectionStatus({

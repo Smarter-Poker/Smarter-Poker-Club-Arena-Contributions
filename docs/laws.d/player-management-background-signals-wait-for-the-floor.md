@@ -1,0 +1,3 @@
+# tests/player-management-background-signals-wait-for-the-floor.law.test.tsx
+
+Dan, 2026-10-25: "ONCE EVERY 180 SECONDS IS FINE, NOTHING SOONER"; 2026-11-29: Player Management "KEEPS RESETTING". On Player Management no background signal (a balance announcement from any tab, a channel error and rejoin, a network return, a tab return, a live record signal or a timer) fans out into one read per row, re-reads the roster except through the 180-second floor, reads anything while the tab is hidden, marks the roster on screen stale unless a read actually failed, or cancels a read already in flight; explicit operator actions still read at once.

@@ -197,6 +197,15 @@ type OptionalColumn = RosterColumn;
 // query changes still read immediately.
 export const liveRosterRefreshPolicy = { minIntervalMs: 180_000 };
 const LIVE_REFRESH_DEBOUNCE_MS = 1200;
+/* A channel rejoin is routine: every tab return revives the realtime socket
+   and each channel errors and rejoins within a second or two. Announcing it
+   put a banner above the list and took it away again on every return (Dan
+   2026-11-29, "KEEPS RESETTING"). An interruption is said once it has lasted
+   this long while the page is on screen; until then the roster on screen is
+   simply the last verified one, which it always is. */
+export const REALTIME_INTERRUPTION_NOTICE_MS = 10_000;
+/** The roster rows are never selectable here; one stable handler keeps memo(MemberRow) whole. */
+const NO_SELECTION = () => {};
 type SummaryFreshness = 'loading' | 'fresh' | 'stale' | 'failed';
 type RosterLoadOptions = { forceSummary?: boolean; preserveWindow?: boolean };
 
@@ -336,6 +345,8 @@ export default function ClubMembersPage() {
   const [recordRevision, setRecordRevision] = useState(0);
   const [recordRetry, setRecordRetry] = useState(0);
   const recordDegradedRef = useRef(false);
+  const [recordDegraded, setRecordDegraded] = useState(false);
+  const [interruptionNoticed, setInterruptionNoticed] = useState(false);
   const [recordConnecting, setRecordConnecting] = useState(true);
   const recordBindingRef = useRef({ scope: '', generation: 0 });
   const recordScope = `${routeClub}:${user?.id}:${recordRetry}`;
@@ -408,6 +419,9 @@ export default function ClubMembersPage() {
   const latestLoadRef = useRef<(options?: RosterLoadOptions) => Promise<void>>(
     async () => undefined
   );
+  // A read the browser's offline event cut short. Only that read is owed again
+  // the moment the network returns; every other return waits for the floor.
+  const offlineInterruptedReadRef = useRef(false);
 
   const wallets = useRosterWalletUpdates(
     `${routeClub}:${user?.id ?? ''}:${searchQuery}:${filter}:${sortKey}`,
@@ -577,7 +591,9 @@ export default function ClubMembersPage() {
               setSummaryFreshness('stale');
               setFilteredTotal(cached.summary.counts.total);
               setLastSuccessfulSyncAt(cached.cachedAt);
-              setDataFreshness('stale');
+              // The rows stay 'loading' (set above): the first read starts at
+              // once and nothing has failed. 'stale' here painted "Live Sync
+              // Failed" for a frame on every return to the page.
             }
           }
         }
@@ -603,22 +619,56 @@ export default function ClubMembersPage() {
 
   useEffect(() => {
     if (!resolvedClubId || !user?.id || workspaceScope !== exportScopeKey) return;
+    // Each save is an account write (fn_save_page_preferences). A typed search
+    // is saved once it settles, as the same debounced value the roster reads,
+    // never once per keystroke. Filter, sort and columns still save at once,
+    // and opening a player saves the visible search as it stands.
     writeRosterWorkspace(user.id, resolvedClubId, {
-      search: searchQuery.slice(0, 120),
+      search: debouncedSearch.slice(0, 120),
       filter,
       sort: sortKey,
       columns: [...columns],
     });
   }, [
     columns,
+    debouncedSearch,
     exportScopeKey,
     filter,
     resolvedClubId,
-    searchQuery,
     sortKey,
     user?.id,
     workspaceScope,
   ]);
+
+  /* EVERY AUTOMATIC RE-READ GOES THROUGH HERE (Dan 2026-10-25, "ONCE EVERY
+     180 SECONDS IS FINE, NOTHING SOONER"). Live signals, channel rejoins, a
+     network return, focus and tab return all ask for the read here and are
+     coalesced onto one timer that waits out the floor since the last read
+     began. A hidden tab reads nothing: the next tab return asks again, and
+     the floor has passed by then, so the owed read lands moments later. */
+  const scheduleStructuralRefresh = useCallback(() => {
+    if (!resolvedClubId || refreshTimerRef.current) return;
+    if (document.visibilityState === 'hidden') return;
+    const sinceLastRead = Date.now() - lastRosterReadStartedAtRef.current;
+    const delay = Math.max(
+      LIVE_REFRESH_DEBOUNCE_MS,
+      liveRosterRefreshPolicy.minIntervalMs - sinceLastRead
+    );
+    refreshTimerRef.current = setTimeout(() => {
+      refreshTimerRef.current = null;
+      // A forgotten background tab in a busy club used to re-read the whole
+      // window every 180 seconds for ever. The tab return re-asks.
+      if (document.visibilityState === 'hidden') return;
+      // The pending query owns its next read. Starting the old search here
+      // would be aborted as soon as its debounce commits. Carry the structural
+      // summary invalidation into that same new query instead.
+      if (searchSettlingRef.current || activePageReadRef.current || moreRef.current) {
+        forceNextSummaryRef.current = true;
+        return;
+      }
+      void latestLoadRef.current({ forceSummary: true, preserveWindow: true });
+    }, delay);
+  }, [resolvedClubId]);
 
   const loadFirstPage = useCallback(
     async (options: RosterLoadOptions = {}) => {
@@ -632,7 +682,11 @@ export default function ClubMembersPage() {
       forceNextSummaryRef.current = false;
       const epoch = ++requestEpochRef.current;
       lastRosterReadStartedAtRef.current = Date.now();
-      recheckClubLiveSeats(resolvedClubId);
+      // A re-read of the same window asks who is seated again, so the strip
+      // and the rows agree. A first read or a new query does not: the seat
+      // watch asks once when it starts and once a minute after, and asking
+      // here too sent the same read twice on every cached open.
+      if (preserveWindow) recheckClubLiveSeats(resolvedClubId);
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -796,7 +850,9 @@ export default function ClubMembersPage() {
         writeRosterCache(user.id, resolvedClubId, membersRef.current, summaryResult.value);
       }
       // A structural event may arrive after this read started. Preserve its
-      // invalidation, but let the healthy page publish before reading again.
+      // invalidation, but let the healthy page publish first, and read again
+      // only once the floor since THIS read has passed: re-reading the moment
+      // it answered was two full reads back to back.
       // Query changes already consume the same flag in their own first read.
       if (
         isCurrent() &&
@@ -804,60 +860,24 @@ export default function ClubMembersPage() {
         forceNextSummaryRef.current &&
         !searchSettlingRef.current
       ) {
-        void latestLoadRef.current({ forceSummary: true, preserveWindow: true });
+        scheduleStructuralRefresh();
       }
     },
-    [debouncedSearch, exportScopeKey, filter, resolvedClubId, sortKey, user?.id, workspaceScope]
+    [
+      debouncedSearch,
+      exportScopeKey,
+      filter,
+      resolvedClubId,
+      scheduleStructuralRefresh,
+      sortKey,
+      user?.id,
+      workspaceScope,
+    ]
   );
 
   useEffect(() => {
     latestLoadRef.current = loadFirstPage;
   }, [loadFirstPage]);
-
-  useEffect(() => {
-    const handleOffline = () => {
-      setBrowserOnline(false);
-      realtimeConnectionRef.current = 'degraded';
-      setRealtimeConnection('degraded');
-      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-      refreshTimerRef.current = null;
-      abortRef.current?.abort();
-      moreAbortRef.current?.abort();
-      summaryAbortRef.current?.abort();
-      summaryAbortRef.current = null;
-      // An aborted request deliberately fails the isCurrent() guard, so its
-      // own finally block cannot clear these flags. Clear them at the event
-      // that owns the abort or the directory can remain aria-busy forever.
-      setLoadError(!directoryAvailableRef.current);
-      setLoading(false);
-      setIsRefreshing(false);
-      setLoadSlow(false);
-      setSummaryFreshness(summaryAvailableRef.current ? 'stale' : 'failed');
-      setDataFreshness(directoryAvailableRef.current ? 'stale' : 'failed');
-    };
-    const handleOnline = () => {
-      setBrowserOnline(true);
-      realtimeConnectionRef.current = 'connecting';
-      setRealtimeConnection('connecting');
-      setRecordRetry((retry) => retry + 1);
-      setRealtimeRetries((retry) => ({
-        members: retry.members + 1,
-        wallet: retry.wallet + 1,
-        audit: retry.audit + 1,
-      }));
-      if (activePageReadRef.current && !activePageReadRef.current.signal.aborted) {
-        forceNextSummaryRef.current = true;
-      } else {
-        void latestLoadRef.current({ forceSummary: true, preserveWindow: true });
-      }
-    };
-    window.addEventListener('offline', handleOffline);
-    window.addEventListener('online', handleOnline);
-    return () => {
-      window.removeEventListener('offline', handleOffline);
-      window.removeEventListener('online', handleOnline);
-    };
-  }, []);
 
   useEffect(() => {
     if (!resolvedClubId) return;
@@ -868,15 +888,16 @@ export default function ClubMembersPage() {
   useEffect(() => {
     // Reverting to the already committed query can cancel the debounce without
     // changing loadFirstPage. That still owes the deferred structural read.
+    // It is the floored read that found the search settling, so it waits on
+    // the same timer; the flag stays set for the read that consumes it.
     if (
       searchQuery !== debouncedSearch ||
       !forceNextSummaryRef.current ||
       activePageReadRef.current
     )
       return;
-    forceNextSummaryRef.current = false;
-    void latestLoadRef.current({ forceSummary: true, preserveWindow: true });
-  }, [debouncedSearch, searchQuery]);
+    scheduleStructuralRefresh();
+  }, [debouncedSearch, scheduleStructuralRefresh, searchQuery]);
 
   useEffect(() => {
     if (!loading || members.length > 0) {
@@ -917,26 +938,6 @@ export default function ClubMembersPage() {
     setResolutionAttempt((current) => current + 1);
   }, [refresh, resolvedClubId]);
 
-  const scheduleStructuralRefresh = useCallback(() => {
-    if (!resolvedClubId || refreshTimerRef.current) return;
-    const sinceLastRead = Date.now() - lastRosterReadStartedAtRef.current;
-    const delay = Math.max(
-      LIVE_REFRESH_DEBOUNCE_MS,
-      liveRosterRefreshPolicy.minIntervalMs - sinceLastRead
-    );
-    refreshTimerRef.current = setTimeout(() => {
-      refreshTimerRef.current = null;
-      // The pending query owns its next read. Starting the old search here
-      // would be aborted as soon as its debounce commits. Carry the structural
-      // summary invalidation into that same new query instead.
-      if (searchSettlingRef.current || activePageReadRef.current || moreRef.current) {
-        forceNextSummaryRef.current = true;
-        return;
-      }
-      void latestLoadRef.current({ forceSummary: true, preserveWindow: true });
-    }, delay);
-  }, [resolvedClubId]);
-
   useMasterBusBroadcastChannel({
     channelName: resolvedClubId ? `club-roster:${resolvedClubId}` : null,
     restartKey: recordBindingRef.current.generation,
@@ -951,15 +952,25 @@ export default function ClubMembersPage() {
       if (status !== 'SUBSCRIBED') return;
       setRecordConnecting(false);
       recordDegradedRef.current = false;
+      setRecordDegraded(false);
       scheduleStructuralRefresh();
     },
     onSubscriptionError: () => {
       setRecordConnecting(false);
       recordDegradedRef.current = true;
-      setDataFreshness('stale');
+      // The CHANNEL is interrupted, not the roster: the rows on screen are the
+      // last verified read, as they always are. This used to mark the data
+      // stale, which only the next page read (180 seconds away) could clear,
+      // so every tab return put "Live Sync Failed" above the list.
+      setRecordDegraded(true);
     },
   });
 
+  /* Focus and tab return ask for the floored re-read. There is no day
+     boundary timer: the roster page holds no day-bounded figure, and the
+     Today / This Week / This Month figures are rotated at 12 AM America/Chicago
+     by useRosterWinLoss (useChicagoStatsDay). The UTC midnight timer that
+     used to sit here re-read the whole window at 6 PM Chicago every day. */
   useEffect(() => {
     if (!resolvedClubId) return;
     const visible = () => {
@@ -967,22 +978,9 @@ export default function ClubMembersPage() {
     };
     window.addEventListener('focus', visible);
     document.addEventListener('visibilitychange', visible);
-    let timer: ReturnType<typeof setTimeout>;
-    const boundary = () => {
-      const now = new Date();
-      timer = setTimeout(
-        () => {
-          scheduleStructuralRefresh();
-          boundary();
-        },
-        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now.getTime() + 25
-      );
-    };
-    boundary();
     return () => {
       window.removeEventListener('focus', visible);
       document.removeEventListener('visibilitychange', visible);
-      clearTimeout(timer);
     };
   }, [resolvedClubId, scheduleStructuralRefresh]);
 
@@ -1047,6 +1045,75 @@ export default function ClubMembersPage() {
     }
     publishRealtimeAggregate();
   }, [resolvedClubId, user?.id, auditEnabled, realtimeRetries, publishRealtimeAggregate]);
+
+  useEffect(() => {
+    const handleOffline = () => {
+      setBrowserOnline(false);
+      // Whatever read this abort cuts short is owed again on the way back.
+      const pageCutShort = !!activePageReadRef.current && !activePageReadRef.current.signal.aborted;
+      const summaryCutShort = !!summaryAbortRef.current;
+      if (pageCutShort || summaryCutShort) offlineInterruptedReadRef.current = true;
+      realtimeConnectionRef.current = 'degraded';
+      setRealtimeConnection('degraded');
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+      abortRef.current?.abort();
+      moreAbortRef.current?.abort();
+      summaryAbortRef.current?.abort();
+      summaryAbortRef.current = null;
+      // An aborted request deliberately fails the isCurrent() guard, so its
+      // own finally block cannot clear these flags. Clear them at the event
+      // that owns the abort or the directory can remain aria-busy forever.
+      setLoadError(!directoryAvailableRef.current);
+      setLoading(false);
+      setIsRefreshing(false);
+      setLoadSlow(false);
+      // Only a read this cut short leaves figures unverified. Rows and totals
+      // already verified stay verified while the network is away ("Connection
+      // Lost" says so); marking them stale here kept "Live Sync Failed" above
+      // the list for up to 180 seconds after the network came back.
+      if (summaryCutShort || !summaryAvailableRef.current)
+        setSummaryFreshness(summaryAvailableRef.current ? 'stale' : 'failed');
+      if (pageCutShort || !directoryAvailableRef.current)
+        setDataFreshness(directoryAvailableRef.current ? 'stale' : 'failed');
+    };
+    const handleOnline = () => {
+      setBrowserOnline(true);
+      /* Rebuild only the feeds that reported a failure, exactly as Retry Live
+         Sync does; a healthy channel keeps its owner. Bumping every feed here
+         tore down live channels on every network blip and set the whole
+         roster reconnecting. The aggregate the offline event forced to
+         degraded is recomputed from the feeds themselves. */
+      if (recordDegradedRef.current) setRecordRetry((retry) => retry + 1);
+      const failed = [...failedRealtimeFeedsRef.current];
+      if (failed.length) {
+        setRealtimeRetries((current) => {
+          const next = { ...current };
+          for (const feed of failed) next[feed]++;
+          return next;
+        });
+      }
+      publishRealtimeAggregate();
+      const interrupted = offlineInterruptedReadRef.current;
+      offlineInterruptedReadRef.current = false;
+      // A read already under way is the re-read.
+      if (activePageReadRef.current && !activePageReadRef.current.signal.aborted) return;
+      // Read at once only what the network loss cost: a read it cut short, or
+      // a directory that was never verified. A healthy page on screen waits
+      // for the floor like every other background signal.
+      if (interrupted || !directoryAvailableRef.current) {
+        void latestLoadRef.current({ forceSummary: true, preserveWindow: true });
+      } else {
+        scheduleStructuralRefresh();
+      }
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [publishRealtimeAggregate, scheduleStructuralRefresh]);
 
   useMasterBusSubscriptions(
     ['CLUB_JOINED', 'CLUB_LEFT', 'MEMBER_ROLE_CHANGED'],
@@ -1127,9 +1194,10 @@ export default function ClubMembersPage() {
       }
     },
     onSubscriptionError: () => {
+      // The feed is degraded; the rows on screen are still the last verified
+      // read. Recovery reconciles them on the floor (below).
       markRealtimeFeed('wallet', 'CHANNEL_ERROR');
       walletChannelDegradedRef.current = true;
-      setDataFreshness('stale');
     },
     onSubscriptionStatus: (status) => {
       if (status !== 'SUBSCRIBED') return;
@@ -1149,8 +1217,16 @@ export default function ClubMembersPage() {
   useMasterBusSubscriptions(['BALANCE_UPDATED'], (value) => {
     const payload = value as { clubId?: string; userId?: string } | null;
     if (payload?.clubId && payload.clubId !== resolvedClubId) return;
-    if (payload?.clubId === resolvedClubId || typeof payload?.userId === 'string') {
-      wallets.refresh(payload?.userId);
+    /* One named player's balance moved: re-read that one row. A club-wide
+       signal names nobody (an agent claim-back, a marketplace purchase, and
+       the bus relays both from every other open tab). It used to re-read the
+       wallet of every loaded player, one member read each: 80 reads for one
+       claim-back in another tab. It waits for the floored structural
+       refresh, which re-reads the window, wallets included, in one page read. */
+    if (typeof payload?.userId === 'string' && payload.userId) {
+      wallets.refresh(payload.userId);
+    } else if (payload?.clubId === resolvedClubId) {
+      scheduleStructuralRefresh();
     }
   });
 
@@ -1460,11 +1536,36 @@ export default function ClubMembersPage() {
         : summaryFreshness === 'failed'
           ? 'Live Player Totals Are Unavailable. The Directory Remains Available.'
           : null;
+  const realtimeInterrupted = recordDegraded || realtimeConnection === 'degraded';
+  // Counted only while the page is on screen: a channel that dropped while the
+  // tab was hidden and rejoins as it comes back is never announced.
+  useEffect(() => {
+    if (!realtimeInterrupted) {
+      setInterruptionNoticed(false);
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      if (document.visibilityState === 'hidden') return;
+      timer = setTimeout(() => setInterruptionNoticed(true), REALTIME_INTERRUPTION_NOTICE_MS);
+    };
+    arm();
+    document.addEventListener('visibilitychange', arm);
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', arm);
+    };
+  }, [realtimeInterrupted]);
+  /* The DATA is stale only when a read actually failed (a page read, a wallet
+     read, or the network cut one short) and no later read has replaced it.
+     A channel interruption is the channel's state, and SUBSCRIBED ends it. */
   const connectionState: RosterConnectionState = !browserOnline
     ? 'offline'
     : dataFreshness === 'stale' || (dataFreshness === 'failed' && !notFound && !accessDenied)
       ? 'stale'
-      : recordDegradedRef.current || realtimeConnection === 'degraded'
+      : realtimeInterrupted
         ? 'reconnecting'
         : recordConnecting
           ? 'connecting'
@@ -1580,7 +1681,10 @@ export default function ClubMembersPage() {
             )}
           </div>
         }
-        {(loadSlow || !['live', 'connecting'].includes(connectionState)) && (
+        {(loadSlow ||
+          connectionState === 'offline' ||
+          connectionState === 'stale' ||
+          (connectionState === 'reconnecting' && interruptionNoticed)) && (
           <RosterConnectionStatus
             state={connectionState}
             hasData={hasVerifiedDirectory}
@@ -1778,7 +1882,7 @@ export default function ClubMembersPage() {
                 simpleMode
                 showColumns
                 selected={false}
-                onSelect={() => {}}
+                onSelect={NO_SELECTION}
                 columns={columns}
                 winLoss={winLoss.get(member.user_id)}
                 winLossUnavailable={winLoss.unavailable.has(member.user_id)}

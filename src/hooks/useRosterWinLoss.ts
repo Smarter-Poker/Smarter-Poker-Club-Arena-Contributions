@@ -29,6 +29,13 @@ export class RosterWinLossFigures extends Map<string, WinLossFigure> {
 /** First retry after a failed read, then doubling with jitter up to the cap. */
 export const WIN_LOSS_RETRY_BASE_MS = 5_000;
 export const WIN_LOSS_RETRY_MAX_MS = 60_000;
+/**
+ * Automatic retries after consecutive failed reads of one window. Past this the
+ * rows keep "Unavailable" (and any verified figure) until the roster itself
+ * re-reads, the window changes or the Chicago day turns; a read that keeps
+ * failing is not sent again every minute for as long as the tab is open.
+ */
+export const WIN_LOSS_MAX_RETRIES = 5;
 
 /**
  * Win / loss for the roster rows that are loaded (Dan 2026-10-16).
@@ -96,31 +103,35 @@ export function useRosterWinLoss(
   for (const asked of askedRef.current.values()) {
     for (const id of asked) if (!allowed.has(id)) asked.delete(id);
   }
+  /* The read is keyed on WHICH rows are loaded, not on the row objects. Every
+     wallet patch republishes the members array (a club_members chip_balance
+     update, many a minute in a busy club), and keying on the array aborted
+     the read in flight and sent it again each time, so rows sat on "..." for
+     as long as the club was busy. */
+  const askKey = [...allowed].sort().join(',');
+  // A caller without a refresh revision has only a new array to say the
+  // roster re-read, so for it alone the array still counts (with the TTL).
+  const legacyRefresh = refreshRevision === undefined ? members : null;
 
   useEffect(() => {
     if (!enabled || !clubId) return;
     // Legacy callers retain on-render age expiry. Event-owned callers explicitly
     // invalidate every period and do not wait for an arbitrary freshness TTL.
     const loadedAt = loadedAtRef.current.get(period);
-    if (
-      refreshRevision === undefined &&
-      loadedAt !== undefined &&
-      Date.now() - loadedAt > WIN_LOSS_TTL_MS
-    ) {
+    if (legacyRefresh && loadedAt !== undefined && Date.now() - loadedAt > WIN_LOSS_TTL_MS) {
       askedRef.current.delete(period);
       loadedAtRef.current.delete(period);
     }
     const asked = askedRef.current.get(period) ?? new Set<string>();
     askedRef.current.set(period, asked);
-    const pending = members
-      .filter((member) => member.can_view_financials && !asked.has(member.user_id))
-      .map((member) => member.user_id);
+    const pending = (askKey ? askKey.split(',') : []).filter((id) => !asked.has(id));
     if (pending.length === 0) return;
     pending.forEach((id) => asked.add(id));
 
     const controller = new AbortController();
     let completed = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryWhenSeen: (() => void) | undefined;
     const current = () => !controller.signal.aborted && ownerRef.current === owner;
     Promise.resolve()
       .then(() => {
@@ -163,9 +174,25 @@ export function useRosterWinLoss(
         const failures = failuresRef.current.get(period) ?? 0;
         failuresRef.current.set(period, failures + 1);
         setVersion((v) => v + 1);
+        // Capped, and never sent from a hidden tab: a retry that comes due
+        // while the page is out of sight waits for the next time it is seen.
+        if (failures >= WIN_LOSS_MAX_RETRIES) return;
         retryTimer = setTimeout(
           () => {
-            if (ownerRef.current === owner) setRetryTick((tick) => tick + 1);
+            retryTimer = undefined;
+            if (ownerRef.current !== owner) return;
+            if (document.visibilityState !== 'hidden') {
+              setRetryTick((tick) => tick + 1);
+              return;
+            }
+            const seen = () => {
+              if (document.visibilityState === 'hidden') return;
+              document.removeEventListener('visibilitychange', seen);
+              retryWhenSeen = undefined;
+              if (ownerRef.current === owner) setRetryTick((tick) => tick + 1);
+            };
+            retryWhenSeen = seen;
+            document.addEventListener('visibilitychange', seen);
           },
           computeRosterRetryDelay(failures, WIN_LOSS_RETRY_BASE_MS, WIN_LOSS_RETRY_MAX_MS)
         );
@@ -173,10 +200,11 @@ export function useRosterWinLoss(
     return () => {
       controller.abort();
       if (retryTimer !== undefined) clearTimeout(retryTimer);
+      if (retryWhenSeen) document.removeEventListener('visibilitychange', retryWhenSeen);
       // Even a refresh of an already-cached row must be eligible after abort.
       if (!completed) pending.forEach((id) => asked.delete(id));
     };
-  }, [clubId, members, period, enabled, refreshRevision, viewerId, owner, retryTick]);
+  }, [clubId, askKey, legacyRefresh, period, enabled, refreshRevision, viewerId, owner, retryTick]);
 
   void version;
   return enabled ? (cacheRef.current.get(period) ?? EMPTY) : EMPTY;

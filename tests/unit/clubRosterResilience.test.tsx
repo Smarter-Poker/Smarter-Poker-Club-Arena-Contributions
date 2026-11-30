@@ -146,7 +146,9 @@ describe('Player Command connection truth', () => {
     const retryButton = screen.getByRole('button', { name: /Retry Live Sync/i });
     expect(status).toHaveAttribute('data-connection-state', 'stale');
     expect(status).toHaveTextContent(/Showing The Last Verified Roster/i);
-    expect(status).toHaveTextContent('Last Verified Read 2026-08-30 20:15:00 UTC.');
+    // The club's clock is Chicago (12 AM America/Chicago day), never UTC.
+    expect(status).toHaveTextContent('Last Verified Read Aug 30, 2026 3:15:00 PM Chicago Time.');
+    expect(status).not.toHaveTextContent('UTC');
     expect(status).not.toContainElement(retryButton);
     fireEvent.click(retryButton);
     expect(retry).toHaveBeenCalledTimes(1);
@@ -199,7 +201,7 @@ describe('Player Command connection truth', () => {
       />
     );
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Live Updates Connected. Last Verified Read 2026-08-30 20:15:00 UTC.'
+      'Live Updates Connected. Last Verified Read Aug 30, 2026 3:15:00 PM Chicago Time.'
     );
     expect(screen.getByRole('status')).not.toHaveTextContent('No Verified Read Yet.');
   });

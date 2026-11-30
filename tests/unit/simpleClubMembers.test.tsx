@@ -84,8 +84,16 @@ import * as rosterLive from '../../src/hooks/useRosterLiveOrder';
 import { PlayerSearchService } from '../../src/services/PlayerSearchService';
 import ClubMembersPage, {
   MemberRow,
+  REALTIME_INTERRUPTION_NOTICE_MS,
   liveRosterRefreshPolicy,
 } from '../../src/pages/ClubMembersPage';
+
+/** A channel interruption is announced once it has lasted this long on screen. */
+async function outlastRoutineRejoin() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(REALTIME_INTERRUPTION_NOTICE_MS);
+  });
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -150,6 +158,9 @@ it('retries failed subscriptions without restarting healthy feeds', async () => 
     f.record?.onSubscriptionStatus?.('SUBSCRIBED');
     f.channel?.onSubscriptionError?.('TIMED_OUT');
   });
+  // A routine rejoin is not announced; one that lasts is, with its retry.
+  expect(screen.queryByRole('button', { name: 'Retry Live Sync' })).not.toBeInTheDocument();
+  await outlastRoutineRejoin();
   fireEvent.click(screen.getByRole('button', { name: 'Retry Live Sync' }));
   expect(f.channel?.restartKey).toBe(1);
   expect(f.wallet?.restartKey ?? 0).toBe(0);
@@ -195,6 +206,7 @@ it('retires an audit failure when the viewer no longer has audit access', async 
     f.record?.onSubscriptionStatus?.('SUBSCRIBED');
     f.audit?.onSubscriptionError?.('TIMED_OUT');
   });
+  await outlastRoutineRejoin();
   expect(screen.getByRole('button', { name: 'Retry Live Sync' })).toBeInTheDocument();
   f.summary.mockResolvedValue(summary('player'));
   fireEvent.click(screen.getByRole('button', { name: 'Retry Live Sync' }));
@@ -586,6 +598,7 @@ it('requires every enabled roster feed to acknowledge before reporting connected
   expect(status()).toHaveAttribute('data-roster-connection', 'live');
   act(() => f.audit?.onSubscriptionError?.('TIMED_OUT'));
   expect(status()).toHaveAttribute('data-roster-connection', 'reconnecting');
+  await outlastRoutineRejoin();
   fireEvent.click(screen.getByRole('button', { name: 'Retry Live Sync' }));
   await act(async () => {});
   await act(async () => {
@@ -625,10 +638,12 @@ it('requires a newly enabled audit feed even when existing member and wallet fee
     counts: { total: 0, online: 0, seated: 0, agents: 0, admins: 0 },
     page_size: 80,
   });
-  act(() => window.dispatchEvent(new Event('online')));
-  await act(async () => {});
+  // A membership change re-reads the summary on the floor; the owner role it
+  // returns enables the audit feed. (A network return no longer re-reads a
+  // healthy page at once: it waits for the same floor.)
+  act(() => f.channel?.onPayload({ eventType: 'INSERT', new: {} }));
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(liveRosterRefreshPolicy.minIntervalMs + 400);
   });
   expect(f.audit?.enabled).toBe(true);
   act(() => {
@@ -957,6 +972,15 @@ it('keeps workspace controls unavailable until the account workspace resolves, t
     target: { value: 'online' },
   });
   fireEvent.change(search, { target: { value: 'Preference Proof' } });
+  // The typed search is saved once it settles, never once per keystroke.
+  expect(f.workspaceWrite).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.anything(),
+    expect.objectContaining({ search: 'Preference Proof' })
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(260);
+  });
   expect(f.workspaceWrite).toHaveBeenLastCalledWith(
     f.actor.user.id,
     '00000000-0000-0000-0000-000000000043',

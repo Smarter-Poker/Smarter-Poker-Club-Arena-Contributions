@@ -59,10 +59,17 @@ export function useRosterWalletUpdates<T extends WalletRow>(
     );
     publish(rows.current);
   };
-  const refresh = (userId?: string) => {
-    if (!clubId || !current()) return;
+  /* ONE NAMED PLAYER, ONE READ (Dan 2026-11-29, Player Management "KEEPS
+     RESETTING"). This used to read every loaded wallet when it was given no
+     player, one member read each: a club-wide balance signal or a channel
+     rejoin sent 80 reads in a second. A signal that names no player is a
+     reason to re-read the page, which the page does on its own floor; it is
+     never a reason to fan out here. The id is required, and an absent or
+     empty one reads nothing. */
+  const refresh = (userId: string | null | undefined) => {
+    if (!clubId || !current() || !userId) return;
     for (const member of rows.current) {
-      if (!member.can_view_financials || (userId && member.user_id !== userId)) continue;
+      if (!member.can_view_financials || member.user_id !== userId) continue;
       const id = member.user_id;
       const existing = scope.pending.get(id);
       if (existing) {

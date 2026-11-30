@@ -145,6 +145,12 @@ it('lets a healthy current page finish before consuming a coalesced structural i
   await act(async () => {
     finish[0]();
   });
+  // The owed read waits on the floor timer since the read that just answered
+  // (bare 1200ms debounce here), never re-reading the moment it publishes.
+  expect(f.searches).toEqual(['']);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1200);
+  });
   expect(f.searches).toEqual(['', '']);
   expect(f.summary).toHaveBeenCalledTimes(2);
   await act(async () => {
@@ -309,8 +315,9 @@ it('does not lose a structural invalidation when the pending search is reverted'
     await vi.advanceTimersByTimeAsync(250);
   });
   fireEvent.change(search, { target: { value: 'A' } });
+  // The owed structural read goes through the floor timer like every other.
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(360);
+    await vi.advanceTimersByTimeAsync(1300);
   });
   expect(f.aborts).toBe(0);
   expect(f.searches).toEqual(['', 'A', 'A']);
@@ -520,6 +527,12 @@ it('coalesces private roster bursts behind one active read without aborting it',
   expect(f.page).toHaveBeenCalledTimes(1);
   expect(f.aborts).toBe(0);
   await act(async () => finish[0]());
+  // The coalesced burst is owed one read, on the floor since the read that
+  // just answered (bare 1200ms debounce here), not the instant it answers.
+  expect(f.page).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1200);
+  });
   expect(f.page).toHaveBeenCalledTimes(2);
   act(() => {
     for (let i = 0; i < 5; i++) f.broadcasts.get(rosterTopic)!.onPayload({ payload: {} });
@@ -530,12 +543,18 @@ it('coalesces private roster bursts behind one active read without aborting it',
   expect(f.page).toHaveBeenCalledTimes(2);
   expect(f.aborts).toBe(0);
   await act(async () => finish[1]());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1200);
+  });
   expect(f.page).toHaveBeenCalledTimes(3);
   await act(async () => finish[2]());
   expect(f.aborts).toBe(0);
 });
 
-it('reconciles roster and summary after focus, private rejoin and an idle UTC boundary', async () => {
+it('reconciles roster and summary after focus and private rejoin, and never on a UTC midnight', async () => {
+  // 23:59:50 UTC is 6:59 PM Chicago. The club's day turns at 12 AM Chicago,
+  // and the roster page holds no day-bounded figure (the period figures are
+  // rotated by useRosterWinLoss), so UTC midnight re-reads nothing.
   vi.setSystemTime(new Date('2026-10-18T23:59:50.000Z'));
   mountDirectory();
   await act(async () => {
@@ -555,8 +574,8 @@ it('reconciles roster and summary after focus, private rejoin and an idle UTC bo
   await act(async () => {
     await vi.advanceTimersByTimeAsync(8600);
   });
-  expect(f.page).toHaveBeenCalledTimes(initialReads + 3);
-  expect(f.summary).toHaveBeenCalledTimes(initialReads + 3);
+  expect(f.page).toHaveBeenCalledTimes(initialReads + 2);
+  expect(f.summary).toHaveBeenCalledTimes(initialReads + 2);
 });
 
 it('waits the live refresh interval after a roster read instead of re-reading on every live signal', async () => {
