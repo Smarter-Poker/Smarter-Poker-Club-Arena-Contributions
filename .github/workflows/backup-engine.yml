@@ -1390,6 +1390,25 @@ jobs:
           [ "$MODE" = force ] && due=true
           [ "$contents_due" = true ] && due=true
           [ "$EVENT" = schedule ] && [ "$copy_day" != "$today" ] && due=true
+          # A RIG CHANGE IS CERTIFIED ON A FRESH COPY (2026-11-29). #12405 changed
+          # what a restore does at 10:12 Chicago. Its own certification reused the
+          # copy restored at 04:26, so the changed restore never ran; it first ran
+          # at 14:42 on the only build that could ship at 16:00, and it had broken
+          # the copy's auth service. When the newest commit that touches the rig
+          # (server/standby or this workflow) is newer than the copy, the copy is
+          # restored now, so a broken rig shows on the first certification after
+          # the change, hours before a cutoff, instead of on the next candidate
+          # that happens to need a restore. This sits above the standing-success
+          # hand-back below on purpose: a certificate earned on the old rig does
+          # not prove the new one. An unreadable time changes nothing (10.86).
+          rig_changed=$(git log -1 --format=%ct "$CONTROL" -- server/standby .github/workflows/backup-engine.yml 2>/dev/null) || rig_changed=''
+          copy_restored=$(date -u -d "$stamp" +%s 2>/dev/null) || copy_restored=''
+          if [ "$due" = false ] && [ "${FREEZE_BASELINE:-}" != 1 ] && [[ "$rig_changed" =~ ^[0-9]+$ ]] && [[ "$copy_restored" =~ ^[0-9]+$ ]] \
+             && [ "$copy_restored" -gt 0 ] && [ "$rig_changed" -gt "$copy_restored" ]; then
+            due=true
+            echo "RIG CHANGED: the Backup rig (server/standby or backup-engine.yml) changed at $(date -u -d "@$rig_changed" +%FT%TZ), after this copy was restored ($stamp); restoring a fresh copy so the changed rig is proven before it judges a build."
+            { echo "### Backup Engine"; echo ""; echo "- RIG CHANGED after the copy was restored ($stamp): fresh restore forced."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
           # O10/O37b/FM3/FM4: standing success matching current comparable digest and live serving hands host back.
           if [ "$due" = false ] && [ "$MODE" != force ] && [ "${FREEZE_BASELINE:-}" != 1 ] \
              && { [ "$EVENT" = schedule ] || [ "$EVENT" = push ] || [ "$is_keep_serving" = 1 ]; } \
@@ -2030,6 +2049,25 @@ jobs:
           # 12 minutes before the 03:30 selection. It reports `error` below,
           # which never replaces a success.
           elif [ "$REFRESH" != success ] && [ "${TURN:-}" != 1 ] && [ "$POLICY" != failure ]; then state=noturn
+          # A RIG FAULT IS NO VERDICT (2026-11-29, runs 46307999770 and 46309935114).
+          # The Backup rig broke its own auth service and two healthy builds were
+          # published as "Backup Engine refused"; the 16:00 cycle kept serving and
+          # the owner was told the build failed its safety test. When the ONLY
+          # reason is a rehearsal that the rig itself names as its own fault
+          # (standby-trials.sh, rig_auth_unavailable), nothing was learned about
+          # the build. That is `error` below: it never replaces a success, it is
+          # not a deterministic refusal (so the next run certifies again on a
+          # fresh copy), and the owner note says the test runner hit an error.
+          # An unreadable certificate, any second reason, a failed policy or a
+          # failed refresh stays a refusal.
+          elif [ -n "$RC" ] && [ "$RC" != 0 ] && [ "$POLICY" != failure ] && [ "$REFRESH" = success ] && [ "$(python3 -c 'import json
+          c = json.load(open("certificate.json"))
+          r = c.get("reasons")
+          f = c.get("rehearsalFailure")
+          ok = (isinstance(r, list) and len(r) == 1 and isinstance(r[0], str)
+                and (r[0].startswith("rollback_rehearsal_failed_to_") or r[0].startswith("swap_rehearsal_failed_from_"))
+                and isinstance(f, dict) and f.get("cause") == "rig_auth_unavailable")
+          print("rigfault" if ok else "")' 2>/dev/null || true)" = rigfault ]; then state=rigfault
           elif [ -n "$RC" ] || [ "$POLICY" = failure ] || [ "$REFRESH" != success ]; then state=failure
             reasons=$(python3 -c 'import json; r=",".join(json.load(open("certificate.json")).get("reasons",[])); print(r if r else "see run")' 2>/dev/null || echo 'see run')
             [ -n "$reasons" ] || reasons='see run'
@@ -2048,7 +2086,7 @@ jobs:
               desc="Backup Engine refused: ${reasons:0:117}"
             fi
           fi
-          if [ "$state" = noturn ] || { [ "$state" != success ] && [ "$state" != failure ]; }; then
+          if [ "$state" = noturn ] || [ "$state" = rigfault ] || { [ "$state" != success ] && [ "$state" != failure ]; }; then
             # NO VERDICT IS NOT A REFUSAL (2026-11-14, run 43565758486). The job
             # failed before the Backup host judged anything (a provider 5xx, the
             # dispatch proof, a checkout), so there is no certificate to report.
@@ -2057,6 +2095,7 @@ jobs:
             reason=$state
             state=error; desc='Backup Engine reached no verdict: this run failed before certifying (provider, dispatch proof or checkout). See run.'
             if [ "$reason" = noturn ]; then desc='Backup Engine reached no verdict: this run never held the Backup host turn, so it tested nothing. See run.'; fi
+            if [ "$reason" = rigfault ]; then desc='Backup Engine reached no verdict: the Backup rig could not sign in its test player (rig fault, not this build). See run.'; fi
             if [ "$PENDING" != success ] || [ "${WROTE_PENDING:-}" = 0 ]; then
               current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" \
                 --jq "[.[] | select(.context == \"$STATUS_CONTEXT\")][0].state // \"missing\"" 2>/dev/null) || current=unreadable

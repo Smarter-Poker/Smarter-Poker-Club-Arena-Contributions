@@ -110,7 +110,7 @@ ssh() {
   echo "ssh $*" >> "$CALLS"
   case "$*" in
     *"python3 - '"*) cat > /dev/null; echo "LEASE_RELEASED" >> "$CALLS" ;;
-    *"restoredAt"*) echo "2026-11-26T04:00:00Z" ;;
+    *"restoredAt"*) echo "\${COPY_STAMP:-2026-11-26T04:00:00Z}" ;;
     *"schemaEvidenceSha256"*) echo "\${COPY_EVIDENCE_SHA:-}" ;;
     *"schema-evidence.json"*) [ -n "\${COPY_EVIDENCE_FILE:-}" ] && cat "$COPY_EVIDENCE_FILE" || echo "" ;;
     *) echo "" ;;
@@ -729,6 +729,71 @@ describe('prequalification-aware pre-soak step-down and hand-back (O37)', () => 
     expect(stale.out).not.toContain('deferred=1');
     expect(stale.calls).not.toContain('LEASE_RELEASED');
   }, 60_000);
+
+  // 2026-11-29: #12405 changed what a restore does at 10:12 Chicago; its own
+  // certification reused the 04:26 copy, and the changed restore first ran at
+  // 14:42 on the only build that could ship at 16:00. It had broken the rig.
+  it('a rig change newer than the copy forces a fresh copy; an older one, or a freeze baseline, does not', () => {
+    const f = fixturePrequal();
+    const { good } = f.shas;
+    const at = (date: string, ...args: string[]) => {
+      const r = spawnSync('git', args, {
+        cwd: f.repo,
+        encoding: 'utf8',
+        env: { ...cleanEnv(), GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date },
+      });
+      expect(r.status, r.stderr).toBe(0);
+      return r.stdout.trim();
+    };
+    const run = (sha: string, env: Record<string, string> = {}) =>
+      runDue(
+        f,
+        { SHA: sha, CONTROL: sha, GITHUB_SHA: sha, ...env },
+        { copyMatchesProduction: true, prequal: { [sha]: 'passed' } }
+      );
+    // No rig file anywhere in history: exactly as before.
+    const before = run(good);
+    expect(before.status, before.stderr).toBe(0);
+    expect(before.out).toContain('due=false\n');
+    expect(before.stdout).not.toContain('RIG CHANGED');
+
+    // The rig changes at 16:12Z on 2026-11-29; the copy was restored at 10:26Z.
+    at('2026-11-29T16:12:00Z', 'checkout', '-q', '-b', 'rig', good);
+    mkdirSync(resolve(f.repo, 'server/standby'), { recursive: true });
+    writeFileSync(resolve(f.repo, 'server/standby/standby-engine.sh'), '# restore now snapshots\n');
+    at('2026-11-29T16:12:00Z', 'add', '-A');
+    at('2026-11-29T16:12:00Z', 'commit', '-q', '-m', 'rig: the restore captures a snapshot');
+    const rig = at('2026-11-29T16:12:00Z', 'rev-parse', 'HEAD');
+
+    const stale = run(rig, { COPY_STAMP: '2026-11-29T10:26:18Z' });
+    expect(stale.status, stale.stderr).toBe(0);
+    expect(stale.stdout).toContain(
+      'RIG CHANGED: the Backup rig (server/standby or backup-engine.yml) changed at 2026-11-29T16:12:00Z, after this copy was restored (2026-11-29T10:26:18Z)'
+    );
+    expect(stale.out).toContain('due=true\n');
+    expect(stale.out).not.toContain('deferred=1');
+    expect(stale.calls).not.toContain('LEASE_RELEASED');
+
+    // A copy restored after the change has already run the changed rig.
+    const fresh = run(rig, { COPY_STAMP: '2026-11-29T21:51:00Z' });
+    expect(fresh.status, fresh.stderr).toBe(0);
+    expect(fresh.stdout).not.toContain('RIG CHANGED');
+    expect(fresh.out).toContain('due=false\n');
+
+    // The 04:00 freeze baseline keeps its frozen copy.
+    const frozen = run(rig, { COPY_STAMP: '2026-11-29T10:26:18Z', FREEZE_BASELINE: '1' });
+    expect(frozen.stdout).not.toContain('RIG CHANGED');
+
+    // It is decided before a standing success can hand the host back.
+    const script = String(due.run);
+    expect(script.indexOf('RIG CHANGED:')).toBeGreaterThan(0);
+    expect(script.indexOf('RIG CHANGED:')).toBeLessThan(
+      script.indexOf('# O10/O37b/FM3/FM4: standing success matching')
+    );
+    expect(script).toContain(
+      'git log -1 --format=%ct "$CONTROL" -- server/standby .github/workflows/backup-engine.yml'
+    );
+  }, 120_000);
 
   it('defers cleanly and releases the host lease when target failed prequalification and no shippable commit remains below it', () => {
     const f = fixturePrequal();

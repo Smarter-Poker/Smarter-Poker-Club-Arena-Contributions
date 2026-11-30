@@ -1126,6 +1126,103 @@ gh() {
           expect(none.calls).toContain('never held the Backup host turn');
         }
       );
+      // 2026-11-29, runs 46307999770 and 46309935114: the rig broke its own auth
+      // service, two healthy builds were published as refused, and the 16:00
+      // cycle kept serving. A fault the rig names as its own is no verdict.
+      describe('a rig fault is no verdict', () => {
+        const rig = (cause: string, reasons = ['rollback_rehearsal_failed_to_287742ac2a16']) =>
+          JSON.stringify({
+            verdict: 'fail',
+            reasons,
+            rehearsalFailure: { cause, direction: 'rollback' },
+          });
+        const ran = {
+          ...env,
+          PENDING: 'success',
+          POLICY: 'success',
+          REFRESH: 'success',
+          TURN: '1',
+          RC: '1',
+        };
+        it.each([
+          ['rollback', ['rollback_rehearsal_failed_to_287742ac2a16']],
+          ['forward', ['swap_rehearsal_failed_from_287742ac2a16']],
+        ])(
+          'a %s rehearsal the rig could not sign in for is error, never a refusal',
+          (_name, reasons) => {
+            const result = shell(fakeGh('pending') + publish.run, ran, {
+              'certificate.json': rig('rig_auth_unavailable', reasons as string[]),
+            });
+            expect(result.calls).toContain('-f state=error');
+            expect(result.calls).not.toContain('-f state=failure');
+            expect(result.calls).toContain('rig fault, not this build');
+            expect(result.calls).not.toContain('Backup Engine refused');
+            const written = /description=(.*?) -f target_url/.exec(result.calls)?.[1] ?? '';
+            expect(written.length).toBeGreaterThan(0);
+            expect(written.length).toBeLessThanOrEqual(140);
+          }
+        );
+        it('never replaces a success this run did not overwrite', () => {
+          const result = shell(
+            fakeGh('success') + publish.run,
+            { ...ran, PENDING: 'skipped' },
+            { 'certificate.json': rig('rig_auth_unavailable') }
+          );
+          expect(result.calls).not.toContain('-f state=');
+          expect(result.stdout).toContain('stands');
+        });
+        it.each([
+          ['the build never dealt', rig('from_never_dealt')],
+          [
+            'the player could not be signed in and the rig did not blame itself',
+            rig('player_session_unavailable'),
+          ],
+          [
+            'a second reason stands beside it',
+            rig('rig_auth_unavailable', [
+              'rollback_rehearsal_failed_to_287742ac2a16',
+              'restarted_during_soak',
+            ]),
+          ],
+          ['a reason that is not a rehearsal', rig('rig_auth_unavailable', ['memory_growth'])],
+          [
+            'no cause is recorded',
+            JSON.stringify({ reasons: ['rollback_rehearsal_failed_to_287742ac2a16'] }),
+          ],
+          ['the certificate is unreadable', '{not json'],
+        ])('stays a refusal when %s', (_name, certificate) => {
+          const result = shell(fakeGh('pending') + publish.run, ran, {
+            'certificate.json': certificate,
+          });
+          expect(result.calls).toContain('-f state=failure');
+          expect(result.calls).not.toContain('-f state=error');
+        });
+        it.each([
+          ['the release policy failed', { POLICY: 'failure' }],
+          ['the refresh did not succeed', { REFRESH: 'failure' }],
+        ])('stays a refusal when %s', (_name, change) => {
+          const result = shell(
+            fakeGh('pending') + publish.run,
+            { ...ran, ...change },
+            {
+              'certificate.json': rig('rig_auth_unavailable'),
+            }
+          );
+          expect(result.calls).toContain('-f state=failure');
+        });
+        it('a deterministic-refusal repeat check cannot match it, and the owner note names the test runner', () => {
+          // FM4 only matches "Backup Engine refused: ..." on a failure status.
+          expect(publish.run).toContain("rig fault, not this build). See run.'");
+          const note = readFileSync('scripts/release/next-candidate-after-cycle.py', 'utf8');
+          expect(note).toContain(
+            "('backup certificate is error', 'the test runner hit an error before finishing the safety test')"
+          );
+          // The trial script is the only writer of the cause.
+          expect(readFileSync('server/standby/standby-trials.sh', 'utf8')).toContain(
+            '"reason":"rig_auth_unavailable"'
+          );
+        });
+      });
       it('a certified run still writes success', () => {
         const result = shell(fakeGh('missing') + publish.run, {
           ...env,
