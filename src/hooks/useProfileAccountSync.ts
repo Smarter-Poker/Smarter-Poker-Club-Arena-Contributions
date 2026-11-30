@@ -25,13 +25,21 @@ const COLUMNS: Record<Domain, string> = {
 export function ProfileAccountSync() {
   const userId = useUserStore((state) => state.user?.id);
   const refreshRef = useRef<(domains: Domain[], notify?: boolean) => void>(() => {});
+  /* A club id means the database said this viewer's scope in that club
+     changed. No club id is a recheck: a tab return, the network coming back
+     or this channel rejoining, where a signal MAY have been missed. Those are
+     marked `recheck` so listeners re-read without restarting a mounted page;
+     before 2026-11-29 every tab return threw Player Management away and
+     rebuilt it (Dan: "IT KEEPS RESETTING"). */
   const announceScope = (clubId?: string) => {
     if (!userId || useUserStore.getState().user?.id !== userId) return;
     clearClubPrivateReadCaches(userId, clubId);
-    masterBus.emit('GAME_MANAGEMENT_ACCESS_CHANGED', {
-      userId,
-      ...(clubId ? { clubId, scope: 'club' as const, scopeId: clubId } : {}),
-    });
+    masterBus.emit(
+      'GAME_MANAGEMENT_ACCESS_CHANGED',
+      clubId
+        ? { userId, clubId, scope: 'club' as const, scopeId: clubId }
+        : { userId, recheck: true as const }
+    );
   };
 
   useEffect(() => {

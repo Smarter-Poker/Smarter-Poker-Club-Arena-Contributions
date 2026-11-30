@@ -198,8 +198,11 @@ describe('the private own-account carrier', () => {
     sessionStorage.setItem('cashier-draft:player-a:club-a', 'unsubmitted amount');
     sessionStorage.setItem('roster_cache_v5_player-b_club-a', 'another account');
     await act(async () => model.options.onSubscriptionStatus('SUBSCRIBED'));
+    // A rejoin is a recheck: nothing is known to have changed, so no mounted
+    // private page restarts for it (2026-11-29).
     expect(model.emit).toHaveBeenCalledWith('GAME_MANAGEMENT_ACCESS_CHANGED', {
       userId: 'player-a',
+      recheck: true,
     });
     expect(sessionStorage.getItem('roster_cache_v5_player-a_club-a')).toBeNull();
     expect(sessionStorage.getItem('roster_cache_v5_player-a_club-b')).toBeNull();

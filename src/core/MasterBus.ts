@@ -1166,6 +1166,15 @@ export interface BusPayloadMap {
     scopeId?: string;
     clubId?: string;
     userId?: string;
+    /**
+     * True when nothing is known to have changed: the tab came back into
+     * view, the network returned, or the account channel rejoined, so a
+     * signal may have been missed. Listeners re-read and clear caches; a
+     * mounted page is never thrown away for it (Dan 2026-11-29, the Player
+     * Management page "KEEPS RESETTING"). A real change from the database
+     * never carries it.
+     */
+    recheck?: true;
   };
   /**
    * The database opened a Lightning pool session for this player (a seated

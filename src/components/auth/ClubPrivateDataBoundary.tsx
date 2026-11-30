@@ -25,6 +25,17 @@ export default function ClubPrivateDataBoundary({ children }: { children: ReactN
         if (!clubUUID || !userId || (payload.clubId && payload.clubId !== clubUUID)) return;
         if (payload.userId && payload.userId !== userId) return;
         clearClubPrivateReadCaches(userId, clubUUID);
+        /* A RECHECK NEVER RESTARTS THE PAGE (Dan 2026-11-29: the Player
+           Management page "KEEPS RESETTING" and glitching over and over).
+           Every tab return, network return and account-channel rejoin sends
+           a recheck, and bumping the generation for it threw the whole page
+           away and rebuilt it each time: search, scroll and every card gone,
+           every read sent again, the 180-second refresh floor skipped. The
+           workspace re-verifies this viewer's access on the same signal and
+           its guards still close the page if access was lost; the page's own
+           reads keep their floor. Only a real change restarts it. Pinned by
+           tests/player-management-is-not-restarted-by-a-tab-return.law.test.tsx. */
+        if (payload.recheck) return;
         // The member detail owns immediate capability withdrawal in place.
         // Rejoining a scope must not discard its drafts or refetch every card.
         const memberDetail = /(?:^|\/)clubs\/[^/]+\/members\/[^/]+\/?$/.test(pathname);

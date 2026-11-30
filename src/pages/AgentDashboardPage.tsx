@@ -170,6 +170,9 @@ export default function AgentDashboardPage() {
         } catch {
           /* Optional read cache; the new generation still rechecks the server. */
         }
+        // A tab return or rejoin is a recheck, not a change: keep the page
+        // mounted (the same reset Dan saw on Player Management, 2026-11-29).
+        if (payload.recheck) return;
         setScopeGeneration((value) => value + 1);
       }),
     [user?.id]

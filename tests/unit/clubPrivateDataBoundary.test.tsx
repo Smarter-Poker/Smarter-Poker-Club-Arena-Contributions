@@ -74,7 +74,16 @@ describe('recipient-only private scope invalidation', () => {
     expect(state.data).toHaveBeenCalledWith('viewer', 'club');
     expect(localStorage.length).toBe(0);
   });
-  it('rechecks the mounted private club on all-club reconnect catchup', () => {
+  it('keeps the mounted private page on a recheck (tab return, rejoin) and clears its caches', () => {
+    mount('/clubs/club/members');
+    fireEvent.change(screen.getByLabelText('Draft'), {
+      target: { value: 'Previously Visible Player' },
+    });
+    act(() => state.listener?.({ payload: { userId: 'viewer', recheck: true } }));
+    expect(screen.getByLabelText('Draft')).toHaveValue('Previously Visible Player');
+    expect(state.purge).toHaveBeenCalledWith('viewer', 'club');
+  });
+  it('still restarts the mounted private club on a real all-club access change', () => {
     mount('/clubs/club/members');
     fireEvent.change(screen.getByLabelText('Draft'), {
       target: { value: 'Previously Visible Player' },
