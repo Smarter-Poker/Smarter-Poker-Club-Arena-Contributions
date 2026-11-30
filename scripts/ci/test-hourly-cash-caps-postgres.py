@@ -6,6 +6,8 @@ qualification owns that kernel's actual wallet/ledger behavior. No live writes.
 import json, os, pathlib, shutil, subprocess, sys, tempfile
 P=pathlib.Path
 ROOT=P(__file__).resolve().parents[2]
+# 20261129223443: Saturday and Sunday run a third more cash tables (Dan 2026-11-29). Its own disposable PostgreSQL.
+subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-weekends-run-a-third-more-tables-postgres.py')],check=True)
 if os.environ.get('PG_BIN'):
  PG=P(os.environ['PG_BIN'])
 elif os.uname().sysname=='Darwin':
