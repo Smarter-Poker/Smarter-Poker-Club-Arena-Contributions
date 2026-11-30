@@ -382,6 +382,35 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
     price:
       'the bluff against the check by more than the error of the fold rates, and only where the Horse cards raise the share of the field that folds',
   },
+  omahaRiverBluffRollIsPriced: {
+    kind: 'priced',
+    range:
+      'no new range: the roll does not happen; the final check meets the priced river bluff rules (his measured river range, exact card removal)',
+    equity: 'exact share of the hand against the hands that continue, in the priced river rules',
+    realization:
+      "his card-removed fold share in the priced river rules: his own record -> people's population -> equilibrium",
+    price:
+      'no bluff is drawn by a random number: a river bluff is made only where a priced rule beats the check by more than its error',
+  },
+  omahaRiverBluffIsPricedOnPeopleFolds: {
+    kind: 'priced',
+    range:
+      'his measured river range for the line (after his check, or before he acts), exact card removal',
+    equity:
+      'exact share of the hand against the hands that continue; the check keeps its showdown share',
+    realization:
+      "his card-removed fold share: his own lifetime public river fold record -> people's population for the line and size -> equilibrium B / (P + B)",
+    price:
+      'the bluff on the price alone: the best size whose EV beats the check by more than the error of his fold share, the Horse winning under half when called',
+  },
+  omahaFlopTurnBluffRollIsPriced: {
+    kind: 'priced',
+    range: 'no new range: the roll does not happen; the V38 EV engine prices the spot',
+    equity: "the Horse's equity, realized by street and position, in the V38 EV engine",
+    realization: "the V38 EV engine's fold model for every bet size",
+    price:
+      'no heads-up flop or turn bluff is drawn by a fixed frequency or a persona dial: the bet is made only where its EV beats the check (mixed only inside the EV indifference window)',
+  },
   omahaFourWayPlusRiverBluffIsPricedOnBlockers: {
     kind: 'priced',
     range:
@@ -446,6 +475,15 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
     [],
     'aces facing a 3-bet at 250 bb or less: the re-raise: a measured class-by-spot cell used directly as the action (fit and held-out real chips by structure class, spot and depth band), not an EV against a stated range at this decision'
   ),
+  omahaAcesFoldReraisesWhenCommitted: {
+    kind: 'priced',
+    range:
+      'the hands people showed after making the same preflop raise (OMAHA_RAISE_RANGE_COMPOSITION), for the stated heads-up equity floor of aces (0.470, lane l11-acesf)',
+    equity: 'aces against those ranges, the measured floor, never sampled at the decision',
+    realization: 'none needed: after a committing re-raise the stack goes in',
+    price:
+      'the share of the final all-in pot still to put in, (E - own bet) / final pot, at most the floor, in the zone where the pot re-raise commits the stack; then the re-raise is worth more than the fold even if he always calls',
+  },
   omahaAcesReraiseWhenCommitted: {
     kind: 'priced',
     range:
@@ -1032,6 +1070,15 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
   omaha_limp_reraise_limped: RERAISED_POT_PRICED,
   omaha_limp_reraise_open_kept: RERAISED_POT_PRICED,
   omaha_limp_reraise_reraised: RERAISED_POT_PRICED,
+  omaha_aces_committed_fold_reraise: {
+    kind: 'priced',
+    range:
+      'the hands people showed after making the same preflop raise (OMAHA_RAISE_RANGE_COMPOSITION), for the stated heads-up equity floor of aces (0.470, lane l11-acesf)',
+    equity: 'aces against those ranges, the measured floor, never sampled at the decision',
+    realization: 'none needed: after a committing re-raise the stack goes in',
+    price:
+      'the share of the final all-in pot still to put in, (E - own bet) / final pot, at most the floor, in the zone where the pot re-raise commits the stack; then the re-raise is worth more than the fold even if he always calls',
+  },
   omaha_aces_committed_reraise: {
     kind: 'priced',
     range:
@@ -1101,6 +1148,15 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
       'his card-removed fold share: equilibrium moved by his own lifetime public river fold record',
     price:
       'the bluff against the check by more than his fold rate error, with a positive blocker effect',
+  },
+  omaha_river_bluff_priced_on_people_folds: {
+    kind: 'priced',
+    range: 'the measured heads-up river range, exact card removal',
+    equity: 'exact share of the hand against the hands that continue',
+    realization:
+      "his card-removed fold share: his own lifetime public river fold record -> people's population for the line and size -> equilibrium",
+    price:
+      'the bluff against the check by more than his fold rate error, on the price alone (the blocker leg did not hold)',
   },
   omaha_multiway_river_bluff_priced_on_blockers: {
     kind: 'priced',

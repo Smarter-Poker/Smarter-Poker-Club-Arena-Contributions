@@ -1039,6 +1039,13 @@
       "prefixes": [],
       "unlessOn": []
     },
+    "omahaAcesFoldReraisesWhenCommitted": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": ["omaha_aces_committed_fold_reraise"],
+      "prefixes": [],
+      "unlessOn": []
+    },
     "omahaReraiseRangeIsMeasured": {
       "releaseDefault": "code",
       "source": "ledger",
@@ -1476,20 +1483,6 @@
       "prefixes": [],
       "unlessOn": []
     },
-    "omahaTurnBluffIsPricedOnBlockers": {
-      "releaseDefault": "off",
-      "source": "ledger",
-      "keys": ["omaha_turn_bluff_priced_on_blockers"],
-      "prefixes": [],
-      "unlessOn": []
-    },
-    "omahaTurnBluffIsPricedOnRangeAdvantage": {
-      "releaseDefault": "off",
-      "source": "ledger",
-      "keys": ["omaha_turn_bluff_priced_on_range"],
-      "prefixes": [],
-      "unlessOn": []
-    },
     "omahaRiverBluffIsPricedOnRangeAdvantage": {
       "releaseDefault": "off",
       "source": "ledger",
@@ -1502,6 +1495,27 @@
       "source": "ledger",
       "keys": ["omaha_multiway_river_bluff_priced_on_blockers"],
       "prefixes": [],
+      "unlessOn": []
+    },
+    "omahaRiverBluffRollIsPriced": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_bluff_roll_priced_"],
+      "unlessOn": []
+    },
+    "omahaRiverBluffIsPricedOnPeopleFolds": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": ["omaha_river_bluff_priced_on_people_folds"],
+      "prefixes": [],
+      "unlessOn": []
+    },
+    "omahaFlopTurnBluffRollIsPriced": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_bluff_roll_priced_"],
       "unlessOn": []
     },
     "omahaFourWayPlusRiverBluffIsPricedOnBlockers": {

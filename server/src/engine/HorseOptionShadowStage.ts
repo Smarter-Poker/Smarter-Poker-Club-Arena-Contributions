@@ -142,6 +142,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['preflop']),
   }),
+  // PLO-OWNER lead-11 lane aces-folds 2026-11-29: preflop only (a fold of aces facing a 3-bet or more, heads-up)
+  omahaAcesFoldReraisesWhenCommitted: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['preflop']),
+  }),
   // PLO-LEAD-6 2026-11-24: acts only preflop, facing one open out of position
   omahaOopReraiseRangeHoldsVsReraise: Object.freeze({
     games: Object.freeze([4, 5] as const),
@@ -269,15 +274,8 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),
   }),
-  // PLO-OWNER lead-7 lane plo-bluffs 2026-11-26: each acts only on a heads-up check with nothing to call
-  omahaTurnBluffIsPricedOnBlockers: Object.freeze({
-    games: Object.freeze([4, 5] as const),
-    streets: Object.freeze(['turn']),
-  }),
-  omahaTurnBluffIsPricedOnRangeAdvantage: Object.freeze({
-    games: Object.freeze([4, 5] as const),
-    streets: Object.freeze(['turn']),
-  }),
+  // PLO-OWNER lead-7 lane plo-bluffs 2026-11-26: acts only on a heads-up check with nothing to call (its two turn
+  // siblings were retired off-only 2026-11-29 and leave the stage)
   omahaRiverBluffIsPricedOnRangeAdvantage: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),
@@ -290,6 +288,19 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   omahaFourWayPlusRiverBluffIsPricedOnBlockers: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),
+  }),
+  // PLO-OWNER lead-11 lane bluff 2026-11-29: acts only on a decision with nothing to call where a bluff roll yields
+  omahaRiverBluffRollIsPriced: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['river']),
+  }),
+  omahaRiverBluffIsPricedOnPeopleFolds: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['river']),
+  }),
+  omahaFlopTurnBluffRollIsPriced: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['flop', 'turn']),
   }),
   omahaRiverTripsBoardBoatIsNotNutClass: Object.freeze({
     games: Object.freeze([4, 5] as const),

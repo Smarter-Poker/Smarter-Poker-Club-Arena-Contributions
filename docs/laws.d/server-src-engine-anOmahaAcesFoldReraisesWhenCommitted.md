@@ -1,0 +1,3 @@
+# server/src/engine/anOmahaAcesFoldReraisesWhenCommitted.law.test.ts
+
+With omahaAcesFoldReraisesWhenCommitted on (default OFF), a PLO4/PLO5 cash heads-up preflop fold of a pair of aces facing a 3-bet or more becomes the pot-size re-raise (the all-in when it is the whole stack) exactly where that re-raise commits the stack and the share of the final all-in pot still to put in is at most the measured aces equity floor (0.470); multiway folds, a price above the floor, calls, raises, other hands, a VPIP-floor limp, a three-way-priced fold, PLO6, hold'em and tournaments are untouched, off is byte-identical, the re-raise passes the response validator, and the applicable decisions cost a bounded multiple of off.

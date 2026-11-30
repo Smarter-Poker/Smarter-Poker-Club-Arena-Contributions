@@ -5122,6 +5122,32 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     a: { omahaFlopPressureCapIsPriced: true },
     b: {},
   })),
+  // 2026-11-29 PLO-OWNER lead-11 lane bluff (default OFF, PLO4/PLO5 cash): the unpriced bluff rolls yield to the price
+  // (HorseOmahaBluffRollIsPriced) and the river math leg (omahaRiverBluffIsPricedOnPeopleFolds), each alone against the
+  // live river bluff options.
+  ...(['plo4', 'plo5'] as const).flatMap((variant) =>
+    (
+      [
+        ['omaha_river_bluff_roll_is_priced', { omahaRiverBluffRollIsPriced: true }],
+        ['omaha_flop_turn_bluff_roll_is_priced', { omahaFlopTurnBluffRollIsPriced: true }],
+        [
+          'omaha_river_bluff_is_priced_on_people_folds',
+          { omahaRiverBluffIsPricedOnPeopleFolds: true },
+        ],
+      ] as const
+    ).map(([name, on]) => ({
+      name: `${variant}_${name}`,
+      variant,
+      pairs: 6000,
+      productionStyles: true,
+      a: {
+        omahaRiverBluffIsPricedOnBlockers: true,
+        omahaRiverBluffIsPricedOnRangeAdvantage: true,
+        ...on,
+      },
+      b: { omahaRiverBluffIsPricedOnBlockers: true, omahaRiverBluffIsPricedOnRangeAdvantage: true },
+    }))
+  ),
   // 2026-11-28 PLO-OWNER lead-10 (default OFF, PLO4/PLO5 cash): the heads-up single-raised flop call-or-fold check
   // reads the people-priced equity instead of min(sampler, priced) (HorseOmahaFlopFacingBetPeopleEquity).
   ...(['plo4', 'plo5'] as const).map((variant) => ({
@@ -5756,6 +5782,16 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     pairs: 6000,
     productionStyles: true,
     a: { ...OMAHA_LIVE_OPTIONS_20261118, omahaAcesReraiseWhenCommitted: true },
+    b: { ...OMAHA_LIVE_OPTIONS_20261118 },
+  })),
+  // 2026-11-29 PLO-OWNER lead-11 lane aces-folds (default OFF, PLO4/PLO5 cash only): omahaAcesFoldReraisesWhenCommitted
+  // (a heads-up fold of aces facing a 3-bet or more becomes the pot-size re-raise where it commits the stack).
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_aces_fold_reraises_when_committed`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: { ...OMAHA_LIVE_OPTIONS_20261118, omahaAcesFoldReraisesWhenCommitted: true },
     b: { ...OMAHA_LIVE_OPTIONS_20261118 },
   })),
   // 2026-11-20 EMERG lane PREFLOP-2 (default OFF, PLO4/PLO5 cash only): omahaReraiseRangeIsMeasured (a final call

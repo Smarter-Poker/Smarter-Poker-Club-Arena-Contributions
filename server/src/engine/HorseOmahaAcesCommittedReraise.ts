@@ -183,3 +183,53 @@ export function omahaAcesCommittedReraiseRule<D extends { action: string; amount
     return decision;
   }
 }
+
+/**
+ * omahaAcesFoldReraisesWhenCommitted (default OFF; PLO-OWNER lead-11 lane ACES-FOLDS, 2026-11-29): the FOLD twin of
+ * omahaAcesReraiseWhenCommitted. Same owner order, same commit zone. The serving engine folds aces facing a 4-bet in
+ * that zone on its strength-percentile bar ("raises >= 3: jam or fold on true premiums", HorsePreflop) or the V38
+ * price refusal; a fold of aces whose pot re-raise commits the stack is never right when the re-raise is worth more
+ * than nothing even if he always calls:
+ *   heads-up only (one live opponent, the measured floor is a heads-up floor);
+ *   the share of the final all-in pot the Horse still has to put in, (E - own bet) / (pot + (E - own bet) + (E - his
+ *   bet)), is at most OMAHA_ACES_EQUITY_FLOOR, the lowest equity measured for a shown Horse aces hand against the
+ *   people-shown re-raising ranges (0.470). Then EV(re-raise) >= floor x final pot - chips added >= 0 = EV(fold).
+ * A fold that is the Horse's own VPIP-floor limp folding to a raise is never touched (owner ruling).
+ */
+export const OMAHA_ACES_EQUITY_FLOOR = 0.47;
+
+export function omahaAcesFoldCommittedReraiseRule<
+  D extends { action: string; amount?: number | null },
+>(decision: D, player: SeatPlayer, gs: HorseGameStateV2, on: boolean): D {
+  if (!on || decision.action !== 'fold') return decision;
+  try {
+    if ((decision as { omahaPreflopThreeWay?: unknown }).omahaPreflopThreeWay != null)
+      return decision;
+    if ((gs as { ownVpipFloorLimpThisHand?: unknown }).ownVpipFloorLimpThisHand === true)
+      return decision;
+    const spot = omahaAcesCommittedSpot(player, gs);
+    if (!spot || !spot.commits || spot.liveOpponents !== 1) return decision;
+    const heroBet = Number.isFinite(player.bet) ? Math.max(0, player.bet ?? 0) : 0;
+    const opp = (gs.players ?? []).find(
+      (p) => p.seat !== player.seat && !p.is_folded && (!p.is_sitting_out || p.is_all_in)
+    );
+    if (!opp) return decision;
+    const oppBet = Math.max(0, opp.bet ?? 0);
+    const added = spot.effective - heroBet;
+    const finalPot = Number(gs.pot) + added + Math.max(0, spot.effective - oppBet);
+    if (!(finalPot > 0) || added / finalPot > OMAHA_ACES_EQUITY_FLOOR) return decision;
+    const legal = Array.isArray(gs.legalActions) ? gs.legalActions : null;
+    const out = { ...decision } as D;
+    if (spot.raiseTo >= spot.allIn - 0.005 && (!legal || legal.includes('all_in'))) {
+      out.action = 'all_in';
+      delete out.amount;
+    } else {
+      if (legal && !legal.includes('raise')) return decision;
+      out.action = 'raise';
+      out.amount = Math.round(spot.raiseTo * 100) / 100;
+    }
+    return out;
+  } catch {
+    return decision;
+  }
+}

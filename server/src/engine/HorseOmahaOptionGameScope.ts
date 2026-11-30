@@ -102,6 +102,7 @@ export const OMAHA_OPTION_GAME_SCOPE_OPTIONS: readonly string[] = Object.freeze(
   // lead-8 lane limprr 2026-11-27 (owner order 12:48 PM): PLO4/PLO5 cash, default OFF
   'omahaLimpReraiseVsIsoRaiser',
   'omahaAcesReraiseWhenCommitted',
+  'omahaAcesFoldReraisesWhenCommitted',
   // EMERG lane CBET-DEFENCE 2026-11-21: PLO4/PLO5 cash, default OFF
   'omahaCbetRaiseIsPriced',
   // EMERG lane OFFENCE-BUILD 2026-11-20: PLO4/PLO5 cash, default OFF
@@ -163,6 +164,10 @@ export const OMAHA_OPTION_GAME_SCOPE_OPTIONS: readonly string[] = Object.freeze(
   'omahaRiverBluffIsPricedOnRangeAdvantage',
   // PLO-OWNER lead-9 lane underbluff 2026-11-27: PLO4/PLO5 cash, default OFF
   'omahaMultiwayRiverBluffIsPricedOnBlockers',
+  // PLO-OWNER lead-11 lane bluff 2026-11-29: PLO4/PLO5 cash, default OFF, judged per game
+  'omahaRiverBluffRollIsPriced',
+  'omahaFlopTurnBluffRollIsPriced',
+  'omahaRiverBluffIsPricedOnPeopleFolds',
   'omahaFourWayPlusRiverBluffIsPricedOnBlockers',
   'omahaRiverTripsBoardBoatIsNotNutClass',
   'omahaFlopRaiseIsPriced',

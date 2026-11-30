@@ -413,6 +413,8 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   // 2026-11-29 PLO-OWNER lead-11 lane aces (owner order 2026-11-28 6:50 PM): a call of aces facing a 3-bet or more
   // becomes the pot-size re-raise where that re-raise commits the stack (ships dark)
   'omahaAcesReraiseWhenCommitted',
+  // 2026-11-29 lead-11 lane aces-folds: its fold twin (ships dark)
+  'omahaAcesFoldReraisesWhenCommitted',
   // 2026-11-24 PLO-LEAD-6 (hand a6f9206d): the out-of-position 3-bet range holds against a 4-bet, PLO4/PLO5 cash and
   // NLH cash (ships dark)
   'omahaOopReraiseRangeHoldsVsReraise',
@@ -495,14 +497,17 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   // (ship dark)
   'omahaRiverValueBetInPositionIsPriced',
   'omahaRiverBluffIsPricedOnBlockers',
-  // 2026-11-26 PLO-OWNER lead-7 lane plo-bluffs: the heads-up turn and river opening bluff: the price, and blockers
-  // or the range advantage (ship dark)
-  'omahaTurnBluffIsPricedOnBlockers',
-  'omahaTurnBluffIsPricedOnRangeAdvantage',
+  // 2026-11-26 PLO-OWNER lead-7 lane plo-bluffs: the heads-up river opening bluff on the range advantage (ships dark;
+  // the two turn bluffs of the same lane are retired off-only, 2026-11-29: OPTION_SWITCH_OFF_ONLY)
   'omahaRiverBluffIsPricedOnRangeAdvantage',
   // 2026-11-27 PLO-OWNER lead-9 lane underbluff: the multiway river opening bluff: the price and blockers (ships dark)
   'omahaMultiwayRiverBluffIsPricedOnBlockers',
   'omahaFourWayPlusRiverBluffIsPricedOnBlockers',
+  // 2026-11-29 PLO-OWNER lead-11 lane bluff: the unpriced bluff rolls yield to the priced decision, river and
+  // flop/turn switched apart (ship dark)
+  'omahaRiverBluffRollIsPriced',
+  'omahaFlopTurnBluffRollIsPriced',
+  'omahaRiverBluffIsPricedOnPeopleFolds',
   // 2026-11-26 PLO-OWNER lead-7 (lead decision on job 5): a river full house on a trips board that quads or a
   // straight flush can beat may call, never raise (ships dark)
   'omahaRiverTripsBoardBoatIsNotNutClass',
@@ -1008,6 +1013,22 @@ export const OPTION_SWITCH_OFF_ONLY: Readonly<Record<string, OptionSwitchOffOnly
     status: 'harm' as const,
     reason: 'twice-failed PLO4/PLO5 option: locked OFF-ONLY',
     source: 'PLO-OWNER lead-4 ruling 2026-11-21T19:45:40Z (twice-failed PLO4/PLO5 OFF-ONLY)',
+  }),
+  // 2026-11-29 PLO-OWNER lead-11 lane bluff: RETIRED, inert. The two heads-up turn opening bluffs never act: 0 changes
+  // on 3,566 audited decisions (Nov 26), 0 of 96,000 harness deals (lead-9 lane UB), 0 of 8,540 real people-hand nodes
+  // x 3 seeds (lead-11 lane bluff, Nov 24-29); their semi-bluff leg and their not-a-value-bet test do not overlap, and
+  // no heads-up turn under-bluff cell exists for them to serve (every turn cell: Horses bet as often as people or more).
+  omahaTurnBluffIsPricedOnBlockers: Object.freeze({
+    status: 'superseded' as const,
+    reason:
+      'inert (0 changes on 3,566 audited decisions, 96,000 harness deals and 8,540 real nodes); retired, no turn under-bluff to serve: locked OFF-ONLY',
+    source: 'PLO-OWNER lead-11 lane bluff 2026-11-29 (plo-lead7-01TLQer8/l11-bluff/BUILD.md)',
+  }),
+  omahaTurnBluffIsPricedOnRangeAdvantage: Object.freeze({
+    status: 'superseded' as const,
+    reason:
+      'inert (0 changes on 3,566 audited decisions, 96,000 harness deals and 8,540 real nodes); retired, no turn under-bluff to serve: locked OFF-ONLY',
+    source: 'PLO-OWNER lead-11 lane bluff 2026-11-29 (plo-lead7-01TLQer8/l11-bluff/BUILD.md)',
   }),
   // superseded
   v55OmahaRiverTripsFlat: Object.freeze({

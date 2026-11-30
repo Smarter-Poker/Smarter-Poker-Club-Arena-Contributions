@@ -488,8 +488,8 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         'pure arithmetic: the same persona shift the live base takes, on the untrimmed base of that receipt',
       ],
       noteDecisionRuleReceipt: [
-        33,
-        'BrainTelemetry: copies the action a receipted rule was given and the one it left into the active isolated decision or second-look capture; never alters the decision (2026-11-26: +3, the river opening value and bluff receipts and the trips-board full house call; +3 the flop raise price receipts; +3 the opening bluff receipts; 2026-11-27: +2 the multiway river bluff receipts, three-way and four-way plus; 2026-11-29: +1 the committed aces re-raise receipt)',
+        35,
+        'BrainTelemetry: copies the action a receipted rule was given and the one it left into the active isolated decision or second-look capture; never alters the decision (2026-11-26: +3, the river opening value and bluff receipts and the trips-board full house call; +3 the flop raise price receipts; +3 the opening bluff receipts; 2026-11-27: +2 the multiway river bluff receipts, three-way and four-way plus; 2026-11-29: +1 the river math-leg bluff receipt; +1 the committed aces re-raise receipt; +1 its fold twin)',
       ],
     },
     methods: {

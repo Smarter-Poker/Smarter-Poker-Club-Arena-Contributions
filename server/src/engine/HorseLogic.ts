@@ -334,7 +334,10 @@ import {
   omahaAcesReraiseMeasuredRule,
   omahaReraiseRangeMeasuredRule,
 } from './HorseOmahaReraiseMeasured.js';
-import { omahaAcesCommittedReraiseRule } from './HorseOmahaAcesCommittedReraise.js';
+import {
+  omahaAcesCommittedReraiseRule,
+  omahaAcesFoldCommittedReraiseRule,
+} from './HorseOmahaAcesCommittedReraise.js';
 import {
   omahaRundownReraiseMeasuredRule,
   omahaRundownReraiseTrialRule,
@@ -372,6 +375,13 @@ import {
   omahaNoCategoricalRulesInScope,
   withoutOmahaCategoricalRules,
 } from './HorseOmahaNoCategoricalRules.js';
+import {
+  omahaBluffRollIsPricedApplies,
+  omahaBluffRollOpponents,
+  omahaBluffRollSiteIsOn,
+  omahaBluffRollSiteNeedsHeadsUp,
+  type OmahaBluffRollSite,
+} from './HorseOmahaBluffRollIsPriced.js';
 import {
   withOmahaOptionGameScope,
   omahaOptionGameOf,
@@ -4161,6 +4171,29 @@ export interface HorseDecideOpts {
    */
   omahaFlopRaiseIsPriced?: boolean;
   /**
+   * PLO-OWNER lead-11 lane bluff 2026-11-29 (default off, read `=== true`): PLO4/PLO5 cash, one board, high only, no
+   * bomb pot, river, nothing to call: the unpriced river bluff rolls (the heads-up river frequency table with its leads,
+   * the multiway river table, the V7 barrel-plan continuation and give-up rolls, the V17 river probe and the generic
+   * river ladder) do not roll; the Horse checks there and the final check meets the priced river bluff rules
+   * (HorseOmahaBluffRollIsPriced.ts). Owner order Nov 29: "IN QUALIFIED SPOTS, IT SHOULD NEVER BE RANDOM".
+   */
+  omahaRiverBluffRollIsPriced?: boolean;
+  /**
+   * PLO-OWNER lead-11 lane bluff 2026-11-29 (default off, read `=== true`): PLO4/PLO5 cash, heads-up river, nothing to
+   * call, a final check: the bluff on the price alone (the math leg) inside the river opening price of
+   * omahaRiverBluffIsPricedOnBlockers: the best bluff size whose EV on his card-removed fold share (his record ->
+   * people's population for the line and size -> equilibrium) beats the check by more than that share's error, where the
+   * blocker leg did not hold (HorseOmahaRiverOpeningBet.ts omahaRiverOpeningMathBluff). Only a check into a bet.
+   */
+  omahaRiverBluffIsPricedOnPeopleFolds?: boolean;
+  /**
+   * PLO-OWNER lead-11 lane bluff 2026-11-29 (default off, read `=== true`): the same on the flop and the turn, heads-up: the
+   * flop/turn semi-bluff frequency table, the V86 persona probes and nut combo-draw pump, and the V7 turn barrel-plan
+   * continuation and give-up rolls do not roll; the V38 EV engine prices the bet against the check
+   * (HorseOmahaBluffRollIsPriced.ts).
+   */
+  omahaFlopTurnBluffRollIsPriced?: boolean;
+  /**
    * EMERG lane STAB-DEFENCE-5 2026-11-21 (default off, read `=== true`): the two river bet rules above price the
    * opponent's answer with the population curve moved by his own lifetime PUBLIC fold record at a river's first
    * wager, shrunk by n / (n + k) (HorseOmahaRiverBetFoldRecord.ts). It does nothing unless one of those two rules is
@@ -4229,6 +4262,12 @@ export interface HorseDecideOpts {
    * equity against people's shown re-raising ranges). In and out of position. Deeper, the call stands. Default OFF
    * (read `=== true`). */
   omahaAcesReraiseWhenCommitted?: boolean;
+  /** PLO-OWNER lead-11 lane ACES-FOLDS 2026-11-29 (the fold twin of omahaAcesReraiseWhenCommitted, same owner order;
+   * HorseOmahaAcesCommittedReraise.ts): PLO4/PLO5 cash, preflop, heads-up, a final FOLD of a pair of aces facing a
+   * 3-bet or more becomes the pot-size re-raise (the all-in when it is the whole stack) where that re-raise commits the
+   * stack and the share of the final all-in pot still to put in is at most the measured aces equity floor (0.470
+   * against people's shown re-raising ranges). Never a VPIP-floor limp. Default OFF (read `=== true`). */
+  omahaAcesFoldReraisesWhenCommitted?: boolean;
   /** EMERG lane PREFLOP-2 2026-11-20 (HorseOmahaReraiseMeasured.ts): PLO4/PLO5 cash, preflop, a final
    * call of a pair of kings facing a 3-bet, acting after the 3-bettor, becomes the pot-size 4-bet:
    * the one cell of the re-raise range for hands that are not aces that passes in real chips on fit
@@ -21313,15 +21352,32 @@ export class HorseLogic {
         noteFire('omaha_aces_committed_reraise');
         noteDecisionRuleReceipt('omaha_aces_committed_reraise', acesReraised, acesCommitted);
       }
-      const rangeReraised = omahaReraiseRangeMeasuredRule(
+      // PLO-OWNER lead-11 lane ACES-FOLDS 2026-11-29 (omahaAcesFoldReraisesWhenCommitted, default off): preflop only,
+      // heads-up. A final fold of aces in the same commit zone becomes the pot-size re-raise where the share of the
+      // final pot still to put in is at most the measured aces equity floor. It changes only a fold.
+      const acesFoldCommitted = omahaAcesFoldCommittedReraiseRule(
         acesCommitted,
+        player,
+        gs,
+        opts.omahaAcesFoldReraisesWhenCommitted === true
+      );
+      if (acesFoldCommitted !== acesCommitted && tele) {
+        noteFire('omaha_aces_committed_fold_reraise');
+        noteDecisionRuleReceipt(
+          'omaha_aces_committed_fold_reraise',
+          acesCommitted,
+          acesFoldCommitted
+        );
+      }
+      const rangeReraised = omahaReraiseRangeMeasuredRule(
+        acesFoldCommitted,
         player,
         gs,
         opts.omahaReraiseRangeIsMeasured === true
       );
-      if (rangeReraised !== acesCommitted && tele) {
+      if (rangeReraised !== acesFoldCommitted && tele) {
         noteFire('omaha_range_measured_reraise');
-        noteDecisionRuleReceipt('omaha_range_measured_reraise', acesCommitted, rangeReraised);
+        noteDecisionRuleReceipt('omaha_range_measured_reraise', acesFoldCommitted, rangeReraised);
       }
       // EMERG lane RUNDOWNS 2026-11-20 (omahaRundownReraiseRangeIsMeasured and
       // omahaRundownReraiseRangeTrial, each default off): preflop only, the rundown re-raise range
@@ -21474,13 +21530,16 @@ export class HorseLogic {
       const openingOn = {
         value: opts.omahaRiverValueBetInPositionIsPriced === true,
         bluff: opts.omahaRiverBluffIsPricedOnBlockers === true,
+        ...(opts.omahaRiverBluffIsPricedOnPeopleFolds === true ? { math: true } : {}),
       };
       const opening = omahaRiverOpeningBetRule(
         checkedTo2.decision,
         player,
         gs,
         openingOn,
-        openingOn.value || openingOn.bluff ? omahaPricedDeps(player, gs).rake : 0,
+        openingOn.value || openingOn.bluff || openingOn.math === true
+          ? omahaPricedDeps(player, gs).rake
+          : 0,
         (d) => this.legalize(d, player, gs, vi),
         (opponent) =>
           HorseMind.omahaStrongHandCheckRecordsOf(
@@ -21502,6 +21561,13 @@ export class HorseLogic {
           noteFire('omaha_river_value_bet_priced');
           noteDecisionRuleReceipt(
             'omaha_river_value_bet_priced',
+            checkedTo2.decision,
+            opening.decision
+          );
+        } else if (opening.kind === 'bluff_math') {
+          noteFire('omaha_river_bluff_priced_on_people_folds');
+          noteDecisionRuleReceipt(
+            'omaha_river_bluff_priced_on_people_folds',
             checkedTo2.decision,
             opening.decision
           );
@@ -26092,6 +26158,21 @@ export class HorseLogic {
     // PROOF OF RECEIPT: declared once, up front — several stamped blocks run
     // before the equity/risk section.
     const tele15 = telemetryOn(opts);
+    // PLO-OWNER lead-11 lane bluff 2026-11-29 (omahaRiverBluffRollIsPriced / omahaFlopTurnBluffRollIsPriced, default
+    // off): an unpriced bluff roll at `site` yields to the priced decision (HorseOmahaBluffRollIsPriced.ts). Off: false.
+    const bluffRollYields = (site: OmahaBluffRollSite): boolean => {
+      if (opts.omahaRiverBluffRollIsPriced !== true && opts.omahaFlopTurnBluffRollIsPriced !== true)
+        return false;
+      if (!omahaBluffRollSiteIsOn(opts, site, gs.stage)) return false;
+      if (!omahaBluffRollIsPricedApplies(player, gs)) return false;
+      if (
+        omahaBluffRollSiteNeedsHeadsUp(site, gs.stage) &&
+        omahaBluffRollOpponents(player, gs) !== 1
+      )
+        return false;
+      if (tele15) noteFire(`omaha_bluff_roll_priced_${site}`);
+      return true;
+    };
     // V53 CONTINUED PRESSURE (2026-10-24): while hero holds the initiative, a
     // bet into a pressure target is priced at that target's own fold rate
     // (HorseOpponentExploit.pressureTargetFoldMul). Resolved lazily: the
@@ -29975,6 +30056,10 @@ export class HorseLogic {
             if (tele15) noteFire('river_bluff_baseline_skip_low_giveaway');
             return { action: 'check', thinkTime: 0 };
           }
+          if (eligRb.eligible && oppRb && bluffRollYields('river_table')) {
+            // omahaBluffRollIsPriced: no roll; the final check meets the priced river bluff rules.
+            return { action: 'check', thinkTime: 0 };
+          }
           if (eligRb.eligible && oppRb) {
             if (holdemRiverLeadRangePricedActive && leadRb) {
               return runHoldemRiverLeadRangePriced(
@@ -30526,6 +30611,10 @@ export class HorseLogic {
             scareCard: scare.any,
             nutBlocker: nutBlockerMw,
           });
+          if (eligMw.eligible && bluffRollYields('multiway_river_table')) {
+            // omahaBluffRollIsPriced: no roll; the final check meets the priced multiway river bluff.
+            return { action: 'check', thinkTime: 0 };
+          }
           if (eligMw.eligible) {
             if (tele15) noteFire('river_bluff_multiway_evaluated');
             let deepestMw = 0;
@@ -30777,6 +30866,8 @@ export class HorseLogic {
             }
             return { action: 'check', thinkTime: 0 };
           }
+        } else if (eligFt.eligible && bluffRollYields('flop_turn_table')) {
+          // omahaBluffRollIsPriced: no roll; the V38 EV engine below prices the bet against the check.
         } else if (eligFt.eligible) {
           let effFt = 0;
           for (const o of opponents) {
@@ -31573,7 +31664,8 @@ export class HorseLogic {
           hiLoSplit.scoop >= 0.32;
         if (
           (nutComboLead86 || plo8ScoopLead86) &&
-          v86Hash01(v86SeedKey, 8627) < (ploPersona?.comboDrawAggro ?? 0.65)
+          v86Hash01(v86SeedKey, 8627) < (ploPersona?.comboDrawAggro ?? 0.65) &&
+          !bluffRollYields('combo_draw_pump')
         ) {
           if (tele15)
             noteFire(plo8ScoopLead86 ? 'v86_multiboard_or_plo8' : 'v86_plo_combo_draw_pump');
@@ -31710,6 +31802,13 @@ export class HorseLogic {
           }
           if (tele15) noteFire('holdem_tourney_aggro_priced_barrel_check_seen');
           return { action: 'check', thinkTime: 0 };
+        } else if (
+          ((barrelPlan && !dangered && oppCount <= 2 && (equity >= 0.15 || blocker)) ||
+            (!barrelPlan && equity < 0.52)) &&
+          bluffRollYields('barrel_plan')
+        ) {
+          // omahaBluffRollIsPriced: neither the continuation roll nor the give-up roll; the turn meets the V38 EV
+          // engine, the river the priced river bluff rules.
         } else if (barrelPlan && !dangered && oppCount <= 2 && (equity >= 0.15 || blocker)) {
           // TUNED (duplicate-deal ablation): continuation frequencies cut
           // (turn 0.75->0.60, river 0.55->0.42) and total-air no-blocker
@@ -32020,7 +32119,7 @@ export class HorseLogic {
               : bullyGiveUp86
                 ? Math.max(0.68, ploPersona?.probeRate ?? 0.55)
                 : (ploPersona?.probeRate ?? 0.52) * (oppCount === 1 ? 1.0 : 0.65);
-            if (v86Hash01(v86SeedKey, 8629) < probeTarget86) {
+            if (v86Hash01(v86SeedKey, 8629) < probeTarget86 && !bluffRollYields('v86_probe')) {
               if (tele15) {
                 noteFire(
                   turnScareBlocker86
@@ -32054,6 +32153,9 @@ export class HorseLogic {
       // is capped, and nobody has claimed the pot. A small stab wins far more
       // often than equity says — at half the turn-probe frequency, only
       // short-handed, never on a scare card hero cannot represent.
+      // omahaBluffRollIsPriced: in its scope the river probe and the generic river bluff ladder below do not roll; the
+      // final check meets the priced river bluff rules.
+      if (isRiver && bluffRollYields('river_ladder')) return { action: 'check', thinkTime: 0 };
       if (
         riverPrevChecked &&
         oppCount <= 2 &&

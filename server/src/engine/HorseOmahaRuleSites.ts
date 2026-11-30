@@ -612,6 +612,15 @@ export const OMAHA_OPTION_CLASSES: Readonly<Record<string, OmahaOptionRuling>> =
   omahaMultiwayRiverBluffIsPricedOnBlockers: priced(
     "a three-way river check (two opponents) with nothing to call and no river wager becomes the best-priced bluff only where the bet, scored as lost whenever anybody continues, beats the check by more than the error of the opponents' fold rates (each his own record, then people's multiway population, then equilibrium) AND the Horse's cards raise the field's fold share AND the Horse beats under half of the hands each opponent folds (default OFF; PLO-OWNER lead-9 2026-11-27)"
   ),
+  omahaRiverBluffRollIsPriced: priced(
+    'a PLO4/PLO5 cash river decision with nothing to call where an unpriced bluff roll (the heads-up river frequency table with its leads, the multiway river table, the V7 barrel-plan rolls, the V17 river probe, the generic river ladder) would have been drawn: no roll; the Horse checks and the final check meets the priced river bluff rules (default OFF; PLO-OWNER lead-11 2026-11-29)'
+  ),
+  omahaRiverBluffIsPricedOnPeopleFolds: priced(
+    "a heads-up river check with nothing to call becomes the best-priced bluff on the price alone: the size whose EV on his card-removed fold share (his record, then PEOPLE's population for the line and size, then equilibrium) beats the check by more than that share's error, where the blocker leg did not hold (default OFF; PLO-OWNER lead-11 2026-11-29)"
+  ),
+  omahaFlopTurnBluffRollIsPriced: priced(
+    'a heads-up PLO4/PLO5 cash flop or turn decision with nothing to call where an unpriced bluff roll (the flop/turn semi-bluff frequency table, the V86 persona probes and nut combo-draw pump, the V7 turn barrel-plan rolls) would have been drawn: no roll; the V38 EV engine prices the bet against the check (default OFF; PLO-OWNER lead-11 2026-11-29)'
+  ),
   omahaFourWayPlusRiverBluffIsPricedOnBlockers: priced(
     "a four-way or wider river check (three or more opponents) with nothing to call and no river wager becomes the best-priced bluff only where the bet, scored as lost whenever anybody continues, beats the check by more than the error of the opponents' fold rates (each his own record, then people's multiway population, then equilibrium) AND the Horse's cards raise the field's fold share AND the Horse beats under half of the hands each opponent folds (default OFF; PLO-OWNER lead-9 2026-11-27)"
   ),
@@ -734,6 +743,7 @@ export const OMAHA_OPTION_CLASSES: Readonly<Record<string, OmahaOptionRuling>> =
   omahaOpenNeedsMeasuredStrength: outside(PREFLOP),
   omahaAcesReraiseIsMeasured: outside(PREFLOP),
   omahaAcesReraiseWhenCommitted: outside(PREFLOP),
+  omahaAcesFoldReraisesWhenCommitted: outside(PREFLOP),
   omahaReraiseRangeIsMeasured: outside(PREFLOP),
   omahaRundownReraiseRangeIsMeasured: outside(PREFLOP),
   omahaRundownReraiseRangeTrial: outside(PREFLOP),

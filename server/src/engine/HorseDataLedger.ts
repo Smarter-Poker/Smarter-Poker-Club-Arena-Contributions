@@ -1227,6 +1227,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaAcesFoldReraisesWhenCommitted',
+    "PLO-OWNER lead-11 lane ACES-FOLDS 2026-11-29 (owner order 2026-11-28 6:50 PM Chicago: aces get the stack in preflop when they can). The fold twin of omahaAcesReraiseWhenCommitted. Default OFF (read === true). PLO4/PLO5 cash (tables and Lightning), high only, one board, no bomb pot, preflop, heads-up: the node's final answer is a FOLD of a pair of aces facing a 3-bet or more, a raise legal, the opponent has chips behind, the pot-size re-raise commits the stack (chips left after it is called at most the pot then) and the share of the final all-in pot the Horse still has to put in is at most 0.470, the lowest equity measured for a shown Horse aces hand against people's shown re-raising ranges: then EV(re-raise) is above EV(fold) = 0 even if he always calls, and the fold becomes the re-raise (the all-in when it is the whole stack). Never the Horse's own VPIP-floor limp. Measured: the serving engine folds aces in 33 such public decisions in 14 days (the V7 preflop strength bar facing a 4-bet, and the V38 price refusal). Public information only; no opponent memory, no random draw, no sampling; PLO6, PLO8, hold'em and tournaments byte-identical (anOmahaAcesFoldReraisesWhenCommitted.law.test.ts). docs/horse-option-authority.d/omahaAcesFoldReraisesWhenCommitted.md.",
+    'V94'
+  ),
+  flag(
     'omahaReraiseRangeIsMeasured',
     "EMERG lane PREFLOP-2 2026-11-20 (owner 2026-11-20 12:01 AM Chicago: everything depends on the math; lead item: the Horses' re-raise range is face-up, aces 47 to 84% of their re-raises facing a 3-bet; lead 1:42 AM: the metric is real chips). Default OFF (read === true). PLO4/PLO5 cash, high only, one board, no bomb pot, preflop: the node's final answer is a call of a pair of kings (no pair of aces) facing two raises (a 3-bet), the Horse acts after the last raiser on later streets, the engine offers a raise, and the call is not one that omahaPreflopJamFacingReraiseIsPriced priced. With the option on the call becomes the pot-size 4-bet. The re-raise against the call was measured by hand class and position on every Horse preflop decision in hands with a person, 2026-10-15 to 2026-11-19, fit to 11-14 and held out 11-15 to 11-19, in real chips (chips to and from persons plus 1.9% of deductions): kings in position facing a 3-bet fit +26.65 +/- 18.00 bb a decision, held out +73.89 +/- 29.58, the one cell positive in both periods by more than one standard error. Measured and not in the range: kings out of position (real held out -56.84 +/- 32.68), kings in the small blind 3-betting one raise (real fit +3.53 +/- 5.09), double-suited hands 4-betting on a table in position (real fit -6.02 +/- 18.38; net fit +16.52 +/- 14.91), queens or jacks with broadway (3-bet real held out -9.30 +/- 5.66), double-suited rundowns (4-bet real held out -47.58 +/- 47.64). Public information only (own cards, public actions, chips, seats); the same against every opponent; PLO6, PLO8, hold'em and tournaments byte-identical (HorseOmahaReraiseMeasured.law.test.ts). docs/horse-option-authority.d/omahaReraiseRangeIsMeasured.md.",
     'V94'
@@ -1574,6 +1579,69 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'omaha_multiway_river_bluff_priced_on_blockers',
     'HorseLogic wager_rules (omahaMultiwayRiverBluffRule, omahaMultiwayRiverBluffIsPricedOnBlockers)',
     'a PLO4/PLO5 cash river decision, exactly two opponents live, nothing to call, in which the final check became a bluff priced above the check on the opponents card-removed fold rates where the Horse cards raise the share of the field that folds',
+    'V94'
+  ),
+  flag(
+    'omahaRiverBluffRollIsPriced',
+    'PLO-OWNER lead-11 lane bluff 2026-11-29 (plo-lead7-01TLQer8/l11-bluff/BUILD.md; owner order Nov 29: in qualified spots a bluff is never random). PLO4/PLO5 cash (table and Lightning), high only, one board, no bomb pot, river, nothing to call; default off (read === true). The unpriced river bluff rolls (the heads-up river frequency table with its leads, the multiway river table, the V7 barrel-plan rolls, the V17 river probe, the generic river ladder) do not roll; the Horse checks and the final check meets the priced river bluff rules (HorseOmahaBluffRollIsPriced.ts).',
+    'V94'
+  ),
+  flag(
+    'omahaRiverBluffIsPricedOnPeopleFolds',
+    "PLO-OWNER lead-11 lane bluff 2026-11-29 (plo-lead7-01TLQer8/l11-bluff/BUILD.md). PLO4/PLO5 cash (table and Lightning), high only, one board, no bomb pot, heads-up river, nothing to call, a final check; default off (read === true). Inside the river opening price of omahaRiverBluffIsPricedOnBlockers, the math leg: the best bluff size whose EV on his card-removed fold share (his own lifetime public river fold record -> people's population for the line and size -> equilibrium) beats the check by more than that share's error, where the blocker leg did not hold. Only a check into a bet (HorseOmahaRiverOpeningBet.ts omahaRiverOpeningMathBluff).",
+    'V94'
+  ),
+  receipt(
+    'omaha_river_bluff_priced_on_people_folds',
+    'HorseLogic wager_rules (omahaRiverOpeningBetRule, omahaRiverBluffIsPricedOnPeopleFolds)',
+    'a PLO4/PLO5 cash heads-up river decision with nothing to call in which the final check became a bluff priced above the check on his card-removed fold share alone (his record -> people -> equilibrium), the blocker leg not holding',
+    'V94'
+  ),
+  flag(
+    'omahaFlopTurnBluffRollIsPriced',
+    'PLO-OWNER lead-11 lane bluff 2026-11-29 (plo-lead7-01TLQer8/l11-bluff/BUILD.md). PLO4/PLO5 cash (table and Lightning), high only, one board, no bomb pot, heads-up flop and turn, nothing to call; default off (read === true). The unpriced bluff rolls (the flop/turn semi-bluff frequency table, the V86 persona probes and nut combo-draw pump, the V7 turn barrel-plan rolls) do not roll; the V38 EV engine prices the bet against the check (HorseOmahaBluffRollIsPriced.ts).',
+    'V94'
+  ),
+  receipt(
+    'omaha_bluff_roll_priced_flop_turn_table',
+    'HorseLogic.decidePostflop (nothing to call, HorseOmahaBluffRollIsPriced)',
+    'the heads-up flop/turn semi-bluff frequency table (HorseFlopTurnBluffRange) did not roll; the V38 EV engine priced the spot (omahaFlopTurnBluffRollIsPriced)',
+    'V94'
+  ),
+  receipt(
+    'omaha_bluff_roll_priced_river_table',
+    'HorseLogic.decidePostflop (nothing to call, HorseOmahaBluffRollIsPriced)',
+    'the heads-up river bluff frequency table (HorseRiverBluffRange, river leads included) did not roll; the Horse checked into the priced river bluff rules (omahaRiverBluffRollIsPriced)',
+    'V94'
+  ),
+  receipt(
+    'omaha_bluff_roll_priced_multiway_river_table',
+    'HorseLogic.decidePostflop (nothing to call, HorseOmahaBluffRollIsPriced)',
+    'the multiway river bluff table (HorseMultiwayRiverBluff) did not roll; the Horse checked into the priced multiway river bluff (omahaRiverBluffRollIsPriced)',
+    'V94'
+  ),
+  receipt(
+    'omaha_bluff_roll_priced_v86_probe',
+    'HorseLogic.decidePostflop (nothing to call, HorseOmahaBluffRollIsPriced)',
+    'the V86 persona probe (range c-bet or probe, scare-card blocker probe) did not override the V38 EV check (omahaFlopTurnBluffRollIsPriced)',
+    'V94'
+  ),
+  receipt(
+    'omaha_bluff_roll_priced_combo_draw_pump',
+    'HorseLogic.decidePostflop (nothing to call, HorseOmahaBluffRollIsPriced)',
+    'the V86 nut combo-draw pump persona dial did not bet; the V38 EV engine priced the spot (omahaFlopTurnBluffRollIsPriced)',
+    'V94'
+  ),
+  receipt(
+    'omaha_bluff_roll_priced_barrel_plan',
+    'HorseLogic.decidePostflop (nothing to call, HorseOmahaBluffRollIsPriced)',
+    'the V7 barrel-plan continuation and give-up rolls did not roll (turn: omahaFlopTurnBluffRollIsPriced, to the V38 EV engine; river: omahaRiverBluffRollIsPriced, to the priced river rules)',
+    'V94'
+  ),
+  receipt(
+    'omaha_bluff_roll_priced_river_ladder',
+    'HorseLogic.decidePostflop (nothing to call, HorseOmahaBluffRollIsPriced)',
+    'the V17 river probe and the generic river bluff ladder did not roll; the Horse checked into the priced river bluff rules (omahaRiverBluffRollIsPriced)',
     'V94'
   ),
   flag(
@@ -6174,6 +6242,12 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'omaha_aces_committed_reraise',
     'HorseLogic wager_rules (omahaAcesCommittedReraiseRule, omahaAcesReraiseWhenCommitted)',
     'a PLO4/PLO5 cash preflop decision whose final call of a pair of aces facing a 3-bet or more became the pot-size re-raise (the all-in when it is the whole stack) because that re-raise commits the effective stack (chips left after it is called at most the pot then) (counted once per changed decision)',
+    'V94'
+  ),
+  receipt(
+    'omaha_aces_committed_fold_reraise',
+    'HorseLogic wager_rules (omahaAcesFoldCommittedReraiseRule, omahaAcesFoldReraisesWhenCommitted)',
+    'a PLO4/PLO5 cash heads-up preflop decision whose final fold of a pair of aces facing a 3-bet or more became the pot-size re-raise (the all-in when it is the whole stack) because that re-raise commits the stack and the share of the final pot still to put in is at most the measured aces equity floor (counted once per changed decision)',
     'V94'
   ),
   receipt(
@@ -11487,6 +11561,9 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaTurnCheckedFlopRecordIsLineCell: { prefixes: ['omaha_turn_checked_flop_record_'] },
   // the people-priced flop facing-bet equity names its own receipts in their descriptions; declared by prefix
   omahaFlopFacingBetEquityIsPeoplePriced: { prefixes: ['omaha_flop_people_priced_equity'] },
+  // the bluff-roll options name their receipts per site (omaha_bluff_roll_priced_<site>); declared by prefix
+  omahaRiverBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
+  omahaFlopTurnBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
   // the line-split turn prior names its own receipts in their descriptions; declared by prefix
   omahaTurnFacingBetPriorIsLineSplit: { prefixes: ['omaha_turn_line_prior_'] },
   // the multiway river people prior names its own receipts in their descriptions; declared by prefix

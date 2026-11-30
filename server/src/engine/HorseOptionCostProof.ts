@@ -95,6 +95,7 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   omahaLimpReraiseVsIsoRaiser: 'engine/anOmahaLimpReraiseVsIsoRaiser.law.test.ts',
   // PLO-OWNER lead-11 lane aces 2026-11-29: one public spot read and one comparison where it applies
   omahaAcesReraiseWhenCommitted: 'engine/anOmahaAcesReraiseWhenCommitted.law.test.ts',
+  omahaAcesFoldReraisesWhenCommitted: 'engine/anOmahaAcesFoldReraisesWhenCommitted.law.test.ts',
   omahaReraisedPositionVsEveryoneToAct: 'engine/HorseOmahaReraisedPositionVsEveryone.law.test.ts',
   omahaFlopRaiseIsPriced: 'engine/anOmahaFlopRaiseIsPricedIsFast.law.test.ts',
   // the PLO river opening bet (value in position, bluff on blockers) and the trips-board full house
@@ -102,10 +103,14 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   omahaRiverBluffIsPricedOnBlockers: 'engine/anOmahaRiverOpeningBetIsFast.law.test.ts',
   omahaRiverBluffIsPricedOnRangeAdvantage: 'engine/anOmahaRiverOpeningBetIsFast.law.test.ts',
   omahaMultiwayRiverBluffIsPricedOnBlockers: 'engine/anOmahaMultiwayRiverBluffIsFast.law.test.ts',
+  // the bluff rolls that yield to the price (2026-11-29): one scope check where a roll would have been drawn; the
+  // priced decision downstream already runs
+  omahaRiverBluffRollIsPriced: 'engine/anOmahaBluffRollIsPricedIsFast.law.test.ts',
+  omahaFlopTurnBluffRollIsPriced: 'engine/anOmahaBluffRollIsPricedIsFast.law.test.ts',
+  // the river math leg (2026-11-29): one more pass over the size rows the river opening price already computed
+  omahaRiverBluffIsPricedOnPeopleFolds: 'engine/anOmahaBluffRollIsPricedIsFast.law.test.ts',
   omahaFourWayPlusRiverBluffIsPricedOnBlockers:
     'engine/anOmahaMultiwayRiverBluffIsFast.law.test.ts',
-  omahaTurnBluffIsPricedOnBlockers: 'engine/anOmahaTurnBluffPriceIsFast.law.test.ts',
-  omahaTurnBluffIsPricedOnRangeAdvantage: 'engine/anOmahaTurnBluffPriceIsFast.law.test.ts',
   // his check read inside the two river bet rules (river-station, 2026-11-26): on against the river rules alone
   omahaRiverBetCheckIsHisRecord: 'engine/HorseOmahaRiverBetCheckRecord.law.test.ts',
   omahaRiverTripsBoardBoatIsNotNutClass: 'engine/anOmahaTripsBoardBoatIsFast.law.test.ts',

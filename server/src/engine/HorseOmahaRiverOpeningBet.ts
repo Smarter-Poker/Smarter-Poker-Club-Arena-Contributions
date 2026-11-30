@@ -513,12 +513,32 @@ export function omahaRiverOpeningPrice(
 export interface OmahaRiverOpeningOptions {
   value: boolean;
   bluff: boolean;
+  /**
+   * omahaRiverBluffIsPricedOnPeopleFolds (PLO-OWNER lead-11 lane bluff 2026-11-29, default off): the bluff on the
+   * price alone: the best bluff size whose EV, on his card-removed fold share (his record -> people's population for
+   * the line and size -> equilibrium), beats the check by more than that share's error, where the blocker leg (his
+   * fold share raised by the Horse's cards) did not hold. Card removal stays inside the price.
+   */
+  math?: boolean;
 }
 export interface OmahaRiverOpeningResult {
   decision: HorseDecision;
   changed: boolean;
-  kind: 'value' | 'bluff' | null;
+  kind: 'value' | 'bluff' | 'bluff_math' | null;
   verdict?: OmahaRiverOpeningVerdict;
+}
+
+/** The math leg's size: the best-EV bluff row (the Horse wins under half when called) that beats the check by more
+ *  than its margin, card removal inside the price; null when none. */
+export function omahaRiverOpeningMathBluff(
+  verdict: OmahaRiverOpeningVerdict | null
+): OmahaRiverOpeningRow | null {
+  if (!verdict || verdict.kind !== 'bluff') return null;
+  let pick: OmahaRiverOpeningRow | null = null;
+  for (const row of verdict.rows)
+    if (row.ev - verdict.evCheck > row.margin && row.eqCall <= 0.5 && (!pick || row.ev > pick.ev))
+      pick = row;
+  return pick;
 }
 
 /**
@@ -537,11 +557,11 @@ export function omahaRiverOpeningBetRule(
   betRecordOf: (opponent: SeatPlayer) => { bets: number; opps: number } | null = () => null
 ): OmahaRiverOpeningResult {
   const same: OmahaRiverOpeningResult = { decision, changed: false, kind: null };
-  if ((!on.value && !on.bluff) || decision.action !== 'check') return same;
+  if ((!on.value && !on.bluff && on.math !== true) || decision.action !== 'check') return same;
   try {
     const spot = omahaRiverOpeningSpot(hero, gs);
     if (!spot) return same;
-    if (spot.position === 'oop' && !on.bluff) return same;
+    if (spot.position === 'oop' && !on.bluff && on.math !== true) return same;
     const cell = T.cells[spot.cell];
     const bins = omahaRiverOpeningBins(
       hero.cards,
@@ -573,7 +593,7 @@ export function omahaRiverOpeningBetRule(
     const variant = String(gs.gameVariant ?? '').toLowerCase();
     const place = (
       amount: number,
-      kind: 'value' | 'bluff',
+      kind: 'value' | 'bluff' | 'bluff_math',
       verdict: OmahaRiverOpeningVerdict
     ): OmahaRiverOpeningResult => {
       const legal = legalize({ ...decision, action: 'bet', amount });
@@ -606,7 +626,8 @@ export function omahaRiverOpeningBetRule(
       if (valueVerdict?.best && valueVerdict.kind === 'value')
         return place(valueVerdict.best.amount, 'value', valueVerdict);
     }
-    if (!on.bluff) return valueVerdict ? { ...same, verdict: valueVerdict } : same;
+    if (!on.bluff && on.math !== true)
+      return valueVerdict ? { ...same, verdict: valueVerdict } : same;
     // THE BLUFF: his fold read in the order his own record -> people's population for the line and size ->
     // equilibrium (HorseOmahaPeopleFold.ts), size by size; the blocker leg on every size that clears
     const line = omahaPeopleFoldLineOf(gs.actionHistory, 'river', hero.seat);
@@ -632,8 +653,13 @@ export function omahaRiverOpeningBetRule(
       foldAt
     );
     if (!verdict) return valueVerdict ? { ...same, verdict: valueVerdict } : same;
-    if (verdict.kind !== 'bluff' || !verdict.bluffBest) return { ...same, verdict };
-    return place(verdict.bluffBest.amount, 'bluff', verdict);
+    if (on.bluff && verdict.kind === 'bluff' && verdict.bluffBest)
+      return place(verdict.bluffBest.amount, 'bluff', verdict);
+    if (on.math === true) {
+      const math = omahaRiverOpeningMathBluff(verdict);
+      if (math) return place(math.amount, 'bluff_math', verdict);
+    }
+    return { ...same, verdict };
   } catch {
     return same;
   }
