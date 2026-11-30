@@ -1222,6 +1222,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaAcesReraiseWhenCommitted',
+    "PLO-OWNER lead-11 lane ACES 2026-11-29 (owner order 2026-11-28 6:50 PM Chicago: if Horses can get the entire stack in preflop with aces they should, not just call 3-bets, in position too). Default OFF (read === true). PLO4/PLO5 cash (tables and Lightning), high only, one board, no bomb pot, preflop: the node's final answer is a CALL of a pair of aces (two or more aces) facing two or more raises (a 3-bet, a 4-bet or more), the engine offers a raise and somebody live has chips behind. The pot-size re-raise R = min(engine maximum, pot raise, effective stack), at least the minimum raise. Where the effective chips left after R is called are at most the pot then (B <= P2: a shove after it costs the Horse at most 1/3 of the final pot, below the aces' equity against people's shown re-raising ranges) R replaces the call (the all-in when R is the whole stack); in and out of position. Deeper the call stands. Measured on public data (the Horse's cards only where shown at showdown), 14 days to 2026-11-29: where the pot re-raise put the stack all in the Horses called 67.3% +/- 3.0 (PLO4, n 251) and 61.0% +/- 3.0 (PLO5, n 259); NLH 0 calls in 355 (not in scope). Public information only; the same against every opponent; no opponent memory, no random draw, no sampling; PLO6, PLO8, hold'em and tournaments byte-identical (anOmahaAcesReraiseWhenCommitted.law.test.ts). docs/horse-option-authority.d/omahaAcesReraiseWhenCommitted.md.",
+    'V94'
+  ),
+  flag(
     'omahaReraiseRangeIsMeasured',
     "EMERG lane PREFLOP-2 2026-11-20 (owner 2026-11-20 12:01 AM Chicago: everything depends on the math; lead item: the Horses' re-raise range is face-up, aces 47 to 84% of their re-raises facing a 3-bet; lead 1:42 AM: the metric is real chips). Default OFF (read === true). PLO4/PLO5 cash, high only, one board, no bomb pot, preflop: the node's final answer is a call of a pair of kings (no pair of aces) facing two raises (a 3-bet), the Horse acts after the last raiser on later streets, the engine offers a raise, and the call is not one that omahaPreflopJamFacingReraiseIsPriced priced. With the option on the call becomes the pot-size 4-bet. The re-raise against the call was measured by hand class and position on every Horse preflop decision in hands with a person, 2026-10-15 to 2026-11-19, fit to 11-14 and held out 11-15 to 11-19, in real chips (chips to and from persons plus 1.9% of deductions): kings in position facing a 3-bet fit +26.65 +/- 18.00 bb a decision, held out +73.89 +/- 29.58, the one cell positive in both periods by more than one standard error. Measured and not in the range: kings out of position (real held out -56.84 +/- 32.68), kings in the small blind 3-betting one raise (real fit +3.53 +/- 5.09), double-suited hands 4-betting on a table in position (real fit -6.02 +/- 18.38; net fit +16.52 +/- 14.91), queens or jacks with broadway (3-bet real held out -9.30 +/- 5.66), double-suited rundowns (4-bet real held out -47.58 +/- 47.64). Public information only (own cards, public actions, chips, seats); the same against every opponent; PLO6, PLO8, hold'em and tournaments byte-identical (HorseOmahaReraiseMeasured.law.test.ts). docs/horse-option-authority.d/omahaReraiseRangeIsMeasured.md.",
     'V94'
@@ -6153,6 +6158,12 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'omaha_aces_measured_reraise',
     'HorseLogic wager_rules (omahaAcesReraiseMeasuredRule, omahaAcesReraiseIsMeasured)',
     'a PLO4/PLO5 cash preflop decision whose final call or fold of a pair of aces facing a 3-bet with a stack of 250 bb or less became the pot-size re-raise because the re-raise was measured to earn more real chips there on fit and held-out data (counted once per changed decision)',
+    'V94'
+  ),
+  receipt(
+    'omaha_aces_committed_reraise',
+    'HorseLogic wager_rules (omahaAcesCommittedReraiseRule, omahaAcesReraiseWhenCommitted)',
+    'a PLO4/PLO5 cash preflop decision whose final call of a pair of aces facing a 3-bet or more became the pot-size re-raise (the all-in when it is the whole stack) because that re-raise commits the effective stack (chips left after it is called at most the pot then) (counted once per changed decision)',
     'V94'
   ),
   receipt(

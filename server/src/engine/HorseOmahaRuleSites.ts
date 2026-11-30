@@ -730,6 +730,7 @@ export const OMAHA_OPTION_CLASSES: Readonly<Record<string, OmahaOptionRuling>> =
   omahaColdCallOutsideBigBlindIsMeasured: outside(PREFLOP),
   omahaOpenNeedsMeasuredStrength: outside(PREFLOP),
   omahaAcesReraiseIsMeasured: outside(PREFLOP),
+  omahaAcesReraiseWhenCommitted: outside(PREFLOP),
   omahaReraiseRangeIsMeasured: outside(PREFLOP),
   omahaRundownReraiseRangeIsMeasured: outside(PREFLOP),
   omahaRundownReraiseRangeTrial: outside(PREFLOP),

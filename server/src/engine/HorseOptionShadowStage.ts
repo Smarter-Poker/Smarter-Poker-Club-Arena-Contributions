@@ -137,6 +137,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   omahaReraisedPotFoldReraiseIsPriced: PLO4_PLO5,
   // lead-8 lane limprr 2026-11-27: preflop only (a first-in limp, and the Horse's own limp facing one raise)
   omahaLimpReraiseVsIsoRaiser: PLO4_PLO5,
+  // PLO-OWNER lead-11 lane aces 2026-11-29: preflop only (a call of aces facing a 3-bet or more)
+  omahaAcesReraiseWhenCommitted: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['preflop']),
+  }),
   // PLO-LEAD-6 2026-11-24: acts only preflop, facing one open out of position
   omahaOopReraiseRangeHoldsVsReraise: Object.freeze({
     games: Object.freeze([4, 5] as const),

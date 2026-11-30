@@ -332,6 +332,7 @@ import {
   omahaAcesReraiseMeasuredRule,
   omahaReraiseRangeMeasuredRule,
 } from './HorseOmahaReraiseMeasured.js';
+import { omahaAcesCommittedReraiseRule } from './HorseOmahaAcesCommittedReraise.js';
 import {
   omahaRundownReraiseMeasuredRule,
   omahaRundownReraiseTrialRule,
@@ -4210,6 +4211,14 @@ export interface HorseDecideOpts {
    * 2026-10-15 to 2026-11-19 (fit +13.06 +/- 9.11 bb, held out +37.03 +/- 11.67; against the fold
    * +15.11 +/- 6.33 and +28.40 +/- 10.25). Default OFF (read `=== true`). */
   omahaAcesReraiseIsMeasured?: boolean;
+  /** PLO-OWNER lead-11 lane ACES 2026-11-29 (owner order 2026-11-28 6:50 PM Chicago: aces get the stack in preflop
+   * when they can; HorseOmahaAcesCommittedReraise.ts): PLO4/PLO5 cash (tables and Lightning), preflop, a final CALL of
+   * a pair of aces facing a 3-bet or more, a raise legal and somebody live with chips behind, becomes the pot-size
+   * re-raise (the all-in when it is the whole stack) where that re-raise commits the stack: the effective chips left
+   * after it is called are at most the pot then (a shove after it costs at most 1/3 of the final pot, below the aces'
+   * equity against people's shown re-raising ranges). In and out of position. Deeper, the call stands. Default OFF
+   * (read `=== true`). */
+  omahaAcesReraiseWhenCommitted?: boolean;
   /** EMERG lane PREFLOP-2 2026-11-20 (HorseOmahaReraiseMeasured.ts): PLO4/PLO5 cash, preflop, a final
    * call of a pair of kings facing a 3-bet, acting after the 3-bettor, becomes the pot-size 4-bet:
    * the one cell of the re-raise range for hands that are not aces that passes in real chips on fit
@@ -21238,15 +21247,28 @@ export class HorseLogic {
         noteFire('omaha_aces_measured_reraise');
         noteDecisionRuleReceipt('omaha_aces_measured_reraise', equityPriced, acesReraised);
       }
-      const rangeReraised = omahaReraiseRangeMeasuredRule(
+      // PLO-OWNER lead-11 lane ACES 2026-11-29 (omahaAcesReraiseWhenCommitted, default off): preflop only. A final
+      // call of aces facing a 3-bet or more becomes the pot-size re-raise (the all-in when it is the whole stack) where
+      // that re-raise commits the stack (HorseOmahaAcesCommittedReraise.ts). It changes only a call.
+      const acesCommitted = omahaAcesCommittedReraiseRule(
         acesReraised,
+        player,
+        gs,
+        opts.omahaAcesReraiseWhenCommitted === true
+      );
+      if (acesCommitted !== acesReraised && tele) {
+        noteFire('omaha_aces_committed_reraise');
+        noteDecisionRuleReceipt('omaha_aces_committed_reraise', acesReraised, acesCommitted);
+      }
+      const rangeReraised = omahaReraiseRangeMeasuredRule(
+        acesCommitted,
         player,
         gs,
         opts.omahaReraiseRangeIsMeasured === true
       );
-      if (rangeReraised !== acesReraised && tele) {
+      if (rangeReraised !== acesCommitted && tele) {
         noteFire('omaha_range_measured_reraise');
-        noteDecisionRuleReceipt('omaha_range_measured_reraise', acesReraised, rangeReraised);
+        noteDecisionRuleReceipt('omaha_range_measured_reraise', acesCommitted, rangeReraised);
       }
       // EMERG lane RUNDOWNS 2026-11-20 (omahaRundownReraiseRangeIsMeasured and
       // omahaRundownReraiseRangeTrial, each default off): preflop only, the rundown re-raise range

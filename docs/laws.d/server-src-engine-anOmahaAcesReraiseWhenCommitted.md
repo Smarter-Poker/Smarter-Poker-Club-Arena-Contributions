@@ -1,0 +1,3 @@
+# server/src/engine/anOmahaAcesReraiseWhenCommitted.law.test.ts
+
+With omahaAcesReraiseWhenCommitted on (default OFF), a PLO4/PLO5 cash preflop call of a pair of aces facing a 3-bet or more becomes the pot-size re-raise (the all-in when it is the whole stack) exactly where that re-raise commits the stack (the chips left after it is called are at most the pot then, so a shove after it costs at most 1/3 of the final pot), in and out of position; deeper the call stands; every raise, fold and other hand, a three-way-priced call, PLO6, hold'em and tournaments are untouched, off is byte-identical, the re-raise passes the response validator, and the applicable decisions cost a bounded multiple of off.

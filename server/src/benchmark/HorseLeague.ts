@@ -5716,6 +5716,17 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     a: { omahaAcesReraiseIsMeasured: true },
     b: {},
   })),
+  // 2026-11-29 PLO-OWNER lead-11 lane aces (default OFF, PLO4/PLO5 cash only; owner order 2026-11-28 6:50 PM):
+  // omahaAcesReraiseWhenCommitted (a final call of aces facing a 3-bet or more becomes the pot-size re-raise where
+  // that re-raise commits the stack). Both arms carry production's live set; a adds the option.
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_aces_reraise_when_committed`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: { ...OMAHA_LIVE_OPTIONS_20261118, omahaAcesReraiseWhenCommitted: true },
+    b: { ...OMAHA_LIVE_OPTIONS_20261118 },
+  })),
   // 2026-11-20 EMERG lane PREFLOP-2 (default OFF, PLO4/PLO5 cash only): omahaReraiseRangeIsMeasured (a final call
   // of kings facing a 3-bet in position becomes the pot-size 4-bet, the one cell of the measured re-raise range);
   // a switches it on, b is today's brain.

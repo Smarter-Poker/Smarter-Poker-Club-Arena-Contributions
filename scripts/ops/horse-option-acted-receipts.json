@@ -1032,6 +1032,13 @@
       "prefixes": [],
       "unlessOn": []
     },
+    "omahaAcesReraiseWhenCommitted": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": ["omaha_aces_committed_reraise"],
+      "prefixes": [],
+      "unlessOn": []
+    },
     "omahaReraiseRangeIsMeasured": {
       "releaseDefault": "code",
       "source": "ledger",

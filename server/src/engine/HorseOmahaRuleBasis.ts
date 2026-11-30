@@ -444,6 +444,17 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
     [],
     'aces facing a 3-bet at 250 bb or less: the re-raise: a measured class-by-spot cell used directly as the action (fit and held-out real chips by structure class, spot and depth band), not an EV against a stated range at this decision'
   ),
+  omahaAcesReraiseWhenCommitted: {
+    kind: 'priced',
+    range:
+      'the hands people showed after making the same preflop raise (OMAHA_RAISE_RANGE_COMPOSITION, people-only shown 3-bet, 4-bet and 5-bet ranges): used for the stated equity floor of aces, not sampled at the decision',
+    equity:
+      'aces against those ranges above 1/3 (measured offline on every shown Horse aces hand of the measurement, lane l11-aces)',
+    realization:
+      'none needed: after a committing re-raise the stack goes in (the aces never fold to the shove)',
+    price:
+      'the call of the shove that would follow the pot-size re-raise, B / (P2 + 2B), at most 1/3 exactly when the chips left after the re-raise is called are at most the pot then; only there the call becomes the re-raise, deeper the call stands',
+  },
   omahaBandFallbackInBandUnit: exempt('input', 'an input of a priced comparison, not a rule site'),
   omahaBareOverpairOopFlopCheck: blanket(
     ['omahaNoCategoricalRules'],
@@ -1017,6 +1028,16 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
   omaha_limp_reraise_limped: RERAISED_POT_PRICED,
   omaha_limp_reraise_open_kept: RERAISED_POT_PRICED,
   omaha_limp_reraise_reraised: RERAISED_POT_PRICED,
+  omaha_aces_committed_reraise: {
+    kind: 'priced',
+    range:
+      'the hands people showed after making the same preflop raise (OMAHA_RAISE_RANGE_COMPOSITION), for the stated equity floor of aces only',
+    equity:
+      'aces against those ranges above 1/3 (measured offline, lane l11-aces B5: minimum 0.470)',
+    realization: 'none needed: after a committing re-raise the stack goes in',
+    price:
+      'the call of the shove that would follow the pot-size re-raise, B / (P2 + 2B) <= 1/3, i.e. the chips left after it is called at most the pot then',
+  },
   omaha_limp_reraise_reraise_kept: RERAISED_POT_PRICED,
   omaha_reraised_pot_priced_fold_called: RERAISED_POT_PRICED,
   omaha_reraised_pot_priced_fold_kept: RERAISED_POT_PRICED,

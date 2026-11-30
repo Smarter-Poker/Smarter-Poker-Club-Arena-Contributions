@@ -88,6 +88,8 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   omahaReraisedPotReraiseIsPriced: 'engine/anOmahaReraisedPotPriceIsFast.law.test.ts',
   omahaReraisedPotFoldReraiseIsPriced: 'engine/anOmahaReraisedPotFoldReraiseIsPriced.law.test.ts',
   omahaLimpReraiseVsIsoRaiser: 'engine/anOmahaLimpReraiseVsIsoRaiser.law.test.ts',
+  // PLO-OWNER lead-11 lane aces 2026-11-29: one public spot read and one comparison where it applies
+  omahaAcesReraiseWhenCommitted: 'engine/anOmahaAcesReraiseWhenCommitted.law.test.ts',
   omahaReraisedPositionVsEveryoneToAct: 'engine/HorseOmahaReraisedPositionVsEveryone.law.test.ts',
   omahaFlopRaiseIsPriced: 'engine/anOmahaFlopRaiseIsPricedIsFast.law.test.ts',
   // the PLO river opening bet (value in position, bluff on blockers) and the trips-board full house
