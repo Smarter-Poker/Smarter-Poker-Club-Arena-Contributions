@@ -1045,6 +1045,9 @@ export class HorseDecisionWorkerRuntime {
       frame: HorseDecisionReadFrame | null;
       snapshot: FastHorseDecisionRequest;
       observerReads?: HorseObserverReadReceipt | null;
+      /** SHADOW STAGE (2026-12-01): the option this decision handed to the stage and the fast answer it compares
+       * against, so the second look can count when its answer moved off that answer (telemetry only). */
+      staged?: { option: string; fast: { action: string; amount?: number } } | null;
     }
   >();
   private static readonly MAX_SECOND_LOOK_READS = 128;
@@ -3692,6 +3695,13 @@ export class HorseDecisionWorkerRuntime {
       frame: ambiguous ? null : readFrame,
       snapshot: request,
       observerReads: this.observerReads.receipt(request),
+      staged:
+        stagedPick && fastOpts && captured.value.policyFallback !== 'brain_exception'
+          ? {
+              option: shadowPick!,
+              fast: { action: captured.value.action, amount: captured.value.amount },
+            }
+          : null,
     });
     const computeMs = Math.max(0, this.deps.now() - startedAt);
     this.deps.noteDecision(request.gameState.gameVariant || 'nlh', computeMs);
@@ -4091,6 +4101,31 @@ export class HorseDecisionWorkerRuntime {
     }
   }
 
+  /** Whether a person was dealt into a staged decision's hand (after the answer; unreadable seats: Horse-only). */
+  private stagedPersonDealt(task: OptionShadowStageDeferred): boolean {
+    try {
+      return optionShadowPersonPresence(
+        task.gameState as unknown as Parameters<typeof optionShadowPersonPresence>[0],
+        task.request.player.user_id
+      ).personDealt;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * SHADOW STAGE BACKLOG PERSON SPLIT (2026-12-01, PLO-OWNER lead-12 lane aces2): a staged pick dropped because work
+   * was waiting is counted with its person-present subset, shared (option_shadow_skipped_backlog_person_seen) and per
+   * option (option_shadow_<option>_stage_skipped_backlog_person_seen). Runs after the answer; telemetry only.
+   */
+  private noteStagedBacklogSkip(task: OptionShadowStageDeferred): void {
+    const person = this.stagedPersonDealt(task);
+    this.deps.noteFeature('option_shadow_skipped_backlog_seen');
+    if (person) this.deps.noteFeature('option_shadow_skipped_backlog_person_seen');
+    for (const key of optionShadowStageOptionSkipKeys(task.option, 'backlog', person))
+      this.deps.noteFeature(key);
+  }
+
   /**
    * SHADOW STAGE (2026-11-20): called when a job has ended. The staged pick its decision handed over is dropped at
    * once if any work is waiting; otherwise it is put on the lane behind one event-loop turn, so a request that
@@ -4101,10 +4136,10 @@ export class HorseDecisionWorkerRuntime {
     this.optionShadowStageDeferred = null;
     if (!task) return;
     if (this.stopped || !this.accepting || this.pendingRequestIds.size > 0) {
-      this.deps.noteFeature('option_shadow_skipped_backlog_seen');
-      // PER-OPTION STAGE COUNTERS (2026-11-27): the same skip under the option it concerns
-      for (const key of optionShadowStageOptionSkipKeys(task.option, 'backlog', false))
-        this.deps.noteFeature(key);
+      // PER-OPTION STAGE COUNTERS (2026-11-27): the same skip under the option it concerns. BACKLOG PERSON SPLIT
+      // (2026-12-01): the answer is already sent, so the seats are read here and a person-present skip is counted
+      // as such (before, every backlog skip was counted Horse-only, so _person_ read 0 by construction).
+      this.noteStagedBacklogSkip(task);
       return;
     }
     this.operation = this.operation
@@ -4137,9 +4172,7 @@ export class HorseDecisionWorkerRuntime {
       this.pendingRequestIds.size > 0 ||
       this.laneJobs !== task.lane
     ) {
-      this.deps.noteFeature('option_shadow_skipped_backlog_seen');
-      for (const key of optionShadowStageOptionSkipKeys(task.option, 'backlog', false))
-        this.deps.noteFeature(key);
+      this.noteStagedBacklogSkip(task);
       return;
     }
     // PEOPLE FIRST (2026-11-21): after the answer, so reading the seats here costs the decision nothing
@@ -4344,6 +4377,31 @@ export class HorseDecisionWorkerRuntime {
       if (ms > STYLE_SHADOW_REDECIDE_BUDGET_MS)
         this.deps.noteFeature('style_shadow_redecide_over_budget_seen');
     }
+  }
+
+  private noteStagedSecondLookMove(
+    staged: { option: string; fast: { action: string; amount?: number } },
+    request: DeepHorseDecisionRequest,
+    decision: { action: string; amount?: number | null }
+  ): void {
+    const from = staged.fast.action;
+    const to = decision.action;
+    const a = Number.isFinite(staged.fast.amount) ? (staged.fast.amount as number) : null;
+    const b = Number.isFinite(decision.amount) ? (decision.amount as number) : null;
+    const sized = from === to && (a === null || b === null ? a !== b : Math.abs(a - b) > 0.005);
+    if (from === to && !sized) return;
+    let person = false;
+    try {
+      person = optionShadowPersonPresence(
+        request.gameState as unknown as Parameters<typeof optionShadowPersonPresence>[0],
+        request.player.user_id
+      ).personDealt;
+    } catch {
+      /* unreadable seats: Horse-only */
+    }
+    const key = `option_shadow_${staged.option}_second_look_moved_${from === to ? 'size' : `${from}_to_${to}`}`;
+    this.deps.noteFeature(`${key}_seen`);
+    if (person) this.deps.noteFeature(`${key}_person_seen`);
   }
 
   private executeDeep(request: DeepHorseDecisionRequest): HorseLifecycleOutcome {
@@ -4610,6 +4668,16 @@ export class HorseDecisionWorkerRuntime {
       phase14Authority: this.phase14AuthorityReceipts(request),
       ...(deepOptionReceipts ? { optionReceipts: deepOptionReceipts } : {}),
     });
+    // SHADOW STAGE SECOND-LOOK MOVE (2026-12-01, PLO-OWNER lead-12 lane aces2): the staged re-decision compares
+    // against the FAST answer; when this second look answered differently, the table may act on this answer instead,
+    // so the stage's same/changed verdict was taken against an answer that may not be the one acted. Counted after
+    // the answer is sent, telemetry only: option_shadow_<option>_second_look_moved_<from>_to_<to>_seen (+ _person_).
+    try {
+      const staged = retained.staged;
+      if (staged) this.noteStagedSecondLookMove(staged, request, decision);
+    } catch {
+      this.deps.noteFeature('option_shadow_second_look_compare_failed_seen');
+    }
     return decision.policyFallback === 'brain_exception' ? 'exception' : 'success';
   }
 

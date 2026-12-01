@@ -122,6 +122,8 @@ interface Run {
 
 /** On: every request is posted before the worker runs any (work is queued behind each decision). */
 const burst = { on: false };
+/** On: after the FAST answers, each request's second look (DECIDE_DEEP, deepEquity 2) is sent from its fast result. */
+const secondLooks = { on: false };
 
 async function run(
   requests: FastHorseDecisionRequest[],
@@ -203,6 +205,22 @@ async function run(
   const fasts = messages.filter((m): m is FastHorseDecisionResult => m.type === 'FAST_RESULT');
   if (fasts.length !== requests.length)
     throw new Error(`expected ${requests.length} FAST results: ${JSON.stringify(messages.at(-1))}`);
+  if (secondLooks.on) {
+    requests.forEach((request, i) =>
+      runtime.receive({
+        ...request,
+        type: 'DECIDE_DEEP',
+        requestId: request.requestId + 1000,
+        rngBefore: fasts[i]!.rngBefore,
+        deepEquity: 2,
+      } as never)
+    );
+    await runtime.drain();
+    if (messages.filter((m) => m.type === 'DEEP_RESULT').length !== requests.length)
+      throw new Error(
+        `expected ${requests.length} DEEP results: ${JSON.stringify(messages.at(-1))}`
+      );
+  }
   drainFires();
   return { fasts, calls, features, latency, staged, journaled, events, responseMs };
 }
@@ -636,11 +654,79 @@ describe('timing: a staged re-decision runs only after the answer has been sent'
       expect(r.calls).toHaveLength(4);
       expect(r.staged.map((x) => x.requestId)).toEqual([3]);
       expect(r.features.filter((k) => k === 'option_shadow_skipped_backlog_seen')).toHaveLength(2);
+      // BACKLOG PERSON SPLIT (2026-12-01): a person was dealt in, so both skips are person-present skips, shared and
+      // per option (before the fix every backlog skip was counted Horse-only: 0 here)
+      expect(
+        r.features.filter((k) => k === 'option_shadow_skipped_backlog_person_seen')
+      ).toHaveLength(2);
+      expect(
+        r.features.filter((k) => k === `option_shadow_${STAGED}_stage_skipped_backlog_person_seen`)
+      ).toHaveLength(2);
       const lastAnswer = r.events.lastIndexOf('send:FAST_RESULT');
       expect(r.events.lastIndexOf('decide')).toBeGreaterThan(lastAnswer);
       expect(r.events.slice(0, lastAnswer).filter((e) => e === 'decide')).toHaveLength(3);
     } finally {
       burst.on = false;
+    }
+  });
+
+  it('work queued behind a Horse-only decision: its backlog skips are not counted as person-present', async () => {
+    const requests = [1, 2, 3].map((i) => fastRequest(plo4With('horses'), i));
+    burst.on = true;
+    try {
+      const r = await run(requests, brain, { [STAGED]: 'shadow' }, stage());
+      expect(r.features.filter((k) => k === 'option_shadow_skipped_backlog_seen')).toHaveLength(2);
+      expect(
+        r.features.filter((k) => k === `option_shadow_${STAGED}_stage_skipped_backlog_seen`)
+      ).toHaveLength(2);
+      expect(r.features.filter((k) => k.includes('backlog_person'))).toHaveLength(0);
+    } finally {
+      burst.on = false;
+    }
+  });
+
+  it('a second look that answers differently from the fast answer the stage compared against is counted (telemetry only)', async () => {
+    // the fast look calls, the second look (deepEquity set) raises; the option flipped changes nothing
+    const deepRaises: Decide = (_p, _g, _s, _m, o = {}) => {
+      fastRandom();
+      fastRandom();
+      return { ...((o as { deepEquity?: number }).deepEquity ? RAISE : CALL) };
+    };
+    const sameBoth: Decide = (_p, _g, _s, _m) => {
+      fastRandom();
+      fastRandom();
+      return { ...CALL };
+    };
+    secondLooks.on = true;
+    try {
+      const moved = await run(
+        [fastRequest(plo4With('person'))],
+        deepRaises,
+        { [STAGED]: 'shadow' },
+        stage()
+      );
+      const key = `option_shadow_${STAGED}_second_look_moved_call_to_raise`;
+      expect(moved.features.filter((k) => k === `${key}_seen`)).toHaveLength(1);
+      expect(moved.features.filter((k) => k === `${key}_person_seen`)).toHaveLength(1);
+      // the acted answers are untouched: the fast one calls
+      expect(moved.fasts[0]!.decision.action).toBe('call');
+      const same = await run(
+        [fastRequest(plo4With('horses'))],
+        sameBoth,
+        { [STAGED]: 'shadow' },
+        stage()
+      );
+      expect(same.features.filter((k) => k.includes('_second_look_moved_'))).toHaveLength(0);
+      // an option that is not staged hands nothing over: no second-look count
+      const none = await run(
+        [fastRequest(plo4With('person'))],
+        deepRaises,
+        { [STAGED]: 'off' },
+        stage()
+      );
+      expect(none.features.filter((k) => k.includes('_second_look_moved_'))).toHaveLength(0);
+    } finally {
+      secondLooks.on = false;
     }
   });
 
