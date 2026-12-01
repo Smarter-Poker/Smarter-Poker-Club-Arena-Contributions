@@ -114,6 +114,7 @@ ssh() {
   case "$*" in
     *"python3 - '"*) cat > /dev/null; echo "LEASE_RELEASED" >> "$CALLS" ;;
     *"restoredAt"*) echo "\${COPY_STAMP:-2026-11-26T04:00:00Z}" ;;
+    *"restored-by"*) echo "\${COPY_RESTORED_BY:-}" ;;
     *"schemaEvidenceSha256"*) echo "\${COPY_EVIDENCE_SHA:-}" ;;
     *"schema-evidence.json"*) [ -n "\${COPY_EVIDENCE_FILE:-}" ] && cat "$COPY_EVIDENCE_FILE" || echo "" ;;
     *) echo "" ;;
@@ -776,9 +777,10 @@ describe('prequalification-aware pre-soak step-down and hand-back (O37)', () => 
 
     const stale = run(rig, { COPY_STAMP: '2026-11-29T10:26:18Z' });
     expect(stale.status, stale.stderr).toBe(0);
-    expect(stale.stdout).toContain(
+    expect(stale.stderr).toContain(
       'RIG CHANGED: the Backup rig (server/standby or backup-engine.yml) changed at 2026-11-29T16:12:00Z, after this copy was restored (2026-11-29T10:26:18Z)'
     );
+    expect(stale.summary).toContain('RIG CHANGED after the copy was restored');
     expect(stale.out).toContain('due=true\n');
     expect(stale.out).not.toContain('deferred=1');
     expect(stale.calls).not.toContain('LEASE_RELEASED');
@@ -786,22 +788,81 @@ describe('prequalification-aware pre-soak step-down and hand-back (O37)', () => 
     // A copy restored after the change has already run the changed rig.
     const fresh = run(rig, { COPY_STAMP: minutesAgo(10) });
     expect(fresh.status, fresh.stderr).toBe(0);
-    expect(fresh.stdout).not.toContain('RIG CHANGED');
+    expect(fresh.stderr).not.toContain('RIG CHANGED');
     expect(fresh.out).toContain('due=false\n');
 
     // The 04:00 freeze baseline keeps its frozen copy.
     const frozen = run(rig, { COPY_STAMP: '2026-11-29T10:26:18Z', FREEZE_BASELINE: '1' });
-    expect(frozen.stdout).not.toContain('RIG CHANGED');
+    expect(frozen.stderr).not.toContain('RIG CHANGED');
 
-    // It is decided before a standing success can hand the host back.
+    // 2026-12-01 (10:22Z after #12450, 13:17Z after #12462): a run on the
+    // PARENT commit restored the copy minutes after the workflow change
+    // merged. The copy's time is newer than the change, but the changed
+    // export step never ran. The copy names the commit whose run restored it.
+    at('2026-11-29T16:12:00Z', 'checkout', '-q', '-b', 'workflow', good);
+    mkdirSync(resolve(f.repo, '.github/workflows'), { recursive: true });
+    writeFileSync(
+      resolve(f.repo, '.github/workflows/backup-engine.yml'),
+      '# export holds a lock\n'
+    );
+    at('2026-11-29T16:12:00Z', 'add', '-A');
+    at('2026-11-29T16:12:00Z', 'commit', '-q', '-m', 'rig: the export holds a lock');
+    const changed = at('2026-11-29T16:12:00Z', 'rev-parse', 'HEAD');
+    at('2026-11-29T16:20:00Z', 'commit', '-q', '--allow-empty', '-m', 'a later commit');
+    const later = at('2026-11-29T16:20:00Z', 'rev-parse', 'HEAD');
+    const young = minutesAgo(10);
+
+    const byParent = run(changed, { COPY_STAMP: young, COPY_RESTORED_BY: good });
+    expect(byParent.status, byParent.stderr).toBe(0);
+    expect(byParent.stderr).toContain(
+      `RIG CHANGED: this copy was restored by a run of ${good.slice(0, 12)}, which does not carry the Backup workflow change ${changed.slice(0, 12)}`
+    );
+    expect(byParent.out).toContain('due=true\n');
+
+    // Restored by the change itself, or by anything after it: reused.
+    for (const by of [changed, later]) {
+      const proven = run(later, { COPY_STAMP: young, COPY_RESTORED_BY: by });
+      expect(proven.stderr).not.toContain('RIG CHANGED');
+      expect(proven.out).toContain('due=false\n');
+    }
+    // A run on the older commit never undoes a newer restore.
+    const older = run(good, { COPY_STAMP: young, COPY_RESTORED_BY: later });
+    expect(older.stderr).not.toContain('RIG CHANGED');
+    expect(older.out).toContain('due=false\n');
+    // No record, a malformed record or an unknown commit changes nothing (10.86).
+    for (const by of ['', 'not-a-commit', 'f'.repeat(40)]) {
+      const unknown = run(changed, { COPY_STAMP: young, COPY_RESTORED_BY: by });
+      expect(unknown.status, unknown.stderr).toBe(0);
+      expect(unknown.stderr).not.toContain('RIG CHANGED');
+      expect(unknown.out).toContain('due=false\n');
+    }
+
+    // It is decided before a standing success can hand the host back, once.
     const script = String(due.run);
-    expect(script.indexOf('RIG CHANGED:')).toBeGreaterThan(0);
-    expect(script.indexOf('RIG CHANGED:')).toBeLessThan(
+    const call =
+      'due=$(python3 -B scripts/release/copy-age.py rig "$due" "$stamp" "${FREEZE_BASELINE:-}" "$CONTROL" "${GITHUB_SHA:-}" "$restored_by" || echo "$due")';
+    expect(script.split(call).length - 1).toBe(1);
+    expect(script.indexOf(call)).toBeLessThan(
       script.indexOf('# O10/O37b/FM3/FM4: standing success matching')
     );
-    expect(script).toContain(
-      'git log -1 --format=%ct "$CONTROL" -- server/standby .github/workflows/backup-engine.yml'
+    expect(script.indexOf("'cat /var/lib/club-arena-standby/restored-by'")).toBeLessThan(
+      script.indexOf(call)
     );
+    // The restore step is the only writer of that record, after the restore.
+    const ship = refresh.steps.find((s: any) => s.name === 'Ship to the standby host and restore');
+    const shipRun = String(ship.run);
+    expect(shipRun.indexOf('standby-engine seed seed')).toBeGreaterThan(0);
+    expect(
+      shipRun.indexOf('$GITHUB_SHA > /var/lib/club-arena-standby/restored-by')
+    ).toBeGreaterThan(shipRun.indexOf('standby-engine seed seed'));
+    expect(
+      read('.github/workflows/backup-engine.yml').split('club-arena-standby/restored-by').length - 1
+    ).toBe(2);
+    const source = read('scripts/release/copy-age.py');
+    expect(source).toContain(
+      'RIG_PATHS = ("server/standby", ".github/workflows/backup-engine.yml")'
+    );
+    expect(source).toContain('git("merge-base", "--is-ancestor", change, restored_by)');
   }, 120_000);
 
   // 2026-12-01: runs 46305666542 and 46598193842 each refused a healthy build
@@ -853,7 +914,7 @@ describe('prequalification-aware pre-soak step-down and hand-back (O37)', () => 
     // the host back, so a keep-serving run that certifies nothing never exports.
     // A missing or broken script never fails the step or changes the decision.
     const call =
-      'due=$(python3 -B scripts/release/copy-age.py "$due" "$stamp" "${FREEZE_BASELINE:-}" || echo "$due")';
+      'due=$(python3 -B scripts/release/copy-age.py age "$due" "$stamp" "${FREEZE_BASELINE:-}" || echo "$due")';
     const script = String(due.run);
     expect(script.split(call).length - 1).toBe(1);
     // It is decided only after a standing success has had its chance to hand
@@ -872,7 +933,7 @@ describe('prequalification-aware pre-soak step-down and hand-back (O37)', () => 
     );
     const source = read('scripts/release/copy-age.py');
     expect(source).toContain('MAX_AGE_SECONDS = 5400');
-    expect(source).not.toMatch(/environ\.get\(\s*["']COPY_|urllib|subprocess|requests/);
+    expect(source).not.toMatch(/environ\.get\(\s*["']COPY_|urllib|requests|http/);
   }, 120_000);
 
   it('defers cleanly and releases the host lease when target failed prequalification and no shippable commit remains below it', () => {
