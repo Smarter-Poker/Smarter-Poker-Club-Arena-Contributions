@@ -15,7 +15,7 @@ const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(
 vi.mock('../../src/components/common/Toast', () => ({ useToast: () => toast }));
 
 import MemberWatchAtTable from '../../src/components/club/MemberWatchAtTable';
-import { PlayerSearchService } from '../../src/services/PlayerSearchService';
+import { PlayerSearchService, type MemberLiveTable } from '../../src/services/PlayerSearchService';
 
 function Where() {
   const location = useLocation();
@@ -254,6 +254,92 @@ describe('Player Record: Watch At Table', () => {
     resolveOld([]);
     await waitFor(() => expect(live).toHaveBeenCalledTimes(2));
     expect(screen.getByRole('button', { name: 'Watch At Table, New Table' })).toBeInTheDocument();
+  });
+
+  // 2026-11-29 (R6): every record refresh used to clear the list (the button
+  // blinked out) and cancel a tap that was still verifying access, silently.
+  it('keeps the button, and a tap still verifying access, across a record refresh', async () => {
+    const user = userEvent.setup();
+    const live = vi.spyOn(PlayerSearchService, 'getMemberLiveTables');
+    live.mockResolvedValueOnce([
+      { table_id: 'table-9', name: 'midnight cash', stakes: '', is_tournament: false },
+    ]);
+    let allow!: () => void;
+    vi.spyOn(PlayerSearchService, 'getTableWatchAccess').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          allow = () =>
+            resolve({ found: true, table_id: 'table-9', can_watch: true, action: 'watch' });
+        })
+    );
+    let refreshed!: (tables: MemberLiveTable[]) => void;
+    live.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          refreshed = resolve;
+        })
+    );
+    const record = (refreshKey: number) => (
+      <MemoryRouter initialEntries={['/record']}>
+        <Routes>
+          <Route
+            path="/record"
+            element={
+              <MemberWatchAtTable
+                clubUuid="club-1"
+                memberUserId="player-1"
+                seated
+                refreshKey={refreshKey}
+                fallback={<p>Record Caption</p>}
+              />
+            }
+          />
+          <Route path="/table/:id" element={<Where />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    const view = render(record(0));
+    await user.click(await screen.findByRole('button', { name: 'Watch At Table, Midnight Cash' }));
+    expect(screen.getByText('Verifying Access')).toBeInTheDocument();
+    view.rerender(record(1));
+    await waitFor(() => expect(live).toHaveBeenCalledTimes(2));
+    // The re-read is pending: the button and its verification stay.
+    expect(screen.queryByText('Record Caption')).not.toBeInTheDocument();
+    expect(screen.getByText('Verifying Access')).toBeInTheDocument();
+    await act(async () =>
+      refreshed([{ table_id: 'table-9', name: 'midnight cash', stakes: '', is_tournament: false }])
+    );
+    expect(screen.getByText('Verifying Access')).toBeInTheDocument();
+    await act(async () => allow());
+    await waitFor(() =>
+      expect(screen.getByLabelText('current route')).toHaveTextContent('/table/table-9?observer=1')
+    );
+  });
+
+  it('keeps the current buttons when a record refresh cannot read the tables', async () => {
+    const live = vi
+      .spyOn(PlayerSearchService, 'getMemberLiveTables')
+      .mockResolvedValueOnce([
+        { table_id: 'table-9', name: 'midnight cash', stakes: '', is_tournament: false },
+      ])
+      .mockRejectedValueOnce(new Error('offline'));
+    const record = (refreshKey: number) => (
+      <MemoryRouter>
+        <MemberWatchAtTable
+          clubUuid="club-1"
+          memberUserId="player-1"
+          seated
+          refreshKey={refreshKey}
+          fallback={<p>Record Caption</p>}
+        />
+      </MemoryRouter>
+    );
+    const view = render(record(0));
+    await screen.findByRole('button', { name: 'Watch At Table, Midnight Cash' });
+    view.rerender(record(1));
+    await waitFor(() => expect(live).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(screen.getByRole('button', { name: 'Watch At Table, Midnight Cash' })).toBeEnabled();
   });
 
   it('carries the selected tournament player so the viewer own finished entry cannot replace the watch', async () => {

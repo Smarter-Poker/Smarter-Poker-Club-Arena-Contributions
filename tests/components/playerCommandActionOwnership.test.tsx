@@ -142,6 +142,18 @@ import { STATS_CACHE_PREFIX } from '../../src/lib/statsCache';
 import MemberManagementPage from '../../src/pages/MemberManagementPage';
 import PromoVaultPage from '../../src/pages/PromoVaultPage';
 import { MemberAccessDeniedError } from '../../src/services/ClubRosterService';
+import { playerRecordRefreshPolicy } from '../../src/lib/flooredRefresh';
+import { lastDaysRange } from '../../src/lib/clubDataDay';
+
+// These cases pin WHAT a refresh does. WHEN it may run (once per 180 seconds,
+// never while hidden) is pinned with real numbers by
+// tests/player-record-automatic-refreshes-wait-for-the-floor.law.test.tsx.
+const FLOOR = { ...playerRecordRefreshPolicy };
+beforeEach(() => {
+  playerRecordRefreshPolicy.minIntervalMs = 0;
+  playerRecordRefreshPolicy.settleMs = 0;
+});
+afterEach(() => Object.assign(playerRecordRefreshPolicy, FLOOR));
 
 const memberDetail = {
   identity: {
@@ -574,7 +586,11 @@ it('complete access loss removes the old record and cannot be restored by a dela
   expect(screen.queryByText('River Shark')).not.toBeInTheDocument();
 });
 
-it('updates live stats and downline fees without replacing identity or an unsaved note', async () => {
+// 2026-11-29 (R5): the record used to keep its first identity for ever, so an
+// upline transfer, a role change by another operator or a seat left the old
+// values on screen. A verified refresh now carries identity, role and
+// presence; what it must never replace is an unsaved note draft.
+it('updates live stats, downline fees and the verified identity without replacing an unsaved note', async () => {
   render(<MemberManagementPage />);
   await screen.findByText('River Shark');
   fireEvent.click(screen.getByRole('button', { name: '7 Days' }));
@@ -596,8 +612,9 @@ it('updates live stats and downline fees without replacing identity or an unsave
   await act(async () =>
     state.recordChannel?.onPayload({ payload: { user_id: state.params.userId } })
   );
-  expect(screen.getByText('River Shark')).toBeInTheDocument();
-  expect(screen.queryByText('Updated Shark')).not.toBeInTheDocument();
+  expect(await screen.findByText('Updated Shark')).toBeInTheDocument();
+  expect(screen.queryByText('River Shark')).not.toBeInTheDocument();
+  expect(screen.getByText('Offline')).toBeInTheDocument();
   expect(state.getMemberDetail.mock.calls.at(-1)?.[2]).toEqual(selectedRange);
   expect(screen.getByText('321')).toBeInTheDocument();
   expect(state.rpc.mock.calls.filter(([name]) => name === 'ca_club_member_win_loss')).toHaveLength(
@@ -610,7 +627,7 @@ it('updates live stats and downline fees without replacing identity or an unsave
 });
 
 it.each(['record_changed', 'SUBSCRIBED'])(
-  'applies the verified avatar on %s without replacing identity or note drafts',
+  'applies the verified identity and avatar on %s without replacing note drafts',
   async (event) => {
     const view = render(<MemberManagementPage />);
     await screen.findByText('River Shark');
@@ -635,12 +652,14 @@ it.each(['record_changed', 'SUBSCRIBED'])(
       if (event === 'record_changed') state.recordChannel?.onPayload({});
       else state.recordChannel?.onSubscriptionStatus?.('SUBSCRIBED');
     });
-    expect(view.container.querySelector('.mm-avatar img')).toHaveAttribute(
-      'src',
-      expect.stringContaining('/avatars/table/free_shark@2x.webp')
+    await waitFor(() =>
+      expect(view.container.querySelector('.mm-avatar img')).toHaveAttribute(
+        'src',
+        expect.stringContaining('/avatars/table/free_shark@2x.webp')
+      )
     );
-    expect(screen.getByText('River Shark')).toBeInTheDocument();
-    expect(screen.queryByText('Remote Alias')).not.toBeInTheDocument();
+    expect(screen.getByText('Remote Alias')).toBeInTheDocument();
+    expect(screen.queryByText('River Shark')).not.toBeInTheDocument();
     expect(screen.getByDisplayValue('Unsaved Local Name')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Unsaved Local Remark')).toBeInTheDocument();
   }
@@ -701,29 +720,40 @@ it('does not apply another member avatar from an unmatched record response', asy
   expect(screen.getByText('River Shark')).toBeInTheDocument();
 });
 
-it('ignores focus and checks only authority on a recovered record subscription', async () => {
+// 2026-11-29 (R1): a rejoin is an automatic re-read. It goes through the same
+// floored refresh as a live signal (one read of the current range, downline
+// included) instead of an immediate authority read per channel.
+it('ignores focus and answers a recovered record subscription with one floored refresh', async () => {
   render(<MemberManagementPage />);
   await screen.findByText('River Shark');
   const baseline = state.getMemberDetail.mock.calls.length;
+  const range = state.getMemberDetail.mock.calls[0][2];
   await act(async () => window.dispatchEvent(new Event('focus')));
   expect(state.getMemberDetail).toHaveBeenCalledTimes(baseline);
-  const focused = baseline;
   await act(async () => state.recordChannel?.onSubscriptionStatus?.('SUBSCRIBED'));
-  await waitFor(() => expect(state.getMemberDetail.mock.calls.length).toBeGreaterThan(focused));
-  expect(state.getDownline).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(state.getMemberDetail).toHaveBeenCalledTimes(baseline + 1));
+  expect(state.getMemberDetail.mock.calls.at(-1)?.[2]).toEqual(range);
+  await waitFor(() => expect(state.getDownline).toHaveBeenCalledTimes(2));
 });
 
-it('coalesces source bursts and reads again after an event arrives during a read', async () => {
+// 2026-11-29 (R2): a signal that arrives during a read used to discard that
+// read's finished answer (`owner.queued`), so with signals faster than the RPC
+// the figures never updated. The answer is applied, and the signals that came
+// during it get exactly one follow-up read.
+it('coalesces source bursts, applies a read that signals arrived during, and follows it once', async () => {
   const initial = deferred<typeof memberDetail>();
   state.getMemberDetail.mockReturnValueOnce(initial.promise);
   render(<MemberManagementPage />);
   await waitFor(() => expect(state.getMemberDetail).toHaveBeenCalledTimes(1));
   // The hook mock exposes callbacks during render. Finish bootstrap and its
-  // authority effect before delivering events to the subscribed record.
+  // effects before delivering events to the subscribed record.
   await act(async () => initial.resolve(memberDetail));
   await screen.findByText('River Shark');
   const pending = deferred<typeof memberDetail>();
-  state.getMemberDetail.mockReturnValueOnce(pending.promise);
+  // The follow-up stays unanswered so the screen shows the in-flight answer.
+  state.getMemberDetail
+    .mockReturnValueOnce(pending.promise)
+    .mockReturnValueOnce(new Promise(() => {}));
   const before = state.getMemberDetail.mock.calls.length;
   await act(async () => {
     state.recordChannel?.onPayload({});
@@ -731,8 +761,21 @@ it('coalesces source bursts and reads again after an event arrives during a read
     state.recordChannel?.onPayload({});
   });
   await waitFor(() => expect(state.getMemberDetail.mock.calls.length).toBe(before + 1));
-  await act(async () => pending.resolve(memberDetail));
+  const signal = state.getMemberDetail.mock.calls.at(-1)?.[3] as AbortSignal;
+  await act(async () => {
+    state.recordChannel?.onPayload({});
+    state.recordChannel?.onPayload({});
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+  expect(signal.aborted).toBe(false);
+  expect(state.getMemberDetail.mock.calls.length).toBe(before + 1);
+  await act(async () =>
+    pending.resolve({ ...memberDetail, stats: { ...memberDetail.stats, hands: 4321 } })
+  );
+  expect(await screen.findByText('4,321')).toBeInTheDocument();
   await waitFor(() => expect(state.getMemberDetail.mock.calls.length).toBe(before + 2));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  expect(state.getMemberDetail.mock.calls.length).toBe(before + 2);
 });
 
 it('refreshes role options when the viewer authority changes on the mounted record', async () => {
@@ -767,7 +810,10 @@ it('keeps an edited record and its sections stable across ambient browser events
   expect(screen.getByDisplayValue('Unsaved Local Draft')).toBe(input);
 });
 
-it('withdraws note and role authority on a record event without refreshing the workspace', async () => {
+// 2026-11-29 (R1): record_changed is the metrics firehose and waits for the
+// floor. A change to the viewer's own membership row is the authority lane:
+// it withdraws at once with the cheap check and re-reads nothing else.
+it("withdraws note and role authority on the viewer's own membership change without refreshing the workspace", async () => {
   state.getMemberDetail.mockResolvedValue({
     ...memberDetail,
     capabilities: { ...memberDetail.capabilities, can_manage_role: true },
@@ -786,11 +832,23 @@ it('withdraws note and role authority on a record event without refreshing the w
     },
   });
   state.viewerRole = 'player';
-  await act(async () => state.recordChannel?.onPayload({}));
+  const detailReads = state.getMemberDetail.mock.calls.length;
+  await act(async () =>
+    state.memberChannel?.onPayload({
+      eventType: 'UPDATE',
+      new: {
+        club_id: '22222222-2222-4222-8222-222222222222',
+        user_id: state.viewerId,
+        role: 'player',
+      },
+    })
+  );
   await waitFor(() =>
     expect(screen.queryByRole('textbox', { name: 'Nickname' })).not.toBeInTheDocument()
   );
   expect(screen.queryByRole('button', { name: /^Admin/ })).not.toBeInTheDocument();
+  expect(state.getMemberDetail).toHaveBeenCalledTimes(detailReads + 1);
+  expect(state.getMemberDetail.mock.calls.at(-1)?.[2]).toEqual(lastDaysRange(1));
   expect(state.getDownline).toHaveBeenCalledTimes(downlineReads);
   expect(screen.getByText('River Shark')).toBeInTheDocument();
 });
@@ -919,7 +977,9 @@ it('the mounted boundary delivers authoritative access withdrawal without reread
     });
     expect(state.getMemberDetail).toHaveBeenCalledTimes(authorityReads + 1);
     const authorityCall = state.getMemberDetail.mock.calls.at(-1);
-    expect(authorityCall?.[2]).toBeUndefined();
+    // 2026-11-29 (R4): the authority check reads one Chicago day, never the
+    // all-history totals, which it only ever discarded.
+    expect(authorityCall?.[2]).toEqual(lastDaysRange(1));
     expect(authorityCall?.[3]).toBeInstanceOf(AbortSignal);
     expect(authorityCall?.[3].aborted).toBe(false);
     expect(await screen.findByText('Member Not Found')).toBeInTheDocument();
@@ -1005,17 +1065,17 @@ it('a boundary access denial during the initial read cannot be undone by its lat
   }
 });
 
-it('a positive boundary authority check fences the old initial response and admits one fresh record', async () => {
+// 2026-11-29 (R3): an access signal during the first read used to abort that
+// read, blank the page and start it again (a quiet record paid three or four
+// detail reads before first paint). The first answer now waits, unseen, for
+// the authority check and is then admitted, narrowed by it: no third read.
+it('a positive boundary authority check holds the initial response until verified, then admits it without a restart', async () => {
   state.viewerId = 'initial-allowed-viewer';
   const priorUser = useUserStore.getState().user;
   useUserStore.setState({ user: { id: state.viewerId } as never });
   const initial = deferred<typeof memberDetail>();
   const authority = deferred<typeof memberDetail>();
-  const fresh = deferred<typeof memberDetail>();
-  state.getMemberDetail
-    .mockReturnValueOnce(initial.promise)
-    .mockReturnValueOnce(authority.promise)
-    .mockReturnValueOnce(fresh.promise);
+  state.getMemberDetail.mockReturnValueOnce(initial.promise).mockReturnValueOnce(authority.promise);
   const view = render(
     <ClubPrivateDataBoundary>
       <MemberManagementPage />
@@ -1023,6 +1083,7 @@ it('a positive boundary authority check fences the old initial response and admi
   );
   try {
     await waitFor(() => expect(state.getMemberDetail).toHaveBeenCalledTimes(1));
+    const firstSignal = state.getMemberDetail.mock.calls[0][3] as AbortSignal;
     await act(async () => {
       masterBus.emit('GAME_MANAGEMENT_ACCESS_CHANGED', {
         clubId: '22222222-2222-4222-8222-222222222222',
@@ -1030,16 +1091,22 @@ it('a positive boundary authority check fences the old initial response and admi
       });
     });
     expect(state.getMemberDetail).toHaveBeenCalledTimes(2);
+    expect(firstSignal.aborted).toBe(false);
     await act(async () => initial.resolve(memberDetail));
     expect(screen.queryByText('River Shark')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Nickname' })).not.toBeInTheDocument();
-    await act(async () => authority.resolve(memberDetail));
-    expect(state.getMemberDetail).toHaveBeenCalledTimes(3);
-    expect(screen.queryByText('River Shark')).not.toBeInTheDocument();
-    await act(async () => fresh.resolve(memberDetail));
+    expect(screen.queryByText('Member Not Found')).not.toBeInTheDocument();
+    await act(async () =>
+      authority.resolve({
+        ...memberDetail,
+        capabilities: { ...memberDetail.capabilities, can_edit_notes: false },
+      })
+    );
     expect(await screen.findByText('River Shark')).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Nickname' })).toHaveValue('The Closer');
-    expect(state.getDownline).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('textbox', { name: 'Nickname' })).not.toBeInTheDocument();
+    expect(screen.getByText('The Closer')).toBeInTheDocument();
+    expect(state.getMemberDetail).toHaveBeenCalledTimes(2);
+    expect(state.getDownline).toHaveBeenCalledTimes(1);
   } finally {
     view.unmount();
     useUserStore.setState({ user: priorUser });
@@ -1172,7 +1239,10 @@ it('cannot restore a downline that settles after financial access is withdrawn',
   expect(screen.queryByText('Cyan Rail')).not.toBeInTheDocument();
 });
 
-it('coalesces all member lifecycle catchups and keeps the post-start invalidation and newer wallet', async () => {
+// 2026-11-29 (R1/R2): the three channel rejoins collapse into ONE floored
+// read of the current range. Its answer is applied, a wallet update that
+// arrived while it was in flight is kept, and the draft survives.
+it('coalesces all member lifecycle catchups into one read and keeps the newer wallet', async () => {
   render(<MemberManagementPage />);
   await screen.findByText('River Shark');
   fireEvent.click(screen.getByRole('button', { name: '7 Days' }));
@@ -1180,18 +1250,15 @@ it('coalesces all member lifecycle catchups and keeps the post-start invalidatio
   const range = state.getMemberDetail.mock.calls.at(-1)?.[2];
   const nickname = screen.getByDisplayValue('The Closer');
   fireEvent.change(nickname, { target: { value: 'Lifecycle Local Draft' } });
-  const first = deferred<typeof memberDetail>();
   const latest = deferred<typeof memberDetail>();
-  state.getMemberDetail.mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise);
+  state.getMemberDetail.mockReturnValueOnce(latest.promise);
   const before = state.getMemberDetail.mock.calls.length;
   await act(async () => {
     state.memberChannel?.onSubscriptionStatus?.('SUBSCRIBED');
     state.walletChannel?.onSubscriptionStatus?.('SUBSCRIBED');
     state.recordChannel?.onSubscriptionStatus?.('SUBSCRIBED');
   });
-  expect(state.getMemberDetail).toHaveBeenCalledTimes(before + 1);
-  await act(async () => first.resolve(memberDetail));
-  await waitFor(() => expect(state.getMemberDetail).toHaveBeenCalledTimes(before + 2));
+  await waitFor(() => expect(state.getMemberDetail).toHaveBeenCalledTimes(before + 1));
   expect(state.getMemberDetail.mock.calls.at(-1)?.[2]).toEqual(range);
   await act(async () =>
     state.memberChannel?.onPayload({
@@ -1211,7 +1278,7 @@ it('coalesces all member lifecycle catchups and keeps the post-start invalidatio
       range: { ...range, is_overall: false },
     })
   );
-  expect(state.getMemberDetail).toHaveBeenCalledTimes(before + 2);
+  expect(state.getMemberDetail).toHaveBeenCalledTimes(before + 1);
   expect(screen.getByText('777.00')).toBeInTheDocument();
   expect(screen.getByText('1,234.00')).toBeInTheDocument();
   expect(screen.getByText('321')).toBeInTheDocument();

@@ -7,6 +7,7 @@ import {
 import { formatWalletChips } from '../../utils/format';
 import { formatPopupText } from '../../utils/popupStyle';
 import { reportError } from '../../utils/errorReporter';
+import { useOptionalToast } from '../common/Toast';
 import '../../pages/MemberManagementPage.css';
 import '../wallet/PromoPlayThroughProgress.css';
 import './MemberIntegrityReview.css';
@@ -21,6 +22,7 @@ export function MemberIntegrityReview({
   revision: number;
   onChanged: () => void;
 }) {
+  const toast = useOptionalToast();
   const scope = `${clubId}:${userId}`;
   const liveScope = useRef(scope);
   liveScope.current = scope;
@@ -93,9 +95,13 @@ export function MemberIntegrityReview({
       await releasePromoIntegrityCase(caseId, reason);
       if (!alive.current || liveScope.current !== requestScope || inFlight.current !== operation)
         return;
-      setMessage(
-        'Source Review Recorded. The Separate Promo Play Through Requirement Still Applies.'
-      );
+      const recorded =
+        'Source Review Recorded. The Separate Promo Play Through Requirement Still Applies.';
+      setMessage(recorded);
+      // The parent re-reads promo progress next. When this was the last case
+      // the review section leaves the page with it, so the confirmation is
+      // also sent through the toast layer, which outlives this component.
+      toast?.success(recorded);
       setReasons({});
       onChanged();
       await load();

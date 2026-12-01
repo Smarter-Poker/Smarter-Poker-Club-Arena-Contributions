@@ -171,7 +171,10 @@ it('combines full-history filters, resets the cursor on changes and clears them 
   await waitFor(() => expectQuery(null, 'member_all', null));
 });
 
-it('retires old receipts when a refresh fails and keeps them hidden until Retry succeeds', async () => {
+// 2026-11-29 (R8): a failed background re-read used to replace the loaded
+// receipts with "Could Not Be Loaded". The rows of this same view stay, under
+// a stale note; Retry re-reads silently over them and replaces them on success.
+it('keeps loaded receipts under a stale note when a refresh fails until Retry succeeds', async () => {
   const row = {
     id: 'first',
     created_at: '2026-11-14T18:26:42Z',
@@ -198,12 +201,28 @@ it('retires old receipts when a refresh fails and keeps them hidden until Retry 
   const { rerender } = render(history(1));
   await screen.findByText('Sent To First Player');
   rerender(history(2));
-  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
-  expect(screen.queryByText('Sent To First Player')).toBeNull();
-  expect(screen.getByText('Loading Transactions…')).toBeVisible();
+  expect(
+    await screen.findByText(
+      /Could Not Refresh Transactions\. Showing The Previous Successful Read\./
+    )
+  ).toBeVisible();
+  expect(screen.getByText('Sent To First Player')).toBeVisible();
+  expect(screen.queryByText(/Transaction History Could Not Be Loaded/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(screen.getByText('Sent To First Player')).toBeVisible();
+  expect(screen.queryByText('Loading Transactions…')).toBeNull();
   await waitFor(() => expect(finishRetry).toBeTypeOf('function'));
   finishRetry();
   expect(await screen.findByText('Sent To Second Player')).toBeVisible();
+  expect(screen.queryByText('Sent To First Player')).toBeNull();
+});
+
+it('still says the history could not be loaded when the first read fails', async () => {
+  rpc.mockReset();
+  rpc.mockReturnValueOnce({ abortSignal: async () => ({ error: new Error('Read interrupted') }) });
+  render(<MemberTransactionHistory clubId="club" memberId="agent" revision={1} scope="club" />);
+  expect(await screen.findByText(/Transaction History Could Not Be Loaded\./)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
 });
 
 it('pages the combined club book without a person filter and names both parties', async () => {

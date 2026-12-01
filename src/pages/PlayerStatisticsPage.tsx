@@ -5,6 +5,8 @@ import {
   nextChicagoDay as nextMemberDay,
 } from '../lib/clubDataDay';
 import { usePlayerPreference } from '../hooks/usePlayerPreference';
+import { useFlooredRefresh } from '../lib/flooredRefresh';
+import { useMasterBusSubscriptions } from '../hooks/useMasterBusSubscription';
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
  *  PLAYER STATISTICS - one member, one variant, one span of days
@@ -220,7 +222,14 @@ export default function PlayerStatisticsPage() {
   const resolvedClubId = resolvedScope?.key === scopeKey ? resolvedScope.uuid : null;
   const readingRef = useRef(false);
   const queuedRefreshRef = useRef(false);
+  // A silent, coalesced re-read of the figures on screen (current filters).
   const refreshRef = useRef<() => void>(() => {});
+  /* Every AUTOMATIC re-read (a record_changed on either private channel, a
+     rejoin, focus, a tab return, the network coming back) waits for Dan's
+     180-second floor and never runs while the tab is hidden. Measured on
+     production 2026-11-29: 59 statistics reads in 20 seconds on an owner's
+     own record. A real access change still re-checks at once (below). */
+  const automaticRefresh = useFlooredRefresh(() => refreshRef.current());
 
   useEffect(() => {
     setStats(null);
@@ -229,7 +238,8 @@ export default function PlayerStatisticsPage() {
     setKnownVariants([]);
     setVariant(null);
     setNotFound(false);
-  }, [clubId, userId, user?.id]);
+    automaticRefresh.cancel();
+  }, [clubId, userId, user?.id, automaticRefresh]);
 
   const load = useCallback(
     async (
@@ -238,6 +248,9 @@ export default function PlayerStatisticsPage() {
       getIsMounted?: () => boolean,
       background = false
     ) => {
+      // Any read, explicit or automatic, restarts the floor and answers every
+      // automatic signal that arrived before it.
+      automaticRefresh.markRead();
       statsAbortRef.current?.abort();
       const controller = new AbortController();
       statsAbortRef.current = controller;
@@ -324,7 +337,7 @@ export default function PlayerStatisticsPage() {
         }
       }
     },
-    [clubId, userId, user?.id, isMountedRef, toast, scopeKey]
+    [clubId, userId, user?.id, isMountedRef, toast, scopeKey, automaticRefresh]
   );
 
   useEffect(() => {
@@ -365,13 +378,15 @@ export default function PlayerStatisticsPage() {
     event: 'record_changed',
     private: true,
     enabled: !!recordTopic && !!user?.id,
-    onPayload: () => refreshRef.current(),
+    onPayload: () => automaticRefresh.request(),
     onSubscriptionStatus: (status) => {
-      if (status === 'SUBSCRIBED') refreshRef.current();
+      if (status === 'SUBSCRIBED') automaticRefresh.request();
     },
-    onSubscriptionError: () => refreshRef.current(),
+    onSubscriptionError: () => automaticRefresh.request(),
   });
-  // A viewer's own role/removal can withdraw access before the target changes.
+  // The viewer's own record channel carries every hand below the viewer too,
+  // so it is floored like the member's. A real access change arrives on the
+  // bus below and re-checks at once.
   useMasterBusBroadcastChannel({
     channelName:
       resolvedClubId && user?.id && !sameMemberAndViewer
@@ -380,36 +395,80 @@ export default function PlayerStatisticsPage() {
     event: 'record_changed',
     private: true,
     enabled: !!resolvedClubId && !!user?.id && !sameMemberAndViewer,
-    onPayload: () => refreshRef.current(),
+    onPayload: () => automaticRefresh.request(),
     onSubscriptionStatus: (status) => {
-      if (status === 'SUBSCRIBED') refreshRef.current();
+      if (status === 'SUBSCRIBED') automaticRefresh.request();
     },
-    onSubscriptionError: () => refreshRef.current(),
+    onSubscriptionError: () => automaticRefresh.request(),
+  });
+
+  // A viewer who loses access stops seeing private figures promptly: a role
+  // change or leaving the club reads at once, through the same one-in-flight,
+  // one-queued refresh.
+  useMasterBusSubscriptions(['MEMBER_ROLE_CHANGED', 'CLUB_LEFT'], (payload) => {
+    const change = payload as { clubId?: string } | null;
+    if (!resolvedClubId || (change?.clubId && change.clubId !== resolvedClubId)) return;
+    refreshRef.current();
+  });
+  // So does a real access change for this viewer. A recheck (tab return,
+  // network return, account rejoin) knows of no change and waits for the floor.
+  useMasterBusSubscriptions(['GAME_MANAGEMENT_ACCESS_CHANGED'], (payload) => {
+    const change = payload as {
+      clubId?: string;
+      userId?: string;
+      scope?: string;
+      scopeId?: string;
+      recheck?: true;
+    } | null;
+    if (!resolvedClubId) return;
+    if (change?.userId && change.userId !== user?.id) return;
+    if (change?.clubId && change.clubId !== resolvedClubId) return;
+    if (change?.scope === 'club' && change.scopeId && change.scopeId !== resolvedClubId) return;
+    if (change?.recheck) automaticRefresh.request();
+    else refreshRef.current();
   });
 
   useEffect(() => {
-    const refresh = () => refreshRef.current();
+    const request = () => automaticRefresh.request();
     const visible = () => {
-      if (!document.hidden) refresh();
+      if (document.visibilityState !== 'hidden') request();
     };
-    window.addEventListener('focus', refresh);
-    window.addEventListener('online', refresh);
+    window.addEventListener('focus', request);
+    window.addEventListener('online', request);
     document.addEventListener('visibilitychange', visible);
     return () => {
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('online', refresh);
+      window.removeEventListener('focus', request);
+      window.removeEventListener('online', request);
       document.removeEventListener('visibilitychange', visible);
     };
-  }, []);
+  }, [automaticRefresh]);
 
-  // Relative windows advance on the Chicago calendar boundary, even on idle pages.
+  // Relative windows advance on the Chicago calendar boundary, even on idle
+  // pages. Moving the window is an explicit change and reads at once; a
+  // hidden tab moves it at its next visible moment.
   useEffect(() => {
-    if (relativeDays(rangeMode) === null) return;
+    const days = relativeDays(rangeMode);
+    if (days === null) return;
+    let waiting = false;
+    const roll = () => {
+      if (document.visibilityState === 'hidden') {
+        if (!waiting) document.addEventListener('visibilitychange', roll);
+        waiting = true;
+        return;
+      }
+      document.removeEventListener('visibilitychange', roll);
+      waiting = false;
+      const current = lastDaysRange(days);
+      if (current.from !== range.from || current.to !== range.to) setRange(current);
+    };
     const now = new Date();
     const nextDay = nextMemberDay(now);
-    const timer = window.setTimeout(() => refreshRef.current(), nextDay - now.getTime() + 25);
-    return () => window.clearTimeout(timer);
-  }, [rangeMode, range.from, range.to]);
+    const timer = window.setTimeout(roll, nextDay - now.getTime() + 25);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', roll);
+    };
+  }, [rangeMode, range.from, range.to, setRange]);
 
   /* ── Range ──────────────────────────────────────────────────────────────── */
 

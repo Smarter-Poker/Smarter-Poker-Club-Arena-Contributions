@@ -45,25 +45,38 @@ export default function MemberWatchAtTable({
   const [tables, setTables] = useState<MemberLiveTable[]>([]);
   const [verifying, setVerifying] = useState<string | null>(null);
   const busyRef = useRef(false);
+  // Bumped only when the member, the club or the seat itself changes (and on
+  // unmount): that is what cancels a tap that is still verifying access.
   const generationRef = useRef(0);
 
   useEffect(() => {
-    const generation = ++generationRef.current;
+    // Another member's (or a departed seat's) tables never stay on screen.
+    generationRef.current += 1;
     busyRef.current = false;
     setVerifying(null);
     setTables([]);
-    if (!seated || !clubUuid || !memberUserId) return;
-    PlayerSearchService.getMemberLiveTables(memberUserId, clubUuid)
-      .then((live) => {
-        if (generationRef.current === generation) setTables(live);
-      })
-      .catch((error) => {
-        if (generationRef.current === generation) {
-          reportError(error, 'MemberWatchAtTable.LiveTable');
-        }
-      });
     return () => {
       generationRef.current += 1;
+    };
+  }, [clubUuid, memberUserId, seated]);
+
+  useEffect(() => {
+    if (!seated || !clubUuid || !memberUserId) return;
+    /* A record refresh (refreshKey) re-reads in place: the current buttons
+       stay until the new list lands, a failed re-read keeps them, and a tap
+       already verifying access is never cancelled by it (2026-11-29: the
+       button blinked on every refresh and a tap mid-"Verifying Access" was
+       dropped without a word). */
+    let current = true;
+    PlayerSearchService.getMemberLiveTables(memberUserId, clubUuid)
+      .then((live) => {
+        if (current) setTables(live);
+      })
+      .catch((error) => {
+        if (current) reportError(error, 'MemberWatchAtTable.LiveTable');
+      });
+    return () => {
+      current = false;
     };
   }, [clubUuid, memberUserId, seated, refreshKey]);
 

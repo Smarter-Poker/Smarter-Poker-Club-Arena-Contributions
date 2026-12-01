@@ -251,6 +251,28 @@ describe('Player Record: Assign To Agent', () => {
     );
   });
 
+  // 2026-11-29 (R12): a failed permission or agent-list read used to drop the
+  // control silently until the record remounted. It is now a recoverable state.
+  it('offers a retry when the permission read fails, and restores the control on success', async () => {
+    permissionError = { message: 'upstream timeout' };
+    render(<MemberAssignAgent clubId="club-1" userId="player-1" currentAgentId={null} />);
+    const retry = await screen.findByRole('button', { name: 'Retry Agent Assignment' });
+    expect(screen.getByRole('alert')).toHaveTextContent('Agent Assignment Could Not Be Loaded.');
+    permissionError = null;
+    fireEvent.click(retry);
+    expect(await screen.findByText('Assign To An Agent')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry Agent Assignment' })).toBeNull();
+  });
+
+  it('shows nothing when the server says this viewer may not assign', async () => {
+    canManage = false;
+    const { container } = render(
+      <MemberAssignAgent clubId="club-1" userId="player-1" currentAgentId={null} />
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.querySelector('.mm-assign')).toBeNull();
+  });
+
   it('still reports a server refusal that arrives while the page is leaving', async () => {
     permissionError = { message: 'permission denied', code: '42501' };
     window.dispatchEvent(new Event('pagehide'));

@@ -113,6 +113,17 @@ vi.mock('../../src/services/ClubRosterService', async () => {
 
 import MemberManagementPage from '../../src/pages/MemberManagementPage';
 import PlayerStatisticsPage from '../../src/pages/PlayerStatisticsPage';
+import { playerRecordRefreshPolicy } from '../../src/lib/flooredRefresh';
+
+// These cases pin WHAT a refresh does. WHEN it may run (once per 180 seconds,
+// never while hidden) is pinned with real numbers by
+// tests/player-record-automatic-refreshes-wait-for-the-floor.law.test.tsx.
+const FLOOR = { ...playerRecordRefreshPolicy };
+beforeEach(() => {
+  playerRecordRefreshPolicy.minIntervalMs = 0;
+  playerRecordRefreshPolicy.settleMs = 0;
+});
+afterEach(() => Object.assign(playerRecordRefreshPolicy, FLOOR));
 
 const memberDetail = {
   identity: {

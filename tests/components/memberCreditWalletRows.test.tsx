@@ -67,10 +67,30 @@ describe('credit agreement beneath member wallets', () => {
     expect(card).toHaveTextContent('2,500.00');
     expect(screen.getByRole('region', { name: 'Credit Tracking' })).toBe(card);
   });
-  it('withdraws a verified line when a background read fails and retries explicitly', async () => {
+  // 2026-11-29 (R8): a failed background re-read used to replace a verified
+  // line with "Credit Line Unavailable". An unanswered read is unknown: the
+  // verified terms stay, under a stale note with an explicit retry.
+  it('keeps a verified line under a stale note when a background read fails and retries explicitly', async () => {
+    const view = render(<MemberCreditWalletRows {...props} />);
+    const card = await screen.findByRole('region', { name: 'Credit Tracking' });
+    mocks.read.mockResolvedValueOnce({ data: null, error: new Error('transport failed') });
+    view.rerender(<MemberCreditWalletRows {...props} revision={2} />);
+    expect(
+      await screen.findByText(
+        /Could Not Refresh The Credit Line\. Showing The Previous Successful Read\./
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Credit Tracking' })).toBe(card);
+    expect(card).toHaveTextContent('5,000.00');
+    mocks.read.mockResolvedValueOnce({ data: { ...terms, credit_limit: 2500 }, error: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Credit Line' }));
+    await waitFor(() => expect(card).toHaveTextContent('2,500.00'));
+    expect(screen.queryByText(/Could Not Refresh The Credit Line/)).not.toBeInTheDocument();
+  });
+  it('withdraws a verified line when the server answers without terms for this member', async () => {
     const view = render(<MemberCreditWalletRows {...props} />);
     await screen.findByText('Credit Line');
-    mocks.read.mockResolvedValueOnce({ data: null, error: new Error('denied') });
+    mocks.read.mockResolvedValueOnce({ data: null, error: null });
     view.rerender(<MemberCreditWalletRows {...props} revision={2} />);
     const retry = await screen.findByRole('button', { name: 'Retry Credit Line' });
     expect(screen.queryByRole('region', { name: 'Credit Tracking' })).not.toBeInTheDocument();

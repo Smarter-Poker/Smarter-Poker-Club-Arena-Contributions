@@ -25,6 +25,8 @@ export default function MemberCreditWalletRows({
     key: string;
     credit: Credit | null;
     failed: boolean;
+    /** A re-read failed; the terms shown are the previous successful read. */
+    stale?: boolean;
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
   useMasterBusSubscriptions(['AGENT_UPDATED'], (payload) => {
@@ -40,6 +42,10 @@ export default function MemberCreditWalletRows({
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
+      // True once the server has answered: an answer without valid terms for
+      // this member and role withdraws the line. Only an unanswered read
+      // (transport, deadline, server error) keeps the verified one.
+      let answered = false;
       try {
         const { data, error } = await runWithRequestDeadline(
           (signal) =>
@@ -54,6 +60,7 @@ export default function MemberCreditWalletRows({
           { signal: controller.signal }
         );
         if (error) throw error;
+        answered = true;
         if (
           !data ||
           data.club_id !== clubId ||
@@ -75,7 +82,13 @@ export default function MemberCreditWalletRows({
       } catch (error) {
         if (!controller.signal.aborted) {
           reportError(error, 'MemberCreditWalletRows.read');
-          setResult({ key, credit: null, failed: true });
+          // A failed re-read is unknown, not "no credit line": verified terms
+          // for this same member and role stay on screen, marked stale.
+          setResult((previous) =>
+            !answered && previous?.key === key && !previous.failed
+              ? { ...previous, stale: true }
+              : { key, credit: null, failed: true }
+          );
         }
       }
     })();
@@ -91,13 +104,22 @@ export default function MemberCreditWalletRows({
         </button>
       </p>
     );
-  if (!result.credit) return null;
+  const staleNote = result.stale ? (
+    <p className="mm-range__caption" role="status">
+      Could Not Refresh The Credit Line. Showing The Previous Successful Read.{' '}
+      <button type="button" onClick={() => setAttempt((value) => value + 1)}>
+        Retry Credit Line
+      </button>
+    </p>
+  ) : null;
+  if (!result.credit) return staleNote;
   return (
     <section className="mm-card mm-stats" aria-label="Credit Tracking">
       <h2 className="mm-card__title">Credit Tracking</h2>
       <p className="mm-range__caption">
         Tracking Only. Weekly Invoices Use The Agent Wallet Before Rakeback.
       </p>
+      {staleNote}
       {([['Credit Line', result.credit.limit]] as const).map(([label, amount]) => (
         <div className="mm-stat" key={label}>
           <span className="mm-stat__label">{label}</span>

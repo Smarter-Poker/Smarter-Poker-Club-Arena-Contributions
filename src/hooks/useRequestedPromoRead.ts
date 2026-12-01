@@ -29,7 +29,20 @@ export function useRequestedPromoRead<T, Input>(
       pending.current?.abort();
       const controller = new AbortController();
       pending.current = controller;
-      setResult({ scope, input, value: null, loading: true, error: false });
+      // Re-reading the same request keeps its snapshot on screen until the
+      // answer lands (2026-11-29: a reload after a source review set it to
+      // null, which unmounted the review before its confirmation rendered).
+      // A different request never shows another request's snapshot.
+      setResult((previous) => ({
+        scope,
+        input,
+        value:
+          previous?.scope === scope && JSON.stringify(previous.input) === JSON.stringify(input)
+            ? previous.value
+            : null,
+        loading: true,
+        error: false,
+      }));
       try {
         const value = await read(input, controller.signal);
         if (!controller.signal.aborted && liveScope.current === scope)
