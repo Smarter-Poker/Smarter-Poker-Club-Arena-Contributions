@@ -5130,6 +5130,7 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
       [
         ['omaha_river_bluff_roll_is_priced', { omahaRiverBluffRollIsPriced: true }],
         ['omaha_flop_turn_bluff_roll_is_priced', { omahaFlopTurnBluffRollIsPriced: true }],
+        ['omaha_barrel_plan_roll_is_priced', { omahaBarrelPlanRollIsPriced: true }],
         [
           'omaha_river_bluff_is_priced_on_people_folds',
           { omahaRiverBluffIsPricedOnPeopleFolds: true },

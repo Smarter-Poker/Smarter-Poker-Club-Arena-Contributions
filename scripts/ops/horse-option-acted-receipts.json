@@ -1532,6 +1532,13 @@
       "prefixes": ["omaha_bluff_roll_priced_"],
       "unlessOn": []
     },
+    "omahaBarrelPlanRollIsPriced": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_bluff_roll_priced_"],
+      "unlessOn": []
+    },
     "omahaFourWayPlusRiverBluffIsPricedOnBlockers": {
       "releaseDefault": "off",
       "source": "ledger",

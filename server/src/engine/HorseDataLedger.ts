@@ -1661,6 +1661,17 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaBarrelPlanRollIsPriced',
+    'PLO-OWNER lead-12 lane random 2026-12-01 (plo-lead7-01TLQer8/l12-random/BUILD.md). PLO4/PLO5 cash (table and Lightning), high only, one board, no bomb pot, heads-up flop and turn, nothing to call; default off (read === true). The persona and plan rolls alone (the V86 persona probes, the V86 nut combo-draw pump, the V7 turn barrel-plan continuation and give-up rolls) do not roll; the V38 EV engine prices the bet against the check, and its turn scare-card blocker read does not depend on the randomly drawn plan. The flop/turn frequency table is not this option (HorseOmahaBluffRollIsPriced.ts OMAHA_BARREL_PLAN_ROLL_SITES).',
+    'V94'
+  ),
+  receipt(
+    'omaha_bluff_roll_priced_scare_blocker_plan',
+    'HorseLogic.decidePostflop (nothing to call, V38, HorseOmahaBluffRollIsPriced)',
+    'the V38 turn scare-card blocker read applied to a Horse holding a drawn barrel plan, the read not depending on the drawn plan (omahaBarrelPlanRollIsPriced)',
+    'V94'
+  ),
+  flag(
     'omahaFourWayPlusRiverBluffIsPricedOnBlockers',
     "PLO-OWNER lead-9 lane underbluff 2026-11-27. PLO4/PLO5 cash (table and Lightning), high only, one board, no bomb pot, river with three or more opponents live (four-way and wider), nothing to call and no river wager; default off (read === true). A final check becomes the best-priced bet only when the bet, scored as lost whenever anybody continues, beats the check by more than the error of the opponents' fold rates (each opponent: his own lifetime public multiway river fold record -> people's multiway population -> the multiway equilibrium) AND the Horse's cards raise the share of the field that folds AND the Horse beats under half of the hands each opponent folds. Only a check into a bet (HorseOmahaMultiwayRiverBluff.ts).",
     'V94'
@@ -11594,6 +11605,7 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   // the bluff-roll options name their receipts per site (omaha_bluff_roll_priced_<site>); declared by prefix
   omahaRiverBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
   omahaFlopTurnBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
+  omahaBarrelPlanRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
   // the line-split turn prior names its own receipts in their descriptions; declared by prefix
   omahaTurnFacingBetPriorIsLineSplit: { prefixes: ['omaha_turn_line_prior_'] },
   // the multiway river people prior names its own receipts in their descriptions; declared by prefix

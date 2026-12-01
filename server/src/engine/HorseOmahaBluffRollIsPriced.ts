@@ -39,12 +39,22 @@ export const OMAHA_BLUFF_ROLL_SITES = Object.freeze([
 ] as const);
 export type OmahaBluffRollSite = (typeof OMAHA_BLUFF_ROLL_SITES)[number];
 
+/**
+ * omahaBarrelPlanRollIsPriced (PLO-OWNER lead-12 lane random 2026-12-01, default OFF, read `=== true`): the persona and
+ * plan sites alone, without the flop/turn frequency table: the V86 persona probes, the V86 nut combo-draw pump and the
+ * V7 barrel-plan continuation and give-up rolls on the flop and turn yield to the V38 EV engine, heads-up, exactly as
+ * under omahaFlopTurnBluffRollIsPriced; the frequency table (flop_turn_table) is not this option's. Off: false.
+ */
+export const OMAHA_BARREL_PLAN_ROLL_SITES: ReadonlySet<OmahaBluffRollSite> =
+  new Set<OmahaBluffRollSite>(['v86_probe', 'combo_draw_pump', 'barrel_plan']);
+
 /** Which option owns a site on this street: the river sites and the river barrel plan are the river option's. */
 export function omahaBluffRollSiteIsOn(
   opts: {
     omahaRiverBluffRollIsPriced?: boolean;
     omahaFlopTurnBluffRollIsPriced?: boolean;
     omahaRiverBluffIsPricedOnPeopleFolds?: boolean;
+    omahaBarrelPlanRollIsPriced?: boolean;
   },
   site: OmahaBluffRollSite,
   street: string | undefined
@@ -56,10 +66,15 @@ export function omahaBluffRollSiteIsOn(
     (site === 'barrel_plan' && street === 'river');
   // PAIR (PLO-OWNER lead-12 ruling 2026-12-01): the river roll option acts only with its math leg
   // omahaRiverBluffIsPricedOnPeopleFolds on (graded as a pair; R alone FAILED its cards: "never R without C").
-  return river
-    ? opts.omahaRiverBluffRollIsPriced === true &&
-        opts.omahaRiverBluffIsPricedOnPeopleFolds === true
-    : opts.omahaFlopTurnBluffRollIsPriced === true;
+  if (river)
+    return (
+      opts.omahaRiverBluffRollIsPriced === true &&
+      opts.omahaRiverBluffIsPricedOnPeopleFolds === true
+    );
+  return (
+    opts.omahaFlopTurnBluffRollIsPriced === true ||
+    (opts.omahaBarrelPlanRollIsPriced === true && OMAHA_BARREL_PLAN_ROLL_SITES.has(site))
+  );
 }
 
 /** The flop/turn option acts heads-up only: multiway its price (V38) would add multiway flop/turn bets, which the

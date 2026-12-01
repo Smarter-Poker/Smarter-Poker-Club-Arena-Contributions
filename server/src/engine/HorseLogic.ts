@@ -4235,6 +4235,14 @@ export interface HorseDecideOpts {
    */
   omahaFlopTurnBluffRollIsPriced?: boolean;
   /**
+   * PLO-OWNER lead-12 lane random 2026-12-01 (default off, read `=== true`): the persona and plan rolls alone, heads-up on
+   * the flop and the turn: the V86 persona probes, the V86 nut combo-draw pump and the V7 barrel-plan continuation and
+   * give-up rolls do not roll and the V38 EV engine prices the bet against the check; the V38 turn scare-card blocker
+   * read no longer depends on the randomly drawn plan. The flop/turn frequency table is not this option's
+   * (HorseOmahaBluffRollIsPriced.ts OMAHA_BARREL_PLAN_ROLL_SITES).
+   */
+  omahaBarrelPlanRollIsPriced?: boolean;
+  /**
    * EMERG lane STAB-DEFENCE-5 2026-11-21 (default off, read `=== true`): the two river bet rules above price the
    * opponent's answer with the population curve moved by his own lifetime PUBLIC fold record at a river's first
    * wager, shrunk by n / (n + k) (HorseOmahaRiverBetFoldRecord.ts). It does nothing unless one of those two rules is
@@ -26286,7 +26294,11 @@ export class HorseLogic {
     // PLO-OWNER lead-11 lane bluff 2026-11-29 (omahaRiverBluffRollIsPriced / omahaFlopTurnBluffRollIsPriced, default
     // off): an unpriced bluff roll at `site` yields to the priced decision (HorseOmahaBluffRollIsPriced.ts). Off: false.
     const bluffRollYields = (site: OmahaBluffRollSite): boolean => {
-      if (opts.omahaRiverBluffRollIsPriced !== true && opts.omahaFlopTurnBluffRollIsPriced !== true)
+      if (
+        opts.omahaRiverBluffRollIsPriced !== true &&
+        opts.omahaFlopTurnBluffRollIsPriced !== true &&
+        opts.omahaBarrelPlanRollIsPriced !== true
+      )
         return false;
       if (!omahaBluffRollSiteIsOn(opts, site, gs.stage)) return false;
       if (!omahaBluffRollIsPricedApplies(player, gs)) return false;
@@ -31986,14 +31998,22 @@ export class HorseLogic {
         (vi.isOmaha || vi.isShortDeck || vi.holeCount !== 2 || vi.isFixedLimit) &&
         !isRiver
       ) {
+        // omahaBarrelPlanRollIsPriced: in its heads-up scope the read does not depend on the randomly drawn plan.
+        const planReadPriced38 =
+          opts.omahaBarrelPlanRollIsPriced === true &&
+          barrelPlan === true &&
+          omahaBluffRollIsPricedApplies(player, gs) &&
+          omahaBluffRollOpponents(player, gs) === 1;
         const turnScareBlocker86 =
           v86 &&
-          barrelPlan !== true &&
+          (barrelPlan !== true || planReadPriced38) &&
           (opts.flopTurnBluffBaseline ?? true) !== false &&
           street === 'turn' &&
           scare.any &&
           !pairedBoard &&
           hasVariantBlocker(player.cards, board, vi);
+        if (planReadPriced38 && turnScareBlocker86 && tele15)
+          noteFire('omaha_bluff_roll_priced_scare_blocker_plan');
         let effOpp38 = 0;
         const models38: EvOpponentModel[] = [];
         for (const o of opponents) {

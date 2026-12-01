@@ -73,7 +73,7 @@
       "cls": "bluff-roll-site",
       "site": "barrel_plan",
       "audit": "R6p",
-      "note": "the V7 barrel-plan intent roll (HorseMind.notePlan)"
+      "note": "the V7 barrel-plan intent roll (HorseMind.notePlan); still drawn with omahaBarrelPlanRollIsPriced on (it feeds the river story the river options price), but the turn continuation/give-up rolls and the V38 scare-blocker read no longer depend on it"
     },
     {
       "file": "HorseLogic.ts",
@@ -305,7 +305,7 @@
       "cls": "bluff-roll-site",
       "site": "combo_draw_pump",
       "audit": "R5",
-      "note": "V86 combo-draw pump (hashed persona dial)"
+      "note": "V86 combo-draw pump (hashed persona dial). Yields under omahaBarrelPlanRollIsPriced (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped) as under omahaFlopTurnBluffRollIsPriced; on the river (barrel_plan) under omahaRiverBluffRollIsPriced."
     },
     {
       "file": "HorseLogic.ts",
@@ -323,7 +323,7 @@
       "cls": "bluff-roll-site",
       "site": "barrel_plan",
       "audit": "R6 continuation",
-      "note": "planned barrel continuation roll (roll39)"
+      "note": "planned barrel continuation roll (roll39). Yields under omahaBarrelPlanRollIsPriced (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped) as under omahaFlopTurnBluffRollIsPriced; on the river (barrel_plan) under omahaRiverBluffRollIsPriced."
     },
     {
       "file": "HorseLogic.ts",
@@ -333,7 +333,7 @@
       "cls": "bluff-roll-site",
       "site": "barrel_plan",
       "audit": "R6 give-up",
-      "note": "unplanned give-up roll"
+      "note": "unplanned give-up roll. Yields under omahaBarrelPlanRollIsPriced (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped) as under omahaFlopTurnBluffRollIsPriced; on the river (barrel_plan) under omahaRiverBluffRollIsPriced."
     },
     {
       "file": "HorseLogic.ts",
@@ -343,7 +343,7 @@
       "cls": "bluff-roll-site",
       "site": "v86_probe",
       "audit": "R4",
-      "note": "V86 persona probe (hashed)"
+      "note": "V86 persona probe (hashed). Yields under omahaBarrelPlanRollIsPriced (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped) as under omahaFlopTurnBluffRollIsPriced; on the river (barrel_plan) under omahaRiverBluffRollIsPriced."
     },
     {
       "file": "HorseLogic.ts",

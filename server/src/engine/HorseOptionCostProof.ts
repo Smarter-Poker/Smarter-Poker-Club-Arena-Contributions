@@ -110,6 +110,8 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   // priced decision downstream already runs
   omahaRiverBluffRollIsPriced: 'engine/anOmahaBluffRollIsPricedIsFast.law.test.ts',
   omahaFlopTurnBluffRollIsPriced: 'engine/anOmahaBluffRollIsPricedIsFast.law.test.ts',
+  // 2026-12-01 lane random: the same scope check at the persona and plan sites
+  omahaBarrelPlanRollIsPriced: 'engine/anOmahaBarrelPlanRollIsPricedIsFast.law.test.ts',
   // the river math leg (2026-11-29): one more pass over the size rows the river opening price already computed
   omahaRiverBluffIsPricedOnPeopleFolds: 'engine/anOmahaBluffRollIsPricedIsFast.law.test.ts',
   // V38's people-measured fold model (2026-11-29): one cell lookup and one product per priced bet size
