@@ -34,6 +34,8 @@ subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-popular-games-get-
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-lightning-pool-opens-its-next-table-postgres.py')],check=True)
 # 20261201054411: the cluster tick never breaks a table inside its human wait (Dan 2026-11-29). Its own disposable PostgreSQL.
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-the-tick-never-breaks-a-table-inside-its-human-wait-postgres.py')],check=True)
+# 20261201152918: a new table holds its slot for thirty minutes (Dan 2026-12-01). Its own disposable PostgreSQL.
+subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-new-table-holds-its-slot-for-thirty-minutes-postgres.py')],check=True)
 try:
  run([PG/'initdb','-D',w/'d','-U','postgres','-A','trust','--no-locale','-E','UTF8'])
  run([PG/'pg_ctl','-D',w/'d','-l',w/'pg.log','-o',f"-h '' -k {sock}",'-w','start'])
