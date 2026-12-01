@@ -16,7 +16,8 @@ import {
 } from './HorseOmahaTurnLinePeoplePrior.test-support.js';
 
 const RATIO = 4;
-const LIVE = { omahaFacingBetPriorIsPeopleMeasured: true };
+// PAIR (lead-12 2026-12-01): B acts only with A on
+const LIVE = { omahaFacingBetPriorIsPeopleMeasured: true, omahaPeoplePriorCountsHiddenBets: true };
 
 describe('LAW: the line-split turn prior is cheap where it applies', () => {
   enableBrainTelemetry();

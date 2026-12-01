@@ -16,7 +16,12 @@ import {
 } from './HorseOmahaTurnLinePeoplePrior.test-support.js';
 
 const RATIO = 4;
-const BASE = { omahaFacingBetPriorIsPeopleMeasured: true, omahaPeoplePriorCountsHiddenBets: true };
+// PAIR (lead-12 2026-12-01): E acts only with A and B on
+const BASE = {
+  omahaFacingBetPriorIsPeopleMeasured: true,
+  omahaPeoplePriorCountsHiddenBets: true,
+  omahaTurnFacingBetPriorIsLineSplit: true,
+};
 const ON = { ...BASE, omahaHiddenBetsArePricedAsGiveUps: true };
 const MEASURED_DECISIONS = 40;
 const MIN_APPLICABLE = 20;

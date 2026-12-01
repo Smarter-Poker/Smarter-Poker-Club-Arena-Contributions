@@ -30,6 +30,7 @@ import {
 const GU = {
   omahaFacingBetPriorIsPeopleMeasured: true,
   omahaPeoplePriorCountsHiddenBets: true,
+  omahaTurnFacingBetPriorIsLineSplit: true, // PAIR (lead-12 2026-12-01): E needs A and B
   omahaHiddenBetsArePricedAsGiveUps: true,
 };
 const ON = { ...GU, omahaGiveUpPricedTurnCallIsAtIndifference: true };

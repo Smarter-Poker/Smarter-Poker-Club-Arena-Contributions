@@ -28,7 +28,10 @@ const cards = (spec: string): Card[] =>
   (spec.match(/../g) ?? []).map((x) => ({ rank: x[0] as CardRank, suit: SUIT[x[1]] }));
 const RANKS = '23456789TJQKA'.split('') as CardRank[];
 const SUITS: CardSuit[] = ['spades', 'hearts', 'diamonds', 'clubs'];
-const ON: HorseDecideOpts = { omahaAcesFoldReraisesWhenCommitted: true };
+// PAIR (lead-12 2026-12-01): the fold twin acts only with the call rule omahaAcesReraiseWhenCommitted on
+const ACES: HorseDecideOpts = { omahaAcesReraiseWhenCommitted: true };
+const ON: HorseDecideOpts = { ...ACES, omahaAcesFoldReraisesWhenCommitted: true };
+const ALONE: HorseDecideOpts = { omahaAcesFoldReraisesWhenCommitted: true };
 
 afterEach(() => {
   HorseMind.setDecisionScope(null);
@@ -281,7 +284,7 @@ describe('in the decision (seeded census)', () => {
       for (let k = 0; k < 96; k++) {
         const hole = randomHole(rnd, n, k % 5 === 4 ? [] : cards('AsAh'));
         const shape = { ...SHAPES[k % SHAPES.length]!, variant, lightning: k % 4 === 3 };
-        const off = decide(hole, shape, {}, 8100 + k);
+        const off = decide(hole, shape, ACES, 8100 + k);
         const on = decide(hole, shape, ON, 8100 + k);
         if (
           off.d.action === 'fold' &&
@@ -306,6 +309,21 @@ describe('in the decision (seeded census)', () => {
       expect(kept).toBeGreaterThan(0);
       expect(raised).toBeGreaterThanOrEqual(0);
     }
+  });
+  it('PAIR (lead-12 2026-12-01): without the call rule on, the fold twin decides exactly as off', () => {
+    const rnd = mulberry32(20261201);
+    let n = 0;
+    for (let k = 0; k < 48; k++) {
+      const variant = k % 2 ? 'plo4' : 'plo5';
+      const hole = randomHole(rnd, variant === 'plo4' ? 4 : 5, cards('AsAh'));
+      const shape = { ...SHAPES[k % SHAPES.length]!, variant };
+      const off = decide(hole, shape, {}, 9100 + k);
+      const alone = decide(hole, shape, ALONE, 9100 + k);
+      expect(bytesOf(alone.d)).toBe(bytesOf(off.d));
+      expect(alone.fires).not.toContain('omaha_aces_committed_fold_reraise');
+      n++;
+    }
+    expect(n).toBe(48);
   });
   it('the rule reaches a real engine fold: a forced fold of aces in the zone goes through the site', () => {
     const { hero, gs } = headsUp({ stack: 200 });

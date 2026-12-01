@@ -340,6 +340,64 @@ export function checkNestedChildDependency(option, targetState, currentRows) {
   return { ok: true };
 }
 
+/**
+ * PAIRED OPTIONS (PLO-OWNER lead-12 ruling 2026-12-01). Each child was graded only with its parent(s) on and, since
+ * 2026-12-01, acts in code only with them on (HorseLogic / HorseOmahaBluffRollIsPriced). The switch keeps the order:
+ * a child goes shadow only when every parent is shadow, on_shadow or on, and on / on_shadow only when every parent is
+ * on or on_shadow; a parent goes down (to off, or from on to shadow) only after every child that needs it is down.
+ */
+export const PAIRED_OPTION_PARENTS = Object.freeze({
+  omahaTurnFacingBetPriorIsLineSplit: Object.freeze(['omahaPeoplePriorCountsHiddenBets']),
+  omahaHiddenBetsArePricedAsGiveUps: Object.freeze([
+    'omahaPeoplePriorCountsHiddenBets',
+    'omahaTurnFacingBetPriorIsLineSplit',
+  ]),
+  omahaRiverBluffRollIsPriced: Object.freeze(['omahaRiverBluffIsPricedOnPeopleFolds']),
+  omahaAcesFoldReraisesWhenCommitted: Object.freeze(['omahaAcesReraiseWhenCommitted']),
+});
+const ACTING = ['on', 'on_shadow'];
+export function checkPairedOptionOrder(option, targetState, currentRows) {
+  const state = new Map((currentRows ?? []).map((r) => [r.option, r.state]));
+  const of = (o) => state.get(o) ?? 'off';
+  const parents = PAIRED_OPTION_PARENTS[option] ?? [];
+  const parentOk = ACTING.includes(targetState)
+    ? (p) => ACTING.includes(of(p))
+    : targetState === 'shadow'
+      ? (p) => ['shadow', ...ACTING].includes(of(p))
+      : () => true;
+  const missing = parents.filter((p) => !parentOk(p));
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      code: 'PAIRED_PARENT_NOT_READY',
+      reason: `"${option}" acts only with ${parents.join(' and ')} on; it cannot go ${targetState} while ${missing
+        .map((p) => `${p}=${of(p)}`)
+        .join(', ')}. Order: switch ${missing.join(', then ')} first, then ${option}.`,
+    };
+  }
+  // the parent side: going down while a child that needs it is still up
+  const children = Object.entries(PAIRED_OPTION_PARENTS)
+    .filter(([, ps]) => ps.includes(option))
+    .map(([c]) => c);
+  const down =
+    targetState === 'off'
+      ? (c) => of(c) !== 'off'
+      : targetState === 'shadow'
+        ? (c) => ACTING.includes(of(c))
+        : () => false;
+  const blocking = children.filter(down);
+  if (blocking.length > 0) {
+    return {
+      ok: false,
+      code: 'PAIRED_CHILD_STILL_UP',
+      reason: `"${option}" cannot go ${targetState} while ${blocking
+        .map((c) => `${c}=${of(c)}`)
+        .join(', ')} still needs it. Order: switch ${blocking.join(', then ')} ${targetState === 'off' ? 'off' : 'down'} first, then ${option}.`,
+    };
+  }
+  return { ok: true };
+}
+
 export function checkServingRegistry({ option, targetState, registryRefusal, servingRegistries }) {
   if (
     registryRefusal !== null &&
@@ -1046,6 +1104,9 @@ export function evaluatePreflight(input) {
   // 3. Nested priced child dependency guard
   const nested = checkNestedChildDependency(option, targetState, currentRows);
   if (!nested.ok) failures.push(nested);
+  // 3b. Paired options (2026-12-01): child up only after its parents, parent down only after its children
+  const paired = checkPairedOptionOrder(option, targetState, currentRows);
+  if (!paired.ok) failures.push(paired);
 
   // 4. Serving registry & fn_ca_horse_option_registry_refusal guard
   const regCheck = checkServingRegistry({

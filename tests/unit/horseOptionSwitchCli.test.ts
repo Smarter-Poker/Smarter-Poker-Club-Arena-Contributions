@@ -15,6 +15,8 @@ import {
   checkHardForbiddenOption,
   checkMaintenanceAndCutoverHold,
   checkNestedChildDependency,
+  checkPairedOptionOrder,
+  PAIRED_OPTION_PARENTS,
   checkServingRegistry,
   checkShadowConcurrency,
   MAX_CONCURRENT_SHADOW_ROWS,
@@ -1372,5 +1374,64 @@ describe('Horse Option Switch CLI — core guards & lib', () => {
         'SHADOW_WOULD_DISABLE_LIVE_ON_ROW'
       );
     });
+  });
+});
+
+describe('paired options keep their order at the switch (lead-12 ruling 2026-12-01)', () => {
+  const rows = (o: Record<string, string>) =>
+    Object.entries(o).map(([option, state]) => ({ option, state }));
+  it('a child goes on only with every parent on, and shadow only with every parent at least shadow', () => {
+    const B = 'omahaTurnFacingBetPriorIsLineSplit';
+    const A = 'omahaPeoplePriorCountsHiddenBets';
+    expect(checkPairedOptionOrder(B, 'on', rows({})).ok).toBe(false);
+    expect(checkPairedOptionOrder(B, 'on', rows({ [A]: 'shadow' })).ok).toBe(false);
+    expect(checkPairedOptionOrder(B, 'on', rows({ [A]: 'on' })).ok).toBe(true);
+    expect(checkPairedOptionOrder(B, 'shadow', rows({ [A]: 'shadow' })).ok).toBe(true);
+    expect(checkPairedOptionOrder(B, 'shadow', rows({})).ok).toBe(false);
+    const R = 'omahaRiverBluffRollIsPriced';
+    const C = 'omahaRiverBluffIsPricedOnPeopleFolds';
+    expect(checkPairedOptionOrder(R, 'shadow', rows({ [C]: 'shadow' })).ok).toBe(true);
+    expect(checkPairedOptionOrder(R, 'on', rows({ [C]: 'shadow' })).ok).toBe(false);
+    const E = 'omahaHiddenBetsArePricedAsGiveUps';
+    expect(checkPairedOptionOrder(E, 'on', rows({ [A]: 'on' })).ok).toBe(false);
+    expect(checkPairedOptionOrder(E, 'on', rows({ [A]: 'on', [B]: 'on' })).ok).toBe(true);
+    expect(
+      checkPairedOptionOrder(
+        'omahaAcesFoldReraisesWhenCommitted',
+        'on',
+        rows({ omahaAcesReraiseWhenCommitted: 'on' })
+      ).ok
+    ).toBe(true);
+  });
+  it('a parent goes down only after its children, and the refusal names the order', () => {
+    const r = checkPairedOptionOrder(
+      'omahaPeoplePriorCountsHiddenBets',
+      'off',
+      rows({ omahaPeoplePriorCountsHiddenBets: 'on', omahaTurnFacingBetPriorIsLineSplit: 'on' })
+    );
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(
+      /Order: switch omahaTurnFacingBetPriorIsLineSplit off first, then omahaPeoplePriorCountsHiddenBets/
+    );
+    expect(
+      checkPairedOptionOrder(
+        'omahaRiverBluffIsPricedOnPeopleFolds',
+        'off',
+        rows({ omahaRiverBluffRollIsPriced: 'shadow' })
+      ).ok
+    ).toBe(false);
+    expect(
+      checkPairedOptionOrder(
+        'omahaRiverBluffIsPricedOnPeopleFolds',
+        'shadow',
+        rows({ omahaRiverBluffRollIsPriced: 'shadow' })
+      ).ok
+    ).toBe(true);
+    expect(Object.keys(PAIRED_OPTION_PARENTS).sort()).toEqual([
+      'omahaAcesFoldReraisesWhenCommitted',
+      'omahaHiddenBetsArePricedAsGiveUps',
+      'omahaRiverBluffRollIsPriced',
+      'omahaTurnFacingBetPriorIsLineSplit',
+    ]);
   });
 });

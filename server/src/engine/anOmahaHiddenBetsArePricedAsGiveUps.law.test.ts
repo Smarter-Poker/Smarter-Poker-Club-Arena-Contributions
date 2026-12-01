@@ -41,7 +41,12 @@ import {
   loadTurnLineStates,
 } from './HorseOmahaTurnLinePeoplePrior.test-support.js';
 
-const BASE = { omahaFacingBetPriorIsPeopleMeasured: true, omahaPeoplePriorCountsHiddenBets: true };
+// PAIR (lead-12 2026-12-01): E acts only with A and B on, so both are in the base
+const BASE = {
+  omahaFacingBetPriorIsPeopleMeasured: true,
+  omahaPeoplePriorCountsHiddenBets: true,
+  omahaTurnFacingBetPriorIsLineSplit: true,
+};
 const ON = { ...BASE, omahaHiddenBetsArePricedAsGiveUps: true };
 const POT_BET = { street: 'turn' as const, potFrac: 1, paid: 10, winnable: 20, rake: 0 };
 const KEY = { game: 'plo5' as const, split: 'x' as const };
@@ -84,6 +89,21 @@ describe('LAW: a hidden bet is priced as a give-up', () => {
     for (const r of reraised) {
       expect(r.on.fired.has('omaha_hidden_give_up_priced')).toBe(false);
       expect([r.on.value.action, r.on.value.amount]).toEqual([r.off.action, r.off.amount]);
+    }
+  });
+
+  it('PAIR (lead-12 2026-12-01): without B (omahaTurnFacingBetPriorIsLineSplit) the option decides nothing', () => {
+    const noB = {
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaPeoplePriorCountsHiddenBets: true,
+    };
+    for (const r of runs.filter((_, i) => i % 5 === 0)) {
+      const a = decideTurnLine(r.s.player, r.s.gs, false, false, noB);
+      const b = decideTurnLine(r.s.player, r.s.gs, false, false, {
+        ...noB,
+        omahaHiddenBetsArePricedAsGiveUps: true,
+      });
+      expect([b.action, b.amount]).toEqual([a.action, a.amount]);
     }
   });
 

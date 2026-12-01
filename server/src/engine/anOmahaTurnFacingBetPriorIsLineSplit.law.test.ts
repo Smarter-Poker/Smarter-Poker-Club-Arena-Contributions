@@ -22,7 +22,8 @@ import {
   loadTurnLineStates,
 } from './HorseOmahaTurnLinePeoplePrior.test-support.js';
 
-const LIVE = { omahaFacingBetPriorIsPeopleMeasured: true };
+// PAIR (lead-12 2026-12-01): B acts only with A on
+const LIVE = { omahaFacingBetPriorIsPeopleMeasured: true, omahaPeoplePriorCountsHiddenBets: true };
 /** how many of the real states the off and the identity-flip checks decide (a sample of the fixture, not a source window) */
 const OFF_SAMPLE = 200;
 const FLIP_SAMPLE = 120;
@@ -93,7 +94,7 @@ describe('LAW: the turn bettor is priced on the people cell of his flop line', (
     }
   });
 
-  it('on, it prices heads-up and multiway turn bets, changes only calls and folds, and folds less after a checked flop', () => {
+  it('on (with A on, as served), it prices multiway turn bets only, changes only calls and folds, and folds less after a checked flop', () => {
     const t: Record<string, { n: number; priced: number; offFold: number; onFold: number }> = {};
     let raisesAdded = 0;
     for (const s of states) {
@@ -107,15 +108,36 @@ describe('LAW: the turn bettor is priced on the people cell of his flop line', (
       if (r.fired.has('omaha_turn_line_prior_priced')) t[key].priced++;
       if (off === 'fold') t[key].offFold++;
       if (on === 'fold') t[key].onFold++;
-      if (on === 'raise' && off !== 'raise') raisesAdded++;
+      // an all-in for no more than the call (a short stack) is a call, not a raise (with A on, 2026-12-01: one PLO5
+      // multiway state, stack 230 facing 258, folds off and calls all-in on)
+      const callsAllIn =
+        r.value.action === 'all_in' &&
+        (s.player.stack ?? 0) <= ((s.gs as { toCall?: number }).toCall ?? 0) + 0.005;
+      if (on === 'raise' && off !== 'raise' && !callsAllIn) raisesAdded++;
     }
     console.info(`[turn line split] ${JSON.stringify(t)}`);
     expect(raisesAdded).toBe(0);
-    for (const k of ['hu.checked', 'mw.checked', 'hu.led', 'mw.led'])
-      expect(t[k].priced).toBeGreaterThan(0);
-    expect(t['hu.checked'].onFold).toBeLessThan(t['hu.checked'].offFold);
+    // PAIR (lead-12 2026-12-01): B acts only with A on, and with A on the heads-up turn bet is A's (B stands aside),
+    // so B prices the multiway turn only, as served in production since 2026-11-28
+    for (const k of ['mw.checked', 'mw.led']) expect(t[k].priced).toBeGreaterThan(0);
+    for (const k of ['hu.checked', 'hu.led']) expect(t[k].priced).toBe(0);
     expect(t['mw.checked'].onFold).toBeLessThan(t['mw.checked'].offFold);
   }, 600_000);
+
+  it('PAIR (lead-12 2026-12-01): without A, B never acts (its heads-up bars failed alone)', () => {
+    const noA = { omahaFacingBetPriorIsPeopleMeasured: true };
+    for (const s of states.slice(0, OFF_SAMPLE)) {
+      const r = withDecisionFireScope(() => decideTurnLine(s.player, s.gs, true, true, noA));
+      expect([...r.fired].some((k) => k.startsWith('omaha_turn_line_prior_'))).toBe(false);
+      expect(JSON.stringify([r.value.action, r.value.amount])).toBe(
+        JSON.stringify(
+          (({ action, amount }) => [action, amount])(
+            decideTurnLine(s.player, s.gs, false, true, noA)
+          )
+        )
+      );
+    }
+  });
 
   it('flipping every other seat between person and Horse changes nothing', () => {
     for (const s of states.slice(0, FLIP_SAMPLE)) {

@@ -15542,15 +15542,21 @@ function omahaFacingBetEvCount(
     opts.omahaFacingBetPriorIsPeopleMeasured === true &&
     !isTournamentMode(gs) &&
     ((player.cards ?? []).length === 4 || (player.cards ?? []).length === 5);
-  // omahaTurnFacingBetPriorIsLineSplit (default off): PLO4/PLO5 cash only.
+  // omahaTurnFacingBetPriorIsLineSplit (default off): PLO4/PLO5 cash only. PAIR (PLO-OWNER lead-12 ruling
+  // 2026-12-01): it acts only with omahaPeoplePriorCountsHiddenBets on. Its graded evidence is the pair (alone its
+  // heads-up bars failed and its audited replay read 0 fixed / 3 newly wrong); the declaration said "never ON alone".
   const turnLineSplit =
     opts.omahaTurnFacingBetPriorIsLineSplit === true &&
+    opts.omahaPeoplePriorCountsHiddenBets === true &&
     !isTournamentMode(gs) &&
     ((player.cards ?? []).length === 4 || (player.cards ?? []).length === 5);
   // omahaHiddenBetsArePricedAsGiveUps (default off): inside omahaPeoplePriorCountsHiddenBets' heads-up turn bet.
+  // PAIR (lead-12 2026-12-01): its grades were stacked on both A and B (#12259 on #12237 + #12239), so it acts only
+  // with both on.
   const hiddenGiveUps =
     opts.omahaHiddenBetsArePricedAsGiveUps === true &&
     opts.omahaPeoplePriorCountsHiddenBets === true &&
+    opts.omahaTurnFacingBetPriorIsLineSplit === true &&
     !isTournamentMode(gs) &&
     ((player.cards ?? []).length === 4 || (player.cards ?? []).length === 5);
   // omahaRiverBetPriorIsPotTypeSplit (default off): the pot type's river cell inside #12116's heads-up river price
@@ -21411,7 +21417,9 @@ export class HorseLogic {
         acesCommitted,
         player,
         gs,
-        opts.omahaAcesFoldReraisesWhenCommitted === true
+        // PAIR (lead-12 2026-12-01): the fold twin was graded and ruled to act only after the call rule is on
+        opts.omahaAcesFoldReraisesWhenCommitted === true &&
+          opts.omahaAcesReraiseWhenCommitted === true
       );
       if (acesFoldCommitted !== acesCommitted && tele) {
         noteFire('omaha_aces_committed_fold_reraise');

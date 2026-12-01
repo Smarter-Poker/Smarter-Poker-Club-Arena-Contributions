@@ -23,7 +23,13 @@ const BASE = {
   omahaMultiwayRiverBluffIsPricedOnBlockers: true,
   omahaCardImpact: true,
 };
-const R = { ...BASE, omahaRiverBluffRollIsPriced: true };
+// PAIR (lead-12 2026-12-01): the river roll option acts only with its math leg C on
+const R = {
+  ...BASE,
+  omahaRiverBluffRollIsPriced: true,
+  omahaRiverBluffIsPricedOnPeopleFolds: true,
+};
+const R_ALONE = { ...BASE, omahaRiverBluffRollIsPriced: true };
 const F = { ...BASE, omahaFlopTurnBluffRollIsPriced: true };
 const SEEDS = [1, 7, 42];
 const ROLL_BETS =
@@ -37,6 +43,8 @@ const PRICED_RIVER = new Set([
   'omaha_river_value_bet_priced',
   'omaha_card_impact_press_bet',
   'omaha_card_impact_freeroll_pot',
+  // the math leg C, on with R since the pair rule (lead-12 2026-12-01)
+  'omaha_river_bluff_priced_on_people_folds',
 ]);
 const key = (d: { action: string; amount?: number }) =>
   `${d.action}:${typeof d.amount === 'number' ? d.amount.toFixed(2) : '-'}`;
@@ -58,9 +66,15 @@ describe('LAW: an unpriced Horse bluff roll yields to the price (PLO4/PLO5 cash,
   it('the site table: river sites are the river option, the rest the flop/turn option', () => {
     for (const s of OMAHA_BLUFF_ROLL_SITES) {
       const riverSite = s === 'river_table' || s === 'multiway_river_table' || s === 'river_ladder';
-      expect(omahaBluffRollSiteIsOn({ omahaRiverBluffRollIsPriced: true }, s, 'river')).toBe(
-        riverSite || s === 'barrel_plan'
-      );
+      expect(
+        omahaBluffRollSiteIsOn(
+          { omahaRiverBluffRollIsPriced: true, omahaRiverBluffIsPricedOnPeopleFolds: true },
+          s,
+          'river'
+        )
+      ).toBe(riverSite || s === 'barrel_plan');
+      // PAIR (lead-12 2026-12-01): without C the river option owns no site
+      expect(omahaBluffRollSiteIsOn({ omahaRiverBluffRollIsPriced: true }, s, 'river')).toBe(false);
       expect(omahaBluffRollSiteIsOn({ omahaFlopTurnBluffRollIsPriced: true }, s, 'turn')).toBe(
         !riverSite
       );
@@ -81,6 +95,16 @@ describe('LAW: an unpriced Horse bluff roll yields to the price (PLO4/PLO5 cash,
         expect([...a.fired, ...b.fired].some((k) => k.startsWith('omaha_bluff_roll_priced_'))).toBe(
           false
         );
+      }
+  });
+
+  it('PAIR (lead-12 2026-12-01): the river roll option without its math leg decides exactly as off', () => {
+    for (const n of river)
+      for (const seed of SEEDS) {
+        const off = bluffRollDecide(n, BASE, seed);
+        const alone = bluffRollDecide(n, R_ALONE, seed);
+        expect(key(alone.decision)).toBe(key(off.decision));
+        expect([...alone.fired].some((k) => k.startsWith('omaha_bluff_roll_priced_'))).toBe(false);
       }
   });
 

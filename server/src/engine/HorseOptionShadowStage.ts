@@ -146,6 +146,8 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   omahaAcesFoldReraisesWhenCommitted: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['preflop']),
+    // PAIR (lead-12 2026-12-01): it acts only with the call rule on
+    companions: Object.freeze(['omahaAcesReraiseWhenCommitted']),
   }),
   // PLO-LEAD-6 2026-11-24: acts only preflop, facing one open out of position
   omahaOopReraiseRangeHoldsVsReraise: Object.freeze({
@@ -216,6 +218,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   omahaHiddenBetsArePricedAsGiveUps: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['turn']),
+    // PAIR (lead-12 2026-12-01): it acts only with A and B on
+    companions: Object.freeze([
+      'omahaPeoplePriorCountsHiddenBets',
+      'omahaTurnFacingBetPriorIsLineSplit',
+    ]),
   }),
   omahaRiverBetPriorIsPotTypeSplit: Object.freeze({
     games: Object.freeze([4, 5] as const),
@@ -248,6 +255,8 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   omahaTurnFacingBetPriorIsLineSplit: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['turn']),
+    // PAIR (lead-12 2026-12-01): it acts only with A on
+    companions: Object.freeze(['omahaPeoplePriorCountsHiddenBets']),
   }),
   omahaMultiwayRiverBetPriorIsPeopleMeasured: Object.freeze({
     games: Object.freeze([4, 5] as const),
@@ -297,6 +306,8 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   omahaRiverBluffRollIsPriced: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),
+    // PAIR (lead-12 2026-12-01): it acts only with its math leg on, so its shadow re-decides with C true
+    companions: Object.freeze(['omahaRiverBluffIsPricedOnPeopleFolds']),
   }),
   omahaRiverBluffIsPricedOnPeopleFolds: Object.freeze({
     games: Object.freeze([4, 5] as const),
