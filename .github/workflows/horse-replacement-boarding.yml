@@ -36,7 +36,11 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --prefix server --ignore-scripts
-      - run: server/node_modules/.bin/tsc --noEmit -p server/tsconfig.json
+      - env:
+          # Full tsc over server/tsconfig.json peaks past Node's default 4 GB heap on hosted runners.
+          # Guarded by tests/a-full-server-typecheck-gets-the-heap-it-needs.law.test.ts
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: server/node_modules/.bin/tsc --noEmit -p server/tsconfig.json
       - name: Qualify original subject transport and finite recovery
         working-directory: server
         run: node_modules/.bin/vitest run src/services/HorseReplacementBoarding.test.ts src/services/HorseReplacementBoardingTransport.test.ts src/services/supabase/replacementSubjectClient.test.ts src/services/TournamentManagerRequestFence.guard.test.ts
