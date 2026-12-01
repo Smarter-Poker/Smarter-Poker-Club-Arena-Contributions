@@ -244,3 +244,9 @@ server/.npm-cache/
 # `node scripts/smarterdesign-inventory.mjs --write`; never committed (the
 # ratchet in docs/club-operations/smarterdesign.d/ is the record).
 .smarterdesign/
+
+# Agent lane scratch (2026-12-01, PLO-OWNER lead-12 worker HARDEN; law tests/no-lane-scratch-is-tracked.law.test.ts).
+# PR #12430 carried 530 files of l11-bluff/tmp/pre/node-compile-cache/: a lane folder and its TMPDIR inside the
+# worktree, swept in by a whole-tree add. A root lane folder and every Node compile cache are never source.
+/l[0-9]*-*/
+node-compile-cache/

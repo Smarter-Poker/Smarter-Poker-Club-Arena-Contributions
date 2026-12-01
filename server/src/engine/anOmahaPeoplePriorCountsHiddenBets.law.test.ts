@@ -25,6 +25,10 @@ import {
   omahaBetReadReset,
 } from './HorseOmahaBetRead.js';
 import { OPTION_SWITCH_RELEASE_DEFAULT_OFF } from './HorseOptionSwitch.js';
+import {
+  decideTurnLine,
+  loadTurnLineStates,
+} from './HorseOmahaTurnLinePeoplePrior.test-support.js';
 
 const pre = (seat: number, action: string, amount: number) => ({
   stage: 'preflop',
@@ -256,5 +260,44 @@ describe('LAW: the people prior counts the bets people never showed', () => {
     expect(on.shown).toBeCloseTo(2, 6);
     expect(on.value).toBe(0);
     omahaBetReadReset();
+  });
+});
+
+/**
+ * GUARD 2026-12-01 (PLO-OWNER lead-12 worker HARDEN; docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md,
+ * "omahaPeoplePriorCountsHiddenBets"). Every test above reads the cells and the record functions directly; with the
+ * six HorseLogic gates of this option replaced by `false` this file still passed (only the laws of the options built
+ * on it failed). This pins the switch at the engine's own decide on real heads-up turn decisions facing a person's
+ * first bet (public state and the deciding Horse's own cards only): it turns folds into calls and nothing else, and
+ * (the correction of PR #12237) it never acts in a re-raised pot.
+ */
+describe('LAW: the hidden-bets prior reaches the engine decision (real turn nodes)', () => {
+  const BASE = {
+    omahaFacingBetPriorIsPeopleMeasured: true,
+    omahaPeoplePriorCountsHiddenBets: false,
+  };
+  const ON = { ...BASE, omahaPeoplePriorCountsHiddenBets: true };
+  const runs = loadTurnLineStates().map((s) => ({
+    s,
+    off: decideTurnLine(s.player, s.gs, false, false, BASE),
+    on: decideTurnLine(s.player, s.gs, false, false, ON),
+  }));
+  it('on, real folds become calls, and nothing else changes', () => {
+    let changed = 0;
+    for (const r of runs) {
+      if (r.off.action === r.on.action && r.off.amount === r.on.amount) continue;
+      changed++;
+      expect(r.off.action, r.s.k).toBe('fold');
+      expect(['call', 'all_in'], r.s.k).toContain(r.on.action);
+    }
+    expect(changed).toBeGreaterThan(0);
+  });
+  it('a re-raised pot decides exactly as off (correction of PR #12237)', () => {
+    const reraised = runs.filter(
+      (r) => omahaPeoplePriorFlopPotOf(r.s.gs.actionHistory) === 'reraised'
+    );
+    expect(reraised.length).toBeGreaterThan(0);
+    for (const r of reraised)
+      expect([r.on.action, r.on.amount], r.s.k).toEqual([r.off.action, r.off.amount]);
   });
 });

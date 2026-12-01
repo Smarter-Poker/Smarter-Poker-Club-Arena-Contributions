@@ -24,7 +24,10 @@ import {
   omahaMultiwayRiverBluffSpot,
   omahaMultiwayRiverPeopleFold,
 } from './HorseOmahaMultiwayRiverBluff.js';
-import { RIVER_OPENING_FIXTURE } from './HorseOmahaRiverOpeningBet.test-support.js';
+import {
+  RIVER_OPENING_FIXTURE,
+  riverOpeningDecide,
+} from './HorseOmahaRiverOpeningBet.test-support.js';
 import tables from './HorseOmahaMultiwayRiverFoldTables.json' with { type: 'json' };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -291,5 +294,31 @@ describe('LAW: the multiway river opening bluff is math and blockers, priced on 
     expect(
       mod.multiwayRiverAnswers(row(false, { hc: { b: ['As', 'Ks', 'Qs', 'Js', 'Ts'] } }))
     ).toEqual(people);
+  });
+});
+
+/**
+ * GUARD 2026-12-01 (PLO-OWNER lead-12 worker HARDEN; docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md,
+ * "omahaMultiwayRiverBluffIsPricedOnBlockers"). Every test above calls omahaMultiwayRiverBluffRule directly. With the
+ * HorseLogic gate (`threeWay: opts.omahaMultiwayRiverBluffIsPricedOnBlockers === true`) replaced by `false`, all of
+ * them still passed: nothing pinned that the switch reaches the decision. This runs the engine's own decide on the
+ * same real three-way river nodes (the deciding Horse's own cards and public actions only), off against on.
+ */
+describe('LAW: the three-way river bluff reaches the engine decision', () => {
+  const MW = RIVER_OPENING_FIXTURE.nodes.flatMap((n, i) => {
+    const x = multiway(i);
+    return x ? [{ ...n, player: x.player, gs: x.gs }] : [];
+  });
+  it('on real three-way river nodes the switch turns engine checks into bets, and changes nothing else', () => {
+    let changed = 0;
+    for (const n of MW) {
+      const off = riverOpeningDecide(n, {}, false);
+      const on = riverOpeningDecide(n, { omahaMultiwayRiverBluffIsPricedOnBlockers: true }, false);
+      if (off.action === on.action && off.amount === on.amount) continue;
+      changed++;
+      expect(off.action, n.hand).toBe('check');
+      expect(['bet', 'all_in'], n.hand).toContain(on.action);
+    }
+    expect(changed).toBeGreaterThan(0);
   });
 });

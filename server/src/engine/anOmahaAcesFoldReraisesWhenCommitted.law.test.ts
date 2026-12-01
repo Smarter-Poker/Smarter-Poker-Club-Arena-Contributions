@@ -345,11 +345,148 @@ describe('LAW: the committed aces fold re-raise is cheap where it applies', () =
         () => {
           for (const [i, s] of states.entries()) decide(s.hole, s.shape, {}, 900 + i, telemetry);
         },
-        { warmupRounds: 1, rounds: 3 }
+        // The helper's own defaults (3 warmup, 15 alternating timed rounds, fastest kept). With 1 warmup and 3 rounds a
+        // stall on the shared Mac at load 40-50 landed in every timed round of one side: ratio 1.63 / 1.69 / 1.65 on
+        // three runs of 2026-12-01 against 0.95-1.07 otherwise (docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md). The limit
+        // is unchanged.
+        { warmupRounds: 3, rounds: 15 }
       );
       console.info(
         `[committed aces fold re-raise telemetry ${telemetry ? 'on' : 'off'}] ${states.length} decisions: ratio ${cost.ratio.toFixed(2)} (limit ${RATIO})`
       );
       expect(cost.ratio).toBeLessThan(RATIO);
     }, 300_000);
+});
+
+/**
+ * GUARD 2026-12-01 (PLO-OWNER lead-12 worker HARDEN; docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md,
+ * "omahaAcesFoldReraisesWhenCommitted"). The seeded census above asserts `raised >= 0`: its shapes never reach an
+ * engine fold of aces in the zone, so with the HorseLogic gate replaced by `false` all ten tests still passed. 30 of
+ * the 33 recorded commit-zone folds were the Horse's own earlier raise facing more raises (the V7 intent's "jam or
+ * fold" at three raises). This builds that public shape, heads-up: seat 3 opens, the Horse 3-bets from the button,
+ * the blinds fold, seat 3 4-bets. The engine folds these aces with the option off (asserted, so a change upstream
+ * that stops the fold fails here and must be re-pinned), and the option turns the fold into the re-raise.
+ */
+function ownThreeBetFacingFourBet(
+  hole: Card[],
+  variant: 'plo4' | 'plo5',
+  stack: number,
+  open: number,
+  three: number,
+  four: number
+): { hero: SeatPlayer; gs: HorseGameStateV2 } {
+  const heroSeat = 5;
+  const bet = new Map<number, number>([
+    [1, 1],
+    [2, 2],
+  ]);
+  const folded = new Set<number>([6]);
+  const hist: unknown[] = [];
+  let ts = 1;
+  const rec = (seat: number, action: string, amount: number, extra: object = {}) =>
+    hist.push({
+      stage: 'preflop',
+      seat,
+      userId: uid(seat),
+      action,
+      amount,
+      timestamp: ts++,
+      ...extra,
+    });
+  rec(3, 'raise', open, { isFullRaise: true });
+  bet.set(3, open);
+  rec(4, 'fold', 0);
+  folded.add(4);
+  rec(heroSeat, 'raise', three, { isFullRaise: true });
+  bet.set(heroSeat, three);
+  for (const s of [1, 2]) {
+    rec(s, 'fold', 0);
+    folded.add(s);
+  }
+  rec(3, 'raise', four, { isFullRaise: true });
+  bet.set(3, four);
+  const players = [1, 2, 3, 4, 5, 6].map(
+    (n) =>
+      ({
+        seat: n,
+        user_id: uid(n),
+        username: `P${n}`,
+        stack: (n === heroSeat ? stack : 600) - (bet.get(n) ?? 0),
+        bet: bet.get(n) ?? 0,
+        totalInvested: bet.get(n) ?? 0,
+        cards: n === heroSeat ? hole : [],
+        is_folded: folded.has(n),
+        is_all_in: false,
+        is_sitting_out: false,
+        is_horse: n === heroSeat,
+      }) as SeatPlayer
+  );
+  const hero = players.find((p) => p.seat === heroSeat)!;
+  const pot = [...bet.values()].reduce((a, b) => a + b, 0);
+  const toCall = four - hero.bet;
+  const gs = {
+    players,
+    communityCards: [],
+    pot,
+    currentBet: four,
+    toCall,
+    minRaise: four - three,
+    minRaiseTo: four + (four - three),
+    maxRaiseTo: Math.min(hero.stack + hero.bet, four + pot + toCall),
+    legalActions: ['fold', 'call', 'raise', 'all_in'],
+    stage: 'preflop',
+    gameVariant: variant,
+    bettingStructure: 'pot_limit',
+    bigBlind: 2,
+    dealerSeat: 5,
+    blindSeats: { smallBlind: 1, bigBlind: 2 },
+    gameMode: 'cash',
+    actionHistory: hist,
+  } as unknown as HorseGameStateV2;
+  return { hero, gs };
+}
+
+describe('LAW: the fold twin reaches the engine decision (the Horse 3-bet, then faces a 4-bet heads-up)', () => {
+  const SPOTS = [
+    { stack: 300, open: 6, three: 20, four: 66 },
+    { stack: 300, open: 7, three: 22, four: 72 },
+    { stack: 400, open: 7, three: 24, four: 80 },
+  ];
+  const at = (s: (typeof SPOTS)[number], opts: HorseDecideOpts, seed: number) => {
+    enableBrainTelemetry();
+    HorseMind.reset();
+    const { hero, gs } = ownThreeBetFacingFourBet(
+      cards('AsAh7d4c'),
+      'plo4',
+      s.stack,
+      s.open,
+      s.three,
+      s.four
+    );
+    drainFires();
+    seedFastRandom(seed);
+    const d = structuredClone(
+      HorseLogic.decide(hero, gs, 'balanced', {}, { telemetry: true, ...opts } as never)
+    );
+    return { hero, gs, d, fires: drainFires().map((f) => f.feature) };
+  };
+  it.each(SPOTS)(
+    'stack $stack, $open / $three / $four: off folds the aces, on re-raises through the decision',
+    (s) => {
+      for (const seed of [1, 7, 42]) {
+        const off = at(s, {}, seed);
+        expect(off.d.action, `seed ${seed}: the engine fold this pins`).toBe('fold');
+        expect(omahaAcesCommittedSpot(off.hero, off.gs)!.commits).toBe(true);
+        const on = at(s, ON, seed);
+        expect(['raise', 'all_in']).toContain(on.d.action);
+        expect(on.fires).toContain('omaha_aces_committed_fold_reraise');
+        expect(
+          horseDecisionReceiptRefusal(structuredClone(on.d) as never, 'plo4', {
+            player: on.hero,
+            gameState: on.gs,
+          })
+        ).toBeNull();
+      }
+    }
+  );
 });

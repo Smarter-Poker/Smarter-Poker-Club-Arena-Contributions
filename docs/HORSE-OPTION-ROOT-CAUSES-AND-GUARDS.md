@@ -1,0 +1,351 @@
+# Horse Option Root Causes And Guards (PLO4, PLO5 And No Limit Hold'em Cash)
+
+Owner order (Dan, 2:24 AM CST, December 1, 2026): once every fix is verified as a real source fix (no patches), "go back through each one, figure out why it broke and how, then harden each and every one of the issues that you fixed so they can't break or regress again". Standing owner rule: the method is saved in the repository and included in every handoff.
+
+Written 2026-12-01 by PLO-OWNER lead-12 worker HARDEN (Claude session 01BNteGY9SwWGxhxm8ZQTVDj; lane record `plo-lead7-01TLQer8/l12-harden/BUILD.md`). It covers the over-folding, zero-bluff, Hold'em and preflop fixes of the PLO lanes of 2026-11-26 to 2026-12-01 and the process defects found on the way. The general regression method of the Horse Decisions lane is `docs/HORSE-DECISIONS-REGRESSION-METHOD.md`; this file adds the per-fix root causes, the guard that pins each one, and the gaps. It does not state switch states: those are `docs/horse-option-switch-state.json` and the State lines of `docs/horse-option-authority.d/<option>.md`. The law `tests/the-root-cause-record-names-live-guards.law.test.ts` keeps this file honest: the method stays, every test file named here exists, and every listed option keeps its section.
+
+## The Method
+
+Every agent that fixes a Horse decision, and every agent that hands one over, runs these five steps. A handoff prompt for any Horse Decisions, PLO Strategy or Hold'em Strategy lane must include this section verbatim (or a link to `docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md` with the instruction to read it first) and the list of gaps still open at the end of this file.
+
+### 1. Verify that the fix is a real source fix, not a patch
+
+- The change is in the code or data that makes the decision (the verdict, the prior, the table fit, the call site), not a clamp, a size ban, an identity key, a watcher, a reconciler or a runtime setting that hides the play.
+- Name the receipt (`noteFire` key) and the function that made the wrong play before the fix, and show that the fix changes that function or its input. A fix in a different function than the one that made the play is a patch until shown otherwise.
+- The fix reads only public actions, people-only statistics (never Horse answers in a population) and the deciding Horse's own cards. Evidence order: his own record, then people, then the equilibrium anchor.
+- Off is byte-identical (flag-off 0 differences in 28,000 decisions, `scripts/ops/horse-flag-off-check.sh --set full`).
+
+### 2. Find why it broke and how it got there
+
+- State the symptom with its measured number (cell, n, fold rate against break-even, bb per bet with its SE) and the receipt that carried the wrong play.
+- Read the code at the commit before the fix and name the exact cause: the constant, the pooled or wrongly keyed cell, the missing branch, the missing data path, the unit mismatch, the double count.
+- Find the commit that introduced it (`git log -S'<symbol>' --reverse -- server/src/engine`, `git blame`) and say which design choice put it there. Be factual: cite commits and PR numbers.
+- Classify it. The classes found in this programme: (K1) a population fitted on Horse play or on every player pooled; (K2) a people cell measured on shown hands only (selection bias); (K3) a cell pooled across a split that matters (flop line, pot type, field size); (K4) a unit or key mismatch between the bettor's record and the cell it is compared with; (K5) a double count of one effect; (K6) a decision path that never meets a price (a rolled bet, a rule that only prices one of the actions); (K7) a structural exclusion (a field size or a spot that no rule covers); (K8) a state the engine forgets (its own earlier action this hand); (K9) a guard that does not reach the decision (it tests a function, not the engine's decide).
+
+### 3. Harden it
+
+- The guard must FAIL on the pre-fix behaviour and pass now. Prove both: revert the fix locally (or replace the option's gate `opts.<option> === true` with `false`) and record the failing output in the lane BUILD.md, then restore and record the pass.
+- Pin the behaviour at concrete real nodes where the fix acts: audited or recorded decisions, public actions and the deciding Horse's own cards only, never an opponent's unshown cards. The law states how many nodes its fixture holds.
+- Run the engine's own `HorseLogic.decide`, not only the rule function: a guard that calls the rule directly still passes when the call site is bypassed (K9).
+- No vacuous assertion: a count that may be zero (`toBeGreaterThanOrEqual(0)`) pins nothing. Assert that the option acts at least once on the fixture and that every change has the allowed direction (for example fold to call only, check to bet only).
+- Pin the unit and the key: where the bettor's record is compared with a people cell, a test shows that an average person's record (equal to people's share in the record's own unit) leaves the cell where it is.
+- Where the defect is a process defect, add a repository law (`*.law.test.ts`, registered in `docs/laws.d/`) that fails on the old pattern everywhere, not only in the file that had it.
+
+### 4. Record it
+
+- One section per fix in this file: symptom, why, how it got there, the fix, the guard (file and test name, and what it catches), gaps.
+- The lane BUILD.md keeps the failing output of the revert and the passing output after it.
+
+### 5. Hand it over
+
+- Every handoff prompt includes this method (verbatim or by link with "read first") and the open gaps list below. A handoff without it is incomplete.
+
+## How The Guards Were Tested (2026-12-01)
+
+Bypass test (`l12-harden/mut/bypass.sh`): for each option, every gate `<x>.<option> === true` in non-test `server/src` was replaced with `false` in a scratch worktree of origin/main 7196431f5128, and every test file that names the option was run. Revert test (`l12-harden/mut/targeted.sh`, `targeted2.sh`): the source hunk of a correction was reverted by hand and its law run.
+
+| Option                                     | Bypass: tests failing | Caught by                                                                                   |
+| ------------------------------------------ | --------------------- | ------------------------------------------------------------------------------------------- |
+| omahaFacingBetPriorIsPeopleMeasured        | 15 of 46              | its law (real audited hands) and every option built on it                                   |
+| omahaPeoplePriorCountsHiddenBets           | 9 of 40               | only the laws of the options built on it; its own law passed (gap, closed below)            |
+| omahaTurnFacingBetPriorIsLineSplit         | 1 of 7                | its law, the real turn states test                                                          |
+| omahaFlopPressureCapIsPriced               | 5 of 32               | its law, section 4 (audited heads-up flop decisions), and the flop people-priced equity law |
+| omahaFlopFacingBetEquityIsPeoplePriced     | 3 of 6                | its law (real audited decisions)                                                            |
+| omahaRiverBetPriorIsPotTypeSplit           | 1 of 11               | its law, real heads-up river bets                                                           |
+| omahaRiverBetPriorReadsHisFrequency        | 1 of 7                | its law, real river decisions                                                               |
+| omahaMultiwayRiverBetPriorIsPeopleMeasured | 2 of 7                | its law                                                                                     |
+| omahaReraisedPotFoldReraiseIsPriced        | 6 of 30               | its law and its real-hands law                                                              |
+| omahaFlopRaiseIsPriced                     | 1                     | its real-hands law                                                                          |
+| omahaHiddenBetsArePricedAsGiveUps          | 5 of 15               | its law and the give-up indifference law                                                    |
+| omahaRiverBluffIsPricedOnBlockers          | 2 of 48               | the river opening real-hands law                                                            |
+| omahaRiverBluffIsPricedOnRangeAdvantage    | 2 of 24               | the river opening real-hands law and the opening bluff law                                  |
+| omahaMultiwayRiverBluffIsPricedOnBlockers  | 0 of 18               | nothing (gap, closed below)                                                                 |
+| omahaRiverBluffIsPricedOnPeopleFolds       | 1 of 8                | the bluff roll law                                                                          |
+| omahaRiverBluffRollIsPriced                | 2 of 8                | the bluff roll law                                                                          |
+| holdemRiverBluffIsPricedOnPeople           | 7 of 14               | its law (real audited nodes)                                                                |
+| holdemTurnBluffIsPricedOnPeople            | 6 of 18               | its law (real audited nodes)                                                                |
+| holdemRiverFacingBetPriorIsPeopleMeasured  | 15 of 44              | its law and the river margin law (real recorded river nodes)                                |
+| vpipFloorLimpFoldsToARaise                 | 1 of 25               | its law (real production nodes)                                                             |
+| vpipFloorLimpOnlyTenHandWindow             | 11 of 45              | its tests (both call sites of `vpipFloorLimpOnlyTenHandWindowOn` replaced)                  |
+| omahaLimpReraiseVsIsoRaiser                | 10 of 27              | its law and the reference-return laws                                                       |
+| omahaAcesReraiseWhenCommitted              | 1 of 21               | its law, the seeded census in the decision                                                  |
+| omahaAcesFoldReraisesWhenCommitted         | 0 of 10               | nothing (gap, closed below)                                                                 |
+
+Revert tests: the #12345 unit fix reverted fails "an average person's record leaves the re-raised cell where it is"; the #12347 double-count fix reverted fails "the give-up class takes the verdict realization, never a second one"; the #12456 shadow-stage fix reverted fails two tests of `aListedOptionInShadowStageNeverChangesTheActedDecision.test.ts`.
+
+## Over-Folding In PLO
+
+### omahaFacingBetPriorIsPeopleMeasured (PR #12116)
+
+- Symptom: facing a winning regular's turn and river bets the Horses folded 64 to 81% where a pure bluff breaks even at 39 to 54% (daily audit 2026-11-26). 99% of those folds came from one verdict, `omahaFacingBetEv` (`HorseLogic.omahaFacingBetEvRule` to `HorseOmahaFacingBetEv.omahaFacingBetEvVerdict`).
+- Why: the bettor's non-value share was the constant `OMAHA_EV_PRIOR_BLUFF`, fitted on 41 to 179 hands of Nov 10 to 15 (turn 0.22 at 0.7 pot and over, river 0.13 to 0.19), then moved by public reads measured against the HORSE mean, a field that almost never bluffs (1 bluff among 148 shown Horse bettors in the audited cell). People's own big heads-up turn bets are 0.39 non-value (n 297). On the river the bettor was modelled as a value region plus a bluff pool; the middle hands were absent. Classes K1, K7.
+- How it got there: `OMAHA_EV_PRIOR_BLUFF` and `omahaFacingBetEvVerdict` came in with f4d314ca0b65 (#11020, 2026-11-15, "32 default-off options"), fitted on the pooled field when most hands were Horse against Horse.
+- Fix: a people-only measured cell per street and size, weighted toward the balanced share by its n, moved only by his own shown bets (`HorseOmahaFacingBetPeoplePrior.ts`, `omahaPeoplePriorShare`).
+- Guard: `server/src/engine/anOmahaFacingBetPriorIsPeopleMeasured.law.test.ts`, "real audited hands (public action and the deciding Horse own cards only)": ten audited decisions are a call with the option on and a fold with it off; "the population is people only"; the source law "no identity input". Bypass: 15 tests fail.
+- Gaps: none found.
+
+### omahaPeoplePriorCountsHiddenBets (A, PR #12237)
+
+- Symptom: of people's called flop and turn bets only 37 to 57% were shown (PLO5 turn heads-up 0.7 pot and over: 329 called, 171 shown, 16 mucked, 47 folded later, 95 won with no showdown). A persistent air barreller who mucks won +1.58 +/- 0.60 bb per line against the Horses (out of position +2.17 +/- 0.84).
+- Why: the people cells of #12116 and of the flop cap, and the bettor's own record, were measured on SHOWN bets only; the folded and mucked bets are the weak end and the fit never saw them. Class K2.
+- How it got there: a design choice of #12116 (78b0793877d3) and of the flop cap fit (#12184): a non-value share needs the cards, and only shown cards are lawful, so the unshown bets were dropped instead of being counted by their public outcome.
+- Fix: the split cells (flop by pot type, turn by the bettor's flop line) count a voluntary give-up or a showdown muck as non-value, never a fold to a raise; his record counts his hidden bets the same way; re-raised pots keep the shown-only cell (correction inside #12237: PLO5 turn re-raised fold 42.0% to 28.5% with 27 added calls already under break-even).
+- Guard: `anOmahaPeoplePriorCountsHiddenBets.law.test.ts` (cells, keys, the give-up definition, "a fold facing a raise of his own wager is not a give-up"). Bypass: its own law passed; 9 tests of the options built on it failed (E, the give-up indifference call, the checked-flop line cell, the flop people-priced equity).
+- Gap (closed in this change): no test of this option ran the engine's decide. Added to its law: "the hidden-bets prior reaches the engine decision (real turn nodes)": on real heads-up turn decisions facing a person's first bet, the option turns folds into calls and nothing else, and a re-raised pot decides exactly as off (the #12237 correction at concrete nodes).
+
+### omahaTurnFacingBetPriorIsLineSplit (B, PR #12239)
+
+- Symptom: split by the flop line, a person's 0.7 to 1.1 pot turn bet after a CHECKED-THROUGH flop folded PLO5 heads-up Horses 66.8% against 47.2% break-even (zero-equity bluff +9.9 +/- 2.6 bb per bet, n 337) and PLO4 84.4% against 48.1% (+5.9 +/- 1.5, n 160).
+- Why: the facing-bet price read one people cell per size whatever the flop line (value-heavy after a flop bet, bluff-heavy after a checked flop), heads-up only; multiway turn bets kept the old constant. Classes K3, K7.
+- How it got there: #12116 fitted the turn cell pooled over lines.
+- Fix: `HorseOmahaTurnLinePeoplePrior.ts`: the people cell of his flop line, heads-up and multiway, behind his own shown bets.
+- Guard: `anOmahaTurnFacingBetPriorIsLineSplit.law.test.ts` "on, it prices heads-up and multiway turn bets, changes only calls and folds, and folds less after a checked flop" (real turn states, `HorseOmahaTurnLinePeoplePrior.states.ndjson.gz`); "the flop line is read from public actions only". Bypass: 1 test fails.
+- Gaps: one test carries the decision-level guard; it asserts a direction on real nodes, so it is kept as is.
+
+### omahaFlopPressureCapIsPriced
+
+- Symptom: heads-up PLO4 flop facing one bet over 0.8 pot, Horses folded 72.9% where people fold 49.4% (n 144 / 81, z 3.5). 75 of 76 such folds were the reference brain's call-or-fold check (`v38_ev_fold`); the V40 Omaha pressure cap cut the equity in 53.
+- Why: `v40_omaha_pressure_cap` is a fixed equity ceiling per made-hand class (one pair or air 0.28, top two 0.34 / 0.50, a set 0.62, minus 0.05 per pressure signal), a number per class, not an equity against the bettor's range. Class K1.
+- How it got there: 844341f556af (#2975, 2026-09-04, "V40 Omaha is not hold'em ... pressure cap").
+- Fix: the cap is priced on the bettor's range from people's flop bets and his own record (`HorseOmahaFlopPressureCapPriced.ts`, #12184 and follow-ups).
+- Guard: `anOmahaFlopPressureCapIsPriced.law.test.ts` section 4 "the audited heads-up flop decisions" (people bets over 0.8 pot are folded less, two audited hands decide as stated) and section 5 (nothing else moves). Bypass: 5 tests fail.
+- Gaps: none found.
+
+### omahaFlopFacingBetEquityIsPeoplePriced (PR #12362)
+
+- Symptom: production-shaped real-node replay, heads-up single-raised pot facing the preflop raiser's 0.7 to 1.1 pot c-bet: PLO4 folds 65% against 48% break-even (+2.69 +/- 0.47 bb per bet, n 289), PLO5 57% against 47% (+2.30 +/- 0.42, n 683). With opponent memory OFF the cells were closed (PLO4 -0.61 +/- 0.48), so the leak only showed in a memory-on replay.
+- Why: with history every bettor gets a PREFLOP range band from his counters, and the sampler's equity on the hands that flip from call to fold falls from 0.499 to 0.387; the flop call-or-fold read that band, not a people-priced range. Class K1.
+- How it got there: the history range band is part of the HorseMind record path; the flop check had no people-priced equity to read until the flop cap (#12184) built one.
+- Fix: the heads-up single-raised flop call-or-fold reads the people-priced equity of the flop cap (`HorseOmahaFlopFacingBetPeopleEquity.ts`).
+- Guard: `anOmahaFlopFacingBetEquityIsPeoplePriced.law.test.ts` "lifts real audited decisions, only in single-raised pots with the bet made heads-up" and "every change is a fold that becomes a call". Bypass: 3 tests fail.
+- Gaps: the defect was only visible with opponent memory ON (Process P6 below): no repository test runs a memory-on replay.
+
+### omahaRiverBetPriorIsPotTypeSplit (PR #12271, correction #12345)
+
+- Symptom: heads-up, a person's first river bet in a RE-RAISED pot: PLO5 fold 58% against 38% break-even, +32.8 +/- 7.7 bb per bet (n 461); PLO5 re-raised 0.7 to 1.1 pot out of position +61.1 +/- 18.7 (n 68).
+- Why (#12271): the people river cell pooled every pot type; people's re-raised-pot river bets hold fewer value hands (pot-size bets 35% in the value region against 64% in single-raised pots). Class K3.
+- Why (#12345): inside the new path `omahaPeoplePriorShare` compared the bettor's pot-blind shown river record with the RE-RAISED cell's non-value share; an average person's record then read as a ratio of about 0.417 / 0.551 = 0.76 and undid the split as soon as opponent memory had a record. Class K4.
+- How it got there: #12271 (b78ce89e987b) replaced the cell but kept the comparison against the new cell, while the record (`HorseOmahaBetRead`: street x size x line) has no pot type.
+- Fix: the record is read against people's share in its own pooled cell; the ratio moves the re-raised cell (0311e0b7b1be).
+- Guard: `anOmahaRiverBetPriorIsPotTypeSplit.law.test.ts` "an average person's record leaves the re-raised cell where it is: his record is pot-blind, so it is read against people's pot-blind share" (revert of #12345: this test fails) and "reads real heads-up river bets, and only in re-raised pots" (bypass: fails).
+- Gaps: none for this option. The general rule (a record is compared in its own unit) is pinned per option, not repository-wide (see the open gaps).
+
+### omahaRiverBetPriorReadsHisFrequency (PR #12305)
+
+- Symptom: single-raised heads-up river, a zero-equity bluff still profits (PLO5 big +14.2 +/- 5.7 bb per bet in position, +20.2 +/- 6.8 out of position; PLO4 mid +11.2 / +16.4), while calling more against the average person loses (-1.1 +/- 5.8 bb, n 47).
+- Why: the only lawful lever is the bettor's own record, and a shown-bet record grows slowly; his public river first-bet frequency (non-value 33% below 0.8x people's rate to 56% above 1.2x, 26,823 hands) was not read. Class K2.
+- How it got there: #12116 built the record from shown bets only.
+- Fix: his frequency, shrunk to people's rate by measured pseudo-opportunities, is the prior of his shown record (`HorseOmahaRiverFrequencyPrior.ts`).
+- Guard: `anOmahaRiverBetPriorReadsHisFrequency.law.test.ts` "on real river decisions: off and on without a record decide the same; with a frequent record only folds become calls". Bypass: fails.
+- Gaps: none found.
+
+### omahaMultiwayRiverBetPriorIsPeopleMeasured (PR #12287)
+
+- Symptom: multiway river after a checked turn, PLO4 fold 79.5% against 39.5% break-even (+14.4 +/- 3.1, n 44), PLO5 58.2% against 40.3% (+15.3 +/- 5.7, n 98).
+- Why: the people-measured prior and the bettor's own record acted heads-up only; a multiway river first bet was priced on the old constant (0.13 / 0.15 / 0.19 by size) against the Horse mean. Class K7.
+- How it got there: `OMAHA_EV_PRIOR_BLUFF` (#11020); #12116 scoped its people prior to heads-up.
+- Fix: his own shown river bets over people's multiway river cell (nothing changes on a first encounter: people's multiway bluff share 0.17 cannot justify the calls).
+- Guard: `anOmahaMultiwayRiverBetPriorIsPeopleMeasured.law.test.ts` "prices only multiway river first bets outside re-raised pots", "his shown river bluffs turn folds into calls, never the reverse". Bypass: 2 tests fail.
+- Gaps: none found.
+
+### omahaReraisedPotFoldReraiseIsPriced (PR #12201)
+
+- Symptom: of 494 real out-of-position folds to a 3-bet (PLO5, seven days), 345 were heads-up against the 3-bettor; the option's price clears at 139 of them by 6.2 big blinds on average (a model figure). People fold to a 4-bet 0 of 786 (PLO5).
+- Why: every re-raised-pot rule priced a standing fold against the CALL only (`HorseOmahaReraisedPotPricedRule`); out of position the call is priced out by the realization, so the fold stood without the 4-bet being asked. Class K6.
+- How it got there: the re-raised-pot priced rules (`omahaReraisedPotCallIsPriced`) were built as call-or-fold verdicts.
+- Fix: a standing fold becomes the pot re-raise only where EV(re-raise) clears max(EV(call), 0) plus the deadband and the sampling error, on his own 3-bet record behind people's person-level rate.
+- Guard: `anOmahaReraisedPotFoldReraiseIsPriced.law.test.ts` and `anOmahaReraisedPotFoldReraiseIsPriced.realHands.law.test.ts` (eleven real folds; "a standing fold becomes the pot re-raise at the largest legal raise-to or stays a fold, never a call"). Bypass: 6 tests fail.
+- Gaps: none found.
+
+### omahaFlopRaiseIsPriced (PR #12240)
+
+- Symptom: on 8 real heads-up flop raises against a person the first build priced the pot raise highest on all 8 and resized only 3; before 2026-11-27 the bettor's range was the pooled every-player table.
+- Why: (1) the range came from `HorseOmahaMeasuredBettorRange`, every player's shown wagers (mostly Horse play), class K1; (2) every raise row that leaves a stack behind was multiplied by the flop realization factor, which shrank the difference between two sizes of one raise below the error margin (root cause D2 of the 2026-11-26 audit), class K5.
+- How it got there: `HorseOmahaMeasuredBettorRange` came in with ad8d1e8f19c7 (#12085, 2026-11-26); the realization discount was applied to the size choice by the first build of #12240.
+- Fix: the range is people-only (omahaFlopRaisePeopleRange) and sizes are compared without the realization discount and the margin.
+- Guard: `HorseOmahaFlopRaisePriced.realHands.law.test.ts` "off keeps the raise; on decides the graded action kind" (bypass: fails); `anOmahaFlopRaiseIsPriced.law.test.ts` LAW 6 "the rule reads no pooled every-player table" and "which size: raise sizes are compared without the realization discount and without the margin".
+- Gaps: none found.
+
+### omahaHiddenBetsArePricedAsGiveUps (E, PRs #12259, #12347, #12428)
+
+- Symptom: with A and B on, the heads-up 0.7 to 1.1 pot turn bet after a checked-through flop still folded PLO5 Horses 58% against 48% (+6.36 +/- 1.66 bb per bet, n 634).
+- Why (#12259): the turn verdict priced people's hidden bets like any non-value holding at the turn realization, so the one-pair range folded 85 to 90%. Class K2.
+- Why (#12347): E's give-up share was added AFTER the whole equity was multiplied by the turn realization, at realization 1; that factor already averages over the bettor's check-downs and give-ups, so the give-up class was granted those rivers twice (over-calls against the bettor who also bet the flop: a value-only bettor gained PLO4 +1.71 +/- 0.58, PLO5 +4.33 +/- 1.20). Class K5.
+- Why (#12428): as merged, E keyed a re-raised pot whose flop checked through and priced it with the checked-line cell; the evidence for that key was a replay WITHOUT opponent memory (added calls +9.3 +/- 16.7 bb, n 22), and the production-shaped replay with memory on did not support it. Process P6.
+- How it got there: #12259 (9dc33428ad8f) wrote the give-up term after the realization line and added the re-raised key on a memory-off replay.
+- Fix: `pWin += g x (bottom.win - other.win) x realization` (f6ba3b40cc5e); re-raised pots never keyed (db3435909547).
+- Guard: `anOmahaHiddenBetsArePricedAsGiveUps.law.test.ts` "the give-up class takes the verdict realization, never a second one (bettor who also bet the flop)" (revert of #12347: fails), "never prices a re-raised pot, its flop checked through or not (correction 2026-11-29)", "only ever turns a fold into a call" (bypass: fails).
+- Gaps: none for the option. The double count and the re-raised key were found only by a memory-on replay (Process P6).
+
+## Zero Bluffs And Random Bluffs In PLO
+
+### omahaRiverBluffIsPricedOnBlockers and omahaRiverBluffIsPricedOnRangeAdvantage
+
+- Symptom: heads-up river probe and barrel out of position under-bluffed: PLO5 probe 20.5% against people's 34.2% (zero-equity bluff +29.2 +/- 7.1 bb per bet).
+- Why: the river bluff paths were fixed-frequency rolls; a final check of a hand with no value was never priced against the opponent's fold, so the price never produced a bluff. Class K6.
+- How it got there: the baseline river bluff range of 57d9c627a68f (#9803, 2026-11-06) is a frequency table; the priced openings came with d99330ffd5ef (#12088) and d2fe27cb1310 (#12127).
+- Fix: `HorseOmahaRiverOpeningBet.ts` and `HorseOmahaOpeningBluff.ts`: a final check becomes the best-priced bluff only when the math clears the binomial error of his fold rate AND the blockers (or the range advantage) hold.
+- Guard: `HorseOmahaRiverOpeningBet.realHands.law.test.ts` (audited nodes: "the blocker bluff on people's measured fold: most bets are the audit's bet, few are newly wrong"; "the range-advantage river bluff makes no bet the audit calls a check"); `anOmahaOpeningBluffIsPricedOnPeople.law.test.ts` "on real audited river nodes every change is a check into a bet". Bypass: 2 tests fail for each.
+- Gaps: none found.
+
+### omahaMultiwayRiverBluffIsPricedOnBlockers (PR #12268)
+
+- Symptom: multiway river air bets 0 of 122: a structural zero.
+- Why: `riverBluffEligibility` returns 'multiway' for more than one opponent, so no river bluff path ran three-way. Class K7.
+- How it got there: 57d9c627a68f (#9803) scoped the river bluff range to heads-up.
+- Fix: `HorseOmahaMultiwayRiverBluff.ts`: three-way, a final check becomes the best-priced bluff when the bet clears the price by its margin, the Horse's cards raise the field's fold share, and it folds out better hands.
+- Guard: `anOmahaMultiwayRiverBluffIsPriced.law.test.ts` (the rule on real three-way river nodes).
+- Gap (closed in this change): every test called `omahaMultiwayRiverBluffRule` directly; with the HorseLogic gate replaced by `false` all 18 passed. Added "the three-way river bluff reaches the engine decision": the engine's decide on the same real three-way river nodes turns checks into bets with the option on, at least once, and changes nothing else.
+
+### omahaRiverBluffIsPricedOnPeopleFolds (C) and omahaRiverBluffRollIsPriced (R) (PR #12437)
+
+- Symptom: live 2026-11-29: river table bets 1,082, river leads 193, multiway table 11; recorded heads-up river bets against people that came from the river table folded 44% against a 45% break-even (PLO5, n 9) while the priced blocker leg's folded 81%.
+- Why: every priced bluff rule sits in the wager_rules node and changes only a final CHECK; upstream, rolled tables (the heads-up river table and leads, the multiway river table, the V7 barrel plan, the V17 probe) make bets that never meet a price. Class K6.
+- How it got there: the rolled tables predate the priced rules (#9803 and earlier V7 / V17 work); the priced rules were added beside them, not in front of them.
+- Fix: with R on no river bet is rolled (the Horse checks and the priced rules decide); C adds the math leg where the blocker leg does not hold. R is never on without C.
+- Guard: `HorseOmahaBluffRollIsPriced.law.test.ts` "river option: no river bet is rolled; a river wager the off engine does not make is a priced rule's" and "the river math leg ... only turns a heads-up river check into a priced bluff" (fixture of real roll sites). Bypass: fails for each.
+- Gaps: no law forbids a new rolled bluff site outside the site table (the table lists the sites known on 2026-11-29). Not closed: see the open gaps.
+
+## Hold'em
+
+### holdemRiverBluffIsPricedOnPeople (PR #12195)
+
+- Symptom: "NLH cash river: missed profitable bluff" was the top Hold'em chip leak (2026-11-26: 18 decisions, 175 bb). After a checked turn heads-up, Horses bluffed 11.9% against people's 35.5% while people fold 63% against 37% break-even.
+- Why: the existing river bluff options priced on `HOLDEM_EMPIRICAL_RIVER_FOLD_TO_FIRST_BET`, a curve of 14,830 Horse answers pooled with 793 people's (72.7% and 79.2% folds where people fold 55.6% and 58.3%). Class K1.
+- How it got there: 9ea7cd665362 (#11724, 2026-11-22, "measured NLH empirical priors").
+- Fix: people's fold by size and line (`HorseHoldemPeopleRiverFoldTables.json`, people only), then his own lifetime river record by size.
+- Guard: `aHoldemRiverBluffIsPricedOnPeople.law.test.ts` "real audited nodes: off checks, on bets one size with its receipt" and "his own river record decides". Bypass: 7 tests fail.
+- Gaps: none found.
+
+### holdemTurnBluffIsPricedOnPeople (PR #12260)
+
+- Symptom: people fold 38.6% of bets under 0.4 pot after a checked flop where equilibrium folds 22.4% (+3.15 +/- 1.28 bb per bet with no equity); Horses chose the half-pot size 59% of the time there.
+- Why: no step priced the turn bluff after a checked flop on people's measured fold by size, so the small size that people over-fold was not chosen on price. Class K6.
+- How it got there: no people turn fold table existed before #12260.
+- Fix: people's turn fold by size after a checked flop, then his own turn record.
+- Guard: `aHoldemTurnBluffIsPricedOnPeople.law.test.ts` real audited nodes (off checks, on bets one size; a station's record turns it back). Bypass: 6 tests fail.
+- Gaps: none found.
+
+### holdemRiverFacingBetPriorIsPeopleMeasured (PR #12294)
+
+- Symptom: a person's heads-up river bet into one Horse: 0.7 to 1.1 pot folds 72.5% against 46.4% (+11.28 +/- 2.63 bb per bet, n 91); 0.4 to 0.7 pot +10.30 +/- 3.94 (n 81).
+- Why: 87% of those folds left `decidePostflop` at the river call verdict (`v38_river_fold`): Monte Carlo equity against the Horse's range read, less one-pair river shades fitted on Horse stack-offs. No step read what a person's river bet is. Class K1.
+- How it got there: `v38_river_fold` came with 568cd1863092 (#2739, 2026-09-02).
+- Fix: the bettor's own shown river bets over people's measured river cell re-price the fold.
+- Guard: `aHoldemRiverFacingBetPriorIsPeopleMeasured.law.test.ts` "real recorded river nodes against people: only fold to call, only with the river prior on". Bypass: 15 tests fail.
+- Gaps: none found.
+
+## Preflop And The VPIP Floor
+
+### vpipFloorLimpFoldsToARaise
+
+- Symptom: PLO5 thirty-hand tables: of 2,144 floor limps that faced a raise, 306 called (14.3%) and 1 re-raised, with hands the unfloored brain folds.
+- Why: `vpipFloorLimpOnly` made the limp (`vpipFloorLimpOnlyStep`) and kept no memory of it; when the pot was raised the whole preflop brain ran again on a hand it had just folded for one big blind. Class K8.
+- How it got there: dac0fbe7b1b8 (#11290, 2026-11-18) built the limp-only floor as a stateless step.
+- Fix: the hand remembers its own floor limp (`ownVpipFloorLimpThisHand`, set by the table engine and the Lightning host) and that limp folds to any raise.
+- Guard: `aVpipFloorLimpFoldsToARaise.law.test.ts` (real production nodes): "the limp itself: on, the floor's limp carries the mark; off it never does". Bypass: fails.
+- Gaps: none found.
+
+### vpipFloorLimpOnlyTenHandWindow (PR #12226)
+
+- Symptom: ten-hand tables (Action and Madness judging) stayed on the old floor: `vpip_floor_limp_only_not_governed_ten_hand_window` fired 20,683 times, and the floor there still widened ranges and called raises.
+- Why: #11290 exempted a table known to be judged at ten hands or fewer on purpose (integrator decision 2026-11-18: limping tops out near 51% VPIP). Class K7 (an exemption kept after its reason was measured).
+- How it got there: dac0fbe7b1b8 (#11290), `vpipFloorLimpOnlyTenHandTable`.
+- Fix: the option governs those tables like every other floored table, confined to the games published in `horse.vpipFloorTenHandWindowGame.<variant>` (#12226).
+- Guard: `HorseVpipFloorLimpOnlyTenHandWindow.test.ts` and `aVpipFloorTenHandWindowIsScopedByGame.law.test.ts`. Bypass of both call sites of `vpipFloorLimpOnlyTenHandWindowOn`: 11 tests fail.
+- Gaps: none found.
+
+### omahaLimpReraiseVsIsoRaiser (PR #12243)
+
+- Symptom: people isolate a limp 65.5% of the time in PLO5 (1,137) and fold to a 3-bet 0 of 786; a zero-equity isolation raise over a Horse limp won +0.42 +/- 0.18 bb (n 734) and +1.26 +/- 0.36 (n 175).
+- Why: after the floor ruling every limper folds to a raise, and no rule priced a strong limp's re-raise against a habitual isolator. Class K6.
+- How it got there: a consequence of vpipFloorLimpFoldsToARaise (the owner ruling stands; this option does not touch the floor limp).
+- Fix: `HorseOmahaLimpReraise.ts`: a strong first-in hand limps and re-raises the isolation, priced on his own isolation rate, in position or with a rundown.
+- Guard: `anOmahaLimpReraiseVsIsoRaiser.law.test.ts`, `aLimpReraiseIsAReferenceReturn.guard.test.ts`. Bypass: 10 tests fail.
+- Gaps: the law is synthetic plus seeded states; the real-node replay was vacuous (owed from live people reads). Not closed: no audited node exists yet.
+
+### omahaAcesReraiseWhenCommitted (PR #12423)
+
+- Symptom: aces facing a 3-bet or more in the commit zone (the pot re-raise leaves at most the pot behind) were flat-called 22.7% +/- 2.3 (PLO4, n 321) and 24.0% +/- 2.1 (PLO5, n 417); 69 commit-zone calls in the 7.8 hours before the switch-on, 0 in the first hour after it.
+- Why: no rule asked whether a call of aces leaves a stack that can be played behind; the preflop chain kept the call where the re-raise commits the stack. Class K6.
+- How it got there: the measured aces re-raise (`omahaAcesReraiseMeasuredRule`) prices the raise against the call by frequency, not by commitment.
+- Fix: `HorseOmahaAcesCommittedReraise.ts`: a final call of aces in the commit zone becomes the pot re-raise (the all-in when it is the stack).
+- Guard: `anOmahaAcesReraiseWhenCommitted.law.test.ts` "in the decision (seeded census): every call of aces that the committing re-raise replaces becomes a re-raise the validator admits". Bypass: fails.
+- Gaps: the census is seeded synthetic states, not recorded nodes; it reaches the decision, so it is kept as is.
+
+### omahaAcesFoldReraisesWhenCommitted (PR #12437)
+
+- Symptom: in the memory-on replay of 2,488 public aces decisions the serving engine folded aces in 33 commit-zone decisions (PLO4 17, PLO5 16; 28 heads-up); live after the call twin went on, 3 commit-zone folds in the first hour.
+- Why: 30 of the 33 came from the V7 preflop intent "raises >= 3: jam or fold on true premiums" (`HorsePreflop`: the aces' strength percentile under the jam and call bars, or the call over 30% of the stack), 2 from the V38 preflop all-in price refusal. Class K6.
+- How it got there: the V7 intent's premium bar treats aces with weak side cards as non-premium at three raises.
+- Fix: a heads-up final fold of aces in the commit zone becomes the pot re-raise when the share still to put in is at most the measured aces equity floor (0.470).
+- Guard: `anOmahaAcesFoldReraisesWhenCommitted.law.test.ts` (the rule function on synthetic states).
+- Gap (closed in this change): the seeded census asserted `raised >= 0`, so it passed with no fold ever reached; with the HorseLogic gate replaced by `false` all 10 tests passed. Added "the fold twin reaches the engine decision": the public shape of 30 of the 33 recorded folds (the Horse 3-bets, then faces a 4-bet heads-up), where the engine folds the aces with the option off (asserted) and the option turns the fold into the re-raise through `HorseLogic.decide`, with its receipt and a validator-admitted amount.
+- Gap (closed in this change): the law's cost test measured 1 warmup and 3 timed rounds instead of the helper's 3 and 15, so one stall on the loaded shared Mac decided the minimum (ratio 1.63 to 1.69 against a limit of 1.5 on three of five runs on 2026-12-01, 0.95 to 1.07 otherwise). It now uses the helper's defaults; the limit is unchanged.
+
+## Process Defects
+
+### P1. The shadow stage recorded person=false before checking (PR #12456)
+
+- Symptom: 6 of 24 people-present commit-zone aces calls did not change in the aces shadow (the replay expected all to change); the stage reported "backlog 70,211 person 0".
+- Why: the shadow re-decision runs only on an idle worker and is dropped as backlog when a request is pending; both backlog paths recorded person=false BEFORE checking for a person, so people-present skips were invisible; the stage also compared against the fast look only.
+- Fix: 2a7944387c58: the person flag on backlog skips and a second-look-moved counter (telemetry only).
+- Guard: `server/src/engine/horseDecision/aListedOptionInShadowStageNeverChangesTheActedDecision.test.ts` ("work queued behind the decision: the staged re-decision is dropped, never run in front of it"; "a second look that answers differently from the fast answer the stage compared against is counted"). Revert of the workerRuntime hunk: 2 tests fail.
+- Gaps: none.
+
+### P2. A JSON table missing from server/tsconfig.emit.json (caught by CI in PR #12454)
+
+- Symptom: CI "Compile the engine and contain a real build OOM" failed: `HorseOmahaV38PeopleFoldTables.json`, imported by `HorseOmahaV38PeopleFold.ts`, was not a files root of `server/tsconfig.emit.json`.
+- Why: the emitter is noResolve, so it emits only the files it lists. The lane precheck compiles `tsconfig.emit.json` with --noEmit, which passes under noResolve, and vitest resolves the JSON from source: every local check was green.
+- Guard before: `tests/operations/engine-build-resource-proof.test.py` (`test_no_resolve_emitter_selects_actual_imported_runtime_json`), hosted CI only.
+- Gap (closed in this change): `server/src/engine/everyRuntimeJsonImportIsAnEmitRoot.law.test.ts`, the same census in the server vitest suite, so an agent running the engine laws catches it before a push.
+
+### P3. 530 lane scratch files committed into a PR (PR #12430)
+
+- Symptom: #12430 (and #12437 stacked on it) carried 530 files under `l11-bluff/tmp/pre/node-compile-cache/`; the lead caught it by reading the file list before the merge job.
+- Why: the lane kept its scratch folder inside its worktree and pointed TMPDIR there for the pre-push run; Node wrote its compile cache under TMPDIR; a whole-tree add staged it. Nothing in the repository refused it.
+- Gap (closed in this change): `.gitignore` ignores a root lane folder (`/l[0-9]*-*/`) and every `node-compile-cache/`; `tests/no-lane-scratch-is-tracked.law.test.ts` fails if any tracked path is lane scratch.
+
+### P4. An acted receipt whose consumer string did not name its option (PR #12454)
+
+- Symptom: the generated acted-receipts table gave omahaFlopTurnBluffIsLinePriced source "unknown"; the lane's table had been hand-written as "ledger".
+- Why: `HorseOptionActedReceipts.optionActedReceipts` attributes a receipt to an option only when the ledger receipt's consumer string names it; the new receipt's consumer did not.
+- Guard: `server/src/engine/everyShadowOptionKnowsItsActedReceipts.law.test.ts` ("holds for every option the registry holds today"; "the watch's table is the ledger derivation") failed in the lane precheck before the push: the guard worked.
+- Gaps: none. Never hand-edit `scripts/ops/horse-option-acted-receipts.json`; regenerate it (`npx tsx scripts/gen-horse-option-acted-receipts.ts` from server/).
+
+### P5. A replay script imported another lane's checkout (audited rows 0 / 0)
+
+- Symptom: a lane replay re-decided with an engine imported by absolute path from another lane's worktree; its audited rows read 0 fixed / 0 newly wrong.
+- Why: the script lived outside the repository and named its import by absolute path, so it ran without an error against code that was not under test.
+- Gap (closed for repository code): `tests/repo-code-imports-only-inside-the-repository.law.test.ts`: no tracked file under server/src, server/scripts or scripts/ imports by an absolute path, a file: URL or a relative path that leaves the checkout.
+- Gap (not closable here): scripts kept in lane folders are not in the repository. The lane rule stands: run every replay from inside the worktree under test, and commit a replay tool once it is used for a grade.
+
+### P6. A grading replay built opponent records from shown hands only, with opponent memory OFF (lead-10 "replay flaw")
+
+- Symptom: the PLO flop c-bet over-fold (+2.69 / +2.30 bb per bet), E's double count and E's re-raised key were invisible with memory off; memory-off grades passed options that over-called with memory on.
+- Why: the production engine learns every opponent's public actions (HorseMind, the bet-read learner); a replay that builds records from shown hands, or none, does not reproduce production.
+- Guard: the lane grading law (lead-10): every grade includes a memory-ON real-node replay with the production-shaped learner.
+- Gap (not closed): the production-shaped replay (`l10-plx/replayD.mts`) is lane tooling, not in the repository, so no repository test can require it. Closing it means committing that replay as a server script with a law that its learner is the production learner.
+
+### P7. Unit mismatch and double counting (E and the river pot type)
+
+- Covered per option above (#12345, #12347, #12428), each pinned by a law that fails on revert. The repository-wide form ("a people-cell read uses the same unit and key as the record compared with it") is not a law: the comparison is made inside each prior module with its own key type. Not closed: see below.
+
+## Gaps Closed In This Change
+
+1. `anOmahaPeoplePriorCountsHiddenBets.law.test.ts`: the option at the engine decision on real turn nodes (fold to call only; re-raised pots unchanged).
+2. `anOmahaMultiwayRiverBluffIsPriced.law.test.ts`: the three-way river bluff at the engine decision on real three-way river nodes.
+3. `anOmahaAcesFoldReraisesWhenCommitted.law.test.ts`: the fold twin at the engine decision on pinned engine folds (the census no longer stands alone with nothing reached).
+4. `server/src/engine/everyRuntimeJsonImportIsAnEmitRoot.law.test.ts`: the emit census in the server suite.
+5. `tests/no-lane-scratch-is-tracked.law.test.ts` and `.gitignore`: lane scratch cannot be tracked.
+6. `tests/repo-code-imports-only-inside-the-repository.law.test.ts`: repository code imports only from its own checkout.
+7. `tests/the-root-cause-record-names-live-guards.law.test.ts`: this file keeps the method, names only test files that exist, and keeps a section for every option it lists.
+
+## Gaps Still Open
+
+1. P6: no repository test runs a memory-on, production-shaped replay; the replay lives in lane folders.
+2. P5 for lane scripts: scripts outside the repository are not covered by any law.
+3. P7 repository-wide: the "same unit and key" rule is pinned per option, not by one law over every prior module.
+4. Rolled bluff sites: no law forbids a new unpriced bluff roll outside the site table of `HorseOmahaBluffRollIsPriced.ts`.
+5. omahaLimpReraiseVsIsoRaiser: no audited real node exists to pin; the real-node replay was vacuous.
+6. The lane precheck (`plo-lead7-01TLQer8/lead7-precheck.sh`, outside the repository) does not yet run the new server laws; the lead decides whether to add them to its gate law list.
