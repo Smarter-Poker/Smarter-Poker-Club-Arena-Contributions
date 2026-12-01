@@ -195,6 +195,15 @@ if (emit) {
       console.log(
         `  ${a.arm.padEnd(34)} changed ${a.changed} (up ${a.moreAggressive}, down ${a.morePassive}) resized ${a.resized} illegal ${a.illegal} refused ${a.refused} errors ${a.errors} | fixed ${a.fixed} newly wrong ${a.newlyWrong} still wrong ${a.stillWrong} ok->ok ${a.okToOk} unjudged ${a.changedUnjudged} | unchanged ${a.unchanged} (bad unchanged ${a.unchangedBad})${ev}`
       );
+      // The priced judgement (nodes carrying the audit's prices), printed AFTER the verdict-only line above: information
+      // beside the repo law's reading, never instead of it.
+      for (const m of ['oneStreet', 'twoStreet'] as const) {
+        const p = a.priced?.[m];
+        if (!p) continue;
+        console.log(
+          `      priced, ${m === 'oneStreet' ? 'one-street' : 'two-street'} audit price: changes ${p.changes} (resizes ${p.resizes}: FIX ${p.resizeFixed} NEWLY WRONG ${p.resizeNewlyWrong}), priced ${p.priced}, unpriced ${p.unpriced} | FIX ${p.fixed} NEWLY WRONG ${p.newlyWrong} neutral ${p.neutral} | ${p.sumBb >= 0 ? '+' : ''}${p.sumBb} bb (mean ${p.meanBb}, se ${p.seBb ?? 'n/a'})${p.newlyWrongNodes.length ? `; newly wrong: ${p.newlyWrongNodes.slice(0, 12).join(' ')}` : ''}`
+        );
+      }
       for (const [r, c] of Object.entries(a.perReceipt))
         if (c.changed || c.unchangedBad)
           console.log(

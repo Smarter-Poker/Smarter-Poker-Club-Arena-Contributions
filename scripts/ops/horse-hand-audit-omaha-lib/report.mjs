@@ -69,6 +69,16 @@ export const DECISION_COLS = [
   'specs',
   'options',
   'size_band',
+  'verdict2',
+  'cost2_bb',
+  'raw_gap2_bb',
+  'best2',
+  'ev_taken2_bb',
+  'ev_best2_bb',
+  'mtype2',
+  'mclass2',
+  'options2',
+  'realised_bb',
 ];
 export const HAND_COLS = [
   'hand_id',

@@ -21,7 +21,9 @@ import {
   parseReplayBarRows,
   parseReplayFile,
   parseReplayJsonl,
+  parsePlacedPrices,
   placedDecisions,
+  placedPriceOf,
   plo6Decisions,
   plo6VerdictClass,
   replayBarLine,
@@ -1419,5 +1421,219 @@ describe('audited decision replay: the PLO6 audit set', () => {
     ]);
     expect(on.newlyWrongNodes).toEqual(['900402:3:flop:0']);
     expect(on.fixedNodes).toEqual([]);
+  });
+});
+
+describe('audited decision replay: the PRICED judgement of placed nodes that carry the audit prices (2026-12-01)', () => {
+  // Synthetic placed nodes (hand ids 9005xx) with the hand audit's prices: tol in bb, one-street and two-street EVs of
+  // check / call / fold, and a bet grid [bb added, one-street EV, two-street EV].
+  const grid = [
+    [0.5, 2.5, 1.2],
+    [3, 2.0, 1.0],
+  ] as const;
+  const node = (hand: string, cls: string, action: string, prices?: unknown, better?: string[]) =>
+    JSON.stringify({
+      hand,
+      seat: 2,
+      street: 'flop',
+      k: 0,
+      recorded: { action, amount: 0 },
+      verdict: cls === 'bad' ? 'MISTAKE HARD' : 'CORRECT',
+      cls,
+      ...(better ? { better } : {}),
+      ...(prices ? { prices } : {}),
+    });
+  const placed = placedDecisions(
+    [
+      // check judged CORRECT; the bet the arm makes is priced above it by more than the tolerance one-street, not two-street
+      node('900501', 'ok', 'check', {
+        tol: 1,
+        oneStreet: { check: 1.0 },
+        twoStreet: { check: 1.6 },
+        bet: grid,
+      }),
+      // check judged CORRECT; two-street prices the check far above the bet
+      node('900502', 'ok', 'check', {
+        tol: 1,
+        oneStreet: { check: 2.0 },
+        twoStreet: { check: 3.5 },
+        bet: grid,
+      }),
+      // a fold judged a MISTAKE; the call the arm makes is priced higher under both models
+      node(
+        '900503',
+        'bad',
+        'fold',
+        { tol: 1, oneStreet: { fold: 0, call: 3 }, twoStreet: { fold: 0, call: 5 } },
+        ['call']
+      ),
+      // the arm's bet is outside the grid: unpriced
+      node('900504', 'ok', 'check', {
+        tol: 1,
+        oneStreet: { check: 1 },
+        twoStreet: { check: 1 },
+        bet: grid,
+      }),
+      // no prices: verdict-only only
+      node('900505', 'ok', 'check'),
+    ].join('\n')
+  );
+  const row = (hand: string, off: [string, number?], on: [string, number?]) =>
+    JSON.stringify({
+      hand,
+      seat: 2,
+      street: 'flop',
+      k: 0,
+      arms: {
+        off: { action: off[0], amount: off[1] ?? 0 },
+        on: { action: on[0], amount: on[1] ?? 0 },
+      },
+    });
+  const replay = parseReplayJsonl(
+    [
+      row('900501', ['check'], ['bet', 1.0]),
+      row('900502', ['check'], ['bet', 2.0]),
+      row('900503', ['fold'], ['call', 1]),
+      row('900504', ['check'], ['bet', 9]),
+      row('900505', ['check'], ['bet', 1]),
+    ].join('\n')
+  );
+
+  it('the verdict-only counts are what they are without prices, and the priced reading sits beside them', () => {
+    const withPrices = scoreReplay([{ source: 'placed', decisions: placed.decisions }], replay)
+      .sources[0];
+    const bare = scoreReplay(
+      [{ source: 'placed', decisions: placed.decisions.map(({ prices: _p, ...d }) => d) }],
+      replay
+    ).sources[0];
+    const on = withPrices.arms.find((a) => a.arm === 'on')!;
+    const onBare = bare.arms.find((a) => a.arm === 'on')!;
+    // verdict-only: four changes away from audited-correct checks = newly wrong, one fold -> call = fixed
+    expect([on.changed, on.fixed, on.newlyWrong]).toEqual([5, 1, 4]);
+    const { priced: _x, ...verdictOnly } = on;
+    expect(verdictOnly).toEqual(onBare);
+    expect(onBare.priced).toBeUndefined();
+    expect(withPrices.pricedDecisions).toBe(4);
+    expect(bare.pricedDecisions).toBeUndefined();
+  });
+
+  it('one-street: FIX where the new action is priced above the old by more than tol, neutral inside it, unpriced off the grid', () => {
+    const on = scoreReplay(
+      [{ source: 'placed', decisions: placed.decisions }],
+      replay
+    ).sources[0].arms.find((a) => a.arm === 'on')!;
+    const p = on.priced!.oneStreet;
+    // 900501: bet 1.0 reads 2.4 on the grid vs check 1.0 (+1.4 > tol 1); 900502: bet 2.0 reads 2.2 vs 2.0 (+0.2);
+    // 900503: call 3 vs fold 0; 900504: bet 9 is outside the grid; 900505 carries no prices
+    expect([p.changes, p.priced, p.unpriced, p.fixed, p.newlyWrong, p.neutral]).toEqual([
+      4, 3, 1, 2, 0, 1,
+    ]);
+    expect([p.resizes, p.resizeFixed, p.resizeNewlyWrong]).toEqual([0, 0, 0]);
+    expect(p.fixedNodes.sort()).toEqual(['900501:2:flop:0', '900503:2:flop:0']);
+    expect(p.sumBb).toBeCloseTo(1.4 + 0.2 + 3, 6);
+  });
+
+  it('two-street: the same changes read NEWLY WRONG where the two-street price has the check above the bet', () => {
+    const on = scoreReplay(
+      [{ source: 'placed', decisions: placed.decisions }],
+      replay
+    ).sources[0].arms.find((a) => a.arm === 'on')!;
+    const p = on.priced!.twoStreet;
+    // 900501: bet 1.16 vs check 1.6 (-0.44, neutral); 900502: bet 1.08 vs check 3.5 (-2.42, newly wrong); 900503: +5
+    expect([p.priced, p.fixed, p.newlyWrong, p.neutral, p.unpriced]).toEqual([3, 1, 1, 1, 1]);
+    expect(p.newlyWrongNodes).toEqual(['900502:2:flop:0']);
+    expect(p.fixedNodes).toEqual(['900503:2:flop:0']);
+  });
+
+  it('a resize (same kind, another amount) is priced and counted apart; the verdict-only reading leaves it unchanged', () => {
+    const pl = placedDecisions(
+      JSON.stringify({
+        hand: '900510',
+        seat: 2,
+        street: 'flop',
+        k: 0,
+        recorded: { action: 'bet', amount: 0.5 },
+        verdict: 'CORRECT',
+        cls: 'ok',
+        prices: {
+          tol: 0.2,
+          oneStreet: { check: 1 },
+          twoStreet: { check: 1 },
+          bet: [
+            [0.5, 2.5, 1.2],
+            [3, 1.5, 1.5],
+          ],
+        },
+      })
+    );
+    const rp = parseReplayJsonl(
+      JSON.stringify({
+        hand: '900510',
+        seat: 2,
+        street: 'flop',
+        k: 0,
+        arms: { off: { action: 'bet', amount: 0.5 }, on: { action: 'bet', amount: 3 } },
+      })
+    );
+    const on = scoreReplay(
+      [{ source: 'placed', decisions: pl.decisions }],
+      rp
+    ).sources[0].arms.find((a) => a.arm === 'on')!;
+    expect([on.changed, on.newlyWrong, on.resized]).toEqual([0, 0, 1]);
+    expect([on.priced!.oneStreet.resizes, on.priced!.oneStreet.resizeNewlyWrong]).toEqual([1, 1]);
+    expect([on.priced!.twoStreet.resizes, on.priced!.twoStreet.resizeFixed]).toEqual([1, 1]);
+  });
+
+  it('reads prices exactly: grid interpolation, all-in = the last grid point or the call, no price for an unknown kind', () => {
+    const pr = {
+      tol: 1,
+      oneStreet: { call: 4 },
+      twoStreet: { call: 6 },
+      raise: [
+        [10, 1, 2],
+        [20, 3, 7],
+      ] as const,
+    };
+    expect(placedPriceOf(pr, 'oneStreet', 'raise', 15)).toBeCloseTo(2, 9);
+    expect(placedPriceOf(pr, 'twoStreet', 'raise', 15)).toBeCloseTo(4.5, 9);
+    expect(placedPriceOf(pr, 'twoStreet', 'all_in', null)).toBe(7);
+    expect(placedPriceOf(pr, 'oneStreet', 'raise', 25)).toBeNull();
+    expect(
+      placedPriceOf(
+        { tol: 1, oneStreet: { call: 4 }, twoStreet: { call: 6 } },
+        'twoStreet',
+        'all_in',
+        50
+      )
+    ).toBe(6);
+    expect(placedPriceOf(pr, 'oneStreet', 'check', null)).toBeNull();
+  });
+
+  it('refuses malformed prices with the reason, never guesses', () => {
+    expect(parsePlacedPrices({ tol: 0, oneStreet: {}, twoStreet: {} })).toBe(
+      'prices.tol must be a positive number'
+    );
+    expect(parsePlacedPrices({ tol: 1, oneStreet: { raise: 2 }, twoStreet: {} })).toBe(
+      'prices.oneStreet names raise'
+    );
+    expect(parsePlacedPrices({ tol: 1, oneStreet: {}, twoStreet: {}, bet: [[1, 2]] })).toBe(
+      'prices.bet points must be [amount, one-street EV, two-street EV]'
+    );
+    expect(
+      parsePlacedPrices({
+        tol: 1,
+        oneStreet: {},
+        twoStreet: {},
+        bet: [
+          [2, 1, 1],
+          [1, 1, 1],
+        ],
+      })
+    ).toBe('prices.bet amounts must ascend');
+    const bad = placedDecisions(
+      node('900509', 'ok', 'check', { tol: -1, oneStreet: {}, twoStreet: {} })
+    );
+    expect(bad.decisions).toEqual([]);
+    expect(bad.unplaced.map((u) => u.reason)).toEqual(['prices.tol must be a positive number']);
   });
 });
