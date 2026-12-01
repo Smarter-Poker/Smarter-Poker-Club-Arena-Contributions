@@ -462,6 +462,45 @@ const stallProgressStep = {
   env: { PG_BIN: '/usr/lib/postgresql/17/bin' },
   run: 'python3 -B scripts/ci/test-stall-progress-proof.py',
 };
+const nov30IncidentSteps = [
+  {
+    name: 'November incident cleanup and financial continuations preserve readers and receipts',
+    id: 'nov30_incident_recovery',
+    if: 'matrix.shard == 7',
+    env: { PG_BIN: '/usr/lib/postgresql/17/bin', TMPDIR: '${{ runner.temp }}' },
+    run:
+      'mkdir -p "$RUNNER_TEMP/nov30-incident-recovery"\n' +
+      'python3 -B scripts/ci/test-nov30-incident-recovery-postgres.py \\\n' +
+      '  --output "$RUNNER_TEMP/nov30-incident-recovery" \\\n' +
+      '  > "$RUNNER_TEMP/nov30-incident-recovery/run.log" 2>&1\n',
+  },
+  {
+    name: 'Retain November incident native behavior proof',
+    if: 'always() && matrix.shard == 7 && contains(fromJSON(\'["success", "failure", "cancelled"]\'), steps.nov30_incident_recovery.outcome)',
+    uses: 'actions/upload-artifact@v4',
+    with: {
+      name: 'nov30-incident-recovery-${{ github.run_id }}-${{ github.run_attempt }}',
+      path:
+        '${{ runner.temp }}/nov30-incident-recovery/result.json\n' +
+        '${{ runner.temp }}/nov30-incident-recovery/run.log\n' +
+        '${{ runner.temp }}/nov30-incident-recovery/postgres.log\n',
+      'if-no-files-found': 'error',
+      'retention-days': 7,
+    },
+  },
+];
+const normalizeNov30IncidentAddition = (job: { steps: Array<Record<string, unknown>> }) => {
+  const start = job.steps.findIndex((step) => step.name === nov30IncidentSteps[0].name);
+  for (const step of nov30IncidentSteps)
+    expect(job.steps.filter((actual) => actual.name === step.name)).toHaveLength(1);
+  expect(job.steps[start - 1]?.name).toBe(
+    'Retain Commission and tournament writers preserve measured lock order'
+  );
+  expect(job.steps.slice(start, start + 2)).toStrictEqual(nov30IncidentSteps);
+  expect(job.steps[start + 2]?.name).toBe(stallProgressStep.name);
+  // Pin the complete proof and retained evidence before preserving every prior job hash.
+  job.steps.splice(start, 2);
+};
 const normalizeStallProgressAddition = (job: { steps: Array<Record<string, unknown>> }) => {
   const index = job.steps.findIndex((step) => step.name === stallProgressStep.name);
   expect(job.steps.filter((step) => step.name === stallProgressStep.name)).toHaveLength(1);
@@ -722,6 +761,8 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
     'refuses a %s tournament lock qualification mutation',
     (mutation) => {
       const job = structuredClone(ci.jobs.accounting_postgres);
+      normalizeNov30IncidentAddition(job);
+      expect(() => normalizeTournamentLockAddition(structuredClone(job))).not.toThrow();
       const index = job.steps.findIndex(
         (step: { id?: string }) => step.id === 'replay_locks_and_player_stats_keys'
       );
@@ -736,6 +777,43 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       expect(() => normalizeTournamentLockAddition(job)).toThrow();
     }
   );
+
+  it.each([
+    'missing-proof',
+    'missing-artifact',
+    'duplicate-proof',
+    'duplicate-artifact',
+    'reordered',
+    'skip-proof',
+    'continue-proof',
+    'command',
+    'environment',
+    'skip-artifact',
+    'artifact-policy',
+    'artifact-path',
+    'artifact-retention',
+  ])('refuses a %s November incident qualification mutation', (mutation) => {
+    const job = structuredClone(ci.jobs.accounting_postgres);
+    expect(() => normalizeNov30IncidentAddition(structuredClone(job))).not.toThrow();
+    const start = job.steps.findIndex(
+      (step: { id?: string }) => step.id === 'nov30_incident_recovery'
+    );
+    if (mutation === 'missing-proof') job.steps.splice(start, 1);
+    if (mutation === 'missing-artifact') job.steps.splice(start + 1, 1);
+    if (mutation === 'duplicate-proof') job.steps.push(structuredClone(job.steps[start]));
+    if (mutation === 'duplicate-artifact') job.steps.push(structuredClone(job.steps[start + 1]));
+    if (mutation === 'reordered')
+      [job.steps[start], job.steps[start + 1]] = [job.steps[start + 1], job.steps[start]];
+    if (mutation === 'skip-proof') job.steps[start].if = 'false';
+    if (mutation === 'continue-proof') job.steps[start]['continue-on-error'] = true;
+    if (mutation === 'command') job.steps[start].run += ' || true';
+    if (mutation === 'environment') job.steps[start].env.PG_BIN = '/wrong';
+    if (mutation === 'skip-artifact') job.steps[start + 1].if = 'success()';
+    if (mutation === 'artifact-policy') job.steps[start + 1].with['if-no-files-found'] = 'ignore';
+    if (mutation === 'artifact-path') job.steps[start + 1].with.path = 'other-result.json';
+    if (mutation === 'artifact-retention') job.steps[start + 1].with['retention-days'] = 1;
+    expect(() => normalizeNov30IncidentAddition(job)).toThrow();
+  });
 
   it('preserves all other CI commands, gates, budgets, permissions and client partitions', () => {
     const normalized = structuredClone(ci);
@@ -769,6 +847,7 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
     // Normalize only the authenticated fixture input; every prior command,
     // permission, assertion and job fingerprint remains independently pinned.
     delete hostingSteps[0].env.GH_TOKEN;
+    normalizeNov30IncidentAddition(normalized.jobs.accounting_postgres);
     normalizeTournamentLockAddition(normalized.jobs.accounting_postgres);
     normalizeRootInstallAddition(normalized.jobs.accounting_postgres);
     normalizeBackupSequenceAddition(normalized.jobs.accounting_postgres);

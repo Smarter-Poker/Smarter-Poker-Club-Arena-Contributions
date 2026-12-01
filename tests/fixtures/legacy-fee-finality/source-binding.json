@@ -42,7 +42,7 @@
     "tests/fixtures/legacy-fee-finality/verify-native-receipts.mjs": "9556746822f0045ecadc35704929f53810676fe0ab07e49146b14495667870c8",
     "scripts/qualification/ci-admission-inputs.json": "b4d3141961326370748f7691482ecdebaf5448055f3915c57fb0a8e3d2dc2fe3",
     "scripts/ci/qualification-input-projections.py": "0e1a3b603b4b8adee23b915beb2e3b427c32aa31fb79186e77427293c6f50b86",
-    "scripts/qualification/ci-accounting-inputs.json": "f03d2753dcdbd0bbc8496675d70fa03fa4ad1794adde1daa5bb3ab53635573b1"
+    "scripts/qualification/ci-accounting-inputs.json": "42184528cde6f23549e9f36e3cffca53a56ba5e18a1a143a1fc08489b5e8c131"
   },
   "chainedBrowserAdmissionSourceAudit20261030": {
     "scope": "Current classifier source binding only. Chained browser scripts and supported config/fixture inputs now admit their existing browser checks; every financial/server/native classification flag is unchanged.",
@@ -1644,7 +1644,7 @@
     "historicalEvidenceRestamped": false,
     "qualificationStateChanged": false
   },
-"f06ExactFixturePackages20261112": {
+  "f06ExactFixturePackages20261112": {
     "scope": "Current qualification input identity only; not a financial, native or production pass.",
     "reason": "Preserve exact PostgreSQL17.11 source/checksum/manifest contract while CI requests and checks its matching server/client/dev tuple. Same-upstream signed cron build resolution and explicit complete-fixture replacement retain all native gates. Financial SQL, fixture assertions, historical audits and qualification states unchanged.",
     "changes": [
@@ -1655,32 +1655,32 @@
       }
     ]
   },
-"f06BbjExactFixturePackages20261112": {
-  "reason": "Shard 1 funded BBJ also requires unchanged PostgreSQL 17.11. Extend exact complete package tuple/readiness to this existing consumer. Source identity only; financial assertions, native guards, prior audit and qualification states unchanged.",
-  "changes": [
-    {
-      "path": "scripts/qualification/ci-accounting-inputs.json",
-      "kind": "sha256",
-      "previous": "04e3bb238a89db2d31bd3c7989b620dd2d96fea6169cc29d6712939856fd3638",
-      "current": "c5f0f95fdd6fc75aa5d0f0b5ed5b6319a58a96acbfe637a8769d6ca6e28b74d3"
-    }
-  ],
-  "financialRecertification": false,
-  "executionPerformed": false
-},
-"f06ProtectedNativeIntegration20261112": {
-  "reason": "Retain protected main #10600 PostgreSQL17.12 native source, checksum and actual comparisons, plus reviewed F06 side-effect-free version query and exact package readiness. Current input identity only; historical evidence and financial assertions preserved.",
-  "changes": [
-    {
-      "path": "scripts/qualification/ci-accounting-inputs.json",
-      "kind": "sha256",
-      "previous": "8ebbe29e85c02fed9080b5ce23b0035b9c5701c1463b34ddb7d5f917dcdd28dc",
-      "current": "ddf0e982f660cfe8be74899b9439422a7e38899b982d05aec67abe1706c79a75"
-    }
-  ],
-  "financialRecertification": false,
-  "executionPerformed": false
-},
+  "f06BbjExactFixturePackages20261112": {
+    "reason": "Shard 1 funded BBJ also requires unchanged PostgreSQL 17.11. Extend exact complete package tuple/readiness to this existing consumer. Source identity only; financial assertions, native guards, prior audit and qualification states unchanged.",
+    "changes": [
+      {
+        "path": "scripts/qualification/ci-accounting-inputs.json",
+        "kind": "sha256",
+        "previous": "04e3bb238a89db2d31bd3c7989b620dd2d96fea6169cc29d6712939856fd3638",
+        "current": "c5f0f95fdd6fc75aa5d0f0b5ed5b6319a58a96acbfe637a8769d6ca6e28b74d3"
+      }
+    ],
+    "financialRecertification": false,
+    "executionPerformed": false
+  },
+  "f06ProtectedNativeIntegration20261112": {
+    "reason": "Retain protected main #10600 PostgreSQL17.12 native source, checksum and actual comparisons, plus reviewed F06 side-effect-free version query and exact package readiness. Current input identity only; historical evidence and financial assertions preserved.",
+    "changes": [
+      {
+        "path": "scripts/qualification/ci-accounting-inputs.json",
+        "kind": "sha256",
+        "previous": "8ebbe29e85c02fed9080b5ce23b0035b9c5701c1463b34ddb7d5f917dcdd28dc",
+        "current": "ddf0e982f660cfe8be74899b9439422a7e38899b982d05aec67abe1706c79a75"
+      }
+    ],
+    "financialRecertification": false,
+    "executionPerformed": false
+  },
   "horseOptionSwitchProofAccountingShard7_20261114": {
     "reason": "Required accounting shard 7 gains one additive step that runs the existing throwaway PostgreSQL 17 proof of the Horse option switch (scripts/ci/test-horse-option-switch-evidence-postgres.sh, PR #10878 and its registry-driven follow-up). No existing command, assertion, financial input, timeout or historical qualification outcome changes. Regenerated with qualification-input-projections.py --write. Current input identity only.",
     "changes": [
@@ -1738,6 +1738,19 @@
         "kind": "sha256",
         "previous": "a9f08de6a80e29b80c01777911dd507cab6f08b0b2ffee739b3382de4b1eef9d",
         "current": "f03d2753dcdbd0bbc8496675d70fa03fa4ad1794adde1daa5bb3ab53635573b1"
+      }
+    ],
+    "financialRecertification": false,
+    "executionPerformed": false
+  },
+  "nov30IncidentNativeQualification20261130": {
+    "reason": "Reviewed additive required accounting shard 7 execution and artifact retention for the November 30 inventory-lock, bank-refusal, closed-table and certification-invoice native proof. The projection differs only by those 23 added workflow lines; existing qualification commands, admission, timeouts, financial inputs and historical outcomes are unchanged. Regenerated with qualification-input-projections.py --write. This restamps current input identity, not historical financial recertification; the new proof has its own 131-check result.",
+    "changes": [
+      {
+        "path": "scripts/qualification/ci-accounting-inputs.json",
+        "kind": "sha256",
+        "previous": "f03d2753dcdbd0bbc8496675d70fa03fa4ad1794adde1daa5bb3ab53635573b1",
+        "current": "42184528cde6f23549e9f36e3cffca53a56ba5e18a1a143a1fc08489b5e8c131"
       }
     ],
     "financialRecertification": false,

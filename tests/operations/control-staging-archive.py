@@ -118,7 +118,17 @@ if __name__ == '__main__':
     if sys.platform == 'linux' and os.geteuid() != 0:
         # One credential-free isolated fixture process on the existing Linux
         # runner; no production paths, network, host service or global Git write.
-        raise SystemExit(subprocess.run(['sudo', '-n', '--preserve-env=TMPDIR', sys.executable,
-                                        '-B', str(Path(__file__).resolve())], env=ENV).returncode)
+        # The secure loader may remove TMPDIR before sudo can preserve it.
+        # Keep a uniquely owned parent alive and assign its path after elevation.
+        with tempfile.TemporaryDirectory(prefix='control-archive-native-') as folder:
+            native_tmpdir = Path(folder).resolve(strict=True)
+            metadata = native_tmpdir.lstat()
+            if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid()
+                    or stat.S_IMODE(metadata.st_mode) != 0o700):
+                raise SystemExit('Native archive fixture requires an owned 0700 directory')
+            result = subprocess.run(['sudo', '-n', '--', '/usr/bin/env',
+                                     'TMPDIR=' + str(native_tmpdir), sys.executable,
+                                     '-B', str(Path(__file__).resolve())], env=ENV)
+        raise SystemExit(result.returncode)
     print('CONTROL_STAGING_ARCHIVE_NATIVE_UID=' + str(os.geteuid()), flush=True)
     unittest.main()

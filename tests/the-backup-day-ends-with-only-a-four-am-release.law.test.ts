@@ -2754,6 +2754,24 @@ sys.exit(1)
 `,
           { mode: 0o755 }
         );
+        // The runner's fallback lookup is part of this isolated shell fixture.
+        // Represent unavailable health explicitly; never contact a serving engine.
+        writeFileSync(
+          resolve(binDir, 'curl'),
+          `#!/usr/bin/env bash
+set -eu
+if [ "$#" -eq 6 ] &&
+   [ "$1" = -fsS ] && [ "$2" = --max-time ] && [ "$3" = 10 ] &&
+   [ "$4" = -H ] && [ "$5" = 'Cache-Control: no-cache' ] &&
+   [ "$6" = 'https://engine.smarter.poker/health' ]; then
+  printf '%s\\n' FIXTURE_ENGINE_HEALTH_UNAVAILABLE >> "$CALLS"
+  exit 7
+fi
+printf '%s\\n' UNEXPECTED_CURL >> "$CALLS"
+exit 97
+`,
+          { mode: 0o755 }
+        );
         const realStepDown = resolve(
           __dirname,
           '..',
@@ -2858,9 +2876,14 @@ gh() {
             },
             repo.dir
           );
+          const recordedCalls = existsSync(calls) ? readFileSync(calls, 'utf8') : '';
+          // The workflow may tolerate an unavailable read, but a new request must
+          // fail this fixture even if the production shell tolerates its exit code.
+          expect(recordedCalls).not.toContain('UNEXPECTED_CURL');
+          expect(recordedCalls.match(/^FIXTURE_ENGINE_HEALTH_UNAVAILABLE$/gm)).toHaveLength(1);
           return {
             ...result,
-            calls: existsSync(calls) ? readFileSync(calls, 'utf8') : '',
+            calls: recordedCalls,
             summary: existsSync(summary) ? readFileSync(summary, 'utf8') : '',
           };
         } finally {

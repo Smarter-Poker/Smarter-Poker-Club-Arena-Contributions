@@ -3911,6 +3911,29 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: November incident cleanup and financial continuations preserve readers and receipts
+        id: nov30_incident_recovery
+        if: matrix.shard == 7
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/nov30-incident-recovery"
+          python3 -B scripts/ci/test-nov30-incident-recovery-postgres.py \
+            --output "$RUNNER_TEMP/nov30-incident-recovery" \
+            > "$RUNNER_TEMP/nov30-incident-recovery/run.log" 2>&1
+      - name: Retain November incident native behavior proof
+        if: always() && matrix.shard == 7 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.nov30_incident_recovery.outcome)
+        uses: actions/upload-artifact@v4
+        with:
+          name: nov30-incident-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/nov30-incident-recovery/result.json
+            ${{ runner.temp }}/nov30-incident-recovery/run.log
+            ${{ runner.temp }}/nov30-incident-recovery/postgres.log
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Stall closure requires an exact recorded hand
         if: matrix.shard == 7
         env:

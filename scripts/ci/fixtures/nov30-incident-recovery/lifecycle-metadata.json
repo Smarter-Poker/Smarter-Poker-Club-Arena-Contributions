@@ -1,0 +1,83 @@
+{
+  "cache_relation_metadata": [
+    {
+      "relation": "union_pnl_inventory_seal_layer_issues",
+      "relkind": "r",
+      "relpersistence": "u",
+      "triggers": [],
+      "foreign_keys": []
+    },
+    {
+      "relation": "union_pnl_inventory_seal_layer_rows",
+      "relkind": "r",
+      "relpersistence": "u",
+      "triggers": [],
+      "foreign_keys": []
+    },
+    {
+      "relation": "union_pnl_inventory_seal_layers",
+      "relkind": "r",
+      "relpersistence": "u",
+      "triggers": [],
+      "foreign_keys": []
+    },
+    {
+      "relation": "union_pnl_inventory_seal_snapshot",
+      "relkind": "r",
+      "relpersistence": "u",
+      "triggers": [],
+      "foreign_keys": []
+    },
+    {
+      "relation": "union_pnl_inventory_seal_snapshot_head",
+      "relkind": "r",
+      "relpersistence": "u",
+      "triggers": [],
+      "foreign_keys": []
+    }
+  ],
+  "captured_cron_and_callers": [
+    {
+      "kind": "cron",
+      "value": {
+        "jobid": 272,
+        "active": true,
+        "command": "SELECT set_config('statement_timeout','240s',false),set_config('app.weekly_accounting_attempt_budget','1',false),set_config('app.weekly_accounting_scope_budget','3 minutes',false),set_config('app.weekly_accounting_chunked','on',false); SELECT CASE WHEN public.fn_entry_purchases_frozen() IS FALSE AND public.fn_platform_frozen() IS FALSE THEN (CASE WHEN extract(minute FROM now()) BETWEEN 40 AND 44 OR (now() >= public.fn_union_accounting_run_at(public.fn_union_week_start(now())) AND now() < public.fn_union_accounting_run_at(public.fn_union_week_start(now())) + interval '40 minutes') OR EXISTS(SELECT 1 FROM public.union_accounting_runs q WHERE q.status='running' AND q.result->>'chunk_committed'='true') OR EXISTS(SELECT 1 FROM public.union_accounting_runs q WHERE q.status='failed' AND q.result->>'error'='weekly_scope_time_budget_exhausted' AND q.finished_at>now()-interval '3 hours') OR EXISTS(SELECT 1 FROM public.union_accounting_runs q WHERE q.status='failed' AND q.result->>'sqlstate' IN ('40P01','40001','55P03') AND q.finished_at>now()-interval '3 hours') OR public.fn_accounting_close_gate_lifted_unstarted() OR public.fn_union_pnl_inventory_seal_in_progress() OR public.fn_weekly_close_first_visits_pending() THEN public.fn_union_settlement_cascade_due() END) END;",
+        "jobname": "union-weekly-rakeback-close",
+        "nodeport": 5432,
+        "schedule": "*/5 * * * *"
+      },
+      "captured_at": "2026-11-30 22:46:59.844+00"
+    },
+    {
+      "kind": "cron",
+      "value": {
+        "jobid": 507,
+        "active": true,
+        "command": "SET statement_timeout = '180s'; SELECT public.fn_union_pnl_inventory_layer_precompute();",
+        "jobname": "union-pnl-inventory-layer-precompute",
+        "nodeport": 5432,
+        "schedule": "22 * * * *"
+      },
+      "captured_at": "2026-11-30 22:46:59.844+00"
+    },
+    {
+      "kind": "snapshot_save_caller",
+      "value": {
+        "md5": "6a6ba426c756138747b507d6b5e9c47d",
+        "schema": "public",
+        "signature": "fn_union_pnl_inventory_checkpoint_seal(timestamp with time zone,boolean)"
+      },
+      "captured_at": "2026-11-30 22:46:59.844+00"
+    },
+    {
+      "kind": "snapshot_save_caller",
+      "value": {
+        "md5": "c2550f8714fede1047ed2efcf396d697",
+        "schema": "public",
+        "signature": "fn_union_pnl_inventory_seal_advance(timestamp with time zone,boolean)"
+      },
+      "captured_at": "2026-11-30 22:46:59.844+00"
+    }
+  ]
+}
