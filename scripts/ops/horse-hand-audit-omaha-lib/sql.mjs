@@ -1,11 +1,19 @@
 // SQL for the Omaha hand audit. SELECT only. Hole cards leave the database ONLY for players the hand's showdown list
 // records as not mucked (the shown-cards-only rule): the hc column is built by walking h.showdown and skipping every
-// entry whose mucked flag is true. No other column carries hole cards.
+// entry whose mucked flag is true. No other column carries a PERSON's hole cards.
+//
+// HORSE OWN CARDS (opt-in, horseOwnCards: true): the hoc column carries the dealt cards of the HORSES in the hand, and
+// only theirs, from the private Horse dealt-cards table (migration 20261120014240: Horses only, service role only),
+// re-joined to profiles.is_horse (../horse-audit-own-cards.mjs) so a non-Horse row could never leave the database even if one were stored. The
+// audit uses them for ONE purpose: the deciding Horse's own cards in the grade of its own decision (a preflop fold
+// leaves no shown or invested cards, so without them 4,402 Horse folds in 96 h could not be graded). They are never
+// an opponent's cards in any price or hindsight (lib/hand.mjs, lib/audit.mjs).
 //
 // With `limit` the SELECT is one keyset page (../horse-audit-paged-read.mjs): rows after the `after` cursor in
 // (created_at, id) order, at most `limit` of them, so no statement reads an unbounded hour of hands.
 import { keysetSql } from '../horse-audit-paged-read.mjs';
 import { PLAYER_PROFILE_ID } from '../horse-hand-audit-holdem-lib.mjs';
+import { horseOwnCardsSql } from '../horse-audit-own-cards.mjs';
 
 export function auditSql({
   from,
@@ -14,6 +22,7 @@ export function auditSql({
   peopleOnly = true,
   after = null,
   limit = null,
+  horseOwnCards = false,
 }) {
   const page = limit === null ? null : keysetSql(after, { limit });
   const iso = (d) => new Date(d).toISOString();
@@ -35,7 +44,9 @@ export function auditSql({
  (select jsonb_object_agg(s->>'user_id', h.hole_cards -> (s->>'user_id'))
     from jsonb_array_elements(case when jsonb_typeof(h.showdown) = 'array' then h.showdown else '[]'::jsonb end) s
     where coalesce((s->>'mucked')::boolean, false) = false
-      and jsonb_typeof(h.hole_cards) = 'object' and h.hole_cards ? (s->>'user_id')) hc
+      and jsonb_typeof(h.hole_cards) = 'object' and h.hole_cards ? (s->>'user_id')) hc${
+    horseOwnCards === true ? `,\n ${horseOwnCardsSql('h')} hoc` : ''
+  }
 from hand_history h
 where h.created_at >= '${iso(from)}' and h.created_at < '${iso(to)}'
   and h.tournament_id is null and h.game_variant in (${g})${

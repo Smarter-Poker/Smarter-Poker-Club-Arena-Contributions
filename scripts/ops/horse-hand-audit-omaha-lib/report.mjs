@@ -34,6 +34,7 @@ export const DECISION_COLS = [
   'node',
   'action',
   'tier',
+  'cards_from',
   'verdict',
   'cost_bb',
   'mclass',

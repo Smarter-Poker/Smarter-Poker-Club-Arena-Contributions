@@ -31,6 +31,11 @@ Exit codes: **0** ok; **1** a HARD leak versus people (mistake type x street) is
   `hole_cards` is read anywhere else in the SQL or if a mucked player's cards are used.
 - Consequence: a decision is graded exactly only when that Horse's cards were shown. Every fold, every uncontested bet and
   every mucked hand is graded at range level. No single fold can ever be called a mistake.
+- **Opt-in `--horse-own-cards` (2026-12-01)**: a Horse decision whose cards were not shown (preflop folds included) is
+  graded exactly with that Horse's OWN dealt cards (the private Horse dealt-cards table of migration 20261120014240, read
+  through `scripts/ops/horse-audit-own-cards.mjs`: Horses only, `profiles.is_horse` re-joined, read-only route). The cards
+  are the hero's cards in its own decision only; they never become shown cards, so no other seat is priced or given
+  hindsight with them. Rows carry `cards_from` = `own` or `shown`. Law: `tests/horse-audit-own-cards-are-horses-only.law.test.ts`.
 - Money per hand is recomputed from the action log (bet/raise/all-in are raise-to levels, calls and posts are increments,
   returns subtracted, antes dead, uncalled bets inferred and settled by pot_size). Never from `ca_hand_player_stat`.
 

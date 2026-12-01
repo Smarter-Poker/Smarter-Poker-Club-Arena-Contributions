@@ -113,6 +113,10 @@ describe("LAW: a Horse's dealt hole cards are kept and never reach a player", ()
         'scripts/ci/test-horse-dealt-hole-cards.py',
         // the offline audit CLI (Horse Decisions daily grade): read-only management route, aggregates only
         'server/scripts/horse-daily-decision-grade.ts',
+        // the hand audits' one opt-in reader (PLO + Hold'em --horse-own-cards): the deciding Horse's own cards for
+        // its own decision only, is_horse re-joined, read-only route (PREFLOP, lead-12, 2026-12-01)
+        'scripts/ops/horse-audit-own-cards.mjs',
+        'tests/horse-audit-own-cards-are-horses-only.law.test.ts',
         'server/src/services/supabase/handFacts.ts',
         'tests/horse-dealt-hole-cards-stay-private.law.test.ts',
       ].sort()
@@ -129,6 +133,20 @@ describe("LAW: a Horse's dealt hole cards are kept and never reach a player", ()
     expect(audit).toContain('read_only: true');
     expect(audit).not.toMatch(/\.from\(['"`][^'"`]*horse_dealt_hole_cards/);
     expect(audit).not.toMatch(/createClient|@supabase\/supabase-js/);
+    // The hand audits' reader: Horses only (is_horse re-joined), no client, and both audit CLIs that can send it run
+    // every SELECT behind SET TRANSACTION READ ONLY (tests/horse-audit-own-cards-are-horses-only.law.test.ts).
+    const own = readFileSync(resolve(ROOT, 'scripts/ops/horse-audit-own-cards.mjs'), 'utf8');
+    expect(own).toContain('join public.profiles hp on hp.id = c.user_id and hp.is_horse is true');
+    expect(own).not.toMatch(/createClient|@supabase\/supabase-js|\.from\(|fetch\(/);
+    for (const cli of [
+      'scripts/ops/horse-hand-audit-omaha.mjs',
+      'scripts/ops/horse-hand-audit-holdem.mjs',
+    ]) {
+      const text = readFileSync(resolve(ROOT, cli), 'utf8');
+      expect(text).toContain('SET TRANSACTION READ ONLY');
+      expect(text).toContain('assertReadOnlySql(');
+      expect(text).not.toMatch(/createClient|@supabase\/supabase-js/);
+    }
   });
 
   it('keeps the table service-role only: RLS, no policy, no client grant, no view or publication', () => {

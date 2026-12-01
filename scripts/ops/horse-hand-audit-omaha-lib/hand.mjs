@@ -3,6 +3,7 @@
 // levels on the street; call and posts are increments; return rows are subtracted; ante and dead rows are dead money;
 // uncalled bets are inferred only when the hand has no return rows, and pot_size settles the inference.
 import { parseCard } from './omaha.mjs';
+import { ownCardsOf } from '../horse-audit-own-cards.mjs';
 export const STREETS = ['preflop', 'flop', 'turn', 'river'];
 const FORCED = new Set([
   'sb',
@@ -245,6 +246,9 @@ export function parseHand(h) {
   if (board.some((c) => c === null)) board = [];
   const reached = new Set((h.ac ?? []).map((a) => a[1]));
   const shown = shownCards(h);
+  // The Horses' own dealt cards (only when the SQL selected the opt-in hoc column; Horse seats only). Used only as the
+  // hero's cards in the grade of that Horse's own decision (audit.mjs), never as an opponent's.
+  const own = ownCardsOf(h.hoc, new Set(players.filter((p) => p.isHorse).map((p) => p.uid)), parseCard, [4, 5]);
   const potsArr = (h.pots ?? []).map((p) => ({
     amount: Number(p.amount ?? 0),
     eligible: p.eligible ?? [],
@@ -266,6 +270,7 @@ export function parseHand(h) {
     decisions,
     board,
     shown,
+    own,
     pots: potsArr,
     pfRaises,
     reached,

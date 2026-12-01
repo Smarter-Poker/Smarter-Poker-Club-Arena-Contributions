@@ -12,8 +12,12 @@
  *
  * SHOWN-CARDS RULE: the SQL reads hole cards only through the showdown list, only for seats whose `mucked` is the
  * literal false, and never selects players[].cards, winners[].hand or summary (see buildHandsSql and its test).
+ * HORSE OWN CARDS (opt-in, --horse-own-cards): 'hoc' carries the HORSES' own dealt cards (./horse-audit-own-cards.mjs,
+ * Horses only, is_horse re-joined); a Horse's own cards are the hero's cards in the exact grade of its OWN decisions
+ * only (gradeExactHand), never an opponent's range, equity or hindsight.
  */
 import { keysetSql } from './horse-audit-paged-read.mjs';
+import { horseOwnCardsSql, ownCardsOf } from './horse-audit-own-cards.mjs';
 import {
   COMBO_A,
   COMBO_B,
@@ -194,6 +198,7 @@ export function resolvePlan(o, nowMs) {
     until,
     mode: o.mode,
     peopleOnly: o.peopleOnly !== false,
+    horseOwnCards: o.horseOwnCards === true,
     splitAt,
     compare,
     priors,
@@ -226,6 +231,7 @@ export function buildHandsSql({
   showdownOnly = false,
   after = null,
   limit = null,
+  horseOwnCards = false,
 }) {
   // a keyset page (horse-audit-paged-read.mjs) when a limit is given: rows after the cursor, at most `limit`
   const page = limit === null ? null : keysetSql(after, { limit });
@@ -261,7 +267,9 @@ SELECT jsonb_build_object(
          FROM jsonb_array_elements(coalesce(hh.showdown, '[]'::jsonb)) s),
   'shown', (SELECT jsonb_object_agg(s->>'user_id', hh.hole_cards -> (s->>'user_id'))
             FROM jsonb_array_elements(coalesce(hh.showdown, '[]'::jsonb)) s
-            WHERE s->>'mucked' = 'false' AND hh.hole_cards ? (s->>'user_id')),
+            WHERE s->>'mucked' = 'false' AND hh.hole_cards ? (s->>'user_id')),${
+              horseOwnCards === true ? `\n  'hoc', ${horseOwnCardsSql('hh')},` : ''
+            }
   'win', (SELECT jsonb_agg(jsonb_build_array(w->>'userId', (w->>'amount')::float8))
           FROM jsonb_array_elements(coalesce(hh.winners, '[]'::jsonb)) w),
   'pots', (SELECT jsonb_agg(jsonb_build_array((x->>'amount')::float8, x->'eligible'))
@@ -361,6 +369,13 @@ export function parseHand(raw) {
     bbj: Number(h.bbj) || 0,
     seats,
     shown,
+    // the Horses' own dealt cards (opt-in 'hoc'; Horse seats only): the hero's cards in its own exact grade, nothing else
+    own: ownCardsOf(
+      h.hoc,
+      new Set([...seats.values()].filter((s) => s.horse).map((s) => s.uid)),
+      parseCard,
+      [2]
+    ),
     tname: h.tname || null,
     tid: h.tid || null,
     tbuy: Number(h.tbuy) || 0,
@@ -1302,8 +1317,10 @@ export function mistakeType(H, d, taken, best, info) {
  */
 export function gradeExactHand(model, H) {
   const heroSeats = [...H.seats.values()]
-    .filter((s) => s.horse && H.shown.has(s.uid))
+    .filter((s) => s.horse && (H.shown.has(s.uid) || (H.own?.has(s.uid) ?? false)))
     .map((s) => s.seat);
+  // the hero's cards: shown at showdown, else that Horse's OWN dealt cards; opponents stay shown-only below
+  const heroHole = (uid) => H.shown.get(uid) ?? H.own?.get(uid);
   if (!heroSeats.length) return [];
   const rows = [];
   const tables = {};
@@ -1346,7 +1363,7 @@ export function gradeExactHand(model, H) {
     if (!S) break;
     const me = H.seats.get(d.seat);
     if (heroSeats.includes(d.seat) && d.opp.length > 0) {
-      const hole = H.shown.get(me.uid);
+      const hole = heroHole(me.uid);
       const combo = comboIndex(hole[0], hole[1]);
       const E = eqVec(d.street, combo);
       const dead = [
@@ -1459,6 +1476,7 @@ export function gradeExactHand(model, H) {
           horse: me.name,
           d,
           tier: 'exact',
+          cardsFrom: H.shown.has(me.uid) ? 'shown' : 'own',
           verdict,
           type: mtype,
           cost: verdict === 'MISTAKE' ? gap : 0,

@@ -51,7 +51,12 @@ folds 84% there against 63% in regular events, so a day with more of it is not a
 - Hole cards are read ONLY through the showdown list: `hole_cards -> (s->>'user_id')` for showdown seats whose
   `mucked` is the literal `false`. The SQL never selects `players[].cards`, `winners[].hand` or `summary`, and never
   iterates `hole_cards` itself. A unit test fails the build if that changes. Unshown cards (folded hands, mucked
-  hands, uncalled bets) are never read for people or for Horses.
+  hands, uncalled bets) are never read for people; a Horse's own unshown cards are read only with the opt-in below.
+- **Opt-in `--horse-own-cards` (2026-12-01)**: the exact tier also covers Horse decisions whose cards were not shown
+  (preflop folds included), with that Horse's OWN dealt cards (the private Horse dealt-cards table of migration
+  20261120014240, through `scripts/ops/horse-audit-own-cards.mjs`: Horses only, `profiles.is_horse` re-joined, same
+  read-only route). They are the hero's cards in its own decision only, never an opponent's range, equity or
+  hindsight. Rows carry `cards_from` = `own` or `shown`. Law: `tests/horse-audit-own-cards-are-horses-only.law.test.ts`.
 - Consequence: a decision can be graded exactly only when the cards it needs were shown; everything else is graded at
   range level, by node.
 

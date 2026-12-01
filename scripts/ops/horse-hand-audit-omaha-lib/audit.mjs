@@ -157,11 +157,16 @@ export function runAudit(
         const cell = sp.kind === 'hist' ? tables[sp.table]?.[sp.key] : null;
         if (cell) row.air = cell.hist[6] + cell.hist[7];
       }
-      if (!h.bomb && !h.rit && h.shown.has(d.u)) {
-        const g = gradeDecision(h, di, tables, pop, opts);
+      // The hero's cards: shown at showdown, else (opt-in hoc column) the deciding Horse's OWN dealt cards, added for
+      // this decision only, so no other seat's unshown cards ever enter a price or the hindsight.
+      const ownOnly = !h.shown.has(d.u) && (h.own?.has(d.u) ?? false);
+      if (!h.bomb && !h.rit && (h.shown.has(d.u) || ownOnly)) {
+        const hg = ownOnly ? { ...h, shown: new Map(h.shown).set(d.u, h.own.get(d.u)) } : h;
+        const g = gradeDecision(hg, di, tables, pop, opts);
         if (g) {
           Object.assign(row, {
             tier: 'A',
+            cards_from: ownOnly ? 'own' : 'shown',
             verdict: g.verdict,
             cost_bb: g.verdict === 'MISTAKE' ? g.cost : 0,
             raw_gap_bb: g.cost,

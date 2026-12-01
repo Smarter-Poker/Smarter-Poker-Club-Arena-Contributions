@@ -74,6 +74,9 @@ Options:
   --mode <${MODES.join('|')}>  Cash tables, tournaments (MTT, SNG, Spin, heads-up) or both (default all)
   --people-only         Only hands with a person seated (default)
   --all                 Every NLH hand, Horse-only tables included (slow)
+  --horse-own-cards     Also grade (exact tier) Horse decisions whose cards were not shown, preflop folds included, with
+                        that Horse's OWN dealt cards (the private table of migration 20261120014240, Horses only, read-only
+                        route); they are the hero's cards in its own decision only, never an opponent's
   --split-at <ISO>      Compare after this instant against before it (default: against the earlier windows pooled)
   --compare-windows <n> Earlier windows of the same length before --since to pool for the comparison (default 3)
   --json                Emit the summary as JSON
@@ -112,6 +115,7 @@ export function parseArgs(argv) {
     if (a === '--json') o.json = true;
     else if (a === '--people-only') o.peopleOnly = true;
     else if (a === '--all') o.peopleOnly = false;
+    else if (a === '--horse-own-cards') o.horseOwnCards = true;
     else if (a === '-h' || a === '--help') o.help = true;
     else if (a === '--since') o.since = parseInstant(a, need(++i, a));
     else if (a === '--until') o.until = parseInstant(a, need(++i, a));
@@ -180,6 +184,7 @@ export function fetchAll(plan, query, { pageRows = PAGE_ROWS } = {}) {
         until: b,
         mode: plan.mode,
         peopleOnly: plan.peopleOnly,
+        horseOwnCards: plan.horseOwnCards === true,
         after,
         limit,
       }),
