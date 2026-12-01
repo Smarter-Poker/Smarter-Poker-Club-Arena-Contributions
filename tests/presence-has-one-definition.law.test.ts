@@ -194,7 +194,11 @@ describe('LAW: an answer is re-asked before its heartbeat can go stale', () => {
       'setInterval(recheckAll, PRESENCE_RECHECK_MS)'
     );
     // One call for every watched id, not one per dot.
-    expect(sliceMethod(WATCHER, 'function recheckAll()')).toContain('ask([...watchedIds()])');
+    // (2026-12-01: through askDue, which leaves out only the accounts another
+    // tab of the same account answered under one interval ago, and asks every
+    // other one in the same single call; tests/one-tab-reads-live-seats-and-presence.law.test.ts.)
+    expect(sliceMethod(WATCHER, 'function recheckAll()')).toContain('askDue([...watchedIds()])');
+    expect(sliceMethod(WATCHER, 'function askDue(')).toContain('void ask(rest);');
     expect(sliceMethod(WATCHER, 'async function ask(')).toContain('await readPresence(ids)');
   });
 
