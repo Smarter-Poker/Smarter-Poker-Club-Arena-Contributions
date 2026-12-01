@@ -7,3 +7,7 @@
 **Fix:** the four locators use the anchored convention of `tests/e2e/routes/hamburger-menu.spec.ts`, `/^Tool(?:\s|$)/`.
 
 **Hardened by:** `tests/unit/hamburgerToolLocatorsAreAnchored.test.ts` fails the build when any spec that opens the menu looks up a button inside it by an unanchored pattern (it flags all four original locators).
+
+## Then: the certification acts on a settled page
+
+With the pins fixed, the suite reached Roster Export for the first time since 2026-11-29 and failed one test: zero aborted directory reads expected, one found. Reproduced on production in the owner's browser, the same menu navigation mounts Roster Export once and reads once. The run's own timeline shows the step choosing the Name sort 0.3 s into the page's first read, so the app cancelled the obsolete read on purpose. `completeNextPageRead` now waits for pending directory reads before it acts, pinned by `tests/unit/productionPlayersCertificationActsOnSettledReads.test.ts`.

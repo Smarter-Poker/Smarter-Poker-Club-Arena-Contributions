@@ -167,6 +167,18 @@ async function completeNextPageRead(
   action: () => Promise<unknown>,
   operation: string
 ) {
+  /* The page's own read may still be under way (a page just opened, such as
+     Roster Export after the menu). Acting during it cancels it on purpose, the
+     obsolete read giving way to the operator's, which the zero-abort rule
+     below would then call a failure (2026-12-01: the export name sort was
+     chosen 0.3 s into the export page's first read). The step starts from a
+     settled page, as an operator would. */
+  await expect
+    .poll(() => probe.pageRpcPending, {
+      message: `${operation} started while a directory RPC was still pending`,
+      timeout: 45_000,
+    })
+    .toBe(0);
   const callsBefore = probe.pageRpcCalls;
   const completionsBefore = probe.pageRpcSuccessfulCompletions;
   await action();
