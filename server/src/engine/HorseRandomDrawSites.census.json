@@ -1,0 +1,490 @@
+{
+  "_": "Every random draw in HorseLogic.ts / HorseOmaha*.ts that SELECTS an action (fastRandom() / Math.random() / v86Hash01(...) compared with <, or a raw roll handed to a table). Read by everyOmahaRandomBetDrawIsDeclared.law.test.ts. Keyed by enclosing function, nearest preceding const/let name, and the code text (with its continuation line). Generated 2026-12-01 from origin/main f055146634b8 by PLO-OWNER lead-12 worker HARDEN; classes from worker RANDOM audit (l12-random/out/aud-table.md: R1-R8). A new selecting draw fails the law until it is added here with its class; a bet/raise roll in the Omaha path must name a site of OMAHA_BLUFF_ROLL_SITES or be declared with its reason.",
+  "draws": [
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePreflopV7Glue",
+      "anchor": "adjusted",
+      "text": "if (fastRandom() < nashCall) {",
+      "cls": "preflop",
+      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePreflopV7Glue",
+      "anchor": "pushProb",
+      "text": "if (fastRandom() < pushProb) {",
+      "cls": "preflop",
+      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePreflopV7Glue",
+      "anchor": "callProb",
+      "text": "if (fastRandom() < callProb) {",
+      "cls": "preflop",
+      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePreflopV7Glue",
+      "anchor": "callIt",
+      "text": "const callIt = Math.abs(gap38) <= 0.015 ? fastRandom() < 0.5 + gap38 / 0.03 : gap38 > 0;",
+      "cls": "preflop",
+      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePreflop",
+      "anchor": "openThresh",
+      "text": "if (strength > 0.93 && fastRandom() < params.slowplayFreq * 0.4 && toCall <= bb) {",
+      "cls": "preflop",
+      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePreflop",
+      "anchor": "limpBehind",
+      "text": "limpers >= 1 && strength >= LIMP_BEHIND_MIN && toCall <= bb && fastRandom() < 0.35;",
+      "cls": "preflop",
+      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePreflop",
+      "anchor": "bbDiscount",
+      "text": "if (strength > 0.95 && fastRandom() < params.slowplayFreq * 0.5 && callers === 0) {",
+      "cls": "preflop",
+      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePreflop",
+      "anchor": "mult",
+      "text": "fastRandom() < params.bluffFreq * params.aggression * 0.35",
+      "cls": "preflop",
+      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "planVerdict",
+      "text": "intent = fastRandom() < (tourneyAggro ? 0.5 : 0.35);",
+      "cls": "bluff-roll-site",
+      "site": "barrel_plan",
+      "audit": "R6p",
+      "note": "the V7 barrel-plan intent roll (HorseMind.notePlan)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "legal36",
+      "text": "fastRandom() < 0.9",
+      "cls": "multi-board",
+      "note": "multi-board / freeroll (V36, V86 multi-board); outside the one-board PLO4/PLO5 scope"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "legal86Open",
+      "text": "v86Hash01(v86SeedKey, 8621) < 0.85",
+      "cls": "multi-board",
+      "note": "multi-board / freeroll (V36, V86 multi-board); outside the one-board PLO4/PLO5 scope"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "p54",
+      "text": "if (fastRandom() < p54) {",
+      "cls": "unattributed",
+      "note": "V54 bluff probability (v54BluffProbability on measured value/air shares): a priced mix, not in the R audit list; listed so any change is reviewed"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "sizeRb",
+      "text": "u: fastRandom(),",
+      "cls": "bluff-roll-site",
+      "site": "river_table",
+      "audit": "R2",
+      "note": "heads-up river bluff table and its leads (u / rollRb / the V86 persona river roll)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "rollRb",
+      "text": "const rollRb = fastRandom();",
+      "cls": "bluff-roll-site",
+      "site": "river_table",
+      "audit": "R2",
+      "note": "heads-up river bluff table and its leads (u / rollRb / the V86 persona river roll)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "targetRb86",
+      "text": "if (v86Hash01(v86SeedKey, 8636) < targetRb86) {",
+      "cls": "bluff-roll-site",
+      "site": "river_table",
+      "audit": "R2",
+      "note": "heads-up river bluff table and its leads (u / rollRb / the V86 persona river roll)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "sizeMw",
+      "text": "u: fastRandom(),",
+      "cls": "bluff-roll-site",
+      "site": "multiway_river_table",
+      "audit": "R3",
+      "note": "multiway river bluff table"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "pMw",
+      "text": "if (sizeMw.sizeFrac > 0 && fastRandom() < pMw) {",
+      "cls": "bluff-roll-site",
+      "site": "multiway_river_table",
+      "audit": "R3",
+      "note": "multiway river bluff table"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "sizeFt",
+      "text": "u: fastRandom(),",
+      "cls": "bluff-roll-site",
+      "site": "flop_turn_table",
+      "audit": "R1",
+      "note": "flop/turn semi-bluff table"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "sizeFt",
+      "text": "if (sizeFt.sizeFrac > 0 && fastRandom() < pFtUse) {",
+      "cls": "bluff-roll-site",
+      "site": "flop_turn_table",
+      "audit": "R1",
+      "note": "flop/turn semi-bluff table"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "holdemRiverBoatLead",
+      "text": ": fastRandom() < HOLDEM_RIVER_BOAT_LEAD_FREQUENCY);",
+      "cls": "holdem",
+      "note": "hold'em river full-house lead frequency"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "donkLead",
+      "text": "(vulnerable && wetness >= 0.5 && fastRandom() < 0.2) || (equity >= multiwayValueBar(0.8, oppCount) + mw &&",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "donkLead",
+      "text": "fastRandom() < 0.3) || (leadValueSpot &&",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "donkLead",
+      "text": "fastRandom() < RIVER_LEAD_VALUE_PASS.monster) || (equity >= 0.7 + mw && fastRandom() < RIVER_LEAD_VALUE_PASS.strong)));",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "donkLead",
+      "text": "(equity >= 0.7 + mw && fastRandom() < RIVER_LEAD_VALUE_PASS.strong)));",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "donkLead",
+      "text": "v86Hash01(v86SeedKey, 8623) < (ploPersona?.trapFrequency ?? 0.42)",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "-",
+      "text": "v86Hash01(v86SeedKey, 8624) < 0.25",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "-",
+      "text": "fastRandom() < params.slowplayFreq && oppCount <= 2",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "-",
+      "text": "v86Hash01(v86SeedKey, 8625) < 0.22",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "-",
+      "text": "fastRandom() < 0.35",
+      "cls": "not-pot-limit",
+      "note": "gated !vi.isPotLimit: never reached in PLO"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "monsterFrac",
+      "text": "if (isRiver && calledBarrels40 >= 2 && fastRandom() < 0.8) {",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "poundBet",
+      "text": "if (dangered && fastRandom() < (stationValue ? 0.3 : 0.55)) {",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "poundBet",
+      "text": "fastRandom() < 0.6",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "cap40Frac",
+      "text": "if (isRiver && calledBarrels40 >= 2 && fastRandom() < 0.85) {",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "protection",
+      "text": "fastRandom() < 0.4",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "thinFreq",
+      "text": "if (vulnerable || fastRandom() < thinFreq) {",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "plo8ScoopLead86",
+      "text": "v86Hash01(v86SeedKey, 8627) < (ploPersona?.comboDrawAggro ?? 0.65) && !bluffRollYields('combo_draw_pump')",
+      "cls": "bluff-roll-site",
+      "site": "combo_draw_pump",
+      "audit": "R5",
+      "note": "V86 combo-draw pump (hashed persona dial)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "lb53",
+      "text": "if (freq53 > 0 && fastRandom() < freq53) {",
+      "cls": "unattributed",
+      "note": "V53 river bluff roll (freq53): not attributed by the R audit receipts; listed, open"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "roll39",
+      "text": "const roll39 = fastRandom();",
+      "cls": "bluff-roll-site",
+      "site": "barrel_plan",
+      "audit": "R6 continuation",
+      "note": "planned barrel continuation roll (roll39)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "dynFrac86",
+      "text": "} else if (!barrelPlan && equity < 0.52 && fastRandom() < (tourneyAggro ? 0.65 : 0.8)) {",
+      "cls": "bluff-roll-site",
+      "site": "barrel_plan",
+      "audit": "R6 give-up",
+      "note": "unplanned give-up roll"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "probeTarget86",
+      "text": "if (v86Hash01(v86SeedKey, 8629) < probeTarget86 && !bluffRollYields('v86_probe')) {",
+      "cls": "bluff-roll-site",
+      "site": "v86_probe",
+      "audit": "R4",
+      "note": "V86 persona probe (hashed)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "probeFrac86",
+      "text": "fastRandom() < 0.28 * Math.min(1.3, bluffScaleAt(0.4))",
+      "cls": "bluff-roll-site",
+      "site": "river_ladder",
+      "audit": "R7",
+      "note": "V17 river probe; the river ladder yields to the price under omahaRiverBluffRollIsPriced"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "cbetSize",
+      "text": "fastRandom() < (oppCount === 1 ? 0.6 : 0.35) *",
+      "cls": "unattributed",
+      "note": "generic c-bet / semi-bluff / heads-up pure-bluff rolls after the river-ladder gate: not attributed by the R audit receipts (the PLO sites above return first); listed, open"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "cbetSize",
+      "text": "fastRandom() < params.bluffFreq *",
+      "cls": "unattributed",
+      "note": "generic c-bet / semi-bluff / heads-up pure-bluff rolls after the river-ladder gate: not attributed by the R audit receipts (the PLO sites above return first); listed, open"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "tightCheckedTo",
+      "text": "fastRandom() < params.bluffFreq *",
+      "cls": "unattributed",
+      "note": "generic c-bet / semi-bluff / heads-up pure-bluff rolls after the river-ladder gate: not attributed by the R audit receipts (the PLO sites above return first); listed, open"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "overbetBluff",
+      "text": "fastRandom() < 0.3;",
+      "cls": "not-pot-limit",
+      "note": "gated !vi.isPotLimit: never reached in PLO"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "raiseFreeroll",
+      "text": "lockShare36 < 1 ? unlockedEq36 >= 0.2 && fastRandom() < 0.85 : fastRandom() < 0.9;",
+      "cls": "multi-board",
+      "note": "multi-board / freeroll (V36, V86 multi-board); outside the one-board PLO4/PLO5 scope"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "maxBoardEq86",
+      "text": "v86Hash01(v86SeedKey, 8631) < 0.78",
+      "cls": "multi-board",
+      "note": "multi-board / freeroll (V36, V86 multi-board); outside the one-board PLO4/PLO5 scope"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "originalValueRaise",
+      "text": "fastRandom() < Math.max(",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "v86NearNutValueRaise",
+      "text": "v86Hash01(v86SeedKey, 8638) < 0.88;",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "raised",
+      "text": "v86Hash01(v86SeedKey, 8639) < 0.85",
+      "cls": "value-class",
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "rFr86",
+      "text": "if (fastRandom() < pFr && !drawRaiseBarred('ft')) {",
+      "cls": "declared-unpriced-raise-roll",
+      "audit": "R8ft",
+      "note": "flop/turn semi-bluff raise roll; the priced option (omahaFlopDrawRaiseRollIsPriced) was removed by lead ruling 2026-12-01 (failed both games): open"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "-",
+      "text": "fastRandom() < Math.min(",
+      "cls": "declared-unpriced-raise-roll",
+      "audit": "R8gen",
+      "note": "V53 generic semi-bluff raise roll: open"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "raiseToAmt",
+      "text": "fastRandom() < params.bluffFreq * params.aggression * 0.25 * Math.min(1.2, bluffScale)",
+      "cls": "unattributed",
+      "note": "V8 check-raise bluff / V28 river bluff-raise rolls: not attributed by the R audit receipts; listed, open"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "raiseToAmt",
+      "text": "fastRandom() < params.bluffFreq * 0.35 * Math.min(1.2, bluffScale)",
+      "cls": "unattributed",
+      "note": "V8 check-raise bluff / V28 river bluff-raise rolls: not attributed by the R audit receipts; listed, open"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "pumpAggro86",
+      "text": "v86Hash01(v86SeedKey, 8632) < pumpAggro86 && !drawRaiseBarred('v86')",
+      "cls": "declared-unpriced-raise-roll",
+      "audit": "R8pump",
+      "note": "V86 combo-draw pump raise (hashed): open"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "decidePostflop",
+      "anchor": "catchScale",
+      "text": "fastRandom() < catchScale * exploit.callDownMod",
+      "cls": "call",
+      "note": "a river call-down mix: selects a call, not a bet or raise"
+    },
+    {
+      "file": "HorseLogic.ts",
+      "fn": "computeThinkTime",
+      "anchor": "hwKey",
+      "text": "if (v86Hash01(hwKey, 8609) < 0.28) {",
+      "cls": "think-time",
+      "note": "think-time jitter"
+    }
+  ]
+}

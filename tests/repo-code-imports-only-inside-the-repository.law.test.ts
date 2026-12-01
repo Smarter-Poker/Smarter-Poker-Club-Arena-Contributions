@@ -8,7 +8,8 @@
  *
  * WHAT. Every tracked script and source file under server/src, server/scripts and scripts/ names its imports by a
  * package name or by a relative path that stays inside the repository; never an absolute path, a file: URL, or a
- * relative path that climbs out of the checkout. One root is allowed: `/app/dist/` (and `file:///app/dist/`), the
+ * relative path that climbs out of the checkout, and never a path built from a variable (the lane replay named its
+ * engine checkout in an environment variable: `import(`${WT}/...`)`). One root is allowed: `/app/dist/` (and `file:///app/dist/`), the
  * engine image's own install path, read by the operations scripts that run inside the deployed engine container
  * against the build they ship with. A static import counts when it starts a line (an import written inside a string,
  * such as an HTML page a browser probe serves or a fixture source text, is not this file's import).
@@ -21,6 +22,9 @@ import { describe, expect, it } from 'vitest';
 const ROOT = resolve(__dirname, '..');
 const SCOPES = ['server/src', 'server/scripts', 'scripts'];
 const CODE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
+/** Grade, replay, audit and league tooling: a path built from a variable is refused there (a build harness such as
+ *  scripts/dev/two-engine-ownership may load a named build on purpose). */
+const GRADING = /(?:horse|replay|grade|league|audit)[^/]*$/i;
 
 /** Every import specifier of a source text: static import/export from, dynamic import(), require(). */
 export function importSpecifiers(source: string): string[] {
@@ -38,6 +42,8 @@ export function importSpecifiers(source: string): string[] {
 /** Why a specifier imported by `file` (repository-relative) leaves the repository, or null when it does not. */
 export function escapes(file: string, spec: string, root = ROOT): string | null {
   if (/^(?:file:\/\/)?\/app\/dist\//.test(spec)) return null; // the engine image's own install path
+  if (/^\$\{/.test(spec) && GRADING.test(file))
+    return 'path from a variable (another checkout can be named at run time)';
   if (/^file:/i.test(spec)) return 'file: URL';
   if (spec.startsWith('/') || /^[A-Za-z]:[\\/]/.test(spec)) return 'absolute path';
   if (spec.startsWith('.')) {
@@ -69,6 +75,7 @@ describe('LAW: repository code imports only from inside its own checkout', () =>
       "import { d } from '../../../../scripts/ci/horse-tournament-predicate-proof.mjs';",
       "import { e } from 'vitest';",
       "const s = await import('/app/dist/services/horseDecisionJournal/store.js');",
+      'const CR = await import(`${WT}/server/src/engine/HorseComplaintReplay.ts`);',
       'const html = \'<script type="module">import * as x from "/bundle.js";</script>\';',
     ].join('\n');
     const file = 'server/src/testing/horseRegression/replay.test.ts';
@@ -85,6 +92,10 @@ describe('LAW: repository code imports only from inside its own checkout', () =>
       ['vitest', null],
       ['/opt/another-checkout/server/src/engine/HorseMind.ts', 'absolute path'],
       ['/app/dist/services/horseDecisionJournal/store.js', null],
+      [
+        '${WT}/server/src/engine/HorseComplaintReplay.ts',
+        'path from a variable (another checkout can be named at run time)',
+      ],
     ]);
   });
 

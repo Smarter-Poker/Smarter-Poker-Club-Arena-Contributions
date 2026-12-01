@@ -204,7 +204,7 @@ Revert tests: the #12345 unit fix reverted fails "an average person's record lea
 - How it got there: the rolled tables predate the priced rules (#9803 and earlier V7 / V17 work); the priced rules were added beside them, not in front of them.
 - Fix: with R on no river bet is rolled (the Horse checks and the priced rules decide); C adds the math leg where the blocker leg does not hold. R is never on without C.
 - Guard: `HorseOmahaBluffRollIsPriced.law.test.ts` "river option: no river bet is rolled; a river wager the off engine does not make is a priced rule's" and "the river math leg ... only turns a heads-up river check into a priced bluff" (fixture of real roll sites). Bypass: fails for each.
-- Gaps: no law forbids a new rolled bluff site outside the site table (the table lists the sites known on 2026-11-29). Not closed: see the open gaps.
+- Gap (closed 2026-12-01, second change): `server/src/engine/everyOmahaRandomBetDrawIsDeclared.law.test.ts` with `HorseRandomDrawSites.census.json`. Every random draw in `HorseLogic.ts` and `HorseOmaha*.ts` that selects an action (`fastRandom()`, `Math.random()` or the hashed persona dial `v86Hash01(...)` compared with `<`, or a raw roll handed to a bluff table) is listed with its class, keyed by its function, the nearest preceding const/let name and its code text: 57 on 2026-12-01 (13 bluff-roll sites R1 to R7 that call `bluffRollYields`, 3 declared unpriced raise rolls R8ft / R8gen / R8pump, 17 value-class, 8 preflop, 4 multi-board, 2 not pot-limit, 1 hold'em, 1 call, 1 think-time, 7 unattributed). A new selecting draw fails until it is classified; a bluff-roll site must name a site of `OMAHA_BLUFF_ROLL_SITES` whose yield call exists; a removed or changed roll must leave the census. The classes come from worker RANDOM's audit (`l12-random/out/aud-table.md`). Still open: the 3 R8 raise rolls and the 7 unattributed rolls (V54 bluff probability, V53 river bluff, the generic c-bet / semi-bluff / heads-up pure-bluff rolls, the V8 check-raise bluff and the V28 river bluff-raise) are declared, not priced.
 
 ## Hold'em
 
@@ -296,9 +296,10 @@ Revert tests: the #12345 unit fix reverted fails "an average person's record lea
 ### P2. A JSON table missing from server/tsconfig.emit.json (caught by CI in PR #12454)
 
 - Symptom: CI "Compile the engine and contain a real build OOM" failed: `HorseOmahaV38PeopleFoldTables.json`, imported by `HorseOmahaV38PeopleFold.ts`, was not a files root of `server/tsconfig.emit.json`.
-- Why: the emitter is noResolve, so it emits only the files it lists. The lane precheck compiles `tsconfig.emit.json` with --noEmit, which passes under noResolve, and vitest resolves the JSON from source: every local check was green.
-- Guard before: `tests/operations/engine-build-resource-proof.test.py` (`test_no_resolve_emitter_selects_actual_imported_runtime_json`), hosted CI only.
-- Gap (closed in this change): `server/src/engine/everyRuntimeJsonImportIsAnEmitRoot.law.test.ts`, the same census in the server vitest suite, so an agent running the engine laws catches it before a push.
+- Why: the emitter is noResolve, so it emits only the files it lists. The lane precheck compiles `tsconfig.emit.json` with --noEmit, which passes under noResolve, and vitest resolves the JSON from source.
+- Guard: `server/src/engine/aRuntimeSourceImportsOnlyEmittedJson.law.test.ts` (since #11526, 2026-11-20) is exactly this condition in the server suite, and `tests/operations/engine-build-resource-proof.test.py` checks it in hosted CI. The first change of this record added a second law for it (`everyRuntimeJsonImportIsAnEmitRoot`, #12460) without seeing the first; the second change retires that duplicate.
+- Why the existing law did not stop it before the push: it reads files, so the pre-push hook's related-test selection does not pick it for a changed source file, and the lane precheck's gate list did not name it. Fix: the lane precheck runs it (2026-12-01).
+- Gaps: none in the repository; a lane precheck that omits it repeats the miss.
 
 ### P3. 530 lane scratch files committed into a PR (PR #12430)
 
@@ -317,35 +318,75 @@ Revert tests: the #12345 unit fix reverted fails "an average person's record lea
 
 - Symptom: a lane replay re-decided with an engine imported by absolute path from another lane's worktree; its audited rows read 0 fixed / 0 newly wrong.
 - Why: the script lived outside the repository and named its import by absolute path, so it ran without an error against code that was not under test.
-- Gap (closed for repository code): `tests/repo-code-imports-only-inside-the-repository.law.test.ts`: no tracked file under server/src, server/scripts or scripts/ imports by an absolute path, a file: URL or a relative path that leaves the checkout.
-- Gap (not closable here): scripts kept in lane folders are not in the repository. The lane rule stands: run every replay from inside the worktree under test, and commit a replay tool once it is used for a grade.
+- Gap (closed for repository code): `tests/repo-code-imports-only-inside-the-repository.law.test.ts`: no tracked file under server/src, server/scripts or scripts/ imports by an absolute path, a file: URL or a relative path that leaves the checkout; since the second change also no grade, replay, audit or league file imports from a path built from a variable (the lane replay imported `${WT}/server/src/...`, the checkout named in an environment variable).
+- Gap (not closable here): scripts kept in lane folders are not in the repository. The lane rule stands: run every replay from inside the worktree under test, and commit a replay tool once it is used for a grade (the memory-on replay was committed in the second change, see P6).
 
 ### P6. A grading replay built opponent records from shown hands only, with opponent memory OFF (lead-10 "replay flaw")
 
 - Symptom: the PLO flop c-bet over-fold (+2.69 / +2.30 bb per bet), E's double count and E's re-raised key were invisible with memory off; memory-off grades passed options that over-called with memory on.
 - Why: the production engine learns every opponent's public actions (HorseMind, the bet-read learner); a replay that builds records from shown hands, or none, does not reproduce production.
 - Guard: the lane grading law (lead-10): every grade includes a memory-ON real-node replay with the production-shaped learner.
-- Gap (not closed): the production-shaped replay (`l10-plx/replayD.mts`) is lane tooling, not in the repository, so no repository test can require it. Closing it means committing that replay as a server script with a law that its learner is the production learner.
+- Gap (closed 2026-12-01, second change): the replay is in the repository. `server/src/benchmark/MemoryOnRealNodeReplay.ts` (from `l10-plx/src/replayD.mts`) holds the as-of opponent history, the bet-read learner fed as production feeds it (`productionBetReadHandOf`: every hand; the showdown list built from the players who never folded, a live player not shown listed as mucked) and the replay of a job per arm; `memoryModeOf` refuses a run without both memories unless memory-off is asked for by name, and every output's first line names the mode (`meta.memory`, `meta.betRead`). CLI: `server/scripts/horse-memory-replay.ts` (run from server/ in the checkout under test). Guard: `server/src/benchmark/MemoryOnRealNodeReplay.test.ts`: a give-up with no card shown is learned (a shown-only feed drops it), a live player who did not show is listed as mucked, a day is learned only two days after it, a run without memory is refused unless asked by name, a memory-on run stamps its mode and learns up to each decision, and a decision without its recorded time is refused rather than replayed without memory. The lane precheck runs it.
+- Still open: a grade written from a lane script can still choose memory off; the rule that a grade cites a `meta.memory: on` replay line is the lane grading law, not a repository law.
 
 ### P7. Unit mismatch and double counting (E and the river pot type)
 
-- Covered per option above (#12345, #12347, #12428), each pinned by a law that fails on revert. The repository-wide form ("a people-cell read uses the same unit and key as the record compared with it") is not a law: the comparison is made inside each prior module with its own key type. Not closed: see below.
+- Covered per option above (#12345, #12347, #12428), each pinned by a law that fails on revert.
+- Why one repository-wide law cannot be written today (checked 2026-12-01 on f055146634b8): no function sees both keys. The bettor's record is built in `HorseOmahaBetRead` (`omahaBetReadOwnCellOf`: user, variant, street, size bucket, line, hidden flag, speed) and read in `HorseLogic.ts`, which hands the prior modules only a count pair (`record: { shown, value }`). The people side is built by other functions with other key types (`omahaPeopleNonTop20` and `omahaPeopleRiverRegionCell`: street, size, raise, multiway, hidden; `omahaRiverPotCell`: pot type; the turn line cells: flop line). `omahaPeoplePriorRecordRatio` divides by whatever `pNT` its caller passes. A law of the form "built by the same key function" needs both sides to be values of one key type made by one builder and carried with the record, which is a change to decision code (the record type and every caller); this lane changes no decision code. What pins it now: per option, a test that an average person's record (his rate equal to people's in the record's own unit) leaves the cell where it is (`anOmahaRiverBetPriorIsPotTypeSplit.law.test.ts`), and that a correction does not double count (`anOmahaHiddenBetsArePricedAsGiveUps.law.test.ts`). The refactor that would make the law expressible: a `PeopleCellKey` type built once from the public node and carried with the record, and `omahaPeoplePriorRecordRatio` taking the key instead of `pNT`.
+
+### P8. Switch writes through wrappers that bypassed the evidence preflight and the records step
+
+- Symptom: 34 switch writes after audit #211 left `docs/horse-option-switch-state.json` at audit #210 (2026-11-27T19:22Z) while production reached #244: 10 authority-doc State tokens were wrong (for example `omahaAcesReraiseWhenCommitted` OFF against LIVE ON #243), 7 live-ON docs had no State token, and five options were live ON while their cited authority file said "Evidence NOT MET" (WIRING, `l12-wiring/BUILD.md`, 09:50Z and 09:58Z Dec 1).
+- Why: lane wrappers called the database function `fn_ca_horse_option_switch_set` directly. The switch tool's evidence preflight (AUTHORITY_EVIDENCE_NOT_MET) and its records step live in `scripts/ops/horse-option-switch.mjs`, so a direct call skipped both; the law that compares authority docs with the live switch passed only because the snapshot it read was itself stale.
+- Fix: PR #12461 (docs: the snapshot rebuilt at audit #244 with the tool's own pure functions, the State tokens corrected, the five live options' evidence recorded) and the gate PR #12463 (branch `agent/plo-lead12-01BNteGY/wiring-gate`, migration 20261201101524: the database refuses an `on` write whose authority file it has not read as "Evidence MET", and an executed `set` always runs the records step).
+- Guard: the database check of #12463 (it cannot be bypassed by a wrapper, because the wrapper calls the same function) and the tool tests of #12463 (`tests/unit` horseOptionSwitchCli and horseOptionSwitchRecordsPr).
+- Gap: the records step still writes a PR; a snapshot can lag production between a write and that PR's merge. Owned by WIRING.
+
+### P9. Pair dependencies lived only in declarations
+
+- Symptom: four options were graded only with other options on, and their declarations said "never ON alone", but the engine and the switch allowed each alone: B `omahaTurnFacingBetPriorIsLineSplit` acted heads-up without A (its heads-up bars failed alone), R `omahaRiverBluffRollIsPriced` could act without C (R alone failed its cards), E needed B as well as A, and the aces fold twin needed the call twin.
+- Why: a dependency between options was a sentence in an off-repo declaration and an authority file, not a condition in code; nothing read it.
+- Fix: WIRING's pairs change (branch `agent/plo-lead12-01BNteGY/wiring`, commit b1e1bb77, lead-12 ruling 2026-12-01): in the engine B needs A, E needs A and B, R needs C, the aces fold twin needs the call twin; the shadow stage passes each child's parents as companions; the switch tool refuses PAIRED_PARENT_NOT_READY and PAIRED_CHILD_STILL_UP. Flag-off with production's rows: 0 differences in 28,000.
+- Guard: the tests of that change (owned by WIRING).
+- Gap: a new pair is safe only if its dependency is written into that table; a declaration alone still enforces nothing.
+
+### P10. The rollback reader's stale state list and name-pattern over-match
+
+- Symptom: the 1 AM rollback read (READ-0101CT) reported 27 "acted receipts while SHADOW" for the aces option; the lead ordered a hand-by-hand check; the double count of changed shadow counters read 51 instead of 30.
+- Why (VAL2, `l12-val2/BUILD.md`): the reader matched receipts by a hand-written regex per option, and the aces regex also matched the base-engine receipt `omaha_reraise_by_position_aces_committed` (a pre-existing V94 rule); its changed-counter regex matched both `_changed` and `_changed_person`; it read switch states only for a hard-coded option list, with `updated_at` as the only transition (no history, no worker pickup lag).
+- Fix (lane script `l12-val/rollback-read.mjs` with `state-attrib.mjs`): states and transitions from the switch audit, the pickup span from the workers' `option_switch_<opt>_<state>_seen` rows, acted names from `scripts/ops/horse-option-acted-receipts.json` (the ledger derivation), exact counter names with the person counters as subsets, and a self-check header.
+- Guard: the reader is lane tooling; its acted names come from the table guarded by `server/src/engine/everyShadowOptionKnowsItsActedReceipts.law.test.ts`.
+- Gap: the reader is not in the repository, so no repository test pins it. Committing it as an ops script with a fixture test is the closing step.
+
+### P11. The audited-replay base arm lacked #12116, so its changes were charged to another option
+
+- Symptom: the repository replay rows of `omahaRiverBetPriorReadsHisFrequency` read "fixed 0 / newly wrong 1" on both sets, and the option was kept ON as Evidence NOT MET.
+- Why (REGRADE, `l12-regrade/BUILD.md`): in the lane replay the base arm `off` was the OLD switch rows without `omahaFacingBetPriorIsPeopleMeasured` (#12116), and the scored arm added #12116 and the option together. The one newly wrong decision was #12116's change (receipt `omaha_people_prior_priced`); the option itself changed 0 audited decisions (arm with the option against arm with #12116 only: identical on every node of both sets, 869 and 2,697 decisions).
+- Fix: re-graded as served (base = the live rows, which carry #12116) and the authority doc corrected on WIRING's docs branch.
+- Guard: `server/scripts/audited-node-option-replay.ts` and the scorer declare each arm's option set (the README's replay rule); the scorer cannot tell whether the base arm is the serving set.
+- Gap (open): no check compares a replay's base arm with the switch rows that were live at the time. Closing step: the replay reads the live switch snapshot as its base by default, and the row records the snapshot's audit id.
 
 ## Gaps Closed In This Change
 
 1. `anOmahaPeoplePriorCountsHiddenBets.law.test.ts`: the option at the engine decision on real turn nodes (fold to call only; re-raised pots unchanged).
 2. `anOmahaMultiwayRiverBluffIsPriced.law.test.ts`: the three-way river bluff at the engine decision on real three-way river nodes.
 3. `anOmahaAcesFoldReraisesWhenCommitted.law.test.ts`: the fold twin at the engine decision on pinned engine folds (the census no longer stands alone with nothing reached).
-4. `server/src/engine/everyRuntimeJsonImportIsAnEmitRoot.law.test.ts`: the emit census in the server suite.
+4. (retired in the second change as a duplicate of `server/src/engine/aRuntimeSourceImportsOnlyEmittedJson.law.test.ts`, which the lane precheck now runs).
 5. `tests/no-lane-scratch-is-tracked.law.test.ts` and `.gitignore`: lane scratch cannot be tracked.
 6. `tests/repo-code-imports-only-inside-the-repository.law.test.ts`: repository code imports only from its own checkout.
 7. `tests/the-root-cause-record-names-live-guards.law.test.ts`: this file keeps the method, names only test files that exist, and keeps a section for every option it lists.
+8. Second change (2026-12-01): `server/src/benchmark/MemoryOnRealNodeReplay.test.ts` with the committed memory-on replay (P6); `server/src/engine/everyOmahaRandomBetDrawIsDeclared.law.test.ts` (rolled bluff sites); the imports law refuses a variable path in grade and replay tooling (P5); the lane precheck runs the new laws and compiles at 8 GB.
 
 ## Gaps Still Open
 
-1. P6: no repository test runs a memory-on, production-shaped replay; the replay lives in lane folders.
+1. P6: a grade may still choose memory off in a lane script; requiring a `meta.memory: on` line in a grade is the lane grading law.
 2. P5 for lane scripts: scripts outside the repository are not covered by any law.
-3. P7 repository-wide: the "same unit and key" rule is pinned per option, not by one law over every prior module.
-4. Rolled bluff sites: no law forbids a new unpriced bluff roll outside the site table of `HorseOmahaBluffRollIsPriced.ts`.
+3. P7 repository-wide: not expressible without a decision-code refactor (P7 above says exactly why and what refactor would make it a law).
+4. Rolled bluff sites: the 3 R8 raise rolls and 7 unattributed rolls are declared in the census, not priced.
 5. omahaLimpReraiseVsIsoRaiser: no audited real node exists to pin; the real-node replay was vacuous.
-6. The lane precheck (`plo-lead7-01TLQer8/lead7-precheck.sh`, outside the repository) does not yet run the new server laws; the lead decides whether to add them to its gate law list.
+6. P8: a snapshot can lag production between a write and its records PR (WIRING).
+7. P9: a new pair is enforced only once it is written into the pairs table (WIRING).
+8. P10: the rollback reader is lane tooling with no repository test.
+9. P11: no check that a replay's base arm is the serving switch set.
+
+The lane precheck (`plo-lead7-01TLQer8/lead7-precheck.sh`, outside the repository; no repository equivalent exists) was changed on 2026-12-01: tsc runs at `NODE_OPTIONS=--max-old-space-size=8192`, the gate laws include `aRuntimeSourceImportsOnlyEmittedJson`, `everyOmahaRandomBetDrawIsDeclared` and `MemoryOnRealNodeReplay` (each only where present in the tree), and a new step runs the repository hardening laws (lane scratch, imports, this record, tests-are-portable).

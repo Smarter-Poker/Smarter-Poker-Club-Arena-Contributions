@@ -1,0 +1,3 @@
+# server/src/engine/everyOmahaRandomBetDrawIsDeclared.law.test.ts
+
+Every random draw in HorseLogic.ts and HorseOmaha\*.ts that selects an action (fastRandom(), Math.random() or the hashed persona dial v86Hash01(...) compared with `<`, or a raw roll handed to a bluff table) is listed in HorseRandomDrawSites.census.json with its class (bluff-roll site of OMAHA_BLUFF_ROLL_SITES whose yield call exists, declared unpriced raise roll R8, value-class, preflop, multi-board, not pot-limit, hold'em, call, think-time, unattributed with its reason); a new selecting draw fails until classified and a removed one must leave the census, so no unpriced bet or raise roll enters the Horse decision unseen.
