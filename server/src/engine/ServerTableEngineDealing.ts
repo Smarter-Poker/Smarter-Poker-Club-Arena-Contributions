@@ -6892,6 +6892,13 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
           : { status: 'declined' as const };
       // An unreadable response may follow a committed transfer. Preserve the seat.
       if (funding.status === 'unknown') return;
+      // A rebuy already pending on the ledger delivers through the sweep; the
+      // seat is kept (2026-11-30, one rebuy per bust).
+      if (funding.status === 'pending') {
+        this.requestPendingAddOnSweep();
+        this.bustRecoveryLastAttempt.delete(horse.user_id);
+        continue;
+      }
       if (funding.status === 'funded') {
         horse.stack = funding.stack;
         this.noteBustRecoverySeatChange();

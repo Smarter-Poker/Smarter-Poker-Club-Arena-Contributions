@@ -22,6 +22,11 @@ import { isMaintenanceFrozen } from '../../maintenance/freezeState.js';
 
 export type HorseRebuyResult =
   | { status: 'funded'; stack: number }
+  /* A HORSE IS NEVER FUNDED OVER A PENDING REBUY (2026-11-30). The seat already
+     has an unresolved table_pending_addons row, exactly as a human's browser
+     rebuy leaves one: nothing moved here, the pending row is the chips, and
+     the ledger sweep delivers it. Never a reason to stand the horse up. */
+  | { status: 'pending' }
   | { status: 'declined' }
   | { status: 'unknown' };
 
@@ -99,6 +104,9 @@ export async function autoRebuyHorse(
         isMaintenanceFrozen()
       ) {
         return { status: 'unknown' };
+      }
+      if (!error && data?.success === false && data.error === 'rebuy_already_pending') {
+        return { status: 'pending' };
       }
       if (
         !error &&

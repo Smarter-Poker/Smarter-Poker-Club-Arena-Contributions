@@ -4332,6 +4332,13 @@ export abstract class ServerTableEngineSettlement extends ServerTableEngineDeali
           if (!this.lifecycleCanMutate()) return;
           // An unreadable response may follow a committed transfer. Preserve the seat.
           if (funding.status === 'unknown') return;
+          // A rebuy already pending on the ledger is this bust's rebuy: keep the
+          // seat and let the sweep deliver it (2026-11-30, one rebuy per bust).
+          if (funding.status === 'pending') {
+            horsesReloadedThisHand.add(horse.user_id);
+            this.requestPendingAddOnSweep();
+            continue;
+          }
           if (funding.status === 'funded') {
             horse.stack = funding.stack;
             horsesReloadedThisHand.add(horse.user_id);
