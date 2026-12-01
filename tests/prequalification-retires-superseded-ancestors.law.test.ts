@@ -111,7 +111,7 @@ describe('8-shard lockstep expansion across prequalification, PR CI, and reader'
   it('wires the final passing prequalification gate job with least-privilege actions:write and fail-safe execution', () => {
     const wf = parse(read('.github/workflows/engine-release-prequalification.yml'));
     expect(wf.permissions).toEqual({ contents: 'read' });
-    expect(wf.jobs.prestage.permissions).toBeUndefined();
+    expect(wf.jobs.prestage.permissions).toEqual({ contents: 'read', packages: 'write' });
 
     const gate = wf.jobs.prequalification;
     expect(gate, 'prequalification job missing').toBeTruthy();

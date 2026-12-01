@@ -18,6 +18,7 @@ WORKFLOW = "engine-release-prequalification.yml"
 PATH = ".github/workflows/" + WORKFLOW
 SHA = r"[0-9a-f]{40}"
 IMAGE = r"sha256:[0-9a-f]{64}"
+GHCR_IMAGE_REF = r"ghcr\.io/smarter-software-piq/club-arena-engine@(sha256:[0-9a-f]{64})"
 CONTROL_INPUTS = [
     ".github/workflows/engine-release-prequalification.yml",
     ".github/workflows/stage-engine-release.yml",
@@ -388,9 +389,20 @@ def read(args):
     require(newest and newest[0]["id"] == rid and newest[0]["run_attempt"] == attempt
             and newest[0]["status"] == "completed" and newest[0]["conclusion"] == "success",
             f"qualification superseded during verification (run {rid})")
-    return dict(schema=1, targetSha=target, controlSha=control, qualificationRunId=rid,
-                attempt=attempt, completedAt=completed.isoformat(), imageId=match[1],
-                rollbackImageId=match[2], serverTree=match[3])
+    result = dict(schema=1, targetSha=target, controlSha=control, qualificationRunId=rid,
+                  attempt=attempt, completedAt=completed.isoformat(), imageId=match[1],
+                  rollbackImageId=match[2], serverTree=match[3])
+    ghcr_markers = [
+        s["name"]
+        for s in stage["steps"]
+        if s["conclusion"] == "success" and s["name"].startswith("Published GHCR image ")
+    ]
+    if len(ghcr_markers) == 1:
+        ghcr_match = re.fullmatch(fr"Published GHCR image ({GHCR_IMAGE_REF})", ghcr_markers[0])
+        if ghcr_match:
+            result["ghcrImageRef"] = ghcr_match[1]
+            result["ghcrImageDigest"] = ghcr_match[2]
+    return result
 
 
 if __name__ == "__main__":

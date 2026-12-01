@@ -75,6 +75,9 @@ jobs:
     runs-on: ubuntu-24.04
     environment: ci-main
     timeout-minutes: 85
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -162,6 +165,72 @@ jobs:
           with open(sys.argv[2], 'a') as output:
               output.write(data)
           PYTHON
+      - name: Publish immutable candidate image to GHCR
+        id: ghcr_publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_ID: ${{ steps.stage.outputs.image }}
+          ROLLBACK_IMAGE_ID: ${{ steps.stage.outputs.rollback }}
+          SERVER_TREE: ${{ steps.stage.outputs.tree }}
+        run: |
+          set -uo pipefail
+          ghcr_repo="ghcr.io/smarter-software-piq/club-arena-engine"
+          ghcr_tag="${ghcr_repo}:sha-${GITHUB_SHA}"
+          ghcr_image_ref=""
+          ghcr_image_digest=""
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          if [ -z "${GITHUB_TOKEN:-}" ] || [ -z "${GITHUB_ACTOR:-}" ]; then
+            echo "::warning::GHCR prestage publish skipped: missing GITHUB_TOKEN or GITHUB_ACTOR; failing open"
+          elif printf '%s\n' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null 2>&1; then
+            if docker tag "club-arena-engine:$GITHUB_SHA" "$ghcr_tag" && docker push "$ghcr_tag"; then
+              raw_ref="$(docker inspect --format='{{index .RepoDigests 0}}' "$ghcr_tag" 2>/dev/null || true)"
+              if [[ "$raw_ref" =~ ^ghcr\.io/smarter-software-piq/club-arena-engine@sha256:[0-9a-f]{64}$ ]]; then
+                ghcr_image_ref="$raw_ref"
+                ghcr_image_digest="${raw_ref#*@}"
+                echo "Published immutable GHCR candidate image: $ghcr_image_ref"
+              else
+                echo "::warning::GHCR prestage publish returned unexpected RepoDigest '${raw_ref}'; failing open"
+              fi
+            else
+              echo "::warning::GHCR prestage publish failed during docker tag/push for ${ghcr_tag}; failing open"
+            fi
+          else
+            echo "::warning::GHCR prestage publish failed during docker login ghcr.io; failing open"
+          fi
+          mkdir -p "$RUNNER_TEMP/prestage-evidence"
+          GHCR_IMAGE_REF="$ghcr_image_ref" GHCR_IMAGE_DIGEST="$ghcr_image_digest" \
+            python3 -B - "$RUNNER_TEMP/prestage-evidence/prestage.json" <<'PY' || echo "::warning::Failed to write prestage.json; failing open"
+          import json, os, pathlib, sys
+          payload = {
+              "schema": 1,
+              "sha": os.environ["GITHUB_SHA"],
+              "targetSha": os.environ["GITHUB_SHA"],
+              "package": "club-arena-engine",
+              "imageId": os.environ.get("IMAGE_ID", ""),
+              "rollbackImageId": os.environ.get("ROLLBACK_IMAGE_ID", ""),
+              "serverTree": os.environ.get("SERVER_TREE", ""),
+              "ghcrImageRef": os.environ.get("GHCR_IMAGE_REF", ""),
+              "ghcrImageDigest": os.environ.get("GHCR_IMAGE_DIGEST", ""),
+              "prestagedImageRef": os.environ.get("GHCR_IMAGE_REF", ""),
+          }
+          pathlib.Path(sys.argv[1]).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          PY
+          {
+            echo "ghcr_image_ref=$ghcr_image_ref"
+            echo "ghcr_image_digest=$ghcr_image_digest"
+          } >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Upload prestage evidence artifact
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: prestaged-image-${{ github.sha }}
+          path: ${{ runner.temp }}/prestage-evidence/prestage.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Published GHCR image ${{ steps.ghcr_publish.outputs.ghcr_image_ref }}
+        if: steps.ghcr_publish.outputs.ghcr_image_ref != ''
+        run: 'true'
       - name: Prepared image ${{ steps.stage.outputs.image }} rollback ${{ steps.stage.outputs.rollback }} tree ${{ steps.stage.outputs.tree }}
         run: 'true'
 

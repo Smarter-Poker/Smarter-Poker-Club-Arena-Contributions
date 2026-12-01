@@ -13,6 +13,8 @@ RELEASE_REQUESTS_ROOT="${ENGINE_RELEASE_REQUEST_ROOT:-/var/lib/club-arena/engine
 INODE_RETENTION_MIN_AGE_MINUTES="${ENGINE_INODE_RETENTION_MIN_AGE_MINUTES:-1440}"
 BUILD_LOCK="${ENGINE_BUILD_LOCK_FILE:-/var/lock/club-arena-engine-build.lock}"
 IMAGE_REPO="${IMAGE_REPO:-club-arena-engine}"
+PRESTAGE_REPO="${PRESTAGE_REPO:-club-arena-prestage}"
+PRESTAGE_IMAGE_MAX_AGE_SECONDS="${PRESTAGE_IMAGE_MAX_AGE_SECONDS:-86400}"
 CONTAINER="${CONTAINER:-club-arena-engine}"
 MAX_SECONDS="${ENGINE_IMAGE_RETENTION_MAX_SECONDS:-60}"
 
@@ -24,6 +26,8 @@ die() {
 [ "$(id -u)" = 0 ] || die 'must run as root'
 [[ "$MAX_SECONDS" =~ ^[1-9][0-9]*$ ]] && [ "$MAX_SECONDS" -le 300 ] \
   || die 'retention deadline must be between one and 300 seconds'
+[[ "$PRESTAGE_IMAGE_MAX_AGE_SECONDS" =~ ^[1-9][0-9]*$ ]] \
+  || die 'prestage image max age must be a positive integer number of seconds'
 DEADLINE=$(( $(date +%s) + MAX_SECONDS ))
 
 remaining_seconds() {
@@ -107,6 +111,7 @@ container_holder_for() {
 kept_extra=0
 removed=0
 skipped=0
+declare -A protected_ids=()
 refs="$(bounded docker image ls --no-trunc "$IMAGE_REPO" --format '{{.Repository}}:{{.Tag}}\t{{.ID}}')" \
   || die 'could not list engine image tags inside the retention deadline'
 while IFS=$'\t' read -r ref ref_id; do
@@ -125,10 +130,16 @@ while IFS=$'\t' read -r ref ref_id; do
   ref_sha="${ref#"$IMAGE_REPO:"}"
   [[ "$ref_sha" =~ ^[0-9a-f]{40}$ ]] || continue
   if [ "${protected[$ref_sha]:-0}" = 1 ]; then
+    if [[ "$ref_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+      protected_ids["$ref_id"]=1
+    fi
     continue
   fi
   if [ "$kept_extra" -lt 5 ]; then
     protected["$ref_sha"]=1
+    if [[ "$ref_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+      protected_ids["$ref_id"]=1
+    fi
     kept_extra=$((kept_extra + 1))
     continue
   fi
@@ -164,6 +175,61 @@ while IFS= read -r image_id; do
     || die "could not retire unprotected dangling engine image $image_id"
   removed=$((removed + 1))
 done <<< "$dangling_ids"
+
+# Prune stale (>24h default) abandoned transport tags (`club-arena-prestage:*`)
+# that are not referenced by any container, do not share an image ID with any
+# protected (sealed/running/leased/rollback) engine image, and were not created
+# within PRESTAGE_IMAGE_MAX_AGE_SECONDS. Never touches `hvh-reader:*` or any
+# other repository.
+pruned_prestage=0
+preserved_prestage=0
+now_epoch="$(date +%s)"
+prestage_refs="$(bounded docker image ls --no-trunc "$PRESTAGE_REPO" --format '{{.Repository}}:{{.Tag}}\t{{.ID}}')" \
+  || die 'could not list prestage image tags inside the retention deadline'
+while IFS=$'\t' read -r p_ref p_id; do
+  [ -n "$p_ref" ] || continue
+  [[ "$p_ref" == "${PRESTAGE_REPO}:"* ]] || continue
+  p_tag="${p_ref#"$PRESTAGE_REPO:"}"
+  [ -n "$p_tag" ] && [ "$p_tag" != '<none>' ] || continue
+  if holder="$(container_holder_for "$p_ref" "$p_id")"; then
+    echo "[retain-engine-images] skipping referenced prestage tag $p_ref (container $holder)"
+    skipped=$((skipped + 1))
+    preserved_prestage=$((preserved_prestage + 1))
+    continue
+  fi
+  if [[ "$p_id" =~ ^sha256:[0-9a-f]{64}$ ]] && [ "${protected_ids[$p_id]:-0}" = 1 ]; then
+    preserved_prestage=$((preserved_prestage + 1))
+    continue
+  fi
+  p_created="$(bounded docker image inspect -f '{{.Created}}' "$p_ref" 2>/dev/null || true)"
+  p_age="$(python3 -B - "$p_created" "$now_epoch" <<'PY' || echo '-1'
+from datetime import datetime, timezone
+import re, sys
+raw = sys.argv[1].strip()
+now = int(sys.argv[2])
+if not raw:
+    print(-1)
+    raise SystemExit(0)
+m = re.match(r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$', raw)
+if not m:
+    print(-1)
+    raise SystemExit(0)
+frac = (m.group(2) or '')[:6].ljust(6, '0')
+tz = '+00:00' if m.group(3) == 'Z' else m.group(3)
+dt = datetime.fromisoformat(f"{m.group(1)}.{frac}{tz}").astimezone(timezone.utc)
+print(int(now - dt.timestamp()))
+PY
+)"
+  if ! [[ "$p_age" =~ ^[0-9]+$ ]] || [ "$p_age" -le "$PRESTAGE_IMAGE_MAX_AGE_SECONDS" ]; then
+    preserved_prestage=$((preserved_prestage + 1))
+    continue
+  fi
+  bounded docker image rm "$p_ref" >/dev/null \
+    || die "could not retire stale prestage tag $p_ref"
+  pruned_prestage=$((pruned_prestage + 1))
+  removed=$((removed + 1))
+done <<< "$prestage_refs"
+echo "[retain-engine-images] prestage image hygiene: pruned ${pruned_prestage} stale ${PRESTAGE_REPO}:* image(s) (max age ${PRESTAGE_IMAGE_MAX_AGE_SECONDS}s, preserved ${preserved_prestage})"
 
 # Bounded, fail-safe release-owned inode hygiene: prune stale (>24h) unreferenced
 # staging and build-context subdirectories and run a bounded BuildKit cache prune.
