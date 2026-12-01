@@ -65,6 +65,53 @@ export function sitIsLegalForHost(clubId: string, tableHostId: string): boolean 
   return hostForWallet(clubId) === tableHostId;
 }
 
+/**
+ * THE ELIGIBLE POPULATION OF A HOST: ITS HORSES, COUNTED ONE WAY (2026-12-01).
+ *
+ * Every cap of the curve is a share of this number (peakCap, nightCap,
+ * occupancyTargetForHost), and two callers need it: the Stable Hand planner,
+ * which winds a host down to the cap, and the fleet's seeder, which refuses a
+ * new body at the same cap. From 2026-09-04 (#2927) to 2026-12-01 each counted
+ * for itself. The planner counted the HORSES among the members of the host's
+ * wallets; the seeder counted EVERY member, people included. On 2026-12-01
+ * that was 1,000 against 1,177, so overnight the planner held 30 bodies and 39
+ * seats while the seeder seated up to 35 and 45: every seat between the two
+ * was bought by the seeder and stood by the planner 26 to 55 seconds later
+ * (28 to 52 zero-hand sits an hour from 3 AM to 8 AM Chicago, 31 feeder tables
+ * opened and closed in one night).
+ *
+ * The owner's cap is a share of the HORSE population ("5% of the Horse
+ * population"). A person is counted where the curve counts the floor: as a
+ * body on the host (bodiesOnHostFrom, the planner's uniqueLive), never in the
+ * population the share is taken of.
+ *
+ * Pure, so the two callers cannot drift: each hands in the members it has
+ * already read (user id and the clubs that user is an active or approved
+ * member of) and how it knows a Horse. One body is counted once however many
+ * of the host's wallets it holds.
+ */
+export function eligibleHorseBodies(
+  clubsByMember: Iterable<readonly [string, { has(clubId: string): boolean }]>,
+  isHorse: (userId: string) => boolean,
+  wallets: readonly string[]
+): number {
+  let bodies = 0;
+  for (const [userId, clubs] of clubsByMember) {
+    if (!isHorse(userId)) continue;
+    if (wallets.some((w) => clubs.has(w))) bodies++;
+  }
+  return bodies;
+}
+
+/** The same count for a host by id. A host with no wallets has no population. */
+export function eligibleHorseBodiesForHost(
+  hostId: string,
+  clubsByMember: Iterable<readonly [string, { has(clubId: string): boolean }]>,
+  isHorse: (userId: string) => boolean
+): number {
+  return eligibleHorseBodies(clubsByMember, isHorse, WALLETS_FOR_HOST[hostId] ?? []);
+}
+
 /* ------------------------------------------------------------------ */
 /* Deterministic hashing                                               */
 /* ------------------------------------------------------------------ */

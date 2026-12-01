@@ -59,6 +59,7 @@ import {
 } from './StableHandController.js';
 import {
   WALLETS_FOR_HOST,
+  eligibleHorseBodiesForHost,
   controllerEnabled,
   isNightWindow,
   killed as stableHandKilled,
@@ -2789,11 +2790,19 @@ export class HorseFleetManager {
       for (const t of tables) hostOfTable.set(String(t.id), String((t as any).club_id ?? ''));
       const eligibleByHost = new Map<string, number>();
       if (controllerEnabled()) {
-        for (const [hostId, wallets] of Object.entries(WALLETS_FOR_HOST)) {
-          let bodies = 0;
-          for (const clubs of memberships.values()) {
-            if (wallets.some((w) => clubs.has(w))) bodies++;
-          }
+        /* THE SAME HORSES THE PLANNER COUNTS (2026-12-01). The membership map
+           holds every member of the host's wallets, people included; the cap
+           is a share of the HORSE population, and the planner that winds the
+           host down counts Horses only. Counting every member here seated the
+           host to 35 bodies and 45 seats overnight while the planner stood
+           everything above 30 and 39. One pure count, shared with
+           StableHandSnapshot.eligibleBodies (StableHand.eligibleHorseBodies).
+           `horseIdSet` is every Horse profile, read complete this cycle or
+           the cycle did not get here. */
+        for (const hostId of Object.keys(WALLETS_FOR_HOST)) {
+          const bodies = eligibleHorseBodiesForHost(hostId, memberships, (id) =>
+            horseIdSet.has(id)
+          );
           if (bodies > 0) eligibleByHost.set(hostId, bodies);
         }
       }

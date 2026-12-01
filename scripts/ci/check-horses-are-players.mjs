@@ -86,6 +86,11 @@ const PRESUME_ROSTER =
   'humanUserIds (Dan 2026-10-25, "TAG THEM ALL FROM THE START, UNLESS OTHERWISE PROVEN DIFFERENTLY", PLO only) hands the horse brain the roster of seats a person plays, so presumedAggressorRead can read each PERSON as an aggressive raiser until their own hands prove otherwise. It is IDENTIFICATION passed as data to the brain\'s opponent read: no horse is denied, paid, timed or treated differently by it, and it is recorded as the owner exception in CLAUDE.md 10.5. See docs/changelog/2026-10-25-plo-every-person-is-an-aggressive-raiser-until-proven-otherwise.md.';
 
 const REGISTER = {
+  'server/src/services/StableHand.ts': {
+    allowed: 1,
+    kind: 'IDENTIFICATION',
+    why: 'eligibleHorseBodies (2026-12-01) counts the population the curve takes its share of: the owner set the night cap as 5% of the HORSE population (2026-09-04), so the count keeps the members who are Horses and passes over the people. It is the one count the Stable Hand planner and the fleet seeder now share; before it the planner counted Horses (1,000) and the seeder counted every member (1,177), so the seeder seated Horses the planner stood up again within a minute. No horse is seated, stood, paid or timed by this line: it returns a number. A person is still counted as a body on the host (bodiesOnHostFrom, uniqueLive) and is never refused by the cap. See docs/changelog/2026-12-01-the-fleet-and-the-stable-hand-count-the-same-horses.md.',
+  },
   'server/src/engine/HorseHoldemMultiwayOpeningIsPriced.law.test.ts': {
     allowed: 1,
     kind: 'EQUAL OUTCOME',
