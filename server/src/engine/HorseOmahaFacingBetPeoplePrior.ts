@@ -34,6 +34,11 @@
  * Identity never enters: the same arithmetic for every bettor; only the data is people-only.
  */
 import { omahaRiverPotCell, type OmahaRiverPotKey } from './HorseOmahaRiverPotPrior.js';
+import {
+  omahaTurnPotCell,
+  omahaTurnPotRecordReference,
+  type OmahaTurnPotKey,
+} from './HorseOmahaTurnPotPrior.js';
 import { OMAHA_FACING_BET_PEOPLE_PRIOR_DATA } from './HorseOmahaFacingBetPeoplePrior.data.js';
 import { omahaBetSizeBucket } from './HorseOmahaFacingBetEv.js';
 import { omahaEquilibriumAnchor } from './HorseOmahaEquilibriumAnchor.js';
@@ -72,6 +77,11 @@ export interface OmahaPeoplePriorInput {
   /** omahaRiverBetPriorIsPotTypeSplit: the pot type whose river cell (HorseOmahaRiverPotPrior) replaces the pooled
    *  heads-up river cell for a bet (null / absent: today's cell, unchanged) */
   riverPot?: OmahaRiverPotKey | null;
+  /** omahaTurnBetPriorIsPotTypeSplit: a turn BET in a re-raised pot: the pot type's line cell (HorseOmahaTurnPotPrior)
+   *  replaces the pooled cell, heads-up or multiway, and his record (the caller passes the learner cell the key names:
+   *  his barrels when he made the first bet of the flop) is read against people's share in that record's own unit
+   *  (null / absent: unchanged) */
+  turnPot?: OmahaTurnPotKey | null;
   /** omahaHiddenBetsArePricedAsGiveUps (with `hidden`, a turn bet): also return the give-up share (giveUp) */
   giveUps?: boolean;
   /** omahaRiverBetPriorReadsHisFrequency (river bet only): his public heads-up unopened river first-bet record; the
@@ -233,6 +243,12 @@ export function omahaPeoplePriorShare(input: OmahaPeoplePriorInput): OmahaPeople
         )
       : null;
   if (pot) cell = { n: pot.regions.n, share: pot.regions.bottom };
+  // omahaTurnBetPriorIsPotTypeSplit: the re-raised pot's turn cell of this flop line and size
+  const turnPot =
+    input.turnPot && input.street === 'turn' && !input.isRaise
+      ? omahaTurnPotCell(omahaBetSizeBucket(input.potFrac), input.multiway, input.turnPot)
+      : null;
+  if (turnPot && turnPot.n > 0 && turnPot.share !== null) cell = turnPot;
   const prior = omahaPeoplePriorBlend(cell, balanced);
   // river: the blended region weights (core, middle, bottom) before his record
   let base: { core: number; middle: number; bottom: number } | null = null;
@@ -254,13 +270,18 @@ export function omahaPeoplePriorShare(input: OmahaPeoplePriorInput): OmahaPeople
   // people's share in that SAME pot-blind cell; the ratio then moves the pot-type cell (omahaRiverBetPriorIsPotTypeSplit).
   // Reading it against the re-raised cell's own share (larger) made an average person's record cancel the pot split
   // (ratio -> pooled / re-raised = .417 / .551 on a big bet as his record grows; l10-rmem/BUILD.md).
-  const pNT = omahaPeopleNonTop20(
-    input.street,
-    input.potFrac,
-    input.isRaise,
-    input.multiway,
-    input.hidden
-  );
+  // omahaTurnBetPriorIsPotTypeSplit: his record (pot-blind, shown only, the learner's own cell and size bucket) is read
+  // against people's share in that same unit, never against the price's line-blind heads-up cell
+  const pNT =
+    input.turnPot && input.street === 'turn' && !input.isRaise
+      ? omahaTurnPotRecordReference(input.potFrac, input.turnPot.barrel)
+      : omahaPeopleNonTop20(
+          input.street,
+          input.potFrac,
+          input.isRaise,
+          input.multiway,
+          input.hidden
+        );
   const freq =
     input.frequency && input.street === 'river' && !input.isRaise
       ? omahaRiverFrequencyPrior(input.frequency, pNT)

@@ -1524,6 +1524,7 @@ describe('paired options keep their order at the switch (lead-12 ruling 2026-12-
       'omahaAcesFoldReraisesWhenCommitted',
       'omahaHiddenBetsArePricedAsGiveUps',
       'omahaRiverBluffRollIsPriced',
+      'omahaTurnBetPriorIsPotTypeSplit',
       'omahaTurnFacingBetPriorIsLineSplit',
     ]);
   });

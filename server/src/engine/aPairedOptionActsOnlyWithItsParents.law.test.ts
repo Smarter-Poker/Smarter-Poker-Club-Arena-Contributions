@@ -25,6 +25,7 @@ const PAIRS: Record<string, string[]> = {
   ],
   omahaRiverBluffRollIsPriced: ['omahaRiverBluffIsPricedOnPeopleFolds'],
   omahaAcesFoldReraisesWhenCommitted: ['omahaAcesReraiseWhenCommitted'],
+  omahaTurnBetPriorIsPotTypeSplit: ['omahaFacingBetPriorIsPeopleMeasured'],
 };
 
 describe('LAW: a paired option acts only with its parents on', () => {

@@ -1607,6 +1607,12 @@ export interface OmahaFacingBetEvContext {
   /** the marginal rake on the pot, as a fraction (0 when capped or none) */
   rake?: number;
   /**
+   * omahaTurnBetPriorIsPotTypeSplit (re-raised pots only): the paired-turn realization of a non-boat hand is the
+   * measured check-down share after people's called turn bets on a paired turn (HorseOmahaTurnPotPrior), in place of
+   * the constant 0.42. Absent: unchanged.
+   */
+  pairedTurnRealization?: number;
+  /**
    * omahaStrategyInTournaments: the tournament survival premium on this call
    * (HorseOmahaTournamentScope.omahaTournamentIcmPremium), in equity. It is
    * added to the one margin: EV(call) must exceed (margin + premium) x the
@@ -1791,7 +1797,11 @@ export function omahaFacingBetEvVerdict(
     if (boatOuts === 0)
       realization = Math.min(
         realization,
-        continuousSize ? omahaPricedRealizationCap(spot.potFrac, 0.2, 0.6, 0.42) : 0.42
+        Number.isFinite(ctx.pairedTurnRealization)
+          ? Math.max(0, Math.min(1, ctx.pairedTurnRealization as number))
+          : continuousSize
+            ? omahaPricedRealizationCap(spot.potFrac, 0.2, 0.6, 0.42)
+            : 0.42
       );
   }
   // Hand #59749333: on a non-final turn facing a >= 70%-pot barrel from an

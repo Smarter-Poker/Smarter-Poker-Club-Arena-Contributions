@@ -5346,6 +5346,27 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
       omahaHiddenBetsArePricedAsGiveUps: true,
     },
   })),
+  // 2026-12-01 PLO-OWNER lead-12 worker RR-TURN (default OFF, PLO4/PLO5 cash): a re-raised pot's turn bet priced on
+  // people's re-raised-pot turn bets of the bettor's flop line; fold -> call only.
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_turn_bet_prior_is_pot_type_split`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: {
+      omahaFacingBetEv: true,
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaPeoplePriorCountsHiddenBets: true,
+      omahaTurnFacingBetPriorIsLineSplit: true,
+      omahaTurnBetPriorIsPotTypeSplit: true,
+    },
+    b: {
+      omahaFacingBetEv: true,
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaPeoplePriorCountsHiddenBets: true,
+      omahaTurnFacingBetPriorIsLineSplit: true,
+    },
+  })),
   // 2026-11-29 PLO-OWNER lead-11 lane TURN (default OFF, PLO4/PLO5 cash): the heads-up checked-flop turn bettor's own
   // record is his checked-through cell, the line its people cell measures.
   ...(['plo4', 'plo5'] as const).map((variant) => ({

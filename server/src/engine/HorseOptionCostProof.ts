@@ -77,6 +77,9 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
     'engine/anOmahaGiveUpIndifferenceCallIsFast.law.test.ts',
   // the checked-flop turn record (2026-11-29): one flop-pot scan and one record cell read in place of another
   omahaTurnCheckedFlopRecordIsLineCell: 'engine/anOmahaTurnCheckedFlopRecordIsFast.law.test.ts',
+  // the re-raised pot's turn cell (2026-12-01): one preflop scan, one cell and one record read, and one more verdict
+  // count only where the served verdict folds a re-raised pot's turn bet
+  omahaTurnBetPriorIsPotTypeSplit: 'engine/anOmahaTurnPotPriorIsFast.law.test.ts',
   // the people-priced flop facing-bet equity (2026-11-28): one scope check and a scan of the flop actions on the
   // number the priced flop pressure cap has already computed
   omahaFlopFacingBetEquityIsPeoplePriced: 'engine/anOmahaFlopPeoplePricedEquityIsFast.law.test.ts',

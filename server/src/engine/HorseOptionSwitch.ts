@@ -484,6 +484,9 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   // 2026-11-29 PLO-OWNER lead-11 lane TURN: the heads-up checked-flop turn bettor's own record read in the checked-flop
   // line its people cell measures (ships dark)
   'omahaTurnCheckedFlopRecordIsLineCell',
+  // 2026-12-01 PLO-OWNER lead-12 worker RR-TURN: a re-raised pot's turn bet priced on people's re-raised-pot turn bets
+  // of the bettor's flop line, his record in its own unit; fold -> call only (ships dark)
+  'omahaTurnBetPriorIsPotTypeSplit',
   // 2026-11-28 PLO-OWNER lead-10: heads-up single-raised flop facing one bet, the call-or-fold check reads the
   // people-priced equity instead of min(sampler, priced) (ships dark)
   'omahaFlopFacingBetEquityIsPeoplePriced',

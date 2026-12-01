@@ -27,7 +27,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Card } from '../src/types.js';
 import { scoreOmahaHiPartial } from '../src/engine/HorseEval.js';
-import { OMAHA_BET_READ_VALUE_BEATS } from '../src/engine/HorseOmahaBetRead.js';
+import {
+  OMAHA_BET_READ_VALUE_BEATS,
+  omahaBetReadBucketOf,
+} from '../src/engine/HorseOmahaBetRead.js';
 import {
   OMAHA_FLOP_EV_LEAD,
   OMAHA_FLOP_EV_STAB,
@@ -146,6 +149,32 @@ const riverPotOf = (key: string): RiverPotCell => {
   if (!c) riverPotCells.set(key, (c = { n: 0, core: 0, middle: 0, kTop20: 0 }));
   return c;
 };
+/** omahaTurnBetPriorIsPotTypeSplit (PLO-OWNER lead-12 worker RR-TURN 2026-12-01): a person's shown TURN BETS (never a
+ *  raise) by the pot type of the hand and the bettor's flop line (x the flop checked through, b he made a flop wager, c
+ *  another player did), heads-up and multiway, PLO4 and PLO5 pooled: n, k (outside the price's value region, the
+ *  turn cell's unit), kTop20 (the record's not-value unit) and h (hidden bets, reported, never counted: re-raised
+ *  pots keep the shown-only unit, as omahaPeoplePriorCountsHiddenBets rules). Key: hu or mw|size bucket|line|pot type.
+ *  Plus the bettor-record reference: people's shown turn bets, pot-blind, in the record's own unit (the learner's
+ *  size bucket, heads-up and multiway pooled) and its two cells (barrel = he made the first bet of the flop, cells2;
+ *  all = every first turn bet, cells): key ref|record bucket|barrel or all. */
+type TurnPotCell = { n: number; k: number; kTop20: number; h: number };
+const turnPotCells = new Map<string, TurnPotCell>();
+const turnPotOf = (key: string): TurnPotCell => {
+  let c = turnPotCells.get(key);
+  if (!c) turnPotCells.set(key, (c = { n: 0, k: 0, kTop20: 0, h: 0 }));
+  return c;
+};
+/** omahaTurnBetPriorIsPotTypeSplit: the river after a person's heads-up turn BET (not a raise, not all-in) that was
+ *  called, on a PAIRED turn board: n such turn bets that reached a river decision of the bettor, k those where the
+ *  bettor made no river wager (the river checked, or he only called / folded). Public actions only. It measures the
+ *  check-down share the verdict's paired-turn realization stands for (HorseOmahaFacingBetEv, hand #59725321: a
+ *  non-boat hand "realizes equity only on river check-downs"). Key paired|pot type (and paired|all). */
+const turnPairedRiver = new Map<string, { n: number; k: number }>();
+const turnPairedRiverOf = (key: string): { n: number; k: number } => {
+  let c = turnPairedRiver.get(key);
+  if (!c) turnPairedRiver.set(key, (c = { n: 0, k: 0 }));
+  return c;
+};
 const callerSum = { turn: { n: 0, s: 0 }, river: { n: 0, s: 0 } };
 /** FLOP (omahaFlopPressureCapIsPriced): of a person's shown flop bets or raises, the share outside the flop
  *  verdict's value region for that bet (the strongest OMAHA_FLOP_EV_VALUE_SHARE x line of holdings on the flop: a
@@ -224,6 +253,8 @@ for (const f of files) {
       split: SplitCell;
     }[] = [];
     let preRaises = 0;
+    let flopFirstBettor: number | null = null;
+    let flopFirstIsRaise = false;
     const pending: {
       seat: number;
       street: 'turn' | 'river';
@@ -233,9 +264,19 @@ for (const f of files) {
       nt: Cell;
       split: SplitCell | null;
       riverPot: RiverPotCell | null;
+      turnPot: TurnPotCell[];
     }[] = [];
     const calls: { seat: number; street: 'turn' | 'river' }[] = [];
     let ok = true;
+    // omahaTurnBetPriorIsPotTypeSplit: the person's heads-up turn bet whose river is measured (paired turn board)
+    let tpr: {
+      seat: number;
+      pot: string;
+      called: boolean;
+      allIn: boolean;
+      barrel: boolean;
+      river: boolean;
+    } | null = null;
     for (const a of h.actions ?? []) {
       if (a.stage !== st && ['preflop', 'flop', 'turn', 'river'].includes(a.stage)) {
         st = a.stage;
@@ -304,13 +345,59 @@ for (const f of files) {
                     `${bucket}|${preRaises === 0 ? 'limped' : preRaises === 1 ? 'single' : 'reraised'}`
                   )
                 : null,
+            turnPot:
+              street === 'turn' && !isRaise
+                ? [
+                    turnPotOf(
+                      `${active > 2 ? 'mw' : 'hu'}|${bucket}|${
+                        aggrOn.flop.has(a.seat) ? 'b' : flopWagers > 0 ? 'c' : 'x'
+                      }|${preRaises === 0 ? 'limped' : preRaises === 1 ? 'single' : 'reraised'}`
+                    ),
+                    // the record's own unit: HorseOmahaBetRead's bucket, heads-up and multiway pooled
+                    turnPotOf(`ref|${omahaBetReadBucketOf(frac)}|all`),
+                    ...(flopFirstBettor === a.seat && !flopFirstIsRaise
+                      ? [turnPotOf(`ref|${omahaBetReadBucketOf(frac)}|barrel`)]
+                      : []),
+                  ]
+                : [],
           });
+        }
+      }
+      if (st === 'turn' && tpr === null && act === 'bet' && cur === 0 && person && active === 2) {
+        tpr = {
+          seat: a.seat,
+          pot: preRaises === 0 ? 'limped' : preRaises === 1 ? 'single' : 'reraised',
+          called: false,
+          allIn: a.action === 'all_in',
+          barrel: false,
+          river: false,
+        };
+      } else if (tpr && st === 'turn' && a.seat !== tpr.seat) {
+        if (act === 'call') tpr.called = true;
+        else if (act === 'raise') {
+          // void: not a called bet
+          tpr.called = false;
+          tpr.allIn = true;
+        }
+      } else if (tpr && st === 'river') {
+        if (a.seat === tpr.seat) {
+          tpr.river = true;
+          if (act === 'bet' || act === 'raise') tpr.barrel = true;
         }
       }
       if (st === 'preflop' && (act === 'bet' || act === 'raise') && to > preLevel + 1e-9) {
         preRaises++;
         preLevel = to;
         preAggressor = a.seat;
+      }
+      if (
+        st === 'flop' &&
+        flopFirstBettor === null &&
+        (a.action === 'bet' || a.action === 'raise' || a.action === 'all_in') &&
+        amt > 0
+      ) {
+        flopFirstBettor = a.seat;
+        flopFirstIsRaise = a.action === 'raise';
       }
       if (st === 'flop') {
         if (act === 'check' && a.seat === preAggressor && flopWagers === 0) aggressorChecked = true;
@@ -357,6 +444,15 @@ for (const f of files) {
       if (!Number.isFinite(pot)) ok = false;
     }
     if (!ok || board.length < 5) continue;
+    if (tpr && tpr.called && !tpr.allIn && tpr.river) {
+      const turnBoard = board.slice(0, 4);
+      if (new Set(turnBoard.map((c) => c.rank)).size < 4)
+        for (const key of [`paired|${tpr.pot}`, 'paired|all']) {
+          const c = turnPairedRiverOf(key);
+          c.n++;
+          if (!tpr.barrel) c.k++;
+        }
+    }
     // hidden: not shown, and a voluntary give-up (checked, then folded to a bet) or a muck at the showdown (he never
     // folded and two or more players reached it; the river's wager-maker is always shown, so a muck is a showdown he
     // did not lead). A fold facing a raise of his own wager is not counted.
@@ -372,6 +468,8 @@ for (const f of files) {
       (giveUp.has(seat) || (!folded.has(seat) && liveAtEnd >= 2));
     for (const b of pendingFlop) if (!shownBy(b.seat) && hiddenOf(b.seat)) b.split.h++;
     for (const b of pending) if (b.split && !shownBy(b.seat) && hiddenOf(b.seat)) b.split.h++;
+    for (const b of pending)
+      if (!shownBy(b.seat) && hiddenOf(b.seat)) for (const c of b.turnPot) c.h++;
     let any = false;
     const bs = new Map<string, number>();
     const strength = (seat: number, street: 'turn' | 'river'): number | null => {
@@ -427,6 +525,11 @@ for (const f of files) {
         b.reg.n++;
         if (s <= b.V) b.reg.core++;
         else if (s <= 1 - OMAHA_EV_BLUFF_POOL) b.reg.middle++;
+      }
+      for (const c of b.turnPot) {
+        c.n++;
+        if (s > b.V) c.k++;
+        if (s > OMAHA_PEOPLE_RECORD_VALUE_BEAT_SHARE) c.kTop20++;
       }
       if (b.riverPot) {
         b.riverPot.n++;
@@ -628,5 +731,63 @@ export const OMAHA_RIVER_POT_PRIOR_DATA: Readonly<
     }
   >
 > = ${JSON.stringify(riverPotOut, null, 2)};
+`
+);
+
+// omahaTurnBetPriorIsPotTypeSplit: the turn bet cells by pot type and flop line, and the record references, in their
+// own generated file (shown-only shares; hidden bets reported, not counted). The 'all' line of a pot type pools x, b, c.
+for (const [key, c] of [...turnPotCells.entries()]) {
+  if (key.startsWith('ref|')) continue;
+  const parts = key.split('|');
+  parts[2] = 'all';
+  const all = turnPotOf(parts.join('|'));
+  all.n += c.n;
+  all.k += c.k;
+  all.kTop20 += c.kTop20;
+  all.h += c.h;
+}
+const turnPotOut = Object.fromEntries(
+  [...turnPotCells.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([key, c]) => [
+      key,
+      {
+        n: c.n,
+        hidden: c.h,
+        share: c.n > 0 ? r3(c.k / c.n) : null,
+        nonTop20: c.n > 0 ? r3(c.kTop20 / c.n) : null,
+      },
+    ])
+);
+writeFileSync(
+  out.replace(/[^/]*$/, 'HorseOmahaTurnPotPrior.data.ts'),
+  `/**
+ * GENERATED by server/scripts/omaha-facing-bet-people-prior-fit.ts (the same people-only export and filters as
+ * HorseOmahaFacingBetPeoplePrior.data.ts). Do not edit by hand: re-run the fit. Read by HorseOmahaTurnPotPrior.ts
+ * (omahaTurnBetPriorIsPotTypeSplit). A person's shown TURN BETS (never a raise), PLO4 and PLO5 pooled. Key
+ * hu or mw|size bucket|line|pot type: line x (the flop checked through), b (he made a flop wager), c (another player
+ * did), all (x, b and c pooled); pot type limped / single / reraised (preflop raises 0 / 1 / 2+). Key
+ * ref|record bucket (small / mid / big, HorseOmahaBetRead.omahaBetReadBucketOf)|barrel or all: pot-blind references in
+ * the bettor record's own cells, heads-up and multiway pooled as the record pools them (barrel: he made the first bet
+ * of the flop, the learner's cells2; all: every first turn bet, its cells). n shown bets; hidden: bets never shown although not won
+ * uncontested (reported, NOT counted); share: outside the price's value region; nonTop20: the record's not-value unit.
+ */
+export const OMAHA_TURN_POT_PRIOR_DATA: Readonly<
+  Record<string, { n: number; hidden: number; share: number | null; nonTop20: number | null }>
+> = ${JSON.stringify(turnPotOut, null, 2)};
+
+/** The river after a person's called heads-up turn bet on a PAIRED turn board (key paired|pot type, paired|all): n
+ *  bets that reached his river decision, checkDown = the share where he made no river wager. */
+export const OMAHA_TURN_POT_PAIRED_RIVER_DATA: Readonly<
+  Record<string, { n: number; checkDown: number | null }>
+> = ${JSON.stringify(
+    Object.fromEntries(
+      [...turnPairedRiver.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([key, c]) => [key, { n: c.n, checkDown: c.n > 0 ? r3(c.k / c.n) : null }])
+    ),
+    null,
+    2
+  )};
 `
 );

@@ -1369,6 +1369,13 @@
       "prefixes": ["omaha_turn_checked_flop_record_"],
       "unlessOn": []
     },
+    "omahaTurnBetPriorIsPotTypeSplit": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_turn_pot_"],
+      "unlessOn": []
+    },
     "omahaMultiwayCallNeedsNutShare": {
       "releaseDefault": "off",
       "source": "declared",

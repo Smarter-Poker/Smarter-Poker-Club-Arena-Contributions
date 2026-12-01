@@ -378,6 +378,8 @@ export const PAIRED_OPTION_PARENTS = Object.freeze({
   ]),
   omahaRiverBluffRollIsPriced: Object.freeze(['omahaRiverBluffIsPricedOnPeopleFolds']),
   omahaAcesFoldReraisesWhenCommitted: Object.freeze(['omahaAcesReraiseWhenCommitted']),
+  // lead-12 RR-TURN 2026-12-01: heads-up it acts inside #12116's price (multiway inside B's, which needs A)
+  omahaTurnBetPriorIsPotTypeSplit: Object.freeze(['omahaFacingBetPriorIsPeopleMeasured']),
 });
 const ACTING = ['on', 'on_shadow'];
 export function checkPairedOptionOrder(option, targetState, currentRows) {
@@ -416,7 +418,9 @@ export function checkPairedOptionOrder(option, targetState, currentRows) {
       code: 'PAIRED_CHILD_STILL_UP',
       reason: `"${option}" cannot go ${targetState} while ${blocking
         .map((c) => `${c}=${of(c)}`)
-        .join(', ')} still needs it. Order: switch ${blocking.join(', then ')} ${targetState === 'off' ? 'off' : 'down'} first, then ${option}.`,
+        .join(
+          ', '
+        )} still needs it. Order: switch ${blocking.join(', then ')} ${targetState === 'off' ? 'off' : 'down'} first, then ${option}.`,
     };
   }
   return { ok: true };
