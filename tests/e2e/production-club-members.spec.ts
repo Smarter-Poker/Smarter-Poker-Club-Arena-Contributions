@@ -513,7 +513,7 @@ test.describe('Production Kings Club Players', () => {
         await page.locator('button[aria-label="Open Menu"]').first().click();
         const drawer = page.getByRole('dialog', { name: 'Poker Arena' });
         await expect(drawer).toBeVisible({ timeout: 10_000 });
-        await drawer.getByRole('button', { name: /Change History/i }).click();
+        await drawer.getByRole('button', { name: /^Change History(?:\s|$)/ }).click();
         await expect(page).toHaveURL(/\/clubs\/kings-club\/change-history(?:[/?#]|$)/);
         const initialHistoryResponse = await initialHistory;
         expect(initialHistoryResponse.ok()).toBe(true);
@@ -534,7 +534,7 @@ test.describe('Production Kings Club Players', () => {
     await page.locator('button[aria-label="Open Menu"]').first().click();
     const exportDrawer = page.getByRole('dialog', { name: 'Poker Arena' });
     await expect(exportDrawer).toBeVisible({ timeout: 10_000 });
-    await exportDrawer.getByRole('button', { name: /Roster Export/i }).click();
+    await exportDrawer.getByRole('button', { name: /^Roster Export(?:\s|$)/ }).click();
     await expect(page).toHaveURL(/\/clubs\/kings-club\/roster-export(?:[/?#]|$)/);
     await expect(page.getByRole('note', { name: 'Export Scope' })).toContainText(
       'All Matching Players Across Every Page'
@@ -869,7 +869,7 @@ test.describe('Production Kings Club Players', () => {
     await page.locator('button[aria-label="Open Menu"]').first().click();
     const drawer = page.getByRole('dialog', { name: 'Poker Arena' });
     await expect(drawer).toBeVisible({ timeout: 10_000 });
-    await drawer.getByRole('button', { name: /Roster Export/i }).click();
+    await drawer.getByRole('button', { name: /^Roster Export(?:\s|$)/ }).click();
     await expect(page).toHaveURL(/\/clubs\/kings-club\/roster-export(?:[/?#]|$)/);
     const rosterRecords = page.locator('.roster-records');
     await expect(rosterRecords.first()).toBeVisible();
@@ -909,7 +909,7 @@ test.describe('Production Kings Club Players', () => {
     await page.locator('button[aria-label="Open Menu"]').first().click();
     const historyDrawer = page.getByRole('dialog', { name: 'Poker Arena' });
     await expect(historyDrawer).toBeVisible({ timeout: 10_000 });
-    await historyDrawer.getByRole('button', { name: /Change History/i }).click();
+    await historyDrawer.getByRole('button', { name: /^Change History(?:\s|$)/ }).click();
     await expect(page).toHaveURL(/\/clubs\/kings-club\/change-history(?:[/?#]|$)/);
     const clubHistory = page.locator('.player-history');
     await expect(
