@@ -1,0 +1,3 @@
+# tests/a-lightning-hand-can-be-the-escrow-predecessor.law.test.ts
+
+Pins migration 20261201122520 (incidents 59818085 and bbe8983c, 2026-12-01): `fn_union_pnl_prove_posthand_escrow` accepts the nearest signed hand of a chair in the Lightning shape (user, seat and seat_joined_at, no occupancy_id, no manifest) as the opening predecessor only through that hand's immutable `lightning_pool` link resolution, with matching scope, earning club, signed stack and no intervening seat move; the install is a counted edit of the exact production body with a pinned post-image, every existing escrow certificate proves unchanged, and exactly one hand (85c580c7 #61255040) is certified through the sanctioned writer with no original financial row changed.
