@@ -944,6 +944,107 @@ jobs:
             exit "$([ "$POSTURE_RC" -ne 0 ] && echo "$POSTURE_RC" || echo 1)"
           fi
 
+      - name: Pre-freeze offline container boot smoke on ca-engine
+        id: offline_boot_smoke
+        if: steps.prepare.outputs.superseded_by == ''
+        env:
+          PREPARED_IMAGE: ${{ needs.preflight.outputs.image_id }}
+        run: |
+          set -euo pipefail
+          SMOKE_REMAINING=$((RELEASE_DISPATCH_DEADLINE_EPOCH - $(date +%s)))
+          [ "$SMOKE_REMAINING" -gt 5 ] \
+            || { echo '::error::offline container boot smoke exhausted the absolute deploy budget'; exit 70; }
+          SMOKE_TIMEOUT=$((SMOKE_REMAINING - 5))
+          [ "$SMOKE_TIMEOUT" -le 45 ] || SMOKE_TIMEOUT=45
+          read -r -d '' SMOKE_JS <<'NODE' || true
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const cp = require('node:child_process');
+          const { createRequire } = require('node:module');
+          const appDir = process.env.SMOKE_APP_DIR || '/app';
+          const entry = path.join(appDir, 'dist', 'index.js');
+          const st = fs.statSync(entry);
+          if (!st.isFile() || st.size <= 0) {
+            throw new Error('compiled dist/index.js missing or empty');
+          }
+          cp.execFileSync(process.execPath, ['--check', entry], { stdio: 'pipe' });
+          const req = createRequire(path.join(appDir, 'package.json'));
+          const candidates = [
+            path.join(appDir, 'native', 'build', 'public_hist215_wtl.node'),
+            path.join(appDir, 'native', 'legacy-census', 'legacy-census.node'),
+          ];
+          const addonsLoaded = [];
+          for (const addon of candidates) {
+            if (!fs.existsSync(addon)) continue;
+            const loaded = req(addon);
+            if (!loaded || typeof loaded !== 'object') {
+              throw new Error(`native addon returned invalid exports: ${addon}`);
+            }
+            addonsLoaded.push(path.basename(addon));
+          }
+          console.log(JSON.stringify({
+            ok: true,
+            node: process.version,
+            platform: process.platform,
+            arch: process.arch,
+            abi: process.versions.modules,
+            entrypoint: entry,
+            entrypointBytes: st.size,
+            addonsLoaded,
+          }));
+          NODE
+          SMOKE_JS_B64="$(printf '%s' "$SMOKE_JS" | base64 -w 0)"
+          [[ "$SMOKE_JS_B64" =~ ^[A-Za-z0-9+/]*={0,2}$ ]]
+          SMOKE_OUT="$RUNNER_TEMP/offline-boot-smoke-$RUN_KEY.json"
+          SMOKE_ERR="$RUNNER_TEMP/offline-boot-smoke-$RUN_KEY.err"
+          set +e
+          timeout --signal=TERM --kill-after=5s "${SMOKE_TIMEOUT}s" \
+            "$HSSH" "RUN_KEY='$RUN_KEY' PREPARED_IMAGE='$PREPARED_IMAGE' SMOKE_JS_B64='$SMOKE_JS_B64' bash -se" <<'REMOTE' > "$SMOKE_OUT" 2> "$SMOKE_ERR"
+          set -euo pipefail
+          STAGE="/var/lib/club-arena/control-staging/$RUN_KEY"
+          PREPARED_IMAGE_REF="$PREPARED_IMAGE"
+          if [ -r "$STAGE/prepared-image" ]; then
+            PREPARED_IMAGE_REF="$(sed -n '3p' "$STAGE/prepared-image" || echo "$PREPARED_IMAGE")"
+          fi
+          [[ "$PREPARED_IMAGE_REF" =~ ^sha256:[0-9a-f]{64}$ ]] \
+            || { echo 'offline boot smoke missing immutable prepared image digest' >&2; exit 1; }
+          SMOKE_CODE="$(printf '%s' "$SMOKE_JS_B64" | base64 -d)"
+          exec timeout --signal=TERM --kill-after=5s 30s \
+            docker run --rm --network=none --read-only --memory=512m --pids-limit=64 \
+            -e NODE_OPTIONS=--max-old-space-size=256 \
+            --entrypoint node "$PREPARED_IMAGE_REF" -e "$SMOKE_CODE"
+          REMOTE
+          SMOKE_RC=$?
+          set -e
+          cat "$SMOKE_OUT" || true
+          [ ! -s "$SMOKE_ERR" ] || cat "$SMOKE_ERR" >&2
+          SMOKE_OK=false
+          if [ "$SMOKE_RC" -eq 0 ] && [ -s "$SMOKE_OUT" ] && jq -e '.ok == true' "$SMOKE_OUT" >/dev/null 2>&1; then
+            SMOKE_OK=true
+          fi
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo '### Pre-Freeze Offline Container Boot Smoke (Read-Only)'
+              echo ''
+              if [ "$SMOKE_OK" = true ]; then
+                jq -r '
+                  "- **Verdict:** `PASS`",
+                  "- **Runtime:** `" + (.node // "unknown") + "` (`" + (.platform // "?") + "/" + (.arch // "?") + "`, ABI `" + ((.abi // "?")|tostring) + "`)",
+                  "- **Entrypoint:** `" + (.entrypoint // "unknown") + "` (`" + ((.entrypointBytes // 0)|tostring) + "` bytes, `--check` OK)",
+                  "- **Native addons loaded:** `" + (if ((.addonsLoaded // [])|length) > 0 then (.addonsLoaded | join(", ")) else "none present" end) + "`"
+                ' "$SMOKE_OUT"
+              else
+                echo "- **Verdict:** \`FAIL (exit ${SMOKE_RC})\`"
+                echo '- **Action:** Refused before activation floor / maintenance announcement.'
+              fi
+              echo ''
+            } >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          if [ "$SMOKE_OK" != true ]; then
+            echo "::error title=Offline Container Boot Smoke Refused::Staged image failed read-only offline boot smoke on ca-engine (exit $SMOKE_RC); refusing cutover before freeze notice."
+            exit "$([ "$SMOKE_RC" -ne 0 ] && echo "$SMOKE_RC" || echo 1)"
+          fi
+
       - name: Capture pre-cutover /health baseline snapshot
         id: pre_cutover_health
         if: steps.prepare.outputs.superseded_by == ''
@@ -1461,6 +1562,7 @@ jobs:
             stage=${{ steps.stage.outcome }}
             prepare=${{ steps.prepare.outcome }}
             host_posture=${{ steps.host_posture.outcome }}
+            offline_boot_smoke=${{ steps.offline_boot_smoke.outcome }}
             floor=${{ steps.floor.outcome }}
             release=${{ steps.release.outcome }}
             verify=${{ steps.verify.outcome }}

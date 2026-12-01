@@ -966,4 +966,359 @@ ${opts.invoke}
     expect(RECEIPT_WF).toContain('scripts/release/post-cutover-baseline-diff.py');
     expect(RECEIPT_WF).not.toContain('--warmup-mode');
   });
+
+  it('12. auto-deploy-hetzner.yml runs pre-freeze offline container boot smoke (--network=none --read-only) before floor/release intake', () => {
+    const deployDoc = parse(DEPLOY_WF) as {
+      jobs: { deploy: { steps: Array<{ id?: string; if?: string; run?: string }> } };
+    };
+    const steps = deployDoc.jobs.deploy.steps;
+    const prepareIdx = steps.findIndex((s) => s.id === 'prepare');
+    const postureIdx = steps.findIndex((s) => s.id === 'host_posture');
+    const smokeIdx = steps.findIndex((s) => s.id === 'offline_boot_smoke');
+    const floorIdx = steps.findIndex((s) => s.id === 'floor');
+    const releaseIdx = steps.findIndex((s) => s.id === 'release');
+
+    expect(prepareIdx).toBeGreaterThan(-1);
+    expect(postureIdx).toBeGreaterThan(prepareIdx);
+    expect(smokeIdx, 'offline_boot_smoke step must exist after host_posture').toBeGreaterThan(
+      postureIdx
+    );
+    expect(smokeIdx, 'offline_boot_smoke step must run before floor/release intake').toBeLessThan(
+      floorIdx
+    );
+    expect(floorIdx).toBeLessThan(releaseIdx);
+
+    const smokeStep = steps[smokeIdx];
+    expect(String(smokeStep.if ?? '')).toContain("steps.prepare.outputs.superseded_by == ''");
+    const run = String(smokeStep.run ?? '');
+    // Uses fail-closed $HSSH wrapper, bounded 30s timeout, strictly offline read-only container flags
+    expect(run).toContain('"$HSSH"');
+    expect(run).toMatch(/timeout\s+--signal=TERM\s+--kill-after=5s\s+30s/);
+    expect(run).toContain(
+      'docker run --rm --network=none --read-only --memory=512m --pids-limit=64'
+    );
+    expect(run).toContain('--entrypoint node');
+    expect(run).toContain('"$PREPARED_IMAGE_REF"');
+    // Verifies Node runtime, compiled dist/index.js parse, and native .node addons
+    expect(run).toContain('dist/index.js');
+    expect(run).toContain('--check');
+    expect(run).toContain('public_hist215_wtl.node');
+    expect(run).toContain('legacy-census.node');
+    // Fails closed if container exits non-zero or JSON lacks .ok == true, and reports in summary & STEP_OUTCOMES
+    expect(run).toContain('GITHUB_STEP_SUMMARY');
+    expect(run).toMatch(/jq -e '\.ok == true'/);
+    expect(DEPLOY_WF).toContain('offline_boot_smoke=${{ steps.offline_boot_smoke.outcome }}');
+
+    // Execute the exact inline smoke JS extracted from the workflow against real fixture directories
+    const jsMatch = run.match(/read -r -d '' SMOKE_JS <<'NODE'(?: \|\| true)?\n([\s\S]*?)\nNODE/);
+    expect(jsMatch, 'offline_boot_smoke must define SMOKE_JS heredoc').not.toBeNull();
+    const smokeJs = jsMatch![1];
+
+    mkdirSync(TMP_BASE, { recursive: true });
+    const dir = mkdtempSync(join(TMP_BASE, 'offline-boot-smoke-'));
+    try {
+      const makeApp = (name: string, indexSource: string | null, badAddon = false) => {
+        const app = join(dir, name);
+        mkdirSync(join(app, 'dist'), { recursive: true });
+        writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'test', type: 'module' }));
+        if (indexSource !== null) {
+          writeFileSync(join(app, 'dist', 'index.js'), indexSource);
+        }
+        if (badAddon) {
+          mkdirSync(join(app, 'native', 'build'), { recursive: true });
+          writeFileSync(join(app, 'native', 'build', 'public_hist215_wtl.node'), 'NOT_AN_ELF_BIN');
+        }
+        return app;
+      };
+
+      // 1. Clean compiled ESM entrypoint passes
+      const okApp = makeApp('ok', 'import fs from "node:fs"; export const ready = Boolean(fs);\n');
+      const okRes = spawnSync(process.execPath, ['-e', smokeJs], {
+        encoding: 'utf8',
+        env: { ...process.env, SMOKE_APP_DIR: okApp },
+      });
+      expect(okRes.status, okRes.stderr).toBe(0);
+      const okJson = JSON.parse(okRes.stdout.trim()) as Record<string, unknown>;
+      expect(okJson.ok).toBe(true);
+      expect(okJson.node).toBe(process.version);
+      expect(okJson.arch).toBe(process.arch);
+      expect(okJson.entrypoint).toBe(join(okApp, 'dist', 'index.js'));
+
+      // 2. Corrupted dist/index.js syntax fails closed
+      const badSyntaxApp = makeApp('bad-syntax', 'import { from "broken";\n');
+      const badSyntaxRes = spawnSync(process.execPath, ['-e', smokeJs], {
+        encoding: 'utf8',
+        env: { ...process.env, SMOKE_APP_DIR: badSyntaxApp },
+      });
+      expect(badSyntaxRes.status).not.toBe(0);
+
+      // 3. Missing dist/index.js fails closed
+      const missingApp = makeApp('missing-index', null);
+      const missingRes = spawnSync(process.execPath, ['-e', smokeJs], {
+        encoding: 'utf8',
+        env: { ...process.env, SMOKE_APP_DIR: missingApp },
+      });
+      expect(missingRes.status).not.toBe(0);
+
+      // 4. Corrupted native .node addon fails closed on dlopen/ABI
+      const badAddonApp = makeApp('bad-addon', 'export const ok = 1;\n', true);
+      const badAddonRes = spawnSync(process.execPath, ['-e', smokeJs], {
+        encoding: 'utf8',
+        env: { ...process.env, SMOKE_APP_DIR: badAddonApp },
+      });
+      expect(badAddonRes.status).not.toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('13. engine-release-transaction.sh emits structured freezeDrainHistogram JSON (top-5 slowest) on clean drain and timeout, failing open on malformed metadata', () => {
+    const tx = read('server/scripts/engine-release-transaction.sh');
+    expect(tx).toContain('freeze_drain_histogram_observe() {');
+    expect(tx).toContain('freeze_drain_histogram_emit() {');
+    expect(tx).toContain('freeze_drain_histogram_poll() {');
+    expect(tx).toContain('freeze_drain_histogram_on_exit() {');
+    expect(tx).toContain('[engine-release-transaction] freezeDrainHistogram:');
+    // Wired into wait loop, timeout/exit paths, and clean drain path
+    expect(tx).toMatch(/while :; do[\s\S]*?freeze_drain_histogram_poll/);
+    expect(tx).toMatch(/freeze_drain_histogram_emit false/);
+    expect(tx).toMatch(/freeze_drain_histogram_on_exit "\$rc"/);
+
+    const start = tx.indexOf('# FREEZE-DRAIN HISTOGRAM');
+    const end = tx.indexOf('\nwhile :; do', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const histogramFns = tx.slice(start, end);
+
+    mkdirSync(TMP_BASE, { recursive: true });
+    const dir = mkdtempSync(join(TMP_BASE, 'freeze-drain-hist-'));
+    try {
+      const parseHistogramLines = (stdout: string) =>
+        stdout
+          .split('\n')
+          .filter((l) => l.includes('[engine-release-transaction] freezeDrainHistogram: '))
+          .map((l) =>
+            JSON.parse(
+              l.slice(l.indexOf('freezeDrainHistogram: ') + 'freezeDrainHistogram: '.length)
+            )
+          ) as Array<{
+          totalTablesTracked: number;
+          totalDrainSeconds: number;
+          timedOut: boolean;
+          topSlowest: Array<{
+            tableId: string;
+            firstSeenAt: number;
+            drainedAt: number | null;
+            drainSeconds: number;
+            drained: boolean;
+            game?: string;
+            variant?: string;
+          }>;
+        }>;
+
+      const T = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+      const stateClean = join(dir, 'clean.json');
+      const cleanScript = `
+set -Eeuo pipefail
+FREEZE_DRAIN_HISTOGRAM_FILE=${JSON.stringify(stateClean)}
+FREEZE_DRAIN_HISTOGRAM_EMITTED=0
+${histogramFns}
+# Pre-freeze idle poll should not start drain clock
+freeze_drain_histogram_observe '{"running":true,"maintenance":{"active":false,"phase":"idle","unparkedTables":0,"unparkedTableIds":[]}}' 900
+# Freeze starts at t=1000 with 7 cards_in_air tables + 1 non-cards_in_air table
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'announcing',
+          unparkedTables: 8,
+          unparkedReasons: { cards_in_air: 7, f06_preparation_unresolved: 1 },
+          unparkedTableIds: [
+            { tableId: T(1), reason: 'cards_in_air', game: 'NLH', variant: 'nlh' },
+            { tableId: T(2), reason: 'cards_in_air', game: 'PLO4' },
+            { tableId: T(3), reason: 'cards_in_air' },
+            { tableId: T(4), reason: 'cards_in_air', variant: 'plo5' },
+            { tableId: T(5), reason: 'cards_in_air', game: 'PLO6', variant: 'plo6' },
+            { tableId: T(6), reason: 'cards_in_air', game: 'NLH' },
+            { tableId: T(7), reason: 'cards_in_air', game: 'PLO5', variant: 'plo5_hi_lo' },
+            { tableId: T(8), reason: 'f06_preparation_unresolved' },
+          ],
+        },
+      })}' 1000
+# t=1010: T1 drained
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'announcing',
+          unparkedTables: 6,
+          unparkedReasons: { cards_in_air: 6 },
+          unparkedTableIds: [T(2), T(3), T(4), T(5), T(6), T(7)].map((tableId) => ({
+            tableId,
+            reason: 'cards_in_air',
+          })),
+        },
+      })}' 1010
+# t=1025: T2 & T3 drained
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'announcing',
+          unparkedTables: 4,
+          unparkedReasons: { cards_in_air: 4 },
+          unparkedTableIds: [T(4), T(5), T(6), T(7)].map((tableId) => ({
+            tableId,
+            reason: 'cards_in_air',
+          })),
+        },
+      })}' 1025
+# t=1050: T4 drained
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'counting_down',
+          unparkedTables: 3,
+          unparkedReasons: { cards_in_air: 3 },
+          unparkedTableIds: [T(5), T(6), T(7)].map((tableId) => ({
+            tableId,
+            reason: 'cards_in_air',
+          })),
+        },
+      })}' 1050
+# t=1075: T5 drained
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'counting_down',
+          unparkedTables: 2,
+          unparkedReasons: { cards_in_air: 2 },
+          unparkedTableIds: [T(6), T(7)].map((tableId) => ({
+            tableId,
+            reason: 'cards_in_air',
+          })),
+        },
+      })}' 1075
+# t=1090: T6 drained
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'counting_down',
+          unparkedTables: 1,
+          unparkedReasons: { cards_in_air: 1 },
+          unparkedTableIds: [{ tableId: T(7), reason: 'cards_in_air' }],
+        },
+      })}' 1090
+# t=1115: all drained
+freeze_drain_histogram_observe '{"running":true,"maintenance":{"active":true,"phase":"counting_down","unparkedTables":0,"unparkedReasons":{},"unparkedTableIds":[]}}' 1115
+freeze_drain_histogram_emit false 1115
+# Second emit must be idempotent (no duplicate line)
+freeze_drain_histogram_emit false 1120
+`;
+      const cleanRes = spawnSync('bash', ['-c', cleanScript], { encoding: 'utf8' });
+      expect(cleanRes.status, cleanRes.stderr).toBe(0);
+      const cleanLines = parseHistogramLines(cleanRes.stdout);
+      expect(cleanLines).toHaveLength(1);
+      const clean = cleanLines[0];
+      expect(clean.totalTablesTracked).toBe(7);
+      expect(clean.totalDrainSeconds).toBe(115);
+      expect(clean.timedOut).toBe(false);
+      expect(clean.topSlowest).toHaveLength(5);
+      expect(clean.topSlowest.map((r) => r.tableId)).toEqual([T(7), T(6), T(5), T(4), T(2)]);
+      expect(clean.topSlowest.map((r) => r.drainSeconds)).toEqual([115, 90, 75, 50, 25]);
+      expect(clean.topSlowest[0]).toMatchObject({
+        tableId: T(7),
+        firstSeenAt: 1000,
+        drainedAt: 1115,
+        drainSeconds: 115,
+        drained: true,
+        game: 'PLO5',
+        variant: 'plo5_hi_lo',
+      });
+
+      // Scenario 2: Timeout while one table is still holding cards_in_air
+      const stateTimeout = join(dir, 'timeout.json');
+      const timeoutScript = `
+set -Eeuo pipefail
+FREEZE_DRAIN_HISTOGRAM_FILE=${JSON.stringify(stateTimeout)}
+FREEZE_DRAIN_HISTOGRAM_EMITTED=0
+${histogramFns}
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'counting_down',
+          unparkedTables: 2,
+          unparkedReasons: { cards_in_air: 2 },
+          unparkedTableIds: [
+            { tableId: T(1), reason: 'cards_in_air', game: 'NLH' },
+            { tableId: T(2), reason: 'cards_in_air', variant: 'plo5' },
+          ],
+        },
+      })}' 2000
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'counting_down',
+          unparkedTables: 1,
+          unparkedReasons: { cards_in_air: 1 },
+          unparkedTableIds: [{ tableId: T(2), reason: 'cards_in_air' }],
+        },
+      })}' 2020
+freeze_drain_histogram_emit true 2120
+`;
+      const timeoutRes = spawnSync('bash', ['-c', timeoutScript], { encoding: 'utf8' });
+      expect(timeoutRes.status, timeoutRes.stderr).toBe(0);
+      const timeoutLines = parseHistogramLines(timeoutRes.stdout);
+      expect(timeoutLines).toHaveLength(1);
+      expect(timeoutLines[0].timedOut).toBe(true);
+      expect(timeoutLines[0].totalTablesTracked).toBe(2);
+      expect(timeoutLines[0].totalDrainSeconds).toBe(120);
+      expect(timeoutLines[0].topSlowest[0]).toMatchObject({
+        tableId: T(2),
+        firstSeenAt: 2000,
+        drainedAt: null,
+        drainSeconds: 120,
+        drained: false,
+        variant: 'plo5',
+      });
+      expect(timeoutLines[0].topSlowest[1]).toMatchObject({
+        tableId: T(1),
+        firstSeenAt: 2000,
+        drainedAt: 2020,
+        drainSeconds: 20,
+        drained: true,
+        game: 'NLH',
+      });
+
+      // Scenario 3: Malformed/missing metadata NEVER fails or blocks swap
+      const stateMalformed = join(dir, 'malformed.json');
+      const malformedScript = `
+set -Eeuo pipefail
+FREEZE_DRAIN_HISTOGRAM_FILE=${JSON.stringify(stateMalformed)}
+FREEZE_DRAIN_HISTOGRAM_EMITTED=0
+${histogramFns}
+freeze_drain_histogram_observe '{not valid json' 3000
+freeze_drain_histogram_observe '' 3001
+freeze_drain_histogram_observe 'null' 3002
+freeze_drain_histogram_observe '{"maintenance":"oops"}' 3003
+freeze_drain_histogram_observe '{"maintenance":{"active":true,"unparkedTableIds":[null,42,{},{"reason":"cards_in_air"},{"tableId":"t-ok","reason":"cards_in_air"}]}}' 3005
+freeze_drain_histogram_observe '{"maintenance":{"active":true,"unparkedTableIds":[]}}' 3012
+freeze_drain_histogram_emit false 3012
+`;
+      const malformedRes = spawnSync('bash', ['-c', malformedScript], { encoding: 'utf8' });
+      expect(malformedRes.status, malformedRes.stderr).toBe(0);
+      const malformedLines = parseHistogramLines(malformedRes.stdout);
+      expect(malformedLines).toHaveLength(1);
+      expect(malformedLines[0].totalTablesTracked).toBe(1);
+      expect(malformedLines[0].topSlowest[0].tableId).toBe('t-ok');
+      expect(malformedLines[0].topSlowest[0].drainSeconds).toBe(7);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -841,7 +841,7 @@ recover_on_exit() {
   trap - EXIT ERR HUP INT TERM
   set +e
   if [ "$rc" -ne 0 ]; then diagnostic_refusal exit "$rc" 0 UNKNOWN; fi
-  exit_started="$(date +%s)"
+  exit_started="$(date +%s)"; if declare -F freeze_drain_histogram_on_exit >/dev/null; then freeze_drain_histogram_on_exit "$rc" || true; fi
   # A run that is leaving no longer waits at the certificate; an older target
   # must not keep standing aside for it while systemd schedules a retry.
   rm -f -- "$AWAITING_CERTIFICATE_FILE"
@@ -3914,6 +3914,202 @@ else
   rm -f -- "$AWAITING_CERTIFICATE_FILE.$$" 2>/dev/null || true
   echo "[engine-release-transaction] WARN: could not record that $SHA is waiting at the certificate; older releases will not stand aside for it" >&2
 fi
+# FREEZE-DRAIN HISTOGRAM (Wave D, 2026-12-01)
+# Strictly additive, fail-open telemetry for :58-:00 freeze-drain latency.
+# Tracks tables holding cards_in_air > 0 across health snapshots and emits one
+# structured JSON summary with the top-5 slowest tables on clean drain or
+# timeout. Never blocks or delays a freeze/swap if optional fields are missing.
+FREEZE_DRAIN_HISTOGRAM_FILE="${FREEZE_DRAIN_HISTOGRAM_FILE:-${REQUEST_ROOT:-/var/lib/club-arena/engine-release-requests}/.${RUN_ID:-0}.freeze-drain-histogram.$$.json}"
+FREEZE_DRAIN_HISTOGRAM_EMITTED=0
+
+freeze_drain_histogram_observe() {
+  local body="${1:-}" now_epoch="${2:-$(date +%s)}"
+  [ -n "${FREEZE_DRAIN_HISTOGRAM_FILE:-}" ] && [ -n "$body" ] || return 0
+  printf '%s' "$body" | python3 -c '
+import json, os, sys
+state_path = sys.argv[1]
+try:
+    now = int(sys.argv[2])
+except Exception:
+    raise SystemExit(0)
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(0)
+if not isinstance(data, dict):
+    raise SystemExit(0)
+maint = data.get("maintenance")
+if not isinstance(maint, dict):
+    raise SystemExit(0)
+raw_ids = maint.get("unparkedTableIds")
+if not isinstance(raw_ids, list):
+    raw_ids = []
+current = {}
+for item in raw_ids:
+    if not isinstance(item, dict):
+        continue
+    reason = item.get("reason")
+    cia = item.get("cards_in_air") if "cards_in_air" in item else item.get("cardsInAir")
+    has_cia = (reason == "cards_in_air") or (
+        isinstance(cia, (int, float)) and not isinstance(cia, bool) and cia > 0
+    )
+    if not has_cia:
+        continue
+    tid = item.get("tableId") or item.get("table_id") or item.get("id")
+    if not isinstance(tid, str) or not tid.strip():
+        continue
+    tid = tid.strip()
+    game = None
+    for k in ("game", "gameType", "game_type"):
+        v = item.get(k)
+        if isinstance(v, str) and v.strip():
+            game = v.strip()
+            break
+    variant = None
+    for k in ("variant", "gameVariant", "game_variant"):
+        v = item.get(k)
+        if isinstance(v, str) and v.strip():
+            variant = v.strip()
+            break
+    current[tid] = {"game": game, "variant": variant}
+phase = maint.get("phase")
+active = (maint.get("active") is True) or (phase in ("announcing", "draining", "counting_down")) or bool(current)
+try:
+    with open(state_path, "r", encoding="utf-8") as fh:
+        state = json.load(fh)
+    if not isinstance(state, dict):
+        state = {}
+except Exception:
+    state = {}
+if not active and not state.get("startedAt"):
+    raise SystemExit(0)
+if not state.get("startedAt"):
+    state["startedAt"] = now
+tables = state.get("tables")
+if not isinstance(tables, dict):
+    tables = {}
+for tid, meta in current.items():
+    rec = tables.get(tid)
+    if not isinstance(rec, dict):
+        rec = {"tableId": tid, "firstSeenAt": now, "lastSeenAt": now, "drainedAt": None}
+        tables[tid] = rec
+    else:
+        rec["lastSeenAt"] = now
+        rec["drainedAt"] = None
+    if meta.get("game") and not rec.get("game"):
+        rec["game"] = meta["game"]
+    if meta.get("variant") and not rec.get("variant"):
+        rec["variant"] = meta["variant"]
+for tid, rec in tables.items():
+    if not isinstance(rec, dict):
+        continue
+    if tid not in current and rec.get("drainedAt") is None:
+        rec["drainedAt"] = now
+state["tables"] = tables
+state["lastPollAt"] = now
+tmp = state_path + ".tmp." + str(os.getpid())
+try:
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(state, fh, separators=(",", ":"))
+    os.replace(tmp, state_path)
+except Exception:
+    try:
+        os.unlink(tmp)
+    except Exception:
+        pass
+' "$FREEZE_DRAIN_HISTOGRAM_FILE" "$now_epoch" 2>/dev/null || true
+  return 0
+}
+
+freeze_drain_histogram_poll() {
+  local body
+  body="$(curl -sS --max-time 2 http://127.0.0.1:8080/health 2>/dev/null || true)"
+  [ -n "$body" ] || return 0
+  freeze_drain_histogram_observe "$body" || true
+  return 0
+}
+
+freeze_drain_histogram_emit() {
+  local timed_out="${1:-false}" now_epoch="${2:-$(date +%s)}" line
+  [ "${FREEZE_DRAIN_HISTOGRAM_EMITTED:-0}" = 0 ] || return 0
+  [ -n "${FREEZE_DRAIN_HISTOGRAM_FILE:-}" ] && [ -r "$FREEZE_DRAIN_HISTOGRAM_FILE" ] || return 0
+  line="$(python3 - "$FREEZE_DRAIN_HISTOGRAM_FILE" "$timed_out" "$now_epoch" <<'PY' 2>/dev/null || true
+import json, sys
+state_path, raw_to, raw_now = sys.argv[1], sys.argv[2], sys.argv[3]
+timed_out = raw_to in ("1", "true", "True", "yes")
+try:
+    now = int(raw_now)
+    with open(state_path, "r", encoding="utf-8") as fh:
+        state = json.load(fh)
+except Exception:
+    raise SystemExit(0)
+if not isinstance(state, dict) or not state.get("startedAt"):
+    raise SystemExit(0)
+started_at = int(state["startedAt"])
+tables = state.get("tables") if isinstance(state.get("tables"), dict) else {}
+rows = []
+max_drained = started_at
+for tid, rec in tables.items():
+    if not isinstance(rec, dict):
+        continue
+    first_seen = rec.get("firstSeenAt")
+    if not isinstance(first_seen, int) or isinstance(first_seen, bool):
+        continue
+    drained_at = rec.get("drainedAt")
+    if isinstance(drained_at, int) and not isinstance(drained_at, bool):
+        drained = True
+        drain_s = max(0, drained_at - first_seen)
+        if drained_at > max_drained:
+            max_drained = drained_at
+    elif not timed_out:
+        drained = True
+        drained_at = now
+        drain_s = max(0, now - first_seen)
+        if now > max_drained:
+            max_drained = now
+    else:
+        drained = False
+        drained_at = None
+        drain_s = max(0, now - first_seen)
+    entry = {
+        "tableId": str(rec.get("tableId") or tid),
+        "firstSeenAt": first_seen,
+        "drainedAt": drained_at,
+        "drainSeconds": drain_s,
+        "drained": drained,
+    }
+    if isinstance(rec.get("game"), str) and rec["game"]:
+        entry["game"] = rec["game"]
+    if isinstance(rec.get("variant"), str) and rec["variant"]:
+        entry["variant"] = rec["variant"]
+    rows.append(entry)
+rows.sort(key=lambda r: (-r["drainSeconds"], r["firstSeenAt"], r["tableId"]))
+end_ts = max_drained if (not timed_out and rows and all(r["drained"] for r in rows)) else now
+payload = {
+    "totalTablesTracked": len(rows),
+    "totalDrainSeconds": max(0, end_ts - started_at),
+    "timedOut": timed_out,
+    "topSlowest": rows[:5],
+}
+print(json.dumps(payload, separators=(",", ":")))
+PY
+  )"
+  if [ -n "$line" ]; then
+    FREEZE_DRAIN_HISTOGRAM_EMITTED=1
+    echo "[engine-release-transaction] freezeDrainHistogram: $line"
+  fi
+  return 0
+}
+
+freeze_drain_histogram_on_exit() {
+  local exit_rc="${1:-0}"
+  if [ "$exit_rc" -ne 0 ] && [ "${FREEZE_DRAIN_HISTOGRAM_EMITTED:-0}" = 0 ]; then
+    freeze_drain_histogram_emit true || true
+  fi
+  rm -f -- "${FREEZE_DRAIN_HISTOGRAM_FILE:-}" 2>/dev/null || true
+  return 0
+}
+
 while :; do
   assert_owner_recovery_window_live
   if [ "${PHASE1_CYCLE_START:-0}" -gt 0 ]; then
@@ -3972,6 +4168,7 @@ while :; do
   else
     ADMISSION_MIN_BREAK_MS="$BREAK_ADMISSION_MIN_BREAK_MS"
   fi
+  [ "$LEGACY_CHECKPOINT_REQUIRED" = 1 ] || ! declare -F freeze_drain_histogram_poll >/dev/null || freeze_drain_histogram_poll
   set +e
   BREAK_REMAINING_MS="$(maintenance_certificate "$ADMISSION_MIN_BREAK_MS")"
   CERTIFICATE_RC=$?
@@ -4274,6 +4471,7 @@ FLOOR_NO_ACTION
   set -e
   if [ "$PREPARE_RC" -eq 0 ]; then
     TOKEN="$PREPARE_OUTPUT"
+    ! declare -F freeze_drain_histogram_emit >/dev/null || freeze_drain_histogram_emit false || true
     break
   fi
 
