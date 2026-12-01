@@ -1584,6 +1584,22 @@ jobs:
     # Spin expiry proof (1->5) and the cashier statement family (1->6, order
     # kept) moved unchanged; none compiles against the server headers, which
     # tests/accounting-shard-prerequisites.law.test.ts now enforces.
+    # December 1 rebalance (5-run baseline: 46702941967, 46702311140,
+    # 46701555132, 46700751938, 46697415395): shards 1..7 averaged
+    # 1225/1231/1424/1407/1109/1143/440s (46701555132 peaked at 1552s on
+    # shard 4 while shard 7 finished in 463s). Moved unchanged, each with
+    # its paired upload/evidence step and exact order preserved: on-time
+    # starts 1->7; durable opponent memory 2->7 (all pg_net suites remain
+    # on shard 2 ubuntu-24.04); durable hand continuation, parked movement
+    # custody and hand submission 3->4 (both 3 and 4 build isolationtester
+    # and server headers, keeping all 25 Lightning steps whole on shard 3);
+    # BBJ meter audit reads 4->5; cancellation admission, leaderboard
+    # metadata batching + isolated restore, contract index recovery,
+    # certification cleanup admission + club scope, roster cash, settlement
+    # attribution and BBJ cumulative reads 4->7 (none requires server
+    # headers, isolationtester, pg_net, libzstd or pg_cron builds).
+    # Simulated 5-run averages across shards 1..7:
+    # 1140/1122/1137/1149/1142/1143/1146s (~19m each, 27s spread).
     # tests/ci-tells-the-truth-faster.law.test.ts pins the split:
     # every suite step belongs to exactly one shard.
     strategy:
@@ -1965,11 +1981,11 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/ci/test-owner-alert-finding.py
       - name: Native Leaderboard Metadata Batching Retains Exact Export And Restore
-        if: matrix.shard == 4
+        if: matrix.shard == 7
         timeout-minutes: 8
         run: bash scripts/verification-harness/leaderboard-native-function-batch-build.sh "${{ runner.temp }}"
       - name: Isolated leaderboard restore retains custom extension-table triggers
-        if: matrix.shard == 4
+        if: matrix.shard == 7
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           TMPDIR: ${{ runner.temp }}
@@ -2057,7 +2073,7 @@ jobs:
       # shard; it gets the 6 GB #12130 gave the engine promise lint
       # (tests/a-full-server-typecheck-gets-the-heap-it-needs.law.test.ts).
       - name: Durable variant-scoped opponent memory PostgreSQL regression
-        if: matrix.shard == 2
+        if: matrix.shard == 7
         working-directory: server
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
@@ -2252,11 +2268,11 @@ jobs:
         run: python3 scripts/ci/test-scoped-audit-reads.py
 
       - name: BBJ meter preserves its opening-balance proof through scoped ledger reads
-        if: matrix.shard == 4
+        if: matrix.shard == 5
         run: python3 scripts/ci/test-bbj-audit-reads.py
 
       - name: BBJ cumulative and recent reads preserve all financial outcomes
-        if: matrix.shard == 4
+        if: matrix.shard == 7
         run: python3 scripts/ci/test-bbj-cumulative-reads.py
 
       - name: Chip store coverage preserves results with one ledger read
@@ -2264,7 +2280,7 @@ jobs:
         run: python3 scripts/ci/test-chip-store-coverage.py
 
       - name: Settlement attribution retains complete financial coverage
-        if: matrix.shard == 4
+        if: matrix.shard == 7
         run: python3 scripts/ci/test-settlement-attribution-postgres.py
 
       - name: Stranded player reads preserve every event and latest stack
@@ -2272,14 +2288,14 @@ jobs:
         run: python3 scripts/ci/test-stranded-player-read-postgres.py
       - name: Interrupted contract index recovery preserves source and concurrent writers
         id: contract_index_recovery
-        if: matrix.shard == 4
+        if: matrix.shard == 7
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: |
           node --test scripts/ci/contract-index-recovery.test.mjs
           python3 -B scripts/ci/test-contract-index-recovery-postgres.py --root "$GITHUB_WORKSPACE" --scratch-parent "$RUNNER_TEMP" --output "$GITHUB_WORKSPACE/artifacts/contract-index-recovery"
       - name: Retain original contract index recovery proof
-        if: always() && matrix.shard == 4 && steps.contract_index_recovery.outcome != 'skipped'
+        if: always() && matrix.shard == 7 && steps.contract_index_recovery.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: contract-index-recovery-${{ github.run_id }}-${{ github.run_attempt }}
@@ -2319,7 +2335,7 @@ jobs:
         run: python3 scripts/ci/test-rakeback-settler-read-horizon-postgres.py
 
       - name: On-time starts prepare a full certified thaw without early entry or chip movement
-        if: matrix.shard == 1
+        if: matrix.shard == 7
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 -B scripts/ci/test-on-time-maintenance-thaw.py
@@ -2869,13 +2885,13 @@ jobs:
           retention-days: 7
       - name: Original hand retention, accepted receipts and successor ownership
         id: hand_submission
-        if: matrix.shard == 3
+        if: matrix.shard == 4
         env:
           POKER_AUDIT_PG_BIN: /usr/lib/postgresql/17/bin
           PG_ISOLATION_TESTER: ${{ github.workspace }}/artifacts/postgresql-17-isolationtester/toolchain/lib/pgxs/src/test/isolation/isolationtester
         run: python3 scripts/ci/test-hand-submission.py --pg-bin "$POKER_AUDIT_PG_BIN" --evidence artifacts/hand-submission
       - name: Retain original hand and successor proof
-        if: always() && matrix.shard == 3 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.hand_submission.outcome)
+        if: always() && matrix.shard == 4 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.hand_submission.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: hand-submission-${{ github.run_id }}-${{ github.run_attempt }}
@@ -2887,12 +2903,12 @@ jobs:
         run: python3 scripts/ci/test-club-promo-journal-source.py --pg-bin /usr/lib/postgresql/17/bin --work-root "$RUNNER_TEMP/club-promo-journal" --evidence artifacts/club-promo-journal
       - name: Durable private original hands survive restart and settle once
         id: hand_continuation
-        if: matrix.shard == 3
+        if: matrix.shard == 4
         env:
           PG_ISOLATION_TESTER: ${{ github.workspace }}/artifacts/postgresql-17-isolationtester/toolchain/lib/pgxs/src/test/isolation/isolationtester
         run: python3 scripts/ci/test-hand-continuation.py --pg-bin /usr/lib/postgresql/17/bin --evidence artifacts/hand-continuation --socket-root "$RUNNER_TEMP"
       - name: Retain durable original continuation proof
-        if: always() && matrix.shard == 3 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.hand_continuation.outcome)
+        if: always() && matrix.shard == 4 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.hand_continuation.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: hand-continuation-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3081,7 +3097,7 @@ jobs:
         run: python3 scripts/ci/test-profile-account-postgres.py
       - name: Parked tables retain canonical movement custody
         id: f06_movement_admission
-        if: matrix.shard == 3
+        if: matrix.shard == 4
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           PG_ISOLATION_TESTER: ${{ github.workspace }}/artifacts/postgresql-17-isolationtester/toolchain/lib/pgxs/src/test/isolation/isolationtester
@@ -3099,7 +3115,7 @@ jobs:
             --evidence "$RUNNER_TEMP/f06-movement-admission/drained-custody" \
             2>&1 | tee "$RUNNER_TEMP/f06-movement-admission/drained-custody.log"
       - name: Retain parked movement custody evidence
-        if: always() && matrix.shard == 3 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.f06_movement_admission.outcome)
+        if: always() && matrix.shard == 4 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.f06_movement_admission.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: f06-movement-admission-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3663,7 +3679,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Cancellation admission cannot queue ahead of unrelated hands
-        if: matrix.shard == 4
+        if: matrix.shard == 7
         run: |
           python3 -B scripts/ci/test-tournament-cancellation-lane.py \
             --evidence artifacts/tournament-cancellation-lane \
@@ -3708,7 +3724,7 @@ jobs:
           if-no-files-found: error
 
       - name: Retain cancellation admission and funded rollback evidence
-        if: always() && matrix.shard == 4
+        if: always() && matrix.shard == 7
         uses: actions/upload-artifact@v4
         with:
           name: tournament-cancellation-lane-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3724,10 +3740,10 @@ jobs:
 
       - name: Roster cash preserves funded boundaries and computes each total once
         id: roster_cash_batch
-        if: matrix.shard == 4
+        if: matrix.shard == 7
         run: python3 -B scripts/ci/test-roster-cash-batch.py --pg-bin /usr/lib/postgresql/17/bin --scratch "$RUNNER_TEMP" --output artifacts/roster-cash-batch/native.json
       - name: Retain roster cash native equivalence and index proof
-        if: always() && matrix.shard == 4 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.roster_cash_batch.outcome)
+        if: always() && matrix.shard == 7 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.roster_cash_batch.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: roster-cash-batch-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3736,13 +3752,13 @@ jobs:
           retention-days: 7
 
       - name: Certification cleanup reserves a turn without blocking players
-        if: matrix.shard == 4
+        if: matrix.shard == 7
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 -B scripts/ci/test-certification-retention-admission.py
 
       - name: Retain certification admission concurrency evidence
-        if: always() && matrix.shard == 4
+        if: always() && matrix.shard == 7
         uses: actions/upload-artifact@v4
         with:
           name: certification-retention-admission-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3751,7 +3767,7 @@ jobs:
           if-no-files-found: error
 
       - name: Certification cleanup isolates its club from live hand saves
-        if: matrix.shard == 4
+        if: matrix.shard == 7
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: |
@@ -3759,7 +3775,7 @@ jobs:
           python3 -B scripts/ci/test-club-welcome-package.py --certification-club-scope --output artifacts/certification-club-scope-business
 
       - name: Retain certification club scope evidence
-        if: always() && matrix.shard == 4
+        if: always() && matrix.shard == 7
         uses: actions/upload-artifact@v4
         with:
           name: certification-club-scope-${{ github.run_id }}-${{ github.run_attempt }}

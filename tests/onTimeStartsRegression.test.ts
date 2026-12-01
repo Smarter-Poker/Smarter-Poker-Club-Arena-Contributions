@@ -35,7 +35,7 @@ describe('on-time starts remain connected to their actual owners', () => {
   it('runs the real PostgreSQL qualification in the required accounting matrix', () => {
     const workflow = read('.github/workflows/ci.yml');
     expect(workflow).toMatch(
-      /if: matrix.shard == 1\n\s+env:\n\s+PG_BIN: \/usr\/lib\/postgresql\/17\/bin\n\s+run: python3 -B scripts\/ci\/test-on-time-maintenance-thaw.py/
+      /if: matrix.shard == 7\n\s+env:\n\s+PG_BIN: \/usr\/lib\/postgresql\/17\/bin\n\s+run: python3 -B scripts\/ci\/test-on-time-maintenance-thaw.py/
     );
   });
   it('wakes booked first levels through the real release event before the tables', () => {

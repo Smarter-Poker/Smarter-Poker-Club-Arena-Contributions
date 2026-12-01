@@ -318,8 +318,8 @@
       "sha256": "3f5650d78cbb5e171283ce9ddff00afd1f5a697c39be251d6557e93bdda94c91"
     },
     "scripts/qualification/ci-accounting-inputs.json": {
-      "bytes": 148761,
-      "sha256": "42184528cde6f23549e9f36e3cffca53a56ba5e18a1a143a1fc08489b5e8c131"
+      "bytes": 149905,
+      "sha256": "cc92e739962a6640f800d301972efdd1f126cba59d385d2c889ef6fa0169bc42"
     },
     "scripts/ci/qualification-input-projections.py": {
       "bytes": 9270,
@@ -736,7 +736,7 @@
       "bytes": 239646,
       "sha256": "32d7bebc69d6147ffc71c5183f09d4939da7437ddd842beee0bf1ac9ad1e1469"
     },
-    "review": "Only accounting job40→50minutes and measured rationale; every step selector, command, assertion, statement deadline and cleanup unchanged. Canceled40528107352 remains failed; last successful comparable Spin40520906517 took323seconds. No qualification or production proof inferred.",
+    "review": "Only accounting job40\u219250minutes and measured rationale; every step selector, command, assertion, statement deadline and cleanup unchanged. Canceled40528107352 remains failed; last successful comparable Spin40520906517 took323seconds. No qualification or production proof inferred.",
     "composition": "Preserves all current protected-main CI steps plus the measured50minute job budget; only this workflow pin conflicted."
   },
   "riverPersistenceBudgetIntegration20261027": {
@@ -3023,6 +3023,19 @@
         "kind": "sha256",
         "previous": "f03d2753dcdbd0bbc8496675d70fa03fa4ad1794adde1daa5bb3ab53635573b1",
         "current": "42184528cde6f23549e9f36e3cffca53a56ba5e18a1a143a1fc08489b5e8c131"
+      }
+    ],
+    "financialRecertification": false,
+    "executionPerformed": false
+  },
+  "accountingShardRebalance_20261201": {
+    "reason": "Rebalanced 23 unchanged accounting_postgres matrix.shard assignments (and added the December 1 rebalance summary comment) in .github/workflows/ci.yml across shards 1-7 based on 5 recent passing runs (46702941967, 46702311140, 46701555132, 46700751938, 46697415395) to reduce critical-path variance from ~1424s/440s to ~1122-1149s per shard. Zero steps removed; zero commands, assertions, timeouts, admission rules, or financial inputs changed; every paired upload/evidence step moved with its producer. Regenerated with qualification-input-projections.py --write. Current input identity only.",
+    "changes": [
+      {
+        "path": "scripts/qualification/ci-accounting-inputs.json",
+        "kind": "sha256",
+        "previous": "42184528cde6f23549e9f36e3cffca53a56ba5e18a1a143a1fc08489b5e8c131",
+        "current": "cc92e739962a6640f800d301972efdd1f126cba59d385d2c889ef6fa0169bc42"
       }
     ],
     "financialRecertification": false,

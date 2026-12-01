@@ -20,7 +20,7 @@ describe('Cancellation cannot queue an exclusive lane ahead of hand readers', ()
       step.run?.includes('test-tournament-cancellation-lane.py')
     );
     expect(lane).toHaveLength(1);
-    expect(lane[0].if).toBe('matrix.shard == 4');
+    expect(lane[0].if).toBe('matrix.shard == 7');
     expect(lane[0]['continue-on-error']).toBeUndefined();
     expect(lane[0].run).toContain('--pg-bin /usr/lib/postgresql/17/bin');
     expect(lane[0].run).not.toContain('--admission-only');

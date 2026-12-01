@@ -28,7 +28,7 @@ describe('settlement attribution retains the complete financial predicate', () =
     );
     expect(steps).toHaveLength(1);
     expect(steps[0]).toMatchObject({
-      if: 'matrix.shard == 4',
+      if: 'matrix.shard == 7',
       run: 'python3 scripts/ci/test-settlement-attribution-postgres.py',
     });
   });

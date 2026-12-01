@@ -1152,6 +1152,32 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       ['Retain first week aggregate native transcripts', 3, 5],
       ['Original inventory restoration admits only qualified finite financial evidence', 3, 6],
       ['Retain original inventory restoration qualification', 3, 6],
+      // December 1 rebalance (5-run baseline: 46702941967, 46702311140,
+      // 46701555132, 46700751938, 46697415395): unchanged suites and their
+      // paired upload/evidence steps moved to balance all 7 shards around ~1140s.
+      ['On-time starts prepare a full certified thaw without early entry or chip movement', 1, 7],
+      ['Durable variant-scoped opponent memory PostgreSQL regression', 2, 7],
+      ['Durable private original hands survive restart and settle once', 3, 4],
+      ['Retain durable original continuation proof', 3, 4],
+      ['Parked tables retain canonical movement custody', 3, 4],
+      ['Retain parked movement custody evidence', 3, 4],
+      ['Original hand retention, accepted receipts and successor ownership', 3, 4],
+      ['Retain original hand and successor proof', 3, 4],
+      ['BBJ meter preserves its opening-balance proof through scoped ledger reads', 4, 5],
+      ['Cancellation admission cannot queue ahead of unrelated hands', 4, 7],
+      ['Retain cancellation admission and funded rollback evidence', 4, 7],
+      ['Native Leaderboard Metadata Batching Retains Exact Export And Restore', 4, 7],
+      ['Isolated leaderboard restore retains custom extension-table triggers', 4, 7],
+      ['Interrupted contract index recovery preserves source and concurrent writers', 4, 7],
+      ['Retain original contract index recovery proof', 4, 7],
+      ['Certification cleanup reserves a turn without blocking players', 4, 7],
+      ['Retain certification admission concurrency evidence', 4, 7],
+      ['Certification cleanup isolates its club from live hand saves', 4, 7],
+      ['Retain certification club scope evidence', 4, 7],
+      ['Roster cash preserves funded boundaries and computes each total once', 4, 7],
+      ['Retain roster cash native equivalence and index proof', 4, 7],
+      ['Settlement attribution retains complete financial coverage', 4, 7],
+      ['BBJ cumulative and recent reads preserve all financial outcomes', 4, 7],
     ] as const) {
       const selected = accounting.steps.filter((step: { name: string }) => step.name === name);
       expect(selected).toHaveLength(1);
