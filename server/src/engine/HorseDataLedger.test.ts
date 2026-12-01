@@ -170,6 +170,9 @@ const RECEIPT_ONLY_FILES = [
   // change receipts where they answer (HorseLogic only hands them the decision).
   'engine/HorseOmahaFlopCallTree.ts',
   'engine/HorseOmahaMultiwayValueBet.ts',
+  // PLO-OWNER lead-12 RR-FLOP 2026-12-01 (default off): the re-raised flop fold price fires its call and fold
+  // receipts where it answers (HorseLogic only hands it the fold).
+  'engine/HorseOmahaReraisedFlopFoldPriced.ts',
 ];
 const RECEIPT_SOURCE = BRAIN_SOURCE + '\n' + RECEIPT_ONLY_FILES.map(read).join('\n');
 

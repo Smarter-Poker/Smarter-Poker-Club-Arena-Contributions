@@ -146,6 +146,8 @@ export const OMAHA_OPTION_GAME_SCOPE_OPTIONS: readonly string[] = Object.freeze(
   'omahaTurnCheckedFlopRecordIsLineCell',
   // PLO-OWNER lead-10 lane PLX3 2026-11-28: PLO4/PLO5 cash, default OFF (Evidence MET PLO5 only: publish scope 5)
   'omahaFlopFacingBetEquityIsPeoplePriced',
+  // PLO-OWNER lead-12 worker RR-FLOP 2026-12-01: PLO4/PLO5 cash, default OFF
+  'omahaReraisedFlopFoldIsPriced',
   // lead-8 lane OFB 2026-11-27: PLO4/PLO5 cash, default OFF
   'omahaTurnFacingBetPriorIsLineSplit',
   // lead-9 lanes MWR + RV + RV2 2026-11-27: PLO4/PLO5 cash, default OFF

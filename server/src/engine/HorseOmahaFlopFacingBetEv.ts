@@ -1247,6 +1247,8 @@ export interface OmahaFlopFacingBetEvContext {
   bettor?: OmahaFlopBettorAdjustment;
   /** omahaCbetRaiseIsPriced only: the spot's value share IS his measured raising range; no bluff share is added */
   measuredRaiseRange?: boolean;
+  /** omahaReraisedFlopFoldIsPriced only: rivers sampled per turn card (omahaFlopEvCounts riversPerTurn). Absent: the full count. */
+  riversPerTurn?: number;
 }
 
 function binomial(n: number, k: number): number {
@@ -1311,7 +1313,7 @@ export function omahaFlopFacingBetEvVerdict(
       valueShare,
       { always, behind: spot.behind, behindShare: callerShare },
       ctx.salt ?? 0,
-      undefined,
+      ctx.riversPerTurn,
       ctx.sixCards === true
     );
     klass = omahaFlopHandClass(hole, board, dead);

@@ -180,7 +180,7 @@ export function omahaPeopleNonTop20(
 
 /** Step 3 behind step 2: the people cell blended toward the balanced share by its n (the balanced share alone
  *  with no measurement). One function for the turn, the river and the flop. */
-function omahaPeoplePriorBlend(cell: Cell, balanced: number): number {
+export function omahaPeoplePriorBlend(cell: Cell, balanced: number): number {
   return cell.share === null
     ? balanced
     : clamp(
@@ -190,7 +190,7 @@ function omahaPeoplePriorBlend(cell: Cell, balanced: number): number {
 }
 
 /** Step 1: his not-value rate in the record's own unit over people's rate in that unit (1 with no record). */
-function omahaPeoplePriorRecordRatio(
+export function omahaPeoplePriorRecordRatio(
   rec: { shown: number; value: number } | null,
   pNT: number | null,
   priorMean?: number

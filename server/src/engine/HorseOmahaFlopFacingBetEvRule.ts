@@ -60,7 +60,7 @@ import type { HorseDecision, SeatPlayer } from '../types.js';
 import type { HorseGameStateV2 } from './HorseLogic.js';
 import { noteFire } from './BrainTelemetry.js';
 import { HorseMind } from './HorseMind.js';
-import type { OmahaFacingBetEvRead } from './HorseOmahaFacingBetEv.js';
+import { OMAHA_EV_UNKNOWN_READ, type OmahaFacingBetEvRead } from './HorseOmahaFacingBetEv.js';
 import {
   omahaFlopFacingBetEvSpot,
   omahaFlopFacingBetEvVerdict,
@@ -113,6 +113,15 @@ export interface OmahaFlopFacingBetEvRuleContext {
   hudRaiserStabResponse?: boolean;
   /** omahaCbetRaiseIsPriced is on: the raise of the Horse's own c-bet is ranged on his measured raise share */
   cbetRaisePriced?: boolean;
+  /**
+   * omahaReraisedFlopFoldIsPriced (default absent): the bettor's non-value share for this spot, priced by the caller
+   * (his record -> people's re-raised flop cell -> the balanced share). When given, it is the share the verdict reads
+   * (the per-street read and the bettor adjustments are not read: his record is already in it); a null share means
+   * the spot cannot be priced and the rule does not answer.
+   */
+  pricedShareOf?: (spot: OmahaFlopFacingBetEvSpot) => number | null;
+  /** omahaReraisedFlopFoldIsPriced (default absent): rivers sampled per turn card; absent, the verdict's full count */
+  riversPerTurn?: number;
 }
 
 export interface OmahaFlopFacingBetEvAnswer {
@@ -146,7 +155,11 @@ export function omahaFlopFacingBetEvAnswer(
     return null;
   let read: OmahaFacingBetEvRead | null = null;
   let bettorRead: OmahaFlopBettorRead | null = null;
-  if (ctx.mind && !cbetRange) {
+  if (ctx.pricedShareOf) {
+    const pricedShare = ctx.pricedShareOf(spot);
+    if (pricedShare === null || !Number.isFinite(pricedShare)) return null;
+    read = { ...OMAHA_EV_UNKNOWN_READ, pricedShare };
+  } else if (ctx.mind && !cbetRange) {
     const bettor = (gs.players ?? []).find((p) => p.seat === spot.bettorSeat);
     try {
       // The read has no flop row of its own: the pooled postflop read of the
@@ -246,6 +259,7 @@ export function omahaFlopFacingBetEvAnswer(
       inPosition: ctx.inPosition,
       ...(cbetRange ? { measuredRaiseRange: true } : {}),
       ...(tree ? { tree } : {}),
+      ...(ctx.riversPerTurn !== undefined ? { riversPerTurn: ctx.riversPerTurn } : {}),
       ...(hasBettorAdj
         ? {
             bettor: {

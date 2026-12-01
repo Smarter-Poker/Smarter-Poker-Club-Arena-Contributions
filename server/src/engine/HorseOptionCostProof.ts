@@ -80,6 +80,8 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   // the people-priced flop facing-bet equity (2026-11-28): one scope check and a scan of the flop actions on the
   // number the priced flop pressure cap has already computed
   omahaFlopFacingBetEquityIsPeoplePriced: 'engine/anOmahaFlopPeoplePricedEquityIsFast.law.test.ts',
+  // the re-raised flop fold price (2026-12-01): one flop verdict, only on a re-raised-pot flop fold
+  omahaReraisedFlopFoldIsPriced: 'engine/anOmahaReraisedFlopFoldPriceIsFast.law.test.ts',
   // the turn range protection (2026-11-29, lane l11-river): one card-impact turn read with two amounts' worth of
   // closed-form river terms, only where the final turn answer is a heads-up single-raised bet with nothing to call
   omahaStrongHandCheckIsPriced: 'engine/anOmahaStrongHandCheckRangeIsFast.law.test.ts',
