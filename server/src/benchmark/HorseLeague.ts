@@ -5136,6 +5136,7 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
           { omahaRiverBluffIsPricedOnPeopleFolds: true },
         ],
         ['omaha_flop_turn_bluff_is_line_priced', { omahaFlopTurnBluffIsLinePriced: true }],
+        ['omaha_raise_fold_is_people_measured', { omahaRaiseFoldIsPeopleMeasured: true }],
       ] as const
     ).map(([name, on]) => ({
       name: `${variant}_${name}`,

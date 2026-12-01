@@ -97,7 +97,7 @@
       "anchor": "p54",
       "text": "if (fastRandom() < p54) {",
       "cls": "unattributed",
-      "note": "V54 bluff probability (v54BluffProbability on measured value/air shares): a priced mix, not in the R audit list; listed so any change is reviewed"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V54 bluff probability: NOT REACHED in PLO4/PLO5 cash (0 reaches with people or Horse-only); a priced mix where reached (other games)"
     },
     {
       "file": "HorseLogic.ts",
@@ -295,7 +295,7 @@
       "anchor": "thinFreq",
       "text": "if (vulnerable || fastRandom() < thinFreq) {",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V7 thin value (thinFreq): unpriced; PLO5 FLOP the rolled bet loses to the check vs people -33.35 +/- 14.67 bb (-0.67 +/- 0.23 pot, n 242/94, IPW): COSTS CHIPS; river bet +69.96 +/- 36.04 (n 19/30); turn no difference. Priced build: lead-12 VALUE (V38 verdict v1 FAILED, recorded; people-measured thin-value price in progress)"
     },
     {
       "file": "HorseLogic.ts",
@@ -313,7 +313,7 @@
       "anchor": "lb53",
       "text": "if (freq53 > 0 && fastRandom() < freq53) {",
       "cls": "unattributed",
-      "note": "V53 river bluff roll (freq53): not attributed by the R audit receipts; listed, open"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V53 river bluff roll (freq53): a bluff roll; reached 0.9/1.8 a day with people (PLO4/PLO5), realised n 6/13 THIN; open for the river bluff lanes (C+R)"
     },
     {
       "file": "HorseLogic.ts",
@@ -361,7 +361,7 @@
       "anchor": "cbetSize",
       "text": "fastRandom() < (oppCount === 1 ? 0.6 : 0.35) *",
       "cls": "unattributed",
-      "note": "generic c-bet / semi-bluff / heads-up pure-bluff rolls after the river-ladder gate: not attributed by the R audit receipts (the PLO sites above return first); listed, open"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): generic c-bet roll: NOT REACHED in PLO4/PLO5 cash (the PLO sites above return first)"
     },
     {
       "file": "HorseLogic.ts",
@@ -369,7 +369,7 @@
       "anchor": "cbetSize",
       "text": "fastRandom() < params.bluffFreq *",
       "cls": "unattributed",
-      "note": "generic c-bet / semi-bluff / heads-up pure-bluff rolls after the river-ladder gate: not attributed by the R audit receipts (the PLO sites above return first); listed, open"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): generic semi-bluff roll: NOT REACHED in PLO4/PLO5 cash (the PLO sites above return first)"
     },
     {
       "file": "HorseLogic.ts",
@@ -377,7 +377,7 @@
       "anchor": "tightCheckedTo",
       "text": "fastRandom() < params.bluffFreq *",
       "cls": "unattributed",
-      "note": "generic c-bet / semi-bluff / heads-up pure-bluff rolls after the river-ladder gate: not attributed by the R audit receipts (the PLO sites above return first); listed, open"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): heads-up pure-bluff roll: reached 1.6/2.3 a day with people, almost never passes (0.0 bets a day with people); realised n 1/38 THIN; a bluff roll, open for the bluff lanes"
     },
     {
       "file": "HorseLogic.ts",
@@ -451,7 +451,7 @@
       "anchor": "raiseToAmt",
       "text": "fastRandom() < params.bluffFreq * params.aggression * 0.25 * Math.min(1.2, bluffScale)",
       "cls": "unattributed",
-      "note": "V8 check-raise bluff / V28 river bluff-raise rolls: not attributed by the R audit receipts; listed, open"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V8 check-raise bluff roll: NOT REACHED in PLO4/PLO5 cash"
     },
     {
       "file": "HorseLogic.ts",
@@ -459,7 +459,7 @@
       "anchor": "raiseToAmt",
       "text": "fastRandom() < params.bluffFreq * 0.35 * Math.min(1.2, bluffScale)",
       "cls": "unattributed",
-      "note": "V8 check-raise bluff / V28 river bluff-raise rolls: not attributed by the R audit receipts; listed, open"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V28 river bluff-raise roll: NOT REACHED in PLO4/PLO5 cash"
     },
     {
       "file": "HorseLogic.ts",

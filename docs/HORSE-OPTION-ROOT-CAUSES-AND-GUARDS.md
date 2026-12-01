@@ -292,6 +292,14 @@ Revert tests: the #12345 unit fix reverted fails "an average person's record lea
 - Gap (closed in this change): the seeded census asserted `raised >= 0`, so it passed with no fold ever reached; with the HorseLogic gate replaced by `false` all 10 tests passed. Added "the fold twin reaches the engine decision": the public shape of 30 of the 33 recorded folds (the Horse 3-bets, then faces a 4-bet heads-up), where the engine folds the aces with the option off (asserted) and the option turns the fold into the re-raise through `HorseLogic.decide`, with its receipt and a validator-admitted amount.
 - Gap (closed in this change): the law's cost test measured 1 warmup and 3 timed rounds instead of the helper's 3 and 15, so one stall on the loaded shared Mac decided the minimum (ratio 1.63 to 1.69 against a limit of 1.5 on three of five runs on 2026-12-01, 0.95 to 1.07 otherwise). It now uses the helper's defaults; the limit is unchanged.
 
+### omahaRaiseFoldIsPeopleMeasured (lead-12 lane value, ships dark)
+
+- Symptom: Horse heads-up flop raises against people lose -45.54 +/- 4.23 bb a raise at zero equity (n 607); the raise prices folded people at the equilibrium share, while people fold 20.4% to single-raised flop raises (equilibrium 29.5%), 34.5% on the turn (25.8%), 42.9% on the river (24.3%) and about 50 to 66% per multiway answerer (about 30%).
+- Why: every Omaha raise price (flop X / (P + A + X), turn/river 1 - price, sampled fold to a bet x fixed scale) had no people level between the opponent's own record and the equilibrium anchor. Class K2 (an anchor read as a measurement).
+- How it got there: the flop raise price (2026-11-26) compared the equilibrium with people's flop answers by size only (26.7 to 37.0%, all pot types pooled) and found them within one standard error; the pot-type and street split was never measured.
+- Fix: people's measured fold to a raise by street, heads-up or multiway, pot type, size and position (HorseOmahaPeopleRaiseFold.ts), shrunk level by level to the equilibrium, in all three prices behind the option (default OFF; Evidence NOT MET: price and realised raises disagree at the non-nut and draw cells, so the owner rules stay).
+- Guard: `HorseOmahaPeopleRaiseFold.law.test.ts` (fails when the flop price ignores the leg on real nodes; the engine reaches the leg on tables and Lightning in both looks), `anOmahaRaiseFoldIsPeopleMeasuredIsFast.law.test.ts`.
+
 ## Process Defects
 
 ### P1. The shadow stage recorded person=false before checking (PR #12456)

@@ -1518,6 +1518,13 @@
       "prefixes": ["omaha_bluff_roll_priced_"],
       "unlessOn": []
     },
+    "omahaRaiseFoldIsPeopleMeasured": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_raise_fold_people_measured_"],
+      "unlessOn": []
+    },
     "omahaFlopTurnBluffIsLinePriced": {
       "releaseDefault": "off",
       "source": "ledger",

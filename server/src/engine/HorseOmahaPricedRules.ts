@@ -66,6 +66,11 @@ import type { Card, SeatPlayer } from '../types.js';
 import type { HorseGameStateV2 } from './HorseLogic.js';
 import type { OmahaReadConditional } from './HorseOmahaReadConditional.js';
 import {
+  omahaPeopleRaiseFold,
+  omahaPreflopRaisesOf,
+  omahaRaisePotTypeOf,
+} from './HorseOmahaPeopleRaiseFold.js';
+import {
   OMAHA_EV_ALL_IN_SHARE,
   OMAHA_EV_BEHIND_SHARE,
   OMAHA_EV_CALLER_SHARE,
@@ -463,6 +468,13 @@ export interface OmahaPricedRaiseContext {
    * no random-hand fold guard (plo6RiverNuts / plo6RiverUnpaired false). Absent: exactly as before.
    */
   plo6Priced?: boolean;
+  /**
+   * omahaRaiseFoldIsPeopleMeasured (PLO-OWNER lead-12 lane value 2026-12-01, default off): the population fold share
+   * of each raise is people's measured fold-to-raise share for its cell (HorseOmahaPeopleRaiseFold.ts), anchored on
+   * the minimum-defence share; his own fold-to-raise cell is then read against it exactly as before. Absent: the
+   * minimum-defence share.
+   */
+  peopleFold?: { heroActsLast: boolean } | null;
 }
 
 /**
@@ -589,7 +601,20 @@ export function omahaPricedRaise(
       // are the minimum-defence figure. A fold to a bet when checked to is not read as a fold to
       // a raise (a player who bets holds a range he chose to bet).
       const price = (win + toCall) / (win + toCall + his);
-      const modelFold = clamp(1 - price, 0.03, 0.95);
+      const eqFold = clamp(1 - price, 0.03, 0.95);
+      const peopleLeg = ctx.peopleFold
+        ? omahaPeopleRaiseFold({
+            variant: String(gs.gameVariant ?? ''),
+            street: river ? 'river' : 'turn',
+            multiway: spot.callers + spot.behind + spot.allIns > 0,
+            potType: omahaRaisePotTypeOf(omahaPreflopRaisesOf(gs.actionHistory)),
+            sizeShare: put / Math.max(toCall + gs.pot + toCall, 1e-9),
+            allIn: allIn || his >= bettor.stack - 0.005,
+            answererInPosition: !ctx.peopleFold.heroActsLast,
+            equilibrium: eqFold,
+          })
+        : null;
+      const modelFold = peopleLeg ? clamp(peopleLeg.fold, 0.03, 0.95) : eqFold;
       const folds = Math.min(
         omahaPricedShrunk(read.foldToRaise, modelFold),
         modelFold * omahaPricedFoldToRaiseRatio(read.foldToRaise)
@@ -766,6 +791,12 @@ export interface OmahaPricedSampledInput {
    * (#11212).
    */
   sizes?: OmahaPricedSampledSizes | null;
+  /**
+   * omahaRaiseFoldIsPeopleMeasured (PLO-OWNER lead-12 lane value 2026-12-01, default off): the population fold share
+   * of a raise is people's measured fold-to-raise share for its cell (HorseOmahaPeopleRaiseFold.ts), anchored on the
+   * fixed-scale figure; his own fold-to-raise cell is then read against it as before. Absent: the fixed-scale figure.
+   */
+  peopleFold?: { variant: string; preflopRaises: number } | null;
 }
 
 export interface OmahaPricedSampledSizes {
@@ -947,6 +978,29 @@ export function omahaPricedSampledCandidates(
  * against one or two opponents on the flop or the turn. Null when a number
  * cannot be computed.
  */
+/** The population fold share of one answerer of the sampled raise: people's cell (option on) or `prior`. */
+function omahaPricedSampledPrior(
+  i: OmahaPricedSampledInput,
+  prior: number,
+  cost: number,
+  his: number,
+  oppStack: number
+): number {
+  if (!i.peopleFold) return prior;
+  const toCall = Math.max(0, i.toCall);
+  const r = omahaPeopleRaiseFold({
+    variant: i.peopleFold.variant,
+    street: i.street,
+    multiway: i.opponents.length > 1,
+    potType: omahaRaisePotTypeOf(i.peopleFold.preflopRaises),
+    sizeShare: cost / Math.max(toCall + Math.max(0, i.pot) + toCall, 1e-9),
+    allIn: his >= oppStack - 0.005 || cost >= Math.max(0, i.stack) - 0.005,
+    answererInPosition: !i.inPosition,
+    equilibrium: prior,
+  });
+  return r ? r.fold : prior;
+}
+
 export function omahaPricedSampledRaise(
   i: OmahaPricedSampledInput
 ): OmahaPricedSampledVerdict | null {
@@ -978,7 +1032,16 @@ export function omahaPricedSampledRaise(
       // A raise is folded to less often than a bet by the stated scale; the
       // street read's fold-to-raise cell, where known, is shrunk toward that.
       const toRaise = clamp(
-        omahaPricedShrunk(read.foldToRaise, toBet * OMAHA_BIG_DRAW_RAISE_FOLD_SCALE),
+        omahaPricedShrunk(
+          read.foldToRaise,
+          omahaPricedSampledPrior(
+            i,
+            toBet * OMAHA_BIG_DRAW_RAISE_FOLD_SCALE,
+            cost,
+            Math.max(0, matched - Math.max(0, o.bet)),
+            Math.max(0, o.stack)
+          )
+        ),
         0,
         0.95
       );
@@ -1048,7 +1111,13 @@ function omahaPricedSampledAtEverySize(
       const oBet = Math.max(0, o.bet);
       const fold = omahaPricedSampledFoldAtPrice({
         street: i.street,
-        prior: toBet * OMAHA_BIG_DRAW_RAISE_FOLD_SCALE,
+        prior: omahaPricedSampledPrior(
+          i,
+          toBet * OMAHA_BIG_DRAW_RAISE_FOLD_SCALE,
+          cost,
+          Math.max(0, Math.min(to, oBet + Math.max(0, o.stack)) - oBet),
+          Math.max(0, o.stack)
+        ),
         cell: read.foldToRaise,
         laid: pot + toCall,
         // HIS call: the raise-to less what he has in on this street (his own stack permitting).

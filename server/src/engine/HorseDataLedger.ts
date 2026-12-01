@@ -1597,6 +1597,29 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaRaiseFoldIsPeopleMeasured',
+    "PLO-OWNER lead-12 lane value 2026-12-01 (plo-lead7-01TLQer8/l12-value/BUILD.md). PLO4/PLO5 cash, facing a wager; default off (read === true). Every Omaha raise price folds the answerer with PEOPLE's measured fold to a postflop raise for the raise's cell (street, heads-up or multiway, pot type, size over the pot raise, position; HorseOmahaPeopleRaiseFold.data.ts, 1,340 answers of people Oct 27 - Dec 1) shrunk level by level to the equilibrium share, instead of the equilibrium X / (P + A + X) (flop raise price), 1 - price (turn/river raise price) or the fixed-scale fold to a bet (sampled raise price). A price only: the owner rules on non-nut turn/river raises and out-of-position draw raises run after it unchanged.",
+    'V94'
+  ),
+  receipt(
+    'omaha_raise_fold_people_measured_flop',
+    'HorseLogic (wager_rules, omahaFlopRaisePricedRule, HorseOmahaPeopleRaiseFold)',
+    "a heads-up PLO4/PLO5 cash flop raise priced with people's measured fold to a raise (omahaRaiseFoldIsPeopleMeasured)",
+    'V94'
+  ),
+  receipt(
+    'omaha_raise_fold_people_measured_turn_river',
+    'HorseOmahaPricedWiring.raiseVerdictOf (omahaPricedRaise, HorseOmahaPeopleRaiseFold)',
+    "a PLO4/PLO5 cash turn or river raise priced with people's measured fold to a raise (omahaRaiseFoldIsPeopleMeasured)",
+    'V94'
+  ),
+  receipt(
+    'omaha_raise_fold_people_measured_sampled',
+    'HorseOmahaPricedWiring (omahaPricedSampledRaise, HorseOmahaPeopleRaiseFold)',
+    "a PLO4/PLO5 cash flop or turn sampled raise priced with people's measured fold to a raise (omahaRaiseFoldIsPeopleMeasured)",
+    'V94'
+  ),
+  flag(
     'omahaFlopTurnBluffIsLinePriced',
     "PLO-OWNER lead-11 lane bluff job B 2026-11-29 (plo-lead7-01TLQer8/l11-bluff/BUILD.md). PLO4/PLO5 cash in the priced scope (table and Lightning, one board, high only, no bomb pot), heads-up flop and turn, nothing to call; default off (read === true). The V38 EV engine's fold share to every bet size is m x s / (P + s) with m his own fold-to-bet record over the person population -> people's heads-up answers by line, pot type and size (HorseOmahaV38PeopleFoldTables.json, people only) -> 1, instead of the pooled foldOverMdf chain, and the called branch carries the value of his best zero-equity later barrel (turn and river) at people-measured folds: the LINE price (job C, HorseOmahaV38PeopleFold.ts).",
     'V94'
@@ -11524,6 +11547,8 @@ const NO_OWN_RECEIPT = (what: string): { readonly none: string } => ({
 export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   Record<string, OptionActedReceiptsDeclaration>
 > = Object.freeze({
+  // the people-measured raise fold leg moves prices; its receipts are named by prefix (the priced raise options name the changes)
+  omahaRaiseFoldIsPeopleMeasured: { prefixes: ['omaha_raise_fold_people_measured_'] },
   // the street flag acts only through the math core; its receipts are the core's, legitimate while the core is on
   omahaMathCorePlo5Flop: { prefixes: ['omaha_math_core_'], unlessOn: ['omahaMathCore'] },
   horseActionTimeIsPublicOnly: NO_OWN_RECEIPT(

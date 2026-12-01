@@ -317,6 +317,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['flop', 'turn']),
   }),
+  // PLO-OWNER lead-12 lane value 2026-12-01: the raise prices facing a wager (flop, turn, river)
+  omahaRaiseFoldIsPeopleMeasured: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['flop', 'turn', 'river']),
+  }),
   omahaRiverBluffIsPricedOnPeopleFolds: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),

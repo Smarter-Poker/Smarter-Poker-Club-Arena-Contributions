@@ -4210,6 +4210,13 @@ export interface HorseDecideOpts {
    */
   omahaFlopRaiseIsPriced?: boolean;
   /**
+   * PLO-OWNER lead-12 lane value 2026-12-01 (default OFF, read `=== true`): every Omaha raise price (the heads-up flop
+   * raise price, the turn/river raise price, the sampled flop/turn raise price) folds the answerer with people's
+   * measured fold-to-raise share for the raise's cell (HorseOmahaPeopleRaiseFold.ts) instead of the equilibrium or
+   * fixed-scale share. A price only: the owner rules on non-nut and out-of-position draw raises still run after it.
+   */
+  omahaRaiseFoldIsPeopleMeasured?: boolean;
+  /**
    * PLO-OWNER lead-11 lane bluff 2026-11-29 (default off, read `=== true`): PLO4/PLO5 cash, one board, high only, no
    * bomb pot, river, nothing to call: the unpriced river bluff rolls (the heads-up river frequency table with its leads,
    * the multiway river table, the V7 barrel-plan continuation and give-up rolls, the V17 river probe and the generic
@@ -21894,8 +21901,15 @@ export class HorseLogic {
                   )
                 : null;
             })()
+          : null,
+        // PLO-OWNER lead-12 lane value 2026-12-01 (omahaRaiseFoldIsPeopleMeasured, default off): his fold share to the
+        // raise from people's measured answers (HorseOmahaPeopleRaiseFold.ts) instead of the equilibrium share.
+        flopRaiseOn && opts.omahaRaiseFoldIsPeopleMeasured === true
+          ? { heroActsLast: actsLastPostflop(player.seat, gs.dealerSeat, gs.players ?? []) }
           : null
       );
+      if (flopRaiseOn && opts.omahaRaiseFoldIsPeopleMeasured === true && flopRaise.verdict && tele)
+        noteFire('omaha_raise_fold_people_measured_flop');
       if (flopRaise.changed && tele) {
         if (flopRaise.changed === 'resized') {
           noteFire('omaha_flop_raise_priced_resized');

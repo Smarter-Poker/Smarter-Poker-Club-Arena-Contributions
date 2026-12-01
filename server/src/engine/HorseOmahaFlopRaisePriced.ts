@@ -45,6 +45,11 @@ import {
 } from './HorseOmahaFacingBetPeoplePrior.js';
 import { omahaFlopPressureCapRegion } from './HorseOmahaFlopPressureCapPriced.js';
 import {
+  omahaPeopleRaiseFold,
+  omahaPreflopRaisesOf,
+  omahaRaisePotTypeOf,
+} from './HorseOmahaPeopleRaiseFold.js';
+import {
   OMAHA_FAST_PAIR_STRIDE,
   omahaFastCard,
   omahaFastBestPre,
@@ -232,7 +237,12 @@ export function omahaFlopRaisePrice(
   targets: readonly number[],
   stackCap: number,
   realization: number,
-  rake: number
+  rake: number,
+  /**
+   * omahaRaiseFoldIsPeopleMeasured (default off): his fold share to the raise to `T` from people's measured answers
+   * (HorseOmahaPeopleRaiseFold.ts), anchored on the equilibrium share `eq`; absent or null: the equilibrium share.
+   */
+  foldOf?: (T: number, A: number, eq: number, allIn: boolean) => number | null
 ): OmahaFlopRaiseVerdict | null {
   const r = fin(rake) ? clamp(rake, 0, 0.2) : 0;
   const R = fin(realization) ? clamp(realization, 0.5, 1.2) : 1;
@@ -252,7 +262,10 @@ export function omahaFlopRaisePrice(
     const A = T - spot.heroIn;
     const X = T - spot.hisIn;
     if (!(A > C) || !(X > 0)) continue;
-    const f = clamp(X / (P + A + X), 0, 0.95);
+    const allIn = T >= stackCap - 0.005;
+    const fEq = clamp(X / (P + A + X), 0, 0.95);
+    const fPeople = foldOf ? foldOf(T, A, fEq, allIn) : null;
+    const f = fPeople !== null && Number.isFinite(fPeople) ? clamp(fPeople, 0, 0.95) : fEq;
     let left = 1 - f;
     let cont = 0;
     let win = 0;
@@ -264,7 +277,6 @@ export function omahaFlopRaisePrice(
       left -= take;
     }
     const eqCall = cont > 0 ? win / cont : 0;
-    const allIn = T >= stackCap - 0.005;
     const Rr = allIn ? 1 : R;
     const ev = f * P * (1 - r) + (1 - f) * (Rr * eqCall * (P + A + X) * (1 - r) - A);
     const evSize = f * P * (1 - r) + (1 - f) * (eqCall * (P + A + X) * (1 - r) - A);
@@ -347,7 +359,9 @@ export function omahaFlopRaisePricedRule(
   rake: number,
   realization: number,
   legalize: (d: HorseDecision) => HorseDecision,
-  record: OmahaMeasuredRecord | null
+  record: OmahaMeasuredRecord | null,
+  /** omahaRaiseFoldIsPeopleMeasured (default off): his fold share from people's answers; null: equilibrium */
+  peopleFold: { heroActsLast: boolean } | null = null
 ): OmahaFlopRaiseResult {
   const same: OmahaFlopRaiseResult = { decision, changed: null };
   if (!on) return same;
@@ -397,7 +411,31 @@ export function omahaFlopRaisePricedRule(
         [min, own, (min + max) / 2, max].map((x) => rnd(clamp(x, Math.min(min, max), max)))
       ),
     ];
-    const v = omahaFlopRaisePrice(range.hist, bins, spot, targets, stackCap, realization, rake);
+    const potRaise = spot.toCall + spot.pot + spot.toCall;
+    const potType = omahaRaisePotTypeOf(omahaPreflopRaisesOf(gs.actionHistory));
+    const foldOf = peopleFold
+      ? (T: number, A: number, eq: number, allIn: boolean): number | null =>
+          omahaPeopleRaiseFold({
+            variant: String(gs.gameVariant ?? ''),
+            street: 'flop',
+            multiway: false,
+            potType,
+            sizeShare: A / Math.max(potRaise, 1e-9),
+            allIn: allIn || T - spot.hisIn >= (spot.opponent.stack ?? 0) - 0.005,
+            answererInPosition: !peopleFold.heroActsLast,
+            equilibrium: eq,
+          })?.fold ?? null
+      : undefined;
+    const v = omahaFlopRaisePrice(
+      range.hist,
+      bins,
+      spot,
+      targets,
+      stackCap,
+      realization,
+      rake,
+      foldOf
+    );
     if (!v) return same;
     const ownRow = v.rows.find(
       (x) =>
