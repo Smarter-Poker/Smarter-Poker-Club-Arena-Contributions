@@ -132,6 +132,14 @@ let visibility: DocumentVisibilityState = 'visible';
 
 beforeEach(() => {
   vi.useFakeTimers();
+  /* Midday in Chicago. The win/loss retry budget belongs to one Chicago stats
+     day, and these tests advance up to about 20 minutes of fake time. On the
+     wall clock, a CI run in the last 20 minutes before Chicago midnight
+     crossed into a new day mid-test, the new day correctly started a fresh
+     budget, and L7 counted 10 reads instead of 6 (2026-11-30 23:4x CT, the
+     publish of 0ecef33 and PR #12448). The day boundary is pinned on purpose
+     by its own test below, never by when CI happens to run. */
+  vi.setSystemTime(new Date('2026-11-30T18:00:00Z'));
   visibility = 'visible';
   Object.defineProperty(document, 'visibilityState', {
     configurable: true,
@@ -199,6 +207,23 @@ describe('win / loss reads (useRosterWinLoss)', () => {
     expect(f.winLoss).toHaveBeenCalledTimes(1 + WIN_LOSS_MAX_RETRIES);
     expect(result.current.unavailable.has('member-1')).toBe(true);
     expect(result.current.has('member-1')).toBe(false);
+  });
+
+  it('L7: a new Chicago day starts a fresh retry budget for the new window', async () => {
+    // Five minutes before midnight in Chicago (CST, UTC-6).
+    vi.setSystemTime(new Date('2026-12-01T05:55:00Z'));
+    f.winLoss.mockRejectedValue(new Error('timed out'));
+    const { result } = renderHook(useFigures, { initialProps: { rows } });
+    await advance(0);
+    for (let i = 0; i < WIN_LOSS_MAX_RETRIES + 10; i++) await advance(WIN_LOSS_RETRY_MAX_MS * 1.3);
+    // The first day spent its whole budget; the new day is a new window and
+    // gets one, capped again. Never an unbounded retry loop.
+    const reads = f.winLoss.mock.calls.length;
+    expect(reads).toBeGreaterThan(1 + WIN_LOSS_MAX_RETRIES);
+    expect(reads).toBeLessThanOrEqual(2 * (1 + WIN_LOSS_MAX_RETRIES));
+    for (let i = 0; i < WIN_LOSS_MAX_RETRIES + 10; i++) await advance(WIN_LOSS_RETRY_MAX_MS * 1.3);
+    expect(f.winLoss).toHaveBeenCalledTimes(reads);
+    expect(result.current.unavailable.has('member-1')).toBe(true);
   });
 
   it('L7: a retry that comes due while the tab is hidden waits until the tab is seen', async () => {
