@@ -102,6 +102,13 @@
 --                         dealt since, timed from their first admission of the
 --                         window, and says so. Without the key it reads the newest
 --                         beat alone, as before.
+--                         2026-12-01 (later): that count is not a shortfall. The
+--                         hourly plan admits each dormant game in turn, so about
+--                         30 games read "admitted and not dealing" while the room
+--                         had one free slot (5:21 AM CST: 31 games, 7 counted, cap
+--                         8). On an admitted-only list the row now also prints the
+--                         free slots at this moment (cap minus counted, never
+--                         below 0): the most of those games that can deal at once.
 --   drain_why             why the drain released what it did, counted over the
 --                         beats with a start owed, plus the withheld beats
 --                         (detail.variety_drain_why; "not recorded" until a
@@ -391,6 +398,11 @@ SELECT 'owed_waiting_now', 'INFO',
          coalesce(round(extract(epoch FROM max((SELECT max(beat_at) FROM hb) - s)) / 60)::text, '-') || ' min' ||
          CASE WHEN count(*) FILTER (WHERE truncated) > 0
               THEN ' (' || count(*) FILTER (WHERE truncated) || ' already owed at the release: their waits are minimums)'
+              ELSE '' END ||
+         CASE WHEN coalesce((SELECT r.admitted_only FROM read_beat r), false)
+              THEN '; room now: ' || greatest((SELECT table_cap FROM cap) - (SELECT counted FROM census), 0) ||
+                   ' free slot(s) (' || (SELECT counted FROM census) || ' counted, cap ' || (SELECT table_cap FROM cap) ||
+                   '), so at most that many of them can be dealing at once'
               ELSE '' END
   FROM waits WHERE started_at IS NULL
    AND last_beat >= (SELECT r.beat_at - CASE WHEN r.admitted_only THEN interval '60 minutes' ELSE interval '0' END

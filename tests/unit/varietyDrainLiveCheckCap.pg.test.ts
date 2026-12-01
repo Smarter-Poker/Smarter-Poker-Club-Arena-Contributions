@@ -489,12 +489,54 @@ describe('the drain live check on a seeded room (real PostgreSQL)', () => {
       });
     /* admitted on beat 3, the newest beat (5) is empty: still admitted and not dealing */
     expect(beats(true).owed_waiting_now[1]).toBe(
-      '1 admitted a start in the last 60 minutes and not dealing (the owed list holds only starts the cap admits); longest since its first admission 1 min'
+      '1 admitted a start in the last 60 minutes and not dealing (the owed list holds only starts the cap admits); longest since its first admission 1 min' +
+        '; room now: 0 free slot(s) (18 counted, cap 18), so at most that many of them can be dealing at once'
     );
     /* it dealt after the admission: a start made, nothing waiting */
     expect(beats(true, true).owed_waiting_now[1]).toMatch(/^0 admitted a start/);
     expect(beats(true, true).owed_starts_made[1]).toMatch(/^1 started/);
     /* a build that owes every game with no table: the newest beat alone, as before */
     expect(beats(false).owed_waiting_now[1]).toBe('0 waiting; longest so far - min');
+  });
+
+  it('2026-12-01: an admitted-only count says how many slots the room has free (31 games, one slot, 5:21 AM CST)', () => {
+    /* The hourly plan admits each dormant game in turn, so the count of games
+       "admitted and not dealing" is the size of the queue, not of the
+       shortfall: at 5:21 AM CST on 2026-12-01 it read 31 with 7 tables counted
+       against a cap of 8. Read without the room it looked like 31 missing
+       tables. */
+    const GAMES = Array.from(
+      { length: 31 },
+      (_, i) => `52000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+    );
+    const room = (now: number, cap: number, admittedOnly = true) =>
+      check({
+        beats: [],
+        caps: [[null, cap]],
+        now,
+        extra: [0, 1, 2, 3]
+          .map(
+            (i) => `INSERT INTO public.ca_horse_fleet_heartbeat VALUES (${at(beatAt(i))},
+              jsonb_build_object('variety_owed_games',
+                ${i === 1 ? `'${JSON.stringify(GAMES)}'::jsonb` : `'[]'::jsonb`}
+                ${admittedOnly ? `, 'owed_starts_admitted_only', true` : ''}));`
+          )
+          .join('\n'),
+      });
+    const measured = room(7, 8).owed_waiting_now;
+    expect(measured[0]).toBe('INFO');
+    expect(measured[1]).toMatch(/^31 admitted a start in the last 60 minutes and not dealing/);
+    expect(measured[1]).toMatch(
+      /; room now: 1 free slot\(s\) \(7 counted, cap 8\), so at most that many of them can be dealing at once$/
+    );
+    /* a room at its cap, and one above a cap that fell, have none: never a negative number */
+    expect(room(8, 8).owed_waiting_now[1]).toMatch(
+      /; room now: 0 free slot\(s\) \(8 counted, cap 8\)/
+    );
+    expect(room(12, 10).owed_waiting_now[1]).toMatch(
+      /; room now: 0 free slot\(s\) \(12 counted, cap 10\)/
+    );
+    /* a build that owes every game with no table keeps its wording */
+    expect(room(7, 8, false).owed_waiting_now[1]).not.toContain('room now');
   });
 });

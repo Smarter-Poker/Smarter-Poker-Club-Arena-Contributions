@@ -223,6 +223,15 @@ describe('the variety drain live check', () => {
     expect(body).toContain('admitted a start in the last 60 minutes and not dealing');
   });
 
+  it('2026-12-01: an admitted-only count carries the free slots of the room beside it', () => {
+    /* 31 games read "admitted and not dealing" at 5:21 AM CST with 7 tables
+       counted against a cap of 8: one free slot, not 31 missing tables. */
+    expect(body).toContain(
+      "'; room now: ' || greatest((SELECT table_cap FROM cap) - (SELECT counted FROM census), 0) ||"
+    );
+    expect(body).toContain("' free slot(s) ('");
+  });
+
   it('is the R11 read the regression method names', () => {
     expect(method).toContain('scripts/sql/variety-drain-live-check.sql');
   });
