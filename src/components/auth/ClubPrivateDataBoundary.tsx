@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { masterBus } from '../../core/MasterBus';
 import { useClubWorkspace } from '../../contexts/ClubWorkspaceContext';
@@ -13,11 +13,39 @@ export function isPrivateClubDataRoute(path: string): boolean {
   );
 }
 
+/** One player's record keeps its drafts and withdraws capabilities in place. */
+function isMemberDetailRoute(path: string): boolean {
+  return /(?:^|\/)clubs\/[^/]+\/members\/[^/]+\/?$/.test(path);
+}
+
+/**
+ * A PRIVATE PAGE RESTARTS ONLY WHEN THE VIEWER'S VERIFIED ACCESS CHANGES
+ * (2026-12-01).
+ *
+ * Every access signal clears this viewer's private read caches. Whether the
+ * mounted page is thrown away is decided by what the club workspace has
+ * VERIFIED for this viewer in this club (role, membership status, platform
+ * staff), never by the signal itself:
+ *
+ * - 2026-11-29: a tab return's recheck restarted Player Management on every
+ *   return, in every tab ("KEEPS RESETTING").
+ * - 2026-12-01: the database's `member_scope_changed` goes to every upline
+ *   of a member whose row changed. For a club owner that is every join,
+ *   leave and agent move in the club (about 20 an hour on KINGS CLUB, most of
+ *   them Post-Deploy check accounts), and each one restarted every open
+ *   Players page: search, scroll and cards gone, every read sent again.
+ *
+ * The workspace re-verifies on every access signal and on the viewer's own
+ * club_members row. A changed answer (a role, a status) re-keys the page; a
+ * lost membership or capability closes it through ClubMemberGuard and
+ * ClubCapabilityGuard. Pinned by
+ * tests/a-scope-change-below-you-never-restarts-player-management.law.test.tsx
+ * and tests/player-management-is-not-restarted-by-a-tab-return.law.test.tsx.
+ */
 export default function ClubPrivateDataBoundary({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const { clubUUID } = useClubWorkspace();
+  const { clubUUID, clubRole, membershipStatus, isPlatformStaff } = useClubWorkspace();
   const userId = useUserStore((state) => state.user?.id);
-  const [generation, setGeneration] = useState(0);
   useEffect(
     () =>
       masterBus.subscribe('GAME_MANAGEMENT_ACCESS_CHANGED', (event) => {
@@ -25,23 +53,14 @@ export default function ClubPrivateDataBoundary({ children }: { children: ReactN
         if (!clubUUID || !userId || (payload.clubId && payload.clubId !== clubUUID)) return;
         if (payload.userId && payload.userId !== userId) return;
         clearClubPrivateReadCaches(userId, clubUUID);
-        /* A RECHECK NEVER RESTARTS THE PAGE (Dan 2026-11-29: the Player
-           Management page "KEEPS RESETTING" and glitching over and over).
-           Every tab return, network return and account-channel rejoin sends
-           a recheck, and bumping the generation for it threw the whole page
-           away and rebuilt it each time: search, scroll and every card gone,
-           every read sent again, the 180-second refresh floor skipped. The
-           workspace re-verifies this viewer's access on the same signal and
-           its guards still close the page if access was lost; the page's own
-           reads keep their floor. Only a real change restarts it. Pinned by
-           tests/player-management-is-not-restarted-by-a-tab-return.law.test.tsx. */
-        if (payload.recheck) return;
-        // The member detail owns immediate capability withdrawal in place.
-        // Rejoining a scope must not discard its drafts or refetch every card.
-        const memberDetail = /(?:^|\/)clubs\/[^/]+\/members\/[^/]+\/?$/.test(pathname);
-        if (isPrivateClubDataRoute(pathname) && !memberDetail) setGeneration((value) => value + 1);
       }),
-    [clubUUID, userId, pathname]
+    [clubUUID, userId]
   );
-  return <Fragment key={`${userId}:${clubUUID}:${generation}`}>{children}</Fragment>;
+  // Cashier drafts, tables and one player's record keep their work across a
+  // role change: they re-check what they show in place.
+  const verifiedAccess =
+    isPrivateClubDataRoute(pathname) && !isMemberDetailRoute(pathname)
+      ? `:${clubRole ?? ''}:${membershipStatus ?? ''}:${isPlatformStaff ? 'staff' : ''}`
+      : '';
+  return <Fragment key={`${userId}:${clubUUID}${verifiedAccess}`}>{children}</Fragment>;
 }

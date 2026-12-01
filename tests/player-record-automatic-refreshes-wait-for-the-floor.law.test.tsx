@@ -308,8 +308,12 @@ describe('every automatic refresh of the player record waits for the 180-second 
           expect(block, path).toMatch(/onPayload: \(\) => automaticRefresh\.request\(\)/);
         }
       }
-      // A recheck knows of no change: it waits for the floor.
-      expect(page, path).toMatch(/if \(change\?\.recheck\) automaticRefresh\.request\(\);/);
+      // A recheck knows of no change: it waits for the floor. A change among
+      // the players below the viewer may be THIS player leaving their reach,
+      // so it checks access at once (2026-12-01).
+      expect(page, path).toMatch(
+        /if \(change\?\.recheck && !change\.members\) automaticRefresh\.request\(\);/
+      );
       // Browser lifecycle events are automatic too.
       for (const event of ['focus', 'online']) {
         const listener = page.match(new RegExp(`addEventListener\\('${event}', (\\w+)\\)`));

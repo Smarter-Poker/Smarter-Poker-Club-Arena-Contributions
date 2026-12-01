@@ -307,7 +307,10 @@ it('keeps a newer wallet event when a previously started directory read answers'
   });
   expect(screen.getByText('Wallet Balance 175.00')).toBeInTheDocument();
 });
-it('rejects wallet answers after a search scope reset', async () => {
+// 2026-12-01: balances do not depend on the query. Keyed on the typed text,
+// every keystroke cancelled the pending wallet reads and dropped the newer
+// balance; the answer for a player still on screen now lands.
+it('keeps a wallet answer across a search edit: balances do not depend on the query', async () => {
   const old = deferred();
   f.detail.mockReturnValue(old.promise);
   render(tree());
@@ -319,7 +322,7 @@ it('rejects wallet answers after a search scope reset', async () => {
   await act(async () => {
     old.resolve(receipt);
   });
-  expect(screen.queryByText('Agent Wallet 350.00')).not.toBeInTheDocument();
+  expect(screen.getByText('Agent Wallet 350.00')).toBeInTheDocument();
 });
 it('does not expose wallets for identity-only rows even if signals carry balances', async () => {
   f.page.mockResolvedValue({

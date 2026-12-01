@@ -181,7 +181,6 @@ export default function AgentDashboardPage() {
   const { user } = useAuthUser();
   const [params] = useSearchParams();
   const key = useCashoutScopeKey(user?.id, params.toString());
-  const [scopeGeneration, setScopeGeneration] = useState(0);
   useEffect(
     () =>
       masterBus.subscribe('GAME_MANAGEMENT_ACCESS_CHANGED', ({ payload }) => {
@@ -193,16 +192,17 @@ export default function AgentDashboardPage() {
               sessionStorage.removeItem(cacheKey);
           }
         } catch {
-          /* Optional read cache; the new generation still rechecks the server. */
+          /* Optional read cache; the mounted page re-reads from the server. */
         }
-        // A tab return or rejoin is a recheck, not a change: keep the page
-        // mounted (the same reset Dan saw on Player Management, 2026-11-29).
-        if (payload.recheck) return;
-        setScopeGeneration((value) => value + 1);
+        /* NO ACCESS SIGNAL REBUILDS THIS PAGE (2026-11-29 for a tab return,
+           2026-12-01 for a player joining, leaving or moving below the
+           agent, which the database sends to every upline). The content
+           re-reads in place on the same signal (AgentDashboardContent), and a
+           changed account or club still remounts it through the scope key. */
       }),
     [user?.id]
   );
-  return <AgentDashboardContent key={`${key}:${scopeGeneration}`} />;
+  return <AgentDashboardContent key={key} />;
 }
 
 function AgentDashboardContent() {
@@ -778,6 +778,20 @@ function AgentDashboardContent() {
       masterBus.subscribeDebounced('AGENT_UPDATED', afterAction, 300),
       masterBus.subscribeDebounced('BALANCE_UPDATED', quietly, 300),
       masterBus.subscribeDebounced('CREDIT_UPDATED', afterAction, 300),
+      /* An access signal re-reads in place; the page is never rebuilt for it
+         (2026-12-01). A player joining, leaving or moving below this agent
+         (`members`) or a real access change reads now; a plain recheck waits
+         on the floor. Every read asks the server, which answers for the
+         agent's current scope. */
+      masterBus.subscribeDebounced(
+        'GAME_MANAGEMENT_ACCESS_CHANGED',
+        (event) => {
+          const change = event?.payload as { recheck?: true; members?: true } | undefined;
+          if (change?.recheck && !change.members) quietly(event);
+          else afterAction(event);
+        },
+        300
+      ),
     ];
     return () => unsubs.forEach((u) => u());
   }, [clubId, requestQuietRefresh, refreshQuietNow]);

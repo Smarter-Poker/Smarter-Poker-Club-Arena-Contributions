@@ -203,7 +203,7 @@ describe('Players tab large-roster performance and cache integrity', () => {
 
   it('uses server cursor pages rather than presenting a truncated roster as complete', () => {
     expect(PAGE_CODE).toContain('next_cursor');
-    expect(PAGE_CODE).toContain('hasMore && virtual.endIndex');
+    expect(PAGE_CODE).toMatch(/hasMore &&\s*virtual\.endIndex/);
     expect(PRIVACY_MIGRATION).toContain("'next_cursor'");
     expect(PRIVACY_MIGRATION).toContain('LIMIT v_limit + 1');
   });
@@ -236,8 +236,12 @@ describe('Players tab large-roster performance and cache integrity', () => {
     expect(PAGE_CODE).toContain('controller.signal.aborted');
     expect(PAGE_CODE).toContain('refreshTimerRef.current');
     expect(PAGE_CODE).toContain('const LIVE_REFRESH_DEBOUNCE_MS = 1200;');
-    expect(PAGE_CODE).toContain('liveRosterRefreshPolicy.minIntervalMs - sinceLastRead');
-    expect(PAGE_CODE).toContain('}, delay);');
+    expect(PAGE_CODE).toContain(
+      'liveRosterRefreshPolicy.minIntervalMs - (Date.now() - lastRosterReadStartedAtRef.current)'
+    );
+    expect(PAGE_CODE).toMatch(
+      /setTimeout\(fire, Math\.max\(LIVE_REFRESH_DEBOUNCE_MS, untilFloor\(\)\)\)/
+    );
   });
 
   it('resets the render window when search, filter or sort context changes', () => {

@@ -36,8 +36,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // the real bus delivers, so restore the production implementation.
 vi.unmock('../src/core/MasterBus');
 
+const workspace = vi.hoisted(() => ({ clubRole: 'owner' as string | null }));
 vi.mock('../src/contexts/ClubWorkspaceContext', () => ({
-  useClubWorkspace: () => ({ clubUUID: 'kings-club-uuid' }),
+  useClubWorkspace: () => ({
+    clubUUID: 'kings-club-uuid',
+    clubRole: workspace.clubRole,
+    membershipStatus: 'active',
+    isPlatformStaff: false,
+  }),
 }));
 vi.mock('../src/stores/useUserStore', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/stores/useUserStore')>();
@@ -63,7 +69,7 @@ function PlayerManagement() {
 }
 
 function openPlayerManagement() {
-  render(
+  const view = render(
     <MemoryRouter initialEntries={['/clubs/kings-club/members']}>
       <ClubPrivateDataBoundary>
         <PlayerManagement />
@@ -71,6 +77,7 @@ function openPlayerManagement() {
     </MemoryRouter>
   );
   fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'KingFish' } });
+  return view;
 }
 
 type AccessChange = Parameters<typeof masterBus.emit<'GAME_MANAGEMENT_ACCESS_CHANGED'>>[1];
@@ -116,16 +123,28 @@ describe('Player Management is not restarted by a tab return', () => {
     expect(screen.getByLabelText('Search')).toHaveValue('KingFish');
   });
 
-  it('still restarts when the database reports a real access change for this club', () => {
-    openPlayerManagement();
+  it('still restarts when the verified access of this viewer actually changes', () => {
+    const view = openPlayerManagement();
+    // An access signal alone never restarts it (2026-12-01)...
     deliver({
       userId: 'owner',
       clubId: 'kings-club-uuid',
       scope: 'club',
       scopeId: 'kings-club-uuid',
     });
+    expect(mounts).toBe(1);
+    // ...the workspace's re-verified answer does.
+    workspace.clubRole = 'admin';
+    view.rerender(
+      <MemoryRouter initialEntries={['/clubs/kings-club/members']}>
+        <ClubPrivateDataBoundary>
+          <PlayerManagement />
+        </ClubPrivateDataBoundary>
+      </MemoryRouter>
+    );
     expect(mounts).toBe(2);
     expect(screen.getByLabelText('Search')).toHaveValue('');
+    workspace.clubRole = 'owner';
   });
 
   it('the account carrier marks every announcement without a club as a recheck', () => {
@@ -135,21 +154,25 @@ describe('Player Management is not restarted by a tab return', () => {
     expect(sync).toMatch(/if \(document\.visibilityState !== 'hidden'\) \{\s*announceScope\(\);/);
     expect(sync).toMatch(/if \(status === 'SUBSCRIBED'\) \{[\s\S]{0,200}announceScope\(\);/);
     // ...and that announcement is always a recheck.
-    expect(sync).toMatch(
-      /clubId\s*\?\s*\{ userId, clubId, scope: 'club' as const, scopeId: clubId \}\s*:\s*\{ userId, recheck: true as const \}/
-    );
+    expect(sync).toMatch(/:\s*\{ userId, recheck: true as const \}/);
+    // A club id (member_scope_changed) is a members recheck too (2026-12-01).
+    expect(sync).toMatch(/scopeId: clubId,\s*recheck: true as const,\s*members: true as const,/);
   });
 
-  it('no page that listens for access changes restarts on a recheck', () => {
-    for (const [path, restart] of [
-      ['src/components/auth/ClubPrivateDataBoundary.tsx', 'setGeneration'],
-      ['src/pages/AgentDashboardPage.tsx', 'setScopeGeneration'],
-    ] as const) {
+  it('no page that listens for access changes is rebuilt by the signal itself', () => {
+    // 2026-12-01: neither page keeps a generation that an access signal bumps.
+    // The boundary keys on the workspace's verified access; the Agent
+    // Dashboard keys on its account/club scope and re-reads in place.
+    for (const path of [
+      'src/components/auth/ClubPrivateDataBoundary.tsx',
+      'src/pages/AgentDashboardPage.tsx',
+    ]) {
       const file = source(path);
-      const guard = file.indexOf('if (payload.recheck) return;');
-      expect(guard, `${path} must return on a recheck`).toBeGreaterThan(-1);
-      expect(file.indexOf(`${restart}((value) => value + 1)`)).toBeGreaterThan(guard);
+      expect(file, path).not.toMatch(/set(?:Scope)?Generation\(/);
     }
+    const boundary = source('src/components/auth/ClubPrivateDataBoundary.tsx');
+    expect(boundary).toMatch(/useClubWorkspace\(\)/);
+    expect(boundary).toMatch(/clubRole[\s\S]{0,80}membershipStatus[\s\S]{0,80}isPlatformStaff/);
   });
 
   it('a wallet channel rejoin waits for the 180-second floor, never one read per player', () => {

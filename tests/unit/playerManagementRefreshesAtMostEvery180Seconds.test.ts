@@ -24,7 +24,14 @@ describe('Player Management refreshes itself at most once every 180 seconds', ()
   });
 
   it('routes every automatic re-read through the floor', () => {
-    expect(PAGE).toContain('liveRosterRefreshPolicy.minIntervalMs - sinceLastRead');
+    expect(PAGE).toContain(
+      'liveRosterRefreshPolicy.minIntervalMs - (Date.now() - lastRosterReadStartedAtRef.current)'
+    );
+    // The floor is checked again when the timer fires (2026-12-01): a read
+    // the operator started while it waited restarts it.
+    expect(PAGE).toMatch(
+      /const remaining = untilFloor\(\);\s*if \(remaining > 0\) \{\s*refreshTimerRef\.current = setTimeout\(fire, remaining\);/
+    );
     // No polling timer re-reads the roster on its own clock.
     expect(PAGE).not.toMatch(/setInterval\(/);
   });
@@ -44,7 +51,7 @@ describe('Player Management refreshes itself at most once every 180 seconds', ()
   };
   const callsOf = (pattern: RegExp) => [...PAGE.matchAll(pattern)].map((match) => match.index!);
 
-  it('reads the roster directly only from Refresh, the floored timer and a cut-short network read', () => {
+  it('reads the roster directly only from Refresh, the floored timer, a cut-short network read and a declined query change', () => {
     const allowed = [
       // The operator's Refresh / Retry Live Sync.
       block('const refresh = useCallback(async () => {', '}, [resolvedClubId]);'),
@@ -52,6 +59,13 @@ describe('Player Management refreshes itself at most once every 180 seconds', ()
       block('const scheduleStructuralRefresh = useCallback(() => {', '}, [resolvedClubId]);'),
       // A network return re-reads at once only what the offline event cut short.
       block('if (interrupted || !directoryAvailableRef.current) {', '} else {'),
+      // The operator's own query change that the settling search declined
+      // (2026-12-01): the read the filter or sort they chose owes, not an
+      // automatic one.
+      block(
+        'if (searchQuery !== debouncedSearch || !settlingDeclinedReadRef.current) return;',
+        '}, [debouncedSearch, searchQuery]);'
+      ),
     ];
     const direct = callsOf(/latestLoadRef\.current\(/g);
     expect(direct).toHaveLength(allowed.length);

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   viewer: 'viewer',
   club: 'club',
+  role: 'owner',
   listener: null as null | ((event: unknown) => void),
   purge: vi.fn(),
   data: vi.fn(),
@@ -22,7 +23,12 @@ vi.mock('../../src/core/MasterBus', () => ({
   },
 }));
 vi.mock('../../src/contexts/ClubWorkspaceContext', () => ({
-  useClubWorkspace: () => ({ clubUUID: state.club }),
+  useClubWorkspace: () => ({
+    clubUUID: state.club,
+    clubRole: state.role,
+    membershipStatus: 'active',
+    isPlatformStaff: false,
+  }),
 }));
 vi.mock('../../src/stores/useUserStore', () => ({
   useUserStore: (select: (s: unknown) => unknown) => select({ user: { id: state.viewer } }),
@@ -48,8 +54,8 @@ function Child() {
     <input aria-label="Draft" value={value} onChange={(event) => setValue(event.target.value)} />
   );
 }
-function mount(path: string) {
-  return render(
+function tree(path: string) {
+  return (
     <MemoryRouter initialEntries={[path]}>
       <Boundary>
         <Child />
@@ -57,22 +63,37 @@ function mount(path: string) {
     </MemoryRouter>
   );
 }
+function mount(path: string) {
+  return render(tree(path));
+}
 beforeEach(() => {
   vi.clearAllMocks();
   state.viewer = 'viewer';
   state.club = 'club';
+  state.role = 'owner';
   localStorage.clear();
 });
 describe('recipient-only private scope invalidation', () => {
-  it('drops displayed private data and scoped caches before a fresh generation', () => {
+  it('drops scoped caches on an access signal and keeps the mounted page (2026-12-01)', () => {
     localStorage.setItem('stats_' + JSON.stringify([2, 'viewer', 'target', 'club']), 'private');
     mount('/clubs/club/members');
-    fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'Old Private Player' } });
-    act(() => state.listener?.({ payload: { clubId: 'club', userId: 'viewer' } }));
-    expect(screen.getByLabelText('Draft')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'Search In Progress' } });
+    act(() =>
+      state.listener?.({
+        payload: { clubId: 'club', userId: 'viewer', recheck: true, members: true },
+      })
+    );
+    expect(screen.getByLabelText('Draft')).toHaveValue('Search In Progress');
     expect(state.purge).toHaveBeenCalledWith('viewer', 'club');
     expect(state.data).toHaveBeenCalledWith('viewer', 'club');
     expect(localStorage.length).toBe(0);
+  });
+  it('drops displayed private data when the verified role changes', () => {
+    const view = mount('/clubs/club/members');
+    fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'Old Private Player' } });
+    state.role = 'agent';
+    view.rerender(tree('/clubs/club/members'));
+    expect(screen.getByLabelText('Draft')).toHaveValue('');
   });
   it('keeps the mounted private page on a recheck (tab return, rejoin) and clears its caches', () => {
     mount('/clubs/club/members');
@@ -83,14 +104,16 @@ describe('recipient-only private scope invalidation', () => {
     expect(screen.getByLabelText('Draft')).toHaveValue('Previously Visible Player');
     expect(state.purge).toHaveBeenCalledWith('viewer', 'club');
   });
-  it('still restarts the mounted private club on a real all-club access change', () => {
-    mount('/clubs/club/members');
+  it('an all-club access signal clears caches; only the verified answer restarts the page', () => {
+    const view = mount('/clubs/club/members');
     fireEvent.change(screen.getByLabelText('Draft'), {
       target: { value: 'Previously Visible Player' },
     });
     act(() => state.listener?.({ payload: { userId: 'viewer' } }));
-    expect(screen.getByLabelText('Draft')).toHaveValue('');
+    expect(screen.getByLabelText('Draft')).toHaveValue('Previously Visible Player');
     expect(state.purge).toHaveBeenCalledWith('viewer', 'club');
+    view.rerender(tree('/clubs/club/members'));
+    expect(screen.getByLabelText('Draft')).toHaveValue('Previously Visible Player');
   });
   it('preserves cashier drafts while clearing private read caches', () => {
     mount('/clubs/club/cashier');
@@ -119,11 +142,28 @@ it('preserves only the member detail draft while still clearing private caches',
   expect(state.purge).toHaveBeenCalledWith('viewer', 'club');
   expect(state.data).toHaveBeenCalledWith('viewer', 'club');
 });
-it('still restarts private statistics nested beneath the player route', () => {
-  mount('/clubs/club/members/player/statistics');
+it('still restarts private statistics nested beneath the player route on a verified role change', () => {
+  const view = mount('/clubs/club/members/player/statistics');
   fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'Prior Statistics' } });
   act(() => state.listener?.({ payload: { clubId: 'club', userId: 'viewer' } }));
+  expect(screen.getByLabelText('Draft')).toHaveValue('Prior Statistics');
+  state.role = 'agent';
+  view.rerender(tree('/clubs/club/members/player/statistics'));
   expect(screen.getByLabelText('Draft')).toHaveValue('');
+});
+it('keeps the member detail draft across a verified role change: it withdraws in place', () => {
+  const view = mount('/clubs/club/members/player');
+  fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'Keep This Draft' } });
+  state.role = 'agent';
+  view.rerender(tree('/clubs/club/members/player'));
+  expect(screen.getByLabelText('Draft')).toHaveValue('Keep This Draft');
+});
+it('keeps cashier drafts across a verified role change', () => {
+  const view = mount('/clubs/club/cashier');
+  fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'Unsubmitted Amount' } });
+  state.role = 'agent';
+  view.rerender(tree('/clubs/club/cashier'));
+  expect(screen.getByLabelText('Draft')).toHaveValue('Unsubmitted Amount');
 });
 it.each(['viewer', 'club'] as const)(
   'retires the member detail when its %s identity changes',

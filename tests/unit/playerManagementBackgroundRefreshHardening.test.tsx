@@ -7,6 +7,8 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 type Feed = {
   channelName?: string;
@@ -266,7 +268,7 @@ describe('Player Management page', () => {
   });
 
   it('L9: a cached open asks who is seated once, not twice', async () => {
-    writeRosterCache(VIEWER, CLUB, rows, summary);
+    writeRosterCache(VIEWER, CLUB, rows, summary, 'activity');
     await openRoster();
     await advance(0);
     const seatReads = () =>
@@ -283,6 +285,79 @@ describe('Player Management page', () => {
     act(() => f.record?.onSubscriptionError?.('CHANNEL_ERROR'));
     act(() => f.record?.onSubscriptionStatus?.('SUBSCRIBED'));
     expect(f.rowRenders).toBe(settled);
+  });
+
+  // 2026-12-01 audit of the roster page (each fails on the source before it).
+  const filterTo = (value: string) =>
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter Players' }), {
+      target: { value },
+    });
+
+  it('L12: a read the operator starts restarts the floor for a timer already waiting', async () => {
+    await openRoster();
+    await advance(170_000);
+    // A live signal 170 s after the read: the floored timer waits ~10 s.
+    act(() => f.record?.onPayload({}));
+    await advance(5_000);
+    // The operator picks a filter: a read now, at 175 s.
+    filterTo('agents');
+    await advance(500);
+    const afterChoice = f.page.mock.calls.length;
+    expect(f.page.mock.calls.at(-1)?.[1].filter).toBe('agents');
+    // The old timer comes due at 180 s: it waits out the restarted floor.
+    await advance(20_000);
+    expect(f.page.mock.calls.length).toBe(afterChoice);
+    // ...and reads once when the floor since the operator's read has passed.
+    await advance(170_000);
+    expect(f.page.mock.calls.length).toBe(afterChoice + 1);
+  });
+
+  it('L13: a filter chosen while a search settles is read even if the typing is undone', async () => {
+    await openRoster();
+    const search = screen.getByRole('searchbox', { name: 'Search Club Members' });
+    fireEvent.change(search, { target: { value: 'x' } });
+    await advance(50);
+    filterTo('agents');
+    await advance(50);
+    // Undone inside the debounce: the committed search never changed.
+    fireEvent.change(search, { target: { value: '' } });
+    await advance(1_000);
+    expect(f.page.mock.calls.at(-1)?.[1]).toMatchObject({ filter: 'agents', search: '' });
+  });
+
+  it('L14: a trailing space is the same query, not a second full read', async () => {
+    await openRoster();
+    const search = screen.getByRole('searchbox', { name: 'Search Club Members' });
+    fireEvent.change(search, { target: { value: 'King' } });
+    await advance(1_000);
+    const reads = f.page.mock.calls.length;
+    expect(f.page.mock.calls.at(-1)?.[1].search).toBe('King');
+    fireEvent.change(search, { target: { value: 'King ' } });
+    await advance(1_000);
+    expect(f.page.mock.calls.length).toBe(reads);
+    expect(screen.queryByText(/Not Yet Verified/i)).not.toBeInTheDocument();
+  });
+
+  it('L15: rows cached under another order are never painted under this one', async () => {
+    const cachedUnderGrouping = [row(9), ...rows];
+    writeRosterCache(VIEWER, CLUB, cachedUnderGrouping, summary, 'hierarchy');
+    f.page.mockReturnValue(new Promise(() => {}));
+    await openRoster();
+    // Opened under Active Now: the Group By Role cache does not paint.
+    expect(screen.queryByText('Player 9')).not.toBeInTheDocument();
+  });
+
+  it('L16: Load More never runs beside a refresh, and asks again when it lands', () => {
+    const page = readFileSync(join(__dirname, '../../src/pages/ClubMembersPage.tsx'), 'utf8');
+    expect(page).toMatch(
+      /if \(!resolvedClubId \|\| !cursor \|\| !hasMore \|\| moreRef\.current \|\| activePageReadRef\.current\)\s*return;/
+    );
+    expect(page).toMatch(/!loading &&\s*!pendingPositionRef\.current &&\s*hasMore &&/);
+    expect(page).toMatch(
+      /\}, \[hasMore, loadMore, loading, members\.length, virtual\.endIndex\]\);/
+    );
+    // Wallet patches belong to the club and viewer, never to the typed text.
+    expect(page).toMatch(/useRosterWalletUpdates\(\s*`\$\{routeClub\}:\$\{user\?\.id \?\? ''\}`,/);
   });
 
   it('L11: the last verified read prints on the Chicago clock in summer and winter', () => {

@@ -273,6 +273,7 @@ it('routes Simple agent and role grouping controls through the existing server q
     await vi.advanceTimersByTimeAsync(110);
   });
   expect(f.page.mock.calls.at(-1)?.[1].filter).toBe('agents');
+  const sortBeforeGrouping = f.page.mock.calls.at(-1)?.[1].sort;
   fireEvent.click(screen.getByRole('button', { name: 'Group By Role' }));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(110);
@@ -282,7 +283,10 @@ it('routes Simple agent and role grouping controls through the existing server q
   await act(async () => {
     await vi.advanceTimersByTimeAsync(110);
   });
-  expect(f.page.mock.calls.at(-1)?.[1].sort).toBe('name');
+  // Off returns to the sort it replaced (Active Now by default since
+  // 2026-11-12), never to Name (A To Z) (2026-12-01).
+  expect(sortBeforeGrouping).toBe('activity');
+  expect(f.page.mock.calls.at(-1)?.[1].sort).toBe(sortBeforeGrouping);
 });
 
 it('labels lifetime fee criteria Overall while preserving current-week display and query values', async () => {

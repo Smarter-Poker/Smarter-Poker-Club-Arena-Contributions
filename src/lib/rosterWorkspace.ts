@@ -254,6 +254,20 @@ export function takeRosterReturnPosition(
     return null;
   }
 }
+/**
+ * The search exactly as the server receives it: the same trim and bound as
+ * ClubRosterService.normalizeRosterSearch (pinned equal in
+ * tests/unit/rosterQueryUsesTheServersSearch.test.ts). The roster reads and
+ * compares this form, so "abc " is the query "abc" (2026-12-01).
+ */
+export function rosterServerSearch(search: string): string {
+  return search.trim().slice(0, 120);
+}
+
 export function sameRosterQuery(a: RosterWorkspace, b: RosterWorkspace): boolean {
-  return a.search === b.search && a.filter === b.filter && a.sort === b.sort;
+  return (
+    rosterServerSearch(a.search) === rosterServerSearch(b.search) &&
+    a.filter === b.filter &&
+    a.sort === b.sort
+  );
 }

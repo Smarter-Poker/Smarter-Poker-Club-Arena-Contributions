@@ -476,6 +476,7 @@ export default function MemberManagementPage() {
       scope?: string;
       scopeId?: string;
       recheck?: true;
+      members?: true;
     } | null;
     // This carrier addresses the viewer whose authority changed, not the
     // player being inspected. All-club reconnect signals omit clubId.
@@ -484,7 +485,9 @@ export default function MemberManagementPage() {
     if (change?.scope === 'club' && change.scopeId && change.scopeId !== resolvedClubId) return;
     // A recheck (tab return, network return, account rejoin) knows of no
     // change: it waits for the floor like every other automatic re-read.
-    if (change?.recheck) automaticRefresh.request();
+    // A change among the players below the viewer may be THIS player moving
+    // out of reach, so it runs the cheap authority check at once.
+    if (change?.recheck && !change.members) automaticRefresh.request();
     else authorityRefreshRef.current();
   });
 

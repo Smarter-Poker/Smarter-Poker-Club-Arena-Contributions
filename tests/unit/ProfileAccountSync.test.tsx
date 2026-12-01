@@ -174,11 +174,16 @@ describe('the private own-account carrier', () => {
         },
       })
     );
+    // A scope change below the viewer is a members recheck, never an
+    // own-access change (2026-12-01): see
+    // a-scope-change-below-you-never-restarts-player-management.law.test.tsx.
     expect(model.emit).toHaveBeenCalledWith('GAME_MANAGEMENT_ACCESS_CHANGED', {
       userId: 'player-a',
       clubId: club,
       scope: 'club',
       scopeId: club,
+      recheck: true,
+      members: true,
     });
     expect(sessionStorage.getItem('roster_cache_v5_player-a_' + club)).toBeNull();
     expect(sessionStorage.getItem('roster_cache_v5_player-b_' + club)).toBe('another account');

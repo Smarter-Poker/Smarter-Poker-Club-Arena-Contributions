@@ -1175,6 +1175,17 @@ export interface BusPayloadMap {
      * never carries it.
      */
     recheck?: true;
+    /**
+     * The players inside this viewer's scope in `clubId` changed: someone
+     * joined, left, or moved between agents somewhere below them (the
+     * database's `member_scope_changed`, sent to every upline). It always
+     * comes with `recheck`: it says nothing about the viewer's OWN access,
+     * which the club workspace re-verifies on the same signal and which
+     * restarts a private page only when the verified answer differs
+     * (ClubPrivateDataBoundary). Pages showing one player re-check access to
+     * that player at once; lists re-read on their floor (2026-12-01).
+     */
+    members?: true;
   };
   /**
    * The database opened a Lightning pool session for this player (a seated

@@ -419,12 +419,15 @@ export default function PlayerStatisticsPage() {
       scope?: string;
       scopeId?: string;
       recheck?: true;
+      members?: true;
     } | null;
     if (!resolvedClubId) return;
     if (change?.userId && change.userId !== user?.id) return;
     if (change?.clubId && change.clubId !== resolvedClubId) return;
     if (change?.scope === 'club' && change.scopeId && change.scopeId !== resolvedClubId) return;
-    if (change?.recheck) automaticRefresh.request();
+    // A change among the players below the viewer may be this player moving
+    // out of reach: it re-reads at once, like a real access change.
+    if (change?.recheck && !change.members) automaticRefresh.request();
     else refreshRef.current();
   });
 

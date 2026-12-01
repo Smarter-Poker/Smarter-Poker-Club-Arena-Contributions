@@ -11,6 +11,8 @@ interface RosterCacheEnvelope {
   at: number;
   rows: unknown[];
   summary: RosterSummary;
+  /** The order the rows were saved in. Absent on envelopes written before 2026-12-01. */
+  sort?: string;
 }
 
 function key(userId: string, clubId: string): string {
@@ -53,12 +55,14 @@ export function writeRosterCache(
   userId: string,
   clubId: string,
   rows: RosterMember[],
-  summary: RosterSummary
+  summary: RosterSummary,
+  sort?: string
 ): void {
   try {
     const envelope: RosterCacheEnvelope = {
       version: ROSTER_CACHE_VERSION,
       at: Date.now(),
+      sort,
       rows: rows.map(sanitizeRosterMemberForCache),
       summary: {
         ...summary,
@@ -80,7 +84,12 @@ export function writeRosterCache(
 export function readRosterCache(
   userId: string,
   clubId: string
-): { rows: RosterMember[]; summary: RosterSummary; cachedAt: number } | null {
+): {
+  rows: RosterMember[];
+  summary: RosterSummary;
+  cachedAt: number;
+  sort: string | undefined;
+} | null {
   const cacheKey = key(userId, clubId);
   try {
     const raw = sessionStorage.getItem(cacheKey);
@@ -99,7 +108,7 @@ export function readRosterCache(
     const rows = parsed.rows
       .filter((row): row is Record<string, unknown> => !!row && typeof row === 'object')
       .map(mapRosterRow);
-    return { rows, summary: parsed.summary, cachedAt: parsed.at };
+    return { rows, summary: parsed.summary, cachedAt: parsed.at, sort: parsed.sort };
   } catch {
     try {
       sessionStorage.removeItem(cacheKey);
