@@ -140,6 +140,56 @@ describe('a failed rehearsal spends the copy', () => {
   });
 });
 
+// 2026-12-01: runs 46624797773 and 46632269767 refused two builds in a row for
+// the same slow table of one copy; the same engine passed on a fresh copy.
+describe('a refusal is never repeated on the copy that produced it', () => {
+  const certify = STANDBY.slice(STANDBY.indexOf('cmd_certify() {'));
+  const spendOnRefusal = certify.indexOf(
+    `if [ "$verdict" != pass ] && [ "$rehearsal_failure" = null ]; then`
+  );
+
+  it('any refusal that is not a failed rehearsal spends the copy, before the certificate is written', () => {
+    expect(spendOnRefusal).toBeGreaterThan(0);
+    const block = certify.slice(spendOnRefusal, certify.indexOf('local reasons_json="[]"'));
+    expect(block).toContain('mark_copy_spent "$sha"');
+    expect(block).toContain('"cause": "certificate_refused"');
+    expect(block).toContain(`|| record 'copy_could_not_be_marked_spent'`);
+    // After the last check that can refuse, and before the reasons are frozen.
+    expect(spendOnRefusal).toBeGreaterThan(
+      certify.indexOf("record 'hand_gap_unintended_delay_exceeded'")
+    );
+    expect(spendOnRefusal).toBeGreaterThan(
+      certify.indexOf('record "lifecycle_fatal_events:$lc_count"')
+    );
+    expect(spendOnRefusal).toBeLessThan(certify.indexOf('local reasons_json="[]"'));
+  });
+
+  it('the mark names the refusal reasons and makes the next run restore', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spent-refusal-'));
+    const db = join(dir, 'database.json');
+    writeFileSync(
+      db,
+      JSON.stringify({
+        restoredAt: '2026-12-01T10:22:33Z',
+        restoreValidated: true,
+        restoreErrors: 0,
+      })
+    );
+    const r = bash(
+      `STATE_DIR=${JSON.stringify(dir)}\nreasons=(hand_gap_unintended_delay_exceeded fatal_log_lines:2)\n` +
+        `mark_copy_spent ${'b'.repeat(40)} "$(printf '%s\\n' "\${reasons[@]}" | python3 -c 'import json,sys; print(json.dumps({"cause": "certificate_refused", "reasons": [l.strip() for l in sys.stdin if l.strip()]}))')"`
+    );
+    expect(r.status, r.stderr).toBe(0);
+    const doc = JSON.parse(readFileSync(db, 'utf8'));
+    expect(doc.restoreValidated).toBe(false);
+    expect(doc.spentBy.sha).toBe('b'.repeat(40));
+    expect(doc.spentBy.rehearsalFailure).toEqual({
+      cause: 'certificate_refused',
+      reasons: ['hand_gap_unintended_delay_exceeded', 'fatal_log_lines:2'],
+    });
+  });
+});
+
 describe('a failed rehearsal keeps the hung engine log', () => {
   it('prints the filtered, masked tail of the engine still running', () => {
     const r =

@@ -36,6 +36,9 @@ const certify = backup.jobs.certify;
 const due = refresh.steps.find((s: any) => s.id === 'due');
 const SCRIPT = 'scripts/release/step-down-past-held-migration.py';
 const HELD = '20261126021630';
+// A restore time this many minutes before now, in the copy receipt's own format.
+const minutesAgo = (minutes: number) =>
+  new Date(Date.now() - minutes * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 const cleanEnv = (): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
@@ -149,6 +152,11 @@ python3() {
     done
     echo "refresh-due \${args[*]}" >> "$CALLS"
     command python3 -B "$LAW_ROOT/server/scripts/engine-release-installed-migrations.py" "\${args[@]}" --production "$PRODUCTION"
+    return
+  fi
+  if [ "\${1:-}" = -B ] && [ "\${2:-}" = scripts/release/copy-age.py ]; then
+    shift 2
+    command python3 -B "$LAW_ROOT/scripts/release/copy-age.py" "$@"
     return
   fi
   command python3 "$@"
@@ -751,8 +759,9 @@ describe('prequalification-aware pre-soak step-down and hand-back (O37)', () => 
         { SHA: sha, CONTROL: sha, GITHUB_SHA: sha, ...env },
         { copyMatchesProduction: true, prequal: { [sha]: 'passed' } }
       );
-    // No rig file anywhere in history: exactly as before.
-    const before = run(good);
+    // No rig file anywhere in history: exactly as before (on a copy young
+    // enough to rehearse on; the age rule has its own test below).
+    const before = run(good, { COPY_STAMP: minutesAgo(10) });
     expect(before.status, before.stderr).toBe(0);
     expect(before.out).toContain('due=false\n');
     expect(before.stdout).not.toContain('RIG CHANGED');
@@ -775,7 +784,7 @@ describe('prequalification-aware pre-soak step-down and hand-back (O37)', () => 
     expect(stale.calls).not.toContain('LEASE_RELEASED');
 
     // A copy restored after the change has already run the changed rig.
-    const fresh = run(rig, { COPY_STAMP: '2026-11-29T21:51:00Z' });
+    const fresh = run(rig, { COPY_STAMP: minutesAgo(10) });
     expect(fresh.status, fresh.stderr).toBe(0);
     expect(fresh.stdout).not.toContain('RIG CHANGED');
     expect(fresh.out).toContain('due=false\n');
@@ -793,6 +802,77 @@ describe('prequalification-aware pre-soak step-down and hand-back (O37)', () => 
     expect(script).toContain(
       'git log -1 --format=%ct "$CONTROL" -- server/standby .github/workflows/backup-engine.yml'
     );
+  }, 120_000);
+
+  // 2026-12-01: runs 46305666542 and 46598193842 each refused a healthy build
+  // with from_never_dealt. Both rehearsed on a copy of production taken hours
+  // earlier (about 4 h and 15 h); the engine came up live and dealt no hand in
+  // its 300 s. Every certification on a copy under 90 minutes old dealt in
+  // seconds, and each refused build passed on the next run's fresh copy.
+  it('a copy older than 90 minutes is restored before a build is rehearsed on it; a younger one, a freeze baseline or an unreadable age is not', () => {
+    const f = fixturePrequal();
+    const { good } = f.shas;
+    const run = (env: Record<string, string> = {}) =>
+      runDue(
+        f,
+        { SHA: good, CONTROL: good, GITHUB_SHA: good, ...env },
+        { copyMatchesProduction: true, prequal: { [good]: 'passed' } }
+      );
+
+    const young = run({ COPY_STAMP: minutesAgo(80) });
+    expect(young.status, young.stderr).toBe(0);
+    expect(young.stderr).not.toContain('STALE COPY');
+    expect(young.out).toContain('due=false\n');
+
+    for (const minutes of [95, 4 * 60, 15 * 60]) {
+      const stamp = minutesAgo(minutes);
+      const stale = run({ COPY_STAMP: stamp });
+      expect(stale.status, stale.stderr).toBe(0);
+      expect(stale.stderr).toContain(
+        `STALE COPY: this copy of production was restored at ${stamp}`
+      );
+      expect(stale.stderr).toContain('(limit 90)');
+      expect(stale.summary).toContain(`STALE COPY (restored ${stamp})`);
+      expect(stale.out).toContain('due=true\n');
+      expect(stale.out).not.toContain('deferred=1');
+      expect(stale.calls).not.toContain('LEASE_RELEASED');
+    }
+
+    // The 04:00 freeze baseline keeps its frozen copy.
+    const frozen = run({ COPY_STAMP: minutesAgo(15 * 60), FREEZE_BASELINE: '1' });
+    expect(frozen.stderr).not.toContain('STALE COPY');
+    expect(frozen.out).toContain('due=false\n');
+
+    // An unreadable restore time changes nothing (CLAUDE.md 10.86).
+    const unreadable = run({ COPY_STAMP: 'not-a-time' });
+    expect(unreadable.status, unreadable.stderr).toBe(0);
+    expect(unreadable.stderr).not.toContain('STALE COPY');
+    expect(unreadable.out).toContain('due=false\n');
+
+    // It is decided only after a standing success has had its chance to hand
+    // the host back, so a keep-serving run that certifies nothing never exports.
+    // A missing or broken script never fails the step or changes the decision.
+    const call =
+      'due=$(python3 -B scripts/release/copy-age.py "$due" "$stamp" "${FREEZE_BASELINE:-}" || echo "$due")';
+    const script = String(due.run);
+    expect(script.split(call).length - 1).toBe(1);
+    // It is decided only after a standing success has had its chance to hand
+    // the host back, so a keep-serving run that certifies nothing never exports.
+    expect(script.indexOf(call)).toBeGreaterThan(
+      script.indexOf('ALREADY CERTIFIED: $SHA already carries')
+    );
+    expect(script.indexOf(call)).toBeLessThan(
+      script.indexOf('echo "due=$due" >> "$GITHUB_OUTPUT"')
+    );
+    const refreshCheckout = refresh.steps.find((s: any) =>
+      String(s.with?.['sparse-checkout'] ?? '').includes(SCRIPT)
+    );
+    expect(String(refreshCheckout.with['sparse-checkout']).split('\n')).toContain(
+      'scripts/release/copy-age.py'
+    );
+    const source = read('scripts/release/copy-age.py');
+    expect(source).toContain('MAX_AGE_SECONDS = 5400');
+    expect(source).not.toMatch(/environ\.get\(\s*["']COPY_|urllib|subprocess|requests/);
   }, 120_000);
 
   it('defers cleanly and releases the host lease when target failed prequalification and no shippable commit remains below it', () => {

@@ -2099,6 +2099,21 @@ cmd_certify() {
     record 'lifecycle_logs_unreadable'
   fi
 
+  # A REFUSAL IS NEVER REPEATED ON THE COPY THAT PRODUCED IT (2026-12-01).
+  # Runs 46624797773 and 46632269767 refused two builds in a row for
+  # hand_gap_unintended_delay_exceeded. Every slow hand in both was on one
+  # table (37dc02e9) of the copy restored at 10:22Z; the second run reused that
+  # copy and failed on the same table; run 46628060459 then certified the same
+  # engine on a fresh copy, where that table dealt on time. O30 already spends
+  # the copy after a failed rehearsal. Any other refusal now does the same, so
+  # the next build is judged on a fresh room: a real fault fails again there,
+  # and a fault that lived only in one captured room does not follow the next
+  # build. The certificate still records this refusal unchanged.
+  if [ "$verdict" != pass ] && [ "$rehearsal_failure" = null ]; then
+    mark_copy_spent "$sha" "$(printf '%s\n' "${reasons[@]}" | python3 -c 'import json,sys; print(json.dumps({"cause": "certificate_refused", "reasons": [l.strip() for l in sys.stdin if l.strip()]}))')" \
+      || record 'copy_could_not_be_marked_spent'
+  fi
+
   local reasons_json="[]"
   [ ${#reasons[@]} -eq 0 ] || reasons_json=$(printf '%s\n' "${reasons[@]}" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')
   python3 - "$result" "$serving" "$rollback_seconds" "$forward_seconds" "$player_reconnect" "$lifecycle_check" "$hand_gap_check" "$memory_growth_check" "$rehearsal_failure" "$swap_peak_db_connections" "$clock_skew_check" <<PY
