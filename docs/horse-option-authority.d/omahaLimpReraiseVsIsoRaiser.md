@@ -1,6 +1,6 @@
 # omahaLimpReraiseVsIsoRaiser: authority for the live switch
 
-Built 2026-11-27 by lead-8 lane limprr on the owner's order of 12:48 PM Chicago. **Evidence MET on the harness bars B1 to B7** (lead-9 ruling, 2026-11-27). Audited / real-node replay: nothing to judge (0 of 3,566 audited decisions and 0 of 1,247 real limp-then-raised nodes change, because today's Horses never limp a top-20% hand); this leg is owed from live watch-only reads against people before the option is switched on. The option stays OFF. Default off (read `=== true`), switchable live, PLO4/PLO5 cash only (table and Lightning), preflop only. This file does not authorize switching it on.
+**State: LIVE ON since audit #240, 2026-11-30T03:09:14Z.** Built 2026-11-27 by lead-8 lane limprr on the owner's order of 12:48 PM Chicago. **Evidence MET on the harness bars B1 to B7** (lead-9 ruling, 2026-11-27). Audited / real-node replay: nothing to judge (0 of 3,566 audited decisions and 0 of 1,247 real limp-then-raised nodes change, because today's Horses never limp a top-20% hand); this leg is owed from live watch-only reads against people before the option is switched on. The option stays OFF. Default off (read `=== true`), switchable live, PLO4/PLO5 cash only (table and Lightning), preflop only. This file does not authorize switching it on.
 
 ## The owner's rulings it follows
 

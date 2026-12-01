@@ -1,7 +1,7 @@
 {
   "schema": "horse-option-switch-state/v1",
-  "asOfUtc": "2026-11-27T19:22:40.685Z",
-  "auditMax": 210,
+  "asOfUtc": "2026-12-01T11:10:00.000Z",
+  "auditMax": 245,
   "rows": {
     "cashDefenceTrimColdCalls": {
       "state": "on",
@@ -48,6 +48,16 @@
       "auditId": 57,
       "changedAt": "2026-11-16T23:50:40.945Z"
     },
+    "holdemRiverBluffIsPricedOnPeople": {
+      "state": "on",
+      "auditId": 219,
+      "changedAt": "2026-11-28T11:17:15.645Z"
+    },
+    "holdemRiverFacingBetPriorIsPeopleMeasured": {
+      "state": "on",
+      "auditId": 233,
+      "changedAt": "2026-11-29T00:09:50.775Z"
+    },
     "holdemRiverFullHouseValue": {
       "state": "on",
       "auditId": 18,
@@ -62,6 +72,16 @@
       "state": "on",
       "auditId": 186,
       "changedAt": "2026-11-23T01:25:29.995Z"
+    },
+    "holdemTurnBluffIsPricedOnPeople": {
+      "state": "on",
+      "auditId": 224,
+      "changedAt": "2026-11-28T21:20:56.414Z"
+    },
+    "holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced": {
+      "state": "off",
+      "auditId": 239,
+      "changedAt": "2026-11-30T02:08:17.509Z"
     },
     "horseActionTimeIsPublicOnly": {
       "state": "on",
@@ -82,6 +102,16 @@
       "state": "off",
       "auditId": 160,
       "changedAt": "2026-11-20T16:00:15.506Z"
+    },
+    "omahaAcesFoldReraisesWhenCommitted": {
+      "state": "shadow",
+      "auditId": 245,
+      "changedAt": "2026-12-01T11:06:29.643Z"
+    },
+    "omahaAcesReraiseWhenCommitted": {
+      "state": "on",
+      "auditId": 243,
+      "changedAt": "2026-12-01T07:06:19.251Z"
     },
     "omahaBareOverpairOopFlopCheck": {
       "state": "on",
@@ -138,6 +168,11 @@
       "auditId": 202,
       "changedAt": "2026-11-27T08:39:43.136Z"
     },
+    "omahaFlopFacingBetEquityIsPeoplePriced": {
+      "state": "on",
+      "auditId": 231,
+      "changedAt": "2026-11-28T23:34:39.523Z"
+    },
     "omahaFlopFacingBetEv": {
       "state": "off",
       "auditId": 192,
@@ -147,6 +182,21 @@
       "state": "on",
       "auditId": 209,
       "changedAt": "2026-11-27T18:13:05.797Z"
+    },
+    "omahaFlopRaiseIsPriced": {
+      "state": "on",
+      "auditId": 222,
+      "changedAt": "2026-11-28T21:07:05.641Z"
+    },
+    "omahaHiddenBetsArePricedAsGiveUps": {
+      "state": "shadow",
+      "auditId": 242,
+      "changedAt": "2026-12-01T05:38:25.922Z"
+    },
+    "omahaLimpReraiseVsIsoRaiser": {
+      "state": "on",
+      "auditId": 240,
+      "changedAt": "2026-11-30T03:09:14.820Z"
     },
     "omahaMadeHandDefenseVsValueLeader": {
       "state": "on",
@@ -162,6 +212,16 @@
       "state": "on",
       "auditId": 196,
       "changedAt": "2026-11-24T14:31:17.258Z"
+    },
+    "omahaMultiwayRiverBetPriorIsPeopleMeasured": {
+      "state": "on",
+      "auditId": 235,
+      "changedAt": "2026-11-29T00:18:10.839Z"
+    },
+    "omahaMultiwayRiverBluffIsPricedOnBlockers": {
+      "state": "on",
+      "auditId": 229,
+      "changedAt": "2026-11-28T23:14:15.656Z"
     },
     "omahaNoCallColdFourBetWithoutPremium": {
       "state": "on",
@@ -213,6 +273,11 @@
       "auditId": 122,
       "changedAt": "2026-11-20T05:06:16.580Z"
     },
+    "omahaPeoplePriorCountsHiddenBets": {
+      "state": "on",
+      "auditId": 217,
+      "changedAt": "2026-11-28T07:30:16.498Z"
+    },
     "omahaPreflopReraiseDefencePricedInPosition": {
       "state": "on",
       "auditId": 150,
@@ -243,10 +308,30 @@
       "auditId": 69,
       "changedAt": "2026-11-18T01:42:08.570Z"
     },
+    "omahaReraisedPotFoldReraiseIsPriced": {
+      "state": "on",
+      "auditId": 212,
+      "changedAt": "2026-11-28T01:32:18.112Z"
+    },
+    "omahaRiverBetPriorIsPotTypeSplit": {
+      "state": "on",
+      "auditId": 227,
+      "changedAt": "2026-11-28T23:07:00.010Z"
+    },
+    "omahaRiverBetPriorReadsHisFrequency": {
+      "state": "on",
+      "auditId": 238,
+      "changedAt": "2026-11-29T01:08:06.057Z"
+    },
     "omahaRiverBluffIsPricedOnBlockers": {
       "state": "on",
       "auditId": 204,
       "changedAt": "2026-11-27T10:30:49.983Z"
+    },
+    "omahaRiverBluffIsPricedOnPeopleFolds": {
+      "state": "shadow",
+      "auditId": 244,
+      "changedAt": "2026-12-01T08:08:30.026Z"
     },
     "omahaRiverBluffIsPricedOnRangeAdvantage": {
       "state": "on",
@@ -302,6 +387,11 @@
       "state": "off",
       "auditId": 165,
       "changedAt": "2026-11-21T00:08:07.676Z"
+    },
+    "omahaTurnFacingBetPriorIsLineSplit": {
+      "state": "on",
+      "auditId": 218,
+      "changedAt": "2026-11-28T08:31:16.887Z"
     },
     "omahaTurnRiverRaiseIsPriced": {
       "state": "on",
@@ -397,6 +487,11 @@
       "state": "on",
       "auditId": 73,
       "changedAt": "2026-11-18T20:18:59.435Z"
+    },
+    "vpipFloorLimpOnlyTenHandWindow": {
+      "state": "on",
+      "auditId": 237,
+      "changedAt": "2026-11-29T00:20:45.008Z"
     }
   }
 }

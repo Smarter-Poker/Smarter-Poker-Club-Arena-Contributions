@@ -1,8 +1,6 @@
 # omahaRiverBluffIsPricedOnPeopleFolds: Authority For The Live Switch
 
-**State: OFF** (dark): source default OFF (`OPTION_SWITCH_RELEASE_DEFAULT_OFF`, read `=== true`), registered by migration `20261129205843_horse_option_register_bluff_roll_is_priced`, no switch row; switchable `off / shadow / on_shadow / on`; scopable per game with `horse.omahaGameScope.omahaRiverBluffIsPricedOnPeopleFolds`.
-
-**Evidence MET for PLO4 and PLO5 (2026-11-29): memory-on real-node replay alone and with `omahaRiverBluffRollIsPriced` (below); the fixed-harness cards were run for the pair (below), not for this option alone. It is the first of the pair to switch (shadow, then on), `omahaRiverBluffRollIsPriced` after it.** This file does not authorize switching the option on: switches are made only by the lead through the delivery path.
+**State: SHADOW since audit #244, 2026-12-01T08:08:30Z.** Source default OFF (`OPTION_SWITCH_RELEASE_DEFAULT_OFF`, read `=== true`), registered by migration `20261129205843_horse_option_register_bluff_roll_is_priced`; switchable `off / shadow / on_shadow / on`; scopable per game with `horse.omahaGameScope.omahaRiverBluffIsPricedOnPeopleFolds`. **Evidence MET for PLO4 and PLO5 (2026-11-29): memory-on real-node replay alone and with `omahaRiverBluffRollIsPriced` (below); the fixed-harness cards were run for the pair (below), not for this option alone. It is the first of the pair to switch (shadow, then on), `omahaRiverBluffRollIsPriced` after it.** This file does not authorize switching the option on: switches are made only by the lead through the delivery path.
 
 Built 2026-11-29 by PLO-OWNER lead-11 lane bluff (session 01BbZPDk) on Dan's order of 2026-11-29 2:12 PM CST: "CHECK, VERIFY AND IF NECESSARY UPGRADE ENHANCE AND OPTIMIZE THE HORSE BLUFFS IN PLO4 AND PLO5 (IN QUALIFIED SPOTS, IT SHOULD NEVER BE RANDOM)". Lane record: `plo-lead7-01TLQer8/l11-bluff/BUILD.md`.
 

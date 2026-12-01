@@ -2,7 +2,7 @@
 
 Built 2026-11-29 by PLO-OWNER lead-11 lane ACES on the owner's order of 2026-11-28 6:50 PM Chicago. **Evidence MET on the lane's pre-registered bars B0 to B6** (lane ACES, 2026-11-29; bars written before any grade, Grades below): flag-off 0 of 28,000; the memory-on real-node replay reaches every committed call and nothing else; the re-raise line is not worse in real chips than the call line (+1.64 +/- 1.83 bb a changed decision, n 386); no harness card below zero by more than 2 SE; audited replay 0 newly wrong. Limits stated below: the harness meets the option rarely (it shows no harm, not value) and most measured opponents were Horses. The switch-on decision is the lead's. Default off (read `=== true`), switchable live, PLO4/PLO5 cash only (table and Lightning), preflop only. This file does not authorize switching it on: switches are made only by the lead through the delivery path.
 
-**State: OFF** (release default: no switch row; never switched).
+**State: LIVE ON since audit #243, 2026-12-01T07:06:19Z.**
 
 ## The owner's order it follows
 
