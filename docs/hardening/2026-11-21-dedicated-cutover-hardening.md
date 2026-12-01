@@ -364,7 +364,7 @@ Full records, root-cause analyses, 26-defect deep-audit tally, and live logs: `d
 
 ## Backup Export DDL Guard Functional Proof (2026-11-30, PR #12450)
 
-**State: local proof prepared; not yet published, installed or verified live by this lane.**
+**State: merged 2026-12-01 04:15 CST (`2a93be5b48f0`), migration `20261130132934` installed (run 46624811570), and live-verified on Backup run 46628060459 (`export lock held`, matching captures, certified `ee91a05a21b5`).**
 
 The original PR's session lock and database event triggers protect a confirmed Backup export from governed non-temporary DDL. The follow-up retains those production bytes and fixes missing native CI enforcement: `scripts/ci/test-backup-export-ddl-guard-postgres.py` executes the actual workflow FIFO/confirmation/EXIT block in an owned PostgreSQL 17 cluster, and `manual-ddl-guard-proof.yml` runs it for both migrations, the Backup workflow, the harness and its law.
 
@@ -373,3 +373,15 @@ Native PG17.12 proof: **29/29 passed**. Before installation, a separate governed
 Full record: `docs/ops/cutover-fix-verification-and-hardening.md`, section “Backup Export DDL Guard: Isolated Functional Proof”; commands, source hashes and pending operations: `docs/checkpoints/2026-11-30-backup-export-ddl-guard.md`.
 
 Every handoff repeats the six-step closeout: independent line-by-line audit, failing-first main proof, all applicable laws/operations checks, normal commit/full `scripts/agent-push.sh` pre-push, direct first-live-run log proof, and recording in both hardening documents plus the checkpoint. Do not mark this entry closed from the local proof alone.
+
+## 2026-12-01 Cycle Record And Hardening (Release Custody)
+
+Cycles: 01:00 kept serving (nothing new); 04:00 SEALED `2a7944387c58` after receiver run 46617252088 was re-run by hand past one GitHub `HTTP 503`; 07:00 kept serving (new engine files merged at 06:31, after the cutoff).
+
+| Id   | Hardening                                                                                                                                                             | Pull request | Guard                                                                      |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------- |
+| R503 | Every GitHub read in `scripts/ci/read-engine-prequalification.py` retries a 5xx, timeout or network error up to three more times inside the call; a 4xx fails at once | `#12459`     | `tests/operations/engine-prequalification.test.py`                         |
+| CA1  | A Backup copy older than 90 minutes is restored before a build is rehearsed on it (`scripts/release/copy-age.py`, below the standing-success hand-back)               | `#12462`     | `tests/a-held-migration-does-not-block-the-commit-below-it.law.test.ts`    |
+| CS1  | Any refused certificate spends the copy, so the next build is judged on a fresh room (`cmd_certify`, extends O30)                                                     | `#12462`     | `tests/a-failed-rehearsal-names-its-cause-and-spends-the-copy.law.test.ts` |
+
+Full record, causes not isolated and open items: `docs/ops/cutover-fix-verification-and-hardening.md`, section "2026-12-01: One Cutover Saved By Hand, Three Rig Faults Closed".

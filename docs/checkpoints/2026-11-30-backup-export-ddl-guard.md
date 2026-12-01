@@ -1,6 +1,6 @@
 # Backup Export DDL Guard: PR #12450 Handoff And Verification
 
-Date: 2026-11-30. Delivery is pending; local functional proof is complete.
+Date: 2026-11-30; closed 2026-12-01. Merged, installed and live-verified (see the Closed section at the end).
 
 ## Scope And Source
 
@@ -162,3 +162,12 @@ guard-reader, control-window and no-new-timer laws; (4) normal commit and full
 pre-push through `scripts/agent-push.sh`; (5) direct first-live-run proof;
 (6) record the result in both release hardening documents and this checkpoint.
 Keep implemented, tested, merged, installed and live-verified states distinct.
+
+## Closed 2026-12-01
+
+- Merged in the 04:15 Chicago control window as `2a93be5b48f0`.
+- Apply Merged Migration run 46624811570 installed `20261130132934` without replay.
+- Production readback: `ca_backup_export_refuses_ddl` and `ca_backup_export_refuses_drops` enabled; `smarter_private.fn_ca_backup_export_in_progress()` false when idle; the ledger holds the version once.
+- First real export under the lock: Backup run 46628060459, `export lock held: production refuses out-of-band DDL until this step ends` at 11:38:48Z, both schema captures matched, fresh restore at 11:45:28Z, certificate success for `ee91a05a21b5` at 12:22:15Z.
+- Not exercised live: a refused out-of-band statement. No production DDL probe was run, by design.
+- The first Backup run after the merge (46624797773) did not export: a run on the parent commit had restored the copy at 10:22Z, after the merge time, so the rig-change rule did not fire. The export was proven by a manual `refresh=true` run instead. This gap is recorded under Open Items in `docs/ops/cutover-fix-verification-and-hardening.md`.
