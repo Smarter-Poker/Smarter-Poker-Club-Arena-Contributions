@@ -360,6 +360,22 @@ describe('Player Management page', () => {
     expect(page).toMatch(/useRosterWalletUpdates\(\s*`\$\{routeClub\}:\$\{user\?\.id \?\? ''\}`,/);
   });
 
+  it('L17: a club of up to 200 players arrives whole in one first read', async () => {
+    const club = Array.from({ length: 175 }, (_, i) => row(i + 1));
+    f.page.mockResolvedValue({
+      items: club,
+      next_cursor: null,
+      has_more: false,
+      filtered_total: 175,
+    });
+    await openRoster();
+    await advance(0);
+    expect(f.page).toHaveBeenCalledTimes(1);
+    // The server's whole page (ca_club_members_page caps p_limit at 200).
+    expect(f.page.mock.calls[0][1].limit).toBe(200);
+    expect(f.page.mock.calls[0][1].cursor).toBeUndefined();
+  });
+
   it('L11: the last verified read prints on the Chicago clock in summer and winter', () => {
     const { rerender } = render(
       <RosterConnectionStatus

@@ -133,6 +133,13 @@ const SIMPLE_TOUR: TutorialStep[] = [
   ...SHARED_TOUR_TAIL,
 ];
 const PAGE_SIZE = 80;
+/* THE FIRST READ TAKES THE SERVER'S WHOLE PAGE (2026-12-01). ca_club_members_page
+   returns at most 200 rows (`least(p_limit, 200)`). Reading 80 left a 175-player
+   club like KINGS CLUB at "80 Loaded Of 175" until the operator scrolled, at
+   the cost of two more reads. A club of up to 200 players now arrives whole
+   in one read; Load More still adds PAGE_SIZE rows at a time beyond that, and
+   a refresh re-reads its loaded window in the same large pages. */
+const FIRST_PAGE_SIZE = 200;
 
 const FILTER_LABEL: Record<RosterFilter, string> = {
   all: 'All Players',
@@ -710,8 +717,8 @@ export default function ClubMembersPage() {
       const forceSummary = options.forceSummary === true || forceNextSummaryRef.current;
       const preserveWindow = options.preserveWindow === true;
       const retainedRows = preserveWindow
-        ? Math.max(PAGE_SIZE, membersRef.current.length)
-        : PAGE_SIZE;
+        ? Math.max(FIRST_PAGE_SIZE, membersRef.current.length)
+        : FIRST_PAGE_SIZE;
       const scope = exportScopeRef.current;
       forceNextSummaryRef.current = false;
       const epoch = ++requestEpochRef.current;
@@ -756,7 +763,7 @@ export default function ClubMembersPage() {
           search: querySearch,
           filter,
           sort: sortKey,
-          limit: PAGE_SIZE,
+          limit: FIRST_PAGE_SIZE,
           signal: controller.signal,
         });
         const items = [...page.items];
@@ -769,7 +776,7 @@ export default function ClubMembersPage() {
             search: querySearch,
             filter,
             sort: sortKey,
-            limit: PAGE_SIZE,
+            limit: FIRST_PAGE_SIZE,
             cursor,
             signal: controller.signal,
           });
