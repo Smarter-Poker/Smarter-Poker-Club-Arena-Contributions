@@ -218,6 +218,29 @@ export interface EvSpot {
    * the hero is behind (1 - equity against it), where the showdown realization pays nothing. Absent: unchanged.
    */
   lineContinuation?: (potAfterCall: number, stackBehind: number) => number;
+  /**
+   * omahaFlopTurnBluffIsLinePriced (lead-12 lane line2 2026-12-01; HorseOmahaV38PeopleFold.omahaLineCheckContinuation):
+   * the same later-street value for the CHECK line (he checks it through, the Horse bets the next street), given the
+   * pot now and the stack. Credited on the share he is behind (1 - equity), on the same footing as the bet's.
+   * Absent: unchanged.
+   */
+  checkContinuation?: (potNow: number, stackNow: number) => number;
+  /**
+   * omahaFlopTurnBluffIsLinePriced L3/L4 (lead-12 lane line2 2026-12-01): the measurement error of the people / record
+   * cells the line price reads, PER CELL (cell key -> signed contribution per unit of sensitivity). Present (heads-up,
+   * nothing to call): the decision is deterministic, the best bet size when its EV beats the check's by more than
+   * SE(Delta), the check otherwise; no indifference roll. SE(Delta) = the norm of the per-cell DIFFERENCE of the two
+   * lines' errors (the lines read the same cells: their errors are summed per cell before squaring):
+   *   foldErr(potFacing, wager, f): his fold share's error, per unit of dEV/df (= P - EV of the continuing branch);
+   *   betContErr / checkContErr: the errors of the later-line values lineContinuation / checkContinuation return;
+   *   raiseErr(potFacing, wager): the raise share's error, per unit of dEV/drho (raiseBranch present only).
+   */
+  lineGate?: {
+    foldErr: (potFacing: number, wager: number, f: number) => Record<string, number>;
+    betContErr: (potAfterCall: number, stackBehind: number) => Record<string, number>;
+    checkContErr: (potNow: number, stackNow: number) => Record<string, number>;
+    raiseErr?: (potFacing: number, wager: number) => Record<string, number>;
+  };
 }
 
 /** One wager's raise branch (EvSpot.raiseBranch). */
@@ -240,6 +263,8 @@ export type EvAction =
       foldEquity: number;
       /** EvSpot.raiseBranch only: the raising share priced into this wager's EV */
       raiseShare?: number;
+      /** EvSpot.lineGate only: this wager's EV error per measured cell it reads (cell -> signed contribution) */
+      gateErr?: Record<string, number>;
       /** EvSpot.raiseBranch only: the same wager priced fold or call (the price without the branch) */
       evWithoutRaise?: number;
     };
@@ -427,9 +452,16 @@ export function evaluateSpot(spot: EvSpot): EvVerdict {
     // A check with the lead is not a free card: the opponent gets to bet
     // the pot hero declined to, and part of the equity never gets realized.
     const checkMul = spot.initiative && hasResponder ? 0.85 : 1;
+    const contCheck =
+      spot.checkContinuation !== undefined && opps === 1
+        ? (() => {
+            const v = spot.checkContinuation(P, eff);
+            return Number.isFinite(v) && v > 0 ? v * (1 - effectiveEq) : 0;
+          })()
+        : 0;
     candidates.push({
       kind: 'check',
-      ev: realized(0) * checkMul * P + realized(0) * sideBonus * 0.5 + runoutCheckBonus,
+      ev: realized(0) * checkMul * P + realized(0) * sideBonus * 0.5 + runoutCheckBonus + contCheck,
     });
   }
 
@@ -512,6 +544,24 @@ export function evaluateSpot(spot: EvSpot): EvVerdict {
         : 0;
     const evCalled = realizedCont * (effectivePotWin + c + 2 * s) - (c + s) + contLine;
     let ev = foldAll * effectivePotWin + (1 - foldAll) * evCalled;
+    const gate = spot.lineGate !== undefined && !facing && opps === 1 ? spot.lineGate : undefined;
+    const addErr = (dst: Record<string, number>, src: Record<string, number>, w: number) => {
+      if (!Number.isFinite(w) || w === 0) return;
+      for (const k in src) {
+        const x = src[k] * w;
+        if (Number.isFinite(x)) dst[k] = (dst[k] ?? 0) + x;
+      }
+    };
+    let gateErr: Record<string, number> | undefined;
+    if (gate) {
+      gateErr = {};
+      addErr(gateErr, gate.foldErr(P + c, s, foldAll), effectivePotWin - evCalled);
+      addErr(
+        gateErr,
+        gate.betContErr(P + c + 2 * s, Math.max(0, eff - (c + s))),
+        (1 - foldAll) * (1 - eqCont)
+      );
+    }
     let raiseShare: number | undefined;
     let evWithoutRaise: number | undefined;
     if (spot.raiseBranch !== undefined && !facing && opps === 1) {
@@ -540,11 +590,27 @@ export function evaluateSpot(spot: EvSpot): EvVerdict {
           0,
           1
         );
-        const evCalledBand = realizedBand * (effectivePotWin + c + 2 * s) - (c + s);
-        ev =
-          foldAll * effectivePotWin +
-          (cont - rho) * evCalledBand +
-          rho * Math.max(-(c + s), rb.evFacingRaise);
+        // the band keeps the line continuation as the two-branch called branch does (L4)
+        const contBand =
+          spot.lineContinuation !== undefined && opps === 1
+            ? (() => {
+                const v = spot.lineContinuation(P + c + 2 * s, Math.max(0, eff - (c + s)));
+                return Number.isFinite(v) && v > 0 ? v * (1 - eqBand) : 0;
+              })()
+            : 0;
+        const evCalledBand = realizedBand * (effectivePotWin + c + 2 * s) - (c + s) + contBand;
+        const evRaised = Math.max(-(c + s), rb.evFacingRaise);
+        ev = foldAll * effectivePotWin + (cont - rho) * evCalledBand + rho * evRaised;
+        if (gate) {
+          gateErr = {};
+          addErr(gateErr, gate.foldErr(P + c, s, foldAll), effectivePotWin - evCalledBand);
+          addErr(
+            gateErr,
+            gate.betContErr(P + c + 2 * s, Math.max(0, eff - (c + s))),
+            (cont - rho) * (1 - eqBand)
+          );
+          if (gate.raiseErr) addErr(gateErr, gate.raiseErr(P + c, s), evRaised - evCalledBand);
+        }
         raiseShare = rho;
         evWithoutRaise = foldAll * effectivePotWin + (1 - foldAll) * evCalled;
       }
@@ -556,11 +622,36 @@ export function evaluateSpot(spot: EvSpot): EvVerdict {
       sizeFrac: s / potForSizing,
       foldEquity: foldAll,
       ...(raiseShare !== undefined ? { raiseShare, evWithoutRaise } : {}),
+      ...(gateErr !== undefined ? { gateErr } : {}),
     });
   }
 
   candidates.sort((a, b) => b.ev - a.ev);
   const best = candidates[0];
+
+  // omahaFlopTurnBluffIsLinePriced L3: deterministic, bet only on a measured edge over the check.
+  if (spot.lineGate !== undefined && !facing && opps === 1) {
+    const chk = candidates.find((a) => a.kind === 'check');
+    const bet = candidates.find(
+      (a): a is Extract<EvAction, { kind: 'bet' | 'raise' }> => a.kind === 'bet'
+    );
+    if (chk) {
+      let pickG: EvAction = chk;
+      if (bet) {
+        const d: Record<string, number> = { ...(bet.gateErr ?? {}) };
+        const ce = spot.lineGate.checkContErr(P, eff);
+        for (const k in ce) {
+          const x = ce[k] * (1 - effectiveEq);
+          if (Number.isFinite(x)) d[k] = (d[k] ?? 0) - x;
+        }
+        let s2 = 0;
+        for (const k in d) s2 += d[k] * d[k];
+        const se = Math.sqrt(s2);
+        if (bet.ev - chk.ev > se) pickG = bet;
+      }
+      return { pick: pickG, best, candidates };
+    }
+  }
 
   // Mixed strategy at indifference: every candidate within the window is
   // weighted by how close it sits to the best. The best keeps at least the

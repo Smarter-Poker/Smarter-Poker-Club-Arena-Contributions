@@ -4,7 +4,12 @@
  * lead-11 lane bluff, 2026-11-29). Feeds server/src/engine/HorseOmahaV38PeopleFoldTables.json
  * (HorseOmahaV38PeopleFold.ts, option omahaFlopTurnBluffIsLinePriced).
  *
- *   fit --in <dir>[,<dir>...] --out <tables.json> --version <label>
+ *   fit --in <dir>[,<dir>...] --out <tables.json> --version <label> [--keep-fold <tables.json>]
+ *
+ * Also fits the LEAD cells (PLO-OWNER lead-12 lane line2, 2026-12-01): the chance a PERSON wagers with nothing to call
+ * heads-up, first to act or checked to, by game | street | role | his line | pot type. The line price reads them as
+ * the chance a check (or a called bet) reaches the next street with the Horse first to bet. --keep-fold keeps the
+ * fold cells of an existing table unchanged and fits only the lead cells.
  *
  * Input: SELECT-only hand-audit extracts (public actions only are read; the shown-card columns hc / sd are deleted on
  * read and never used): rows {id, created_at, gv, bomb, cc2, rit, pl: [[seat, userId, stack, name, isHorse]...],
@@ -107,7 +112,9 @@ export function lineOf(d, prev, seat) {
 
 function main() {
   if (argv[0] !== 'fit') {
-    console.error('usage: fit --in <dir>[,<dir>] --out <json> --version <label>');
+    console.error(
+      'usage: fit --in <dir>[,<dir>] --out <json> --version <label> [--keep-fold <json>]'
+    );
     process.exit(2);
   }
   const cells = {};
@@ -117,6 +124,12 @@ function main() {
     c.fold += fold;
     c.raise += raise;
     c.eq += eq;
+  };
+  const lead = {};
+  const addLead = (key, bet) => {
+    const c = (lead[key] ??= { n: 0, bet: 0 });
+    c.n++;
+    c.bet += bet;
   };
   const seen = new Set();
   let read = 0,
@@ -151,6 +164,24 @@ function main() {
         if (!to || t > to) to = t;
         const pf = d.filter((x) => x.street === 'preflop' && x.raise).length;
         const pot = pf === 0 ? 'L' : pf === 1 ? 'S' : 'R';
+        // LEAD cells (omahaFlopTurnBluffIsLinePriced, the line price's check-through chances): a heads-up street with
+        // nothing to call; the PERSON first to act ('first') or checked to ('checkedTo'); bet = he wagers.
+        for (const st of ['flop', 'turn', 'river']) {
+          const sd = d.filter((x) => x.street === st);
+          if (!sd.length || sd[0].live !== 2 || sd[0].level !== 0) continue;
+          const prev = STREETS[STREETS.indexOf(st) - 1];
+          const take = (x, role) => {
+            if (!x || horse.get(x.seat) !== false || x.origin === 'horse_policy') return;
+            const line = lineOf(d, prev, x.seat);
+            const bet = x.raise ? 1 : 0;
+            addLead(`${v}|${st}|${role}|all|all`, bet);
+            addLead(`${v}|${st}|${role}|${line}|all`, bet);
+            addLead(`${v}|${st}|${role}|${line}|${pot}`, bet);
+          };
+          take(sd[0], 'first');
+          if (sd[0].act === 'check' && sd[1] && sd[1].seat !== sd[0].seat && sd[1].level === 0)
+            take(sd[1], 'checkedTo');
+        }
         for (const st of ['flop', 'turn']) {
           const sd = d.filter((x) => x.street === st);
           const i = sd.findIndex((x) => x.raise);
@@ -173,13 +204,24 @@ function main() {
     }
   }
   for (const c of Object.values(cells)) c.eq = Math.round(c.eq * 1e4) / 1e4;
+  // --keep-fold <tables.json>: keep the fold cells (and their source) of an existing table; fit only the lead cells
+  const keep = arg('keep-fold', null) ? JSON.parse(readFileSync(arg('keep-fold'), 'utf8')) : null;
   const out = {
     version: arg('version', 'v1'),
     note: 'People-only answers (responder not a Horse, answer not by the Horse policy) to the first wager of a heads-up PLO4/PLO5 cash flop or turn, by game, street, bettor line, pot type and size; eq = sum of the equilibrium fold B/(P+B) of the bets answered. scripts/ops/omaha-v38-people-fold-fit.mjs.',
     source: { from, to, handsRead: read, handsUsed: used },
     sizes: { 'a<40': [0, 0.4], 'b40-70': [0.4, 0.7], 'c70-110': [0.7, 1.1], 'd>110': [1.1, null] },
     cells: Object.fromEntries(Object.entries(cells).sort(([a], [b]) => (a < b ? -1 : 1))),
+    leadNote:
+      'People-only first-in decisions with nothing to call on a heads-up flop, turn or river: role first (first to act) or checkedTo (the other player checked first), the actor line (agg / vsAgg / chk as the cells above), pot type; n decisions, bet = how many wagered.',
+    leadSource: { from, to, handsRead: read, handsUsed: used },
+    lead: Object.fromEntries(Object.entries(lead).sort(([a], [b]) => (a < b ? -1 : 1))),
   };
+  if (keep) {
+    out.note = keep.note;
+    out.source = keep.source;
+    out.cells = keep.cells;
+  }
   writeFileSync(arg('out'), JSON.stringify(out, null, 1) + '\n');
   console.log(JSON.stringify({ read, used, cells: Object.keys(cells).length, from, to }));
 }

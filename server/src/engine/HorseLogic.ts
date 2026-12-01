@@ -380,8 +380,16 @@ import {
   omahaV38LineOf,
   omahaV38PeopleFoldShare,
   omahaV38PotTypeOf,
-  omahaLineContinuationValue,
+  omahaLineBetContinuation,
+  omahaLineBetContinuationSe,
+  omahaLineCheckContinuation,
+  omahaLineCheckContinuationSe,
+  omahaV38PeopleFoldShareErr,
+  type OmahaV38FoldLine,
+  type OmahaV38PotType,
+  type OmahaLineContext,
   type OmahaLineRecords,
+  type OmahaV38FoldStreet,
   type OmahaV38FoldRecord,
 } from './HorseOmahaV38PeopleFold.js';
 import {
@@ -872,6 +880,7 @@ import {
   omahaFlopBetRaiseBranchOf,
 } from './HorseOmahaFlopBetRaiseBranch.js';
 import { omahaCbetRaiseBranchOf } from './HorseOmahaCbetRaisePriced.js';
+import { omahaLineRaiseBranchOf } from './HorseOmahaLineRaiseBranch.js';
 import { omahaFlopBetMeasuredFoldShareOf } from './HorseOmahaFlopBetMeasuredFoldShare.js';
 import {
   lightningFoldThroughFrame,
@@ -1248,6 +1257,7 @@ import {
   type EvOpponentModel,
   type HorseEvIndifferenceContext,
   type BarrelContinuation,
+  type EvSpot,
 } from './HorseEvEngine.js';
 import {
   evaluateTournamentUtilityDetailed,
@@ -4211,7 +4221,9 @@ export interface HorseDecideOpts {
    * the pooled foldOverMdf multiplier chain, which credits his fold 30-50% above what people fold heads-up, and when
    * called it prices the LINE, not one street: the value of his best later barrel (turn and river for a flop bet, river
    * for a turn bet) at the same people-measured folds, added to the called branch (HorseOmahaV38PeopleFold.ts
-   * omahaLineContinuationValue). With omahaFlopTurnBluffRollIsPriced on, every rolled heads-up flop/turn bluff yields to
+   * omahaLineBetContinuation); since lead-12 lane line2 (2026-12-01) the check carries its own later line on the same
+   * footing (omahaLineCheckContinuation) and the river leg only the live river logic's measured bluff share. With
+   * omahaFlopTurnBluffRollIsPriced on, every rolled heads-up flop/turn bluff yields to
    * this price.
    */
   omahaFlopTurnBluffIsLinePriced?: boolean;
@@ -32041,6 +32053,14 @@ export class HorseLogic {
         // barrel at the same folds (the line price, HorseOmahaV38PeopleFold.ts). Off: null, not evaluated.
         let v38LineContinuation: ((potAfterCall: number, stackBehind: number) => number) | null =
           null;
+        let v38CheckContinuation: ((potNow: number, stackNow: number) => number) | null = null;
+        let v38LineGate: EvSpot['lineGate'] | null = null;
+        let v38LineSpot: {
+          variant: string;
+          street: OmahaV38FoldStreet;
+          line: OmahaV38FoldLine;
+          potType: OmahaV38PotType;
+        } | null = null;
         const v38PeopleFold:
           | ((opponent: number, potFacing: number, wager: number) => number | null)
           | null =
@@ -32097,15 +32117,44 @@ export class HorseLogic {
                   river: riverRec,
                   counters: record.counters,
                 };
+                // lead-12 lane line2 2026-12-01: both lines on the same footing. The called bet keeps its later
+                // line (Qb x W_next at the pot after the call), the check keeps its own (Qc x W_next at the pot
+                // now): people's measured chance to check it through, the live river logic's measured share of
+                // river bluffs (HorseOmahaV38PeopleFold.ts THE LINE).
+                const lineCtx: OmahaLineContext = {
+                  variant,
+                  pot: potType,
+                  rec: lineRec,
+                  ip: actsLastPostflop(player.seat, gs.dealerSeat, gs.players, true),
+                  riverPriced:
+                    opts.omahaRiverBluffRollIsPriced === true &&
+                    opts.omahaRiverBluffIsPricedOnPeopleFolds === true,
+                };
+                const lineStreet: OmahaV38FoldStreet = street === 'turn' ? 'turn' : 'flop';
                 v38LineContinuation = (potAfterCall: number, stackBehind: number) =>
-                  omahaLineContinuationValue(
-                    variant,
-                    street,
-                    potType,
-                    potAfterCall,
-                    stackBehind,
-                    lineRec
-                  );
+                  omahaLineBetContinuation(lineCtx, lineStreet, potAfterCall, stackBehind);
+                v38CheckContinuation = (potNow: number, stackNow: number) =>
+                  omahaLineCheckContinuation(lineCtx, lineStreet, line, potNow, stackNow);
+                // L3 (lead-12 lane line2 2026-12-01): deterministic, bet only on an edge over the check larger than
+                // the measurement error of the cells the price reads (HorseEvEngine lineGate).
+                v38LineGate = {
+                  foldErr: (potFacing: number, wager: number, f: number) =>
+                    omahaV38PeopleFoldShareErr(
+                      variant,
+                      lineStreet,
+                      line,
+                      potType,
+                      record,
+                      potFacing,
+                      wager,
+                      f
+                    ),
+                  betContErr: (potAfterCall: number, stackBehind: number) =>
+                    omahaLineBetContinuationSe(lineCtx, lineStreet, potAfterCall, stackBehind).e,
+                  checkContErr: (potNow: number, stackNow: number) =>
+                    omahaLineCheckContinuationSe(lineCtx, lineStreet, line, potNow, stackNow).e,
+                };
+                v38LineSpot = { variant, street: lineStreet, line, potType };
                 return (_i: number, potFacing: number, wager: number) =>
                   omahaV38PeopleFoldShare(variant, street, line, potType, record, potFacing, wager);
               })()
@@ -32144,6 +32193,25 @@ export class HorseLogic {
               )
             : null;
         if (cbetBranch38 && tele15) noteFire('omaha_cbet_raise_priced_branch');
+        // omahaFlopTurnBluffIsLinePriced L4 (lead-12 lane line2 2026-12-01): the line-priced bet's raise branch from
+        // people's measured raise share, where no other option already prices the raise (HorseOmahaLineRaiseBranch).
+        const lineRaise38 =
+          v38LineSpot !== null && !cbetBranch38 && raiseBranch38?.kind !== 'priced'
+            ? omahaLineRaiseBranchOf(
+                equity,
+                v38LineSpot.variant,
+                v38LineSpot.street,
+                v38LineSpot.line,
+                v38LineSpot.potType,
+                pot,
+                Math.min(stack, effOpp38 > 0 ? effOpp38 : stack),
+                actsLastPostflop(player.seat, gs.dealerSeat, gs.players, true),
+                useRake10 && !isTournamentMode(gs)
+                  ? rakeDrag(pot, gs.bigBlind, gs.rakeConfig, dealtHorseTableSize(gs, player.seat))
+                  : 0
+              )
+            : null;
+        if (lineRaise38 && v38LineGate) v38LineGate = { ...v38LineGate, raiseErr: lineRaise38.err };
         if (raiseBranch38?.kind === 'unpriced' && tele15)
           noteFire('omaha_flop_bet_raise_branch_unpriced_kept');
         // omahaFlopBetUsesMeasuredFoldShare (default off): a person's fold share
@@ -32236,7 +32304,9 @@ export class HorseLogic {
             ? { raiseBranch: cbetBranch38 }
             : raiseBranch38?.kind === 'priced'
               ? { raiseBranch: raiseBranch38.value.branch }
-              : {}),
+              : lineRaise38
+                ? { raiseBranch: lineRaise38.branch }
+                : {}),
           // One fold share per decision: the fold model fitted on people first; his measured flop
           // fold share only when that model did not price this spot (it is then not computed).
           ...(peopleFold38?.kind === 'priced'
@@ -32247,6 +32317,8 @@ export class HorseLogic {
                 ? { foldShareOf: v38PeopleFold }
                 : {}),
           ...(v38LineContinuation !== null ? { lineContinuation: v38LineContinuation } : {}),
+          ...(v38CheckContinuation !== null ? { checkContinuation: v38CheckContinuation } : {}),
+          ...(v38LineGate !== null ? { lineGate: v38LineGate } : {}),
           rand: fastRandom,
         });
         if (raiseBranch38?.kind === 'priced' && tele15) {

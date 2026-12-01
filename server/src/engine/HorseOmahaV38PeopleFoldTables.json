@@ -1,5 +1,5 @@
 {
-  "version": "v1-2026-11-29-people-hu-flop-turn",
+  "version": "v2-2026-12-01-people-hu-flop-turn-lead",
   "note": "People-only answers (responder not a Horse, answer not by the Horse policy) to the first wager of a heads-up PLO4/PLO5 cash flop or turn, by game, street, bettor line, pot type and size; eq = sum of the equilibrium fold B/(P+B) of the bets answered. scripts/ops/omaha-v38-people-fold-fit.mjs.",
   "source": {
     "from": "2026-10-28 06:35:54.1186+00",
@@ -805,6 +805,575 @@
       "fold": 31,
       "raise": 2,
       "eq": 40.6545
+    }
+  },
+  "leadNote": "People-only first-in decisions with nothing to call on a heads-up flop, turn or river: role first (first to act) or checkedTo (the other player checked first), the actor line (agg / vsAgg / chk as the cells above), pot type; n decisions, bet = how many wagered.",
+  "leadSource": {
+    "from": "2026-10-28 06:35:54.1186+00",
+    "to": "2026-11-30 05:59:53.766561+00",
+    "handsRead": 29065,
+    "handsUsed": 28373
+  },
+  "lead": {
+    "plo4|flop|checkedTo|agg|R": {
+      "n": 95,
+      "bet": 66
+    },
+    "plo4|flop|checkedTo|agg|S": {
+      "n": 446,
+      "bet": 248
+    },
+    "plo4|flop|checkedTo|agg|all": {
+      "n": 541,
+      "bet": 314
+    },
+    "plo4|flop|checkedTo|all|all": {
+      "n": 1134,
+      "bet": 529
+    },
+    "plo4|flop|checkedTo|chk|L": {
+      "n": 317,
+      "bet": 127
+    },
+    "plo4|flop|checkedTo|chk|all": {
+      "n": 317,
+      "bet": 127
+    },
+    "plo4|flop|checkedTo|vsAgg|R": {
+      "n": 50,
+      "bet": 17
+    },
+    "plo4|flop|checkedTo|vsAgg|S": {
+      "n": 226,
+      "bet": 71
+    },
+    "plo4|flop|checkedTo|vsAgg|all": {
+      "n": 276,
+      "bet": 88
+    },
+    "plo4|flop|first|agg|R": {
+      "n": 104,
+      "bet": 53
+    },
+    "plo4|flop|first|agg|S": {
+      "n": 153,
+      "bet": 81
+    },
+    "plo4|flop|first|agg|all": {
+      "n": 257,
+      "bet": 134
+    },
+    "plo4|flop|first|all|all": {
+      "n": 1720,
+      "bet": 367
+    },
+    "plo4|flop|first|chk|L": {
+      "n": 321,
+      "bet": 75
+    },
+    "plo4|flop|first|chk|all": {
+      "n": 321,
+      "bet": 75
+    },
+    "plo4|flop|first|vsAgg|R": {
+      "n": 129,
+      "bet": 20
+    },
+    "plo4|flop|first|vsAgg|S": {
+      "n": 1013,
+      "bet": 138
+    },
+    "plo4|flop|first|vsAgg|all": {
+      "n": 1142,
+      "bet": 158
+    },
+    "plo4|river|checkedTo|agg|L": {
+      "n": 26,
+      "bet": 15
+    },
+    "plo4|river|checkedTo|agg|R": {
+      "n": 17,
+      "bet": 9
+    },
+    "plo4|river|checkedTo|agg|S": {
+      "n": 95,
+      "bet": 39
+    },
+    "plo4|river|checkedTo|agg|all": {
+      "n": 138,
+      "bet": 63
+    },
+    "plo4|river|checkedTo|all|all": {
+      "n": 728,
+      "bet": 248
+    },
+    "plo4|river|checkedTo|chk|L": {
+      "n": 86,
+      "bet": 16
+    },
+    "plo4|river|checkedTo|chk|R": {
+      "n": 23,
+      "bet": 5
+    },
+    "plo4|river|checkedTo|chk|S": {
+      "n": 143,
+      "bet": 46
+    },
+    "plo4|river|checkedTo|chk|all": {
+      "n": 252,
+      "bet": 67
+    },
+    "plo4|river|checkedTo|vsAgg|L": {
+      "n": 87,
+      "bet": 29
+    },
+    "plo4|river|checkedTo|vsAgg|R": {
+      "n": 22,
+      "bet": 8
+    },
+    "plo4|river|checkedTo|vsAgg|S": {
+      "n": 229,
+      "bet": 81
+    },
+    "plo4|river|checkedTo|vsAgg|all": {
+      "n": 338,
+      "bet": 118
+    },
+    "plo4|river|first|agg|L": {
+      "n": 24,
+      "bet": 12
+    },
+    "plo4|river|first|agg|R": {
+      "n": 18,
+      "bet": 10
+    },
+    "plo4|river|first|agg|S": {
+      "n": 148,
+      "bet": 92
+    },
+    "plo4|river|first|agg|all": {
+      "n": 190,
+      "bet": 114
+    },
+    "plo4|river|first|all|all": {
+      "n": 893,
+      "bet": 285
+    },
+    "plo4|river|first|chk|L": {
+      "n": 70,
+      "bet": 21
+    },
+    "plo4|river|first|chk|R": {
+      "n": 39,
+      "bet": 18
+    },
+    "plo4|river|first|chk|S": {
+      "n": 182,
+      "bet": 64
+    },
+    "plo4|river|first|chk|all": {
+      "n": 291,
+      "bet": 103
+    },
+    "plo4|river|first|vsAgg|L": {
+      "n": 57,
+      "bet": 7
+    },
+    "plo4|river|first|vsAgg|R": {
+      "n": 34,
+      "bet": 10
+    },
+    "plo4|river|first|vsAgg|S": {
+      "n": 321,
+      "bet": 51
+    },
+    "plo4|river|first|vsAgg|all": {
+      "n": 412,
+      "bet": 68
+    },
+    "plo4|turn|checkedTo|agg|L": {
+      "n": 25,
+      "bet": 14
+    },
+    "plo4|turn|checkedTo|agg|R": {
+      "n": 38,
+      "bet": 21
+    },
+    "plo4|turn|checkedTo|agg|S": {
+      "n": 147,
+      "bet": 77
+    },
+    "plo4|turn|checkedTo|agg|all": {
+      "n": 210,
+      "bet": 112
+    },
+    "plo4|turn|checkedTo|all|all": {
+      "n": 724,
+      "bet": 315
+    },
+    "plo4|turn|checkedTo|chk|L": {
+      "n": 102,
+      "bet": 35
+    },
+    "plo4|turn|checkedTo|chk|R": {
+      "n": 15,
+      "bet": 9
+    },
+    "plo4|turn|checkedTo|chk|S": {
+      "n": 123,
+      "bet": 62
+    },
+    "plo4|turn|checkedTo|chk|all": {
+      "n": 240,
+      "bet": 106
+    },
+    "plo4|turn|checkedTo|vsAgg|L": {
+      "n": 93,
+      "bet": 32
+    },
+    "plo4|turn|checkedTo|vsAgg|R": {
+      "n": 12,
+      "bet": 3
+    },
+    "plo4|turn|checkedTo|vsAgg|S": {
+      "n": 169,
+      "bet": 62
+    },
+    "plo4|turn|checkedTo|vsAgg|all": {
+      "n": 274,
+      "bet": 97
+    },
+    "plo4|turn|first|agg|L": {
+      "n": 37,
+      "bet": 24
+    },
+    "plo4|turn|first|agg|R": {
+      "n": 31,
+      "bet": 23
+    },
+    "plo4|turn|first|agg|S": {
+      "n": 136,
+      "bet": 92
+    },
+    "plo4|turn|first|agg|all": {
+      "n": 204,
+      "bet": 139
+    },
+    "plo4|turn|first|all|all": {
+      "n": 1288,
+      "bet": 351
+    },
+    "plo4|turn|first|chk|L": {
+      "n": 130,
+      "bet": 51
+    },
+    "plo4|turn|first|chk|R": {
+      "n": 49,
+      "bet": 24
+    },
+    "plo4|turn|first|chk|S": {
+      "n": 217,
+      "bet": 80
+    },
+    "plo4|turn|first|chk|all": {
+      "n": 396,
+      "bet": 155
+    },
+    "plo4|turn|first|vsAgg|L": {
+      "n": 72,
+      "bet": 6
+    },
+    "plo4|turn|first|vsAgg|R": {
+      "n": 77,
+      "bet": 10
+    },
+    "plo4|turn|first|vsAgg|S": {
+      "n": 539,
+      "bet": 41
+    },
+    "plo4|turn|first|vsAgg|all": {
+      "n": 688,
+      "bet": 57
+    },
+    "plo5|flop|checkedTo|agg|R": {
+      "n": 749,
+      "bet": 426
+    },
+    "plo5|flop|checkedTo|agg|S": {
+      "n": 1061,
+      "bet": 592
+    },
+    "plo5|flop|checkedTo|agg|all": {
+      "n": 1810,
+      "bet": 1018
+    },
+    "plo5|flop|checkedTo|all|all": {
+      "n": 2463,
+      "bet": 1280
+    },
+    "plo5|flop|checkedTo|chk|L": {
+      "n": 52,
+      "bet": 23
+    },
+    "plo5|flop|checkedTo|chk|all": {
+      "n": 52,
+      "bet": 23
+    },
+    "plo5|flop|checkedTo|vsAgg|R": {
+      "n": 420,
+      "bet": 180
+    },
+    "plo5|flop|checkedTo|vsAgg|S": {
+      "n": 181,
+      "bet": 59
+    },
+    "plo5|flop|checkedTo|vsAgg|all": {
+      "n": 601,
+      "bet": 239
+    },
+    "plo5|flop|first|agg|R": {
+      "n": 1597,
+      "bet": 899
+    },
+    "plo5|flop|first|agg|S": {
+      "n": 466,
+      "bet": 228
+    },
+    "plo5|flop|first|agg|all": {
+      "n": 2063,
+      "bet": 1127
+    },
+    "plo5|flop|first|all|all": {
+      "n": 4430,
+      "bet": 1320
+    },
+    "plo5|flop|first|chk|L": {
+      "n": 91,
+      "bet": 12
+    },
+    "plo5|flop|first|chk|all": {
+      "n": 91,
+      "bet": 12
+    },
+    "plo5|flop|first|vsAgg|R": {
+      "n": 1409,
+      "bet": 106
+    },
+    "plo5|flop|first|vsAgg|S": {
+      "n": 867,
+      "bet": 75
+    },
+    "plo5|flop|first|vsAgg|all": {
+      "n": 2276,
+      "bet": 181
+    },
+    "plo5|river|checkedTo|agg|L": {
+      "n": 11,
+      "bet": 5
+    },
+    "plo5|river|checkedTo|agg|R": {
+      "n": 92,
+      "bet": 61
+    },
+    "plo5|river|checkedTo|agg|S": {
+      "n": 161,
+      "bet": 90
+    },
+    "plo5|river|checkedTo|agg|all": {
+      "n": 264,
+      "bet": 156
+    },
+    "plo5|river|checkedTo|all|all": {
+      "n": 1185,
+      "bet": 488
+    },
+    "plo5|river|checkedTo|chk|L": {
+      "n": 38,
+      "bet": 9
+    },
+    "plo5|river|checkedTo|chk|R": {
+      "n": 194,
+      "bet": 71
+    },
+    "plo5|river|checkedTo|chk|S": {
+      "n": 273,
+      "bet": 70
+    },
+    "plo5|river|checkedTo|chk|all": {
+      "n": 505,
+      "bet": 150
+    },
+    "plo5|river|checkedTo|vsAgg|L": {
+      "n": 26,
+      "bet": 8
+    },
+    "plo5|river|checkedTo|vsAgg|R": {
+      "n": 149,
+      "bet": 71
+    },
+    "plo5|river|checkedTo|vsAgg|S": {
+      "n": 241,
+      "bet": 103
+    },
+    "plo5|river|checkedTo|vsAgg|all": {
+      "n": 416,
+      "bet": 182
+    },
+    "plo5|river|first|agg|L": {
+      "n": 12,
+      "bet": 7
+    },
+    "plo5|river|first|agg|R": {
+      "n": 284,
+      "bet": 164
+    },
+    "plo5|river|first|agg|S": {
+      "n": 235,
+      "bet": 109
+    },
+    "plo5|river|first|agg|all": {
+      "n": 531,
+      "bet": 280
+    },
+    "plo5|river|first|all|all": {
+      "n": 2073,
+      "bet": 709
+    },
+    "plo5|river|first|chk|L": {
+      "n": 34,
+      "bet": 7
+    },
+    "plo5|river|first|chk|R": {
+      "n": 427,
+      "bet": 154
+    },
+    "plo5|river|first|chk|S": {
+      "n": 263,
+      "bet": 88
+    },
+    "plo5|river|first|chk|all": {
+      "n": 724,
+      "bet": 249
+    },
+    "plo5|river|first|vsAgg|L": {
+      "n": 50,
+      "bet": 7
+    },
+    "plo5|river|first|vsAgg|R": {
+      "n": 361,
+      "bet": 84
+    },
+    "plo5|river|first|vsAgg|S": {
+      "n": 407,
+      "bet": 89
+    },
+    "plo5|river|first|vsAgg|all": {
+      "n": 818,
+      "bet": 180
+    },
+    "plo5|turn|checkedTo|agg|L": {
+      "n": 17,
+      "bet": 5
+    },
+    "plo5|turn|checkedTo|agg|R": {
+      "n": 259,
+      "bet": 159
+    },
+    "plo5|turn|checkedTo|agg|S": {
+      "n": 332,
+      "bet": 193
+    },
+    "plo5|turn|checkedTo|agg|all": {
+      "n": 608,
+      "bet": 357
+    },
+    "plo5|turn|checkedTo|all|all": {
+      "n": 1386,
+      "bet": 703
+    },
+    "plo5|turn|checkedTo|chk|L": {
+      "n": 20,
+      "bet": 4
+    },
+    "plo5|turn|checkedTo|chk|R": {
+      "n": 189,
+      "bet": 108
+    },
+    "plo5|turn|checkedTo|chk|S": {
+      "n": 232,
+      "bet": 79
+    },
+    "plo5|turn|checkedTo|chk|all": {
+      "n": 441,
+      "bet": 191
+    },
+    "plo5|turn|checkedTo|vsAgg|L": {
+      "n": 35,
+      "bet": 10
+    },
+    "plo5|turn|checkedTo|vsAgg|R": {
+      "n": 164,
+      "bet": 77
+    },
+    "plo5|turn|checkedTo|vsAgg|S": {
+      "n": 138,
+      "bet": 68
+    },
+    "plo5|turn|checkedTo|vsAgg|all": {
+      "n": 337,
+      "bet": 155
+    },
+    "plo5|turn|first|agg|L": {
+      "n": 16,
+      "bet": 8
+    },
+    "plo5|turn|first|agg|R": {
+      "n": 495,
+      "bet": 318
+    },
+    "plo5|turn|first|agg|S": {
+      "n": 259,
+      "bet": 153
+    },
+    "plo5|turn|first|agg|all": {
+      "n": 770,
+      "bet": 479
+    },
+    "plo5|turn|first|all|all": {
+      "n": 3217,
+      "bet": 1113
+    },
+    "plo5|turn|first|chk|L": {
+      "n": 36,
+      "bet": 7
+    },
+    "plo5|turn|first|chk|R": {
+      "n": 543,
+      "bet": 296
+    },
+    "plo5|turn|first|chk|S": {
+      "n": 232,
+      "bet": 105
+    },
+    "plo5|turn|first|chk|all": {
+      "n": 811,
+      "bet": 408
+    },
+    "plo5|turn|first|vsAgg|L": {
+      "n": 52,
+      "bet": 0
+    },
+    "plo5|turn|first|vsAgg|R": {
+      "n": 904,
+      "bet": 149
+    },
+    "plo5|turn|first|vsAgg|S": {
+      "n": 680,
+      "bet": 77
+    },
+    "plo5|turn|first|vsAgg|all": {
+      "n": 1636,
+      "bet": 226
     }
   }
 }
