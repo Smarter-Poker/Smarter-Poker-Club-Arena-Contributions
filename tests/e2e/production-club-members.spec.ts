@@ -1171,6 +1171,76 @@ test.describe('Production Kings Club Players', () => {
     await expect(page.getByRole('searchbox', { name: 'Search Club Members' })).toBeVisible();
   });
 
+  /* THE READ BUDGET (2026-12-01). Every Player Management reset so far was
+     found by the owner noticing it: the roster rebuilt on every tab return
+     and on every membership change below him, the player record re-read 23
+     times in 20 seconds. This leaves the roster and a player record open side
+     by side, settled and untouched, for 190 seconds, and fails the release if
+     either page is rebuilt or reads more than Dan's 180-second rule allows
+     ("ONCE EVERY 180 SECONDS IS FINE, NOTHING SOONER"). The budgets leave room
+     for real signals (other certification accounts may change membership
+     meanwhile) and sit far below a storm. */
+  test('an idle roster and player record stay put and keep to the 180-second rule', async ({
+    page,
+  }) => {
+    test.setTimeout(330_000);
+    const probe = observeMembersPath(page);
+    await openMembers(page, probe);
+    const record = await page.context().newPage();
+    await record.goto(MEMBERS_PATH, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    const directory = record.getByRole('list', { name: 'Club Member Directory' });
+    await expect(directory.getByRole('listitem').first()).toBeVisible({ timeout: 45_000 });
+    await directory
+      .getByRole('listitem')
+      .first()
+      .getByRole('button', { name: /^Open / })
+      .click();
+    await expect(record).toHaveURL(/\/clubs\/kings-club\/members\/[0-9a-f-]{36}(?:[/?#]|$)/i);
+    await expect(record.getByRole('heading', { name: 'Player Record', exact: true })).toBeVisible({
+      timeout: 45_000,
+    });
+    // Both settled: no read of either page still under way.
+    await page.waitForLoadState('networkidle', { timeout: 45_000 }).catch(() => undefined);
+    await record.waitForLoadState('networkidle', { timeout: 45_000 }).catch(() => undefined);
+
+    const count = (target: Page) => {
+      const reads = new Map<string, number>();
+      target.on('request', (request) => {
+        const name = new URL(request.url()).pathname.match(/\/rest\/v1\/(?:rpc\/)?([a-z_0-9]+)$/);
+        if (name) reads.set(name[1], (reads.get(name[1]) ?? 0) + 1);
+      });
+      return (rpc: string) => reads.get(rpc) ?? 0;
+    };
+    const rosterReads = count(page);
+    const recordReads = count(record);
+    // A rebuilt page loses this mark.
+    await page.evaluate(() => {
+      (document.querySelector('.club-members-page') as HTMLElement).dataset.idleMark = 'kept';
+    });
+    await record.evaluate(() => {
+      (document.querySelector('#mm-player-name') as HTMLElement).dataset.idleMark = 'kept';
+    });
+
+    await page.waitForTimeout(190_000);
+
+    await expect(page.locator('.club-members-page[data-idle-mark="kept"]')).toHaveCount(1);
+    await expect(record.locator('#mm-player-name[data-idle-mark="kept"]')).toHaveCount(1);
+    const roster = {
+      page: rosterReads('ca_club_members_page'),
+      summary: rosterReads('ca_club_members_summary'),
+      winLoss: rosterReads('ca_club_members_period_summary'),
+      preferences: rosterReads('user_page_preferences'),
+    };
+    const recordDetail = recordReads('ca_club_member_detail');
+    const evidence = JSON.stringify({ roster, recordDetail });
+    expect(roster.page, evidence).toBeLessThanOrEqual(2);
+    expect(roster.summary, evidence).toBeLessThanOrEqual(2);
+    expect(roster.winLoss, evidence).toBeLessThanOrEqual(6);
+    expect(roster.preferences, evidence).toBe(0);
+    expect(recordDetail, evidence).toBeLessThanOrEqual(4);
+    await record.close();
+  });
+
   test('keeps linked Vault Help and section tabs keyboard accessible on phones', async ({
     page,
   }) => {

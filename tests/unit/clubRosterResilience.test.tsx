@@ -317,8 +317,7 @@ describe('Player Command resilience wiring', () => {
     );
     expect(offlineHandler).toContain('abortRef.current?.abort()');
     expect(offlineHandler).toContain('moreAbortRef.current?.abort()');
-    expect(offlineHandler).toContain('clearTimeout(refreshTimerRef.current)');
-    expect(offlineHandler).toContain('refreshTimerRef.current = null');
+    expect(offlineHandler).toContain('refreshFloor.cancel()');
     expect(offlineHandler).toContain('summaryAbortRef.current?.abort()');
     expect(offlineHandler).toContain('summaryAbortRef.current = null');
     expect(offlineHandler).toContain('setLoadError(!directoryAvailableRef.current)');
@@ -401,7 +400,7 @@ describe('Player Command resilience wiring', () => {
     expect(PAGE).toContain('RosterSummaryCoordinator');
     expect(PAGE).toContain("reportError(error, 'ClubMembersPage.loadSummary')");
     expect(PAGE).toMatch(
-      /onPage: \(page\) => {[\s\S]*const nextRows = wallets\.reconcile\(page\.items, walletRevision\);[\s\S]*setMembers\(nextRows\)/
+      /onPage: \(page\) => {[\s\S]*const nextRows = walletsRef\.current\.reconcile\(page\.items, walletRevision\);[\s\S]*setMembers\(nextRows\)/
     );
   });
 

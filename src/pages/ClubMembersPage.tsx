@@ -20,7 +20,8 @@ import {
 } from 'react-router-dom';
 import { getAvatarWithFallback, generateAvatarSvg } from '../utils/avatarGenerator';
 import { useAuthUser } from '../hooks/useAuthUser';
-import { useDebounce } from '../hooks/useDebounce';
+import { useCommittedRosterSearch } from '../hooks/useCommittedRosterSearch';
+import { createRosterRefreshFloor } from '../lib/rosterRefreshFloor';
 import {
   useLiveStates,
   orderByActivity,
@@ -75,7 +76,6 @@ import {
   writeRosterWorkspace,
   writeRosterReturnPosition,
   takeRosterReturnPosition,
-  rosterServerSearch,
   sameRosterQuery,
   type RosterColumn,
   type RosterReturnPosition,
@@ -378,11 +378,12 @@ export default function ClubMembersPage() {
   const [resolutionAttempt, setResolutionAttempt] = useState(0);
 
   const [hydratedSearch, setHydratedSearch] = useState<string | null>('');
-  const pendingSearch = useDebounce(searchQuery, 260);
-  // Hydration is already validated and committed. Only typed edits owe a debounce.
-  const debouncedSearch = searchQuery === hydratedSearch ? searchQuery : pendingSearch;
-  const searchSettlingRef = useRef(false);
-  searchSettlingRef.current = searchQuery !== debouncedSearch;
+  // Typed, committed and server forms of the search: src/hooks/useCommittedRosterSearch.ts.
+  const {
+    debouncedSearch,
+    querySearch,
+    settlingRef: searchSettlingRef,
+  } = useCommittedRosterSearch(searchQuery, hydratedSearch);
   /* A first-page read that was declined because the search was settling.
      Changing the filter, the tab or the sort mid-typing declines the read;
      deleting the typed text inside the debounce leaves the committed search
@@ -393,9 +394,6 @@ export default function ClubMembersPage() {
   // Group By Role off returns to the sort it replaced, not to Name (A To Z):
   // the default became Active Now on 2026-11-12.
   const sortBeforeGroupingRef = useRef<RosterSort | null>(null);
-  // What the server is asked: trimmed and bounded exactly as
-  // ClubRosterService sends it, so "abc " never costs a second full read.
-  const querySearch = rosterServerSearch(debouncedSearch);
   const forceNextSummaryRef = useRef(false);
   const requestEpochRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -421,12 +419,15 @@ export default function ClubMembersPage() {
     sourceQuery: string;
     targetQuery: string;
   } | null>(null);
-  const currentWorkspace: RosterWorkspace = {
-    search: searchQuery.slice(0, 120),
-    filter,
-    sort: sortKey,
-    columns: [...columns],
-  };
+  const currentWorkspace = useMemo<RosterWorkspace>(
+    () => ({
+      search: searchQuery.slice(0, 120),
+      filter,
+      sort: sortKey,
+      columns: [...columns],
+    }),
+    [columns, filter, searchQuery, sortKey]
+  );
   const moreAbortRef = useRef<AbortController | null>(null);
   const moreRef = useRef(false);
   const membersRef = useRef<RosterMember[]>([]);
@@ -434,8 +435,16 @@ export default function ClubMembersPage() {
   const summaryAvailableRef = useRef(false);
   const summaryAbortRef = useRef<AbortController | null>(null);
   const summaryCoordinatorRef = useRef(new RosterSummaryCoordinator<RosterSummary | null>());
-  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastRosterReadStartedAtRef = useRef(0);
+  // What a due automatic re-read does (set below, once the loader exists).
+  const refreshDueRef = useRef<() => void>(() => {});
+  // WHEN an automatic re-read may run: src/lib/rosterRefreshFloor.ts.
+  const [refreshFloor] = useState(() =>
+    createRosterRefreshFloor({
+      policy: liveRosterRefreshPolicy,
+      settleMs: LIVE_REFRESH_DEBOUNCE_MS,
+      onDue: () => refreshDueRef.current(),
+    })
+  );
   const realtimeConnectionRef = useRef<'connecting' | 'live' | 'degraded'>('connecting');
   const latestLoadRef = useRef<(options?: RosterLoadOptions) => Promise<void>>(
     async () => undefined
@@ -454,6 +463,10 @@ export default function ClubMembersPage() {
     setMembers,
     () => setDataFreshness('stale')
   );
+  // The hook hands back a new object each render; the loaders read the
+  // current one through this ref so their own dependencies stay stable.
+  const walletsRef = useRef(wallets);
+  walletsRef.current = wallets;
 
   const pendingOwnUrl = pendingOwnUrlRef.current;
   const awaitingOwnUrl =
@@ -538,8 +551,7 @@ export default function ClubMembersPage() {
     moreAbortRef.current?.abort();
     summaryAbortRef.current?.abort();
     summaryAbortRef.current = null;
-    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-    refreshTimerRef.current = null;
+    refreshFloor.cancel();
     requestEpochRef.current += 1;
     setHistoryOpen(false);
     setResolvedClubId(null);
@@ -673,36 +685,20 @@ export default function ClubMembersPage() {
      began. A hidden tab reads nothing: the next tab return asks again, and
      the floor has passed by then, so the owed read lands moments later. */
   const scheduleStructuralRefresh = useCallback(() => {
-    if (!resolvedClubId || refreshTimerRef.current) return;
-    if (document.visibilityState === 'hidden') return;
-    const untilFloor = () =>
-      liveRosterRefreshPolicy.minIntervalMs - (Date.now() - lastRosterReadStartedAtRef.current);
-    const fire = () => {
-      refreshTimerRef.current = null;
-      // A forgotten background tab in a busy club used to re-read the whole
-      // window every 180 seconds for ever. The tab return re-asks.
-      if (document.visibilityState === 'hidden') return;
-      /* A READ STARTED WHILE THIS TIMER WAITED RESTARTED THE FLOOR
-         (2026-12-01). The delay was worked out when the timer was set, so a
-         filter, a committed search or Retry a few seconds before it fired
-         was followed by a second full read seconds later. It waits out the
-         rest of the floor instead. */
-      const remaining = untilFloor();
-      if (remaining > 0) {
-        refreshTimerRef.current = setTimeout(fire, remaining);
-        return;
-      }
-      // The pending query owns its next read. Starting the old search here
-      // would be aborted as soon as its debounce commits. Carry the structural
-      // summary invalidation into that same new query instead.
-      if (searchSettlingRef.current || activePageReadRef.current || moreRef.current) {
-        forceNextSummaryRef.current = true;
-        return;
-      }
-      void latestLoadRef.current({ forceSummary: true, preserveWindow: true });
-    };
-    refreshTimerRef.current = setTimeout(fire, Math.max(LIVE_REFRESH_DEBOUNCE_MS, untilFloor()));
-  }, [resolvedClubId]);
+    if (!resolvedClubId) return;
+    refreshFloor.request();
+  }, [refreshFloor, resolvedClubId]);
+  // The floor says WHEN; this says WHAT. The pending query owns its next read:
+  // starting the old search here would be aborted as soon as its debounce
+  // commits, so the structural summary invalidation is carried into that same
+  // new query instead.
+  refreshDueRef.current = () => {
+    if (searchSettlingRef.current || activePageReadRef.current || moreRef.current) {
+      forceNextSummaryRef.current = true;
+      return;
+    }
+    void latestLoadRef.current({ forceSummary: true, preserveWindow: true });
+  };
 
   const loadFirstPage = useCallback(
     async (options: RosterLoadOptions = {}) => {
@@ -722,7 +718,7 @@ export default function ClubMembersPage() {
       const scope = exportScopeRef.current;
       forceNextSummaryRef.current = false;
       const epoch = ++requestEpochRef.current;
-      lastRosterReadStartedAtRef.current = Date.now();
+      refreshFloor.readStarted();
       // A re-read of the same window asks who is seated again, so the strip
       // and the rows agree. A first read or a new query does not: the seat
       // watch asks once when it starts and once a minute after, and asking
@@ -757,7 +753,7 @@ export default function ClubMembersPage() {
         },
         { force: forceSummary }
       );
-      const walletRevision = wallets.snapshot();
+      const walletRevision = walletsRef.current.snapshot();
       const pageRequest = (async () => {
         let page = await ClubRosterService.getRosterPage(resolvedClubId, {
           search: querySearch,
@@ -839,7 +835,7 @@ export default function ClubMembersPage() {
         onPage: (page) => {
           if (!isCurrent()) return;
           setLoadedQuery({ search: querySearch, filter, sort: sortKey, columns: [] });
-          const nextRows = wallets.reconcile(page.items, walletRevision);
+          const nextRows = walletsRef.current.reconcile(page.items, walletRevision);
           membersRef.current = nextRows;
           setMembers(nextRows);
           setRecordRevision((revision) => revision + 1);
@@ -906,6 +902,8 @@ export default function ClubMembersPage() {
     },
     [
       querySearch,
+      refreshFloor,
+      searchSettlingRef,
       exportScopeKey,
       filter,
       resolvedClubId,
@@ -960,7 +958,7 @@ export default function ClubMembersPage() {
     if (!resolvedClubId || searchSettlingRef.current) return;
     setIsRefreshing(true);
     await latestLoadRef.current({ forceSummary: true, preserveWindow: true });
-  }, [resolvedClubId]);
+  }, [resolvedClubId, searchSettlingRef]);
 
   const retryLiveSync = useCallback(() => {
     if (recordDegradedRef.current) setRecordRetry((retry) => retry + 1);
@@ -1032,12 +1030,12 @@ export default function ClubMembersPage() {
 
   useEffect(
     () => () => {
-      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+      refreshFloor.cancel();
       abortRef.current?.abort();
       moreAbortRef.current?.abort();
       summaryAbortRef.current?.abort();
     },
-    []
+    [refreshFloor]
   );
 
   const auditEnabled =
@@ -1101,8 +1099,7 @@ export default function ClubMembersPage() {
       if (pageCutShort || summaryCutShort) offlineInterruptedReadRef.current = true;
       realtimeConnectionRef.current = 'degraded';
       setRealtimeConnection('degraded');
-      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-      refreshTimerRef.current = null;
+      refreshFloor.cancel();
       abortRef.current?.abort();
       moreAbortRef.current?.abort();
       summaryAbortRef.current?.abort();
@@ -1159,7 +1156,7 @@ export default function ClubMembersPage() {
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
     };
-  }, [publishRealtimeAggregate, scheduleStructuralRefresh]);
+  }, [publishRealtimeAggregate, refreshFloor, scheduleStructuralRefresh]);
 
   /* A player joining, leaving or moving between agents below this viewer
      arrives as GAME_MANAGEMENT_ACCESS_CHANGED with this club and `members`.
@@ -1295,7 +1292,7 @@ export default function ClubMembersPage() {
     moreAbortRef.current?.abort();
     moreAbortRef.current = controller;
     try {
-      const walletRevision = wallets.snapshot();
+      const walletRevision = walletsRef.current.snapshot();
       const page = await ClubRosterService.getRosterPage(resolvedClubId, {
         search: querySearch,
         filter,
@@ -1309,7 +1306,9 @@ export default function ClubMembersPage() {
         const known = new Set(current.map((row) => row.user_id));
         const next = [
           ...current,
-          ...wallets.reconcile(page.items, walletRevision).filter((row) => !known.has(row.user_id)),
+          ...walletsRef.current
+            .reconcile(page.items, walletRevision)
+            .filter((row) => !known.has(row.user_id)),
         ];
         membersRef.current = next;
         return next;
@@ -1353,6 +1352,7 @@ export default function ClubMembersPage() {
     viewportHeight: 696,
     buffer: 5,
   });
+  const virtualContainerRef = virtual.containerRef;
   const resetVirtual = virtual.reset;
 
   useEffect(() => {
@@ -1381,7 +1381,7 @@ export default function ClubMembersPage() {
       dataFreshness !== 'fresh'
     )
       return;
-    const node = virtual.containerRef.current;
+    const node = virtualContainerRef.current;
     const viewportHeight = node?.clientHeight || 696;
     const requiredRows = Math.ceil((position.viewportTop + viewportHeight) / rowHeight);
     if (hasMore && members.length < requiredRows) {
@@ -1404,6 +1404,8 @@ export default function ClubMembersPage() {
     pendingPositionRef.current = null;
   }, [
     accessDenied,
+    currentWorkspace,
+    virtualContainerRef,
     dataFreshness,
     debouncedSearch,
     exportScopeKey,
@@ -1562,23 +1564,21 @@ export default function ClubMembersPage() {
           version: 1,
           entryKey: location.key,
           workspace: currentWorkspace,
-          viewportTop: virtual.containerRef.current?.scrollTop ?? 0,
+          viewportTop: virtualContainerRef.current?.scrollTop ?? 0,
           windowTop: window.scrollY,
         });
       }
       navigate(`/clubs/${routeClub}/members/${userId}`, { state: { rosterClub: routeClub } });
     },
     [
-      columns,
+      currentWorkspace,
       exportScopeKey,
-      filter,
       location.key,
       navigate,
       resolvedClubId,
       routeClub,
-      searchQuery,
-      sortKey,
       user?.id,
+      virtualContainerRef,
       workspaceScope,
     ]
   );

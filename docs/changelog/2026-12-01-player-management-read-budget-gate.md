@@ -1,0 +1,5 @@
+# Player Management has a read budget, checked on every release (2026-12-01)
+
+**Why:** every Player Management reset so far was found by the owner noticing it (the roster rebuilt on every tab return and on every membership change below him; the player record re-read 23 times in 20 seconds). Nothing in the release checks measured how often an idle page reads.
+
+**The gate:** `tests/e2e/production-club-members.spec.ts`, "an idle roster and player record stay put and keep to the 180-second rule", runs in Post-Deploy E2E against production. It opens the roster and a player record side by side, lets both settle, leaves them untouched for 190 seconds, and fails the release if either page is rebuilt (a mark on its root element disappears) or reads over budget: roster page and summary at most 2 each, win/loss at most 6, saved preferences 0, record detail at most 4. The budgets allow real signals from other certification accounts and sit far below any storm seen; the failure message prints the measured counts.

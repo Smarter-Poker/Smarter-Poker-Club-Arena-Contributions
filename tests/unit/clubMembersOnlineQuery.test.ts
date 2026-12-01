@@ -50,6 +50,12 @@ const CSS = readFileSync(resolve(__dirname, '../../src/pages/ClubMembersPage.css
 const CSS_RULES = CSS.replace(/\/\*[\s\S]*?\*\//g, ' ');
 const SERVICE = readFileSync(resolve(__dirname, '../../src/services/ClubRosterService.ts'), 'utf8');
 const CACHE = readFileSync(resolve(__dirname, '../../src/lib/rosterCache.ts'), 'utf8');
+// The floor timer and the search state live in their own units (2026-12-01).
+const FLOOR = readFileSync(resolve(__dirname, '../../src/lib/rosterRefreshFloor.ts'), 'utf8');
+const SEARCH = readFileSync(
+  resolve(__dirname, '../../src/hooks/useCommittedRosterSearch.ts'),
+  'utf8'
+);
 const VIRTUAL = readFileSync(resolve(__dirname, '../../src/hooks/useVirtualScroll.ts'), 'utf8');
 const MIGRATION = readFileSync(
   resolve(__dirname, '../../supabase/migrations/20260823_03_club_members_overview.sql'),
@@ -197,7 +203,9 @@ describe('Players tab #smarterCasinoRealism presentation', () => {
 
 describe('Players tab large-roster performance and cache integrity', () => {
   it('debounces server search so typing stays responsive', () => {
-    expect(PAGE_CODE).toContain('useDebounce(searchQuery, 260)');
+    expect(SEARCH).toContain('useDebounce(searchQuery, ROSTER_SEARCH_DEBOUNCE_MS)');
+    expect(SEARCH).toContain('export const ROSTER_SEARCH_DEBOUNCE_MS = 260;');
+    expect(PAGE_CODE).toContain('useCommittedRosterSearch(searchQuery, hydratedSearch)');
     expect(PAGE_CODE).toContain('search: debouncedSearch');
   });
 
@@ -234,14 +242,10 @@ describe('Players tab large-roster performance and cache integrity', () => {
   it('cancels superseded requests and cools down structural invalidations', () => {
     expect(PAGE_CODE).toContain('abortRef.current?.abort()');
     expect(PAGE_CODE).toContain('controller.signal.aborted');
-    expect(PAGE_CODE).toContain('refreshTimerRef.current');
     expect(PAGE_CODE).toContain('const LIVE_REFRESH_DEBOUNCE_MS = 1200;');
-    expect(PAGE_CODE).toContain(
-      'liveRosterRefreshPolicy.minIntervalMs - (Date.now() - lastRosterReadStartedAtRef.current)'
-    );
-    expect(PAGE_CODE).toMatch(
-      /setTimeout\(fire, Math\.max\(LIVE_REFRESH_DEBOUNCE_MS, untilFloor\(\)\)\)/
-    );
+    expect(PAGE_CODE).toContain('settleMs: LIVE_REFRESH_DEBOUNCE_MS');
+    expect(FLOOR).toContain('policy.minIntervalMs - (now() - lastReadStartedAt)');
+    expect(FLOOR).toContain('timer = setTimeout(fire, Math.max(settleMs, untilFloor()));');
   });
 
   it('resets the render window when search, filter or sort context changes', () => {

@@ -17,6 +17,9 @@ vi.mock('../../src/hooks/useProfilePresence', () => ({
 import { liveRosterRefreshPolicy } from '../../src/pages/ClubMembersPage';
 
 const PAGE = readFileSync(resolve(__dirname, '../../src/pages/ClubMembersPage.tsx'), 'utf8');
+// The floor itself is its own unit since 2026-12-01 (behaviour:
+// tests/unit/rosterRefreshFloor.test.ts).
+const FLOOR = readFileSync(resolve(__dirname, '../../src/lib/rosterRefreshFloor.ts'), 'utf8');
 
 describe('Player Management refreshes itself at most once every 180 seconds', () => {
   it('sets the automatic refresh floor to 180 seconds', () => {
@@ -24,16 +27,17 @@ describe('Player Management refreshes itself at most once every 180 seconds', ()
   });
 
   it('routes every automatic re-read through the floor', () => {
-    expect(PAGE).toContain(
-      'liveRosterRefreshPolicy.minIntervalMs - (Date.now() - lastRosterReadStartedAtRef.current)'
-    );
+    expect(PAGE).toMatch(/createRosterRefreshFloor\(\{\s*policy: liveRosterRefreshPolicy,/);
+    expect(PAGE).toContain('refreshFloor.readStarted();');
+    expect(FLOOR).toContain('policy.minIntervalMs - (now() - lastReadStartedAt)');
     // The floor is checked again when the timer fires (2026-12-01): a read
     // the operator started while it waited restarts it.
-    expect(PAGE).toMatch(
-      /const remaining = untilFloor\(\);\s*if \(remaining > 0\) \{\s*refreshTimerRef\.current = setTimeout\(fire, remaining\);/
+    expect(FLOOR).toMatch(
+      /const remaining = untilFloor\(\);\s*if \(remaining > 0\) \{\s*timer = setTimeout\(fire, remaining\);/
     );
     // No polling timer re-reads the roster on its own clock.
     expect(PAGE).not.toMatch(/setInterval\(/);
+    expect(FLOOR).not.toMatch(/setInterval\(/);
   });
 
   /* Dan 2026-11-29, "KEEPS RESETTING": a club-wide balance signal, the
@@ -54,9 +58,12 @@ describe('Player Management refreshes itself at most once every 180 seconds', ()
   it('reads the roster directly only from Refresh, the floored timer, a cut-short network read and a declined query change', () => {
     const allowed = [
       // The operator's Refresh / Retry Live Sync.
-      block('const refresh = useCallback(async () => {', '}, [resolvedClubId]);'),
-      // The one floored, coalesced, visible-only timer.
-      block('const scheduleStructuralRefresh = useCallback(() => {', '}, [resolvedClubId]);'),
+      block(
+        'const refresh = useCallback(async () => {',
+        '}, [resolvedClubId, searchSettlingRef]);'
+      ),
+      // What the one floored, coalesced, visible-only timer runs when due.
+      block('refreshDueRef.current = () => {', '\n  };'),
       // A network return re-reads at once only what the offline event cut short.
       block('if (interrupted || !directoryAvailableRef.current) {', '} else {'),
       // The operator's own query change that the settling search declined
@@ -98,13 +105,15 @@ describe('Player Management refreshes itself at most once every 180 seconds', ()
   });
 
   it('reads nothing from a hidden tab and runs no day-boundary timer of its own', () => {
+    // Every automatic re-read asks the floor, and only the floor.
     const [from, to] = block(
       'const scheduleStructuralRefresh = useCallback(() => {',
-      '}, [resolvedClubId]);'
+      '}, [refreshFloor, resolvedClubId]);'
     );
-    const schedule = PAGE.slice(from, to);
+    expect(PAGE.slice(from, to)).toMatch(/refreshFloor\.request\(\);/);
     // Neither scheduled while hidden nor read when the timer comes due hidden.
-    expect(schedule.match(/document\.visibilityState === 'hidden'\) return;/g)).toHaveLength(2);
+    expect(FLOOR).toMatch(/if \(timer !== null \|\| isHidden\(\)\) return;/);
+    expect(FLOOR).toMatch(/timer = null;[\s\S]{0,240}if \(isHidden\(\)\) return;/);
     // The club's day is 12 AM America/Chicago; useRosterWinLoss rotates it.
     expect(PAGE).not.toMatch(/Date\.UTC\(|getUTCDate\(/);
   });
