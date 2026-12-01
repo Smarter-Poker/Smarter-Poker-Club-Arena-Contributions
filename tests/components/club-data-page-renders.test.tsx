@@ -739,19 +739,18 @@ describe('ClubDataPage', () => {
     expect(await screen.findByText('Table Regular')).toBeVisible();
   });
 
-  it('wires scoped realtime tables and coalesces a mutation into an authoritative refresh', async () => {
+  // tables and tournaments left the realtime publication (20260919141903):
+  // those joins delivered nothing and were counted as live feeds. A burst of
+  // member rows is one authoritative read on the page's own 60 s floor, and
+  // the short-lived caches survive it (2026-11-29).
+  it('wires the scoped realtime feeds that deliver and floors a mutation burst into one authoritative refresh', async () => {
     render(<ClubDataPage />);
     fireEvent.click(screen.getByRole('button', { name: 'Report Tools', exact: true }));
     await screen.findByText('Shark Table One');
 
     const latestByTable = new Map<string, Record<string, any>>();
     for (const channel of realtimeState.channels) latestByTable.set(channel.table, channel);
-    expect([...latestByTable.keys()].sort()).toEqual([
-      'club_members',
-      'settlement_invoices',
-      'tables',
-      'tournaments',
-    ]);
+    expect([...latestByTable.keys()].sort()).toEqual(['club_members', 'settlement_invoices']);
     for (const channel of latestByTable.values()) {
       expect(channel.filter).toBe(`club_id=eq.${CLUB_ID}`);
       expect(channel.enabled).toBe(true);
@@ -759,24 +758,37 @@ describe('ClubDataPage', () => {
     act(() => {
       for (const channel of latestByTable.values()) channel.onSubscriptionStatus('SUBSCRIBED');
     });
-    expect(screen.getByText('4 / 4')).toBeInTheDocument();
-    act(() => latestByTable.get('tables')?.onSubscriptionStatus('CLOSED'));
+    expect(screen.getByText('2 / 2')).toBeInTheDocument();
+    act(() => latestByTable.get('club_members')?.onSubscriptionStatus('CLOSED'));
     expect(
       screen.getByText('The 60-Second Verified Poll Remains Active While Live Feeds Reconnect.')
     ).toBeInTheDocument();
 
-    const before = rpcMock.mock.calls.filter(([fn]) => fn === 'ca_club_data_snapshot_v2').length;
-    act(() => latestByTable.get('tables')?.onPayload({ eventType: 'UPDATE' }));
-    expect(
-      Object.keys(sessionStorage).filter((key) => key.startsWith(CLUB_DATA_CACHE_PREFIX))
-    ).toHaveLength(0);
-    await waitFor(
-      () =>
-        expect(rpcMock.mock.calls.filter(([fn]) => fn === 'ca_club_data_snapshot_v2').length).toBe(
-          before + 1
-        ),
-      { timeout: 2_000 }
-    );
+    const reads = () =>
+      rpcMock.mock.calls.filter(([fn]) => fn === 'ca_club_data_snapshot_v2').length;
+    const cached = () =>
+      Object.keys(sessionStorage).filter((key) => key.startsWith(CLUB_DATA_CACHE_PREFIX)).length;
+    const before = reads();
+    const cachedBefore = cached();
+    expect(cachedBefore).toBeGreaterThan(0);
+    vi.useFakeTimers({ now: Date.now() });
+    try {
+      for (let row = 0; row < 6; row++) {
+        act(() => latestByTable.get('club_members')?.onPayload({ eventType: 'UPDATE' }));
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(9_000);
+        });
+      }
+      // Six rows over 54 seconds: nothing yet, and nothing wiped.
+      expect(reads()).toBe(before);
+      expect(cached()).toBe(cachedBefore);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(7_000);
+      });
+      expect(reads()).toBe(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('renders the operator hero and live financial summary', async () => {
@@ -1538,7 +1550,16 @@ describe('ClubDataPage', () => {
     });
 
     const before = rpcMock.mock.calls.filter(([fn]) => fn === 'ca_club_player_breakdown').length;
-    act(() => realtimeState.busHandler?.({ clubId: CLUB_ID }));
+    // The background refresh is due on the page's 60 s floor (2026-11-29).
+    vi.useFakeTimers({ now: Date.now() });
+    try {
+      act(() => realtimeState.busHandler?.({ clubId: CLUB_ID }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(61_000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
     await waitFor(
       () =>
         expect(rpcMock.mock.calls.filter(([fn]) => fn === 'ca_club_player_breakdown').length).toBe(
@@ -1715,7 +1736,18 @@ describe('ClubDataPage', () => {
       });
 
       const before = rpcMock.mock.calls.filter(([fn]) => fn === 'ca_club_player_breakdown').length;
-      act(() => realtimeState.busHandler?.({ clubId: CLUB_ID }));
+      // The background refresh is due on the page's 60 s floor (2026-11-29).
+      vi.useFakeTimers({ now: Date.now() });
+      try {
+        act(() => realtimeState.busHandler?.({ clubId: CLUB_ID }));
+        // Exactly the floor: the refused read's own retry ladder starts 350 ms
+        // later, and this test counts the refresh, not the retries.
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(60_000);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
 
       await waitFor(
         () =>

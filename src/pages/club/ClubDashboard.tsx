@@ -44,6 +44,7 @@ import { ArenaReadings, ArenaState } from '../../components/ops/ArenaOps';
 import { useToast } from '../../components/common/Toast';
 import ClubMemberManagement from '../../components/admin/ClubMemberManagement';
 import { useVisibilityRefresh } from '../../hooks/useVisibilityRefresh';
+import { useCoalescedRefresh } from '../../hooks/useCoalescedRefresh';
 import { isUUID, resolveClubUUID } from '../../utils/clubIdResolver';
 import {
   sinceForRange,
@@ -252,6 +253,21 @@ interface TournamentData {
 }
 const MEMBER_PAGE_SIZE = 25;
 const LEADERBOARD_VISIBLE = 10;
+
+/*
+ * THE DASHBOARD RE-READS ON A FLOOR, NOT ON EVERY EVENT (2026-11-29).
+ *
+ * Every club_members row (each buy-in and cash-out writes chip_balance, and a
+ * club runs ~1000 horses) called the full five-read load straight away, a
+ * read that arrived mid-load queued another behind it, and so a busy club
+ * re-read itself back to back for as long as the page was open - visible or
+ * hidden. The bus listeners had a 2 s debounce that restarted on every
+ * event, and HAND_COMPLETED fires at least that often, so it never fired at
+ * all. Both now ask one coalescer: at most one read per 30 s (ClubHomePage's
+ * floor for the same feed), the first signal after a quiet spell at once,
+ * nothing while the tab is hidden, one read on return if anything was missed.
+ */
+const CLUB_DASHBOARD_REFRESH_FLOOR_MS = 30_000;
 type MemberSortId = 'hands' | 'profit' | 'name' | 'joined' | 'last_active';
 
 export default function ClubDashboard() {
@@ -260,7 +276,10 @@ export default function ClubDashboard() {
   const clubId = routeClubId || searchParams.get('club') || undefined;
   const { user } = useAuthUser();
   const toast = useToast();
-  useVisibilityRefresh(() => loadDashboardData(true));
+  // A tab return asks the coalescer (declared below) for a quiet read; this
+  // listener is registered first so a return costs one read, not two.
+  const requestQuietRefreshRef = useRef<() => void>(() => {});
+  useVisibilityRefresh(() => requestQuietRefreshRef.current());
 
   const [club, setClub] = useState<ClubInfo | null>(null);
   const [topPlayers, setTopPlayers] = useState<TopPlayer[]>([]);
@@ -438,40 +457,26 @@ export default function ClubDashboard() {
     };
   }, [clubId, user?.id]);
 
-  useMasterBusChannel({
-    channelName: `club-dashboard-tables-${clubId}`,
-    table: 'tables',
-    filter: resolvedClubId ? `club_id=eq.${resolvedClubId}` : null,
-    event: '*',
-    onPayload: () => loadDashboardData(true),
-    enabled: !!resolvedClubId,
-  });
-
+  /* No `tables` channel: tables left the realtime publication in
+     20260919141903, so that join answered SUBSCRIBED and delivered nothing.
+     Live table counts arrive with the floored re-read below. */
   useMasterBusChannel({
     channelName: `club-dashboard-members-${clubId}`,
     table: 'club_members',
     filter: resolvedClubId ? `club_id=eq.${resolvedClubId}` : null,
     event: '*',
-    onPayload: () => loadDashboardData(true),
+    onPayload: () => requestQuietRefreshRef.current(),
     enabled: !!resolvedClubId,
   });
 
   // hand_history realtime stays DISABLED (Phase 2 egress cut). The dashboard
   // refreshes on tab focus and on club-scoped bus events below instead.
 
-  // ── Bus listeners: one coalesced timer for all events, not one per event ──
+  // ── Bus listeners: every event asks the one coalescer above ──
   useEffect(() => {
-    const COALESCE_MS = 2000;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let disposed = false;
-
     const reload = (payload?: any) => {
       if (payload?.clubId && payload.clubId !== clubId && payload.clubId !== resolvedClubId) return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        if (!disposed) void latestDashboardLoadRef.current(true);
-      }, COALESCE_MS);
+      requestQuietRefreshRef.current();
     };
 
     const EVENTS = [
@@ -490,11 +495,12 @@ export default function ClubDashboard() {
       'AGENT_UPDATED',
       'MEMBER_ROLE_CHANGED',
     ] as const;
-    const unsubs = EVENTS.map((evt) => masterBus.subscribe(evt, reload));
+    // masterBus hands a handler the whole event; its payload names the club.
+    const unsubs = EVENTS.map((evt) =>
+      masterBus.subscribe(evt, (event: any) => reload(event?.payload ?? event))
+    );
 
     return () => {
-      disposed = true;
-      if (timer) clearTimeout(timer);
       unsubs.forEach((unsub) => unsub());
     };
   }, [clubId, resolvedClubId]);
@@ -709,7 +715,9 @@ export default function ClubDashboard() {
       } else {
         reportError(error, 'ClubDashboard.Failed_to_load_dashboard');
         setLoadError(true);
-        toast.error('Failed to load dashboard data');
+        // A background read that fails keeps the figures on screen and says
+        // so on the freshness line; only a read someone asked for toasts.
+        if (!silent) toast.error('Failed to load dashboard data');
       }
     } finally {
       if (isCurrent()) {
@@ -725,6 +733,14 @@ export default function ClubDashboard() {
   };
 
   latestDashboardLoadRef.current = loadDashboardData;
+
+  const { request: requestQuietRefresh } = useCoalescedRefresh(
+    () => void latestDashboardLoadRef.current(true),
+    { minIntervalMs: CLUB_DASHBOARD_REFRESH_FLOOR_MS }
+  );
+  useEffect(() => {
+    requestQuietRefreshRef.current = requestQuietRefresh;
+  }, [requestQuietRefresh]);
 
   // ── Members tab data ───────────────────────────────────────────────────────
   const loadMembers = useCallback(
@@ -1172,7 +1188,9 @@ export default function ClubDashboard() {
           {loading
             ? 'Refreshing...'
             : lastUpdated
-              ? titleCase(`Updated ${formatAgo(lastUpdated, nowTick)}`)
+              ? titleCase(
+                  `${loadError ? 'Could Not Refresh. ' : ''}Updated ${formatAgo(lastUpdated, nowTick)}`
+                )
               : ''}
         </span>
         <button

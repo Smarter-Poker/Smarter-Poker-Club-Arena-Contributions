@@ -70,6 +70,7 @@ import AgentScoreCard from '../components/agent/AgentScoreCard';
 import { useIsMounted } from '../hooks/useIsMounted';
 import { useToast } from '../components/common/Toast';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
+import { useCoalescedRefresh } from '../hooks/useCoalescedRefresh';
 import { retryFetch } from '../utils/retryFetch';
 import { fmt, fmtChips, formatWalletChips, timeAgo } from '../utils/format';
 import { reportError } from '../utils/errorReporter';
@@ -146,6 +147,30 @@ interface AgentCommission {
 }
 // ChipTransaction imported from types/database.types (canonical definition)
 
+/*
+ * A BACKGROUND RE-READ NEVER BLANKS THE AGENT TEAM PAGE (2026-11-29).
+ *
+ * loadDashboard set `loading` on every call, and `loading` replaced the page
+ * with "Reading Your Agent Network". It was called by every BALANCE_UPDATED
+ * (unfiltered), every tab return and every cashout_requests row, so the
+ * transfer and promo forms, the open tab's Load More pages and the ledger
+ * below all went with it; the commission and transaction lists then came back
+ * at page one. Only the first paint is a loading state now. Background reads
+ * re-read the window already loaded (so Load More pages stay), keep the
+ * verified rows while they are out, run one at a time with one queued, wait
+ * for a 30 s floor and never read while the tab is hidden. Cashout actions
+ * still need a fresh scoped read before they can be pressed; while that read
+ * is out the rows stay listed with their actions held, instead of flashing
+ * "Could Not Be Verified".
+ */
+const AGENT_TEAM_REFRESH_FLOOR_MS = 30_000;
+
+/** Append a Load More page without repeating a row a refresh already brought. */
+function appendUnseen<T extends { id?: string }>(current: T[], more: T[]): T[] {
+  const seen = new Set(current.map((row) => row.id).filter(Boolean));
+  return [...current, ...more.filter((row) => !row.id || !seen.has(row.id))];
+}
+
 /** The club's name as the link spells it; a raw UUID names nothing. */
 function clubContext(clubId?: string): string | undefined {
   if (!clubId || /^[0-9a-f]{8}-/i.test(clubId)) return undefined;
@@ -203,6 +228,12 @@ function AgentDashboardContent() {
   const [players, setPlayers] = useState<DownlineMember[]>([]);
   const [cashoutsLoaded, setCashoutsAvailable] = useState(false);
   const cashoutsAvailable = cashoutsLoaded && cashoutRowsScope.current?.() === true;
+  /* A re-read of rows that were verified is out: keep listing them (their
+     actions stay held until the fresh read lands) rather than flash an error. */
+  const [cashoutsRechecking, setCashoutsRechecking] = useState(false);
+  const cashoutsShown =
+    cashoutsAvailable || (cashoutsRechecking && cashoutRowsScope.current?.() === true);
+  const cashoutRowsVerifiedRef = useRef(false);
   const [pendingCashouts, setPendingCashouts] = useState<CashoutRequest[]>([]);
   const [commissions, setCommissions] = useState<AgentCommission[]>([]);
   const [recentTx, setRecentTx] = useState<ChipTransaction[]>([]);
@@ -222,6 +253,9 @@ function AgentDashboardContent() {
   const [txLoadingMore, setTxLoadingMore] = useState(false);
   const [commissionsHasMore, setCommissionsHasMore] = useState(false);
   const [commissionsLoadingMore, setCommissionsLoadingMore] = useState(false);
+  // How far Load More has reached, so a refresh re-reads that window.
+  const loadedTxCountRef = useRef(0);
+  const loadedCommissionCountRef = useRef(0);
 
   // Transfer modal
   const [showTransfer, setShowTransfer] = useState(false);
@@ -253,6 +287,10 @@ function AgentDashboardContent() {
 
   const mountedRef = useIsMounted();
   const toast = useToast();
+  // A tab return asks the coalescer below for a quiet read. Declared before it
+  // so this listener runs first and a return costs one read, not two.
+  const requestQuietRefreshRef = useRef<() => void>(() => {});
+  useVisibilityRefresh(() => requestQuietRefreshRef.current());
   const SWR_TTL_MS = 5 * 60 * 1000; // 5-minute cache TTL
   const resolvedClubIdRef = useRef<string | null>(null);
   // Promo grant payment identity (launch audit 2026-10-09, S-04): minted once
@@ -299,8 +337,14 @@ function AgentDashboardContent() {
         isCurrent() && cashoutReadGeneration.current === cashoutGeneration;
       cashoutRowsCurrent.current = null;
       setCashoutsAvailable(false);
+      setCashoutsRechecking(cashoutRowsVerifiedRef.current);
+      // The page itself never goes back to its loading state: `loading`
+      // starts true for the first paint and only ever comes down from here.
+      // Re-read the window Load More has reached, plus one row to tell
+      // whether more exist, so a refresh never collapses it to page one.
+      const commissionWindow = Math.max(COMMISSION_PAGE, loadedCommissionCountRef.current);
+      const txWindow = Math.max(TX_PAGE, loadedTxCountRef.current);
       try {
-        setLoading(true);
         setError(null);
         const targetClubId = cId || clubId;
         if (!targetClubId || !user?.id) {
@@ -445,7 +489,7 @@ function AgentDashboardContent() {
               .eq('club_id', uuid)
               .eq('user_id', user.id)
               .order('created_at', { ascending: false })
-              .limit(COMMISSION_PAGE)
+              .limit(commissionWindow + 1)
               .then((r) => r),
           { maxRetries: 2, isMountedRef: mountedRef }
         );
@@ -460,10 +504,13 @@ function AgentDashboardContent() {
               )
               .eq('club_id', uuid)
               .order('created_at', { ascending: false })
-              .limit(TX_PAGE)
+              .limit(txWindow + 1)
               .then((r) => r),
           { maxRetries: 2, isMountedRef: mountedRef }
         );
+
+        const commissionRows = ((comms || []) as AgentCommission[]).slice(0, commissionWindow);
+        const txRows = ((txns || []) as ChipTransaction[]).slice(0, txWindow);
 
         // Get agents list
         const agentList = (downline || [])
@@ -476,13 +523,16 @@ function AgentDashboardContent() {
         if (!isCurrent()) return;
         cashoutRowsCurrent.current = cashoutReadCurrent;
         cashoutRowsScope.current = isCurrent;
+        cashoutRowsVerifiedRef.current = true;
         setCashoutsAvailable(true);
         setPlayers(enrichedPlayers);
         setPendingCashouts(cashouts || []);
-        setCommissions(comms || []);
-        setCommissionsHasMore((comms || []).length >= COMMISSION_PAGE);
-        setRecentTx((txns || []) as ChipTransaction[]);
-        setTxHasMore((txns || []).length >= TX_PAGE);
+        setCommissions(commissionRows);
+        loadedCommissionCountRef.current = commissionRows.length;
+        setCommissionsHasMore((comms || []).length > commissionWindow);
+        setRecentTx(txRows);
+        loadedTxCountRef.current = txRows.length;
+        setTxHasMore((txns || []).length > txWindow);
         setAgents(agentList);
 
         // SWR: cache successful load for instant display on revisit
@@ -497,8 +547,8 @@ function AgentDashboardContent() {
             JSON.stringify({
               players: enrichedPlayers,
               pendingCashouts: cashouts || [],
-              commissions: comms || [],
-              recentTx: txns || [],
+              commissions: commissionRows,
+              recentTx: txRows,
               agents: agentList,
               role: membership?.role || 'agent',
               cachedAt: Date.now(),
@@ -516,6 +566,7 @@ function AgentDashboardContent() {
         dashReloadRef.current = undefined;
         if (isCurrent()) {
           setLoading(false);
+          setCashoutsRechecking(false);
           if (trailing !== undefined) void loadDashboard(trailing);
         }
       }
@@ -598,10 +649,12 @@ function AgentDashboardContent() {
           // Cashout decisions require the fresh scoped request read, never cached rows.
           if (parsed.commissions) {
             setCommissions(parsed.commissions);
+            loadedCommissionCountRef.current = parsed.commissions.length;
             setCommissionsHasMore(parsed.commissions.length >= COMMISSION_PAGE);
           }
           if (parsed.recentTx) {
             setRecentTx(parsed.recentTx);
+            loadedTxCountRef.current = parsed.recentTx.length;
             setTxHasMore(parsed.recentTx.length >= TX_PAGE);
           }
           if (parsed.agents) setAgents(parsed.agents);
@@ -645,7 +698,11 @@ function AgentDashboardContent() {
       if (error) throw error;
       const more = (data || []) as ChipTransaction[];
       if (!mountedRef.current) return;
-      setRecentTx((prev) => [...prev, ...more]);
+      setRecentTx((prev) => {
+        const next = appendUnseen(prev, more);
+        loadedTxCountRef.current = next.length;
+        return next;
+      });
       setTxHasMore(more.length >= TX_PAGE);
     } catch (e) {
       reportError(e, 'AgentDashboardPage.loadMoreTransactions');
@@ -672,7 +729,11 @@ function AgentDashboardContent() {
       if (error) throw error;
       const more = (data || []) as AgentCommission[];
       if (!mountedRef.current) return;
-      setCommissions((prev) => [...prev, ...more]);
+      setCommissions((prev) => {
+        const next = appendUnseen(prev, more);
+        loadedCommissionCountRef.current = next.length;
+        return next;
+      });
       setCommissionsHasMore(more.length >= COMMISSION_PAGE);
     } catch (e) {
       reportError(e, 'AgentDashboardPage.loadMoreCommissions');
@@ -682,30 +743,46 @@ function AgentDashboardContent() {
     }
   }, [clubId, user?.id, commissions.length, commissionsHasMore, commissionsLoadingMore, toast]);
 
+  /* Every background signal asks this coalescer; it reads at most once per
+     floor, never while the tab is hidden, and once on return if it missed
+     something. A completed action elsewhere (a send, a cashout, an agent or
+     credit change) reads at once while the page is in view. */
+  const quietRefresh = useCoalescedRefresh(() => void refreshDashboard(clubId), {
+    minIntervalMs: AGENT_TEAM_REFRESH_FLOOR_MS,
+  });
+  const { request: requestQuietRefresh, refreshNow: refreshQuietNow } = quietRefresh;
+  useEffect(() => {
+    requestQuietRefreshRef.current = requestQuietRefresh;
+  }, [requestQuietRefresh]);
+
   useEffect(() => {
     if (!clubId) return;
-    const refresh = () => refreshDashboard(clubId);
-    // Filtered refresh: only reload if the event is for this club (or has no clubId)
-    const filteredRefresh = (event?: { payload?: { clubId?: string } }) => {
-      if (!event?.payload?.clubId || event.payload.clubId === clubId) {
-        refresh();
-      }
+    // Filtered: only this club's events (or ones that name no club) count.
+    const forThisClub = (event?: { payload?: unknown }) => {
+      const eventClub = (event?.payload as { clubId?: unknown } | undefined)?.clubId;
+      return typeof eventClub !== 'string' || !eventClub || eventClub === clubId;
+    };
+    const quietly = (event?: { payload?: unknown }) => {
+      if (forThisClub(event)) requestQuietRefresh();
+    };
+    const afterAction = (event?: { payload?: unknown }) => {
+      if (!forThisClub(event)) return;
+      if (document.visibilityState === 'hidden') requestQuietRefresh();
+      else refreshQuietNow();
     };
     const unsubs = [
-      masterBus.subscribeDebounced('CASHOUT_APPROVED', filteredRefresh, 300),
-      masterBus.subscribeDebounced('CASHOUT_CANCELLED', filteredRefresh, 300),
-      masterBus.subscribeDebounced('CASHOUT_REQUESTED', filteredRefresh, 300),
-      masterBus.subscribeDebounced('CHIPS_DISTRIBUTED', filteredRefresh, 300),
-      masterBus.subscribeDebounced('AGENT_UPDATED', filteredRefresh, 300),
-      masterBus.subscribeDebounced('BALANCE_UPDATED', refresh, 300),
-      masterBus.subscribeDebounced('CREDIT_UPDATED', filteredRefresh, 300),
+      masterBus.subscribeDebounced('CASHOUT_APPROVED', afterAction, 300),
+      masterBus.subscribeDebounced('CASHOUT_CANCELLED', afterAction, 300),
+      masterBus.subscribeDebounced('CASHOUT_REQUESTED', afterAction, 300),
+      masterBus.subscribeDebounced('CHIPS_DISTRIBUTED', afterAction, 300),
+      masterBus.subscribeDebounced('AGENT_UPDATED', afterAction, 300),
+      masterBus.subscribeDebounced('BALANCE_UPDATED', quietly, 300),
+      masterBus.subscribeDebounced('CREDIT_UPDATED', afterAction, 300),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [clubId, refreshDashboard]);
+  }, [clubId, requestQuietRefresh, refreshQuietNow]);
 
   // ── Supabase Realtime - cross-user WebSocket updates ──
-  const loadDashboardRef = useRef(loadDashboard);
-  loadDashboardRef.current = loadDashboard;
 
   useEffect(() => {
     if (!clubId) return;
@@ -728,18 +805,11 @@ function AgentDashboardContent() {
             table: 'cashout_requests',
             filter: `club_id=eq.${resolvedId}`,
           },
-          () => loadDashboardRef.current(clubId)
+          // A cashout row is a freshness signal: it asks the floor.
+          () => requestQuietRefreshRef.current()
         )
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'chip_transactions',
-            filter: `club_id=eq.${resolvedId}`,
-          },
-          () => loadDashboardRef.current(clubId)
-        )
+        // No chip_transactions listener: that table left the realtime
+        // publication in 20260919141903, so the join delivered nothing.
         .subscribe((status: string, err?: Error) => {
           if (status === 'CHANNEL_ERROR') {
             if (err) reportError(err?.message || err, 'AgentDashboardPage._Realtime_channel_error');
@@ -763,9 +833,6 @@ function AgentDashboardContent() {
       }
     };
   }, [clubId]);
-
-  // ── Visibility Refresh - refresh on tab focus after 30s ──
-  useVisibilityRefresh(() => loadDashboard(clubId));
 
   const decisions = usePreparedCashoutOperations(
     pendingCashouts.flatMap((row) => [
@@ -1033,8 +1100,8 @@ function AgentDashboardContent() {
           { label: 'Online Now', value: fmt(onlinePlayers.length), tone: 'live' },
           {
             label: 'Pending Cashouts',
-            value: cashoutsAvailable ? fmt(pendingCashouts.length) : 'Unavailable',
-            tone: cashoutsAvailable && pendingCashouts.length > 0 ? 'attention' : 'default',
+            value: cashoutsShown ? fmt(pendingCashouts.length) : 'Unavailable',
+            tone: cashoutsShown && pendingCashouts.length > 0 ? 'attention' : 'default',
           },
         ]}
       >
@@ -1153,7 +1220,7 @@ function AgentDashboardContent() {
         <button type="button" onClick={() => setShowTransfer(true)}>
           Transfer
         </button>
-        <button type="button" onClick={() => loadDashboard(clubId)} disabled={processing}>
+        <button type="button" onClick={() => void refreshDashboard(clubId)} disabled={processing}>
           ↻ Refresh
         </button>
         <button
@@ -1215,7 +1282,7 @@ function AgentDashboardContent() {
       </div>
 
       {/* Pending Cashouts Alert */}
-      {cashoutsAvailable && pendingCashouts.length > 0 && tab !== 'cashouts' && (
+      {cashoutsShown && pendingCashouts.length > 0 && tab !== 'cashouts' && (
         <button type="button" className="agent-dash-alert" onClick={() => setTab('cashouts')}>
           <strong>{pendingCashouts.length}</strong> Pending Cashout Request
           {pendingCashouts.length !== 1 ? 's' : ''} - {fmtChips(pendingCashoutTotal)} Chips Waiting
@@ -1230,7 +1297,7 @@ function AgentDashboardContent() {
           {
             id: 'cashouts' as AgentTab,
             label: 'Cashouts',
-            badge: cashoutsAvailable ? pendingCashouts.length || undefined : undefined,
+            badge: cashoutsShown ? pendingCashouts.length || undefined : undefined,
           },
           { id: 'commissions' as AgentTab, label: 'Commissions' },
           { id: 'statement' as AgentTab, label: 'Statement' },
@@ -1263,13 +1330,13 @@ function AgentDashboardContent() {
               {
                 id: 'pending',
                 label: 'Pending Cashouts',
-                value: cashoutsAvailable ? fmt(pendingCashouts.length) : 'Unavailable',
+                value: cashoutsShown ? fmt(pendingCashouts.length) : 'Unavailable',
                 tone: 'attention',
               },
               {
                 id: 'amount',
                 label: 'Cashout Amount',
-                value: cashoutsAvailable
+                value: cashoutsShown
                   ? fmtChips(sumChips(pendingCashouts.map((c: CashoutRequest) => c.amount)))
                   : 'Unavailable',
                 tone: 'danger',
@@ -1381,11 +1448,16 @@ function AgentDashboardContent() {
         <section className="arena-case arena-ops-case" aria-label="Pending Cashout Requests">
           <h2 className="arena-section-title">
             Pending Cashout Requests
-            <small>{cashoutsAvailable ? `${pendingCashouts.length} Pending` : 'Unavailable'}</small>
+            <small>{cashoutsShown ? `${pendingCashouts.length} Pending` : 'Unavailable'}</small>
           </h2>
 
           {decisions.error && <p role="status">{decisions.error}</p>}
-          {!cashoutsAvailable ? (
+          {cashoutsRechecking && !cashoutsAvailable && (
+            <p className="arena-ops-copy" role="status">
+              Checking Pending Cashouts...
+            </p>
+          )}
+          {!cashoutsShown ? (
             <ArenaState
               tone="error"
               title="Pending Cashouts Could Not Be Verified."
@@ -1435,13 +1507,13 @@ function AgentDashboardContent() {
               {
                 id: 'pending',
                 label: 'Pending',
-                value: cashoutsAvailable ? fmt(pendingCashouts.length) : 'Unavailable',
+                value: cashoutsShown ? fmt(pendingCashouts.length) : 'Unavailable',
                 tone: 'attention',
               },
               {
                 id: 'amount',
                 label: 'Total Amount',
-                value: cashoutsAvailable
+                value: cashoutsShown
                   ? fmtChips(sumChips(pendingCashouts.map((c: CashoutRequest) => c.amount)))
                   : 'Unavailable',
                 tone: 'danger',

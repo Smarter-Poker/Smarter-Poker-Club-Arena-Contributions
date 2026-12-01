@@ -84,12 +84,22 @@ describe('LAW: a stale read never lands', () => {
     expect(page).toMatch(
       /const claimAgentsLoad = useCallback\(\(\) => \+\+agentsLoadTicket\.current, \[\]\);/
     );
-    // Every setAgents after an await is fenced on the ticket.
+    // Every setAgents after an await is fenced on the ticket. Counted at each
+    // write, not by call shape: on 2026-11-29 the tab-return read moved into
+    // the one quiet roster read, so one fenced call shape went away while the
+    // rule it stood for now covers every write in the file.
     const fenced = (page.match(/if \(agentsLoadIsCurrent\(ticket\)\) setAgents\(data\)/g) || [])
       .length;
     const unfenced = (page.match(/if \(isMounted\.current\) setAgents\(/g) || []).length;
-    expect(fenced).toBeGreaterThanOrEqual(2);
+    expect(fenced).toBeGreaterThanOrEqual(1);
     expect(unfenced).toBe(0);
+    const writes = [...page.matchAll(/setAgents\(data\)/g)];
+    expect(writes.length).toBeGreaterThanOrEqual(2);
+    for (const write of writes) {
+      expect(page.slice(Math.max(0, (write.index ?? 0) - 120), write.index)).toContain(
+        'agentsLoadIsCurrent(ticket)'
+      );
+    }
     expect(page).toMatch(/if \(!agentsLoadIsCurrent\(ticket\)\) return;\s*setAgents\(data\);/);
     // A club change reissues the ticket.
     expect(page).toMatch(

@@ -65,6 +65,7 @@ import AgentAssignmentPanel from '@/components/agent/AgentAssignmentPanel';
 import AgentCashoutPanel from '@/components/agent/AgentCashoutPanel';
 import { PlayerSearch } from '@/components/admin/PlayerSearch';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
+import { useCoalescedRefresh } from '../hooks/useCoalescedRefresh';
 import { useSwipeTabs } from '../hooks/useSwipeTabs';
 import { resolveClubUUID } from '../utils/clubIdResolver';
 import {
@@ -96,6 +97,25 @@ const EMPTY_AGENT_FORM = {
   parentAgentId: '',
   commissionRate: 50,
 };
+
+/*
+ * A BACKGROUND RE-READ NEVER BLANKS THE AGENT ROSTER (2026-11-29).
+ *
+ * The roster reload behind every club_members row (each buy-in and cash-out
+ * in a club writes chip_balance; ~1000 horses play in one), the reconnect
+ * BALANCE_UPDATED and CLUB_UPDATED set `isLoading`, and `isLoading` replaced
+ * the page with "Reading The Agent Network". The Add Agent, Transfer,
+ * Commission and Invite dialogs unmounted with it and came back empty, so an
+ * operator mid-entry lost the entry. A failed reload also put the whole page
+ * behind the error state.
+ *
+ * Only the first read raises the loading state now. Background reads keep the
+ * roster and every open dialog, keep the roster when they fail (and say so),
+ * run one at a time with one queued, wait for a 30 s floor (ClubHomePage's
+ * floor for the same feed) and never read while the tab is hidden. A definite
+ * refusal (42501) still revokes, as every other reader here does.
+ */
+const AGENT_ROSTER_REFRESH_FLOOR_MS = 30_000;
 
 /** The club's name as the route spells it; a raw UUID names nothing. */
 function clubContext(clubId?: string): string | undefined {
@@ -150,13 +170,16 @@ export default function AgentManagementPage() {
   const invalidateScope = useCallback(() => {
     scopeGeneration.current += 1;
   }, []);
-  useVisibilityRefresh(async () => {
-    if (!clubId) return;
-    const ticket = claimAgentsLoad();
-    const data = await AgentService.getAgents(clubId);
-    if (agentsLoadIsCurrent(ticket)) setAgents(data);
-  });
+  // Declared before the coalescer so a tab return's listener runs first and
+  // the return costs one read (see AGENT_ROSTER_REFRESH_FLOOR_MS).
+  const requestQuietRefreshRef = useRef<() => void>(() => {});
+  const refreshForActionRef = useRef<() => void>(() => {});
+  useVisibilityRefresh(() => requestQuietRefreshRef.current());
   const [activeTab, setActiveTab] = useState<TabType>('agents');
+  const activeTabRef = useRef(activeTab);
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
   const swipeHandlers = useSwipeTabs({
     tabs: ['agents', 'players', 'hierarchy', 'commissions', 'payouts'] as TabType[],
     activeTab,
@@ -165,6 +188,13 @@ export default function AgentManagementPage() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /* A background roster read failed; the verified roster stays, marked. */
+  const [rosterStale, setRosterStale] = useState(false);
+  /* The first read of this club is out: a quiet read must not take its
+     ticket, or its answer is dropped and the loading state never comes down. */
+  const initialRosterTicket = useRef<number | null>(null);
+  const quietRosterInFlight = useRef(false);
+  const quietRosterQueued = useRef(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [transferAgentId, setTransferAgentId] = useState<string | null>(null);
@@ -291,8 +321,10 @@ export default function AgentManagementPage() {
 
     setIsLoading(true);
     setError(null);
+    setRosterStale(false);
     setAgents([]);
     const ticket = claimAgentsLoad();
+    initialRosterTicket.current = ticket;
 
     AgentService.getAgents(clubId)
       .then((data) => {
@@ -302,6 +334,7 @@ export default function AgentManagementPage() {
         if (agentsLoadIsCurrent(ticket)) setError(safeErrorMessage(err));
       })
       .finally(() => {
+        if (initialRosterTicket.current === ticket) initialRosterTicket.current = null;
         if (agentsLoadIsCurrent(ticket)) setIsLoading(false);
       });
     return () => {
@@ -376,17 +409,25 @@ export default function AgentManagementPage() {
     if (activeTab === 'players') loadRecentDistributions();
   }, [activeTab, loadRecentDistributions]);
 
-  // Stagger animation for agents list
+  // Stagger animation for agents list. Keyed on WHO is listed, not on the
+  // array: every background read builds a new array, and an identity key
+  // faded every card out and back in on each one.
+  const agentsRef = useRef(agents);
   useEffect(() => {
-    if (agents.length === 0) return;
+    agentsRef.current = agents;
+  }, [agents]);
+  const agentRosterSignature = agents.map((agent) => agent.id).join('|');
+  useEffect(() => {
+    const roster = agentsRef.current;
+    if (roster.length === 0) return;
     setVisibleAgents(new Set());
-    const timers = agents.map((agent, index) =>
+    const timers = roster.map((agent, index) =>
       setTimeout(() => {
         setVisibleAgents((prev) => new Set(prev).add(agent.id));
       }, index * 60)
     );
     return () => timers.forEach((t) => clearTimeout(t));
-  }, [agents]);
+  }, [agentRosterSignature]);
 
   // Load available members when modal opens
   useEffect(() => {
@@ -413,29 +454,78 @@ export default function AgentManagementPage() {
       });
   }, [captureScope, clubId, revokeAgentManagementAccess, scopeIsCurrent, showAddModal, toast]);
 
-  // Realtime subscription: auto-update on club_members and wallet_transactions changes
+  /* The background roster read: silent, one at a time, one queued. */
+  const refreshRosterQuietlyRef = useRef<() => Promise<void>>(async () => {});
+  const refreshRosterQuietly = useCallback(async () => {
+    if (!clubId) return;
+    // The first read is still out and will answer for this signal too.
+    if (
+      initialRosterTicket.current !== null &&
+      initialRosterTicket.current === agentsLoadTicket.current
+    )
+      return;
+    if (quietRosterInFlight.current) {
+      quietRosterQueued.current = true;
+      return;
+    }
+    quietRosterInFlight.current = true;
+    const requestScope = captureScope();
+    const ticket = claimAgentsLoad();
+    try {
+      const data = await AgentService.getAgents(clubId);
+      if (!scopeIsCurrent(requestScope)) return;
+      if (!agentsLoadIsCurrent(ticket)) return;
+      setAgents(data);
+      setRosterStale(false);
+    } catch (err) {
+      if (!scopeIsCurrent(requestScope) || !agentsLoadIsCurrent(ticket)) return;
+      reportError(err, 'AgentManagementPage.Failed_to_reload_agents');
+      if (isAuthzError(err)) {
+        revokeAgentManagementAccess();
+        return;
+      }
+      setRosterStale(true);
+    } finally {
+      quietRosterInFlight.current = false;
+      if (quietRosterQueued.current && scopeIsCurrent(requestScope)) {
+        quietRosterQueued.current = false;
+        void refreshRosterQuietlyRef.current();
+      }
+    }
+  }, [
+    agentsLoadIsCurrent,
+    captureScope,
+    claimAgentsLoad,
+    clubId,
+    revokeAgentManagementAccess,
+    scopeIsCurrent,
+  ]);
+  useEffect(() => {
+    refreshRosterQuietlyRef.current = refreshRosterQuietly;
+  }, [refreshRosterQuietly]);
+
+  const quietRefresh = useCoalescedRefresh(
+    () => {
+      void refreshRosterQuietlyRef.current();
+      // The reversible-send list is shown on the Players view only.
+      if (activeTabRef.current === 'players') void loadRecentDistributions();
+    },
+    { minIntervalMs: AGENT_ROSTER_REFRESH_FLOOR_MS }
+  );
+  const { request: requestQuietRefresh, refreshNow: refreshQuietNow } = quietRefresh;
+  useEffect(() => {
+    requestQuietRefreshRef.current = requestQuietRefresh;
+    refreshForActionRef.current = () =>
+      document.visibilityState === 'hidden' ? requestQuietRefresh() : refreshQuietNow();
+  }, [requestQuietRefresh, refreshQuietNow]);
+
+  // Realtime subscription: club_members is a freshness signal for the roster
   useEffect(() => {
     if (!clubId) return;
     const requestScope = captureScope();
     let cancelled = false;
-
-    const loadAgentsData = async () => {
-      setIsLoading(true);
-      const ticket = claimAgentsLoad();
-      try {
-        const data = await AgentService.getAgents(clubId);
-        if (!agentsLoadIsCurrent(ticket)) return;
-        setAgents(data);
-        setError(null);
-      } catch (err) {
-        if (!agentsLoadIsCurrent(ticket)) return;
-        reportError(err, 'AgentManagementPage.Failed_to_reload_agents');
-        toast.error('Failed to load agents');
-        setError(safeErrorMessage(err, 'Failed to reload agents'));
-      } finally {
-        if (agentsLoadIsCurrent(ticket)) setIsLoading(false);
-      }
-    };
+    const quietly = () => requestQuietRefreshRef.current();
+    const afterAction = () => refreshForActionRef.current();
 
     const channelKey = `agent-mgmt-${clubId}`;
     let acquiredChannel: ReturnType<typeof masterBus.getOrCreateChannel> | null = null;
@@ -455,9 +545,10 @@ export default function AgentManagementPage() {
             table: 'club_members',
             filter: `club_id=eq.${resolvedId}`,
           },
-          (_payload) => {
-            // Agents are club members with agent roles - reload on any change
-            loadAgentsData();
+          () => {
+            // Agents are club members with agent roles. A chip_balance tick on
+            // any member lands here too, so it asks the floor, not the server.
+            quietly();
           }
         )
         // wallet_transactions subscription removed (Phase 2 cost cut): the
@@ -488,63 +579,33 @@ export default function AgentManagementPage() {
     });
     setupRealtime().catch((e) => console.warn('[AgentManagementPage] Realtime setup failed:', e));
 
-    // Bus event listeners for cross-component sync (debounced to prevent rapid-fire reloads)
-    const unsubWallet = masterBus.subscribeDebounced(
-      'WALLET_REFRESHED',
-      () => {
-        loadAgentsData();
-      },
-      300
-    );
-    const unsubBalance = masterBus.subscribeDebounced(
-      'BALANCE_UPDATED',
-      () => {
-        loadAgentsData();
-        // Phase 13: Refresh clawback section after balance changes (e.g. clawback completes)
-        loadRecentDistributions();
-      },
-      300
-    );
+    // Bus event listeners for cross-component sync. Balance ticks and the
+    // reconnect BALANCE_UPDATED wait for the floor; a completed send, cashout
+    // or agent change reads at once while the page is in view. The quiet
+    // refresh also re-reads the reversible sends when the Players view is
+    // open (Phase 13: a clawback or a new distribution changes that list).
+    const unsubWallet = masterBus.subscribeDebounced('WALLET_REFRESHED', quietly, 300);
+    const unsubBalance = masterBus.subscribeDebounced('BALANCE_UPDATED', quietly, 300);
     const unsubClub = masterBus.subscribeDebounced(
       'CLUB_UPDATED',
       (event) => {
-        if (event.payload?.clubId === clubId) {
-          loadAgentsData();
-        }
+        if (event.payload?.clubId === clubId) quietly();
       },
       300
     );
     // ── Ported from World Hub agent-dashboard.js: cross-page sync ──
     const unsubChipsDistributed = masterBus.subscribeDebounced(
       'CHIPS_DISTRIBUTED',
-      () => {
-        loadAgentsData();
-        // Phase 13: Also refresh clawback section when new distribution happens
-        loadRecentDistributions();
-      },
+      afterAction,
       300
     );
-    const unsubCashoutApproved = masterBus.subscribeDebounced(
-      'CASHOUT_APPROVED',
-      () => {
-        loadAgentsData();
-      },
-      300
-    );
+    const unsubCashoutApproved = masterBus.subscribeDebounced('CASHOUT_APPROVED', afterAction, 300);
     const unsubCashoutCancelled = masterBus.subscribeDebounced(
       'CASHOUT_CANCELLED',
-      () => {
-        loadAgentsData();
-      },
+      afterAction,
       300
     );
-    const unsubAgentUpdated = masterBus.subscribeDebounced(
-      'AGENT_UPDATED',
-      () => {
-        loadAgentsData();
-      },
-      300
-    );
+    const unsubAgentUpdated = masterBus.subscribeDebounced('AGENT_UPDATED', afterAction, 300);
 
     return () => {
       cancelled = true;
@@ -560,15 +621,7 @@ export default function AgentManagementPage() {
       unsubCashoutCancelled();
       unsubAgentUpdated();
     };
-  }, [
-    agentsLoadIsCurrent,
-    captureScope,
-    claimAgentsLoad,
-    clubId,
-    loadRecentDistributions,
-    scopeIsCurrent,
-    toast,
-  ]);
+  }, [captureScope, clubId, scopeIsCurrent]);
 
   // Stats summary
   const totalAgents = agents.length;
@@ -925,6 +978,7 @@ export default function AgentManagementPage() {
       const data = await AgentService.getAgents(clubId);
       if (!scopeIsCurrent(requestScope) || !agentsLoadIsCurrent(ticket)) return;
       setAgents(data);
+      setRosterStale(false);
     } catch (err: unknown) {
       if (!scopeIsCurrent(requestScope) || !agentsLoadIsCurrent(ticket)) return;
       reportError(err, `AgentManagementPage.${source}`);
@@ -1032,7 +1086,13 @@ export default function AgentManagementPage() {
           { label: 'Weekly Rake', value: formatMoney(weeklyRake), tone: 'live' },
           { label: 'Funding', value: 'Prepaid' },
         ]}
-      />
+      >
+        {rosterStale && (
+          <p className="arena-ops-live" role="status">
+            Could Not Refresh. Showing The Last Verified Roster.
+          </p>
+        )}
+      </PageBar>
       <section className="arena-case arena-ops-case" aria-label="Agent Management">
         <h2 className="arena-section-title">
           Agent Network<small>{compactChips(totalAgents)} Agents</small>

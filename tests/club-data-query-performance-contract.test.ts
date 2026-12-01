@@ -448,17 +448,29 @@ describe('Club Data reporting stays inside the authenticated query budget', () =
    * Shark Club never went quiet for 750ms, so the queued refresh was cleared
    * and re-armed for ever and the ledger only updated when the 60s recovery
    * poll happened to land.
+   *
+   * Replaced 2026-11-29 (the 5 s ceiling it pinned re-read the whole page about
+   * every five seconds on a busy club): a queued refresh is never re-armed, so
+   * a burst still cannot defer it, and it is due one REFRESH_MS floor after the
+   * last background cycle - the page's own stated freshness - with the 750 ms
+   * quiet window only after a quiet minute. Behaviour is pinned in
+   * tests/a-background-refresh-never-blanks-an-operator-page.law.test.tsx.
    */
   it('bounds how long a burst of realtime rows may defer a queued refresh', () => {
     expect(page).toContain('const EVENT_REFRESH_DEBOUNCE_MS = 750;');
-    expect(page).toMatch(/const EVENT_REFRESH_MAX_WAIT_MS = [\d_]+;/);
     const queue = sliceCall(page, 'const queueEventRefresh = useCallback(');
     expect(queue.length).toBeGreaterThan(0);
-    expect(queue).toContain('eventRefreshDeadlineRef.current = now + EVENT_REFRESH_MAX_WAIT_MS;');
-    expect(queue).toContain(
-      'Math.min(EVENT_REFRESH_DEBOUNCE_MS, eventRefreshDeadlineRef.current - now)'
+    expect(queue).toContain('scheduleBackgroundRefresh(EVENT_REFRESH_DEBOUNCE_MS);');
+    expect(queue).not.toContain('clearTimeout(');
+    expect(queue).not.toContain('removeClubDataCaches(');
+    const schedule = sliceCall(page, 'const scheduleBackgroundRefresh = useCallback(');
+    expect(schedule).toContain('if (eventRefreshTimerRef.current) return;');
+    expect(schedule).not.toContain('clearTimeout(');
+    expect(schedule).toContain(
+      'const floorWait = lastBackgroundReadAtRef.current + REFRESH_MS - Date.now();'
     );
-    expect(queue).toContain('}, delay);');
+    expect(schedule).toContain('Math.max(quietWindowMs, floorWait, 0)');
+    expect(schedule).toMatch(/document\.visibilityState === 'hidden'/);
     expect(queue).not.toContain('}, 750);');
   });
 

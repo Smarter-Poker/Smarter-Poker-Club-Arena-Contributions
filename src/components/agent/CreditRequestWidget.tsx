@@ -116,6 +116,7 @@ function CreditRequestsForScope({
   const isMounted = useIsMounted();
   const toast = useToast();
   const loadGeneration = useRef(0);
+  const loadedRef = useRef(false);
   const actionInFlight = useRef(false);
   const [requests, setRequests] = useState<CreditRequest[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState<CreditRequest[]>([]);
@@ -148,7 +149,10 @@ function CreditRequestsForScope({
     if (!isMounted.current) return;
     const generation = ++loadGeneration.current;
     const current = () => isMounted.current && generation === loadGeneration.current;
-    setLoading(true);
+    // Only the first read shows "Loading". A CREDIT_UPDATED re-read used to
+    // swap the open request form for that line and back, so the field being
+    // typed in unmounted under the cursor (2026-11-29).
+    if (!loadedRef.current) setLoading(true);
     setLoadFailed(false);
     try {
       const [mine, routed] = await Promise.all([
@@ -170,9 +174,11 @@ function CreditRequestsForScope({
       }
       setRequests(mine);
       setPendingApprovals(routed.filter((r) => r.status === 'pending'));
+      loadedRef.current = true;
     } catch (error) {
       if (!current()) return;
       reportError(error, 'CreditRequestWidget.load');
+      loadedRef.current = false;
       setRequests([]);
       setPendingApprovals([]);
       setShowRequestForm(false);

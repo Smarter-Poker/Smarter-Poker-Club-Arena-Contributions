@@ -388,11 +388,11 @@ describe('Simple Club Data', () => {
       await screen.findByText('Shark Table One');
       if (advanced)
         fireEvent.click(screen.getByRole('button', { name: 'Report Tools', exact: true }));
-      const latest = () => realtimeState.channels.slice(-4);
+      const latest = () => realtimeState.channels.slice(-2);
       act(() => latest().forEach((config) => config.onSubscriptionStatus('SUBSCRIBED')));
       act(() =>
         latest()
-          .find((config) => config.table === 'tables')
+          .find((config) => config.table === 'club_members')
           ?.onSubscriptionStatus('TIMED_OUT')
       );
       fireEvent.click(
@@ -401,12 +401,12 @@ describe('Simple Club Data', () => {
           exact: true,
         })
       );
-      expect(latest().find((config) => config.table === 'tables')?.restartKey).toBe(1);
+      expect(latest().find((config) => config.table === 'club_members')?.restartKey).toBe(1);
       expect(
         latest()
-          .filter((config) => config.table !== 'tables')
+          .filter((config) => config.table !== 'club_members')
           .map((config) => config.restartKey ?? 0)
-      ).toEqual([0, 0, 0]);
+      ).toEqual([0]);
       await waitFor(() =>
         expect(
           screen.getByRole('button', {
@@ -417,7 +417,7 @@ describe('Simple Club Data', () => {
       );
       act(() =>
         latest()
-          .find((config) => config.table === 'tables')
+          .find((config) => config.table === 'club_members')
           ?.onSubscriptionStatus('SUBSCRIBED')
       );
       fireEvent.click(
@@ -426,7 +426,7 @@ describe('Simple Club Data', () => {
           exact: true,
         })
       );
-      expect(latest().find((config) => config.table === 'tables')?.restartKey).toBe(1);
+      expect(latest().find((config) => config.table === 'club_members')?.restartKey).toBe(1);
     }
   );
   it('defaults to Simple and restores all Advanced tools without resetting verified rows', async () => {

@@ -331,12 +331,21 @@ const DATA_VIEWPORT_HEIGHT = 736;
 const COLD_READ_ATTEMPT_TIMEOUT_MS = 12_000;
 /** The quiet window a burst of realtime rows has to settle into one refresh. */
 const EVENT_REFRESH_DEBOUNCE_MS = 750;
-/**
- * And the longest that window may push a queued refresh out. Without a ceiling
- * the debounce is reset by the next row and a club with continuous traffic
- * never refreshes from its own events at all.
+/*
+ * THE EVENT REFRESH IS FLOORED AT THE PAGE'S OWN 60 SECONDS (2026-11-29).
+ *
+ * Every club_members row (each buy-in and cash-out writes chip_balance; a club
+ * runs ~1000 horses) queued a refresh of the whole page - ledger, players and
+ * union statement - that the old 5 s ceiling then fired, so a busy club re-read
+ * all of it about every five seconds and wiped every cached view each time.
+ * The 60 s poll also ran while the tab was hidden. This is a finance page and
+ * its stated freshness is REFRESH_MS: background reads now happen at most once
+ * per REFRESH_MS from every source together (poll, realtime, bus, tab return),
+ * the first signal after a quiet minute waits only the quiet window above, a
+ * queued refresh is never pushed back by later rows, nothing reads while the
+ * tab is hidden (one read on return if anything was missed), and the 2-minute
+ * caches expire on their own instead of on every row.
  */
-const EVENT_REFRESH_MAX_WAIT_MS = 5_000;
 const COLD_READ_RETRY_DELAY_MS = 350;
 const CLUB_DATA_BUS_EVENTS: BusEventType[] = [
   'CLUB_UPDATED',
@@ -347,14 +356,17 @@ const CLUB_DATA_BUS_EVENTS: BusEventType[] = [
   'TOURNAMENT_UPDATED',
   'MEMBER_ROLE_CHANGED',
 ];
-type RealtimeFeed = 'tables' | 'tournaments' | 'invoices' | 'members';
+/* Only feeds that can deliver. `tables` and `tournaments` left the realtime
+   publication in 20260919141903: those joins answered SUBSCRIBED, delivered
+   nothing, and were counted here as two "live" feeds. Table and tournament
+   changes reach this page through the bus events below and the 60 s poll. */
+type RealtimeFeed = 'invoices' | 'members';
 type RealtimeFeedState = 'connecting' | 'live' | 'degraded';
 const INITIAL_REALTIME_FEEDS: Record<RealtimeFeed, RealtimeFeedState> = {
-  tables: 'connecting',
-  tournaments: 'connecting',
   invoices: 'connecting',
   members: 'connecting',
 };
+const REALTIME_FEED_COUNT = Object.keys(INITIAL_REALTIME_FEEDS).length;
 
 interface CachedGameLedger {
   snapshot: Snapshot;
@@ -1200,9 +1212,7 @@ export default function ClubDataPage({
   const [telemetryClock, setTelemetryClock] = useState(() => Date.now());
   const [realtimeFeeds, setRealtimeFeeds] =
     useState<Record<RealtimeFeed, RealtimeFeedState>>(INITIAL_REALTIME_FEEDS);
-  const [realtimeRetries, setRealtimeRetries] = useState({
-    tables: 0,
-    tournaments: 0,
+  const [realtimeRetries, setRealtimeRetries] = useState<Record<RealtimeFeed, number>>({
     invoices: 0,
     members: 0,
   });
@@ -1293,8 +1303,12 @@ export default function ClubDataPage({
   const restoredPlayerKeyRef = useRef<string | null>(null);
   const restoredInvoiceKeyRef = useRef<string | null>(null);
   const eventRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const eventRefreshDeadlineRef = useRef<number | null>(null);
   const pendingEventRefreshRef = useRef({ ledger: false, invoices: false });
+  /* When the last background cycle (or the first read of this question)
+     started, and whether a signal arrived while the tab was hidden. */
+  const lastBackgroundReadAtRef = useRef(0);
+  const eventRefreshDeferredRef = useRef(false);
+  const drainEventRefreshRef = useRef<() => void>(() => {});
   const cancelledRef = useRef(false);
   // The inverse of cancelledRef, in the shape retryFetch reads, so no read
   // ladder retries after unmount.
@@ -1315,7 +1329,7 @@ export default function ClubDataPage({
       exportControllerRef.current?.abort();
       exportControllerRef.current = null;
       if (eventRefreshTimerRef.current) clearTimeout(eventRefreshTimerRef.current);
-      eventRefreshDeadlineRef.current = null;
+      eventRefreshTimerRef.current = null;
     };
   }, []);
   useEffect(() => {
@@ -1513,6 +1527,7 @@ export default function ClubDataPage({
     if (eventRefreshTimerRef.current) clearTimeout(eventRefreshTimerRef.current);
     eventRefreshTimerRef.current = null;
     pendingEventRefreshRef.current = { ledger: false, invoices: false };
+    eventRefreshDeferredRef.current = false;
     setShowInvoiceDetail(false);
     setShowInvoiceHistory(false);
     setLoading(Boolean(clubParam));
@@ -2697,41 +2712,69 @@ export default function ClubDataPage({
     }
   }, [tab, playersHasMore, playerVirtual.endIndex, allPlayers.length, loadMorePlayers]);
 
-  // near-real-time: re-poll on an interval and whenever the tab regains focus
+  // Roll `endDate` forward across the reporting midnight. It was set once at mount, so
+  // a page left open overnight polled YESTERDAY's window forever: the owner
+  // watched live rake stop growing and the forward arrow silently arm itself.
+  // Only for someone still pinned to today - a deliberate step back stays.
+  const pinToToday = useCallback(() => {
+    const today = clubDataDayOn(dayBasisRef.current);
+    const previousToday = observedUtcDayRef.current;
+    observedUtcDayRef.current = today;
+    setEndDate((cur) =>
+      cur > today || (!endPinnedRef.current && cur === previousToday) ? today : cur
+    );
+  }, []);
+
+  /**
+   * One schedule for every background read (see the note beside REFRESH_MS).
+   * A queued refresh is never moved: a later signal rides it. It is due a
+   * floor after the last background cycle, and a signal after a quiet floor
+   * waits only `quietWindowMs` so a burst of rows lands as one read. While
+   * the tab is hidden nothing is scheduled; the signal is kept for the return.
+   */
+  const scheduleBackgroundRefresh = useCallback((quietWindowMs: number) => {
+    if (eventRefreshTimerRef.current) return;
+    if (document.visibilityState === 'hidden') {
+      eventRefreshDeferredRef.current = true;
+      return;
+    }
+    const floorWait = lastBackgroundReadAtRef.current + REFRESH_MS - Date.now();
+    eventRefreshTimerRef.current = setTimeout(
+      () => drainEventRefreshRef.current(),
+      Math.max(quietWindowMs, floorWait, 0)
+    );
+  }, []);
+
+  // near-real-time: the 60 s verified poll, and a tab return after a quiet minute
   useEffect(() => {
     if (!clubUuid || isHydrating || !userId) return;
-    // Roll `endDate` forward across the reporting midnight. It was set once at mount, so
-    // a page left open overnight polled YESTERDAY's window forever: the owner
-    // watched live rake stop growing and the forward arrow silently arm itself.
-    // Only for someone still pinned to today - a deliberate step back stays.
-    const pinToToday = () => {
-      const today = clubDataDayOn(dayBasisRef.current);
-      const previousToday = observedUtcDayRef.current;
-      observedUtcDayRef.current = today;
-      setEndDate((cur) =>
-        cur > today || (!endPinnedRef.current && cur === previousToday) ? today : cur
-      );
-    };
+    // This question was just read (the first read, or the one a filter change
+    // started): the next background cycle is due a full floor from now.
+    lastBackgroundReadAtRef.current = Date.now();
     const id = setInterval(() => {
-      if (manualRefreshingRef.current) return;
-      pinToToday();
-      void load(false, true);
-      if (tabRef.current === 'players') void loadPlayers(true);
+      pendingEventRefreshRef.current.ledger = true;
+      scheduleBackgroundRefresh(0);
     }, REFRESH_MS);
     const onVisible = () => {
-      if (document.visibilityState !== 'visible' || manualRefreshingRef.current) return;
-      pinToToday();
-      void load(false, true);
-      // The Players tab was never refreshed by either trigger, so the tiles
-      // ticked over every minute above a list frozen at whenever it was opened.
-      if (tabRef.current === 'players') void loadPlayers(true);
+      if (document.visibilityState !== 'visible') return;
+      const missed = eventRefreshDeferredRef.current;
+      eventRefreshDeferredRef.current = false;
+      // Away for a floor or more: the ledger and the statement are both due.
+      if (Date.now() - lastBackgroundReadAtRef.current >= REFRESH_MS) {
+        pendingEventRefreshRef.current = { ledger: true, invoices: true };
+        scheduleBackgroundRefresh(0);
+      } else if (missed) {
+        scheduleBackgroundRefresh(0);
+      }
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       clearInterval(id);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [clubUuid, isHydrating, userId, load, loadPlayers]);
+    // `load` and `loadPlayers` change exactly when the question does (club,
+    // window, filter, sort), and that read restarts the floor above.
+  }, [clubUuid, isHydrating, userId, load, loadPlayers, scheduleBackgroundRefresh]);
 
   /**
    * Resolve the snapshot scopes once per club. Neither read returns money:
@@ -2873,61 +2916,60 @@ export default function ClubDataPage({
         setInvoicesLoading(false);
       }
     }
+    // A tab return re-reads the statement with the ledger, on the same floor
+    // (the visibility listener beside the 60 s poll), not on every return.
     void loadInvoices();
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') void loadInvoices();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
   }, [clubUuid, isHydrating, userId, loadInvoices]);
 
   /**
    * Realtime is a low-latency invalidation signal, not a second source of
-   * financial truth. Keep the verified rows on screen, expire every cached
-   * query immediately, and coalesce mutation bursts into one authoritative
-   * RPC refresh. The 60-second poll above remains the recovery path if the
-   * websocket is unavailable.
+   * financial truth. Keep the verified rows on screen and let the short-lived
+   * caches expire on their own. A burst of rows is one authoritative RPC
+   * refresh on the shared floor; the 60-second poll above remains the
+   * recovery path if the websocket is unavailable.
+   *
+   * A debounce that restarts on every event is a promise, not a schedule:
+   * Shark Club writes continuously, so a restarting 750 ms timer never fired.
+   * A queued refresh here is never re-armed by a later row.
    */
   const queueEventRefresh = useCallback(
     (scope: 'ledger' | 'invoices' | 'all') => {
       if (!clubUuid || isHydrating || !userId) return;
-      removeClubDataCaches(userId, clubUuid);
       if (scope === 'ledger' || scope === 'all') pendingEventRefreshRef.current.ledger = true;
       if (scope === 'invoices' || scope === 'all') pendingEventRefreshRef.current.invoices = true;
-      // A debounce that restarts on every event is a promise, not a schedule.
-      // Shark Club writes to these four tables continuously, so the 750ms timer
-      // was cleared and re-armed before it could ever fire and the ledger only
-      // refreshed when the 60s recovery poll happened to land. Keep the 750ms
-      // quiet window, but never defer a queued refresh past EVENT_REFRESH_MAX_WAIT_MS
-      // from the moment it was first asked for.
-      const now = Date.now();
-      if (eventRefreshDeadlineRef.current === null) {
-        eventRefreshDeadlineRef.current = now + EVENT_REFRESH_MAX_WAIT_MS;
-      }
-      const delay = Math.max(
-        0,
-        Math.min(EVENT_REFRESH_DEBOUNCE_MS, eventRefreshDeadlineRef.current - now)
-      );
-      if (eventRefreshTimerRef.current) clearTimeout(eventRefreshTimerRef.current);
-      eventRefreshTimerRef.current = setTimeout(() => {
-        eventRefreshTimerRef.current = null;
-        eventRefreshDeadlineRef.current = null;
-        // refreshAll already requests every authoritative source. Leave these
-        // flags queued and drain them once that bounded foreground cycle ends,
-        // instead of superseding it and extending the disabled state by a
-        // second full retry budget.
-        if (manualRefreshingRef.current) return;
-        const pending = pendingEventRefreshRef.current;
-        pendingEventRefreshRef.current = { ledger: false, invoices: false };
-        if (pending.ledger) {
-          void load(false, true);
-          if (tabRef.current === 'players') void loadPlayers(true);
-        }
-        if (pending.invoices) void loadInvoices();
-      }, delay);
+      scheduleBackgroundRefresh(EVENT_REFRESH_DEBOUNCE_MS);
     },
-    [clubUuid, isHydrating, userId, load, loadPlayers, loadInvoices]
+    [clubUuid, isHydrating, userId, scheduleBackgroundRefresh]
   );
+
+  const drainEventRefresh = useCallback(() => {
+    eventRefreshTimerRef.current = null;
+    if (!clubUuid || isHydrating || !userId) return;
+    if (document.visibilityState === 'hidden') {
+      eventRefreshDeferredRef.current = true;
+      return;
+    }
+    // refreshAll already requests every authoritative source. Leave these
+    // flags queued and drain them once that bounded foreground cycle ends,
+    // instead of superseding it and extending the disabled state by a
+    // second full retry budget.
+    if (manualRefreshingRef.current) return;
+    const pending = pendingEventRefreshRef.current;
+    if (!pending.ledger && !pending.invoices) return;
+    pendingEventRefreshRef.current = { ledger: false, invoices: false };
+    lastBackgroundReadAtRef.current = Date.now();
+    if (pending.ledger) {
+      pinToToday();
+      void load(false, true);
+      // The Players tab was once never refreshed by any trigger, so the tiles
+      // ticked over every minute above a list frozen at whenever it was opened.
+      if (tabRef.current === 'players') void loadPlayers(true);
+    }
+    if (pending.invoices) void loadInvoices();
+  }, [clubUuid, isHydrating, userId, load, loadPlayers, loadInvoices, pinToToday]);
+  useEffect(() => {
+    drainEventRefreshRef.current = drainEventRefresh;
+  }, [drainEventRefresh]);
 
   const realtimeFilter = clubUuid ? `club_id=eq.${clubUuid}` : null;
   const realtimeEnabled = Boolean(clubUuid && userId && !isHydrating);
@@ -2943,34 +2985,6 @@ export default function ClubDataPage({
     );
   }, []);
 
-  useMasterBusChannel({
-    channelName: clubUuid ? `club-data-tables-${clubUuid}` : null,
-    restartKey: realtimeRetries.tables,
-    table: 'tables',
-    filter: realtimeFilter,
-    event: '*',
-    onPayload: () => queueEventRefresh('ledger'),
-    onSubscriptionError: (status) => {
-      markRealtimeStatus('tables', status);
-      queueEventRefresh('ledger');
-    },
-    onSubscriptionStatus: (status) => markRealtimeStatus('tables', status),
-    enabled: realtimeEnabled,
-  });
-  useMasterBusChannel({
-    channelName: clubUuid ? `club-data-tournaments-${clubUuid}` : null,
-    restartKey: realtimeRetries.tournaments,
-    table: 'tournaments',
-    filter: realtimeFilter,
-    event: '*',
-    onPayload: () => queueEventRefresh('ledger'),
-    onSubscriptionError: (status) => {
-      markRealtimeStatus('tournaments', status);
-      queueEventRefresh('ledger');
-    },
-    onSubscriptionStatus: (status) => markRealtimeStatus('tournaments', status),
-    enabled: realtimeEnabled,
-  });
   useMasterBusChannel({
     channelName: clubUuid ? `club-data-invoices-${clubUuid}` : null,
     restartKey: realtimeRetries.invoices,
@@ -3044,6 +3058,8 @@ export default function ClubDataPage({
     const myRefresh = ++manualRefreshVersion.current;
     const ownsRefresh = () => !cancelledRef.current && manualRefreshVersion.current === myRefresh;
     manualRefreshingRef.current = true;
+    // A deliberate full read starts the background floor over.
+    lastBackgroundReadAtRef.current = Date.now();
     setRakeRefreshKey((current) => current + 1);
     // Verified RPC reads and live joins are independent. The same deliberate
     // recovery action must restart failed feeds, without disturbing live ones.
@@ -4191,7 +4207,7 @@ export default function ClubDataPage({
             <div className={styles.dataRow}>
               <dt className={`sc-label sc-ink--blue ${styles.dataLabel}`}>Live Feeds</dt>
               <dd className={`sc-ink--silver ${styles.dataValue}`}>
-                {realtimeEnabled ? `${liveFeedCount} / 4` : 'Standby'}
+                {realtimeEnabled ? `${liveFeedCount} / ${REALTIME_FEED_COUNT}` : 'Standby'}
               </dd>
             </div>
             <div className={styles.dataRow}>
@@ -4210,7 +4226,7 @@ export default function ClubDataPage({
           <p className={`sc-copy ${styles.note}`}>
             {integrity?.issues.length
               ? `${integrity.issues.length} Integrity Check${integrity.issues.length === 1 ? '' : 's'} Need Review. Verified Rows Stay Visible While Recovery Runs.`
-              : liveFeedCount < 4 && realtimeEnabled
+              : liveFeedCount < REALTIME_FEED_COUNT && realtimeEnabled
                 ? 'The 60-Second Verified Poll Remains Active While Live Feeds Reconnect.'
                 : 'Internal Totals Reconcile. Live Invalidations And The 60-Second Verified Poll Are Active.'}
           </p>

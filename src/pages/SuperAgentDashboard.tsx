@@ -35,6 +35,7 @@ import PageBar from '../components/help/PageBar';
 import { ArenaReadings, ArenaRow, ArenaState } from '../components/ops/ArenaOps';
 import { useArenaClubName } from '../components/ops/useArenaClubName';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
+import { useCoalescedRefresh } from '../hooks/useCoalescedRefresh';
 import { resolveClubUUID } from '../utils/clubIdResolver';
 import { SEND_DESTINATION_LABELS } from '../utils/cashierSendWallets';
 import { useRecipientWalletBalances, walletOptionLabel } from '../hooks/useRecipientWalletBalances';
@@ -45,6 +46,39 @@ import { platformFrozenMessage } from '../utils/platformFrozen';
 import AgentBackOffice from '../components/agent/AgentBackOffice';
 
 type DashboardTab = 'overview' | 'agents' | 'players' | 'commissions' | 'transfers' | 'backoffice';
+
+/*
+ * A BACKGROUND RE-READ NEVER BLANKS THE AGENT NETWORK (2026-11-29).
+ *
+ * Dan, on the same night Player Management kept resetting: every bug of that
+ * family, found and fixed at the root. This page was one. Every reload set
+ * `loading`, and `loading` replaced the whole page with "Reading Your Agent
+ * Network" - so a tab return, every BALANCE_UPDATED and every club_members
+ * row (each buy-in and cash-out in the club writes chip_balance, and a club
+ * runs ~1000 horses) unmounted the Credit widget mid-sentence and threw away
+ * the request the super agent was typing. It also reset canReview to false
+ * at the start of every read, which re-keyed the widget a second time.
+ *
+ * Now only the FIRST read may show the loading state. A background read keeps
+ * the verified page and its drafts on screen, keeps them when it fails (and
+ * says so), runs one at a time with one queued behind it, waits for a 30 s
+ * floor (the floor ClubHomePage uses for the same club_members feed), never
+ * reads while the tab is hidden, and ignores member rows that are not this
+ * agent's, a downline player's, or a sub-agent's.
+ */
+const AGENT_NETWORK_REFRESH_FLOOR_MS = 30_000;
+
+/** A club_members change this view can show: its own row, a downline, a sub-agent. */
+function memberChangeConcernsNetwork(payload: unknown, watched: ReadonlySet<string>): boolean {
+  const change = payload as { new?: Record<string, unknown>; old?: Record<string, unknown> };
+  const ids = [change?.new, change?.old]
+    .flatMap((row) => (row && typeof row === 'object' ? [row.user_id, row.agent_id] : []))
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+  // A DELETE under the default replica identity names only the row's key, so
+  // a change that names nobody may be ours: read it rather than miss it.
+  if (ids.length === 0) return true;
+  return ids.some((id) => watched.has(id));
+}
 
 export default function SuperAgentDashboard() {
   const { clubId } = useParams();
@@ -76,9 +110,12 @@ function SuperAgentDashboardForScope({ userId, clubId }: { userId: string; clubI
   const navigate = useNavigate();
   const toast = useToast();
   const isMounted = useIsMounted();
-  useVisibilityRefresh(() => {
-    loadDashboardData();
-  });
+  // Every background signal asks the coalescer below; it decides when to read.
+  // Declared before it so a tab return's listener runs first and the return
+  // costs one read, not one now and another a floor later.
+  const requestQuietRefreshRef = useRef<() => void>(() => {});
+  const refreshForActionRef = useRef<() => void>(() => {});
+  useVisibilityRefresh(() => requestQuietRefreshRef.current());
 
   const clubName = useArenaClubName();
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
@@ -90,9 +127,15 @@ function SuperAgentDashboardForScope({ userId, clubId }: { userId: string; clubI
   // Re-asked every minute while shown, so a dot goes dark when its heartbeat does.
   const livePresence = useProfilePresence(players.map((p) => p.userId));
   const [spread, setSpread] = useState<CommissionSpread | null>(null);
+  /* The first read only. Once a verified answer is on screen, nothing a
+     background signal does may put this back up (see the note above). */
   const [loading, setLoading] = useState(true);
   /* Told apart from "you hold no agency here": see the catch in the loader. */
   const [loadFailed, setLoadFailed] = useState(false);
+  /* A background re-read failed: the verified figures stay, and say so. */
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const verifiedRef = useRef(false);
+  const watchedMembersRef = useRef<ReadonlySet<string>>(new Set([userId]));
 
   const [transferPlayerId, setTransferPlayerId] = useState('');
   const [transferAmount, setTransferAmount] = useState('');
@@ -171,23 +214,16 @@ function SuperAgentDashboardForScope({ userId, clubId }: { userId: string; clubI
               table: 'club_members',
               filter: `club_id=eq.${resolvedId}`,
             },
-            () => loadDashboardData()
+            (payload: unknown) => {
+              if (memberChangeConcernsNetwork(payload, watchedMembersRef.current)) {
+                requestQuietRefreshRef.current();
+              }
+            }
           )
-          .on(
-            'postgres_changes',
-            {
-              event: '*',
-              schema: 'public',
-              table: 'chip_transactions',
-              // DB LOAD PASS 2026-08-24: this had no filter, so every chip
-              // movement anywhere on the platform was decoded and delivered to
-              // every open super-agent dashboard, which then reloaded a view
-              // that only ever shows THIS club. chip_transactions carries
-              // club_id - scope to it, and do not widen it again.
-              filter: `club_id=eq.${resolvedId}`,
-            },
-            () => loadDashboardData()
-          )
+          // No chip_transactions listener: that table left the realtime
+          // publication in 20260919141903, so the join answered SUBSCRIBED and
+          // delivered nothing. Sends this page cares about land on club_members
+          // (the balances) or arrive as CHIPS_DISTRIBUTED below.
           .subscribe((status: string, err?: Error) => {
             if (status === 'CHANNEL_ERROR') {
               if (err)
@@ -217,51 +253,32 @@ function SuperAgentDashboardForScope({ userId, clubId }: { userId: string; clubI
   // Bus event listeners for cross-component sync (debounced to prevent rapid-fire reloads)
   useEffect(() => {
     if (!clubId || !userId) return;
-    const unsubWallet = masterBus.subscribeDebounced(
-      'WALLET_REFRESHED',
-      () => {
-        loadDashboardData();
-      },
-      300
-    );
-    const unsubBalance = masterBus.subscribeDebounced(
-      'BALANCE_UPDATED',
-      () => {
-        loadDashboardData();
-      },
-      300
-    );
+    /* A balance tick is a freshness signal: it waits for the floor. A send,
+       cashout, agent or credit change is somebody's completed action, so it
+       reads at once while the page is in view (still one read at a time). */
+    const sameClub = (event: { payload?: unknown }) => {
+      const eventClub = (event?.payload as { clubId?: unknown } | undefined)?.clubId;
+      return typeof eventClub !== 'string' || !eventClub || eventClub === clubId;
+    };
+    const quietly = (event: { payload?: unknown }) => {
+      if (sameClub(event)) requestQuietRefreshRef.current();
+    };
+    const afterAction = (event: { payload?: unknown }) => {
+      if (sameClub(event)) refreshForActionRef.current();
+    };
+    const unsubWallet = masterBus.subscribeDebounced('WALLET_REFRESHED', quietly, 300);
+    const unsubBalance = masterBus.subscribeDebounced('BALANCE_UPDATED', quietly, 300);
     // Phase 4: Cross-page sync events (ported from World Hub agent-dashboard.js)
-    const unsubCashoutApproved = masterBus.subscribeDebounced(
-      'CASHOUT_APPROVED',
-      () => loadDashboardData(),
-      300
-    );
+    const unsubCashoutApproved = masterBus.subscribeDebounced('CASHOUT_APPROVED', afterAction, 300);
     const unsubCashoutCancelled = masterBus.subscribeDebounced(
       'CASHOUT_CANCELLED',
-      () => loadDashboardData(),
+      afterAction,
       300
     );
-    const unsubCashoutReq = masterBus.subscribeDebounced(
-      'CASHOUT_REQUESTED',
-      () => loadDashboardData(),
-      300
-    );
-    const unsubChips = masterBus.subscribeDebounced(
-      'CHIPS_DISTRIBUTED',
-      () => loadDashboardData(),
-      300
-    );
-    const unsubAgent = masterBus.subscribeDebounced(
-      'AGENT_UPDATED',
-      () => loadDashboardData(),
-      300
-    );
-    const unsubCredit = masterBus.subscribeDebounced(
-      'CREDIT_UPDATED',
-      () => loadDashboardData(),
-      300
-    );
+    const unsubCashoutReq = masterBus.subscribeDebounced('CASHOUT_REQUESTED', afterAction, 300);
+    const unsubChips = masterBus.subscribeDebounced('CHIPS_DISTRIBUTED', afterAction, 300);
+    const unsubAgent = masterBus.subscribeDebounced('AGENT_UPDATED', afterAction, 300);
+    const unsubCredit = masterBus.subscribeDebounced('CREDIT_UPDATED', afterAction, 300);
     return () => {
       unsubWallet();
       unsubBalance();
@@ -275,6 +292,10 @@ function SuperAgentDashboardForScope({ userId, clubId }: { userId: string; clubI
   }, [clubId, userId]);
 
   const loadingRef = useRef(false);
+  /* One read at a time, and a signal that lands during one is kept for one
+     read after it - it used to be dropped, so the newest change could sit
+     unread until something else happened. */
+  const reloadQueuedRef = useRef(false);
   const loadGeneration = useRef(0);
   useEffect(() => {
     return () => {
@@ -284,13 +305,22 @@ function SuperAgentDashboardForScope({ userId, clubId }: { userId: string; clubI
   }, []);
 
   const loadDashboardData = async () => {
-    if (!isMounted.current || loadingRef.current) return;
+    if (!isMounted.current) return;
+    if (loadingRef.current) {
+      reloadQueuedRef.current = true;
+      return;
+    }
     loadingRef.current = true;
     const generation = ++loadGeneration.current;
     const current = () => isMounted.current && generation === loadGeneration.current;
-    setLoading(true);
-    setLoadFailed(false);
-    setCanReviewCredit(false);
+    // Background when a verified answer is already on screen: it stays there,
+    // review authority included, until this read's answer replaces it.
+    const background = verifiedRef.current;
+    if (!background) {
+      setLoading(true);
+      setLoadFailed(false);
+      setCanReviewCredit(false);
+    }
     try {
       const resolvedId = await resolveClubUUID(clubId);
       if (!current()) return;
@@ -338,39 +368,68 @@ function SuperAgentDashboardForScope({ userId, clubId }: { userId: string; clubI
             (['owner', 'co_owner', 'admin'].includes(membership.data?.role || '') &&
               ['active', 'approved'].includes(membership.data?.status || ''))
         );
+        const mySubAgents = agents.filter((a) => a.parentAgentId === myAgent.id);
         setAgent(myAgent);
-        setSubAgents(agents.filter((a) => a.parentAgentId === myAgent.id));
+        setSubAgents(mySubAgents);
         setPlayers(myPlayers);
         setSpread(commSpread);
+        watchedMembersRef.current = new Set([
+          userId,
+          ...mySubAgents.map((a) => a.userId),
+          ...myPlayers.map((p) => p.userId),
+        ]);
       } else {
         setAgent(null);
         setCreditApproverUserId(undefined);
         setSubAgents([]);
         setPlayers([]);
         setSpread(null);
+        watchedMembersRef.current = new Set([userId]);
       }
+      verifiedRef.current = true;
+      setLoadFailed(false);
+      setRefreshFailed(false);
     } catch (error) {
       reportError(error, 'SuperAgentDashboard.Failed_to_load_dashboard');
       /* A FAILED READ IS NOT A VERDICT ON WHO YOU ARE. `agent` stays null when
          this throws, and the empty state below renders "You Are Not An Agent
          In This Club" - an accusation, for what is usually a network blip.
-         The two are separated now. */
+         The two are separated now. And a failed BACKGROUND read is not a
+         verdict on the figures already verified: they stay, marked stale. */
       if (current()) {
-        setAgent(null);
-        setCreditApproverUserId(undefined);
-        setSubAgents([]);
-        setPlayers([]);
-        setSpread(null);
-        setLoadFailed(true);
-        toast.error('Failed to load dashboard data');
+        if (background) {
+          setRefreshFailed(true);
+        } else {
+          setAgent(null);
+          setCreditApproverUserId(undefined);
+          setSubAgents([]);
+          setPlayers([]);
+          setSpread(null);
+          setLoadFailed(true);
+          toast.error('Failed to load dashboard data');
+        }
       }
     } finally {
       if (current()) {
         loadingRef.current = false;
         setLoading(false);
+        if (reloadQueuedRef.current) {
+          reloadQueuedRef.current = false;
+          void loadDashboardData();
+        }
       }
     }
   };
+
+  const quietRefresh = useCoalescedRefresh(() => void loadDashboardData(), {
+    minIntervalMs: AGENT_NETWORK_REFRESH_FLOOR_MS,
+  });
+  const { request: requestQuietRefresh, refreshNow } = quietRefresh;
+  useEffect(() => {
+    requestQuietRefreshRef.current = requestQuietRefresh;
+    refreshForActionRef.current = () =>
+      document.visibilityState === 'hidden' ? requestQuietRefresh() : refreshNow();
+  }, [requestQuietRefresh, refreshNow]);
 
   const handleSavePlayerRakeback = async () => {
     if (!agent || savingPlayerRakeback) return;
@@ -495,7 +554,13 @@ function SuperAgentDashboardForScope({ userId, clubId }: { userId: string; clubI
             tone: 'live',
           },
         ]}
-      />
+      >
+        {refreshFailed && (
+          <p className="arena-ops-live" role="status">
+            Could Not Refresh. Showing The Last Verified Figures.
+          </p>
+        )}
+      </PageBar>
 
       {/* Stats */}
       <dl className="arena-ops-readings" aria-label="Agent Summary">
