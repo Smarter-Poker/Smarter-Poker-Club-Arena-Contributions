@@ -33,3 +33,9 @@ HVH48 D (cash) and E (tournament) AsOf-memory replay, seeds `1, 7, 42`, live 67-
 ### Why Evidence NOT MET
 
 No people-only decision changed (`n = 0 < 20`): no people-only flop or turn spot drew a trim, and the trims on Horse-only and mixed spots moved no modal action over the three seeds. Activation needs a real-human sample with multiway flop / turn bluff spots and the bars of the criteria file.
+
+## Graded 2026-11-28: Stays OFF, No Further Build
+
+- Grading harness, bar declared before the runs, 6,000 deals per cell, heads-up and 6-max at 100 bb and 40 bb, seeds 1, 7 and 42, every cell with 0 illegal and 0 truncated hands: pooled -0.04 ± 0.02 bb per 100 hands. The option changes almost nothing.
+- People-only measurement over 7,721 Hold'em hands with a person since 2026-11-20 (3,845 Horse decisions with only people left to act): 2 decisions changed, both against one person. The bar is 20.
+- The bar cannot be met on today's play. Every people-only flop and turn decision in that sample was heads-up (2,087 of 2,087), and the priced multiplier is 1 by design with one opponent left. The option has nothing to change until Horses meet two or more people in a postflop pot.

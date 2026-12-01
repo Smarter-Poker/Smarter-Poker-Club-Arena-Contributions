@@ -176,7 +176,7 @@ describe('the variety drain live check', () => {
     /* both wait rows read the same waits; a still-waiting game is one on the last beat */
     expect(body).toContain('FROM waits WHERE started_at IS NOT NULL');
     expect(body).toContain(
-      'FROM waits WHERE started_at IS NULL\n   AND last_beat = (SELECT max(beat_at) FROM hb WHERE why IS DISTINCT FROM'
+      'FROM waits WHERE started_at IS NULL\n   AND last_beat >= (SELECT r.beat_at - CASE WHEN r.admitted_only'
     );
   });
 
@@ -200,10 +200,27 @@ describe('the variety drain live check', () => {
     expect(body).toContain(
       "(SELECT owed FROM hb WHERE why IS DISTINCT FROM 'withheld' ORDER BY beat_at DESC LIMIT 1)"
     );
+    /* 2026-12-01: both reads come from one CTE, the newest beat that was not withheld. */
+    expect(body).toContain(
+      "SELECT beat_at, admitted_only FROM hb WHERE why IS DISTINCT FROM 'withheld' ORDER BY beat_at DESC LIMIT 1"
+    );
     expect(body).toMatch(
-      /FROM waits WHERE started_at IS NULL\s+AND last_beat = \(SELECT max\(beat_at\) FROM hb WHERE why IS DISTINCT FROM 'withheld'\)/
+      /FROM waits WHERE started_at IS NULL\s+AND last_beat >= \(SELECT r\.beat_at - /
     );
     expect(body).not.toContain('last_beat = (SELECT max(beat_at) FROM hb)');
+  });
+
+  it('2026-12-01: an admitted-only owed list is read over the last hour, a full list on the newest beat', () => {
+    /* #12435: a game is on the owed list only on the cycles the cap admits its
+       table. The newest beat is empty on most reads, so "0 waiting" was printed
+       while about 20 games had been admitted and never dealt. */
+    expect(body).toContain(
+      "coalesce(h.detail -> 'owed_starts_admitted_only' = 'true'::jsonb, false) AS admitted_only"
+    );
+    expect(body).toContain(
+      "CASE WHEN r.admitted_only THEN interval '60 minutes' ELSE interval '0' END"
+    );
+    expect(body).toContain('admitted a start in the last 60 minutes and not dealing');
   });
 
   it('is the R11 read the regression method names', () => {

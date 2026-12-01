@@ -75,3 +75,11 @@ Same material as r1: r1 harness copied and repointed only (`hd-01BNteGZ/sp/repla
 | E people, top excluded | 317      | 0 / 2 / 0-0-0          | 0 / 2 / 0-0-0          | 0 / 2 / 0-0-0          |
 
 Receipts: r2 `horse_slowplay_priced_bet` 76 / `horse_slowplay_priced_checked` 1; r2b and r2c 77 / 0. The single r2 priced check (E, Horse-only, in position, turn; scored newly wrong) is a bet under r2b and r2c. The base arm is identical across r2, r2b and r2c on every node; r2c equals r2b on every decision, and on nodes where the base arm is unchanged from r1, r2c equals r1 on every decision (action and amount). No scorer-written Replay row: the committed scorer refuses to write an authority row from this harness because its rows declare no option set. Real-card EV leg not run (r1 grading cards no longer exist; hole cards not selected). Verdict: hard safety PASS; **Evidence NOT MET** (people-only changed decisions n = 1; real-card leg not run; known limitations above). Stays dark (`OPTION_SWITCH_REFUSED`).
+
+## Graded 2026-11-28: Stays OFF On Main's Pricing
+
+- Grading harness, bar declared before the runs, 6,000 deals per cell, heads-up and 6-max at 100 bb, seeds 1, 7 and 42: pooled +0.08 ± 0.49 bb per 100 hands. The only cell with a clear gain is heads-up against an opponent that never folds (+29.06 ± 5.37), because the option prices one street at a time.
+- People-only measurement over 7,721 Hold'em hands with a person since 2026-11-20: 12 decisions changed across 8 people, +2.79 ± 1.18 bb per changed decision (top person 16.7%; without that person n 10, +2.58 ± 1.40). The bar is 20 changed decisions; at about 1.5 a day it is reachable by accumulation around 2026-12-11.
+- A rebuild that prices every remaining street was graded and closed unmerged (#12338): harness pooled +0.51 ± 0.44 and -0.44 ± 0.46 with the never-folding opponent left out, failing its own declared bar; people-only 14 changed, +0.94 ± 1.87 per changed decision. It is not better than main on either measure.
+- Measured input for a later attempt: a person's first bet into an unbet pot averages 0.652 pot on the flop (n 393, 33 people) and 0.638 on the turn (n 304). The pinned 0.5009 and 0.6185 are dominated by Horses' own bets.
+- The harness has no opponent that folds and bets the way people do, which is why it cannot separate the two versions.

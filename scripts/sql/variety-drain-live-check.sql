@@ -90,6 +90,18 @@
 --                         same instant, 1:05:15 AM). Such a wait, and one with
 --                         no first-owed time at all, is counted by both rows:
 --                         those are minimums.
+--                         2026-12-01, an owed list that holds only admitted starts
+--                         (#12435, detail.owed_starts_admitted_only): a game is on
+--                         the list only on the cycles the cap admits its table, so
+--                         the list is empty on most beats (85 of 1,892 on the 7 AM
+--                         CST build of 2026-11-30, about 20 games on each). Read on
+--                         the newest beat alone the row said "0 waiting" on every
+--                         such read. When the newest beat that was not withheld
+--                         carries the key, the row counts the games admitted a
+--                         start on any beat of the last 60 minutes that have not
+--                         dealt since, timed from their first admission of the
+--                         window, and says so. Without the key it reads the newest
+--                         beat alone, as before.
 --   drain_why             why the drain released what it did, counted over the
 --                         beats with a start owed, plus the withheld beats
 --                         (detail.variety_drain_why; "not recorded" until a
@@ -111,9 +123,13 @@ hb AS (
          coalesce(h.detail -> 'variety_owed_games', '[]'::jsonb) AS owed_games,
          h.detail ->> 'variety_drain_why' AS why,
          CASE WHEN jsonb_typeof(h.detail -> 'variety_owed_since') = 'object'
-              THEN h.detail -> 'variety_owed_since' END AS owed_since
+              THEN h.detail -> 'variety_owed_since' END AS owed_since,
+         coalesce(h.detail -> 'owed_starts_admitted_only' = 'true'::jsonb, false) AS admitted_only
     FROM public.ca_horse_fleet_heartbeat h, rel
    WHERE h.beat_at > rel.at
+),
+read_beat AS (
+  SELECT beat_at, admitted_only FROM hb WHERE why IS DISTINCT FROM 'withheld' ORDER BY beat_at DESC LIMIT 1
 ),
 naming AS (
   SELECT hb.beat_at, hb.owed, (x)::uuid AS table_id
@@ -368,13 +384,17 @@ SELECT 'owed_starts_made', 'INFO',
   FROM waits WHERE started_at IS NOT NULL
 UNION ALL
 SELECT 'owed_waiting_now', 'INFO',
-       count(*) || ' waiting; longest so far ' ||
+       count(*) ||
+         CASE WHEN coalesce((SELECT r.admitted_only FROM read_beat r), false)
+              THEN ' admitted a start in the last 60 minutes and not dealing (the owed list holds only starts the cap admits); longest since its first admission '
+              ELSE ' waiting; longest so far ' END ||
          coalesce(round(extract(epoch FROM max((SELECT max(beat_at) FROM hb) - s)) / 60)::text, '-') || ' min' ||
          CASE WHEN count(*) FILTER (WHERE truncated) > 0
               THEN ' (' || count(*) FILTER (WHERE truncated) || ' already owed at the release: their waits are minimums)'
               ELSE '' END
   FROM waits WHERE started_at IS NULL
-   AND last_beat = (SELECT max(beat_at) FROM hb WHERE why IS DISTINCT FROM 'withheld')
+   AND last_beat >= (SELECT r.beat_at - CASE WHEN r.admitted_only THEN interval '60 minutes' ELSE interval '0' END
+                       FROM read_beat r)
 UNION ALL
 SELECT 'drain_why', 'INFO',
        coalesce(string_agg(w.why || ' ' || w.n, ', ' ORDER BY w.n DESC, w.why), 'no beat with a start owed')

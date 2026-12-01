@@ -61,3 +61,10 @@ Criteria `CRITERIA-V78-PRICED-SCOPE-R3.md` (sha256 `0e1beb2f0de4a9d28214d51c0bd4
 
 1. **No people-only reach (`n = 0 < 20`):** of 8,090 replayed decisions, 932 faced people-only opponents and none changed action under v2.
 2. **Population prior only:** see "Open limit" above. A per-opponent fold-to-raise read is owed before any registration or switch-on.
+
+## Graded 2026-11-28: Stays OFF
+
+- Grading harness, bar declared before the runs: 0 divergent deals in 18 cells (about 108,000 deals). On population priors the priced rule makes the same choice as the blanket rule in every deal.
+- People-only measurement over 7,721 Hold'em hands with a person since 2026-11-20: 0 decisions changed. The blanket rule itself fired 10 times against people in eight days, all in tournaments, so the bar of 20 changed decisions is out of reach on current volume even for a perfect read.
+- A per-opponent count of folds to a raise was built and graded, then closed unmerged (#12354): 2 divergent deals in 336,000, pooled -0.11 ± 0.51 bb per 100 hands, failing its declared bar. An always-on counter in a shared file for no measurable gain was not merged.
+- Measured input for a later attempt: people fold to a raise 0.394 on the flop, 0.401 on the turn and 0.293 on the river (river n 58); the pricing model's river base is 0.537.

@@ -459,4 +459,42 @@ describe('the drain live check on a seeded room (real PostgreSQL)', () => {
     const carried = owed(-2400);
     expect(carried.owed_waiting_now[1]).toBe('1 waiting; longest so far 44 min');
   });
+
+  it('2026-12-01: a game admitted on an earlier beat and never dealt is still counted when the owed list holds only admitted starts', () => {
+    /* #12435 (detail.owed_starts_admitted_only): the owed list holds a game only
+       on the cycles the cap admits its table. On the 7 AM CST build of
+       2026-11-30 it was non-empty on 85 of 1,892 beats, so the newest beat was
+       empty on nearly every read and the row said "0 waiting" while about 20
+       games had been admitted and had not dealt. */
+    const beats = (admittedOnly: boolean, dealt = false) =>
+      check({
+        beats: [],
+        caps: [[null, 18]],
+        now: 18,
+        extra: [0, 1, 2, 3, 4, 5]
+          .map(
+            (i) => `INSERT INTO public.ca_horse_fleet_heartbeat VALUES (${at(beatAt(i))},
+              jsonb_build_object('variety_owed_games',
+                ${i === 3 ? `jsonb_build_array('${GAME}')` : `'[]'::jsonb`}
+                ${admittedOnly ? `, 'owed_starts_admitted_only', true` : ''}));`
+          )
+          .concat(
+            dealt
+              ? [
+                  `INSERT INTO public.hand_history VALUES ('${TABLE}', NULL, false, ${at(beatAt(4) + 5)});`,
+                ]
+              : []
+          )
+          .join('\n'),
+      });
+    /* admitted on beat 3, the newest beat (5) is empty: still admitted and not dealing */
+    expect(beats(true).owed_waiting_now[1]).toBe(
+      '1 admitted a start in the last 60 minutes and not dealing (the owed list holds only starts the cap admits); longest since its first admission 1 min'
+    );
+    /* it dealt after the admission: a start made, nothing waiting */
+    expect(beats(true, true).owed_waiting_now[1]).toMatch(/^0 admitted a start/);
+    expect(beats(true, true).owed_starts_made[1]).toMatch(/^1 started/);
+    /* a build that owes every game with no table: the newest beat alone, as before */
+    expect(beats(false).owed_waiting_now[1]).toBe('0 waiting; longest so far - min');
+  });
 });
