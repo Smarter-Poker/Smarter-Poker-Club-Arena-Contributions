@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import zipfile
 import tempfile
 from pathlib import Path
@@ -92,8 +93,38 @@ def git(*args):
     return subprocess.check_output(["git", "--no-replace-objects", *args], text=True, timeout=30).strip()
 
 
+# ONE GITHUB 5xx NEVER COSTS A CUTOVER (2026-12-01, receiver run 46617252088).
+# The 04:00 receiver read its selection archive once, GitHub answered HTTP 503,
+# and a selected, certified build was refused 28 minutes before its cycle. A
+# 500/502/503/504, a timeout or a network error is asked again up to three more
+# times inside this one call; a 4xx, and every provenance check on the bytes
+# that do arrive, fails at once exactly as before. No timer, no second run.
+GH_TRANSIENT = re.compile(
+    r"HTTP 5\d\d|time[d ]?out|connection (?:reset|refused)|unexpected EOF|TLS handshake|"
+    r"temporary failure|no such host|network is unreachable", re.IGNORECASE)
+GH_RETRY_SECONDS = (2, 5, 10)
+
+
+def gh_api(path, *, text=False):
+    for attempt in range(len(GH_RETRY_SECONDS) + 1):
+        last = attempt == len(GH_RETRY_SECONDS)
+        try:
+            return subprocess.check_output(["gh", "api", path], text=text, timeout=30, stderr=subprocess.PIPE)
+        except subprocess.TimeoutExpired:
+            if last:
+                raise
+        except subprocess.CalledProcessError as error:
+            detail = error.stderr or ""
+            if isinstance(detail, bytes):
+                detail = detail.decode("utf-8", "replace")
+            sys.stderr.write(detail)
+            if last or not GH_TRANSIENT.search(detail):
+                raise
+        time.sleep(GH_RETRY_SECONDS[attempt])
+
+
 def api(path):
-    return json.loads(subprocess.check_output(["gh", "api", path], text=True, timeout=30))
+    return json.loads(gh_api(path, text=True))
 
 
 def protected(sha):
@@ -277,7 +308,7 @@ def verify_selection(repo, rid, cutoff, qualification, owner_window=None):
             and type(artifact["id"]) is int and artifact["id"] > 0
             and 0 < artifact["size_in_bytes"] <= 1024 * 1024
             and re.fullmatch(IMAGE, artifact["digest"]), "invalid selection artifact provenance")
-    archive = subprocess.check_output(["gh", "api", f"repos/{repo}/actions/artifacts/{artifact['id']}/zip"], timeout=30)
+    archive = gh_api(f"repos/{repo}/actions/artifacts/{artifact['id']}/zip")
     require(len(archive) <= 1024 * 1024 and "sha256:" + hashlib.sha256(archive).hexdigest() == artifact["digest"],
             "selection archive digest mismatch")
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:

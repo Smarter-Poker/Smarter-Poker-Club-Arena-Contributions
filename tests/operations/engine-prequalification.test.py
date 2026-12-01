@@ -236,6 +236,45 @@ class Selection(unittest.TestCase):
                 self.verify(**{mismatch: True})
 
 
+class GitHubReadSurvivesOneServerError(unittest.TestCase):
+    """Receiver run 46617252088: one HTTP 503 on the selection archive refused the 04:00 cycle."""
+
+    def failure(self, text, binary=True):
+        return subprocess.CalledProcessError(1, ["gh", "api"], stderr=text.encode() if binary else text)
+
+    def test_a_5xx_timeout_or_network_error_is_asked_again_and_then_answers(self):
+        for first in (self.failure("gh: HTTP 503\n"), self.failure("gh: HTTP 502", binary=False),
+                      self.failure("dial tcp: connection reset by peer"),
+                      subprocess.TimeoutExpired(["gh", "api"], 30)):
+            with patch.object(reader.subprocess, "check_output", side_effect=[first, b"archive"]) as command, \
+                 patch.object(reader.time, "sleep") as sleep, patch.object(reader.sys, "stderr"):
+                self.assertEqual(reader.gh_api("repos/o/r/actions/artifacts/1/zip"), b"archive")
+            self.assertEqual(command.call_count, 2)
+            sleep.assert_called_once_with(reader.GH_RETRY_SECONDS[0])
+
+    def test_a_4xx_fails_at_once_and_a_lasting_5xx_fails_after_three_more_asks(self):
+        for text in ("gh: Not Found (HTTP 404)", "gh: HTTP 403: rate limit", "gh: HTTP 401"):
+            with patch.object(reader.subprocess, "check_output", side_effect=self.failure(text)) as command, \
+                 patch.object(reader.time, "sleep") as sleep, patch.object(reader.sys, "stderr"):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    reader.gh_api("x")
+            self.assertEqual((command.call_count, sleep.call_count), (1, 0))
+        with patch.object(reader.subprocess, "check_output", side_effect=self.failure("gh: HTTP 503")) as command, \
+             patch.object(reader.time, "sleep") as sleep, patch.object(reader.sys, "stderr"):
+            with self.assertRaises(subprocess.CalledProcessError):
+                reader.gh_api("x")
+        self.assertEqual(command.call_count, 4)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], list(reader.GH_RETRY_SECONDS))
+
+    def test_every_github_read_in_the_reader_goes_through_the_one_bounded_call(self):
+        source = Path(reader.__file__).read_text()
+        self.assertEqual(source.count('"gh", "api"'), 1)
+        self.assertLessEqual(sum(reader.GH_RETRY_SECONDS) + 30 * (len(reader.GH_RETRY_SECONDS) + 1), 180)
+        with patch.object(reader, "gh_api", return_value='{"ok": true}') as read:
+            self.assertEqual(reader.api("repos/o/r"), {"ok": True})
+        read.assert_called_once_with("repos/o/r", text=True)
+
+
 class ReservationDoorOwner(unittest.TestCase):
     def test_early_owner_and_preparation_owner_are_the_same(self):
         spec = spec_from_file_location("window_doors", root / "server/scripts/engine-release-window-doors.py")
