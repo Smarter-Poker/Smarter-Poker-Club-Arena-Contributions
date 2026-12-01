@@ -25,6 +25,15 @@ export interface HorseJournalArchiveOptions {
   /** Free filesystem bytes below which the time guarantee yields and the byte
    * allocation binds again (journal_retention_guarantee_breached). */
   diskFloorBytes?: number;
+  /** INODE BUDGET (2026-12-01). Soft per-shard segment ceiling for the live
+   * writer so multi-shard archives never exhaust host inodes. Exceeding it
+   * retires oldest unheld published segments using the B1 non-dropping drain
+   * (up to RING_RETIRE_LIMIT per append) until usage.segments <= targetMaxSegments.
+   * Absent or 0: only maxSegments binds. */
+  targetMaxSegments?: number;
+  /** Minimum free filesystem inode percentage (0-95) below which the time
+   * guarantee yields alongside diskFloorBytes. Absent or 0: disabled. */
+  diskFloorInodePct?: number;
   /** TESTS ONLY (never set by the runtime options): the ring's per-append
    * retirement bound, 1 to 1,024 (store.ts RING_RETIRE_LIMIT, the default), so a
    * drain far over the allocation can be tested without thousands of appends. */
@@ -198,31 +207,109 @@ export const HORSE_JOURNAL_RETENTION_DISK_FLOOR_BYTES = 32 * 1024 * 1024 * 1024;
 /** The free space a draining ring always leaves on the archive filesystem
  * (or the disk floor, when a smaller floor is configured). */
 export const HORSE_JOURNAL_DRAIN_MIN_FREE_BYTES = 1024 * 1024 * 1024;
+
+/* INODE BUDGET AND MICRO-BATCH COALESCING (2026-12-01).
+   With eight decision-worker shards each defaulting to maxSegments=2,000,000
+   and immediate 1-2 record flushes, engine-01 accumulated ~1.5M tiny .ndjson.gz
+   files per shard (~12-15M inodes = 73% of a 22M-inode root filesystem, growing
+   +0.5M/day toward check-host-posture's 85% cutover abort ceiling) even while
+   free disk bytes stayed above 100 GiB.
+   Three permanent bounds work together without weakening 72h retention or holds:
+     1. Live-writer micro-batch coalescing (HORSE_JOURNAL_BATCH_COALESCE_MS = 250ms,
+        immediate flush at 16 records / 256 KiB / stop()) packs ~8-10x more records
+        into each segment file so 72h fits in ~100K-150K segments per shard.
+     2. Soft per-shard segment target (500K for legacy shards 0-1, preserving shard 0's
+        237,613 Phase 6A/6B hold and full 8M record cap; 350K for shards 2+ -> 3.1M
+        max across 8 shards = 14.1% of 22M inodes) drains excess via the B1 non-dropping
+        ring drain (RING_RETIRE_LIMIT per append) with zero dropped capture.
+     3. Filesystem inode floor (HORSE_JOURNAL_RETENTION_DISK_FLOOR_INODE_PCT = 40% free,
+        i.e. yield 72h byte override at >=60% host inode usage) protects host inodes
+        alongside diskFloorBytes. */
+export const HORSE_JOURNAL_WRITER_TARGET_SEGMENTS = 500_000;
+export const HORSE_JOURNAL_WRITER_ADDITIONAL_TARGET_SEGMENTS = 350_000;
+export const HORSE_JOURNAL_RETENTION_DISK_FLOOR_INODE_PCT = 40;
+export const HORSE_JOURNAL_MAX_DISK_FLOOR_INODE_PCT = 95;
+export const HORSE_JOURNAL_BATCH_COALESCE_MS = 250;
+export const HORSE_JOURNAL_MAX_BATCH_COALESCE_MS = 1_000;
+export const HORSE_JOURNAL_BATCH_COALESCE_BYTES = 256 * 1024;
+
 export type HorseJournalByteQuotaVerdict = 'retire' | 'keep' | 'breach';
 /** Pure. Whether the oldest retirable segment may be retired for the byte
- * allocation. 'keep': it is younger than the guarantee and the disk has room,
- * so the byte allocation yields. 'breach': it is younger, but the disk floor
- * would be crossed, so it is retired anyway and the breach is named.
- * 'retire': no guarantee applies (off, no candidate age, or old enough). */
+ * allocation. 'keep': it is younger than the guarantee and the disk has room
+ * (bytes and, when supplied, inodes), so the byte allocation yields. 'breach':
+ * it is younger, but the disk byte or inode floor would be crossed, so it is
+ * retired anyway and the breach is named. 'retire': no guarantee applies (off,
+ * no candidate age, or old enough). */
 export function horseJournalByteQuotaVerdict(input: {
   minRetentionMs: number;
   oldestAgeMs: number | null;
   freeBytes: number | null;
   incomingBytes: number;
   diskFloorBytes: number;
+  freeInodes?: number | null;
+  totalInodes?: number | null;
+  incomingSegments?: number;
+  diskFloorInodePct?: number;
 }): HorseJournalByteQuotaVerdict {
-  const { minRetentionMs, oldestAgeMs, freeBytes, incomingBytes, diskFloorBytes } = input;
+  const {
+    minRetentionMs,
+    oldestAgeMs,
+    freeBytes,
+    incomingBytes,
+    diskFloorBytes,
+    freeInodes,
+    totalInodes,
+    incomingSegments,
+    diskFloorInodePct,
+  } = input;
   if (!(minRetentionMs > 0) || oldestAgeMs === null || !Number.isFinite(oldestAgeMs))
     return 'retire';
   if (oldestAgeMs >= minRetentionMs) return 'retire';
   if (freeBytes === null || !Number.isFinite(freeBytes)) return 'breach';
-  return freeBytes - Math.max(0, incomingBytes) > diskFloorBytes ? 'keep' : 'breach';
+  if (freeBytes - Math.max(0, incomingBytes) <= diskFloorBytes) return 'breach';
+  if (
+    diskFloorInodePct !== undefined &&
+    diskFloorInodePct > 0 &&
+    (freeInodes !== undefined || totalInodes !== undefined)
+  ) {
+    if (
+      freeInodes === null ||
+      totalInodes === null ||
+      freeInodes === undefined ||
+      totalInodes === undefined ||
+      !Number.isFinite(freeInodes) ||
+      !Number.isFinite(totalInodes) ||
+      totalInodes <= 0
+    )
+      return 'breach';
+    const remaining = freeInodes - Math.max(0, incomingSegments ?? 0);
+    if (remaining / totalInodes <= diskFloorInodePct / 100) return 'breach';
+  }
+  return 'keep';
+}
+function nonNegativeInteger(value: string | undefined, fallback: number, ceiling: number): number {
+  if (value === undefined) return fallback;
+  if (!/^(0|[1-9][0-9]*)$/.test(value)) throw Error('Invalid Horse archive resource allocation');
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed > ceiling)
+    throw Error('Invalid Horse archive resource allocation');
+  return parsed;
 }
 function retentionHours(value: string | undefined): number {
-  if (value === undefined) return HORSE_JOURNAL_MIN_RETENTION_HOURS;
-  if (!/^(0|[1-9][0-9]*)$/.test(value) || Number(value) > HORSE_JOURNAL_MAX_MIN_RETENTION_HOURS)
-    throw Error('Invalid Horse archive resource allocation');
-  return Number(value);
+  return nonNegativeInteger(
+    value,
+    HORSE_JOURNAL_MIN_RETENTION_HOURS,
+    HORSE_JOURNAL_MAX_MIN_RETENTION_HOURS
+  );
+}
+export function runtimeHorseJournalBatchCoalesceMs(
+  environment: Readonly<Record<string, string | undefined>> = process.env
+): number {
+  return nonNegativeInteger(
+    environment.HORSE_DECISION_JOURNAL_BATCH_COALESCE_MS,
+    HORSE_JOURNAL_BATCH_COALESCE_MS,
+    HORSE_JOURNAL_MAX_BATCH_COALESCE_MS
+  );
 }
 
 function positiveInteger(value: string | undefined, fallback: number, ceiling: number): number {
@@ -420,10 +507,11 @@ export function runtimeHorseJournalArchiveOptions(
 }
 
 /** The live writer's archive options: the allocation above plus the time
- * guarantee (default 72 h, 32 GiB disk floor). Only the engine's own writer
- * (startHorseDecisionJournal / prespawnHorseDecisionJournalWriter) opens with
- * these; every reader, tool and test that builds runtimeHorseJournalArchiveOptions
- * keeps byte-bound retirement exactly as before. */
+ * guarantee (default 72 h, 32 GiB disk floor, 40% free inode floor) and soft
+ * per-shard segment inode target (500K legacy shards 0-1; 350K shards 2+). Only
+ * the engine's own writer (startHorseDecisionJournal / prespawnHorseDecisionJournalWriter)
+ * opens with these; every reader, tool and test that builds
+ * runtimeHorseJournalArchiveOptions keeps byte-bound retirement exactly as before. */
 export function runtimeHorseJournalWriterArchiveOptions(
   directory: string,
   environment: Readonly<Record<string, string | undefined>> = process.env,
@@ -437,6 +525,18 @@ export function runtimeHorseJournalWriterArchiveOptions(
       environment.HORSE_DECISION_JOURNAL_ARCHIVE_DISK_FLOOR_BYTES,
       HORSE_JOURNAL_RETENTION_DISK_FLOOR_BYTES,
       Number.MAX_SAFE_INTEGER
+    ),
+    targetMaxSegments: nonNegativeInteger(
+      environment.HORSE_DECISION_JOURNAL_ARCHIVE_TARGET_SEGMENTS,
+      shard.index < 2
+        ? HORSE_JOURNAL_WRITER_TARGET_SEGMENTS
+        : HORSE_JOURNAL_WRITER_ADDITIONAL_TARGET_SEGMENTS,
+      HORSE_JOURNAL_ARCHIVE_SEGMENTS
+    ),
+    diskFloorInodePct: nonNegativeInteger(
+      environment.HORSE_DECISION_JOURNAL_ARCHIVE_DISK_FLOOR_INODE_PCT,
+      HORSE_JOURNAL_RETENTION_DISK_FLOOR_INODE_PCT,
+      HORSE_JOURNAL_MAX_DISK_FLOOR_INODE_PCT
     ),
   };
 }

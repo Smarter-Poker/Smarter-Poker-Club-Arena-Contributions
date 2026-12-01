@@ -37,6 +37,7 @@ import {
   horseJournalHoldBudget,
   horseJournalByteQuotaVerdict,
   HORSE_JOURNAL_DRAIN_MIN_FREE_BYTES,
+  HORSE_JOURNAL_MAX_DISK_FLOOR_INODE_PCT,
   parseHorseJournalDeclaredHold,
   type HorseJournalArchiveOptions,
   type HorseJournalDeclaredHold,
@@ -610,7 +611,12 @@ export class HorseDecisionJournalStore extends LegacyHorseJournalStore {
    * free bytes, read at most once a second; and the breaches of the time
    * guarantee since this writer opened (each named once a minute at most). */
   private oldestAge: { sha: string; mtimeMs: number | null } | null = null;
-  private freeRead: { atMs: number; bytes: number | null } | null = null;
+  private freeRead: {
+    atMs: number;
+    bytes: number | null;
+    freeInodes: number | null;
+    totalInodes: number | null;
+  } | null = null;
   private retentionBreaches = 0;
   private retentionBreachLoggedAtMs = Number.NEGATIVE_INFINITY;
   /** A breach is counted once per append (Hand Analysis N4), not once per
@@ -674,6 +680,12 @@ export class HorseDecisionJournalStore extends LegacyHorseJournalStore {
       ? max
       : Math.min(max, this.pressureRetentionSegments);
   }
+  /** Soft per-shard segment inode target (2026-12-01), or null when off. */
+  private effectiveTargetMaxSegments(): number | null {
+    const target = this.archive?.targetMaxSegments;
+    if (target === undefined || target <= 0) return null;
+    return Math.min(target, this.effectiveMaxSegments());
+  }
   constructor(
     directory: string,
     limits: {
@@ -706,6 +718,14 @@ export class HorseDecisionJournalStore extends LegacyHorseJournalStore {
           (!Number.isSafeInteger(archive.minRetentionMs) || archive.minRetentionMs < 0)) ||
         (archive.diskFloorBytes !== undefined &&
           (!Number.isSafeInteger(archive.diskFloorBytes) || archive.diskFloorBytes < 0)) ||
+        (archive.targetMaxSegments !== undefined &&
+          (!Number.isSafeInteger(archive.targetMaxSegments) ||
+            archive.targetMaxSegments < 0 ||
+            archive.targetMaxSegments > HORSE_JOURNAL_ARCHIVE_SEGMENTS)) ||
+        (archive.diskFloorInodePct !== undefined &&
+          (!Number.isSafeInteger(archive.diskFloorInodePct) ||
+            archive.diskFloorInodePct < 0 ||
+            archive.diskFloorInodePct > HORSE_JOURNAL_MAX_DISK_FLOOR_INODE_PCT)) ||
         (archive.ringRetireLimit !== undefined &&
           (!Number.isSafeInteger(archive.ringRetireLimit) ||
             archive.ringRetireLimit < 1 ||
@@ -1165,16 +1185,22 @@ export class HorseDecisionJournalStore extends LegacyHorseJournalStore {
       const refusal: RingRefusal | null =
         this.archiveQuotaRefusal(usage, bytes, segments.length, fresh) ??
         (this.catalogHasRoom(fresh, segments) ? null : 'archive_catalog_capacity');
-      if (!refusal) return null;
-      if (retired >= (this.archive!.ringRetireLimit ?? RING_RETIRE_LIMIT))
+      const target = this.effectiveTargetMaxSegments();
+      const softTargetExceeded =
+        !refusal && target !== null && Number(usage.segments) + segments.length > target;
+      if (!refusal && !softTargetExceeded) return null;
+      if (retired >= (this.archive!.ringRetireLimit ?? RING_RETIRE_LIMIT)) {
+        if (softTargetExceeded) return null;
         return refusal === 'archive_bytes' && this.drainMayAccept(usage, bytes, segments, fresh)
           ? null
           : refusal;
+      }
       const oldest = this.oldestRetirable();
       if (!oldest) return refusal;
-      // A hard quota (segments, records, catalog pages) retiring a segment the
-      // time guarantee covers is a breach too, named (Hand Analysis N2).
-      if (refusal !== 'archive_bytes') this.noteHardQuotaRetirement(oldest);
+      // A hard quota (segments, records, catalog pages) or the per-shard inode
+      // target retiring a segment the time guarantee covers is a named breach.
+      if (refusal && refusal !== 'archive_bytes') this.noteHardQuotaRetirement(oldest);
+      else if (softTargetExceeded) this.noteSoftTargetRetirement(oldest);
       this.retireSegment(oldest);
     }
   }
@@ -1746,7 +1772,10 @@ export class HorseDecisionJournalStore extends LegacyHorseJournalStore {
       options.byteQuota !== false &&
       fresh &&
       Number(usage.bytes) + bytes > archive.maxBytes &&
-      !(Number(usage.bytes) > 0 && this.byteQuotaYieldsToAge(bytes, options.probe === true))
+      !(
+        Number(usage.bytes) > 0 &&
+        this.byteQuotaYieldsToAge(bytes, segments, options.probe === true)
+      )
     )
       return 'archive_bytes';
     if (
@@ -1758,26 +1787,45 @@ export class HorseDecisionJournalStore extends LegacyHorseJournalStore {
     return null;
   }
   /** True while the oldest retirable segment is younger than the minimum
-   * retention and the filesystem keeps more than the disk floor after this
-   * batch: the byte allocation then yields and nothing is retired for it.
-   * Hard quotas (segments, records, catalog pages) never yield. */
-  private byteQuotaYieldsToAge(incomingBytes: number, probe = false): boolean {
+   * retention and the filesystem keeps more than the disk byte and inode floors
+   * after this batch: the byte allocation then yields and nothing is retired for
+   * it. Hard quotas (segments, records, catalog pages) never yield. */
+  private byteQuotaYieldsToAge(
+    incomingBytes: number,
+    incomingSegments: number,
+    probe = false
+  ): boolean {
     const archive = this.archive!;
     const minRetentionMs = archive.minRetentionMs ?? 0;
     if (!(minRetentionMs > 0)) return false;
     const oldest = this.oldestRetirable();
     if (!oldest) return false;
     const ageMs = this.segmentAgeMs(oldest);
-    const freeBytes = this.freeBytes();
+    const disk = this.freeDisk();
+    const diskFloorBytes = archive.diskFloorBytes ?? 0;
+    const diskFloorInodePct = archive.diskFloorInodePct ?? 0;
     const verdict = horseJournalByteQuotaVerdict({
       minRetentionMs,
       oldestAgeMs: ageMs,
-      freeBytes,
+      freeBytes: disk.bytes,
       incomingBytes,
-      diskFloorBytes: archive.diskFloorBytes ?? 0,
+      diskFloorBytes,
+      ...(diskFloorInodePct > 0
+        ? {
+            freeInodes: disk.freeInodes,
+            totalInodes: disk.totalInodes,
+            incomingSegments,
+            diskFloorInodePct,
+          }
+        : {}),
     });
-    if (verdict === 'breach' && !probe)
-      this.noteRetentionBreach(freeBytes === null ? 'disk_unreadable' : 'disk_floor');
+    if (verdict === 'breach' && !probe) {
+      const byteBreach =
+        disk.bytes === null || disk.bytes - Math.max(0, incomingBytes) <= diskFloorBytes;
+      this.noteRetentionBreach(
+        disk.bytes === null ? 'disk_unreadable' : byteBreach ? 'disk_floor' : 'inode_floor'
+      );
+    }
     return verdict === 'keep';
   }
   /** Age of a published segment from its file time (a segment file is written
@@ -1796,22 +1844,39 @@ export class HorseDecisionJournalStore extends LegacyHorseJournalStore {
     const m = this.oldestAge.mtimeMs;
     return m === null ? null : Math.max(0, Date.now() - m);
   }
-  /** The archive filesystem's free bytes, read at most once a second; null
-   * when statfs fails. */
-  private freeBytes(): number | null {
+  /** The archive filesystem's free bytes and inode counts, read at most once a
+   * second; nulls when statfs fails. */
+  private freeDisk(): {
+    bytes: number | null;
+    freeInodes: number | null;
+    totalInodes: number | null;
+  } {
     const now = Date.now();
     if (!this.freeRead || now - this.freeRead.atMs >= 1000) {
       let free: number | null = null;
+      let freeInodes: number | null = null;
+      let totalInodes: number | null = null;
       try {
         const fs = statfsSync(this.archive!.directory);
         free = Number(fs.bavail) * Number(fs.bsize);
         if (!Number.isFinite(free)) free = null;
+        const ffree = Number(fs.ffree);
+        const files = Number(fs.files);
+        if (Number.isFinite(ffree) && Number.isFinite(files) && files > 0) {
+          freeInodes = ffree;
+          totalInodes = files;
+        }
       } catch {
         free = null;
+        freeInodes = null;
+        totalInodes = null;
       }
-      this.freeRead = { atMs: now, bytes: free };
+      this.freeRead = { atMs: now, bytes: free, freeInodes, totalInodes };
     }
-    return this.freeRead.bytes;
+    return this.freeRead;
+  }
+  private freeBytes(): number | null {
+    return this.freeDisk().bytes;
   }
   /** B1: whether a batch the byte quota alone refuses after RING_RETIRE_LIMIT
    * retirements may be written while the ring keeps draining. Every other
@@ -1842,9 +1907,17 @@ export class HorseDecisionJournalStore extends LegacyHorseJournalStore {
     const ageMs = this.segmentAgeMs(segment);
     if (ageMs !== null && ageMs < minRetentionMs) this.noteRetentionBreach('hard_quota');
   }
+  private noteSoftTargetRetirement(segment: Record<string, SQLOutputValue>): void {
+    const minRetentionMs = this.archive!.minRetentionMs ?? 0;
+    if (!(minRetentionMs > 0)) return;
+    const ageMs = this.segmentAgeMs(segment);
+    if (ageMs !== null && ageMs < minRetentionMs) this.noteRetentionBreach('inode_target');
+  }
   /** Counts a breach once per append and names it at most once a minute.
    * Counts and causes only; no paths, digests or record bodies. */
-  private noteRetentionBreach(cause: 'disk_floor' | 'disk_unreadable' | 'hard_quota'): void {
+  private noteRetentionBreach(
+    cause: 'disk_floor' | 'disk_unreadable' | 'inode_floor' | 'inode_target' | 'hard_quota'
+  ): void {
     if (this.appendBreachCounted) return;
     this.appendBreachCounted = true;
     this.retentionBreaches++;
@@ -1857,7 +1930,11 @@ export class HorseDecisionJournalStore extends LegacyHorseJournalStore {
         ? 'free disk is at the floor'
         : cause === 'disk_unreadable'
           ? 'free disk is unreadable'
-          : 'a segment, record or catalog quota is full';
+          : cause === 'inode_floor'
+            ? 'free inodes are at the floor'
+            : cause === 'inode_target'
+              ? 'the per-shard segment inode target is full'
+              : 'a segment, record or catalog quota is full';
     console.warn(
       `[HorseDecisionJournal] journal_retention_guarantee_breached: ${why}, so the ring retires segments younger than ${hours} h (breaches since open: ${this.retentionBreaches})`
     );
