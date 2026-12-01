@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'server/standby/**'
+      - 'server/src/tournament/**'
+      - 'server/src/engine/ServerTableEngine*.ts'
       - 'scripts/ci/fixtures/**'
       - 'scripts/ci/test-satellite-qualifiers.py'
       - 'server/scripts/test-satellite-qualifiers.py'

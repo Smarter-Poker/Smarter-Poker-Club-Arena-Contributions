@@ -35,6 +35,16 @@ DEFAULT_HORSE_COMPUTE_PCT = 35.0
 DEFAULT_HORSE_COMPUTE_FLOOR_MS = 10.0
 DEFAULT_DEAL_RATE_DROP_PCT = 25.0
 DEFAULT_MIN_TABLES_FOR_DEAL_RATE = 3
+DEFAULT_MAX_PARK_TIMEOUT_DELTA = 2
+DEFAULT_RECONNECT_P95_PCT = 35.0
+DEFAULT_RECONNECT_P95_FLOOR_MS = 250.0
+DEFAULT_RECONNECT_P95_MAX_MS = 5000.0
+DEFAULT_FIRST_HAND_AFTER_THAW_PCT = 50.0
+DEFAULT_FIRST_HAND_AFTER_THAW_FLOOR_MS = 2000.0
+DEFAULT_FIRST_HAND_AFTER_THAW_MAX_MS = 10000.0
+DEFAULT_WS_DISCONNECT_RATE_PCT = 50.0
+DEFAULT_WS_DISCONNECT_RATE_FLOOR_PCT = 1.0
+DEFAULT_WS_DISCONNECT_RATE_MAX_PCT = 5.0
 WARMUP_DEFERRED_METRICS = frozenset({
     "eventLoopDelay.p99Ms",
     "liveHorseDecision.lastComputeMs",
@@ -139,6 +149,164 @@ def _extract_deal_rate(snapshot: dict[str, Any], label: str) -> tuple[float | No
         if not _is_exact_int(tables) or tables < 0:
             raise InputError(f"{label}.dealRate.tablesExpectedDealing must be a non-negative integer")
     return hands, tables
+
+
+def _extract_park_timeouts_total(snapshot: dict[str, Any], label: str) -> int | None:
+    bulkhead = snapshot.get("eventDbBulkhead")
+    if bulkhead is None:
+        return None
+    if not isinstance(bulkhead, dict):
+        raise InputError(f"{label}.eventDbBulkhead must be an object when present")
+    val = bulkhead.get("parkTimeoutsTotal")
+    if val is None:
+        return None
+    if not _is_exact_int(val) or val < 0:
+        raise InputError(f"{label}.eventDbBulkhead.parkTimeoutsTotal must be a non-negative integer")
+    return int(val)
+
+
+def _extract_optional_metric(
+    snapshot: dict[str, Any],
+    label: str,
+    paths: tuple[tuple[str, str], ...],
+) -> float | None:
+    for container_key, field in paths:
+        container = snapshot.get(container_key)
+        if container is None:
+            continue
+        if not isinstance(container, dict):
+            raise InputError(f"{label}.{container_key} must be an object when present")
+        if field not in container or container[field] is None:
+            continue
+        val = container[field]
+        if not _is_finite_number(val) or val < 0:
+            raise InputError(
+                f"{label}.{container_key}.{field} must be a non-negative finite number"
+            )
+        return float(val)
+    return None
+
+
+def _extract_player_experience(snapshot: dict[str, Any], label: str) -> dict[str, float | None]:
+    return {
+        "reconnectP95Ms": _extract_optional_metric(
+            snapshot,
+            label,
+            (("playerExperience", "reconnectP95Ms"), ("reconnectLatency", "p95Ms")),
+        ),
+        "firstHandAfterThawMs": _extract_optional_metric(
+            snapshot,
+            label,
+            (("playerExperience", "firstHandAfterThawMs"), ("maintenance", "firstHandAfterThawMs")),
+        ),
+        "wsDisconnectRatePct": _extract_optional_metric(
+            snapshot,
+            label,
+            (("playerExperience", "wsDisconnectRatePct"), ("websocket", "disconnectRatePct")),
+        ),
+    }
+
+
+def _check_count_delta_regression(
+    *,
+    name: str,
+    unit: str,
+    pre_val: int | None,
+    post_val: int | None,
+    max_delta: int,
+) -> dict[str, Any]:
+    if pre_val is None or post_val is None:
+        return {
+            "name": name,
+            "unit": unit,
+            "pre": pre_val,
+            "post": post_val,
+            "delta": None,
+            "deltaPct": None,
+            "thresholdDelta": max_delta,
+            "thresholdPct": None,
+            "status": "unavailable",
+            "regressed": False,
+            "note": "metric missing or null in pre or post snapshot",
+        }
+    delta = post_val - pre_val
+    regressed = delta > max_delta
+    return {
+        "name": name,
+        "unit": unit,
+        "pre": pre_val,
+        "post": post_val,
+        "delta": delta,
+        "deltaPct": None,
+        "thresholdDelta": max_delta,
+        "thresholdPct": None,
+        "status": "regressed" if regressed else "ok",
+        "regressed": regressed,
+        "note": (
+            f"delta {delta:+d} {unit} exceeds max allowed +{max_delta}"
+            if regressed
+            else f"delta {delta:+d} {unit} within +{max_delta} limit"
+        ),
+    }
+
+
+def _check_player_experience_metric(
+    *,
+    name: str,
+    unit: str,
+    pre_val: float | None,
+    post_val: float | None,
+    max_growth_pct: float,
+    floor: float,
+    max_abs: float,
+) -> dict[str, Any]:
+    if post_val is None:
+        return {
+            "name": name,
+            "unit": unit,
+            "pre": round(pre_val, 3) if pre_val is not None else None,
+            "post": None,
+            "deltaPct": None,
+            "thresholdPct": max_growth_pct,
+            "floor": floor,
+            "maxAbs": max_abs,
+            "status": "unavailable",
+            "regressed": False,
+            "note": "optional player-experience metric unavailable in post snapshot",
+        }
+    if pre_val is None:
+        regressed = post_val > max_abs
+        return {
+            "name": name,
+            "unit": unit,
+            "pre": None,
+            "post": round(post_val, 3),
+            "deltaPct": None,
+            "thresholdPct": max_growth_pct,
+            "floor": floor,
+            "maxAbs": max_abs,
+            "status": "regressed" if regressed else "ok",
+            "regressed": regressed,
+            "note": (
+                f"post value {round(post_val, 3)}{unit} exceeds max ceiling {max_abs}{unit}"
+                if regressed
+                else f"post value {round(post_val, 3)}{unit} within max ceiling {max_abs}{unit}"
+            ),
+        }
+    base = _check_upper_regression(
+        name=name,
+        unit=unit,
+        pre_val=pre_val,
+        post_val=post_val,
+        max_growth_pct=max_growth_pct,
+        floor=floor,
+    )
+    base["maxAbs"] = max_abs
+    if post_val > max_abs and not base["regressed"]:
+        base["status"] = "regressed"
+        base["regressed"] = True
+        base["note"] = f"post value {round(post_val, 3)}{unit} exceeds max ceiling {max_abs}{unit}"
+    return base
 
 
 def _require_hard_slo_fields(post: dict[str, Any]) -> list[dict[str, Any]]:
@@ -361,12 +529,34 @@ def format_markdown(receipt: dict[str, Any]) -> str:
     for reg in receipt["regressions"]:
         pre_s = "n/a" if reg["pre"] is None else f"{reg['pre']}"
         post_s = "n/a" if reg["post"] is None else f"{reg['post']}"
-        delta_s = "n/a" if reg["deltaPct"] is None else f"{reg['deltaPct']:+.2f}%"
-        thr = reg["thresholdPct"]
-        thr_s = f"{thr:+.1f}%" if thr < 0 else f"+{thr:.1f}%"
+        if reg.get("thresholdDelta") is not None:
+            delta_s = "n/a" if reg.get("delta") is None else f"{reg['delta']:+d}"
+            thr_s = f"<= +{reg['thresholdDelta']}"
+        else:
+            delta_s = "n/a" if reg["deltaPct"] is None else f"{reg['deltaPct']:+.2f}%"
+            thr = reg["thresholdPct"]
+            thr_s = f"{thr:+.1f}%" if thr < 0 else f"+{thr:.1f}%"
         lines.append(
             f"| `{reg['name']}` | {pre_s} | {post_s} | {delta_s} | {thr_s} | {reg['status']} |"
         )
+
+    player_exp = receipt.get("playerExperience") or []
+    if player_exp:
+        lines.extend([
+            "",
+            "### Player-Experience Cutover Metrics (Optional)",
+            "",
+            "| Metric | Pre | Post | Delta % | Limit | Status |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ])
+        for pe in player_exp:
+            pre_s = "n/a" if pe["pre"] is None else f"{pe['pre']}"
+            post_s = "n/a" if pe["post"] is None else f"{pe['post']}"
+            delta_s = "n/a" if pe["deltaPct"] is None else f"{pe['deltaPct']:+.2f}%"
+            lim_s = f"+{pe['thresholdPct']:.1f}% / <= {pe['maxAbs']}{pe['unit']}"
+            lines.append(
+                f"| `{pe['name']}` | {pre_s} | {post_s} | {delta_s} | {lim_s} | {pe['status']} |"
+            )
 
     if receipt["breaches"]:
         lines.extend(["", "### Hard SLO Breaches", ""])
@@ -402,6 +592,7 @@ def compare_snapshots(
     horse_compute_floor_ms: float = DEFAULT_HORSE_COMPUTE_FLOOR_MS,
     deal_rate_drop_pct: float = DEFAULT_DEAL_RATE_DROP_PCT,
     min_tables_for_deal_rate: int = DEFAULT_MIN_TABLES_FOR_DEAL_RATE,
+    max_park_timeout_delta: int = DEFAULT_MAX_PARK_TIMEOUT_DELTA,
     warmup_mode: bool = False,
 ) -> dict[str, Any]:
     if not isinstance(pre, dict) or not isinstance(post, dict):
@@ -412,6 +603,8 @@ def compare_snapshots(
         or min_tables_for_deal_rate < 1
     ):
         raise InputError("--min-tables-for-deal-rate must be an integer >= 1")
+    if not _is_exact_int(max_park_timeout_delta) or max_park_timeout_delta < 0:
+        raise InputError("--max-park-timeout-delta must be an integer >= 0")
     for param_name, param_val in (
         ("rss_growth_pct", rss_growth_pct),
         ("rss_floor_mb", rss_floor_mb),
@@ -439,6 +632,10 @@ def compare_snapshots(
     post_horse = _extract_horse_compute_ms(post, "post")
     pre_hands, pre_tables = _extract_deal_rate(pre, "pre")
     post_hands, post_tables = _extract_deal_rate(post, "post")
+    pre_park_timeouts = _extract_park_timeouts_total(pre, "pre")
+    post_park_timeouts = _extract_park_timeouts_total(post, "post")
+    pre_pe = _extract_player_experience(pre, "pre")
+    post_pe = _extract_player_experience(post, "post")
 
     regressions = [
         _check_upper_regression(
@@ -473,6 +670,43 @@ def compare_snapshots(
             max_drop_pct=deal_rate_drop_pct,
             min_tables=min_tables_for_deal_rate,
         ),
+        _check_count_delta_regression(
+            name="eventDbBulkhead.parkTimeoutsTotal",
+            unit="timeouts",
+            pre_val=pre_park_timeouts,
+            post_val=post_park_timeouts,
+            max_delta=max_park_timeout_delta,
+        ),
+    ]
+
+    player_experience = [
+        _check_player_experience_metric(
+            name="playerExperience.reconnectP95Ms",
+            unit="ms",
+            pre_val=pre_pe["reconnectP95Ms"],
+            post_val=post_pe["reconnectP95Ms"],
+            max_growth_pct=DEFAULT_RECONNECT_P95_PCT,
+            floor=DEFAULT_RECONNECT_P95_FLOOR_MS,
+            max_abs=DEFAULT_RECONNECT_P95_MAX_MS,
+        ),
+        _check_player_experience_metric(
+            name="playerExperience.firstHandAfterThawMs",
+            unit="ms",
+            pre_val=pre_pe["firstHandAfterThawMs"],
+            post_val=post_pe["firstHandAfterThawMs"],
+            max_growth_pct=DEFAULT_FIRST_HAND_AFTER_THAW_PCT,
+            floor=DEFAULT_FIRST_HAND_AFTER_THAW_FLOOR_MS,
+            max_abs=DEFAULT_FIRST_HAND_AFTER_THAW_MAX_MS,
+        ),
+        _check_player_experience_metric(
+            name="playerExperience.wsDisconnectRatePct",
+            unit="%",
+            pre_val=pre_pe["wsDisconnectRatePct"],
+            post_val=post_pe["wsDisconnectRatePct"],
+            max_growth_pct=DEFAULT_WS_DISCONNECT_RATE_PCT,
+            floor=DEFAULT_WS_DISCONNECT_RATE_FLOOR_PCT,
+            max_abs=DEFAULT_WS_DISCONNECT_RATE_MAX_PCT,
+        ),
     ]
 
     if warmup_mode:
@@ -485,7 +719,9 @@ def compare_snapshots(
                     f"warmup_deferred (advisory at :03; steady-state check at :15; observed: {reg['note']})"
                 )
 
-    warnings = [f"{r['name']}: {r['note']}" for r in regressions if r["regressed"]]
+    warnings = [f"{r['name']}: {r['note']}" for r in regressions if r["regressed"]] + [
+        f"{pe['name']}: {pe['note']}" for pe in player_experience if pe["regressed"]
+    ]
     mode = "warmup" if warmup_mode else "steady_state"
 
     if breaches:
@@ -514,9 +750,11 @@ def compare_snapshots(
             "horseComputeFloorMs": horse_compute_floor_ms,
             "dealRateDropPct": deal_rate_drop_pct,
             "minTablesForDealRate": min_tables_for_deal_rate,
+            "maxParkTimeoutDelta": max_park_timeout_delta,
         },
         "hardSloChecks": hard_checks,
         "regressions": regressions,
+        "playerExperience": player_experience,
         "breaches": breaches,
         "warnings": warnings,
     }
@@ -553,6 +791,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--min-tables-for-deal-rate", type=int, default=DEFAULT_MIN_TABLES_FOR_DEAL_RATE
     )
     parser.add_argument(
+        "--max-park-timeout-delta",
+        type=int,
+        default=DEFAULT_MAX_PARK_TIMEOUT_DELTA,
+        help="Max allowed increase in eventDbBulkhead.parkTimeoutsTotal (default: 2)",
+    )
+    parser.add_argument(
         "--warmup-mode",
         action="store_true",
         help=(
@@ -582,6 +826,7 @@ def main(argv: list[str] | None = None) -> int:
             horse_compute_floor_ms=args.horse_compute_floor_ms,
             deal_rate_drop_pct=args.deal_rate_drop_pct,
             min_tables_for_deal_rate=args.min_tables_for_deal_rate,
+            max_park_timeout_delta=args.max_park_timeout_delta,
             warmup_mode=args.warmup_mode,
         )
     except InputError as exc:

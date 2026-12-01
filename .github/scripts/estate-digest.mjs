@@ -25,7 +25,10 @@ import { supabaseServerHeaders } from '../../scripts/ci/supabase-auth-headers.mj
 import { assertClubArenaRepository } from '../../scripts/ci/repository-identity.mjs';
 import { promoDigestLines } from './promo-digest.mjs';
 import { digestRecipients } from './estate-digest-recipients.mjs';
-import { readCutoverReadinessLine } from './cutover-readiness-digest.mjs';
+import {
+  buildWeeklyCutoverScorecard,
+  readCutoverReadinessLine,
+} from './cutover-readiness-digest.mjs';
 
 const REPO = process.env.REPO || 'Smarter-Poker/Smarter-Poker-Club-Arena';
 const WH_REPO = process.env.WH_REPO || 'Smarter-Poker/Smarter-Poker-World-Hub';
@@ -115,6 +118,18 @@ await tryStep('publish', async () => {
 });
 await tryStep('cutover readiness', async () => {
   item(readCutoverReadinessLine({ repo: REPO, env: process.env }));
+});
+await tryStep('weekly cutover scorecard', async () => {
+  const scorecardToken =
+    REPO === 'Smarter-Software-PIQ/Smarter-Poker-Club-Arena'
+      ? process.env.GH_TOKEN_CA || TOKEN
+      : TOKEN;
+  const scorecardLines = await buildWeeklyCutoverScorecard({
+    repo: REPO,
+    ghFn: gh,
+    token: scorecardToken,
+  });
+  for (const line of scorecardLines) item(line);
 });
 
 // ── 2. Merge + Actions volume (the cost proxy) ─────────────────────────────

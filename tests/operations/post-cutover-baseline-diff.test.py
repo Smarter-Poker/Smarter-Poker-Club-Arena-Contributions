@@ -346,6 +346,203 @@ class PostCutoverBaselineDiffTest(unittest.TestCase):
             self.assertEqual(parsed["mode"], "warmup")
             self.assertEqual(parsed["verdict"], "healthy")
 
+    def test_event_db_bulkhead_park_timeouts_delta_flags_spike_and_handles_missing_cleanly(self):
+        # Missing in both snapshots -> unavailable, exit 0 in steady-state AND warmup mode.
+        missing_steady = MOD.compare_snapshots(healthy_snapshot(), healthy_snapshot())
+        self.assertEqual(missing_steady["exitCode"], 0)
+        bulkhead_reg = next(
+            r for r in missing_steady["regressions"] if r["name"] == "eventDbBulkhead.parkTimeoutsTotal"
+        )
+        self.assertEqual(bulkhead_reg["status"], "unavailable")
+        self.assertFalse(bulkhead_reg["regressed"])
+
+        missing_warmup = MOD.compare_snapshots(healthy_snapshot(), healthy_snapshot(), warmup_mode=True)
+        self.assertEqual(missing_warmup["exitCode"], 0)
+        bulkhead_warmup = next(
+            r for r in missing_warmup["regressions"] if r["name"] == "eventDbBulkhead.parkTimeoutsTotal"
+        )
+        self.assertEqual(bulkhead_warmup["status"], "unavailable")
+
+        # Within default threshold (delta = +2 <= 2) -> ok, exit 0.
+        ok_receipt = MOD.compare_snapshots(
+            healthy_snapshot(eventDbBulkhead={"parkTimeoutsTotal": 1}),
+            healthy_snapshot(eventDbBulkhead={"parkTimeoutsTotal": 3}),
+        )
+        self.assertEqual(ok_receipt["exitCode"], 0)
+        ok_reg = next(
+            r for r in ok_receipt["regressions"] if r["name"] == "eventDbBulkhead.parkTimeoutsTotal"
+        )
+        self.assertEqual(ok_reg["delta"], 2)
+        self.assertEqual(ok_reg["thresholdDelta"], 2)
+        self.assertEqual(ok_reg["status"], "ok")
+        self.assertFalse(ok_reg["regressed"])
+
+        # Spike above default threshold (delta = +3 > 2) -> warning, exit 2.
+        spike_receipt = MOD.compare_snapshots(
+            healthy_snapshot(eventDbBulkhead={"parkTimeoutsTotal": 0}),
+            healthy_snapshot(eventDbBulkhead={"parkTimeoutsTotal": 3}),
+        )
+        self.assertEqual(spike_receipt["exitCode"], 2)
+        self.assertEqual(spike_receipt["verdict"], "warning")
+        self.assertTrue(any("eventDbBulkhead.parkTimeoutsTotal" in w for w in spike_receipt["warnings"]))
+        spike_reg = next(
+            r for r in spike_receipt["regressions"] if r["name"] == "eventDbBulkhead.parkTimeoutsTotal"
+        )
+        self.assertEqual(spike_reg["delta"], 3)
+        self.assertEqual(spike_reg["status"], "regressed")
+        self.assertTrue(spike_reg["regressed"])
+        self.assertIn("eventDbBulkhead.parkTimeoutsTotal", spike_receipt["markdownSummary"])
+        self.assertNotIn("\u2014", spike_receipt["markdownSummary"])
+
+        # Warmup mode still reports delta cleanly and flags regression on spike.
+        warmup_spike = MOD.compare_snapshots(
+            healthy_snapshot(eventDbBulkhead={"parkTimeoutsTotal": 0}),
+            healthy_snapshot(eventDbBulkhead={"parkTimeoutsTotal": 4}),
+            warmup_mode=True,
+        )
+        self.assertEqual(warmup_spike["exitCode"], 2)
+        self.assertTrue(any("eventDbBulkhead.parkTimeoutsTotal" in w for w in warmup_spike["warnings"]))
+
+        # CLI --max-park-timeout-delta override check.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pre_path = root / "pre.json"
+            post_path = root / "post.json"
+            pre_path.write_text(
+                json.dumps(healthy_snapshot(eventDbBulkhead={"parkTimeoutsTotal": 1})),
+                encoding="utf-8",
+            )
+            post_path.write_text(
+                json.dumps(healthy_snapshot(eventDbBulkhead={"parkTimeoutsTotal": 5})),
+                encoding="utf-8",
+            )
+            proc_ok = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(SCRIPT),
+                    "--pre",
+                    str(pre_path),
+                    "--post",
+                    str(post_path),
+                    "--max-park-timeout-delta",
+                    "4",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+            proc_warn = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(SCRIPT),
+                    "--pre",
+                    str(pre_path),
+                    "--post",
+                    str(post_path),
+                    "--max-park-timeout-delta",
+                    "3",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc_warn.returncode, 2, proc_warn.stdout + proc_warn.stderr)
+
+        # Invalid bulkhead values raise InputError.
+        with self.assertRaises(MOD.InputError):
+            MOD.compare_snapshots(
+                healthy_snapshot(),
+                healthy_snapshot(eventDbBulkhead={"parkTimeoutsTotal": -1}),
+            )
+        with self.assertRaises(MOD.InputError):
+            MOD.compare_snapshots(healthy_snapshot(), healthy_snapshot(), max_park_timeout_delta=-1)
+
+    def test_player_experience_metrics_optional_unavailable_and_flag_regressions(self):
+        # Absent optional fields -> gracefully marked unavailable, never fail closed.
+        absent = MOD.compare_snapshots(healthy_snapshot(), healthy_snapshot())
+        self.assertEqual(absent["exitCode"], 0)
+        self.assertIn("playerExperience", absent)
+        pe_by_name = {m["name"]: m for m in absent["playerExperience"]}
+        self.assertEqual(
+            set(pe_by_name.keys()),
+            {
+                "playerExperience.reconnectP95Ms",
+                "playerExperience.firstHandAfterThawMs",
+                "playerExperience.wsDisconnectRatePct",
+            },
+        )
+        for metric in pe_by_name.values():
+            self.assertEqual(metric["status"], "unavailable")
+            self.assertFalse(metric["regressed"])
+        self.assertIn("### Player-Experience Cutover Metrics", absent["markdownSummary"])
+        self.assertNotIn("\u2014", absent["markdownSummary"])
+
+        # Fallback field paths (reconnectLatency.p95Ms, maintenance.firstHandAfterThawMs, websocket.disconnectRatePct)
+        # healthy values -> exit 0.
+        pre_fb = healthy_snapshot(
+            reconnectLatency={"p95Ms": 420.0},
+            maintenance={"firstHandAfterThawMs": 2200.0},
+            websocket={"disconnectRatePct": 0.4},
+        )
+        post_fb = healthy_snapshot(
+            reconnectLatency={"p95Ms": 480.0},
+            maintenance={"firstHandAfterThawMs": 2600.0},
+            websocket={"disconnectRatePct": 0.6},
+        )
+        ok_fb = MOD.compare_snapshots(pre_fb, post_fb)
+        self.assertEqual(ok_fb["exitCode"], 0)
+        self.assertEqual(ok_fb["warnings"], [])
+        fb_by_name = {m["name"]: m for m in ok_fb["playerExperience"]}
+        self.assertEqual(fb_by_name["playerExperience.reconnectP95Ms"]["post"], 480.0)
+        self.assertEqual(fb_by_name["playerExperience.firstHandAfterThawMs"]["post"], 2600.0)
+        self.assertEqual(fb_by_name["playerExperience.wsDisconnectRatePct"]["post"], 0.6)
+
+        # Primary playerExperience.* fields regressed -> exit 2 warning!
+        pre_pe = healthy_snapshot(
+            playerExperience={
+                "reconnectP95Ms": 400.0,
+                "firstHandAfterThawMs": 2500.0,
+                "wsDisconnectRatePct": 0.5,
+            }
+        )
+        post_pe_bad = healthy_snapshot(
+            playerExperience={
+                "reconnectP95Ms": 1200.0,         # +200% above 250ms floor
+                "firstHandAfterThawMs": 14500.0,  # exceeds ceiling & growth
+                "wsDisconnectRatePct": 6.5,       # exceeds ceiling & growth
+            }
+        )
+        bad_pe = MOD.compare_snapshots(pre_pe, post_pe_bad)
+        self.assertEqual(bad_pe["exitCode"], 2)
+        self.assertEqual(bad_pe["verdict"], "warning")
+        for expected_name in (
+            "playerExperience.reconnectP95Ms",
+            "playerExperience.firstHandAfterThawMs",
+            "playerExperience.wsDisconnectRatePct",
+        ):
+            self.assertTrue(
+                any(expected_name in w for w in bad_pe["warnings"]),
+                f"expected warning for {expected_name}, got {bad_pe['warnings']}",
+            )
+
+        # Post-only firstHandAfterThawMs above ceiling when pre is absent -> still flags warning!
+        post_only_slow_thaw = MOD.compare_snapshots(
+            healthy_snapshot(),
+            healthy_snapshot(maintenance={"firstHandAfterThawMs": 15000.0}),
+        )
+        self.assertEqual(post_only_slow_thaw["exitCode"], 2)
+        self.assertTrue(
+            any("playerExperience.firstHandAfterThawMs" in w for w in post_only_slow_thaw["warnings"])
+        )
+
+        # Malformed playerExperience value raises InputError.
+        with self.assertRaises(MOD.InputError):
+            MOD.compare_snapshots(
+                healthy_snapshot(),
+                healthy_snapshot(playerExperience={"reconnectP95Ms": -5}),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

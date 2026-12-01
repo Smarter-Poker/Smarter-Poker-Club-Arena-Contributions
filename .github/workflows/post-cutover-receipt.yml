@@ -136,6 +136,7 @@ jobs:
           set +e
           python3 -B scripts/release/post-cutover-baseline-diff.py \
             --pre "$PRE_FILE" --post "$POST_FILE" \
+            --max-park-timeout-delta 2 \
             --json-out "$DIFF_JSON" --markdown-out "$DIFF_MD"
           DIFF_RC=$?
           set -e
