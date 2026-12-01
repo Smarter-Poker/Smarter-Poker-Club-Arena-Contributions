@@ -211,6 +211,13 @@ export interface EvSpot {
    * every bet is priced fold or call, exactly as before.
    */
   raiseBranch?: (wager: number) => EvRaiseBranch | null;
+  /**
+   * omahaFlopTurnBluffIsLinePriced (default off; HorseOmahaV38PeopleFold.omahaLineContinuationValue): heads-up, facing
+   * no bet, the chips a CALLED bet still earns on the later streets by folding him out (his measured turn and river
+   * answers), given the pot after the call and the stack left behind. It is credited on the part of the called range
+   * the hero is behind (1 - equity against it), where the showdown realization pays nothing. Absent: unchanged.
+   */
+  lineContinuation?: (potAfterCall: number, stackBehind: number) => number;
 }
 
 /** One wager's raise branch (EvSpot.raiseBranch). */
@@ -496,7 +503,14 @@ export function evaluateSpot(spot: EvSpot): EvVerdict {
     );
     // When called: final pot = P + c + s (hero) + s (caller); hero's cost c + s.
     // Multiway callers are folded into the equity number already.
-    const evCalled = realizedCont * (effectivePotWin + c + 2 * s) - (c + s);
+    const contLine =
+      spot.lineContinuation !== undefined && !facing && opps === 1
+        ? (() => {
+            const v = spot.lineContinuation(P + c + 2 * s, Math.max(0, eff - (c + s)));
+            return Number.isFinite(v) && v > 0 ? v * (1 - eqCont) : 0;
+          })()
+        : 0;
+    const evCalled = realizedCont * (effectivePotWin + c + 2 * s) - (c + s) + contLine;
     let ev = foldAll * effectivePotWin + (1 - foldAll) * evCalled;
     let raiseShare: number | undefined;
     let evWithoutRaise: number | undefined;

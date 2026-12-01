@@ -185,6 +185,10 @@ export const HORSE_REFERENCE_DECISION_SOURCE_REASONS: Readonly<Record<string, st
       "people's measured fold to a heads-up PLO4/PLO5 cash turn or river opening bet (PLO-OWNER lead-7 2026-11-26): his record -> people's population -> equilibrium; read by the default-off opening bluffs, the river blocker bluff and omahaRiverBetFoldIsPeopleMeasured",
     'src/engine/HorseOmahaPeopleFoldTables.json':
       'the people-only fold table behind HorseOmahaPeopleFold.ts (answers by people only; scripts/ops/omaha-people-fold-fit.mjs)',
+    'src/engine/HorseOmahaV38PeopleFold.ts':
+      "the default-off people-measured V38 fold model (PLO-OWNER lead-11 lane bluff 2026-11-29, omahaFlopTurnBluffIsLinePriced): in PLO4/PLO5 cash, heads-up flop and turn with nothing to call, his fold share to every bet size from his own record, then people's heads-up answers by line, pot type and size, then equilibrium",
+    'src/engine/HorseOmahaV38PeopleFoldTables.json':
+      'the people-only heads-up flop/turn fold table behind HorseOmahaV38PeopleFold.ts (answers by people only, public actions only; scripts/ops/omaha-v38-people-fold-fit.mjs)',
     'src/engine/HorseOmahaBluffRollIsPriced.ts':
       'the default-off bluff-roll yield (PLO-OWNER lead-11 lane bluff 2026-11-29, omahaRiverBluffRollIsPriced / omahaFlopTurnBluffRollIsPriced): in PLO4/PLO5 cash with nothing to call, an unpriced bluff roll does not roll and the priced decision (the V38 EV engine on the heads-up flop and turn, the priced river bluff rules on the river) decides',
     'src/engine/HorseOmahaMultiwayRiverBluff.ts':

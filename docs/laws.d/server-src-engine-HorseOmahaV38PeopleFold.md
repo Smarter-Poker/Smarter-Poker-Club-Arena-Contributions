@@ -1,0 +1,3 @@
+# server/src/engine/HorseOmahaV38PeopleFold.law.test.ts
+
+omahaFlopTurnBluffIsLinePriced (default OFF) prices the V38 EV engine's heads-up PLO4/PLO5 cash flop and turn bets with a people-measured fold share: his own fold-to-bet record over the person population, then people's heads-up answers by line, pot type and size, then equilibrium s / (P + s). The law holds: people's measured multipliers sit near equilibrium; outside PLO4/PLO5 it is the anchor; no record is people's cell and a record moves it by his read over the population; line and pot type come from public history; off (absent or false) decides identically and fires nothing; on, it prices heads-up flop and turn decisions only, never raises, and multiway, the river and tournaments are unchanged.

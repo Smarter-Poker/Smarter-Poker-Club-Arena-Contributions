@@ -1511,6 +1511,13 @@
       "prefixes": ["omaha_bluff_roll_priced_"],
       "unlessOn": []
     },
+    "omahaFlopTurnBluffIsLinePriced": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": ["omaha_flop_turn_line_priced"],
+      "prefixes": [],
+      "unlessOn": []
+    },
     "omahaRiverBluffIsPricedOnPeopleFolds": {
       "releaseDefault": "off",
       "source": "ledger",

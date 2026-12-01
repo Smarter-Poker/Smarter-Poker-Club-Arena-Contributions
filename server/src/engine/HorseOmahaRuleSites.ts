@@ -618,6 +618,9 @@ export const OMAHA_OPTION_CLASSES: Readonly<Record<string, OmahaOptionRuling>> =
   omahaRiverBluffRollIsPriced: priced(
     'a PLO4/PLO5 cash river decision with nothing to call where an unpriced bluff roll (the heads-up river frequency table with its leads, the multiway river table, the V7 barrel-plan rolls, the V17 river probe, the generic river ladder) would have been drawn: no roll; the Horse checks and the final check meets the priced river bluff rules (default OFF; PLO-OWNER lead-11 2026-11-29)'
   ),
+  omahaFlopTurnBluffIsLinePriced: priced(
+    "a heads-up PLO4/PLO5 cash flop or turn decision with nothing to call, priced by the V38 EV engine: his fold share to every bet size is people-measured (his own fold-to-bet record, then PEOPLE's heads-up answers for the line, pot type and size, then equilibrium) instead of the pooled every-seat multiplier chain (default OFF; PLO-OWNER lead-11 2026-11-29)"
+  ),
   omahaRiverBluffIsPricedOnPeopleFolds: priced(
     "a heads-up river check with nothing to call becomes the best-priced bluff on the price alone: the size whose EV on his card-removed fold share (his record, then PEOPLE's population for the line and size, then equilibrium) beats the check by more than that share's error, where the blocker leg did not hold (default OFF; PLO-OWNER lead-11 2026-11-29)"
   ),

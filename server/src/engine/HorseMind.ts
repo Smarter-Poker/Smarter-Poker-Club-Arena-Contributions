@@ -6760,6 +6760,16 @@ export class HorseMind {
   }
 
   /** Fold-to-c-bet frequency (0..1), or null below a 10-opportunity sample. */
+  /** His fold-to-c-bet counts (folds, opportunities) as the stats hold them, or null when never seen
+   *  (omahaFlopTurnBluffIsLinePriced reads them on a heads-up flop c-bet). */
+  static foldToCbetCountsOf(id: string): { folds: number; opps: number } | null {
+    const s = this.readStats(id);
+    if (!s || !(s.cbetOpps > 0)) return null;
+    const opps = Number(s.cbetOpps);
+    const folds = Math.max(0, Math.min(opps, Number(s.cbetFolds ?? 0)));
+    return Number.isFinite(opps) && Number.isFinite(folds) ? { folds, opps } : null;
+  }
+
   static foldToCbetOf(id: string): number | null {
     const s = this.readStats(id);
     if (!s || s.cbetOpps < 10) return null;

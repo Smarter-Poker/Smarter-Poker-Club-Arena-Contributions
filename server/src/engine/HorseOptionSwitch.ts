@@ -510,6 +510,8 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   'omahaRiverBluffRollIsPriced',
   'omahaFlopTurnBluffRollIsPriced',
   'omahaRiverBluffIsPricedOnPeopleFolds',
+  // 2026-11-29 PLO-OWNER lead-11 lane bluff job B: V38's heads-up flop/turn fold model on people's measured answers
+  'omahaFlopTurnBluffIsLinePriced',
   // 2026-11-26 PLO-OWNER lead-7 (lead decision on job 5): a river full house on a trips board that quads or a
   // straight flush can beat may call, never raise (ships dark)
   'omahaRiverTripsBoardBoatIsNotNutClass',
