@@ -1456,6 +1456,35 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           set -euo pipefail
+          # A BACKUP EXPORT IS NEVER INVALIDATED BY OUT-OF-BAND DDL (2026-11-30,
+          # migration 20261130132934, incidents db5a8a84 and 19214937). Run
+          # 46351540847 was refused twice because migrations were applied through
+          # the Supabase MCP in the middle of the export, and the 04:00 cutover
+          # shipped nothing. Hold one SESSION advisory lock from before the first
+          # capture to after the last, on an idle autocommit connection (no
+          # transaction, no snapshot). Production's event trigger
+          # ca_backup_export_refuses_ddl refuses DDL from every governed session
+          # (MCP, CLI, psql, dashboard) while another session holds it. If this
+          # job dies, the connection closes and the lock goes with it. The key
+          # equals smarter_private.ca_backup_export_lock_key() (pinned by
+          # tests/a-backup-export-is-never-invalidated-by-out-of-band-ddl.law.test.ts).
+          # Not confirmed is a warning, never a failure: the two captures are
+          # still compared below exactly as before.
+          lock_fifo="$RUNNER_TEMP/export-lock.in"
+          rm -f "$lock_fifo"; mkfifo "$lock_fifo"
+          PGOPTIONS='-c default_transaction_read_only=on' psql -X -q "$DATABASE_URL" < "$lock_fifo" > "$RUNNER_TEMP/export-lock.out" 2>&1 &
+          lock_pid=$!
+          exec 9> "$lock_fifo"
+          trap 'exec 9>&- 2>/dev/null || true; wait "$lock_pid" 2>/dev/null || true' EXIT
+          echo "SELECT pg_advisory_lock(hashtextextended('ca-backup-export-reads-production', 0));" >&9
+          # One bounded wait, inside the database (no shell sleep): up to 20 s
+          # for the holder's lock to appear, then 1 (held) or 0.
+          held=$(PGOPTIONS='-c statement_timeout=30s' psql -X -A -t "$DATABASE_URL" -c "WITH RECURSIVE w(i, held) AS (SELECT 0, false UNION ALL SELECT i + 1, (SELECT 1 FROM pg_sleep(0.25)) = 1 AND EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1 AND pid <> pg_backend_pid() AND classid::bigint = ((hashtextextended('ca-backup-export-reads-production', 0) >> 32) & 4294967295) AND objid::bigint = (hashtextextended('ca-backup-export-reads-production', 0) & 4294967295)) FROM w WHERE NOT held AND i < 80) SELECT bool_or(held)::int FROM w" 2>/dev/null || echo 0)
+          if [ "$held" = "1" ]; then
+            echo "export lock held: production refuses out-of-band DDL until this step ends"
+          else
+            echo "::warning::the export lock was not confirmed; the export continues and its two captures are still compared"
+          fi
           export_once() {
             rm -rf "$RUNNER_TEMP/out"
             mkdir -p "$RUNNER_TEMP/out/seed"

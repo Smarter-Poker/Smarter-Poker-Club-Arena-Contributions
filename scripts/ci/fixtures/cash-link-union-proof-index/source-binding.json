@@ -16,7 +16,7 @@
     "scripts/ci/contract-index-recovery.mjs": "f348be2a919456e08ec9293bfc0f36b6af0be254588d379bfd3cca297e55bd7c",
     "scripts/ci/contract-index-recovery.test.mjs": "d349c59e55f35a9f1f39b269664994f33df64fca4170ec209a5ae7d5b3c25fe6",
     "scripts/ci/apply-recorded-migration.mjs": "0b0300df63add91b99c6944959704a7e7c8184e330ce991456f79c5d33c1fe2d",
-    ".github/workflows/apply-merged-migration.yml": "a97840da371d27597412f8e021d9ca201535813e5ecb9016345b40e195565920",
+    ".github/workflows/apply-merged-migration.yml": "24e3173fa0b7e146ab7e0aabacacec5faa9a93f0bfb093ef1084ac13e2cd068f",
     "docs/changelog/2026-10-28-cash-selector-bounded-build-recovery.md": "30ec99aca57f738f841167aefca2c47c8c68cda088f7b6189b3e46e532137f1e",
     "scripts/ci/fixtures/cash-link-union-proof-index/actual-function-cold-plans.py": "31974fb62fbb677047a80686903e6c96f8f11db1a64c8bc0daccb5242c17ac7d"
   },
@@ -248,5 +248,11 @@
     "before": "942fdb90bc5e1002a136b8c1f2f4fb940732306d6921dc5b571f8bf3e66e93b5",
     "after": "0b0300df63add91b99c6944959704a7e7c8184e330ce991456f79c5d33c1fe2d",
     "review": "Reviewed exact 8-line diff. Additions only: one import of waitForPreDdlLocks from scripts/ci/migration-pre-lock-wait.mjs and one call `if (!DRY_RUN) { await waitForPreDdlLocks(client, transactionBody); }` placed strictly before SET transaction_timeout and before the single client.query(transactionSQL) send. Performs a read-only SELECT on pg_locks + pg_stat_activity for conflicting active locks on target tables (bounded to max 3 checks x 5s = 15s total, zero delay when uncontended or when migration has no table-locking DDL). Never retries after BEGIN; concurrent preamble, recovery, settlement, accounting, thaw, window, atomic history, transaction budget and refusal/unknown semantics are byte-identical. Unit and live-PG regression: tests/unit/applyMigrationPreLockWait.test.ts. No financial, native-fixture or production qualification is restamped or claimed."
+  },
+  "backupExportWaitedOutInFull20261130": {
+    "path": ".github/workflows/apply-merged-migration.yml",
+    "before": "a97840da371d27597412f8e021d9ca201535813e5ecb9016345b40e195565920",
+    "after": "24e3173fa0b7e146ab7e0aabacacec5faa9a93f0bfb093ef1084ac13e2cd068f",
+    "review": "Reviewed exact diff. Inside the existing bounded queue loop of the 'Apply the migration' step only: a second deadline, export_deadline = start + 1500 s, applies while the only thing ahead is a Backup export (ahead == 0); a queue of earlier applier runs keeps its 900 s deadline. The export refusal message now says 1500s. Triggers, inputs, concurrency, permissions, timeout (35 min), the apply command and its recovery arguments are unchanged. Reason: run 46351540847's export ran 15 minutes from its due decision and the shared 900 s refused 20261130015136 eight seconds before it ended (incident e2b56247). Law: tests/a-migration-install-waits-out-a-backup-export.law.test.ts. No financial, native or production qualification is restamped or claimed."
   }
 }

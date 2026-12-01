@@ -1,0 +1,3 @@
+# tests/a-backup-export-is-never-invalidated-by-out-of-band-ddl.law.test.ts
+
+Pins migration 20261130132934 and the backup-engine.yml export step (incidents db5a8a84 and 19214937, 2026-11-30): the export holds one session advisory lock on an idle autocommit connection from before its first schema capture to the end of the step, its key equals `smarter_private.ca_backup_export_lock_key()`, an unconfirmed lock only warns, and production's `ca_backup_export_refuses_ddl` / `ca_backup_export_refuses_drops` event triggers refuse governed non-temporary DDL (MCP, CLI, psql, dashboard) while another session holds it, so out-of-band migrations can no longer make the Backup copy disagree with itself and leave a cutover without a certificate.

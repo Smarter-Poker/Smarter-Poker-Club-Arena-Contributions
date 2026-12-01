@@ -224,6 +224,15 @@ jobs:
           # the Backup certificate another full run. An unreadable Backup state
           # is REFUSED with nothing sent, exactly like an unreadable queue.
           deadline=$(( $(date +%s) + 900 ))
+          # A BACKUP EXPORT IS WAITED OUT IN FULL (2026-11-30, incident e2b56247).
+          # A refresh export measured 15 minutes from its "due" decision to its
+          # end when it repeats once (run 46351540847: 04:13:17-04:28:20 UTC), so
+          # the shared 900 s refused 20261130015136 at 04:28:12, eight seconds
+          # before the export ended, and the file then sat behind the 01:00 hold
+          # and the nightly freeze for six hours. While the only thing ahead is an
+          # export, the wait runs to 1500 s (the job allows 35 minutes); a queue of
+          # earlier applier runs keeps its 900 s.
+          export_deadline=$(( $(date +%s) + 1500 ))
           while :; do
             earlier=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/apply-merged-migration.yml/runs?per_page=100" \
               --jq "[.workflow_runs[] | select(.id < $GITHUB_RUN_ID and .status != \"completed\")] | .[] | \"\(.id) \(.status) \(.created_at)\"" 2>/dev/null)
@@ -262,11 +271,12 @@ jobs:
               fi
               [[ "$exporting" == "0" ]] && break
             fi
-            if (( $(date +%s) >= deadline )); then
+            if { [[ "$ahead" != "0" ]] && (( $(date +%s) >= deadline )); } \
+               || { [[ "$ahead" == "0" ]] && (( $(date +%s) >= export_deadline )); }; then
               if [[ "$ahead" != "0" ]]; then
                 echo "[apply] REFUSED: $ahead earlier applier run(s) still active after 900s. Nothing was sent; dispatch again once they finish." | tee /tmp/apply.log
               else
-                echo "[apply] REFUSED: a Backup export of production is still running after 900s. Nothing was sent; dispatch again once it finishes." | tee /tmp/apply.log
+                echo "[apply] REFUSED: a Backup export of production is still running after 1500s. Nothing was sent; dispatch again once it finishes." | tee /tmp/apply.log
               fi
               echo "code=1" >> "$GITHUB_OUTPUT"
               exit 1

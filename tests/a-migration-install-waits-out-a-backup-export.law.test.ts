@@ -14,8 +14,9 @@
  *      still deciding (that step waits for uninstalled merged files itself).
  *   2. The step names it reads still exist in backup-engine.yml, so renaming
  *      them cannot silently switch the hold off.
- *   3. The applier asks before anything is sent, shares the queue's 900 s
- *      budget, and an unreadable answer or a timeout is REFUSED with nothing
+ *   3. The applier asks before anything is sent, waits out an export on its
+ *      own 1500 s budget (a full export that repeats once; the queue keeps
+ *      900 s, 2026-11-30), and an unreadable answer or a timeout is REFUSED with nothing
  *      sent. Nothing is retried and nothing is installed by the hold itself.
  *   4. The reader only reads (GET) GitHub; it holds no database credential.
  */
@@ -97,12 +98,16 @@ describe('a migration install waits out a Backup export', () => {
     const ask = run.indexOf('node scripts/ci/backup-export-holds-installs.mjs');
     expect(ask).toBeGreaterThan(run.indexOf('while :; do'));
     expect(ask).toBeLessThan(run.indexOf('node scripts/ci/apply-recorded-migration.mjs'));
-    expect(run.match(/deadline=\$\(\(/g)).toHaveLength(1);
+    // One queue budget (900 s) and, since 2026-11-30 (incident e2b56247), one
+    // export budget (1500 s) covering a full export that repeats once.
+    expect(run.match(/(^|\s)deadline=\$\(\( \$\(date \+%s\) \+ 900 \)\)/g)).toHaveLength(1);
+    expect(run.match(/export_deadline=\$\(\( \$\(date \+%s\) \+ 1500 \)\)/g)).toHaveLength(1);
+    expect(run).toContain('[[ "$ahead" == "0" ]] && (( $(date +%s) >= export_deadline ))');
     expect(run).toContain(
       '[apply] REFUSED: could not read whether a Backup export is running. Nothing was sent'
     );
     expect(run).toContain(
-      '[apply] REFUSED: a Backup export of production is still running after 900s. Nothing was sent'
+      '[apply] REFUSED: a Backup export of production is still running after 1500s. Nothing was sent'
     );
     expect(run).toMatch(/\[\[ "\$exporting" == "0" \]\] && break/);
   });
