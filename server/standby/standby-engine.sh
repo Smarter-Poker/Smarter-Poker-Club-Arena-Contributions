@@ -1910,9 +1910,237 @@ backup_disk_free_gib() {
   echo "${min:-unknown}"
 }
 
+# Pre-certify read-only host posture check for ca-backup.
+# Invokes check-host-posture.sh --local if installed at
+# /usr/local/share/club-arena-standby/check-host-posture.sh or repo path;
+# falls back to a lightweight inline Python df/inode/swap check when absent;
+# fails open with status="unavailable" when unreadable so existing tests without
+# host posture tooling continue passing.
+check_backup_host_posture() {
+  local min_free_gib="${BACKUP_HOST_POSTURE_MIN_FREE_GIB:-15}"
+  local max_inode_pct="${BACKUP_HOST_POSTURE_MAX_INODE_PCT:-85}"
+  local warn_inode_pct="${BACKUP_HOST_POSTURE_WARN_INODE_PCT:-70}"
+  local max_clock_skew_ms="${BACKUP_HOST_POSTURE_MAX_CLOCK_SKEW_MS:-250}"
+  local max_swap_used_pct="${BACKUP_HOST_POSTURE_MAX_SWAP_USED_PCT:-50}"
+  local df_path="${BACKUP_HOST_POSTURE_DF_PATH:-/}"
+  local explicit_script="${BACKUP_HOST_POSTURE_SCRIPT:-}"
+  local posture_script=""
+  local use_inline=0
+
+  if [ -n "$explicit_script" ]; then
+    if [ "$explicit_script" = "inline" ]; then
+      use_inline=1
+    elif [ "$explicit_script" = "none" ] || [ ! -r "$explicit_script" ]; then
+      printf '%s\n' '{"schemaVersion":1,"status":"unavailable","ok":null,"source":"unavailable","checks":{},"warnings":[],"failures":[]}'
+      return 0
+    else
+      posture_script="$explicit_script"
+    fi
+  else
+    for cand in \
+      /usr/local/share/club-arena-standby/check-host-posture.sh \
+      "$SCRIPT_DIR/../../scripts/release/check-host-posture.sh" \
+      "$REPO_DIR/scripts/release/check-host-posture.sh"
+    do
+      if [ -r "$cand" ]; then
+        posture_script="$cand"
+        break
+      fi
+    done
+    [ -n "$posture_script" ] || use_inline=1
+  fi
+
+  if [ "$use_inline" -eq 0 ]; then
+    local raw_out='' rc=0
+    raw_out=$(bash "$posture_script" --local \
+      --df-path "$df_path" \
+      --min-free-gib "$min_free_gib" \
+      --max-inode-pct "$max_inode_pct" \
+      --warn-inode-pct "$warn_inode_pct" \
+      --max-clock-skew-ms "$max_clock_skew_ms" \
+      --max-swap-used-pct "$max_swap_used_pct" \
+      --docker-log-rotation warn 2>/dev/null) || rc=$?
+    python3 -B - "$raw_out" "$rc" <<'PY_POSTURE_WRAP'
+import json, sys
+raw_out, rc_raw = sys.argv[1], sys.argv[2]
+try:
+    data = json.loads(raw_out)
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+except Exception:
+    print(json.dumps({
+        "schemaVersion": 1,
+        "status": "unavailable",
+        "ok": None,
+        "source": "check-host-posture.sh",
+        "exitCode": int(rc_raw) if rc_raw.isdigit() else 3,
+        "checks": {},
+        "warnings": [],
+        "failures": [],
+    }))
+    sys.exit(0)
+data["source"] = "check-host-posture.sh"
+if data.get("ok") is True:
+    data["status"] = "ok"
+elif data.get("exitCode") == 3:
+    data["status"] = "unreadable"
+else:
+    data["status"] = "unhealthy"
+print(json.dumps(data))
+PY_POSTURE_WRAP
+    return 0
+  fi
+
+  python3 -B - "$df_path" "$min_free_gib" "$max_inode_pct" "$warn_inode_pct" "$max_swap_used_pct" <<'PY_POSTURE_INLINE'
+import json, os, re, shutil, subprocess, sys
+
+df_path = sys.argv[1]
+min_free_gib = float(sys.argv[2])
+max_inode_pct = float(sys.argv[3])
+warn_inode_pct = float(sys.argv[4])
+max_swap_used_pct = float(sys.argv[5])
+
+def check_disk_and_inode(path):
+    try:
+        st = os.statvfs(path)
+    except OSError as exc:
+        err = {"ok": False, "unreadable": True, "error": str(exc)}
+        return err, err
+    avail_bytes = st.f_bavail * st.f_frsize
+    total_bytes = st.f_blocks * st.f_frsize
+    free_gib = round(avail_bytes / (1024 ** 3), 2)
+    disk = {
+        "ok": free_gib >= min_free_gib,
+        "unreadable": False,
+        "path": path,
+        "freeGiB": free_gib,
+        "minFreeGiB": min_free_gib,
+        "totalGiB": round(total_bytes / (1024 ** 3), 2),
+    }
+    if st.f_files > 0:
+        used_files = st.f_files - st.f_ffree
+        used_pct = round((used_files / st.f_files) * 100.0, 2)
+        inode = {
+            "ok": used_pct < max_inode_pct,
+            "unreadable": False,
+            "path": path,
+            "inodeUsedPct": used_pct,
+            "maxInodePct": max_inode_pct,
+            "warnInodePct": warn_inode_pct,
+            "warning": warn_inode_pct <= used_pct < max_inode_pct,
+        }
+    else:
+        inode = {"ok": False, "unreadable": True, "error": "filesystem reported 0 inodes"}
+    return disk, inode
+
+def check_swap():
+    try:
+        if os.path.exists("/proc/meminfo"):
+            text = open("/proc/meminfo", "r", encoding="utf-8").read()
+            mt = re.search(r"^SwapTotal:\s+(\d+)\s+kB", text, re.M)
+            mf = re.search(r"^SwapFree:\s+(\d+)\s+kB", text, re.M)
+            if mt and mf:
+                total = int(mt.group(1))
+                free = int(mf.group(1))
+                used = max(0, total - free)
+                pct = 0.0 if total == 0 else round((used / total) * 100.0, 2)
+                return {
+                    "ok": True if total == 0 else pct < max_swap_used_pct,
+                    "unreadable": False,
+                    "source": "/proc/meminfo",
+                    "swapUsedPct": pct,
+                    "maxSwapUsedPct": max_swap_used_pct,
+                }
+        if shutil.which("sysctl"):
+            proc = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=5)
+            if proc.returncode == 0:
+                mt = re.search(r"total\s*=\s*([0-9.]+)([KMGTP]?)", proc.stdout)
+                mu = re.search(r"used\s*=\s*([0-9.]+)([KMGTP]?)", proc.stdout)
+                if mt and mu:
+                    mult = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4, "P": 1024**5}
+                    total = float(mt.group(1)) * mult.get(mt.group(2), 1)
+                    used = float(mu.group(1)) * mult.get(mu.group(2), 1)
+                    pct = 0.0 if total == 0 else round((used / total) * 100.0, 2)
+                    return {
+                        "ok": True if total == 0 else pct < max_swap_used_pct,
+                        "unreadable": False,
+                        "source": "sysctl",
+                        "swapUsedPct": pct,
+                        "maxSwapUsedPct": max_swap_used_pct,
+                    }
+    except Exception:
+        pass
+    return {"ok": False, "unreadable": True, "error": "swap telemetry unreadable"}
+
+disk, inode = check_disk_and_inode(df_path)
+swap = check_swap()
+checks = {"disk": disk, "inode": inode, "swap": swap}
+if disk.get("unreadable") and inode.get("unreadable"):
+    print(json.dumps({
+        "schemaVersion": 1,
+        "status": "unavailable",
+        "ok": None,
+        "source": "inline-python",
+        "checks": checks,
+        "warnings": [],
+        "failures": [],
+    }))
+    sys.exit(0)
+failures = []
+warnings = []
+for name, item in checks.items():
+    if item.get("warning"):
+        warnings.append(f"{name}: posture warning")
+    if not item.get("ok") and not item.get("unreadable"):
+        failures.append(f"{name}: posture check failed")
+ok = len(failures) == 0
+print(json.dumps({
+    "schemaVersion": 1,
+    "status": "ok" if ok else "unhealthy",
+    "ok": ok,
+    "exitCode": 0 if ok else 1,
+    "mode": "local",
+    "target": "local",
+    "source": "inline-python",
+    "checks": checks,
+    "warnings": warnings,
+    "failures": failures,
+}))
+PY_POSTURE_INLINE
+}
+
+# Returns 0 (true) ONLY when backupHostPosture.ok == false AND either the disk
+# or inode hard threshold was definitively breached (readable & ok == false).
+backup_host_posture_hard_breach() {
+  local posture_json="$1"
+  python3 -B - "$posture_json" <<'PY_POSTURE_BREACH'
+import json, sys
+try:
+    data = json.loads(sys.argv[1])
+except Exception:
+    sys.exit(1)
+if not isinstance(data, dict) or data.get("ok") is not False:
+    sys.exit(1)
+checks = data.get("checks")
+if not isinstance(checks, dict):
+    sys.exit(1)
+for key in ("disk", "inode"):
+    item = checks.get(key)
+    if isinstance(item, dict) and item.get("ok") is False and not item.get("unreadable"):
+        sys.exit(0)
+sys.exit(1)
+PY_POSTURE_BREACH
+}
+
 cmd_certify() {
-  local sha="$1" soak="${2:-900}" started verdict=pass reasons=() boot1 boot2 rss0 rss1 restarts fatals sv
-  local restart_before restart_after container_id seats crash_at=0 recovered_at=0
+  local sha="$1" soak="${2:-900}" started verdict=pass reasons=() boot1=-1 boot2=-1 rss0='' rss1='' restarts=-1 fatals=0 dealt=0 sv
+  local restart_before=-1 restart_after=-1 container_id seats crash_at=0 recovered_at=0
+  local serving="" rollback_seconds=null forward_seconds=null SWAP_ADOPTION_SECONDS
+  local player_reconnect=false rehearsal_failure=null
+  local SWAP_PEAK_DB_CONNECTIONS=null rollback_db_conns=null forward_db_conns=null swap_peak_db_connections=null
+  local lifecycle_check='null' hand_gap_check='null' lc_rc hg_rc lc_count soak_started soak_window_min
+  local memory_growth_check='null' mg_rc mem_samples='' mem_rss mem_container soak_completed=0
+  local posture_fast_fail=0
   valid_sha "$sha"
   started=$(date +%s)
   local result="$CERT_DIR/$sha.json"
@@ -1931,6 +2159,13 @@ cmd_certify() {
   fi
   local clock_skew_check='null'
   clock_skew_check=$(check_host_clock_skew) || clock_skew_check='{"status":"unavailable"}'
+  local backup_host_posture='{"schemaVersion":1,"status":"unavailable","ok":null,"source":"unavailable","checks":{},"warnings":[],"failures":[]}'
+  backup_host_posture=$(check_backup_host_posture) || backup_host_posture='{"schemaVersion":1,"status":"unavailable","ok":null,"source":"unavailable","checks":{},"warnings":[],"failures":[]}'
+  if backup_host_posture_hard_breach "$backup_host_posture"; then
+    record 'backup_host_posture_unhealthy'
+    posture_fast_fail=1
+  fi
+  if [ "$posture_fast_fail" -eq 0 ]; then
   assert_valid_copy || return 1
   # TODAY'S INCIDENTS NEVER COME BACK (2026-11-19): replayed on the restored
   # copy before the engine boots; a regression withholds the certificate.
@@ -2113,22 +2348,26 @@ cmd_certify() {
     mark_copy_spent "$sha" "$(printf '%s\n' "${reasons[@]}" | python3 -c 'import json,sys; print(json.dumps({"cause": "certificate_refused", "reasons": [l.strip() for l in sys.stdin if l.strip()]}))')" \
       || record 'copy_could_not_be_marked_spent'
   fi
+  fi
 
   local reasons_json="[]"
   [ ${#reasons[@]} -eq 0 ] || reasons_json=$(printf '%s\n' "${reasons[@]}" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')
-  python3 - "$result" "$serving" "$rollback_seconds" "$forward_seconds" "$player_reconnect" "$lifecycle_check" "$hand_gap_check" "$memory_growth_check" "$rehearsal_failure" "$swap_peak_db_connections" "$clock_skew_check" <<PY
+  local script_sha256
+  script_sha256=$(sha256sum "${BASH_SOURCE[0]}" 2>/dev/null | cut -d' ' -f1 || shasum -a 256 "${BASH_SOURCE[0]}" | cut -d' ' -f1)
+  python3 - "$result" "$serving" "$rollback_seconds" "$forward_seconds" "$player_reconnect" "$lifecycle_check" "$hand_gap_check" "$memory_growth_check" "$rehearsal_failure" "$swap_peak_db_connections" "$clock_skew_check" "$backup_host_posture" <<PY
 import json, sys, time
 doc = {"schema": "club-arena-standby-certificate/v1", "sha": "$sha", "verdict": "$verdict",
        "reasons": $reasons_json, "certifiedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
        "playerReconnectedBothDirections": json.loads(sys.argv[5]), "rehearsedServingSha": sys.argv[2], "rollbackAdoptionSeconds": json.loads(sys.argv[3]), "forwardAdoptionSeconds": json.loads(sys.argv[4]),
        "bootSeconds": ${boot1:--1}, "crashRecoverySeconds": ${boot2:--1}, "soakSeconds": $soak, "restartPolicy": "unless-stopped", "crashRestartsBefore": ${restart_before:--1}, "crashRestartsAfter": ${restart_after:--1},
-       "standbyScriptSha256": "$(sha256sum "${BASH_SOURCE[0]}" | cut -d' ' -f1)",
+       "standbyScriptSha256": "$script_sha256",
        "memoryStart": "${rss0:-}", "memoryEnd": "${rss1:-}", "fatalLogLines": $fatals, "peakHandsInWindow": ${dealt:-0},
        "lifecycleLogCheck": json.loads(sys.argv[6]), "handGapCheck": json.loads(sys.argv[7]),
        "memoryGrowthCheck": json.loads(sys.argv[8]),
        "rehearsalFailure": json.loads(sys.argv[9]),
        "swapPeakDbConnections": json.loads(sys.argv[10]),
        "clockSkewCheck": json.loads(sys.argv[11]),
+       "backupHostPosture": json.loads(sys.argv[12]),
        "seed": json.load(open("$STATE_DIR/seed.json")) if __import__("os").path.exists("$STATE_DIR/seed.json") else None,
        "database": json.load(open("$STATE_DIR/database.json")) if __import__("os").path.exists("$STATE_DIR/database.json") else None}
 open(sys.argv[1], "w").write(json.dumps(doc, indent=2) + "\n")

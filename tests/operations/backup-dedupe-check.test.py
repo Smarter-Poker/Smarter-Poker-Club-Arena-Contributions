@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Unit tests for scripts/release/backup-dedupe-check.py."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "release" / "backup-dedupe-check.py"
+REPO = "Smarter-Software-PIQ/Smarter-Poker-Club-Arena"
+SHA = "623026269f62" + ("a" * 28)
+OTHER_SHA = "1" * 40
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("backup_dedupe_check", SCRIPT)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Could not load {SCRIPT}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def make_run(
+    *,
+    rid: int,
+    sha: str = SHA,
+    event: str = "push",
+    status: str = "in_progress",
+    branch: str = "main",
+    repo: str = REPO,
+    path: str = ".github/workflows/backup-engine.yml",
+) -> dict:
+    return {
+        "id": rid,
+        "head_sha": sha,
+        "head_branch": branch,
+        "event": event,
+        "status": status,
+        "path": path,
+        "repository": {"full_name": repo},
+    }
+
+
+class BackupDedupeCheckTests(unittest.TestCase):
+    def test_after_cycle_dedupes_when_active_push_in_progress_for_same_sha(self) -> None:
+        mod = load_module()
+
+        def fake_api(path: str):
+            self.assertIn("actions/workflows/backup-engine.yml/runs", path)
+            return {
+                "workflow_runs": [
+                    make_run(rid=46656130638, event="workflow_dispatch", status="in_progress"),
+                    make_run(rid=46653656071, event="push", status="in_progress", sha=SHA),
+                ]
+            }
+
+        res = mod.check_backup_dedupe(
+            repo=REPO,
+            sha=SHA,
+            event="workflow_dispatch",
+            after_cycle="2026-12-01T13:00:00Z",
+            current_run_id=46656130638,
+            api_call=fake_api,
+        )
+        self.assertTrue(res["duplicate"])
+        self.assertEqual(res["active_run_id"], 46653656071)
+        self.assertEqual(res["reason"], "active_push_in_progress")
+
+    def test_never_dedupes_manual_workflow_dispatch_without_after_cycle(self) -> None:
+        mod = load_module()
+
+        def must_not_call(path: str):
+            raise AssertionError(f"API must not be called for manual dispatch: {path}")
+
+        res = mod.check_backup_dedupe(
+            repo=REPO,
+            sha=SHA,
+            event="workflow_dispatch",
+            after_cycle="",
+            current_run_id=46656130638,
+            api_call=must_not_call,
+        )
+        self.assertFalse(res["duplicate"])
+        self.assertIsNone(res["active_run_id"])
+        self.assertEqual(res["reason"], "manual_dispatch_without_after_cycle")
+
+    def test_never_dedupes_push_or_schedule_or_repository_dispatch(self) -> None:
+        mod = load_module()
+
+        def must_not_call(path: str):
+            raise AssertionError(f"API must not be called for non-workflow_dispatch: {path}")
+
+        for ev in ("push", "schedule", "repository_dispatch"):
+            with self.subTest(event=ev):
+                res = mod.check_backup_dedupe(
+                    repo=REPO,
+                    sha=SHA,
+                    event=ev,
+                    after_cycle="2026-12-01T13:00:00Z",
+                    current_run_id=46653656071,
+                    api_call=must_not_call,
+                )
+                self.assertFalse(res["duplicate"])
+                self.assertIsNone(res["active_run_id"])
+
+    def test_never_dedupes_freeze_baseline(self) -> None:
+        mod = load_module()
+
+        def must_not_call(path: str):
+            raise AssertionError(f"API must not be called for freeze_baseline: {path}")
+
+        res = mod.check_backup_dedupe(
+            repo=REPO,
+            sha=SHA,
+            event="workflow_dispatch",
+            after_cycle="2026-12-01T13:00:00Z",
+            current_run_id=46656130638,
+            freeze_baseline="1",
+            api_call=must_not_call,
+        )
+        self.assertFalse(res["duplicate"])
+        self.assertIsNone(res["active_run_id"])
+        self.assertEqual(res["reason"], "freeze_baseline_protected")
+
+    def test_ignores_queued_push_different_sha_other_branch_and_self_run(self) -> None:
+        mod = load_module()
+
+        def fake_api(path: str):
+            return {
+                "workflow_runs": [
+                    make_run(rid=1001, event="push", status="queued", sha=SHA),
+                    make_run(rid=1002, event="push", status="in_progress", sha=OTHER_SHA),
+                    make_run(rid=1003, event="push", status="in_progress", sha=SHA, branch="other"),
+                    make_run(rid=46656130638, event="push", status="in_progress", sha=SHA),
+                    make_run(rid=1004, event="workflow_dispatch", status="in_progress", sha=SHA),
+                ]
+            }
+
+        res = mod.check_backup_dedupe(
+            repo=REPO,
+            sha=SHA,
+            event="workflow_dispatch",
+            after_cycle="2026-12-01T13:00:00Z",
+            current_run_id=46656130638,
+            api_call=fake_api,
+        )
+        self.assertFalse(res["duplicate"])
+        self.assertIsNone(res["active_run_id"])
+        self.assertEqual(res["reason"], "no_active_push_for_sha")
+
+    def test_api_error_fails_open(self) -> None:
+        mod = load_module()
+
+        def failing_api(path: str):
+            raise RuntimeError("HTTP 502 Bad Gateway")
+
+        res = mod.check_backup_dedupe(
+            repo=REPO,
+            sha=SHA,
+            event="workflow_dispatch",
+            after_cycle="2026-12-01T13:00:00Z",
+            current_run_id=46656130638,
+            api_call=failing_api,
+        )
+        self.assertFalse(res["duplicate"])
+        self.assertIsNone(res["active_run_id"])
+        self.assertEqual(res["reason"], "api_unavailable")
+
+    def test_cli_env_and_json_formats_with_5xx_retry_and_fail_open(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            cfile = Path(tmp) / "count"
+            cfile.write_text("0", encoding="utf-8")
+
+            runs_file = Path(tmp) / "runs.json"
+            runs_file.write_text(
+                json.dumps(
+                    {"workflow_runs": [make_run(rid=46653656071, event="push", status="in_progress", sha=SHA)]}
+                ),
+                encoding="utf-8",
+            )
+            gh_stub = bin_dir / "gh"
+            gh_stub.write_text(
+                f"""#!/bin/sh
+set -eu
+n=$(cat "{cfile}")
+n=$((n + 1))
+printf '%s' "$n" > "{cfile}"
+if [ "$n" -eq 1 ]; then
+  echo "HTTP 503 Service Unavailable" >&2
+  exit 1
+fi
+cat "{runs_file}"
+""",
+                encoding="utf-8",
+            )
+            gh_stub.chmod(gh_stub.stat().st_mode | stat.S_IEXEC)
+
+            env = dict(os.environ)
+            env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+            env["BACKUP_DEDUPE_RETRY_SECONDS"] = "0,0"
+
+            p_env = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(SCRIPT),
+                    "--repo",
+                    REPO,
+                    "--sha",
+                    SHA,
+                    "--event",
+                    "workflow_dispatch",
+                    "--after-cycle",
+                    "2026-12-01T13:00:00Z",
+                    "--current-run-id",
+                    "46656130638",
+                    "--format",
+                    "env",
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=45,
+            )
+            self.assertEqual(p_env.returncode, 0, p_env.stderr)
+            lines = dict(line.split("=", 1) for line in p_env.stdout.strip().splitlines())
+            self.assertEqual(lines["duplicate"], "true")
+            self.assertEqual(lines["active_run_id"], "46653656071")
+
+            p_json = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(SCRIPT),
+                    "--repo",
+                    REPO,
+                    "--sha",
+                    SHA,
+                    "--event",
+                    "workflow_dispatch",
+                    "--after-cycle",
+                    "2026-12-01T13:00:00Z",
+                    "--current-run-id",
+                    "46656130638",
+                    "--format",
+                    "json",
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=45,
+            )
+            self.assertEqual(p_json.returncode, 0, p_json.stderr)
+            parsed = json.loads(p_json.stdout)
+            self.assertTrue(parsed["duplicate"])
+            self.assertEqual(parsed["active_run_id"], 46653656071)
+
+            # Persistent failure -> fail-open duplicate=false, exit 0
+            gh_stub.write_text("#!/bin/sh\necho 'HTTP 500 Internal Server Error' >&2\nexit 1\n", encoding="utf-8")
+            p_fail = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(SCRIPT),
+                    "--repo",
+                    REPO,
+                    "--sha",
+                    SHA,
+                    "--event",
+                    "workflow_dispatch",
+                    "--after-cycle",
+                    "2026-12-01T13:00:00Z",
+                    "--current-run-id",
+                    "46656130638",
+                    "--format",
+                    "env",
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=45,
+            )
+            self.assertEqual(p_fail.returncode, 0, p_fail.stderr)
+            fail_lines = dict(line.split("=", 1) for line in p_fail.stdout.strip().splitlines())
+            self.assertEqual(fail_lines["duplicate"], "false")
+            self.assertEqual(fail_lines["active_run_id"], "")
+
+
+if __name__ == "__main__":
+    unittest.main()

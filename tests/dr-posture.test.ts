@@ -2142,3 +2142,160 @@ describe('GHCR pre-staged image reuse in cmd_build with strict revision verifica
     }
   );
 });
+
+describe('ca-backup pre-certify host posture guard in standby-engine.sh', () => {
+  const sha = 'd'.repeat(40);
+
+  it('wires backupHostPosture into the certificate JSON alongside clockSkewCheck', () => {
+    const script = readFileSync(root(STANDBY), 'utf8');
+    expect(script).toContain('"backupHostPosture": json.loads(sys.argv[12]),');
+    expect(script).toContain("record 'backup_host_posture_unhealthy'");
+    expect(script).toContain('/usr/local/share/club-arena-standby/check-host-posture.sh');
+  });
+
+  it('check_backup_host_posture invokes check-host-posture.sh with expected local thresholds and returns structured JSON', () => {
+    const result = standbyShell(`
+      stub="$STATE_DIR/fake-posture.sh"
+      cat > "$stub" <<'SH'
+#!/usr/bin/env bash
+printf '%s\\n' "$*" > "${'${POSTURE_ARGS_FILE}'}"
+cat <<'JSON'
+{"schemaVersion":1,"ok":true,"exitCode":0,"mode":"local","target":"local","checks":{"disk":{"ok":true,"unreadable":false,"freeGiB":42.5},"inode":{"ok":true,"unreadable":false,"inodeUsedPct":18.2},"swap":{"ok":true,"unreadable":false,"swapUsedPct":4.0}},"warnings":[],"failures":[]}
+JSON
+exit 0
+SH
+      chmod +x "$stub"
+      POSTURE_ARGS_FILE="$STATE_DIR/args.txt" BACKUP_HOST_POSTURE_SCRIPT="$stub" check_backup_host_posture
+      echo "---ARGS---"
+      cat "$STATE_DIR/args.txt"
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    const [jsonPart, argsPart] = result.stdout.split('---ARGS---');
+    const parsed = JSON.parse(jsonPart.trim());
+    expect(parsed.ok).toBe(true);
+    expect(parsed.status).toBe('ok');
+    expect(parsed.source).toBe('check-host-posture.sh');
+    expect(parsed.checks.disk.freeGiB).toBe(42.5);
+    expect(argsPart).toContain('--local');
+    expect(argsPart).toContain('--min-free-gib 15');
+    expect(argsPart).toContain('--max-inode-pct 85');
+    expect(argsPart).toContain('--warn-inode-pct 70');
+    expect(argsPart).toContain('--max-clock-skew-ms 250');
+    expect(argsPart).toContain('--max-swap-used-pct 50');
+    expect(argsPart).toContain('--docker-log-rotation warn');
+  });
+
+  it('check_backup_host_posture supports lightweight inline Python df/inode/swap check and fails open to status=unavailable when script is absent or unreadable', () => {
+    const inlineRes = standbyShell(`
+      BACKUP_HOST_POSTURE_SCRIPT=inline BACKUP_HOST_POSTURE_DF_PATH="$STATE_DIR" check_backup_host_posture
+    `);
+    expect(inlineRes.status, inlineRes.stderr).toBe(0);
+    const inlineParsed = JSON.parse(inlineRes.stdout.trim());
+    expect(inlineParsed.source).toBe('inline-python');
+    expect(typeof inlineParsed.ok).toBe('boolean');
+    expect(inlineParsed.checks.disk).toBeDefined();
+    expect(inlineParsed.checks.inode).toBeDefined();
+    expect(inlineParsed.checks.swap).toBeDefined();
+
+    const missingRes = standbyShell(`
+      BACKUP_HOST_POSTURE_SCRIPT="$STATE_DIR/does-not-exist.sh" check_backup_host_posture
+    `);
+    expect(missingRes.status, missingRes.stderr).toBe(0);
+    const missingParsed = JSON.parse(missingRes.stdout.trim());
+    expect(missingParsed.status).toBe('unavailable');
+    expect(missingParsed.ok).toBeNull();
+
+    const unreadableRes = standbyShell(`
+      stub="$STATE_DIR/broken-posture.sh"
+      printf '#!/usr/bin/env bash\\necho not-json\\nexit 3\\n' > "$stub"
+      chmod +x "$stub"
+      BACKUP_HOST_POSTURE_SCRIPT="$stub" check_backup_host_posture
+    `);
+    expect(unreadableRes.status, unreadableRes.stderr).toBe(0);
+    const unreadableParsed = JSON.parse(unreadableRes.stdout.trim());
+    expect(unreadableParsed.status).toBe('unavailable');
+    expect(unreadableParsed.ok).toBeNull();
+  });
+
+  it.each([
+    [
+      'disk-below-15gib',
+      '{"schemaVersion":1,"ok":false,"exitCode":1,"mode":"local","target":"local","checks":{"disk":{"ok":false,"unreadable":false,"freeGiB":9.5,"minFreeGiB":15},"inode":{"ok":true,"unreadable":false,"inodeUsedPct":20.0}},"warnings":[],"failures":["disk: freeGiB 9.5 < 15"]}',
+    ],
+    [
+      'inode-at-or-above-85pct',
+      '{"schemaVersion":1,"ok":false,"exitCode":1,"mode":"local","target":"local","checks":{"disk":{"ok":true,"unreadable":false,"freeGiB":45.0,"minFreeGiB":15},"inode":{"ok":false,"unreadable":false,"inodeUsedPct":88.4,"maxInodePct":85}},"warnings":[],"failures":["inode: 88.4% >= 85%"]}',
+    ],
+  ])(
+    'cmd_certify fails fast with backup_host_posture_unhealthy before copy/run/soak on %s and embeds backupHostPosture in certificate JSON',
+    (_caseName, postureJson) => {
+      const result = standbyShell(`
+        CERT_DIR="$STATE_DIR/certs"
+        mkdir -p "$CERT_DIR"
+        log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+        curl() { return 1; }
+        reclaim_backup_disk() { echo "RECLAIM_RAN" >> "$STATE_DIR/ops"; }
+        backup_disk_free_gib() { echo 40; }
+        check_host_clock_skew() { echo '{"status":"ok","offsetMs":1.2}'; }
+        assert_valid_copy() { echo "UNEXPECTED_ASSERT_VALID_COPY" >> "$STATE_DIR/ops"; return 0; }
+        trial_regression_replay() { echo "UNEXPECTED_REPLAY" >> "$STATE_DIR/ops"; return 0; }
+        cmd_run() { echo "UNEXPECTED_CMD_RUN" >> "$STATE_DIR/ops"; return 0; }
+        stub="$STATE_DIR/fail-posture.sh"
+        cat > "$stub" <<'SH'
+#!/usr/bin/env bash
+printf '%s\\n' '${postureJson}'
+exit 1
+SH
+        chmod +x "$stub"
+        rc=0
+        BACKUP_HOST_POSTURE_SCRIPT="$stub" cmd_certify "${sha}" 900 > "$STATE_DIR/cert.stdout" || rc=$?
+        echo "RC=$rc"
+        cat "$STATE_DIR/ops"
+        echo "---CERT---"
+        cat "$CERT_DIR/${sha}.json"
+      `);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('RC=1');
+      expect(result.stdout).toContain('RECLAIM_RAN');
+      expect(result.stdout).not.toContain('UNEXPECTED_ASSERT_VALID_COPY');
+      expect(result.stdout).not.toContain('UNEXPECTED_REPLAY');
+      expect(result.stdout).not.toContain('UNEXPECTED_CMD_RUN');
+      const certRaw = result.stdout.split('---CERT---')[1].trim();
+      const cert = JSON.parse(certRaw);
+      expect(cert.verdict).toBe('fail');
+      expect(cert.reasons).toContain('backup_host_posture_unhealthy');
+      expect(cert.backupHostPosture).toBeDefined();
+      expect(cert.backupHostPosture.ok).toBe(false);
+    }
+  );
+
+  it('cmd_certify does NOT fail fast when posture is unavailable (fail-open) or only non-disk/inode check warns/fails', () => {
+    for (const [label, postureScriptBody] of [
+      ['unavailable', 'echo "not-json"; exit 3'],
+      [
+        'swap-only-failure',
+        `printf '%s\\n' '{"schemaVersion":1,"ok":false,"exitCode":1,"mode":"local","target":"local","checks":{"disk":{"ok":true,"unreadable":false,"freeGiB":40},"inode":{"ok":true,"unreadable":false,"inodeUsedPct":20},"swap":{"ok":false,"unreadable":false,"swapUsedPct":65}},"warnings":[],"failures":["swap: 65% >= 50%"]}'; exit 1`,
+      ],
+    ] as const) {
+      const result = standbyShell(`
+        CERT_DIR="$STATE_DIR/certs"
+        mkdir -p "$CERT_DIR"
+        log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+        curl() { return 1; }
+        reclaim_backup_disk() { :; }
+        backup_disk_free_gib() { echo 40; }
+        check_host_clock_skew() { echo '{"status":"ok","offsetMs":1.0}'; }
+        assert_valid_copy() { echo "REACHED_ASSERT_VALID_COPY"; return 1; }
+        stub="$STATE_DIR/posture-${label}.sh"
+        printf '#!/usr/bin/env bash\\n%s\\n' '${postureScriptBody}' > "$stub"
+        chmod +x "$stub"
+        rc=0
+        BACKUP_HOST_POSTURE_SCRIPT="$stub" cmd_certify "${sha}" 900 || rc=$?
+        echo "RC=$rc"
+      `);
+      expect(result.status, `${label}: ${result.stderr}`).toBe(0);
+      expect(result.stdout, label).toContain('REACHED_ASSERT_VALID_COPY');
+      expect(result.stdout, label).not.toContain('backup_host_posture_unhealthy');
+    }
+  });
+});
