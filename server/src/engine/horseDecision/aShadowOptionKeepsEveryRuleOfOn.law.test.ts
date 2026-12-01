@@ -33,6 +33,7 @@ import {
 } from '../HorseOptionSwitch.js';
 import {
   OPTION_SWITCH_MIGRATIONS_DIR,
+  OPTION_SWITCH_AUTHORITY_CHECK_MIGRATION_SUFFIX,
   OPTION_SWITCH_ON_SHADOW_RULES_MIGRATION_SUFFIX,
   OPTION_SWITCH_STYLE_BY_NAME_MIGRATION_SUFFIX,
   newestOptionSwitchListMigration,
@@ -75,10 +76,11 @@ describe('a shadow option keeps every rule of on', () => {
       const { file, body } = newest(fn);
       expect(body, `${fn} (${file})`).not.toMatch(/'shadow' = ANY|ARRAY\['shadow'\]/);
       expect(body, `${fn} (${file})`).toMatch(/'canary' = ANY|ARRAY\['canary'\]/);
-      // the set function is replaced once more by the on_shadow file (2026-11-19), which keeps the canary test
+      // the set function is replaced once more by the on_shadow file (2026-11-19), which keeps the canary test, and
+      // again by the authority-check file (2026-12-01), which keeps every rule of the on_shadow file
       const home =
         fn === 'fn_ca_horse_option_switch_set'
-          ? OPTION_SWITCH_ON_SHADOW_RULES_MIGRATION_SUFFIX
+          ? OPTION_SWITCH_AUTHORITY_CHECK_MIGRATION_SUFFIX
           : OPTION_SWITCH_STYLE_BY_NAME_MIGRATION_SUFFIX;
       expect(file.endsWith(home), `${fn} (${file})`).toBe(true);
     }
@@ -127,7 +129,9 @@ describe('an on_shadow option keeps every rule of on', () => {
 
   it('the newest set function holds on_shadow to the own citation and the recorded evidence, and consults the serving registry with the state', () => {
     expect(rules).toHaveLength(1);
-    expect(set.file).toBe(rules[0]!.name);
+    // the newest set function is the authority-check file's (2026-12-01): it installs after the on_shadow file
+    expect(set.file.endsWith(OPTION_SWITCH_AUTHORITY_CHECK_MIGRATION_SUFFIX)).toBe(true);
+    expect(rules[0]!.name < set.file).toBe(true);
     const b = set.body;
     // both rules of on name on_shadow, each after the states check, before any row
     const both = [
@@ -218,5 +222,35 @@ describe('an on_shadow option keeps every rule of on', () => {
     }
     for (const name of OPTION_SWITCH_SHADOW_NAMES)
       expect(OPTION_SWITCH_ON_SHADOW_NAMES, name).toContain(name);
+  });
+});
+
+describe('an on write needs an authority file the database read as "Evidence MET" (2026-12-01)', () => {
+  const set = newest('fn_ca_horse_option_switch_set');
+  const record = newest('fn_ca_horse_option_switch_record_authority');
+
+  it('the set function refuses on / on_shadow without a fresh check of the cited sha256, after the evidence rule and before any row; rollback to an earlier cited authority is exempt', () => {
+    const b = set.body;
+    const rule = b.search(
+      /IF p_state = ANY \(ARRAY\['on', 'on_shadow'\]\) AND NOT \('canary' = ANY \(v_states\)\) THEN/
+    );
+    expect(rule).toBeGreaterThan(b.indexOf('FROM public.ca_horse_option_switch_evidence e'));
+    expect(rule).toBeLessThan(b.search(/INSERT INTO/));
+    const tail = b.slice(rule);
+    expect(tail).toMatch(/FROM public\.ca_horse_option_switch_authority_check c/);
+    expect(tail).toMatch(/c\.checked_at >= v_at - interval '2 hours'/);
+    expect(tail).toMatch(
+      /FROM public\.ca_horse_style_switch_audit a[\s\S]*a\.new_state IN \('on', 'on_shadow'\)/
+    );
+    // the refusal names the fix
+    expect(tail).toMatch(/horse-option-switch\.mjs set[\s\S]*record_authority first/);
+  });
+
+  it('record_authority reads the status paragraph as parseAuthorityDocEvidence does and computes the sha256 itself', () => {
+    const b = record.body;
+    expect(record.file.endsWith(OPTION_SWITCH_AUTHORITY_CHECK_MIGRATION_SUFFIX)).toBe(true);
+    expect(b).toMatch(/encode\(sha256\(convert_to\(p_text, 'UTF8'\)\), 'hex'\)/);
+    expect(b.indexOf('Evidence NOT MET')).toBeLessThan(b.lastIndexOf('Evidence MET'));
+    expect(b).toMatch(/'docs\/horse-option-authority\.d\/' \|\| p_option \|\| '\.md'/);
   });
 });

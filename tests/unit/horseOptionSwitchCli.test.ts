@@ -10,6 +10,9 @@ import {
   buildPickupTelemetrySql,
   buildRegistryRefusalSql,
   buildSwitchNote,
+  buildRecordAuthoritySql,
+  liveGamesOf,
+  parseAuthorityDocEvidenceGames,
   buildSwitchSetSql,
   checkAuditSpacing,
   checkHardForbiddenOption,
@@ -1374,6 +1377,96 @@ describe('Horse Option Switch CLI — core guards & lib', () => {
         'SHADOW_WOULD_DISABLE_LIVE_ON_ROW'
       );
     });
+  });
+});
+
+describe('buildRecordAuthoritySql (20261201101524): the database reads the authority file itself', () => {
+  it('hands over the exact bytes of the option own file and nothing else', () => {
+    const bytes = Buffer.from("# x\n\nIt's **Evidence MET**.\n");
+    const sql = buildRecordAuthoritySql({
+      option: 'omahaAcesFoldReraisesWhenCommitted',
+      path: 'docs/horse-option-authority.d/omahaAcesFoldReraisesWhenCommitted.md',
+      bytes,
+      changedBy: 'PLO-OWNER lead-12',
+    });
+    expect(sql).toBe(
+      `SELECT public.fn_ca_horse_option_switch_record_authority('omahaAcesFoldReraisesWhenCommitted', 'docs/horse-option-authority.d/omahaAcesFoldReraisesWhenCommitted.md', convert_from(decode('${bytes.toString('base64')}', 'base64'), 'UTF8'), 'PLO-OWNER lead-12') AS result;`
+    );
+  });
+  it('refuses another path and an empty file', () => {
+    expect(() =>
+      buildRecordAuthoritySql({
+        option: 'omahaAcesFoldReraisesWhenCommitted',
+        path: 'docs/other.md',
+        bytes: Buffer.from('x'),
+        changedBy: 'a',
+      })
+    ).toThrow(
+      /authority file of omahaAcesFoldReraisesWhenCommitted is docs\/horse-option-authority.d/
+    );
+    expect(() =>
+      buildRecordAuthoritySql({
+        option: 'omahaAcesFoldReraisesWhenCommitted',
+        path: 'docs/horse-option-authority.d/omahaAcesFoldReraisesWhenCommitted.md',
+        bytes: Buffer.alloc(0),
+        changedBy: 'a',
+      })
+    ).toThrow(/empty or unreadable/);
+  });
+});
+
+describe('per-game evidence (2026-12-01): MET only for the games named, checked against the published scope', () => {
+  const doc = (status: string) =>
+    `# opt\n\n${status}\n\nEvidence MET in a later paragraph is not read.\n`;
+  it('reads a split status as the MET games less the NOT MET games', () => {
+    expect(
+      parseAuthorityDocEvidenceGames(
+        doc('**Evidence MET for PLO5; Evidence NOT MET for PLO4 (2026-11-27, lead-8 lane W8).**')
+      )
+    ).toEqual({ evidence: 'met', games: [5] });
+    expect(
+      parseAuthorityDocEvidenceGames(
+        doc('**Evidence MET for PLO5 (2026-11-28) and for PLO4 (re-graded).**')
+      )
+    ).toEqual({ evidence: 'met', games: null });
+    expect(
+      parseAuthorityDocEvidenceGames(doc('Evidence MET for PLO5 only (lane tenhand).'))
+    ).toEqual({
+      evidence: 'met',
+      games: [5],
+    });
+    expect(parseAuthorityDocEvidenceGames(doc('**Evidence NOT MET**: pending.'))).toEqual({
+      evidence: 'not_met',
+      games: null,
+    });
+    expect(parseAuthorityDocEvidenceGames(doc('**Evidence MET** (lead ruling).'))).toEqual({
+      evidence: 'met',
+      games: null,
+    });
+    expect(parseAuthorityDocEvidenceGames(doc('No claim here.'))).toEqual({
+      evidence: 'none',
+      games: null,
+    });
+  });
+  it('reads the published scope the way the database does', () => {
+    expect(
+      liveGamesOf('omahaFlopRaiseIsPriced', { 'horse.omahaGameScope.omahaFlopRaiseIsPriced': 5 })
+    ).toEqual({
+      key: 'horse.omahaGameScope.omahaFlopRaiseIsPriced',
+      games: [5],
+    });
+    expect(liveGamesOf('omahaFlopRaiseIsPriced', {}).games).toEqual([4, 5]);
+    expect(
+      liveGamesOf('vpipFloorLimpOnlyTenHandWindow', { 'horse.vpipFloorTenHandWindowGame.plo5': 1 })
+        .games
+    ).toEqual([5]);
+  });
+  it('the real omahaFlopRaiseIsPriced file reads MET for PLO5 only', () => {
+    const real = readFileSync(
+      resolve(__dirname, '../../docs/horse-option-authority.d/omahaFlopRaiseIsPriced.md'),
+      'utf8'
+    );
+    expect(parseAuthorityDocEvidenceGames(real)).toEqual({ evidence: 'met', games: [5] });
   });
 });
 

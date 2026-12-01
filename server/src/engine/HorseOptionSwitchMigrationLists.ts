@@ -77,6 +77,13 @@ export const OPTION_SWITCH_STYLE_BY_NAME_MIGRATION_SUFFIX =
  */
 export const OPTION_SWITCH_ON_SHADOW_RULES_MIGRATION_SUFFIX =
   '_the_horse_option_switch_on_shadow_keeps_every_rule_of_on.sql';
+/**
+ * The migration that makes an on / on_shadow write need an authority file the database itself read as "Evidence MET"
+ * (fn_ca_horse_option_switch_record_authority; 2026-12-01, PLO-OWNER lead-12 worker WIRING). It replaces the set
+ * function once more and keeps every rule of the on_shadow file.
+ */
+export const OPTION_SWITCH_AUTHORITY_CHECK_MIGRATION_SUFFIX =
+  '_the_horse_option_switch_on_needs_a_server_checked_authority.sql';
 /** The proof script that executes all of it on a throwaway PostgreSQL. */
 export const OPTION_SWITCH_PROOF_SCRIPT =
   'scripts/ci/test-horse-option-switch-evidence-postgres.sh';

@@ -187,6 +187,30 @@ export function buildSwitchSetSql({ option, targetState, changedBy, note }) {
   return `SELECT public.fn_ca_horse_option_switch_set(${sqlLiteral(safeOpt)}, ${sqlLiteral(safeState)}, ${sqlLiteral(safeActor)}, ${sqlLiteral(safeNote)}) AS result;`;
 }
 
+/**
+ * The authority check the database makes before an on / on_shadow write (20261201101524,
+ * fn_ca_horse_option_switch_record_authority): the WHOLE authority file is handed over as its exact bytes
+ * (base64, so no quoting can change one byte), the database computes its sha256 itself and refuses unless the
+ * status paragraph states "Evidence MET". The path must be the option's own file.
+ */
+export function authorityDocPathOf(option) {
+  return `docs/horse-option-authority.d/${assertSafeOptionName(option)}.md`;
+}
+export function buildRecordAuthoritySql({ option, path, bytes, changedBy }) {
+  const safeOpt = assertSafeOptionName(option);
+  const safeActor = assertSafeActor(changedBy);
+  const want = authorityDocPathOf(safeOpt);
+  const norm = String(path ?? '').replace(/^\.\//, '');
+  if (norm !== want) {
+    throw new Error(`the authority file of ${safeOpt} is ${want} (got ${String(path)})`);
+  }
+  if (!bytes || typeof bytes.length !== 'number' || bytes.length === 0) {
+    throw new Error(`the authority file ${want} is empty or unreadable`);
+  }
+  const b64 = Buffer.from(bytes).toString('base64');
+  return `SELECT public.fn_ca_horse_option_switch_record_authority(${sqlLiteral(safeOpt)}, ${sqlLiteral(want)}, convert_from(decode(${sqlLiteral(b64)}, 'base64'), 'UTF8'), ${sqlLiteral(safeActor)}) AS result;`;
+}
+
 export function buildReadbackSql(option) {
   const safeOpt = assertSafeOptionName(option);
   return `SELECT s.option, s.state, s.updated_by, s.updated_at, s.note, (SELECT max(a.id) FROM public.ca_horse_style_switch_audit a WHERE a.option = s.option) AS latest_audit_id FROM public.ca_horse_style_switch s WHERE s.option = ${sqlLiteral(safeOpt)};`;
@@ -1213,7 +1237,9 @@ export function evaluatePreflight(input) {
       failures.push({
         code: 'AUTHORITY_EVIDENCE_NOT_MET',
         reason:
-          authorityEvidence === 'not_met'
+          typeof authorityEvidence === 'string' && authorityEvidence.startsWith('scope_wider:')
+            ? `The authority file for "${option}" states "Evidence MET" for ${authorityEvidence.split(':')[2]} only, but the published runtime setting ${authorityEvidence.split(':')[1]} lets it act in ${authorityEvidence.split(':')[3]}: publish that scope first (scripts/runtime-settings-publish.ts), then switch`
+            : authorityEvidence === 'not_met'
             ? `The authority file for "${option}" states "Evidence NOT MET"; it cannot be switched ${targetState} until its status paragraph states "Evidence MET" (with a passing replay row)`
             : authorityEvidence === 'unreadable'
               ? `The authority file for "${option}" could not be read; state "${targetState}" needs a file whose status paragraph states "Evidence MET"`
@@ -1725,6 +1751,58 @@ export function parseAuthorityDocEvidence(text) {
   if (/\bEvidence MET\b/.test(status)) return 'met';
   return 'none';
 }
+
+/**
+ * The evidence claim PER GAME (lead-12 ruling 2026-12-01; the same reading as fn_ca_horse_option_switch_record_authority
+ * of 20261201101524). The games of a "... MET for <games>" or "... NOT MET for <games>" phrase are the PLO4 / PLO5
+ * named up to the next '.' or ';', markdown '*' and parentheses removed. A plain "Evidence NOT MET" is not met; a plain "Evidence
+ * MET" covers every game (games null); otherwise games = MET games less NOT MET games (null when both).
+ * Returns { evidence: 'met' | 'not_met' | 'none', games: null | number[] }.
+ */
+export function parseAuthorityDocEvidenceGames(text) {
+  const lines = String(text ?? '').split('\n');
+  let i = lines.findIndex((l) => l.startsWith('# '));
+  if (i < 0) return { evidence: 'none', games: null };
+  i++;
+  while (i < lines.length && /^\s*$/.test(lines[i])) i++;
+  const out = [];
+  while (i < lines.length && !/^\s*$/.test(lines[i]) && !lines[i].startsWith('#')) out.push(lines[i++]);
+  let plain = out.join(' ').replace(/\*/g, '');
+  for (let prev = null; prev !== plain; ) {
+    prev = plain;
+    plain = plain.replace(/\([^()]*\)/g, '');
+  }
+  const gamesOf = (re) => {
+    const g = new Set();
+    for (const m of plain.matchAll(re)) for (const x of m[1].matchAll(/PLO([45])/g)) g.add(Number(x[1]));
+    return g;
+  };
+  const met = gamesOf(/Evidence MET for ([^.;]*)/g);
+  const not = gamesOf(/Evidence NOT MET for ([^.;]*)/g);
+  if (/\bEvidence NOT MET\b(?! for PLO[45])/.test(plain)) return { evidence: 'not_met', games: null };
+  if (/\bEvidence MET\b(?! for PLO[45])/.test(plain) && not.size === 0) return { evidence: 'met', games: null };
+  if (met.size > 0) {
+    const games = [...met].filter((g) => !not.has(g)).sort();
+    if (games.length === 0) return { evidence: 'not_met', games: null };
+    return { evidence: 'met', games: games.length === 2 ? null : games };
+  }
+  return { evidence: 'none', games: null };
+}
+
+/** The games the published runtime settings let an option act in (the database's reading in 20261201101524). */
+export function liveGamesOf(option, settings) {
+  const s = settings ?? {};
+  if (option === 'vpipFloorLimpOnlyTenHandWindow') {
+    const g = [4, 5].filter((n) => String(s[`horse.vpipFloorTenHandWindowGame.plo${n}`]) === '1');
+    return { key: 'horse.vpipFloorTenHandWindowGame.plo4 / .plo5', games: g.length ? g : [4, 5] };
+  }
+  const key = `horse.omahaGameScope.${option}`;
+  const v = String(s[key] ?? '0');
+  return { key, games: v === '4' ? [4] : v === '5' ? [5] : [4, 5] };
+}
+
+export const ACTIVE_RUNTIME_SETTINGS_SQL =
+  'SELECT v.settings FROM public.ca_engine_runtime_settings_active a JOIN public.ca_engine_runtime_settings_versions v ON v.version = a.version LIMIT 1;';
 
 export function parseAuthorityDocState(text) {
   const m = /\*\*State:\s*([^*]+?)\s*\*\*/.exec(String(text ?? ''));

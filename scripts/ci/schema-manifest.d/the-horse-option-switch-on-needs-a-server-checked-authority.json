@@ -1,0 +1,18 @@
+{
+  "_owner": "PLO-OWNER lead-12 worker WIRING, migration 20261201101524_the_horse_option_switch_on_needs_a_server_checked_authority.sql: an on write needs an authority file the database itself read as Evidence MET (one new table, one new function; fn_ca_horse_option_switch_set replaced).",
+  "tables": ["ca_horse_option_switch_authority_check"],
+  "functions": ["fn_ca_horse_option_switch_record_authority"],
+  "_comment": "Names are declarations, not production installation evidence.",
+  "columns": {
+    "ca_horse_option_switch_authority_check": [
+      "id",
+      "option",
+      "evidence_path",
+      "evidence_sha256",
+      "status_paragraph",
+      "met_games",
+      "checked_by",
+      "checked_at"
+    ]
+  }
+}
