@@ -145,8 +145,11 @@ export default function MemberAssignAgent({
     setBusy(false);
     inFlight.current = false;
     void load();
+    // The live counter itself is bumped on cleanup: a read still in flight
+    // sees a newer version and stays quiet.
+    const counter = version;
     return () => {
-      ++version.current;
+      ++counter.current;
     };
   }, [load]);
 

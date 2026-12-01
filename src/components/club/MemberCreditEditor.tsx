@@ -87,8 +87,10 @@ export default function MemberCreditEditor({
           setError(safeErrorMessage(e, 'Credit Terms Could Not Be Loaded'));
       }
     })();
+    // The live counter itself is bumped on cleanup, retiring this read.
+    const counter = generation;
     return () => {
-      ++generation.current;
+      ++counter.current;
     };
   }, [clubId, userId, role, attempt]);
 

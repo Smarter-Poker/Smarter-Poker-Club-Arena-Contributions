@@ -190,6 +190,75 @@ const DOWNLINE_RENDER_CAP = 50;
    PAGE
    ═══════════════════════════════════════════════════════════════════════════════ */
 
+/* Pure: one member record as the wallet lane's row, and back. Module scope so
+   every callback that uses them depends on nothing (2026-12-01). */
+type WalletRow = {
+  user_id: string;
+  can_view_financials: boolean;
+  chip_balance: number | null;
+  player_wallet: number | null;
+  agent_wallet: number | null;
+  promo_wallet: number | null;
+};
+
+function toWalletRow(value: MemberDetail): WalletRow[] {
+  return value.identity?.user_id
+    ? [
+        {
+          user_id: value.identity.user_id,
+          can_view_financials: value.capabilities.can_view_financials,
+          chip_balance: value.wallets?.chip_balance ?? null,
+          player_wallet: value.wallets?.player_wallet ?? null,
+          agent_wallet: value.wallets?.agent_wallet ?? null,
+          promo_wallet: value.wallets?.promo_wallet ?? null,
+        },
+      ]
+    : [];
+}
+
+function applyWalletRow(value: MemberDetail, row?: WalletRow): MemberDetail {
+  if (!row || value.identity?.user_id !== row.user_id) return value;
+  return {
+    ...value,
+    capabilities: { ...value.capabilities, can_view_financials: row.can_view_financials },
+    // A financial denial withdraws the entire financial record, not only its wallet totals.
+    ...(!row.can_view_financials
+      ? {
+          stats: null,
+          activity_breakdown: undefined,
+          downline: null,
+          identity: value.identity
+            ? {
+                ...value.identity,
+                last_login: null,
+                upline_user_id: null,
+                upline_name: null,
+                upline_player_number: null,
+              }
+            : value.identity,
+        }
+      : {}),
+    wallets:
+      row.can_view_financials &&
+      row.chip_balance !== null &&
+      row.player_wallet !== null &&
+      row.agent_wallet !== null &&
+      row.promo_wallet !== null
+        ? {
+            chip_balance: row.chip_balance,
+            player_wallet: row.player_wallet,
+            agent_wallet: row.agent_wallet,
+            promo_wallet: row.promo_wallet,
+            // A live update keeps an exact twin only while its number is unchanged.
+            ...keptTwin(value, row, 'chip_balance'),
+            ...keptTwin(value, row, 'player_wallet'),
+            ...keptTwin(value, row, 'agent_wallet'),
+            ...keptTwin(value, row, 'promo_wallet'),
+          }
+        : null,
+  };
+}
+
 export default function MemberManagementPage() {
   const { clubId: routeClubId, userId: routeUserId } = useParams();
   const [searchParams] = useSearchParams();
@@ -259,74 +328,11 @@ export default function MemberManagementPage() {
   const [customTo, setCustomTo] = useState(initialRange.to);
   const [range, setRange] = useState<MemberRange>(initialRange);
 
-  type WalletRow = {
-    user_id: string;
-    can_view_financials: boolean;
-    chip_balance: number | null;
-    player_wallet: number | null;
-    agent_wallet: number | null;
-    promo_wallet: number | null;
-  };
   const walletScopeKey = `${clubId ?? ''}:${userId ?? ''}:${user?.id ?? ''}`;
   const detailOwnerRef = useRef<string | null>(null);
   const walletRowsRef = useRef<WalletRow[]>([]);
-  const toWalletRow = (value: MemberDetail): WalletRow[] =>
-    value.identity?.user_id
-      ? [
-          {
-            user_id: value.identity.user_id,
-            can_view_financials: value.capabilities.can_view_financials,
-            chip_balance: value.wallets?.chip_balance ?? null,
-            player_wallet: value.wallets?.player_wallet ?? null,
-            agent_wallet: value.wallets?.agent_wallet ?? null,
-            promo_wallet: value.wallets?.promo_wallet ?? null,
-          },
-        ]
-      : [];
   walletRowsRef.current =
     detail && detailOwnerRef.current === walletScopeKey ? toWalletRow(detail) : [];
-  const applyWalletRow = (value: MemberDetail, row?: WalletRow): MemberDetail => {
-    if (!row || value.identity?.user_id !== row.user_id) return value;
-    return {
-      ...value,
-      capabilities: { ...value.capabilities, can_view_financials: row.can_view_financials },
-      // A financial denial withdraws the entire financial record, not only its wallet totals.
-      ...(!row.can_view_financials
-        ? {
-            stats: null,
-            activity_breakdown: undefined,
-            downline: null,
-            identity: value.identity
-              ? {
-                  ...value.identity,
-                  last_login: null,
-                  upline_user_id: null,
-                  upline_name: null,
-                  upline_player_number: null,
-                }
-              : value.identity,
-          }
-        : {}),
-      wallets:
-        row.can_view_financials &&
-        row.chip_balance !== null &&
-        row.player_wallet !== null &&
-        row.agent_wallet !== null &&
-        row.promo_wallet !== null
-          ? {
-              chip_balance: row.chip_balance,
-              player_wallet: row.player_wallet,
-              agent_wallet: row.agent_wallet,
-              promo_wallet: row.promo_wallet,
-              // A live update keeps an exact twin only while its number is unchanged.
-              ...keptTwin(value, row, 'chip_balance'),
-              ...keptTwin(value, row, 'player_wallet'),
-              ...keptTwin(value, row, 'agent_wallet'),
-              ...keptTwin(value, row, 'promo_wallet'),
-            }
-          : null,
-    };
-  };
   const accessDenialRef = useRef<{ key: string; revision: number; detail: MemberDetail | null }>({
     key: walletScopeKey,
     revision: 0,
@@ -363,27 +369,35 @@ export default function MemberManagementPage() {
         }
       : value.identity,
   });
-  const withdrawRecordAccess = (denied: MemberDetail | null) => {
-    if (!isMountedRef.current || accessDenialRef.current.key !== walletScopeKey) return;
-    accessDenialRef.current = {
-      key: walletScopeKey,
-      revision: accessDenialRef.current.revision + 1,
-      detail: denied,
-    };
-    if (!denied || !denied.identity?.user_id) {
-      // An authoritative access withdrawal cancels the obsolete read owner.
-      detailAbortRef.current?.abort();
-      detailOwnerRef.current = null;
-      walletRowsRef.current = [];
-      setDetail(null);
-      setDownline([]);
-      setNotFound(true);
-      setLoadError(false);
-      setLoading(false);
-    } else {
-      setDetail((current) => (current ? applyAccessDenial(current, denied) : current));
-    }
-  };
+  // Keyed on the wallet scope: its callers re-run exactly when that changes.
+  const withdrawRecordAccess = useCallback(
+    (denied: MemberDetail | null) => {
+      if (!isMountedRef.current || accessDenialRef.current.key !== walletScopeKey) return;
+      accessDenialRef.current = {
+        key: walletScopeKey,
+        revision: accessDenialRef.current.revision + 1,
+        detail: denied,
+      };
+      if (!denied || !denied.identity?.user_id) {
+        // An authoritative access withdrawal cancels the obsolete read owner.
+        detailAbortRef.current?.abort();
+        detailOwnerRef.current = null;
+        walletRowsRef.current = [];
+        setDetail(null);
+        setDownline([]);
+        setNotFound(true);
+        setLoadError(false);
+        setLoading(false);
+      } else {
+        setDetail((current) => (current ? applyAccessDenial(current, denied) : current));
+      }
+    },
+    [isMountedRef, walletScopeKey]
+  );
+  // The record's read and authority lanes call the current one through this
+  // ref, so their own dependencies stay exactly what they were (2026-12-01).
+  const withdrawRecordAccessRef = useRef(withdrawRecordAccess);
+  withdrawRecordAccessRef.current = withdrawRecordAccess;
   const walletUpdates = useRosterWalletUpdates(
     walletScopeKey,
     resolvedClubId,
@@ -692,7 +706,7 @@ export default function MemberManagementPage() {
       } catch (error) {
         if (live()) {
           if (error instanceof MemberAccessDeniedError) {
-            withdrawRecordAccess(null);
+            withdrawRecordAccessRef.current(null);
             return;
           }
           reportError(error, 'MemberManagementPage.loadDetail');
@@ -789,7 +803,7 @@ export default function MemberManagementPage() {
             // Record the denial epoch so an older explicit range read cannot
             // restore permission. A check only ever narrows what is shown.
             const current = currentDetailRef.current ?? accessDenialRef.current.detail ?? authority;
-            withdrawRecordAccess({
+            withdrawRecordAccessRef.current({
               ...authority,
               capabilities: {
                 ...authority.capabilities,
@@ -837,7 +851,7 @@ export default function MemberManagementPage() {
           }
         } catch (error) {
           if (!live()) return;
-          if (error instanceof MemberAccessDeniedError) withdrawRecordAccess(null);
+          if (error instanceof MemberAccessDeniedError) withdrawRecordAccessRef.current(null);
           else {
             // Unknown is not a denial: the verified record and role stay,
             // marked as the previous successful read.

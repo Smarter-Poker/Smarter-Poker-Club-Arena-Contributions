@@ -337,7 +337,8 @@ export default function PlayerStatisticsPage() {
         }
       }
     },
-    [clubId, userId, user?.id, isMountedRef, toast, scopeKey, automaticRefresh]
+    // scopeKey carries the viewer: a separate user?.id was redundant.
+    [clubId, userId, isMountedRef, toast, scopeKey, automaticRefresh]
   );
 
   useEffect(() => {

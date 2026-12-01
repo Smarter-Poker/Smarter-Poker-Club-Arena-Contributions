@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { clearClubPrivateReadCaches } from '../lib/clubPrivateReadCaches';
 import { ownProfile } from '../lib/ownProfile';
 import { readSettingsPageCache, writeSettingsPageCache } from '../lib/settingsPageCache';
@@ -42,23 +42,26 @@ export function ProfileAccountSync() {
      PostgresSyncHooks), and ClubPrivateDataBoundary restarts a page only
      when that verified answer changes. Pinned by
      tests/a-scope-change-below-you-never-restarts-player-management.law.test.tsx. */
-  const announceScope = (clubId?: string) => {
-    if (!userId || useUserStore.getState().user?.id !== userId) return;
-    clearClubPrivateReadCaches(userId, clubId);
-    masterBus.emit(
-      'GAME_MANAGEMENT_ACCESS_CHANGED',
-      clubId
-        ? {
-            userId,
-            clubId,
-            scope: 'club' as const,
-            scopeId: clubId,
-            recheck: true as const,
-            members: true as const,
-          }
-        : { userId, recheck: true as const }
-    );
-  };
+  const announceScope = useCallback(
+    (clubId?: string) => {
+      if (!userId || useUserStore.getState().user?.id !== userId) return;
+      clearClubPrivateReadCaches(userId, clubId);
+      masterBus.emit(
+        'GAME_MANAGEMENT_ACCESS_CHANGED',
+        clubId
+          ? {
+              userId,
+              clubId,
+              scope: 'club' as const,
+              scopeId: clubId,
+              recheck: true as const,
+              members: true as const,
+            }
+          : { userId, recheck: true as const }
+      );
+    },
+    [userId]
+  );
 
   useEffect(() => {
     const media =
@@ -248,7 +251,7 @@ export function ProfileAccountSync() {
       window.removeEventListener('online', visible);
       if (refreshRef.current === refresh) refreshRef.current = () => {};
     };
-  }, [userId]);
+  }, [announceScope, userId]);
 
   useMasterBusBroadcastChannel({
     channelName: userId ? `profile-account:${userId}` : null,
