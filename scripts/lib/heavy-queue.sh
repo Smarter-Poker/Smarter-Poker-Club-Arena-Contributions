@@ -249,9 +249,12 @@ hq_lock() {
         rmdir "$q/mutex" 2>/dev/null
         continue
       fi
-    else
+    elif ! [ -d "$q" ] || ! [ -w "$q" ]; then
       return 1
     fi
+    # No mutex now, in a usable queue: its holder released it between our
+    # mkdir and this look (2026-11-29). Try again; reading that as a broken
+    # queue made the job run unqueued, beside the one it was waiting for.
     tries=$((tries + 1))
     [ "$tries" -gt 300 ] && return 1
     sleep 0.1

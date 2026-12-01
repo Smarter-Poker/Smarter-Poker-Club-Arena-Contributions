@@ -240,6 +240,21 @@ it('a wallet channel reconnect waits for the 180-second floor instead of reading
   expect(f.page).toHaveBeenCalledTimes(reads + 1);
 });
 
+it('a wallet signal reads one day, never the all-history totals, to learn one balance', async () => {
+  render(tree());
+  await ready();
+  act(() => signal());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(f.detail).toHaveBeenCalled();
+  const range = f.detail.mock.calls[0][2] as { from: string | null; to: string | null };
+  // RANGE_OVERALL is { from: null, to: null }: every signal used to compute
+  // the member's lifetime totals only to read the wallet.
+  expect(range?.from).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(range?.to).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+});
+
 it('updates an authorized player wallet absolutely without starting another directory read', async () => {
   render(tree());
   await ready();

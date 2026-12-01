@@ -1321,7 +1321,10 @@ it('keeps real wallet broadcasts in the wallet-only read lane', async () => {
   expect(screen.queryByText('999')).not.toBeInTheDocument();
   expect(state.getDownline).toHaveBeenCalledTimes(downlineReads);
   expect(state.rpc).toHaveBeenCalledTimes(cardReads);
-  expect(state.getMemberDetail.mock.calls.at(-1)?.[2]).toBeUndefined();
+  // A wallet signal reads one Chicago day: wallets are current balances that
+  // ignore the range, and an omitted range meant the all-history totals
+  // (2026-11-29). It is never the record's own range nor the overall read.
+  expect(state.getMemberDetail.mock.calls.at(-1)?.[2]).toEqual(lastDaysRange(1));
 });
 
 it('withdraws financial data when a lifecycle catchup denies access', async () => {

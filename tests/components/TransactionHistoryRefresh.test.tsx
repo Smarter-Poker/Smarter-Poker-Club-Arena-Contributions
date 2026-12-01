@@ -234,3 +234,161 @@ it.each(['diamond-arena', '002c2d27-9584-4e52-835a-bb2be148fc81'])(
     expect(screen.getByText('Own Diamond History')).toBeInTheDocument();
   }
 );
+
+const ledgerAt = (hour: number) => `2026-10-06T${String(hour).padStart(2, '0')}:00:00.000000+00:00`;
+function ledgerPage(legs: ReturnType<typeof leg>[], next: { id: string; hour: number } | null) {
+  return {
+    ...statement(legs),
+    has_more: next !== null,
+    next_before: next ? ledgerAt(next.hour) : null,
+    next_cursor: next
+      ? {
+          at: ledgerAt(next.hour),
+          id: next.id,
+          direction: 'in',
+          account: ACCOUNT,
+          club_filter: null,
+        }
+      : null,
+  };
+}
+const ledgerLeg = (id: string, hour: number, category: string) =>
+  leg({ id, at: ledgerAt(hour), category });
+
+it('a wallet change adds the newest movements on top and keeps every page Load More brought', async () => {
+  const at = (hour: number) => `2026-10-06T${String(hour).padStart(2, '0')}:00:00.000000+00:00`;
+  const cursorAt = (id: string, hour: number) => ({
+    at: at(hour),
+    id,
+    direction: 'in',
+    account: ACCOUNT,
+    club_filter: null,
+  });
+  const page = (legs: ReturnType<typeof leg>[], next: { id: string; hour: number } | null) => ({
+    ...statement(legs),
+    has_more: next !== null,
+    next_before: next ? at(next.hour) : null,
+    next_cursor: next ? cursorAt(next.id, next.hour) : null,
+  });
+  let headReads = 0;
+  backend.rpc.mockImplementation((_name: string, args: { p_cursor: unknown }) => {
+    if (args.p_cursor === null) {
+      headReads += 1;
+      return Promise.resolve({
+        data:
+          headReads === 1
+            ? page(
+                [
+                  leg({ id: 'l4', at: at(12), category: 'alpha_one' }),
+                  leg({ id: 'l3', at: at(11), category: 'beta_two' }),
+                ],
+                { id: 'l3', hour: 11 }
+              )
+            : page(
+                [
+                  leg({ id: 'l5', at: at(13), category: 'delta_four' }),
+                  leg({ id: 'l4', at: at(12), category: 'alpha_one' }),
+                ],
+                { id: 'l4', hour: 12 }
+              ),
+        error: null,
+      });
+    }
+    return Promise.resolve({
+      data: page([leg({ id: 'l2', at: at(10), category: 'gamma_three' })], null),
+      error: null,
+    });
+  });
+  render(<TransactionHistoryPage />);
+  await screen.findByText('Alpha One');
+  await act(async () => {
+    screen.getByRole('button', { name: 'Load Earlier Movements' }).click();
+  });
+  await screen.findByText('Gamma Three');
+  // A buy-in elsewhere moves the wallet.
+  await act(async () => backend.bus.get('BALANCE_UPDATED')?.());
+  expect(await screen.findByText('Delta Four')).toBeInTheDocument();
+  // Every page already loaded is still on screen: nothing was reset to page 1.
+  for (const label of ['Alpha One', 'Beta Two', 'Gamma Three']) {
+    expect(screen.getByText(label)).toBeInTheDocument();
+  }
+  expect(headReads).toBe(2);
+  expect(backend.rpc).toHaveBeenCalledTimes(3);
+});
+
+it('a Load More tapped while the fresh read is on its way keeps both answers', async () => {
+  let headReads = 0;
+  let releaseHead: (() => void) | null = null;
+  backend.rpc.mockImplementation((_name: string, args: { p_cursor: unknown }) => {
+    if (args.p_cursor === null) {
+      headReads += 1;
+      if (headReads === 1) {
+        return Promise.resolve({
+          data: ledgerPage([ledgerLeg('l4', 12, 'alpha_one'), ledgerLeg('l3', 11, 'beta_two')], {
+            id: 'l3',
+            hour: 11,
+          }),
+          error: null,
+        });
+      }
+      return new Promise((resolve) => {
+        releaseHead = () =>
+          resolve({
+            data: ledgerPage(
+              [ledgerLeg('l5', 13, 'delta_four'), ledgerLeg('l4', 12, 'alpha_one')],
+              { id: 'l4', hour: 12 }
+            ),
+            error: null,
+          });
+      });
+    }
+    return Promise.resolve({
+      data: ledgerPage([ledgerLeg('l2', 10, 'gamma_three')], null),
+      error: null,
+    });
+  });
+  render(<TransactionHistoryPage />);
+  await screen.findByText('Alpha One');
+  // The wallet moves; its fresh read is slow.
+  await act(async () => backend.bus.get('BALANCE_UPDATED')?.());
+  // The player taps Load More before it lands.
+  await act(async () => {
+    screen.getByRole('button', { name: 'Load Earlier Movements' }).click();
+  });
+  await screen.findByText('Gamma Three');
+  await act(async () => releaseHead?.());
+  expect(await screen.findByText('Delta Four')).toBeInTheDocument();
+  for (const label of ['Alpha One', 'Beta Two', 'Gamma Three']) {
+    expect(screen.getByText(label)).toBeInTheDocument();
+  }
+  // Each movement appears exactly once.
+  expect(screen.getAllByText('Alpha One')).toHaveLength(1);
+});
+
+it('more new movements than one page reads the statement again from the top', async () => {
+  let headReads = 0;
+  backend.rpc.mockImplementation((_name: string, args: { p_cursor: unknown }) => {
+    if (args.p_cursor !== null) {
+      return Promise.resolve({ data: ledgerPage([], null), error: null });
+    }
+    headReads += 1;
+    // First read: two old legs. Second: a full page of new ones that never
+    // reaches what is on screen. Third: the read from the top.
+    const data =
+      headReads === 1
+        ? ledgerPage([ledgerLeg('l2', 2, 'alpha_one'), ledgerLeg('l1', 1, 'beta_two')], null)
+        : ledgerPage([ledgerLeg('n9', 20, 'delta_four'), ledgerLeg('n8', 19, 'epsilon_five')], {
+            id: 'n8',
+            hour: 19,
+          });
+    return Promise.resolve({ data, error: null });
+  });
+  render(<TransactionHistoryPage />);
+  await screen.findByText('Alpha One');
+  await act(async () => backend.bus.get('BALANCE_UPDATED')?.());
+  expect(await screen.findByText('Delta Four')).toBeInTheDocument();
+  // No gap is papered over: the old rows are not stitched under a page that
+  // does not reach them; the statement restarts from the newest leg.
+  await waitFor(() => expect(screen.queryByText('Alpha One')).not.toBeInTheDocument());
+  expect(headReads).toBe(3);
+});

@@ -48,8 +48,8 @@ export const TRANSACTION_PAGE_SIZE = 100;
 
 export default function TransactionHistoryPage() {
   usePageTitle('Transactions');
-  // A fresh read is a remount of the statement: it re-asks the RPC from the
-  // newest leg, exactly as the old page reset to its first page.
+  // A wallet change re-reads the statement's newest movements in place
+  // (ChipStatement refreshKey): Load More pages and the scroll stay.
   const [generation, setGeneration] = useState(0);
   const location = useLocation();
   // This selects a self-only reader, never an identity or a wallet entitlement.
@@ -114,7 +114,7 @@ export default function TransactionHistoryPage() {
           <>
             <RakebackWeekSoFar key={`week-${generation}`} />
             <ChipStatement
-              key={generation}
+              refreshKey={generation}
               scope="player"
               pageSize={TRANSACTION_PAGE_SIZE}
               title="Your Chip Statement"

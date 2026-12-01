@@ -5,6 +5,7 @@ import ClubRosterService, {
   type RosterMember,
 } from '../services/ClubRosterService';
 import { reportError } from '../utils/errorReporter';
+import { lastDaysRange } from '../lib/clubDataDay';
 
 type WalletRow = Pick<
   RosterMember,
@@ -90,10 +91,14 @@ export function useRosterWalletUpdates<T extends WalletRow>(
           do {
             request.queued = false;
             const revision = scope.revision;
+            // Wallets and capabilities do not depend on the range, so one
+            // Chicago day is asked for. An omitted range meant RANGE_OVERALL:
+            // every wallet signal computed the member's all-history totals
+            // only to read one balance (2026-11-29 sweep).
             const detail = await ClubRosterService.getMemberDetail(
               clubId,
               id,
-              undefined,
+              lastDaysRange(1),
               request.controller.signal
             );
             if (!current() || request.controller.signal.aborted) return;

@@ -644,6 +644,15 @@ interface Props {
    *  wallet and the Financials page keep the painted console. Frame only:
    *  every figure, format and hook is the same either way. */
   arena?: boolean;
+  /**
+   * A changed value re-reads the newest movements IN PLACE: new legs join the
+   * top, every page Load More already brought stays, and the balance and audit
+   * take the fresh answer. Remounting with a new key did the same read but
+   * dropped every loaded page and the scroll (2026-11-29). If the fresh page
+   * does not meet what is on screen (more new legs than one page), the
+   * statement is read again from the top so no movement is ever skipped.
+   */
+  refreshKey?: number;
 }
 
 interface BoundProps extends Props {
@@ -659,6 +668,7 @@ function ChipStatementRows({
   actorId,
   viewKey,
   arena = false,
+  refreshKey,
 }: BoundProps) {
   const SpadeConsole = (arena ? ClubPageSection : PaintedConsole) as typeof ClubPageSection;
   const [statement, setStatement] = useState<Statement | null>(null);
@@ -693,8 +703,14 @@ function ChipStatementRows({
     [scope, clubId, pageSize, actorId]
   );
 
+  const firstReadSequence = useRef(0);
+  const firstReadSince = useCallback(
+    (sequenceAtStart: number) => firstReadSequence.current > sequenceAtStart,
+    []
+  );
   const loadFirst = useCallback(async () => {
     const request = ++requestSequence.current;
+    firstReadSequence.current = request;
     const current = () => requestSequence.current === request && isScopeCurrent();
     loadingMoreRef.current = false;
     setLoading(true);
@@ -757,10 +773,86 @@ function ChipStatementRows({
     }
   }, [statement, legs, load, isScopeCurrent]);
 
+  const statementRef = useRef<Statement | null>(null);
+  statementRef.current = statement;
+  const legsRef = useRef<StatementLeg[]>([]);
+  legsRef.current = legs;
+  const headRefreshOwedRef = useRef(false);
+  // Its own counter: a Load More started while a head read is on its way must
+  // not discard it, and a newer head read supersedes an older one. A full read
+  // from the top (loadFirst, scope change) still wins over both.
+  const headSequence = useRef(0);
+  const refreshHead = useCallback(async () => {
+    // A Load More in flight owns the cursor; the head read follows it.
+    if (loadingMoreRef.current) {
+      headRefreshOwedRef.current = true;
+      return;
+    }
+    if (!statementRef.current) {
+      // Nothing verified on screen (first read, or it failed): read it whole.
+      void loadFirst();
+      return;
+    }
+    const firstRead = requestSequence.current;
+    const request = ++headSequence.current;
+    const current = () =>
+      headSequence.current === request && !firstReadSince(firstRead) && isScopeCurrent();
+    const shown = legsRef.current;
+    try {
+      const s = await load(null);
+      if (!current()) return;
+      const identity = (leg: StatementLeg) => `${leg.id}:${leg.direction}`;
+      const freshLegs = s.legs || [];
+      if (shown.length > 0) {
+        const known = new Set(shown.map(identity));
+        if (!freshLegs.some((leg) => known.has(identity(leg)))) {
+          // More new legs than one page, or the journal no longer meets what
+          // is on screen: read from the top rather than leave a gap.
+          void loadFirst();
+          return;
+        }
+        setLegs((prev) => {
+          const onScreen = new Set(prev.map(identity));
+          const fresh = freshLegs.filter((leg) => !onScreen.has(identity(leg)));
+          if (fresh.length === 0) return prev;
+          return [...fresh, ...prev].sort((a, b) => (rowsAreOrdered(a, b) ? -1 : 1));
+        });
+        setStatement((prev) =>
+          prev
+            ? { ...s, legs: prev.legs, has_more: prev.has_more, next_cursor: prev.next_cursor }
+            : s
+        );
+      } else {
+        // An empty statement takes the fresh page whole, without a loading flash.
+        setStatement(s);
+        setLegs(freshLegs);
+      }
+    } catch (e) {
+      if (!current()) return;
+      // The statement on screen stays: it is the last verified read.
+      reportError(e, 'ChipStatement.refreshHead');
+    }
+  }, [load, loadFirst, isScopeCurrent, firstReadSince]);
+
+  useEffect(() => {
+    if (!loadingMore && headRefreshOwedRef.current) {
+      headRefreshOwedRef.current = false;
+      void refreshHead();
+    }
+  }, [loadingMore, refreshHead]);
+
+  const firstRefreshKeyRef = useRef(refreshKey);
+  useEffect(() => {
+    if (refreshKey === undefined || refreshKey === firstRefreshKeyRef.current) return;
+    firstRefreshKeyRef.current = refreshKey;
+    void refreshHead();
+  }, [refreshKey, refreshHead]);
+
   useEffect(() => {
     const sequence = requestSequence;
     if (scope === 'club_treasury' && !clubId) {
       ++requestSequence.current;
+      ++headSequence.current;
       setLoading(false);
       setStatement(null);
       setLegs([]);
@@ -769,8 +861,10 @@ function ChipStatementRows({
       return;
     }
     void loadFirst();
+    const heads = headSequence;
     return () => {
       ++sequence.current;
+      ++heads.current;
       loadingMoreRef.current = false;
     };
   }, [loadFirst, scope, clubId]);
@@ -1024,6 +1118,7 @@ export default function ChipStatement({
   pageSize = 50,
   title,
   arena = false,
+  refreshKey,
 }: Props) {
   const SpadeConsole = (arena ? ClubPageSection : PaintedConsole) as typeof ClubPageSection;
   const { user, isHydrating } = useAuthUser();
@@ -1085,6 +1180,7 @@ export default function ChipStatement({
       actorId={user.id}
       viewKey={viewIdentity}
       arena={arena}
+      refreshKey={refreshKey}
     />
   );
 }
