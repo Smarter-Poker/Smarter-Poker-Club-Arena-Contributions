@@ -1073,6 +1073,10 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
 
       bustStage: {
         if (this.eliminationSweepCursor.nextStage > 1) break bustStage;
+        // A table parked for a balance move is served before this stage's
+        // reads, not after the whole sweep (see serveParkedBoundaryBalanceWithinSweep).
+        await this.serveParkedBoundaryBalanceWithinSweep();
+        if (sweepStopped()) return;
         const bustObservation = { firstNewBustAt: null as number | null };
         this.bustObservationInFlight = bustObservation;
         // Both the zero-field guard and knockout ordering need the complete
@@ -1804,6 +1808,14 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
           try {
             for (let i = 0; i < bustedOrdered.length; i++) {
               if (!this.running || signal.aborted) return;
+              // A source that parked while the previous bust was recorded is
+              // moved now. On a 60-table field this batch is up to 20 busts at
+              // ~1.4 s each, and the parked table used to sit through all of
+              // them (incident 5dce66d5, 2026-12-01).
+              if (i > 0) {
+                await this.serveParkedBoundaryBalanceWithinSweep();
+                if (sweepStopped()) return;
+              }
 
               // Place 1 belongs to the winner and is never handed out here.
               let place = nextPosition;
@@ -2009,6 +2021,8 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
 
       finishStage: {
         if (this.eliminationSweepCursor.nextStage > FINISH_STAGE) break finishStage;
+        await this.serveParkedBoundaryBalanceWithinSweep();
+        if (sweepStopped()) return;
         this.noteEliminationSweepStep('checkSatelliteQualifierCompletion');
         const satelliteFinish = await this.checkSatelliteQualifierCompletion();
         if (sweepStopped() || satelliteFinish === 'complete') return;
@@ -2298,6 +2312,8 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
 
       finalDealStage: {
         if (this.eliminationSweepCursor.nextStage > 3) break finalDealStage;
+        await this.serveParkedBoundaryBalanceWithinSweep();
+        if (sweepStopped()) return;
         // FINAL TABLE DEAL (2026-08-22 parity): while the field is down to one
         // table and the feature is on, an explicit review parks the dealer.
         // Consent then refers to the stable post-hand proposal; the shared
@@ -2310,6 +2326,8 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
 
       addOnStage: {
         if (this.eliminationSweepCursor.nextStage > 4) break addOnStage;
+        await this.serveParkedBoundaryBalanceWithinSweep();
+        if (sweepStopped()) return;
         // ADD-ONS MUST ALWAYS LAND 2026-08-20. Dan: an add-on must always
         // award its chips to the stack when purchased.
         //
@@ -8065,6 +8083,15 @@ export abstract class TournamentManagerEliminations extends TournamentManagerBas
   protected shouldYieldSweepForParkedBoundaryBalance(): boolean {
     return false;
   }
+
+  /**
+   * Make the gap-balance move of every fenced source already parked at its
+   * hand boundary, from inside the sweep that holds the manager. Called at
+   * the top of every stage before balanceStage and between two busts of one
+   * recorded batch. TournamentManager implements it; a manager with no
+   * balancer has nothing parked.
+   */
+  protected async serveParkedBoundaryBalanceWithinSweep(): Promise<void> {}
 
   protected abstract checkTableBalance(): Promise<TournamentBalanceProgress | void>;
   protected abstract processSatelliteAwards(

@@ -4872,6 +4872,52 @@ export class TournamentManager extends TournamentManagerEliminations {
     );
   }
 
+  /**
+   * ═══════════════════════════════════════════════════════════════════════
+   *  A PARKED SOURCE IS MOVED BY THE SWEEP THAT HOLDS THE MANAGER
+   *  (2026-12-01, incident 5dce66d5: fn_ca_hand_gap_watch)
+   * ═══════════════════════════════════════════════════════════════════════
+   *
+   * A fenced source parks at its hand boundary and asks for its move
+   * (claimGapBalanceAtBoundary -> drainBoundaryBalance). The drain never runs
+   * beside a sweep, so while one holds the manager the parked table waited
+   * for that sweep to reach the end of balanceStage before anything moved.
+   * On a big field a sweep is nearly always in flight and long: Midday Free
+   * Buy 0e8805aa (60 tables, a bust about every second) ran sweeps of 5 s and
+   * more, and its bust stage records up to 20 busts at ~1.4 s each. Measured
+   * 19:05-19:45 UTC: 59 of 70 parked sources waited over 1 s for their move,
+   * a mean 4.3 s of it before the move was even planned, up to 12.3 s
+   * (83a0e3ad parked at 19:31:13.75 while 13 busts were recorded, moved at
+   * 19:31:26.8); after_seat_move_unintended_p95_ms reached 10,203 ms while
+   * every other tournament hand stayed at 4-16 ms.
+   *
+   * The sweep already owns the manager, so it is the one place a parked
+   * source can be moved at once without a second planner. At the top of
+   * every stage before balanceStage, and between two busts of one batch, the
+   * sweep makes exactly the move the drain would have made
+   * (balanceParkedGapSources: same board, same planner, same atomic door).
+   * Only already-parked fenced sources are served; a sweep with none pays
+   * one Set walk. The work budget keeps its vote outside the bust batch: an
+   * expired budget leaves the source parked and the sweep yields at its next
+   * stage boundary, where the drain serves it as before.
+   */
+  protected override async serveParkedBoundaryBalanceWithinSweep(): Promise<void> {
+    if (!this.isProcessingEliminations || this.boundaryBalanceInFlight || !this.running) return;
+    if (isMaintenanceFrozen() || !this.hasParkedGapBalanceSource()) return;
+    if (!this.eliminationMutationAllowed()) return;
+    try {
+      await this.balanceParkedGapSources();
+    } catch (error) {
+      reportError(error, 'Tournament.boundary_balance_failed', {
+        tournamentId: this.tournamentId,
+        withinSweep: true,
+      });
+      this.requestUrgentEliminationSweepAfter(TournamentManagerBase.BALANCE_REDRIVE_MS);
+    }
+    // Served: the drain owed when this sweep settles has nothing left to do.
+    if (!this.hasParkedGapBalanceSource()) this.boundaryBalanceRequested = false;
+  }
+
   private gapBalanceSourcePreferences(
     tables: BalancerTable[],
     knownParked?: ReadonlyMap<string, ServerTableEngine>

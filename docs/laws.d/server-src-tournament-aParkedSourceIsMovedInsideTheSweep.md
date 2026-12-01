@@ -1,0 +1,3 @@
+# server/src/tournament/aParkedSourceIsMovedInsideTheSweep.law.test.ts
+
+A fenced gap-balance source that parks at its hand boundary while an elimination sweep holds the manager is moved by that sweep at its next yield point (the top of every stage before balanceStage, and between two busts of one recorded batch) through the same boundary balance the drain runs, never after the whole sweep; with nothing parked the sweep reads nothing; an expired work budget leaves the source parked for the drain instead of releasing it unbalanced; and a failed in-sweep move is reported and redriven without ending the sweep (incident 5dce66d5, 2026-12-01).
