@@ -20,6 +20,7 @@
 
 import { lazy, ComponentType } from 'react';
 import { STORAGE_KEYS } from '../lib/storage';
+import { runningBuildId } from '../lib/buildIdentity';
 
 /**
  * THE RELOAD GUARD IS KEYED BY BUILD (2026-10-23, client_crash_log 3015: an
@@ -32,15 +33,7 @@ import { STORAGE_KEYS } from '../lib/storage';
  * starts that build's own budget, while a build whose chunks genuinely cannot
  * load still stops after one reload instead of looping.
  */
-const BUILD_ID: string = (() => {
-  try {
-    const env = (import.meta as { env?: Record<string, string | undefined> }).env;
-    const version = env?.VITE_APP_VERSION;
-    return typeof version === 'string' && version.trim() !== '' ? version.trim() : 'dev';
-  } catch {
-    return 'dev';
-  }
-})();
+const BUILD_ID: string = runningBuildId();
 const RELOAD_KEY = `${STORAGE_KEYS.CHUNK_RELOAD}:${BUILD_ID}`;
 const MAX_RELOADS = 1; // One guarded hard reload per build
 let recoveryStarted = false;
@@ -133,29 +126,34 @@ const BUILD_INFO_URL: string = (() => {
  */
 export type LiveBuild = 'this' | 'other' | 'unknown';
 
-export async function readLiveBuild(): Promise<LiveBuild> {
-  if (typeof fetch !== 'function') return 'unknown';
+/**
+ * The SHA production serves (build-info.json `ca_sha`), or null when that
+ * cannot be read (offline, refused, timed out, malformed, cancelled). This is
+ * the ONE reader of the served build: readLiveBuild below and the New Version
+ * Available banner both use it.
+ */
+export async function readServedBuildId(): Promise<string | null> {
+  if (typeof fetch !== 'function') return null;
   const controller = typeof AbortController === 'function' ? new AbortController() : undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<LiveBuild>((resolve) => {
+  const deadline = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
       controller?.abort();
-      resolve('unknown');
+      resolve(null);
     }, LIVE_BUILD_READ_TIMEOUT_MS);
   });
-  const read = (async (): Promise<LiveBuild> => {
+  const read = (async (): Promise<string | null> => {
     try {
       const response = await fetch(BUILD_INFO_URL, {
         cache: 'no-store',
         signal: controller?.signal,
       });
-      if (!response.ok) return 'unknown';
+      if (!response.ok) return null;
       const info = (await response.json()) as { ca_sha?: unknown } | null;
-      if (typeof info?.ca_sha !== 'string' || info.ca_sha.trim() === '') return 'unknown';
-      // A local build reports 'dev', which never equals a published ca_sha.
-      return info.ca_sha.trim() === BUILD_ID ? 'this' : 'other';
+      if (typeof info?.ca_sha !== 'string' || info.ca_sha.trim() === '') return null;
+      return info.ca_sha.trim();
     } catch {
-      return 'unknown';
+      return null;
     }
   })();
   try {
@@ -163,6 +161,13 @@ export async function readLiveBuild(): Promise<LiveBuild> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function readLiveBuild(): Promise<LiveBuild> {
+  const served = await readServedBuildId();
+  if (served === null) return 'unknown';
+  // A local build reports 'dev', which never equals a published ca_sha.
+  return served === BUILD_ID ? 'this' : 'other';
 }
 
 /** True only when production positively reports this document's own build. */

@@ -58,6 +58,7 @@ import { SpadeConsole } from '../components/console/SpadeConsole';
 import lobbyButtonArt from '../assets/lobby-button.webp';
 import { serverNow } from '../utils/serverClock';
 import { isSitOutUrgent } from '../lib/sitOutDeadline';
+import { holdLiveTables } from '../lib/liveTableHold';
 import LiveTablesBar from '../components/table/LiveTablesBar';
 import {
   InTabLobbyContext,
@@ -946,6 +947,10 @@ export default function MultiTablePage() {
   });
 
   const tables = useMemo(() => storedTables.filter(visibleRetirementTab), [storedTables]);
+  // Tables stay live on every route (PersistentTableLayer), so the New Version
+  // Available auto-reload asks this hold, not the URL (src/lib/liveTableHold.ts).
+  const holdsOpenTable = tables.some(isTableTab);
+  useEffect(() => (holdsOpenTable ? holdLiveTables() : undefined), [holdsOpenTable]);
   const setTables = useCallback((next: React.SetStateAction<TableInstance[]>) => {
     setStoredTables((previous) => {
       const proposed = typeof next === 'function' ? next(previous) : next;

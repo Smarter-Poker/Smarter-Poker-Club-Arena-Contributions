@@ -81,6 +81,7 @@ import {
 import { publicOrigin } from '../lib/appBase';
 import { getMyInviteLink } from '../services/ClubInviteService';
 import { storedCardActiveSource, type ClubCardActiveSource } from '../lib/clubCardActiveSource';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 
 const DESCRIPTION_MAX = 500;
 const TAGLINE_MAX = 72;
@@ -449,7 +450,11 @@ export default function ClubSettingsPage() {
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
+    const releaseUnsavedWork = holdUnsavedWork();
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      releaseUnsavedWork();
+    };
   }, [hasUnsavedChanges, isOwner]);
 
   /**

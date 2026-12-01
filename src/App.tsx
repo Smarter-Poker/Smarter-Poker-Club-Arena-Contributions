@@ -99,6 +99,10 @@ import { lazyWithRetry } from './utils/lazyWithRetry';
 const MaintenanceClockSync = lazyWithRetry(
   () => import('./components/common/MaintenanceClockSync')
 );
+/* 2026-12-01: tells an open tab a newer build is served, and reloads it only
+   when no table, unsaved work or cashier step can be lost. Lazy: nothing in
+   it is needed for first paint. */
+const NewVersionBanner = lazyWithRetry(() => import('./components/common/NewVersionBanner'));
 const PushSubscriptionSync = lazyWithRetry(
   () => import('./components/notifications/PushSubscriptionSync')
 );
@@ -687,6 +691,9 @@ function FullApp() {
         </Suspense>
         <MilestoneToast />
         <ConnectionStatusBar />
+        <Suspense fallback={null}>
+          <NewVersionBanner />
+        </Suspense>
         {/* Accessibility: Skip to main content link */}
         <a href="#main-content" className="skip-link">
           Skip To Main Content

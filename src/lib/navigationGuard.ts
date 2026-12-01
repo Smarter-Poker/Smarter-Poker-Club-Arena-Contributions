@@ -29,3 +29,26 @@ export function holdInAppNavigation(question: LeaveQuestion): () => void {
 export function mayLeaveCurrentPage(): boolean {
   return holder ? holder() : true;
 }
+
+/**
+ * ASKING WITHOUT PROMPTING (2026-12-01). The New Version Available auto-reload
+ * must never throw away work, and it must not ask with a window.confirm that a
+ * player never triggered. A page with unsaved edits holds this while the work
+ * is dirty; hasUnsavedWork() answers silently. A page holding the in-app
+ * navigation door above is, by definition, holding unsaved work too.
+ */
+const unsavedHolds = new Set<symbol>();
+
+/** Hold while there is unsaved work. Returns the release for this hold only. */
+export function holdUnsavedWork(): () => void {
+  const hold = Symbol('unsaved-work');
+  unsavedHolds.add(hold);
+  return () => {
+    unsavedHolds.delete(hold);
+  };
+}
+
+/** True while any unsaved work is held. Never prompts. */
+export function hasUnsavedWork(): boolean {
+  return unsavedHolds.size > 0 || holder !== null;
+}

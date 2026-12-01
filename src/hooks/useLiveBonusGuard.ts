@@ -1,5 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useRef } from 'react';
 import { UNSAFE_NavigationContext } from 'react-router-dom';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 
 /** Keep a funded bonus mounted until it has an authoritative terminal result.
  * Browser/app termination cannot be forbidden; the existing receipt owns recovery.
@@ -22,6 +23,8 @@ export function useLiveBonusGuard(active: boolean, onBlocked: () => void) {
     url: '',
     state: null,
   });
+  // A funded bonus in play is work a silent reload would lose.
+  useLayoutEffect(() => (held ? holdUnsavedWork() : undefined), [held]);
   useLayoutEffect(() => {
     if (held)
       anchor.current = {

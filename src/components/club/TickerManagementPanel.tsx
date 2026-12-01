@@ -12,6 +12,7 @@ import { isManagementContentConflict } from '../../services/ManagementContentErr
 import { confirmDialog } from '../common/confirmDialog';
 import { safeErrorMessage } from '../../utils/safeErrorMessage';
 import { titleCase } from '../../utils/titleCase';
+import { holdUnsavedWork } from '../../lib/navigationGuard';
 import styles from './TickerManagementPanel.module.css';
 
 const SOURCE_OPTIONS: Array<{ key: TickerSource; label: string; detail: string }> = [
@@ -118,7 +119,11 @@ export default function TickerManagementPanel({
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
+    const releaseUnsavedWork = holdUnsavedWork();
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      releaseUnsavedWork();
+    };
   }, [dirty]);
 
   const load = useCallback(async () => {

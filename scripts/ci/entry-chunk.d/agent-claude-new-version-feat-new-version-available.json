@@ -1,0 +1,4 @@
+{
+  "_owner": "feat/new-version-available - lazyWithRetry (already first-paint: it wraps every lazy route) now reads the running build through src/lib/buildIdentity.ts, the one reader the New Version Available banner shares, so chunk recovery and the banner can never disagree about which build is running. It is a dozen lines with no imports. The banner itself and src/lib/liveTableHold.ts load lazily.",
+  "modules": ["src/lib/buildIdentity.ts"]
+}

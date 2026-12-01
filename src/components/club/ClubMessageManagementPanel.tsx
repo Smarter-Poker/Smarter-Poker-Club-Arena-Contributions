@@ -11,6 +11,7 @@ import { useMasterBusSubscriptions } from '../../hooks/useMasterBusSubscription'
 import { isManagementContentConflict } from '../../services/ManagementContentError';
 import { safeErrorMessage } from '../../utils/safeErrorMessage';
 import { titleCase } from '../../utils/titleCase';
+import { holdUnsavedWork } from '../../lib/navigationGuard';
 import styles from './ClubMessageManagementPanel.module.css';
 
 const EMPTY_IDENTITY: ClubIdentityMessages = { tagline: '', lobbyMessage: '', description: '' };
@@ -85,7 +86,11 @@ export default function ClubMessageManagementPanel({
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
+    const releaseUnsavedWork = holdUnsavedWork();
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      releaseUnsavedWork();
+    };
   }, [dirty]);
 
   const load = useCallback(async () => {
