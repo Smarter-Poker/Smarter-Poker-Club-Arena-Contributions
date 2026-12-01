@@ -543,37 +543,58 @@ test.describe('Production Kings Club Players', () => {
       historyJoin.dispose();
     }
 
-    await page.locator('button[aria-label="Open Menu"]').first().click();
-    const exportDrawer = page.getByRole('dialog', { name: 'Poker Arena' });
-    await expect(exportDrawer).toBeVisible({ timeout: 10_000 });
-    await exportDrawer.getByRole('button', { name: /^Roster Export(?:\s|$)/ }).click();
-    await expect(page).toHaveURL(/\/clubs\/kings-club\/roster-export(?:[/?#]|$)/);
-    await expect(page.getByRole('note', { name: 'Export Scope' })).toContainText(
-      'All Matching Players Across Every Page'
+    // Roster Export and Change History are separate Hamburger Menu pages
+    // (2026-11-28). Change History stays open, and subscribed, in this tab
+    // while the export runs in a second tab of the same session: the export's
+    // live receipt must reach an open history view.
+    const history = page.locator('.player-history');
+    await expect(history).toBeVisible();
+    const exportPage = await page.context().newPage();
+    const exportProbe = observeMembersPath(exportPage);
+    const exportUrl = new URL(page.url());
+    exportUrl.pathname = exportUrl.pathname.replace(/\/change-history\/?$/, '/roster-export');
+    exportUrl.search = '';
+    exportUrl.hash = '';
+    await exportPage.goto(exportUrl.toString());
+    await expect(exportPage).toHaveURL(/\/clubs\/kings-club\/roster-export(?:[/?#]|$)/);
+    await expect(exportPage.getByRole('note', { name: 'Export Scope' })).toContainText(
+      'All Matching Players Across Every Page',
+      { timeout: 30_000 }
     );
-    const exportSort = page.getByRole('combobox', { name: 'Sort Players' });
-    await completeNextPageRead(probe, () => exportSort.selectOption('name'), 'export name sort');
-    const exportResponse = page.waitForResponse((response) =>
+    const exportSort = exportPage.getByRole('combobox', { name: 'Sort Players' });
+    await completeNextPageRead(
+      exportProbe,
+      () => exportSort.selectOption('name'),
+      'export name sort'
+    );
+    const exportResponse = exportPage.waitForResponse((response) =>
       response.url().includes('/rpc/ca_club_members_export')
     );
-    const exportDownload = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Export CSV', exact: true }).click();
+    const exportDownload = exportPage.waitForEvent('download');
+    await exportPage.getByRole('button', { name: 'Export CSV', exact: true }).click();
     const response = await exportResponse;
     expect(response.ok()).toBe(true);
     const receipt = await response.json();
     expect(receipt.success).toBe(true);
     expect(receipt.row_count).toBeGreaterThan(0);
-    const operation = page.getByRole('status', { name: 'Export Operation' });
+    const operation = exportPage.getByRole('status', { name: 'Export Operation' });
     await expect(operation).toHaveAttribute('data-operation-state', 'success');
     await expect(operation).toContainText(receipt.audit_id);
     await expect(operation).toContainText(receipt.row_count.toLocaleString());
     const requestScope = response.request().postDataJSON();
     expect(requestScope).toMatchObject({ p_filter: 'all', p_sort: 'name', p_user_ids: null });
     const download = await exportDownload;
-    await page.getByRole('link', { name: /Back To Players/ }).click();
-    await expect(page).toHaveURL(/\/clubs\/kings-club\/members(?:[/?#]|$)/);
     const downloadPath = await download.path();
     expect(downloadPath).toBeTruthy();
+    expect(exportProbe.responseFailures).toEqual([]);
+    expect(exportProbe.requestFailureCount).toBe(0);
+    expect(
+      exportProbe.requestAbortCount,
+      `Export request timeline: ${JSON.stringify(exportProbe.timeline)}`
+    ).toBe(0);
+    expect(exportProbe.pageErrorCount).toBe(0);
+    expect(exportProbe.criticalConsoleErrorCount).toBe(0);
+    await exportPage.close();
     const csv = await readFile(downloadPath!, 'utf8');
     const header = csv
       .replace(/^\uFEFF/, '')
@@ -622,7 +643,17 @@ test.describe('Production Kings Club Players', () => {
       { timeout: 15_000 }
     );
     await expect(history.getByRole('alert')).toHaveCount(0);
-    await history.locator('summary').click();
+    await page.getByRole('link', { name: /Back To Players/ }).click();
+    await expect(page).toHaveURL(/\/clubs\/kings-club\/members(?:[/?#]|$)/);
+    await expect(directory.getByRole('listitem').first()).toBeVisible({ timeout: 30_000 });
+    // Open a player from a settled roster, as an operator would; acting during
+    // the returning page's own read would cancel it on purpose.
+    await expect
+      .poll(() => probe.pageRpcPending, {
+        message: 'the returning roster read never settled',
+        timeout: 45_000,
+      })
+      .toBe(0);
 
     await directory
       .getByRole('listitem')
