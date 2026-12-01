@@ -27,9 +27,59 @@
 
 /** The options whose changed decisions are recorded per hand. An option joins by being listed here and
  * recording a rule receipt under its own name where it changes the action (BrainTelemetry.noteDecisionRuleReceipt). */
+/**
+ * PLO-OWNER lead-12 ruling 2026-12-01 (worker WIRING): the PLO4 / PLO5 / NLH cash options of the over-fold and
+ * bluff programme record their changes per hand too, so whether an ON option acted in a hand a person was dealt into
+ * is read from the hand, not from a replay. Their decisions record a named rule receipt (noteDecisionRuleReceipt);
+ * HAND_OPTION_RULE_RECEIPTS names the option each such receipt belongs to. Option names and action words only.
+ */
+export const HAND_OPTION_RULE_RECEIPTS = {
+  omaha_people_prior_changed: 'omahaFacingBetPriorIsPeopleMeasured',
+  omaha_turn_line_prior_changed: 'omahaTurnFacingBetPriorIsLineSplit',
+  omaha_mw_river_people_prior_changed: 'omahaMultiwayRiverBetPriorIsPeopleMeasured',
+  omaha_hidden_give_up_priced_call: 'omahaHiddenBetsArePricedAsGiveUps',
+  omaha_river_frequency_prior_called: 'omahaRiverBetPriorReadsHisFrequency',
+  omaha_flop_people_priced_equity_call: 'omahaFlopFacingBetEquityIsPeoplePriced',
+  omaha_reraised_pot_priced_fold_reraised: 'omahaReraisedPotFoldReraiseIsPriced',
+  omaha_limp_reraise_limped: 'omahaLimpReraiseVsIsoRaiser',
+  omaha_limp_reraise_reraised: 'omahaLimpReraiseVsIsoRaiser',
+  vpip_floor_limp_raised_fold: 'vpipFloorLimpFoldsToARaise',
+  omaha_aces_committed_reraise: 'omahaAcesReraiseWhenCommitted',
+  omaha_aces_committed_fold_reraise: 'omahaAcesFoldReraisesWhenCommitted',
+  omaha_river_bluff_priced: 'omahaRiverBluffIsPricedOnBlockers',
+  omaha_river_bluff_priced_on_range: 'omahaRiverBluffIsPricedOnRangeAdvantage',
+  omaha_multiway_river_bluff_priced_on_blockers: 'omahaMultiwayRiverBluffIsPricedOnBlockers',
+  omaha_river_bluff_priced_on_people_folds: 'omahaRiverBluffIsPricedOnPeopleFolds',
+  omaha_flop_raise_priced_called: 'omahaFlopRaiseIsPriced',
+  omaha_flop_raise_priced_folded: 'omahaFlopRaiseIsPriced',
+  omaha_flop_raise_priced_resized: 'omahaFlopRaiseIsPriced',
+  holdem_river_people_bluff_bet: 'holdemRiverBluffIsPricedOnPeople',
+  holdem_turn_people_bluff_bet: 'holdemTurnBluffIsPricedOnPeople',
+  holdem_river_people_prior_call: 'holdemRiverFacingBetPriorIsPeopleMeasured',
+} as const;
+
 export const HAND_OPTION_RECEIPT_OPTIONS = [
   'holdemTournamentAllInCallIsPriced',
   'cashDefenceTrimColdCalls',
+  'omahaFacingBetPriorIsPeopleMeasured',
+  'omahaTurnFacingBetPriorIsLineSplit',
+  'omahaMultiwayRiverBetPriorIsPeopleMeasured',
+  'omahaHiddenBetsArePricedAsGiveUps',
+  'omahaRiverBetPriorReadsHisFrequency',
+  'omahaFlopFacingBetEquityIsPeoplePriced',
+  'omahaReraisedPotFoldReraiseIsPriced',
+  'omahaLimpReraiseVsIsoRaiser',
+  'vpipFloorLimpFoldsToARaise',
+  'omahaAcesReraiseWhenCommitted',
+  'omahaAcesFoldReraisesWhenCommitted',
+  'omahaRiverBluffIsPricedOnBlockers',
+  'omahaRiverBluffIsPricedOnRangeAdvantage',
+  'omahaMultiwayRiverBluffIsPricedOnBlockers',
+  'omahaRiverBluffIsPricedOnPeopleFolds',
+  'omahaFlopRaiseIsPriced',
+  'holdemRiverBluffIsPricedOnPeople',
+  'holdemTurnBluffIsPricedOnPeople',
+  'holdemRiverFacingBetPriorIsPeopleMeasured',
 ] as const;
 export type HandOptionReceiptOption = (typeof HAND_OPTION_RECEIPT_OPTIONS)[number];
 
@@ -93,11 +143,17 @@ export function handOptionReceiptsOf(
     const out: HandOptionReceipt[] = [];
     for (const r of ruleReceipts) {
       if (out.length >= HAND_OPTION_RECEIPTS_PER_DECISION_MAX) break;
-      if (!r || !OPTIONS.has(r.receipt)) continue;
+      if (!r) continue;
+      const option = OPTIONS.has(r.receipt)
+        ? r.receipt
+        : Object.hasOwn(HAND_OPTION_RULE_RECEIPTS, r.receipt)
+          ? HAND_OPTION_RULE_RECEIPTS[r.receipt as keyof typeof HAND_OPTION_RULE_RECEIPTS]
+          : null;
+      if (option === null) continue;
       const after = handOptionReceiptKind(r.after?.action);
       const before = r.before === null ? null : handOptionReceiptKind(r.before?.action);
       if (after === null || (r.before !== null && before === null)) continue;
-      out.push({ option: r.receipt as HandOptionReceiptOption, before, after });
+      out.push({ option: option as HandOptionReceiptOption, before, after });
     }
     return out.length > 0 ? out : undefined;
   } catch {

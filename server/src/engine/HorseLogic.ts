@@ -15235,6 +15235,7 @@ function omahaFacingBetEvRule(
     }
     if (evCall === legacyCall) return decision;
     if (tele) noteFire('omaha_facing_bet_ev_changed');
+    let changedTo: HorseDecision;
     if (evCall) {
       const called: HorseDecision = spot.allIn
         ? { ...decision, action: 'all_in' }
@@ -15242,11 +15243,30 @@ function omahaFacingBetEvRule(
       // the whole-stack call carries no amount key at all
       if (spot.allIn) delete called.amount;
       delete called.continuationGuard;
-      return called;
+      changedTo = called;
+    } else {
+      const folded: HorseDecision = { ...decision, action: 'fold' };
+      delete folded.amount;
+      changedTo = folded;
     }
-    const folded: HorseDecision = { ...decision, action: 'fold' };
-    delete folded.amount;
-    return folded;
+    // PER-HAND OPTION RECEIPT (PLO-OWNER lead-12 ruling 2026-12-01, telemetry only): the one option whose input moved
+    // this change is named, so the hand records which option acted (HorseHandOptionReceipts). The most specific input
+    // first; one receipt per change keeps the receipt chain exact.
+    if (tele) {
+      const by = ev.riverFreqCalled
+        ? 'omaha_river_frequency_prior_called'
+        : ev.lineSplit?.changed
+          ? 'omaha_turn_line_prior_changed'
+          : ev.riverMultiway?.changed
+            ? 'omaha_mw_river_people_prior_changed'
+            : ev.verdict.giveUp !== undefined && evCall
+              ? 'omaha_hidden_give_up_priced_call'
+              : ev.anchored?.changed
+                ? 'omaha_people_prior_changed'
+                : null;
+      if (by !== null) noteDecisionRuleReceipt(by, decision, changedTo);
+    }
+    return changedTo;
   } catch {
     if (telemetryOn(opts)) noteFire('omaha_strategy_rule_failed');
     return decision;
@@ -15277,6 +15297,8 @@ type OmahaFacingBetEvAnswer = {
   lineSplit?: { checked: boolean; multiway: boolean; shown: number; changed: boolean };
   /** omahaTurnCheckedFlopRecordIsLineCell: the bettor's checked-through record priced this turn bet */
   checkedFlopRecord?: true;
+  /** omahaRiverBetPriorReadsHisFrequency: his river frequency turned the fold into the call */
+  riverFreqCalled?: true;
 };
 
 /** The turn and river facing-bet verdict decides (omahaFacingBetEv, or omahaFacingBetValueShareIsMeasured). */
@@ -16106,12 +16128,15 @@ function omahaFacingBetEvCount(
           })(),
         }
       );
+    // per-hand option receipt (2026-12-01): the frequency read turned the fold into the call
+    let riverFreqCalled = false;
     let verdict = verdictOf(spot, read);
     // omahaRiverBetPriorReadsHisFrequency (default off): fold -> call only
     if (riverFreqRead && verdict && !verdict.call) {
       const withFreq = verdictOf(spot, riverFreqRead);
       if (withFreq?.call) {
         verdict = withFreq;
+        riverFreqCalled = true;
         if (telemetryOn(opts)) noteFire('omaha_river_frequency_prior_called');
       }
     }
@@ -16319,6 +16344,7 @@ function omahaFacingBetEvCount(
     if (answer && lineSplitPriced)
       answer = { ...answer, lineSplit: { ...lineSplitPriced, changed: lineSplitChanged } };
     if (answer && checkedFlopRecordRead) answer = { ...answer, checkedFlopRecord: true };
+    if (answer && riverFreqCalled) answer = { ...answer, riverFreqCalled: true };
   }
   omahaFacingBetEvCountMemo = {
     player,
@@ -19883,11 +19909,13 @@ export class HorseLogic {
         // vpipFloorLimpFoldsToARaise (default OFF): the floor's own limp, raised, folds; nothing else.
         const raisedFloorLimp = vpipFloorLimpFoldsToARaiseStep(decision, player, gs, opts);
         if (raisedFloorLimp.receipt !== null) {
+          const beforeLimpFold = decision;
           decision = raisedFloorLimp.decision;
           // Literal keys: the ledger contract finds each receipt by its noteFire call.
-          if (tele && raisedFloorLimp.receipt === 'vpip_floor_limp_raised_fold')
+          if (tele && raisedFloorLimp.receipt === 'vpip_floor_limp_raised_fold') {
             noteFire('vpip_floor_limp_raised_fold');
-          else if (tele) noteFire('vpip_floor_limp_raised_fold_kept');
+            noteDecisionRuleReceipt('vpip_floor_limp_raised_fold', beforeLimpFold, decision);
+          } else if (tele) noteFire('vpip_floor_limp_raised_fold_kept');
         } else if (vpipFloorLimpOnlyApplies(gs, opts, isTournamentMode(gs))) {
           // vpipFloorLimpOnly: no call-down; the floor's one action is the limp.
           const limpOnly = vpipFloorLimpOnlyStep(
@@ -19981,13 +20009,19 @@ export class HorseLogic {
           const lrLimp = limpReraiseLimpStep(decision, player, gs, opts.mind !== false);
           decision = lrLimp.decision;
           // Literal keys: the ledger contract finds each receipt by its noteFire call.
-          if (tele && lrLimp.receipt === 'limped') noteFire('omaha_limp_reraise_limped');
-          else if (tele && lrLimp.receipt === 'open_kept') noteFire('omaha_limp_reraise_open_kept');
+          if (tele && lrLimp.receipt === 'limped') {
+            noteFire('omaha_limp_reraise_limped');
+            noteDecisionRuleReceipt('omaha_limp_reraise_limped', beforeLimpReraise, decision);
+          } else if (tele && lrLimp.receipt === 'open_kept')
+            noteFire('omaha_limp_reraise_open_kept');
           if (lrLimp.receipt === null) {
+            const lrBefore = decision;
             const lrRaise = limpReraiseReraiseStep(decision, player, gs, opts.mind !== false);
             decision = lrRaise.decision;
-            if (tele && lrRaise.receipt === 'reraised') noteFire('omaha_limp_reraise_reraised');
-            else if (tele && lrRaise.receipt === 'reraise_kept')
+            if (tele && lrRaise.receipt === 'reraised') {
+              noteFire('omaha_limp_reraise_reraised');
+              noteDecisionRuleReceipt('omaha_limp_reraise_reraised', lrBefore, decision);
+            } else if (tele && lrRaise.receipt === 'reraise_kept')
               noteFire('omaha_limp_reraise_reraise_kept');
           }
           if (
@@ -36229,8 +36263,11 @@ export class HorseLogic {
         noteFire(
           takeCall38 ? 'omaha_flop_pressure_cap_priced_call' : 'omaha_flop_pressure_cap_priced_fold'
         );
-      if (pricedCall38 && peoplePricedLift38 && takeCall38 && tele15)
+      if (pricedCall38 && peoplePricedLift38 && takeCall38 && tele15) {
         noteFire('omaha_flop_people_priced_equity_call');
+        // per-hand option receipt (2026-12-01, telemetry only): the people-priced equity made this call
+        noteDecisionRuleReceipt('omaha_flop_people_priced_equity_call', null, { action: 'call' });
+      }
       if (takeCall38) {
         if (tele15) noteFire('v38_ev_call');
         return { action: 'call', amount: toCall, thinkTime: 0 };
@@ -37281,7 +37318,10 @@ export class HorseLogic {
         if (tele) noteFire('holdem_river_people_prior_unpriced');
         return decision;
       }
-      if (tele) noteFire('holdem_river_people_prior_call');
+      if (tele) {
+        noteFire('holdem_river_people_prior_call');
+        noteDecisionRuleReceipt('holdem_river_people_prior_call', decision, called);
+      }
       if (tele && meanErrorCall) noteFire('holdem_river_people_prior_mean_error_call');
       return called;
     } catch {
@@ -37672,8 +37712,12 @@ export class HorseLogic {
           if (tele) noteFire('holdem_river_people_bluff_no_edge');
           return decision;
         }
-        if (tele) noteFire('holdem_river_people_bluff_bet');
-        return { ...(legal.get(pick.bet.to) as HorseDecision), thinkTime };
+        const bluffed: HorseDecision = { ...(legal.get(pick.bet.to) as HorseDecision), thinkTime };
+        if (tele) {
+          noteFire('holdem_river_people_bluff_bet');
+          noteDecisionRuleReceipt('holdem_river_people_bluff_bet', decision, bluffed);
+        }
+        return bluffed;
       }
       // holdemTurnBluffIsPricedOnPeople: the turn bluff after a checked-through flop (the line where people fold a
       // turn bet above equilibrium; after a flop wager this option stands aside), his fold read size by size: his
@@ -37745,8 +37789,12 @@ export class HorseLogic {
           if (tele) noteFire('holdem_turn_people_bluff_no_edge');
           return decision;
         }
-        if (tele) noteFire('holdem_turn_people_bluff_bet');
-        return { ...(legal.get(pick.bet.to) as HorseDecision), thinkTime };
+        const bluffed: HorseDecision = { ...(legal.get(pick.bet.to) as HorseDecision), thinkTime };
+        if (tele) {
+          noteFire('holdem_turn_people_bluff_bet');
+          noteDecisionRuleReceipt('holdem_turn_people_bluff_bet', decision, bluffed);
+        }
+        return bluffed;
       }
       // a bluff is a hand with no value size at all (a hand that has one is the value option's, bet or not)
       if (bluffOn && street !== 'flop' && !value) {

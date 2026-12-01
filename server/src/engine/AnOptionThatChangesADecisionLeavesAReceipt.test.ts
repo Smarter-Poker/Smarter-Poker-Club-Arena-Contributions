@@ -30,6 +30,7 @@ import {
 import {
   HAND_OPTION_RECEIPT_KINDS,
   HAND_OPTION_RECEIPT_OPTIONS,
+  HAND_OPTION_RULE_RECEIPTS,
   handOptionReceiptsOf,
 } from './HorseHandOptionReceipts.js';
 import { HORSE_HYBRID_PROFILES } from './HorseHybridProfile.js';
@@ -274,9 +275,15 @@ describe('cashDefenceTrimColdCalls records the preflop choice the trim changed',
   });
 });
 
-it('the listed options are exactly the two that record a receipt under their own name', () => {
-  expect([...HAND_OPTION_RECEIPT_OPTIONS].sort()).toEqual([
+it('the listed options are exactly the two that record a receipt under their own name, plus those named by a rule receipt', () => {
+  // lead-12 ruling 2026-12-01: the other listed options record a named rule receipt (HAND_OPTION_RULE_RECEIPTS)
+  // rather than one under their own name.
+  const byRule = new Set<string>(Object.values(HAND_OPTION_RULE_RECEIPTS));
+  expect([...HAND_OPTION_RECEIPT_OPTIONS].filter((o) => !byRule.has(o)).sort()).toEqual([
     'cashDefenceTrimColdCalls',
     'holdemTournamentAllInCallIsPriced',
   ]);
+  expect([...HAND_OPTION_RECEIPT_OPTIONS].filter((o) => byRule.has(o)).sort()).toEqual(
+    [...byRule].sort()
+  );
 });

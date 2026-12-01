@@ -32,7 +32,7 @@
  */
 import type { HorseDecision, SeatPlayer } from '../types.js';
 import type { HorseGameStateV2 } from './HorseLogic.js';
-import { noteFire } from './BrainTelemetry.js';
+import { noteDecisionRuleReceipt, noteFire } from './BrainTelemetry.js';
 import { variantInfo } from './HorseEval.js';
 import { HorseMind, readScopeOf } from './HorseMind.js';
 import { indifferenceFold } from './HorsePreflopIndifferenceAnchor.js';
@@ -654,8 +654,11 @@ export function omahaReraisedPotPricedRule(
       else if (r.receipt === 'call_reraised') noteFire('omaha_reraised_pot_priced_call_reraised');
       else if (r.receipt === 'fold_called') noteFire('omaha_reraised_pot_priced_fold_called');
       else if (r.receipt === 'fold_kept') noteFire('omaha_reraised_pot_priced_fold_kept');
-      else if (r.receipt === 'fold_reraised') noteFire('omaha_reraised_pot_priced_fold_reraised');
-      else if (r.receipt === 'fold_reraise_kept')
+      else if (r.receipt === 'fold_reraised') {
+        noteFire('omaha_reraised_pot_priced_fold_reraised');
+        // per-hand option receipt (2026-12-01, telemetry only)
+        noteDecisionRuleReceipt('omaha_reraised_pot_priced_fold_reraised', standing, r.decision);
+      } else if (r.receipt === 'fold_reraise_kept')
         noteFire('omaha_reraised_pot_priced_fold_reraise_kept');
       else if (r.receipt === 'reraise_kept') noteFire('omaha_reraised_pot_priced_reraise_kept');
       else if (r.receipt === 'reraise_called') noteFire('omaha_reraised_pot_priced_reraise_called');

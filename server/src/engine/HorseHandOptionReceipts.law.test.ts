@@ -26,6 +26,7 @@ import {
   HAND_OPTION_RECEIPT_DECISIONS_MAX,
   HAND_OPTION_RECEIPT_KINDS,
   HAND_OPTION_RECEIPT_OPTIONS,
+  HAND_OPTION_RULE_RECEIPTS,
   HAND_OPTION_RECEIPT_ROW,
   HAND_OPTION_RECEIPTS_PER_DECISION_MAX,
   HAND_OPTION_RECEIPTS_PER_HAND_MAX,
@@ -88,6 +89,7 @@ describe('A. no card of any kind in a receipt', () => {
     expect([...HAND_OPTION_RECEIPT_OPTIONS]).toEqual([
       'holdemTournamentAllInCallIsPriced',
       'cashDefenceTrimColdCalls',
+      ...new Set(Object.values(HAND_OPTION_RULE_RECEIPTS)),
     ]);
     for (const k of HAND_OPTION_RECEIPT_KINDS) expect(handOptionReceiptKind(k)).toBe(k);
     for (const bad of [
@@ -246,7 +248,7 @@ describe('A. no card of any kind in a receipt', () => {
 
   it('the two options record action words only where they change the action (no amount is handed over)', () => {
     const logic = code('engine/HorseLogic.ts');
-    for (const option of HAND_OPTION_RECEIPT_OPTIONS) {
+    for (const option of ['holdemTournamentAllInCallIsPriced', 'cashDefenceTrimColdCalls']) {
       const calls = logic.match(
         new RegExp(`noteDecisionRuleReceipt\\(\\s*'${option}',[\\s\\S]*?\\);`, 'g')
       );
@@ -262,6 +264,53 @@ describe('A. no card of any kind in a receipt', () => {
     // Nothing else in the engine records a receipt under an option's name.
     expect(count(logic, /noteDecisionRuleReceipt\(\s*'holdemTournamentAllInCallIsPriced'/)).toBe(2);
     expect(count(logic, /noteDecisionRuleReceipt\(\s*'cashDefenceTrimColdCalls'/)).toBe(1);
+  });
+});
+
+describe('A2. the over-fold and bluff options record per hand through their named rule receipts (2026-12-01)', () => {
+  it('every mapped rule receipt is recorded by the engine, and maps to a listed option', () => {
+    const engine = [
+      code('engine/HorseLogic.ts'),
+      code('engine/HorseOmahaReraisedPotPricedRule.ts'),
+    ].join('\n');
+    for (const [receipt, option] of Object.entries(HAND_OPTION_RULE_RECEIPTS)) {
+      expect(HAND_OPTION_RECEIPT_OPTIONS as readonly string[], receipt).toContain(option);
+      expect(
+        engine.includes(`noteDecisionRuleReceipt('${receipt}'`) ||
+          engine.includes(`noteDecisionRuleReceipt(\n        '${receipt}'`) ||
+          new RegExp(`noteDecisionRuleReceipt\\(\\s*'${receipt}'`).test(engine) ||
+          // the facing-bet rule names its receipt through one variable (one receipt per change)
+          new RegExp(`\\? '${receipt}'|: '${receipt}'`).test(engine),
+        receipt
+      ).toBe(true);
+    }
+  });
+
+  it('a mapped receipt becomes the option and two action words; its amount never leaves the worker', () => {
+    const out = handOptionReceiptsOf([
+      {
+        receipt: 'omaha_turn_line_prior_changed',
+        before: { action: 'fold' },
+        after: { action: 'call', amount: 18 } as never,
+      },
+      {
+        receipt: 'omaha_aces_committed_reraise',
+        before: { action: 'call' },
+        after: { action: 'all_in' },
+      },
+      {
+        receipt: 'wager_rules.omaha_facing_bet_ev',
+        before: { action: 'fold' },
+        after: { action: 'call' },
+      },
+      { receipt: 'omaha_flop_people_priced_equity_call', before: null, after: { action: 'call' } },
+    ]);
+    expect(out).toEqual([
+      { option: 'omahaTurnFacingBetPriorIsLineSplit', before: 'fold', after: 'call' },
+      { option: 'omahaAcesReraiseWhenCommitted', before: 'call', after: 'all_in' },
+      { option: 'omahaFlopFacingBetEquityIsPeoplePriced', before: null, after: 'call' },
+    ]);
+    expect(JSON.stringify(out)).not.toMatch(/amount|18/);
   });
 });
 
