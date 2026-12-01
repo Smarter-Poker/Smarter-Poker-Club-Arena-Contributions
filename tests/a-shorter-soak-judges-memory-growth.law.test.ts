@@ -158,13 +158,14 @@ function dockerSize(mib: number) {
 
 describe('the soak length agrees on every surface', () => {
   it('workflow call, script defaults and selector floor are all 900 s', () => {
-    expect(workflow).toContain(`standby-engine certify $SHA ${SOAK}"`);
+    expect(workflow).toContain(`SOAK_SECONDS=${SOAK}`);
+    expect(workflow).toContain('standby-engine certify $SHA \\"${SOAK_SECONDS:-900}\\""');
     expect(workflow).not.toMatch(/standby-engine certify \$SHA 1800/);
     expect(standby).toContain(`local sha="$1" soak="\${2:-${SOAK}}"`);
     expect(standby).toContain(`certify) cmd_certify "\${2:?sha}" "\${3:-${SOAK}}" ;;`);
     expect(selector).toMatch(new RegExp(`^SOAK_SECONDS = ${SOAK}$`, 'm'));
     expect(selector).toMatch(/^UNJUDGED_SOAK_SECONDS = 1800$/m);
-    expect(selector).toContain('not soak_is_sufficient(cert)');
+    expect(selector).toContain('not soak_is_sufficient(cert');
     expect(selector).not.toContain("cert['soakSeconds'] < 1800");
   });
 

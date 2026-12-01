@@ -86,7 +86,7 @@ def refusal_of(status, limit, repo=None):
     return None
 
 
-def backup(repo, sha, limit, status, refused=None):
+def backup(repo, sha, limit, status, refused=None, serving=None):
     """The certified evidence of sha, or None. When None is returned for a
     commit that does carry a Backup status, the reason is appended to
     `refused` (THE SELECTOR NAMES WHAT IT REFUSED, 2026-11-26)."""
@@ -136,7 +136,7 @@ def backup(repo, sha, limit, status, refused=None):
         raise ValueError('Backup retarget conflicts with protected producer provenance')
     db, seed = cert['database'], cert['seed']
     if (cert['sha'] != sha or cert['verdict'] != 'pass' or cert['reasons']
-            or cert['fatalLogLines'] != 0 or not soak_is_sufficient(cert)
+            or cert['fatalLogLines'] != 0 or not soak_is_sufficient(cert, serving=serving)
             or epoch(cert['certifiedAt']) > limit or compat['targetSha'] != sha
             or db['restoreValidated'] is not True
             or db['restoreErrors'] != 0 or seed['tablesFailed'] != 0
@@ -154,11 +154,47 @@ def backup(repo, sha, limit, status, refused=None):
 
 
 SOAK_SECONDS = 900
+CONTROL_ONLY_SOAK_SECONDS = 300
 UNJUDGED_SOAK_SECONDS = 1800
 
 
-def soak_is_sufficient(cert):
-    """A 900 s soak counts only with a passing memory growth check.
+def _is_runtime_build_or_migration_path(path):
+    """Fail-closed matcher aligned with scripts/release/soak-duration-for-commit.py."""
+    return (
+        path.startswith('server/src/')
+        or path.startswith('server/native/')
+        or path.startswith('server/release-evidence/')
+        or path.startswith('server/scripts/native/')
+        or path.startswith('server/scripts/legacy-')
+        or path == 'server/scripts/build-public-hist215-native.mjs'
+        or path in (
+            'server/Dockerfile',
+            'server/.dockerignore',
+            'server/package.json',
+            'server/package-lock.json',
+        )
+        or path.startswith('server/tsconfig')
+        or path.startswith('supabase/migrations/')
+    )
+
+
+def _zero_server_runtime_diff(base, head):
+    """True only when base..head is readable and touches zero runtime/build/migration paths."""
+    if not (isinstance(base, str) and isinstance(head, str)
+            and re.fullmatch('[0-9a-f]{40}', base) and re.fullmatch('[0-9a-f]{40}', head)):
+        return False
+    try:
+        if git('merge-base', base, head) != base:
+            return False
+        changed = git('diff', '--name-only', f'{base}..{head}').splitlines()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return not any(_is_runtime_build_or_migration_path(p.strip()) for p in changed if p.strip())
+
+
+def soak_is_sufficient(cert, serving=None):
+    """A 900 s soak counts only with a passing memory growth check; control-only
+    zero-server-diff commits may soak for 300 s when serving is supplied and verified.
 
     Since 2026-11-26 `standby-engine certify` soaks for SOAK_SECONDS and writes
     `memoryGrowthCheck` (server/standby/standby-engine.sh
@@ -166,6 +202,11 @@ def soak_is_sufficient(cert):
     status `pass`, whatever its soak length. A certificate without the key was
     made by the earlier script, which judged no memory: it stays selectable
     only with that script's full UNJUDGED_SOAK_SECONDS soak.
+
+    Wave D (2026-12-01): when `serving` is supplied and `rehearsedServingSha == serving`
+    and `serving..cert['sha']` touches ZERO runtime, native, build, dependency, or
+    migration files (fail-closed on any git error), a 300 s soak with a passing
+    `memoryGrowthCheck` is sufficient.
     """
     soak = cert['soakSeconds']
     if type(soak) is not int:
@@ -173,7 +214,15 @@ def soak_is_sufficient(cert):
     if 'memoryGrowthCheck' not in cert:
         return soak >= UNJUDGED_SOAK_SECONDS
     check = cert['memoryGrowthCheck']
-    return soak >= SOAK_SECONDS and isinstance(check, dict) and check.get('status') == 'pass'
+    if not (isinstance(check, dict) and check.get('status') == 'pass'):
+        return False
+    if soak >= SOAK_SECONDS:
+        return True
+    if (soak >= CONTROL_ONLY_SOAK_SECONDS and serving
+            and cert.get('rehearsedServingSha') == serving
+            and _zero_server_runtime_diff(serving, cert.get('sha'))):
+        return True
+    return False
 
 
 EVIDENCE_FILE = 'schema-evidence.json'
@@ -305,7 +354,7 @@ def select(args, report):
             # Backup, nor why. It is listed in refusedCandidates with its
             # reason; a commit with no Backup status at all is only counted.
             refused = []
-            evidence = backup(args.repo, sha, report['cutoffEpoch'], status, refused)
+            evidence = backup(args.repo, sha, report['cutoffEpoch'], status, refused, args.serving)
             if evidence is None:
                 if refused:
                     report.setdefault('refusedCandidates', []).append({'sha': sha, 'reason': refused[0]})

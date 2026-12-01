@@ -690,7 +690,7 @@ ssh() { echo "ssh $*" >> "$CALLS"; cat > /dev/null; }
       const ids = backup.jobs.refresh.steps.map((s: any) => s.id ?? s.name);
       expect(ids.indexOf('late_priority')).toBe(ids.length - 1);
       expect(backup.jobs.refresh.outputs.deferred).toBe(
-        "${{ (steps.turn.outputs.superseded == '1' || steps.late_inherit.outputs.inherited == '1' || steps.due.outputs.deferred == '1' || steps.late_priority.outputs.deferred == '1') && '1' || '' }}"
+        "${{ (steps.dedupe.outputs.deferred == '1' || steps.turn.outputs.superseded == '1' || steps.late_inherit.outputs.inherited == '1' || steps.due.outputs.deferred == '1' || steps.late_priority.outputs.deferred == '1') && '1' || '' }}"
       );
       expect(backup.jobs.certify.if).toContain("needs.refresh.outputs.deferred != '1'");
     });
@@ -3782,7 +3782,10 @@ git() { echo "2026-11-22T10:15:00Z"; }
     );
     expect(certify.run).toContain('database_refresh_failed');
     expect(backup.jobs.certify.steps.find((s: any) => s.id === 'certify').run).toContain(
-      'standby-engine certify $SHA 900'
+      'SOAK_SECONDS=900'
+    );
+    expect(backup.jobs.certify.steps.find((s: any) => s.id === 'certify').run).toContain(
+      'standby-engine certify $SHA \\"${SOAK_SECONDS:-900}\\"'
     );
   });
 });

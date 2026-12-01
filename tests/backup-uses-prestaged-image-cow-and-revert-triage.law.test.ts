@@ -111,7 +111,7 @@ describe('Backup Engine GHCR pre-staged digest, CoW snapshot flag, and read-only
 
       expect(certifyStep.env?.PRESTAGED_IMAGE_REF).toBe('${{ steps.prestaged.outputs.ref }}');
       expect(certifyStep.run).toMatch(
-        /BACKUP_FALLBACK_SHA='[^']*'\s+PRESTAGED_IMAGE_REF='\$\{PRESTAGED_IMAGE_REF:-\}'[^\n]*standby-engine certify \$SHA 900/
+        /BACKUP_FALLBACK_SHA='[^']*'\s+PRESTAGED_IMAGE_REF='\$\{PRESTAGED_IMAGE_REF:-\}'[^\n]*standby-engine certify \$SHA \\"\$\{SOAK_SECONDS:-900\}\\"/
       );
       expect(certifyStep.run).toContain('^ghcr\\.io/[a-zA-Z0-9._/-]+@sha256:[0-9a-f]{64}$');
     });
@@ -204,7 +204,7 @@ describe('Backup Engine GHCR pre-staged digest, CoW snapshot flag, and read-only
       expect(shipStep.run).toMatch(/BACKUP_COW_SNAPSHOT=1\s+standby-engine restore schema\.dump/);
       expect(shipStep.run).toMatch(/BACKUP_COW_SNAPSHOT=1\s+standby-engine seed seed/);
       expect(certifyStep.run).toMatch(
-        /BACKUP_FALLBACK_SHA='[^']*'[^\n]*BACKUP_COW_SNAPSHOT=1\s+standby-engine certify \$SHA 900/
+        /BACKUP_FALLBACK_SHA='[^']*'[^\n]*BACKUP_COW_SNAPSHOT=1\s+standby-engine certify \$SHA \\"\$\{SOAK_SECONDS:-900\}\\"/
       );
     });
   });
