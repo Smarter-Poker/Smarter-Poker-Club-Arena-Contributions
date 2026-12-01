@@ -231,9 +231,9 @@ def verified_satellite_thaw(result):
     return peak
 
 
-def run_native_probes(probe_jobs, probe_containers):
+def run_native_probes(probe_jobs, probe_containers, cancel_event=None):
     """Run native PG17 probe containers with bounded concurrency and fail-fast cancellation."""
-    cancel_event = threading.Event()
+    cancel_event = cancel_event if cancel_event is not None else threading.Event()
 
     def _run_probe(argv, log_path):
         if cancel_event.is_set():
@@ -262,6 +262,55 @@ def run_native_probes(probe_jobs, probe_containers):
         raise
     else:
         pool.shutdown(wait=True)
+
+
+def run_qualification_tracks(node_track, native_track, all_containers, cancel_event=None):
+    """Run the independent Node Vitest track and Native PG17 track concurrently.
+
+    Both tracks run in isolated --network none containers with disjoint images,
+    logs, and evidence outputs. On an 8-vCPU / 30 GiB Backup host, overlapping
+    the ~35s Node build+Vitest track with the ~109s Native PG build+probes track
+    saves ~35-42s per certification without weakening any assertion. If either
+    track fails, cancel_event fires immediately and every disposable container
+    across both tracks is force-removed before shutdown.
+    """
+    cancel_event = cancel_event if cancel_event is not None else threading.Event()
+
+    def _run_track(fn):
+        if cancel_event.is_set():
+            return None
+        try:
+            return fn()
+        except BaseException:
+            cancel_event.set()
+            raise
+
+    pool = ThreadPoolExecutor(max_workers=2)
+    try:
+        node_future = pool.submit(_run_track, node_track)
+        native_future = pool.submit(_run_track, native_track)
+        for future in as_completed([node_future, native_future]):
+            future.result()
+        return node_future.result(), native_future.result()
+    except BaseException:
+        cancel_event.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+        for container in all_containers:
+            subprocess.run(['docker', 'rm', '-f', container], capture_output=True)
+        pool.shutdown(wait=True)
+        for container in all_containers:
+            subprocess.run(['docker', 'rm', '-f', container], capture_output=True)
+        raise
+    else:
+        pool.shutdown(wait=True)
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def main():
@@ -317,7 +366,7 @@ def main():
              args.sha, 'server', 'src', 'scripts', 'supabase', 'tests', 'docs', '.github',
              'package.json', 'package-lock.json', 'tsconfig.json'])
         run(['tar', '-xf', str(archive), '-C', str(source)])
-        report['archiveSha256'] = hashlib.sha256(archive.read_bytes()).hexdigest()
+        report['archiveSha256'] = sha256_file(archive)
         report['migrationSha256'] = hashlib.sha256((source / MIGRATION).read_bytes()).hexdigest()
         report['sourceTrees'] = {p: run(['git', '-C', str(repo), 'rev-parse', args.sha + ':' + p])
                                  for p in ['server', 'src', 'scripts', 'supabase', 'tests', 'docs', '.github']}
@@ -332,6 +381,18 @@ def main():
         node_tag = 'standby-freeze-node:' + output.name
         native_tag = 'standby-freeze-pg:' + output.name
         tags = [node_tag, native_tag]
+        # Prepare both independent tracks' Dockerfiles before concurrent builds
+        # so neither thread mutates shared source/ build context concurrently.
+        pg_image = run(['docker', 'inspect', '-f', '{{.Image}}', DATABASE])
+        report['postgresBaseImage'] = pg_image
+        pg_reference, pg_platform = postgres_build_base(pg_image)
+        report['postgresBaseReference'] = pg_reference
+        report['postgresBasePlatform'] = pg_platform
+        pg_uid = int(run(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'id',
+                          pg_image, '-u', 'postgres']))
+        pg_gid = int(run(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'id',
+                          pg_image, '-g', 'postgres']))
+        require_bubble = require_satellite_thaw and introduced_by(repo, args.sha, 'scripts/ci/satellite_bubble_handoff.py')
         # Copy dependency manifests and native-addon sources before the full tree
         # so Docker reuses the cached npm ci + g++ layers whenever package-lock.json
         # and the native kernel did not change (~60-100s saved per certification).
@@ -344,31 +405,6 @@ def main():
             'COPY server/scripts/build-public-hist215-native.mjs ./scripts/build-public-hist215-native.mjs\n'
             'RUN node scripts/build-public-hist215-native.mjs\n'
             'COPY . /source\n')
-        run(['docker', 'build', '-f', 'Qualification.node', '-t', node_tag, '.'],
-            cwd=source, log=output / 'node-build.log')
-        report['nodeQualificationImage'] = run(['docker', 'image', 'inspect', '-f', '{{.Id}}', node_tag])
-        run(['docker', 'run', '--rm', '--name', containers[0], '--network', 'none', '--cpus', '2', '--memory', '4g',
-             '--mount', 'type=bind,source=' + str(output) + ',target=/evidence',
-             '-e', 'VITEST_MAX_THREADS=2', node_tag, 'node', 'node_modules/vitest/vitest.mjs',
-             'run', *tests, '--reporter=json', '--outputFile=/evidence/runtime-tests.json'],
-            log=output / 'runtime-tests.log')
-        result = json.loads((output / 'runtime-tests.json').read_text())
-        executed = {r['name'].removeprefix('/source/server/') for r in result.get('testResults', [])}
-        if (not result.get('success') or result.get('numFailedTests')
-                or result.get('numPendingTests') or not result.get('numPassedTests')
-                or executed != set(tests)):
-            raise RuntimeError('focused test verdict is not a passing executed result')
-        report['sourceBranchTests'] = {'passed': result['numPassedTests'], 'failed': result['numFailedTests']}
-        pg_image = run(['docker', 'inspect', '-f', '{{.Image}}', DATABASE])
-        report['postgresBaseImage'] = pg_image
-        pg_reference, pg_platform = postgres_build_base(pg_image)
-        report['postgresBaseReference'] = pg_reference
-        report['postgresBasePlatform'] = pg_platform
-        pg_uid = int(run(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'id',
-                          pg_image, '-u', 'postgres']))
-        pg_gid = int(run(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'id',
-                          pg_image, '-g', 'postgres']))
-        require_bubble = require_satellite_thaw and introduced_by(repo, args.sha, 'scripts/ci/satellite_bubble_handoff.py')
         native_packages = 'python3 nodejs npm' if require_bubble else ('python3 nodejs' if require_satellite_thaw else 'python3')
         native_dependencies = (
             'COPY --chown=postgres:postgres server/package.json server/package-lock.json /source/server/\n'
@@ -380,82 +416,125 @@ def main():
             'FROM ' + pg_reference + f'\nUSER root\nRUN apk add --no-cache {native_packages}\n'
             + native_dependencies + 'COPY --chown=postgres:postgres . /source\nUSER postgres\nWORKDIR /source\n'
             'ENV PG_BIN=/nix/var/nix/profiles/default/bin\nENTRYPOINT ["python3"]\n')
-        run(['docker', 'build', '--platform', pg_platform, '-f', 'Qualification.pg', '-t', native_tag, '.'],
-            cwd=source, log=output / 'native-build.log')
-        report['nativeQualificationImage'] = run(['docker', 'image', 'inspect', '-f', '{{.Id}}', native_tag])
-        evidence = output / 'native'
-        evidence.mkdir(mode=0o700)
-        os.chown(evidence, pg_uid, pg_gid)
-        for sub in ('tmp-awards', 'tmp-feeders'):
-            subdir = evidence / sub
-            subdir.mkdir(mode=0o700)
-            os.chown(subdir, pg_uid, pg_gid)
-        common = ['docker', 'run', '--rm', '--network', 'none', '--cpus', '2', '--memory', '4g',
-                  '--mount', 'type=bind,source=' + str(evidence) + ',target=/evidence']
-        # All native PG17 probes run in isolated --network none containers with
-        # disjoint evidence and temp directories; running up to 3 concurrently on
-        # the 8-vCPU/30 GiB standby host preserves every assertion while cutting
-        # sequential wall time by ~85s per certification.
-        probe_jobs = [
-            ([*common, '--name', containers[1], native_tag, 'scripts/ci/test-hand-submission.py', '--pg-bin',
-              '/nix/var/nix/profiles/default/bin', '--evidence', '/evidence/hand'], output / 'hand-native.log'),
-            ([*common, '--name', containers[2], native_tag, 'scripts/ci/test-f06-shared-hand-lane.py', '--output', '/evidence/f06'],
-             output / 'f06-native.log'),
-        ]
-        if require_satellite_thaw:
-            probe_jobs.extend([
-                ([*common, '--name', containers[3], native_tag, 'scripts/ci/test-satellite-qualifiers.py',
-                  '--peak-only', '--pg-bin', '/nix/var/nix/profiles/default/bin', '--evidence', '/evidence/satellite'],
-                 output / 'satellite-native.log'),
-                ([*common, '--name', containers[4], '-e', 'TMPDIR=/evidence/tmp-awards', native_tag, 'scripts/ci/test-satellite-value-awards.py',
-                  '--pg-bin', '/nix/var/nix/profiles/default/bin', '--evidence', '/evidence/awards'],
-                 output / 'satellite-awards.log'),
-                ([*common, '--name', containers[5], '-e', 'TMPDIR=/evidence/tmp-feeders', native_tag,
-                  'scripts/ci/test-fixed-sng-satellites.py'], output / 'satellite-feeders.log'),
-            ])
-        run_native_probes(probe_jobs, containers[1:])
-        hand = json.loads((evidence / 'hand/result.json').read_text())
-        f06 = json.loads((evidence / 'f06/RESULTS.json').read_text())
-        if (hand.get('status') != 'passed' or f06.get('passed') is not True
-                or f06.get('ownedClusterRemoved') is not True
-                or f06.get('stoppedCancelled', {}).get('passed') is not True):
-            raise RuntimeError('native source verdict missing or failed')
-        if require_satellite_thaw:
-            funded = json.loads((evidence / 'satellite/result.json').read_text())
-            if require_bubble:
-                receipt = funded['bubble_handoff']
-                handoff = receipt['bubbleHandoff']
-                if (not all(receipt.get(key) is True for key in
-                            ('passed', 'realManagerHeaders', 'lostCommittedTcpResponse', 'exactReplay'))
-                        or receipt['format'] != 'QUALIFIERS' or not handoff['requestId']
-                        or not handoff['originalGeneration'] or not handoff['successorGeneration']
-                        or handoff['originalGeneration'] == handoff['successorGeneration']):
-                    raise RuntimeError('funded qualifier owner handoff proof missing')
-                report['bubbleOwnerHandoff'] = receipt
-            required_inputs = ['scripts/ci/tournament_peak_thaw.py', 'scripts/ci/satellite_peak_thaw.py']
-            if require_bubble:
-                required_inputs.extend(['scripts/ci/satellite_bubble_handoff.py',
-                                        'server/scripts/qualify-terminal-intent-transport.ts', 'server/package-lock.json'])
-            for path in required_inputs:
-                if funded['source_sha256'].get(path) != hashlib.sha256((source / path).read_bytes()).hexdigest():
-                    raise RuntimeError('funded rehearsal source identity differs: ' + path)
-            report['fundedSatelliteThaw'] = verified_satellite_thaw(funded)
-            awards = json.loads((evidence / 'awards/report.json').read_text())
-            if (awards.get('passed') is not True or awards.get('status') != 'passed'
-                    or sorted((r['asset'], r['release']) for r in awards['races']) != [
-                        ('chips', 'commit'), ('chips', 'rollback'), ('diamonds', 'commit'), ('diamonds', 'rollback')]
-                    or any(r['single_consumption'] is not True or r['exact_funded_rails'] is not True
-                           for r in awards['races'])
-                    or not any(c['label'] == 'single-live-field-new-green' and c['exit_code'] == 0
-                               for c in awards['commands'])):
-                raise RuntimeError('funded running-target chair or ticket evidence missing')
-            report['usableAwardCases'] = [r['case'] for r in awards['races']]
-            if 'PASS: live-target retention, rescheduling, concurrent entrant, target expiry and replay' not in (
-                    output / 'satellite-feeders.log').read_text().splitlines():
-                raise RuntimeError('missing feeder expiry and target schedule proof')
-            report['fixedFeederSchedulePassed'] = True
-        report['nativeHandAssertions'] = hand['assertions']
-        report['nativeF06Cases'] = len(f06['cases'])
+        report_lock = threading.Lock()
+        cancel_event = threading.Event()
+
+        def _run_node_track():
+            if cancel_event.is_set():
+                return None
+            run(['docker', 'build', '-f', 'Qualification.node', '-t', node_tag, '.'],
+                cwd=source, log=output / 'node-build.log')
+            node_img_id = run(['docker', 'image', 'inspect', '-f', '{{.Id}}', node_tag])
+            with report_lock:
+                report['nodeQualificationImage'] = node_img_id
+            if cancel_event.is_set():
+                return None
+            run(['docker', 'run', '--rm', '--name', containers[0], '--network', 'none', '--cpus', '2', '--memory', '4g',
+                 '--mount', 'type=bind,source=' + str(output) + ',target=/evidence',
+                 '-e', 'VITEST_MAX_THREADS=2', node_tag, 'node', 'node_modules/vitest/vitest.mjs',
+                 'run', *tests, '--reporter=json', '--outputFile=/evidence/runtime-tests.json'],
+                log=output / 'runtime-tests.log')
+            result = json.loads((output / 'runtime-tests.json').read_text())
+            executed = {r['name'].removeprefix('/source/server/') for r in result.get('testResults', [])}
+            if (not result.get('success') or result.get('numFailedTests')
+                    or result.get('numPendingTests') or not result.get('numPassedTests')
+                    or executed != set(tests)):
+                raise RuntimeError('focused test verdict is not a passing executed result')
+            with report_lock:
+                report['sourceBranchTests'] = {'passed': result['numPassedTests'], 'failed': result['numFailedTests']}
+            return True
+
+        def _run_native_track():
+            if cancel_event.is_set():
+                return None
+            run(['docker', 'build', '--platform', pg_platform, '-f', 'Qualification.pg', '-t', native_tag, '.'],
+                cwd=source, log=output / 'native-build.log')
+            native_img_id = run(['docker', 'image', 'inspect', '-f', '{{.Id}}', native_tag])
+            with report_lock:
+                report['nativeQualificationImage'] = native_img_id
+            if cancel_event.is_set():
+                return None
+            evidence = output / 'native'
+            evidence.mkdir(mode=0o700)
+            os.chown(evidence, pg_uid, pg_gid)
+            for sub in ('tmp-awards', 'tmp-feeders'):
+                subdir = evidence / sub
+                subdir.mkdir(mode=0o700)
+                os.chown(subdir, pg_uid, pg_gid)
+            common = ['docker', 'run', '--rm', '--network', 'none', '--cpus', '2', '--memory', '4g',
+                      '--mount', 'type=bind,source=' + str(evidence) + ',target=/evidence']
+            # All native PG17 probes run in isolated --network none containers with
+            # disjoint evidence and temp directories; running up to 3 concurrently on
+            # the 8-vCPU/30 GiB standby host preserves every assertion while cutting
+            # sequential wall time by ~85s per certification.
+            probe_jobs = [
+                ([*common, '--name', containers[1], native_tag, 'scripts/ci/test-hand-submission.py', '--pg-bin',
+                  '/nix/var/nix/profiles/default/bin', '--evidence', '/evidence/hand'], output / 'hand-native.log'),
+                ([*common, '--name', containers[2], native_tag, 'scripts/ci/test-f06-shared-hand-lane.py', '--output', '/evidence/f06'],
+                 output / 'f06-native.log'),
+            ]
+            if require_satellite_thaw:
+                probe_jobs.extend([
+                    ([*common, '--name', containers[3], native_tag, 'scripts/ci/test-satellite-qualifiers.py',
+                      '--peak-only', '--pg-bin', '/nix/var/nix/profiles/default/bin', '--evidence', '/evidence/satellite'],
+                     output / 'satellite-native.log'),
+                    ([*common, '--name', containers[4], '-e', 'TMPDIR=/evidence/tmp-awards', native_tag, 'scripts/ci/test-satellite-value-awards.py',
+                      '--pg-bin', '/nix/var/nix/profiles/default/bin', '--evidence', '/evidence/awards'],
+                     output / 'satellite-awards.log'),
+                    ([*common, '--name', containers[5], '-e', 'TMPDIR=/evidence/tmp-feeders', native_tag,
+                      'scripts/ci/test-fixed-sng-satellites.py'], output / 'satellite-feeders.log'),
+                ])
+            run_native_probes(probe_jobs, containers[1:], cancel_event=cancel_event)
+            if cancel_event.is_set():
+                return None
+            hand = json.loads((evidence / 'hand/result.json').read_text())
+            f06 = json.loads((evidence / 'f06/RESULTS.json').read_text())
+            if (hand.get('status') != 'passed' or f06.get('passed') is not True
+                    or f06.get('ownedClusterRemoved') is not True
+                    or f06.get('stoppedCancelled', {}).get('passed') is not True):
+                raise RuntimeError('native source verdict missing or failed')
+            updates = {}
+            if require_satellite_thaw:
+                funded = json.loads((evidence / 'satellite/result.json').read_text())
+                if require_bubble:
+                    receipt = funded['bubble_handoff']
+                    handoff = receipt['bubbleHandoff']
+                    if (not all(receipt.get(key) is True for key in
+                                ('passed', 'realManagerHeaders', 'lostCommittedTcpResponse', 'exactReplay'))
+                            or receipt['format'] != 'QUALIFIERS' or not handoff['requestId']
+                            or not handoff['originalGeneration'] or not handoff['successorGeneration']
+                            or handoff['originalGeneration'] == handoff['successorGeneration']):
+                        raise RuntimeError('funded qualifier owner handoff proof missing')
+                    updates['bubbleOwnerHandoff'] = receipt
+                required_inputs = ['scripts/ci/tournament_peak_thaw.py', 'scripts/ci/satellite_peak_thaw.py']
+                if require_bubble:
+                    required_inputs.extend(['scripts/ci/satellite_bubble_handoff.py',
+                                            'server/scripts/qualify-terminal-intent-transport.ts', 'server/package-lock.json'])
+                for path in required_inputs:
+                    if funded['source_sha256'].get(path) != hashlib.sha256((source / path).read_bytes()).hexdigest():
+                        raise RuntimeError('funded rehearsal source identity differs: ' + path)
+                updates['fundedSatelliteThaw'] = verified_satellite_thaw(funded)
+                awards = json.loads((evidence / 'awards/report.json').read_text())
+                if (awards.get('passed') is not True or awards.get('status') != 'passed'
+                        or sorted((r['asset'], r['release']) for r in awards['races']) != [
+                            ('chips', 'commit'), ('chips', 'rollback'), ('diamonds', 'commit'), ('diamonds', 'rollback')]
+                        or any(r['single_consumption'] is not True or r['exact_funded_rails'] is not True
+                               for r in awards['races'])
+                        or not any(c['label'] == 'single-live-field-new-green' and c['exit_code'] == 0
+                                   for c in awards['commands'])):
+                    raise RuntimeError('funded running-target chair or ticket evidence missing')
+                updates['usableAwardCases'] = [r['case'] for r in awards['races']]
+                if 'PASS: live-target retention, rescheduling, concurrent entrant, target expiry and replay' not in (
+                        output / 'satellite-feeders.log').read_text().splitlines():
+                    raise RuntimeError('missing feeder expiry and target schedule proof')
+                updates['fixedFeederSchedulePassed'] = True
+            updates['nativeHandAssertions'] = hand['assertions']
+            updates['nativeF06Cases'] = len(f06['cases'])
+            with report_lock:
+                report.update(updates)
+            return True
+
+        run_qualification_tracks(_run_node_track, _run_native_track, containers, cancel_event=cancel_event)
         report['restoredFunctionAfter'] = readback()
         report['runningAfter'] = identity(args.sha)
         if report['runningAfter'] != before:

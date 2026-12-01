@@ -1210,9 +1210,185 @@ describe('reclaim_backup_disk pins fallback SHA, bounds qualification history, a
     expect(result.stdout).not.toContain(`image rm club-arena-engine-standby:${FALLBACK}`);
     expect(result.stdout).not.toContain(`image rm club-arena-engine-standby:${SERVING}`);
     expect(result.stdout).not.toContain(`image rm club-arena-engine-standby:${CANDIDATE}`);
-    expect(result.stdout).toContain('builder prune -f --keep-storage 10GB');
+    expect(result.stdout).toContain('builder prune -f --keep-storage 6GB');
     expect(result.stderr).toContain(`kept serving ${SERVING.slice(0, 12)}`);
     expect(result.stderr).toContain(`kept fallback ${FALLBACK.slice(0, 12)}`);
+  });
+
+  it('enforces count-bounded standby image retention (default 4) on fresh <24h images while protecting candidate, serving, fallback, and container-referenced image IDs', () => {
+    const FRESH_1 = '1'.repeat(40);
+    const FRESH_2 = '2'.repeat(40);
+    const FRESH_3 = '3'.repeat(40);
+    const FRESH_4 = '4'.repeat(40);
+    const FRESH_5 = '5'.repeat(40);
+    const FRESH_6 = '6'.repeat(40);
+    const FRESH_7 = '7'.repeat(40);
+    const CONTAINER_HELD = '8'.repeat(40);
+    const HELD_IMG_ID = `sha256:${'d'.repeat(64)}`;
+
+    // Case 1: 10 fresh (<24h) standby images with 3 protected (candidate, serving, fallback)
+    // + 7 unprotected -> keeps 3 protected + 1 newest unprotected (FRESH_1) = 4 total; evicts 6.
+    const burst = standbyShell(`
+      docker() {
+        echo "$*" >> "$STATE_DIR/docker-calls"
+        case "$1 $2" in
+          "ps -a"|"ps -aq") return 0 ;;
+          "image ls")
+            case "$*" in
+              *club-arena-engine-standby*)
+                printf '%s\\n' \\
+                  club-arena-engine-standby:${CANDIDATE} \\
+                  club-arena-engine-standby:${FRESH_1} \\
+                  club-arena-engine-standby:${SERVING} \\
+                  club-arena-engine-standby:${FRESH_2} \\
+                  club-arena-engine-standby:${FALLBACK} \\
+                  club-arena-engine-standby:${FRESH_3} \\
+                  club-arena-engine-standby:${FRESH_4} \\
+                  club-arena-engine-standby:${FRESH_5} \\
+                  club-arena-engine-standby:${FRESH_6} \\
+                  club-arena-engine-standby:${FRESH_7} ;;
+              *standby-freeze*) ;;
+            esac ;;
+          "image inspect")
+            case "$*" in
+              *"{{.Id}}"*)
+                case "$*" in
+                  *${CANDIDATE}*) echo "sha256:${'c'.repeat(64)}" ;;
+                  *${SERVING}*) echo "sha256:${'e'.repeat(64)}" ;;
+                  *${FALLBACK}*) echo "sha256:${'f'.repeat(64)}" ;;
+                  *${FRESH_1}*) echo "sha256:${'1'.repeat(64)}" ;;
+                  *${FRESH_2}*) echo "sha256:${'2'.repeat(64)}" ;;
+                  *${FRESH_3}*) echo "sha256:${'3'.repeat(64)}" ;;
+                  *${FRESH_4}*) echo "sha256:${'4'.repeat(64)}" ;;
+                  *${FRESH_5}*) echo "sha256:${'5'.repeat(64)}" ;;
+                  *${FRESH_6}*) echo "sha256:${'6'.repeat(64)}" ;;
+                  *${FRESH_7}*) echo "sha256:${'7'.repeat(64)}" ;;
+                esac ;;
+              *)
+                case "$*" in
+                  *${CANDIDATE}*) date -u -d '-10 minutes' +%FT%TZ ;;
+                  *${FRESH_1}*) date -u -d '-20 minutes' +%FT%TZ ;;
+                  *${SERVING}*) date -u -d '-1 hour' +%FT%TZ ;;
+                  *${FRESH_2}*) date -u -d '-2 hours' +%FT%TZ ;;
+                  *${FALLBACK}*) date -u -d '-3 hours' +%FT%TZ ;;
+                  *${FRESH_3}*) date -u -d '-4 hours' +%FT%TZ ;;
+                  *${FRESH_4}*) date -u -d '-5 hours' +%FT%TZ ;;
+                  *${FRESH_5}*) date -u -d '-6 hours' +%FT%TZ ;;
+                  *${FRESH_6}*) date -u -d '-7 hours' +%FT%TZ ;;
+                  *${FRESH_7}*) date -u -d '-8 hours' +%FT%TZ ;;
+                esac ;;
+            esac ;;
+          "info -f") echo "$STATE_DIR" ;;
+        esac
+        return 0
+      }
+      df() { printf 'Filesystem 1G-blocks Used Available Capacity Mounted\\n/dev/sda 300G 200G 100G 67%% /\\n'; }
+      reclaim_backup_disk ${CANDIDATE} ${SERVING} ${FALLBACK}
+      cat "$STATE_DIR/docker-calls"
+    `);
+    expect(burst.status, burst.stderr).toBe(0);
+    const removedLines = burst.stdout
+      .split('\n')
+      .filter((l) => l.startsWith('image rm club-arena-engine-standby:'));
+    // Protected 3 + newest 1 unprotected (FRESH_1) kept:
+    expect(removedLines.join('\n')).not.toContain(CANDIDATE);
+    expect(removedLines.join('\n')).not.toContain(SERVING);
+    expect(removedLines.join('\n')).not.toContain(FALLBACK);
+    expect(removedLines.join('\n')).not.toContain(FRESH_1);
+    // 6 older fresh unprotected images evicted by count cap:
+    for (const evicted of [FRESH_2, FRESH_3, FRESH_4, FRESH_5, FRESH_6, FRESH_7]) {
+      expect(removedLines).toContain(`image rm club-arena-engine-standby:${evicted}`);
+    }
+    expect(removedLines.every((l) => !/\s-f\b|--force/.test(l))).toBe(true);
+    expect(burst.stderr).toContain('removed 6 over 4-image cap');
+    expect(burst.stderr).toContain(`kept serving ${SERVING.slice(0, 12)}`);
+    expect(burst.stderr).toContain(`kept fallback ${FALLBACK.slice(0, 12)}`);
+
+    // Case 2: An image whose sha256 ID is referenced by a container (even older than 24h
+    // and beyond the 4-image cap) is NEVER passed to docker image rm.
+    const held = standbyShell(`
+      docker() {
+        echo "$*" >> "$STATE_DIR/docker-calls"
+        case "$1 $2" in
+          "ps -a") echo "${HELD_IMG_ID}" ;;
+          "ps -aq") echo "deadbeef0001" ;;
+          "container inspect") echo "${HELD_IMG_ID}" ;;
+          "image ls")
+            case "$*" in
+              *club-arena-engine-standby*)
+                printf '%s\\n' \\
+                  club-arena-engine-standby:${CANDIDATE} \\
+                  club-arena-engine-standby:${SERVING} \\
+                  club-arena-engine-standby:${FALLBACK} \\
+                  club-arena-engine-standby:${FRESH_1} \\
+                  club-arena-engine-standby:${FRESH_2} \\
+                  club-arena-engine-standby:${CONTAINER_HELD} ;;
+              *standby-freeze*) ;;
+            esac ;;
+          "image inspect")
+            case "$*" in
+              *"{{.Id}}"*)
+                case "$*" in
+                  *${CONTAINER_HELD}*) echo "${HELD_IMG_ID}" ;;
+                  *${FRESH_1}*) echo "sha256:${'1'.repeat(64)}" ;;
+                  *${FRESH_2}*) echo "sha256:${'2'.repeat(64)}" ;;
+                  *) echo "sha256:${'9'.repeat(64)}" ;;
+                esac ;;
+              *)
+                case "$*" in
+                  *${CONTAINER_HELD}*) date -u -d '-5 days' +%FT%TZ ;;
+                  *${FRESH_1}*) date -u -d '-1 hour' +%FT%TZ ;;
+                  *${FRESH_2}*) date -u -d '-2 hours' +%FT%TZ ;;
+                  *) date -u -d '-10 minutes' +%FT%TZ ;;
+                esac ;;
+            esac ;;
+          "info -f") echo "$STATE_DIR" ;;
+        esac
+        return 0
+      }
+      df() { printf 'Filesystem 1G-blocks Used Available Capacity Mounted\\n/dev/sda 300G 200G 100G 67%% /\\n'; }
+      reclaim_backup_disk ${CANDIDATE} ${SERVING} ${FALLBACK}
+      cat "$STATE_DIR/docker-calls"
+    `);
+    expect(held.status, held.stderr).toBe(0);
+    const heldRemoved = held.stdout
+      .split('\n')
+      .filter((l) => l.startsWith('image rm club-arena-engine-standby:'));
+    expect(heldRemoved.join('\n')).not.toContain(CONTAINER_HELD);
+    expect(heldRemoved.join('\n')).not.toContain(CANDIDATE);
+    expect(heldRemoved.join('\n')).not.toContain(SERVING);
+    expect(heldRemoved.join('\n')).not.toContain(FALLBACK);
+    // 4 protected (candidate + serving + fallback + container-held) >= cap 4 -> both FRESH_1 and FRESH_2 evicted.
+    expect(heldRemoved).toContain(`image rm club-arena-engine-standby:${FRESH_1}`);
+    expect(heldRemoved).toContain(`image rm club-arena-engine-standby:${FRESH_2}`);
+
+    // Case 3: Unknown serving SHA still removes ZERO engine images (neither age nor count).
+    const unknown = standbyShell(`
+      docker() {
+        echo "$*" >> "$STATE_DIR/docker-calls"
+        case "$1 $2" in
+          "image ls")
+            case "$*" in
+              *club-arena-engine-standby*)
+                printf '%s\\n' \\
+                  club-arena-engine-standby:${CANDIDATE} \\
+                  club-arena-engine-standby:${FRESH_1} \\
+                  club-arena-engine-standby:${FRESH_2} \\
+                  club-arena-engine-standby:${FRESH_3} \\
+                  club-arena-engine-standby:${FRESH_4} \\
+                  club-arena-engine-standby:${FRESH_5} ;;
+            esac ;;
+          "image inspect") date -u -d '-1 hour' +%FT%TZ ;;
+          "info -f") echo "$STATE_DIR" ;;
+        esac
+        return 0
+      }
+      df() { printf 'Filesystem 1G-blocks Used Available Capacity Mounted\\n/dev/sda 300G 200G 100G 67%% /\\n'; }
+      reclaim_backup_disk ${CANDIDATE} ''
+      cat "$STATE_DIR/docker-calls"
+    `);
+    expect(unknown.status, unknown.stderr).toBe(0);
+    expect(unknown.stdout).not.toContain('image rm club-arena-engine-standby:');
   });
 
   it('newest_certified_fallback_sha selects the newest passing certificate and ignores late failed runs', () => {

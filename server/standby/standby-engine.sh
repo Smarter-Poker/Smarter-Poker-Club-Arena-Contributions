@@ -1598,10 +1598,11 @@ PY_SPENT
 # longer needs, keeps the candidate and every image a container uses (docker
 # refuses those), and then refuses at once, by name, if space is still short.
 BACKUP_DISK_KEEP_HOURS=${BACKUP_DISK_KEEP_HOURS:-24}
+BACKUP_DISK_KEEP_IMAGES=${BACKUP_DISK_KEEP_IMAGES:-4}
 BACKUP_DISK_MIN_FREE_GIB=${BACKUP_DISK_MIN_FREE_GIB:-12}
 BACKUP_QUALIFICATIONS_KEEP_COUNT=${BACKUP_QUALIFICATIONS_KEEP_COUNT:-20}
 BACKUP_QUALIFICATIONS_KEEP_HOURS=${BACKUP_QUALIFICATIONS_KEEP_HOURS:-48}
-BACKUP_BUILDER_KEEP_STORAGE=${BACKUP_BUILDER_KEEP_STORAGE:-10GB}
+BACKUP_BUILDER_KEEP_STORAGE=${BACKUP_BUILDER_KEEP_STORAGE:-6GB}
 BACKUP_CLOCK_SKEW_WARN_MS=${BACKUP_CLOCK_SKEW_WARN_MS:-250}
 
 # Discover the cycle's newest passing certified fallback SHA (excluding the
@@ -1682,7 +1683,9 @@ PY_PRUNE_QUAL
 }
 
 reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback sha (may be empty)
-  local keep="$1" serving="${2:-}" fallback="${3:-}" now cutoff tag created_epoch removed=0 kept_serving='' kept_fallback=''
+  local keep="$1" serving="${2:-}" fallback="${3:-}" now cutoff tag created_epoch removed=0 removed_by_count=0 kept_serving='' kept_fallback=''
+  local keep_images="$BACKUP_DISK_KEEP_IMAGES"
+  [[ "$keep_images" =~ ^[1-9][0-9]*$ ]] || keep_images=4
   [[ "$fallback" =~ ^[0-9a-f]{40}$ ]] || fallback=''
   now=$(date +%s); cutoff=$((now - BACKUP_DISK_KEEP_HOURS * 3600))
   # AN UNKNOWN SERVING RELEASE REMOVES NO ENGINE IMAGE BY AGE (2026-11-27,
@@ -1694,22 +1697,79 @@ reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback s
   # the other classes, and the free-space floor in cmd_certify refuses by name
   # (backup_disk_low) if space is short.
   if [ -n "$serving" ]; then
+    # Collect image refs and sha256 IDs referenced by any existing container
+    # (running or stopped) so neither age-based nor count-bounded pruning
+    # evicts or untags an image held by a container.
+    local container_refs='' container_ids='' c_ids='' protected_count=0 fresh_candidates='' img_id='' is_held=0
+    container_refs=$(docker ps -a --no-trunc --format '{{.Image}}' 2>/dev/null || true)
+    c_ids=$(docker ps -aq 2>/dev/null || true)
+    if [ -n "$c_ids" ]; then
+      # shellcheck disable=SC2086
+      container_ids=$(docker container inspect -f '{{.Image}}' $c_ids 2>/dev/null || true)
+    fi
     while read -r tag; do
       [ -n "$tag" ] || continue
-      [ "$tag" = "$IMAGE_REPO:$keep" ] && continue
+      if [ "$tag" = "$IMAGE_REPO:$keep" ]; then
+        protected_count=$((protected_count + 1))
+        continue
+      fi
       # THE RECLAIM KEEPS THE SERVING IMAGE (2026-11-27). Both rehearsal swaps
       # run production's serving release. When nothing has sealed for more than
       # BACKUP_DISK_KEEP_HOURS its image is older than the cutoff, and deleting
       # it made the rehearsal run a rebuild instead of the bytes production runs.
-      if [ "$tag" = "$IMAGE_REPO:$serving" ]; then kept_serving="${serving:0:12}"; continue; fi
+      if [ "$tag" = "$IMAGE_REPO:$serving" ]; then
+        kept_serving="${serving:0:12}"
+        protected_count=$((protected_count + 1))
+        continue
+      fi
       # Also keep the cycle's newest certified selectable fallback image so a
       # burst of late failed certifications can never evict it.
-      if [ -n "$fallback" ] && [ "$tag" = "$IMAGE_REPO:$fallback" ]; then kept_fallback="${fallback:0:12}"; continue; fi
+      if [ -n "$fallback" ] && [ "$tag" = "$IMAGE_REPO:$fallback" ]; then
+        kept_fallback="${fallback:0:12}"
+        protected_count=$((protected_count + 1))
+        continue
+      fi
+      is_held=0
+      if [ -n "$container_refs" ] && printf '%s\n' "$container_refs" | grep -Fqx -- "$tag"; then
+        is_held=1
+      fi
+      if [ "$is_held" -eq 0 ] && { [ -n "$container_ids" ] || [ -n "$container_refs" ]; }; then
+        img_id=$(docker image inspect -f '{{.Id}}' "$tag" 2>/dev/null || true)
+        if [[ "$img_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          if { [ -n "$container_ids" ] && printf '%s\n' "$container_ids" | grep -Fqx -- "$img_id"; } \
+             || { [ -n "$container_refs" ] && printf '%s\n' "$container_refs" | grep -Fqx -- "$img_id"; }; then
+            is_held=1
+          fi
+        fi
+      fi
+      if [ "$is_held" -eq 1 ]; then
+        protected_count=$((protected_count + 1))
+        continue
+      fi
       created_epoch=$(date -d "$(docker image inspect -f '{{.Created}}' "$tag" 2>/dev/null)" +%s 2>/dev/null) || continue
-      [ "$created_epoch" -lt "$cutoff" ] || continue
-      # No -f: an image a container still uses is refused and kept.
-      if docker image rm "$tag" >/dev/null 2>&1; then removed=$((removed + 1)); fi
+      if [ "$created_epoch" -lt "$cutoff" ]; then
+        # No -f: an image a container still uses is refused and kept.
+        if docker image rm "$tag" >/dev/null 2>&1; then removed=$((removed + 1)); fi
+      else
+        fresh_candidates="${fresh_candidates}${created_epoch}"$'\t'"${tag}"$'\n'
+      fi
     done < <(docker image ls --filter "reference=$IMAGE_REPO:*" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
+    # Count-bounded retention (2026-12-01): in addition to 24h age pruning,
+    # cap club-arena-engine-standby:* at BACKUP_DISK_KEEP_IMAGES (default 4,
+    # newest by creation timestamp) while always keeping candidate, serving,
+    # fallback, and container-referenced images.
+    if [ -n "$fresh_candidates" ]; then
+      local keep_unprotected=$((keep_images - protected_count))
+      [ "$keep_unprotected" -ge 0 ] || keep_unprotected=0
+      local seen_fresh=0 f_epoch='' f_tag=''
+      while IFS=$'\t' read -r f_epoch f_tag; do
+        [ -n "$f_tag" ] || continue
+        seen_fresh=$((seen_fresh + 1))
+        if [ "$seen_fresh" -gt "$keep_unprotected" ]; then
+          if docker image rm "$f_tag" >/dev/null 2>&1; then removed_by_count=$((removed_by_count + 1)); fi
+        fi
+      done < <(printf '%s' "$fresh_candidates" | sort -t $'\t' -k1,1nr)
+    fi
   fi
   # A REFUSED REMOVAL IS SKIPPED, NEVER FATAL (2026-11-27). This was a piped
   # loop whose last command was the removal: under set -Eeuo pipefail, docker
@@ -1727,14 +1787,15 @@ reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback s
   find "$STATE_DIR" -maxdepth 1 -type d -name 'player-proof.*' -mmin +120 -exec rm -rf -- {} + 2>/dev/null || true
   find /tmp -maxdepth 1 -type d -name 'standby-ctx.*' -mmin +120 -exec rm -rf -- {} + 2>/dev/null || true
   [ -d "$LOG_DIR" ] && find "$LOG_DIR" -maxdepth 1 -type f -name 'build-*.log' -mtime +7 -delete 2>/dev/null || true
-  local fallback_note=''
+  local fallback_note='' cap_note=''
   [ -z "$kept_fallback" ] || fallback_note="; kept fallback $kept_fallback"
+  [ "$removed_by_count" -eq 0 ] || cap_note="; removed $removed_by_count over ${keep_images}-image cap"
   if [ -z "$serving" ]; then
     log "disk: serving release unknown, no engine image removed by age; free $(backup_disk_free_gib) GiB${fallback_note}"
   elif [ -n "$kept_serving" ]; then
-    log "disk: removed $removed engine image(s) older than ${BACKUP_DISK_KEEP_HOURS}h; free $(backup_disk_free_gib) GiB; kept serving $kept_serving${fallback_note}"
+    log "disk: removed $removed engine image(s) older than ${BACKUP_DISK_KEEP_HOURS}h; free $(backup_disk_free_gib) GiB; kept serving $kept_serving${fallback_note}${cap_note}"
   else
-    log "disk: removed $removed engine image(s) older than ${BACKUP_DISK_KEEP_HOURS}h; free $(backup_disk_free_gib) GiB; serving ${serving:0:12} has no image here${fallback_note}"
+    log "disk: removed $removed engine image(s) older than ${BACKUP_DISK_KEEP_HOURS}h; free $(backup_disk_free_gib) GiB; serving ${serving:0:12} has no image here${fallback_note}${cap_note}"
   fi
 }
 
@@ -2202,17 +2263,21 @@ cmd_certify() {
         # written into the certificate, and the copy is marked spent so the
         # next run restores it and a reuse is refused at once.
         # A file, not $(...): the swap sets SWAP_ADOPTION_SECONDS in this shell.
-        local swap_out; swap_out=$(mktemp) || return 1
+        local swap_out rb_t0 fw_t0; swap_out=$(mktemp) || return 1
+        rb_t0=$(date +%s)
         if certified_player_swap "$sha" "$serving" >"$swap_out"; then
           rollback_db_conns=${SWAP_PEAK_DB_CONNECTIONS:-null}
           rollback_seconds=$SWAP_ADOPTION_SECONDS
+          log "certify $sha: rollback rehearsal ($sha -> $serving) ok in $(( $(date +%s) - rb_t0 ))s (adopt=${rollback_seconds}s)"
           if [ "$rollback_seconds" -gt 135 ]; then
             record 'rollback_rehearsal_exceeded_reserve'
           fi
+          fw_t0=$(date +%s)
           if certified_player_swap "$serving" "$sha" >"$swap_out"; then
             forward_db_conns=${SWAP_PEAK_DB_CONNECTIONS:-null}
             forward_seconds=$SWAP_ADOPTION_SECONDS
             player_reconnect=true
+            log "certify $sha: forward rehearsal ($serving -> $sha) ok in $(( $(date +%s) - fw_t0 ))s (adopt=${forward_seconds}s)"
           else
             forward_db_conns=${SWAP_PEAK_DB_CONNECTIONS:-null}
             record "swap_rehearsal_failed_from_${serving:0:12}"
@@ -2316,8 +2381,12 @@ cmd_certify() {
     rm -f "$mem_samples"
   fi
   if [ "$verdict" = pass ]; then
-    python3 /usr/local/share/club-arena-standby/qualify-tournament-freeze-fixes.py "$sha" >&2 \
-      || record 'tournament_freeze_qualification_failed'
+    local qual_t0; qual_t0=$(date +%s)
+    if python3 /usr/local/share/club-arena-standby/qualify-tournament-freeze-fixes.py "$sha" >&2; then
+      log "certify $sha: tournament-freeze qualification ok in $(( $(date +%s) - qual_t0 ))s"
+    else
+      record 'tournament_freeze_qualification_failed'
+    fi
   fi
   restarts=$(docker inspect -f '{{.RestartCount}}' "$CONTAINER" 2>/dev/null || echo -1)
   fatals=$(count_fatal_logs "$started" "$sha") || { record 'container_logs_unreadable'; fatals=-1; }

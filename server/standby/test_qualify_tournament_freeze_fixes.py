@@ -425,6 +425,83 @@ class QualificationBuildCachingAndParallelProbes(unittest.TestCase):
                 f'FM1 regression: Qualification.node build input {node_input!r} is excluded by {hit!r}',
             )
 
+    def test_node_and_native_qualification_tracks_run_concurrently_with_shared_fail_fast(self):
+        import threading
+        import time
+
+        self.assertTrue(
+            hasattr(qualification, 'run_qualification_tracks'),
+            'qualify-tournament-freeze-fixes.py must expose run_qualification_tracks() for parallel Node + Native tracks',
+        )
+        # 1) Proves genuine concurrency: both tracks wait on each other's entered event.
+        node_entered = threading.Event()
+        native_entered = threading.Event()
+        both_saw_overlap = []
+
+        def node_ok():
+            node_entered.set()
+            both_saw_overlap.append(native_entered.wait(timeout=2.0))
+            return {'nodeQualificationImage': 'sha256:node', 'sourceBranchTests': {'passed': 358, 'failed': 0}}
+
+        def native_ok():
+            native_entered.set()
+            both_saw_overlap.append(node_entered.wait(timeout=2.0))
+            return {'nativeHandAssertions': 54, 'nativeF06Cases': 1731}
+
+        cancel_ok = threading.Event()
+        res_node, res_native = qualification.run_qualification_tracks(
+            node_ok, native_ok, ['c-node', 'c-hand'], cancel_ok
+        )
+        self.assertEqual(both_saw_overlap, [True, True], 'Node and Native tracks must overlap concurrently')
+        self.assertEqual(res_node['sourceBranchTests']['passed'], 358)
+        self.assertEqual(res_native['nativeHandAssertions'], 54)
+        self.assertFalse(cancel_ok.is_set())
+
+        # 2) Proves shared fail-fast: when Node fails, cancel_event fires and all containers are force-removed.
+        all_containers = ['freeze-node-x', 'freeze-hand-x', 'freeze-f06-x', 'freeze-sat-x']
+        cancel_fail = threading.Event()
+        native_started = threading.Event()
+        native_gate = threading.Event()
+        removed = []
+
+        def node_boom():
+            native_started.wait(timeout=2.0)
+            raise RuntimeError('focused test verdict is not a passing executed result')
+
+        def native_slow():
+            native_started.set()
+            native_gate.wait(timeout=5.0)
+            raise RuntimeError('native terminated by fail-fast')
+
+        def fake_subprocess_run(argv, **kwargs):
+            if argv[:3] == ['docker', 'rm', '-f']:
+                removed.append(argv[3])
+                if argv[3] == 'freeze-hand-x':
+                    native_gate.set()
+            return subprocess.CompletedProcess(argv, 0, '', '')
+
+        t0 = time.monotonic()
+        with patch.object(qualification.subprocess, 'run', side_effect=fake_subprocess_run):
+            with self.assertRaisesRegex(RuntimeError, 'focused test verdict'):
+                qualification.run_qualification_tracks(node_boom, native_slow, all_containers, cancel_fail)
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 2.5, f'parallel track fail-fast stalled for {elapsed:.2f}s')
+        self.assertTrue(cancel_fail.is_set(), 'shared cancel_event must be set on track failure')
+        for c in all_containers:
+            self.assertGreaterEqual(
+                removed.count(c),
+                2,
+                f'expected initial + final docker rm -f cleanup for {c}, got {removed}',
+            )
+
+    def test_main_wires_concurrent_qualification_tracks_without_weakening_assertions(self):
+        src = Path(__file__).with_name('qualify-tournament-freeze-fixes.py').read_text(encoding='utf-8')
+        self.assertIn('run_qualification_tracks(', src)
+        self.assertIn('cancel_event=cancel_event', src)
+        self.assertIn("report['restoredFunctionBefore'] = readback()", src)
+        self.assertIn("report['restoredFunctionAfter'] = readback()", src)
+        self.assertIn("report['runningAfter'] = identity(args.sha)", src)
+
 
 if __name__ == '__main__':
     unittest.main()
