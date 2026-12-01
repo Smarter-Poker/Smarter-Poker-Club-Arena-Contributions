@@ -1,0 +1,3 @@
+# tests/an-acting-option-states-its-evidence.law.test.ts
+
+An option with a switch row in shadow, on_shadow or on states its evidence in the status paragraph of its authority doc (the first paragraph under the `# ` title, the only paragraph the switch gate of migration 20261201101524 reads) and its State token does not say OFF. Deterministic: it reads the committed snapshot docs/horse-option-switch-state.json, never the database. Docs written before the gate read the status paragraph are a closed list that may only shrink. Root cause and history: docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P14 (omahaRiverBluffRollIsPriced, 2026-12-01).

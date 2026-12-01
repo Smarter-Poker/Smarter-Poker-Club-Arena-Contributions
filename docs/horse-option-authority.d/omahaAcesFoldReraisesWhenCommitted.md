@@ -2,7 +2,7 @@
 
 Built 2026-11-29 by PLO-OWNER lead-11 lane ACES-FOLDS (the fold twin of omahaAcesReraiseWhenCommitted) on the owner's order of 2026-11-28 6:50 PM Chicago. **Evidence MET on the lane's pre-registered bars F0 to F5** (lane ACES-FOLDS, 2026-11-29; bars written before any grade, Grades below): flag-off 0 of 28,000; the memory-on real-node replay changes 25 of the 33 commit-zone folds of aces into the re-raise and nothing else; the re-raise line beats the fold in real chips (+37.03 +/- 31.80 bb, n 24); no harness card below zero by more than 2 SE; audited replay 0 newly wrong. Limits stated below: the harness rarely reaches the spot (no harm shown, not value), and most measured opponents were Horses. The switch-on decision is the lead's. Default off (read `=== true`), switchable live, PLO4/PLO5 cash only (table and Lightning), preflop only, heads-up only. This file does not authorize switching it on: switches are made only by the lead through the delivery path.
 
-**State: SHADOW since audit #245, 2026-12-01T11:06:29Z.** Written while build 2a7944387c58 was serving (since about 10:01Z); the switch note names d2fb76c19a54, the build that served before it (PLO-OWNER lead-12 record, 2026-12-01). (release default: no switch row; never switched).
+**State: LIVE ON since audit #246, 2026-12-01T14:07:12Z** (shadow from audit #245, 2026-12-01T11:06:29Z, written while build 2a7944387c58 was serving; the shadow note names d2fb76c19a54, the build that served before it; PLO-OWNER lead-12 record, 2026-12-01).
 
 ## The owner's order it follows
 

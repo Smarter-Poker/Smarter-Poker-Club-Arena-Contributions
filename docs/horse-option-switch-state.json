@@ -1,7 +1,7 @@
 {
   "schema": "horse-option-switch-state/v1",
-  "asOfUtc": "2026-12-01T11:10:00.000Z",
-  "auditMax": 245,
+  "asOfUtc": "2026-12-01T19:28:08.000Z",
+  "auditMax": 251,
   "rows": {
     "cashDefenceTrimColdCalls": {
       "state": "on",
@@ -104,9 +104,9 @@
       "changedAt": "2026-11-20T16:00:15.506Z"
     },
     "omahaAcesFoldReraisesWhenCommitted": {
-      "state": "shadow",
-      "auditId": 245,
-      "changedAt": "2026-12-01T11:06:29.643Z"
+      "state": "on",
+      "auditId": 246,
+      "changedAt": "2026-12-01T14:07:12.982Z"
     },
     "omahaAcesReraiseWhenCommitted": {
       "state": "on",
@@ -337,6 +337,11 @@
       "state": "on",
       "auditId": 210,
       "changedAt": "2026-11-27T19:13:47.555Z"
+    },
+    "omahaRiverBluffRollIsPriced": {
+      "state": "shadow",
+      "auditId": 251,
+      "changedAt": "2026-12-01T16:41:53.488Z"
     },
     "omahaRiverCurrentNutsCallFloor": {
       "state": "on",

@@ -1912,3 +1912,39 @@ export function findAuthorityDocStateDrift({ snapshot, docs }) {
   }
   return drift.sort((a, b) => a.option.localeCompare(b.option));
 }
+
+/**
+ * Acting authority docs written before the gate read the status paragraph (20261201101524, 2026-12-01): each has a
+ * live `on` row and a status paragraph (the first paragraph under the `# ` title) that states no "Evidence MET" /
+ * "Evidence NOT MET". Read 2026-12-01 against the live rows (audit max 251). Rewriting their evidence is a verdict,
+ * not a records fix, so they are listed and this list may only shrink
+ * (tests/an-acting-option-states-its-evidence.law.test.ts holds it to that).
+ */
+export const AUTHORITY_DOCS_WRITTEN_BEFORE_THE_EVIDENCE_STATUS = Object.freeze([
+  'omahaBlanketRowsOffInPlo45Cash',
+  'omahaOpponentLifetimeHud',
+  'omahaValueSizeIsUnreadable',
+  'vpipFloorLimpOnly',
+]);
+
+/**
+ * Every authority doc whose option ACTS or is staged (snapshot row shadow, on_shadow or on) while its status
+ * paragraph states no evidence (parseAuthorityDocEvidence 'none') or its State token says OFF. The gate reads only
+ * the status paragraph (fn_ca_horse_option_switch_record_authority, 20261201101524), so such a doc is refused at its
+ * ON write however true its evidence is further down (omahaRiverBluffRollIsPriced, 2026-12-01: "Evidence MET ... as
+ * the pair" sat in the second paragraph under "**State: OFF**" while the option was in shadow). Options with no doc
+ * are not judged here.
+ */
+export function findActingAuthorityDocsWithoutEvidence({ snapshot, docs }) {
+  const rows = snapshot?.rows ?? {};
+  const out = [];
+  for (const [option, text] of Object.entries(docs ?? {})) {
+    const live = rows[option]?.state;
+    if (!['shadow', 'on_shadow', 'on'].includes(live)) continue;
+    const evidence = parseAuthorityDocEvidence(text);
+    const state = parseAuthorityDocState(text);
+    if (evidence !== 'none' && state?.state !== 'off') continue;
+    out.push({ option, liveState: live, evidence, docStateText: state ? state.raw : null });
+  }
+  return out.sort((a, b) => a.option.localeCompare(b.option));
+}
