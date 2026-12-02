@@ -1,11 +1,11 @@
 {
   "schema": "measured-test-durations/v1",
   "source": "Engine release prequalification runs 46702385204, 46689300778, 46688901279: median milliseconds per file, files of one second or more. Refresh with scripts/ops/refresh-server-test-durations.mjs.",
-  "unit": "Milliseconds of summed test time. A shard's wall time is about its total (files plus 1,200 ms per file) divided by 2.5 on a four-core hosted runner, so a preload of N seconds of work that runs alone is N * 2,500.",
+  "unit": "Milliseconds of summed test time. A shard's wall time is about its total (files plus 1,200 ms per file) divided by ~3.35 on a four-core hosted runner (including per-file collect overhead), so a preload of N seconds of solo work is ~N * 3,350 (calibrated by scripts/ops/refresh-server-test-durations.mjs).",
   "preload": {
     "RELEASE_TEST_SHARD": {
-      "5": 105000,
-      "7": 645000
+      "5": 130000,
+      "7": 820000
     },
     "SERVER_TEST_SHARD": {
       "2": 750000

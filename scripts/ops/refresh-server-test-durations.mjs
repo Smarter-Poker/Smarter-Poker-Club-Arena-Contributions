@@ -8,7 +8,9 @@
  * "Qualify exact engine" job the job log is read with `gh api` (read-only) and
  * the per-file line Vitest prints (`✓ src/x.test.ts (3 tests) 1234ms`) is
  * parsed. The table keeps the median per file, for files of one second or
- * more, and keeps the existing `preload` block untouched.
+ * more, and recalibrates `preload.RELEASE_TEST_SHARD` from the observed solo
+ * durations (printing each solo shard's observed duration and preload delta)
+ * while keeping `SERVER_TEST_SHARD` untouched.
  *
  * Read-only towards GitHub; writes one file in this checkout. It changes only
  * which shard a file runs in (server/src/testing/measuredShards.ts), never
@@ -21,6 +23,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const MINIMUM_RECORDED_MS = 1000;
+/** Solo files run ahead of sharded Vitest in `engine-release-prequalification.yml`. */
+export const RELEASE_SOLO_SHARD_FILES = Object.freeze({
+  '5': 'src/maintenance/legacyCensusNativeQualification.test.ts',
+  '7': 'src/engine/RetainedHistoricalCheckpointQualification.test.ts',
+});
+/** Empirical weight-ms per solo wall-ms on the 4-core hosted runner (includes sharded collect overhead). */
+export const SOLO_WEIGHT_MULTIPLIER = 3.35;
+const PRELOAD_ROUNDING_MS = 5000;
 
 /** `{ 'src/x.test.ts': 1234 }` from one job log. ANSI colour and timestamps are ignored. */
 export function parseVitestFileDurations(log) {
@@ -53,6 +63,34 @@ export function recordedDurations(perRun) {
     if (value >= MINIMUM_RECORDED_MS) files[path] = value;
   }
   return files;
+}
+
+/**
+ * Recalibrate `preload.RELEASE_TEST_SHARD` from observed solo test durations so
+ * refreshes never silently leave stale preloads behind.
+ */
+export function calibrateReleasePreload(
+  files,
+  currentPreload = {},
+  multiplier = SOLO_WEIGHT_MULTIPLIER
+) {
+  const preload = { ...currentPreload };
+  const observations = [];
+  for (const [shard, soloFile] of Object.entries(RELEASE_SOLO_SHARD_FILES)) {
+    const observedMs = files[soloFile];
+    const previous = currentPreload[shard] ?? 0;
+    if (typeof observedMs !== 'number' || !Number.isFinite(observedMs) || observedMs <= 0) {
+      observations.push({ shard, soloFile, observedMs: null, previous, next: previous });
+      continue;
+    }
+    const next = Math.max(
+      PRELOAD_ROUNDING_MS,
+      Math.ceil((observedMs * multiplier) / PRELOAD_ROUNDING_MS) * PRELOAD_ROUNDING_MS
+    );
+    preload[shard] = next;
+    observations.push({ shard, soloFile, observedMs, previous, next });
+  }
+  return { preload, observations };
 }
 
 function main(argv) {
@@ -93,8 +131,21 @@ function main(argv) {
     throw new Error('too few measurements; the table is unchanged');
   table.source = `Engine release prequalification runs ${runs.join(', ')}: median milliseconds per file, files of one second or more. Refresh with scripts/ops/refresh-server-test-durations.mjs.`;
   table.files = files;
+  const calibrated = calibrateReleasePreload(files, table.preload?.RELEASE_TEST_SHARD ?? {});
+  table.preload = { ...(table.preload ?? {}), RELEASE_TEST_SHARD: calibrated.preload };
   writeFileSync(target, JSON.stringify(table, null, 2) + '\n');
   console.log(`recorded ${Object.keys(files).length} files from ${runs.length} run(s)`);
+  for (const obs of calibrated.observations) {
+    if (obs.observedMs === null) {
+      console.log(
+        `preload RELEASE_TEST_SHARD[${obs.shard}]: unchanged at ${obs.previous} (${obs.soloFile} not observed)`
+      );
+    } else {
+      console.log(
+        `preload RELEASE_TEST_SHARD[${obs.shard}]: ${obs.previous} -> ${obs.next} (solo ${obs.soloFile} median ${obs.observedMs}ms * ${SOLO_WEIGHT_MULTIPLIER})`
+      );
+    }
+  }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1])

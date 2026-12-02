@@ -76,7 +76,7 @@ describe('BBJ cumulative bank reads preserve the complete meter', () => {
 
   it('executes real database comparisons and concurrent recovery in the required job', () => {
     expect(read('.github/workflows/ci.yml')).toMatch(
-      /- name: BBJ cumulative and recent reads preserve all financial outcomes\n\s+if: matrix\.shard == 7\n\s+run: python3 scripts\/ci\/test-bbj-cumulative-reads\.py/
+      /- name: BBJ cumulative and recent reads preserve all financial outcomes\n\s+if: matrix\.shard == 1\n\s+run: python3 scripts\/ci\/test-bbj-cumulative-reads\.py/
     );
     const runner = read('scripts/ci/test-bbj-cumulative-reads.py');
     for (const required of [

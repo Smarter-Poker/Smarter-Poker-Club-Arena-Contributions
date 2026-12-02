@@ -318,8 +318,8 @@
       "sha256": "3f5650d78cbb5e171283ce9ddff00afd1f5a697c39be251d6557e93bdda94c91"
     },
     "scripts/qualification/ci-accounting-inputs.json": {
-      "bytes": 149905,
-      "sha256": "cc92e739962a6640f800d301972efdd1f126cba59d385d2c889ef6fa0169bc42"
+      "bytes": 150981,
+      "sha256": "26ad81b55e6052c6e0cbf347f7a8f04328122aed62f6f1c3e12d4b63cac7c62e"
     },
     "scripts/ci/qualification-input-projections.py": {
       "bytes": 9270,
@@ -736,7 +736,7 @@
       "bytes": 239646,
       "sha256": "32d7bebc69d6147ffc71c5183f09d4939da7437ddd842beee0bf1ac9ad1e1469"
     },
-    "review": "Only accounting job40\u219250minutes and measured rationale; every step selector, command, assertion, statement deadline and cleanup unchanged. Canceled40528107352 remains failed; last successful comparable Spin40520906517 took323seconds. No qualification or production proof inferred.",
+    "review": "Only accounting job40→50minutes and measured rationale; every step selector, command, assertion, statement deadline and cleanup unchanged. Canceled40528107352 remains failed; last successful comparable Spin40520906517 took323seconds. No qualification or production proof inferred.",
     "composition": "Preserves all current protected-main CI steps plus the measured50minute job budget; only this workflow pin conflicted."
   },
   "riverPersistenceBudgetIntegration20261027": {
@@ -3036,6 +3036,19 @@
         "kind": "sha256",
         "previous": "42184528cde6f23549e9f36e3cffca53a56ba5e18a1a143a1fc08489b5e8c131",
         "current": "cc92e739962a6640f800d301972efdd1f126cba59d385d2c889ef6fa0169bc42"
+      }
+    ],
+    "financialRecertification": false,
+    "executionPerformed": false
+  },
+  "accountingShardRebalance_20261202": {
+    "reason": "Rebalanced 17 unchanged accounting_postgres matrix.shard assignments (and added the December 2 rebalance summary comment) in .github/workflows/ci.yml across shards 1-7 based on 5 post-#12500 passing runs (46738407668, 46751091653, 46749228159, 46749226741, 46747150757) to budget ~540s for conditional Certified V31 on shard 7 (cutting shard 7 phase4=true peak from 1775s to ~1217s avg / <=1308s max) and add ~100s headroom on shard 5 for Weekly recompute variance. Zero steps removed; zero commands, assertions, timeouts, admission rules, or financial inputs changed; every paired upload/evidence step moved with its producer. Regenerated with qualification-input-projections.py --write. Current input identity only.",
+    "changes": [
+      {
+        "path": "scripts/qualification/ci-accounting-inputs.json",
+        "kind": "sha256",
+        "previous": "cc92e739962a6640f800d301972efdd1f126cba59d385d2c889ef6fa0169bc42",
+        "current": "26ad81b55e6052c6e0cbf347f7a8f04328122aed62f6f1c3e12d4b63cac7c62e"
       }
     ],
     "financialRecertification": false,

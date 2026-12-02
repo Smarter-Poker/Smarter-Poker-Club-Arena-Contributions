@@ -302,7 +302,7 @@ test('all qualification doors enforce the same real native fixture before source
   const ci = read('../../.github/workflows/ci.yml');
   assert.match(
     ci,
-    /Native Leaderboard Metadata Batching Retains Exact Export And Restore\n\s+if: matrix.shard == 7/
+    /Native Leaderboard Metadata Batching Retains Exact Export And Restore\n\s+if: matrix.shard == 2/
   );
   const preflight = read('./leaderboard-isolation-preflight.sh');
   assert.match(

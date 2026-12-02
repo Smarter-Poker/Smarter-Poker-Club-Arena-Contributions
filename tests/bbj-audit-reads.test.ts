@@ -77,7 +77,7 @@ describe('BBJ meter reads only the labelled pool journal without changing its pr
   it('runs the real PostgreSQL financial and plan qualification in the existing required native shard', () => {
     const workflow = read('.github/workflows/ci.yml');
     expect(workflow).toMatch(
-      /- name: BBJ meter preserves its opening-balance proof through scoped ledger reads\n\s+if: matrix\.shard == 5\n\s+run: python3 scripts\/ci\/test-bbj-audit-reads\.py/
+      /- name: BBJ meter preserves its opening-balance proof through scoped ledger reads\n\s+if: matrix\.shard == 6\n\s+run: python3 scripts\/ci\/test-bbj-audit-reads\.py/
     );
     const runner = read('scripts/ci/test-bbj-audit-reads.py');
     expect(runner).toContain('force_custom_plan');

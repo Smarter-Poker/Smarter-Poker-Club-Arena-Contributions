@@ -81,6 +81,8 @@ jobs:
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_OS,GITHUB_WORKSPACE,RUNNER_TEMP python3 -B tests/operations/failed-routine-custody-systemd-fixture.py --require-linux
       - name: Produce the reference runtime with the full TypeScript check
         working-directory: server
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           npm ci --no-audit --no-fund
           npm run build -- --project tsconfig.runtime.json

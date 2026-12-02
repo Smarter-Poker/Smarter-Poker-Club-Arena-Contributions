@@ -22,6 +22,7 @@ import {
   UNMEASURED_FILE_MS,
 } from '../../server/src/testing/measuredShards';
 import {
+  calibrateReleasePreload,
   parseVitestFileDurations,
   recordedDurations,
 } from '../../scripts/ops/refresh-server-test-durations.mjs';
@@ -183,5 +184,30 @@ describe('the server shards are balanced by measured time', () => {
         { 'src/a.test.ts': 2000, 'src/b.test.ts': 20 },
       ])
     ).toEqual({ 'src/a.test.ts': 2000 });
+  });
+
+  it('calibrates RELEASE_TEST_SHARD preloads from observed solo durations so refreshes cannot freeze stale values', () => {
+    const stale = { '5': 105000, '7': 645000 };
+    const { preload, observations } = calibrateReleasePreload(
+      {
+        'src/maintenance/legacyCensusNativeQualification.test.ts': 38730,
+        'src/engine/RetainedHistoricalCheckpointQualification.test.ts': 243703,
+      },
+      stale
+    );
+    expect(preload).toEqual({ '5': 130000, '7': 820000 });
+    expect(observations.map((o) => [o.shard, o.previous, o.next])).toEqual([
+      ['5', 105000, 130000],
+      ['7', 645000, 820000],
+    ]);
+
+    // Missing solo observation preserves existing value instead of zeroing it.
+    expect(calibrateReleasePreload({}, stale).preload).toEqual(stale);
+
+    // Checked-in table stays calibrated to its recorded solo medians (shard 7 >= 800000).
+    const checkedIn = preloadFor(text, { RELEASE_TEST_SHARD: '7' });
+    const expected = calibrateReleasePreload(durations, checkedIn).preload;
+    expect(checkedIn['7']).toBeGreaterThanOrEqual(800000);
+    expect(checkedIn).toEqual(expected);
   });
 });

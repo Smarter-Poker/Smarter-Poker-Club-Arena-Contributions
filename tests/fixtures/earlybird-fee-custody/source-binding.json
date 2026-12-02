@@ -2,7 +2,7 @@
   "migration": "supabase/migrations/20260919025445_early_bird_original_fee_custody_after_player_finality.sql",
   "repository_files": {
     "scripts/ci/qualification-input-projections.py": "0e1a3b603b4b8adee23b915beb2e3b427c32aa31fb79186e77427293c6f50b86",
-    "scripts/qualification/ci-accounting-inputs.json": "cc92e739962a6640f800d301972efdd1f126cba59d385d2c889ef6fa0169bc42",
+    "scripts/qualification/ci-accounting-inputs.json": "26ad81b55e6052c6e0cbf347f7a8f04328122aed62f6f1c3e12d4b63cac7c62e",
     "scripts/qualification/ci-admission-inputs.json": "b4d3141961326370748f7691482ecdebaf5448055f3915c57fb0a8e3d2dc2fe3",
     "tests/fixtures/earlybird-fee-custody/setup.sql": "ac34d5f9432bd6c4ede4072439e66a6f93c7ffc0f5df53ca5a42d6d72c01e573",
     "tests/fixtures/earlybird-fee-custody/funding-scope.json": "342424a2012da6b9f987e5265d772e59f610dac74c4b5c89d1a718c8ec13e8ff",
@@ -1073,6 +1073,19 @@
         "kind": "sha256",
         "previous": "42184528cde6f23549e9f36e3cffca53a56ba5e18a1a143a1fc08489b5e8c131",
         "current": "cc92e739962a6640f800d301972efdd1f126cba59d385d2c889ef6fa0169bc42"
+      }
+    ],
+    "financialRecertification": false,
+    "executionPerformed": false
+  },
+  "accountingShardRebalance_20261202": {
+    "reason": "Rebalanced 17 unchanged accounting_postgres matrix.shard assignments (and added the December 2 rebalance summary comment) in .github/workflows/ci.yml across shards 1-7 based on 5 post-#12500 passing runs (46738407668, 46751091653, 46749228159, 46749226741, 46747150757) to budget ~540s for conditional Certified V31 on shard 7 (cutting shard 7 phase4=true peak from 1775s to ~1217s avg / <=1308s max) and add ~100s headroom on shard 5 for Weekly recompute variance. Zero steps removed; zero commands, assertions, timeouts, admission rules, or financial inputs changed; every paired upload/evidence step moved with its producer. Regenerated with qualification-input-projections.py --write. Current input identity only.",
+    "changes": [
+      {
+        "path": "scripts/qualification/ci-accounting-inputs.json",
+        "kind": "sha256",
+        "previous": "cc92e739962a6640f800d301972efdd1f126cba59d385d2c889ef6fa0169bc42",
+        "current": "26ad81b55e6052c6e0cbf347f7a8f04328122aed62f6f1c3e12d4b63cac7c62e"
       }
     ],
     "financialRecertification": false,
