@@ -356,4 +356,30 @@ describe('HorseDecisionJournalPublisher micro-batch coalescing', () => {
     w.emit({ type: 'STOPPED' });
     await stopping;
   });
+
+  it('rejects out-of-range or non-integer batchCoalesceMs in HorseDecisionJournalPublisher constructor', async () => {
+    for (const bad of [
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      HORSE_JOURNAL_MAX_BATCH_COALESCE_MS + 1,
+    ]) {
+      const w = new FakeWorker();
+      expect(
+        () => new HorseDecisionJournalPublisher(w, () => {}, { batchCoalesceMs: bad }),
+        `expected RangeError for batchCoalesceMs=${String(bad)}`
+      ).toThrow(RangeError);
+    }
+
+    // Boundary valid values (0 and HORSE_JOURNAL_MAX_BATCH_COALESCE_MS) construct and stop cleanly.
+    for (const valid of [0, HORSE_JOURNAL_MAX_BATCH_COALESCE_MS]) {
+      const w = new FakeWorker();
+      const p = new HorseDecisionJournalPublisher(w, () => {}, { batchCoalesceMs: valid });
+      w.emit({ type: 'READY' });
+      const stopping = p.stop();
+      w.emit({ type: 'STOPPED' });
+      await stopping;
+    }
+  });
 });

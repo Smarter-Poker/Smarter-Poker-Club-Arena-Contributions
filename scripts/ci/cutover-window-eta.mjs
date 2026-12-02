@@ -13,10 +13,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const CHICAGO_TIME_ZONE = 'America/Chicago';
 export const DEFAULT_START_HOURS = Object.freeze([1, 4, 7, 10, 13, 16, 19, 22]);
+export const DAILY_START_HOUR = 4;
 export const CUTOFF_LEAD_MINUTES = 30;
 export const DEFAULT_TYPICAL_CYCLE_MINUTES = 52;
 export const THIS_CYCLE_THRESHOLD_MINUTES = 55;
 export const NEXT_CYCLE_THRESHOLD_MINUTES = 40;
+const HOUR_MS = 3600_000;
 
 const POLICY_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -55,32 +57,15 @@ function formatWallClock(parts) {
   return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)} ${pad2(parts.hour)}:${pad2(parts.minute)} ${CHICAGO_TIME_ZONE}`;
 }
 
-/**
- * Convert an America/Chicago wall-clock tuple to UTC epoch ms, DST-aware.
- */
-function chicagoWallToUtcMs(year, month, day, hour, minute) {
-  const desiredUtc = Date.UTC(year, month - 1, day, hour, minute);
-  // Start with CST (UTC-6) guess, then refine twice against Intl formatting.
-  let guess = desiredUtc + 6 * 3600_000;
-  for (let i = 0; i < 3; i += 1) {
-    const actual = chicagoParts(guess);
-    const actualAsUtc = Date.UTC(
-      actual.year,
-      actual.month - 1,
-      actual.day,
-      actual.hour,
-      actual.minute
-    );
-    const diffMs = desiredUtc - actualAsUtc;
-    if (diffMs === 0) break;
-    guess += diffMs;
-  }
-  return guess;
-}
-
 export function loadStartHours(read = () => readFileSync(POLICY_PATH, 'utf8')) {
   try {
     const parsed = JSON.parse(read());
+    if (
+      parsed?.frequency === 'daily' ||
+      (parsed?.schema === 'engine-maintenance-schedule/v1' && parsed?.phase1Status !== 'active')
+    ) {
+      return [DAILY_START_HOUR];
+    }
     if (
       Array.isArray(parsed?.startHours) &&
       parsed.startHours.length > 0 &&
@@ -101,26 +86,34 @@ export function computeCutoverWindowEta(
   if (!Number.isFinite(nowMs)) {
     throw new Error('nowMs must be a finite epoch millisecond timestamp');
   }
+  const startHourSet = new Set(startHours);
   const nowChicago = chicagoParts(nowMs);
   const candidates = [];
-  const baseDateUtc = Date.UTC(nowChicago.year, nowChicago.month - 1, nowChicago.day);
-
-  for (let dayOffset = -1; dayOffset <= 2; dayOffset += 1) {
-    const d = new Date(baseDateUtc + dayOffset * 86_400_000);
-    const y = d.getUTCFullYear();
-    const m = d.getUTCMonth() + 1;
-    const day = d.getUTCDate();
-    for (const cycleHour of startHours) {
-      const cycleUtcMs = chicagoWallToUtcMs(y, m, day, cycleHour, 0);
-      const cutoffUtcMs = cycleUtcMs - CUTOFF_LEAD_MINUTES * 60_000;
-      const cutoffParts = chicagoParts(cutoffUtcMs);
-      candidates.push({
-        cycleUtcMs,
-        cutoffUtcMs,
-        cycleChicago: formatWallClock({ year: y, month: m, day, hour: cycleHour, minute: 0 }),
-        cutoffChicago: formatWallClock(cutoffParts),
-      });
-    }
+  // Enumerate REAL UTC epoch hours identically to server/src/maintenance/maintenanceSchedule.ts:
+  // Chicago's offset is always a whole number of hours, so minute 0 UTC is minute 0 Chicago.
+  // Nonexistent spring-forward hours are never invented, and repeated fall-back hours yield
+  // ONLY their first occurrence (CDT), skipping the second occurrence (CST).
+  const baseHourUtc = Math.floor(nowMs / HOUR_MS) * HOUR_MS;
+  for (let offset = -2; offset <= 52; offset += 1) {
+    const cycleUtcMs = baseHourUtc + offset * HOUR_MS;
+    const cycleParts = chicagoParts(cycleUtcMs);
+    if (!startHourSet.has(cycleParts.hour)) continue;
+    // Second occurrence of a repeated Fall-Back local hour: not a new slot.
+    if (chicagoParts(cycleUtcMs - HOUR_MS).hour === cycleParts.hour) continue;
+    const cutoffUtcMs = cycleUtcMs - CUTOFF_LEAD_MINUTES * 60_000;
+    const cutoffParts = chicagoParts(cutoffUtcMs);
+    candidates.push({
+      cycleUtcMs,
+      cutoffUtcMs,
+      cycleChicago: formatWallClock({
+        year: cycleParts.year,
+        month: cycleParts.month,
+        day: cycleParts.day,
+        hour: cycleParts.hour,
+        minute: 0,
+      }),
+      cutoffChicago: formatWallClock(cutoffParts),
+    });
   }
 
   candidates.sort((a, b) => a.cutoffUtcMs - b.cutoffUtcMs);

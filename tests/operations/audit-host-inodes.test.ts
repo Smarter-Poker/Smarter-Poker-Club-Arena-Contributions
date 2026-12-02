@@ -8,9 +8,11 @@ const SCRIPT = join(ROOT, 'scripts', 'ops', 'audit-host-inodes.sh');
 const TMP_BASE = join(ROOT, 'node_modules', '.tmp');
 
 interface StubOptions {
+  dfStyle?: 'gnu' | 'bsd';
   totalInodes?: number;
   usedInodes?: number;
   inodePct?: number;
+  diskCapacityPct?: number;
   shards?: Array<{
     name: string;
     segments: number;
@@ -34,7 +36,13 @@ function runAuditWithStubs(opts: StubOptions, extraArgs: string[] = []) {
     const used = opts.usedInodes ?? 5_280_000;
     const free = Math.max(0, total - used);
     const pct = opts.inodePct ?? Math.round((used * 100) / total);
-    const dfScript = `#!/usr/bin/env bash
+    const dfScript =
+      opts.dfStyle === 'bsd'
+        ? `#!/usr/bin/env bash
+echo "Filesystem     512-blocks       Used Available Capacity iused      ifree %iused  Mounted on"
+echo "/dev/disk3s1s1 1942700360 1554160288 388540072    ${opts.diskCapacityPct ?? 80}%  ${used} ${free}    ${pct}%   /"
+`
+        : `#!/usr/bin/env bash
 echo "Filesystem Inodes IUsed IFree IUse% Mounted on"
 echo "/dev/sda1 ${total} ${used} ${free} ${pct}% /"
 `;
@@ -170,6 +178,46 @@ describe('scripts/ops/audit-host-inodes.sh', () => {
     ]) {
       const res = spawnSync('bash', [SCRIPT, ...args], { encoding: 'utf8' });
       expect(res.status).toBe(3);
+      const parsed = JSON.parse(res.stdout);
+      expect(parsed.ok).toBe(false);
+      expect(parsed.exitCode).toBe(3);
+    }
+  });
+
+  it('parses macOS/BSD 9-column df -Pi inode columns accurately instead of 512-byte disk blocks', () => {
+    // Disk Capacity is 88% (would trigger critical if misparsed!), while actual %iused is 12% (healthy).
+    const { status, parsed } = runAuditWithStubs(
+      {
+        dfStyle: 'bsd',
+        totalInodes: 1_809_777_686,
+        usedInodes: 458_726,
+        inodePct: 0,
+        diskCapacityPct: 88,
+      },
+      ['--daily-growth', '500000']
+    );
+    expect(status, JSON.stringify(parsed)).toBe(0);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.severity).toBe('ok');
+    expect(parsed.filesystem).toMatchObject({
+      filesystem: '/dev/disk3s1s1',
+      usedInodes: 458_726,
+      freeInodes: 1_809_318_960,
+      totalInodes: 1_809_777_686,
+      usedPct: 0,
+    });
+  });
+
+  it('rejects inverted or out-of-range --warn-pct / --abort-pct thresholds (exit 3)', () => {
+    for (const args of [
+      ['--local', '--warn-pct', '95', '--abort-pct', '80'],
+      ['--local', '--warn-pct', '85', '--abort-pct', '85'],
+      ['--local', '--warn-pct', '70', '--abort-pct', '101'],
+      ['--local', '--warn-pct', '70', '--abort-pct', '500'],
+      ['--local', '--warn-pct', '0', '--abort-pct', '85'],
+    ]) {
+      const res = spawnSync('bash', [SCRIPT, ...args], { encoding: 'utf8' });
+      expect(res.status, `args=${args.join(' ')} stdout=${res.stdout}`).toBe(3);
       const parsed = JSON.parse(res.stdout);
       expect(parsed.ok).toBe(false);
       expect(parsed.exitCode).toBe(3);

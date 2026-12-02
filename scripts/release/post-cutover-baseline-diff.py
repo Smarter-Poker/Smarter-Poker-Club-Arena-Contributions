@@ -50,6 +50,23 @@ WARMUP_DEFERRED_METRICS = frozenset({
     "liveHorseDecision.lastComputeMs",
     "dealRate.handsPerTable",
 })
+CONSUMED_HEALTH_METRIC_PATHS = (
+    ("liveness",),
+    ("stalledTableCount",),
+    ("blockedSettlementCount",),
+    ("tournamentManagersQuarantined",),
+    ("settlementStatus",),
+    ("wholeFleetStalled",),
+    ("memory", "rssMb"),
+    ("eventLoopDelay", "p99Ms"),
+    ("liveHorseDecision", "lastComputeMs"),
+    ("dealRate", "handsInWindow"),
+    ("dealRate", "tablesExpectedDealing"),
+    ("eventDbBulkhead", "parkTimeoutsTotal"),
+    ("playerExperience", "reconnectP95Ms"),
+    ("playerExperience", "firstHandAfterThawMs"),
+    ("playerExperience", "wsDisconnectRatePct"),
+)
 
 
 class InputError(Exception):
@@ -207,6 +224,40 @@ def _extract_player_experience(snapshot: dict[str, Any], label: str) -> dict[str
     }
 
 
+def _detect_process_restart(pre: dict[str, Any], post: dict[str, Any]) -> tuple[bool, str | None]:
+    """Detect whether pre and post snapshots came from different engine processes."""
+    pre_inst = pre.get("instanceId")
+    post_inst = post.get("instanceId")
+    if isinstance(pre_inst, str) and pre_inst and isinstance(post_inst, str) and post_inst:
+        if pre_inst != post_inst:
+            return True, "instanceId changed"
+
+    pre_pid = pre.get("pid")
+    post_pid = post.get("pid")
+    if _is_exact_int(pre_pid) and _is_exact_int(post_pid) and pre_pid != post_pid:
+        return True, "pid changed"
+
+    pre_sha = pre.get("releaseSha") or pre.get("gitSha") or pre.get("commitSha")
+    post_sha = post.get("releaseSha") or post.get("gitSha") or post.get("commitSha")
+    if isinstance(pre_sha, str) and pre_sha and isinstance(post_sha, str) and post_sha:
+        if pre_sha != post_sha:
+            return True, "releaseSha changed"
+
+    pre_started = pre.get("engineStartedAt")
+    post_started = post.get("engineStartedAt")
+    if isinstance(pre_started, str) and pre_started and isinstance(post_started, str) and post_started:
+        if pre_started != post_started:
+            return True, "engineStartedAt changed"
+
+    pre_uptime = pre.get("uptime")
+    post_uptime = post.get("uptime")
+    if _is_finite_number(pre_uptime) and _is_finite_number(post_uptime):
+        if float(post_uptime) < float(pre_uptime):
+            return True, "uptime decreased"
+
+    return False, None
+
+
 def _check_count_delta_regression(
     *,
     name: str,
@@ -214,20 +265,44 @@ def _check_count_delta_regression(
     pre_val: int | None,
     post_val: int | None,
     max_delta: int,
+    restarted: bool = False,
+    restart_reason: str | None = None,
 ) -> dict[str, Any]:
-    if pre_val is None or post_val is None:
+    if post_val is None:
+        return {
+            "name": name,
+            "unit": unit,
+            "pre": pre_val,
+            "post": None,
+            "delta": None,
+            "deltaPct": None,
+            "thresholdDelta": max_delta,
+            "thresholdPct": None,
+            "evaluationMode": "unavailable",
+            "status": "unavailable",
+            "regressed": False,
+            "note": "metric missing or null in post snapshot",
+        }
+    if restarted or pre_val is None:
+        reason = restart_reason if restarted else "pre missing"
+        regressed = post_val > max_delta
         return {
             "name": name,
             "unit": unit,
             "pre": pre_val,
             "post": post_val,
-            "delta": None,
+            "delta": post_val,
             "deltaPct": None,
             "thresholdDelta": max_delta,
             "thresholdPct": None,
-            "status": "unavailable",
-            "regressed": False,
-            "note": "metric missing or null in pre or post snapshot",
+            "evaluationMode": "post_restart_absolute",
+            "status": "regressed" if regressed else "ok",
+            "regressed": regressed,
+            "note": (
+                f"post-cutover count {post_val} {unit} exceeds max allowed {max_delta} ({reason})"
+                if regressed
+                else f"post-cutover count {post_val} {unit} within {max_delta} limit ({reason})"
+            ),
         }
     delta = post_val - pre_val
     regressed = delta > max_delta
@@ -240,6 +315,7 @@ def _check_count_delta_regression(
         "deltaPct": None,
         "thresholdDelta": max_delta,
         "thresholdPct": None,
+        "evaluationMode": "same_process_delta",
         "status": "regressed" if regressed else "ok",
         "regressed": regressed,
         "note": (
@@ -636,6 +712,7 @@ def compare_snapshots(
     post_park_timeouts = _extract_park_timeouts_total(post, "post")
     pre_pe = _extract_player_experience(pre, "pre")
     post_pe = _extract_player_experience(post, "post")
+    process_restarted, restart_reason = _detect_process_restart(pre, post)
 
     regressions = [
         _check_upper_regression(
@@ -676,6 +753,8 @@ def compare_snapshots(
             pre_val=pre_park_timeouts,
             post_val=post_park_timeouts,
             max_delta=max_park_timeout_delta,
+            restarted=process_restarted,
+            restart_reason=restart_reason,
         ),
     ]
 

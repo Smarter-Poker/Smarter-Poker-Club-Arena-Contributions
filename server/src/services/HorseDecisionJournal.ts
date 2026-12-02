@@ -1,5 +1,6 @@
 import {
   HORSE_JOURNAL_BATCH_COALESCE_BYTES,
+  HORSE_JOURNAL_MAX_BATCH_COALESCE_MS,
   runtimeHorseJournalArchiveOptions,
   runtimeHorseJournalBatchCoalesceMs,
   runtimeHorseJournalWriterArchiveOptions,
@@ -452,6 +453,17 @@ export class HorseDecisionJournalPublisher {
       onStartFailed?: () => void;
     } = {}
   ) {
+    if (options.batchCoalesceMs !== undefined) {
+      if (
+        !Number.isSafeInteger(options.batchCoalesceMs) ||
+        options.batchCoalesceMs < 0 ||
+        options.batchCoalesceMs > HORSE_JOURNAL_MAX_BATCH_COALESCE_MS
+      ) {
+        throw new RangeError(
+          `batchCoalesceMs must be a safe integer between 0 and ${HORSE_JOURNAL_MAX_BATCH_COALESCE_MS}`
+        );
+      }
+    }
     this.lastProgress = this.now();
     this.attach(worker);
     this.watchdog = this.startWatchdog();

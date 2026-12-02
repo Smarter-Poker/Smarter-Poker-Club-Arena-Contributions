@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   LEGACY_CENSUS_CPU_SHARES,
+  LEGACY_CENSUS_DEFAULT_MAX_WAIT_MS,
   LEGACY_CENSUS_LOCK_NAME,
   buildLegacyCensusDockerArgs,
   isTransientLoadedDeadlineExhaustion,
@@ -222,7 +231,89 @@ describe('legacy-census container isolation (CPU priority, lockfile, single tran
     expect(projFailed.retried).toBe(false);
   });
 
-  it('never weakens legacy-census-loaded.mjs 30000ms law and wires container isolation cleanly', () => {
+  it('prevents concurrent stale-reclaim TOCTOU race and preserves newer holder witness in finally', () => {
+    expect(LEGACY_CENSUS_DEFAULT_MAX_WAIT_MS).toBeGreaterThanOrEqual(210_000);
+
+    // 1. Concurrent stale-reclaim race:
+    // Waiter B observes a stale dead-PID lock. Right before Waiter B attempts reclaim,
+    // Waiter A reclaims it and writes a live lock with witness 'waiter-A'.
+    // Waiter B MUST NOT delete Waiter A's live lock; it must observe Waiter A's live PID and fail busy!
+    const dir = tempDir();
+    const lockPath = join(dir, LEGACY_CENSUS_LOCK_NAME);
+    writeFileSync(
+      lockPath,
+      JSON.stringify({ pid: 999_999_991, createdAtMs: Date.now() - 500_000, witness: 'dead-0' }),
+      'utf8'
+    );
+
+    let simulatedRaceOnce = false;
+    expect(() =>
+      withLegacyCensusLock(lockPath, () => 'waiter-B-should-not-enter', {
+        witness: 'waiter-B',
+        maxWaitMs: 30,
+        pollMs: 15,
+        staleMs: 240_000,
+        isPidAlive: (pid: number) => pid === process.pid,
+        beforeReclaim: () => {
+          if (simulatedRaceOnce) return;
+          simulatedRaceOnce = true;
+          // Waiter A atomically replaced the stale lock with its own live lockfile (new inode + witness).
+          unlinkSync(lockPath);
+          writeFileSync(
+            lockPath,
+            JSON.stringify({ pid: process.pid, createdAtMs: Date.now(), witness: 'waiter-A' }),
+            'utf8'
+          );
+        },
+        wait: () => {},
+      })
+    ).toThrow(/lock busy/i);
+
+    // Waiter A's live lock MUST still exist untouched!
+    expect(existsSync(lockPath)).toBe(true);
+    expect(JSON.parse(readFileSync(lockPath, 'utf8')).witness).toBe('waiter-A');
+    unlinkSync(lockPath);
+
+    // 2. Witness/inode preservation in finally:
+    // Holder 1 acquires the lock, runs past staleMs, and Holder 2 replaces lockPath with a new inode & witness.
+    // When Holder 1 exits (both return and throw), Holder 1's finally MUST NOT unlink Holder 2's live lock!
+    withLegacyCensusLock(
+      lockPath,
+      () => {
+        unlinkSync(lockPath);
+        writeFileSync(
+          lockPath,
+          JSON.stringify({ pid: process.pid, createdAtMs: Date.now(), witness: 'holder-2' }),
+          'utf8'
+        );
+        return 'holder-1-done';
+      },
+      { witness: 'holder-1' }
+    );
+    expect(existsSync(lockPath)).toBe(true);
+    expect(JSON.parse(readFileSync(lockPath, 'utf8')).witness).toBe('holder-2');
+    unlinkSync(lockPath);
+
+    expect(() =>
+      withLegacyCensusLock(
+        lockPath,
+        () => {
+          unlinkSync(lockPath);
+          writeFileSync(
+            lockPath,
+            JSON.stringify({ pid: process.pid, createdAtMs: Date.now(), witness: 'holder-3' }),
+            'utf8'
+          );
+          throw new Error('holder-1-failed');
+        },
+        { witness: 'holder-1-err' }
+      )
+    ).toThrow('holder-1-failed');
+    expect(existsSync(lockPath)).toBe(true);
+    expect(JSON.parse(readFileSync(lockPath, 'utf8')).witness).toBe('holder-3');
+  });
+
+  it('never weakens legacy-census-loaded.mjs 30000ms law and wires container isolation directly without inline drift', () => {
     const loadedSrc = readFileSync(
       join(ROOT, 'tests', 'operations', 'legacy-census-loaded.mjs'),
       'utf8'
@@ -238,9 +329,21 @@ describe('legacy-census container isolation (CPU priority, lockfile, single tran
     );
     expect(containerSrc).toContain('withLegacyCensusLock');
     expect(containerSrc).toContain('buildLegacyCensusDockerArgs');
-    expect(containerSrc).toContain('native census deadline exhausted');
-    expect(containerSrc).toContain('os.loadavg()');
+    expect(containerSrc).toContain(
+      "['legacy-census-isolation.mjs', 'legacy-census-isolation.mjs']"
+    );
+    expect(containerSrc).toContain("import('file:///fixture/legacy-census-isolation.mjs')");
+    expect(containerSrc).toContain('runScenarioWithIsolatedRetry(scenario,runOnce)');
+    expect(containerSrc).not.toContain('transientRe');
     expect(containerSrc).toContain('timeout: 190000');
     expect(containerSrc).toContain('const deadline=Date.now()+170000;');
+
+    const isolationSrc = readFileSync(
+      join(ROOT, 'tests', 'operations', 'legacy-census-isolation.mjs'),
+      'utf8'
+    );
+    expect(isolationSrc).toContain('native census deadline exhausted');
+    expect(isolationSrc).toContain('osLoadavg');
+    expect(isolationSrc).toContain('renameSync');
   });
 });

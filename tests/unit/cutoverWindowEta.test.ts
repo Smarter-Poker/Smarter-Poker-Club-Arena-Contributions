@@ -4,11 +4,13 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
+  DAILY_START_HOUR,
   DEFAULT_TYPICAL_CYCLE_MINUTES,
   NEXT_CYCLE_THRESHOLD_MINUTES,
   THIS_CYCLE_THRESHOLD_MINUTES,
   computeCutoverWindowEta,
   formatCutoverEtaMarkdown,
+  loadStartHours,
 } from '../../scripts/ci/cutover-window-eta.mjs';
 
 const ROOT = resolve(__dirname, '../..');
@@ -78,6 +80,56 @@ describe('cutover-window-eta advisory calculation', () => {
     expect(lateNight.status).toBe('THIS CYCLE');
     expect(lateNight.nextCutoffChicago).toBe('2026-12-02 00:30 America/Chicago');
     expect(lateNight.targetCycleChicago).toBe('2026-12-02 01:00 America/Chicago');
+  });
+
+  it('resolves Fall-Back DST (2026-11-01) ambiguous 01:00 to the FIRST occurrence (CDT) and handles Spring-Forward (2026-03-08)', () => {
+    // 2026-11-01 00:15 CDT = 05:15Z. First 01:00 CDT is 06:00Z -> cutoff is 00:30 CDT (05:30Z) = 15m -> NEXT CYCLE!
+    // The second 01:00 CST (07:00Z) MUST be skipped so following cycle is 04:00 CST (10:00Z, cutoff 03:30 CST).
+    const fallBack = computeCutoverWindowEta(Date.parse('2026-11-01T05:15:00Z'));
+    expect(fallBack.minutesUntilCutoff).toBe(15);
+    expect(fallBack.status).toBe('NEXT CYCLE');
+    expect(fallBack.nextCutoffChicago).toBe('2026-11-01 00:30 America/Chicago');
+    expect(fallBack.nextCutoffUtc).toBe('2026-11-01T05:30:00.000Z');
+    expect(fallBack.targetCycleChicago).toBe('2026-11-01 01:00 America/Chicago');
+    expect(fallBack.followingCycleChicago).toBe('2026-11-01 04:00 America/Chicago');
+    expect(fallBack.followingCutoffChicago).toBe('2026-11-01 03:30 America/Chicago');
+
+    // After 00:30 CDT cutoff (00:45 CDT = 05:45Z), MUST NOT treat 01:00 CST as another slot;
+    // next cutoff is 03:30 CST (09:30Z) = 225m -> THIS CYCLE targeting 04:00 CST.
+    const afterFirstCutoff = computeCutoverWindowEta(Date.parse('2026-11-01T05:45:00Z'));
+    expect(afterFirstCutoff.minutesUntilCutoff).toBe(225);
+    expect(afterFirstCutoff.status).toBe('THIS CYCLE');
+    expect(afterFirstCutoff.nextCutoffChicago).toBe('2026-11-01 03:30 America/Chicago');
+    expect(afterFirstCutoff.targetCycleChicago).toBe('2026-11-01 04:00 America/Chicago');
+
+    // Spring-Forward 2026-03-08 01:45 CST = 07:45Z (02:00 does not exist -> 03:00 CDT is 08:00Z).
+    // Next cycle is 04:00 CDT (09:00Z) -> cutoff 03:30 CDT (08:30Z) = 45m -> TIGHT.
+    const springForward = computeCutoverWindowEta(Date.parse('2026-03-08T07:45:00Z'));
+    expect(springForward.minutesUntilCutoff).toBe(45);
+    expect(springForward.status).toBe('TIGHT');
+    expect(springForward.nextCutoffChicago).toBe('2026-03-08 03:30 America/Chicago');
+    expect(springForward.targetCycleChicago).toBe('2026-03-08 04:00 America/Chicago');
+  });
+
+  it('honors frequency: "daily" in maintenanceSchedulePolicy.json instead of silently assuming 3-hourly', () => {
+    const dailyHours = loadStartHours(() =>
+      JSON.stringify({
+        schema: 'engine-maintenance-schedule/v2',
+        frequency: 'daily',
+        startHours: [1, 4, 7, 10, 13, 16, 19, 22],
+      })
+    );
+    expect(dailyHours).toEqual([DAILY_START_HOUR]);
+    expect(dailyHours).toEqual([4]);
+
+    // At 2026-12-01 10:35 CST (16:35Z) with daily schedule, next cutoff is tomorrow 03:30 CST (2026-12-02 09:30Z).
+    const eta = computeCutoverWindowEta(Date.parse('2026-12-01T16:35:00Z'), {
+      startHours: dailyHours,
+    });
+    expect(eta.nextCutoffChicago).toBe('2026-12-02 03:30 America/Chicago');
+    expect(eta.targetCycleChicago).toBe('2026-12-02 04:00 America/Chicago');
+    expect(eta.followingCycleChicago).toBe('2026-12-03 04:00 America/Chicago');
+    expect(eta.status).toBe('THIS CYCLE');
   });
 
   it('renders a clean Markdown table without em dashes and CLI always exits 0', () => {

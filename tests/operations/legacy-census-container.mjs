@@ -20,6 +20,7 @@ const name = `legacy-census-qualification-${witness}`;
 const label = 'smarter-poker.test.legacy-census';
 const files = [
   ['../../server/scripts/legacy-engine-checkpoint.mjs', 'legacy-engine-checkpoint.mjs'],
+  ['legacy-census-isolation.mjs', 'legacy-census-isolation.mjs'],
   ['legacy-census-projection.mjs', 'legacy-census-projection.mjs'],
   ['legacy-census-loaded.mjs', 'legacy-census-loaded.mjs'],
   ['legacy-census-interruption.mjs', 'legacy-census-interruption.mjs'],
@@ -33,15 +34,14 @@ const mounts = files.flatMap(([relative, target]) => {
   return ['--mount', `type=bind,source=${source},target=/fixture/${target},readonly`];
 });
 const program = `
+(async () => {
 const assert=require('node:assert/strict');
 const {spawnSync}=require('node:child_process');
-const os=require('node:os');
+const {runScenarioWithIsolatedRetry}=await import('file:///fixture/legacy-census-isolation.mjs');
 assert.equal(process.version,'v22.23.2');
 assert.equal(process.platform,'linux');
 const deadline=Date.now()+170000;
 const results={};
-const transientRe=/native census deadline exhausted|unchanged census work allowance exceeded/i;
-const pause=(ms)=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms);
 for(const scenario of ['projection','interruption','loaded']) {
   const runOnce=()=>{
     const budget=Math.min(65000,deadline-Date.now());
@@ -51,13 +51,7 @@ for(const scenario of ['projection','interruption','loaded']) {
       env:{PATH:process.env.PATH,TMPDIR:'/tmp',TZ:'UTC'}
     });
   };
-  let child=runOnce();
-  if(scenario==='loaded'&&child.error===undefined&&child.signal===null&&child.status!==0&&transientRe.test(String(child.stderr||''))) {
-    const loads=os.loadavg().map((n)=>n.toFixed(2)).join(',');
-    process.stderr.write('[legacy-census] loaded missed 30000ms deadline on attempt 1 (loadavg='+loads+'); running one isolated retry\\n');
-    pause(1500);
-    child=runOnce();
-  }
+  const {result:child}=runScenarioWithIsolatedRetry(scenario,runOnce);
   assert.equal(child.error,undefined,scenario+': '+child.error);
   assert.equal(child.signal,null,scenario+': '+child.signal);
   assert.equal(child.status,0,scenario+': '+child.stderr);
@@ -65,6 +59,7 @@ for(const scenario of ['projection','interruption','loaded']) {
   assert.equal(results[scenario].ok,true,scenario+': native proof did not pass');
 }
 console.log(JSON.stringify({ok:true,nativeVersion:process.version,platform:process.platform,results}));
+})().catch((err)=>{console.error(err);process.exit(1);});
 `;
 // Fetched here, with its own bounded retries, so the registry is never on the proof's clock.
 ensureQualificationImage(image);

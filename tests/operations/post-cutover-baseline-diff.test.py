@@ -543,6 +543,90 @@ class PostCutoverBaselineDiffTest(unittest.TestCase):
                 healthy_snapshot(playerExperience={"reconnectP95Ms": -5}),
             )
 
+    def test_park_timeouts_restart_aware_and_pre_missing_never_hide_post_cutover_regressions(self):
+        # Process restarted across cutover (pre=20 on old process, post=5 on new process):
+        # Naive subtraction would compute 5 - 20 = -15 <= 2 (false OK!).
+        # Restart-aware evaluation MUST evaluate post=5 directly (> 2) -> regressed=True!
+        for restart_override in (
+            {"instanceId": "new-instance-2"},
+            {"pid": 99999},
+            {"releaseSha": "b" * 40},
+            {"engineStartedAt": "2026-11-28T10:01:00.000Z"},
+            {"uptime": 900},
+        ):
+            with self.subTest(restart_override=restart_override):
+                pre = healthy_snapshot(
+                    instanceId="old-instance-1",
+                    pid=11111,
+                    uptime=43200,
+                    eventDbBulkhead={"parkTimeoutsTotal": 20},
+                )
+                post_kwargs = {
+                    "instanceId": "old-instance-1",
+                    "pid": 11111,
+                    "uptime": 43200,
+                    "eventDbBulkhead": {"parkTimeoutsTotal": 5},
+                }
+                post_kwargs.update(restart_override)
+                post = healthy_snapshot(**post_kwargs)
+                receipt = MOD.compare_snapshots(pre, post)
+                self.assertEqual(receipt["exitCode"], 2)
+                self.assertEqual(receipt["verdict"], "warning")
+                reg = next(
+                    r for r in receipt["regressions"] if r["name"] == "eventDbBulkhead.parkTimeoutsTotal"
+                )
+                self.assertTrue(reg["regressed"])
+                self.assertEqual(reg["status"], "regressed")
+                self.assertEqual(reg["evaluationMode"], "post_restart_absolute")
+                self.assertEqual(reg["delta"], 5)
+
+        # Restart with post=2 (<= default max_delta 2) -> OK!
+        restarted_ok = MOD.compare_snapshots(
+            healthy_snapshot(instanceId="old-1", eventDbBulkhead={"parkTimeoutsTotal": 20}),
+            healthy_snapshot(instanceId="new-2", eventDbBulkhead={"parkTimeoutsTotal": 2}),
+        )
+        self.assertEqual(restarted_ok["exitCode"], 0)
+        ok_reg = next(
+            r for r in restarted_ok["regressions"] if r["name"] == "eventDbBulkhead.parkTimeoutsTotal"
+        )
+        self.assertFalse(ok_reg["regressed"])
+        self.assertEqual(ok_reg["evaluationMode"], "post_restart_absolute")
+        self.assertEqual(ok_reg["delta"], 2)
+
+        # pre_val is None while post_val=5 -> MUST flag regressed=True (never silently unavailable!)
+        pre_none_bad = MOD.compare_snapshots(
+            healthy_snapshot(),
+            healthy_snapshot(eventDbBulkhead={"parkTimeoutsTotal": 5}),
+        )
+        self.assertEqual(pre_none_bad["exitCode"], 2)
+        pre_none_reg = next(
+            r for r in pre_none_bad["regressions"] if r["name"] == "eventDbBulkhead.parkTimeoutsTotal"
+        )
+        self.assertTrue(pre_none_reg["regressed"])
+        self.assertEqual(pre_none_reg["status"], "regressed")
+        self.assertEqual(pre_none_reg["evaluationMode"], "post_restart_absolute")
+
+        # pre_val is None while post_val=0 -> healthy!
+        pre_none_ok = MOD.compare_snapshots(
+            healthy_snapshot(),
+            healthy_snapshot(eventDbBulkhead={"parkTimeoutsTotal": 0}),
+        )
+        self.assertEqual(pre_none_ok["exitCode"], 0)
+
+    def test_cross_contract_gameserver_produces_every_consumed_health_metric_path(self):
+        game_server_src = (ROOT / "server" / "src" / "GameServer.ts").read_text(encoding="utf-8")
+        pe_src = (
+            ROOT / "server" / "src" / "observability" / "PlayerExperienceTelemetry.ts"
+        ).read_text(encoding="utf-8")
+        for path in MOD.CONSUMED_HEALTH_METRIC_PATHS:
+            top = path[0]
+            if top in ("blockedSettlementCount", "settlementStatus"):
+                self.assertIn("settlementHealthSnapshot(", game_server_src)
+            else:
+                self.assertIn(top, game_server_src, f"GameServer.ts missing top-level /health producer {top}")
+            if top == "playerExperience" and len(path) > 1:
+                self.assertIn(path[1], pe_src, f"PlayerExperienceTelemetry.ts missing {path[1]}")
+
 
 if __name__ == "__main__":
     unittest.main()

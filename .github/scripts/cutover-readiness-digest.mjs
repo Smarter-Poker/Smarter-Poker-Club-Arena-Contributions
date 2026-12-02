@@ -108,10 +108,15 @@ export function readCutoverReadinessLine({
 
 const SEVEN_DAYS_MS = 7 * 24 * 3600_000;
 const DAY_MS = 24 * 3600_000;
+const HOUR_MS = 3600_000;
 const DEFAULT_SCORECARD_TIMEOUT_MS = 25_000;
 const INODE_WARN_THRESHOLD_PCT = 70;
 const DISK_WARN_FREE_GIB = 20;
 const MAX_PREQUAL_JOB_SAMPLES = 5;
+const MAX_WORKFLOW_RUN_PAGES = 5;
+const WORKFLOW_RUN_PER_PAGE = 100;
+const MAX_POSTURE_LATEST_PROBES = 4;
+const MAX_POSTURE_OLDER_PROBES = 6;
 
 export function computePercentile(values, pct) {
   const nums = (values || [])
@@ -245,16 +250,48 @@ export async function buildWeeklyCutoverScorecard({
     return Number.isFinite(ts) && ts >= nowMs - SEVEN_DAYS_MS && ts <= nowMs + 60_000;
   };
 
+  const cutoffMs = nowMs - SEVEN_DAYS_MS;
+
+  const fetchWorkflowRunsPaginated = async (basePath) => {
+    const allRuns = [];
+    const seenIds = new Set();
+    for (let page = 1; page <= MAX_WORKFLOW_RUN_PAGES; page += 1) {
+      const payload = await ghFn(`${basePath}&per_page=${WORKFLOW_RUN_PER_PAGE}&page=${page}`);
+      if (!Array.isArray(payload?.workflow_runs)) {
+        if (page === 1) {
+          throw new Error('unreadable response');
+        }
+        break;
+      }
+      const batch = payload.workflow_runs;
+      let oldestTs = Number.POSITIVE_INFINITY;
+      for (const run of batch) {
+        const key = run?.id ?? `${run?.created_at}-${allRuns.length}`;
+        if (!seenIds.has(key)) {
+          seenIds.add(key);
+          allRuns.push(run);
+        }
+        const ts = Date.parse(run?.created_at || '');
+        if (Number.isFinite(ts) && ts < oldestTs) {
+          oldestTs = ts;
+        }
+      }
+      if (batch.length < WORKFLOW_RUN_PER_PAGE) break;
+      if (Number.isFinite(oldestTs) && oldestTs < cutoffMs) break;
+    }
+    return { workflow_runs: allRuns };
+  };
+
   const work = async () => {
     const [deployRes, prequalRes, backupRes] = await Promise.allSettled([
-      ghFn(
-        `/repos/${repo}/actions/workflows/auto-deploy-hetzner.yml/runs?status=completed&created=${createdQuery}&per_page=100`
+      fetchWorkflowRunsPaginated(
+        `/repos/${repo}/actions/workflows/auto-deploy-hetzner.yml/runs?status=completed&event=repository_dispatch&created=${createdQuery}`
       ),
-      ghFn(
-        `/repos/${repo}/actions/workflows/engine-release-prequalification.yml/runs?status=completed&created=${createdQuery}&per_page=100`
+      fetchWorkflowRunsPaginated(
+        `/repos/${repo}/actions/workflows/engine-release-prequalification.yml/runs?status=completed&created=${createdQuery}`
       ),
-      ghFn(
-        `/repos/${repo}/actions/workflows/backup-engine.yml/runs?status=completed&created=${createdQuery}&per_page=100`
+      fetchWorkflowRunsPaginated(
+        `/repos/${repo}/actions/workflows/backup-engine.yml/runs?status=completed&created=${createdQuery}`
       ),
     ]);
 
@@ -372,36 +409,64 @@ export async function buildWeeklyCutoverScorecard({
       const candidateRuns = [...deployCutoverRuns]
         .filter((r) => r.conclusion === 'success')
         .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-      const pickRuns = [];
-      if (candidateRuns.length >= 1) pickRuns.push(candidateRuns[0]);
-      if (candidateRuns.length >= 2) pickRuns.push(candidateRuns[candidateRuns.length - 1]);
 
-      const postureSamples = [];
-      for (const run of pickRuns) {
+      const readPostureForRun = async (run) => {
         try {
           const jobsPayload = await ghFn(`/repos/${repo}/actions/runs/${run.id}/jobs?per_page=20`);
           const deployJob = (jobsPayload?.jobs || []).find(
             (j) => String(j.name || '') === 'Publish Through Hetzner Club Arena'
           );
-          if (!deployJob?.id) continue;
+          if (!deployJob?.id) return null;
           const logText = await logReader(deployJob.id);
           const parsed = parseHostPostureFromLog(logText);
-          if (parsed) {
-            postureSamples.push({
-              tsMs: Date.parse(run.created_at),
-              ...parsed,
-            });
-          }
+          if (!parsed) return null;
+          return {
+            tsMs: Date.parse(run.created_at),
+            ...parsed,
+          };
         } catch {
           // Skip unreadable individual sample; fail-open if none succeed.
+          return null;
+        }
+      };
+
+      let latest = null;
+      let latestIdx = -1;
+      for (let i = 0; i < candidateRuns.length && i < MAX_POSTURE_LATEST_PROBES; i += 1) {
+        const sample = await readPostureForRun(candidateRuns[i]);
+        if (sample) {
+          latest = sample;
+          latestIdx = i;
+          break;
         }
       }
 
-      if (postureSamples.length === 0) {
+      let oldest = null;
+      if (latest !== null) {
+        // Walk inward from the oldest 7d run (bounded to MAX_POSTURE_OLDER_PROBES)
+        // until a valid posture sample >= 1h older than `latest` is found.
+        let olderProbes = 0;
+        for (
+          let idx = candidateRuns.length - 1;
+          idx > latestIdx && olderProbes < MAX_POSTURE_OLDER_PROBES;
+          idx -= 1
+        ) {
+          const candidateTs = Date.parse(candidateRuns[idx]?.created_at || '');
+          if (!Number.isFinite(candidateTs) || latest.tsMs - candidateTs < HOUR_MS) {
+            continue;
+          }
+          olderProbes += 1;
+          const sample = await readPostureForRun(candidateRuns[idx]);
+          if (sample) {
+            oldest = sample;
+            break;
+          }
+        }
+      }
+
+      if (latest === null) {
         postureLine = 'Host Posture Headroom: UNKNOWN (no recent host posture telemetry readable).';
       } else {
-        postureSamples.sort((a, b) => b.tsMs - a.tsMs);
-        const latest = postureSamples[0];
         const freeStr =
           latest.freeGiB !== null ? `${latest.freeGiB.toFixed(1)} GiB free` : 'disk n/a';
         const inodeStr =
@@ -418,8 +483,7 @@ export async function buildWeeklyCutoverScorecard({
         const warnStr = flags.length > 0 ? ` [${flags.join(', ')}]` : '';
 
         let slopeStr = '';
-        if (postureSamples.length >= 2) {
-          const oldest = postureSamples[postureSamples.length - 1];
+        if (oldest !== null) {
           const spanDays = (latest.tsMs - oldest.tsMs) / DAY_MS;
           if (spanDays >= 1 / 24) {
             const slopeParts = [];

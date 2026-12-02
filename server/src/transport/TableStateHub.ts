@@ -42,6 +42,7 @@ import type { ObservedHandReceipt } from './ObservedHands.js';
 import { WEBSOCKET_HARD_BACKPRESSURE_BYTES as HUB_HARD_BACKPRESSURE_BYTES } from './webSocketBackpressure.js';
 import type { Operation as JsonPatchOperation } from 'fast-json-patch';
 import { captureAllInEquity, captureRitEvent } from '../services/supabase/handFacts.js';
+import { playerExperienceTelemetry } from '../observability/PlayerExperienceTelemetry.js';
 const { compare } = jsonPatch;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -564,6 +565,10 @@ export class TableStateHub {
     // event nobody could receive still happened, and for the reveal window it
     // is still worth receiving.
     const retention = this.retainIfReplayable(tableId, payload);
+
+    if (payload.type === 'hand_started') {
+      playerExperienceTelemetry.recordHandDealt();
+    }
 
     const room = this.rooms.get(tableId);
     if (!room) return;

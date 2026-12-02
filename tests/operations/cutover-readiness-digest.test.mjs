@@ -284,3 +284,124 @@ test('buildWeeklyCutoverScorecard fails open on timeouts and API errors without 
     assert.match(line, /UNKNOWN/);
   }
 });
+
+test('buildWeeklyCutoverScorecard paginates >100 workflow runs, filters auto-deploy by repository_dispatch, and walks inward when oldest run lacks posture telemetry', async () => {
+  const nowMs = Date.parse('2026-12-01T12:00:00Z');
+  const seenPaths = [];
+
+  // Build 135 Backup Engine runs across 2 pages (100 on page 1, 35 on page 2 including 3 yielded/cancelled).
+  const backupPage1 = Array.from({ length: 100 }, (_, i) => {
+    const ts = new Date(nowMs - (i + 1) * 30 * 60_000).toISOString();
+    const end = new Date(nowMs - (i + 1) * 30 * 60_000 + 2400_000).toISOString();
+    return {
+      id: 3000 + i,
+      event: 'push',
+      status: 'completed',
+      conclusion: 'success',
+      created_at: ts,
+      run_started_at: ts,
+      updated_at: end,
+    };
+  });
+  const backupPage2 = Array.from({ length: 35 }, (_, i) => {
+    const ts = new Date(nowMs - (101 + i) * 30 * 60_000).toISOString();
+    const end = new Date(nowMs - (101 + i) * 30 * 60_000 + 1800_000).toISOString();
+    return {
+      id: 3100 + i,
+      event: 'push',
+      status: 'completed',
+      conclusion: i < 3 ? 'cancelled' : 'success',
+      created_at: ts,
+      run_started_at: ts,
+      updated_at: end,
+    };
+  });
+
+  // 4 successful deploy runs: oldest (1004) has NO posture JSON in its log;
+  // walking inward finds 1003 (4 days earlier than 1001) and computes the 7d slope!
+  const deployRuns = [
+    {
+      id: 1001,
+      event: 'repository_dispatch',
+      status: 'completed',
+      conclusion: 'success',
+      created_at: '2026-12-01T09:30:00Z',
+      run_started_at: '2026-12-01T09:30:00Z',
+      updated_at: '2026-12-01T10:05:00Z',
+    },
+    {
+      id: 1002,
+      event: 'repository_dispatch',
+      status: 'completed',
+      conclusion: 'success',
+      created_at: '2026-11-29T09:30:00Z',
+      run_started_at: '2026-11-29T09:30:00Z',
+      updated_at: '2026-11-29T10:05:00Z',
+    },
+    {
+      id: 1003,
+      event: 'repository_dispatch',
+      status: 'completed',
+      conclusion: 'success',
+      created_at: '2026-11-27T09:30:00Z',
+      run_started_at: '2026-11-27T09:30:00Z',
+      updated_at: '2026-11-27T10:05:00Z',
+    },
+    {
+      id: 1004,
+      event: 'repository_dispatch',
+      status: 'completed',
+      conclusion: 'success',
+      created_at: '2026-11-25T09:30:00Z',
+      run_started_at: '2026-11-25T09:30:00Z',
+      updated_at: '2026-11-25T10:05:00Z',
+    },
+  ];
+
+  const ghFn = async (path) => {
+    seenPaths.push(path);
+    if (path.includes('/workflows/auto-deploy-hetzner.yml/runs')) {
+      assert.match(path, /event=repository_dispatch/);
+      return { workflow_runs: deployRuns };
+    }
+    if (path.includes('/workflows/engine-release-prequalification.yml/runs')) {
+      return { workflow_runs: [] };
+    }
+    if (path.includes('/workflows/backup-engine.yml/runs')) {
+      if (path.includes('page=2')) return { workflow_runs: backupPage2 };
+      return { workflow_runs: backupPage1 };
+    }
+    if (path.includes('/runs/1001/jobs')) {
+      return { jobs: [{ id: 8101, name: 'Publish Through Hetzner Club Arena' }] };
+    }
+    if (path.includes('/runs/1003/jobs')) {
+      return { jobs: [{ id: 8103, name: 'Publish Through Hetzner Club Arena' }] };
+    }
+    if (path.includes('/runs/1004/jobs')) {
+      return { jobs: [{ id: 8104, name: 'Publish Through Hetzner Club Arena' }] };
+    }
+    throw new Error(`unexpected path: ${path}`);
+  };
+
+  const fetchLogFn = async (jobId) => {
+    if (jobId === 8101) return '  "freeGiB": 64.0,\n  "inodeUsedPct": 68.0,\n';
+    if (jobId === 8104) return 'legacy run without host posture json\n';
+    if (jobId === 8103) return '  "freeGiB": 68.0,\n  "inodeUsedPct": 60.0,\n';
+    return '';
+  };
+
+  const lines = await buildWeeklyCutoverScorecard({
+    repo: 'Smarter-Software-PIQ/Smarter-Poker-Club-Arena',
+    ghFn,
+    fetchLogFn,
+    nowMs,
+  });
+
+  // Pagination must read page 2 and count all 132 successful + 3 yielded/cancelled runs!
+  assert.ok(seenPaths.some((p) => p.includes('/backup-engine.yml/runs') && p.includes('page=2')));
+  assert.match(lines[2], /across 132 runs \(0 failed, 3 yielded\/cancelled\)/);
+
+  // Inward posture walk skipped 1004 (no posture) and used 1003 (4d earlier -> -1.0 GiB/d, +2.0% inodes/d).
+  assert.match(lines[3], /Host Posture Headroom: 64\.0 GiB free, 68\.0% inodes used/);
+  assert.match(lines[3], /\(7d slope: -1\.0 GiB\/d, \+2\.0% inodes\/d\)/);
+});

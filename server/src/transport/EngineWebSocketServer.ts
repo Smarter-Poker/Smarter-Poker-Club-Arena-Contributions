@@ -1,5 +1,6 @@
 import { AuthorizedPrivateSend } from './AuthorizedPrivateSend.js';
 import { playerSessionVerdict } from '../services/PlayerSessionAccess.js';
+import { playerExperienceTelemetry } from '../observability/PlayerExperienceTelemetry.js';
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
  * EngineWebSocketServer — native WebSocket transport for authoritative state
@@ -666,6 +667,7 @@ export class EngineWebSocketServer {
       // Additive and OFF by default client-side (ca_ws_mux flag), so this
       // path carries zero traffic until a client opts in.
       if (url.pathname === '/ws/multi') {
+        const upgradeStartedAt = performance.now();
         const muxToken = extractBearerToken(req.headers['sec-websocket-protocol']);
         if (!muxToken) {
           socket.write(
@@ -693,6 +695,11 @@ export class EngineWebSocketServer {
             const userId = auth.userId;
             this.wss.handleUpgrade(req, socket, head, (ws) => {
               this.onUpgradedMux(ws, userId, muxClientIp, muxToken, clientDevicePlatform(url));
+              if (this.connections.has(ws)) {
+                playerExperienceTelemetry.recordReconnectLatency(
+                  Math.max(0, performance.now() - upgradeStartedAt)
+                );
+              }
             });
           })
           .catch(() => {
@@ -705,6 +712,7 @@ export class EngineWebSocketServer {
       }
 
       if (!url.pathname.startsWith('/ws/table/')) return; // not ours
+      const upgradeStartedAt = performance.now();
 
       const tableId = parseTableIdFromPath(url.pathname);
       if (!tableId) {
@@ -829,6 +837,11 @@ export class EngineWebSocketServer {
               token,
               clientDevicePlatform(url)
             );
+            if (this.connections.has(ws)) {
+              playerExperienceTelemetry.recordReconnectLatency(
+                Math.max(0, performance.now() - upgradeStartedAt)
+              );
+            }
           });
         })
         .catch(() => {
@@ -1053,6 +1066,7 @@ export class EngineWebSocketServer {
     platform: ClientDevicePlatform | null = null
   ): void {
     if (this.refuseIfOverSocketCap(ws, userId)) return;
+    playerExperienceTelemetry.recordWsConnected();
     const conn: ConnectionState = {
       platform,
       id: randomUUID(),
@@ -1110,8 +1124,8 @@ export class EngineWebSocketServer {
     if (!this.connectionCanWrite(conn)) return;
     // Wire lifecycle handlers before asynchronous admission or private delivery.
     ws.on('message', (raw) => this.onMessage(conn, raw));
-    ws.on('close', () => this.onClose(ws));
-    ws.on('error', () => this.onClose(ws));
+    ws.on('close', (code) => this.onClose(ws, code));
+    ws.on('error', () => this.onClose(ws, 1006));
     // The upgrade's earlier verdict can expire during authorization/table wake.
     // Recheck the registered connection before any initial private replay.
     void this.sessionCanReceive(conn)
@@ -1133,6 +1147,7 @@ export class EngineWebSocketServer {
     platform: ClientDevicePlatform | null = null
   ): void {
     if (this.refuseIfOverSocketCap(ws, userId)) return;
+    playerExperienceTelemetry.recordWsConnected();
     const conn: ConnectionState = {
       platform,
       id: randomUUID(),
@@ -1161,8 +1176,8 @@ export class EngineWebSocketServer {
     });
     conn.privateSend = privateSend;
     ws.on('message', (raw) => this.onMessage(conn, raw));
-    ws.on('close', () => this.onClose(ws));
-    ws.on('error', () => this.onClose(ws));
+    ws.on('close', (code) => this.onClose(ws, code));
+    ws.on('error', () => this.onClose(ws, 1006));
   }
 
   /**
@@ -1211,7 +1226,7 @@ export class EngineWebSocketServer {
   private retireConnection(conn: ConnectionState, code: number, reason: string): void {
     const ws = conn.ws;
     if (this.connections.get(ws) !== conn) return;
-    this.onClose(ws);
+    this.onClose(ws, code);
     try {
       ws.close(code, reason);
     } catch {
@@ -1243,7 +1258,7 @@ export class EngineWebSocketServer {
       // Preserve the bounded physical reaper before removing registry ownership.
       if (conn.ws.readyState === WebSocket.CLOSING)
         this.retireConnection(conn, 1001, 'connection closing');
-      else this.onClose(conn.ws);
+      else this.onClose(conn.ws, 1006);
       return false;
     }
     if (conn.ws.bufferedAmount > WEBSOCKET_HARD_BACKPRESSURE_BYTES) {
@@ -1655,9 +1670,10 @@ export class EngineWebSocketServer {
     }
   }
 
-  private onClose(ws: WebSocket): void {
+  private onClose(ws: WebSocket, code?: number): void {
     const conn = this.connections.get(ws);
     if (!conn) return;
+    playerExperienceTelemetry.recordWsClosed({ code, gracefulShutdown: this.closing });
     if (conn.isMux) {
       this.connections.delete(ws);
       if (conn.subs) {

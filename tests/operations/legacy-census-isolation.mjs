@@ -1,11 +1,22 @@
 // Pure helpers for isolating legacy-census-container.mjs from concurrent Vitest
 // worker CPU contention on 4-core CI runners without weakening the 30s census law.
-import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs';
 import { loadavg as osLoadavg } from 'node:os';
 
 export const LEGACY_CENSUS_CPU_SHARES = 2048;
 export const LEGACY_CENSUS_LOCK_NAME = 'legacy-census-docker.lock';
 export const LEGACY_CENSUS_RETRY_PAUSE_MS = 1500;
+export const LEGACY_CENSUS_DEFAULT_MAX_WAIT_MS = 210_000;
 
 const TRANSIENT_LOADED_DEADLINE_RE =
   /native census deadline exhausted|unchanged census work allowance exceeded/i;
@@ -68,33 +79,44 @@ export function buildLegacyCensusDockerArgs({
 /**
  * Serialize heavy Docker legacy-census qualification containers on the same runner
  * using an atomic O_CREAT|O_EXCL lockfile. Safely reclaims locks owned by dead PIDs
- * or older than staleMs, and always releases the lock in finally.
+ * or older than staleMs via atomic rename + inode/witness verification (preventing
+ * TOCTOU deletion of another waiter's fresh lock), and verifies own inode + witness
+ * before unlinking in finally.
  */
 export function withLegacyCensusLock(
   lockPath,
   fn,
   {
-    witness = 'unknown',
-    maxWaitMs = 180_000,
+    witness = randomUUID(),
+    maxWaitMs = LEGACY_CENSUS_DEFAULT_MAX_WAIT_MS,
     pollMs = 250,
     staleMs = 240_000,
     now = () => Date.now(),
     wait = pause,
     isPidAlive = defaultIsPidAlive,
+    beforeReclaim,
   } = {}
 ) {
+  const safeWitness = String(witness || randomUUID()).replace(/[^a-zA-Z0-9._-]/g, '_');
   const deadline = now() + maxWaitMs;
   let acquired = false;
+  let ownIno = null;
+  let ownDev = null;
+  let reclaimAttempt = 0;
+
   while (!acquired) {
     try {
       const fd = openSync(lockPath, 'wx', 0o600);
       try {
         writeSync(
           fd,
-          JSON.stringify({ pid: process.pid, createdAtMs: now(), witness }) + '\n',
+          JSON.stringify({ pid: process.pid, createdAtMs: now(), witness: safeWitness }) + '\n',
           null,
           'utf8'
         );
+        const st = fstatSync(fd);
+        ownIno = st.ino;
+        ownDev = st.dev;
       } finally {
         closeSync(fd);
       }
@@ -102,18 +124,76 @@ export function withLegacyCensusLock(
     } catch (err) {
       if (err?.code !== 'EEXIST') throw err;
       let stale = false;
+      let staleIno = null;
+      let staleDev = null;
+      let staleWitness = null;
       try {
+        const st = statSync(lockPath);
+        staleIno = st.ino;
+        staleDev = st.dev;
         const raw = JSON.parse(readFileSync(lockPath, 'utf8'));
+        staleWitness = typeof raw?.witness === 'string' ? raw.witness : null;
         const ageMs = now() - Number(raw?.createdAtMs ?? 0);
         const ownerAlive = isPidAlive(Number(raw?.pid));
         if (!ownerAlive || ageMs > staleMs) stale = true;
-      } catch {
-        // Corrupt or vanished lockfile — try reclaiming once.
+      } catch (readErr) {
+        if (readErr?.code === 'ENOENT') continue;
+        // Corrupt lockfile — try reclaiming atomically once.
         stale = true;
       }
       if (stale) {
+        if (typeof beforeReclaim === 'function') beforeReclaim();
+        // Re-check that lockPath still points to the same stale inode before moving it.
+        if (staleIno !== null) {
+          try {
+            const cur = statSync(lockPath);
+            if (cur.ino !== staleIno || cur.dev !== staleDev) {
+              continue;
+            }
+          } catch (stErr) {
+            if (stErr?.code === 'ENOENT') continue;
+            throw stErr;
+          }
+        }
+        reclaimAttempt += 1;
+        const reclaimPath = `${lockPath}.reclaim.${safeWitness}.${reclaimAttempt}`;
         try {
-          unlinkSync(lockPath);
+          renameSync(lockPath, reclaimPath);
+        } catch (renErr) {
+          if (renErr?.code === 'ENOENT') continue;
+          throw renErr;
+        }
+        // Verify the renamed file is actually the stale lock we intended to reclaim.
+        let confirmedStale = true;
+        if (staleIno !== null) {
+          try {
+            const movedStat = statSync(reclaimPath);
+            if (movedStat.ino !== staleIno || movedStat.dev !== staleDev) {
+              confirmedStale = false;
+            } else if (staleWitness !== null) {
+              try {
+                const movedJson = JSON.parse(readFileSync(reclaimPath, 'utf8'));
+                if (movedJson?.witness !== staleWitness) confirmedStale = false;
+              } catch {
+                // Unparseable content on the exact stale inode is still the corrupt lock.
+              }
+            }
+          } catch (movedErr) {
+            if (movedErr?.code === 'ENOENT') continue;
+            throw movedErr;
+          }
+        }
+        if (!confirmedStale) {
+          // A concurrent waiter replaced lockPath between stat and rename: restore it untouched.
+          try {
+            renameSync(reclaimPath, lockPath);
+          } catch {
+            // If another file already took lockPath, leave reclaimPath only to avoid clobbering.
+          }
+          continue;
+        }
+        try {
+          unlinkSync(reclaimPath);
         } catch (unlinkErr) {
           if (unlinkErr?.code !== 'ENOENT') throw unlinkErr;
         }
@@ -128,8 +208,22 @@ export function withLegacyCensusLock(
   try {
     return fn();
   } finally {
+    // Only unlink lockPath if it still belongs to THIS holder (matching inode/dev + witness).
+    // Prevents a slow holder past staleMs from deleting the next holder's live lockfile.
     try {
-      unlinkSync(lockPath);
+      const currentStat = statSync(lockPath);
+      if (currentStat.ino === ownIno && currentStat.dev === ownDev) {
+        let witnessMatches = false;
+        try {
+          const parsed = JSON.parse(readFileSync(lockPath, 'utf8'));
+          witnessMatches = parsed?.witness === safeWitness;
+        } catch {
+          witnessMatches = false;
+        }
+        if (witnessMatches) {
+          unlinkSync(lockPath);
+        }
+      }
     } catch (err) {
       if (err?.code !== 'ENOENT') throw err;
     }

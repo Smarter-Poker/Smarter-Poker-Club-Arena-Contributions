@@ -156,6 +156,11 @@ if ! [[ "$TOP_N" =~ ^[1-9][0-9]*$ ]] || ! [[ "$WARN_PCT" =~ ^[1-9][0-9]*$ ]] || 
   exit 3
 fi
 
+if (( WARN_PCT < 1 || ABORT_PCT > 100 || WARN_PCT >= ABORT_PCT )); then
+  emit_error_json 3 "$MODE" "${HOST_ALIAS:-local}" "thresholds must satisfy 1 <= --warn-pct < --abort-pct <= 100 (got warn=${WARN_PCT}, abort=${ABORT_PCT})"
+  exit 3
+fi
+
 if [[ -n "$DAILY_GROWTH" ]] && ! [[ "$DAILY_GROWTH" =~ ^[0-9]+$ ]]; then
   emit_error_json 3 "$MODE" "${HOST_ALIAS:-local}" "--daily-growth must be a non-negative integer"
   exit 3
@@ -183,6 +188,12 @@ DEFAULT_DAILY_GROWTH = 500_000
 MAX_SCANDIR_ENTRIES = 50_000
 
 
+if not (1 <= warn_pct < abort_pct <= 100):
+    raise RuntimeError(
+        f"thresholds must satisfy 1 <= warn_pct < abort_pct <= 100 (got warn={warn_pct}, abort={abort_pct})"
+    )
+
+
 def parse_df_inodes(path):
     proc = subprocess.run(["df", "-Pi", path], capture_output=True, text=True, timeout=30)
     if proc.returncode != 0:
@@ -190,14 +201,42 @@ def parse_df_inodes(path):
     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
     if len(lines) < 2:
         raise RuntimeError(f"df -Pi {path} returned insufficient lines")
+    header = [tok.lower() for tok in lines[0].split()]
     cols = lines[-1].split()
-    if len(cols) < 5:
-        raise RuntimeError(f"df -Pi {path} unexpected columns: {lines[-1]}")
-    total = int(cols[1])
-    used = int(cols[2])
-    free = int(cols[3])
-    pct_str = cols[4].rstrip("%")
-    used_pct = float(pct_str) if "." in pct_str else int(pct_str)
+
+    if "inodes" in header and "iused" in header and "ifree" in header:
+        # GNU coreutils df -Pi (6 columns: Filesystem Inodes IUsed IFree IUse% Mounted on)
+        total_idx = header.index("inodes")
+        used_idx = header.index("iused")
+        free_idx = header.index("ifree")
+        pct_idx = header.index("iuse%") if "iuse%" in header else next(
+            (i for i, h in enumerate(header) if h.endswith("%")), -1
+        )
+        if pct_idx < 0 or len(cols) <= max(total_idx, used_idx, free_idx, pct_idx):
+            raise RuntimeError(f"df -Pi {path} unexpected GNU columns: {lines[-1]}")
+        total = int(cols[total_idx])
+        used = int(cols[used_idx])
+        free = int(cols[free_idx])
+        pct_raw = cols[pct_idx]
+    elif "iused" in header and "ifree" in header and "%iused" in header:
+        # macOS/BSD df -Pi (9 columns: Filesystem 512-blocks Used Available Capacity iused ifree %iused Mounted on)
+        used_idx = header.index("iused")
+        free_idx = header.index("ifree")
+        pct_idx = header.index("%iused")
+        if len(cols) <= max(used_idx, free_idx, pct_idx):
+            raise RuntimeError(f"df -Pi {path} unexpected BSD columns: {lines[-1]}")
+        used = int(cols[used_idx])
+        free = int(cols[free_idx])
+        total = used + free
+        pct_raw = cols[pct_idx]
+    else:
+        raise RuntimeError(f"df -Pi {path} unrecognized header: {lines[0]}")
+
+    pct_str = pct_raw.rstrip("%")
+    if pct_str in ("", "-"):
+        used_pct = round((used * 100.0) / total, 2) if total > 0 else 0
+    else:
+        used_pct = float(pct_str) if "." in pct_str else int(pct_str)
     return {
         "filesystem": cols[0],
         "path": path,
