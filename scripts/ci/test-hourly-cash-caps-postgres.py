@@ -392,5 +392,7 @@ subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-hourly-cash-census
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-lightning-pool-fills-its-fullest-table-first-postgres.py')],check=True)
 # 20261202040731: every cash door honours the human wait, pool packing and first-three-tables order.
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-doors-honour-dwell-pool-and-rank-postgres.py')],check=True)
+# 20261202174000: cash floor round 2 (lifecycle hygiene, depth consolidation, smooth caps, top-3 ranked swaps, 30d tiebreak).
+subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-floor-lifecycle-depth-and-cap-hardening-postgres.py')],check=True)
 # Also verify 20261129220330: a table never breaks within 30-60 minutes of its last human (Dan 2026-11-29).
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-table-keeps-its-last-human-postgres.py')],check=True)

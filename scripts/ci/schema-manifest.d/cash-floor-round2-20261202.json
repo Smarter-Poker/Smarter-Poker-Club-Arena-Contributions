@@ -1,0 +1,9 @@
+{
+  "_owner": "20261202174000_cash_floor_lifecycle_depth_and_cap_hardening.sql (PROMISED, pending Apply Merged Migration install). Declares fn_cash_game_popularity_ranked and updates fn_cash_hourly_slot_plan, fn_cash_hourly_table_drain_candidate, and fn_cash_hourly_feeder_admissible.",
+  "functions": [
+    "fn_cash_game_popularity_ranked",
+    "fn_cash_hourly_slot_plan",
+    "fn_cash_hourly_table_drain_candidate",
+    "fn_cash_hourly_feeder_admissible"
+  ]
+}

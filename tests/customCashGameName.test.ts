@@ -46,6 +46,7 @@ describe('host cash-game names survive presentation', () => {
     'PLO5 2/5 Classic',
     'PLO5 2/5 Madness Main 1',
     'PLO5 2/5 Lightning Games Feeder',
+    'PLO5 2/5 Lightning Games Table 2',
   ])('omits generated caption %s', (name) => {
     expect(customCashGameName(name)).toBeNull();
   });

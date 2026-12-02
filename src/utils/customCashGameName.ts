@@ -25,7 +25,7 @@ export function customCashGameName(name: string | null | undefined): string | nu
     .trim();
   if (
     !residual ||
-    /^(?:(?:Classic|Action|Madness|Lightning(?: Games)?)(?:\s*[-:|,]\s*|\s+))?(?:Main(?:\s+\d+)?|Feeder(?:\s+\d+)?)$/i.test(
+    /^(?:(?:Classic|Action|Madness|Lightning(?: Games)?)(?:\s*[-:|,]\s*|\s+))?(?:Main(?:\s+\d+)?|Feeder(?:\s+\d+)?|Table(?:\s+\d+)?)$/i.test(
       residual
     ) ||
     /^(?:Classic|Action|Madness|Lightning(?: Games)?)$/i.test(residual)
