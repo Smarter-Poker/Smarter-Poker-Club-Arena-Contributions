@@ -19,7 +19,7 @@
  * cannot be observed by any consumer.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
 import { resolve } from 'path';
 import { sliceBetween } from '../helpers/sourceWindow';
 
@@ -27,6 +27,9 @@ const read = (p: string) => readFileSync(resolve(__dirname, '../../', p), 'utf8'
 
 const COMPACT = read('supabase/migrations/20260826020000_hand_history_compact_the_empty_pages.sql');
 const RESUME = read('supabase/migrations/20260826021000_compaction_resumes_where_it_stopped.sql');
+const RETIRE_VACUUM = read(
+  'supabase/migrations/20261202031501_retire_unthrottled_hand_history_compact_vacuum.sql'
+);
 
 describe('The compactor cannot lose a hand', () => {
   it('only ever UPDATEs hand_history, never DELETEs from it', () => {
@@ -116,5 +119,28 @@ describe('The migration records what was measured, not what was assumed', () => 
     for (const sql of [COMPACT, RESUME]) {
       expect(sql).toContain('ROLLBACK');
     }
+  });
+});
+
+describe('Unthrottled manual VACUUM on hand_history is permanently retired (2026-12-01)', () => {
+  it('retires hand-history-compact-vacuum and hand-history-compact and disables policy', () => {
+    expect(RETIRE_VACUUM).toContain("cron.unschedule('hand-history-compact-vacuum')");
+    expect(RETIRE_VACUUM).toContain("cron.unschedule('hand-history-compact')");
+    expect(RETIRE_VACUUM).toContain('SET enabled     = false');
+    expect(RETIRE_VACUUM).toContain('-- @live-proof:');
+  });
+
+  it('forbids any migration after 20261202031501 from scheduling manual VACUUM on hand_history', () => {
+    const dir = resolve(__dirname, '../../supabase/migrations');
+    const offenders: string[] = [];
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith('.sql')) continue;
+      if (name <= '20261202031501_retire_unthrottled_hand_history_compact_vacuum.sql') continue;
+      const sql = readFileSync(resolve(dir, name), 'utf8');
+      if (/cron\.schedule\s*\([^;]*VACUUM[^;]*hand_history/is.test(sql)) {
+        offenders.push(name);
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });
