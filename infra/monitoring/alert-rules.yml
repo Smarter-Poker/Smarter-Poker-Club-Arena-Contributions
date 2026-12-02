@@ -2871,9 +2871,12 @@ groups:
             and GET /v1/projects/kuklfnapbkmacvwxktbh/health?services=db
             first. While the database is down the critical emails are the
             only channel that reaches a person, and they do not depend on
-            the database. A `clientError` is a 4xx, usually the bearer
-            secret (/opt/smarter-poker-monitoring/cron_secret against World
-            Hub CRON_SECRET). This alert goes to email for the same reason.
+            the database. A `clientError` is a 4xx: check FIRST for HTTP 402
+            (`x-vercel-error: DEPLOYMENT_DISABLED` / Vercel billing pause on
+            team `smarter-poker`, https://vercel.com/smarter-poker/~/settings/invoices
+            - 2026-12-02 incident e00ab6af), then 401/403 bearer secret drift
+            (/opt/smarter-poker-monitoring/cron_secret against World Hub
+            CRON_SECRET). This alert goes to email for the same reason.
           runbook: 'https://github.com/Smarter-Poker/Smarter-Poker-Club-Arena/blob/main/docs/changelog/2026-09-11-the-pager-is-watched.md'
 
       - alert: CriticalEmailDeliveryFailing

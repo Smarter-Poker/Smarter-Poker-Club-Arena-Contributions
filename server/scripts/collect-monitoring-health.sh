@@ -170,6 +170,76 @@ else
   fi
 fi
 
+# WORLD HUB WEB AVAILABILITY & VERCEL BILLING PAUSE PROBE (2026-12-02,
+# incident e00ab6af PagerDeliveryFailing). On 2026-12-02 03:01-10:51 Central,
+# Vercel paused smarter.poker with HTTP 402 (x-vercel-error: DEPLOYMENT_DISABLED)
+# for an unpaid invoice; nothing on engine-01 probed smarter.poker directly, and
+# Alertmanager webhook failures blinded the operational inbox until Vercel resumed.
+# This probe runs independently into its own textfile before the DB snapshot so
+# neither DB slowness nor Vercel pause can hide it, and a network error never
+# publishes a fake healthy 0 (fail closed: omit paused/status gauges when collect_ok=0).
+WEB_HEALTH_OUT="${WEB_HEALTH_OUT:-$TEXTFILE_DIR/smarter_poker_web_health.prom}"
+WORLD_HUB_HEALTH_URL="${WORLD_HUB_HEALTH_URL:-https://smarter.poker/api/health}"
+WEB_HEALTH_TIMEOUT_SEC="${WEB_HEALTH_TIMEOUT_SEC:-10}"
+WEB_HDR_TMP=$(mktemp "${TMPDIR:-/tmp}/sp-web-health-hdr.XXXXXX" 2>/dev/null || echo "/tmp/sp-web-health-hdr.$$")
+WEB_HTTP_CODE=$(curl -sS -D "$WEB_HDR_TMP" -o /dev/null -w '%{http_code}' --max-time "$WEB_HEALTH_TIMEOUT_SEC" "$WORLD_HUB_HEALTH_URL" 2>/dev/null) || WEB_HTTP_CODE='000'
+WEB_HEALTH_RENDERED=$(WEB_COLLECTED_AT="$(date +%s)" WEB_HTTP_CODE="$WEB_HTTP_CODE" WEB_HDR_TMP="$WEB_HDR_TMP" python3 - <<'PY'
+import os, re
+
+ts = int(os.environ["WEB_COLLECTED_AT"])
+code_raw = (os.environ.get("WEB_HTTP_CODE") or "").strip()
+hdr_path = os.environ.get("WEB_HDR_TMP") or ""
+headers = ""
+if hdr_path and os.path.exists(hdr_path):
+    try:
+        with open(hdr_path, "r", encoding="utf-8", errors="replace") as fh:
+            headers = fh.read()
+    except OSError:
+        headers = ""
+
+code = int(code_raw) if code_raw.isdigit() else 0
+collect_ok = 1 if 100 <= code <= 599 else 0
+lines = []
+if collect_ok:
+    vercel_err = ""
+    for line in headers.splitlines():
+        m = re.match(r"^\s*x-vercel-error\s*:\s*(.+?)\s*$", line, re.IGNORECASE)
+        if m:
+            vercel_err = m.group(1).strip().upper()
+    paused = 1 if (code == 402 or vercel_err in ("DEPLOYMENT_DISABLED", "DEPLOYMENT_PAUSED")) else 0
+    lines += [
+        "# HELP smarter_poker_web_http_status Last HTTP status code returned by smarter.poker/api/health.",
+        "# TYPE smarter_poker_web_http_status gauge",
+        f"smarter_poker_web_http_status {code}",
+        "# HELP smarter_poker_web_deployment_paused 1 when smarter.poker returned HTTP 402 or x-vercel-error DEPLOYMENT_DISABLED/DEPLOYMENT_PAUSED, else 0.",
+        "# TYPE smarter_poker_web_deployment_paused gauge",
+        f"smarter_poker_web_deployment_paused {paused}",
+    ]
+lines += [
+    "# HELP smarter_poker_web_health_collected_timestamp_seconds Unix time the World Hub web availability probe ran.",
+    "# TYPE smarter_poker_web_health_collected_timestamp_seconds gauge",
+    f"smarter_poker_web_health_collected_timestamp_seconds {ts}",
+    "# HELP smarter_poker_web_health_collect_ok 1 when smarter.poker answered with an HTTP status code, else 0.",
+    "# TYPE smarter_poker_web_health_collect_ok gauge",
+    f"smarter_poker_web_health_collect_ok {collect_ok}",
+]
+print("\n".join(lines))
+PY
+) || WEB_HEALTH_RENDERED="smarter_poker_web_health_collected_timestamp_seconds $(date +%s)
+smarter_poker_web_health_collect_ok 0"
+rm -f "$WEB_HDR_TMP"
+if [ -n "${DRY_RUN:-}" ]; then
+  printf '%s\n' "$WEB_HEALTH_RENDERED"
+else
+  mkdir -p "$TEXTFILE_DIR" || die "cannot create $TEXTFILE_DIR"
+  WEB_TMP="$WEB_HEALTH_OUT.$$"
+  if printf '%s\n' "$WEB_HEALTH_RENDERED" > "$WEB_TMP"; then
+    mv -f "$WEB_TMP" "$WEB_HEALTH_OUT" || rm -f "$WEB_TMP"
+  else
+    rm -f "$WEB_TMP"
+  fi
+fi
+
 BODY=$(curl -sS --max-time "$TIMEOUT_SEC" \
   -X POST "$SUPABASE_URL/rest/v1/rpc/fn_monitoring_health_snapshot" \
   -H "apikey: $SERVICE_KEY" \
