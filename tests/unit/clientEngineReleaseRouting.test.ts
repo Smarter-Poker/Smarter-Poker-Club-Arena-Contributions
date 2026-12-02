@@ -137,7 +137,7 @@ describe('bounded read-only recovery checkouts', () => {
 
   it('hydrates the self-contained scoped observer without changing its authority', () => {
     const job = workflow('production-integrity-audit.yml').jobs.scoped_runtime_errors;
-    const checkout = job.steps.find((step: any) => step.uses === 'actions/checkout@v4');
+    const checkout = job.steps.find((step: any) => step.uses === 'actions/checkout@v5');
     expect(job['timeout-minutes']).toBe(2);
     expect(checkout.with.ref).toBe('main');
     expect(checkout.with['persist-credentials']).toBe(false);

@@ -48,7 +48,7 @@ jobs:
     environment: github-app-main
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Owner-scoped, not repo-scoped: this has to read six OTHER repositories'
       # rulesets and workflow runs. Reading a ruleset needs Administration:Read,

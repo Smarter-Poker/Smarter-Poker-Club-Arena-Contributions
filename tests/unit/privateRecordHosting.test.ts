@@ -261,7 +261,7 @@ describe('hosting qualification remains enforced', () => {
     );
     expect(
       child.jobs['publish-record-gateway'].steps.find(
-        (step: any) => step.uses === 'actions/download-artifact@v4'
+        (step: any) => step.uses === 'actions/download-artifact@v7'
       ).with.name
     ).toBe('private-record-gateway-${{ inputs.target_sha }}');
   });

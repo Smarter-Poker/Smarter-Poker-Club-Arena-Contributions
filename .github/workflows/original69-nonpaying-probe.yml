@@ -30,18 +30,18 @@ jobs:
       PROBE_MONEY_HASH: ${{ inputs.expected_money_hash }}
       PROBE_ECONOMIC_SHA256: ${{ inputs.expected_economic_sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Write immutable safe intent before any service request
         env:
           PROBE_RECEIPT_DIRECTORY: ${{ runner.temp }}/original69-probe
         run: node .github/scripts/original69-nonpaying-probe.mjs prepare
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: original69-probe-intent-${{ github.run_id }}
           path: ${{ runner.temp }}/original69-probe/intent.json
@@ -53,7 +53,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node .github/scripts/original69-nonpaying-probe.mjs execute
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: original69-probe-safe-result-${{ github.run_id }}

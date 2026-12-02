@@ -32,7 +32,7 @@ jobs:
       published: ${{ steps.proof.outputs.published }}
     steps:
       - name: Checkout the exact selected protected client source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.target_sha }}
           fetch-depth: 0
@@ -50,7 +50,7 @@ jobs:
             /scripts/ci/classify-ci-changes.mjs
             /scripts/ci/repository-identity.mjs
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Recheck the original exact publication after target admission
@@ -59,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci/publisher-client-singleflight.mjs "${{ inputs.target_sha }}" "${{ inputs.selection_base }}"
       - name: Preserve immutable selected qualification inputs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: club-arena-client-inputs-attempt-${{ github.run_attempt }}
           path: client-inputs.json
@@ -86,7 +86,7 @@ jobs:
       VITEST_MAX_THREADS: 8
     steps:
       - name: Checkout Club Arena at the publish target
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.target_sha }}
           # Compare every unpublished commit, including financial predecessors.
@@ -94,7 +94,7 @@ jobs:
           filter: blob:none
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
@@ -104,7 +104,7 @@ jobs:
       # fresh; identical behaviour, minus the wait.
       - name: Restore node_modules
         id: nm-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: node_modules
           key: nm-bfwh-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
@@ -136,7 +136,7 @@ jobs:
       # in publish-needed. The bundle this job builds IS what production gets,
       # so this checkout is the one that decides whether a queued commit ships.
       - name: Checkout Club Arena at the publish target
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.target_sha }}
           # Strict provenance requires complete ancestry for this exact target.
@@ -169,7 +169,7 @@ jobs:
       # every one of them a permanent ref that `actions/checkout` and every
       # `git ls-remote` pays for. Deleted here so it stops growing.
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
@@ -193,13 +193,13 @@ jobs:
       # and a silent one. Separate keys; each warms after its first run.
       - name: Restore node_modules
         id: nm-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: node_modules
           key: nm-publish-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
 
       - name: Cache Vite Build
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: node_modules/.vite
           key: vite-publish-${{ runner.os }}-node22-${{ hashFiles('**/package-lock.json') }}
@@ -214,7 +214,7 @@ jobs:
       # and sharp's version is part of every entry key anyway, so nothing is
       # shared across the two by accident.
       - name: Cache optimized dist media
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: node_modules/.cache/dist-media
           key: >-
@@ -323,7 +323,7 @@ jobs:
       # up when the run succeeds (nine were still lying around), and the
       # GITHUB_TOKEN write permission this job needed purely to create them.
       - name: Upload dist for the sync job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: club-arena-dist-${{ inputs.target_sha }}
           path: dist
@@ -396,7 +396,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout exact selected protected source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.target_sha }}
           fetch-depth: 0

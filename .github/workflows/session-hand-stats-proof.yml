@@ -19,13 +19,13 @@ jobs:
       group: session-hand-stats-proof-production
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - name: Admit only the fixed protected-main proof
         id: admit
@@ -116,7 +116,7 @@ jobs:
           e2e-report/session-hand-stats/after.json e2e-report/session-hand-stats/cleanup.json
       - name: Retain the one-case proof on every outcome
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: session-hand-stats-proof
           path: |

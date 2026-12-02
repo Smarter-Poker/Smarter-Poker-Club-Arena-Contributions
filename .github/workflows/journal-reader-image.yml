@@ -83,7 +83,7 @@ jobs:
           printf '%s\n' "$out" | tail -1 > published.json
           python3 -c "import json; d=json.load(open('published.json')); [print('%s %s %s readerVersion=%s' % (p['tag'], p['sha'], p['imageId'], p['proof'].get('readerVersion'))) for p in d['published']]; print('retired', d['retired'])" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: journal-reader-image-${{ github.run_id }}-${{ github.run_attempt }}
           path: published.json

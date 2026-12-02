@@ -41,11 +41,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Mint check-only reporter
@@ -99,7 +99,7 @@ jobs:
           VERIFY_OUTCOME: ${{ steps.proof.outcome }}
           PROTECTION_READER_TOKEN: ${{ steps.protection-reader.outputs.token }}
         run: node scripts/ci/money-trigger-check-report.mjs finish
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: success() && github.event_name == 'workflow_dispatch'
         with:
           name: money-trigger-recovery-${{ steps.proof.outputs.head }}
@@ -130,11 +130,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Mint check-only reporter

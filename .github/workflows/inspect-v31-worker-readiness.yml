@@ -27,8 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -43,11 +43,11 @@ jobs:
       REQUEST_BASE64: ${{ inputs.request_base64 }}
       HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Read only bounded private journal metadata through the configured pinned SSH boundary
@@ -91,7 +91,7 @@ jobs:
           curl --fail --silent --show-error --max-time 15 https://engine.smarter.poker/health > "$RUNNER_TEMP/v31-health-after.json"
           node scripts/ci/inspect-v31-worker-readiness.mjs --health "$REQUEST_BASE64" "$RUNNER_TEMP/v31-health-after.json"
           cat "$RUNNER_TEMP/v31-worker-readiness.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: v31-worker-readiness-${{ github.run_id }}

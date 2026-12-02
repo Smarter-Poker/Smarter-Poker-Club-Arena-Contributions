@@ -70,13 +70,13 @@ jobs:
           [[ "$PAIRS" =~ ^[0-9]+$ ]] && (( PAIRS >= 2 && PAIRS <= 65536 )) || { echo "pairs must be an integer between 2 and 65536"; exit 1; }
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.source_sha }}
           persist-credentials: false
 
       - name: Setup Node 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -108,7 +108,7 @@ jobs:
 
       - name: Upload league card output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: league-card-${{ inputs.card }}-${{ github.run_id }}
           path: ${{ runner.temp }}/league-card/

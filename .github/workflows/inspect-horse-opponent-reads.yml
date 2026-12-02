@@ -25,8 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - run: node --test tests/operations/horse-opponent-inspection.test.mjs
@@ -41,7 +41,7 @@ jobs:
       SELECTION_BASE64: ${{ inputs.selection_base64 }}
       HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -73,7 +73,7 @@ jobs:
             "test -f /var/lock/club-arena-engine-up.lock || { echo inspection_lock_missing >&2; exit 1; }; exec 9>/var/lock/club-arena-engine-up.lock || { echo inspection_lock_open_failed >&2; exit 1; }; flock -n 9 || { echo inspection_lock_busy >&2; exit 1; }; test \"\$(docker inspect -f '{{index .Config.Labels \"org.opencontainers.image.revision\"}}' club-arena-engine)\" = '$EXPECTED_ENGINE_SHA' || { echo inspection_image_mismatch >&2; exit 1; }; docker exec -i club-arena-engine node --input-type=module - '$SELECTION_BASE64'" \
             < scripts/ci/inspect-horse-opponent-reads.mjs > "$RUNNER_TEMP/horse-opponent-reads.json"
           cat "$RUNNER_TEMP/horse-opponent-reads.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: horse-opponent-reads-${{ github.run_id }}
           path: ${{ runner.temp }}/horse-opponent-reads.json

@@ -56,12 +56,12 @@ jobs:
       v8: ${{ steps.context.outputs.v8 }}
       arch: ${{ steps.context.outputs.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -124,12 +124,12 @@ jobs:
     outputs:
       requests_digest: ${{ steps.produce.outputs.requests_digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.context.outputs.source_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ needs.context.outputs.node_version }}
           architecture: x64
@@ -186,7 +186,7 @@ jobs:
           JS
       - name: Retain only the public unsigned receipt
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: phase14-unsigned-receipt-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.P14_PRIVATE }}/producer.json
@@ -205,12 +205,12 @@ jobs:
     timeout-minutes: 360
     environment: HorseCorrectiveQualification
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.context.outputs.source_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ needs.context.outputs.node_version }}
           architecture: x64
@@ -261,7 +261,7 @@ jobs:
           node --import tsx src/scripts/horseCorrectiveKernelIssue.ts issue "$P14_PRIVATE/issuer-input.json" "$P14_PRIVATE/qualification.json"
       - name: Retain only signed qualification or bounded unavailable receipt
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: phase14-qualification-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.P14_PRIVATE }}/qualification.json
@@ -282,11 +282,11 @@ jobs:
       source_sha: ${{ steps.probe.outputs.source_sha }}
       node_version: ${{ steps.probe.outputs.node_version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -349,12 +349,12 @@ jobs:
     environment: ci-main
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.v56-context.outputs.source_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ needs.v56-context.outputs.node_version }}
           architecture: x64
@@ -417,7 +417,7 @@ jobs:
         working-directory: server
         run: node --import tsx src/scripts/horseV56PrivateReplay.ts finalize "$P14_PRIVATE/post-input.json" "$P14_PRIVATE/sanitized.json"
       - name: Retain sanitized replay receipt only
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: v56-private-replay-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.P14_PRIVATE }}/sanitized.json
@@ -435,11 +435,11 @@ jobs:
     timeout-minutes: 10
     environment: HorseCorrectiveQualification
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -459,7 +459,7 @@ jobs:
         run: node --import tsx src/scripts/horseCorrectiveKernelIssue.ts identity "$P14_PRIVATE/identity-input.json" "$P14_PRIVATE/identity.json"
       - name: Retain only public signer identity result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: phase14-signer-identity-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.P14_PRIVATE }}/identity.json

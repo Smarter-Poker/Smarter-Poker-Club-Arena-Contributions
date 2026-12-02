@@ -53,14 +53,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout protected main
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           filter: blob:none
 
       - name: Use the production Node major
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
 
@@ -92,7 +92,7 @@ jobs:
 
       - name: Retain the plan
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: release-plan-${{ github.run_id }}
           path: artifacts/release-plan/plan.json

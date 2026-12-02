@@ -512,7 +512,7 @@ describe('the exact downline journey is pinned at its own start', () => {
         expect(result.written).toBe('');
       }
       expect(job.steps[qualified].run).not.toMatch(/(?:^|\n)\s*(?:export )?LIVE_SHA=/);
-      const artifact = job.steps.find((step: any) => step.uses === 'actions/upload-artifact@v4');
+      const artifact = job.steps.find((step: any) => step.uses === 'actions/upload-artifact@v6');
       expect(artifact.with.path).toContain('e2e-report/downline-journey-pin.json');
       expect(job.steps[proof].run).toContain('--workers=1 --retries=0');
     } finally {

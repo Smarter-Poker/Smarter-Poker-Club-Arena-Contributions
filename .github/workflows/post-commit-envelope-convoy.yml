@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install PostgreSQL 17 from the signed PGDG source only
         uses: ./.github/actions/install-postgres-17
       - name: A post-commit envelope never queues behind a slow predecessor
@@ -42,7 +42,7 @@ jobs:
         run: python3 scripts/ci/test-post-commit-envelope-convoy-postgres.py --output artifacts/post-commit-envelope-convoy
       - name: Retain the regression evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: post-commit-envelope-convoy-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/post-commit-envelope-convoy/*.json

@@ -25,8 +25,8 @@ jobs:
     environment: ci-main
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Retire The Three Erased Fixture Auth Rows

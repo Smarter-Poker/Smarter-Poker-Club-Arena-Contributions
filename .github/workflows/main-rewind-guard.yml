@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout with full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           # Ancestry cannot be computed on a shallow clone, and the dropped
           # commits are by definition not reachable from the new tip.

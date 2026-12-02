@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install PostgreSQL 17 from the signed PGDG source only
         uses: ./.github/actions/install-postgres-17
       - name: Supply meter counts a hand in transit
@@ -41,7 +41,7 @@ jobs:
         run: python3 scripts/ci/test-supply-meter-hand-in-transit.py --output artifacts/supply-meter-hand-in-transit
       - name: Retain the regression evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: supply-meter-hand-in-transit-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/supply-meter-hand-in-transit/RESULTS.json

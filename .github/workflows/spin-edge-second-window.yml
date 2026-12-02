@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install PostgreSQL 17 from the signed PGDG source only
         uses: ./.github/actions/install-postgres-17
       - name: Spin edge drift needs a second window
@@ -41,7 +41,7 @@ jobs:
         run: python3 scripts/ci/test-spin-edge-second-window.py --output artifacts/spin-edge-second-window
       - name: Retain the regression evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: spin-edge-second-window-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/spin-edge-second-window/RESULTS.json

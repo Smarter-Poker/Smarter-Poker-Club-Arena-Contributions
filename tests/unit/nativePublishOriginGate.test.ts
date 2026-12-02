@@ -109,7 +109,7 @@ describe('native publishing requires the exact origin verification', () => {
   it('uses the same conservative selector on the entire verified published backlog', () => {
     const client = preparation.jobs['client-tests'];
     const checkout = client.steps.find(
-      (step: { uses?: string }) => step.uses === 'actions/checkout@v4'
+      (step: { uses?: string }) => step.uses === 'actions/checkout@v5'
     );
     expect(checkout.with.ref).toBe('${{ inputs.target_sha }}');
     expect(checkout.with['fetch-depth']).toBe(0);

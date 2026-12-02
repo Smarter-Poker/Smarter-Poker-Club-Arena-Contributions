@@ -36,11 +36,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
       - name: Production e2e specs never write a hand or ledger table
         run: node --test tests/operations/production-e2e-ledger-write-guard.test.mjs
 
@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install PostgreSQL 17 from the signed PGDG source only
         uses: ./.github/actions/install-postgres-17
       - name: Settled-hand Daily Missions trigger is certified on native PostgreSQL

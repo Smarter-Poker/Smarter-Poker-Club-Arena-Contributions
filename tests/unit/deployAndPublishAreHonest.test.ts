@@ -481,7 +481,7 @@ describe('the Club Arena bundle publishes directly to its Hetzner origin', () =>
       client.indexOf('- name: Upload dist for the sync job'),
       client.indexOf('- name: Verify dist is complete')
     );
-    expect(upload).toContain('uses: actions/upload-artifact@v4');
+    expect(upload).toContain('uses: actions/upload-artifact@v6');
     expect(upload).toContain('include-hidden-files: true');
     expect(transaction).toContain('test -s dist/.release-manifest.sha256');
   });

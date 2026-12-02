@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install PostgreSQL 17 from the signed PGDG source only
         uses: ./.github/actions/install-postgres-17
       # Runs as the runner user (non-root), exactly as the ci.yml step would.
@@ -50,7 +50,7 @@ jobs:
         run: python3 scripts/ci/test-snapshot-prune-reads-its-age-bound.py --output artifacts/snapshot-prune-reads-its-age-bound
       - name: Retain the regression evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: snapshot-prune-reads-its-age-bound-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/snapshot-prune-reads-its-age-bound/RESULTS.json
@@ -62,7 +62,7 @@ jobs:
         run: python3 scripts/ci/test-snapshot-prune-bounded-candidates.py
       - name: Retain bounded scan evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: snapshot-prune-bounded-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/snapshot-prune-bounded/RESULTS.json
@@ -74,7 +74,7 @@ jobs:
         run: python3 scripts/ci/test-snapshot-retention-pages-by-covered-index.py
       - name: Retain covered index evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: snapshot-retention-covered-index-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/snapshot-retention-covered-index/RESULTS.json
@@ -86,7 +86,7 @@ jobs:
         run: python3 scripts/ci/test-batch-daily-cash-retention-pruners.py
       - name: Retain bounded daily cash retention evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: batch-daily-cash-retention-pruners-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/batch-daily-cash-retention-pruners/RESULTS.json
@@ -98,7 +98,7 @@ jobs:
         run: python3 scripts/ci/test-engine-lifecycle-logs-bounded-retention.py
       - name: Retain engine lifecycle logs retention evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: engine-lifecycle-logs-bounded-retention-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/engine-lifecycle-logs-bounded-retention/RESULTS.json

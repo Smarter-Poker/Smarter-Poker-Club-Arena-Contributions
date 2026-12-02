@@ -202,7 +202,7 @@ describe('finite PLO lifecycle production witness', () => {
     expect(j.needs).toBe('certification-cleanup-safety');
     expect(j.if).toContain("github.event.action == 'run-plo-lightning-lifecycle-proof'");
     expect(j.concurrency['cancel-in-progress']).toBe(false);
-    const artifact = j.steps.find((s) => s.uses === 'actions/upload-artifact@v4');
+    const artifact = j.steps.find((s) => s.uses === 'actions/upload-artifact@v6');
     expect(artifact.with.path).toContain('result.json');
     expect(artifact.with.path).not.toContain('private');
     expect(artifact.with.path).not.toContain('**');

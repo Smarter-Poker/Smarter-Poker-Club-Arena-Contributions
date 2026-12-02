@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install PostgreSQL 17 from the signed PGDG source only
         uses: ./.github/actions/install-postgres-17
         with:
@@ -57,7 +57,7 @@ jobs:
         run: python3 scripts/ci/test-union-own-period-settles.py --output artifacts/union-own-period-settles
       - name: Retain the regression evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: union-own-period-settles-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/union-own-period-settles/RESULTS.json
@@ -69,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install PostgreSQL 17 from the signed PGDG source only
         uses: ./.github/actions/install-postgres-17
       # Runs as the runner user (non-root), exactly as the ci.yml step would.
@@ -79,7 +79,7 @@ jobs:
         run: python3 scripts/ci/test-union-financial-documents.py --output artifacts/union-financial-documents
       - name: Retain the regression evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: union-financial-documents-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/union-financial-documents/RESULTS.json

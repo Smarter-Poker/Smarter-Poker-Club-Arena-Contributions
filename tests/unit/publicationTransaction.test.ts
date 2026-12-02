@@ -262,6 +262,26 @@ describe('one publication transaction follows parallel preparation', () => {
         body.steps = body.steps.filter((step: any) => !additions.includes(step.name));
       }
 
+      // 2026-12-02: Node 24-native official Actions upgrade (checkout@v5, setup-node@v6,
+      // upload-artifact@v6, download-artifact@v7, cache@v5) preserves every step, secret
+      // scope and command. Assert no deprecated @v4 remains and normalize back to the
+      // baseline action tags before comparing against the immutable golden SHA256.
+      const upgradedActions: Array<[string, string]> = [
+        ['actions/checkout@v5', 'actions/checkout@v4'],
+        ['actions/setup-node@v6', 'actions/setup-node@v4'],
+        ['actions/upload-artifact@v6', 'actions/upload-artifact@v4'],
+        ['actions/download-artifact@v7', 'actions/download-artifact@v4'],
+        ['actions/cache@v5', 'actions/cache@v4'],
+      ];
+      body.steps = body.steps.map((step: any) => {
+        if (typeof step?.uses !== 'string') return step;
+        expect(step.uses).not.toMatch(
+          /^actions\/(?:checkout|setup-node|upload-artifact|download-artifact|cache)@v4$/
+        );
+        const match = upgradedActions.find(([upgraded]) => step.uses === upgraded);
+        return match ? { ...step, uses: match[1] } : step;
+      });
+
       expect(createHash('sha256').update(normalizeSteps(body)).digest('hex')).toBe(
         golden[key].bodySHA256
       );

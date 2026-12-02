@@ -49,7 +49,7 @@ jobs:
         run: |
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
           [[ "$TARGET" =~ ^(plo6_v24|v53_pressure|combo_draw_pressure|targeted_river_bluff|river_position_defense|river_bluff_checkraise|barrel_continuation_outlook|pressure_package|small_pot_near_nut_value_raise|multiway_river_bluff_checkraise)$ ]] || exit 1
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: main
           fetch-depth: 0
@@ -61,7 +61,7 @@ jobs:
           git cat-file -e "$SOURCE_SHA^{commit}"
           git merge-base --is-ancestor "$SOURCE_SHA" origin/main
           git checkout --detach "$SOURCE_SHA"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -84,7 +84,7 @@ jobs:
           if(p.state!=='heldout_locked'||!Array.isArray(p.matrix)||!p.matrix.length||p.matrix.length>256||new Set(p.matrix.map(c=>c.key)).size!==p.matrix.length||!p.matrix.every(c=>/^[a-z0-9_-]{1,100}$/.test(c.key)))throw new Error('locked matrix refused');
           appendFileSync(process.env.GITHUB_OUTPUT,'matrix='+JSON.stringify({include:p.matrix.map(c=>({key:c.key}))})+'\n');
           JS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: fa-registered-plan-a${{ github.run_attempt }}
@@ -109,12 +109,12 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.source_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -146,7 +146,7 @@ jobs:
           fi
       - name: Retain every attempt including incomplete execution
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: fa-${{ inputs.target }}-${{ matrix.key }}-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/feature-ablation/
@@ -158,12 +158,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.source_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -171,7 +171,7 @@ jobs:
       - run: npm ci
         working-directory: server
       - name: Download every original cell attempt
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           pattern: fa-${{ inputs.target }}-*
           path: ${{ runner.temp }}/runs
@@ -185,7 +185,7 @@ jobs:
         run: npx tsx scripts/feature-ablation-assemble.mjs --assemble --target="$TARGET" --source-sha="$SOURCE_SHA" --runs="$RUNNER_TEMP/runs" --output="$RUNNER_TEMP/assembled"
       - name: Retain verdict and complete provider provenance
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: fa-assembly-${{ inputs.target }}-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/assembled/

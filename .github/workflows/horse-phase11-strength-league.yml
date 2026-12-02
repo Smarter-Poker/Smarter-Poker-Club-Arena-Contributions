@@ -78,7 +78,7 @@ jobs:
           [[ "$VARIANT" =~ ^(plo5|plo6|plo8)$ ]] || { echo "variant must be plo5, plo6 or plo8"; exit 1; }
 
       - name: Checkout main with history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: main
           fetch-depth: 0
@@ -94,7 +94,7 @@ jobs:
           test -f server/src/benchmark/OmahaVariantStrengthContract.ts || { echo "no P11.2 contract at $SOURCE_SHA"; exit 1; }
 
       - name: Setup Node 22 (the engine image's Node)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -140,13 +140,13 @@ jobs:
         working-directory: server
     steps:
       - name: Checkout the evaluated commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.source_sha }}
           persist-credentials: false
 
       - name: Setup Node 22 (the engine image's Node)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -221,7 +221,7 @@ jobs:
 
       - name: Upload the attempt
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: p112-${{ matrix.key }}-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/p112/
@@ -245,12 +245,12 @@ jobs:
       contents: write
     steps:
       - name: Checkout the evaluated commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.source_sha }}
 
       - name: Setup Node 22 (the engine image's Node)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -264,7 +264,7 @@ jobs:
           npm ci --prefix server --prefer-offline --no-audit --no-fund
 
       - name: Download every attempt of this run
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           pattern: p112-*
           path: ${{ runner.temp }}/runs

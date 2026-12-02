@@ -121,7 +121,7 @@ jobs:
           echo "Publishing target: ${TARGET:0:7}; current main: ${TIP:0:7}; trigger: ${GITHUB_SHA:0:7}"
 
       - name: Checkout the exact protected runtime admission source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 0
@@ -147,7 +147,7 @@ jobs:
           fi
       - name: Preserve immutable runtime admission evidence
         if: steps.target.outputs.component == 'client' && steps.runtime.outputs.publish == 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: club-arena-runtime-admission
           path: runtime-admission.json
@@ -275,12 +275,12 @@ jobs:
       attestations: write
     steps:
       - name: Checkout the admitted gateway source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ needs.publish-needed.outputs.target_sha }}
           fetch-depth: 1
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Compile and qualify the gateway
@@ -304,7 +304,7 @@ jobs:
         env:
           BUNDLE: ${{ steps.gateway-attestation.outputs.bundle-path }}
         run: cp "$BUNDLE" "$RUNNER_TEMP/gateway-transfer/attestation.jsonl"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: private-record-gateway-${{ needs.publish-needed.outputs.target_sha }}
           path: ${{ runner.temp }}/gateway-transfer

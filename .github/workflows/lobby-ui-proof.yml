@@ -37,7 +37,7 @@ jobs:
       - name: Require the default branch invocation
         run: test "$GITHUB_REF" = 'refs/heads/main'
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -51,7 +51,7 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           node scripts/verification-harness/lobby-ui-proof.mjs admit
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -278,7 +278,7 @@ jobs:
 
       - name: Retain only token-free scoped evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lobby-ui-proof-${{ github.run_id }}
           path: |

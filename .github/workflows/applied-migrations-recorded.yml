@@ -46,9 +46,9 @@ jobs:
         uses: actions/checkout@v7.0.1
 
       - name: Use Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
 
       # GITHUB_TOKEN is intentionally scoped to this repository and cannot
       # prove the World Hub half of the shared migration ledger. Mint one

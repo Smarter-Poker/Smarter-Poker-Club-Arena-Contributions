@@ -45,8 +45,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - run: node --test scripts/ci/public215-linux-preflight.test.mjs scripts/ci/public215-source-admission.test.mjs
@@ -68,11 +68,11 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Existing protected PR and exact candidate source admission
@@ -111,7 +111,7 @@ jobs:
         run: node scripts/ci/public215-linux-preflight.mjs
       - name: Retain execution receipts only
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: public215-linux-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/public215-linux-preflight

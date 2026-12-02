@@ -109,10 +109,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Fetch the pinned protected-main commit the real-closure test reads
         run: git fetch --no-tags --depth=1 origin ee9fd8eded24d2f832cbe9de865e2d8932fa648f
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - run: node --test scripts/ci/gto-v31-qualification.test.mjs scripts/ci/gto-v31-prescreen.test.mjs scripts/ci/v31-decision-closure.test.mjs scripts/ci/v31-execution-fingerprint.test.mjs scripts/ci/v31-atomic-promotion.test.mjs scripts/ci/gto-v31-recheck-dispatch.test.mjs
@@ -126,12 +126,12 @@ jobs:
       contents: read
       actions: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       # The qualify job honours this job-token recheck only as the exact intent
@@ -147,7 +147,7 @@ jobs:
         run: node scripts/ci/gto-v31-recheck-dispatch.mjs
       - name: Publish the intents on this exact run attempt
         if: steps.decide.outputs.send == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: dispatch-intents-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dispatch-intents
@@ -175,13 +175,13 @@ jobs:
           # scripts/ci/dispatch-intent.mjs: sender run, artifact, exact inputs and one-time title.
           gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/ci/dispatch-intent.mjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/dispatch-intent.mjs"
           node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver gto-recheck
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           path: control
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Plan the evaluation epoch pin without opening it (evaluate, prescreen - read-only)
@@ -198,7 +198,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node control/scripts/ci/gto-v31-qualification.mjs resolve
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ steps.plan.outputs.source_sha || steps.context.outputs.source_sha }}
           path: runtime
@@ -232,7 +232,7 @@ jobs:
         run: node control/scripts/ci/gto-v31-qualification.mjs run
       - name: Retain metadata-only operation receipt
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: gto-v31-operation-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gto-v31-${{ github.run_id }}-${{ github.run_attempt }}/receipt.json
@@ -247,13 +247,13 @@ jobs:
     env:
       HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           path: control
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Promote, bind the serving engine, load eight workers and prove readiness (reverts to the empty store on failure)
@@ -278,7 +278,7 @@ jobs:
           node control/scripts/ci/gto-v31-qualification.mjs promote
       - name: Retain metadata-only promotion receipt
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: gto-v31-promotion-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gto-v31-${{ github.run_id }}-${{ github.run_attempt }}/receipt.json

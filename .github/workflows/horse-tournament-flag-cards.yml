@@ -37,7 +37,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with: { ref: main, fetch-depth: 0, persist-credentials: false }
       - name: Admit protected source
         env:
@@ -46,7 +46,7 @@ jobs:
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
           git merge-base --is-ancestor "$SOURCE_SHA" origin/main
           git checkout --detach "$SOURCE_SHA"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with: { node-version: 22, cache: npm, cache-dependency-path: server/package-lock.json }
       - run: npm ci
         working-directory: server
@@ -64,7 +64,7 @@ jobs:
           if(p.matrix.length!==48||new Set(p.matrix.map(c=>c.key)).size!==48||!p.matrix.every(c=>/^[a-z0-9_]+-[0-9]+-[0-9]+$/.test(c.key)))throw Error('Invalid matrix');
           appendFileSync(process.env.GITHUB_OUTPUT,'matrix='+JSON.stringify({include:p.matrix})+'\n');
           JS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           {
@@ -84,9 +84,9 @@ jobs:
       max-parallel: 8
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with: { ref: '${{ inputs.source_sha }}', fetch-depth: 0, persist-credentials: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with: { node-version: 22, cache: npm, cache-dependency-path: server/package-lock.json }
       - run: npm ci
         working-directory: server
@@ -98,7 +98,7 @@ jobs:
           CELL: ${{ matrix.key }}
           GITHUB_TOKEN: ${{ github.token }}
         run: npx tsx src/scripts/horseTournamentCardEvaluate.ts --source-sha="$SOURCE_SHA" --card="$CARD" --cell="$CELL" --output="$RUNNER_TEMP/card"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           {
@@ -113,13 +113,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with: { ref: '${{ inputs.source_sha }}', fetch-depth: 0, persist-credentials: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with: { node-version: 22, cache: npm, cache-dependency-path: server/package-lock.json }
       - run: npm ci
         working-directory: server
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           {
             pattern: 'tfc-${{ inputs.card }}-*-a1',
@@ -133,7 +133,7 @@ jobs:
           CARD: ${{ inputs.card }}
           GITHUB_TOKEN: ${{ github.token }}
         run: npx tsx src/scripts/horseTournamentCardSummarize.ts --source-sha="$SOURCE_SHA" --card="$CARD" --input="$RUNNER_TEMP/cards" --output="$RUNNER_TEMP/assembled"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           {

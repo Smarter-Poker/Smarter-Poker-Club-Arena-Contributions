@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
@@ -110,7 +110,7 @@ jobs:
         run: python3 -B scripts/ci/test-orphaned-checks-and-sms-registry-scrub-postgres.py
       - name: Use the production Node major
         if: steps.relevant.outputs.run == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Install the Postgres client library

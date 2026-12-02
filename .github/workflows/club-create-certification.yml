@@ -43,10 +43,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout Trusted Default Branch Cleanup
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.repository.default_branch }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Install Maintained Cleanup Dependencies
@@ -76,7 +76,7 @@ jobs:
       mode: ${{ steps.mode.outputs.mode }}
     steps:
       - name: Checkout Trusted Certification Resolver
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Decide Whether This Publisher Run Published Anything
         id: mode
         env:
@@ -122,7 +122,7 @@ jobs:
       # with the shared provenance verifier; never certify the trigger SHA or
       # whichever unrelated revision happens to be live later.
       - name: Checkout Trusted Certification Resolver
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Resolve The Exact Revision Published By This Run
@@ -166,11 +166,11 @@ jobs:
           SELECTED_SHA: ${{ steps.published.outputs.verification_sha || steps.published.outputs.sha || '' }}
         run: bash scripts/ci/selected-revision-is-on-main.sh "$SOURCE_TRIGGER_SHA" "$SELECTED_SHA"
       - name: Checkout The Exact Published Revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ steps.published.outputs.verification_sha || steps.published.outputs.sha || github.event.repository.default_branch }}
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -299,7 +299,7 @@ jobs:
         run: node scripts/ci/production-e2e-account.mjs cleanup
       - name: Upload Create Club Evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: create-club-production-evidence
           path: |
@@ -343,13 +343,13 @@ jobs:
     steps:
       # Full commit history, no blobs: a pass closes an episode only when its
       # release descends from every release the episode failed on.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - name: Decide whether this run starts or continues a failure streak
         id: streak

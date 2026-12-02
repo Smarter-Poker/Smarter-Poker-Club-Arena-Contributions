@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install PostgreSQL 17 from the signed PGDG source only
         uses: ./.github/actions/install-postgres-17
       - name: Prove the Classic floor by execution
@@ -62,7 +62,7 @@ jobs:
           grep -q '^PASS  every Lightning switch-off VPIP assertion held$' artifacts/classic-vpip-floor/lightning-switch-off.log
       - name: Retain the proof log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: classic-vpip-floor-proof
           path: artifacts/classic-vpip-floor/

@@ -51,8 +51,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - run: node --test tests/operations/engine-main-profile.test.mjs tests/operations/native-fault-observation.test.mjs
@@ -67,7 +67,7 @@ jobs:
     # +90s readbacks, then checkout/native-method/artifact reserve.
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Qualify signed exact tools packages without service restart
         run: |
           set -euo pipefail
@@ -84,7 +84,7 @@ jobs:
             --perf "$PERF_PATH" --output artifacts/native-perf-packages/native-qualification.json
       - name: Retain closed package qualification only
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: isolated-native-perf-packages-${{ github.run_id }}
           path: |
@@ -101,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install isolated Linux qualification prerequisites
         run: |
           set -euo pipefail
@@ -124,7 +124,7 @@ jobs:
             --output artifacts/native-host-unit/qualification.json
       - name: Retain sanitized host-unit qualification only
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: isolated-native-host-unit-${{ github.run_id }}
           path: artifacts/native-host-unit/qualification.json
@@ -132,7 +132,7 @@ jobs:
           retention-days: 7
       - name: Retain sanitized qualification only
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: isolated-native-perf-feasibility-${{ github.run_id }}
           path: artifacts/native-perf-feasibility/qualification.json
@@ -148,7 +148,7 @@ jobs:
       EXPECTED_ENGINE_SHA: ${{ inputs.expected_engine_sha }}
       HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -178,7 +178,7 @@ jobs:
             "test -f /var/lock/club-arena-engine-up.lock && exec 9>/var/lock/club-arena-engine-up.lock && flock -n 9 && test \"\$(docker inspect -f '{{index .Config.Labels \"org.opencontainers.image.revision\"}}' club-arena-engine)\" = '$EXPECTED_ENGINE_SHA' && docker exec -i club-arena-engine node --input-type=module - '$EXPECTED_ENGINE_SHA'" \
             < scripts/ci/profile-engine-main-thread.mjs > "$RUNNER_TEMP/main-thread-profile.json"
           cat "$RUNNER_TEMP/main-thread-profile.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: engine-main-thread-profile-${{ github.run_id }}
           path: ${{ runner.temp }}/main-thread-profile.json
@@ -196,7 +196,7 @@ jobs:
       REQUESTED_OPERATION: ${{ inputs.native_operation }}
       HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -342,7 +342,7 @@ jobs:
           PY
       - name: Retain closed native observation receipt only
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: native-fault-observation-${{ github.run_id }}
           path: |
@@ -364,7 +364,7 @@ jobs:
       REQUESTED_OPERATION: ${{ inputs.native_operation }}
       HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -401,7 +401,7 @@ jobs:
             --output "$RUNNER_TEMP/native-perf-install.json"
       - name: Retain closed same-operation installation receipt
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: native-perf-install-${{ github.run_id }}
           path: ${{ runner.temp }}/native-perf-install.json

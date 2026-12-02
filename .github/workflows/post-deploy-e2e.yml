@@ -73,7 +73,7 @@ jobs:
           # scripts/ci/dispatch-intent.mjs: sender run, artifact, exact inputs and one-time title.
           gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/ci/dispatch-intent.mjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/dispatch-intent.mjs"
           node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver post-deploy-e2e
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Observe original release through thaw and eligible hand advancement
@@ -106,7 +106,7 @@ jobs:
           JS
       - name: Retain original release gameplay observation
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: post-thaw-gameplay-${{ github.event.client_payload.release_run_key }}
           path: ${{ runner.temp }}/gameplay.json
@@ -143,8 +143,8 @@ jobs:
           # scripts/ci/dispatch-intent.mjs: sender run, artifact, exact inputs and one-time title.
           gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/ci/dispatch-intent.mjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/dispatch-intent.mjs"
           node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver post-deploy-e2e
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -179,11 +179,11 @@ jobs:
           # scripts/ci/dispatch-intent.mjs: sender run, artifact, exact inputs and one-time title.
           gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/ci/dispatch-intent.mjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/dispatch-intent.mjs"
           node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver post-deploy-e2e
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -222,7 +222,7 @@ jobs:
         run: node scripts/ci/assert-e2e-actually-ran.mjs e2e-report/hero-celebration.json
       - name: Retain scoped celebration evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: hero-celebration-proof-${{ github.run_id }}
           path: |
@@ -258,11 +258,11 @@ jobs:
           # scripts/ci/dispatch-intent.mjs: sender run, artifact, exact inputs and one-time title.
           gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/ci/dispatch-intent.mjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/dispatch-intent.mjs"
           node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver post-deploy-e2e
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -345,7 +345,7 @@ jobs:
         run: node scripts/ci/private-record-client-proof.mjs verify
       - name: Retain token-free scoped proof
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: private-record-client-proof-${{ github.run_id }}
           path: |
@@ -381,13 +381,13 @@ jobs:
           # scripts/ci/dispatch-intent.mjs: sender run, artifact, exact inputs and one-time title.
           gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/ci/dispatch-intent.mjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/dispatch-intent.mjs"
           node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver post-deploy-e2e
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - name: Admit only the fixed protected-main proof
         id: admit
@@ -475,7 +475,7 @@ jobs:
           e2e-report/stats-pagination/after.json e2e-report/stats-pagination/cleanup.json
       - name: Retain the one-case proof on every outcome
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: stats-pagination-proof
           path: |
@@ -511,11 +511,11 @@ jobs:
           # scripts/ci/dispatch-intent.mjs: sender run, artifact, exact inputs and one-time title.
           gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/ci/dispatch-intent.mjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/dispatch-intent.mjs"
           node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver post-deploy-e2e
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -536,7 +536,7 @@ jobs:
         run: node --experimental-strip-types scripts/ci/verify-plo-lightning-lifecycle.mjs
       - name: Retain public evidence and reconciliation only
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: plo-lightning-lifecycle-${{ github.run_id }}
           path: |
@@ -573,7 +573,7 @@ jobs:
     steps:
       - name: Checkout trusted publication verification
         if: github.event_name == 'workflow_run' || (github.event_name == 'repository_dispatch' && (toJSON(github.event.client_payload.client_navigation) != 'null' || toJSON(github.event.client_payload.tournament_only) != 'null' || toJSON(github.event.client_payload.keep_game_pages) != 'null' || toJSON(github.event.client_payload.cash_observation) != 'null' || toJSON(github.event.client_payload.club_data) != 'null' || toJSON(github.event.client_payload.natural_board_reveal) != 'null'))
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
@@ -991,7 +991,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout the published commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ needs.publication-gate.outputs.client_target_sha }}
           # Full commit graph, no blobs: when a later protected-main release
@@ -1000,10 +1000,10 @@ jobs:
           # three minutes for a release that is gone (2026-10-19).
           fetch-depth: 0
           filter: blob:none
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
       - name: Read production as Googlebot and hold it to the contract
         run: node scripts/ci/check-live-seo-contract.mjs --sha "${{ needs.publication-gate.outputs.client_target_sha }}"
 
@@ -1070,7 +1070,7 @@ jobs:
           gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/ci/dispatch-intent.mjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/dispatch-intent.mjs"
           node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver post-deploy-e2e
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ needs.publication-gate.outputs.verification_sha || github.sha }}
           # The step below may need to resolve the sha production is actually
@@ -1087,17 +1087,17 @@ jobs:
 
       - name: Download source-bound retained runtime evidence
         if: needs.publication-gate.outputs.verification_sha != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: club-arena-retained-runtime
           path: retained-runtime-evidence
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
 
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install Dependencies
@@ -1384,7 +1384,7 @@ jobs:
 
       - name: Retain bounty guarantee browser evidence
         if: always() && steps.bounty_guarantee.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: post-deploy-bounty-guarantee
           path: |
@@ -1433,7 +1433,7 @@ jobs:
 
       - name: Preserve the notification verdict before the broader page sweep
         if: always() && steps.live.outputs.ready == 'true' && steps.account.outcome == 'success' && needs.publication-gate.outputs.client_navigation != 'true' && needs.publication-gate.outputs.tournament_only != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: post-deploy-notification-report
           path: |
@@ -1481,7 +1481,7 @@ jobs:
       # unrelated broad sweep. Only the existing report is uploaded, never auth.
       - name: Retain the first-run Terms receipt after immediate cleanup
         if: always() && steps.live.outputs.ready == 'true' && steps.first_run_account.outcome == 'success' && steps.first_run.outcome != 'skipped' && steps.first_run.outcome != '' && needs.publication-gate.outputs.client_navigation != 'true' && needs.publication-gate.outputs.tournament_only != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: first-run-terms-${{ github.run_id }}-${{ github.run_attempt }}
           path: e2e-report/first-run-iphone.json
@@ -1622,7 +1622,7 @@ jobs:
       # Preserve the Cashier result even if the later shared sweep exhausts the job budget.
       - name: Retain the authenticated Cashier result
         if: always() && steps.cashier.outcome != 'skipped' && steps.cashier.outcome != 'cancelled'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: post-deploy-cashier-report
           path: e2e-report/cashier.json
@@ -1700,7 +1700,7 @@ jobs:
 
       - name: Retain the Club Data result
         if: always() && (steps.club_data.outcome == 'success' || steps.club_data.outcome == 'failure')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: post-deploy-club-data-result
           path: e2e-report/club-data-result.json
@@ -2086,7 +2086,7 @@ jobs:
 
       - name: Retain named mobile skips on every outcome
         if: always() && steps.live.outputs.ready == 'true' && needs.publication-gate.outputs.client_navigation != 'true' && needs.publication-gate.outputs.tournament_only != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: post-deploy-mobile-skips
           path: e2e-report/mobile-skips.json
@@ -2400,7 +2400,7 @@ jobs:
         # run that exposed the obsolete timeout. Preserve evidence for both
         # kinds of non-verdict, while still skipping uploads on a clean run.
         if: always() && (failure() || cancelled() || steps.phase1_coverage.outputs.complete != 'true')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: post-deploy-playwright-report
           path: |
@@ -2461,7 +2461,7 @@ jobs:
           gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/ci/dispatch-intent.mjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/dispatch-intent.mjs"
           node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver post-deploy-e2e
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ needs.publication-gate.outputs.natural_board_reveal == 'true' && needs.publication-gate.outputs.client_target_sha || needs.publication-gate.outputs.verification_sha || github.sha }}
           # The step below may need to resolve the sha production is actually
@@ -2478,17 +2478,17 @@ jobs:
 
       - name: Download source-bound retained runtime evidence
         if: needs.publication-gate.outputs.verification_sha != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: club-arena-retained-runtime
           path: retained-runtime-evidence
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
 
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install Dependencies
@@ -2973,7 +2973,7 @@ jobs:
 
       - name: Retain natural horse social evidence
         if: always() && steps.horse_social.outcome != 'skipped' && toJSON(github.event.client_payload.horse_social) == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: horse-social-live-proof
           path: |
@@ -3017,7 +3017,7 @@ jobs:
 
       - name: Retain natural mobile multirun evidence
         if: always() && github.event_name == 'repository_dispatch' && toJSON(github.event.client_payload.mobile_multirun) == 'true' && steps.multirun.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: mobile-natural-multirun-proof
           path: |
@@ -3074,7 +3074,7 @@ jobs:
 
       - name: Retain natural add-on consumer evidence even on refusal
         if: always() && needs.publication-gate.outputs.natural_addon == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: natural-addon-consumer-proof
           path: |
@@ -3121,7 +3121,7 @@ jobs:
 
       - name: Retain the scoped natural-board proof on every outcome
         if: always() && needs.publication-gate.outputs.natural_board_reveal == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: natural-board-reveal-proof
           path: |
@@ -3267,7 +3267,7 @@ jobs:
 
       - name: Retain The Verified Mobile Table Screens And Measurements
         if: always() && steps.live.outputs.ready == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: mobile-live-table-proof
           path: |
@@ -3282,7 +3282,7 @@ jobs:
         # run that exposed the obsolete timeout. Preserve evidence for both
         # kinds of non-verdict, while still skipping uploads on a clean run.
         if: always() && (failure() || cancelled() || steps.live_coverage.outputs.complete != 'true')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: post-deploy-live-table-report
           path: |
@@ -3331,12 +3331,12 @@ jobs:
           # scripts/ci/dispatch-intent.mjs: sender run, artifact, exact inputs and one-time title.
           gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/ci/dispatch-intent.mjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/dispatch-intent.mjs"
           node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver post-deploy-e2e
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.publication-gate.outputs.verification_sha || github.sha }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - name: Install locked verifier dependencies
         run: npm ci --ignore-scripts
@@ -3383,7 +3383,7 @@ jobs:
         run: node scripts/ci/production-e2e-account.mjs cleanup
       - name: Retain exact engine club channel lifecycle evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: club-channel-lifecycle
           path: |
@@ -3448,16 +3448,16 @@ jobs:
           gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/scripts/ci/dispatch-intent.mjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/dispatch-intent.mjs"
           node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver post-deploy-e2e
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ needs.publication-gate.outputs.verification_sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
 
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Re-read the exact artifacts certified by both browser lanes
         id: artifacts
@@ -3593,13 +3593,13 @@ jobs:
       # its release descends from every release the episode failed on, and
       # that is read with git merge-base --is-ancestor. A shallow clone would
       # make every lineage COULD NOT TELL and nothing would ever close.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - name: Install the pinned database client
         run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund

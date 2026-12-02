@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - run: node --test scripts/ci/v31-explicit-load.test.mjs
@@ -37,12 +37,12 @@ jobs:
       REQUEST_BASE64: ${{ inputs.request_base64 }}
       HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Load once or inspect the same request through the existing pinned provider
@@ -81,7 +81,7 @@ jobs:
           node scripts/ci/v31-explicit-load.mjs --health-after "$REQUEST_BASE64" "$RUNNER_TEMP/v31-health-after.json"
           mv "$RUNNER_TEMP/v31-control-validated.json" "$RUNNER_TEMP/v31-control-receipt.json"
           cat "$RUNNER_TEMP/v31-control-receipt.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: v31-explicit-control-${{ github.run_id }}

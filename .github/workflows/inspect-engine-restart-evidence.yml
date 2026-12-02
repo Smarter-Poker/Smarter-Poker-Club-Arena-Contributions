@@ -35,7 +35,7 @@ jobs:
       FOCUS_PREFIX: ${{ inputs.focus_prefix }}
       HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -67,7 +67,7 @@ jobs:
             "root@$HETZNER_HOST" "python3 - '$EXPECTED_ENGINE_SHA' '$WINDOW_START_UTC' '$WINDOW_MINUTES' '$FOCUS_PREFIX'" \
             < scripts/ci/inspect-engine-restart-evidence.py > "$RUNNER_TEMP/engine-restart-evidence.json"
           cat "$RUNNER_TEMP/engine-restart-evidence.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: engine-restart-evidence-read-only-${{ github.run_id }}
           path: ${{ runner.temp }}/engine-restart-evidence.json

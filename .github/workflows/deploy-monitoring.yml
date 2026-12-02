@@ -104,7 +104,7 @@ jobs:
           echo "sha=$TIP" >> "$GITHUB_OUTPUT"
           echo "DEPLOY_CONTROL_SHA=$TIP" >> "$GITHUB_ENV"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 0
@@ -137,7 +137,7 @@ jobs:
           fi
           echo "Authorized Club Arena monitoring payload from: $DEPLOY_CONTROL_SHA"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
 
@@ -428,13 +428,13 @@ jobs:
       # its release descends from every release the episode failed on, and
       # that is read with git merge-base --is-ancestor. A shallow clone would
       # make every lineage COULD NOT TELL and nothing would ever close.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - name: Install the pinned database client
         run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund

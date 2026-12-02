@@ -48,7 +48,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: main
           persist-credentials: false
@@ -61,7 +61,7 @@ jobs:
           HETZNER_HOST_KEY: ${{ secrets.HETZNER_HOST_KEY }}
         run: python3 -B scripts/ci/read-scoped-billing-endpoints.py
       - name: Retain only sanitized hostnames, ports and immutable identity
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: billing-endpoint-observation-${{ github.run_id }}
           path: artifacts/billing-endpoint-observation/observation.json
@@ -78,7 +78,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: main
           persist-credentials: false
@@ -95,7 +95,7 @@ jobs:
           HETZNER_HOST_KEY: ${{ secrets.HETZNER_HOST_KEY }}
         run: python3 -B scripts/ci/read-scoped-release-recovery.py
       - name: Retain only typed sanitized release observation fields
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: release-recovery-observation-${{ github.run_id }}
           path: artifacts/release-recovery-observation/observation.json
@@ -112,7 +112,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: main
           persist-credentials: false
@@ -125,7 +125,7 @@ jobs:
           HETZNER_HOST_KEY: ${{ secrets.HETZNER_HOST_KEY }}
         run: python3 scripts/ci/read-scoped-operator-image.py
       - name: Retain qualified image in this private repository briefly
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: operator-hold-image-${{ github.run_id }}
           path: artifacts/operator-hold-image/
@@ -142,7 +142,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: main
           persist-credentials: false
@@ -153,7 +153,7 @@ jobs:
           HETZNER_HOST_KEY: ${{ secrets.HETZNER_HOST_KEY }}
         run: python3 scripts/ci/read-scoped-operator-hold-provenance.py
       - name: Retain only immutable identity and hashes
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: operator-hold-provenance-${{ github.run_id }}
           path: artifacts/operator-hold-provenance/observation.json
@@ -170,7 +170,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: main
           persist-credentials: false
@@ -186,7 +186,7 @@ jobs:
           HETZNER_HOST_KEY: ${{ secrets.HETZNER_HOST_KEY }}
         run: python3 scripts/ci/read-scoped-runtime-errors.py
       - name: Retain only sanitized observation
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: scoped-runtime-errors-${{ github.run_id }}
           path: artifacts/scoped-runtime-errors/observation.json
@@ -204,19 +204,19 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: main
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
       - name: Read existing authenticated diagnostic endpoint
         env:
           INTERNAL_API_KEY: ${{ secrets.INTERNAL_API_KEY }}
         run: node scripts/ci/read-scoped-tournament-diagnostic.mjs
       - name: Retain bounded runtime evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: scoped-tournament-diagnostic-${{ github.run_id }}
           path: artifacts/tournament-diagnostic/observation.json
@@ -238,7 +238,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout main with full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: main
           # Full history is required: the script asks `git merge-base
@@ -285,7 +285,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout main with full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: main
           # `git merge-base --is-ancestor` needs real history on both sides: the
@@ -374,12 +374,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Every subscription can actually fire
         id: realtime
@@ -498,12 +498,12 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Read the deploy attempt ledger
         env:
@@ -527,12 +527,12 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install the pinned database client
@@ -555,12 +555,12 @@ jobs:
       issues: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Any workflow red on main past the threshold, with nobody watching
         id: main-green
@@ -726,12 +726,12 @@ jobs:
     timeout-minutes: 6
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
 
       # Exit 2 is "COULD NOT TELL" and must not read as either outcome: a
       # missing key or an unreadable answer is reported, never coerced into
@@ -779,12 +779,12 @@ jobs:
     timeout-minutes: 6
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
 
       # Exit 2 is "COULD NOT TELL" - an unreadable answer or a request budget
       # spent before the window was fully read. Never folded into "nothing is
@@ -848,12 +848,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Every migration merged in the window exists in production
         id: live

@@ -52,9 +52,9 @@ for (const { phase, prefix, variant } of leagues) {
     });
 
     it('assembles the exact evaluated commit from every attempt of this run', () => {
-      const checkout = steps.find((s) => s.uses === 'actions/checkout@v4');
+      const checkout = steps.find((s) => s.uses === 'actions/checkout@v5');
       expect(checkout?.with?.ref).toBe('${{ inputs.source_sha }}');
-      const download = steps.find((s) => s.uses === 'actions/download-artifact@v4');
+      const download = steps.find((s) => s.uses === 'actions/download-artifact@v7');
       expect(download?.with?.pattern).toBe(`${prefix}-*`);
       expect(download?.with?.['merge-multiple']).toBe(false);
       expect(runs).toContain('npm ci --ignore-scripts');

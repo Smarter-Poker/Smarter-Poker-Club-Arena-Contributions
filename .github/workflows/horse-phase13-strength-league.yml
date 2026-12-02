@@ -87,7 +87,7 @@ jobs:
           [[ "$VARIANT" =~ ^(nlh|short_deck|flh|pineapple|plo4|plo5|plo6|plo8|flo8)$ ]] || { echo "variant must be one of nlh, short_deck, flh, pineapple, plo4, plo5, plo6, plo8, flo8"; exit 1; }
 
       - name: Checkout main with history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: main
           fetch-depth: 0
@@ -103,7 +103,7 @@ jobs:
           test -f server/src/benchmark/JointStrengthContract.ts || { echo "no P13.2 contract at $SOURCE_SHA"; exit 1; }
 
       - name: Setup Node 22 (the engine image's Node)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -150,13 +150,13 @@ jobs:
         working-directory: server
     steps:
       - name: Checkout the evaluated commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.source_sha }}
           persist-credentials: false
 
       - name: Setup Node 22 (the engine image's Node)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -231,7 +231,7 @@ jobs:
 
       - name: Upload the attempt
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: p132-${{ matrix.key }}-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/p132/
@@ -255,12 +255,12 @@ jobs:
       contents: write
     steps:
       - name: Checkout the evaluated commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.source_sha }}
 
       - name: Setup Node 22 (the engine image's Node)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -274,7 +274,7 @@ jobs:
           npm ci --prefix server --prefer-offline --no-audit --no-fund
 
       - name: Download every attempt of this run
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           pattern: p132-*
           path: ${{ runner.temp }}/runs

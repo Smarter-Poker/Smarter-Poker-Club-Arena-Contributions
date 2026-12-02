@@ -51,7 +51,7 @@ jobs:
       target_sha: ${{ steps.request.outputs.sha }}
     steps:
       - name: Checkout the exact workflow control and authenticated main history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -107,12 +107,12 @@ jobs:
       contents: read
     steps:
       - name: Checkout the drill target
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ needs.admit.outputs.target_sha }}
 
       - name: Use the production Node major
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -180,7 +180,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Checkout the exact workflow control and authenticated main history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0

@@ -36,7 +36,7 @@
 // gate is running; exit 0 (running) and anything but exit 1 (clear), an unreadable inbox included, are
 // busy: an unreadable inbox is never read as clear.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -58,6 +58,31 @@ function readOwner(deps, dir) {
 }
 
 /**
+ * An ownerless lock directory (process killed between `mkdir` and `writeFile`)
+ * older than this grace period is reclaimed instead of wedging all lanes forever.
+ */
+export const EMPTY_LOCK_GRACE_MS = 30_000;
+
+/**
+ * Check whether `pid` is alive and NOT a zombie awaiting parent reap.
+ * `process.kill(pid, 0)` returns success on zombies; checking `ps -o stat=`
+ * ensures a crashed/killed zombie wrapper never holds `ca-push-lock`.
+ */
+export function isLiveNonZombiePid(pid) {
+  try {
+    process.kill(pid, 0);
+  } catch (err) {
+    if (err.code !== 'EPERM') return false;
+  }
+  const r = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  if (r.status === 0) {
+    const stat = String(r.stdout ?? '').trim();
+    if (stat && stat.includes('Z')) return false;
+  }
+  return true;
+}
+
+/**
  * mkdir is the atomic test-and-set. Returns { state: 'taken' } when this call took it, { state: 'ours' }
  * when it is already held for this push (see heldForThisPush), else { state: 'held', holder }.
  */
@@ -74,6 +99,17 @@ function takeDir(deps, dir, ownerLine, self) {
       if (attempt === 0 && holder !== null && lockIsReclaimable(holder, deps.pidAlive)) {
         deps.removeLock(dir);
         continue;
+      }
+      if (attempt === 0 && holder === null && typeof deps.statMtimeMs === 'function') {
+        const mtimeMs = deps.statMtimeMs(dir);
+        if (
+          typeof mtimeMs === 'number' &&
+          Number.isFinite(mtimeMs) &&
+          deps.now().getTime() - mtimeMs >= EMPTY_LOCK_GRACE_MS
+        ) {
+          deps.removeLock(dir);
+          continue;
+        }
       }
       return { state: 'held', holder: holder ?? '(held; owner file not written yet)' };
     }
@@ -225,14 +261,14 @@ if (isMain) {
         rmSync(join(d, 'owner'), { force: true });
         rmdirSync(d);
       },
-      pidAlive: (pid) => {
+      statMtimeMs: (d) => {
         try {
-          process.kill(pid, 0);
-          return true;
-        } catch (err) {
-          return err.code === 'EPERM';
+          return statSync(d).mtimeMs;
+        } catch {
+          return null;
         }
       },
+      pidAlive: isLiveNonZombiePid,
       now: () => new Date(),
       stdout: (s) => console.log(s),
       // One `ps -o ppid= -p` per step up the tree; never a whole-table listing.

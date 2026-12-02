@@ -146,9 +146,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: ci-main
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
 
@@ -253,7 +253,7 @@ jobs:
     # for the first time and 2026-08-31 had been wrong for six days, because
     # fn_ca_ledger_day_manifest only ever examines CURRENT_DATE - 1.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           # blob:none keeps every one of the 7,223 commits and drops the blobs of old
@@ -264,7 +264,7 @@ jobs:
           # for on every run and never read.
           filter: blob:none
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
 
@@ -472,9 +472,9 @@ jobs:
     # rather than in the World Hub because this workflow already holds the
     # service-role key and the estate's App token.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
 
@@ -491,7 +491,7 @@ jobs:
           repositories: Smarter-Poker-World-Hub
 
       - name: Check out the World Hub's routes
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: Smarter-Poker/Smarter-Poker-World-Hub
           ref: main
@@ -575,9 +575,9 @@ jobs:
     # straight in production stayed unseen until the next client release.
     # The contract is READ ONLY and rolls back; it writes nothing.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -642,9 +642,9 @@ jobs:
     environment: ci-main
     timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
 

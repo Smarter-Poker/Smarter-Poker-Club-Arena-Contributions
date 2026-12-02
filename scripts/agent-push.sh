@@ -263,13 +263,14 @@ stop_watcher() {
 
 # shellcheck disable=SC2329 # reached from the signal traps below
 on_stop() {
-  trap '' HUP INT TERM USR1
+  trap '' HUP INT TERM USR1 USR2
   local outcome='nothing was pushed' what='terminated the process tree this run started'
   [ "$PHASE" = push ] && outcome='git push was interrupted and may or may not have updated the remote ref'
   [ "$PHASE" = verify ] && outcome='git push had already returned; the remote ref was not verified'
   stop_tree "$STEP_PID" "$STEP_START" "$SWEEP" || what='found no process of this run still running'
   STEP_PID=
   stop_watcher
+  release_push_lock
   say "STOPPED: $1; $what; $outcome."
   say "Before reporting this run stopped, read the remote ref: git ls-remote $REMOTE refs/heads/<branch>."
   exit "$2"
@@ -286,10 +287,12 @@ request_stop() {
   fi
   on_stop "$1" "$2"
 }
+AGENT_PUSH_PUSH_TIMEOUT_SECONDS=${AGENT_PUSH_PUSH_TIMEOUT_SECONDS:-1800}
 trap 'request_stop "received SIGHUP" 129' HUP
 trap 'request_stop "received SIGINT" 130' INT
 trap 'request_stop "received SIGTERM" 143' TERM
 trap 'request_stop "its parent process went away" 129' USR1
+trap 'request_stop "push step exceeded ${AGENT_PUSH_PUSH_TIMEOUT_SECONDS}s timeout" 124' USR2
 # Drop what this run took of the clone push lock (see "EVERY PUSH HOLDS THE
 # CLONE PUSH LOCK" below). `release --pid` removes only a lock whose recorded
 # holder is this shell's pid: a lock the calling wrapper holds stays held.
@@ -300,7 +303,7 @@ release_push_lock() {
   PUSH_LOCK_TAKEN=
   node "$PUSH_LOCK_JS" release --pid "$MAIN_PID" </dev/null >&2 || say "WARNING: could not release the clone push lock for pid $MAIN_PID; the next acquire takes it over once this pid is gone."
 }
-trap 'stop_watcher; release_push_lock; [ -n "$STATE_FILE" ] && rm -f "$STATE_FILE" "$STATE_FILE.tree" "$STATE_FILE.tree.new"; if [ -n "${HQ_TICKET:-}" ]; then hq_release; fi' EXIT
+trap 'stop_watcher; release_push_lock; [ -n "$STATE_FILE" ] && rm -f "$STATE_FILE" "$STATE_FILE.tree" "$STATE_FILE.tree.new" "$STATE_FILE.deadline"; if [ -n "${HQ_TICKET:-}" ]; then hq_release; fi' EXIT
 
 if [ "$WATCH_PARENT" = 1 ] && [ "$ORIG_PPID" -le 1 ]; then
   say "STOPPED: its parent process went away before it started (launched in the background without nohup or AGENT_PUSH_DETACHED=1); nothing was pushed."
@@ -321,6 +324,13 @@ owned() {
   STEP_START=$(pid_start "$STEP_PID")
   [ -n "$STEP_START" ] || STEP_START=$(pid_start "$STEP_PID")
   [ -n "$STATE_FILE" ] && printf '%s|%s\n' "$STEP_PID" "$STEP_START" > "$STATE_FILE"
+  if [ -n "$STATE_FILE" ]; then
+    if [ "$PHASE" = push ] && [ "${AGENT_PUSH_PUSH_TIMEOUT_SECONDS:-0}" -gt 0 ] 2>/dev/null; then
+      printf '%s\n' "$(( $(date +%s) + AGENT_PUSH_PUSH_TIMEOUT_SECONDS ))" > "$STATE_FILE.deadline"
+    else
+      rm -f "$STATE_FILE.deadline"
+    fi
+  fi
   STARTING=
   if [ -n "$PENDING_REASON" ]; then on_stop "$PENDING_REASON" "$PENDING_CODE"; fi
   wait "$STEP_PID"
@@ -334,6 +344,7 @@ owned() {
   if [ -n "$STATE_FILE" ]; then
     : > "$STATE_FILE"
     : > "$STATE_FILE.tree"
+    rm -f "$STATE_FILE.deadline"
   fi
   return "$rc"
 }
@@ -395,7 +406,10 @@ MAIN_START=$(pid_start "$MAIN_PID")
           say "STOPPED: the helper itself was killed; nothing of the step it was running was left. Read the remote ref before reporting."
         fi
       fi
-      [ -n "$STATE_FILE" ] && rm -f "$STATE_FILE" "$STATE_FILE.tree" "$STATE_FILE.tree.new"
+      if [ -f "$PUSH_LOCK_JS" ]; then
+        node "$PUSH_LOCK_JS" release --pid "$MAIN_PID" </dev/null >/dev/null 2>&1 || true
+      fi
+      [ -n "$STATE_FILE" ] && rm -f "$STATE_FILE" "$STATE_FILE.tree" "$STATE_FILE.tree.new" "$STATE_FILE.deadline"
       exit 0
     fi
     if [ -n "$step" ] && [ -n "${step#*|}" ] &&
@@ -403,6 +417,14 @@ MAIN_START=$(pid_start "$MAIN_PID")
       # shellcheck disable=SC2046 # one pid per word
       starts_of $(tree_of "${step%%|*}") > "$STATE_FILE.tree.new" 2>/dev/null &&
         mv -f "$STATE_FILE.tree.new" "$STATE_FILE.tree"
+      if [ -n "$STATE_FILE" ] && [ -s "$STATE_FILE.deadline" ]; then
+        deadline=$(cat "$STATE_FILE.deadline" 2>/dev/null)
+        if [ -n "$deadline" ] && [ "$(date +%s)" -ge "$deadline" ] 2>/dev/null; then
+          rm -f "$STATE_FILE.deadline"
+          [ "$(pid_start "$MAIN_PID")" = "$MAIN_START" ] && kill -USR2 "$MAIN_PID" 2>/dev/null
+          exit 0
+        fi
+      fi
     fi
     if [ "$WATCH_PARENT" = 1 ]; then
       now=$(ps -o ppid= -p "$MAIN_PID" 2>/dev/null | tr -d ' ')

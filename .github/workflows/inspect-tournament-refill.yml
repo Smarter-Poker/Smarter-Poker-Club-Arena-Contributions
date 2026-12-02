@@ -34,7 +34,7 @@ jobs:
       TOURNAMENT_CASES_JSON: ${{ inputs.tournament_cases_json }}
       HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -82,7 +82,7 @@ jobs:
             "root@$HETZNER_HOST" "$REMOTE_READ" \
             < "$RUNNER_TEMP/tournament-refill-host.py" > "$RUNNER_TEMP/tournament-refill.json"
           cat "$RUNNER_TEMP/tournament-refill.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: tournament-refill-read-only-${{ github.run_id }}
           path: ${{ runner.temp }}/tournament-refill.json

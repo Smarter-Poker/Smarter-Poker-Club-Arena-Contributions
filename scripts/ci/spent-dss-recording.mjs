@@ -13,8 +13,10 @@ export const DSS_READER_SHA256 = 'cfd72fac9f76598ddebe0b4d4e765455970677ee58fda7
 // (tests/unit/aJobTokenCannotStartTrustedWork.law.test.ts). The review that
 // followed compares both actors, refuses a bot re-run, and moves the job to the
 // main-only github-app-main environment, the only one holding the App key.
+// On 2026-12-02 the workflow upgraded Node 20 -> 22 and actions/setup-node@v4
+// -> @v6 with zero changes to retirement proof, historical bytes or grants.
 export const DSS_WORKFLOW_SHA256 =
-  'c1af291b8305366b7abe87dc678216c8b372b7de8b8b9169822bb96bfdfe8741';
+  '62681afc41898aa0c23957dcb8e9c871e1d618491abdafc8d752dedf2eed7dd0';
 export const DSS_HISTORY_VERSION = '20261012040553';
 export const DSS_HISTORY_FILE =
   'supabase/migrations/20261012040553_ops_dss_joins_midway_union_at_noon_20261012.sql';

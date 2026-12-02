@@ -48,10 +48,10 @@ describe('Horse strength demand leaves hosted capacity for required checks and p
       }
       const steps = workflow.jobs.league.steps;
       expect(
-        steps.find((s: { uses?: string }) => s.uses === 'actions/checkout@v4').with.ref,
+        steps.find((s: { uses?: string }) => s.uses === 'actions/checkout@v5').with.ref,
         file
       ).toBe('${{ inputs.source_sha }}');
-      const upload = steps.find((s: { uses?: string }) => s.uses === 'actions/upload-artifact@v4');
+      const upload = steps.find((s: { uses?: string }) => s.uses === 'actions/upload-artifact@v6');
       expect(upload.if, file).toBe('always()');
       expect(upload.with['if-no-files-found'], file).toBe('error');
       expect(workflow.jobs.league['continue-on-error'], file).toBeUndefined();

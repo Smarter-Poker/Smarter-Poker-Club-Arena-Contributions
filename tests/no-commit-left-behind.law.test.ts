@@ -40,7 +40,7 @@ describe('no commit left behind means exact, fail-closed release events', () => 
 
   it('checks out, stamps, and transports the same immutable target', () => {
     const checkoutBlocks = [
-      ...publisher.matchAll(/uses: actions\/checkout@v4\n((?:\s{8,}.*\n)*)/g),
+      ...publisher.matchAll(/uses: actions\/checkout@v5\n((?:\s{8,}.*\n)*)/g),
     ].map((match) => match[1]);
     expect(checkoutBlocks.length).toBeGreaterThanOrEqual(2);
     expect(checkoutBlocks[0]).toContain('ref: ${{ steps.target.outputs.sha }}');

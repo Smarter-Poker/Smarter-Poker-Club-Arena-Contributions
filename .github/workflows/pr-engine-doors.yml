@@ -80,14 +80,14 @@ jobs:
     steps:
       # MAIN's code only. The merge result is read below as files, not run.
       - name: Checkout the default branch (trusted code)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.repository.default_branch }}
           path: trusted
           persist-credentials: false
 
       - name: Use the production Node major
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
 

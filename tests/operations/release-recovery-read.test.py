@@ -1125,7 +1125,7 @@ class ReaderTests(unittest.TestCase):
         self.assertNotIn('contents: write', job)
         self.assertIn('python3 -B tests/operations/release-recovery-read.test.py', job)
         self.assertIn('python3 -B scripts/ci/read-scoped-release-recovery.py', job)
-        self.assertIn('actions/upload-artifact@v4', job)
+        self.assertIn('actions/upload-artifact@v6', job)
         source = (ROOT / 'scripts/ci/read-scoped-release-recovery.py').read_text()
         self.assertIn('StrictHostKeyChecking=yes', source)
         self.assertIn("'_SYSTEMD_INVOCATION_ID=' + invocation", source)

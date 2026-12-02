@@ -70,7 +70,7 @@ jobs:
             | grep -E '^supabase/migrations/[0-9]{14}_[a-z0-9_]+\.sql$' > changed.txt || true
           if [ -s changed.txt ]; then echo "rehearse=true" >> "$GITHUB_OUTPUT"; else echo "rehearse=false" >> "$GITHUB_OUTPUT"; fi
           cat changed.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: window-rehearsal-changed
           path: changed.txt
@@ -86,7 +86,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout the default branch (never the pull request head)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
@@ -132,7 +132,7 @@ jobs:
             --schema-only --no-owner --lock-wait-timeout=2000 -Fc \
             -n public -n ca_archive -n discovery_private -n operational_source_intake -n ops -n ops_rollback -n smarter_private -n zz_archive \
             -f "$RUNNER_TEMP/out/schema.dump"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: window-rehearsal-schema
           path: |
@@ -158,7 +158,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout the default branch (never the pull request head)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
@@ -180,7 +180,7 @@ jobs:
           [ "$(wc -l < "$RUNNER_TEMP/guards/guards-catalog.tsv")" -gt 100 ]
           [ -s "$RUNNER_TEMP/guards/guards-event-triggers.tsv" ]
           [ "$(grep -cE '^[0-9]{14}' "$RUNNER_TEMP/guards/installed-names.tsv")" -gt 100 ]
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ddl-guards-capture
           path: ${{ runner.temp }}/guards
@@ -206,18 +206,18 @@ jobs:
           exit 1
       - name: Checkout the default branch (rehearsal tooling only)
         if: needs.scope.outputs.rehearse == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       # By exact name: window-rehearsal-* also matches the evidence artifact,
       # which holds SQL from the pull request.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         if: needs.scope.outputs.rehearse == 'true'
         with:
           name: window-rehearsal-schema
           path: ${{ runner.temp }}/in
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         if: needs.scope.outputs.rehearse == 'true'
         with:
           name: window-rehearsal-changed
@@ -268,7 +268,7 @@ jobs:
           # is never applied again and defines nothing new (#12438).
           INSTALLED: ${{ runner.temp }}/in/installed.txt
         run: bash scripts/ci/plpgsql-check-changed.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && needs.scope.outputs.rehearse == 'true'
         with:
           name: window-rehearsal-evidence
@@ -311,23 +311,23 @@ jobs:
           exit 1
       - name: Checkout the default branch (check tooling only)
         if: needs.scope.outputs.rehearse == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       # By exact name: window-rehearsal-* also matches the evidence artifact,
       # which holds SQL from the pull request.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         if: needs.scope.outputs.rehearse == 'true'
         with:
           name: window-rehearsal-schema
           path: ${{ runner.temp }}/in
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         if: needs.scope.outputs.rehearse == 'true'
         with:
           name: window-rehearsal-changed
           path: ${{ runner.temp }}/in
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         if: needs.scope.outputs.rehearse == 'true'
         with:
           name: ddl-guards-capture
@@ -375,7 +375,7 @@ jobs:
           RECENTLY_ADDED: ${{ runner.temp }}/recently-added.txt
           EVIDENCE: ${{ runner.temp }}/guard-evidence
         run: node scripts/ci/migration-guards-before-merge.mjs rehearse
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && needs.scope.outputs.rehearse == 'true'
         with:
           name: migration-guards-evidence

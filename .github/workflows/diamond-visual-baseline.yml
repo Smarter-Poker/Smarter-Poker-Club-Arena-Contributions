@@ -65,27 +65,27 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           # build:ci stamps build provenance, which reads full ancestry.
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
 
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
+      - name: Setup Node 22
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       # The CSS Beat E2E job installs with the same `npm ci --ignore-scripts`,
       # so its warm tree is interchangeable with this one; restore it.
       - name: Restore node_modules
         id: nm-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: node_modules
-          key: nm-beats-${{ runner.os }}-node20-${{ hashFiles('package-lock.json') }}
+          key: nm-beats-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
 
       - name: Install Dependencies
         if: steps.nm-cache.outputs.cache-hit != 'true'
@@ -96,7 +96,7 @@ jobs:
           bash scripts/ci/ubuntu-apt.sh run npx playwright install chromium --with-deps
 
       - name: Cache optimized dist media
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: node_modules/.cache/dist-media
           key: >-
@@ -154,7 +154,7 @@ jobs:
       - name: Check out the base commit
         id: base-checkout
         continue-on-error: true
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: .diamond-base
@@ -210,7 +210,7 @@ jobs:
 
       - name: Upload the frames
         if: always() && steps.shots.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: diamond-visual-baseline-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
           path: test-results/diamond-visual-baseline/

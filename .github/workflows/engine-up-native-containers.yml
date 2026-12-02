@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.head.sha }}
       - name: Overlap, port admission and start-after-exit on real Docker
@@ -41,7 +41,7 @@ jobs:
             --scratch-root "$RUNNER_TEMP/engine-up-native"
       - name: Preserve phase receipts and fixture result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: engine-up-native-containers
           path: ${{ runner.temp }}/engine-up-native/

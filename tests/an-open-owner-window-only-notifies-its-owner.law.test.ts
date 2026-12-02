@@ -107,7 +107,7 @@ describe('an open owner window only notifies its owner', () => {
     });
     expect(job.if).toContain('github.run_attempt == 1');
     for (const step of job.steps) {
-      if (step.uses) expect(step.uses).toBe('actions/checkout@v4');
+      if (step.uses) expect(step.uses).toBe('actions/checkout@v5');
     }
     const notify = job.steps.find((s: { name?: string }) => s.name === 'Notify the release owner');
     expect(notify.if).toBe("steps.decide.outputs.notify == 'true'");

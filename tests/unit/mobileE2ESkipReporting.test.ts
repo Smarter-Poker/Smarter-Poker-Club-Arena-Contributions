@@ -176,7 +176,7 @@ test('passed',()=>{});`
     );
     expect(cleanup).toBeGreaterThan(-1);
     const upload = steps[cleanup + 1];
-    expect(upload.uses).toBe('actions/upload-artifact@v4');
+    expect(upload.uses).toBe('actions/upload-artifact@v6');
     expect(upload.with).toEqual({
       name: 'first-run-terms-${{ github.run_id }}-${{ github.run_attempt }}',
       path: 'e2e-report/first-run-iphone.json',

@@ -29,10 +29,10 @@ jobs:
     environment: ci-main
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Install Dependencies
@@ -73,13 +73,13 @@ jobs:
     steps:
       # Full commit history, no blobs: a pass closes an episode only when its
       # release descends from every release the episode failed on.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - name: Decide whether this run starts or continues a failure streak
         id: streak

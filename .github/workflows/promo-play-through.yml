@@ -41,7 +41,7 @@ jobs:
     steps:
       - name: Configure the private runner temporary directory for every proof
         run: printf 'TMPDIR=%s\n' "${RUNNER_TEMP:?}" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
@@ -318,7 +318,7 @@ jobs:
           tail -n 1 "$RUNNER_TEMP/promo-gross-rake-hardening.log" | python3 -c 'import json,sys; v=json.load(sys.stdin); sys.exit(0 if v.get("status")=="passed" and v.get("checks",0)>=16 else "the gross rake hardening proof printed no passed verdict")'
       - name: Retain the regression evidence
         if: always() && steps.relevant.outputs.run == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: promo-play-through-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

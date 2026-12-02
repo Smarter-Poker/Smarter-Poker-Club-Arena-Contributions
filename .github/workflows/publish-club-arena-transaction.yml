@@ -49,14 +49,14 @@ jobs:
       actions: read
     steps:
       - name: Checkout qualified current protected verification source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.target_sha }}
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
       - name: Download this run's immutable admission evidence
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: club-arena-runtime-admission
           path: .
@@ -67,7 +67,7 @@ jobs:
         run: node scripts/ci/client-runtime-retention.mjs finalize retained-runtime.json
       - name: Record qualified retained runtime
         id: retained_recorded
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: club-arena-retained-runtime
           path: retained-runtime.json
@@ -86,7 +86,7 @@ jobs:
           export RECEIPT_RUNTIME_SHA
           node scripts/ci/publisher-verdict-receipt.mjs write publisher-verdict.json
       - name: Upload immutable original retained verdict
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: club-arena-publisher-verdict-retain-runtime-attempt-${{ github.run_attempt }}
           path: publisher-verdict.json
@@ -159,7 +159,7 @@ jobs:
           fi
 
       - name: Checkout Club Arena at the publish target
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.target_sha }}
           # Strict provenance requires complete ancestry for this exact target.
@@ -167,14 +167,14 @@ jobs:
           filter: blob:none
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
 
       - name: Restore node_modules
         id: nm-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: node_modules
           key: nm-publish-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
@@ -274,14 +274,14 @@ jobs:
 
     steps:
       - name: Checkout the exact protected-main publish control
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.target_sha }}
           fetch-depth: 1
           persist-credentials: false
 
       - name: Use the production Node major for payout admission
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
 
@@ -294,7 +294,7 @@ jobs:
         run: timeout 30s node scripts/ci/check-mtt-payout-publication.mjs
 
       - name: Download the dist built by the previous job
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: club-arena-dist-${{ inputs.target_sha }}
           path: dist
@@ -739,7 +739,7 @@ jobs:
           RECEIPT_CONCLUSIONS: ${{ format('["{0}","{1}","{2}"]', steps.verdict.conclusion, steps.immutable_publish.conclusion, steps.verified.conclusion) }}
         run: node scripts/ci/publisher-verdict-receipt.mjs write publisher-verdict.json
       - name: Upload immutable original publisher verdict
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: club-arena-publisher-verdict-publish-to-origin-attempt-${{ github.run_attempt }}
           path: publisher-verdict.json
@@ -762,12 +762,12 @@ jobs:
       REVISION: ${{ inputs.target_sha }}
     steps:
       - name: Checkout the admitted publication controls
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.target_sha }}
           fetch-depth: 1
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Install locked live gateway verification dependencies
@@ -775,7 +775,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Qualify bounded gateway canary and cleanup behavior
         run: node --test scripts/ci/private-record-gateway-live.test.mjs
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: private-record-gateway-${{ inputs.target_sha }}
           path: gateway-artifact
@@ -833,7 +833,7 @@ jobs:
         run: node scripts/ci/production-e2e-account.mjs cleanup
       - name: Retain token-free authenticated gateway evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: private-record-gateway-live-${{ github.run_id }}
           path: ${{ runner.temp }}/private-record-gateway-live.json
@@ -859,12 +859,12 @@ jobs:
       REVISION: ${{ inputs.target_sha }}
     steps:
       - name: Checkout exact protected infrastructure controls
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.target_sha }}
           persist-credentials: false
           fetch-depth: 1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Install locked bootstrap verification driver
@@ -938,12 +938,12 @@ jobs:
       contents: read
     steps:
       - name: Checkout exact protected credential controls
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.target_sha }}
           persist-credentials: false
           fetch-depth: 1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Install locked database driver
@@ -970,12 +970,12 @@ jobs:
       ORIGIN_HOST: ${{ secrets.CA_ORIGIN_HOST }}
     steps:
       - name: Checkout exact protected read-only controls
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.target_sha }}
           persist-credentials: false
           fetch-depth: 1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Qualify the fixed metadata inspector
@@ -1014,7 +1014,7 @@ jobs:
           NODE
       - name: Retain nonsecret host metadata
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: private-record-host-inspection-${{ github.run_id }}
           path: ${{ runner.temp }}/private-record-inspect/metadata.json

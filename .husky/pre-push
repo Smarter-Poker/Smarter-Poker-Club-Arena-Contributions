@@ -1193,6 +1193,15 @@ ca_heavy_slot() {
   return 0
 }
 
+# Bound every Vitest execution in pre-push against fork deadlocks (2026-12-02).
+# Keeps the array empty in isolated unit-test slices where
+# scripts/ops/vitest-stall-guard.mjs is not present, while wrapping every real
+# pre-push Vitest run with bounded teardown/idle/overall stall protection.
+CA_VITEST_GUARD_CMD=()
+if [ -f "$CA_TREE_TOP/scripts/ops/vitest-stall-guard.mjs" ] && command -v node >/dev/null 2>&1; then
+  CA_VITEST_GUARD_CMD=(node "$CA_TREE_TOP/scripts/ops/vitest-stall-guard.mjs" --)
+fi
+
 # BEGIN TARGETED CLIENT PREFLIGHT
 # Select executable contracts for every changed path, including documents,
 # workflows, scripts and deleted files. Import tracing alone misses readFileSync.
@@ -1369,7 +1378,7 @@ if [ -n "$CHANGED_TESTS$CHANGED_SRC$NODE_TESTS" ]; then
     else
       if [ -n "$CHANGED_TESTS" ]; then
         echo "[club-arena pre-push] running changed tests and contracts that read changed files..."
-        if ! "$VITEST" run $CHANGED_TESTS; then
+        if ! ${CA_VITEST_GUARD_CMD[@]+"${CA_VITEST_GUARD_CMD[@]}"} "$VITEST" run $CHANGED_TESTS; then
           echo "[club-arena pre-push] BLOCKED: an applicable local test failed. Repair the cause; never skip it."
           FAIL=1
         fi
@@ -1385,7 +1394,7 @@ if [ -n "$CHANGED_TESTS$CHANGED_SRC$NODE_TESTS" ]; then
         done
         # An empty remainder is valid only after a nonempty direct pass.
         if [ -n "$CHANGED_TESTS" ]; then RELATED_TEST_ARGS+=(--passWithNoTests); fi
-        if ! "$VITEST" related --run $CHANGED_SRC "${RELATED_TEST_ARGS[@]}"; then
+        if ! ${CA_VITEST_GUARD_CMD[@]+"${CA_VITEST_GUARD_CMD[@]}"} "$VITEST" related --run $CHANGED_SRC "${RELATED_TEST_ARGS[@]}"; then
           echo "[club-arena pre-push] BLOCKED: a related local test failed."
           FAIL=1
         fi
@@ -1393,7 +1402,7 @@ if [ -n "$CHANGED_TESTS$CHANGED_SRC$NODE_TESTS" ]; then
     fi
     if [ -n "$NODE_TESTS" ]; then
       echo "[club-arena pre-push] running affected Node test contracts..."
-      if ! node --test --test-concurrency=4 $NODE_TESTS; then
+      if ! ${CA_VITEST_GUARD_CMD[@]+"${CA_VITEST_GUARD_CMD[@]}"} node --test --test-concurrency=4 $NODE_TESTS; then
         echo "[club-arena pre-push] BLOCKED: an affected Node contract failed."
         FAIL=1
       fi
@@ -1501,7 +1510,7 @@ if [ -f server/package.json ]; then
     FAIL=1
   elif [ -n "$SRV_TESTS" ]; then
     echo "[club-arena pre-push] running the server test files you changed..."
-    if ! ( cd server && "$SERVER_VITEST" run $SRV_TESTS ); then
+    if ! ( cd server && ${CA_VITEST_GUARD_CMD[@]+"${CA_VITEST_GUARD_CMD[@]}"} "$SERVER_VITEST" run $SRV_TESTS ); then
       echo ""
       echo "[club-arena pre-push] BLOCKED: a server test you changed is failing."
       echo "                      auto-deploy-hetzner.yml runs the server suite BEFORE"
@@ -1597,7 +1606,7 @@ if [ -f server/package.json ]; then
   fi
   if [ "$SERVER_DEPENDENCY_MODE" = local ] && [ -n "$SRV_CONTRACTS" ] && [ -x "$SERVER_VITEST" ]; then
     echo "[club-arena pre-push] running the source-contract laws your server changes touch..."
-    if ! ( cd server && "$SERVER_VITEST" run $SRV_CONTRACTS ); then
+    if ! ( cd server && ${CA_VITEST_GUARD_CMD[@]+"${CA_VITEST_GUARD_CMD[@]}"} "$SERVER_VITEST" run $SRV_CONTRACTS ); then
       echo ""
       echo "[club-arena pre-push] BLOCKED: a source-contract law over your server change failed."
       FAIL=1
@@ -1649,7 +1658,7 @@ if [ -f server/package.json ]; then
       SERVER_RELATED_ARGS+=(--exclude "$tested_file")
     done
     if [ -n "$SRV_TESTS$SRV_CONTRACTS" ]; then SERVER_RELATED_ARGS+=(--passWithNoTests); fi
-    if ! ( cd server && "$SERVER_VITEST" related --run $SRV_SRC "${SERVER_RELATED_ARGS[@]}" ); then
+    if ! ( cd server && ${CA_VITEST_GUARD_CMD[@]+"${CA_VITEST_GUARD_CMD[@]}"} "$SERVER_VITEST" related --run $SRV_SRC "${SERVER_RELATED_ARGS[@]}" ); then
       echo ""
       echo "[club-arena pre-push] BLOCKED: your engine change breaks a test that covers it."
       echo "                      If the test pins behaviour you deliberately replaced,"

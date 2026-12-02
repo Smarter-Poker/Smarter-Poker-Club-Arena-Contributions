@@ -50,7 +50,7 @@ jobs:
           echo "DRILL_OBSERVE_DEADLINE_EPOCH=$((NOW + 100 * 60))" >> "$GITHUB_ENV"
 
       - name: Checkout the exact workflow control
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -211,7 +211,7 @@ jobs:
 
       - name: Retain the drill evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: engine-crash-drill-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/drill-evidence

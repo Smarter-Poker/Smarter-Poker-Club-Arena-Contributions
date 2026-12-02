@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install PostgreSQL 17 from the signed PGDG source only
         uses: ./.github/actions/install-postgres-17
       # Runs as the runner user (non-root), exactly as the ci.yml step would.
@@ -47,7 +47,7 @@ jobs:
         run: python3 scripts/ci/test-in-progress-close-owns-its-tick.py --output artifacts/in-progress-close-owns-its-tick
       - name: Retain the regression evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: in-progress-close-owns-its-tick-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/in-progress-close-owns-its-tick/RESULTS.json

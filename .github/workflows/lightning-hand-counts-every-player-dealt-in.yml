@@ -96,13 +96,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install PostgreSQL 17 from the signed PGDG source only
         uses: ./.github/actions/install-postgres-17
       # BUG-7C1347FF (migration 20261109224717): the installed production
       # images (hash-checked) must strand an owed blind off before the
       # migration and complete it after. Node 22 for import.meta.dirname.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: A Lightning blind off always completes
@@ -137,7 +137,7 @@ jobs:
         run: python3 scripts/ci/test-lightning-unsettled-anchor-exit.py --output artifacts/lightning-unsettled-anchor
       - name: Retain the unsettled anchor regression evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lightning-unsettled-anchor-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/lightning-unsettled-anchor/RESULTS.json
@@ -149,7 +149,7 @@ jobs:
         run: python3 scripts/ci/test-lightning-void-recovery.py --output artifacts/lightning-void-recovery
       - name: Retain the guarded void recovery evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lightning-void-recovery-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/lightning-void-recovery/RESULTS.json
@@ -157,7 +157,7 @@ jobs:
           if-no-files-found: error
       - name: Retain the original top-up regression evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lightning-topup-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/lightning-topup/RESULTS.json
@@ -165,7 +165,7 @@ jobs:
           if-no-files-found: error
       - name: Retain the stats regression evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lightning-stats-facts-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/lightning-stats-facts/RESULTS.json
@@ -173,7 +173,7 @@ jobs:
           if-no-files-found: error
       - name: Retain the regression evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lightning-hand-counts-every-player-dealt-in-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/lightning-hand-counts-every-player-dealt-in/RESULTS.json
