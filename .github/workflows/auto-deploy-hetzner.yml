@@ -195,7 +195,7 @@ jobs:
           git merge-base --is-ancestor "$RESOLVED_SHA" "$MAIN_SHA" \
             || { echo "::error::target is not contained in protected main $MAIN_SHA"; exit 1; }
           LATEST_REQUIRED="$(git log "$MAIN_SHA" -1 --format=%H -- \
-            'server/**' ':(exclude)server/**/*.test.ts' ':(exclude)server/sim/**' ':(exclude)server/qualification/**')"
+            'server/**' ':(exclude)server/**/*.test.ts' ':(exclude)server/sim/**' ':(exclude)server/qualification/**' ':(exclude)server/standby/**')"
           [[ "$LATEST_REQUIRED" =~ ^[0-9a-f]{40}$ ]] \
             || { echo '::error::latest engine component SHA is unreadable'; exit 1; }
           # Protected-main containment is mandatory. A newer merge alone cannot
@@ -387,7 +387,14 @@ jobs:
           E2E_CLUB_ID: a41434bb-8d0c-400a-8f0d-e8b3d65afed4
           CUTOVER_SPECTATOR_TARGET: ${{ needs.preflight.outputs.target_sha }}
         run: |
-          npx playwright test tests/e2e/production-live-table-realtime.spec.ts --grep 'an authenticated spectator spans' --project=webkit-live-table-realtime --workers=1 --retries=0 --reporter=line
+          set +e
+          npx playwright test tests/e2e/production-live-table-realtime.spec.ts --grep 'an authenticated spectator spans' --project=webkit-live-table-realtime --workers=1 --retries=0 --reporter=line 2>&1 | tee "$RUNNER_TEMP/cutover-spectator-observe.log"
+          pw_rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$pw_rc" -ne 0 ] && [ ! -f cutover-spectator.json ] && [ ! -f cutover-spectator-not-observed.json ]; then
+            node scripts/ci/correlate-cutover-spectator.mjs --record-setup-failure "$RUNNER_TEMP/cutover-spectator-observe.log" || true
+          fi
+          exit "$pw_rc"
       - name: Retire and verify only this fixture
         id: retired
         if: always() && steps.account.outcome != 'skipped'
@@ -429,9 +436,12 @@ jobs:
             # Exit 3 is the named third outcome. It is never a sealed artifact.
             mv correlated.json spectator-not-observed.json
             reason="$(jq -er .reason spectator-not-observed.json)"
+            outcome_kind="$(jq -r '.outcome // "not-observed-late"' spectator-not-observed.json)"
+            label="NOT OBSERVED (late)"
+            if [ "$outcome_kind" = "not-observed-setup" ]; then label="NOT OBSERVED (setup)"; fi
             echo "outcome=not-observed" >> "$GITHUB_OUTPUT"
-            echo "::warning::NOT OBSERVED (late): $reason. Spectator continuity for this release is unverified."
-            printf '\nNOT OBSERVED (late): %s\nSpectator continuity for this release is unverified. No sealed-spectator artifact exists.\n' "$reason" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::${label}: $reason. Spectator continuity for this release is unverified."
+            printf '\n%s: %s\nSpectator continuity for this release is unverified. No sealed-spectator artifact exists.\n' "$label" "$reason" >> "$GITHUB_STEP_SUMMARY"
           else
             rm -f correlated.json
             exit "$code"
@@ -588,7 +598,7 @@ jobs:
           git merge-base --is-ancestor "$CONTROL_SHA" "$MAIN_SHA" \
             || { echo '::error::workflow control commit left protected-main history'; exit 1; }
           LATEST_REQUIRED="$(git log "$MAIN_SHA" -1 --format=%H -- \
-            'server/**' ':(exclude)server/**/*.test.ts' ':(exclude)server/sim/**' ':(exclude)server/qualification/**')"
+            'server/**' ':(exclude)server/**/*.test.ts' ':(exclude)server/sim/**' ':(exclude)server/qualification/**' ':(exclude)server/standby/**')"
           [[ "$LATEST_REQUIRED" =~ ^[0-9a-f]{40}$ ]] \
             || { echo '::error::latest engine component SHA is unreadable'; exit 1; }
           # Protected-main containment is mandatory. A newer merge alone cannot
@@ -696,7 +706,7 @@ jobs:
             git -C "$REPO_DIR" merge-base --is-ancestor "$commit" "$MAIN_SHA"
           done
           LATEST_REQUIRED="$(git -C "$REPO_DIR" log "$MAIN_SHA" -1 --format=%H -- \
-            'server/**' ':(exclude)server/**/*.test.ts' ':(exclude)server/sim/**' ':(exclude)server/qualification/**')"
+            'server/**' ':(exclude)server/**/*.test.ts' ':(exclude)server/sim/**' ':(exclude)server/qualification/**' ':(exclude)server/standby/**')"
           [[ "$LATEST_REQUIRED" =~ ^[0-9a-f]{40}$ ]] \
             || { echo '::error::latest engine component SHA is unreadable'; exit 1; }
           # Protected-main containment is mandatory. A newer merge alone cannot
@@ -1558,6 +1568,36 @@ jobs:
           blockers = pick_num("remainingBlockers", sum(1 for r in top if isinstance(r, dict) and r.get("drained") is False))
           suffix = " (timed out)" if data.get("timedOut") is True else ""
           print(f"- **Freeze-Drain Histogram:** p50=`{p50}s`, p95=`{p95}s`, max=`{max_s}s`, samples=`{samples}`, remaining blockers=`{blockers}`{suffix}")
+          PY
+          )"
+          if [ -n "$SUMMARY_LINE" ]; then
+            printf '\n%s\n' "$SUMMARY_LINE" >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+
+      - name: Surface audit receipt backup checksum in job summary
+        id: audit_backup_summary
+        if: always() && steps.release.outcome != 'skipped'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          [ -n "${GITHUB_STEP_SUMMARY:-}" ] || exit 0
+          BACKUP_LINE=''
+          LOG_FILE="${RUNNER_TEMP:-}/engine-release-${RUN_KEY:-}.log"
+          if [ -r "$LOG_FILE" ]; then
+            BACKUP_LINE="$(grep '\[retain-engine-images\] audit backup: ' "$LOG_FILE" 2>/dev/null | tail -1 || true)"
+          fi
+          if [ -z "$BACKUP_LINE" ] && [ -n "${HSSH:-}" ] && [ -x "$HSSH" ] && [[ "${RUN_KEY:-}" =~ ^[1-9][0-9]*-[1-9][0-9]*$ ]]; then
+            BACKUP_LINE="$(timeout --signal=TERM --kill-after=2s 10s "$HSSH" "journalctl -u 'club-arena-engine-release-v1@$RUN_KEY.service' --no-pager -o cat -n 400 2>/dev/null | grep '\\[retain-engine-images\\] audit backup: ' | tail -1 || true" 2>/dev/null || true)"
+          fi
+          [ -n "$BACKUP_LINE" ] || exit 0
+          SUMMARY_LINE="$(BACKUP_LINE="$BACKUP_LINE" python3 -B - <<'PY' 2>/dev/null || true
+          import os, re
+          line = os.environ.get("BACKUP_LINE", "")
+          m = re.search(r"audit backup:\s*day=(\d{4}-\d{2}-\d{2})\s+audit_sha256=([0-9a-f]{64}|absent)\s+seal_sha256=([0-9a-f]{64}|absent)\s+retained=(\d+)\s+pruned=(\d+)", line)
+          if not m:
+              raise SystemExit(0)
+          day, audit_sha, seal_sha, retained, pruned = m.groups()
+          print(f"- **Audit Receipt Backup:** day=`{day}`, audit_sha256=`{audit_sha}`, seal_sha256=`{seal_sha}`, retained=`{retained}` (pruned `{pruned}`)")
           PY
           )"
           if [ -n "$SUMMARY_LINE" ]; then

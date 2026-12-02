@@ -20,8 +20,9 @@
  *      (training_*, social_*, club_announcements, ui_*, cosmetic_*, analytics_*)
  *      migrations as inert while rejecting every engine/money/horse/function/ambiguous DDL.
  */
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -31,9 +32,12 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { gitEnvironmentForCwd } from '../scripts/ci/classify-ci-changes.mjs';
+import * as spectatorCorrelator from '../scripts/ci/correlate-cutover-spectator.mjs';
 
 const ROOT = resolve(__dirname, '..');
 const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8');
@@ -1829,6 +1833,367 @@ freeze_drain_histogram_emit true 2120
       });
       expect(wfBadRes.status, wfBadRes.stderr).toBe(0);
       expect(readFileSync(summaryBad, 'utf8')).toBe('');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Wave H release-control hygiene & spectator hardening', () => {
+  it('excludes server/standby/** from LATEST_REQUIRED and git diff so backup-only commits never trigger RELEASE_REQUIRED=true', () => {
+    const stageSrc = read('.github/workflows/stage-engine-release.yml');
+    const stageDoc = parse(stageSrc) as {
+      jobs: { detect: { steps: Array<{ id?: string; run?: string }> } };
+    };
+    const changeStep = stageDoc.jobs.detect.steps.find((s) => s.id === 'change');
+    expect(changeStep?.run).toBeTruthy();
+    expect(stageSrc).toContain("':(exclude)server/standby/**'");
+    expect(DEPLOY_WF).toContain("':(exclude)server/standby/**'");
+
+    mkdirSync(TMP_BASE, { recursive: true });
+    const dir = mkdtempSync(join(TMP_BASE, 'standby-exclude-'));
+    try {
+      const env = {
+        ...gitEnvironmentForCwd(),
+        GIT_AUTHOR_NAME: 'Standby exclude fixture',
+        GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+        GIT_COMMITTER_NAME: 'Standby exclude fixture',
+        GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+      };
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: dir, env, encoding: 'utf8' }).trim();
+      const commit = (relPath: string, content: string) => {
+        mkdirSync(dirname(join(dir, relPath)), { recursive: true });
+        writeFileSync(join(dir, relPath), content);
+        git('add', '.');
+        git('commit', '-qm', `change ${relPath}`);
+        return git('rev-parse', 'HEAD');
+      };
+
+      git('init', '-q');
+      const liveEngine = commit('server/src/GameServer.ts', 'engine v1');
+      const before = commit('src/pages/Lobby.tsx', 'client v1');
+      const standbyAfter = commit(
+        'server/standby/standby-engine.sh',
+        '#!/usr/bin/env bash\n# backup-only\n'
+      );
+
+      const healthFile = join(dir, 'health.json');
+      writeFileSync(healthFile, JSON.stringify({ releaseSha: liveEngine, status: 'ok' }));
+      const outputFile = join(dir, 'github-output');
+      writeFileSync(outputFile, '');
+
+      const res = spawnSync('bash', ['-c', changeStep!.run!], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: {
+          ...env,
+          AFTER_SHA: standbyAfter,
+          BEFORE_SHA: before,
+          ENGINE_HEALTH_URL: pathToFileURL(healthFile).href,
+          EVENT_NAME: 'push',
+          GITHUB_OUTPUT: outputFile,
+        },
+      });
+      expect(res.status, `stdout=${res.stdout}\nstderr=${res.stderr}`).toBe(0);
+      const outputs = Object.fromEntries(
+        readFileSync(outputFile, 'utf8')
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => {
+            const idx = line.indexOf('=');
+            return [line.slice(0, idx), line.slice(idx + 1)];
+          })
+      );
+      expect(outputs.release_required).toBe('false');
+      expect(outputs.offer_reason).toBe('current');
+      expect(res.stdout).toContain(`Exact engine component SHA: ${liveEngine}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('emits structured cutover-spectator-not-observed.json on HTTP 402/5xx or setup failure without fabricating a sealed witness', () => {
+    const corr = spectatorCorrelator as Record<string, unknown>;
+    expect(typeof corr.classifySpectatorSetupFailure).toBe('function');
+    expect(typeof corr.setupNotObservedRecord).toBe('function');
+
+    const classify = corr.classifySpectatorSetupFailure as (
+      obs: unknown,
+      err?: string
+    ) => { reason: string; httpStatus: number | null; stage: string | null };
+    const makeRecord = corr.setupNotObservedRecord as (
+      args: Record<string, unknown>
+    ) => Record<string, unknown>;
+
+    expect(
+      classify({
+        schemaVersion: 1,
+        stage: 'boot',
+        events: [
+          {
+            elapsedMs: 1200,
+            stage: 'boot',
+            event: 'response',
+            kind: 'navigation',
+            host: 'smarter.poker',
+            path: '/[document]',
+            status: 402,
+          },
+        ],
+      })
+    ).toEqual({ reason: 'spectator_boot_http_402', httpStatus: 402, stage: 'boot' });
+
+    expect(
+      classify({
+        schemaVersion: 1,
+        stage: 'boot',
+        events: [
+          {
+            elapsedMs: 900,
+            stage: 'boot',
+            event: 'response',
+            kind: 'navigation',
+            host: 'smarter.poker',
+            path: '/[document]',
+            status: 502,
+          },
+        ],
+      })
+    ).toEqual({ reason: 'spectator_boot_http_502', httpStatus: 502, stage: 'boot' });
+
+    expect(classify({ schemaVersion: 1, stage: 'terms', events: [] }, 'timeout')).toEqual({
+      reason: 'spectator_setup_failed',
+      httpStatus: null,
+      stage: 'terms',
+    });
+
+    const runId = '46915578056-1';
+    const receipt = {
+      runId,
+      result: 'sealed',
+      sha: 'a'.repeat(40),
+      instanceId: '1-abcd1234',
+      completionRuntime: { instanceId: '1-abcd1234' },
+      startedAt: '2026-12-02T16:00:15Z',
+    };
+    const rec = makeRecord({
+      runId,
+      target: receipt.sha,
+      reason: 'spectator_boot_http_402',
+      httpStatus: 402,
+      stage: 'boot',
+      servingSha: 'b'.repeat(40),
+      at: Date.parse('2026-12-02T15:59:00Z'),
+    });
+
+    const outcome = spectatorCorrelator.spectatorOutcome({
+      receipt: JSON.stringify(receipt),
+      witness: '',
+      notObserved: JSON.stringify(rec),
+      runId,
+    });
+    expect(outcome).toEqual({ outcome: 'not-observed', record: rec });
+    expect(outcome).not.toHaveProperty('sealed');
+
+    // Fail-closed: wrong runId, empty reason, forged sealed outcome, or contradiction still throw
+    expect(() =>
+      spectatorCorrelator.spectatorOutcome({
+        receipt: JSON.stringify(receipt),
+        witness: '',
+        notObserved: JSON.stringify({ ...rec, runId: '46915578056-2' }),
+        runId,
+      })
+    ).toThrow();
+    expect(() =>
+      spectatorCorrelator.spectatorOutcome({
+        receipt: JSON.stringify(receipt),
+        witness: '',
+        notObserved: JSON.stringify({ ...rec, outcome: 'sealed' }),
+        runId,
+      })
+    ).toThrow();
+    expect(() =>
+      spectatorCorrelator.spectatorOutcome({
+        receipt: JSON.stringify(receipt),
+        witness: JSON.stringify({ runId }),
+        notObserved: JSON.stringify(rec),
+        runId,
+      })
+    ).toThrow();
+
+    // End-to-end CLI: --record-setup-failure parses [global-setup-observation] HTTP 402 -> correlator exits 3
+    mkdirSync(TMP_BASE, { recursive: true });
+    const dir = mkdtempSync(join(TMP_BASE, 'spectator-402-cli-'));
+    try {
+      const logFile = join(dir, 'observe.log');
+      writeFileSync(
+        logFile,
+        `Running 1 test using 1 worker\n[global-setup-observation] ${JSON.stringify({
+          schemaVersion: 1,
+          stage: 'boot',
+          events: [
+            {
+              elapsedMs: 420,
+              stage: 'boot',
+              event: 'response',
+              kind: 'navigation',
+              host: 'smarter.poker',
+              path: '/[document]',
+              status: 402,
+            },
+          ],
+        })}\nError: page.goto: Timeout 60000ms exceeded.\n`
+      );
+      const recordRes = spawnSync(
+        'node',
+        [
+          join(ROOT, 'scripts/ci/correlate-cutover-spectator.mjs'),
+          '--record-setup-failure',
+          logFile,
+        ],
+        {
+          cwd: dir,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            GITHUB_RUN_ID: '46915578056',
+            GITHUB_RUN_ATTEMPT: '1',
+            CUTOVER_SPECTATOR_TARGET: receipt.sha,
+            EXPECTED_ENGINE_SHA: 'b'.repeat(40),
+          },
+        }
+      );
+      expect(recordRes.status, recordRes.stderr).toBe(0);
+      const writtenPath = join(dir, 'cutover-spectator-not-observed.json');
+      expect(existsSync(writtenPath)).toBe(true);
+      const written = JSON.parse(readFileSync(writtenPath, 'utf8'));
+      expect(written).toMatchObject({
+        runId,
+        outcome: 'not-observed-setup',
+        target: receipt.sha,
+        reason: 'spectator_boot_http_402',
+        httpStatus: 402,
+        setupStage: 'boot',
+      });
+
+      const correlateRes = spawnSync(
+        'node',
+        [join(ROOT, 'scripts/ci/correlate-cutover-spectator.mjs')],
+        {
+          cwd: dir,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            GITHUB_RUN_ID: '46915578056',
+            GITHUB_RUN_ATTEMPT: '1',
+            SEALED_RECEIPT: JSON.stringify(receipt),
+            SPECTATOR: '',
+            SPECTATOR_NOT_OBSERVED: JSON.stringify(written),
+          },
+        }
+      );
+      expect(correlateRes.status, correlateRes.stderr).toBe(3);
+      expect(JSON.parse(correlateRes.stdout)).toEqual(written);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('wires global-setup.ts and auto-deploy-hetzner.yml spectator job to emit structured NOT OBSERVED records on boot/setup failures', () => {
+    const globalSetup = read('tests/e2e/global-setup.ts');
+    expect(globalSetup).toContain('cutover-spectator-not-observed.json');
+    expect(globalSetup).toContain('spectator_boot_http_402');
+    expect(globalSetup).toContain('spectator_setup_failed');
+    expect(globalSetup).toContain('CUTOVER_SPECTATOR_TARGET');
+
+    const doc = parse(DEPLOY_WF) as {
+      jobs: {
+        'cutover-spectator': { steps: Array<{ id?: string; run?: string }> };
+      };
+    };
+    const observe = doc.jobs['cutover-spectator'].steps.find((s) => s.id === 'observe');
+    expect(observe?.run).toContain('correlate-cutover-spectator.mjs --record-setup-failure');
+    expect(observe?.run).toContain('cutover-spectator-not-observed.json');
+  });
+
+  it('surfaces audit receipt backup checksum fail-open in job summary and enforces <= 14,000 char ceiling on every auto-deploy-hetzner.yml run step', () => {
+    const doc = parse(DEPLOY_WF) as {
+      jobs: Record<
+        string,
+        {
+          steps?: Array<{
+            id?: string;
+            name?: string;
+            run?: string;
+            'continue-on-error'?: boolean;
+          }>;
+        }
+      >;
+    };
+    const TARGET_CEILING = 14_000;
+    for (const [jobName, job] of Object.entries(doc.jobs)) {
+      for (const [idx, step] of (job.steps ?? []).entries()) {
+        if (typeof step.run !== 'string') continue;
+        expect(
+          step.run.length,
+          `auto-deploy-hetzner.yml ${jobName} step[${idx}] (${step.name ?? step.id ?? 'unnamed'}) exceeds ${TARGET_CEILING} chars`
+        ).toBeLessThanOrEqual(TARGET_CEILING);
+      }
+    }
+
+    const deploySteps = doc.jobs.deploy.steps ?? [];
+    const auditStep = deploySteps.find((s) => s.id === 'audit_backup_summary');
+    expect(auditStep, 'deploy job must define fail-open id: audit_backup_summary').toBeTruthy();
+    expect(auditStep!['continue-on-error']).toBe(true);
+    expect(auditStep!.run).toContain('audit backup:');
+
+    mkdirSync(TMP_BASE, { recursive: true });
+    const dir = mkdtempSync(join(TMP_BASE, 'audit-backup-summary-'));
+    try {
+      const runKey = '123456789-1';
+      const logFile = join(dir, `engine-release-${runKey}.log`);
+      const summaryFile = join(dir, 'summary.md');
+      const auditSha = 'a'.repeat(64);
+      const sealSha = 'b'.repeat(64);
+      writeFileSync(
+        logFile,
+        `[retain-engine-images] audit backup: day=2026-12-02 audit_sha256=${auditSha} seal_sha256=${sealSha} retained=14 pruned=0\n`
+      );
+      writeFileSync(summaryFile, '');
+      const res = spawnSync('bash', ['-c', auditStep!.run!], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          RUNNER_TEMP: dir,
+          RUN_KEY: runKey,
+          GITHUB_STEP_SUMMARY: summaryFile,
+          HSSH: '',
+        },
+      });
+      expect(res.status, res.stderr).toBe(0);
+      const md = readFileSync(summaryFile, 'utf8');
+      expect(md).toContain('2026-12-02');
+      expect(md).toContain(auditSha);
+      expect(md).toContain(sealSha);
+
+      // Fail-open when absent
+      const absentSummary = join(dir, 'summary-absent.md');
+      writeFileSync(logFile, 'ENGINE_RELEASE_RESULT=sealed\n');
+      writeFileSync(absentSummary, '');
+      const resAbsent = spawnSync('bash', ['-c', auditStep!.run!], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          RUNNER_TEMP: dir,
+          RUN_KEY: runKey,
+          GITHUB_STEP_SUMMARY: absentSummary,
+          HSSH: '',
+        },
+      });
+      expect(resAbsent.status, resAbsent.stderr).toBe(0);
+      expect(readFileSync(absentSummary, 'utf8')).toBe('');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

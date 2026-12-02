@@ -26,7 +26,7 @@
  */
 import { chromium, type FullConfig, type Page, type Response } from '@playwright/test';
 import { createClient, type Session } from '@supabase/supabase-js';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { ensureClubMembership } from './support/ensureClubMembership';
 import { ensureAcceptedTerms } from './support/ensureAcceptedTerms';
@@ -504,10 +504,70 @@ export default async function globalSetup(config: FullConfig) {
     console.log('[global-setup] authenticated session saved — auth-gated specs will run.');
   } catch (err) {
     // Keep the original failure authoritative, even if writing its evidence fails.
+    let snapshot: ReturnType<ReturnType<typeof observeSetupFailure>['snapshot']> | undefined;
     try {
-      console.error('[global-setup-observation]', JSON.stringify(observation?.snapshot()));
+      snapshot = observation?.snapshot();
+      console.error('[global-setup-observation]', JSON.stringify(snapshot));
     } catch {
       // Output failure must not replace the original setup error below.
+    }
+    // Cutover spectator runs must emit a structured NOT OBSERVED record on
+    // boot/setup failure (e.g. smarter.poker HTTP 402 or 5xx) before re-throwing
+    // so downstream correlation records an honest non-verdict instead of crashing
+    // with an uncaught missing-record assertion. Never fabricates a witness.
+    try {
+      const target = process.env.CUTOVER_SPECTATOR_TARGET;
+      const runId =
+        process.env.GITHUB_RUN_ID && process.env.GITHUB_RUN_ATTEMPT
+          ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`
+          : '';
+      const notObservedPath = 'cutover-spectator-not-observed.json';
+      if (
+        target &&
+        /^[1-9]\d*-[1-9]\d*$/.test(runId) &&
+        !existsSync('cutover-spectator.json') &&
+        !existsSync(notObservedPath)
+      ) {
+        const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
+        let httpStatus: number | null = null;
+        for (const preferredNav of [true, false]) {
+          for (const ev of events) {
+            if (ev.event !== 'response') continue;
+            if (preferredNav && ev.kind !== 'navigation') continue;
+            if (
+              typeof ev.status === 'number' &&
+              (ev.status === 402 || (ev.status >= 500 && ev.status <= 599))
+            ) {
+              httpStatus = ev.status;
+              break;
+            }
+          }
+          if (httpStatus !== null) break;
+        }
+        const reason =
+          httpStatus === 402
+            ? 'spectator_boot_http_402'
+            : httpStatus !== null && httpStatus >= 500 && httpStatus <= 599
+              ? `spectator_boot_http_${httpStatus}`
+              : 'spectator_setup_failed';
+        const expectedSha = process.env.EXPECTED_ENGINE_SHA;
+        writeFileSync(
+          notObservedPath,
+          JSON.stringify({
+            runId,
+            outcome: 'not-observed-setup',
+            target: /^[0-9a-f]{40}$/.test(target) ? target : null,
+            reason,
+            httpStatus,
+            setupStage: snapshot?.stage ?? null,
+            servingSha: expectedSha && /^[0-9a-f]{40}$/.test(expectedSha) ? expectedSha : null,
+            maintenancePhase: 'unknown',
+            at: Date.now(),
+          })
+        );
+      }
+    } catch {
+      // Evidence emission failure must never mask the authoritative setup error below.
     }
     /* A throw raised BY signedOut() (E2E_REQUIRE_AUTH=1) must escape with its
        own message. Passing it through the fallback below would call signedOut()

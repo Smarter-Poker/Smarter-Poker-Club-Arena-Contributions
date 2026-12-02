@@ -12,10 +12,13 @@
  *  - Unparseable image `Created` timestamps fail closed (preserved).
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -882,6 +885,420 @@ describe('retain-engine-images.sh prunes stale club-arena-prestage:* tags safely
       expect(remainingRefs.has(`club-arena-engine:${activeUnitSha}`)).toBe(true);
       expect(remainingRefs.has(`club-arena-engine:${liveContainerSha}`)).toBe(true);
       expect(remainingRefs.has(`club-arena-engine:${freshLeaseSha}`)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('retires completed stale per-run systemd unit files while protecting active, fresh, template, and companion units', () => {
+    const scriptSrc = readFileSync(SCRIPT_PATH, 'utf8');
+    const base = process.env.TMPDIR || tmpdir();
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, 'retain-systemd-units-'));
+    try {
+      const runScenario = (opts: { systemdAvailable: boolean; activeUnits?: string[] }) => {
+        const sub = mkdtempSync(join(dir, 'run-'));
+        const controlDir = join(sub, 'control');
+        const leaseRoot = join(sub, 'leases');
+        const binDir = join(sub, 'bin');
+        const stagingRoot = join(sub, 'staging');
+        const contextsRoot = join(sub, 'contexts');
+        const intakeRoot = join(sub, 'intake');
+        const releaseReqRoot = join(sub, 'release-req');
+        const resultsRoot = join(sub, 'release-results');
+        const unitDir = join(sub, 'systemd-units');
+        const wantsDir = join(unitDir, 'multi-user.target.wants');
+        const systemctlLog = join(sub, 'systemctl.log');
+        for (const d of [
+          controlDir,
+          leaseRoot,
+          binDir,
+          stagingRoot,
+          contextsRoot,
+          intakeRoot,
+          releaseReqRoot,
+          resultsRoot,
+          unitDir,
+          wantsDir,
+        ]) {
+          mkdirSync(d, { recursive: true });
+        }
+
+        const desiredSha = sha40('aaaa0001');
+        const runningSha = sha40('bbbb0002');
+        writeFileSync(join(controlDir, 'retain-engine-images.sh'), scriptSrc);
+        chmodSync(join(controlDir, 'retain-engine-images.sh'), 0o755);
+        writeFileSync(
+          join(controlDir, 'engine-release-seal.py'),
+          `#!/usr/bin/env bash\n[ "$1" = get ] && [ "$2" = desired-sha ] && echo "${desiredSha}"\n`
+        );
+        chmodSync(join(controlDir, 'engine-release-seal.py'), 0o755);
+
+        writeFileSync(
+          join(binDir, 'id'),
+          `#!/usr/bin/env bash\nif [ "\${1:-}" = -u ]; then echo 0; else /usr/bin/id "$@"; fi\n`
+        );
+        chmodSync(join(binDir, 'id'), 0o755);
+        writeFileSync(join(binDir, 'flock'), '#!/usr/bin/env bash\nexit 0\n');
+        chmodSync(join(binDir, 'flock'), 0o755);
+        writeFileSync(
+          join(binDir, 'timeout'),
+          '#!/usr/bin/env bash\nwhile [[ "${1:-}" == --* ]]; do shift; done\nshift\nexec "$@"\n'
+        );
+        chmodSync(join(binDir, 'timeout'), 0o755);
+        writeFileSync(join(binDir, 'docker'), FAKE_DOCKER_PY);
+        chmodSync(join(binDir, 'docker'), 0o755);
+
+        writeFileSync(systemctlLog, '');
+        if (opts.systemdAvailable) {
+          const unitsFile = join(sub, 'active-units.txt');
+          writeFileSync(unitsFile, `${(opts.activeUnits ?? []).join('\n')}\n`);
+          writeFileSync(
+            join(binDir, 'systemctl'),
+            `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> ${JSON.stringify(systemctlLog)}\nif [ "\${1:-}" = list-units ]; then\n  cat ${JSON.stringify(unitsFile)}\n  exit 0\nfi\nexit 0\n`
+          );
+        } else {
+          writeFileSync(
+            join(binDir, 'systemctl'),
+            `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> ${JSON.stringify(systemctlLog)}\necho "System has not been booted with systemd" >&2\nexit 1\n`
+          );
+        }
+        chmodSync(join(binDir, 'systemctl'), 0o755);
+
+        const old10d = Math.floor(Date.now() / 1000) - 10 * 86400;
+        const fresh2h = Math.floor(Date.now() / 1000) - 2 * 3600;
+        const makeUnit = (name: string, epoch: number) => {
+          const p = join(unitDir, name);
+          writeFileSync(p, `[Unit]\nDescription=${name}\n`);
+          utimesSync(p, epoch, epoch);
+          return p;
+        };
+
+        // Terminal & inactive per-run units -> MUST be retired
+        const staleIntakeSvc = makeUnit('club-arena-engine-intake-v1@40001-1.service', fresh2h);
+        const staleIntakePath = makeUnit('club-arena-engine-intake-v1@40001-1.path', fresh2h);
+        writeFileSync(
+          join(resultsRoot, '40001-1.json'),
+          JSON.stringify({ schema: 1, runId: '40001-1', result: 'sealed' })
+        );
+        const staleReleaseSvc = makeUnit('club-arena-engine-release-v1@40002-1.service', fresh2h);
+        writeFileSync(
+          join(resultsRoot, '40002-1.json'),
+          JSON.stringify({ schema: 1, runId: '40002-1', result: 'failed' })
+        );
+        // >7d orphan legacy reconciliation unit with no result file -> MUST be retired
+        const staleLegacySvc = makeUnit(
+          'club-arena-engine-legacy-reconciliation-v1@40003-1.service',
+          old10d
+        );
+
+        // Active systemd unit (even >7d & terminal) -> MUST be preserved
+        const activeReleaseSvc = makeUnit('club-arena-engine-release-v1@40004-1.service', old10d);
+        writeFileSync(
+          join(resultsRoot, '40004-1.json'),
+          JSON.stringify({ schema: 1, runId: '40004-1', result: 'sealed' })
+        );
+
+        // Fresh (<7d) per-run unit with no terminal result -> MUST be preserved
+        const freshIntakeSvc = makeUnit('club-arena-engine-intake-v1@40005-1.service', fresh2h);
+
+        // Template & companion units -> MUST NEVER be touched
+        const protectedFiles = [
+          makeUnit('club-arena-engine-intake-v1@.service', old10d),
+          makeUnit('club-arena-engine-intake-v1@.path', old10d),
+          makeUnit('club-arena-engine-release-v1@.service', old10d),
+          makeUnit('club-arena-engine-legacy-reconciliation-v1@.service', old10d),
+          makeUnit('bounded-restarts.conf', old10d),
+          makeUnit('club-arena-engine-crash-restart.service', old10d),
+          makeUnit('club-arena-engine-money-health.service', old10d),
+          makeUnit('club-arena-engine-verify.service', old10d),
+        ];
+
+        const stateFile = join(sub, 'docker-state.json');
+        writeFileSync(
+          stateFile,
+          JSON.stringify({
+            containers: [
+              {
+                name: 'club-arena-engine',
+                id: '1'.repeat(64),
+                image: `club-arena-engine:${runningSha}`,
+                image_id: imgId('bbbb0002'),
+                status: 'Up 2 hours (healthy)',
+                release_sha: runningSha,
+              },
+            ],
+            tags: [
+              {
+                ref: `club-arena-engine:${desiredSha}`,
+                id: imgId('aaaa0001'),
+                created: isoHoursAgo(48),
+              },
+              {
+                ref: `club-arena-engine:${runningSha}`,
+                id: imgId('bbbb0002'),
+                created: isoHoursAgo(24),
+              },
+            ],
+            dangling: [],
+            calls: [],
+            removed: [],
+          })
+        );
+
+        const env = {
+          PATH: `${binDir}:${process.env.PATH}`,
+          FAKE_DOCKER_STATE: stateFile,
+          ENGINE_RELEASE_IMAGE_LEASE_ROOT: leaseRoot,
+          ENGINE_BUILD_LOCK_FILE: join(sub, 'build.lock'),
+          CONTROL_STAGING_ROOT: stagingRoot,
+          BUILD_CONTEXTS_ROOT: contextsRoot,
+          INTAKE_REQUESTS_ROOT: intakeRoot,
+          ENGINE_RELEASE_REQUEST_ROOT: releaseReqRoot,
+          ENGINE_RELEASE_RESULT_DIR: resultsRoot,
+          ENGINE_SYSTEMD_UNIT_DIR: unitDir,
+        };
+
+        const res = spawnSync(BASH4, [join(controlDir, 'retain-engine-images.sh')], {
+          encoding: 'utf8',
+          env,
+        });
+        return {
+          res,
+          env,
+          controlDir,
+          systemctlLog,
+          staleIntakeSvc,
+          staleIntakePath,
+          staleReleaseSvc,
+          staleLegacySvc,
+          activeReleaseSvc,
+          freshIntakeSvc,
+          protectedFiles,
+        };
+      };
+
+      // Case A: systemd available -> retires 4 stale per-run files and runs daemon-reload once
+      const live = runScenario({
+        systemdAvailable: true,
+        activeUnits: [
+          'club-arena-engine-release-v1@40004-1.service loaded active running Release 40004-1',
+          'club-arena-engine-release-v1@40002-1.service loaded failed failed Release 40002-1',
+          'club-arena-engine-intake-v1@40001-1.service loaded inactive dead Intake 40001-1',
+        ],
+      });
+      expect(live.res.status, `stdout=${live.res.stdout}\nstderr=${live.res.stderr}`).toBe(0);
+      expect(existsSync(live.staleIntakeSvc)).toBe(false);
+      expect(existsSync(live.staleIntakePath)).toBe(false);
+      expect(existsSync(live.staleReleaseSvc)).toBe(false);
+      expect(existsSync(live.staleLegacySvc)).toBe(false);
+      expect(existsSync(live.activeReleaseSvc)).toBe(true);
+      expect(existsSync(live.freshIntakeSvc)).toBe(true);
+      for (const p of live.protectedFiles) {
+        expect(existsSync(p), `protected unit file must never be removed: ${p}`).toBe(true);
+      }
+      const calls1 = readFileSync(live.systemctlLog, 'utf8').trim().split('\n');
+      expect(calls1.filter((l) => l.trim() === 'daemon-reload')).toHaveLength(1);
+
+      // Second run with nothing left to retire -> must NOT call daemon-reload again
+      writeFileSync(live.systemctlLog, '');
+      const live2 = spawnSync(BASH4, [join(live.controlDir, 'retain-engine-images.sh')], {
+        encoding: 'utf8',
+        env: live.env,
+      });
+      expect(live2.status, `stdout=${live2.stdout}\nstderr=${live2.stderr}`).toBe(0);
+      const calls2 = readFileSync(live.systemctlLog, 'utf8').trim().split('\n');
+      expect(calls2.filter((l) => l.trim() === 'daemon-reload')).toHaveLength(0);
+
+      // Case B: systemd unavailable -> fail-closed: ZERO per-run unit files removed
+      const offline = runScenario({ systemdAvailable: false });
+      expect(offline.res.status, `stdout=${offline.res.stdout}\nstderr=${offline.res.stderr}`).toBe(
+        0
+      );
+      expect(existsSync(offline.staleIntakeSvc)).toBe(true);
+      expect(existsSync(offline.staleIntakePath)).toBe(true);
+      expect(existsSync(offline.staleReleaseSvc)).toBe(true);
+      expect(existsSync(offline.staleLegacySvc)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces idempotent journald disk cap (1G/14day) and retains 14 daily audit receipt backups with checksums', () => {
+    const scriptSrc = readFileSync(SCRIPT_PATH, 'utf8');
+    const base = process.env.TMPDIR || tmpdir();
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, 'retain-journald-audit-'));
+    try {
+      const controlDir = join(dir, 'control');
+      const leaseRoot = join(dir, 'leases');
+      const binDir = join(dir, 'bin');
+      const stagingRoot = join(dir, 'staging');
+      const contextsRoot = join(dir, 'contexts');
+      const intakeRoot = join(dir, 'intake');
+      const releaseReqRoot = join(dir, 'release-req');
+      const resultsRoot = join(dir, 'release-results');
+      const stateDir = join(dir, 'state');
+      const journaldDir = join(dir, 'etc-systemd', 'journald.conf.d');
+      const auditBackupRoot = join(stateDir, 'audit-backups');
+      for (const d of [
+        controlDir,
+        leaseRoot,
+        binDir,
+        stagingRoot,
+        contextsRoot,
+        intakeRoot,
+        releaseReqRoot,
+        resultsRoot,
+        stateDir,
+        join(dir, 'etc-systemd'),
+        auditBackupRoot,
+      ]) {
+        mkdirSync(d, { recursive: true });
+      }
+
+      const desiredSha = sha40('aaaa0001');
+      const runningSha = sha40('bbbb0002');
+      writeFileSync(join(controlDir, 'retain-engine-images.sh'), scriptSrc);
+      chmodSync(join(controlDir, 'retain-engine-images.sh'), 0o755);
+      writeFileSync(
+        join(controlDir, 'engine-release-seal.py'),
+        `#!/usr/bin/env bash\n[ "$1" = get ] && [ "$2" = desired-sha ] && echo "${desiredSha}"\n`
+      );
+      chmodSync(join(controlDir, 'engine-release-seal.py'), 0o755);
+
+      writeFileSync(
+        join(binDir, 'id'),
+        `#!/usr/bin/env bash\nif [ "\${1:-}" = -u ]; then echo 0; else /usr/bin/id "$@"; fi\n`
+      );
+      chmodSync(join(binDir, 'id'), 0o755);
+      writeFileSync(join(binDir, 'flock'), '#!/usr/bin/env bash\nexit 0\n');
+      chmodSync(join(binDir, 'flock'), 0o755);
+      writeFileSync(
+        join(binDir, 'timeout'),
+        '#!/usr/bin/env bash\nwhile [[ "${1:-}" == --* ]]; do shift; done\nshift\nexec "$@"\n'
+      );
+      chmodSync(join(binDir, 'timeout'), 0o755);
+      writeFileSync(join(binDir, 'docker'), FAKE_DOCKER_PY);
+      chmodSync(join(binDir, 'docker'), 0o755);
+      writeFileSync(join(binDir, 'systemctl'), '#!/usr/bin/env bash\nexit 0\n');
+      chmodSync(join(binDir, 'systemctl'), 0o755);
+
+      const journalctlLog = join(dir, 'journalctl.log');
+      writeFileSync(journalctlLog, '');
+      writeFileSync(
+        join(binDir, 'journalctl'),
+        `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> ${JSON.stringify(journalctlLog)}\nif [ "\${FAIL_JOURNALCTL:-0}" = 1 ]; then echo "simulated vacuum error" >&2; exit 1; fi\nexit 0\n`
+      );
+      chmodSync(join(binDir, 'journalctl'), 0o755);
+
+      const auditContent = '{"event":"sealed","runId":"100-1"}\n';
+      const sealContent = JSON.stringify({ desiredSha, schema: 1 }) + '\n';
+      const auditFile = join(stateDir, 'engine-release-audit.jsonl');
+      const sealFile = join(stateDir, 'engine-release-seal.json');
+      writeFileSync(auditFile, auditContent);
+      writeFileSync(sealFile, sealContent);
+      const expectedAuditSha = createHash('sha256').update(auditContent).digest('hex');
+      const expectedSealSha = createHash('sha256').update(sealContent).digest('hex');
+
+      // Pre-populate 16 older daily backup dirs -> today makes 17 -> 3 oldest must be pruned (keep 14)
+      for (let d = 1; d <= 16; d++) {
+        const dayName = `2026-10-${String(d).padStart(2, '0')}`;
+        const p = join(auditBackupRoot, dayName);
+        mkdirSync(p, { recursive: true });
+        writeFileSync(join(p, 'engine-release-seal.json'), `{}\n`);
+      }
+
+      const stateFile = join(dir, 'docker-state.json');
+      writeFileSync(
+        stateFile,
+        JSON.stringify({
+          containers: [
+            {
+              name: 'club-arena-engine',
+              id: '1'.repeat(64),
+              image: `club-arena-engine:${runningSha}`,
+              image_id: imgId('bbbb0002'),
+              status: 'Up 2 hours (healthy)',
+              release_sha: runningSha,
+            },
+          ],
+          tags: [
+            {
+              ref: `club-arena-engine:${desiredSha}`,
+              id: imgId('aaaa0001'),
+              created: isoHoursAgo(48),
+            },
+            {
+              ref: `club-arena-engine:${runningSha}`,
+              id: imgId('bbbb0002'),
+              created: isoHoursAgo(24),
+            },
+          ],
+          dangling: [],
+          calls: [],
+          removed: [],
+        })
+      );
+
+      const baseEnv = {
+        PATH: `${binDir}:${process.env.PATH}`,
+        FAKE_DOCKER_STATE: stateFile,
+        ENGINE_RELEASE_IMAGE_LEASE_ROOT: leaseRoot,
+        ENGINE_BUILD_LOCK_FILE: join(dir, 'build.lock'),
+        CONTROL_STAGING_ROOT: stagingRoot,
+        BUILD_CONTEXTS_ROOT: contextsRoot,
+        INTAKE_REQUESTS_ROOT: intakeRoot,
+        ENGINE_RELEASE_REQUEST_ROOT: releaseReqRoot,
+        ENGINE_RELEASE_RESULT_DIR: resultsRoot,
+        ENGINE_JOURNALD_CONF_DIR: journaldDir,
+        ENGINE_RELEASE_STATE_DIR: stateDir,
+        ENGINE_RELEASE_AUDIT_FILE: auditFile,
+        ENGINE_RELEASE_STATE_FILE: sealFile,
+        ENGINE_AUDIT_BACKUP_ROOT: auditBackupRoot,
+      };
+
+      const res1 = spawnSync(BASH4, [join(controlDir, 'retain-engine-images.sh')], {
+        encoding: 'utf8',
+        env: baseEnv,
+      });
+      expect(res1.status, `stdout=${res1.stdout}\nstderr=${res1.stderr}`).toBe(0);
+
+      // 3b: journald drop-in written and vacuum executed
+      const confPath = join(journaldDir, '90-club-arena-retention.conf');
+      expect(existsSync(confPath)).toBe(true);
+      const confText = readFileSync(confPath, 'utf8');
+      expect(confText).toContain('[Journal]');
+      expect(confText).toContain('SystemMaxUse=1G');
+      expect(confText).toContain('MaxRetentionSec=14day');
+      expect(readFileSync(journalctlLog, 'utf8')).toContain('--vacuum-size=1G');
+
+      // 3c: daily audit backup created with exact bytes + checksums + 14-day retention
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      const todayDir = join(auditBackupRoot, todayUtc);
+      expect(readFileSync(join(todayDir, 'engine-release-audit.jsonl'), 'utf8')).toBe(auditContent);
+      expect(readFileSync(join(todayDir, 'engine-release-seal.json'), 'utf8')).toBe(sealContent);
+      const checksumText = readFileSync(join(todayDir, 'checksums.sha256'), 'utf8');
+      expect(checksumText).toContain(`${expectedAuditSha}  engine-release-audit.jsonl`);
+      expect(checksumText).toContain(`${expectedSealSha}  engine-release-seal.json`);
+      const remainingDays = readdirSync(auditBackupRoot).sort();
+      expect(remainingDays).toHaveLength(14);
+      expect(remainingDays).toContain(todayUtc);
+      expect(remainingDays).not.toContain('2026-10-01');
+      expect(remainingDays).not.toContain('2026-10-02');
+      expect(remainingDays).not.toContain('2026-10-03');
+      expect(res1.stdout).toContain(
+        `[retain-engine-images] audit backup: day=${todayUtc} audit_sha256=${expectedAuditSha} seal_sha256=${expectedSealSha}`
+      );
+
+      // Idempotent second run + non-fatal journalctl failure
+      const mtimeBefore = statSync(confPath).mtimeMs;
+      const res2 = spawnSync(BASH4, [join(controlDir, 'retain-engine-images.sh')], {
+        encoding: 'utf8',
+        env: { ...baseEnv, FAIL_JOURNALCTL: '1' },
+      });
+      expect(res2.status, `stdout=${res2.stdout}\nstderr=${res2.stderr}`).toBe(0);
+      expect(statSync(confPath).mtimeMs).toBe(mtimeBefore);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

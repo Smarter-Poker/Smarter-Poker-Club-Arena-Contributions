@@ -1,7 +1,128 @@
 // The original transaction already owns release admission, replacement and sealing.
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { readNotObserved, SPECTATOR_NOT_OBSERVED_EXIT } from './cutover-spectator-admission.mjs';
+import {
+  readNotObserved,
+  SPECTATOR_NOT_OBSERVED_EXIT,
+  SPECTATOR_NOT_OBSERVED_FILE,
+} from './cutover-spectator-admission.mjs';
+
+export const SPECTATOR_NOT_OBSERVED_SETUP = 'not-observed-setup';
+const RUN_ID_RE = /^[1-9]\d*-[1-9]\d*$/;
+const SHA_RE = /^[0-9a-f]{40}$/;
+
+/**
+ * Classify a spectator Playwright globalSetup / boot failure from its
+ * `[global-setup-observation]` snapshot (if captured) or error text.
+ * Never fabricates a passing witness; always yields an honest non-verdict reason.
+ */
+export function classifySpectatorSetupFailure(observation, errorMessage = '') {
+  const stage =
+    observation && typeof observation === 'object' && typeof observation.stage === 'string'
+      ? observation.stage
+      : null;
+  const events =
+    observation && typeof observation === 'object' && Array.isArray(observation.events)
+      ? observation.events
+      : [];
+
+  let detectedStatus = null;
+  // Prefer navigation/document HTTP 402 or 5xx responses, then any HTTP 402/5xx response.
+  for (const preferredNav of [true, false]) {
+    for (const ev of events) {
+      if (!ev || typeof ev !== 'object' || ev.event !== 'response') continue;
+      if (preferredNav && ev.kind !== 'navigation') continue;
+      const status = ev.status;
+      if (typeof status !== 'number' || !Number.isInteger(status)) continue;
+      if (status === 402 || (status >= 500 && status <= 599)) {
+        detectedStatus = status;
+        break;
+      }
+    }
+    if (detectedStatus !== null) break;
+  }
+
+  if (detectedStatus === null && typeof errorMessage === 'string' && errorMessage.length > 0) {
+    const match = errorMessage.match(/\bHTTP\s*(402|5\d\d)\b/i);
+    if (match) detectedStatus = Number(match[1]);
+  }
+
+  if (detectedStatus === 402) {
+    return { reason: 'spectator_boot_http_402', httpStatus: 402, stage };
+  }
+  if (detectedStatus !== null && detectedStatus >= 500 && detectedStatus <= 599) {
+    return { reason: `spectator_boot_http_${detectedStatus}`, httpStatus: detectedStatus, stage };
+  }
+  return { reason: 'spectator_setup_failed', httpStatus: null, stage };
+}
+
+/** Durable structured NOT OBSERVED record for spectator boot/setup failures. Never a witness. */
+export function setupNotObservedRecord({
+  runId,
+  target,
+  reason,
+  httpStatus = null,
+  stage = null,
+  servingSha = null,
+  at = Date.now(),
+}) {
+  assert.match(String(runId ?? ''), RUN_ID_RE);
+  assert.ok(typeof reason === 'string' && reason.length > 0);
+  return {
+    runId,
+    outcome: SPECTATOR_NOT_OBSERVED_SETUP,
+    target: typeof target === 'string' && SHA_RE.test(target) ? target : null,
+    reason,
+    httpStatus: Number.isInteger(httpStatus) ? httpStatus : null,
+    setupStage: typeof stage === 'string' && stage.length > 0 ? stage : null,
+    servingSha: typeof servingSha === 'string' && SHA_RE.test(servingSha) ? servingSha : null,
+    maintenancePhase: 'unknown',
+    at: Number.isSafeInteger(at) && at > 0 ? at : Date.now(),
+  };
+}
+
+/** Accept either a late arrival record or a valid setup/boot failure record for this exact run. */
+export function readSpectatorNotObserved(raw, runId) {
+  const late = readNotObserved(raw, runId);
+  if (late) return late;
+  if (!raw || !RUN_ID_RE.test(String(runId))) return null;
+  let record;
+  try {
+    record = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch {
+    return null;
+  }
+  if (
+    !record ||
+    record.outcome !== SPECTATOR_NOT_OBSERVED_SETUP ||
+    record.runId !== runId ||
+    typeof record.reason !== 'string' ||
+    record.reason.length === 0
+  ) {
+    return null;
+  }
+  return record;
+}
+
+/** Parse the last `[global-setup-observation] <json>` line from a Playwright log, if present. */
+export function extractGlobalSetupObservation(logText) {
+  if (typeof logText !== 'string' || logText.length === 0) return null;
+  const marker = '[global-setup-observation]';
+  let found = null;
+  for (const line of logText.split('\n')) {
+    const idx = line.indexOf(marker);
+    if (idx === -1) continue;
+    const raw = line.slice(idx + marker.length).trim();
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') found = parsed;
+    } catch {
+      // Malformed observation line is ignored cleanly.
+    }
+  }
+  return found;
+}
 
 export function correlateSpectator(receipt, witness, runId) {
   assert.match(runId, /^[1-9]\d*-[1-9]\d*$/);
@@ -48,11 +169,12 @@ export function correlateSpectator(receipt, witness, runId) {
  * Three outcomes, never two (CLAUDE.md 10.86):
  *   sealed        - a witness exists and matches the sealed receipt;
  *   not-observed  - no witness, and this attempt's spectator recorded that it
- *                   arrived after the freeze began. Never a sealed artifact;
- *   (throws)      - anything else, including a witness beside a late record.
+ *                   arrived after the freeze began or failed during boot/setup
+ *                   (e.g. HTTP 402/5xx). Never a sealed artifact;
+ *   (throws)      - anything else, including a witness beside a not-observed record.
  */
 export function spectatorOutcome({ receipt, witness, notObserved, runId }) {
-  const late = readNotObserved(notObserved, runId);
+  const unverified = readSpectatorNotObserved(notObserved, runId);
   if (witness) {
     assert.equal(notObserved || '', '', 'a witness and a not-observed record contradict');
     return {
@@ -60,20 +182,48 @@ export function spectatorOutcome({ receipt, witness, notObserved, runId }) {
       sealed: correlateSpectator(JSON.parse(receipt), JSON.parse(witness), runId),
     };
   }
-  assert.ok(late, 'the spectator left neither a witness nor a not-observed record');
-  return { outcome: 'not-observed', record: late };
+  assert.ok(unverified, 'the spectator left neither a witness nor a not-observed record');
+  return { outcome: 'not-observed', record: unverified };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const result = spectatorOutcome({
-    receipt: process.env.SEALED_RECEIPT,
-    witness: process.env.SPECTATOR,
-    notObserved: process.env.SPECTATOR_NOT_OBSERVED,
-    runId: `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`,
-  });
-  if (result.outcome === 'sealed') console.log(JSON.stringify(result.sealed));
-  else {
-    console.log(JSON.stringify(result.record));
-    process.exitCode = SPECTATOR_NOT_OBSERVED_EXIT;
+  if (process.argv[2] === '--record-setup-failure') {
+    const logPath = process.argv[3] || '';
+    const outPath = process.argv[4] || SPECTATOR_NOT_OBSERVED_FILE;
+    if (!existsSync('cutover-spectator.json') && !existsSync(outPath)) {
+      let logText = '';
+      if (logPath && existsSync(logPath)) {
+        try {
+          logText = readFileSync(logPath, 'utf8');
+        } catch {
+          logText = '';
+        }
+      }
+      const observation = extractGlobalSetupObservation(logText);
+      const classified = classifySpectatorSetupFailure(observation, logText);
+      const record = setupNotObservedRecord({
+        runId: `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`,
+        target: process.env.CUTOVER_SPECTATOR_TARGET || null,
+        reason: classified.reason,
+        httpStatus: classified.httpStatus,
+        stage: classified.stage,
+        servingSha: process.env.EXPECTED_ENGINE_SHA || null,
+        at: Date.now(),
+      });
+      writeFileSync(outPath, JSON.stringify(record));
+      console.log(JSON.stringify(record));
+    }
+  } else {
+    const result = spectatorOutcome({
+      receipt: process.env.SEALED_RECEIPT,
+      witness: process.env.SPECTATOR,
+      notObserved: process.env.SPECTATOR_NOT_OBSERVED,
+      runId: `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`,
+    });
+    if (result.outcome === 'sealed') console.log(JSON.stringify(result.sealed));
+    else {
+      console.log(JSON.stringify(result.record));
+      process.exitCode = SPECTATOR_NOT_OBSERVED_EXIT;
+    }
   }
 }
