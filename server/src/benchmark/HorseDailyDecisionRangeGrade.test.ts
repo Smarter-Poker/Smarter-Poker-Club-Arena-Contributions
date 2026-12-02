@@ -3,6 +3,7 @@ import {
   RANGE_GRADE,
   buildReport,
   gradeHand,
+  gradedG2Groups,
   parseCards,
   priceSpot,
   rangeActionWeight,
@@ -270,6 +271,348 @@ describe('range grade: the declared validation bar', () => {
     ]);
     expect(s.coverage.realised).toEqual({ rows: 2, graded: 1, byFamily: { postflop: 1 } });
     expect(s.coverage.unshown).toEqual({ rows: 1, graded: 1, byFamily: { postflop: 1 } });
+  });
+});
+
+// 2026-12-01: G2's validation truth is the stored chips-in cards (G2_TRUTH), not the showdown.
+// NLH 1/2. Seat 1 a person who opens to 6 and later folds without showing; seat 2 a Horse in
+// the small blind who calls (the big blind is still to act, so the call does not close the
+// action: preflop_r1); seat 3 a Horse in the big blind.
+function preflopHand(over: Partial<RawHand> = {}): RawHand {
+  return {
+    id: 'h9',
+    created_at: '2026-11-30T20:00:00Z',
+    g: 'nlh',
+    bb: 2,
+    tournament: false,
+    ltg: false,
+    bomb: false,
+    build: 'x',
+    facts: [
+      { uid: 'p', seat: 1, net: -6, net_bb: -3, invested: 6, horse: false, alias: 'vera' },
+      { uid: 'h2', seat: 2, net: 8, net_bb: 4, invested: 6, horse: true, alias: 'slow_cocoa' },
+      { uid: 'h3', seat: 3, net: -2, net_bb: -1, invested: 2, horse: true, alias: 'MrFox' },
+    ],
+    acts: [
+      act({
+        seat: 1,
+        stage: 'preflop',
+        action: 'raise',
+        amount: 6,
+        origin: 'player',
+        pot: 3,
+        toCall: 2,
+        currentBet: 2,
+        seats: [seat(1, 200, 0, 0), seat(2, 199, 1, 1), seat(3, 198, 2, 2)],
+      }),
+      act({
+        seat: 2,
+        stage: 'preflop',
+        action: 'call',
+        amount: 5,
+        pot: 9,
+        toCall: 5,
+        currentBet: 6,
+        seats: [seat(1, 194, 6, 6), seat(2, 199, 1, 1), seat(3, 198, 2, 2)],
+      }),
+      act({
+        seat: 3,
+        stage: 'preflop',
+        action: 'fold',
+        pot: 14,
+        toCall: 4,
+        currentBet: 6,
+        seats: [seat(1, 194, 6, 6), seat(2, 194, 6, 6), seat(3, 198, 2, 2)],
+      }),
+    ],
+    horse_cards: [
+      { uid: 'h2', seat: 2, cards: ['Ah', 'Kd'] },
+      { uid: 'h3', seat: 3, cards: ['7c', '2d'] },
+    ],
+    shown: null,
+    chipsin_cards: { p: ['Qs', 'Qc'] },
+    ...over,
+  };
+}
+
+describe('range grade: G2 is validated on the stored chips-in cards, an unselected truth', () => {
+  it('prices a preflop decision on the cards of a person who paid and then folded unseen', () => {
+    const [call] = rangeOf(preflopHand());
+    expect(call.family).toBe('preflop_r1');
+    expect(call.base.action).toBe('call');
+    // nothing was shown: the showdown truth has no value, the chips-in truth has one
+    expect(call.realLossBb).toBeNull();
+    expect(Number.isFinite(call.realLossChipsInBb)).toBe(true);
+    // and it is the real-card price: different cards for the person, a different value
+    const [other] = rangeOf(preflopHand({ chipsin_cards: { p: ['7h', '2s'] } }));
+    expect(other.realLossChipsInBb).not.toBe(call.realLossChipsInBb);
+    // AK against queens is behind, AK against seven-deuce is far ahead: the call loses more against the queens
+    expect(call.realLossChipsInBb!).toBeGreaterThan(other.realLossChipsInBb!);
+    // the range grade itself never moves with the stored cards
+    expect(other.rangeLossBb).toBe(call.rangeLossBb);
+  });
+
+  it('where the person also showed, both truths are the same number', () => {
+    const [d] = rangeOf(preflopHand({ shown: { p: ['Qs', 'Qc'] } }));
+    expect(d.realLossBb).not.toBeNull();
+    expect(d.realLossChipsInBb).toBe(d.realLossBb);
+  });
+
+  it('a read that did not select the stored cards leaves the field absent, not null', () => {
+    const h = preflopHand();
+    delete h.chipsin_cards;
+    const [d] = rangeOf(h);
+    expect('realLossChipsInBb' in d).toBe(false);
+  });
+
+  it('never reads a person with nothing invested, a Horse row, or a person not yet in the pot', () => {
+    // the fact shows nothing invested: dropped even though the row came back
+    const none = preflopHand();
+    none.facts![0].invested = 0;
+    expect(rangeOf(none)[0].realLossChipsInBb).toBeNull();
+    // a Horse's uid in the map is not a person's card
+    expect(
+      rangeOf(preflopHand({ chipsin_cards: { h3: ['Qs', 'Qc'] } }))[0].realLossChipsInBb
+    ).toBeNull();
+    // a second person still to act, with no chips in when the Horse decides: his card exists
+    // only because he paid LATER, which is the showdown selection again. Not in the sample.
+    const later = preflopHand({ chipsin_cards: { p: ['Qs', 'Qc'], q: ['Jh', 'Jd'] } });
+    later.facts!.push({
+      uid: 'q',
+      seat: 4,
+      net: -6,
+      net_bb: -3,
+      invested: 6,
+      horse: false,
+      alias: 'walt',
+    });
+    for (const a of later.acts!) a.seats = [...a.seats!, seat(4, 200, 0, 0)];
+    expect(rangeOf(later)[0].realLossChipsInBb).toBeNull();
+    // the same seat with a blind already posted is in the pot: in the sample
+    for (const a of later.acts!) a.seats = [...a.seats!.slice(0, 3), seat(4, 198, 2, 2)];
+    expect(Number.isFinite(rangeOf(later)[0].realLossChipsInBb)).toBe(true);
+    // an ante alone is not chips put in by choice or by blind
+    const ante: SeatTuple = [4, 199, 0, 1, 0, 1, 0];
+    for (const a of later.acts!) a.seats = [...a.seats!.slice(0, 3), ante];
+    expect(rangeOf(later)[0].realLossChipsInBb).toBeNull();
+  });
+
+  it('only G2 carries it: a postflop decision never reads the stored chips-in cards', () => {
+    const r = rangeOf(riverHand({ shown: null, chipsin_cards: { p: ['6d', '6c', 'Kh', 'Qh'] } }));
+    expect(r.map((d) => d.family)).toEqual(['postflop', 'postflop']);
+    expect(r.every((d) => !('realLossChipsInBb' in d))).toBe(true);
+    expect(r.map((d) => d.realLossBb)).toEqual([null, null]);
+  });
+
+  const dec2 = (i: number, range: number, showdown: number | null, chipsIn?: number | null) => {
+    const d: RangeGradedDecision = {
+      base: {
+        hand: `h${i}`,
+        game: 'nlh',
+        pool: 'table',
+        street: 'preflop',
+        situation: 'facing open',
+        action: 'call',
+        cls: 'x',
+        headsUp: i % 2 === 0,
+        persons: [i % 3 === 0 ? 'ann' : 'bob'],
+        lossBb: null,
+        basis: 'realised',
+        ungraded: null,
+      } as GradedDecision,
+      family: 'preflop_r1',
+      rangeLossBb: range,
+      ungraded: null,
+      ess: 500,
+      realLossBb: showdown,
+    };
+    if (chipsIn !== undefined) d.realLossChipsInBb = chipsIn;
+    return d;
+  };
+  const reals = Array.from({ length: 180 }, (_, i) => ((i * 37) % 41) - 20 + 0.5);
+
+  it('G2 passes on the unselected truth while the showdown-only sample still fails beside it', () => {
+    // the showdown sample is biased by 8 bb (selected holdings); the chips-in truth tracks the range
+    const s = rangeSection(reals.map((x, i) => dec2(i, x * 0.95 + 0.1, x - 8, x)));
+    const g2 = s.validation[1];
+    expect(g2).toMatchObject({ group: 'G2 preflop_r1', truth: 'chips_in', verdict: 'PASS' });
+    expect(g2.all.n).toBe(180);
+    expect(g2.showdownOnly).toMatchObject({ verdict: 'FAIL' });
+    expect(g2.showdownOnly!.all.v2).toBe(false);
+    const md = renderRangeSection(s).join('\n');
+    expect(md).toContain('| G2 preflop_r1 (chips-in cards, all, information) | 180 |');
+    expect(md).toContain('| G2 preflop_r1 (showdown only, comparison) | 180 |');
+    expect(md).toContain('decides nothing');
+    expect(md).not.toMatch(/G2 preflop_r1[^|*]* is NOT GRADED/);
+    expect(md).toContain('| G2 preflop_r1, two-way ALONE (decides) | 90 |');
+    expect(md).toContain('| G2 preflop_r1, three or more ALONE (decides) | 90 |');
+    expect(md).toContain('Both passed.');
+    expect(md).toContain('### G2 preflop realisation-1 roll-up\n');
+  });
+
+  it('THE BAR IS NOT LOOSENED: G2 fails on the unselected truth even when the showdown sample passes', () => {
+    const s = rangeSection(reals.map((x, i) => dec2(i, x * 0.95 + 0.1, x, x - 8)));
+    const g2 = s.validation[1];
+    expect(g2).toMatchObject({ truth: 'chips_in', verdict: 'FAIL' });
+    expect(g2.showdownOnly).toMatchObject({ verdict: 'PASS' });
+    const md = renderRangeSection(s).join('\n');
+    expect(md).toContain(
+      '**G2 preflop_r1, two-way is NOT GRADED in this report (FAIL).** 90 of its'
+    );
+    expect(md).toContain('so the miss is range error, not showdown selection');
+    expect(md).toContain('**G2 preflop_r1, three or more is NOT GRADED in this report (FAIL).**');
+    expect(md).toContain('Neither passed: no G2 row is graded.');
+    expect(md).not.toContain('FLAGGED');
+    expect(md).toMatch(/\| ALL G2 \(preflop_r1\) \| 180 \|.*\| not graded \|/);
+    // the thresholds are the declared ones
+    expect(RANGE_GRADE.validation).toEqual({
+      minN: 60,
+      signAgreement: 0.7,
+      signMinAbsBb: 1,
+      seMultiple: 2,
+      relTolerance: 0.25,
+    });
+  });
+
+  it('the G2 gap and the G2 roll-up are also printed by players in the pot, and decide nothing', () => {
+    // 2026-12-01: a preflop fold prices as a loss two-way and as right three-way or more
+    // (the all-equity-realised pricing), so a G2 row must be readable through that split
+    const s = rangeSection(reals.map((x, i) => dec2(i, x * 0.95 + 0.1, x - 8, x)));
+    expect(s.validation[1].byPlayers!.map((r) => [r.key, r.check.n])).toEqual([
+      ["Hold'em, two-way", 90],
+      ["Hold'em, three or more", 90],
+      ['PLO, two-way', 0],
+      ['PLO, three or more', 0],
+    ]);
+    expect(s.validation[0].byPlayers).toBeUndefined();
+    expect(s.rollupG2ByPlayers!.map((r) => [r.key, r.n, r.clusters])).toEqual([
+      ['nlh table | preflop | call | three or more', 90, 90],
+      ['nlh table | preflop | call | two-way', 90, 90],
+    ]);
+    const md = renderRangeSection(s).join('\n');
+    expect(md).toContain('#### G2 validation gap by players in the pot when the Horse decided');
+    expect(md).toContain("| Hold'em, two-way | 90 |");
+    expect(md).not.toContain('| PLO, two-way |');
+    expect(md).toContain('### G2 roll-up by players in the pot');
+    expect(md).toContain('| nlh table / preflop / call / two-way | 90 | 90 |');
+    // the split rows carry no mark column: no flag is taken on them
+    const row = md.split('\n').find((l) => l.startsWith('| nlh table / preflop / call / two-way'))!;
+    expect(row.split('|').length).toBe(7);
+    // and the verdict is the groups' own (each alone), not this split's
+    expect(s.validation[1].verdict).toBe('PASS');
+  });
+
+  it('G2 IS TWO GROUPS: two-way that fails alone is not graded and no longer sinks three-or-more', () => {
+    // three or more tracks the truth; two-way (the even decisions) is 8 bb off
+    const ds = reals.map((x, i) => dec2(i, x * 0.95 + 0.1 + (i % 2 === 0 ? 8 : 0), null, x));
+    const s = rangeSection(ds);
+    const g2 = s.validation[1];
+    expect(g2.groups!.map((g) => [g.key, g.decisions, g.verdict])).toEqual([
+      ['two-way', 90, 'FAIL'],
+      ['three or more', 90, 'PASS'],
+    ]);
+    // as ONE group this day failed and all 180 decisions went ungraded
+    expect(g2.all.v2).toBe(false);
+    // now G2 is graded because one group passed alone, and its rows hold that group only
+    expect(g2.verdict).toBe('PASS');
+    expect(s.rollupG2.reduce((t, r) => t + r.n, 0)).toBe(90);
+    expect(s.overall.find((r) => r.key.startsWith('ALL G2 (preflop_r1)'))!.n).toBe(90);
+    const md = renderRangeSection(s).join('\n');
+    expect(md).toContain(
+      'Only **three or more** passed: the G2 rows below hold the three or more decisions only.'
+    );
+    expect(md).toContain(
+      '**G2 preflop_r1, two-way is NOT GRADED in this report (FAIL).** 90 of its'
+    );
+    expect(md).not.toContain('G2 preflop_r1, three or more is NOT GRADED');
+    expect(md).toContain('| G2 preflop_r1, two-way ALONE (decides) | 90 |');
+    expect(md).toContain('| G2 preflop_r1, three or more ALONE (decides) | 90 |');
+    expect(md).toMatch(
+      /\| G2 preflop_r1 \(chips-in cards, all, information\) \| 180 \|.*\*\*FAIL\*\* \|/
+    );
+    // the split table still shows both, for reading
+    expect(s.rollupG2ByPlayers!.map((r) => r.n)).toEqual([90, 90]);
+    // the mirror: only two-way passes
+    const t = rangeSection(
+      reals.map((x, i) => dec2(i, x * 0.95 + 0.1 + (i % 2 === 0 ? 0 : 8), null, x))
+    );
+    expect(t.validation[1].groups!.map((g) => g.verdict)).toEqual(['PASS', 'FAIL']);
+    expect(t.rollupG2.reduce((u, r) => u + r.n, 0)).toBe(90);
+  });
+
+  it('a whole-G2 pass is not enough: a group is never graded on the strength of the other', () => {
+    // 100 decisions, 50 in each group: the whole passes its own checks, each group is under the minimum n
+    const ds = reals.slice(0, 100).map((x, i) => dec2(i, x * 0.95 + 0.1, null, x));
+    const g2 = validateRangeGrade(ds)[1];
+    expect(g2.all).toMatchObject({ n: 100, v1: true, v2: true });
+    expect(g2.groups!.map((g) => g.verdict)).toEqual(['INCONCLUSIVE', 'INCONCLUSIVE']);
+    expect(g2.verdict).toBe('INCONCLUSIVE');
+    expect([...gradedG2Groups([g2])!]).toEqual([]);
+    const md = renderRangeSection(rangeSection(ds)).join('\n');
+    expect(md).toContain('**G2 preflop_r1, two-way is NOT GRADED in this report (INCONCLUSIVE).**');
+    expect(md).toMatch(
+      /\| G2 preflop_r1 \(chips-in cards, all, information\) \| 100 \|.*\*\*PASS\*\* \|/
+    );
+    // each group is judged with ITS OWN most frequent person excluded, under the declared thresholds
+    const both = validateRangeGrade(reals.map((x, i) => dec2(i, x * 0.95 + 0.1, null, x)))[1];
+    for (const g of both.groups!) {
+      expect(g.all.n).toBe(90);
+      expect(g.excludingTopPerson!.n).toBeLessThan(90);
+      expect(g.verdict).toBe('PASS');
+    }
+    expect(RANGE_GRADE.validation).toMatchObject({ minN: 60, seMultiple: 2, relTolerance: 0.25 });
+  });
+
+  it('without the chips-in truth G2 stays one group on the showdown sample, as before', () => {
+    const g2 = validateRangeGrade(reals.map((x, i) => dec2(i, x * 0.95 + 0.1, x)))[1];
+    expect(g2.groups).toBeUndefined();
+    expect(gradedG2Groups([g2])).toBeNull();
+    const s = rangeSection(reals.map((x, i) => dec2(i, x * 0.95 + 0.1, x)));
+    expect(s.rollupG2.reduce((t, r) => t + r.n, 0)).toBe(180);
+  });
+
+  it('too few unselected decisions is INCONCLUSIVE, never a pass borrowed from the showdown sample', () => {
+    const ds = reals.map((x, i) => dec2(i, x, x, i < 20 ? x : null));
+    const g2 = validateRangeGrade(ds)[1];
+    expect(g2.all.n).toBe(20);
+    expect(g2.verdict).toBe('INCONCLUSIVE');
+    expect(g2.showdownOnly!.verdict).toBe('PASS');
+  });
+
+  it('a report whose read did not select the stored cards is judged on the showdown, as before', () => {
+    const g2 = validateRangeGrade(reals.map((x, i) => dec2(i, x * 0.95 + 0.1, x)))[1];
+    expect(g2).toMatchObject({ truth: 'showdown', verdict: 'PASS' });
+    expect(g2.showdownOnly).toBeUndefined();
+  });
+
+  it('G1 is never judged on the chips-in truth, even if a decision carried one', () => {
+    const g1 = validateRangeGrade(
+      reals.map((x, i) => ({ ...dec2(i, x * 0.95 + 0.1, x, x - 8), family: 'postflop' as const }))
+    )[0];
+    expect(g1).toMatchObject({ truth: 'showdown', verdict: 'PASS' });
+    expect(g1.showdownOnly).toBeUndefined();
+  });
+
+  it('nothing of the stored cards leaves the report: aggregates only, in the markdown and the JSON', () => {
+    const report = buildReport({
+      command: 'test',
+      startMs: Date.parse('2026-11-30T19:00:00Z'),
+      endMs: Date.parse('2026-11-30T21:00:00Z'),
+      hands: [preflopHand()],
+      equity: insuranceEquity,
+      rangeGrade: true,
+      rangeDraws: DRAWS,
+    });
+    expect(report.range!.validation[1]).toMatchObject({ truth: 'chips_in' });
+    // both Horse decisions of the hand (the call, and the big blind's fold) are in the sample
+    expect(report.range!.validation[1].all.n).toBe(2);
+    const json = JSON.stringify(report);
+    const md = renderMarkdown(report, null, null);
+    for (const text of [json, md]) {
+      expect(text).not.toMatch(/chipsin_cards|allin_cards|realLossChipsInBb|realLossBb/);
+      expect(text).not.toMatch(/\b(Qs|Qc|Ah|Kd|7c|2d)\b/);
+      expect(text).not.toMatch(/\bh9\b/);
+    }
   });
 });
 

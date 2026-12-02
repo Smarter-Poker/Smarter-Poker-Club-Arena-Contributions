@@ -515,7 +515,7 @@ describe('Horses against people, before the house take', () => {
   it('reads vpip and saw_flop with the facts it already reads', () => {
     const sql = renderHandsSql('2026-11-28T11:00:00Z', '2026-11-28T11:15:00Z', 'a.b');
     expect(sql).toContain("'vpip', f.vpip, 'flop', f.saw_flop))");
-    expect(sql.match(/f\.hole_cards/g)).toHaveLength(2);
+    expect(sql.match(/f\.hole_cards/g)).toHaveLength(4);
   });
 
   it('pools exactly as one sample of hands, the person left out included on days that person did not play', () => {

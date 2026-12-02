@@ -581,7 +581,17 @@ describe('the window, the statements and the option set', () => {
     expect(sql).toContain(
       'where f.hand_id = h.id and p.is_horse is not true and f.invested > 0 and f.was_all_in is true'
     );
-    expect(sql.match(/f\.hole_cards/g)).toHaveLength(2); // the select and its not-null check, once
+    // each read of ca_hand_facts' cards is a select and its not-null check: the all-in read and
+    // (2026-12-01) the chips-in read that is G2's validation truth. No third read.
+    expect(sql.match(/f\.hole_cards/g)).toHaveLength(4);
+    expect(sql).toContain(
+      `where f.hand_id = h.id and p.is_horse is not true and f.invested > 0
+      and f.hole_cards is not null) as chipsin_cards`
+    );
+    expect(sql.match(/from ca_hand_facts f join profiles p on p\.id = f\.user_id/g)).toHaveLength(
+      2
+    );
+    expect(sql.match(/f\.invested > 0/g)).toHaveLength(2);
     const excluded = renderExcludedSql('2026-11-20T19:12:44Z', '2026-11-20T19:27:44Z');
     expect(excluded).toContain("h.game_variant not in ('nlh', 'plo4', 'plo5', 'plo6')");
     expect(excluded).toContain('h.has_human is true');
@@ -679,7 +689,9 @@ describe('the report', () => {
     );
     expect(md).not.toMatch(/\b(h1|t1)\b/);
     const json = JSON.stringify(report);
-    expect(json).not.toMatch(/"cards"|"shown"|"horse_cards"|"allin_cards"|"final_board"|"hand":/);
+    expect(json).not.toMatch(
+      /"cards"|"shown"|"horse_cards"|"allin_cards"|"chipsin_cards"|"final_board"|"hand":/
+    );
   });
 
   it('says what changed against the previous report', () => {
