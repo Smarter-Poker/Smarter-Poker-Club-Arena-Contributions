@@ -627,6 +627,69 @@ class PostCutoverBaselineDiffTest(unittest.TestCase):
             if top == "playerExperience" and len(path) > 1:
                 self.assertIn(path[1], pe_src, f"PlayerExperienceTelemetry.ts missing {path[1]}")
 
+    def test_warmup_mode_defers_reconnect_and_ws_disconnect_and_exposes_pe_thresholds(self):
+        pre = healthy_snapshot(
+            playerExperience={
+                "reconnectP95Ms": 400.0,
+                "firstHandAfterThawMs": 2500.0,
+                "wsDisconnectRatePct": 0.5,
+            }
+        )
+        post_storm = healthy_snapshot(
+            playerExperience={
+                "reconnectP95Ms": 6200.0,      # reconnect storm at :00-:03
+                "firstHandAfterThawMs": 2800.0,  # healthy
+                "wsDisconnectRatePct": 7.5,    # reconnect storm at :00-:03
+            }
+        )
+        # Steady-state flags both reconnectP95Ms and wsDisconnectRatePct.
+        steady = MOD.compare_snapshots(pre, post_storm)
+        self.assertEqual(steady["exitCode"], 2)
+        self.assertEqual(steady["verdict"], "warning")
+        self.assertTrue(any("playerExperience.reconnectP95Ms" in w for w in steady["warnings"]))
+        self.assertTrue(any("playerExperience.wsDisconnectRatePct" in w for w in steady["warnings"]))
+
+        # Warmup mode defers reconnectP95Ms & wsDisconnectRatePct -> healthy (exit 0).
+        warmup = MOD.compare_snapshots(pre, post_storm, warmup_mode=True)
+        self.assertEqual(warmup["exitCode"], 0)
+        self.assertEqual(warmup["verdict"], "healthy")
+        self.assertEqual(warmup["warnings"], [])
+        pe_by_name = {m["name"]: m for m in warmup["playerExperience"]}
+        self.assertEqual(pe_by_name["playerExperience.reconnectP95Ms"]["status"], "warmup_deferred")
+        self.assertEqual(pe_by_name["playerExperience.reconnectP95Ms"]["steadyStateStatus"], "regressed")
+        self.assertFalse(pe_by_name["playerExperience.reconnectP95Ms"]["regressed"])
+        self.assertEqual(pe_by_name["playerExperience.wsDisconnectRatePct"]["status"], "warmup_deferred")
+        self.assertEqual(pe_by_name["playerExperience.wsDisconnectRatePct"]["steadyStateStatus"], "regressed")
+        self.assertFalse(pe_by_name["playerExperience.wsDisconnectRatePct"]["regressed"])
+        self.assertEqual(pe_by_name["playerExperience.firstHandAfterThawMs"]["status"], "ok")
+
+        # Warmup mode MUST still enforce firstHandAfterThawMs strictly!
+        post_slow_thaw = healthy_snapshot(
+            playerExperience={
+                "reconnectP95Ms": 6200.0,
+                "firstHandAfterThawMs": 12500.0,
+                "wsDisconnectRatePct": 7.5,
+            }
+        )
+        warmup_slow_thaw = MOD.compare_snapshots(pre, post_slow_thaw, warmup_mode=True)
+        self.assertEqual(warmup_slow_thaw["exitCode"], 2)
+        self.assertEqual(warmup_slow_thaw["verdict"], "warning")
+        self.assertEqual(len(warmup_slow_thaw["warnings"]), 1)
+        self.assertIn("playerExperience.firstHandAfterThawMs", warmup_slow_thaw["warnings"][0])
+
+        # receipt["thresholds"] MUST expose playerExperience thresholds.
+        pe_thresholds = warmup["thresholds"].get("playerExperience")
+        self.assertIsInstance(pe_thresholds, dict)
+        self.assertEqual(pe_thresholds["reconnectP95Pct"], MOD.DEFAULT_RECONNECT_P95_PCT)
+        self.assertEqual(pe_thresholds["reconnectP95FloorMs"], MOD.DEFAULT_RECONNECT_P95_FLOOR_MS)
+        self.assertEqual(pe_thresholds["reconnectP95MaxMs"], MOD.DEFAULT_RECONNECT_P95_MAX_MS)
+        self.assertEqual(pe_thresholds["firstHandAfterThawPct"], MOD.DEFAULT_FIRST_HAND_AFTER_THAW_PCT)
+        self.assertEqual(pe_thresholds["firstHandAfterThawFloorMs"], MOD.DEFAULT_FIRST_HAND_AFTER_THAW_FLOOR_MS)
+        self.assertEqual(pe_thresholds["firstHandAfterThawMaxMs"], MOD.DEFAULT_FIRST_HAND_AFTER_THAW_MAX_MS)
+        self.assertEqual(pe_thresholds["wsDisconnectRatePct"], MOD.DEFAULT_WS_DISCONNECT_RATE_PCT)
+        self.assertEqual(pe_thresholds["wsDisconnectRateFloorPct"], MOD.DEFAULT_WS_DISCONNECT_RATE_FLOOR_PCT)
+        self.assertEqual(pe_thresholds["wsDisconnectRateMaxPct"], MOD.DEFAULT_WS_DISCONNECT_RATE_MAX_PCT)
+
 
 if __name__ == "__main__":
     unittest.main()

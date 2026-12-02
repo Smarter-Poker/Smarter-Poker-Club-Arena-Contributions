@@ -231,4 +231,80 @@ describe('scripts/ops/audit-host-inodes.sh', () => {
     expect(src).not.toMatch(/5\.161\.252\.33|5\.161\.236\.0/);
     expect(src).not.toMatch(/BatchMode\s*=\s*no|IdentitiesOnly\s*=\s*no/);
   });
+
+  it('fails closed (exit 3 with valid error JSON) when remote SSH stdout is non-JSON', () => {
+    mkdirSync(TMP_BASE, { recursive: true });
+    const dir = mkdtempSync(join(TMP_BASE, 'audit-inodes-ssh-'));
+    const binDir = join(dir, 'bin');
+    try {
+      mkdirSync(binDir, { recursive: true });
+      writeFileSync(
+        join(binDir, 'ssh'),
+        '#!/usr/bin/env bash\necho "Welcome to Ubuntu MOTD banner (not JSON)"\nexit 0\n',
+        'utf8'
+      );
+      chmodSync(join(binDir, 'ssh'), 0o755);
+      const res = spawnSync('bash', [SCRIPT, '--host', 'ca-engine'], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+        },
+      });
+      expect(res.status).toBe(3);
+      const parsed = JSON.parse(res.stdout);
+      expect(parsed.ok).toBe(false);
+      expect(parsed.exitCode).toBe(3);
+      expect(parsed.severity).toBe('error');
+      expect(parsed.error).toMatch(/valid JSON/i);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('accounts for non-shard subdirectories and loose files inside horse-decisions/', () => {
+    mkdirSync(TMP_BASE, { recursive: true });
+    const dir = mkdtempSync(join(TMP_BASE, 'audit-inodes-nonshard-'));
+    const binDir = join(dir, 'bin');
+    const dataDir = join(dir, 'club-arena-data');
+    try {
+      mkdirSync(binDir, { recursive: true });
+      const hdDir = join(dataDir, 'horse-decisions');
+      const liveDir = join(hdDir, 'live-unarchived');
+      mkdirSync(liveDir, { recursive: true });
+      for (let i = 0; i < 7; i++) {
+        writeFileSync(join(liveDir, `seg-${i}.json`), '{}', 'utf8');
+      }
+      for (let i = 0; i < 3; i++) {
+        writeFileSync(join(hdDir, `loose-${i}.tmp`), 'x', 'utf8');
+      }
+      writeFileSync(
+        join(binDir, 'df'),
+        '#!/usr/bin/env bash\necho "Filesystem Inodes IUsed IFree IUse% Mounted on"\necho "/dev/sda1 22000000 1000000 21000000 5% /"\n',
+        'utf8'
+      );
+      chmodSync(join(binDir, 'df'), 0o755);
+      const res = spawnSync('bash', [SCRIPT, '--local', '--data-dir', dataDir], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+        },
+      });
+      expect(res.status, res.stdout + res.stderr).toBe(0);
+      const parsed = JSON.parse(res.stdout);
+      const liveConsumer = parsed.topConsumers.find((c: { path: string }) =>
+        c.path.endsWith('horse-decisions/live-unarchived')
+      );
+      expect(liveConsumer).toBeDefined();
+      expect(liveConsumer.inodes).toBe(7);
+      const looseConsumer = parsed.topConsumers.find((c: { path: string }) =>
+        c.path.endsWith('horse-decisions')
+      );
+      expect(looseConsumer).toBeDefined();
+      expect(looseConsumer.inodes).toBe(3);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

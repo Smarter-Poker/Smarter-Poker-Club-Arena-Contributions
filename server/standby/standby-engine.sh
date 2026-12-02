@@ -73,13 +73,9 @@ owners_file() {
 # logs because /etc/docker/daemon.json was absent and supabase CLI inherits
 # daemon defaults). Enforces max-size=50m, max-file=3 at daemon level and
 # audits every standby container's effective HostConfig.LogConfig.
-check_standby_container_log_rotation() {
-  local names=() c info
-  for c in "${STANDBY_SUPABASE_CONTAINERS[@]}" "$CONTAINER"; do
-    names+=("$c")
-  done
-  local raw=''
-  for c in "${names[@]}"; do
+_check_standby_log_rotation_for_containers() {
+  local c info raw=''
+  for c in "$@"; do
     if info=$(docker inspect -f '{{.Name}}|{{.HostConfig.LogConfig.Type}}|{{index .HostConfig.LogConfig.Config "max-size"}}|{{index .HostConfig.LogConfig.Config "max-file"}}' "$c" 2>/dev/null); then
       raw="${raw}${info}"$'\n'
     fi
@@ -127,6 +123,63 @@ print(json.dumps({
 }))
 sys.exit(0 if ok else 1)
 PY_LOG_ROT
+}
+
+# Audits ONLY STANDBY_SUPABASE_CONTAINERS (never $CONTAINER) so a stopped legacy
+# engine container never triggers a needless `supabase stop --no-backup` wipe.
+check_standby_supabase_log_rotation() {
+  _check_standby_log_rotation_for_containers "${STANDBY_SUPABASE_CONTAINERS[@]}"
+}
+
+check_standby_container_log_rotation() {
+  _check_standby_log_rotation_for_containers "${STANDBY_SUPABASE_CONTAINERS[@]}" "$CONTAINER"
+}
+
+# After `supabase stop --no-backup && supabase start`, Docker may allocate a new
+# bridge subnet for $NETWORK (e.g. 172.18.0.0/16 -> 172.19.0.0/16). Refresh
+# standby-egress-lock and ensure the live subnet carries a DOCKER-USER REJECT
+# rule so subnet drift can never expose standby or break assert_isolated.
+ensure_standby_egress_lock_rule() {
+  local subnet='' require_egress="${STANDBY_REQUIRE_EGRESS_LOCK:-}"
+  if [ -z "$require_egress" ]; then
+    if [ "$(id -u)" -eq 0 ]; then require_egress=1; else require_egress=0; fi
+  fi
+  subnet=$(docker network inspect "$NETWORK" -f '{{(index .IPAM.Config 0).Subnet}}' 2>/dev/null | tr -d '[:space:]') || true
+  if [ -z "$subnet" ]; then
+    if [ "$require_egress" = 1 ]; then
+      log "egress-lock: unable to inspect subnet for $NETWORK"
+      return 1
+    fi
+    return 0
+  fi
+  if ! [[ "$subnet" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]]; then
+    log "egress-lock: invalid subnet '$subnet' for $NETWORK"
+    return 1
+  fi
+  if iptables -C DOCKER-USER -s "$subnet" -j REJECT 2>/dev/null; then
+    return 0
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl restart standby-egress-lock >/dev/null 2>&1 || true
+  fi
+  if iptables -C DOCKER-USER -s "$subnet" -j REJECT 2>/dev/null; then
+    log "egress-lock: standby-egress-lock refreshed DOCKER-USER REJECT rule for $subnet"
+    return 0
+  fi
+  log "egress-lock: live $NETWORK subnet $subnet missing DOCKER-USER REJECT rule; inserting egress-lock rules"
+  iptables -I DOCKER-USER 1 -s "$subnet" -j REJECT || {
+    log "egress-lock: failed to add DOCKER-USER REJECT rule for $subnet"
+    return 1
+  }
+  iptables -I DOCKER-USER 1 -s "$subnet" -d 192.168.0.0/16 -j RETURN 2>/dev/null || true
+  iptables -I DOCKER-USER 1 -s "$subnet" -d 172.16.0.0/12 -j RETURN 2>/dev/null || true
+  iptables -I DOCKER-USER 1 -s "$subnet" -d 10.0.0.0/8 -j RETURN 2>/dev/null || true
+  iptables -I DOCKER-USER 1 -s "$subnet" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN 2>/dev/null || true
+  if ! iptables -C DOCKER-USER -s "$subnet" -j REJECT 2>/dev/null; then
+    log "egress-lock: DOCKER-USER REJECT rule for $subnet still absent after insert"
+    return 1
+  fi
+  log "egress-lock: verified DOCKER-USER REJECT rule for $subnet"
 }
 
 cmd_configure_log_rotation() {
@@ -179,11 +232,12 @@ PY_WRITE_DAEMON
   fi
   if [ "$recreate_supabase" -eq 1 ]; then
     local audit=''
-    if ! audit=$(check_standby_container_log_rotation); then
+    if ! audit=$(check_standby_supabase_log_rotation); then
       log "log-rotation: recreating standby Supabase containers in $DB_DIR to inherit bounded log-opts"
       stop_for_restore || return 1
       (cd "$DB_DIR" && supabase stop --no-backup && supabase start) || return 1
       wait_db_ready 60 || return 1
+      ensure_standby_egress_lock_rule || return 1
       ensure_standby_db_lock_capacity || return 1
     fi
   fi
@@ -197,8 +251,16 @@ STANDBY_DB_MIN_MAX_LOCKS=${STANDBY_DB_MIN_MAX_LOCKS:-4096}
 # statements in one transaction; run 46821141220). Codify >=4096 automatically.
 ensure_standby_db_lock_capacity() {
   local min_locks="$STANDBY_DB_MIN_MAX_LOCKS" cur='' after=''
+  local require_lock_cap="${STANDBY_REQUIRE_LOCK_CAPACITY:-}"
+  if [ -z "$require_lock_cap" ]; then
+    if [ "$(id -u)" -eq 0 ]; then require_lock_cap=1; else require_lock_cap=0; fi
+  fi
   cur=$(docker exec "$DB_CONTAINER" psql -U supabase_admin -d postgres -Atc 'SHOW max_locks_per_transaction;' 2>/dev/null | tr -d '[:space:]') || true
   if ! [[ "$cur" =~ ^[0-9]+$ ]]; then
+    if [ "$require_lock_cap" = 1 ]; then
+      log "db-tune: unable to read max_locks_per_transaction (got '${cur:-empty}')"
+      return 1
+    fi
     return 0
   fi
   if [ "$cur" -ge "$min_locks" ]; then
@@ -208,6 +270,9 @@ ensure_standby_db_lock_capacity() {
   docker exec "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -qc "ALTER SYSTEM SET max_locks_per_transaction = $min_locks;" >/dev/null || return 1
   docker restart "$DB_CONTAINER" >/dev/null || return 1
   wait_db_ready 60 || return 1
+  if declare -F restart_db_dependents >/dev/null 2>&1; then
+    restart_db_dependents || { log "db-tune: failed to restart database dependents after $DB_CONTAINER restart"; return 1; }
+  fi
   after=$(docker exec "$DB_CONTAINER" psql -U supabase_admin -d postgres -Atc 'SHOW max_locks_per_transaction;' 2>/dev/null | tr -d '[:space:]') || true
   if ! [[ "$after" =~ ^[0-9]+$ ]] || [ "$after" -lt "$min_locks" ]; then
     log "db-tune: max_locks_per_transaction remained '${after:-unknown}' (< $min_locks) after restart"
@@ -314,7 +379,7 @@ log_restore_missing_role() {
 cmd_restore() {
   local dump="$1"; [ -s "$dump" ] || die "missing dump $dump"
   if [ "$(id -u)" -eq 0 ] || [ "${STANDBY_AUTO_CONFIGURE_LOG_ROTATION:-0}" = 1 ]; then
-    if ! check_standby_container_log_rotation >/dev/null 2>&1; then
+    if ! check_standby_supabase_log_rotation >/dev/null 2>&1; then
       log "restore: unbounded Docker container logs detected; codifying log rotation ($STANDBY_LOG_MAX_SIZE x $STANDBY_LOG_MAX_FILE)"
       cmd_configure_log_rotation --recreate-supabase >/dev/null \
         || log "restore: warning: cmd_configure_log_rotation failed; continuing restore fail-open"
@@ -923,7 +988,6 @@ _cmd_restore_snapshot() {
     return $?
   fi
   stop_for_restore || return 1
-  ensure_standby_db_lock_capacity || return 1
   rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json" "$STATE_DIR/.restored-from-snapshot" || return 1
   _DB_CONTAINER_BOUNCED=1
   if ! docker stop -t 60 "$DB_CONTAINER" >/dev/null 2>&1 \
@@ -960,6 +1024,7 @@ _cmd_restore_snapshot() {
     return $?
   fi
   rm -rf -- "$old_pgdata" 2>/dev/null || true
+  ensure_standby_db_lock_capacity || return 1
   docker restart supabase_rest_standby >/dev/null 2>&1 || true
   # Stage the current dump and deferred NOT VALID check list inside the DB
   # container so cmd_seed always applies fresh constraints against this dump.
@@ -1016,22 +1081,35 @@ PY_SNAP_DONE
 # == $sha, tags as $IMAGE_REPO:$sha for cmd_build reuse, and fails open (return 0)
 # on any error so local docker build always remains available.
 cmd_pull_prestaged() {
-  local sha="${1:-}" ref="${2:-}"
+  local sha="${1:-}" ref="${2:-}" token=''
+  # Drain non-TTY stdin up front (capturing only line 1 in a local variable and
+  # discarding any trailing bytes) so early returns on invalid sha/ref or an
+  # already-cached image never close a piped writer unread and trigger SIGPIPE
+  # (exit 141) under set -o pipefail.
+  if [ ! -t 0 ]; then
+    IFS= read -r token || true
+    cat >/dev/null 2>&1 || true
+  fi
   if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+    unset token
     log "pull-prestaged: invalid sha ($sha); failing open"
     return 0
   fi
   if [[ ! "$ref" =~ ^ghcr\.io/[a-zA-Z0-9._/-]+@sha256:[0-9a-f]{64}$ ]] || [[ "$ref" == *".."* ]]; then
+    unset token
     log "pull-prestaged: invalid ref format ($ref); failing open"
     return 0
   fi
   if docker image inspect "$IMAGE_REPO:$sha" >/dev/null 2>&1; then
+    unset token
     log "pull-prestaged: $IMAGE_REPO:$sha already present locally"
     return 0
   fi
-  local token=''
-  IFS= read -r token || true
+  if [ -t 0 ]; then
+    IFS= read -r token || true
+  fi
   if [ -z "$token" ]; then
+    unset token
     log "pull-prestaged: empty token on stdin; failing open"
     return 0
   fi
@@ -1061,6 +1139,7 @@ cmd_pull_prestaged() {
     fi
     log "pull-prestaged: cached $ref as $IMAGE_REPO:$sha (revision=$sha)"
   ) || true
+  unset token
   return 0
 }
 
@@ -1941,6 +2020,9 @@ BACKUP_DISK_KEEP_IMAGES=${BACKUP_DISK_KEEP_IMAGES:-4}
 BACKUP_DISK_MIN_FREE_GIB=${BACKUP_DISK_MIN_FREE_GIB:-12}
 BACKUP_QUALIFICATIONS_KEEP_COUNT=${BACKUP_QUALIFICATIONS_KEEP_COUNT:-20}
 BACKUP_QUALIFICATIONS_KEEP_HOURS=${BACKUP_QUALIFICATIONS_KEEP_HOURS:-48}
+BACKUP_CERTIFY_LOG_KEEP_DAYS=${BACKUP_CERTIFY_LOG_KEEP_DAYS:-3}
+BACKUP_CERTIFY_LOG_KEEP_COUNT=${BACKUP_CERTIFY_LOG_KEEP_COUNT:-30}
+BACKUP_STANDBY_LOG_MAX_BYTES=${BACKUP_STANDBY_LOG_MAX_BYTES:-52428800}
 BACKUP_BUILDER_KEEP_STORAGE=${BACKUP_BUILDER_KEEP_STORAGE:-6GB}
 BACKUP_CLOCK_SKEW_WARN_MS=${BACKUP_CLOCK_SKEW_WARN_MS:-250}
 
@@ -2019,6 +2101,67 @@ for idx, (mtime, full) in enumerate(dirs):
     if mtime < cutoff or idx >= max_count:
         shutil.rmtree(full, ignore_errors=True)
 PY_PRUNE_QUAL
+}
+
+# Prune certify-*.log older than BACKUP_CERTIFY_LOG_KEEP_DAYS (default 3) while
+# always keeping the newest BACKUP_CERTIFY_LOG_KEEP_COUNT (default 30) files,
+# and cap standby.log tail when it exceeds BACKUP_STANDBY_LOG_MAX_BYTES (50 MiB).
+prune_backup_logs() {
+  [ -d "$LOG_DIR" ] || return 0
+  local keep_days="$BACKUP_CERTIFY_LOG_KEEP_DAYS" keep_count="$BACKUP_CERTIFY_LOG_KEEP_COUNT" max_bytes="$BACKUP_STANDBY_LOG_MAX_BYTES"
+  [[ "$keep_days" =~ ^[1-9][0-9]*$ ]] || keep_days=3
+  [[ "$keep_count" =~ ^[1-9][0-9]*$ ]] || keep_count=30
+  [[ "$max_bytes" =~ ^[1-9][0-9]*$ ]] || max_bytes=52428800
+  python3 -B - "$LOG_DIR" "$keep_days" "$keep_count" "$max_bytes" <<'PY_PRUNE_LOGS' 2>/dev/null || true
+import os, sys, time
+log_dir = sys.argv[1]
+keep_days = int(sys.argv[2])
+keep_count = int(sys.argv[3])
+max_bytes = int(sys.argv[4])
+cutoff = time.time() - keep_days * 86400
+
+certify_logs = []
+try:
+    with os.scandir(log_dir) as it:
+        for entry in it:
+            if not (entry.name.startswith('certify-') and entry.name.endswith('.log')):
+                continue
+            try:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            certify_logs.append((st.st_mtime, entry.name, entry.path))
+except OSError:
+    sys.exit(0)
+
+certify_logs.sort(key=lambda item: (item[0], item[1]), reverse=True)
+for idx, (mtime, _name, path) in enumerate(certify_logs):
+    if idx >= keep_count and mtime < cutoff:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+standby_log = os.path.join(log_dir, 'standby.log')
+try:
+    st = os.lstat(standby_log)
+    if os.path.isfile(standby_log) and not os.path.islink(standby_log) and st.st_size > max_bytes:
+        keep_bytes = max(1, max_bytes // 2)
+        with open(standby_log, 'rb') as fh:
+            fh.seek(-keep_bytes, os.SEEK_END)
+            tail = fh.read()
+        nl = tail.find(b'\n')
+        if nl != -1 and nl + 1 < len(tail):
+            tail = tail[nl + 1:]
+        tmp = f'{standby_log}.rotate.{os.getpid()}'
+        with open(tmp, 'wb') as out:
+            out.write(tail)
+        os.replace(tmp, standby_log)
+except OSError:
+    pass
+PY_PRUNE_LOGS
 }
 
 reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback sha (may be empty)
@@ -2138,6 +2281,7 @@ reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback s
   find "$STATE_DIR" -maxdepth 1 -type d -name 'player-proof.*' -mmin +120 -exec rm -rf -- {} + 2>/dev/null || true
   find /tmp -maxdepth 1 -type d -name 'standby-ctx.*' -mmin +120 -exec rm -rf -- {} + 2>/dev/null || true
   [ -d "$LOG_DIR" ] && find "$LOG_DIR" -maxdepth 1 -type f -name 'build-*.log' -mtime +7 -delete 2>/dev/null || true
+  prune_backup_logs
   local fallback_note='' cap_note=''
   [ -z "$kept_fallback" ] || fallback_note="; kept fallback $kept_fallback"
   [ "$removed_by_count" -eq 0 ] || cap_note="; removed $removed_by_count over ${keep_images}-image cap"

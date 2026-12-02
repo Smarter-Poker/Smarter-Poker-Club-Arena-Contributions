@@ -49,6 +49,8 @@ WARMUP_DEFERRED_METRICS = frozenset({
     "eventLoopDelay.p99Ms",
     "liveHorseDecision.lastComputeMs",
     "dealRate.handsPerTable",
+    "playerExperience.reconnectP95Ms",
+    "playerExperience.wsDisconnectRatePct",
 })
 CONSUMED_HEALTH_METRIC_PATHS = (
     ("liveness",),
@@ -797,6 +799,14 @@ def compare_snapshots(
                 reg["note"] = (
                     f"warmup_deferred (advisory at :03; steady-state check at :15; observed: {reg['note']})"
                 )
+        for pe in player_experience:
+            if pe["name"] in WARMUP_DEFERRED_METRICS:
+                pe["steadyStateStatus"] = pe["status"]
+                pe["status"] = "warmup_deferred"
+                pe["regressed"] = False
+                pe["note"] = (
+                    f"warmup_deferred (advisory at :03; steady-state check at :15; observed: {pe['note']})"
+                )
 
     warnings = [f"{r['name']}: {r['note']}" for r in regressions if r["regressed"]] + [
         f"{pe['name']}: {pe['note']}" for pe in player_experience if pe["regressed"]
@@ -830,6 +840,17 @@ def compare_snapshots(
             "dealRateDropPct": deal_rate_drop_pct,
             "minTablesForDealRate": min_tables_for_deal_rate,
             "maxParkTimeoutDelta": max_park_timeout_delta,
+            "playerExperience": {
+                "reconnectP95Pct": DEFAULT_RECONNECT_P95_PCT,
+                "reconnectP95FloorMs": DEFAULT_RECONNECT_P95_FLOOR_MS,
+                "reconnectP95MaxMs": DEFAULT_RECONNECT_P95_MAX_MS,
+                "firstHandAfterThawPct": DEFAULT_FIRST_HAND_AFTER_THAW_PCT,
+                "firstHandAfterThawFloorMs": DEFAULT_FIRST_HAND_AFTER_THAW_FLOOR_MS,
+                "firstHandAfterThawMaxMs": DEFAULT_FIRST_HAND_AFTER_THAW_MAX_MS,
+                "wsDisconnectRatePct": DEFAULT_WS_DISCONNECT_RATE_PCT,
+                "wsDisconnectRateFloorPct": DEFAULT_WS_DISCONNECT_RATE_FLOOR_PCT,
+                "wsDisconnectRateMaxPct": DEFAULT_WS_DISCONNECT_RATE_MAX_PCT,
+            },
         },
         "hardSloChecks": hard_checks,
         "regressions": regressions,
@@ -879,9 +900,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--warmup-mode",
         action="store_true",
         help=(
-            "Immediate :03 post-swap warmup mode: enforce all 6 hard SLOs and memory.rssMb strictly, "
-            "and mark eventLoopDelay.p99Ms, liveHorseDecision.lastComputeMs, and dealRate.handsPerTable "
-            "as warmup_deferred (advisory only)."
+            "Immediate :03 post-swap warmup mode: enforce all 6 hard SLOs, memory.rssMb, and "
+            "playerExperience.firstHandAfterThawMs strictly, and mark eventLoopDelay.p99Ms, "
+            "liveHorseDecision.lastComputeMs, dealRate.handsPerTable, playerExperience.reconnectP95Ms, "
+            "and playerExperience.wsDisconnectRatePct as warmup_deferred (advisory only)."
         ),
     )
     return parser

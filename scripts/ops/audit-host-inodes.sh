@@ -346,9 +346,14 @@ if os.path.isdir(data_dir):
                 sub_names = sorted(os.listdir(entry.path), key=shard_sort_key)
             except OSError:
                 sub_names = []
+            loose_files = 0
+            loose_capped = False
             for sub in sub_names:
                 sub_path = os.path.join(entry.path, sub)
                 if not os.path.isdir(sub_path) or os.path.islink(sub_path):
+                    loose_files += 1
+                    if loose_files >= MAX_SCANDIR_ENTRIES:
+                        loose_capped = True
                     continue
                 if sub == "archive" or re.match(r"^archive-shard-[1-9][0-9]*$", sub):
                     meta = read_sqlite_shard(sub_path)
@@ -380,6 +385,21 @@ if os.path.isdir(data_dir):
                             "source": "bounded_scandir",
                             "capped": capped,
                         })
+                else:
+                    cnt, capped = bounded_count_entries(sub_path)
+                    consumers.append({
+                        "path": sub_path,
+                        "inodes": cnt,
+                        "source": "bounded_scandir",
+                        "capped": capped,
+                    })
+            if loose_files > 0:
+                consumers.append({
+                    "path": entry.path,
+                    "inodes": loose_files,
+                    "source": "bounded_scandir",
+                    "capped": loose_capped,
+                })
         else:
             cnt, capped = bounded_count_entries(entry.path)
             consumers.append({
@@ -464,6 +484,11 @@ set -e
 
 if [[ -z "$REMOTE_OUT" || "$REMOTE_RC" -eq 255 ]]; then
   emit_error_json 3 "remote" "$HOST_ALIAS" "SSH connection failed or refused (fail-closed, not retried; rc=${REMOTE_RC})"
+  exit 3
+fi
+
+if ! python3 -B -c 'import json, sys; obj = json.loads(sys.stdin.read()); assert isinstance(obj, dict)' <<< "$REMOTE_OUT" 2>/dev/null; then
+  emit_error_json 3 "remote" "$HOST_ALIAS" "remote SSH output was not valid JSON (fail-closed; rc=${REMOTE_RC})"
   exit 3
 fi
 

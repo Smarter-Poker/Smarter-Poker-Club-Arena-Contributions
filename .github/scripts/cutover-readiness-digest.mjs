@@ -117,6 +117,12 @@ const MAX_WORKFLOW_RUN_PAGES = 5;
 const WORKFLOW_RUN_PER_PAGE = 100;
 const MAX_POSTURE_LATEST_PROBES = 4;
 const MAX_POSTURE_OLDER_PROBES = 6;
+const ENGINE_RELEASE_RUN_NAME_RE = /^Engine Release /;
+
+function isEngineReleaseRun(run) {
+  const title = String(run?.display_title || run?.name || '');
+  return ENGINE_RELEASE_RUN_NAME_RE.test(title);
+}
 
 export function computePercentile(values, pct) {
   const nums = (values || [])
@@ -303,6 +309,7 @@ export async function buildWeeklyCutoverScorecard({
         (r) =>
           inWindow(r) &&
           r.event === 'repository_dispatch' &&
+          isEngineReleaseRun(r) &&
           r.conclusion !== 'skipped' &&
           r.conclusion !== 'neutral'
       );

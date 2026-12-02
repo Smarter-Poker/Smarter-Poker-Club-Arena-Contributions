@@ -61,6 +61,17 @@ DOCKERIGNORE_EXCLUDES = (
 # never reads /scripts, /supabase, or /tests; Dockerfile-scoped ignore shrinks
 # its BuildKit transfer context to ~80 MB while Qualification.pg uses .dockerignore.
 NODE_DOCKERIGNORE_EXTRA_EXCLUDES = ('/scripts', '/supabase', '/tests')
+# Exact archive paths extracted into scratch/source; intentionally omits
+# .dockerignore'd top-level client/doc/workflow trees (src, docs, .github).
+ARCHIVE_PATHS = (
+    'server',
+    'scripts',
+    'supabase',
+    'tests',
+    'package.json',
+    'package-lock.json',
+    'tsconfig.json',
+)
 
 
 def _handle_sigterm(signum, _frame):
@@ -468,8 +479,7 @@ def main():
         report['restoredFunctionBefore'] = readback()
         archive = scratch / 'source.tar'
         run(['git', '-C', str(repo), 'archive', '--format=tar', '-o', str(archive),
-             args.sha, 'server', 'src', 'scripts', 'supabase', 'tests', 'docs', '.github',
-             'package.json', 'package-lock.json', 'tsconfig.json'])
+             args.sha, *ARCHIVE_PATHS])
         run(['tar', '-xf', str(archive), '-C', str(source)])
         report['archiveSha256'] = sha256_file(archive)
         report['migrationSha256'] = hashlib.sha256((source / MIGRATION).read_bytes()).hexdigest()
@@ -648,18 +658,24 @@ def main():
     except BaseException as error:
         report['failure'] = f'terminated ({error})' if isinstance(error, SystemExit) else str(error)
     finally:
-        signal.signal(signal.SIGTERM, prev_sigterm)
-        # docker client timeout or SIGTERM yield does not stop containers.
-        # Remove only this invocation's disposable names before scratch cleanup.
-        for container in containers:
-            subprocess.run(['docker', 'rm', '-f', container], capture_output=True)
-        for tag in tags:
-            subprocess.run(['docker', 'image', 'rm', tag], capture_output=True)
-        shutil.rmtree(scratch, ignore_errors=True)
-        report['endedAt'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        report['commands'] = COMMANDS
-        (output / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
-        print(json.dumps({'report': str(output / 'result.json'), **report}))
+        # Keep SIGTERM ignored until disposable containers, images, scratch dir,
+        # and result.json cleanup all complete so a follow-up SIGTERM cannot
+        # interrupt cleanup and leak resources on ca-backup.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        try:
+            # docker client timeout or SIGTERM yield does not stop containers.
+            # Remove only this invocation's disposable names before scratch cleanup.
+            for container in containers:
+                subprocess.run(['docker', 'rm', '-f', container], capture_output=True)
+            for tag in tags:
+                subprocess.run(['docker', 'image', 'rm', tag], capture_output=True)
+            shutil.rmtree(scratch, ignore_errors=True)
+            report['endedAt'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            report['commands'] = COMMANDS
+            (output / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
+            print(json.dumps({'report': str(output / 'result.json'), **report}))
+        finally:
+            signal.signal(signal.SIGTERM, prev_sigterm)
     return 0 if report['passed'] else 1
 
 

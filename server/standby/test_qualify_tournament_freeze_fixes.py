@@ -564,6 +564,30 @@ class QualificationBuildCachingAndParallelProbes(unittest.TestCase):
             with qualification.ACTIVE_PROCS_LOCK:
                 self.assertEqual(len(qualification.ACTIVE_PROCS), 0, 'ACTIVE_PROCS leaked after cancellation')
 
+    def test_sigterm_ignored_during_finally_cleanup_and_archive_omits_dockerignored_dirs(self):
+        src = Path(__file__).with_name('qualify-tournament-freeze-fixes.py').read_text()
+        main_src = src[src.index('def main():'):]
+        finally_idx = main_src.index('\n    finally:\n')
+        finally_block = main_src[finally_idx:]
+        ign_idx = finally_block.index('signal.signal(signal.SIGTERM, signal.SIG_IGN)')
+        rm_idx = finally_block.index("subprocess.run(['docker', 'rm', '-f', container]")
+        img_idx = finally_block.index("subprocess.run(['docker', 'image', 'rm', tag]")
+        rmtree_idx = finally_block.index('shutil.rmtree(scratch, ignore_errors=True)')
+        restore_idx = finally_block.index('signal.signal(signal.SIGTERM, prev_sigterm)')
+        self.assertLess(ign_idx, rm_idx)
+        self.assertLess(rm_idx, restore_idx)
+        self.assertLess(img_idx, restore_idx)
+        self.assertLess(rmtree_idx, restore_idx)
+
+        self.assertTrue(
+            hasattr(qualification, 'ARCHIVE_PATHS'),
+            'qualify-tournament-freeze-fixes.py must declare ARCHIVE_PATHS without dockerignored trees',
+        )
+        for omitted in ('src', 'docs', '.github'):
+            self.assertNotIn(omitted, qualification.ARCHIVE_PATHS)
+        for required in ('server', 'scripts', 'supabase', 'tests', 'package.json', 'package-lock.json', 'tsconfig.json'):
+            self.assertIn(required, qualification.ARCHIVE_PATHS)
+
 
 if __name__ == '__main__':
     unittest.main()

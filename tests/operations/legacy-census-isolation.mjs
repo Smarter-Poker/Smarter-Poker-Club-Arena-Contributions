@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   fstatSync,
+  linkSync,
   openSync,
   readFileSync,
   renameSync,
@@ -17,6 +18,7 @@ export const LEGACY_CENSUS_CPU_SHARES = 2048;
 export const LEGACY_CENSUS_LOCK_NAME = 'legacy-census-docker.lock';
 export const LEGACY_CENSUS_RETRY_PAUSE_MS = 1500;
 export const LEGACY_CENSUS_DEFAULT_MAX_WAIT_MS = 210_000;
+export const LEGACY_CENSUS_CORRUPT_GRACE_MS = 2_000;
 
 const TRANSIENT_LOADED_DEADLINE_RE =
   /native census deadline exhausted|unchanged census work allowance exceeded/i;
@@ -91,6 +93,7 @@ export function withLegacyCensusLock(
     maxWaitMs = LEGACY_CENSUS_DEFAULT_MAX_WAIT_MS,
     pollMs = 250,
     staleMs = 240_000,
+    corruptGraceMs = LEGACY_CENSUS_CORRUPT_GRACE_MS,
     now = () => Date.now(),
     wait = pause,
     isPidAlive = defaultIsPidAlive,
@@ -102,11 +105,14 @@ export function withLegacyCensusLock(
   let acquired = false;
   let ownIno = null;
   let ownDev = null;
+  let createAttempt = 0;
   let reclaimAttempt = 0;
 
   while (!acquired) {
+    createAttempt += 1;
+    const tmpPath = `${lockPath}.tmp.${process.pid}.${safeWitness}.${createAttempt}`;
     try {
-      const fd = openSync(lockPath, 'wx', 0o600);
+      const fd = openSync(tmpPath, 'wx', 0o600);
       try {
         writeSync(
           fd,
@@ -120,17 +126,28 @@ export function withLegacyCensusLock(
       } finally {
         closeSync(fd);
       }
-      acquired = true;
+      try {
+        linkSync(tmpPath, lockPath);
+        acquired = true;
+      } finally {
+        try {
+          unlinkSync(tmpPath);
+        } catch (unlinkErr) {
+          if (unlinkErr?.code !== 'ENOENT') throw unlinkErr;
+        }
+      }
     } catch (err) {
       if (err?.code !== 'EEXIST') throw err;
       let stale = false;
       let staleIno = null;
       let staleDev = null;
       let staleWitness = null;
+      let staleMtimeMs = null;
       try {
         const st = statSync(lockPath);
         staleIno = st.ino;
         staleDev = st.dev;
+        staleMtimeMs = st.mtimeMs;
         const raw = JSON.parse(readFileSync(lockPath, 'utf8'));
         staleWitness = typeof raw?.witness === 'string' ? raw.witness : null;
         const ageMs = now() - Number(raw?.createdAtMs ?? 0);
@@ -138,8 +155,11 @@ export function withLegacyCensusLock(
         if (!ownerAlive || ageMs > staleMs) stale = true;
       } catch (readErr) {
         if (readErr?.code === 'ENOENT') continue;
-        // Corrupt lockfile — try reclaiming atomically once.
-        stale = true;
+        // Unreadable/corrupt lockfile: require fresh-mtime grace (>= corruptGraceMs)
+        // before reclaiming so concurrent waiters can never steal a live lockfile.
+        if (staleMtimeMs !== null && now() - staleMtimeMs >= corruptGraceMs) {
+          stale = true;
+        }
       }
       if (stale) {
         if (typeof beforeReclaim === 'function') beforeReclaim();

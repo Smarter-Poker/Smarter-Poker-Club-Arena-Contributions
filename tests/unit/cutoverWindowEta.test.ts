@@ -160,6 +160,16 @@ describe('cutover-window-eta advisory calculation', () => {
         encoding: 'utf8',
       });
       expect(invalidOut).toContain('advisory');
+
+      // With --json, invalid --now input emits structured JSON with { error: ... } and still exits 0!
+      const invalidJsonOut = execFileSync(
+        process.execPath,
+        [SCRIPT, '--json', '--now', 'not-a-date'],
+        { encoding: 'utf8' }
+      );
+      const invalidParsed = JSON.parse(invalidJsonOut);
+      expect(typeof invalidParsed.error).toBe('string');
+      expect(invalidParsed.error.length).toBeGreaterThan(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

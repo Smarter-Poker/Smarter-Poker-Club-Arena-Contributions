@@ -2856,6 +2856,36 @@ describe('ephemeral stdin-auth cmd_pull_prestaged in standby-engine.sh', () => {
       expect(result.stdout).toContain('failing open');
     }
   );
+
+  it('drains piped stdin under set -o pipefail on early returns (invalid-sha and already-present) without SIGPIPE 141', () => {
+    const validSha = 'a'.repeat(40);
+    const validRef = `ghcr.io/smarter-software-piq/club-arena-engine@sha256:${'b'.repeat(64)}`;
+    const result = standbyShell(`
+      set -o pipefail
+      log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+      docker() {
+        if [ "$1" = image ] && [ "$2" = inspect ]; then
+          return 0
+        fi
+        return 1
+      }
+      # Generate >128 KiB (> Linux 64 KiB pipe buffer) so an unread close deterministically
+      # triggers SIGPIPE (141) under set -o pipefail!
+      big_pipe() {
+        python3 -B -c 'import sys; sys.stdout.write("ghs_token\\n" + ("x" * 200000) + "\\n")'
+      }
+      rc_invalid=0
+      big_pipe | cmd_pull_prestaged "not-a-sha" "${validRef}" || rc_invalid=$?
+      echo "RC_INVALID=$rc_invalid"
+
+      rc_present=0
+      big_pipe | cmd_pull_prestaged "${validSha}" "${validRef}" || rc_present=$?
+      echo "RC_PRESENT=$rc_present"
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('RC_INVALID=0');
+    expect(result.stdout).toContain('RC_PRESENT=0');
+  });
 });
 
 describe('Docker log rotation codified for all standby Supabase and engine containers', () => {
@@ -3068,5 +3098,224 @@ describe('Docker log rotation codified for all standby Supabase and engine conta
     const secondOps = result.stdout.split('\n').find((l) => l.startsWith('SECOND_OPS=')) ?? '';
     expect(secondOps).toBe('SECOND_OPS=');
     expect(result.stdout).toContain('STUCK_RC=1');
+  });
+
+  it('ensure_standby_db_lock_capacity restarts DB dependents after Postgres bounce, fails closed on non-numeric output when STANDBY_REQUIRE_LOCK_CAPACITY=1, and runs AFTER PGDATA swap in _cmd_restore_snapshot', () => {
+    // 1) Static ordering check inside _cmd_restore_snapshot:
+    //    ensure_standby_db_lock_capacity MUST run AFTER docker start + wait_db_ready on swapped PGDATA,
+    //    not before docker stop/swap.
+    const script = readFileSync(root(STANDBY), 'utf8');
+    const fnStart = script.indexOf('_cmd_restore_snapshot() {');
+    const fnEnd = script.indexOf('\n}\n', fnStart);
+    expect(fnStart).toBeGreaterThan(-1);
+    expect(fnEnd).toBeGreaterThan(fnStart);
+    const fnBody = script.slice(fnStart, fnEnd);
+    const dbStartIdx = fnBody.indexOf('docker start "$DB_CONTAINER"');
+    const waitReadyIdx = fnBody.indexOf('wait_db_ready 60', dbStartIdx);
+    const lockCapIdx = fnBody.indexOf('ensure_standby_db_lock_capacity');
+    expect(dbStartIdx).toBeGreaterThan(-1);
+    expect(waitReadyIdx).toBeGreaterThan(dbStartIdx);
+    expect(lockCapIdx).toBeGreaterThan(waitReadyIdx);
+
+    // 2) Behavioral check: restarting DB container in ensure_standby_db_lock_capacity restarts
+    //    supabase_auth_standby & siblings via restart_db_dependents, and non-numeric/empty SHOW
+    //    output fails closed when STANDBY_REQUIRE_LOCK_CAPACITY=1.
+    const result = standbyShell(`
+      log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+      wait_db_ready() { echo "WAIT_DB_READY:$1" >> "$STATE_DIR/ops"; return 0; }
+      echo 64 > "$STATE_DIR/locks"
+      docker() {
+        case "$1" in
+          exec)
+            if [[ "$*" == *"SHOW max_locks_per_transaction"* ]]; then
+              cat "$STATE_DIR/locks"
+              return 0
+            fi
+            if [[ "$*" == *"ALTER SYSTEM SET max_locks_per_transaction = 4096"* ]]; then
+              echo "ALTER_SYSTEM" >> "$STATE_DIR/ops"
+              echo 4096 > "$STATE_DIR/pending"
+              return 0
+            fi
+            return 0
+            ;;
+          restart)
+            echo "RESTART:$2" >> "$STATE_DIR/ops"
+            if [ "$2" = "$DB_CONTAINER" ] && [ -f "$STATE_DIR/pending" ]; then
+              cat "$STATE_DIR/pending" > "$STATE_DIR/locks"
+            fi
+            return 0
+            ;;
+          ps)
+            printf '%s\\n' supabase_db_standby supabase_auth_standby supabase_rest_standby club-arena-engine-standby
+            return 0
+            ;;
+        esac
+        return 0
+      }
+      ensure_standby_db_lock_capacity
+      echo "TUNE_RC=$?"
+      echo "TUNE_OPS=$(tr '\\n' ',' < "$STATE_DIR/ops")"
+
+      # Empty/non-numeric output with STANDBY_REQUIRE_LOCK_CAPACITY=1 MUST fail closed (rc=1)
+      printf '' > "$STATE_DIR/locks"
+      rc_empty=0
+      STANDBY_REQUIRE_LOCK_CAPACITY=1 ensure_standby_db_lock_capacity || rc_empty=$?
+      echo "EMPTY_REQ_RC=$rc_empty"
+
+      printf 'ERROR: connection refused\\n' > "$STATE_DIR/locks"
+      rc_nonnum=0
+      STANDBY_REQUIRE_LOCK_CAPACITY=1 ensure_standby_db_lock_capacity || rc_nonnum=$?
+      echo "NONNUM_REQ_RC=$rc_nonnum"
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('TUNE_RC=0');
+    const tuneOps = result.stdout.split('\n').find((l) => l.startsWith('TUNE_OPS=')) ?? '';
+    expect(tuneOps).toContain('RESTART:supabase_db_standby');
+    expect(tuneOps).toContain('RESTART:supabase_auth_standby');
+    expect(tuneOps).toContain('RESTART:supabase_rest_standby');
+    expect(tuneOps.indexOf('RESTART:supabase_auth_standby')).toBeGreaterThan(
+      tuneOps.indexOf('RESTART:supabase_db_standby')
+    );
+    expect(result.stdout).toContain('EMPTY_REQ_RC=1');
+    expect(result.stdout).toContain('NONNUM_REQ_RC=1');
+  });
+
+  it('check_standby_supabase_log_rotation ignores stopped unbounded engine container and cmd_configure_log_rotation refreshes DOCKER-USER egress-lock after subnet drift', () => {
+    const result = standbyShell(`
+      DOCKER_DAEMON_JSON="$STATE_DIR/etc-docker/daemon.json"
+      DB_DIR="$STATE_DIR/standby-db"
+      mkdir -p "$STATE_DIR/etc-docker" "$DB_DIR"
+      printf '{"log-driver":"json-file","log-opts":{"max-size":"50m","max-file":"3"}}\\n' > "$DOCKER_DAEMON_JSON"
+      printf 'fake-dump' > "$STATE_DIR/schema.dump"
+      log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+      systemctl() { echo "SYSTEMCTL:$*" >> "$STATE_DIR/ops"; return 0; }
+      stop_for_restore() { echo "STOP_ENGINE" >> "$STATE_DIR/ops"; return 0; }
+      wait_db_ready() { return 0; }
+      assert_isolated() { echo "ASSERT_ISOLATED" >> "$STATE_DIR/ops"; return 99; }
+      supabase() { echo "SUPABASE:$*" >> "$STATE_DIR/ops"; return 0; }
+
+      # Case 1: All STANDBY_SUPABASE_CONTAINERS are bounded, ONLY stopped $CONTAINER is unbounded.
+      # Neither cmd_restore nor cmd_configure_log_rotation --recreate-supabase may wipe Supabase!
+      docker() {
+        if [ "$1" = inspect ]; then
+          local c="$4"
+          if [ "$c" = "$CONTAINER" ]; then
+            printf '/%s|json-file||\\n' "$c"
+          else
+            printf '/%s|json-file|50m|3\\n' "$c"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      check_standby_supabase_log_rotation >/dev/null
+      echo "SUPA_AUDIT_RC=$?"
+      STANDBY_AUTO_CONFIGURE_LOG_ROTATION=1 cmd_restore "$STATE_DIR/schema.dump" >/dev/null 2>&1 || true
+      cmd_configure_log_rotation --recreate-supabase >/dev/null 2>&1 || true
+      echo "CASE1_OPS=$(tr '\\n' ',' < "$STATE_DIR/ops")"
+
+      # Case 2: Supabase containers ARE unbounded -> recreate runs -> subnet drifts to 172.19.0.0/16
+      # and standby-egress-lock still only has 172.18.0.0/16 -> must insert DOCKER-USER REJECT for 172.19.0.0/16!
+      : > "$STATE_DIR/ops"
+      echo 0 > "$STATE_DIR/recreated"
+      echo 0 > "$STATE_DIR/has_172_19"
+      supabase() {
+        echo "SUPABASE:$*" >> "$STATE_DIR/ops"
+        if [ "$1" = start ]; then echo 1 > "$STATE_DIR/recreated"; fi
+        return 0
+      }
+      docker() {
+        if [ "$1" = network ] && [ "$2" = inspect ]; then
+          echo '172.19.0.0/16'
+          return 0
+        fi
+        if [ "$1" = inspect ]; then
+          local c="$4"
+          if [ "$(cat "$STATE_DIR/recreated")" = 1 ] || [ "$c" = "$CONTAINER" ]; then
+            printf '/%s|json-file|50m|3\\n' "$c"
+          else
+            printf '/%s|json-file||\\n' "$c"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      iptables() {
+        echo "IPTABLES:$*" >> "$STATE_DIR/ops"
+        if [ "$1" = -C ] && [[ "$*" == *"172.19.0.0/16"* ]] && [[ "$*" == *"-j REJECT"* ]]; then
+          [ "$(cat "$STATE_DIR/has_172_19")" = 1 ]
+          return $?
+        fi
+        if [ "$1" = -I ] && [[ "$*" == *"172.19.0.0/16"* ]] && [[ "$*" == *"-j REJECT"* ]]; then
+          echo 1 > "$STATE_DIR/has_172_19"
+          return 0
+        fi
+        return 0
+      }
+      cmd_configure_log_rotation --recreate-supabase >/dev/null
+      echo "CASE2_RC=$?"
+      echo "CASE2_HAS_RULE=$(cat "$STATE_DIR/has_172_19")"
+      echo "CASE2_OPS=$(tr '\\n' ',' < "$STATE_DIR/ops")"
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('SUPA_AUDIT_RC=0');
+    const case1Ops = result.stdout.split('\n').find((l) => l.startsWith('CASE1_OPS=')) ?? '';
+    expect(case1Ops).toContain('ASSERT_ISOLATED');
+    expect(case1Ops).not.toContain('SUPABASE:stop');
+    expect(case1Ops).not.toContain('SUPABASE:start');
+    expect(result.stdout).toContain('CASE2_RC=0');
+    expect(result.stdout).toContain('CASE2_HAS_RULE=1');
+    const case2Ops = result.stdout.split('\n').find((l) => l.startsWith('CASE2_OPS=')) ?? '';
+    expect(case2Ops).toContain('IPTABLES:-I DOCKER-USER');
+    expect(case2Ops).toContain('172.19.0.0/16');
+    expect(case2Ops).toContain('-j REJECT');
+  });
+
+  it('reclaim_backup_disk prunes certify-*.log older than 3 days while keeping newest 30 files and caps standby.log', () => {
+    const result = standbyShell(`
+      mkdir -p "$LOG_DIR"
+      # Create 35 old certify-*.log files (5 days old) and 5 recent ones (1 day old) -> 40 total.
+      # Newest 30 must be kept (all 5 recent + 25 newest old); oldest 10 must be pruned!
+      python3 -B - "$LOG_DIR" <<'PY'
+import os, sys, time
+log_dir = sys.argv[1]
+now = time.time()
+for i in range(35):
+    p = os.path.join(log_dir, f'certify-old-{i:02d}.log')
+    with open(p, 'w') as fh:
+        fh.write('old')
+    ts = now - (5 * 86400) + i * 60
+    os.utime(p, (ts, ts))
+for i in range(5):
+    p = os.path.join(log_dir, f'certify-new-{i:02d}.log')
+    with open(p, 'w') as fh:
+        fh.write('new')
+    ts = now - 3600 + i * 60
+    os.utime(p, (ts, ts))
+standby_log = os.path.join(log_dir, 'standby.log')
+with open(standby_log, 'w') as fh:
+    for line_no in range(500):
+        fh.write(f'line-{line_no:04d}-' + ('x' * 30) + '\\n')
+PY
+      docker() { return 0; }
+      df() { printf 'Filesystem 1G-blocks Used Available Capacity Mounted\\n/dev/sda 300G 200G 100G 67%% /\\n'; }
+      BACKUP_STANDBY_LOG_MAX_BYTES=4096 reclaim_backup_disk "${'a'.repeat(40)}" ""
+      echo "CERTIFY_COUNT=$(find "$LOG_DIR" -maxdepth 1 -type f -name 'certify-*.log' | wc -l | tr -d ' ')"
+      echo "OLDEST_EXISTS=$([ -f "$LOG_DIR/certify-old-00.log" ] && echo yes || echo no)"
+      echo "NEWEST_OLD_EXISTS=$([ -f "$LOG_DIR/certify-old-34.log" ] && echo yes || echo no)"
+      echo "RECENT_EXISTS=$([ -f "$LOG_DIR/certify-new-04.log" ] && echo yes || echo no)"
+      echo "STANDBY_BYTES=$(wc -c < "$LOG_DIR/standby.log" | tr -d ' ')"
+      echo "STANDBY_HAS_TAIL=$(grep -q 'line-0499-' "$LOG_DIR/standby.log" && echo yes || echo no)"
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('CERTIFY_COUNT=30');
+    expect(result.stdout).toContain('OLDEST_EXISTS=no');
+    expect(result.stdout).toContain('NEWEST_OLD_EXISTS=yes');
+    expect(result.stdout).toContain('RECENT_EXISTS=yes');
+    const bytesLine = result.stdout.split('\n').find((l) => l.startsWith('STANDBY_BYTES=')) ?? '';
+    const standbyBytes = Number(bytesLine.split('=')[1]);
+    expect(standbyBytes).toBeGreaterThan(0);
+    expect(standbyBytes).toBeLessThanOrEqual(4096);
+    expect(result.stdout).toContain('STANDBY_HAS_TAIL=yes');
   });
 });

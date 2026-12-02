@@ -256,6 +256,15 @@ class SoakDurationForCommitTests(unittest.TestCase):
         self.assertEqual(p_bad.returncode, 0, p_bad.stderr)
         self.assertEqual(p_bad.stdout.strip(), "900")
 
+    def test_is_runtime_path_strips_only_leading_dot_slash_segments(self) -> None:
+        mod = load_module()
+        self.assertTrue(mod.is_runtime_build_or_migration_path("./server/src/index.ts"))
+        self.assertTrue(mod.is_runtime_build_or_migration_path("././server/Dockerfile"))
+        # Leading dotfiles must NEVER lose their dot (lstrip("./") bug turned "./.server/src/x" into "server/src/x").
+        self.assertFalse(mod.is_runtime_build_or_migration_path("./.server/src/index.ts"))
+        self.assertFalse(mod.is_runtime_build_or_migration_path("./..server/Dockerfile"))
+        self.assertFalse(mod.is_runtime_build_or_migration_path("./.github/workflows/backup-engine.yml"))
+
 
 if __name__ == "__main__":
     unittest.main()

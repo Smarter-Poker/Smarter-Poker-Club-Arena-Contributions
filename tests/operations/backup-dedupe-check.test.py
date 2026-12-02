@@ -105,17 +105,24 @@ class BackupDedupeCheckTests(unittest.TestCase):
         self.assertIsNone(res_plan["active_run_id"])
         self.assertEqual(res_plan["reason"], "push_not_in_refresh_or_certify")
 
-        # 2) Push run actively in refresh or certify -> duplicate=True
+        # 2) Push run actively in refresh (past turn step) or certify -> duplicate=True
         for active_job in ("refresh", "certify"):
             with self.subTest(active_job=active_job):
                 def active_api(path: str, job_name=active_job):
                     if "actions/workflows/backup-engine.yml/runs" in path:
                         return {"workflow_runs": [make_run(rid=46750000002, event="push", status="in_progress", sha=SHA)]}
                     if path == f"repos/{REPO}/actions/runs/46750000002/jobs?per_page=100":
+                        active_job_payload: dict = {"name": job_name, "status": "in_progress", "conclusion": None}
+                        if job_name == "refresh":
+                            active_job_payload["steps"] = [
+                                {"name": "Set up job", "status": "completed", "conclusion": "success"},
+                                {"name": "Acquire exclusive Backup host turn", "status": "completed", "conclusion": "success"},
+                                {"name": "Ship to the standby host and restore", "status": "in_progress", "conclusion": None},
+                            ]
                         return {
                             "jobs": [
                                 {"name": "plan", "status": "completed", "conclusion": "success"},
-                                {"name": job_name, "status": "in_progress", "conclusion": None},
+                                active_job_payload,
                             ]
                         }
                     raise AssertionError(f"Unexpected API path: {path}")
@@ -131,6 +138,58 @@ class BackupDedupeCheckTests(unittest.TestCase):
                 self.assertTrue(res_active["duplicate"])
                 self.assertEqual(res_active["active_run_id"], 46750000002)
                 self.assertEqual(res_active["reason"], "active_push_in_progress")
+
+        # 2b) Push run in refresh that has NOT passed the turn / lease-wait step MUST NOT dedupe
+        for label, steps in (
+            (
+                "waiting_in_turn_step",
+                [
+                    {"name": "Set up job", "status": "completed", "conclusion": "success"},
+                    {"name": "Acquire exclusive Backup host turn", "status": "in_progress", "conclusion": None},
+                ],
+            ),
+            (
+                "before_turn_step",
+                [
+                    {"name": "Set up job", "status": "completed", "conclusion": "success"},
+                    {"name": "Checkout", "status": "in_progress", "conclusion": None},
+                ],
+            ),
+            (
+                "turn_step_skipped",
+                [
+                    {"name": "Acquire exclusive Backup host turn", "status": "completed", "conclusion": "skipped"},
+                ],
+            ),
+            ("missing_steps", None),
+        ):
+            with self.subTest(refresh_state=label):
+                def waiting_turn_api(path: str, job_steps=steps):
+                    if "actions/workflows/backup-engine.yml/runs" in path:
+                        return {"workflow_runs": [make_run(rid=46750000022, event="push", status="in_progress", sha=SHA)]}
+                    if path == f"repos/{REPO}/actions/runs/46750000022/jobs?per_page=100":
+                        job_obj: dict = {"name": "refresh", "status": "in_progress", "conclusion": None}
+                        if job_steps is not None:
+                            job_obj["steps"] = job_steps
+                        return {
+                            "jobs": [
+                                {"name": "plan", "status": "completed", "conclusion": "success"},
+                                job_obj,
+                            ]
+                        }
+                    raise AssertionError(f"Unexpected API path: {path}")
+
+                res_wait = mod.check_backup_dedupe(
+                    repo=REPO,
+                    sha=SHA,
+                    event="workflow_dispatch",
+                    after_cycle="2026-12-01T13:00:00Z",
+                    current_run_id=46750000009,
+                    api_call=waiting_turn_api,
+                )
+                self.assertFalse(res_wait["duplicate"])
+                self.assertIsNone(res_wait["active_run_id"])
+                self.assertNotEqual(res_wait["reason"], "active_push_in_progress")
 
         # 3) Jobs endpoint unreadable -> fail open to duplicate=False
         def unreadable_jobs_api(path: str):
@@ -296,7 +355,23 @@ class BackupDedupeCheckTests(unittest.TestCase):
                     {
                         "jobs": [
                             {"name": "plan", "status": "completed", "conclusion": "success"},
-                            {"name": "refresh", "status": "in_progress", "conclusion": None},
+                            {
+                                "name": "refresh",
+                                "status": "in_progress",
+                                "conclusion": None,
+                                "steps": [
+                                    {
+                                        "name": "Acquire exclusive Backup host turn",
+                                        "status": "completed",
+                                        "conclusion": "success",
+                                    },
+                                    {
+                                        "name": "Ship to the standby host and restore",
+                                        "status": "in_progress",
+                                        "conclusion": None,
+                                    },
+                                ],
+                            },
                         ]
                     }
                 ),

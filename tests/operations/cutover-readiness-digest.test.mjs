@@ -133,9 +133,10 @@ test('computePercentile and parseHostPostureFromLog compute exact percentiles an
 
 test('buildWeeklyCutoverScorecard emits 4 compact lines with seal rate, prequal/backup p50/p95, slowest shard, and headroom slope + inode warning', async () => {
   const nowMs = Date.parse('2026-12-01T12:00:00Z');
-  const mkRun = (id, event, conclusion, startIso, endIso) => ({
+  const mkRun = (id, event, conclusion, startIso, endIso, displayTitle = null) => ({
     id,
     event,
+    ...(displayTitle ? { name: displayTitle, display_title: displayTitle } : {}),
     status: 'completed',
     conclusion,
     created_at: startIso,
@@ -144,12 +145,12 @@ test('buildWeeklyCutoverScorecard emits 4 compact lines with seal rate, prequal/
   });
 
   const deployRuns = [
-    mkRun(101, 'repository_dispatch', 'success', '2026-12-01T09:30:00Z', '2026-12-01T10:06:00Z'),
-    mkRun(102, 'repository_dispatch', 'success', '2026-11-30T09:30:00Z', '2026-11-30T10:05:00Z'),
-    mkRun(103, 'repository_dispatch', 'failure', '2026-11-29T09:30:00Z', '2026-11-29T09:42:00Z'),
-    mkRun(104, 'repository_dispatch', 'success', '2026-11-26T09:30:00Z', '2026-11-26T10:05:00Z'),
+    mkRun(101, 'repository_dispatch', 'success', '2026-12-01T09:30:00Z', '2026-12-01T10:06:00Z', 'Engine Release 1111111111'),
+    mkRun(102, 'repository_dispatch', 'success', '2026-11-30T09:30:00Z', '2026-11-30T10:05:00Z', 'Engine Release 2222222222'),
+    mkRun(103, 'repository_dispatch', 'failure', '2026-11-29T09:30:00Z', '2026-11-29T09:42:00Z', 'Engine Release 3333333333'),
+    mkRun(104, 'repository_dispatch', 'success', '2026-11-26T09:30:00Z', '2026-11-26T10:05:00Z', 'Engine Release 4444444444'),
     // Non-cutover manual run should not inflate repository_dispatch cycle denominator
-    mkRun(105, 'workflow_dispatch', 'success', '2026-11-28T09:30:00Z', '2026-11-28T09:35:00Z'),
+    mkRun(105, 'workflow_dispatch', 'success', '2026-11-28T09:30:00Z', '2026-11-28T09:35:00Z', 'Engine Release 5555555555'),
   ];
   const prequalRuns = [
     mkRun(201, 'push', 'success', '2026-12-01T10:00:00Z', '2026-12-01T10:15:00Z'), // 15m
@@ -322,6 +323,8 @@ test('buildWeeklyCutoverScorecard paginates >100 workflow runs, filters auto-dep
   const deployRuns = [
     {
       id: 1001,
+      name: 'Engine Release 1001aaaa',
+      display_title: 'Engine Release 1001aaaa',
       event: 'repository_dispatch',
       status: 'completed',
       conclusion: 'success',
@@ -331,6 +334,8 @@ test('buildWeeklyCutoverScorecard paginates >100 workflow runs, filters auto-dep
     },
     {
       id: 1002,
+      name: 'Engine Release 1002bbbb',
+      display_title: 'Engine Release 1002bbbb',
       event: 'repository_dispatch',
       status: 'completed',
       conclusion: 'success',
@@ -340,6 +345,8 @@ test('buildWeeklyCutoverScorecard paginates >100 workflow runs, filters auto-dep
     },
     {
       id: 1003,
+      name: 'Engine Release 1003cccc',
+      display_title: 'Engine Release 1003cccc',
       event: 'repository_dispatch',
       status: 'completed',
       conclusion: 'success',
@@ -349,6 +356,8 @@ test('buildWeeklyCutoverScorecard paginates >100 workflow runs, filters auto-dep
     },
     {
       id: 1004,
+      name: 'Engine Release 1004dddd',
+      display_title: 'Engine Release 1004dddd',
       event: 'repository_dispatch',
       status: 'completed',
       conclusion: 'success',
@@ -404,4 +413,116 @@ test('buildWeeklyCutoverScorecard paginates >100 workflow runs, filters auto-dep
   // Inward posture walk skipped 1004 (no posture) and used 1003 (4d earlier -> -1.0 GiB/d, +2.0% inodes/d).
   assert.match(lines[3], /Host Posture Headroom: 64\.0 GiB free, 68\.0% inodes used/);
   assert.match(lines[3], /\(7d slope: -1\.0 GiB\/d, \+2\.0% inodes\/d\)/);
+});
+
+test('buildWeeklyCutoverScorecard excludes Private Horse Fleet Observation and Engine Withdrawal dispatches from seal rate and posture probes', async () => {
+  const nowMs = Date.parse('2026-12-01T12:00:00Z');
+  const probedRunIds = [];
+  // 5 newest repository_dispatch runs are non-release dispatches (would exhaust MAX_POSTURE_LATEST_PROBES=4
+  // and corrupt 7d seal rate if not strictly filtered to /^Engine Release /).
+  const deployRuns = [
+    {
+      id: 5001,
+      name: 'Private Horse Fleet Observation aaaa1111',
+      display_title: 'Private Horse Fleet Observation aaaa1111',
+      event: 'repository_dispatch',
+      status: 'completed',
+      conclusion: 'success',
+      created_at: '2026-12-01T11:50:00Z',
+      run_started_at: '2026-12-01T11:50:00Z',
+      updated_at: '2026-12-01T11:55:00Z',
+    },
+    {
+      id: 5002,
+      name: 'Private Horse Fleet Observation bbbb2222',
+      display_title: 'Private Horse Fleet Observation bbbb2222',
+      event: 'repository_dispatch',
+      status: 'completed',
+      conclusion: 'success',
+      created_at: '2026-12-01T11:40:00Z',
+      run_started_at: '2026-12-01T11:40:00Z',
+      updated_at: '2026-12-01T11:45:00Z',
+    },
+    {
+      id: 5003,
+      name: 'Engine Withdrawal 2026-12-01-run-1',
+      display_title: 'Engine Withdrawal 2026-12-01-run-1',
+      event: 'repository_dispatch',
+      status: 'completed',
+      conclusion: 'failure',
+      created_at: '2026-12-01T11:30:00Z',
+      run_started_at: '2026-12-01T11:30:00Z',
+      updated_at: '2026-12-01T11:35:00Z',
+    },
+    {
+      id: 5004,
+      name: 'Private Horse Fleet Observation cccc3333',
+      display_title: 'Private Horse Fleet Observation cccc3333',
+      event: 'repository_dispatch',
+      status: 'completed',
+      conclusion: 'success',
+      created_at: '2026-12-01T11:20:00Z',
+      run_started_at: '2026-12-01T11:20:00Z',
+      updated_at: '2026-12-01T11:25:00Z',
+    },
+    {
+      id: 5005,
+      name: 'Engine Withdrawal 2026-12-01-run-2',
+      display_title: 'Engine Withdrawal 2026-12-01-run-2',
+      event: 'repository_dispatch',
+      status: 'completed',
+      conclusion: 'success',
+      created_at: '2026-12-01T11:10:00Z',
+      run_started_at: '2026-12-01T11:10:00Z',
+      updated_at: '2026-12-01T11:15:00Z',
+    },
+    {
+      id: 5010,
+      name: 'Engine Release deadbeef1234',
+      display_title: 'Engine Release deadbeef1234',
+      event: 'repository_dispatch',
+      status: 'completed',
+      conclusion: 'success',
+      created_at: '2026-12-01T09:30:00Z',
+      run_started_at: '2026-12-01T09:30:00Z',
+      updated_at: '2026-12-01T10:05:00Z',
+    },
+  ];
+
+  const ghFn = async (path) => {
+    if (path.includes('/workflows/auto-deploy-hetzner.yml/runs')) {
+      return { workflow_runs: deployRuns };
+    }
+    if (path.includes('/workflows/')) {
+      return { workflow_runs: [] };
+    }
+    const m = path.match(/\/runs\/(\d+)\/jobs/);
+    if (m) {
+      const rid = Number(m[1]);
+      probedRunIds.push(rid);
+      if (rid === 5010) {
+        return { jobs: [{ id: 9510, name: 'Publish Through Hetzner Club Arena' }] };
+      }
+      return { jobs: [{ id: 9000 + rid, name: 'Observe One Private Natural Horse Cohort' }] };
+    }
+    throw new Error(`unexpected path: ${path}`);
+  };
+
+  const fetchLogFn = async (jobId) => {
+    if (jobId === 9510) return '  "freeGiB": 77.5,\n  "inodeUsedPct": 41.2,\n';
+    return '';
+  };
+
+  const lines = await buildWeeklyCutoverScorecard({
+    repo: 'Smarter-Software-PIQ/Smarter-Poker-Club-Arena',
+    ghFn,
+    fetchLogFn,
+    nowMs,
+  });
+
+  // Only the single Engine Release run counts: 1/1 (100.0%).
+  assert.match(lines[0], /Cutover 7d Seal Rate: 1\/1 \(100\.0%\)/);
+  // Posture probe MUST go straight to run 5010 without wasting probes on 5001..5005.
+  assert.deepEqual(probedRunIds, [5010]);
+  assert.match(lines[3], /Host Posture Headroom: 77\.5 GiB free, 41\.2% inodes used/);
 });

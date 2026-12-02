@@ -345,5 +345,42 @@ describe('legacy-census container isolation (CPU priority, lockfile, single tran
     expect(isolationSrc).toContain('native census deadline exhausted');
     expect(isolationSrc).toContain('osLoadavg');
     expect(isolationSrc).toContain('renameSync');
+    expect(isolationSrc).toContain('linkSync');
+  });
+
+  it('publishes lockfiles atomically via linkSync and enforces >=2000ms fresh-mtime grace before reclaiming corrupt lockfiles', () => {
+    const dir = tempDir();
+    const lockPath = join(dir, LEGACY_CENSUS_LOCK_NAME);
+    // Write a fresh (0ms old) corrupt/partial lockfile.
+    writeFileSync(lockPath, '{', 'utf8');
+
+    // Within the 2000ms fresh-mtime grace window, waiter MUST NOT reclaim the corrupt lockfile!
+    let clock = Date.now();
+    expect(() =>
+      withLegacyCensusLock(lockPath, () => 'should-not-steal', {
+        witness: 'waiter-fresh',
+        maxWaitMs: 500,
+        pollMs: 100,
+        now: () => {
+          clock += 200;
+          return clock;
+        },
+        wait: () => {},
+      })
+    ).toThrow(/lock busy/i);
+    expect(existsSync(lockPath)).toBe(true);
+    expect(readFileSync(lockPath, 'utf8')).toBe('{');
+
+    // Once mtime age >= 2000ms, waiter reclaims the corrupt lockfile cleanly and acquires the lock!
+    const afterGraceNow = Date.now() + 2500;
+    const res = withLegacyCensusLock(lockPath, () => 'acquired-after-grace', {
+      witness: 'waiter-aged',
+      maxWaitMs: 500,
+      pollMs: 50,
+      now: () => afterGraceNow,
+      wait: () => {},
+    });
+    expect(res).toBe('acquired-after-grace');
+    expect(existsSync(lockPath)).toBe(false);
   });
 });

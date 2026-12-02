@@ -187,6 +187,7 @@ function parseCliArgs(argv) {
 }
 
 export function runCli(argv = process.argv.slice(2)) {
+  const wantsJson = Array.isArray(argv) && argv.includes('--json');
   try {
     const opts = parseCliArgs(argv);
     const nowMs = opts.now ? Date.parse(opts.now) : Date.now();
@@ -201,8 +202,15 @@ export function runCli(argv = process.argv.slice(2)) {
       process.stdout.write(md);
     }
   } catch (err) {
-    const note = `Cutover Window ETA advisory unavailable (${String(err?.message || err).slice(0, 120)}); exiting 0 (non-blocking).\n`;
-    process.stdout.write(note);
+    const message = String(err?.message || err).slice(0, 120);
+    if (wantsJson) {
+      process.stdout.write(
+        `${JSON.stringify({ error: message, advisory: true, available: false }, null, 2)}\n`
+      );
+    } else {
+      const note = `Cutover Window ETA advisory unavailable (${message}); exiting 0 (non-blocking).\n`;
+      process.stdout.write(note);
+    }
   }
   return 0;
 }

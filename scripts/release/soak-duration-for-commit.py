@@ -53,7 +53,9 @@ RUNTIME_PATH_EXACT = frozenset(
 
 
 def is_runtime_build_or_migration_path(path: str) -> bool:
-    norm = path.lstrip("./") if path.startswith("./") else path
+    norm = path
+    while norm.startswith("./"):
+        norm = norm[2:]
     if norm in RUNTIME_PATH_EXACT:
         return True
     return any(norm.startswith(prefix) for prefix in RUNTIME_PATH_PREFIXES)

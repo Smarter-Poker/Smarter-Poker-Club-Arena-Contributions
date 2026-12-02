@@ -215,6 +215,7 @@ def check_backup_dedupe(
     if matches:
         matches.sort(reverse=True)
         saw_plan_only = False
+        saw_waiting_turn = False
         saw_jobs_unavailable = False
         for rid in matches:
             try:
@@ -225,12 +226,29 @@ def check_backup_dedupe(
             if not isinstance(jobs_payload, dict) or not isinstance(jobs_payload.get("jobs"), list):
                 saw_jobs_unavailable = True
                 continue
-            active_host_job = any(
-                isinstance(job, dict)
-                and job.get("name") in ("refresh", "certify")
-                and job.get("status") == "in_progress"
-                for job in jobs_payload["jobs"]
-            )
+            active_host_job = False
+            run_waiting_turn = False
+            for job in jobs_payload["jobs"]:
+                if not isinstance(job, dict) or job.get("status") != "in_progress":
+                    continue
+                job_name = job.get("name")
+                if job_name == "certify":
+                    # `certify` only runs after `refresh` acquired the exclusive Backup host turn.
+                    active_host_job = True
+                    break
+                if job_name == "refresh":
+                    steps = job.get("steps")
+                    passed_turn = isinstance(steps, list) and any(
+                        isinstance(step, dict)
+                        and step.get("name") == "Acquire exclusive Backup host turn"
+                        and step.get("status") == "completed"
+                        and step.get("conclusion") == "success"
+                        for step in steps
+                    )
+                    if passed_turn:
+                        active_host_job = True
+                        break
+                    run_waiting_turn = True
             if active_host_job:
                 return _result(
                     duplicate=True,
@@ -240,11 +258,20 @@ def check_backup_dedupe(
                     event=ev,
                     after_cycle=cycle,
                 )
-            saw_plan_only = True
+            if run_waiting_turn:
+                saw_waiting_turn = True
+            else:
+                saw_plan_only = True
+        if saw_waiting_turn:
+            reason = "push_waiting_for_host_turn"
+        elif saw_jobs_unavailable and not saw_plan_only:
+            reason = "jobs_unavailable"
+        else:
+            reason = "push_not_in_refresh_or_certify"
         return _result(
             duplicate=False,
             active_run_id=None,
-            reason="jobs_unavailable" if saw_jobs_unavailable and not saw_plan_only else "push_not_in_refresh_or_certify",
+            reason=reason,
             sha=sha,
             event=ev,
             after_cycle=cycle,
