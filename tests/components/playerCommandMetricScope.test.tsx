@@ -425,6 +425,7 @@ it('reconciles performance after rejoin and focus, retaining verified values on 
   render(<PlayerStatisticsPage />);
   await screen.findByText('100');
   state.getMemberStatistics.mockRejectedValueOnce(new Error('Temporary outage'));
+  await waitFor(() => expect(state.broadcasts.has(statisticsTopic)).toBe(true));
   act(() => state.broadcasts.get(statisticsTopic)!.onSubscriptionStatus?.('SUBSCRIBED'));
   await screen.findByRole('alert');
   expect(screen.getByText('100')).toBeInTheDocument();
