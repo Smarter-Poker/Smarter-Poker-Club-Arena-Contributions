@@ -246,10 +246,81 @@ END $$;
 SET CONSTRAINTS ALL IMMEDIATE;ROLLBACK;'''
  e.sql(db,nonpart_only,label='non-dealt-only-hand-skips-integrity-receipt',seconds=120)
  e.report['native'].append({'case':'non-dealt-held-seat-before-and-after','assertions':9})
- if winnings.read_text()!=winnings_sql or nonpart_fix_mig.read_text()!=nonpart_fix_sql or nonpart_mig.read_text()!=nonpart_sql:raise RuntimeError('winnings source changed during qualification')
+ # Hardening (2026-12-02): Lightning/multi-table p_places scoping. Before
+ # 20261202060724, if dealt player 1 holds custody at BOTH their own place
+ # (table 1) AND another dealt player's place (table 2) listed in p_places,
+ # positions returned two rows for player 1 and crashed on
+ # ca_promo_integrity_hand_funding_pkey (23505).
+ place_repro='BEGIN;\n'+(out/'opening.sql').read_text()+(root/roster.FIXTURE).read_text()+'''
+UPDATE ca_promo_play_through_settings SET enforced_from=clock_timestamp()-interval '1 second';
+INSERT INTO ca_promo_integrity_cases(id,hand_id,source_club_id,source_user_id,club_id,recipient_id,amount,evidence) VALUES
+ ('70000000-0000-0000-0000-000000000101',gen_random_uuid(),'20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',10,'{"fixture":"table1 hold"}'),
+ ('70000000-0000-0000-0000-000000000102',gen_random_uuid(),'20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',15,'{"fixture":"table2 hold"}');
+INSERT INTO ca_promo_integrity_custody VALUES
+ ('70000000-0000-0000-0000-000000000101','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','table_stack','88100000-0000-0000-0000-000000000001',10),
+ ('70000000-0000-0000-0000-000000000102','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','table_stack','88100000-0000-0000-0000-000000000002',15);
+DO $$BEGIN
+ BEGIN
+  PERFORM public.fn_ca_promo_integrity_accept_hand(
+   '88400000-0000-0000-0000-000000000101',
+   '88100000-0000-0000-0000-000000000001',
+   '[{"user_id":"10000000-0000-0000-0000-000000000001","stack_before":100,"stack":90},{"user_id":"10000000-0000-0000-0000-000000000002","stack_before":100,"stack":110}]'::jsonb,
+   '{"contributions":{"10000000-0000-0000-0000-000000000001":10,"10000000-0000-0000-0000-000000000002":10},"returned_uncalled":{},"insurance":[]}'::jsonb,
+   '{"10000000-0000-0000-0000-000000000001":"88100000-0000-0000-0000-000000000001","10000000-0000-0000-0000-000000000002":"88100000-0000-0000-0000-000000000002"}'::jsonb,
+   0);
+  RAISE EXCEPTION 'expected pre-fix multi-place hold to hit duplicate key 23505';
+ EXCEPTION WHEN unique_violation THEN
+  NULL;
+ END;
+END $$;
+ROLLBACK;'''
+ e.sql(db,place_repro,label='multi-place-duplicate-key-repro-before-fix',seconds=120)
+ place_mig=ROOT/'supabase/migrations/20261202060724_promo_integrity_scopes_custody_to_players_hand_place.sql'
+ place_sql=place_mig.read_text()
+ guarded_place=subprocess.run(['node','--input-type=module','-e',wrapper,place_mig.name],input=place_sql,text=True,capture_output=True,check=True,cwd=ROOT).stdout
+ e.sql(db,guarded_place,label='real-applier-per-player-place-scope-060724')
+ place_after='BEGIN;\n'+(out/'opening.sql').read_text()+(root/roster.FIXTURE).read_text()+'''
+UPDATE ca_promo_play_through_settings SET enforced_from=clock_timestamp()-interval '1 second';
+INSERT INTO ca_promo_integrity_cases(id,hand_id,source_club_id,source_user_id,club_id,recipient_id,amount,evidence) VALUES
+ ('70000000-0000-0000-0000-000000000101',gen_random_uuid(),'20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',10,'{"fixture":"table1 hold"}'),
+ ('70000000-0000-0000-0000-000000000102',gen_random_uuid(),'20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',15,'{"fixture":"table2 hold"}');
+INSERT INTO ca_promo_integrity_custody VALUES
+ ('70000000-0000-0000-0000-000000000101','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','table_stack','88100000-0000-0000-0000-000000000001',10),
+ ('70000000-0000-0000-0000-000000000102','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','table_stack','88100000-0000-0000-0000-000000000002',15);
+DO $$BEGIN
+ PERFORM public.fn_ca_promo_integrity_accept_hand(
+  '88400000-0000-0000-0000-000000000101',
+  '88100000-0000-0000-0000-000000000001',
+  '[{"user_id":"10000000-0000-0000-0000-000000000001","stack_before":100,"stack":0},{"user_id":"10000000-0000-0000-0000-000000000002","stack_before":100,"stack":200}]'::jsonb,
+  '{"contributions":{"10000000-0000-0000-0000-000000000001":100,"10000000-0000-0000-0000-000000000002":100},"returned_uncalled":{},"insurance":[]}'::jsonb,
+  '{"10000000-0000-0000-0000-000000000001":"88100000-0000-0000-0000-000000000001","10000000-0000-0000-0000-000000000002":"88100000-0000-0000-0000-000000000002"}'::jsonb,
+  0);
+ IF public.fn_ca_promo_integrity_locked_at('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','table_stack','88100000-0000-0000-0000-000000000001') IS DISTINCT FROM 0::numeric THEN RAISE EXCEPTION 'own hand place hold was not retired on bust'; END IF;
+ IF public.fn_ca_promo_integrity_locked_at('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','table_stack','88100000-0000-0000-0000-000000000002') IS DISTINCT FROM 15::numeric THEN RAISE EXCEPTION 'second table hold was corrupted across p_places'; END IF;
+ -- Undealt player present in p_places still fails closed.
+ INSERT INTO ca_promo_integrity_cases(id,hand_id,source_club_id,source_user_id,club_id,recipient_id,amount,evidence)
+ VALUES('70000000-0000-0000-0000-000000000199',gen_random_uuid(),'20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000099',5,'{"fixture":"undealt p_places anomaly"}');
+ INSERT INTO ca_promo_integrity_custody VALUES('70000000-0000-0000-0000-000000000199','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000099','table_stack','88100000-0000-0000-0000-000000000003',5);
+ BEGIN
+  PERFORM public.fn_ca_promo_integrity_accept_hand(
+   '88400000-0000-0000-0000-000000000102',
+   '88100000-0000-0000-0000-000000000001',
+   '[{"user_id":"10000000-0000-0000-0000-000000000001","stack_before":100,"stack":100}]'::jsonb,
+   '{"contributions":{},"returned_uncalled":{},"insurance":[]}'::jsonb,
+   '{"10000000-0000-0000-0000-000000000099":"88100000-0000-0000-0000-000000000003"}'::jsonb,
+   0);
+  RAISE EXCEPTION 'expected undealt p_places player to fail closed';
+ EXCEPTION WHEN OTHERS THEN
+  IF position('held_original_hand_participant_missing' IN SQLERRM)=0 THEN RAISE; END IF;
+ END;
+END $$;
+SET CONSTRAINTS ALL IMMEDIATE;ROLLBACK;'''
+ e.sql(db,place_after,label='per-player-place-scope-passes-and-preserves-fail-closed',seconds=120)
+ e.report['native'].append({'case':'per-player-place-scope-before-and-after','assertions':4})
+ if winnings.read_text()!=winnings_sql or nonpart_fix_mig.read_text()!=nonpart_fix_sql or nonpart_mig.read_text()!=nonpart_sql or place_mig.read_text()!=place_sql:raise RuntimeError('winnings source changed during qualification')
  e.report['selected_winnings_sha256']=roster.sha(winnings)
  e.report['qualification_limits']=['Actual original accepted-hand/seat/journal/provenance chain; original W/P opening source is explicitly typed. Selected W prefix excludes separately qualified BBJ source. Notification-only fixture sink, no notice-delivery claim.']
- inputs_w=[winnings,nonpart_fix_mig,nonpart_mig]
+ inputs_w=[winnings,nonpart_fix_mig,nonpart_mig,place_mig]
  if fee.read_text()!=fee_sql or ticket.read_text()!=ticket_sql or integrity.read_text()!=integrity_sql:raise RuntimeError('prerequisite changed during qualification')
  e.report['status']='passed'
  e.report['native'].append({'case':'actual-accepted-cash-hand-and-replay','assertions':5})

@@ -86,4 +86,18 @@ describe('the rathole floor and the VPIP bar are matched by game, never by stake
     );
     expect(rejoinTableKey({ id: 'solo' })).toBe('table:solo');
   });
+
+  it('no later migration redefines fn_cash_session_close without preserving returning-player exit-stack replacement across vpip_evicted', () => {
+    for (const m of migrationCorpus()) {
+      if (m.name.slice(0, 14) <= '20261202060953') continue;
+      if (
+        !/CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+public\.fn_cash_session_close\s*\(/i.test(m.sql)
+      ) {
+        continue;
+      }
+      expect(m.sql, m.name).toContain('v_prior_left_at');
+      expect(m.sql, m.name).toContain('v_s.opened_at >= v_prior_left_at');
+      expect(m.sql, m.name).toContain('GREATEST(required_stack, p_stack)');
+    }
+  });
 });
