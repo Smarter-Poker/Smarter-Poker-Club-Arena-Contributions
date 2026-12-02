@@ -160,4 +160,14 @@ LABEL sp.engine.livez="1"
 HEALTHCHECK --interval=20s --timeout=15s --start-period=300s --retries=3 \
   CMD node -e "const fs=require('fs');const s=fs.readFileSync('/proc/1/stat','utf8');const f=s.slice(s.lastIndexOf(')')+2).trim().split(' ').filter(Boolean);const u=Number(fs.readFileSync('/proc/uptime','utf8').split(' ')[0]);const a=u-Number(f[19])/100;if(a<300)process.exit(0);const m=Number(process.env.PORT||8080);const r=Number(process.env.INTERNAL_LIVENESS_PORT||0);const p=(Number.isInteger(r)&&r>=1&&r<=65535&&r!==m)?r:(m+10000<=65535?m+10000:m-10000);fetch('http://127.0.0.1:'+p+'/livez').then(r=>r.json()).then(j=>{const l=j.liveness;process.exit(j.running===true&&(l==='ok'||l==='standby')?0:1)}).catch(()=>process.exit(1))"
 
-CMD ["node", "dist/index.js"]
+# 2026-12-01 (incident 5dce66d5): Pass serving V8 flags directly on the node
+# command line so Docker --env-file (which overrides image ENV NODE_OPTIONS
+# after image layering; observed live on ca-engine with
+# NODE_OPTIONS=--dns-result-order=ipv4first clamping heapLimitMb to 4,345 MB
+# instead of 12,288 MB) can never silently strip --max-old-space-size=12288 or
+# --max-semi-space-size=64.
+# --max-semi-space-size=64 (vs Node's 16 MB default) keeps 1-2 s in-flight
+# request/RPC/decision objects in Young Generation so they die in fast minor
+# scavenges rather than promoting into Old Space and driving 575-887 ms
+# Mark-Sweep-Compact pauses every 10-12 s during prime time.
+CMD ["node", "--dns-result-order=ipv4first", "--max-old-space-size=12288", "--max-semi-space-size=64", "dist/index.js"]

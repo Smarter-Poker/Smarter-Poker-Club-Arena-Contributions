@@ -545,11 +545,30 @@ export class HorseOwnPublicHistoryCache {
           if (this.entries.get(key) !== entry) return;
           const packet = makeOwnPublicHistoryPacket(value, this.now());
           if (packet && horseObserverReadContextKey(packet.context) === key) {
-            const bytes = Buffer.byteLength(JSON.stringify(packet));
+            // Serialize directly into an off-heap UTF-8 Buffer on load instead
+            // of retaining a decoded JS object graph in V8 Old Space until ACK
+            // (incident 5dce66d5). During prime time, horses that bust or move
+            // before a second turn on the same shard never ACK, which pinned
+            // ~850 decoded graphs in V8 Old Space and duplicated JSON.stringify
+            // across load + ACK.
+            const payload = Buffer.from(JSON.stringify(packet), 'utf8');
+            const bytes = payload.byteLength;
             if (bytes <= HISTORY_PACKET_MAX_BYTES && reserve(bytes)) {
               const hadPacket = entry.packet !== undefined;
-              entry.packet = packet;
-              if (!hadPacket && this.entries.get(key) === entry) this.decodedPacketCount++;
+              const hadSerialized = entry.serialized !== undefined;
+              const oldBytes = entry.serialized?.utf8Bytes ?? 0;
+              entry.packet = undefined;
+              entry.serialized = {
+                payload,
+                utf8Bytes: bytes,
+                digest: packet.digest,
+                availableAtMs: packet.availableAtMs,
+              };
+              if (this.entries.get(key) === entry) {
+                if (hadPacket) this.decodedPacketCount--;
+                if (!hadSerialized) this.serializedPacketCount++;
+                this.retainedSerializedUtf8Bytes += bytes - oldBytes;
+              }
               entry.reason = 'packet_ready';
             } else {
               if (bytes > HISTORY_PACKET_MAX_BYTES) entry.reason = 'packet_size_refused';
@@ -564,10 +583,15 @@ export class HorseOwnPublicHistoryCache {
         .catch(() => {
           // Both transport rejection and response-processing failure leave
           // this observer explicitly unavailable, never a partial history.
-          if (entry.packet !== undefined && this.entries.get(key) === entry) {
-            this.decodedPacketCount--;
+          if (this.entries.get(key) === entry) {
+            if (entry.packet !== undefined) this.decodedPacketCount--;
+            if (entry.serialized !== undefined) {
+              this.serializedPacketCount--;
+              this.retainedSerializedUtf8Bytes -= entry.serialized.utf8Bytes;
+            }
           }
           entry.packet = undefined;
+          entry.serialized = undefined;
           if (entry.reason === 'loading') entry.reason = 'load_rejected';
           this.retentionBudget.release(entry);
         })

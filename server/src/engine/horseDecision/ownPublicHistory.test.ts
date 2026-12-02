@@ -519,13 +519,15 @@ it('reports only bounded main-cache scalar counts through ACK, recovery and evic
   expect(cache.status()).toMatchObject({ entries: 1, pendingCount: 1, decodedPacketCount: 0 });
   await new Promise<void>((done) => setImmediate(done));
   const p = cache.forSnapshot(context(), 200)!;
+  const expected = Buffer.byteLength(JSON.stringify(p));
   expect(cache.status()).toMatchObject({
     pendingCount: 0,
-    decodedPacketCount: 1,
-    serializedPacketCount: 0,
+    decodedPacketCount: 0,
+    serializedPacketCount: 1,
+    acknowledgedCount: 0,
+    retainedSerializedUtf8Bytes: expected,
   });
   cache.acknowledge(context(), p.digest);
-  const expected = Buffer.byteLength(JSON.stringify(p));
   expect(cache.status()).toMatchObject({
     decodedPacketCount: 0,
     serializedPacketCount: 1,
@@ -785,8 +787,8 @@ it.each(['clone', 'parse', 'ack'] as const)(
     expect(load).toHaveBeenCalledTimes(1);
     expect(cache.status()).toMatchObject({
       entries: 1,
-      decodedPacketCount: operation === 'parse' ? 0 : 1,
-      serializedPacketCount: operation === 'parse' ? 1 : 0,
+      decodedPacketCount: 0,
+      serializedPacketCount: 1,
       acknowledgedCount: operation === 'ack' ? 1 : 0,
     });
     if (operation !== 'ack') expect(cache.state(context())).toBe('unavailable');
@@ -986,6 +988,61 @@ it('stores acknowledged serialized history payloads as off-heap UTF-8 Buffers wh
     const recovered = cache.forSnapshot(context(), 201)!;
     expect(recovered).toEqual(original);
     expect(ownPublicHistoryIsValid(recovered, context(), 201)).toBe(true);
+  } finally {
+    cache.dispose();
+  }
+});
+
+it('serializes loaded history payloads immediately to off-heap Buffers before ACK so unacknowledged entries never pin decoded graphs in V8 Old Space (5dce66d5)', async () => {
+  const budget = new HorseHistoryRetentionBudget(HISTORY_PACKET_MAX_BYTES * 2, ampleHeap);
+  const cache = new HorseOwnPublicHistoryCache(
+    async () => window(),
+    () => 200,
+    2048,
+    budget
+  );
+  try {
+    expect(cache.forSnapshot(context(), 200)).toBeUndefined();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    // Before any forSnapshot() read or acknowledge(), the entry must already live off-heap.
+    const internalEntries = (cache as unknown as { entries: Map<string, any> }).entries;
+    const loadedEntry = [...internalEntries.values()][0];
+    expect(loadedEntry.packet).toBeUndefined();
+    expect(Buffer.isBuffer(loadedEntry.serialized?.payload)).toBe(true);
+    expect(cache.status()).toMatchObject({
+      entries: 1,
+      decodedPacketCount: 0,
+      serializedPacketCount: 1,
+      acknowledgedCount: 0,
+      retainedSerializedUtf8Bytes: loadedEntry.serialized.payload.byteLength,
+    });
+
+    const first = cache.forSnapshot(context(), 200)!;
+    expect(ownPublicHistoryIsValid(first, context(), 200)).toBe(true);
+    first.hands[0]!.actions[0]!.amount = 123456;
+    const second = cache.forSnapshot(context(), 200)!;
+    expect(second.hands[0]!.actions[0]!.amount).not.toBe(123456);
+
+    // acknowledge() must not serialize the packet a second time.
+    const ctx = context();
+    const stringify = vi.spyOn(JSON, 'stringify');
+    try {
+      cache.acknowledge(ctx, second.digest);
+      expect(
+        (stringify.mock.calls as unknown[][]).some(
+          ([value]) => !!value && typeof value === 'object' && 'hands' in value
+        )
+      ).toBe(false);
+    } finally {
+      stringify.mockRestore();
+    }
+    expect(cache.status()).toMatchObject({
+      entries: 1,
+      decodedPacketCount: 0,
+      serializedPacketCount: 1,
+      acknowledgedCount: 1,
+    });
   } finally {
     cache.dispose();
   }

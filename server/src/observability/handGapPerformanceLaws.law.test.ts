@@ -213,8 +213,8 @@ describe('hand-gap performance & anti-regression laws (1e532243)', () => {
     );
     expect(dealingSrc).toContain('capturePublicContinuationMetadata');
 
-    // 3. Off-heap Buffer storage for acknowledged mainHistoryCache entries.
-    expect(historySrc).toContain("Buffer.from(JSON.stringify(entry.packet), 'utf8')");
+    // 3. Off-heap Buffer storage for mainHistoryCache entries (immediate on load + ACK fallback).
+    expect(historySrc).toContain("Buffer.from(JSON.stringify(packet), 'utf8')");
     expect(historySrc).toContain("known.serialized.payload.toString('utf8')");
     expect(historySrc).not.toContain('known.serialized.json');
 
@@ -298,5 +298,28 @@ describe('hand-gap performance & anti-regression laws (1e532243)', () => {
     expect(
       h4h.indexOf('if (isSatellite && !this.prizePoolFinalized) break handForHandStage;')
     ).toBeLessThan(h4h.indexOf("from('tournament_players')"));
+  });
+
+  it('pins serving V8 heap/semi-space CLI flags on server/Dockerfile CMD and immediate off-heap Buffer serialization on load in HorseOwnPublicHistoryCache (5dce66d5)', () => {
+    const dockerfileSrc = readServer('Dockerfile');
+    const historySrc = readServer('src/engine/horseDecision/ownPublicHistory.ts');
+
+    // 1. Serving CMD must pass V8 heap + semi-space + ipv4first flags directly on the node
+    // command line so Docker --env-file NODE_OPTIONS cannot clobber the 12 GB Old Space ceiling
+    // or revert Young Generation to the 16 MB default.
+    const cmdLine = dockerfileSrc
+      .split('\n')
+      .find((line) => line.trimStart().startsWith('CMD ["node"'));
+    expect(cmdLine, 'server/Dockerfile must declare serving node CMD').toBeDefined();
+    expect(cmdLine).toContain('"--dns-result-order=ipv4first"');
+    expect(cmdLine).toContain('"--max-old-space-size=12288"');
+    expect(cmdLine).toContain('"--max-semi-space-size=64"');
+    expect(cmdLine).toContain('"dist/index.js"');
+
+    // 2. HorseOwnPublicHistoryCache must serialize loaded packets immediately into off-heap
+    // Buffers rather than retaining decoded JS object graphs in V8 Old Space until ACK.
+    const forSnapshotSrc = sliceMethod(historySrc, 'forSnapshot(');
+    expect(forSnapshotSrc).toContain("Buffer.from(JSON.stringify(packet), 'utf8')");
+    expect(forSnapshotSrc).not.toContain('entry.packet = packet;');
   });
 });
