@@ -84,6 +84,13 @@ export const OPTION_SWITCH_ON_SHADOW_RULES_MIGRATION_SUFFIX =
  */
 export const OPTION_SWITCH_AUTHORITY_CHECK_MIGRATION_SUFFIX =
   '_the_horse_option_switch_on_needs_a_server_checked_authority.sql';
+/**
+ * The migration that keeps paired options in order at the database (fn_ca_horse_option_pairs; 2026-12-01, PLO-OWNER
+ * lead-12 worker CRON): a follower goes up only with its leaders up, a leader goes down only after its followers. It
+ * replaces the set function once more and keeps every rule of the authority-check file.
+ */
+export const OPTION_SWITCH_PAIR_ORDER_MIGRATION_SUFFIX =
+  '_the_horse_option_switch_keeps_paired_options_in_order.sql';
 /** The proof script that executes all of it on a throwaway PostgreSQL. */
 export const OPTION_SWITCH_PROOF_SCRIPT =
   'scripts/ci/test-horse-option-switch-evidence-postgres.sh';

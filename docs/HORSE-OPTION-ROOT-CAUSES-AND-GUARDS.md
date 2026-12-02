@@ -376,7 +376,8 @@ Revert tests: the #12345 unit fix reverted fails "an average person's record lea
 - Why: a dependency between options was a sentence in an off-repo declaration and an authority file, not a condition in code; nothing read it.
 - Fix: WIRING's pairs change (branch `agent/plo-lead12-01BNteGY/wiring`, commit b1e1bb77, lead-12 ruling 2026-12-01): in the engine B needs A, E needs A and B, R needs C, the aces fold twin needs the call twin; the shadow stage passes each child's parents as companions; the switch tool refuses PAIRED_PARENT_NOT_READY and PAIRED_CHILD_STILL_UP. Flag-off with production's rows: 0 differences in 28,000.
 - Guard: the tests of that change (owned by WIRING).
-- Gap: a new pair is safe only if its dependency is written into that table; a declaration alone still enforces nothing.
+- Database (2026-12-01, lead-12 worker CRON, migration `20261201194358_the_horse_option_switch_keeps_paired_options_in_order.sql`): the delivery wrapper (`switch-l8.sh`) calls `fn_ca_horse_option_switch_set` directly and never read the pairs table. Its dry run of R's ON passed preflight with C in shadow, and only the authority file stopped it. The set function now applies the same rule as `checkPairedOptionOrder` for every writer, under one advisory lock (`ca_horse_option_switch:pairs`). A follower goes on/on_shadow only while every leader is on/on_shadow, and shadow only while every leader is shadow or up. A leader goes off only once every follower is off, and shadow only once no follower is on/on_shadow. A rollback of both stays possible: follower first in two calls, or both in one `DO` block, follower first. The pairs live in `public.fn_ca_horse_option_pairs()`. `tests/unit/horseOptionPairsMatchTheDatabase.test.ts` fails the build when that list and `PAIRED_OPTION_PARENTS` differ, when the set function loses the rule or its lock, or when the two rules disagree on any pair and state (4 x 4 x 4 cases, both sides). The install refuses if a live row already breaks the order.
+- Gap: a new pair must be written into both lists (the unit test fails the build until it is). A declaration alone still enforces nothing.
 
 ### P10. The rollback reader's stale state list and name-pattern over-match
 
@@ -449,7 +450,7 @@ Revert tests: the #12345 unit fix reverted fails "an average person's record lea
 4. Rolled bluff sites: the 3 R8 raise rolls and 7 unattributed rolls are declared in the census, not priced.
 5. omahaLimpReraiseVsIsoRaiser: no audited real node exists to pin; the real-node replay was vacuous.
 6. P8: a snapshot can lag production between a write and its records PR (WIRING).
-7. P9: a new pair is enforced only once it is written into the pairs table (WIRING).
+7. P9: a new pair is enforced only once it is written into the pairs table and the database pair list (the unit test fails the build until both agree).
 8. P10: the rollback reader is lane tooling with no repository test.
 9. P11: no check that a replay's base arm is the serving switch set.
 10. P13: the two-street price is a model (today's equity carried to the next street); the priced judgement is information until the lead rules a bar on it.

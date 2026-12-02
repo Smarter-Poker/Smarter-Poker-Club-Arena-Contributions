@@ -35,6 +35,7 @@ import {
   OPTION_SWITCH_MIGRATIONS_DIR,
   OPTION_SWITCH_AUTHORITY_CHECK_MIGRATION_SUFFIX,
   OPTION_SWITCH_ON_SHADOW_RULES_MIGRATION_SUFFIX,
+  OPTION_SWITCH_PAIR_ORDER_MIGRATION_SUFFIX,
   OPTION_SWITCH_STYLE_BY_NAME_MIGRATION_SUFFIX,
   newestOptionSwitchListMigration,
 } from '../HorseOptionSwitchMigrationLists.js';
@@ -76,11 +77,12 @@ describe('a shadow option keeps every rule of on', () => {
       const { file, body } = newest(fn);
       expect(body, `${fn} (${file})`).not.toMatch(/'shadow' = ANY|ARRAY\['shadow'\]/);
       expect(body, `${fn} (${file})`).toMatch(/'canary' = ANY|ARRAY\['canary'\]/);
-      // the set function is replaced once more by the on_shadow file (2026-11-19), which keeps the canary test, and
-      // again by the authority-check file (2026-12-01), which keeps every rule of the on_shadow file
+      // the set function is replaced once more by the on_shadow file (2026-11-19), which keeps the canary test,
+      // again by the authority-check file (2026-12-01), which keeps every rule of the on_shadow file, and again by the
+      // pair-order file (2026-12-01), which keeps every rule of the authority-check file
       const home =
         fn === 'fn_ca_horse_option_switch_set'
-          ? OPTION_SWITCH_AUTHORITY_CHECK_MIGRATION_SUFFIX
+          ? OPTION_SWITCH_PAIR_ORDER_MIGRATION_SUFFIX
           : OPTION_SWITCH_STYLE_BY_NAME_MIGRATION_SUFFIX;
       expect(file.endsWith(home), `${fn} (${file})`).toBe(true);
     }
@@ -129,9 +131,15 @@ describe('an on_shadow option keeps every rule of on', () => {
 
   it('the newest set function holds on_shadow to the own citation and the recorded evidence, and consults the serving registry with the state', () => {
     expect(rules).toHaveLength(1);
-    // the newest set function is the authority-check file's (2026-12-01): it installs after the on_shadow file
-    expect(set.file.endsWith(OPTION_SWITCH_AUTHORITY_CHECK_MIGRATION_SUFFIX)).toBe(true);
-    expect(rules[0]!.name < set.file).toBe(true);
+    // the newest set function is the pair-order file's (2026-12-01): it installs after the authority-check file, which
+    // installs after the on_shadow file
+    expect(set.file.endsWith(OPTION_SWITCH_PAIR_ORDER_MIGRATION_SUFFIX)).toBe(true);
+    const authority = FILES.filter((f) =>
+      f.name.endsWith(OPTION_SWITCH_AUTHORITY_CHECK_MIGRATION_SUFFIX)
+    );
+    expect(authority).toHaveLength(1);
+    expect(rules[0]!.name < authority[0]!.name).toBe(true);
+    expect(authority[0]!.name < set.file).toBe(true);
     const b = set.body;
     // both rules of on name on_shadow, each after the states check, before any row
     const both = [

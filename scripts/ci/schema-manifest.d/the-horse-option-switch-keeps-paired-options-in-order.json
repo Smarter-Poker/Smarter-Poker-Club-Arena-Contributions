@@ -1,0 +1,5 @@
+{
+  "_owner": "PLO-OWNER lead-12 worker CRON, migration 20261201194358_the_horse_option_switch_keeps_paired_options_in_order.sql: the database keeps paired options in order (one new IMMUTABLE function of the pairs; fn_ca_horse_option_switch_set replaced).",
+  "functions": ["fn_ca_horse_option_pairs"],
+  "_comment": "Names are declarations, not production installation evidence."
+}
