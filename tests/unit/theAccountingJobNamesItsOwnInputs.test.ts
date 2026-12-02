@@ -108,5 +108,21 @@ describe('the accounting job names its own inputs', () => {
       expect(classifyChangedPaths(['docs/changelog/x.md']).server).toBe(false);
       expect(accountingJobInputs()?.('src/App.tsx')).toBe(false);
     });
+
+    // PR #12539 changed tests/fixtures/test-funded-vip-void/bootstrap.sql alone and
+    // skipped accounting_postgres because `npm run test:data:postgres` was not expanded
+    // and tests/fixtures/**/*.sql was not broadly admitted.
+    it('admits accounting_postgres for tests/fixtures/**/*.sql (including PR #12539 vip-void) while keeping fixture READMEs out', () => {
+      for (const path of [
+        'tests/fixtures/test-funded-vip-void/bootstrap.sql',
+        'tests/fixtures/test-funded-vip-void/assertions.sql',
+        'tests/fixtures/any-future-accounting-fixture/regression.sql',
+      ]) {
+        expect(classifyChangedPaths([path]).server, path).toBe(true);
+      }
+      expect(classifyChangedPaths(['tests/fixtures/diamond-must-move/README.md']).server).toBe(
+        false
+      );
+    });
   });
 });

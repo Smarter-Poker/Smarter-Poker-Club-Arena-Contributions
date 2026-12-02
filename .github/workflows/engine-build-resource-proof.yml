@@ -79,13 +79,21 @@ jobs:
         run: |
           mkdir -p work/engine-build-resource-proof
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_OS,GITHUB_WORKSPACE,RUNNER_TEMP python3 -B tests/operations/failed-routine-custody-systemd-fixture.py --require-linux
+      - name: Restore server node_modules
+        id: nm-server-cache
+        uses: actions/cache@v4
+        with:
+          path: server/node_modules
+          key: nm-server-${{ runner.os }}-node22-${{ hashFiles('server/package-lock.json') }}
+      - name: Install server dependencies
+        working-directory: server
+        if: steps.nm-server-cache.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
       - name: Produce the reference runtime with the full TypeScript check
         working-directory: server
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build -- --project tsconfig.runtime.json
+        run: npm run build -- --project tsconfig.runtime.json
       - name: The engine emit keeps 100 MiB of heap headroom under its bound
         run: |
           node --test scripts/ci/engine-emit-heap-headroom.test.mjs

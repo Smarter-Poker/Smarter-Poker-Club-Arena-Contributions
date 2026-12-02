@@ -33,6 +33,7 @@ const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
 
 const WORKFLOWS = [
   '.github/workflows/ci.yml',
+  '.github/workflows/engine-build-resource-proof.yml',
   '.github/workflows/publish-club-arena.yml',
   '.github/workflows/publish-club-arena-client.yml',
   '.github/workflows/publish-club-arena-transaction.yml',
@@ -104,6 +105,17 @@ describe('every job that restores node_modules skips the install on a hit', () =
     expect(beats!.body).toMatch(/id: nm-cache/);
     expect(beats!.body).toMatch(
       /if: steps\.nm-cache\.outputs\.cache-hit != 'true'\s*\n\s*run: npm ci --ignore-scripts/
+    );
+  });
+
+  it('the engine-build-resource-proof job caches server/node_modules and skips warm npm ci', () => {
+    const workflow = read('.github/workflows/engine-build-resource-proof.yml');
+    const containment = jobs(workflow).find((j) => j.name === 'containment');
+    expect(containment, 'the containment job disappeared').toBeTruthy();
+    expect(containment!.body).toMatch(/id: nm-server-cache/);
+    expect(containment!.body).toMatch(/path: server\/node_modules/);
+    expect(containment!.body).toMatch(
+      /if: steps\.nm-server-cache\.outputs\.cache-hit != 'true'\s*\n\s*run: npm ci --no-audit --no-fund/
     );
   });
 });

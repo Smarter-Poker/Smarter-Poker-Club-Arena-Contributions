@@ -2,8 +2,8 @@
   "migration": "supabase/migrations/20260919025445_early_bird_original_fee_custody_after_player_finality.sql",
   "repository_files": {
     "scripts/ci/qualification-input-projections.py": "0e1a3b603b4b8adee23b915beb2e3b427c32aa31fb79186e77427293c6f50b86",
-    "scripts/qualification/ci-accounting-inputs.json": "3055fd21341f373a3aabf61306c7c8bdcffc19ce54aa8edc459852aebc236491",
-    "scripts/qualification/ci-admission-inputs.json": "b4d3141961326370748f7691482ecdebaf5448055f3915c57fb0a8e3d2dc2fe3",
+    "scripts/qualification/ci-accounting-inputs.json": "8745166012708a9c0a7c613519c860ee9e6179fb5fa81c6ec151af4463a133fc",
+    "scripts/qualification/ci-admission-inputs.json": "e90afad2a769117766b35b41c50e2deb942aa0989d8517622b7f8c85d7d131b2",
     "tests/fixtures/earlybird-fee-custody/setup.sql": "ac34d5f9432bd6c4ede4072439e66a6f93c7ffc0f5df53ca5a42d6d72c01e573",
     "tests/fixtures/earlybird-fee-custody/funding-scope.json": "342424a2012da6b9f987e5265d772e59f610dac74c4b5c89d1a718c8ec13e8ff",
     "tests/fixtures/earlybird-fee-custody/originals.json": "216b0724f54e34df563dbf24741c23a596cdf1534653da20e16affb464f326d0",
@@ -1099,6 +1099,25 @@
         "kind": "sha256",
         "previous": "26ad81b55e6052c6e0cbf347f7a8f04328122aed62f6f1c3e12d4b63cac7c62e",
         "current": "3055fd21341f373a3aabf61306c7c8bdcffc19ce54aa8edc459852aebc236491"
+      }
+    ],
+    "financialRecertification": false,
+    "executionPerformed": false
+  },
+  "accountingShardExpansion10_20261202": {
+    "reason": "Wave H CI Turbo v2 (2026-12-02, baseline Wave G run 46855219297): expanded accounting_postgres from 9 to 10 shards in .github/workflows/ci.yml, split the 4 heaviest Lightning steps (548s) onto shard 10, isolated Full weekly accounting on shard 6, and rebalanced 31 unchanged suite/upload matrix.shard assignments across shards 1..10 (cutting max shard from 19m05s to ~13-14.5m). Also expanded npm run accounting harnesses and admitted tests/fixtures/**/*.sql in classify-ci-changes.mjs (PR #12539 vip-void regression). Zero steps removed; zero commands, assertions, timeouts, or financial inputs changed; pg_net stays on shard 2 (ubuntu-24.04), server-header compilers on [1,3,4], isolationtester on [3,4], and every paired upload/evidence step moved with its producer. Regenerated with qualification-input-projections.py --write. Current input identity only.",
+    "changes": [
+      {
+        "path": "scripts/qualification/ci-accounting-inputs.json",
+        "kind": "sha256",
+        "previous": "3055fd21341f373a3aabf61306c7c8bdcffc19ce54aa8edc459852aebc236491",
+        "current": "8745166012708a9c0a7c613519c860ee9e6179fb5fa81c6ec151af4463a133fc"
+      },
+      {
+        "path": "scripts/qualification/ci-admission-inputs.json",
+        "kind": "sha256",
+        "previous": "b4d3141961326370748f7691482ecdebaf5448055f3915c57fb0a8e3d2dc2fe3",
+        "current": "e90afad2a769117766b35b41c50e2deb942aa0989d8517622b7f8c85d7d131b2"
       }
     ],
     "financialRecertification": false,

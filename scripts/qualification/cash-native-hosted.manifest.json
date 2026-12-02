@@ -41,7 +41,7 @@
   },
   "schemaVersion": 1,
   "diamondLaunchMainInputMerge20261013": {
-    "reason": "Preserve protected-main0152591fbeb scoped reset/recovery and measured unchanged25-step Lightning reallocation1→3. Peer run38319524263 measured692s family, shard3previous878s; balanced40min cap supersedes dated unbalanced50min allowance. Historical50audit is retained as dated evidence. Current source identity only; financial pins/assertions and qualification states unchanged.",
+    "reason": "Preserve protected-main0152591fbeb scoped reset/recovery and measured unchanged25-step Lightning reallocation1\u21923. Peer run38319524263 measured692s family, shard3previous878s; balanced40min cap supersedes dated unbalanced50min allowance. Historical50audit is retained as dated evidence. Current source identity only; financial pins/assertions and qualification states unchanged.",
     "changes": {
       ".github/workflows/ci.yml": {
         "previous": {
@@ -524,12 +524,12 @@
       "sha256": "d9fbc730e56bbb5811585045dcc1e0b501c48cdd405e32276ec6165d22835014"
     },
     "scripts/qualification/ci-accounting-inputs.json": {
-      "bytes": 151939,
-      "sha256": "3055fd21341f373a3aabf61306c7c8bdcffc19ce54aa8edc459852aebc236491"
+      "bytes": 151963,
+      "sha256": "8745166012708a9c0a7c613519c860ee9e6179fb5fa81c6ec151af4463a133fc"
     },
     "scripts/qualification/ci-admission-inputs.json": {
-      "bytes": 77087,
-      "sha256": "b4d3141961326370748f7691482ecdebaf5448055f3915c57fb0a8e3d2dc2fe3"
+      "bytes": 77069,
+      "sha256": "e90afad2a769117766b35b41c50e2deb942aa0989d8517622b7f8c85d7d131b2"
     },
     "scripts/ci/qualification-input-projections.py": {
       "bytes": 9270,
@@ -4244,7 +4244,7 @@
       "bytes": 239646,
       "sha256": "32d7bebc69d6147ffc71c5183f09d4939da7437ddd842beee0bf1ac9ad1e1469"
     },
-    "review": "Only accounting job40→50minutes and measured rationale; every step selector, command, assertion, statement deadline and cleanup unchanged. Canceled40528107352 remains failed; last successful comparable Spin40520906517 took323seconds. No qualification or production proof inferred.",
+    "review": "Only accounting job40\u219250minutes and measured rationale; every step selector, command, assertion, statement deadline and cleanup unchanged. Canceled40528107352 remains failed; last successful comparable Spin40520906517 took323seconds. No qualification or production proof inferred.",
     "composition": "Preserves all current protected-main CI steps plus the measured50minute job budget; only this workflow pin conflicted."
   },
   "riverPersistenceBudgetIntegration20261027": {
@@ -7396,6 +7396,29 @@
         "current": "3055fd21341f373a3aabf61306c7c8bdcffc19ce54aa8edc459852aebc236491",
         "previousBytes": 150981,
         "currentBytes": 151939
+      }
+    ],
+    "financialRecertification": false,
+    "executionPerformed": false
+  },
+  "accountingShardExpansion10_20261202": {
+    "reason": "Wave H CI Turbo v2 (2026-12-02, baseline Wave G run 46855219297): expanded accounting_postgres from 9 to 10 shards in .github/workflows/ci.yml, split the 4 heaviest Lightning steps (548s) onto shard 10, isolated Full weekly accounting on shard 6, and rebalanced 31 unchanged suite/upload matrix.shard assignments across shards 1..10 (cutting max shard from 19m05s to ~13-14.5m). Also expanded npm run accounting harnesses and admitted tests/fixtures/**/*.sql in classify-ci-changes.mjs (PR #12539 vip-void regression). Zero steps removed; zero commands, assertions, timeouts, or financial inputs changed; pg_net stays on shard 2 (ubuntu-24.04), server-header compilers on [1,3,4], isolationtester on [3,4], and every paired upload/evidence step moved with its producer. Regenerated with qualification-input-projections.py --write. Current input identity only.",
+    "changes": [
+      {
+        "path": "scripts/qualification/ci-accounting-inputs.json",
+        "kind": "sha256",
+        "previous": "3055fd21341f373a3aabf61306c7c8bdcffc19ce54aa8edc459852aebc236491",
+        "current": "8745166012708a9c0a7c613519c860ee9e6179fb5fa81c6ec151af4463a133fc",
+        "previousBytes": 151939,
+        "currentBytes": 151963
+      },
+      {
+        "path": "scripts/qualification/ci-admission-inputs.json",
+        "kind": "sha256",
+        "previous": "b4d3141961326370748f7691482ecdebaf5448055f3915c57fb0a8e3d2dc2fe3",
+        "current": "e90afad2a769117766b35b41c50e2deb942aa0989d8517622b7f8c85d7d131b2",
+        "previousBytes": 77087,
+        "currentBytes": 77069
       }
     ],
     "financialRecertification": false,

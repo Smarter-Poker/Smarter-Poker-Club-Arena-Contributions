@@ -283,7 +283,7 @@ describe('CI, the manifest fragment and the changelog', () => {
     expect(p11).toBeGreaterThan(0);
     expect(p12).toBeGreaterThan(p11);
     const step = CI.slice(CI.lastIndexOf('- name:', p12), p12);
-    expect(step).toContain('if: matrix.shard == 3');
+    expect(step).toContain('if: matrix.shard == 10');
     expect(step).toContain('PG_BIN: /usr/lib/postgresql/17/bin');
     expect(step).toContain('LIGHTNING_CHAOS_PROFILE: ci');
   });

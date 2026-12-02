@@ -29,7 +29,8 @@ const FAILED = new Set(['failure', 'timed_out']);
 export function requireFixtureNativeResult({
   eventName,
   compileResult,
-  runtimeProbesResult,
+  chipJournalResult,
+  fleetThroughputResult,
   diffResult,
   fixtureChanged,
   nativeResult,
@@ -42,16 +43,17 @@ export function requireFixtureNativeResult({
     eventName === 'pull_request' || eventName === 'merge_group',
     'FIXTURE_GATE_PULL_REQUEST_REQUIRED'
   );
-  const certified = [compileResult, runtimeProbesResult, nativeResult];
+  const certified = [compileResult, chipJournalResult, fleetThroughputResult, nativeResult];
   if (certified.includes('cancelled') && !certified.some((result) => FAILED.has(result))) {
     throw new FixtureGateNoVerdict(
-      `FIXTURE_GATE_NO_VERDICT_CANCELLED: compilation=${compileResult} runtime_probes=${runtimeProbesResult} native=${nativeResult}. ` +
+      `FIXTURE_GATE_NO_VERDICT_CANCELLED: compilation=${compileResult} chip_journal=${chipJournalResult} fleet_throughput=${fleetThroughputResult} native=${nativeResult}. ` +
         'This run was cancelled before it could verify the commit, so it is not a verdict ' +
         'either way. The run that superseded it carries the required check.'
     );
   }
   assert.equal(compileResult, 'success', 'FIXTURE_GATE_COMPILATION_REQUIRED');
-  assert.equal(runtimeProbesResult, 'success', 'FIXTURE_GATE_RUNTIME_PROBES_REQUIRED');
+  assert.equal(chipJournalResult, 'success', 'FIXTURE_GATE_CHIP_JOURNAL_REQUIRED');
+  assert.equal(fleetThroughputResult, 'success', 'FIXTURE_GATE_FLEET_THROUGHPUT_REQUIRED');
   // Only a positively checked, explicitly unaffected diff permits a skip.
   // Missing/failed classification or malformed output requires real native work.
   const required = diffResult !== 'success' || fixtureChanged !== 'false';
@@ -77,7 +79,8 @@ function runFromEnvironment() {
   return requireFixtureNativeResult({
     eventName: process.env.CI_EVENT_NAME,
     compileResult: process.env.COMPILE_RESULT,
-    runtimeProbesResult: process.env.RUNTIME_PROBES_RESULT,
+    chipJournalResult: process.env.CHIP_JOURNAL_RESULT,
+    fleetThroughputResult: process.env.FLEET_THROUGHPUT_RESULT,
     diffResult: process.env.DIFF_RESULT,
     fixtureChanged: process.env.FIXTURE_CHANGED,
     nativeResult: process.env.NATIVE_RESULT,

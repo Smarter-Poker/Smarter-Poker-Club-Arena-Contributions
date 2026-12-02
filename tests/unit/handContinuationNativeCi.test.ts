@@ -29,13 +29,13 @@ describe('durable original continuation qualification remains connected', () => 
     expect(classifyChangedPaths([path])).toMatchObject({ server: true, tests: true });
   });
 
-  it('runs the local real PostgreSQL owner in required accounting shard four', () => {
+  it('runs the local real PostgreSQL owner in required accounting shard three', () => {
     const workflow = parse(read('.github/workflows/ci.yml'));
     const steps = workflow.jobs.accounting_postgres.steps.filter((step: { run?: string }) =>
       step.run?.includes('scripts/ci/test-hand-continuation.py')
     );
     expect(steps).toHaveLength(1);
-    expect(steps[0].if).toBe('matrix.shard == 4');
+    expect(steps[0].if).toBe('matrix.shard == 3');
     expect(steps[0]['continue-on-error']).toBeUndefined();
     expect(steps[0].run).toContain('--socket-root "$RUNNER_TEMP"');
     expect(steps[0].env.PG_ISOLATION_TESTER).toContain('isolationtester');

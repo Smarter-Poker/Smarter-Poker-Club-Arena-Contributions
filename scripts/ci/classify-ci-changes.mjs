@@ -190,11 +190,23 @@ export function accountingJobNamedInputs(root = REPO_ROOT) {
   const rest = workflow.slice(start + 1);
   const next = rest.search(/^  [A-Za-z0-9_-]+:\s*$/m);
   const block = next < 0 ? rest : rest.slice(0, next);
-  return new Set(
-    block.match(
-      /(?:scripts|tests|server\/scripts|operations)\/[A-Za-z0-9_./-]+\.(?:py|sh|mjs|sql|ts|js|json)/g
-    ) || []
-  );
+  const pathPattern =
+    /(?:scripts|tests|server\/scripts|operations)\/[A-Za-z0-9_./-]+\.(?:py|sh|mjs|sql|ts|js|json)/g;
+  const named = new Set(block.match(pathPattern) || []);
+  // Also expand `npm run <script>` steps in accounting_postgres (e.g. `npm run test:data:postgres`)
+  // so harnesses invoked via package.json scripts and the fixtures they read stay tracked.
+  try {
+    const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+    const scripts = pkg && typeof pkg.scripts === 'object' ? pkg.scripts : {};
+    for (const [, scriptName] of block.matchAll(/\bnpm\s+run\s+([\w:-]+)/g)) {
+      const command = scripts[scriptName];
+      if (typeof command !== 'string') continue;
+      for (const path of command.match(pathPattern) || []) named.add(path);
+    }
+  } catch {
+    // Keep directly named workflow inputs when package.json is absent.
+  }
+  return named;
 }
 const STARTED_HARNESS = /^scripts\/(?:ci|dev)\/test-[^/]+\.(?:py|sh|mjs)$/;
 const HARNESS_SOURCE = /\.(?:py|sh|mjs|js|ts|mts)$/;
@@ -678,6 +690,10 @@ export function classifyChangedPaths(paths) {
       matches(/^src\//),
     server:
       paths.some(accountingJobInput) ||
+      // Every SQL fixture under tests/fixtures/** feeds native PostgreSQL accounting proofs
+      // (PR #12539 changed tests/fixtures/test-funded-vip-void/bootstrap.sql and skipped accounting_postgres).
+      // Non-SQL documentation (e.g. tests/fixtures/*/README.md) stays outside the server lane.
+      matches(/^tests\/fixtures\/.+\.sql$/) ||
       matches(qualificationProjections) ||
       matches(openingBlindFixture) ||
       matches(cancellationAdmission) ||

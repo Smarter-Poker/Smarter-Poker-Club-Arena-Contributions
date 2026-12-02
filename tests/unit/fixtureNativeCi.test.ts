@@ -1268,7 +1268,8 @@ describe('required CI owns native fixture verification', () => {
     expect(ci.jobs.typecheck.name).toBe('TypeScript Check');
     expect(ci.jobs.typecheck.needs).toEqual([
       'typecheck_compile',
-      'typecheck_runtime_probes',
+      'typecheck_chip_journal',
+      'typecheck_fleet_throughput',
       'changes',
       'fixture_native',
     ]);
@@ -1279,10 +1280,12 @@ describe('required CI owns native fixture verification', () => {
     expect(ci.jobs.typecheck_compile.if).toBe(
       "(github.event_name == 'pull_request' || github.event_name == 'merge_group')"
     );
-    expect(ci.jobs.typecheck_runtime_probes.needs).toBeUndefined();
-    expect(ci.jobs.typecheck_runtime_probes.if).toBe(
-      "(github.event_name == 'pull_request' || github.event_name == 'merge_group')"
-    );
+    for (const probeJob of ['typecheck_chip_journal', 'typecheck_fleet_throughput'] as const) {
+      expect(ci.jobs[probeJob].needs).toBeUndefined();
+      expect(ci.jobs[probeJob].if).toBe(
+        "(github.event_name == 'pull_request' || github.event_name == 'merge_group')"
+      );
+    }
     expect(ci.jobs.typecheck.steps[0].with.ref).toBe(
       '${{ (github.event.pull_request.head.sha || github.event.merge_group.head_sha) }}'
     );
@@ -2204,8 +2207,8 @@ describe('restored provider accounting qualification', () => {
     'docs/accounting/notes.md',
     'supabase/accounting-notes/readme.md',
     'scripts/ci/build-weekly-accounting-activation.py.backup',
-    'tests/fixtures/full-weekly-accounting-other/regression.sql',
-    'tests/fixtures/unrelated-game/regression.sql',
+    'tests/fixtures/full-weekly-accounting-other/README.md',
+    'tests/fixtures/unrelated-game/notes.txt',
   ])('does not widen accounting execution to unrelated path %s', (path) => {
     expect(classifyChangedPaths([path]).server).toBe(false);
   });
@@ -2372,7 +2375,7 @@ describe('restored provider accounting qualification', () => {
         .split('          # The hosted image')[0]
         .split('# The hosted image')[0]
         .replaceAll('/usr/', temp + '/');
-      for (const shard of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      for (const shard of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
         const output = execFileSync(
           '/bin/bash',
           ['-c', prefix + '\nprintf "INSTALL:%s" "${pg_ci_build_packages[*]-}"'],
@@ -2397,7 +2400,7 @@ describe('restored provider accounting qualification', () => {
       }
       expect(() =>
         execFileSync('/bin/bash', ['-c', prefix], {
-          env: { ...process.env, PATH: '', PG_CI_SHARD: '10' },
+          env: { ...process.env, PATH: '', PG_CI_SHARD: '11' },
           stdio: 'pipe',
         })
       ).toThrow();
@@ -2555,7 +2558,7 @@ describe('instruction-only verification preserves source contracts without repla
 });
 
 it('the actual replay condition executes for missing output and non-instruction diffs', () => {
-  const condition = ci.jobs.typecheck_runtime_probes.steps.find(
+  const condition = ci.jobs.typecheck_chip_journal.steps.find(
     (step: { name: string }) =>
       step.name === 'Chip journal transactions survive failures and replays'
   ).if;
@@ -2571,7 +2574,11 @@ it('the actual replay condition executes for missing output and non-instruction 
       ).toBe(value !== 'true' && presentation !== 'true');
     }
   }
-  for (const jobName of ['typecheck_compile', 'typecheck_runtime_probes'] as const) {
+  for (const jobName of [
+    'typecheck_compile',
+    'typecheck_chip_journal',
+    'typecheck_fleet_throughput',
+  ] as const) {
     const classifier = ci.jobs[jobName].steps.find(
       (step: { id: string }) => step.id === 'compile_scope'
     );
@@ -2586,7 +2593,8 @@ it('the actual replay condition executes for missing output and non-instruction 
     );
   }
   expect(ci.jobs.typecheck.needs).toContain('typecheck_compile');
-  expect(ci.jobs.typecheck.needs).toContain('typecheck_runtime_probes');
+  expect(ci.jobs.typecheck.needs).toContain('typecheck_chip_journal');
+  expect(ci.jobs.typecheck.needs).toContain('typecheck_fleet_throughput');
 });
 
 it('paid terminal qualification uses the actual engine rule manifest', async () => {

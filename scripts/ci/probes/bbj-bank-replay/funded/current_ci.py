@@ -29,8 +29,8 @@ CLUB = '7beef002-0002-4000-8000-000000000002'
 # The restored hosted job supplies PG17 through its existing signed package path.
 # Record this invocation's actual binary identities; never reuse retired worker pins.
 PROVIDER_BINARIES = ('postgres', 'initdb', 'pg_ctl', 'psql')
-ACCOUNTING_JOB_NAME = 'Accounting transactions (PostgreSQL 17) shard 1/9'
-# Shard 1/9 of accounting_postgres in ci.yml runs BBJ, so its job name is the one
+ACCOUNTING_JOB_NAME = 'Accounting transactions (PostgreSQL 17) shard 1/10'
+# Shard 1/10 of accounting_postgres in ci.yml runs BBJ, so its job name is the one
 # to read; tests/ci-tells-the-truth-faster.law.test.ts pins the match.
 # Match the owner-directed 100-minute hosted envelope; case and cleanup caps stay fixed.
 JOB_SECONDS = 6000

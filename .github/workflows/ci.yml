@@ -369,7 +369,7 @@ jobs:
   # prerequisite to masquerade as successful verification of affected source.
   typecheck:
     name: TypeScript Check
-    needs: [typecheck_compile, typecheck_runtime_probes, changes, fixture_native]
+    needs: [typecheck_compile, typecheck_chip_journal, typecheck_fleet_throughput, changes, fixture_native]
     if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -388,7 +388,8 @@ jobs:
         env:
           CI_EVENT_NAME: ${{ github.event_name }}
           COMPILE_RESULT: ${{ needs.typecheck_compile.result }}
-          RUNTIME_PROBES_RESULT: ${{ needs.typecheck_runtime_probes.result }}
+          CHIP_JOURNAL_RESULT: ${{ needs.typecheck_chip_journal.result }}
+          FLEET_THROUGHPUT_RESULT: ${{ needs.typecheck_fleet_throughput.result }}
           DIFF_RESULT: ${{ needs.changes.result }}
           FIXTURE_CHANGED: ${{ needs.changes.outputs.fixture }}
           NATIVE_RESULT: ${{ needs.fixture_native.result }}
@@ -1327,16 +1328,16 @@ jobs:
   # reason to skip it. It MUST stay blocking.
   # ═══════════════════════════════════════════════════════════════════════════
   # Parallel runtime probes split from typecheck_compile (2026-12-02, Wave G).
-  # Chip journal (6.2-8.7m) and Fleet throughput (4.3-6.7m) ran serially inside
-  # typecheck_compile, turning TypeScript Check into a 23.8m PR critical path.
-  # Running them in a parallel sibling job wired into the required `typecheck`
-  # aggregator preserves every check, condition, and fail-closed verdict while
-  # cutting TypeScript Check wall-clock time by 10-15 minutes.
-  typecheck_runtime_probes:
+  # Chip journal (~7.7m) and Fleet throughput (~5.5m) ran serially inside
+  # typecheck_runtime_probes (15m07s in Wave G run 46855219297). Splitting them
+  # into two parallel sibling jobs wired fail-closed into the required
+  # `typecheck` aggregator preserves every check, condition, and verdict while
+  # cutting TypeScript Check wall-clock time from ~15m to ~8-9m.
+  typecheck_chip_journal:
     if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
-    name: TypeScript runtime probes (Chip journal + Fleet throughput)
+    name: TypeScript runtime probe (Chip journal)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     env:
       CA_GATE_BASE: ${{ github.event.merge_group.base_sha }}
     steps:
@@ -1387,6 +1388,53 @@ jobs:
       - name: Chip journal transactions survive failures and replays
         if: steps.compile_scope.outputs.instructions_only != 'true' && steps.compile_scope.outputs.isolated_simulations_unchanged != 'true'
         run: bash scripts/ci/probes/chip-journal-atomicity/run-isolated.sh
+
+  typecheck_fleet_throughput:
+    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    name: TypeScript runtime probe (Fleet throughput)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CA_GATE_BASE: ${{ github.event.merge_group.base_sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Bind the merge group base for the diff gates
+        if: github.event_name == 'merge_group'
+        run: |
+          [[ "$CA_GATE_BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::merge group base is not a commit SHA"; exit 1; }
+          [ "$CA_GATE_BASE" != "$(git rev-parse HEAD)" ] || { echo "::error::merge group base equals its head"; exit 1; }
+          git merge-base --is-ancestor "$CA_GATE_BASE" HEAD || { echo "::error::merge group base is not an ancestor of the checkout"; exit 1; }
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Restore node_modules
+        id: nm-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: nm-lite-${{ runner.os }}-node20-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Dependencies
+        if: steps.nm-cache.outputs.cache-hit != 'true'
+        run: npm ci --ignore-scripts
+
+      - name: Classify the actual checked compiler tree
+        id: compile_scope
+        env:
+          CI_BASE_SHA: ${{ (github.event.pull_request.base.sha || github.event.merge_group.base_sha) }}
+          CI_HEAD_SHA: ${{ github.sha }}
+        run: |
+          node scripts/ci/classify-ci-changes.mjs
+          node scripts/ci/ui-test-selection.mjs scope
 
       - name: Evaluate fleet throughput against live dealing capacity
         if: steps.compile_scope.outputs.isolated_simulations_unchanged != 'true'
@@ -1575,7 +1623,7 @@ jobs:
         needs.changes.outputs.head_current != 'false' &&
         (needs.changes.result != 'success' ||
          needs.changes.outputs.server == 'true')))
-    name: Accounting transactions (PostgreSQL 17) shard ${{ matrix.shard }}/9
+    name: Accounting transactions (PostgreSQL 17) shard ${{ matrix.shard }}/10
     # Standard GitHub-hosted runners are free for this public repository.
     # Preserve the complete qualification matrix and fail-closed required verdict.
     # Shard 2 builds pinned pg_net against the proven compatible system headers.
@@ -1692,7 +1740,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     permissions:
       contents: read
       actions: read
@@ -1785,9 +1833,9 @@ jobs:
                 fi
               fi
               ;;
-            5|6|7|8|9)
+            5|6|7|8|9|10)
               # Isolated weekly recompute, full weekly activation, V31 and
-              # shards 8-9 use the common PG17 tools; no native compiler or
+              # shards 8-10 use the common PG17 tools; no native compiler or
               # fixture builder. The shared install/readiness check below
               # retains pg_cron, including the full weekly activation fixture
               # on shard 6.
@@ -2016,7 +2064,7 @@ jobs:
         timeout-minutes: 8
         run: python3 -B scripts/dr/build-native-export-client.py --scratch "${{ runner.temp }}" --pg-bin /usr/lib/postgresql/17/bin
       - name: Digest counts original alerts rather than source updates
-        if: matrix.shard == 1
+        if: matrix.shard == 4
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           TMPDIR: ${{ runner.temp }}
@@ -2028,7 +2076,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/ci/test-messenger-inbox-equipment.py
       - name: Midway daily bounty freezeout preserves the owner contract
-        if: matrix.shard == 1
+        if: matrix.shard == 4
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           TMPDIR: ${{ runner.temp }}
@@ -2292,7 +2340,7 @@ jobs:
         run: python3 scripts/ci/test-horse-hand-review-atomic.py
 
       - name: Horse daily counts share the original accepted-hand receipt
-        if: matrix.shard == 8
+        if: matrix.shard == 7
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/ci/test-horse-daily-counts.py
@@ -2363,11 +2411,11 @@ jobs:
         run: python3 scripts/ci/test-scoped-audit-reads.py
 
       - name: BBJ meter preserves its opening-balance proof through scoped ledger reads
-        if: matrix.shard == 6
+        if: matrix.shard == 10
         run: python3 scripts/ci/test-bbj-audit-reads.py
 
       - name: BBJ cumulative and recent reads preserve all financial outcomes
-        if: matrix.shard == 8
+        if: matrix.shard == 7
         run: python3 scripts/ci/test-bbj-cumulative-reads.py
 
       - name: Chip store coverage preserves results with one ledger read
@@ -2488,7 +2536,7 @@ jobs:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 -B scripts/ci/test-must-be-zero-balance-detector.py
       - name: Settlement suspense is restated to zero through the correction authority, journal only
-        if: matrix.shard == 1
+        if: matrix.shard == 4
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 -B scripts/ci/test-settlement-suspense-restatement.py
@@ -2579,7 +2627,7 @@ jobs:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: bash scripts/dev/test-lightning-remediation-two.sh
       - name: Lightning Phases 6 and 7 match every legal hand, explain every idle player and rotate the blinds fairly
-        if: matrix.shard == 3
+        if: matrix.shard == 10
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: bash scripts/dev/test-lightning-phase6-matcher.sh
@@ -2589,7 +2637,7 @@ jobs:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: bash scripts/dev/test-lightning-phase6-settlement.sh
       - name: Lightning Phase 7 reverts a drained pool to must move without moving a chip, and the tick drives both conversions
-        if: matrix.shard == 3
+        if: matrix.shard == 10
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: bash scripts/dev/test-lightning-phase7-reversion.sh
@@ -2629,7 +2677,7 @@ jobs:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: bash scripts/dev/test-lightning-phase12-operator-alerts.sh
       - name: Lightning Phase 12 keeps money and identity exact under load, stress and chaos (real concurrent backends, cancels, terminations and timeouts) and forms under surge
-        if: matrix.shard == 3
+        if: matrix.shard == 10
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           LIGHTNING_CHAOS_PROFILE: ci
@@ -2660,7 +2708,7 @@ jobs:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: bash scripts/dev/test-lightning-phase13-operator-recovery.sh
       - name: Lightning Phase 12 load, stress and chaos rig over the chain through Phase 13 (operator doors, remediation and the rollout drain applied twice)
-        if: matrix.shard == 3
+        if: matrix.shard == 10
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           LIGHTNING_CHAOS_PROFILE: ci
@@ -2692,7 +2740,7 @@ jobs:
           TMPDIR: /tmp
         run: bash scripts/dev/test-ledger-invariant.sh
       - name: The xid restorer reads xmax (a leg committed under an older open transaction is counted once)
-        if: matrix.shard == 1
+        if: matrix.shard == 4
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           TMPDIR: /tmp
@@ -2875,7 +2923,7 @@ jobs:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/ci/test-horse-identity-triggers.py
       - name: 'Club membership cap: one count, one lock, one limit'
-        if: matrix.shard == 1
+        if: matrix.shard == 4
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/ci/test-club-membership-cap.py --output artifacts/club-membership-cap
@@ -2998,12 +3046,12 @@ jobs:
         run: python3 scripts/ci/test-club-promo-journal-source.py --pg-bin /usr/lib/postgresql/17/bin --work-root "$RUNNER_TEMP/club-promo-journal" --evidence artifacts/club-promo-journal
       - name: Durable private original hands survive restart and settle once
         id: hand_continuation
-        if: matrix.shard == 4
+        if: matrix.shard == 3
         env:
           PG_ISOLATION_TESTER: ${{ github.workspace }}/artifacts/postgresql-17-isolationtester/toolchain/lib/pgxs/src/test/isolation/isolationtester
         run: python3 scripts/ci/test-hand-continuation.py --pg-bin /usr/lib/postgresql/17/bin --evidence artifacts/hand-continuation --socket-root "$RUNNER_TEMP"
       - name: Retain durable original continuation proof
-        if: always() && matrix.shard == 4 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.hand_continuation.outcome)
+        if: always() && matrix.shard == 3 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.hand_continuation.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: hand-continuation-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3012,12 +3060,12 @@ jobs:
           retention-days: 7
       - name: The accepted actor roster is produced inside the settlement transaction
         id: accepted_hand_roster
-        if: matrix.shard == 6
+        if: matrix.shard == 10
         env:
           POKER_AUDIT_PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/ci/test-accepted-hand-roster.py --pg-bin "$POKER_AUDIT_PG_BIN" --evidence artifacts/accepted-hand-roster
       - name: Retain accepted actor roster proof
-        if: always() && matrix.shard == 6 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.accepted_hand_roster.outcome)
+        if: always() && matrix.shard == 10 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.accepted_hand_roster.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: accepted-hand-roster-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3032,12 +3080,12 @@ jobs:
         run: python3 scripts/ci/test-hand-submission-disposal.py --pg-bin "$POKER_AUDIT_PG_BIN" --evidence artifacts/hand-submission-disposal
       - name: Superseded horse requests retire only their certified action copy
         id: superseded_horse_actions
-        if: matrix.shard == 6
+        if: matrix.shard == 10
         env:
           POKER_AUDIT_PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/ci/test-superseded-horse-actions.py --pg-bin "$POKER_AUDIT_PG_BIN" --evidence artifacts/superseded-horse-actions
       - name: Retain superseded horse action proof
-        if: always() && matrix.shard == 6 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.superseded_horse_actions.outcome)
+        if: always() && matrix.shard == 10 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.superseded_horse_actions.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: superseded-horse-actions-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3066,12 +3114,12 @@ jobs:
         run: python3 scripts/verification-harness/horse-request-retention.py --pg-bin "$POKER_AUDIT_PG_BIN" --evidence artifacts/horse-request-retention
       - name: Horse settlement keys compact without losing replay or accounting proof
         id: horse_settlement_key_retention
-        if: matrix.shard == 6
+        if: matrix.shard == 5
         env:
           POKER_AUDIT_PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/verification-harness/horse-settlement-key-retention.py --pg-bin "$POKER_AUDIT_PG_BIN" --evidence artifacts/horse-settlement-key-retention
       - name: Retain horse settlement key compaction proof
-        if: always() && matrix.shard == 6 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.horse_settlement_key_retention.outcome)
+        if: always() && matrix.shard == 5 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.horse_settlement_key_retention.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: horse-settlement-key-retention-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3112,7 +3160,7 @@ jobs:
         if: matrix.shard == 3
         run: node --test scripts/verification-harness/departure-holder-stream-close.test.mjs
       - name: Atomic departures, ownership, rollback and concurrency
-        if: matrix.shard == 2
+        if: matrix.shard == 10
         env:
           PGBIN: /usr/lib/postgresql/17/bin
         run: bash scripts/dev/probe-departure-postgres.sh
@@ -3168,7 +3216,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Agent wallet signals preserve scoped access
-        if: matrix.shard == 1
+        if: matrix.shard == 4
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/ci/test-agent-wallet-postgres.py
@@ -3192,7 +3240,7 @@ jobs:
         run: python3 scripts/ci/test-profile-account-postgres.py
       - name: Parked tables retain canonical movement custody
         id: f06_movement_admission
-        if: matrix.shard == 4
+        if: matrix.shard == 3
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           PG_ISOLATION_TESTER: ${{ github.workspace }}/artifacts/postgresql-17-isolationtester/toolchain/lib/pgxs/src/test/isolation/isolationtester
@@ -3210,7 +3258,7 @@ jobs:
             --evidence "$RUNNER_TEMP/f06-movement-admission/drained-custody" \
             2>&1 | tee "$RUNNER_TEMP/f06-movement-admission/drained-custody.log"
       - name: Retain parked movement custody evidence
-        if: always() && matrix.shard == 4 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.f06_movement_admission.outcome)
+        if: always() && matrix.shard == 3 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.f06_movement_admission.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: f06-movement-admission-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3252,7 +3300,7 @@ jobs:
 
       - name: Inventory seal preserves exact rows through bucket continuation
         id: inventory_seal_buckets
-        if: matrix.shard == 6
+        if: matrix.shard == 10
         env:
           PGBIN: /usr/lib/postgresql/17/bin
           PROBE_EVIDENCE: ${{ runner.temp }}/inventory-seal-buckets
@@ -3262,7 +3310,7 @@ jobs:
           bash scripts/dev/probe-inventory-seal-buckets-pg17.sh 2>&1 | tee "$PROBE_EVIDENCE/qualification.log"
 
       - name: Retain inventory seal PostgreSQL qualification
-        if: always() && matrix.shard == 6 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.inventory_seal_buckets.outcome)
+        if: always() && matrix.shard == 10 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.inventory_seal_buckets.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: inventory-seal-buckets-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3282,7 +3330,7 @@ jobs:
 
       - name: Inventory pages commit before their immutable checkpoint header
         id: inventory_committed_pages
-        if: matrix.shard == 6
+        if: matrix.shard == 5
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           INVENTORY_SEAL_SCRATCH: ${{ runner.temp }}/inventory-committed-pages
@@ -3292,7 +3340,7 @@ jobs:
           python3 scripts/dev/test-inventory-seal-committed-pages.py \
             2>&1 | tee "$INVENTORY_SEAL_SCRATCH/native.log"
       - name: Retain committed-page inventory qualification
-        if: always() && matrix.shard == 6 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.inventory_committed_pages.outcome)
+        if: always() && matrix.shard == 5 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.inventory_committed_pages.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: inventory-committed-pages-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3335,7 +3383,7 @@ jobs:
           retention-days: 7
 
       - name: Agent downline rake stays in overseer clubs
-        if: matrix.shard == 6
+        if: matrix.shard == 10
         env:
           PGBIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/dev/probe-agent-downline-rake-scope-pg17.py
@@ -3529,7 +3577,7 @@ jobs:
 
       - name: Original inventory restoration admits only qualified finite financial evidence
         id: original_inventory_restoration
-        if: matrix.shard == 6
+        if: matrix.shard == 10
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: |
@@ -3538,7 +3586,7 @@ jobs:
           python3 scripts/qualification/original-retirement-boundary/run-native.py --output "$RUNNER_TEMP/original-inventory-restoration" 2>&1 | tee "$RUNNER_TEMP/original-inventory-restoration/native.log"
 
       - name: Retain original inventory restoration qualification
-        if: always() && matrix.shard == 6 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.original_inventory_restoration.outcome)
+        if: always() && matrix.shard == 10 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.original_inventory_restoration.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: original-inventory-restoration-${{ github.run_id }}-${{ github.run_attempt }}

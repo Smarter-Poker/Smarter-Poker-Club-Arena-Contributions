@@ -98,7 +98,7 @@ describe('browser qualification parallel delivery', () => {
       );
       expect(ci.jobs[job]['continue-on-error']).toBeUndefined();
       expect(ci.jobs[job].strategy.matrix.shard).toEqual(
-        job === 'accounting_postgres' ? [1, 2, 3, 4, 5, 6, 7, 8, 9] : [1, 2, 3, 4, 5, 6, 7, 8]
+        job === 'accounting_postgres' ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : [1, 2, 3, 4, 5, 6, 7, 8]
       );
       expect(ci.jobs[job].strategy['fail-fast']).toBe(false);
     }
@@ -422,7 +422,7 @@ describe('eight client shards retain the required verdict and unchanged safeguar
 
   it.each([
     ['No asset ships a white matte', 'typecheck_compile'],
-    ['Evaluate fleet throughput against live dealing capacity', 'typecheck_runtime_probes'],
+    ['Evaluate fleet throughput against live dealing capacity', 'typecheck_fleet_throughput'],
   ] as const)('%s runs unless GitHub recognizes the positive proof', (name, jobName) => {
     const guarded = ci.jobs[jobName].steps.find((value: { name: string }) => value.name === name);
     const key =

@@ -1170,27 +1170,27 @@
     },
     "tests/fixtures/cash-participant-funding/new-authority.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/cash-participant-funding/reader-legacy-regression.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/cash-participant-funding/reader-regression.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/cash-participant-funding/regression.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/cash-participant-funding/retention-bootstrap.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/cash-participant-funding/retention-regression.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/cashier-document-authority/README.md": {
       "phase4": false,
@@ -1474,11 +1474,11 @@
     },
     "tests/fixtures/late-seat-flow/admission-preimages.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/late-seat-flow/boundaries.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/late-seat-flow/captured-moves.jsonb": {
       "phase4": false,
@@ -1490,11 +1490,11 @@
     },
     "tests/fixtures/late-seat-flow/compact-preimages.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/late-seat-flow/consumer-preimage.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/late-seat-flow/load-captured.py": {
       "phase4": false,
@@ -1502,23 +1502,23 @@
     },
     "tests/fixtures/late-seat-flow/retained-cases.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/late-seat-flow/retained-key-preimage.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/late-seat-flow/retained-preimages.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/late-seat-flow/schema-additions.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/late-seat-flow/unused-original-dependencies.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/legacy-fee-finality/README.md": {
       "phase4": false,
@@ -2002,7 +2002,7 @@
     },
     "tests/fixtures/spin-mixed-cutover/after.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/spin-mixed-cutover/build-candidate.py": {
       "phase4": false,
@@ -2018,7 +2018,7 @@
     },
     "tests/fixtures/spin-mixed-cutover/concurrency.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/spin-mixed-cutover/proof-authority.sql": {
       "phase4": false,
@@ -2026,7 +2026,7 @@
     },
     "tests/fixtures/spin-mixed-cutover/setup.sql": {
       "phase4": false,
-      "server": false
+      "server": true
     },
     "tests/fixtures/spin-mixed-cutover/source-binding.json": {
       "phase4": false,

@@ -1115,10 +1115,10 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
     const accounting = normalized.jobs.accounting_postgres;
     expect(accounting.strategy).toEqual({
       'fail-fast': false,
-      matrix: { shard: [1, 2, 3, 4, 5, 6, 7, 8, 9] },
+      matrix: { shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
     });
     expect(accounting.name).toBe(
-      'Accounting transactions (PostgreSQL 17) shard $' + '{{ matrix.shard }}/9'
+      'Accounting transactions (PostgreSQL 17) shard $' + '{{ matrix.shard }}/10'
     );
     accounting.strategy.matrix.shard = [1, 2, 3, 4];
     accounting.name = 'Accounting transactions (PostgreSQL 17) shard $' + '{{ matrix.shard }}/4';
@@ -1128,7 +1128,7 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       ['Full weekly accounting activation, rollback and concurrent authority', 2, 6],
       ['Preserve weekly accounting qualification evidence', 2, 6],
       ['Certified V31 PostgreSQL 17 behavior gate', 4, 7],
-      // November 7 + December 2 (Wave G) rebalances: unchanged suites moved across 9 shards.
+      // November 7 + December 2 (Wave G + Wave H) rebalances: unchanged suites moved across 10 shards.
       ['Agent statements isolate clubs and use posted evidence', 1, 9],
       ['Deleted cashier accounts conserve their bank returns', 1, 9],
       ['Cashier withdrawn authority retains original operation receipts', 1, 7],
@@ -1137,44 +1137,76 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       ['Retain Spin expiry PostgreSQL evidence', 1, 8],
       ['Accounting and Diamond entries commit exact invoices and private delivery receipts', 1, 8],
       ['On-time starts prepare a full certified thaw without early entry or chip movement', 1, 8],
-      // November 6 + December 2 (Wave G) rebalances: unchanged suites and their evidence steps.
+      // Wave H (2026-12-02) Shard 1 trim -> Shard 4 (non-header, non-BBJ suites).
+      ['Digest counts original alerts rather than source updates', 1, 4],
+      ['Midway daily bounty freezeout preserves the owner contract', 1, 4],
+      [
+        'Settlement suspense is restated to zero through the correction authority, journal only',
+        1,
+        4,
+      ],
+      [
+        'The xid restorer reads xmax (a leg committed under an older open transaction is counted once)',
+        1,
+        4,
+      ],
+      ['Club membership cap: one count, one lock, one limit', 1, 4],
+      ['Agent wallet signals preserve scoped access', 1, 4],
+      // November 6 + December 2 (Wave G + Wave H) rebalances: unchanged suites and their evidence steps.
       ['Backed payout discovery preserves every conservation term', 3, 9],
       ['Concurrent hands preserve shared F06 custody lanes', 3, 2],
       ['Retain F06 hand and generation disposition proof', 3, 2],
-      ['The accepted actor roster is produced inside the settlement transaction', 3, 6],
-      ['Retain accepted actor roster proof', 3, 6],
-      ['Superseded horse requests retire only their certified action copy', 3, 6],
-      ['Retain superseded horse action proof', 3, 6],
-      ['Horse settlement keys compact without losing replay or accounting proof', 3, 6],
-      ['Retain horse settlement key compaction proof', 3, 6],
+      ['The accepted actor roster is produced inside the settlement transaction', 3, 10],
+      ['Retain accepted actor roster proof', 3, 10],
+      ['Superseded horse requests retire only their certified action copy', 3, 10],
+      ['Retain superseded horse action proof', 3, 10],
+      ['Horse settlement keys compact without losing replay or accounting proof', 3, 5],
+      ['Retain horse settlement key compaction proof', 3, 5],
       [
         'Adaptive raw horse facts become exact sufficient statistics after qualified retention',
         3,
         9,
       ],
       ['Retain adaptive raw retirement and consumer proof', 3, 9],
-      ['Atomic departures, ownership, rollback and concurrency', 3, 2],
-      ['Inventory seal preserves exact rows through bucket continuation', 3, 6],
-      ['Retain inventory seal PostgreSQL qualification', 3, 6],
-      ['Inventory pages commit before their immutable checkpoint header', 3, 6],
-      ['Retain committed-page inventory qualification', 3, 6],
-      ['Agent downline rake stays in overseer clubs', 3, 6],
+      ['Atomic departures, ownership, rollback and concurrency', 3, 10],
+      ['Inventory seal preserves exact rows through bucket continuation', 3, 10],
+      ['Retain inventory seal PostgreSQL qualification', 3, 10],
+      ['Inventory pages commit before their immutable checkpoint header', 3, 5],
+      ['Retain committed-page inventory qualification', 3, 5],
+      ['Agent downline rake stays in overseer clubs', 3, 10],
       ['Midway weekly promo pays each eligible club wallet once', 3, 9],
       ['Retain Midway weekly promo native proof', 3, 9],
       ['Initial weekly first week evaluates the calendar once per club', 3, 7],
       ['Retain first week aggregate native transcripts', 3, 7],
-      ['Original inventory restoration admits only qualified finite financial evidence', 3, 6],
-      ['Retain original inventory restoration qualification', 3, 6],
-      // December 1-2 rebalances (5-run baselines 46702941967..46817818135): unchanged suites and
-      // their paired upload/evidence steps balanced across 9 shards (~14-15.9m each).
-      ['Durable private original hands survive restart and settle once', 3, 4],
-      ['Retain durable original continuation proof', 3, 4],
-      ['Parked tables retain canonical movement custody', 3, 4],
-      ['Retain parked movement custody evidence', 3, 4],
+      ['Original inventory restoration admits only qualified finite financial evidence', 3, 10],
+      ['Retain original inventory restoration qualification', 3, 10],
+      // Wave H (2026-12-02) Lightning split across Shards 3 and 10 (548s moved to Shard 10).
+      [
+        'Lightning Phases 6 and 7 match every legal hand, explain every idle player and rotate the blinds fairly',
+        3,
+        10,
+      ],
+      [
+        'Lightning Phase 7 reverts a drained pool to must move without moving a chip, and the tick drives both conversions',
+        3,
+        10,
+      ],
+      [
+        'Lightning Phase 12 keeps money and identity exact under load, stress and chaos (real concurrent backends, cancels, terminations and timeouts) and forms under surge',
+        3,
+        10,
+      ],
+      [
+        'Lightning Phase 12 load, stress and chaos rig over the chain through Phase 13 (operator doors, remediation and the rollout drain applied twice)',
+        3,
+        10,
+      ],
+      // December 1-2 rebalances (Wave G + Wave H, baseline run 46855219297): unchanged suites and
+      // their paired upload/evidence steps balanced across 10 shards (~13-14.5m each).
       ['Original hand retention, accepted receipts and successor ownership', 3, 4],
       ['Retain original hand and successor proof', 3, 4],
-      ['Horse daily counts share the original accepted-hand receipt', 4, 8],
-      ['BBJ meter preserves its opening-balance proof through scoped ledger reads', 4, 6],
+      ['Horse daily counts share the original accepted-hand receipt', 4, 7],
+      ['BBJ meter preserves its opening-balance proof through scoped ledger reads', 4, 10],
       ['Cancellation admission cannot queue ahead of unrelated hands', 4, 7],
       ['Retain cancellation admission and funded rollback evidence', 4, 7],
       ['Native Leaderboard Metadata Batching Retains Exact Export And Restore', 4, 9],
@@ -1188,7 +1220,7 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       ['Roster cash preserves funded boundaries and computes each total once', 4, 7],
       ['Retain roster cash native equivalence and index proof', 4, 7],
       ['Settlement attribution retains complete financial coverage', 4, 7],
-      ['BBJ cumulative and recent reads preserve all financial outcomes', 4, 8],
+      ['BBJ cumulative and recent reads preserve all financial outcomes', 4, 7],
       ['Satellite awards retain reusable same-value ticket backing', 4, 9],
       ['Retain reusable satellite ticket financial proof', 4, 9],
       ['Satellite conservation keeps exact results through an online source index', 4, 9],
@@ -1209,7 +1241,7 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
     );
     expect(installers).toHaveLength(1);
     const newInstallCase =
-      '  5|6|7|8|9)\n    # Isolated weekly recompute, full weekly activation, V31 and\n    # shards 8-9 use the common PG17 tools; no native compiler or\n    # fixture builder. The shared install/readiness check below\n    # retains pg_cron, including the full weekly activation fixture\n    # on shard 6.\n    ;;\n';
+      '  5|6|7|8|9|10)\n    # Isolated weekly recompute, full weekly activation, V31 and\n    # shards 8-10 use the common PG17 tools; no native compiler or\n    # fixture builder. The shared install/readiness check below\n    # retains pg_cron, including the full weekly activation fixture\n    # on shard 6.\n    ;;\n';
     expect(installers[0].run.split(newInstallCase)).toHaveLength(2);
     installers[0].run = installers[0].run.replace(newInstallCase, '');
     // Normalize only reviewed routing changes; the existing whole-job hashes
@@ -1242,11 +1274,11 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       );
       selected[0].if = oldCondition;
     }
-    for (const name of [
-      'Chip journal transactions survive failures and replays',
-      'Evaluate fleet throughput against live dealing capacity',
-    ]) {
-      const selected = normalized.jobs.typecheck_runtime_probes.steps.filter(
+    for (const [jobKey, name] of [
+      ['typecheck_chip_journal', 'Chip journal transactions survive failures and replays'],
+      ['typecheck_fleet_throughput', 'Evaluate fleet throughput against live dealing capacity'],
+    ] as const) {
+      const selected = normalized.jobs[jobKey].steps.filter(
         (s: { name: string }) => s.name === name
       );
       expect(selected).toHaveLength(1);
@@ -1530,18 +1562,21 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       source_windows: 'a9830648dfc81b5558d0e9a45d75307210fa1535926da65e087f6647e1fa4189',
       stub_gate: '118f1b051bd24a3616cea41a6892985553c577d67f9cb39b2120f3d5a74391ca',
       fixture_native: '5ad4eff1fd198db8bd3f8a95e763496520ddff7c63c0b380afd7a49d4b6a82a6',
-      // 2026-12-02 (Wave G): `typecheck` also requires parallel `typecheck_runtime_probes`
-      // (`RUNTIME_PROBES_RESULT`) alongside `typecheck_compile`.
-      typecheck: '34471efdcfc25be39f47eb151be69ee86c0f049b86fcd72603b8762d8c2b46d1',
+      // 2026-12-02 (Wave H): `typecheck` requires parallel `typecheck_chip_journal`
+      // (`CHIP_JOURNAL_RESULT`) and `typecheck_fleet_throughput` (`FLEET_THROUGHPUT_RESULT`)
+      // alongside `typecheck_compile`.
+      typecheck: 'a71f1cdb808c78b35c23093b74b0b086dd32e13cf873309a8efa578a7db902f1',
       // November 20: retain the 3 added migration-safety parallel invariant guards (PR #11547).
       // November 26: add the engine promise gate (no-floating-promises over server/src).
       // November 26: that gate gets a 6 GB heap (NODE_OPTIONS) so it stops running out of memory.
       // November 28: add check-server-test-determinism and check-cutover-ci-budgets parallel guards (Wave A-1).
       // 2026-11-28: the invariant guards add scripts/ci/check-table-skin-ink.mjs.
-      // 2026-12-02 (Wave G): split Chip journal + Fleet throughput into parallel typecheck_runtime_probes
-      // and cache server/node_modules ahead of Engine promises lint.
+      // 2026-12-02 (Wave G + Wave H): split Chip journal and Fleet throughput into parallel
+      // typecheck_chip_journal and typecheck_fleet_throughput jobs.
       typecheck_compile: 'a34cc8e06e0bc7d4ccbe3a2bdd5ed3953cbe487da68386b6356e474bd07c3f35',
-      typecheck_runtime_probes: 'a01556bf0bd639dd91b5e751fd4e9b8e32d94b9c30b1a2de4cadf6566db24939',
+      typecheck_chip_journal: '5c9c2346d18ddf51759353b6149ebc06f832af1345387f6aff61732583516533',
+      typecheck_fleet_throughput:
+        '04c5e104cab2b745bef8fc970cf2cfc1df9fd9cea20feb2443b85b1907c4b405',
       unit_shards: '2f4cffd8880df0e5826ecc79361500b4dae7da7d23698d7a211772f351863649',
       unit: '7b3caf98ff41bbe5f1e52ff0cb65323b1ec587ed45a768e81de2051bb1906de5',
       // Retain both original top-up receipt and funded satellite qualifications.
