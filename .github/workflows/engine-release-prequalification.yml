@@ -183,7 +183,7 @@ jobs:
             echo "::warning::GHCR prestage publish skipped: missing GITHUB_TOKEN or GITHUB_ACTOR; failing open"
           elif printf '%s\n' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null 2>&1; then
             if docker tag "club-arena-engine:$GITHUB_SHA" "$ghcr_tag" && docker push "$ghcr_tag"; then
-              raw_ref="$(docker inspect --format='{{index .RepoDigests 0}}' "$ghcr_tag" 2>/dev/null || true)"
+              raw_ref="$(docker inspect --format='{{range .RepoDigests}}{{println .}}{{end}}' "$ghcr_tag" 2>/dev/null | grep -E '^ghcr\.io/smarter-software-piq/club-arena-engine@sha256:[0-9a-f]{64}$' | head -1 || true)"
               if [[ "$raw_ref" =~ ^ghcr\.io/smarter-software-piq/club-arena-engine@sha256:[0-9a-f]{64}$ ]]; then
                 ghcr_image_ref="$raw_ref"
                 ghcr_image_digest="${raw_ref#*@}"

@@ -3001,6 +3001,7 @@ if [ "$1" = buildx ] && [ "$2" = build ]; then
       --label)
         case "$2" in
           org.opencontainers.image.revision=*) printf '%s' "$2" | cut -d= -f2- > "$STATE_DIR/revision" ;;
+          org.opencontainers.image.source=*) printf '%s' "$2" | cut -d= -f2- > "$STATE_DIR/source" ;;
           com.smarterpoker.engine.source-tree=*) printf '%s' "$2" | cut -d= -f2- > "$STATE_DIR/source-tree" ;;
           com.smarterpoker.engine.build-contract=*) printf '%s' "$2" | cut -d= -f2- > "$STATE_DIR/build-contract" ;;
           *) exit 3 ;;
@@ -3083,6 +3084,9 @@ sys.exit(int(os.environ.get('FAKE_GIT_ARCHIVE_FAILURE', '0')))
       expect(first.status, `${first.stdout}\n${first.stderr}`).toBe(0);
       expect(first.stdout).toContain('ENGINE_IMAGE_REUSED=false');
       expect(readFileSync(join(dockerState, 'source-tree'), 'utf8').trim()).toBe(serverTree);
+      expect(readFileSync(join(dockerState, 'source'), 'utf8').trim()).toBe(
+        'https://github.com/Smarter-Software-PIQ/Smarter-Poker-Club-Arena'
+      );
       expect(readFileSync(join(dockerState, 'build-contract'), 'utf8').trim()).toBe(
         'clean-server-archive-v1'
       );

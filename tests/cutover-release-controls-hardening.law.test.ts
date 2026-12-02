@@ -991,15 +991,21 @@ ${opts.invoke}
     const smokeStep = steps[smokeIdx];
     expect(String(smokeStep.if ?? '')).toContain("steps.prepare.outputs.superseded_by == ''");
     const run = String(smokeStep.run ?? '');
-    // Uses fail-closed $HSSH wrapper, bounded 30s timeout, strictly offline read-only container flags
+    // Uses fail-closed $HSSH wrapper, bounded 30s timeout, strictly offline read-only container flags,
+    // --name + EXIT cleanup trap (no exec so trap runs on timeout SIGKILL), and cleanup_local_credentials
     expect(run).toContain('"$HSSH"');
     expect(run).toMatch(/timeout\s+--signal=TERM\s+--kill-after=5s\s+30s/);
+    expect(run).not.toMatch(/\bexec\s+timeout\b/);
+    expect(run).toContain('--name "club-arena-boot-smoke-$RUN_KEY"');
     expect(run).toContain(
-      'docker run --rm --network=none --read-only --memory=512m --pids-limit=64'
+      `trap 'docker rm -f "club-arena-boot-smoke-$RUN_KEY" >/dev/null 2>&1 || true' EXIT`
     );
+    expect(run).toContain('--network=none --read-only --memory=512m --pids-limit=128');
+    expect(run).toContain('-e UV_THREADPOOL_SIZE=2');
     expect(run).toContain('--entrypoint node');
     expect(run).toContain('"$PREPARED_IMAGE_REF"');
-    // Verifies Node runtime, compiled dist/index.js parse, and native .node addons
+    // Verifies Node runtime, package.json parse, compiled dist/index.js parse, and required native .node addons
+    expect(run).toContain('package.json');
     expect(run).toContain('dist/index.js');
     expect(run).toContain('--check');
     expect(run).toContain('public_hist215_wtl.node');
@@ -1008,32 +1014,79 @@ ${opts.invoke}
     expect(run).toContain('GITHUB_STEP_SUMMARY');
     expect(run).toMatch(/jq -e '\.ok == true'/);
     expect(DEPLOY_WF).toContain('offline_boot_smoke=${{ steps.offline_boot_smoke.outcome }}');
+    // cleanup_local_credentials must clean up offline-boot-smoke temp files
+    const cleanupSection = DEPLOY_WF.slice(
+      DEPLOY_WF.indexOf('cleanup_local_credentials() {'),
+      DEPLOY_WF.indexOf('trap cleanup_local_credentials EXIT')
+    );
+    expect(cleanupSection).toContain('"$RUNNER_TEMP/offline-boot-smoke-$RUN_KEY.json"');
+    expect(cleanupSection).toContain('"$RUNNER_TEMP/offline-boot-smoke-$RUN_KEY.err"');
 
     // Execute the exact inline smoke JS extracted from the workflow against real fixture directories
     const jsMatch = run.match(/read -r -d '' SMOKE_JS <<'NODE'(?: \|\| true)?\n([\s\S]*?)\nNODE/);
     expect(jsMatch, 'offline_boot_smoke must define SMOKE_JS heredoc').not.toBeNull();
     const smokeJs = jsMatch![1];
+    // Must NEVER silently skip missing required native addons
+    expect(smokeJs).not.toContain('if (!fs.existsSync(addon)) continue;');
+    expect(smokeJs).toContain('required native addon missing:');
 
     mkdirSync(TMP_BASE, { recursive: true });
     const dir = mkdtempSync(join(TMP_BASE, 'offline-boot-smoke-'));
     try {
-      const makeApp = (name: string, indexSource: string | null, badAddon = false) => {
+      // Test-only dlopen shim so cross-platform Vitest can prove happy-path addon loading without
+      // adding any skip/backdoor to SMOKE_JS. Only files containing the exact test marker succeed;
+      // corrupted addons fall through to real process.dlopen and fail closed.
+      const dlopenPreload = join(dir, 'preload-dlopen.cjs');
+      writeFileSync(
+        dlopenPreload,
+        `const fs = require('node:fs');
+const origDlopen = process.dlopen;
+process.dlopen = function(mod, filename, flags) {
+  if (fs.readFileSync(filename, 'utf8') === 'TEST_VALID_ADDON_EXPORT') {
+    mod.exports = { loaded: true };
+    return;
+  }
+  return origDlopen.call(this, mod, filename, flags);
+};
+`
+      );
+
+      const makeApp = (
+        name: string,
+        indexSource: string | null,
+        opts: {
+          pkgRaw?: string;
+          histAddon?: string | null;
+          censusAddon?: string | null;
+        } = {}
+      ) => {
         const app = join(dir, name);
         mkdirSync(join(app, 'dist'), { recursive: true });
-        writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'test', type: 'module' }));
+        writeFileSync(
+          join(app, 'package.json'),
+          opts.pkgRaw ?? JSON.stringify({ name: 'test', type: 'module' })
+        );
         if (indexSource !== null) {
           writeFileSync(join(app, 'dist', 'index.js'), indexSource);
         }
-        if (badAddon) {
+        const histContent =
+          opts.histAddon === undefined ? 'TEST_VALID_ADDON_EXPORT' : opts.histAddon;
+        const censusContent =
+          opts.censusAddon === undefined ? 'TEST_VALID_ADDON_EXPORT' : opts.censusAddon;
+        if (histContent !== null) {
           mkdirSync(join(app, 'native', 'build'), { recursive: true });
-          writeFileSync(join(app, 'native', 'build', 'public_hist215_wtl.node'), 'NOT_AN_ELF_BIN');
+          writeFileSync(join(app, 'native', 'build', 'public_hist215_wtl.node'), histContent);
+        }
+        if (censusContent !== null) {
+          mkdirSync(join(app, 'native', 'legacy-census'), { recursive: true });
+          writeFileSync(join(app, 'native', 'legacy-census', 'legacy-census.node'), censusContent);
         }
         return app;
       };
 
-      // 1. Clean compiled ESM entrypoint passes
+      // 1. Clean compiled ESM entrypoint with both required addons passes
       const okApp = makeApp('ok', 'import fs from "node:fs"; export const ready = Boolean(fs);\n');
-      const okRes = spawnSync(process.execPath, ['-e', smokeJs], {
+      const okRes = spawnSync(process.execPath, ['-r', dlopenPreload, '-e', smokeJs], {
         encoding: 'utf8',
         env: { ...process.env, SMOKE_APP_DIR: okApp },
       });
@@ -1043,25 +1096,60 @@ ${opts.invoke}
       expect(okJson.node).toBe(process.version);
       expect(okJson.arch).toBe(process.arch);
       expect(okJson.entrypoint).toBe(join(okApp, 'dist', 'index.js'));
+      expect(okJson.addonsLoaded).toEqual(['public_hist215_wtl.node', 'legacy-census.node']);
 
-      // 2. Corrupted dist/index.js syntax fails closed
+      // 2. Missing public_hist215_wtl.node fails closed (no preload needed)
+      const missingHistApp = makeApp('missing-hist', 'export const ok = 1;\n', {
+        histAddon: null,
+      });
+      const missingHistRes = spawnSync(process.execPath, ['-e', smokeJs], {
+        encoding: 'utf8',
+        env: { ...process.env, SMOKE_APP_DIR: missingHistApp },
+      });
+      expect(missingHistRes.status).not.toBe(0);
+      expect(missingHistRes.stderr).toContain('required native addon missing:');
+      expect(missingHistRes.stderr).toContain('public_hist215_wtl.node');
+
+      // 3. Missing legacy-census.node fails closed even when public_hist215_wtl.node loads
+      const missingCensusApp = makeApp('missing-census', 'export const ok = 1;\n', {
+        censusAddon: null,
+      });
+      const missingCensusRes = spawnSync(process.execPath, ['-r', dlopenPreload, '-e', smokeJs], {
+        encoding: 'utf8',
+        env: { ...process.env, SMOKE_APP_DIR: missingCensusApp },
+      });
+      expect(missingCensusRes.status).not.toBe(0);
+      expect(missingCensusRes.stderr).toContain('required native addon missing:');
+      expect(missingCensusRes.stderr).toContain('legacy-census.node');
+
+      // 4. Corrupted package.json fails closed
+      const badPkgApp = makeApp('bad-pkg', 'export const ok = 1;\n', { pkgRaw: '{invalid-json' });
+      const badPkgRes = spawnSync(process.execPath, ['-r', dlopenPreload, '-e', smokeJs], {
+        encoding: 'utf8',
+        env: { ...process.env, SMOKE_APP_DIR: badPkgApp },
+      });
+      expect(badPkgRes.status).not.toBe(0);
+
+      // 5. Corrupted dist/index.js syntax fails closed
       const badSyntaxApp = makeApp('bad-syntax', 'import { from "broken";\n');
-      const badSyntaxRes = spawnSync(process.execPath, ['-e', smokeJs], {
+      const badSyntaxRes = spawnSync(process.execPath, ['-r', dlopenPreload, '-e', smokeJs], {
         encoding: 'utf8',
         env: { ...process.env, SMOKE_APP_DIR: badSyntaxApp },
       });
       expect(badSyntaxRes.status).not.toBe(0);
 
-      // 3. Missing dist/index.js fails closed
+      // 6. Missing dist/index.js fails closed
       const missingApp = makeApp('missing-index', null);
-      const missingRes = spawnSync(process.execPath, ['-e', smokeJs], {
+      const missingRes = spawnSync(process.execPath, ['-r', dlopenPreload, '-e', smokeJs], {
         encoding: 'utf8',
         env: { ...process.env, SMOKE_APP_DIR: missingApp },
       });
       expect(missingRes.status).not.toBe(0);
 
-      // 4. Corrupted native .node addon fails closed on dlopen/ABI
-      const badAddonApp = makeApp('bad-addon', 'export const ok = 1;\n', true);
+      // 7. Corrupted native .node addon fails closed on real dlopen/ABI (NO preload)
+      const badAddonApp = makeApp('bad-addon', 'export const ok = 1;\n', {
+        histAddon: 'NOT_AN_ELF_BIN',
+      });
       const badAddonRes = spawnSync(process.execPath, ['-e', smokeJs], {
         encoding: 'utf8',
         env: { ...process.env, SMOKE_APP_DIR: badAddonApp },
@@ -1317,6 +1405,166 @@ freeze_drain_histogram_emit false 3012
       expect(malformedLines[0].totalTablesTracked).toBe(1);
       expect(malformedLines[0].topSlowest[0].tableId).toBe('t-ok');
       expect(malformedLines[0].topSlowest[0].drainSeconds).toBe(7);
+
+      // Scenario 4: Uncertified break ends (phase: 'last_hand' -> active: false, phase: 'idle', unparkedTableIds: [])
+      // Blocker table must NEVER be falsely stamped as drained: true!
+      const stateUncertified = join(dir, 'uncertified.json');
+      const uncertifiedScript = `
+set -Eeuo pipefail
+FREEZE_DRAIN_HISTOGRAM_FILE=${JSON.stringify(stateUncertified)}
+FREEZE_DRAIN_HISTOGRAM_EMITTED=0
+${histogramFns}
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'last_hand',
+          unparkedTables: 2,
+          unparkedReasons: { cards_in_air: 2 },
+          unparkedTableIds: [
+            { tableId: T(1), reason: 'cards_in_air', game: 'NLH' },
+            { tableId: T(2), reason: 'cards_in_air', game: 'PLO5' },
+          ],
+        },
+      })}' 4000
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'last_hand',
+          unparkedTables: 1,
+          unparkedReasons: { cards_in_air: 1 },
+          unparkedTableIds: [{ tableId: T(2), reason: 'cards_in_air', game: 'PLO5' }],
+        },
+      })}' 4030
+# Break ends uncertified: MaintenanceBreak.ts resets active=false, phase='idle', unparkedTableIds=[]
+freeze_drain_histogram_observe '{"running":true,"maintenance":{"active":false,"phase":"idle","unparkedTables":0,"unparkedTableIds":[]}}' 4420
+freeze_drain_histogram_emit true 4425
+`;
+      const uncertifiedRes = spawnSync('bash', ['-c', uncertifiedScript], { encoding: 'utf8' });
+      expect(uncertifiedRes.status, uncertifiedRes.stderr).toBe(0);
+      const uncertifiedLines = parseHistogramLines(uncertifiedRes.stdout);
+      expect(uncertifiedLines).toHaveLength(1);
+      expect(uncertifiedLines[0].timedOut).toBe(true);
+      expect(uncertifiedLines[0].totalTablesTracked).toBe(2);
+      expect(uncertifiedLines[0].topSlowest[0]).toMatchObject({
+        tableId: T(2),
+        firstSeenAt: 4000,
+        drainedAt: null,
+        drained: false,
+        game: 'PLO5',
+      });
+      expect(uncertifiedLines[0].topSlowest[1]).toMatchObject({
+        tableId: T(1),
+        firstSeenAt: 4000,
+        drainedAt: 4030,
+        drainSeconds: 30,
+        drained: true,
+        game: 'NLH',
+      });
+
+      // Scenario 5: Multi-break reset (Break 1 t=1000 -> idle t=1420 -> Break 2 t=11800, drains t=11815)
+      // Must reset state on False -> True transition: totalDrainSeconds == 15 and zero Break 1 tables leak!
+      const stateMulti = join(dir, 'multi-break.json');
+      const multiScript = `
+set -Eeuo pipefail
+FREEZE_DRAIN_HISTOGRAM_FILE=${JSON.stringify(stateMulti)}
+FREEZE_DRAIN_HISTOGRAM_EMITTED=0
+${histogramFns}
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'last_hand',
+          unparkedTables: 1,
+          unparkedReasons: { cards_in_air: 1 },
+          unparkedTableIds: [{ tableId: T(1), reason: 'cards_in_air', game: 'NLH' }],
+        },
+      })}' 1000
+freeze_drain_histogram_observe '{"running":true,"maintenance":{"active":false,"phase":"idle","unparkedTables":0,"unparkedTableIds":[]}}' 1420
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'last_hand',
+          unparkedTables: 1,
+          unparkedReasons: { cards_in_air: 1 },
+          unparkedTableIds: [{ tableId: T(2), reason: 'cards_in_air', game: 'PLO4' }],
+        },
+      })}' 11800
+freeze_drain_histogram_observe '{"running":true,"maintenance":{"active":true,"phase":"counting_down","unparkedTables":0,"unparkedTableIds":[]}}' 11815
+freeze_drain_histogram_emit false 11815
+`;
+      const multiRes = spawnSync('bash', ['-c', multiScript], { encoding: 'utf8' });
+      expect(multiRes.status, multiRes.stderr).toBe(0);
+      const multiLines = parseHistogramLines(multiRes.stdout);
+      expect(multiLines).toHaveLength(1);
+      expect(multiLines[0].timedOut).toBe(false);
+      expect(multiLines[0].totalTablesTracked).toBe(1);
+      expect(multiLines[0].totalDrainSeconds).toBe(15);
+      expect(multiLines[0].topSlowest).toHaveLength(1);
+      expect(multiLines[0].topSlowest[0]).toMatchObject({
+        tableId: T(2),
+        firstSeenAt: 11800,
+        drainedAt: 11815,
+        drainSeconds: 15,
+        drained: true,
+        game: 'PLO4',
+      });
+
+      // Scenario 6: freeze_drain_histogram_poll gates /health curl to [T-4m, T+6m] around scheduled/recovery windows
+      // or when a histogram state file already exists.
+      const bash4 = ['/opt/homebrew/bin/bash', '/usr/local/bin/bash', '/bin/bash'].find((p) => {
+        const probe = spawnSync(p, ['-c', 'echo "${BASH_VERSINFO[0]}"'], { encoding: 'utf8' });
+        return probe.status === 0 && Number(probe.stdout.trim()) >= 4;
+      });
+      expect(bash4, 'Bash 4+ required for histogram poll gate test').toBeTruthy();
+      const pollBin = join(dir, 'poll-bin');
+      const curlLog = join(dir, 'curl.calls');
+      const statePoll = join(dir, 'poll-gate.json');
+      mkdirSync(pollBin, { recursive: true });
+      writeFileSync(curlLog, '');
+      writeFileSync(
+        join(pollBin, 'curl'),
+        `#!/usr/bin/env bash
+echo "CALLED" >> ${JSON.stringify(curlLog)}
+printf '%s\n' '{"running":true,"maintenance":{"active":false,"phase":"idle","unparkedTables":0,"unparkedTableIds":[]}}'
+`,
+        { mode: 0o755 }
+      );
+      // 2026-12-01 04:00:00 America/Chicago (CST = UTC-6) == 2026-12-01T10:00:00Z == 1796119200
+      const chicago0400 = Math.floor(Date.parse('2026-12-01T10:00:00Z') / 1000);
+      const pollScript = `
+set -Eeuo pipefail
+export PATH=${JSON.stringify(pollBin)}:"$PATH"
+export ROUTINE_START_HOURS="4"
+FREEZE_DRAIN_HISTOGRAM_FILE=${JSON.stringify(statePoll)}
+FREEZE_DRAIN_HISTOGRAM_EMITTED=0
+${histogramFns}
+# Outside [T-4m, T+6m]: 03:55:00 Chicago (-300s) -> must NOT curl
+freeze_drain_histogram_poll $((${chicago0400} - 300))
+# Outside [T-4m, T+6m]: 04:06:30 Chicago (+390s) -> must NOT curl
+freeze_drain_histogram_poll $((${chicago0400} + 390))
+echo "BEFORE_WINDOW=$(wc -l < ${JSON.stringify(curlLog)} | tr -d ' ')"
+# Inside [T-4m, T+6m]: 03:56:00 Chicago (-240s) -> MUST curl
+freeze_drain_histogram_poll $((${chicago0400} - 240))
+# Inside [T-4m, T+6m]: 04:05:59 Chicago (+359s) -> MUST curl
+freeze_drain_histogram_poll $((${chicago0400} + 359))
+echo "INSIDE_WINDOW=$(wc -l < ${JSON.stringify(curlLog)} | tr -d ' ')"
+# Recovery window outside routine hours: 02:30:00 Chicago (-5400s) with RECOVERY_REQUESTED=1 -> MUST curl
+RECOVERY_REQUESTED=1 freeze_drain_histogram_poll $((${chicago0400} - 5400))
+echo "RECOVERY_WINDOW=$(wc -l < ${JSON.stringify(curlLog)} | tr -d ' ')"
+# Existing state file outside routine hours: 04:15:00 Chicago (+900s) -> MUST curl
+printf '{"startedAt":1,"inBreak":true,"tables":{}}\n' > "$FREEZE_DRAIN_HISTOGRAM_FILE"
+freeze_drain_histogram_poll $((${chicago0400} + 900))
+echo "EXISTING_STATE=$(wc -l < ${JSON.stringify(curlLog)} | tr -d ' ')"
+`;
+      const pollRes = spawnSync(bash4!, ['-c', pollScript], { encoding: 'utf8' });
+      expect(pollRes.status, pollRes.stderr).toBe(0);
+      expect(pollRes.stdout).toContain('BEFORE_WINDOW=0');
+      expect(pollRes.stdout).toContain('INSIDE_WINDOW=2');
+      expect(pollRes.stdout).toContain('RECOVERY_WINDOW=3');
+      expect(pollRes.stdout).toContain('EXISTING_STATE=4');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

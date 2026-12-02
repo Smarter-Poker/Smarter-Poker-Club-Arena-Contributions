@@ -3973,7 +3973,7 @@ for item in raw_ids:
             break
     current[tid] = {"game": game, "variant": variant}
 phase = maint.get("phase")
-active = (maint.get("active") is True) or (phase in ("announcing", "draining", "counting_down")) or bool(current)
+active = (maint.get("active") is True) or (phase in ("last_hand", "counting_down")) or bool(current)
 try:
     with open(state_path, "r", encoding="utf-8") as fh:
         state = json.load(fh)
@@ -3981,32 +3981,38 @@ try:
         state = {}
 except Exception:
     state = {}
-if not active and not state.get("startedAt"):
-    raise SystemExit(0)
-if not state.get("startedAt"):
-    state["startedAt"] = now
-tables = state.get("tables")
-if not isinstance(tables, dict):
-    tables = {}
-for tid, meta in current.items():
-    rec = tables.get(tid)
-    if not isinstance(rec, dict):
-        rec = {"tableId": tid, "firstSeenAt": now, "lastSeenAt": now, "drainedAt": None}
-        tables[tid] = rec
+if not active:
+    if not state.get("startedAt") or state.get("inBreak") is False:
+        raise SystemExit(0)
+    state["inBreak"] = False
+    state["lastPollAt"] = now
+else:
+    if not state.get("startedAt") or state.get("inBreak") is False:
+        state = {"startedAt": now, "inBreak": True, "tables": {}, "lastPollAt": now}
     else:
-        rec["lastSeenAt"] = now
-        rec["drainedAt"] = None
-    if meta.get("game") and not rec.get("game"):
-        rec["game"] = meta["game"]
-    if meta.get("variant") and not rec.get("variant"):
-        rec["variant"] = meta["variant"]
-for tid, rec in tables.items():
-    if not isinstance(rec, dict):
-        continue
-    if tid not in current and rec.get("drainedAt") is None:
-        rec["drainedAt"] = now
-state["tables"] = tables
-state["lastPollAt"] = now
+        state["inBreak"] = True
+    tables = state.get("tables")
+    if not isinstance(tables, dict):
+        tables = {}
+    for tid, meta in current.items():
+        rec = tables.get(tid)
+        if not isinstance(rec, dict):
+            rec = {"tableId": tid, "firstSeenAt": now, "lastSeenAt": now, "drainedAt": None}
+            tables[tid] = rec
+        else:
+            rec["lastSeenAt"] = now
+            rec["drainedAt"] = None
+        if meta.get("game") and not rec.get("game"):
+            rec["game"] = meta["game"]
+        if meta.get("variant") and not rec.get("variant"):
+            rec["variant"] = meta["variant"]
+    for tid, rec in tables.items():
+        if not isinstance(rec, dict):
+            continue
+        if tid not in current and rec.get("drainedAt") is None:
+            rec["drainedAt"] = now
+    state["tables"] = tables
+    state["lastPollAt"] = now
 tmp = state_path + ".tmp." + str(os.getpid())
 try:
     with open(tmp, "w", encoding="utf-8") as fh:
@@ -4021,11 +4027,47 @@ except Exception:
   return 0
 }
 
+freeze_drain_histogram_window_open() {
+  local now_epoch="${1:-$(date +%s)}"
+  [ -n "${FREEZE_DRAIN_HISTOGRAM_FILE:-}" ] && [ -r "$FREEZE_DRAIN_HISTOGRAM_FILE" ] && return 0
+  [ -n "${ACTIVATION_FLOOR_OWNER_WINDOW:-}" ] && return 0
+  [ "${RECOVERY_REQUESTED:-0}" = 1 ] && return 0
+  if [ "${CANARY_RECOVERY:-0}" = 1 ] \
+    && { [ "${CANARY_RECOVERY_IMMEDIATE:-0}" = 1 ] || [ "${CANARY_BREAK_REQUESTED:-0}" = 1 ]; }; then
+    return 0
+  fi
+  if [ "${PHASE1_CYCLE_START:-0}" -gt 0 ]; then
+    if [ "$now_epoch" -ge "$((PHASE1_CYCLE_START - 240))" ] && [ "$now_epoch" -le "$((PHASE1_CYCLE_START + 360))" ]; then
+      return 0
+    fi
+  fi
+  local now_hms='' next_hms='' h=0 m=0 s=0 h2=0 m2=0 s2=0 sh='' hours_csv="${ROUTINE_START_HOURS:-4}"
+  TZ=America/Chicago printf -v now_hms '%(%H %M %S)T' "$now_epoch" 2>/dev/null || return 0
+  TZ=America/Chicago printf -v next_hms '%(%H %M %S)T' "$((now_epoch + 240))" 2>/dev/null || return 0
+  read -r h m s <<< "$now_hms"
+  read -r h2 m2 s2 <<< "$next_hms"
+  h=$((10#$h)); m=$((10#$m)); s=$((10#$s))
+  h2=$((10#$h2)); m2=$((10#$m2))
+  local IFS=','
+  for sh in $hours_csv; do
+    [[ "$sh" =~ ^[0-9]{1,2}$ ]] || continue
+    sh=$((10#$sh))
+    if [ "$h" -eq "$sh" ] && { [ "$m" -lt 6 ] || { [ "$m" -eq 6 ] && [ "$s" -eq 0 ]; }; }; then
+      return 0
+    fi
+    if [ "$h2" -eq "$sh" ] && [ "$m2" -lt 4 ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 freeze_drain_histogram_poll() {
-  local body
+  local now_epoch="${1:-$(date +%s)}" body
+  freeze_drain_histogram_window_open "$now_epoch" || return 0
   body="$(curl -sS --max-time 2 http://127.0.0.1:8080/health 2>/dev/null || true)"
   [ -n "$body" ] || return 0
-  freeze_drain_histogram_observe "$body" || true
+  freeze_drain_histogram_observe "$body" "$now_epoch" || true
   return 0
 }
 

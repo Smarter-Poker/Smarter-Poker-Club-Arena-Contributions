@@ -186,6 +186,7 @@ preserved_prestage=0
 now_epoch="$(date +%s)"
 prestage_refs="$(bounded docker image ls --no-trunc "$PRESTAGE_REPO" --format '{{.Repository}}:{{.Tag}}\t{{.ID}}')" \
   || die 'could not list prestage image tags inside the retention deadline'
+prestage_created_payload=''
 while IFS=$'\t' read -r p_ref p_id; do
   [ -n "$p_ref" ] || continue
   [[ "$p_ref" == "${PRESTAGE_REPO}:"* ]] || continue
@@ -201,34 +202,65 @@ while IFS=$'\t' read -r p_ref p_id; do
     preserved_prestage=$((preserved_prestage + 1))
     continue
   fi
-  p_created="$(bounded docker image inspect -f '{{.Created}}' "$p_ref" 2>/dev/null || true)"
-  p_age="$(python3 -B - "$p_created" "$now_epoch" <<'PY' || echo '-1'
-from datetime import datetime, timezone
-import re, sys
-raw = sys.argv[1].strip()
-now = int(sys.argv[2])
-if not raw:
-    print(-1)
-    raise SystemExit(0)
-m = re.match(r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$', raw)
-if not m:
-    print(-1)
-    raise SystemExit(0)
-frac = (m.group(2) or '')[:6].ljust(6, '0')
-tz = '+00:00' if m.group(3) == 'Z' else m.group(3)
-dt = datetime.fromisoformat(f"{m.group(1)}.{frac}{tz}").astimezone(timezone.utc)
-print(int(now - dt.timestamp()))
-PY
-)"
-  if ! [[ "$p_age" =~ ^[0-9]+$ ]] || [ "$p_age" -le "$PRESTAGE_IMAGE_MAX_AGE_SECONDS" ]; then
+  [ "$((DEADLINE - $(date +%s)))" -gt 0 ] || die 'image retention deadline expired'
+  p_created=''
+  p_inspect_rc=0
+  p_created="$(bounded docker image inspect -f '{{.Created}}' "$p_ref" 2>/dev/null)" || p_inspect_rc=$?
+  if [ "$p_inspect_rc" -eq 124 ] || [ "$p_inspect_rc" -eq 137 ] || [ "$((DEADLINE - $(date +%s)))" -le 0 ]; then
+    die 'image retention deadline expired'
+  fi
+  if [ "$p_inspect_rc" -ne 0 ] || [ -z "$p_created" ]; then
     preserved_prestage=$((preserved_prestage + 1))
     continue
   fi
-  bounded docker image rm "$p_ref" >/dev/null \
-    || die "could not retire stale prestage tag $p_ref"
-  pruned_prestage=$((pruned_prestage + 1))
-  removed=$((removed + 1))
+  prestage_created_payload+="${p_ref}"$'\t'"${p_created}"$'\n'
 done <<< "$prestage_refs"
+if [ -n "$prestage_created_payload" ]; then
+  [ "$((DEADLINE - $(date +%s)))" -gt 0 ] || die 'image retention deadline expired'
+  prestage_ages="$(printf '%s' "$prestage_created_payload" | python3 -B -c '
+from datetime import datetime, timezone
+import re, sys
+now = int(sys.argv[1])
+pat = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$")
+for line in sys.stdin:
+    line = line.rstrip("\r\n")
+    if "\t" not in line:
+        continue
+    ref, raw = line.split("\t", 1)
+    raw = raw.strip()
+    m = pat.match(raw)
+    if not m:
+        print(f"{ref}\t-1")
+        continue
+    frac = (m.group(2) or "")[:6].ljust(6, "0")
+    tz = "+00:00" if m.group(3) == "Z" else m.group(3)
+    try:
+        dt = datetime.fromisoformat(f"{m.group(1)}.{frac}{tz}").astimezone(timezone.utc)
+        print(f"{ref}\t{int(now - dt.timestamp())}")
+    except ValueError:
+        print(f"{ref}\t-1")
+' "$now_epoch")" || die 'could not compute prestage image ages'
+  while IFS=$'\t' read -r p_ref p_age; do
+    [ -n "$p_ref" ] || continue
+    if ! [[ "$p_age" =~ ^[0-9]+$ ]] || [ "$p_age" -le "$PRESTAGE_IMAGE_MAX_AGE_SECONDS" ]; then
+      preserved_prestage=$((preserved_prestage + 1))
+      continue
+    fi
+    [ "$((DEADLINE - $(date +%s)))" -gt 0 ] || die 'image retention deadline expired'
+    p_rm_rc=0
+    bounded docker image rm "$p_ref" >/dev/null || p_rm_rc=$?
+    if [ "$p_rm_rc" -ne 0 ]; then
+      if [ "$p_rm_rc" -eq 124 ] || [ "$p_rm_rc" -eq 137 ] || [ "$((DEADLINE - $(date +%s)))" -le 0 ]; then
+        die 'image retention deadline expired'
+      fi
+      echo "[retain-engine-images] WARN: could not retire stale prestage tag $p_ref (exit $p_rm_rc); continuing" >&2
+      preserved_prestage=$((preserved_prestage + 1))
+      continue
+    fi
+    pruned_prestage=$((pruned_prestage + 1))
+    removed=$((removed + 1))
+  done <<< "$prestage_ages"
+fi
 echo "[retain-engine-images] prestage image hygiene: pruned ${pruned_prestage} stale ${PRESTAGE_REPO}:* image(s) (max age ${PRESTAGE_IMAGE_MAX_AGE_SECONDS}s, preserved ${preserved_prestage})"
 
 # Bounded, fail-safe release-owned inode hygiene: prune stale (>24h) unreferenced
@@ -237,9 +269,10 @@ echo "[retain-engine-images] prestage image hygiene: pruned ${pruned_prestage} s
 # paths (horse-decisions, hvh-preserve-*, restoration-archive-*,
 # engine-image-leases, engine-intake-requests) or any active intake-referenced
 # staging directory.
-hygiene_counts="$(python3 - "$CONTROL_STAGING_ROOT" "$BUILD_CONTEXTS_ROOT" "$INTAKE_REQUESTS_ROOT" "$RELEASE_REQUESTS_ROOT" "$INODE_RETENTION_MIN_AGE_MINUTES" <<'PY' || echo '0 0 0'
+hygiene_counts="$(python3 - "$CONTROL_STAGING_ROOT" "$BUILD_CONTEXTS_ROOT" "$INTAKE_REQUESTS_ROOT" "$RELEASE_REQUESTS_ROOT" "$INODE_RETENTION_MIN_AGE_MINUTES" <<'PY' || echo '0 0 0 0'
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import time
@@ -359,10 +392,37 @@ if contexts_root.is_dir() and not contexts_root.is_symlink():
         except OSError:
             continue
 
-print(f"{pruned_staging} {preserved_staging} {pruned_contexts}")
+pruned_histograms = 0
+hist_pat = re.compile(r'^\.[^/]*\.freeze-drain-histogram\.[^/]*\.json(?:\.tmp\.\d+)?$')
+if release_req_root.is_dir() and not release_req_root.is_symlink():
+    resolved_req = release_req_root.resolve()
+    try:
+        req_children = list(release_req_root.iterdir())
+    except OSError:
+        req_children = []
+    for child in req_children:
+        if child.is_symlink() or not child.is_file():
+            continue
+        if not hist_pat.fullmatch(child.name):
+            continue
+        try:
+            if child.resolve().parent != resolved_req:
+                continue
+            mtime = child.lstat().st_mtime
+        except OSError:
+            continue
+        if mtime >= cutoff:
+            continue
+        try:
+            child.unlink()
+            pruned_histograms += 1
+        except OSError:
+            continue
+
+print(f"{pruned_staging} {preserved_staging} {pruned_contexts} {pruned_histograms}")
 PY
 )"
-read -r pruned_staging preserved_staging pruned_contexts <<< "${hygiene_counts:-0 0 0}"
+read -r pruned_staging preserved_staging pruned_contexts pruned_histograms <<< "${hygiene_counts:-0 0 0 0}"
 
 if [ "$((DEADLINE - $(date +%s)))" -gt 2 ]; then
   bounded docker builder prune --force --filter until=168h --keep-storage 10GB >/dev/null 2>&1 || true
@@ -370,7 +430,7 @@ fi
 
 inode_pct="$(df -ih / 2>/dev/null | awk 'NR==2 { for (i=1; i<=NF; i++) if ($i ~ /%$/) { print $i; exit } }')"
 [ -n "$inode_pct" ] || inode_pct='unknown'
-echo "[retain-engine-images] inode hygiene: pruned ${pruned_staging:-0} stale control-staging dir(s) (${preserved_staging:-0} active-intake preserved), ${pruned_contexts:-0} stale build-context dir(s); root inode usage: $inode_pct"
+echo "[retain-engine-images] inode hygiene: pruned ${pruned_staging:-0} stale control-staging dir(s) (${preserved_staging:-0} active-intake preserved), ${pruned_contexts:-0} stale build-context dir(s), ${pruned_histograms:-0} stale histogram dotfile(s); root inode usage: $inode_pct"
 
 if [ "$skipped" -gt 0 ]; then
   echo "retained sealed, running, leased, and $kept_extra rollback engine tag(s); removed $removed; skipped $skipped container-referenced image(s)"

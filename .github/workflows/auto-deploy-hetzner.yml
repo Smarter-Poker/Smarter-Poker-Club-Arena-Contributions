@@ -962,20 +962,27 @@ jobs:
           const cp = require('node:child_process');
           const { createRequire } = require('node:module');
           const appDir = process.env.SMOKE_APP_DIR || '/app';
+          const pkgPath = path.join(appDir, 'package.json');
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+          if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) {
+            throw new Error('package.json did not parse as a JSON object');
+          }
           const entry = path.join(appDir, 'dist', 'index.js');
           const st = fs.statSync(entry);
           if (!st.isFile() || st.size <= 0) {
             throw new Error('compiled dist/index.js missing or empty');
           }
           cp.execFileSync(process.execPath, ['--check', entry], { stdio: 'pipe' });
-          const req = createRequire(path.join(appDir, 'package.json'));
+          const req = createRequire(pkgPath);
           const candidates = [
             path.join(appDir, 'native', 'build', 'public_hist215_wtl.node'),
             path.join(appDir, 'native', 'legacy-census', 'legacy-census.node'),
           ];
           const addonsLoaded = [];
           for (const addon of candidates) {
-            if (!fs.existsSync(addon)) continue;
+            if (!fs.existsSync(addon)) {
+              throw new Error(`required native addon missing: ${addon}`);
+            }
             const loaded = req(addon);
             if (!loaded || typeof loaded !== 'object') {
               throw new Error(`native addon returned invalid exports: ${addon}`);
@@ -1001,6 +1008,8 @@ jobs:
           timeout --signal=TERM --kill-after=5s "${SMOKE_TIMEOUT}s" \
             "$HSSH" "RUN_KEY='$RUN_KEY' PREPARED_IMAGE='$PREPARED_IMAGE' SMOKE_JS_B64='$SMOKE_JS_B64' bash -se" <<'REMOTE' > "$SMOKE_OUT" 2> "$SMOKE_ERR"
           set -euo pipefail
+          [[ "$RUN_KEY" =~ ^[1-9][0-9]*-[1-9][0-9]*$ ]] \
+            || { echo 'offline boot smoke missing valid run key' >&2; exit 1; }
           STAGE="/var/lib/club-arena/control-staging/$RUN_KEY"
           PREPARED_IMAGE_REF="$PREPARED_IMAGE"
           if [ -r "$STAGE/prepared-image" ]; then
@@ -1009,9 +1018,12 @@ jobs:
           [[ "$PREPARED_IMAGE_REF" =~ ^sha256:[0-9a-f]{64}$ ]] \
             || { echo 'offline boot smoke missing immutable prepared image digest' >&2; exit 1; }
           SMOKE_CODE="$(printf '%s' "$SMOKE_JS_B64" | base64 -d)"
-          exec timeout --signal=TERM --kill-after=5s 30s \
-            docker run --rm --network=none --read-only --memory=512m --pids-limit=64 \
+          trap 'docker rm -f "club-arena-boot-smoke-$RUN_KEY" >/dev/null 2>&1 || true' EXIT
+          trap 'exit 143' HUP TERM
+          timeout --signal=TERM --kill-after=5s 30s \
+            docker run --rm --name "club-arena-boot-smoke-$RUN_KEY" --network=none --read-only --memory=512m --pids-limit=128 \
             -e NODE_OPTIONS=--max-old-space-size=256 \
+            -e UV_THREADPOOL_SIZE=2 \
             --entrypoint node "$PREPARED_IMAGE_REF" -e "$SMOKE_CODE"
           REMOTE
           SMOKE_RC=$?
@@ -1508,6 +1520,8 @@ jobs:
               "$RUNNER_TEMP/engine-release-$RUN_KEY.log" \
               "$RUNNER_TEMP/engine-public-health-$RUN_KEY.json" \
               "$RUNNER_TEMP/host-posture-$RUN_KEY.json" \
+              "$RUNNER_TEMP/offline-boot-smoke-$RUN_KEY.json" \
+              "$RUNNER_TEMP/offline-boot-smoke-$RUN_KEY.err" \
               "$RUNNER_TEMP/pre-cutover-health-$RUN_KEY.json" \
               "$RUNNER_TEMP/post-cutover-health-$RUN_KEY.json" \
               "$RUNNER_TEMP/canary-$RUN_KEY.json" \

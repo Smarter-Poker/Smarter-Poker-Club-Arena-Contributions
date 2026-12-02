@@ -207,6 +207,7 @@ CANDIDATE_TAGGED=1
     --builder "$BUILDER" --load --progress plain \
     --build-arg "GIT_COMMIT_SHA=$TARGET_SHA" \
     --label "org.opencontainers.image.revision=$TARGET_SHA" \
+    --label "org.opencontainers.image.source=https://github.com/Smarter-Software-PIQ/Smarter-Poker-Club-Arena" \
     --label "com.smarterpoker.engine.source-tree=$SERVER_TREE" \
     --label "com.smarterpoker.engine.build-contract=$BUILD_CONTRACT" \
     -t "$CANDIDATE_REF" .

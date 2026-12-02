@@ -12,7 +12,16 @@
  *  - Unparseable image `Created` timestamps fail closed (preserved).
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -118,6 +127,8 @@ if args[0] == 'image' and args[1] == 'rm':
     if '-f' in args or '--force' in args:
         fail(f'forbidden force removal: {args}')
     target = args[-1]
+    if target in state.get('fail_rm_refs', []):
+        fail(f'simulated transient docker image rm failure for {target}')
     entry = next((t for t in state['tags'] if t['ref'] == target), None)
     if not entry:
         fail(f'no image {target}')
@@ -274,6 +285,150 @@ describe('retain-engine-images.sh prunes stale club-arena-prestage:* tags safely
       expect(remaining.has(sharesRollbackId)).toBe(true);
       expect(remaining.has(badTimestampPrestage)).toBe(true);
       expect(remaining.has(hvhReaderTag)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('warns and continues on single prestage docker image rm failure, still runs inode hygiene, and prunes stale freeze-drain-histogram dotfiles', () => {
+    const scriptSrc = readFileSync(SCRIPT_PATH, 'utf8');
+    // Prestage age calculation must be batched in a single python3 -B call (not forked inside the per-tag loop)
+    const prestageSection = scriptSrc.slice(
+      scriptSrc.indexOf('pruned_prestage=0'),
+      scriptSrc.indexOf('prestage image hygiene:')
+    );
+    expect(prestageSection).toContain('python3 -B');
+    expect(prestageSection).not.toMatch(/die\s+"could not retire stale prestage tag/);
+
+    const base = process.env.TMPDIR || tmpdir();
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, 'retain-prestage-resilient-'));
+    try {
+      const controlDir = join(dir, 'control');
+      const leaseRoot = join(dir, 'leases');
+      const binDir = join(dir, 'bin');
+      const stagingRoot = join(dir, 'staging');
+      const contextsRoot = join(dir, 'contexts');
+      const intakeRoot = join(dir, 'intake');
+      const releaseReqRoot = join(dir, 'release-req');
+      for (const d of [
+        controlDir,
+        leaseRoot,
+        binDir,
+        stagingRoot,
+        contextsRoot,
+        intakeRoot,
+        releaseReqRoot,
+      ]) {
+        mkdirSync(d, { recursive: true });
+      }
+
+      const desiredSha = sha40('aaaa0001');
+      const runningSha = sha40('bbbb0002');
+      const sealedId = imgId('aaaa0001');
+      const runningId = imgId('bbbb0002');
+      const failingPrestage = 'club-arena-prestage:46000011-1';
+      const succeedingPrestage = 'club-arena-prestage:46000012-1';
+
+      writeFileSync(join(controlDir, 'retain-engine-images.sh'), scriptSrc);
+      chmodSync(join(controlDir, 'retain-engine-images.sh'), 0o755);
+      writeFileSync(
+        join(controlDir, 'engine-release-seal.py'),
+        `#!/usr/bin/env bash\n[ "$1" = get ] && [ "$2" = desired-sha ] && echo "${desiredSha}"\n`
+      );
+      chmodSync(join(controlDir, 'engine-release-seal.py'), 0o755);
+
+      writeFileSync(
+        join(binDir, 'id'),
+        `#!/usr/bin/env bash\nif [ "\${1:-}" = -u ]; then echo 0; else /usr/bin/id "$@"; fi\n`
+      );
+      chmodSync(join(binDir, 'id'), 0o755);
+      writeFileSync(join(binDir, 'flock'), '#!/usr/bin/env bash\nexit 0\n');
+      chmodSync(join(binDir, 'flock'), 0o755);
+      writeFileSync(
+        join(binDir, 'timeout'),
+        '#!/usr/bin/env bash\nwhile [[ "${1:-}" == --* ]]; do shift; done\nshift\nexec "$@"\n'
+      );
+      chmodSync(join(binDir, 'timeout'), 0o755);
+      writeFileSync(join(binDir, 'docker'), FAKE_DOCKER_PY);
+      chmodSync(join(binDir, 'docker'), 0o755);
+
+      const oldEpoch = Math.floor(Date.now() / 1000) - 3 * 86400;
+      const freshEpoch = Math.floor(Date.now() / 1000) - 3600;
+
+      // Stale staging dir to prove inode hygiene STILL runs after a prestage rm failure
+      const staleStagingDir = join(stagingRoot, '99999-1');
+      mkdirSync(staleStagingDir, { recursive: true });
+      writeFileSync(join(staleStagingDir, 'marker'), 'old');
+      utimesSync(join(staleStagingDir, 'marker'), oldEpoch, oldEpoch);
+      utimesSync(staleStagingDir, oldEpoch, oldEpoch);
+
+      // Stale & fresh freeze-drain-histogram dotfiles + unrelated request file in releaseReqRoot
+      const staleHistDotfile = join(releaseReqRoot, '.46000011-1.freeze-drain-histogram.1234.json');
+      const freshHistDotfile = join(releaseReqRoot, '.46000099-1.freeze-drain-histogram.5678.json');
+      const normalRequestFile = join(releaseReqRoot, '46000011-1.request');
+      writeFileSync(staleHistDotfile, '{"startedAt":1}\n');
+      utimesSync(staleHistDotfile, oldEpoch, oldEpoch);
+      writeFileSync(freshHistDotfile, '{"startedAt":2}\n');
+      utimesSync(freshHistDotfile, freshEpoch, freshEpoch);
+      writeFileSync(normalRequestFile, 'keep\n');
+      utimesSync(normalRequestFile, oldEpoch, oldEpoch);
+
+      const stateFile = join(dir, 'docker-state.json');
+      writeFileSync(
+        stateFile,
+        JSON.stringify({
+          containers: [
+            {
+              name: 'club-arena-engine',
+              id: '1'.repeat(64),
+              image: `club-arena-engine:${runningSha}`,
+              image_id: runningId,
+              status: 'Up 2 hours (healthy)',
+              release_sha: runningSha,
+            },
+          ],
+          tags: [
+            { ref: `club-arena-engine:${desiredSha}`, id: sealedId, created: isoHoursAgo(72) },
+            { ref: `club-arena-engine:${runningSha}`, id: runningId, created: isoHoursAgo(48) },
+            { ref: failingPrestage, id: imgId('92000001'), created: isoHoursAgo(72) },
+            { ref: succeedingPrestage, id: imgId('92000002'), created: isoHoursAgo(72) },
+          ],
+          fail_rm_refs: [failingPrestage],
+          dangling: [],
+          calls: [],
+          removed: [],
+        })
+      );
+
+      const res = spawnSync(BASH4, [join(controlDir, 'retain-engine-images.sh')], {
+        encoding: 'utf8',
+        env: {
+          PATH: `${binDir}:${process.env.PATH}`,
+          FAKE_DOCKER_STATE: stateFile,
+          ENGINE_RELEASE_IMAGE_LEASE_ROOT: leaseRoot,
+          ENGINE_BUILD_LOCK_FILE: join(dir, 'build.lock'),
+          CONTROL_STAGING_ROOT: stagingRoot,
+          BUILD_CONTEXTS_ROOT: contextsRoot,
+          INTAKE_REQUESTS_ROOT: intakeRoot,
+          ENGINE_RELEASE_REQUEST_ROOT: releaseReqRoot,
+        },
+      });
+
+      expect(res.status, `stdout=${res.stdout}\nstderr=${res.stderr}`).toBe(0);
+      expect(res.stderr).toContain('WARN');
+      expect(res.stderr).toContain(failingPrestage);
+      expect(res.stdout).toContain('pruned 1 stale club-arena-prestage:* image(s)');
+
+      const finalState = JSON.parse(readFileSync(stateFile, 'utf8'));
+      expect(finalState.removed).toEqual([succeedingPrestage]);
+      expect(finalState.tags.some((t: { ref: string }) => t.ref === failingPrestage)).toBe(true);
+
+      // Inode hygiene still ran: stale staging dir pruned, stale histogram dotfile pruned, fresh & normal files preserved
+      expect(() => statSync(staleStagingDir)).toThrow();
+      expect(() => statSync(staleHistDotfile)).toThrow();
+      expect(statSync(freshHistDotfile).isFile()).toBe(true);
+      expect(statSync(normalRequestFile).isFile()).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

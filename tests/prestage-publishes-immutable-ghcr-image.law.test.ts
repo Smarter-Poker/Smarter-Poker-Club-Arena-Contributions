@@ -19,6 +19,7 @@ import { parse } from 'yaml';
 
 const ROOT = resolve(__dirname, '..');
 const WORKFLOW_PATH = join(ROOT, '.github/workflows/engine-release-prequalification.yml');
+const BUILD_SCRIPT_PATH = join(ROOT, 'server/scripts/build-engine-image.sh');
 const RESOLVER_PATH = join(ROOT, 'scripts/release/resolve-prestaged-image.py');
 const READER_PATH = join(ROOT, 'scripts/ci/read-engine-prequalification.py');
 
@@ -100,7 +101,8 @@ describe('prestage publishes immutable GHCR candidate image', () => {
     expect(publishStep.run).toContain('docker logout ghcr.io');
     expect(publishStep.run).toContain('trap');
     expect(publishStep.run).toContain('sha-${GITHUB_SHA}');
-    expect(publishStep.run).toContain('{{index .RepoDigests 0}}');
+    expect(publishStep.run).not.toContain('{{index .RepoDigests 0}}');
+    expect(publishStep.run).toContain('{{range .RepoDigests}}{{println .}}{{end}}');
 
     const uploadStep = steps[uploadIdx];
     expect(uploadStep['continue-on-error']).toBe(true);
@@ -284,6 +286,33 @@ print(json.dumps(res))
       expect(resolved.ref).toBe(expectedRef);
       expect(resolved.source).toBe('prestage_artifact');
 
+      // 1b) Multi-entry RepoDigests: index 0 is another registry, index 1 is GHCR -> must pick index 1
+      writeFileSync(ghOut, '');
+      writeFileSync(dockerLog, '');
+      const otherRef = `docker.io/other/img@sha256:${'c'.repeat(64)}`;
+      const multiRes = spawnSync('/bin/bash', [scriptPath], {
+        encoding: 'utf8',
+        env: {
+          PATH: `${binDir}:${process.env.PATH}`,
+          GITHUB_TOKEN: 'ghs_test_token',
+          GITHUB_ACTOR: 'tester',
+          GITHUB_SHA: sha,
+          GITHUB_OUTPUT: ghOut,
+          RUNNER_TEMP: runnerTemp,
+          IMAGE_ID: localImageId,
+          ROLLBACK_IMAGE_ID: rollbackImageId,
+          SERVER_TREE: serverTree,
+          FAKE_REPO_DIGEST: `${otherRef}\n${expectedRef}`,
+        },
+      });
+      expect(multiRes.status, `stdout=${multiRes.stdout}\nstderr=${multiRes.stderr}`).toBe(0);
+      const multiOut = parseGithubOutput(readFileSync(ghOut, 'utf8'));
+      expect(multiOut.ghcr_image_ref).toBe(expectedRef);
+      expect(multiOut.ghcr_image_digest).toBe(digest);
+      const multiJson = JSON.parse(readFileSync(prestageJsonPath, 'utf8'));
+      expect(multiJson.ghcrImageRef).toBe(expectedRef);
+      expect(multiJson.ghcrImageDigest).toBe(digest);
+
       // 2) Fail-open cases: login error, push error, spoofed/malformed RepoDigest
       for (const [label, extraEnv] of [
         ['login failure', { FAKE_LOGIN_EXIT: '1' }],
@@ -397,5 +426,12 @@ print(json.dumps({"published": out_published, "absent": out_absent, "spoofed": o
 
     expect(parsed.spoofed.ghcrImageRef).toBeUndefined();
     expect(parsed.spoofed.ghcrImageDigest).toBeUndefined();
+  });
+
+  it('build-engine-image.sh attaches org.opencontainers.image.source OCI label for GHCR repository linkage', () => {
+    const buildScript = read(BUILD_SCRIPT_PATH);
+    expect(buildScript).toContain(
+      '--label "org.opencontainers.image.source=https://github.com/Smarter-Software-PIQ/Smarter-Poker-Club-Arena"'
+    );
   });
 });
