@@ -1,0 +1,3 @@
+# tests/weekly-pnl-precertify-alerts-close-on-completed-week.law.test.ts
+
+Pins migration 20261202013927 (incident 59818085, 2026-12-01): `smarter_private.financial_alerts_proven_over` closes a `weekly_pnl_precertify` alert with a verified receipt only when `public.union_accounting_runs` holds a `complete`, `success = 'true'` union run for the exact `(union_id, period_start, period_end)` finished after the alert was created, using a counted edit pinned by exact pre-image and post-image hashes while preserving private-only EXECUTE privileges and prohibiting later rewrites from dropping `union_week_complete`.
