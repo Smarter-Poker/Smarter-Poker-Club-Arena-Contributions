@@ -163,14 +163,23 @@ describe('a hashed Horse policy source ships in the engine image', () => {
     expect(unreadableHorsePolicySources(runningHorsePolicySourceReader)).toEqual([]);
   });
 
-  it('the image build runs the shipped-sources gate after the runtime emit and before pruning', () => {
+  it('the multi-stage image emits in builder, installs production deps in runtime, and runs the shipped-sources gate in the final runtime stage', () => {
+    const builderIdx = dockerfile.indexOf('AS builder');
+    const emit = dockerfile.indexOf('tsconfig.emit.json');
+    expect(builderIdx).toBeGreaterThan(-1);
+    expect(emit).toBeGreaterThan(builderIdx);
+
     const stage = runtimeStage(dockerfile);
-    const emit = stage.indexOf('tsconfig.emit.json');
+    const prodInstall = stage.indexOf('npm ci --omit=dev');
+    const copyDist = stage.indexOf('COPY --from=builder /app/dist ./dist');
+    const copySrc = stage.indexOf('COPY src/ ./src/');
     const gate = stage.indexOf('node dist/engine/horsePolicySourcesShippedMain.js');
-    const prune = stage.indexOf('npm prune');
-    expect(emit).toBeGreaterThan(-1);
-    expect(gate).toBeGreaterThan(emit);
-    expect(prune).toBeGreaterThan(gate);
+    expect(prodInstall).toBeGreaterThan(-1);
+    expect(stage).not.toContain('npm ci --include=dev');
+    expect(copyDist).toBeGreaterThan(prodInstall);
+    expect(copySrc).toBeGreaterThan(-1);
+    expect(gate).toBeGreaterThan(copyDist);
+    expect(gate).toBeGreaterThan(copySrc);
     expect(existsSync(`${serverRoot}src/engine/horsePolicySourcesShippedMain.ts`)).toBe(true);
   });
 

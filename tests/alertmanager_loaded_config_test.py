@@ -118,6 +118,14 @@ sleep() { :; }
             thread.join()
             server.server_close()
 
+    def test_shipped_alertmanager_config_verifies_and_detects_single_byte_drift(self):
+        shipped = (SCRIPT.parent / "alertmanager.yml").read_bytes()
+        self.assertGreater(len(shipped), 0)
+        code_ok, msg_ok = verifier.verify(shipped, metrics(shipped, successful=1))
+        self.assertEqual(code_ok, 0, msg_ok)
+        code_drift, msg_drift = verifier.verify(shipped, metrics(shipped + b" ", successful=1))
+        self.assertEqual(code_drift, 2, msg_drift)
+
 
 if __name__ == "__main__":
     unittest.main()

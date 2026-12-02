@@ -123,3 +123,18 @@ services:
     network_mode: host
     volumes:
       - "/:/host:ro,rslave"
+
+  engine-health-exporter:
+    image: node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5
+    container_name: sp-engine-health-exporter
+    restart: unless-stopped
+    command: ["node", "/app/engine-health-exporter.mjs"]
+    environment:
+      - ENGINE_HEALTH_URL=http://host.docker.internal:8080/health
+      - EXPORTER_PORT=9108
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./engine-health-exporter.mjs:/app/engine-health-exporter.mjs:ro
+    networks:
+      - monitoring

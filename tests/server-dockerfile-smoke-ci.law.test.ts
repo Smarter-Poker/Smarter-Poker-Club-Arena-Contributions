@@ -59,4 +59,41 @@ describe('server/Dockerfile shift-left build and hist215 native smoke check', ()
     expect(gate, 'server aggregate gate for server_dockerfile_smoke missing').toBeTruthy();
     expect(gate.run).toContain('exit 1');
   });
+
+  it('uses a true multi-stage builder so devDependencies never enter final runtime layers', () => {
+    const dockerfile = readFileSync(join(ROOT, 'server/Dockerfile'), 'utf8');
+    const fromMatches = [
+      ...dockerfile.matchAll(/^FROM\s+node:22-slim@sha256:[0-9a-f]{64}(?:\s+AS\s+([\w-]+))?$/gm),
+    ];
+    expect(fromMatches.length).toBeGreaterThanOrEqual(3);
+    const stageNames = fromMatches.map((m) => m[1] ?? '<runtime>');
+    expect(stageNames).toContain('public-hist215-native');
+    expect(stageNames).toContain('builder');
+    expect(stageNames[stageNames.length - 1]).toBe('<runtime>');
+
+    const lastFrom = fromMatches[fromMatches.length - 1]!;
+    const runtimeStage = dockerfile.slice(lastFrom.index!);
+    const builderStart = dockerfile.indexOf('AS builder');
+    const builderStage = dockerfile.slice(builderStart, lastFrom.index!);
+
+    // Builder stage owns devDependencies + TypeScript emit.
+    expect(builderStage).toContain('npm ci --include=dev');
+    expect(builderStage).toContain('tsc --project tsconfig.emit.json');
+
+    // Final runtime stage installs production deps directly, never devDependencies,
+    // restores the committed lockfile after prune, copies dist + native addons +
+    // hashed policy sources + release-evidence, and verifies policy sources ship.
+    expect(runtimeStage).toContain('npm ci --omit=dev');
+    expect(runtimeStage).not.toContain('npm ci --include=dev');
+    expect(runtimeStage).toContain('rm -rf /root/.npm');
+    expect(runtimeStage).toContain('COPY --from=builder /app/dist ./dist');
+    expect(runtimeStage).toContain('COPY src/ ./src/');
+    expect(runtimeStage).toContain('public_hist215_wtl.node');
+    expect(runtimeStage).toContain('legacy-census/');
+    expect(runtimeStage).toContain('COPY release-evidence/ ./release-evidence/');
+    expect(runtimeStage).toContain('RUN node dist/engine/horsePolicySourcesShippedMain.js');
+    expect(runtimeStage.indexOf('COPY package-lock.json ./')).toBeGreaterThan(
+      runtimeStage.indexOf('npm prune --omit=dev')
+    );
+  });
 });

@@ -3319,3 +3319,162 @@ PY
     expect(result.stdout).toContain('STANDBY_HAS_TAIL=yes');
   });
 });
+
+describe('prune_standby_docker_cache bounds ca-backup images and BuildKit cache non-fatally', () => {
+  const TARGET = 'a'.repeat(40);
+  const SERVING = 'b'.repeat(40);
+  const RECENT_1 = '1'.repeat(40);
+  const OLD_2 = '2'.repeat(40);
+  const OLD_3 = '3'.repeat(40);
+  const PRESTAGED_KEPT_DIGEST = `sha256:${'c'.repeat(64)}`;
+  const PRESTAGED_STALE_DIGEST = `sha256:${'d'.repeat(64)}`;
+  const PRESTAGED_REPO = 'ghcr.io/smarter-software-piq/club-arena-engine';
+
+  it('invokes prune_standby_docker_cache after cmd_build and cmd_certify without touching supabase_* images', () => {
+    const script = readFileSync(root(STANDBY), 'utf8');
+    const uncommented = script.replace(/^\s*#.*$/gm, '');
+    expect(script).toContain('prune_standby_docker_cache()');
+    expect(script).toContain(
+      'STANDBY_BUILDER_MAX_USED_SPACE=${STANDBY_BUILDER_MAX_USED_SPACE:-4GB}'
+    );
+    expect(script).toContain('docker builder prune -f --max-used-space "$builder_cap"');
+    expect(uncommented).not.toContain('docker image prune -a');
+
+    const buildStart = script.indexOf('cmd_build() {');
+    const buildEnd = script.indexOf('\nwrite_env() {', buildStart);
+    expect(script.slice(buildStart, buildEnd)).toContain('prune_standby_docker_cache "$sha"');
+
+    const certifyStart = script.indexOf('cmd_certify() {');
+    const certifyEnd = script.indexOf('\nTRIALS_FILE=', certifyStart);
+    expect(script.slice(certifyStart, certifyEnd)).toContain('prune_standby_docker_cache "$sha"');
+  });
+
+  it('prunes old standby tags beyond last 2 SHAs, stale prestaged digest refs, dangling images, and BuildKit cache >4GB while preserving target, active containers, and supabase_* images', () => {
+    const result = standbyShell(`
+      docker() {
+        echo "$*" >> "$STATE_DIR/docker-calls"
+        case "$1 $2" in
+          "ps -a")
+            printf '%s\\n' \\
+              supabase/postgres:15.8.1.048 \\
+              kong:2.8.1 \\
+              postgrest/postgrest:v12.2.3 \\
+              club-arena-engine-standby:${TARGET}
+            ;;
+          "ps -aq")
+            printf '%s\\n' c_pg c_kong c_engine
+            ;;
+          "container inspect")
+            printf '%s\\n' \\
+              sha256:0000000000000000000000000000000000000000000000000000000000000001 \\
+              sha256:0000000000000000000000000000000000000000000000000000000000000002 \\
+              sha256:${'a'.repeat(64)}
+            ;;
+          "image ls")
+            case "$*" in
+              *club-arena-engine-standby*)
+                printf '%s\\n' \\
+                  club-arena-engine-standby:${TARGET} \\
+                  club-arena-engine-standby:${RECENT_1} \\
+                  club-arena-engine-standby:${OLD_2} \\
+                  club-arena-engine-standby:${OLD_3}
+                ;;
+              *${PRESTAGED_REPO}*)
+                printf '%s\\n' \\
+                  "${PRESTAGED_REPO}@${PRESTAGED_KEPT_DIGEST} sha256:${'a'.repeat(64)}" \\
+                  "${PRESTAGED_REPO}@${PRESTAGED_STALE_DIGEST} sha256:${'9'.repeat(64)}"
+                ;;
+            esac
+            ;;
+          "image inspect")
+            case "$*" in
+              *"{{.Id}}"*)
+                case "$*" in
+                  *${TARGET}*) echo "sha256:${'a'.repeat(64)}" ;;
+                  *${RECENT_1}*) echo "sha256:${'1'.repeat(64)}" ;;
+                  *${OLD_2}*) echo "sha256:${'2'.repeat(64)}" ;;
+                  *${OLD_3}*) echo "sha256:${'3'.repeat(64)}" ;;
+                esac
+                ;;
+              *)
+                case "$*" in
+                  *${TARGET}*) echo "2026-12-02T12:00:00Z" ;;
+                  *${RECENT_1}*) echo "2026-12-02T11:00:00Z" ;;
+                  *${OLD_2}*) echo "2026-12-02T09:00:00Z" ;;
+                  *${OLD_3}*) echo "2026-12-02T07:00:00Z" ;;
+                esac
+                ;;
+            esac
+            ;;
+          "builder prune")
+            echo "simulated non-fatal buildkit prune failure" >&2
+            return 1
+            ;;
+        esac
+        return 0
+      }
+      prune_standby_docker_cache ${TARGET}
+      cat "$STATE_DIR/docker-calls"
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    const removedLines = result.stdout
+      .split('\n')
+      .filter((line) => line.startsWith('image rm '))
+      .join('\n');
+    // Preserves target + newest 1 other SHA (= 2 total SHAs) and all Supabase/active images.
+    expect(removedLines).not.toContain(`image rm club-arena-engine-standby:${TARGET}`);
+    expect(removedLines).not.toContain(`image rm club-arena-engine-standby:${RECENT_1}`);
+    expect(removedLines).not.toContain('supabase');
+    expect(removedLines).not.toContain('kong');
+    // Prunes older tags beyond last 2 SHAs.
+    expect(removedLines).toContain(`image rm club-arena-engine-standby:${OLD_2}`);
+    expect(removedLines).toContain(`image rm club-arena-engine-standby:${OLD_3}`);
+    // Preserves prestaged ref pinned by target image ID, prunes stale unreferenced prestaged ref.
+    expect(removedLines).not.toContain(`image rm ${PRESTAGED_REPO}@${PRESTAGED_KEPT_DIGEST}`);
+    expect(removedLines).toContain(`image rm ${PRESTAGED_REPO}@${PRESTAGED_STALE_DIGEST}`);
+    // Prunes dangling images (never -a) and caps BuildKit cache at 4GB non-fatally.
+    expect(result.stdout).toContain('image prune -f');
+    expect(result.stdout).not.toContain('image prune -a');
+    expect(result.stdout).toContain('builder prune -f --max-used-space 4GB');
+    expect(result.stderr).toContain('simulated non-fatal buildkit prune failure');
+    expect(result.stderr).toContain(
+      'post-prune removed 2 stale standby image(s) and 1 prestaged ref(s); buildkit cap 4GB'
+    );
+  });
+
+  it('preserves both target and serving SHAs and prunes all older unprotected standby tags when 2 protected SHAs exist', () => {
+    const result = standbyShell(`
+      docker() {
+        echo "$*" >> "$STATE_DIR/docker-calls"
+        case "$1 $2" in
+          "ps -a"|"ps -aq") return 0 ;;
+          "image ls")
+            case "$*" in
+              *club-arena-engine-standby*)
+                printf '%s\\n' \\
+                  club-arena-engine-standby:${TARGET} \\
+                  club-arena-engine-standby:${SERVING} \\
+                  club-arena-engine-standby:${RECENT_1} \\
+                  club-arena-engine-standby:${OLD_2}
+                ;;
+            esac
+            ;;
+          "image inspect")
+            case "$*" in
+              *"{{.Id}}"*) echo "sha256:${'f'.repeat(64)}" ;;
+              *) echo "2026-12-02T10:00:00Z" ;;
+            esac
+            ;;
+        esac
+        return 0
+      }
+      prune_standby_docker_cache ${TARGET} ${SERVING}
+      cat "$STATE_DIR/docker-calls"
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).not.toContain(`image rm club-arena-engine-standby:${TARGET}`);
+    expect(result.stdout).not.toContain(`image rm club-arena-engine-standby:${SERVING}`);
+    expect(result.stdout).toContain(`image rm club-arena-engine-standby:${RECENT_1}`);
+    expect(result.stdout).toContain(`image rm club-arena-engine-standby:${OLD_2}`);
+  });
+});

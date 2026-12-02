@@ -146,7 +146,7 @@ python3 "$SRC_DIR/infra/monitoring/install-health-collector.py" \
 # the other half was this file's own list disagreeing with docker-compose.yml's
 # mounts. `tests/what-a-monitor-reads-is-what-the-repo-says.law.test.ts` now
 # fails if the three lists ever disagree again.
-for f in docker-compose.yml prometheus.yml alertmanager.yml \
+for f in docker-compose.yml prometheus.yml alertmanager.yml engine-health-exporter.mjs \
          alert-rules.yml engine-freeze-rules.yml recovery-rules.yml \
          tournament-rules.yml spin-rules.yml slo-rules.yml slo-alerts.yml \
          grafana-provisioning grafana-dashboards; do
@@ -271,6 +271,16 @@ check() {
 check "Prometheus ready"   "http://127.0.0.1:9090/-/ready"
 check "AlertManager ready" "http://127.0.0.1:9093/-/ready"
 check "Grafana health"     "http://127.0.0.1:3001/api/health"
+
+# Allow the engine-health-exporter target up to 15s for its initial Prometheus
+# scrape after reload so check-alert-rules-match.mjs sees Wave D-G series.
+for attempt in {1..15}; do
+  if curl -sf "http://127.0.0.1:9090/api/v1/query?query=poker_health_exporter_scrape_ok" 2>/dev/null \
+    | grep -q '"poker_health_exporter_scrape_ok"'; then
+    break
+  fi
+  sleep 1
+done
 
 # Targets up?
 echo "🎯 Scrape targets:"

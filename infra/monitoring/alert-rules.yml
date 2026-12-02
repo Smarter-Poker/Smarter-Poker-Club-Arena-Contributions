@@ -707,6 +707,36 @@ groups:
         annotations:
           summary: 'Disk <10% free on {{ $labels.host }}'
 
+      - alert: ClusterHostDiskCritical
+        expr: |
+          (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}) * 100 < 5
+        for: 5m
+        labels:
+          severity: critical
+          component: infra
+        annotations:
+          summary: 'Disk <5% free on {{ $labels.host }}'
+          description: |
+            Root filesystem free capacity fell below 5% on {{ $labels.host }}.
+            Inspect Docker image/BuildKit cache, journald logs, and engine
+            artifacts immediately before writes or container restarts fail.
+          runbook: docs/runbooks/engine-memory.md
+
+      - alert: ClusterHostInodeNearlyFull
+        expr: |
+          (node_filesystem_files_free{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_files{mountpoint="/",fstype!~"tmpfs|overlay"}) * 100 < 10
+        for: 15m
+        labels:
+          severity: warning
+          component: infra
+        annotations:
+          summary: 'Inodes <10% free on {{ $labels.host }}'
+          description: |
+            Root filesystem free inodes fell below 10% on {{ $labels.host }}.
+            Even with free bytes remaining, inode exhaustion breaks container
+            builds, lock files, and log rotation.
+          runbook: docs/runbooks/engine-memory.md
+
       - alert: HostCPUSaturated
         expr: |
           100 - (avg by (host) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
@@ -3347,3 +3377,73 @@ groups:
             are counted and not read by this rule.
             This alert reports a producer defect; it starts no repair.
           runbook: docs/runbooks/hand-memory-domain-missing.md
+
+  # ═══════════════════════════════════════════════════════════════════════
+  # WAVE D-G PLAYER EXPERIENCE & ENGINE BOOT TELEMETRY (2026-12-02)
+  # ═══════════════════════════════════════════════════════════════════════
+  # Bridged from Club Arena engine `/health` (`playerExperience` +
+  # `bootPhases.dealerReadyMs`) by infra/monitoring/engine-health-exporter.mjs.
+  # Unobserved fields emit `-1` (never fabricated `0`), so `> threshold` rules
+  # remain quiet until real observations breach SLO bounds.
+  - name: player-experience-and-boot
+    interval: 30s
+    rules:
+      - alert: ClubArenaFleetReconnectP95High
+        expr: |
+          poker_player_experience_reconnect_p95_ms > 5000
+        for: 10m
+        labels:
+          severity: warning
+          component: engine
+        annotations:
+          summary: 'Player WS reconnect p95 latency > 5000ms ({{ $value | printf "%.0f" }}ms)'
+          description: |
+            Rolling 5m p95 WebSocket reconnect handshake latency exceeded 5s for
+            10 minutes. Inspect engine event-loop lag, auth latency, and WS
+            upgrade contention via /health playerExperience and engine logs.
+          runbook: docs/runbooks/tables-say-reconnecting.md
+
+      - alert: ClubArenaFleetWsDisconnectRateHigh
+        expr: |
+          poker_player_experience_ws_disconnect_rate_pct > 15
+        for: 10m
+        labels:
+          severity: warning
+          component: engine
+        annotations:
+          summary: 'Abnormal WebSocket disconnect rate > 15% ({{ $value | printf "%.1f" }}%)'
+          description: |
+            Rolling 5m abnormal WebSocket close rate exceeded 15% for 10 minutes
+            (normal closes 1000/1001/1012/4401/4403/4404/4426 excluded). Inspect
+            backpressure evictions, Caddy proxy health, and client reconnect churn.
+          runbook: docs/runbooks/tables-say-reconnecting.md
+
+      - alert: EngineReleaseFirstHandAfterThawSlow
+        expr: |
+          poker_player_experience_first_hand_after_thaw_ms > 30000
+        for: 5m
+        labels:
+          severity: warning
+          component: engine
+        annotations:
+          summary: 'First hand dealt after maintenance thaw took > 30s ({{ $value | printf "%.0f" }}ms)'
+          description: |
+            Elapsed time from maintenance resume-wave start to the first hand
+            dealt exceeded 30 seconds. Check post-thaw hydration, DB pool
+            saturation, and resume wave pacing.
+          runbook: docs/runbooks/engine-and-realtime-diagnostics.md
+
+      - alert: EngineReleaseBootDealerReadySlow
+        expr: |
+          poker_boot_dealer_ready_ms > 45000
+        for: 5m
+        labels:
+          severity: warning
+          component: engine
+        annotations:
+          summary: 'Engine boot dealerReadyMs exceeded 45s ({{ $value | printf "%.0f" }}ms)'
+          description: |
+            Cold boot time until dealerPrerequisitesReady opened exceeded 45s.
+            Inspect /health bootPhases breakdown to identify which startup phase
+            regressed against the cutover readiness budget.
+          runbook: docs/runbooks/engine-and-realtime-diagnostics.md

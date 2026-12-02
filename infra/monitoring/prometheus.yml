@@ -101,3 +101,16 @@ scrape_configs:
           app: coturn
     scrape_interval: 30s
     scrape_timeout: 10s
+
+  # Bridges Club Arena engine `/health` Wave D-G JSON telemetry
+  # (playerExperience + bootPhases.dealerReadyMs) into Prometheus gauges.
+  - job_name: engine_health_exporter
+    metrics_path: /metrics
+    static_configs:
+      - targets: [engine-health-exporter:9108]
+        labels:
+          host: engine-01
+          role: engine
+          app: club-arena-engine
+    scrape_interval: 10s
+    scrape_timeout: 5s

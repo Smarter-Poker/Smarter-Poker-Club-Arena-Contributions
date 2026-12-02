@@ -19,43 +19,18 @@ COPY scripts/native/build-legacy-census.mjs ./scripts/native/build-legacy-census
 COPY scripts/legacy-engine-checkpoint.mjs ./scripts/legacy-engine-checkpoint.mjs
 RUN node scripts/native/build-legacy-census.mjs --headers=/usr/local/include/node --output=/native-build/native/legacy-census/legacy-census.node
 
-FROM node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5
+# Multi-stage TypeScript builder: install devDependencies and compile dist/
+# outside the final runtime image so ~450 MB of devDependencies (typescript,
+# vitest, esbuild, etc.) are never baked into lower runtime OverlayFS layers.
+FROM node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 AS builder
 
 WORKDIR /app
 
-# Copy package files
 COPY package.json package-lock.json ./
-
-# Install dependencies
 RUN npm ci --include=dev --no-audit --no-fund
 
-# Copy source
 COPY tsconfig.json tsconfig.runtime.json tsconfig.emit.json ./
 COPY src/ ./src/
-# 2026-11-05 EVERY HASHED POLICY SOURCE SHIPS. The Horse phase authorities
-# recompute their policy digests at boot from the exact bytes of every file in
-# HORSE_REFERENCE_DECISION_SOURCE_FILES (and the per-phase lists), read from
-# /app/<path>. Dan's 2026-10-26 forced activation issues an authority only
-# when that digest exists. #8605 added the native public215 kernel source and
-# its build script to the hashed list; they were compiled in the builder stage
-# above and never copied here, so from release 67bc0e85 (Nov 5 01:57Z) every
-# digest read threw, every digest was null and phases 8, 10, 11, 12, 13 and 14
-# silently fell to shadow. The reviewed source bytes are copied from the build
-# context (not the builder stage) so the digest hashes exactly what main holds.
-# aHashedPolicySourceShipsInTheEngineImage.law.test.ts resolves every hashed
-# path against this stage's COPY set, and the gate after the emit below fails
-# the image build on any unreadable path.
-COPY native/public_hist215_wtl.cc ./native/public_hist215_wtl.cc
-COPY scripts/build-public-hist215-native.mjs ./scripts/build-public-hist215-native.mjs
-COPY --from=public-hist215-native /native-build/native/build/public_hist215_wtl.node ./native/build/public_hist215_wtl.node
-COPY --from=public-hist215-native /native-build/native/legacy-census/ ./native/legacy-census/
-COPY scripts/legacy-census-scale-fixture.mjs ./native/legacy-census/scale-fixture.mjs
-COPY scripts/legacy-engine-checkpoint.mjs scripts/legacy-census-scale-composition.mjs ./native/legacy-census/
-# Committed admission evidence for the Horse Brain protected release selections
-# (qualification, strength and completion records). The image is built from the
-# server tree alone, so these are the only copies the running engine can read;
-# repositoryEvidenceReader reads /app/release-evidence/ first.
-COPY release-evidence/ ./release-evidence/
 
 # Exact-source release preflight performs the full typecheck and tests in CI.
 # Emit every runtime root here without loading dependency type declarations or
@@ -72,12 +47,18 @@ COPY release-evidence/ ./release-evidence/
 # Resource CI proves exact runtime output.
 RUN ulimit -c 0 && node --max-old-space-size=1024 ./node_modules/typescript/bin/tsc --project tsconfig.emit.json
 
-# Refuse to ship an image whose policy digests cannot be computed: every path
-# any phase digest hashes must be readable at /app/<path> (see above).
-RUN node dist/engine/horsePolicySourcesShippedMain.js
+FROM node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5
 
-# Remove dev dependencies
-RUN npm prune --omit=dev --no-audit --no-fund
+WORKDIR /app
+
+# Copy package files and install ONLY production dependencies directly in the
+# final runtime stage. Chain `npm prune --omit=dev` and npm cache cleanup in the
+# same RUN layer so any stale non-dev lockfile flags and /root/.npm never enter
+# a committed runtime layer (tests/operations/engine-image-dependencies.mjs).
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund \
+    && npm prune --omit=dev --no-audit --no-fund \
+    && rm -rf /root/.npm
 # Ship the committed lockfile byte for byte (2026-11-11). `npm prune` rewrites
 # package-lock.json (it adds dev flags the committed file lacks) while leaving
 # the installed production tree exactly the locked set; held-out feature
@@ -85,6 +66,41 @@ RUN npm prune --omit=dev --no-audit --no-fund
 # image carries the committed bytes. The pruned tree itself is unchanged.
 # tests/operations/engine-build-resource-proof.py checks both in the built image.
 COPY package-lock.json ./
+
+# Copy compiled runtime output from the builder stage.
+COPY --from=builder /app/dist ./dist
+
+# 2026-11-05 EVERY HASHED POLICY SOURCE SHIPS. The Horse phase authorities
+# recompute their policy digests at boot from the exact bytes of every file in
+# HORSE_REFERENCE_DECISION_SOURCE_FILES (and the per-phase lists), read from
+# /app/<path>. Dan's 2026-10-26 forced activation issues an authority only
+# when that digest exists. #8605 added the native public215 kernel source and
+# its build script to the hashed list; they were compiled in the builder stage
+# above and never copied here, so from release 67bc0e85 (Nov 5 01:57Z) every
+# digest read threw, every digest was null and phases 8, 10, 11, 12, 13 and 14
+# silently fell to shadow. The reviewed source bytes are copied from the build
+# context (not the builder stage) so the digest hashes exactly what main holds.
+# OmahaMathCore tables also read from /app/src/ beside /app/dist/.
+# aHashedPolicySourceShipsInTheEngineImage.law.test.ts resolves every hashed
+# path against this stage's COPY set, and the gate below fails the image build
+# on any unreadable path.
+COPY src/ ./src/
+COPY native/public_hist215_wtl.cc ./native/public_hist215_wtl.cc
+COPY scripts/build-public-hist215-native.mjs ./scripts/build-public-hist215-native.mjs
+COPY --from=public-hist215-native /native-build/native/build/public_hist215_wtl.node ./native/build/public_hist215_wtl.node
+COPY --from=public-hist215-native /native-build/native/legacy-census/ ./native/legacy-census/
+COPY scripts/legacy-census-scale-fixture.mjs ./native/legacy-census/scale-fixture.mjs
+COPY scripts/legacy-engine-checkpoint.mjs scripts/legacy-census-scale-composition.mjs ./native/legacy-census/
+# Committed admission evidence for the Horse Brain protected release selections
+# (qualification, strength and completion records). The image is built from the
+# server tree alone, so these are the only copies the running engine can read;
+# repositoryEvidenceReader reads /app/release-evidence/ first.
+COPY release-evidence/ ./release-evidence/
+
+# Refuse to ship an image whose policy digests cannot be computed: every path
+# any phase digest hashes must be readable at /app/<path> inside the final
+# runtime stage (see above).
+RUN node dist/engine/horsePolicySourcesShippedMain.js
 
 # Run
 ENV NODE_ENV=production

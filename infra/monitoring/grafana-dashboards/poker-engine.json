@@ -204,6 +204,153 @@
           "legendFormat": "{{ format }}"
         }
       ]
+    },
+    {
+      "id": 11,
+      "title": "Player reconnect latency p95 (ms)",
+      "description": "Rolling 5m p95 WebSocket reconnect handshake latency bridged from /health playerExperience.reconnectP95Ms. Unobserved (-1) points are excluded.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 32
+      },
+      "targets": [
+        {
+          "expr": "poker_player_experience_reconnect_p95_ms >= 0",
+          "legendFormat": "reconnect p95 ({{ host }})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "First hand after maintenance thaw (ms)",
+      "description": "Elapsed ms from maintenance resume-wave start to the first hand dealt, bridged from /health playerExperience.firstHandAfterThawMs. Unobserved (-1) points are excluded.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 32
+      },
+      "targets": [
+        {
+          "expr": "poker_player_experience_first_hand_after_thaw_ms >= 0",
+          "legendFormat": "first hand after thaw ({{ host }})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0
+        }
+      }
+    },
+    {
+      "id": 13,
+      "title": "Abnormal WebSocket disconnect rate (%)",
+      "description": "Rolling 5m abnormal WS close rate percentage bridged from /health playerExperience.wsDisconnectRatePct. Unobserved (-1) points are excluded.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 32
+      },
+      "targets": [
+        {
+          "expr": "poker_player_experience_ws_disconnect_rate_pct >= 0",
+          "legendFormat": "ws abnormal disconnect % ({{ host }})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        }
+      }
+    },
+    {
+      "id": 14,
+      "title": "Engine boot dealer ready (ms)",
+      "description": "Milliseconds from process start until dealerPrerequisitesReady opened, bridged from /health bootPhases.dealerReadyMs.",
+      "type": "stat",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 40
+      },
+      "targets": [
+        {
+          "expr": "poker_boot_dealer_ready_ms >= 0",
+          "legendFormat": "dealerReadyMs ({{ host }})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0
+        }
+      }
+    },
+    {
+      "id": 15,
+      "title": "Host root filesystem disk used (%)",
+      "description": "Root filesystem capacity utilization across scraped hosts (excludes tmpfs/overlay).",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 40
+      },
+      "targets": [
+        {
+          "expr": "(1 - (node_filesystem_avail_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"})) * 100",
+          "legendFormat": "{{ host }} disk %"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        }
+      }
+    },
+    {
+      "id": 16,
+      "title": "Host root filesystem inodes used (%)",
+      "description": "Root filesystem inode utilization across scraped hosts (excludes tmpfs/overlay).",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 40
+      },
+      "targets": [
+        {
+          "expr": "(1 - (node_filesystem_files_free{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_files{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"})) * 100",
+          "legendFormat": "{{ host }} inodes %"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        }
+      }
     }
   ],
   "refresh": "10s",

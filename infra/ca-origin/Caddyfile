@@ -31,8 +31,13 @@
 # Recovery: publish a reviewed forward revert. Ten sealed releases are retained
 # so the owning transaction can restore its exact predecessor on failed proof.
 ca-static.smarter.poker {
+	# Standard Caddy v2 binary ships zstd and gzip (keep `br` out unless a
+	# custom brotli module is compiled in, or `caddy validate` rejects it).
 	encode zstd gzip
 	header X-Robots-Tag "noindex, nofollow"
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	header X-Content-Type-Options "nosniff"
+	header Referrer-Policy "strict-origin-when-cross-origin"
 	header -Server
 
 	# Separate read-only process on the static-origin host; no engine upstream.
