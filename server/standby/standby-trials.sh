@@ -607,6 +607,7 @@ start_player_witness() {
     set -o pipefail
     docker exec -i "$CONTAINER" node --input-type=module - session "$table" "$user" < "$script" |
       docker run --rm -i --name "$witness_name" --network "$NETWORK" --read-only --cap-drop ALL \
+        --log-driver json-file --log-opt max-size=50m --log-opt max-file=3 \
         --user "$(id -u):$(id -g)" --mount "type=bind,source=$script,target=/probe.mjs,readonly" \
         --mount "type=bind,source=$witness_dir,target=/proof" --entrypoint node "$IMAGE_REPO:$from" \
         /probe.mjs witness "$table" "$user" "$seat" "$from" "$to"

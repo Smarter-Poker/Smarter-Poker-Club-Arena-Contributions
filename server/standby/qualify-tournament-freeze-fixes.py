@@ -25,7 +25,13 @@ import urllib.request
 DEADLINE = time.monotonic() + 1200
 COMMANDS = []
 COMMANDS_LOCK = threading.Lock()
-MAX_NATIVE_PROBE_WORKERS = 3
+# Cap native PG17 probe concurrency to 2 during Node + Native track overlap:
+# Node (--cpus 2) + 2 native probes (2 x --cpus 2) = 6/8 vCPUs peak, keeping
+# 2 vCPUs headroom for the live club-arena-engine-standby + supabase_db_standby.
+MAX_NATIVE_PROBE_WORKERS = 2
+ACTIVE_PROCS = set()
+ACTIVE_PROCS_LOCK = threading.Lock()
+_CURRENT_CANCEL_EVENT = threading.local()
 # Root-anchored heavy directories verified unreferenced by any qualification
 # Vitest test or native PG17 probe (leading '/' ensures server/src is kept).
 # Keeps /server, /server/src, /scripts/ci, /scripts/dev, /supabase, /tests/unit,
@@ -99,27 +105,111 @@ def log_tail(path, lines=LOG_TAIL_LINES, limit=LOG_TAIL_BYTES):
     return '\n'.join(text.splitlines()[-lines:])[-limit:]
 
 
-def run(argv, *, cwd=None, log=None, timeout=1800):
+def cancel_active_subprocesses(grace_seconds=3.0):
+    """Terminate all active tracked Popen subprocesses (including docker build) immediately on fail-fast."""
+    with ACTIVE_PROCS_LOCK:
+        procs = list(ACTIVE_PROCS)
+    for proc in procs:
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+        except OSError:
+            pass
+    deadline = time.monotonic() + grace_seconds
+    for proc in procs:
+        remaining = max(0.0, deadline - time.monotonic())
+        try:
+            proc.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        except OSError:
+            pass
+
+
+def run(argv, *, cwd=None, log=None, timeout=1800, cancel_event=None):
+    effective_cancel = (
+        cancel_event
+        if cancel_event is not None
+        else getattr(_CURRENT_CANCEL_EVENT, 'event', None)
+    )
+    if effective_cancel is not None and effective_cancel.is_set():
+        raise RuntimeError('qualification cancelled by sibling failure')
     timeout = min(timeout, DEADLINE - time.monotonic())
     if timeout <= 0:
         raise RuntimeError('qualification exceeded its 20-minute total execution budget')
     with COMMANDS_LOCK:
         COMMANDS.append({'argv': argv, 'cwd': str(cwd) if cwd else None})
+
+    def _register(proc):
+        with ACTIVE_PROCS_LOCK:
+            ACTIVE_PROCS.add(proc)
+        if effective_cancel is not None and effective_cancel.is_set():
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+            except OSError:
+                pass
+
+    def _unregister(proc):
+        with ACTIVE_PROCS_LOCK:
+            ACTIVE_PROCS.discard(proc)
+
     if log:
         with open(log, 'w') as stream:
+            proc = subprocess.Popen(argv, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT)
+            _register(proc)
             try:
-                subprocess.run(argv, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT,
-                               check=True, timeout=timeout)
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-                # A FAILED STEP NAMES ITS CAUSE (2026-11-26). The report kept only
-                # "returned non-zero exit status 1" and the log stayed on the
-                # Backup host, so a refused certificate (run 45921051609) said
-                # nothing about which assertion failed.
-                stream.flush()
-                raise RuntimeError(f'{error}; last lines of {Path(log).name}:\n' + log_tail(log)) from error
+                try:
+                    rc = proc.wait(timeout=timeout)
+                except subprocess.TimeoutExpired as error:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                    stream.flush()
+                    raise RuntimeError(
+                        f'{error}; last lines of {Path(log).name}:\n' + log_tail(log)
+                    ) from error
+                if rc != 0:
+                    # A FAILED STEP NAMES ITS CAUSE (2026-11-26). The report kept only
+                    # "returned non-zero exit status 1" and the log stayed on the
+                    # Backup host, so a refused certificate (run 45921051609) said
+                    # nothing about which assertion failed.
+                    stream.flush()
+                    error = subprocess.CalledProcessError(rc, argv)
+                    raise RuntimeError(
+                        f'{error}; last lines of {Path(log).name}:\n' + log_tail(log)
+                    ) from error
+            finally:
+                _unregister(proc)
         return ''
-    return subprocess.run(argv, cwd=cwd, text=True, capture_output=True,
-                          check=True, timeout=timeout).stdout.strip()
+    proc = subprocess.Popen(
+        argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    _register(proc)
+    try:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.communicate(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            raise
+        if proc.returncode != 0:
+            raise subprocess.CalledProcessError(
+                proc.returncode, argv, output=stdout, stderr=stderr
+            )
+        return (stdout or '').strip()
+    finally:
+        _unregister(proc)
 
 
 def postgres_build_base(image_id):
@@ -238,11 +328,16 @@ def run_native_probes(probe_jobs, probe_containers, cancel_event=None):
     def _run_probe(argv, log_path):
         if cancel_event.is_set():
             return ''
+        prev = getattr(_CURRENT_CANCEL_EVENT, 'event', None)
+        _CURRENT_CANCEL_EVENT.event = cancel_event
         try:
             return run(argv, log=log_path)
         except BaseException:
             cancel_event.set()
+            cancel_active_subprocesses()
             raise
+        finally:
+            _CURRENT_CANCEL_EVENT.event = prev
 
     pool = ThreadPoolExecutor(max_workers=MAX_NATIVE_PROBE_WORKERS)
     try:
@@ -250,10 +345,12 @@ def run_native_probes(probe_jobs, probe_containers, cancel_event=None):
         for future in as_completed(futures):
             future.result()
     except BaseException:
-        # Fail fast: set cancel_event and cancel queued futures BEFORE removing
-        # sibling containers so a queued probe cannot start AFTER docker rm -f.
+        # Fail fast: set cancel_event, cancel queued futures, and terminate
+        # active Popen subprocesses BEFORE removing sibling containers so a
+        # queued probe cannot start AFTER docker rm -f.
         cancel_event.set()
         pool.shutdown(wait=False, cancel_futures=True)
+        cancel_active_subprocesses()
         for container in probe_containers:
             subprocess.run(['docker', 'rm', '-f', container], capture_output=True)
         pool.shutdown(wait=True)
@@ -270,20 +367,27 @@ def run_qualification_tracks(node_track, native_track, all_containers, cancel_ev
     Both tracks run in isolated --network none containers with disjoint images,
     logs, and evidence outputs. On an 8-vCPU / 30 GiB Backup host, overlapping
     the ~35s Node build+Vitest track with the ~109s Native PG build+probes track
-    saves ~35-42s per certification without weakening any assertion. If either
-    track fails, cancel_event fires immediately and every disposable container
-    across both tracks is force-removed before shutdown.
+    saves ~35-42s per certification without weakening any assertion while
+    keeping 2 vCPUs headroom for the live standby engine (2 Node + 2x2 Native =
+    6/8 vCPUs). If either track fails, cancel_event fires immediately, active
+    Popen subprocesses (including docker build) are terminated, and every
+    disposable container across both tracks is force-removed before shutdown.
     """
     cancel_event = cancel_event if cancel_event is not None else threading.Event()
 
     def _run_track(fn):
         if cancel_event.is_set():
             return None
+        prev = getattr(_CURRENT_CANCEL_EVENT, 'event', None)
+        _CURRENT_CANCEL_EVENT.event = cancel_event
         try:
             return fn()
         except BaseException:
             cancel_event.set()
+            cancel_active_subprocesses()
             raise
+        finally:
+            _CURRENT_CANCEL_EVENT.event = prev
 
     pool = ThreadPoolExecutor(max_workers=2)
     try:
@@ -295,6 +399,7 @@ def run_qualification_tracks(node_track, native_track, all_containers, cancel_ev
     except BaseException:
         cancel_event.set()
         pool.shutdown(wait=False, cancel_futures=True)
+        cancel_active_subprocesses()
         for container in all_containers:
             subprocess.run(['docker', 'rm', '-f', container], capture_output=True)
         pool.shutdown(wait=True)

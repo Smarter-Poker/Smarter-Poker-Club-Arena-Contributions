@@ -94,7 +94,8 @@ describe('the Backup host reclaims its disk', () => {
     expect(removed.every((l) => !/\s-f\b|--force/.test(l))).toBe(true);
     const all = readFileSync(calls, 'utf8');
     expect(all).toContain('image prune -f');
-    expect(all).toContain('builder prune -f --filter until=24h');
+    expect(all).toContain('builder prune -a -f --filter until=24h');
+    expect(all).toContain('builder prune -a -f --max-used-space 6GB');
     expect(existsSync(join(dir, 'state', 'qualifications', 'old-run'))).toBe(false);
     expect(existsSync(join(dir, 'state', 'qualifications', 'new-run'))).toBe(true);
     // One engine image removed and counted (the in-use one was refused).
@@ -133,7 +134,8 @@ describe('the Backup host reclaims its disk', () => {
     expect(after).not.toContain('image rm club-arena-engine-standby');
     expect(after).toContain('image rm standby-freeze-pg:x');
     expect(after).toContain('image prune -f');
-    expect(after).toContain('builder prune -f --filter until=24h');
+    expect(after).toContain('builder prune -a -f --filter until=24h');
+    expect(after).toContain('builder prune -a -f --max-used-space 6GB');
     expect(existsSync(join(dir, 'state', 'qualifications', 'old-run'))).toBe(false);
     expect(unknown.stderr).toContain(
       'disk: serving release unknown, no engine image removed by age; free 40 GiB'

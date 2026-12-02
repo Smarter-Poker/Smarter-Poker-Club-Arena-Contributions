@@ -54,13 +54,21 @@ class BackupDedupeCheckTests(unittest.TestCase):
         mod = load_module()
 
         def fake_api(path: str):
-            self.assertIn("actions/workflows/backup-engine.yml/runs", path)
-            return {
-                "workflow_runs": [
-                    make_run(rid=46656130638, event="workflow_dispatch", status="in_progress"),
-                    make_run(rid=46653656071, event="push", status="in_progress", sha=SHA),
-                ]
-            }
+            if "actions/workflows/backup-engine.yml/runs" in path:
+                return {
+                    "workflow_runs": [
+                        make_run(rid=46656130638, event="workflow_dispatch", status="in_progress"),
+                        make_run(rid=46653656071, event="push", status="in_progress", sha=SHA),
+                    ]
+                }
+            if path == f"repos/{REPO}/actions/runs/46653656071/jobs?per_page=100":
+                return {
+                    "jobs": [
+                        {"name": "plan", "status": "completed", "conclusion": "success"},
+                        {"name": "certify", "status": "in_progress", "conclusion": None},
+                    ]
+                }
+            raise AssertionError(f"Unexpected API path: {path}")
 
         res = mod.check_backup_dedupe(
             repo=REPO,
@@ -73,6 +81,100 @@ class BackupDedupeCheckTests(unittest.TestCase):
         self.assertTrue(res["duplicate"])
         self.assertEqual(res["active_run_id"], 46653656071)
         self.assertEqual(res["reason"], "active_push_in_progress")
+
+    def test_plan_only_push_does_not_dedupe_while_refresh_and_certify_do(self) -> None:
+        mod = load_module()
+
+        # 1) Push run still in plan stage -> MUST NOT dedupe (fail open to duplicate=False)
+        def plan_only_api(path: str):
+            if "actions/workflows/backup-engine.yml/runs" in path:
+                return {"workflow_runs": [make_run(rid=46750000001, event="push", status="in_progress", sha=SHA)]}
+            if path == f"repos/{REPO}/actions/runs/46750000001/jobs?per_page=100":
+                return {"jobs": [{"name": "plan", "status": "in_progress", "conclusion": None}]}
+            raise AssertionError(f"Unexpected API path: {path}")
+
+        res_plan = mod.check_backup_dedupe(
+            repo=REPO,
+            sha=SHA,
+            event="workflow_dispatch",
+            after_cycle="2026-12-01T13:00:00Z",
+            current_run_id=46750000009,
+            api_call=plan_only_api,
+        )
+        self.assertFalse(res_plan["duplicate"])
+        self.assertIsNone(res_plan["active_run_id"])
+        self.assertEqual(res_plan["reason"], "push_not_in_refresh_or_certify")
+
+        # 2) Push run actively in refresh or certify -> duplicate=True
+        for active_job in ("refresh", "certify"):
+            with self.subTest(active_job=active_job):
+                def active_api(path: str, job_name=active_job):
+                    if "actions/workflows/backup-engine.yml/runs" in path:
+                        return {"workflow_runs": [make_run(rid=46750000002, event="push", status="in_progress", sha=SHA)]}
+                    if path == f"repos/{REPO}/actions/runs/46750000002/jobs?per_page=100":
+                        return {
+                            "jobs": [
+                                {"name": "plan", "status": "completed", "conclusion": "success"},
+                                {"name": job_name, "status": "in_progress", "conclusion": None},
+                            ]
+                        }
+                    raise AssertionError(f"Unexpected API path: {path}")
+
+                res_active = mod.check_backup_dedupe(
+                    repo=REPO,
+                    sha=SHA,
+                    event="workflow_dispatch",
+                    after_cycle="2026-12-01T13:00:00Z",
+                    current_run_id=46750000009,
+                    api_call=active_api,
+                )
+                self.assertTrue(res_active["duplicate"])
+                self.assertEqual(res_active["active_run_id"], 46750000002)
+                self.assertEqual(res_active["reason"], "active_push_in_progress")
+
+        # 3) Jobs endpoint unreadable -> fail open to duplicate=False
+        def unreadable_jobs_api(path: str):
+            if "actions/workflows/backup-engine.yml/runs" in path:
+                return {"workflow_runs": [make_run(rid=46750000003, event="push", status="in_progress", sha=SHA)]}
+            raise RuntimeError("HTTP 502 Bad Gateway on jobs")
+
+        res_unreadable = mod.check_backup_dedupe(
+            repo=REPO,
+            sha=SHA,
+            event="workflow_dispatch",
+            after_cycle="2026-12-01T13:00:00Z",
+            current_run_id=46750000009,
+            api_call=unreadable_jobs_api,
+        )
+        self.assertFalse(res_unreadable["duplicate"])
+        self.assertIsNone(res_unreadable["active_run_id"])
+        self.assertEqual(res_unreadable["reason"], "jobs_unavailable")
+
+        # 4) Newer push run is only in plan while older push run is actively in certify -> dedupes to the active certify run
+        def mixed_runs_api(path: str):
+            if "actions/workflows/backup-engine.yml/runs" in path:
+                return {
+                    "workflow_runs": [
+                        make_run(rid=46750000010, event="push", status="in_progress", sha=SHA),
+                        make_run(rid=46750000005, event="push", status="in_progress", sha=SHA),
+                    ]
+                }
+            if path == f"repos/{REPO}/actions/runs/46750000010/jobs?per_page=100":
+                return {"jobs": [{"name": "plan", "status": "in_progress"}]}
+            if path == f"repos/{REPO}/actions/runs/46750000005/jobs?per_page=100":
+                return {"jobs": [{"name": "certify", "status": "in_progress"}]}
+            raise AssertionError(f"Unexpected API path: {path}")
+
+        res_mixed = mod.check_backup_dedupe(
+            repo=REPO,
+            sha=SHA,
+            event="workflow_dispatch",
+            after_cycle="2026-12-01T13:00:00Z",
+            current_run_id=46750000099,
+            api_call=mixed_runs_api,
+        )
+        self.assertTrue(res_mixed["duplicate"])
+        self.assertEqual(res_mixed["active_run_id"], 46750000005)
 
     def test_never_dedupes_manual_workflow_dispatch_without_after_cycle(self) -> None:
         mod = load_module()
@@ -188,6 +290,18 @@ class BackupDedupeCheckTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            jobs_file = Path(tmp) / "jobs.json"
+            jobs_file.write_text(
+                json.dumps(
+                    {
+                        "jobs": [
+                            {"name": "plan", "status": "completed", "conclusion": "success"},
+                            {"name": "refresh", "status": "in_progress", "conclusion": None},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
             gh_stub = bin_dir / "gh"
             gh_stub.write_text(
                 f"""#!/bin/sh
@@ -199,7 +313,10 @@ if [ "$n" -eq 1 ]; then
   echo "HTTP 503 Service Unavailable" >&2
   exit 1
 fi
-cat "{runs_file}"
+case "$2" in
+  */jobs*) cat "{jobs_file}" ;;
+  *) cat "{runs_file}" ;;
+esac
 """,
                 encoding="utf-8",
             )

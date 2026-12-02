@@ -214,10 +214,37 @@ def check_backup_dedupe(
 
     if matches:
         matches.sort(reverse=True)
+        saw_plan_only = False
+        saw_jobs_unavailable = False
+        for rid in matches:
+            try:
+                jobs_payload = api_call(f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100")
+            except Exception:
+                saw_jobs_unavailable = True
+                continue
+            if not isinstance(jobs_payload, dict) or not isinstance(jobs_payload.get("jobs"), list):
+                saw_jobs_unavailable = True
+                continue
+            active_host_job = any(
+                isinstance(job, dict)
+                and job.get("name") in ("refresh", "certify")
+                and job.get("status") == "in_progress"
+                for job in jobs_payload["jobs"]
+            )
+            if active_host_job:
+                return _result(
+                    duplicate=True,
+                    active_run_id=rid,
+                    reason="active_push_in_progress",
+                    sha=sha,
+                    event=ev,
+                    after_cycle=cycle,
+                )
+            saw_plan_only = True
         return _result(
-            duplicate=True,
-            active_run_id=matches[0],
-            reason="active_push_in_progress",
+            duplicate=False,
+            active_run_id=None,
+            reason="jobs_unavailable" if saw_jobs_unavailable and not saw_plan_only else "push_not_in_refresh_or_certify",
             sha=sha,
             event=ev,
             after_cycle=cycle,

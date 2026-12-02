@@ -17,8 +17,10 @@
 # Commands (run as root on the standby host):
 #   standby-engine.sh restore <schema.dump>   load the production structure
 #   standby-engine.sh seed    <seed_dir>      load the horse-only platform seed
-#   standby-engine.sh snapshot-copy [dir]     save opt-in CoW snapshot of validated copy
-#   standby-engine.sh restore-snapshot [dump] [seed_dir] [dir]  fast CoW reset (fail-closed fallback)
+#   standby-engine.sh snapshot-copy [dir] [dump]  save opt-in pre-seed schema-only CoW snapshot
+#   standby-engine.sh restore-snapshot [dump] [seed_dir] [dir]  fast CoW schema reset (fail-closed fallback)
+#   standby-engine.sh pull-prestaged <sha> <ref>  ephemeral stdin-auth GHCR pull into local image cache
+#   standby-engine.sh configure-log-rotation [--recreate-supabase]  codify json-file 50m x 3 log rotation
 #   standby-engine.sh build   <sha>           build the exact engine image
 #   standby-engine.sh run     <sha>           (re)start the Backup Engine
 #   standby-engine.sh certify <sha> [soak_s]  build, boot, crash, soak (900 s), verdict
@@ -41,6 +43,18 @@ DB_CONTAINER=supabase_db_standby
 KONG=http://supabase_kong_standby:8000
 HOST_PORT=127.0.0.1:18080
 APP_SCHEMAS=(public ca_archive discovery_private operational_source_intake ops ops_rollback smarter_private zz_archive)
+DOCKER_DAEMON_JSON=${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}
+STANDBY_LOG_DRIVER=json-file
+STANDBY_LOG_MAX_SIZE=50m
+STANDBY_LOG_MAX_FILE=3
+STANDBY_SUPABASE_CONTAINERS=(
+  supabase_db_standby
+  supabase_kong_standby
+  supabase_rest_standby
+  supabase_auth_standby
+  supabase_realtime_standby
+  supabase_storage_standby
+)
 
 die() { echo "standby-engine: $*" >&2; exit 1; }
 log() { echo "[$(date -u +%FT%TZ)] $*" | tee -a "$LOG_DIR/standby.log" >&2; }
@@ -54,11 +68,132 @@ owners_file() {
   fi
 }
 
+# Bounded Docker json-file log rotation for all standby Supabase containers
+# (2026-12-02: ca-backup accumulated 86.2 GiB of unrotated supabase_*_standby
+# logs because /etc/docker/daemon.json was absent and supabase CLI inherits
+# daemon defaults). Enforces max-size=50m, max-file=3 at daemon level and
+# audits every standby container's effective HostConfig.LogConfig.
+check_standby_container_log_rotation() {
+  local names=() c info
+  for c in "${STANDBY_SUPABASE_CONTAINERS[@]}" "$CONTAINER"; do
+    names+=("$c")
+  done
+  local raw=''
+  for c in "${names[@]}"; do
+    if info=$(docker inspect -f '{{.Name}}|{{.HostConfig.LogConfig.Type}}|{{index .HostConfig.LogConfig.Config "max-size"}}|{{index .HostConfig.LogConfig.Config "max-file"}}' "$c" 2>/dev/null); then
+      raw="${raw}${info}"$'\n'
+    fi
+  done
+  python3 - "$raw" "$DOCKER_DAEMON_JSON" <<'PY_LOG_ROT'
+import json, os, sys
+raw, daemon_path = sys.argv[1], sys.argv[2]
+daemon_ok = False
+daemon_opts = {}
+if os.path.isfile(daemon_path):
+    try:
+        cfg = json.load(open(daemon_path))
+        if isinstance(cfg, dict):
+            opts = cfg.get('log-opts') if isinstance(cfg.get('log-opts'), dict) else {}
+            daemon_opts = opts
+            daemon_ok = (
+                cfg.get('log-driver', 'json-file') == 'json-file'
+                and bool(opts.get('max-size'))
+                and bool(opts.get('max-file'))
+            )
+    except (OSError, ValueError):
+        daemon_ok = False
+containers = []
+unbounded = []
+for line in raw.splitlines():
+    if not line.strip():
+        continue
+    parts = line.split('|')
+    if len(parts) != 4:
+        continue
+    name, driver, max_size, max_file = parts[0].lstrip('/'), parts[1], parts[2], parts[3]
+    bounded = (driver == 'json-file' and bool(max_size) and bool(max_file))
+    entry = {'name': name, 'driver': driver, 'maxSize': max_size or None, 'maxFile': max_file or None, 'bounded': bounded}
+    containers.append(entry)
+    if not bounded:
+        unbounded.append(name)
+ok = daemon_ok and len(unbounded) == 0
+print(json.dumps({
+    'ok': ok,
+    'daemonJson': daemon_path,
+    'daemonConfigured': daemon_ok,
+    'daemonLogOpts': daemon_opts,
+    'containers': containers,
+    'unbounded': unbounded,
+}))
+sys.exit(0 if ok else 1)
+PY_LOG_ROT
+}
+
+cmd_configure_log_rotation() {
+  local recreate_supabase=0 restart_docker=1 arg
+  for arg in "$@"; do
+    case "$arg" in
+      --recreate-supabase) recreate_supabase=1 ;;
+      --no-restart-docker) restart_docker=0 ;;
+      *) die "unknown configure-log-rotation flag: $arg" ;;
+    esac
+  done
+  local changed
+  changed=$(python3 - "$DOCKER_DAEMON_JSON" "$STANDBY_LOG_DRIVER" "$STANDBY_LOG_MAX_SIZE" "$STANDBY_LOG_MAX_FILE" <<'PY_WRITE_DAEMON'
+import json, os, sys
+path, driver, max_size, max_file = sys.argv[1:5]
+parent = os.path.dirname(path) or '.'
+os.makedirs(parent, exist_ok=True)
+existing = {}
+had_file = os.path.isfile(path)
+if had_file:
+    raw = open(path, 'r', encoding='utf-8').read().strip()
+    if raw:
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            sys.exit('daemon.json must be a JSON object')
+        existing = parsed
+updated = dict(existing)
+updated['log-driver'] = driver
+opts = dict(updated.get('log-opts')) if isinstance(updated.get('log-opts'), dict) else {}
+opts['max-size'] = max_size
+opts['max-file'] = max_file
+updated['log-opts'] = opts
+if had_file and updated == existing:
+    print('unchanged')
+    sys.exit(0)
+tmp = f'{path}.tmp.{os.getpid()}'
+with open(tmp, 'w', encoding='utf-8') as out:
+    json.dump(updated, out, indent=2, sort_keys=True)
+    out.write('\n')
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+print('updated')
+PY_WRITE_DAEMON
+  ) || return 1
+  if [ "$changed" = updated ]; then
+    log "log-rotation: codified $DOCKER_DAEMON_JSON (log-driver=$STANDBY_LOG_DRIVER max-size=$STANDBY_LOG_MAX_SIZE max-file=$STANDBY_LOG_MAX_FILE)"
+    if [ "$restart_docker" -eq 1 ]; then
+      systemctl restart docker || return 1
+    fi
+  fi
+  if [ "$recreate_supabase" -eq 1 ]; then
+    local audit=''
+    if ! audit=$(check_standby_container_log_rotation); then
+      log "log-rotation: recreating standby Supabase containers in $DB_DIR to inherit bounded log-opts"
+      stop_for_restore || return 1
+      (cd "$DB_DIR" && supabase stop --no-backup && supabase start) || return 1
+      wait_db_ready 60 || return 1
+    fi
+  fi
+  check_standby_container_log_rotation
+}
+
 assert_isolated() {
   systemctl is-active -q standby-egress-lock || die 'egress lock is not active; refusing to run'
   iptables -C DOCKER-USER -s "$(docker network inspect "$NETWORK" -f '{{(index .IPAM.Config 0).Subnet}}')" -j REJECT 2>/dev/null \
     || die 'standby network can reach the internet; refusing to run'
-  if docker run --rm --network "$NETWORK" curlimages/curl -s -m 4 -o /dev/null https://kuklfnapbkmacvwxktbh.supabase.co 2>/dev/null; then
+  if docker run --rm --network "$NETWORK" --log-driver json-file --log-opt max-size=50m --log-opt max-file=3 curlimages/curl -s -m 4 -o /dev/null https://kuklfnapbkmacvwxktbh.supabase.co 2>/dev/null; then
     die 'production database host is reachable from the standby network; refusing to run'
   fi
 }
@@ -153,23 +288,16 @@ cmd_restore() {
   local dump="$1"; [ -s "$dump" ] || die "missing dump $dump"
   assert_isolated || return 1
   if [ "${BACKUP_COW_SNAPSHOT:-0}" = 1 ] && [ "${_STANDBY_IN_SNAPSHOT_FALLBACK:-0}" != 1 ]; then
-    local snap_dir="${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}"
-    if validate_copy_snapshot "$snap_dir" "$dump" >/dev/null 2>&1; then
-      log "restore: matching CoW snapshot found at $snap_dir; attempting fast CoW restore"
+    local snap_dir="${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}" snap_err=''
+    if snap_err=$(validate_copy_snapshot "$snap_dir" "$dump" 2>&1); then
+      log "restore: matching pre-seed CoW schema snapshot found at $snap_dir; attempting fast CoW restore"
       if _STANDBY_IN_SNAPSHOT_FALLBACK=1 cmd_restore_snapshot "$dump" "" "$snap_dir"; then
-        python3 - "$STATE_DIR/database.json" "$STATE_DIR/.restored-from-snapshot" <<'PY_SNAP_MARK'
-import json, os, sys
-db = json.load(open(sys.argv[1]))
-marker = {'dumpSha256': db.get('dumpSha256'), 'schemaEvidenceSha256': db.get('schemaEvidenceSha256')}
-with open(sys.argv[2] + '.new', 'w') as out:
-    json.dump(marker, out)
-os.replace(sys.argv[2] + '.new', sys.argv[2])
-PY_SNAP_MARK
         return 0
       fi
       log "restore: CoW snapshot restore failed; falling back to full pg_restore"
     else
-      log "restore: no matching CoW snapshot at $snap_dir; running full pg_restore"
+      snap_err=$(printf '%s' "$snap_err" | tr '\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//')
+      log "restore: no matching CoW snapshot at $snap_dir (${snap_err:-snapshot_rejected:unknown}); running full pg_restore"
     fi
   fi
   stop_for_restore || return 1
@@ -246,29 +374,19 @@ PY_SNAP_MARK
   printf '{"restoredAt":"%s","dump":"%s","dumpSha256":"%s","publicTables":%s,"publicFunctions":%s,"restoreErrors":%s,"restoreValidated":false,"ownersSha256":"%s"}\n' \
     "$(date -u +%FT%TZ)" "$(basename "$dump")" "$(sha256sum "$dump" | cut -d' ' -f1)" "$tables" "$functions" "$errors" "$owners_sha" \
     | tee "$STATE_DIR/database.json"
+  if [ "${BACKUP_COW_SNAPSHOT:-0}" = 1 ]; then
+    if ! cmd_snapshot_copy "${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}" "$dump" >/dev/null; then
+      log "restore: WARNING best-effort pre-seed CoW snapshot capture failed (continuing with restored schema)"
+    fi
+  fi
 }
 
 cmd_seed() {
   local dir="$1"; [ -f "$dir/manifest.json" ] || die "missing seed bundle $dir"
   assert_isolated || return 1
-  if [ "${BACKUP_COW_SNAPSHOT:-0}" = 1 ] && [ -f "$STATE_DIR/.restored-from-snapshot" ] && [ -f "$STATE_DIR/seed.json" ] && [ -f "$STATE_DIR/database.json" ]; then
-    if assert_valid_copy >/dev/null 2>&1 && python3 - "$STATE_DIR/.restored-from-snapshot" "$STATE_DIR/database.json" <<'PY_SNAP_CHECK'
-import json, sys
-marker = json.load(open(sys.argv[1]))
-db = json.load(open(sys.argv[2]))
-assert isinstance(marker.get('dumpSha256'), str) and len(marker['dumpSha256']) == 64
-assert isinstance(marker.get('schemaEvidenceSha256'), str) and len(marker['schemaEvidenceSha256']) == 64
-assert marker['dumpSha256'] == db.get('dumpSha256')
-assert marker['schemaEvidenceSha256'] == db.get('schemaEvidenceSha256')
-PY_SNAP_CHECK
-    then
-      rm -f "$STATE_DIR/.restored-from-snapshot"
-      log "seed: copy already restored and validated from CoW snapshot; skipping redundant seed"
-      cat "$STATE_DIR/seed.json"
-      return 0
-    fi
-    rm -f "$STATE_DIR/.restored-from-snapshot"
-  fi
+  # Pre-seed schema-only CoW snapshots NEVER skip cmd_seed: every refresh loads
+  # the fresh exported seed/ bundle and re-verifies schema evidence so spent
+  # rooms and stale horse state can never be replayed.
   rm -f "$STATE_DIR/.restored-from-snapshot"
   log "seed: loading $(python3 -c "import json;print(len(json.load(open('$dir/manifest.json'))['copied']))" ) tables (horse accounts and platform structure only)"
   assert_restore_quiet || return 1
@@ -380,11 +498,6 @@ PY_VALID
   [ "$?" = 0 ] || return 1
   printf '{"cashClusterParentsValidated":true,"authFixtureVersion":2,"seededAt":"%s","tablesLoaded":%s,"tablesFailed":%s,"cashTables":%s,"horses":%s,"seatedHorses":%s}\n' \
     "$(date -u +%FT%TZ)" "$loaded" "$failed" "$tables" "$horses" "$seats" | tee "$STATE_DIR/seed.json"
-  if [ "${BACKUP_COW_SNAPSHOT:-0}" = 1 ]; then
-    if ! cmd_snapshot_copy "${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}" >/dev/null; then
-      log "seed: WARNING best-effort CoW snapshot capture failed (continuing with validated copy)"
-    fi
-  fi
 }
 
 cmd_refresh() {
@@ -462,12 +575,128 @@ copy_tree_cow() {
   cp -a --reflink=auto "$src/." "$dst/" 2>/dev/null || cp -a "$src/." "$dst/"
 }
 
+# Pre-seed semantic schema-only CoW snapshot helpers (2026-12-02).
+# Keyed by semanticSchemaDigest = sha256(canonical({migrations, functions}) +
+# normalized `pg_restore --schema-only -f -` output stripping volatile
+# timestamp/pg_dump/restrict lines + ownersSha256). Captured right after
+# cmd_restore + owners.sql (BEFORE cmd_seed) so PGDATA stays compact (~150 MB
+# even on ext4), cmd_seed ALWAYS loads fresh seed/ rows, and spentBy rooms can
+# never be replayed.
+dump_schema_sql_stream() {
+  local dump="$1"
+  docker exec -i "$DB_CONTAINER" pg_restore --schema-only -f - < "$dump"
+}
+
+compute_semantic_schema_digest() {
+  local evidence_path="$1" dump="$2" owners_path="$3"
+  if [ ! -f "$evidence_path" ]; then
+    echo 'snapshot_rejected:current_schema_evidence_missing' >&2
+    return 1
+  fi
+  if [ ! -f "$owners_path" ]; then
+    echo 'snapshot_rejected:owners_sql_missing' >&2
+    return 1
+  fi
+  if [ -z "$dump" ] || [ ! -s "$dump" ]; then
+    echo 'snapshot_rejected:dump_missing' >&2
+    return 1
+  fi
+  local sql_tmp
+  sql_tmp=$(mktemp "$STATE_DIR/schema-sql.XXXXXX") || { echo 'snapshot_rejected:schema_sql_tmp_failed' >&2; return 1; }
+  if ! dump_schema_sql_stream "$dump" > "$sql_tmp" 2>/dev/null || [ ! -s "$sql_tmp" ]; then
+    rm -f "$sql_tmp"
+    echo 'snapshot_rejected:dump_schema_unreadable' >&2
+    return 1
+  fi
+  local rc=0
+  python3 - "$evidence_path" "$dump" "$owners_path" "$sql_tmp" <<'PY_SEMANTIC_DIGEST' || rc=$?
+import hashlib, json, re, sys
+evidence_path, dump_path, owners_path, sql_path = sys.argv[1:5]
+def reject(reason):
+    print(f'snapshot_rejected:{reason}', file=sys.stderr)
+    sys.exit(1)
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+try:
+    evidence = json.load(open(evidence_path))
+except (OSError, ValueError):
+    reject('schema_evidence_unreadable')
+if not isinstance(evidence, dict) or evidence.get('schema') != 'club-arena-schema-evidence/v1':
+    reject('schema_evidence_invalid')
+migrations = evidence.get('migrations')
+functions = evidence.get('functions')
+if not isinstance(migrations, list) or not migrations or not isinstance(functions, dict) or not functions:
+    reject('schema_evidence_invalid')
+if not all(isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v) for v in functions.values()):
+    reject('schema_evidence_invalid')
+canonical_evidence = json.dumps(
+    {'migrations': migrations, 'functions': functions},
+    sort_keys=True,
+    separators=(',', ':'),
+)
+canonical_evidence_sha = hashlib.sha256(canonical_evidence.encode('utf-8')).hexdigest()
+owners_sha = sha256_file(owners_path)
+dump_sha = sha256_file(dump_path)
+volatile_re = re.compile(
+    r'^(?:-- (?:Started on |Completed on |Dumped from database version |Dumped by pg_dump version |Archive created at )|\\(?:un)?restrict [A-Za-z0-9]+$)'
+)
+try:
+    raw_sql = open(sql_path, 'r', encoding='utf-8', errors='replace').read()
+except OSError:
+    reject('dump_schema_unreadable')
+normalized_lines = [line for line in raw_sql.splitlines() if not volatile_re.match(line)]
+normalized_sql = '\n'.join(normalized_lines)
+if not normalized_sql.strip():
+    reject('dump_schema_empty')
+normalized_sql_sha = hashlib.sha256(normalized_sql.encode('utf-8')).hexdigest()
+semantic_digest = hashlib.sha256(
+    f'{canonical_evidence}\n{normalized_sql}\n{owners_sha}'.encode('utf-8')
+).hexdigest()
+print(json.dumps({
+    'semanticSchemaDigest': semantic_digest,
+    'canonicalEvidenceSha256': canonical_evidence_sha,
+    'normalizedDumpSchemaSha256': normalized_sql_sha,
+    'ownersSha256': owners_sha,
+    'dumpSha256': dump_sha,
+}))
+PY_SEMANTIC_DIGEST
+  rm -f "$sql_tmp"
+  return "$rc"
+}
+
 cmd_snapshot_copy() { with_db_dependents_restarted _cmd_snapshot_copy "$@"; }
 _cmd_snapshot_copy() {
-  local snap_dir="${1:-${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}}"
-  local pgdata staging prev_snap db_stopped=0
+  local snap_dir="${1:-${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}}" dump="${2:-$STATE_DIR/schema.dump}"
+  local pgdata staging prev_snap db_stopped=0 digest_json=''
   assert_isolated || return 1
-  assert_valid_copy || return 1
+  if [ -f "$STATE_DIR/seed.json" ]; then
+    log "snapshot: refusing to snapshot already-seeded copy (pre-seed schema-only snapshots must run before cmd_seed)"
+    return 1
+  fi
+  [ -f "$STATE_DIR/database.json" ] || { log "snapshot: database.json missing"; return 1; }
+  if ! python3 - "$STATE_DIR/database.json" "$(owners_file)" <<'PY_PRE_SEED_CHECK'
+import hashlib, json, sys
+db = json.load(open(sys.argv[1]))
+owners_sha = hashlib.sha256(open(sys.argv[2], 'rb').read()).hexdigest()
+if db.get('restoreErrors') != 0:
+    sys.exit('restoreErrors != 0')
+if db.get('ownersSha256') != owners_sha:
+    sys.exit('ownersSha256 mismatch')
+if 'spentBy' in db:
+    sys.exit('refusing to snapshot spent copy')
+PY_PRE_SEED_CHECK
+  then
+    log "snapshot: database.json failed pre-seed schema validation"
+    return 1
+  fi
+  if ! digest_json=$(compute_semantic_schema_digest "$STATE_DIR/schema-evidence.json" "$dump" "$(owners_file)"); then
+    log "snapshot: could not compute semantic schema digest"
+    return 1
+  fi
   stop_for_restore || return 1
   pgdata=$(snapshot_pgdata_dir)
   [ -n "$pgdata" ] && [ -d "$pgdata" ] || { log "snapshot: PostgreSQL data directory unavailable"; return 1; }
@@ -486,45 +715,36 @@ _cmd_snapshot_copy() {
   db_stopped=1
   if ! copy_tree_cow "$pgdata" "$staging/pgdata" \
      || ! cp -p "$STATE_DIR/database.json" "$staging/database.json" \
-     || ! cp -p "$STATE_DIR/seed.json" "$staging/seed.json" \
      || ! cp -p "$STATE_DIR/schema-evidence.json" "$staging/schema-evidence.json"; then
     rm -rf -- "$staging"
     docker start "$DB_CONTAINER" >/dev/null 2>&1 || true
     log "snapshot: failed to copy PGDATA or receipts"
     return 1
   fi
-  if ! python3 - "$staging" "$(owners_file)" <<'PY_SNAP_MANIFEST'
+  if [ -f "$STATE_DIR/restore-after-seed.list" ]; then
+    cp -p "$STATE_DIR/restore-after-seed.list" "$staging/restore-after-seed.list" || true
+  fi
+  if ! python3 - "$staging" "$digest_json" <<'PY_SNAP_MANIFEST'
 import hashlib, json, os, sys, time
-staging, owners_path = sys.argv[1:3]
+staging, digest_raw = sys.argv[1:3]
 def sha256(path):
     return hashlib.sha256(open(path, 'rb').read()).hexdigest()
+dig = json.loads(digest_raw)
 db = json.load(open(os.path.join(staging, 'database.json')))
-seed = json.load(open(os.path.join(staging, 'seed.json')))
-evidence_sha = sha256(os.path.join(staging, 'schema-evidence.json'))
-owners_sha = sha256(owners_path)
-assert db.get('restoreValidated') is True and db.get('restoreErrors') == 0
-assert db.get('schemaEvidenceValidated') is True
-assert db.get('schemaEvidenceSha256') == evidence_sha
-assert db.get('ownersSha256') == owners_sha
-assert isinstance(db.get('dumpSha256'), str) and len(db['dumpSha256']) == 64
-assert seed.get('tablesFailed') == 0 and seed.get('authFixtureVersion') == 2
-assert seed.get('cashClusterParentsValidated') is True
+assert db.get('restoreErrors') == 0
+assert 'spentBy' not in db
+assert db.get('ownersSha256') == dig['ownersSha256']
 manifest = {
-    'schema': 'club-arena-standby-copy-snapshot/v1',
+    'schema': 'club-arena-standby-schema-snapshot/v2',
+    'mode': 'pre-seed-schema-only',
     'createdAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-    'dumpSha256': db['dumpSha256'],
-    'schemaEvidenceSha256': evidence_sha,
-    'ownersSha256': owners_sha,
+    'semanticSchemaDigest': dig['semanticSchemaDigest'],
+    'canonicalEvidenceSha256': dig['canonicalEvidenceSha256'],
+    'normalizedDumpSchemaSha256': dig['normalizedDumpSchemaSha256'],
+    'ownersSha256': dig['ownersSha256'],
+    'sourceDumpSha256': dig['dumpSha256'],
     'databaseJsonSha256': sha256(os.path.join(staging, 'database.json')),
-    'seedJsonSha256': sha256(os.path.join(staging, 'seed.json')),
-    'schemaEvidenceJsonSha256': evidence_sha,
-    'seedReceipt': {
-        'seededAt': seed.get('seededAt'),
-        'tablesLoaded': seed.get('tablesLoaded'),
-        'tablesFailed': seed.get('tablesFailed'),
-        'authFixtureVersion': seed.get('authFixtureVersion'),
-        'cashClusterParentsValidated': seed.get('cashClusterParentsValidated'),
-    },
+    'schemaEvidenceJsonSha256': sha256(os.path.join(staging, 'schema-evidence.json')),
     'pgdataRelative': 'pgdata',
 }
 with open(os.path.join(staging, 'manifest.json'), 'w') as out:
@@ -534,7 +754,7 @@ PY_SNAP_MANIFEST
   then
     rm -rf -- "$staging"
     docker start "$DB_CONTAINER" >/dev/null 2>&1 || true
-    log "snapshot: failed to write validated manifest"
+    log "snapshot: failed to write validated pre-seed schema manifest"
     return 1
   fi
   prev_snap="${snap_dir}.prev.$$"
@@ -560,16 +780,24 @@ PY_SNAP_MANIFEST
     wait_db_ready 60 || { log "snapshot: database did not become ready after restart"; return 1; }
     docker restart supabase_rest_standby >/dev/null 2>&1 || true
   fi
-  log "snapshot: saved validated copy snapshot at $snap_dir"
+  log "snapshot: saved pre-seed schema-only snapshot at $snap_dir"
   cat "$snap_dir/manifest.json"
 }
 
 validate_copy_snapshot() {
   local snap_dir="${1:-${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}}" dump="${2:-$STATE_DIR/schema.dump}"
-  python3 - "$snap_dir" "$STATE_DIR/schema-evidence.json" "$dump" "$(owners_file)" <<'PY_SNAP_VALIDATE'
+  local digest_json=''
+  if [ ! -f "$snap_dir/manifest.json" ]; then
+    echo 'snapshot_rejected:manifest_missing' >&2
+    return 1
+  fi
+  if ! digest_json=$(compute_semantic_schema_digest "$STATE_DIR/schema-evidence.json" "$dump" "$(owners_file)"); then
+    return 1
+  fi
+  python3 - "$snap_dir" "$STATE_DIR/schema-evidence.json" "$digest_json" <<'PY_SNAP_VALIDATE'
 import hashlib, json, os, sys
 
-snap_dir, evidence_path, dump_path, owners_path = sys.argv[1:5]
+snap_dir, evidence_path, digest_raw = sys.argv[1:4]
 def sha256(path):
     return hashlib.sha256(open(path, 'rb').read()).hexdigest()
 
@@ -584,67 +812,54 @@ try:
     manifest = json.load(open(manifest_path))
 except (OSError, ValueError):
     reject('manifest_unreadable')
-if manifest.get('schema') != 'club-arena-standby-copy-snapshot/v1':
+if (manifest.get('schema') != 'club-arena-standby-schema-snapshot/v2'
+        or manifest.get('mode') != 'pre-seed-schema-only'):
     reject('manifest_schema_mismatch')
 pgdata_rel = manifest.get('pgdataRelative')
 if pgdata_rel != 'pgdata' or not os.path.isdir(os.path.join(snap_dir, pgdata_rel)):
     reject('pgdata_missing')
+if os.path.exists(os.path.join(snap_dir, 'seed.json')):
+    reject('post_seed_snapshot_forbidden')
 for name, key in (('database.json', 'databaseJsonSha256'),
-                  ('seed.json', 'seedJsonSha256'),
                   ('schema-evidence.json', 'schemaEvidenceJsonSha256')):
     p = os.path.join(snap_dir, name)
     if not os.path.isfile(p):
         reject(f'missing_{name}')
     if sha256(p) != manifest.get(key):
         reject(f'digest_mismatch_{name}')
-if not os.path.isfile(evidence_path):
-    reject('current_schema_evidence_missing')
-current_evidence_sha = sha256(evidence_path)
-if current_evidence_sha != manifest.get('schemaEvidenceSha256'):
-    reject('schema_evidence_sha_mismatch')
-if not os.path.isfile(owners_path):
-    reject('owners_sql_missing')
-current_owners_sha = sha256(owners_path)
-if current_owners_sha != manifest.get('ownersSha256'):
-    reject('owners_sha_mismatch')
-if not dump_path or not os.path.isfile(dump_path):
-    reject('dump_missing')
-current_dump_sha = sha256(dump_path)
-if current_dump_sha != manifest.get('dumpSha256'):
-    reject('dump_sha_mismatch')
 try:
-    db = json.load(open(os.path.join(snap_dir, 'database.json')))
-    seed = json.load(open(os.path.join(snap_dir, 'seed.json')))
+    snap_db = json.load(open(os.path.join(snap_dir, 'database.json')))
 except (OSError, ValueError):
     reject('receipt_unreadable')
-if (db.get('restoreValidated') is not True or db.get('restoreErrors') != 0
-        or db.get('schemaEvidenceValidated') is not True
-        or db.get('schemaEvidenceSha256') != current_evidence_sha
-        or db.get('dumpSha256') != current_dump_sha
-        or db.get('ownersSha256') != current_owners_sha):
+if snap_db.get('restoreErrors') != 0 or 'spentBy' in snap_db:
     reject('database_receipt_invalid')
-receipt = manifest.get('seedReceipt')
-if (not isinstance(receipt, dict)
-        or seed.get('tablesFailed') != 0
-        or seed.get('authFixtureVersion') != 2
-        or seed.get('cashClusterParentsValidated') is not True
-        or seed.get('seededAt', '') < db.get('restoredAt', '')
-        or receipt.get('seededAt') != seed.get('seededAt')
-        or receipt.get('tablesLoaded') != seed.get('tablesLoaded')
-        or receipt.get('tablesFailed') != 0
-        or receipt.get('authFixtureVersion') != 2
-        or receipt.get('cashClusterParentsValidated') is not True):
-    reject('seed_receipt_invalid')
+dig = json.loads(digest_raw)
+if dig['ownersSha256'] != manifest.get('ownersSha256') or snap_db.get('ownersSha256') != dig['ownersSha256']:
+    reject('owners_sha_mismatch')
+if dig['canonicalEvidenceSha256'] != manifest.get('canonicalEvidenceSha256'):
+    reject('canonical_evidence_mismatch')
+if dig['normalizedDumpSchemaSha256'] != manifest.get('normalizedDumpSchemaSha256'):
+    reject('dump_schema_mismatch')
+if dig['semanticSchemaDigest'] != manifest.get('semanticSchemaDigest'):
+    reject('semantic_schema_digest_mismatch')
 print(json.dumps({
     'valid': True,
-    'dumpSha256': current_dump_sha,
-    'schemaEvidenceSha256': current_evidence_sha,
-    'seededAt': seed.get('seededAt'),
+    'semanticSchemaDigest': dig['semanticSchemaDigest'],
+    'dumpSha256': dig['dumpSha256'],
+    'ownersSha256': dig['ownersSha256'],
+    'schemaEvidenceSha256': sha256(evidence_path),
 }))
 PY_SNAP_VALIDATE
 }
 
-cmd_restore_snapshot() { with_db_dependents_restarted _cmd_restore_snapshot "$@"; }
+cmd_restore_snapshot() {
+  local dump="${1:-$STATE_DIR/schema.dump}" seed_dir="${2:-}" snap_dir="${3:-${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}}"
+  _STANDBY_RESTORE_SNAPSHOT_FELL_BACK=0
+  with_db_dependents_restarted _cmd_restore_snapshot "$dump" "$seed_dir" "$snap_dir" || return $?
+  if [ -n "$seed_dir" ] && [ -f "$seed_dir/manifest.json" ] && [ "${_STANDBY_RESTORE_SNAPSHOT_FELL_BACK:-0}" != 1 ]; then
+    cmd_seed "$seed_dir" >/dev/null || return $?
+  fi
+}
 _cmd_restore_snapshot() {
   local dump="${1:-$STATE_DIR/schema.dump}" seed_dir="${2:-}" snap_dir="${3:-${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}}"
   local validation pgdata tmp_pgdata old_pgdata
@@ -653,6 +868,7 @@ _cmd_restore_snapshot() {
     local why="$1"
     log "snapshot: $why; falling back to full restore + seed"
     if [ -n "$dump" ] && [ -s "$dump" ] && [ -n "$seed_dir" ] && [ -f "$seed_dir/manifest.json" ]; then
+      _STANDBY_RESTORE_SNAPSHOT_FELL_BACK=1
       _STANDBY_IN_SNAPSHOT_FALLBACK=1 cmd_restore "$dump" && cmd_seed "$seed_dir"
       return $?
     fi
@@ -662,13 +878,17 @@ _cmd_restore_snapshot() {
     fallback_full_restore "rejected ($validation)"
     return $?
   fi
+  if ! python3 -B "$SCHEMA_EVIDENCE_TOOL" verify-dump "$STATE_DIR/schema-evidence.json" "$dump" >/dev/null 2>&1; then
+    fallback_full_restore "snapshot_rejected:verify_dump_failed"
+    return $?
+  fi
   pgdata=$(snapshot_pgdata_dir)
   if [ -z "$pgdata" ] || [ ! -d "$pgdata" ]; then
     fallback_full_restore "pgdata_unavailable"
     return $?
   fi
   stop_for_restore || return 1
-  rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json" || return 1
+  rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json" "$STATE_DIR/.restored-from-snapshot" || return 1
   _DB_CONTAINER_BOUNCED=1
   if ! docker stop -t 60 "$DB_CONTAINER" >/dev/null 2>&1 \
      || [ "$(docker inspect -f '{{.State.Running}}' "$DB_CONTAINER" 2>/dev/null)" != false ]; then
@@ -705,24 +925,107 @@ _cmd_restore_snapshot() {
   fi
   rm -rf -- "$old_pgdata" 2>/dev/null || true
   docker restart supabase_rest_standby >/dev/null 2>&1 || true
-  cp -p "$snap_dir/database.json" "$STATE_DIR/database.json" || { rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json"; fallback_full_restore "receipt_copy_failed"; return $?; }
-  cp -p "$snap_dir/seed.json" "$STATE_DIR/seed.json" || { rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json"; fallback_full_restore "receipt_copy_failed"; return $?; }
-  if ! assert_valid_copy >/dev/null 2>&1; then
+  # Stage the current dump and deferred NOT VALID check list inside the DB
+  # container so cmd_seed always applies fresh constraints against this dump.
+  docker cp "$dump" "$DB_CONTAINER:/tmp/schema.dump" >/dev/null 2>&1 \
+    || { rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json"; fallback_full_restore "stage_dump_failed"; return $?; }
+  : > "$STATE_DIR/restore-after-seed.list"
+  if docker exec "$DB_CONTAINER" pg_restore --list /tmp/schema.dump > "$STATE_DIR/restore-toc.list" 2>/dev/null \
+     && [ -s "$STATE_DIR/restore-toc.list" ]; then
+    awk '
+      NR == FNR { if ($4 == "CHECK" && $5 == "CONSTRAINT") checks[$6 SUBSEP $7 SUBSEP $8]=1; next }
+      { deferred=($4 == "CHECK" && $5 == "CONSTRAINT") ||
+          ($4 == "COMMENT" && $6 == "CONSTRAINT" && $8 == "ON" && checks[$5 SUBSEP $9 SUBSEP $7]);
+        if (deferred) print }
+    ' "$STATE_DIR/restore-toc.list" "$STATE_DIR/restore-toc.list" > "$STATE_DIR/restore-after-seed.list" || true
+  elif [ -f "$snap_dir/restore-after-seed.list" ]; then
+    cp -p "$snap_dir/restore-after-seed.list" "$STATE_DIR/restore-after-seed.list" || true
+  fi
+  docker cp "$STATE_DIR/restore-after-seed.list" "$DB_CONTAINER:/tmp/restore-after-seed.list" >/dev/null 2>&1 \
+    || { rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json"; fallback_full_restore "stage_after_seed_list_failed"; return $?; }
+  if ! verify_schema_evidence >/dev/null 2>&1; then
     rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json"
     fallback_full_restore "post_restore_schema_evidence_failed"
     return $?
   fi
-  log "snapshot: fast CoW restore verified from $snap_dir"
+  local tables functions new_dump_sha owners_sha semantic_digest
+  tables=$(psql_db -Atc "select count(*) from pg_tables where schemaname='public'" 2>/dev/null || echo 0)
+  functions=$(psql_db -Atc "select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where nspname='public'" 2>/dev/null || echo 0)
+  [[ "$tables" =~ ^[0-9]+$ ]] || tables=0
+  [[ "$functions" =~ ^[0-9]+$ ]] || functions=0
+  new_dump_sha=$(sha256sum "$dump" | cut -d' ' -f1)
+  owners_sha=$(sha256sum "$(owners_file)" | cut -d' ' -f1)
+  semantic_digest=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["semanticSchemaDigest"])' "$validation")
+  printf '{"restoredAt":"%s","dump":"%s","dumpSha256":"%s","publicTables":%s,"publicFunctions":%s,"restoreErrors":0,"restoreValidated":false,"ownersSha256":"%s","restoredFromSnapshot":true,"semanticSchemaDigest":"%s"}\n' \
+    "$(date -u +%FT%TZ)" "$(basename "$dump")" "$new_dump_sha" "$tables" "$functions" "$owners_sha" "$semantic_digest" \
+    > "$STATE_DIR/database.json"
+  log "snapshot: fast pre-seed CoW schema restore verified from $snap_dir (semanticSchemaDigest=${semantic_digest:0:12})"
   python3 - "$validation" <<'PY_SNAP_DONE'
 import json, sys
 v = json.loads(sys.argv[1])
 print(json.dumps({
     'restoredFromSnapshot': True,
+    'mode': 'pre-seed-schema-only',
+    'semanticSchemaDigest': v['semanticSchemaDigest'],
     'dumpSha256': v['dumpSha256'],
     'schemaEvidenceSha256': v['schemaEvidenceSha256'],
-    'seededAt': v['seededAt'],
 }))
 PY_SNAP_DONE
+}
+
+# Ephemeral stdin-authenticated GHCR pull for pre-staged engine images (2026-12-02).
+# Reads short-lived GITHUB_TOKEN strictly from stdin (zero /proc/cmdline exposure),
+# isolates credentials inside a chmod-700 temp DOCKER_CONFIG wiped on exit/return
+# (never touching /root/.docker/config.json), verifies org.opencontainers.image.revision
+# == $sha, tags as $IMAGE_REPO:$sha for cmd_build reuse, and fails open (return 0)
+# on any error so local docker build always remains available.
+cmd_pull_prestaged() {
+  local sha="${1:-}" ref="${2:-}"
+  if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+    log "pull-prestaged: invalid sha ($sha); failing open"
+    return 0
+  fi
+  if [[ ! "$ref" =~ ^ghcr\.io/[a-zA-Z0-9._/-]+@sha256:[0-9a-f]{64}$ ]] || [[ "$ref" == *".."* ]]; then
+    log "pull-prestaged: invalid ref format ($ref); failing open"
+    return 0
+  fi
+  if docker image inspect "$IMAGE_REPO:$sha" >/dev/null 2>&1; then
+    log "pull-prestaged: $IMAGE_REPO:$sha already present locally"
+    return 0
+  fi
+  local token=''
+  IFS= read -r token || true
+  if [ -z "$token" ]; then
+    log "pull-prestaged: empty token on stdin; failing open"
+    return 0
+  fi
+  mkdir -p "$LOG_DIR" 2>/dev/null || true
+  (
+    tmp_cfg=$(mktemp -d /tmp/standby-ghcr.XXXXXX) || { log "pull-prestaged: mktemp failed; failing open"; exit 0; }
+    chmod 700 "$tmp_cfg"
+    trap 'DOCKER_CONFIG="$tmp_cfg" docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf -- "$tmp_cfg"' EXIT INT TERM
+    if ! printf '%s\n' "$token" | DOCKER_CONFIG="$tmp_cfg" docker login ghcr.io -u x-access-token --password-stdin >/dev/null 2>&1; then
+      unset token
+      log "pull-prestaged: ghcr.io login failed; failing open"
+      exit 0
+    fi
+    unset token
+    if ! DOCKER_CONFIG="$tmp_cfg" docker pull "$ref" >> "$LOG_DIR/build-$sha.log" 2>&1; then
+      log "pull-prestaged: docker pull failed for $ref; failing open"
+      exit 0
+    fi
+    pulled_rev=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref" 2>/dev/null || true)
+    if [ "$pulled_rev" != "$sha" ]; then
+      log "pull-prestaged: revision label mismatch (expected=$sha actual=${pulled_rev:-missing}) for $ref; failing open"
+      exit 0
+    fi
+    if ! docker tag "$ref" "$IMAGE_REPO:$sha" >> "$LOG_DIR/build-$sha.log" 2>&1; then
+      log "pull-prestaged: docker tag failed for $ref -> $IMAGE_REPO:$sha; failing open"
+      exit 0
+    fi
+    log "pull-prestaged: cached $ref as $IMAGE_REPO:$sha (revision=$sha)"
+  ) || true
+  return 0
 }
 
 cmd_build() {
@@ -1700,7 +2003,7 @@ reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback s
     # Collect image refs and sha256 IDs referenced by any existing container
     # (running or stopped) so neither age-based nor count-bounded pruning
     # evicts or untags an image held by a container.
-    local container_refs='' container_ids='' c_ids='' protected_count=0 fresh_candidates='' img_id='' is_held=0
+    local container_refs='' container_ids='' c_ids='' protected_count=0 keep_present=0 fresh_candidates='' img_id='' is_held=0
     container_refs=$(docker ps -a --no-trunc --format '{{.Image}}' 2>/dev/null || true)
     c_ids=$(docker ps -aq 2>/dev/null || true)
     if [ -n "$c_ids" ]; then
@@ -1710,6 +2013,7 @@ reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback s
     while read -r tag; do
       [ -n "$tag" ] || continue
       if [ "$tag" = "$IMAGE_REPO:$keep" ]; then
+        keep_present=1
         protected_count=$((protected_count + 1))
         continue
       fi
@@ -1754,12 +2058,18 @@ reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback s
         fresh_candidates="${fresh_candidates}${created_epoch}"$'\t'"${tag}"$'\n'
       fi
     done < <(docker image ls --filter "reference=$IMAGE_REPO:*" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
-    # Count-bounded retention (2026-12-01): in addition to 24h age pruning,
-    # cap club-arena-engine-standby:* at BACKUP_DISK_KEEP_IMAGES (default 4,
-    # newest by creation timestamp) while always keeping candidate, serving,
-    # fallback, and container-referenced images.
+    # Count-bounded retention (2026-12-01, N+1 slot fix 2026-12-02): cap
+    # club-arena-engine-standby:* at BACKUP_DISK_KEEP_IMAGES (default 4, newest
+    # by creation timestamp) while always keeping candidate, serving, fallback,
+    # and container-referenced images. When $IMAGE_REPO:$keep does not yet exist
+    # on disk before cmd_build, reserve 1 slot so total images after build never
+    # exceed BACKUP_DISK_KEEP_IMAGES.
     if [ -n "$fresh_candidates" ]; then
-      local keep_unprotected=$((keep_images - protected_count))
+      local reserved_slots="$protected_count"
+      if [ "$keep_present" -eq 0 ]; then
+        reserved_slots=$((reserved_slots + 1))
+      fi
+      local keep_unprotected=$((keep_images - reserved_slots))
       [ "$keep_unprotected" -ge 0 ] || keep_unprotected=0
       local seen_fresh=0 f_epoch='' f_tag=''
       while IFS=$'\t' read -r f_epoch f_tag; do
@@ -1781,8 +2091,13 @@ reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback s
   done < <(docker image ls --filter 'reference=standby-freeze-node:*' --filter 'reference=standby-freeze-pg:*' \
     --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
   docker image prune -f >/dev/null 2>&1 || true
-  docker builder prune -f --filter "until=${BACKUP_DISK_KEEP_HOURS}h" >/dev/null 2>&1 || true
-  docker builder prune -f --keep-storage "$BACKUP_BUILDER_KEEP_STORAGE" >/dev/null 2>&1 || true
+  local prune_err=''
+  if ! prune_err=$(docker builder prune -a -f --filter "until=${BACKUP_DISK_KEEP_HOURS}h" 2>&1 >/dev/null); then
+    log "disk: builder prune (--filter until=${BACKUP_DISK_KEEP_HOURS}h) failed: ${prune_err:-unknown error}"
+  fi
+  if ! prune_err=$(docker builder prune -a -f --max-used-space "$BACKUP_BUILDER_KEEP_STORAGE" 2>&1 >/dev/null); then
+    log "disk: builder prune (--max-used-space $BACKUP_BUILDER_KEEP_STORAGE) failed: ${prune_err:-unknown error}"
+  fi
   prune_backup_qualifications "$keep"
   find "$STATE_DIR" -maxdepth 1 -type d -name 'player-proof.*' -mmin +120 -exec rm -rf -- {} + 2>/dev/null || true
   find /tmp -maxdepth 1 -type d -name 'standby-ctx.*' -mmin +120 -exec rm -rf -- {} + 2>/dev/null || true
@@ -2463,8 +2778,10 @@ case "${1:-}" in
   restore) cmd_restore "${2:?dump}" ;;
   seed)    cmd_seed "${2:?seed_dir}" ;;
   refresh) cmd_refresh "${2:?dump}" "${3:?seed_dir}" ;;
-  snapshot-copy) cmd_snapshot_copy "${2:-}" ;;
+  snapshot-copy) cmd_snapshot_copy "${2:-}" "${3:-}" ;;
   restore-snapshot) cmd_restore_snapshot "${2:-}" "${3:-}" "${4:-}" ;;
+  pull-prestaged) cmd_pull_prestaged "${2:?sha}" "${3:?ref}" ;;
+  configure-log-rotation) shift; cmd_configure_log_rotation "$@" ;;
   build)   cmd_build "${2:?sha}" ;;
   run)     cmd_run "${2:?sha}" ;;
   certify) cmd_certify "${2:?sha}" "${3:-900}" ;;
