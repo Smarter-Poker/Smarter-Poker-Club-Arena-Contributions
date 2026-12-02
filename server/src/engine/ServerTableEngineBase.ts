@@ -689,6 +689,13 @@ export abstract class ServerTableEngineBase {
    * stop does not make the stopped custody untransferable (2026-10-01).
    */
   private terminalTeardownDrained = false;
+  /**
+   * True only after performStop() has joined every owned writer and rejected
+   * with "Stopped Original Hand Custody Is Unproven" before releasing process
+   * ownership. Because teardownPromise is memoized, no same-generation retry
+   * of stop() can ever resolve or release process ownership.
+   */
+  private stoppedWithUnprovenOriginalHandCustody = false;
   /** True only after this object has owned the process-global table resources. */
   private claimedProcessOwnership: boolean = false;
   /** One causal hand-off from an asynchronously failed dealer to its owner. */
@@ -5619,6 +5626,7 @@ export abstract class ServerTableEngineBase {
       }
     }
     if (originalCustodyUnproven) {
+      this.stoppedWithUnprovenOriginalHandCustody = true;
       throw new AggregateError(
         [...failures, new Error('Stopped Original Hand Custody Is Unproven')],
         `Table engine ${this.tableId} retains unproven original hand custody`
@@ -8593,6 +8601,19 @@ export abstract class ServerTableEngineBase {
   }
 
   /**
+   * True only after performStop() has joined all owned writers and rejected
+   * with unproven original hand custody before releasing process ownership.
+   */
+  retainsUnprovenOriginalHandCustodyAfterStop(): boolean {
+    return (
+      this.stoppedWithUnprovenOriginalHandCustody &&
+      this.terminal &&
+      !this.running &&
+      !this.hasReleasedProcessOwnership()
+    );
+  }
+
+  /**
    * Is this hand's money still being written?
    *
    * postHandTasks is the settlement, the rake record and the hand history.
@@ -11449,7 +11470,35 @@ export abstract class ServerTableEngineBase {
     }
     // Acceptance deletes the private original. Its deterministic child debit
     // must have an answer first, so a crash can never lose its only replay source.
-    await Promise.all(this.timeBankAccountingPending);
+    while (this.timeBankAccountingPending.size > 0) {
+      await Promise.all(this.timeBankAccountingPending);
+    }
+    // ASK A LOST MID-HAND DEBIT AGAIN BEFORE FAILING HAND COMPLETION (2026-12-02).
+    // Incident 153d749a (table 6d0887b5, Hand #61733053): a mid-hand TIME_BANK_STOPPED
+    // debit hit supabase_timeout 21s before HAND_COMPLETE even though Postgres had
+    // committed it. Unlike persistPresenceForRestart('parked'),
+    // persistStoppedTimeBankCustody, and restoreContinuationAccounting, this gate
+    // never re-asked unresolvedTimeBankDebits by its idempotent request id, so it
+    // immediately threw Completion Bank Debit Is Unproven and froze the table.
+    // Freshly issued completion debits (childReceipts) that just failed are not
+    // re-asked here so original retention still preserves their replay proof.
+    if (
+      this.unresolvedTimeBankDebits.size > 0 &&
+      ![...childReceipts].some((id) => this.unresolvedTimeBankDebits.has(id))
+    ) {
+      const hadInFlightResolution = this.timeBankDebitResolution !== null;
+      await this.resolveUnconfirmedTimeBankDebits();
+      // If a resolution pass was already in flight when a newer mid-hand debit
+      // timed out, that earlier pass did not iterate the newer entry. Run one
+      // fresh bounded pass over any remaining prior unresolved debits.
+      if (
+        hadInFlightResolution &&
+        this.unresolvedTimeBankDebits.size > 0 &&
+        ![...childReceipts].some((id) => this.unresolvedTimeBankDebits.has(id))
+      ) {
+        await this.resolveUnconfirmedTimeBankDebits();
+      }
+    }
     if (
       this.timeBankAccountingUnconfirmed ||
       [...childReceipts].some((id) => this.unresolvedTimeBankDebits.has(id))

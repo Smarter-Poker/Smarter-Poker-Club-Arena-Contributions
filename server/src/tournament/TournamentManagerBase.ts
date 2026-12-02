@@ -211,7 +211,10 @@ import {
   countAbandonedGenerationOutcome,
 } from './abandonedGenerationDoor.js';
 import { levelResumeRemainingMs } from './levelClockOutage.js';
-import { unprovedHandNeedsSuccessorGeneration } from './unprovedHandSuccessor.js';
+import {
+  unprovedHandNeedsSuccessorGeneration,
+  unretainedOriginalStopNeedsSuccessorGeneration,
+} from './unprovedHandSuccessor.js';
 import { throughCancellationLane } from './cancellationLane.js';
 import {
   firstDealWaves,
@@ -2883,6 +2886,25 @@ export abstract class TournamentManagerBase {
     return this.successorDrainRequested;
   }
 
+  private handUnretainedOriginalStopToSuccessorGeneration(engine: ServerTableEngine): boolean {
+    if (
+      !unretainedOriginalStopNeedsSuccessorGeneration({
+        permit: engine.getF06RetainedPermit?.(),
+        managerLeaseGeneration: this.tournamentLeaseGeneration,
+        engineReleasedProcessOwnership: engine.hasReleasedProcessOwnership(),
+        engineRetainsUnprovenOriginalHandCustody:
+          engine.retainsUnprovenOriginalHandCustodyAfterStop?.() === true,
+        engineHasClaimedTournamentMoveBoundary:
+          engine.hasClaimedTournamentMoveBoundary?.() !== false,
+        engineHasSettlementInFlight: engine.hasSettlementInFlight?.() !== false,
+      })
+    )
+      return false;
+    // Not awaited: the manager's stop drains this very recovery job.
+    this.requestSuccessorDrain();
+    return this.successorDrainRequested;
+  }
+
   private async performManagedTableEngineRecovery(
     tableId: string,
     engine: ServerTableEngine,
@@ -2899,7 +2921,21 @@ export abstract class TournamentManagerBase {
     try {
       await engine.stop();
     } catch (error) {
-      if (!engine.hasReleasedProcessOwnership()) throw error;
+      if (!engine.hasReleasedProcessOwnership()) {
+        if (
+          this.lifecycleIsCurrent(lifecycle) &&
+          this.tableEngines.get(tableId) === engine &&
+          this.handUnretainedOriginalStopToSuccessorGeneration(engine)
+        ) {
+          reportError(error, 'Tournament.table_engine_unretained_original_successor_requested', {
+            tournamentId: this.tournamentId,
+            tableId,
+            reason,
+          });
+          return;
+        }
+        throw error;
+      }
       reportError(error, 'Tournament.table_engine_recovery_cleanup_failed', {
         tableId,
         reason,

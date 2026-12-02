@@ -41,6 +41,43 @@ export function unprovedHandNeedsSuccessorGeneration(input: {
   return permit.binding.lease_generation === managerLeaseGeneration;
 }
 
+/**
+ * AN UNRETAINED ORIGINAL STOP ALSO BELONGS TO A SUCCESSOR GENERATION (2026-12-02).
+ *
+ * When a tournament table engine dies with an unretained HandContinuationLane
+ * (e.g. hand_continuation_unproven), performStop() joins every owned writer and
+ * then rejects with "retains unproven original hand custody" BEFORE releasing
+ * its process slot, memoizing that rejected teardownPromise. No same-generation
+ * retry of engine.stop() can ever resolve or release process ownership.
+ *
+ * Incident 153d749a (table 6d0887b5, tournament ebce6aa9): recovery threw on
+ * !hasReleasedProcessOwnership() and blindly retried the memoized rejection 22
+ * times over 304s until GameServer.STUCK_TOURNAMENT_TABLE_MS (300s) requested
+ * a successor drain, guaranteeing PokerTablesFrozen fired at 300s.
+ *
+ * Requesting the successor drain immediately once stop() has settled in this
+ * irreversible state preserves every custody guard (no live hands interrupted,
+ * no claimed seat-move boundary, no settlement in flight, exact attempted
+ * permit of this lease generation) while eliminating the 5-minute retry stall.
+ */
+export function unretainedOriginalStopNeedsSuccessorGeneration(input: {
+  permit: RetainedPermitView | null | undefined;
+  managerLeaseGeneration: string | null | undefined;
+  engineReleasedProcessOwnership: boolean;
+  engineRetainsUnprovenOriginalHandCustody: boolean;
+  engineHasClaimedTournamentMoveBoundary: boolean;
+  engineHasSettlementInFlight: boolean;
+}): boolean {
+  const { permit, managerLeaseGeneration } = input;
+  if (!permit || !managerLeaseGeneration) return false;
+  if (input.engineReleasedProcessOwnership) return false;
+  if (!input.engineRetainsUnprovenOriginalHandCustody) return false;
+  if (input.engineHasClaimedTournamentMoveBoundary) return false;
+  if (input.engineHasSettlementInFlight) return false;
+  if (permit.phase !== 'attempted') return false;
+  return permit.binding.lease_generation === managerLeaseGeneration;
+}
+
 export interface HandBoundaryView {
   isRunning(): boolean;
   isBetweenHands(): boolean;

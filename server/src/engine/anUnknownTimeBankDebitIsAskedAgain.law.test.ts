@@ -166,6 +166,28 @@ describe('the answer is asked for where it matters', () => {
     expect(kick).toBeLessThan(firstCustody);
   });
 
+  it('the retained hand-completion gate asks again for prior unconfirmed debits before refusing acceptance', () => {
+    const start = source.indexOf('protected async consumeRetainedCompletionTimeBanks(');
+    expect(start).toBeGreaterThan(0);
+    const body = source.slice(start, source.indexOf('\n  }\n', start));
+    const ask = body.indexOf('await this.resolveUnconfirmedTimeBankDebits()');
+    const refuse = body.indexOf("throw new Error('Completion Bank Debit Is Unproven')");
+    expect(ask).toBeGreaterThan(0);
+    expect(ask).toBeLessThan(refuse);
+  });
+
+  it('the parked maintenance checkpoint asks again before refusing the park', () => {
+    const start = source.indexOf(
+      "protected async persistPresenceForRestart(when: 'announced' | 'parked')"
+    );
+    expect(start).toBeGreaterThan(0);
+    const body = source.slice(
+      start,
+      source.indexOf("throw new Error('Time bank accounting outcome is unconfirmed')", start)
+    );
+    expect(body).toContain('await this.resolveUnconfirmedTimeBankDebits()');
+  });
+
   it('no engine code sends the debit without its request id', () => {
     const calls = [
       ...source.matchAll(/rpc\(\s*'fn_consume_time_bank',\s*\{([^}]*)\}/g),

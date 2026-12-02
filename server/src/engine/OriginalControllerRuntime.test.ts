@@ -1423,6 +1423,166 @@ it('replays the captured terminal bank after an applied debit loses its answer w
   expect(successor.e.killForRestart).not.toHaveBeenCalled();
 });
 
+it('re-asks a prior mid-hand unconfirmed time-bank debit before failing hand completion (incident 153d749a)', async () => {
+  const { e, roster } = fixture();
+  let accepted = 0;
+  let chargedSeconds = 0;
+  const receiptIds: string[] = [];
+  const receipts = new Set<string>();
+  timeBankRpc.mockImplementation(((name: string, args: any) => {
+    if (name !== 'fn_consume_time_bank') throw Error('Unexpected RPC');
+    receiptIds.push(args.p_request_id);
+    if (!receipts.has(args.p_request_id)) {
+      receipts.add(args.p_request_id);
+      chargedSeconds += args.p_seconds;
+      return Promise.resolve({ data: null, error: { message: 'supabase_timeout' } });
+    }
+    return Promise.resolve({ data: { success: true, idempotent_replay: true }, error: null });
+  }) as any);
+  e.timeBankMeta.set('u1', { initialSeconds: 40, baseSeconds: 0, dbConsumedSeconds: 0 });
+  e.timeBankEngine.initializePlayer(config.tableId, 'u1', {
+    remainingSeconds: 40,
+    usesRemaining: 2,
+  });
+  e.retainOriginalBatch = async () => {};
+  e.handleHandEvent = async (event: HandEvent) => {
+    if (event.type === 'HAND_COMPLETE') accepted++;
+  };
+  const controller: HandController = e.handController;
+  const started = e.runOriginalController(roster, controller, 42, Date.now(), {
+    started: false,
+    cause: null,
+  });
+  await vi.waitFor(() => expect(e.handContinuation).toBeTruthy());
+  await e.handContinuation.join();
+  // Mid-hand time bank activation and stop BEFORE HAND_COMPLETE (exact 6d0887b5 shape).
+  expect(e.timeBankEngine.tryActivate(config.tableId, 'u1', () => {})).toBe('activated');
+  await e.handContinuation.join();
+  e.timeBankEngine.playerActed(config.tableId, 'u1');
+  await e.handContinuation.join();
+  await Promise.all([...e.timeBankAccountingPending]);
+  expect(e.timeBankAccountingUnconfirmed).toBe(true);
+  expect(e.unresolvedTimeBankDebits.size).toBe(1);
+
+  // Hand completes 20s later: completion gate must re-ask the prior debit by its exact id.
+  controller.performAction(controller.getState().currentPlayerSeat, 'fold');
+  await started;
+  await expect(e.handContinuation.join()).resolves.toBeUndefined();
+  expect(accepted).toBe(1);
+  expect(receiptIds).toHaveLength(2);
+  expect(receiptIds[1]).toBe(receiptIds[0]);
+  expect(chargedSeconds).toBe(20);
+  expect(e.unresolvedTimeBankDebits.size).toBe(0);
+  expect(e.timeBankAccountingUnconfirmed).toBe(false);
+  expect(e.killForRestart).not.toHaveBeenCalled();
+});
+
+it('stays fail-closed at hand completion when re-asking a prior mid-hand debit still fails', async () => {
+  const { e, roster } = fixture();
+  let accepted = 0;
+  timeBankRpc.mockImplementation(((name: string) => {
+    if (name !== 'fn_consume_time_bank') throw Error('Unexpected RPC');
+    return Promise.resolve({ data: null, error: { message: 'supabase_timeout' } });
+  }) as any);
+  e.timeBankMeta.set('u1', { initialSeconds: 40, baseSeconds: 0, dbConsumedSeconds: 0 });
+  e.timeBankEngine.initializePlayer(config.tableId, 'u1', {
+    remainingSeconds: 40,
+    usesRemaining: 2,
+  });
+  e.retainOriginalBatch = async () => {};
+  e.handleHandEvent = async (event: HandEvent) => {
+    if (event.type === 'HAND_COMPLETE') accepted++;
+  };
+  const controller: HandController = e.handController;
+  const started = e.runOriginalController(roster, controller, 42, Date.now(), {
+    started: false,
+    cause: null,
+  });
+  await vi.waitFor(() => expect(e.handContinuation).toBeTruthy());
+  await e.handContinuation.join();
+  e.timeBankEngine.tryActivate(config.tableId, 'u1', () => {});
+  await e.handContinuation.join();
+  e.timeBankEngine.playerActed(config.tableId, 'u1');
+  await e.handContinuation.join();
+  await Promise.all([...e.timeBankAccountingPending]);
+  expect(e.unresolvedTimeBankDebits.size).toBe(1);
+
+  controller.performAction(controller.getState().currentPlayerSeat, 'fold');
+  await expect(e.handContinuation.join()).rejects.toThrow('Completion Bank Debit Is Unproven');
+  expect(accepted).toBe(0);
+  expect(e.unresolvedTimeBankDebits.size).toBe(1);
+  expect(e.timeBankAccountingUnconfirmed).toBe(true);
+  e.running = false;
+  e.activeHandWaitRelease.release('cleanup');
+  await started;
+});
+
+it('resolves a newer mid-hand unconfirmed debit even when an earlier resolution pass was already in flight', async () => {
+  const { e, roster } = fixture();
+  let accepted = 0;
+  let releaseFirstReask!: () => void;
+  const firstReaskBlocked = new Promise<void>((resolve) => {
+    releaseFirstReask = resolve;
+  });
+  const seen = new Map<string, number>();
+  timeBankRpc.mockImplementation(((name: string, args: any) => {
+    if (name !== 'fn_consume_time_bank') throw Error('Unexpected RPC');
+    const count = (seen.get(args.p_request_id) ?? 0) + 1;
+    seen.set(args.p_request_id, count);
+    if (args.p_request_id === '11111111-1111-4111-8111-111111111111') {
+      return firstReaskBlocked.then(() => ({
+        data: { success: true, idempotent_replay: true },
+        error: null,
+      }));
+    }
+    if (count === 1) {
+      return Promise.resolve({ data: null, error: { message: 'supabase_timeout' } });
+    }
+    return Promise.resolve({ data: { success: true, idempotent_replay: true }, error: null });
+  }) as any);
+  e.timeBankMeta.set('u1', { initialSeconds: 40, baseSeconds: 0, dbConsumedSeconds: 0 });
+  e.timeBankEngine.initializePlayer(config.tableId, 'u1', {
+    remainingSeconds: 40,
+    usesRemaining: 2,
+  });
+  e.retainOriginalBatch = async () => {};
+  e.handleHandEvent = async (event: HandEvent) => {
+    if (event.type === 'HAND_COMPLETE') accepted++;
+  };
+  const controller: HandController = e.handController;
+  const started = e.runOriginalController(roster, controller, 42, Date.now(), {
+    started: false,
+    cause: null,
+  });
+  await vi.waitFor(() => expect(e.handContinuation).toBeTruthy());
+  await e.handContinuation.join();
+  // Seed an older unresolved debit and start an in-flight resolution pass for it.
+  e.unresolvedTimeBankDebits.set('11111111-1111-4111-8111-111111111111', {
+    userId: 'u2',
+    seconds: 10,
+  });
+  e.timeBankAccountingUnconfirmed = true;
+  const firstPass = e.resolveUnconfirmedTimeBankDebits();
+
+  // While firstPass is in flight, u1's mid-hand debit times out and enters unresolvedTimeBankDebits.
+  e.timeBankEngine.tryActivate(config.tableId, 'u1', () => {});
+  await e.handContinuation.join();
+  e.timeBankEngine.playerActed(config.tableId, 'u1');
+  await e.handContinuation.join();
+  await Promise.all([...e.timeBankAccountingPending]);
+  expect(e.unresolvedTimeBankDebits.size).toBe(2);
+
+  controller.performAction(controller.getState().currentPlayerSeat, 'fold');
+  releaseFirstReask();
+  await firstPass;
+  await started;
+  await expect(e.handContinuation.join()).resolves.toBeUndefined();
+  expect(accepted).toBe(1);
+  expect(e.unresolvedTimeBankDebits.size).toBe(0);
+  expect(e.timeBankAccountingUnconfirmed).toBe(false);
+  expect(e.killForRestart).not.toHaveBeenCalled();
+});
+
 it('resumes a receipt-admitted funded chair with the original deck and delta baseline', async () => {
   const { e, emitted, roster } = fixture();
   const saved = e.handController.serializeRecoveryState();
