@@ -3007,4 +3007,66 @@ describe('Docker log rotation codified for all standby Supabase and engine conta
     expect(secondOps).not.toContain('SYSTEMCTL:restart docker');
     expect(secondOps).not.toContain('SUPABASE:stop');
   });
+
+  it('ensure_standby_db_lock_capacity raises max_locks_per_transaction to >=4096 with restart when Postgres defaults to 64, no-ops when >=4096, and fails closed if restart keeps 64', () => {
+    const script = readFileSync(root(STANDBY), 'utf8');
+    expect(script).toContain('ensure_standby_db_lock_capacity');
+
+    const result = standbyShell(`
+      log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+      wait_db_ready() { echo "WAIT_DB_READY:$1" >> "$STATE_DIR/ops"; return 0; }
+      echo 64 > "$STATE_DIR/locks"
+      echo 0 > "$STATE_DIR/pending_locks"
+      docker() {
+        case "$1" in
+          exec)
+            if [[ "$*" == *"SHOW max_locks_per_transaction"* ]]; then
+              cat "$STATE_DIR/locks"
+              return 0
+            fi
+            if [[ "$*" == *"ALTER SYSTEM SET max_locks_per_transaction = 4096"* ]]; then
+              echo "ALTER_SYSTEM_4096" >> "$STATE_DIR/ops"
+              echo 4096 > "$STATE_DIR/pending_locks"
+              return 0
+            fi
+            return 0
+            ;;
+          restart)
+            echo "RESTART:$2" >> "$STATE_DIR/ops"
+            if [ "$(cat "$STATE_DIR/pending_locks")" = 4096 ] && [ ! -f "$STATE_DIR/stick_at_64" ]; then
+              echo 4096 > "$STATE_DIR/locks"
+            fi
+            return 0
+            ;;
+        esac
+        return 0
+      }
+      # 1) Default 64 -> must ALTER SYSTEM, restart DB container, wait_db_ready, and confirm 4096
+      ensure_standby_db_lock_capacity
+      echo "FIRST_RC=$?"
+      echo "FIRST_OPS=$(tr '\\n' ',' < "$STATE_DIR/ops")"
+      # 2) Already 4096 -> must be a read-only no-op (no ALTER SYSTEM, no restart)
+      : > "$STATE_DIR/ops"
+      ensure_standby_db_lock_capacity
+      echo "SECOND_RC=$?"
+      echo "SECOND_OPS=$(tr '\\n' ',' < "$STATE_DIR/ops")"
+      # 3) Stuck at 64 after restart -> must fail closed (non-zero)
+      echo 64 > "$STATE_DIR/locks"
+      echo 0 > "$STATE_DIR/pending_locks"
+      touch "$STATE_DIR/stick_at_64"
+      rc_stuck=0
+      ensure_standby_db_lock_capacity || rc_stuck=$?
+      echo "STUCK_RC=$rc_stuck"
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('FIRST_RC=0');
+    expect(result.stdout).toContain('ALTER_SYSTEM_4096');
+    expect(result.stdout).toContain('RESTART:supabase_db_standby');
+    expect(result.stdout).toContain('WAIT_DB_READY:60');
+    expect(result.stdout).toContain('SECOND_RC=0');
+    expect(result.stdout).toContain('SECOND_OPS=');
+    const secondOps = result.stdout.split('\n').find((l) => l.startsWith('SECOND_OPS=')) ?? '';
+    expect(secondOps).toBe('SECOND_OPS=');
+    expect(result.stdout).toContain('STUCK_RC=1');
+  });
 });

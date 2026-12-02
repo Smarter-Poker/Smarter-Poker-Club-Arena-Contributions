@@ -184,9 +184,36 @@ PY_WRITE_DAEMON
       stop_for_restore || return 1
       (cd "$DB_DIR" && supabase stop --no-backup && supabase start) || return 1
       wait_db_ready 60 || return 1
+      ensure_standby_db_lock_capacity || return 1
     fi
   fi
   check_standby_container_log_rotation
+}
+
+STANDBY_DB_MIN_MAX_LOCKS=${STANDBY_DB_MIN_MAX_LOCKS:-4096}
+
+# Fresh `supabase start` volumes default to max_locks_per_transaction = 64,
+# which exhausts shared lock memory during owners.sql (6,400+ ALTER FUNCTION
+# statements in one transaction; run 46821141220). Codify >=4096 automatically.
+ensure_standby_db_lock_capacity() {
+  local min_locks="$STANDBY_DB_MIN_MAX_LOCKS" cur='' after=''
+  cur=$(docker exec "$DB_CONTAINER" psql -U supabase_admin -d postgres -Atc 'SHOW max_locks_per_transaction;' 2>/dev/null | tr -d '[:space:]') || true
+  if ! [[ "$cur" =~ ^[0-9]+$ ]]; then
+    return 0
+  fi
+  if [ "$cur" -ge "$min_locks" ]; then
+    return 0
+  fi
+  log "db-tune: max_locks_per_transaction=$cur < $min_locks; setting max_locks_per_transaction=$min_locks and restarting $DB_CONTAINER"
+  docker exec "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -qc "ALTER SYSTEM SET max_locks_per_transaction = $min_locks;" >/dev/null || return 1
+  docker restart "$DB_CONTAINER" >/dev/null || return 1
+  wait_db_ready 60 || return 1
+  after=$(docker exec "$DB_CONTAINER" psql -U supabase_admin -d postgres -Atc 'SHOW max_locks_per_transaction;' 2>/dev/null | tr -d '[:space:]') || true
+  if ! [[ "$after" =~ ^[0-9]+$ ]] || [ "$after" -lt "$min_locks" ]; then
+    log "db-tune: max_locks_per_transaction remained '${after:-unknown}' (< $min_locks) after restart"
+    return 1
+  fi
+  log "db-tune: confirmed max_locks_per_transaction=$after"
 }
 
 assert_isolated() {
@@ -308,6 +335,7 @@ cmd_restore() {
     fi
   fi
   stop_for_restore || return 1
+  ensure_standby_db_lock_capacity || return 1
   rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json" "$STATE_DIR/.restored-from-snapshot" || return 1
   python3 -B "$SCHEMA_EVIDENCE_TOOL" verify-dump "$STATE_DIR/schema-evidence.json" "$dump" >/dev/null || return 1
   log "restore: dropping app schemas and loading $(basename "$dump")"
@@ -895,6 +923,7 @@ _cmd_restore_snapshot() {
     return $?
   fi
   stop_for_restore || return 1
+  ensure_standby_db_lock_capacity || return 1
   rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json" "$STATE_DIR/.restored-from-snapshot" || return 1
   _DB_CONTAINER_BOUNCED=1
   if ! docker stop -t 60 "$DB_CONTAINER" >/dev/null 2>&1 \
