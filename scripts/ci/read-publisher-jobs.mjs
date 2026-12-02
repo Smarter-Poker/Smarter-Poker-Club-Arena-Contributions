@@ -36,11 +36,19 @@ export async function requestPublisherJobs(path, timeoutMs) {
   }
 }
 
+function normalizeRunAttempt(runAttempt, label) {
+  if (runAttempt === undefined || runAttempt === null || runAttempt === '') return undefined;
+  const value = String(runAttempt);
+  if (!/^[1-9][0-9]*$/.test(value)) throw new Error(label);
+  return value;
+}
+
 /** GET-only bounded pagination; original workflow retains its30s outer guard. */
 export async function readPublisherJobs(
   repository,
   runId,
   {
+    runAttempt,
     request = requestPublisherJobs,
     now = Date.now,
     sleep: pause = sleep,
@@ -49,6 +57,10 @@ export async function readPublisherJobs(
 ) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[0-9]+$/.test(runId))
     throw new Error('Source repository or run identity is malformed.');
+  const normalizedAttempt = normalizeRunAttempt(
+    runAttempt,
+    'Source run attempt identity is malformed.'
+  );
   const jobs = [],
     ids = new Set();
   let total;
@@ -58,10 +70,10 @@ export async function readPublisherJobs(
       const remaining = deadline - now();
       if (remaining <= 0) throw new Error('Source jobs read exhausted its admission budget.');
       try {
-        payload = await request(
-          `repos/${repository}/actions/runs/${runId}/jobs?filter=latest&per_page=30&page=${page}`,
-          remaining
-        );
+        const path = normalizedAttempt
+          ? `repos/${repository}/actions/runs/${runId}/attempts/${normalizedAttempt}/jobs?per_page=30&page=${page}`
+          : `repos/${repository}/actions/runs/${runId}/jobs?filter=latest&per_page=30&page=${page}`;
+        payload = await request(path, remaining);
         break;
       } catch (error) {
         if (!(error.status >= 500 && error.status <= 599) || attempt >= 3) throw error;
@@ -156,6 +168,7 @@ export async function hydratePublisherProofs(
   repositoryId,
   triggerSha,
   {
+    runAttempt,
     request = requestPublisherJobs,
     download = downloadPublisherReceipt,
     now = Date.now,
@@ -165,6 +178,10 @@ export async function hydratePublisherProofs(
 ) {
   if (!/^[1-9][0-9]*$/.test(String(repositoryId)) || !/^[0-9a-f]{40}$/.test(triggerSha))
     throw new Error('Publisher receipt source identity is malformed.');
+  const normalizedAttempt = normalizeRunAttempt(
+    runAttempt,
+    'Publisher receipt source attempt identity is malformed.'
+  );
   const missing = payload.jobs.filter(
     (job) =>
       publisherJobKey(job.name) !== null &&
@@ -191,9 +208,13 @@ export async function hydratePublisherProofs(
       }
     }
   };
-  const run = await read(`repos/${repository}/actions/runs/${runId}`);
+  const runPath = normalizedAttempt
+    ? `repos/${repository}/actions/runs/${runId}/attempts/${normalizedAttempt}`
+    : `repos/${repository}/actions/runs/${runId}`;
+  const run = await read(runPath);
   if (
     String(run?.id) !== runId ||
+    (normalizedAttempt !== undefined && String(run?.run_attempt) !== normalizedAttempt) ||
     run.head_sha !== triggerSha ||
     run.head_branch !== 'main' ||
     run.status !== 'completed' ||
@@ -260,9 +281,11 @@ export async function hydratePublisherProofs(
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const [repository, runId] = process.argv.slice(2);
+  const [repository, runId, runAttemptArg] = process.argv.slice(2);
+  const runAttempt =
+    runAttemptArg || process.env.SOURCE_RUN_ATTEMPT || process.env.RUN_ATTEMPT || undefined;
   const deadline = Date.now() + 29_000;
-  readPublisherJobs(repository, runId, { deadline })
+  readPublisherJobs(repository, runId, { runAttempt, deadline })
     .then((payload) =>
       process.env.SOURCE_TRIGGER_SHA
         ? hydratePublisherProofs(
@@ -271,7 +294,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
             runId,
             process.env.REPOSITORY_ID,
             process.env.SOURCE_TRIGGER_SHA,
-            { deadline }
+            { runAttempt, deadline }
           )
         : payload
     )

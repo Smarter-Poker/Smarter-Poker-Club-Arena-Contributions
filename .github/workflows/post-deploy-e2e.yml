@@ -598,6 +598,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           SOURCE_RUN_ID: ${{ github.event.workflow_run.id || '' }}
+          SOURCE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || '' }}
           SOURCE_TRIGGER_SHA: ${{ github.event.workflow_run.head_sha || '' }}
           SOURCE_CONCLUSION: ${{ github.event.workflow_run.conclusion || '' }}
           REPOSITORY_ID: ${{ github.repository_id }}
@@ -675,10 +676,12 @@ jobs:
             || { echo "::error::Unsupported production certification event: $EVENT_NAME"; exit 1; }
           [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]] \
             || { echo '::error::The source workflow run id is malformed.'; exit 1; }
+          [[ -z "$SOURCE_RUN_ATTEMPT" || "$SOURCE_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] \
+            || { echo '::error::The source workflow run attempt is malformed.'; exit 1; }
           JOBS_JSON="$(mktemp)"
           trap 'rm -f -- "$JOBS_JSON"' EXIT
           timeout 30s node scripts/ci/read-publisher-jobs.mjs \
-            "${{ github.repository }}" "$SOURCE_RUN_ID" > "$JOBS_JSON"
+            "${{ github.repository }}" "$SOURCE_RUN_ID" "$SOURCE_RUN_ATTEMPT" > "$JOBS_JSON"
           node - "$JOBS_JSON" "$GITHUB_OUTPUT" <<'NODE'
           const fs = require('node:fs');
           const { publisherJobKey } = require('./scripts/ci/publisher-job-identity.mjs');

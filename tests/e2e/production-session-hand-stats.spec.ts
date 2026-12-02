@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { TERMS_REVISION } from '../../src/config/legalDates';
+import { TERMS_REVISION } from '../../src/components/legal/legalDates';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type WebSocketRoute, type Route } from '@playwright/test';
 const samples = JSON.parse(

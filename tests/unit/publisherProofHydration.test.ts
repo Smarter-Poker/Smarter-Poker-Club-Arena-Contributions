@@ -231,3 +231,28 @@ it.each(['complete-duplicate', 'status', 'nonarray', 'receipt-contradiction'])(
     if (kind !== 'receipt-contradiction') expect(f.download).not.toHaveBeenCalled();
   }
 );
+it('reads /attempts/{runAttempt} when runAttempt is passed so attempt 1 proof hydrates during rerun attempt 2', async () => {
+  const f = fixture();
+  f.run.run_attempt = 1;
+  const requestedPaths: string[] = [];
+  const request = vi.fn(async (path: string) => {
+    requestedPaths.push(path);
+    return path.endsWith('/attempts/1') ? f.run : { total_count: 1, artifacts: [f.artifact] };
+  });
+  const result = await hydratePublisherProofs(
+    { total_count: 1, jobs: [f.job] },
+    repository,
+    '123',
+    '1132369872',
+    sha,
+    {
+      runAttempt: '1',
+      request,
+      download: f.download,
+      now: () => 0,
+      deadline: 29000,
+    }
+  );
+  expect(requestedPaths).toContain(`repos/${repository}/actions/runs/123/attempts/1`);
+  expect(result.jobs[0].steps).toHaveLength(3);
+});

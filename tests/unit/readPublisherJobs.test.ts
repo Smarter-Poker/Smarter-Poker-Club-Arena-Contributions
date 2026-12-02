@@ -131,21 +131,56 @@ describe('complete origin metadata read', () => {
     ).rejects.toThrow();
     expect(calls).toBe(1);
   });
+
+  it('pins the GitHub jobs query to /attempts/{attempt}/jobs when runAttempt is supplied', async () => {
+    const paths: string[] = [];
+    const first = jobs(1, 30);
+    const second = jobs(31, 2);
+    const result = await readPublisherJobs(repository, run, {
+      runAttempt: '1',
+      ...options(async (path: string) => {
+        paths.push(path);
+        return { total_count: 32, jobs: path.endsWith('page=1') ? first : second };
+      }),
+    });
+    expect(result).toEqual({ total_count: 32, jobs: [...first, ...second] });
+    expect(paths).toEqual([
+      `repos/${repository}/actions/runs/${run}/attempts/1/jobs?per_page=30&page=1`,
+      `repos/${repository}/actions/runs/${run}/attempts/1/jobs?per_page=30&page=2`,
+    ]);
+  });
+
+  it.each(['0', '-1', 'abc', '1/../2'])(
+    'refuses malformed runAttempt %s rather than requesting an invalid attempt path',
+    async (badAttempt) => {
+      await expect(
+        readPublisherJobs(repository, run, {
+          runAttempt: badAttempt,
+          ...options(async () => ({ total_count: 0, jobs: [] })),
+        })
+      ).rejects.toThrow(/attempt/i);
+    }
+  );
 });
 
 it('executes the maintained CLI with a physical configured-gh adapter and refuses malformed reads', () => {
   const dir = mkdtempSync(join(tmpdir(), 'publisher-jobs-cli-'));
   try {
     const executable = join(dir, 'gh');
-    const invoke = (body: string, exit = 0) => {
+    const invoke = (
+      body: string,
+      exit = 0,
+      args: string[] = [repository, run],
+      extraEnv: Record<string, string> = {}
+    ) => {
       writeFileSync(
         executable,
         `#!${process.execPath}\nconst fs=require('node:fs');fs.writeFileSync(${JSON.stringify(join(dir, 'args.json'))},JSON.stringify(process.argv.slice(2)));process.stdout.write(${JSON.stringify(body)});process.exit(${exit});\n`
       );
       chmodSync(executable, 0o700);
-      return spawnSync(process.execPath, ['scripts/ci/read-publisher-jobs.mjs', repository, run], {
+      return spawnSync(process.execPath, ['scripts/ci/read-publisher-jobs.mjs', ...args], {
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+        env: { ...process.env, ...extraEnv, PATH: `${dir}:${process.env.PATH}` },
       });
     };
     const payload = {
@@ -175,6 +210,24 @@ it('executes the maintained CLI with a physical configured-gh adapter and refuse
       'GET',
       `repos/${repository}/actions/runs/${run}/jobs?filter=latest&per_page=30&page=1`,
     ]);
+    const okArgAttempt = invoke(JSON.stringify(payload), 0, [repository, run, '1']);
+    expect(okArgAttempt.status).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, 'args.json'), 'utf8'))).toEqual([
+      'api',
+      '--method',
+      'GET',
+      `repos/${repository}/actions/runs/${run}/attempts/1/jobs?per_page=30&page=1`,
+    ]);
+    const okEnvAttempt = invoke(JSON.stringify(payload), 0, [repository, run], {
+      SOURCE_RUN_ATTEMPT: '2',
+    });
+    expect(okEnvAttempt.status).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, 'args.json'), 'utf8'))).toEqual([
+      'api',
+      '--method',
+      'GET',
+      `repos/${repository}/actions/runs/${run}/attempts/2/jobs?per_page=30&page=1`,
+    ]);
     for (const body of ['not json', JSON.stringify({ total_count: 1, jobs: [] })]) {
       const failed = invoke(body);
       expect(failed.status).toBe(1);
@@ -185,9 +238,11 @@ it('executes the maintained CLI with a physical configured-gh adapter and refuse
   }
 });
 
-it('the original30-second workflow gate invokes this reader before unchanged job proof admission', () => {
+it('the original30-second workflow gate invokes this reader with workflow_run.run_attempt before unchanged job proof admission', () => {
   const source = readFileSync('.github/workflows/post-deploy-e2e.yml', 'utf8');
   expect(source).toContain('timeout 30s node scripts/ci/read-publisher-jobs.mjs');
+  expect(source).toContain('github.event.workflow_run.run_attempt');
+  expect(source).toContain('SOURCE_RUN_ATTEMPT');
   expect(source).toContain(
     "if (payload.total_count !== payload.jobs.length) throw new Error('Source job metadata is incomplete.');"
   );
