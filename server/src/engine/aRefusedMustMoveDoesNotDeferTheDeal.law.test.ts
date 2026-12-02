@@ -238,13 +238,20 @@ describe('announcePendingSeatMoves handles terminal refusals without a 3-second 
     expect(await engine.announcePendingSeatMoves()).toBe(false);
   });
 
-  it('STILL returns false when a must-move is held back by heldDepartures (pot-push hold)', async () => {
-    const move = makeMove({ to_table_id: otherMain });
+  it('excludes heldDepartures from mainMoves and announcements so an unconfirmed cashout never livelocks the table behind 3s sleeps (run 46810284755)', async () => {
+    // Regression for live Backup run 46810284755 (table 37dc02e9, 21s-29s breach):
+    // executePendingSeatMoves filters out heldDepartures (they are cashed out by
+    // the departure sweep, never moved, and already excluded from activePlayers).
+    // Leaving them in mainMoves caused executePendingSeatMoves to skip them
+    // without adding them to refusedMoveIds, making announcePendingSeatMoves
+    // return false -> sleep(3000) repeatedly until the move row expired (10 min).
+    const move = makeMove({ to_table_id: parkedMain });
     const engine = feederEngine([move]);
     engine.heldDepartures = new Set([sourceStay]);
 
-    expect(await engine.announcePendingSeatMoves()).toBe(false);
+    expect(await engine.announcePendingSeatMoves()).toBe(true);
     expect(transport.rpc).not.toHaveBeenCalled();
+    expect(engine.hub.emitEvent).not.toHaveBeenCalled();
   });
 
   it('STILL returns false when a move is held waiting_partner', async () => {
@@ -338,6 +345,33 @@ describe('announcePendingSeatMoves handles terminal refusals without a 3-second 
       error: null,
     });
     await mainEngine.refreshOperatorFloor();
+    expect(isSeatMoveDestinationRefused(parkedMain)).toBe(true);
+  });
+
+  it('does not defer the deal when a multi-move batch has a heldDeparture alongside a destination_refused move', async () => {
+    const move1 = makeMove({
+      move_id: moveId,
+      player_id: player,
+      source_occupancy_id: sourceStay,
+      to_table_id: parkedMain,
+    });
+    const move2 = makeMove({
+      move_id: secondMoveId,
+      player_id: secondPlayer,
+      source_occupancy_id: secondStay,
+      to_table_id: parkedMain,
+    });
+    const engine = feederEngine([move1, move2]);
+    engine.heldDepartures = new Set([secondStay]);
+    transport.rpc.mockResolvedValueOnce({
+      data: { ok: false, reason: 'destination_refused', detail: 'OPERATOR_FLOOR_PARKED' },
+      error: null,
+    });
+
+    const readyToDeal = await engine.announcePendingSeatMoves();
+
+    expect(readyToDeal).toBe(true);
+    expect(transport.rpc).toHaveBeenCalledTimes(1);
     expect(isSeatMoveDestinationRefused(parkedMain)).toBe(true);
   });
 });

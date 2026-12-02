@@ -2959,4 +2959,52 @@ describe('Docker log rotation codified for all standby Supabase and engine conta
     expect(result.stdout).toContain('SUPABASE:stop --no-backup');
     expect(result.stdout).toContain('SUPABASE:start');
   });
+
+  it('cmd_restore auto-invokes cmd_configure_log_rotation --recreate-supabase when log rotation is missing, and skips when already bounded', () => {
+    const result = standbyShell(`
+      DOCKER_DAEMON_JSON="$STATE_DIR/etc-docker/daemon.json"
+      DB_DIR="$STATE_DIR/standby-db"
+      mkdir -p "$STATE_DIR/etc-docker" "$DB_DIR"
+      printf 'fake-dump' > "$STATE_DIR/schema.dump"
+      log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+      systemctl() { echo "SYSTEMCTL:$*" >> "$STATE_DIR/ops"; return 0; }
+      stop_for_restore() { echo "STOP_ENGINE" >> "$STATE_DIR/ops"; return 0; }
+      wait_db_ready() { return 0; }
+      assert_isolated() { echo "ASSERT_ISOLATED" >> "$STATE_DIR/ops"; return 99; }
+      echo 0 > "$STATE_DIR/recreated"
+      supabase() {
+        echo "SUPABASE:$*" >> "$STATE_DIR/ops"
+        if [ "$1" = start ]; then echo 1 > "$STATE_DIR/recreated"; fi
+        return 0
+      }
+      docker() {
+        if [ "$1" = inspect ]; then
+          local c="$4"
+          if [ "$(cat "$STATE_DIR/recreated")" = 1 ] || [ "$c" = "$CONTAINER" ]; then
+            printf '/%s|json-file|50m|3\\n' "$c"
+          else
+            printf '/%s|json-file||\\n' "$c"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      # First restore: daemon.json missing -> MUST configure + recreate before assert_isolated
+      STANDBY_AUTO_CONFIGURE_LOG_ROTATION=1 cmd_restore "$STATE_DIR/schema.dump" >/dev/null 2>&1 || true
+      echo "FIRST_OPS=$(tr '\\n' ',' < "$STATE_DIR/ops")"
+      # Second restore: daemon.json + all containers now bounded -> MUST NOT restart docker or supabase
+      : > "$STATE_DIR/ops"
+      STANDBY_AUTO_CONFIGURE_LOG_ROTATION=1 cmd_restore "$STATE_DIR/schema.dump" >/dev/null 2>&1 || true
+      echo "SECOND_OPS=$(tr '\\n' ',' < "$STATE_DIR/ops")"
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('SYSTEMCTL:restart docker');
+    expect(result.stdout).toContain('SUPABASE:stop --no-backup');
+    expect(result.stdout).toContain('SUPABASE:start');
+    expect(result.stdout).toContain('ASSERT_ISOLATED');
+    const secondOps = result.stdout.split('\n').find((l) => l.startsWith('SECOND_OPS=')) ?? '';
+    expect(secondOps).toContain('ASSERT_ISOLATED');
+    expect(secondOps).not.toContain('SYSTEMCTL:restart docker');
+    expect(secondOps).not.toContain('SUPABASE:stop');
+  });
 });

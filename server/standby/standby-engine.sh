@@ -286,6 +286,13 @@ log_restore_missing_role() {
 
 cmd_restore() {
   local dump="$1"; [ -s "$dump" ] || die "missing dump $dump"
+  if [ "$(id -u)" -eq 0 ] || [ "${STANDBY_AUTO_CONFIGURE_LOG_ROTATION:-0}" = 1 ]; then
+    if ! check_standby_container_log_rotation >/dev/null 2>&1; then
+      log "restore: unbounded Docker container logs detected; codifying log rotation ($STANDBY_LOG_MAX_SIZE x $STANDBY_LOG_MAX_FILE)"
+      cmd_configure_log_rotation --recreate-supabase >/dev/null \
+        || log "restore: warning: cmd_configure_log_rotation failed; continuing restore fail-open"
+    fi
+  fi
   assert_isolated || return 1
   if [ "${BACKUP_COW_SNAPSHOT:-0}" = 1 ] && [ "${_STANDBY_IN_SNAPSHOT_FALLBACK:-0}" != 1 ]; then
     local snap_dir="${SNAPSHOT_DIR:-$STATE_DIR/copy-snapshot}" snap_err=''

@@ -6219,9 +6219,14 @@ export abstract class ServerTableEngineBase {
     this.reconcileSeatMoveHolds(pending);
     // A vacancy may be planned during the between-hand rest, after settlement
     // already read its moves. Feed it here before another feeder hand starts.
+    // Departures held for cashout (`heldDepartures`) are filtered out of
+    // `executePendingSeatMoves` (they cash out via the departure sweep, never
+    // move), so exclude them here too or `mainMoves` would defer every deal
+    // behind the 3-second sleep while they remain seated (run 46810284755).
     const mainMoves = pending.filter(
       (move) =>
         seatMoveIsDue(move, { announcedOnly: true, mustMoveOnly: true }) &&
+        !this.heldDepartures?.has(move.source_occupancy_id) &&
         !isSeatMoveDestinationRefused(move.to_table_id) &&
         this.seatedPlayers.some(
           (seat) =>
@@ -6247,12 +6252,14 @@ export abstract class ServerTableEngineBase {
       }
       // A frozen, held, or transiently unresolved transfer must not be sent
       // into another hand. Terminally refused moves where the executor already
-      // cancelled the row and the player keeps their chair do not defer the
-      // next deal behind the 3-second sleep.
+      // cancelled the row and the player keeps their chair — or sibling moves
+      // whose destination entered refusal cooldown during this batch — do not
+      // defer the next deal behind the 3-second sleep.
       if (
         mainMoves.some(
           (move) =>
             !refusedMoveIds.has(move.move_id) &&
+            !isSeatMoveDestinationRefused(move.to_table_id) &&
             this.seatedPlayers.some(
               (seat) =>
                 seat.user_id === move.player_id && seat.occupancy_id === move.source_occupancy_id
@@ -6262,7 +6269,9 @@ export abstract class ServerTableEngineBase {
         return false;
     }
     const skipAnnounce = (m: PendingSeatMove) =>
-      refusedMoveIds.has(m.move_id) || this.isMustMoveDestinationCoolingDown(m);
+      refusedMoveIds.has(m.move_id) ||
+      Boolean(this.heldDepartures?.has(m.source_occupancy_id)) ||
+      this.isMustMoveDestinationCoolingDown(m);
     const fresh: string[] = [];
     for (const m of pending) {
       if (
