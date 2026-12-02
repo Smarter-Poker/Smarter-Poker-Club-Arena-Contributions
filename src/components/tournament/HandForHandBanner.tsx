@@ -33,9 +33,20 @@ export const HandForHandBanner: React.FC<HandForHandBannerProps> = ({
 }) => {
   if (!active && !bubbleBurst) return null;
 
+  const safePlayers =
+    typeof playersRemaining === 'number' &&
+    Number.isFinite(playersRemaining) &&
+    playersRemaining >= 0
+      ? Math.trunc(playersRemaining)
+      : null;
+  const safePaid =
+    typeof paidPositions === 'number' && Number.isFinite(paidPositions) && paidPositions >= 0
+      ? Math.trunc(paidPositions)
+      : null;
+
   if (bubbleBurst) {
     return (
-      <div className="hfh-banner hfh-burst" role="status">
+      <div className="hfh-banner hfh-burst" role="status" aria-live="polite" aria-atomic="true">
         {/* The bullet keeps the bounce the old triangle carried: an animation
             that is owed still plays, on the mark that replaced the glyph. */}
         <span className="hfh-burst-icon sc-ink--green" aria-hidden="true">
@@ -43,23 +54,32 @@ export const HandForHandBanner: React.FC<HandForHandBannerProps> = ({
         </span>
         <div className="hfh-burst-content">
           <span className="hfh-burst-text sc-ink--green">Bubble Burst</span>
-          <span className="hfh-burst-sub">{playersRemaining} Players Are Now In The Money</span>
+          <span className="hfh-burst-sub">
+            {safePlayers !== null ? safePlayers.toLocaleString('en-US') : '--'}{' '}
+            {safePlayers === 1 ? 'Player Is' : 'Players Are'} Now In The Money
+          </span>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="hfh-banner" role="status">
+    <div className="hfh-banner" role="status" aria-live="polite" aria-atomic="true">
       <span className="hfh-dot sc-ink--gold" aria-hidden="true">
         &bull;
       </span>
       <div className="hfh-content">
         <span className="hfh-text sc-ink--gold">Hand For Hand</span>
         <div className="hfh-info">
-          <span className="hfh-players">{playersRemaining} Players Remaining</span>
+          <span className="hfh-players">
+            {safePlayers !== null ? safePlayers.toLocaleString('en-US') : '--'}{' '}
+            {safePlayers === 1 ? 'Player' : 'Players'} Remaining
+          </span>
           <span className="hfh-separator sc-ink--muted">&bull;</span>
-          <span className="hfh-money">{paidPositions} Paid Positions</span>
+          <span className="hfh-money">
+            {safePaid !== null ? safePaid.toLocaleString('en-US') : '--'}{' '}
+            {safePaid === 1 ? 'Paid Position' : 'Paid Positions'}
+          </span>
         </div>
         <div className="hfh-bubble-text sc-ink--muted">The Money Bubble</div>
       </div>

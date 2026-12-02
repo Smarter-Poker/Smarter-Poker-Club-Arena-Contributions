@@ -29,6 +29,31 @@ const statusText = {
   expired: 'Deal Review Expired. Play Resumes When The Table Confirms.',
 };
 
+function safeBigIntCents(value: string | null | undefined): bigint | null {
+  if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value)) return null;
+  return BigInt(value);
+}
+
+function safeFormatDealCents(value: string | null | undefined): string {
+  if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value)) return '--';
+  try {
+    return formatDealCents(value);
+  } catch {
+    return '--';
+  }
+}
+
+function safeFormatChips(value: string | null | undefined): string {
+  if (typeof value !== 'string' || !/^[0-9]+(?:\.[0-9]+)?$/.test(value.trim())) return '--';
+  return value.trim();
+}
+
+function safeFormatDeadline(iso: string | null | undefined): string {
+  if (!iso) return '--';
+  const ts = Date.parse(iso);
+  return Number.isFinite(ts) ? new Date(ts).toLocaleString() : '--';
+}
+
 export default function TournamentDealReview({ tournamentId, actorId, players, children }: Props) {
   const [review, setReview] = useState<TournamentDealReviewState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -151,6 +176,28 @@ export default function TournamentDealReview({ tournamentId, actorId, players, c
   };
 
   const names = new Map(players.map((player) => [player.user_id, player.username]));
+  const dealCentsBig = proposal ? safeBigIntCents(proposal.dealCents) : null;
+  let allocatedCentsBig: bigint | null = proposal ? 0n : null;
+  if (proposal) {
+    for (const share of proposal.shares) {
+      const shareCents = safeBigIntCents(share.amountCents);
+      if (shareCents === null || allocatedCentsBig === null) {
+        allocatedCentsBig = null;
+        break;
+      }
+      allocatedCentsBig += shareCents;
+    }
+  }
+  const proposalReconciled =
+    dealCentsBig !== null &&
+    allocatedCentsBig !== null &&
+    dealCentsBig > 0n &&
+    allocatedCentsBig === dealCentsBig;
+  const reconciledPercentLabel =
+    dealCentsBig !== null && allocatedCentsBig !== null && dealCentsBig > 0n
+      ? `${proposalReconciled ? 100 : Number((allocatedCentsBig * 100n) / dealCentsBig)}%`
+      : '--';
+
   return (
     <section className="tl-panel dov-deal deal-review" aria-label="Review Final Table Deal">
       <div className="dov-deal__head">
@@ -167,10 +214,14 @@ export default function TournamentDealReview({ tournamentId, actorId, players, c
         )}
       </div>
       {children}
-      {loading && <p role="status">Checking The Current Review...</p>}
+      {loading && (
+        <p role="status" aria-live="polite">
+          Checking The Current Review...
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       {notice && (
-        <p role="status">
+        <p role="status" aria-live="polite">
           {notice.proposalId && proposal && proposal.proposalId !== notice.proposalId
             ? 'The Split Changed. Review The Latest Split Before Voting Again.'
             : notice.text}
@@ -178,7 +229,9 @@ export default function TournamentDealReview({ tournamentId, actorId, players, c
       )}
       {current && (
         <>
-          <p role="status">{statusText[current.state]}</p>
+          <p role="status" aria-live="polite">
+            {statusText[current.state]}
+          </p>
           {current.state === 'legacy' &&
             (current.legacyVoterIds?.includes(actorId) ? (
               <p>Your Vote Is In.</p>
@@ -195,9 +248,7 @@ export default function TournamentDealReview({ tournamentId, actorId, players, c
           {['requested', 'reviewing'].includes(current.state) && current.expiresAt && (
             <p>
               {current.state === 'reviewing' ? 'Review Ends At: ' : 'Request Expires At: '}
-              <time dateTime={current.expiresAt}>
-                {new Date(current.expiresAt).toLocaleString()}
-              </time>
+              <time dateTime={current.expiresAt}>{safeFormatDeadline(current.expiresAt)}</time>
             </p>
           )}
           {['none', 'completed', 'cancelled', 'expired'].includes(current.state) && (
@@ -218,11 +269,11 @@ export default function TournamentDealReview({ tournamentId, actorId, players, c
           <dl className="deal-review__totals">
             <div>
               <dt>Finalized Prize Pool</dt>
-              <dd>{formatDealCents(proposal.poolCents)}</dd>
+              <dd>{safeFormatDealCents(proposal.poolCents)}</dd>
             </div>
             <div>
               <dt>Remaining Deal Pool</dt>
-              <dd>{formatDealCents(proposal.dealCents)}</dd>
+              <dd>{safeFormatDealCents(proposal.dealCents)}</dd>
             </div>
           </dl>
           <table className="deal-review__shares">
@@ -239,20 +290,42 @@ export default function TournamentDealReview({ tournamentId, actorId, players, c
                   <th scope="row">
                     {names.get(share.userId) || share.userId}
                     {share.userId === actorId ? ' (You)' : ''}
-                    <small>Stack: {share.chips}</small>
+                    <small>Stack: {safeFormatChips(share.chips)}</small>
                   </th>
-                  <td>{formatDealCents(share.amountCents)}</td>
+                  <td>{safeFormatDealCents(share.amountCents)}</td>
                 </tr>
               ))}
             </tbody>
+            <tfoot>
+              <tr className="deal-review__reconciliation">
+                <th scope="row">
+                  Total Allocated
+                  <small>
+                    {proposalReconciled
+                      ? '100% Of Remaining Pool Accounted For'
+                      : `${reconciledPercentLabel} Of Remaining Pool Accounted For`}
+                  </small>
+                </th>
+                <td>
+                  {allocatedCentsBig !== null
+                    ? `${safeFormatDealCents(allocatedCentsBig.toString())} (${reconciledPercentLabel})`
+                    : '--'}
+                </td>
+              </tr>
+            </tfoot>
           </table>
+          {!proposalReconciled && (
+            <p role="alert">
+              Proposed Split Does Not Reconcile With The Remaining Pool. Refresh Before Voting.
+            </p>
+          )}
           {proposal.voterIds.includes(actorId) ? (
             <p>Your Vote Is Recorded For This Split.</p>
           ) : (
             <button
               type="button"
               className="dov-deal__btn"
-              disabled={loading || busy !== null}
+              disabled={loading || busy !== null || !proposalReconciled}
               onClick={() => void perform('vote')}
             >
               {busy === 'vote' ? 'Recording Your Vote...' : 'Agree To This Split'}

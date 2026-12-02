@@ -36,7 +36,7 @@ import {
   tournamentRowUnitCents,
   type TournamentArenaEmbed,
 } from '../../components/tournament/details/types';
-import { formatPrizeAtUnit, moneySuffixAtUnit } from '../../utils/format';
+import { formatPrizeAtUnit, moneySuffixAtUnit, ordinal } from '../../utils/format';
 import { CHIP_UNIT_CENTS, normalizeUnitCents } from '../../../server/src/tournament/tournamentUnit';
 import {
   MysteryBountyService,
@@ -164,6 +164,7 @@ export default function TournamentResultsPage() {
     error: null,
   });
   const handsRequestRef = useRef(0);
+  const handsAbortRef = useRef<AbortController | null>(null);
   const handHistory = handsRead.tournamentId === selectedTournament?.id ? handsRead.data : [];
   const [isLoading, setIsLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -307,7 +308,7 @@ export default function TournamentResultsPage() {
           : 'Could Not Load Tournament Results. Please Retry.'
       );
       setIsLoading(false);
-      toast?.error('Failed to load tournament results');
+      toast?.error('Failed To Load Tournament Results');
     },
   });
 
@@ -576,6 +577,9 @@ export default function TournamentResultsPage() {
 
   // Load hand history for selected tournament
   const loadHandHistory = async () => {
+    handsAbortRef.current?.abort();
+    const controller = new AbortController();
+    handsAbortRef.current = controller;
     const request = ++handsRequestRef.current;
     const tournamentId = selectedTournament?.id ?? null;
     setHandsRead({ tournamentId, data: [], loading: Boolean(tournamentId), error: null });
@@ -584,16 +588,18 @@ export default function TournamentResultsPage() {
     try {
       // ROUND 10 (2026-08-29): same shape - a resolved error read as "no
       // hands recorded". Throwing routes it to the report below.
-      const { data, error: handsErr } = await runWithRequestDeadline((signal) =>
-        supabase
-          .from('hand_history')
-          .select(
-            'id, hand_number, small_blind, big_blind, pot_size, game_variant, community_cards, winners, players, created_at'
-          )
-          .eq('tournament_id', tournamentId)
-          .order('hand_number', { ascending: false })
-          .limit(100)
-          .abortSignal(signal)
+      const { data, error: handsErr } = await runWithRequestDeadline(
+        (signal) =>
+          supabase
+            .from('hand_history')
+            .select(
+              'id, hand_number, small_blind, big_blind, pot_size, game_variant, community_cards, winners, players, created_at'
+            )
+            .eq('tournament_id', tournamentId)
+            .order('hand_number', { ascending: false })
+            .limit(100)
+            .abortSignal(signal),
+        { signal: controller.signal }
       );
       if (handsErr) throw handsErr;
 
@@ -606,7 +612,8 @@ export default function TournamentResultsPage() {
         });
       }
     } catch (err) {
-      if (!isMounted.current || request !== handsRequestRef.current) return;
+      if (controller.signal.aborted || !isMounted.current || request !== handsRequestRef.current)
+        return;
       reportError(err, 'TournamentResultsPage.loadHandHistory_error');
       setHandsRead({
         tournamentId,
@@ -622,15 +629,23 @@ export default function TournamentResultsPage() {
   }, [selectedTournament?.id, selectedTournament?.is_mystery_bounty]);
 
   useEffect(() => {
-    loadHandHistory();
+    void loadHandHistory();
+    return () => {
+      handsAbortRef.current?.abort();
+      handsAbortRef.current = null;
+    };
   }, [selectedTournament?.id]);
 
   // Stagger animation for results
   useEffect(() => {
-    if (results.length === 0) return;
+    if (results.length === 0) {
+      setVisibleResults((prev) => (prev.size === 0 ? prev : new Set()));
+      return;
+    }
     setVisibleResults(new Set());
     const timers = results.map((result, index) =>
       setTimeout(() => {
+        if (!isMounted.current) return;
         setVisibleResults((prev) => new Set(prev).add(result.user_id));
       }, index * 60)
     );
@@ -640,6 +655,7 @@ export default function TournamentResultsPage() {
   const formatDuration = (startedAt: string | null, endedAt: string | null) => {
     if (!startedAt || !endedAt) return '-';
     const ms = new Date(endedAt).getTime() - new Date(startedAt).getTime();
+    if (!Number.isFinite(ms) || ms < 0) return '-';
     const mins = Math.floor(ms / 60000);
     if (mins < 60) return `${mins}m`;
     const hrs = Math.floor(mins / 60);
@@ -647,13 +663,7 @@ export default function TournamentResultsPage() {
     return `${hrs}h ${remainMins}m`;
   };
 
-  const getOrdinalPosition = (pos: number | null): string => {
-    if (!pos) return '-';
-    if (pos === 1) return '1st';
-    if (pos === 2) return '2nd';
-    if (pos === 3) return '3rd';
-    return `${pos}th`;
-  };
+  const getOrdinalPosition = (pos: number | null): string => ordinal(pos);
 
   /**
    * THE GRID THE SELECTED EVENT PAID ON (2026-09-20), read off the row's own
@@ -671,7 +681,8 @@ export default function TournamentResultsPage() {
   const selectedUnitCents = tournamentRowUnitCents(selectedTournament);
   const selectedUnitSuffix = moneySuffixAtUnit(selectedUnitCents);
 
-  const formatAmount = (n: number) => {
+  const formatAmount = (n: number | null | undefined) => {
+    if (typeof n !== 'number' || !Number.isFinite(n)) return '--';
     const truncated = Math.trunc(n * 100) / 100;
     // Show decimals only if there are sub-unit fractions
     if (truncated === Math.trunc(truncated)) {
@@ -681,6 +692,18 @@ export default function TournamentResultsPage() {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     });
+  };
+
+  const formatSafeDate = (iso: string | null | undefined): string => {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '-' : d.toLocaleDateString();
+  };
+
+  const formatSafeTime = (iso: string | null | undefined): string => {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '-' : d.toLocaleTimeString();
   };
 
   const unitAmount = (n: number) =>
@@ -885,7 +908,14 @@ export default function TournamentResultsPage() {
                         {row.spins.toLocaleString()} Spins
                       </span>
                       <span className="tr-leader-row__net">
-                        +{Math.round(row.net).toLocaleString()}
+                        {Number.isFinite(row.net) ? (
+                          <>
+                            {Math.trunc(row.net) >= 0 ? '+' : ''}
+                            {Math.trunc(row.net).toLocaleString()}
+                          </>
+                        ) : (
+                          '--'
+                        )}
                       </span>
                     </div>
                   ))
@@ -968,8 +998,9 @@ export default function TournamentResultsPage() {
 
                 <div className="tr-event__meta">
                   Buy-In: {formatAmount(t.buy_in_amount)} + {formatAmount(t.buy_in_fee)} · Entries:{' '}
-                  {t.current_players} · Duration: {formatDuration(t.started_at, t.ended_at)} ·
-                  Ended: {t.ended_at ? new Date(t.ended_at).toLocaleDateString() : '-'}
+                  {Number.isFinite(t.current_players) ? Math.trunc(t.current_players) : '--'} ·
+                  Duration: {formatDuration(t.started_at, t.ended_at)} · Ended:{' '}
+                  {formatSafeDate(t.ended_at)}
                 </div>
 
                 {selectedTournament?.id === t.id && activeTab === 'standings' && (
@@ -1244,16 +1275,23 @@ export default function TournamentResultsPage() {
                                 <div className="tr-hand-row__head">
                                   <span className="tr-hand-row__num">Hand #{hand.hand_number}</span>
                                   <span className="tr-hand-row__time">
-                                    {new Date(hand.created_at).toLocaleTimeString()}
+                                    {formatSafeTime(hand.created_at)}
                                   </span>
                                 </div>
                                 <div className="tr-hand-row__meta">
-                                  {hand.game_variant} · {hand.small_blind}/{hand.big_blind} · Pot:{' '}
+                                  {hand.game_variant} ·{' '}
+                                  {Number.isFinite(hand.small_blind) ? hand.small_blind : '--'}/
+                                  {Number.isFinite(hand.big_blind) ? hand.big_blind : '--'} · Pot:{' '}
                                   {formatAmount(hand.pot_size)}
                                 </div>
-                                {hand.winners.length > 0 && (
+                                {Array.isArray(hand.winners) && hand.winners.length > 0 && (
                                   <div className="tr-hand-row__winners">
-                                    Winners: {hand.winners.map((w) => w.amount).join(', ')}
+                                    Winners:{' '}
+                                    {hand.winners
+                                      .map((w) =>
+                                        Number.isFinite(w?.amount) ? String(w.amount) : '--'
+                                      )
+                                      .join(', ')}
                                   </div>
                                 )}
                               </div>

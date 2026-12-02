@@ -51,6 +51,13 @@ import { ClubPageSection as SpadeConsole } from '../../components/club/ClubPageS
 import { useTournamentStageViews } from '../../hooks/useTournamentStageView';
 import { dayCompleteLabel, nextDayStartsLabel } from '../../utils/multiDaySchedule';
 import { tournamentLobbyTimeGroup } from '../../utils/tournamentLobbyTimeGroup';
+import {
+  TOURNAMENT_SMART_FILTERS,
+  groupMultiFlightSeries,
+  matchesSmartFilter,
+  type TournamentSeriesEntry,
+  type TournamentSmartFilterId,
+} from '../../utils/tournamentLobbyFilters';
 import { TOURNAMENT_ARENA_EMBED } from '../../services/TournamentService';
 import { withDiamondSpinCeilings } from '../../services/diamondSpinCeilings';
 import type { TournamentArenaEmbed } from '../../components/tournament/details/types';
@@ -109,6 +116,19 @@ interface Tournament extends TournamentEntryWindowRow {
      (withDiamondSpinCeilings), for the card's "Win Up To". */
   arena?: TournamentArenaEmbed['arena'];
   diamond_spin_ceiling?: number | null;
+  bigBlindAnte: boolean;
+  big_blind_ante?: boolean | null;
+  parent_tournament_id?: string | null;
+  flight_number?: number | null;
+  day_number?: number | null;
+  total_days?: number | null;
+  is_turbo?: boolean | null;
+  blind_speed?: string | null;
+  level_started_at?: string | null;
+  blind_structure?: string | null;
+  synchronized_breaks?: boolean | null;
+  on_break?: boolean | null;
+  break_ends_at?: string | null;
 }
 
 export default function TournamentLobbyPage() {
@@ -173,6 +193,15 @@ function TournamentLobbyBoard() {
     if (currentType) setTypeFilter(currentType);
   }, [searchParams]);
   const [searchQuery, setSearchQuery] = usePlayerPreference('TournamentLobbyPage:search', '');
+  const [smartFilter, setSmartFilter] = usePlayerPreference<TournamentSmartFilterId>(
+    'TournamentLobbyPage:smartFilter',
+    'all'
+  );
+  const activeSmartFilter: TournamentSmartFilterId = TOURNAMENT_SMART_FILTERS.some(
+    (f) => f.id === smartFilter
+  )
+    ? smartFilter
+    : 'all';
   const [isInUnion, setIsInUnion] = useState(false);
 
   const isMounted = useIsMounted();
@@ -387,6 +416,13 @@ function TournamentLobbyBoard() {
                     is_mystery_bounty,
                     bounty_amount,
                     is_multi_day,
+                    parent_tournament_id,
+                    flight_number,
+                    day_number,
+                    total_days,
+                    big_blind_ante,
+                    is_turbo,
+                    blind_speed,
                     is_pinned,
                     label_as_new,
                     is_vip_only,
@@ -636,6 +672,14 @@ function TournamentLobbyBoard() {
           isMysteryBounty: t.is_mystery_bounty || /mystery/i.test(t.name) || false,
           bountyAmount: t.bounty_amount || 0,
           isMultiDay: t.is_multi_day || false,
+          bigBlindAnte: Boolean(t.big_blind_ante),
+          big_blind_ante: t.big_blind_ante ?? null,
+          parent_tournament_id: t.parent_tournament_id ?? null,
+          flight_number: t.flight_number ?? null,
+          day_number: t.day_number ?? null,
+          total_days: t.total_days ?? null,
+          is_turbo: t.is_turbo ?? null,
+          blind_speed: t.blind_speed ?? null,
           isPinned: t.is_pinned || false,
           isNew: t.label_as_new || false,
           isVipOnly: t.is_vip_only || false,
@@ -766,6 +810,10 @@ function TournamentLobbyBoard() {
           return false;
         }
       }
+      // Smart filter pill
+      if (activeSmartFilter !== 'all' && !matchesSmartFilter(t, activeSmartFilter)) {
+        return false;
+      }
       // Type filter
       if (typeFilter !== 'all') {
         switch (typeFilter) {
@@ -808,21 +856,32 @@ function TournamentLobbyBoard() {
       return new Date(a.startTime).getTime() - new Date(b.startTime).getTime();
     });
 
-  const groupedTournaments = filteredTournaments
-    .reduce(
-      (acc, t) => {
-        const group = tournamentLobbyTimeGroup(t.startTime);
-        const existing = acc.find((g) => g.label === group.label);
-        if (existing) {
-          existing.tournaments.push(t);
-        } else {
-          acc.push({ ...group, tournaments: [t] });
-        }
-        return acc;
-      },
-      [] as Array<{ label: string; order: number; tournaments: Tournament[] }>
-    )
-    .sort((a, b) => a.order - b.order);
+  const groupedTournaments = useMemo(() => {
+    const seriesEntries = groupMultiFlightSeries(filteredTournaments);
+    return seriesEntries
+      .reduce(
+        (acc, entry) => {
+          const lead = entry.kind === 'series' ? entry.tournaments[0] : entry.tournament;
+          const group = tournamentLobbyTimeGroup(lead.startTime);
+          const entryCount = entry.kind === 'series' ? entry.tournaments.length : 1;
+          const existing = acc.find((g) => g.label === group.label);
+          if (existing) {
+            existing.entries.push(entry);
+            existing.count += entryCount;
+          } else {
+            acc.push({ ...group, entries: [entry], count: entryCount });
+          }
+          return acc;
+        },
+        [] as Array<{
+          label: string;
+          order: number;
+          count: number;
+          entries: TournamentSeriesEntry<Tournament>[];
+        }>
+      )
+      .sort((a, b) => a.order - b.order);
+  }, [filteredTournaments]);
 
   /* Multi-day cards: read the stage view for the BAGGED rows only, and only
      when the multi-day capability is available. No plan, no line. */
@@ -848,6 +907,114 @@ function TournamentLobbyBoard() {
     ['ANNOUNCED', 'REGISTERING'].includes(t.status)
   ).length;
   const runningCount = tournaments.filter((t) => t.status === 'RUNNING').length;
+
+  const renderTournamentCard = (tournament: Tournament) => (
+    <div key={tournament.id} className={styles.fadeInUp}>
+      <TournamentLobbyCard
+        unframed
+        tournament={{
+          id: tournament.id,
+          format_contract: tournament.format_contract,
+          name: tournament.name,
+          club_id: tournament.clubId,
+          union_id: tournament.unionId ?? null,
+          type:
+            getTournamentFormatKind(tournament) === 'sng'
+              ? 'sng'
+              : getTournamentFormatKind(tournament) === 'spin'
+                ? 'spin'
+                : tournament.isMysteryBounty
+                  ? 'mystery'
+                  : tournament.isPko
+                    ? 'pko'
+                    : tournament.isBounty
+                      ? 'bounty'
+                      : 'mtt',
+          buyIn: tournament.buyIn,
+          buyInLabel: formatBuyInShort(tournament.buyInPrize, tournament.buyInFee, tournament),
+          prizePool: tournament.prizePool,
+          bountyPool: tournament.bountyPool,
+          totalRake: tournament.totalRake,
+          maxPlayers: tournament.maxPlayers,
+          registeredPlayers: tournament.currentPlayers,
+          startsAt: tournament.startTime,
+          startsWhenFull: tournamentStartsWhenFull(tournament),
+          status:
+            tournament.status === 'COMPLETED'
+              ? 'finished'
+              : tournament.status === 'ANNOUNCED'
+                ? 'registering'
+                : tournament.status === 'REGISTERING'
+                  ? 'registering'
+                  : tournament.status === 'RUNNING'
+                    ? 'running'
+                    : tournament.status === 'BAGGED'
+                      ? 'bagged'
+                      : 'cancelled',
+          blindStructure: tournament.structureFacts.speedLabel ?? 'Unconfirmed',
+          structureFacts: tournament.structureFacts,
+          blind_structure: tournament.blind_structure ?? null,
+          level_started_at: tournament.level_started_at ?? null,
+          synchronized_breaks: tournament.synchronized_breaks ?? null,
+          on_break: tournament.on_break ?? null,
+          break_ends_at: tournament.break_ends_at ?? null,
+          gameType: tournament.gameType,
+          startingChips: tournament.startingChips,
+          lateRegMins: tournament.lateRegMins,
+          late_reg_levels: tournament.late_reg_levels,
+          late_reg_mins: tournament.late_reg_mins,
+          rebuy_levels: tournament.rebuy_levels,
+          add_on_available: tournament.add_on_available,
+          addon_from_start: tournament.addon_from_start,
+          addon_period_started_at: tournament.addon_period_started_at,
+          addon_period_ends_at: tournament.addon_period_ends_at,
+          prize_pool_finalized: tournament.prize_pool_finalized,
+          current_level: tournament.current_level,
+          started_at: tournament.started_at,
+          /* The Spin rule's own inputs: `spinReveal` needs the
+             format and the state to decide whether the wheel has
+             turned, and the card prints the ladder ceiling until
+             it has. */
+          variant: tournament.variant,
+          tournament_type: tournament.tournamentType,
+          spin_multiplier: tournament.spinMultiplier,
+          arena: tournament.arena,
+          diamond_spin_ceiling: tournament.diamond_spin_ceiling,
+          isRebuy: tournament.isRebuy,
+          guaranteedPrize: tournament.guaranteedPrize,
+          satellite_target_id: tournament.satellite_target_id,
+          isBounty: tournament.isBounty,
+          isPko: tournament.isPko,
+          isMysteryBounty: tournament.isMysteryBounty,
+          bountyAmount: tournament.bountyAmount,
+          isMultiDay: tournament.isMultiDay,
+          big_blind_ante: tournament.big_blind_ante ?? null,
+          bigBlindAnte: tournament.bigBlindAnte,
+          parent_tournament_id: tournament.parent_tournament_id ?? null,
+          flight_number: tournament.flight_number ?? null,
+          day_number: tournament.day_number ?? null,
+          total_days: tournament.total_days ?? null,
+          is_turbo: tournament.is_turbo ?? null,
+          blind_speed: tournament.blind_speed ?? null,
+          isPinned: tournament.isPinned,
+          isNew: tournament.isNew,
+          isVipOnly: tournament.isVipOnly,
+          isAllInOrFold: tournament.isAllInOrFold,
+        }}
+        /* THE ANSWER IS ALREADY IN HAND (2026-09-21). The page
+           reads every one of this player's registrations in ONE
+           query above. Not passing it made each card run its own
+           `tournament_players` lookup on mount - on a 72-hour
+           board that is twenty to forty extra round trips per
+           load, for a question already answered. The card's own
+           header says this; the lobby is simply the surface that
+           never got wired to it. */
+        knownRegistration={tournament.isRegistered}
+        stageNote={stageNoteFor(tournament.id)}
+        onRegister={() => handleRegister(tournament.id)}
+      />
+    </div>
+  );
 
   return (
     <div className={styles.page} data-arena-surface="play">
@@ -941,6 +1108,24 @@ function TournamentLobbyBoard() {
             </button>
           ))}
         </nav>
+
+        <nav className={styles.smartFilters} aria-label="Smart Filters">
+          {TOURNAMENT_SMART_FILTERS.map((filter) => {
+            const active = activeSmartFilter === filter.id;
+            return (
+              <button
+                key={filter.id}
+                type="button"
+                aria-pressed={active}
+                data-testid={`smart-filter-${filter.id}`}
+                className={`${styles.smartFilterPill} ${active ? styles.smartFilterPillActive : ''}`}
+                onClick={() => setSmartFilter(filter.id)}
+              >
+                {filter.label}
+              </button>
+            );
+          })}
+        </nav>
       </SpadeConsole>
 
       {/* Tournament List */}
@@ -1016,113 +1201,36 @@ function TournamentLobbyBoard() {
                 </h2>
                 <span
                   className={`${styles.groupCount} sc-label sc-ink--muted`}
-                  aria-label={`${group.tournaments.length} ${
-                    group.tournaments.length === 1 ? 'Tournament' : 'Tournaments'
-                  }`}
+                  aria-label={`${group.count} ${group.count === 1 ? 'Tournament' : 'Tournaments'}`}
                 >
-                  {group.tournaments.length}
+                  {group.count}
                 </span>
               </div>
 
-              {/* Tournaments in Group */}
-              {group.tournaments.map((tournament) => (
-                <div key={tournament.id} className={styles.fadeInUp}>
-                  <TournamentLobbyCard
-                    unframed
-                    tournament={{
-                      id: tournament.id,
-                      format_contract: tournament.format_contract,
-                      name: tournament.name,
-                      club_id: tournament.clubId,
-                      union_id: tournament.unionId ?? null,
-                      type:
-                        getTournamentFormatKind(tournament) === 'sng'
-                          ? 'sng'
-                          : getTournamentFormatKind(tournament) === 'spin'
-                            ? 'spin'
-                            : tournament.isMysteryBounty
-                              ? 'mystery'
-                              : tournament.isPko
-                                ? 'pko'
-                                : tournament.isBounty
-                                  ? 'bounty'
-                                  : 'mtt',
-                      buyIn: tournament.buyIn,
-                      buyInLabel: formatBuyInShort(
-                        tournament.buyInPrize,
-                        tournament.buyInFee,
-                        tournament
-                      ),
-                      prizePool: tournament.prizePool,
-                      bountyPool: tournament.bountyPool,
-                      totalRake: tournament.totalRake,
-                      maxPlayers: tournament.maxPlayers,
-                      registeredPlayers: tournament.currentPlayers,
-                      startsAt: tournament.startTime,
-                      startsWhenFull: tournamentStartsWhenFull(tournament),
-                      status:
-                        tournament.status === 'COMPLETED'
-                          ? 'finished'
-                          : tournament.status === 'ANNOUNCED'
-                            ? 'registering'
-                            : tournament.status === 'REGISTERING'
-                              ? 'registering'
-                              : tournament.status === 'RUNNING'
-                                ? 'running'
-                                : tournament.status === 'BAGGED'
-                                  ? 'bagged'
-                                  : 'cancelled',
-                      blindStructure: tournament.structureFacts.speedLabel ?? 'Unconfirmed',
-                      structureFacts: tournament.structureFacts,
-                      gameType: tournament.gameType,
-                      startingChips: tournament.startingChips,
-                      lateRegMins: tournament.lateRegMins,
-                      late_reg_levels: tournament.late_reg_levels,
-                      late_reg_mins: tournament.late_reg_mins,
-                      rebuy_levels: tournament.rebuy_levels,
-                      add_on_available: tournament.add_on_available,
-                      addon_from_start: tournament.addon_from_start,
-                      addon_period_started_at: tournament.addon_period_started_at,
-                      addon_period_ends_at: tournament.addon_period_ends_at,
-                      prize_pool_finalized: tournament.prize_pool_finalized,
-                      current_level: tournament.current_level,
-                      started_at: tournament.started_at,
-                      /* The Spin rule's own inputs: `spinReveal` needs the
-                         format and the state to decide whether the wheel has
-                         turned, and the card prints the ladder ceiling until
-                         it has. */
-                      variant: tournament.variant,
-                      tournament_type: tournament.tournamentType,
-                      spin_multiplier: tournament.spinMultiplier,
-                      arena: tournament.arena,
-                      diamond_spin_ceiling: tournament.diamond_spin_ceiling,
-                      isRebuy: tournament.isRebuy,
-                      guaranteedPrize: tournament.guaranteedPrize,
-                      satellite_target_id: tournament.satellite_target_id,
-                      isBounty: tournament.isBounty,
-                      isPko: tournament.isPko,
-                      isMysteryBounty: tournament.isMysteryBounty,
-                      bountyAmount: tournament.bountyAmount,
-                      isMultiDay: tournament.isMultiDay,
-                      isPinned: tournament.isPinned,
-                      isNew: tournament.isNew,
-                      isVipOnly: tournament.isVipOnly,
-                      isAllInOrFold: tournament.isAllInOrFold,
-                    }}
-                    /* THE ANSWER IS ALREADY IN HAND (2026-09-21). The page
-                       reads every one of this player's registrations in ONE
-                       query above. Not passing it made each card run its own
-                       `tournament_players` lookup on mount - on a 72-hour
-                       board that is twenty to forty extra round trips per
-                       load, for a question already answered. The card's own
-                       header says this; the lobby is simply the surface that
-                       never got wired to it. */
-                    knownRegistration={tournament.isRegistered}
-                    stageNote={stageNoteFor(tournament.id)}
-                    onRegister={() => handleRegister(tournament.id)}
-                  />
-                </div>
-              ))}
+              {/* Tournaments and Multi-Flight Series in Group */}
+              {group.entries.map((entry) =>
+                entry.kind === 'standalone' ? (
+                  renderTournamentCard(entry.tournament)
+                ) : (
+                  <div
+                    key={entry.seriesKey}
+                    className={styles.seriesGroup}
+                    data-testid="tournament-series-group"
+                  >
+                    <div className={styles.seriesHeader}>
+                      <h3 className={`${styles.seriesTitle} sc-label sc-ink--gold`}>
+                        {entry.seriesName}
+                      </h3>
+                      <span className={`${styles.seriesMeta} sc-label sc-ink--blue`}>
+                        {`${entry.tournaments.length} Flights`}
+                      </span>
+                    </div>
+                    <div className={styles.seriesFlights}>
+                      {entry.tournaments.map((flight) => renderTournamentCard(flight))}
+                    </div>
+                  </div>
+                )
+              )}
             </section>
           ))
         )}

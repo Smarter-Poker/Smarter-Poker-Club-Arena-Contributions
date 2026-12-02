@@ -285,6 +285,9 @@ export default function TournamentDetails({
   const [isRegistered, setIsRegistered] = useState(false);
   /** Fires the auto-open-my-table navigation exactly once per tournament. */
   const autoOpenedTableRef = useRef(false);
+  /** Fires the ?watch=1 / ?seat=1 intent at most once per tournament. */
+  const watchIntentDoneRef = useRef(false);
+  const seatIntentDoneRef = useRef(false);
   /** Set once this page has seen the event BAGGED (multi-day, between days). */
   const [sawBagged, setSawBagged] = useState(false);
   const [tables, setTables] = useState<TournamentTable[]>([]);
@@ -445,6 +448,8 @@ export default function TournamentDetails({
     };
     snapshotOwnerRef.current = owner;
     autoOpenedTableRef.current = false;
+    watchIntentDoneRef.current = false;
+    seatIntentDoneRef.current = false;
     setSawBagged(false);
     setTournament(null);
     setEntries([]);
@@ -458,7 +463,10 @@ export default function TournamentDetails({
     return () => {
       owner.active = false;
       owner.pending = false;
-      if (lateRegTimerRef.current) clearInterval(lateRegTimerRef.current);
+      if (lateRegTimerRef.current) {
+        clearInterval(lateRegTimerRef.current);
+        lateRegTimerRef.current = null;
+      }
     };
   }, [tournamentId, user?.id]);
 
@@ -483,7 +491,10 @@ export default function TournamentDetails({
    * `make_interval(mins => v_t.late_reg_mins)`. Mirror that here.
    */
   useEffect(() => {
-    if (lateRegTimerRef.current) clearInterval(lateRegTimerRef.current);
+    if (lateRegTimerRef.current) {
+      clearInterval(lateRegTimerRef.current);
+      lateRegTimerRef.current = null;
+    }
     const t = tournament as unknown as TournamentEntryWindowRow | null;
     setLateRegCountdown('');
     if (!t || !isLateStatus(tournament?.status)) return;
@@ -492,16 +503,21 @@ export default function TournamentDetails({
     const lateRegLevels = window.mode === 'levels' ? window.cap : 0;
     const lateRegMins = window.mode === 'minutes' ? window.minutes : 0;
 
+    let active = true;
     const stop = () => {
+      active = false;
       setLateRegCountdown('');
-      if (lateRegTimerRef.current) clearInterval(lateRegTimerRef.current);
+      if (lateRegTimerRef.current) {
+        clearInterval(lateRegTimerRef.current);
+        lateRegTimerRef.current = null;
+      }
     };
 
     const tick = () => {
       // Entry requires both configured bounds, just like the database and lobby.
       if (!tournamentEntryWindowOpen(t, serverNow())) return stop();
       if (t.add_on_available === true) {
-        setLateRegCountdown('open through add-on');
+        setLateRegCountdown('Open Through Add-On');
         return;
       }
       if (!lateRegLevels) {
@@ -511,7 +527,7 @@ export default function TournamentDetails({
         if (!Number.isFinite(startedMs)) return setLateRegCountdown('');
         const minsLeft = Math.ceil((startedMs + lateRegMins * 60_000 - serverNow()) / 60_000);
         if (minsLeft <= 0) return stop();
-        setLateRegCountdown(`${minsLeft} min${minsLeft !== 1 ? 's' : ''} remaining`);
+        setLateRegCountdown(`${minsLeft} Min${minsLeft !== 1 ? 's' : ''} Remaining`);
         return;
       }
       /* `current_level` is a 0-BASED INDEX; so is the level cutoff the engine
@@ -521,21 +537,32 @@ export default function TournamentDetails({
       const currentLevel = Math.max(0, Number(t?.current_level) || 0);
       if (currentLevel >= lateRegLevels) return stop();
       const levelsRemaining = lateRegLevels - currentLevel;
-      setLateRegCountdown(`${levelsRemaining} level${levelsRemaining !== 1 ? 's' : ''} remaining`);
+      setLateRegCountdown(`${levelsRemaining} Level${levelsRemaining !== 1 ? 's' : ''} Remaining`);
     };
     tick();
-    // Every 10 seconds: fast enough for a level flip, cheap enough to ignore.
-    lateRegTimerRef.current = setInterval(tick, 10000);
+    // Only arm the interval if the window is still open after the initial check.
+    if (active) {
+      // Every 10 seconds: fast enough for a level flip, cheap enough to ignore.
+      lateRegTimerRef.current = setInterval(tick, 10000);
+    }
     return () => {
-      if (lateRegTimerRef.current) clearInterval(lateRegTimerRef.current);
+      active = false;
+      if (lateRegTimerRef.current) {
+        clearInterval(lateRegTimerRef.current);
+        lateRegTimerRef.current = null;
+      }
     };
   }, [
+    tournamentId,
     tournament?.status,
     (tournament as unknown as { current_level?: number } | null)?.current_level,
     (tournament as unknown as { late_reg_levels?: number } | null)?.late_reg_levels,
     (tournament as unknown as { late_reg_mins?: number } | null)?.late_reg_mins,
     (tournament as unknown as TournamentEntryWindowRow | null)?.rebuy_levels,
     (tournament as unknown as TournamentEntryWindowRow | null)?.prize_pool_finalized,
+    (tournament as unknown as TournamentEntryWindowRow | null)?.add_on_available,
+    (tournament as unknown as TournamentEntryWindowRow | null)?.addon_period_started_at,
+    (tournament as unknown as TournamentEntryWindowRow | null)?.addon_period_ends_at,
     (tournament as unknown as { started_at?: string | null } | null)?.started_at,
   ]);
 
@@ -929,7 +956,7 @@ export default function TournamentDetails({
       'TOURNAMENT_BREAK',
       (event) => {
         if (event.payload.tournamentId !== tournamentId || !isCurrent()) return;
-        toast.info('Tournament break - play resumes shortly');
+        toast.info('Tournament Break - Play Resumes Shortly');
       },
       300
     );
@@ -938,13 +965,13 @@ export default function TournamentDetails({
       'TOURNAMENT_BREAK_END',
       (event) => {
         if (event.payload.tournamentId !== tournamentId || !isCurrent()) return;
-        toast.info('Break over - play resuming');
+        toast.info('Break Over - Play Resuming');
       },
       300
     );
 
     return () => {
-      masterBus.removeRegisteredChannel(channelKey);
+      masterBus.removeRegisteredChannel(channelKey, channel);
       unsubElim();
       unsubBreak();
       unsubBreakEnd();
@@ -1524,7 +1551,6 @@ export default function TournamentDetails({
    *  - it required `status === 'RUNNING'`, so a LATE_REG event — dealing, with
    *    players seated — ignored the intent entirely. See `isWatchable`.
    */
-  const watchIntentDoneRef = useRef(false);
   useEffect(() => {
     if (!snapshotReady || tournament?.id !== tournamentId || watchIntentDoneRef.current) return;
     const params = new URLSearchParams(search);
@@ -1582,7 +1608,6 @@ export default function TournamentDetails({
    * It IS gated on the table having resolved, so the effect simply waits for
    * the tables query rather than dropping the intent.
    */
-  const seatIntentDoneRef = useRef(false);
   const isSeatFirstTournament = useMemo(() => {
     return isSeatFirstTournamentFormat(tournament);
   }, [tournament]);
@@ -1715,11 +1740,13 @@ export default function TournamentDetails({
 
   const handleReEnter = async () => {
     if (!tournament || !user || isReEntering) return;
+    const owner = snapshotOwnerRef.current;
     const token = reEntryTokenRef.current ?? uuid();
     reEntryTokenRef.current = token;
     setIsReEntering(true);
     try {
       await tournamentService.processRebuy(tournament.id, user.id, token);
+      if (!owner?.active || snapshotOwnerRef.current !== owner) return;
       reEntryTokenRef.current = null;
       setReEntryOffer(null);
       toast.success(
@@ -1729,21 +1756,22 @@ export default function TournamentDetails({
       );
       void loadTournament(undefined, { quiet: true });
     } catch (error) {
+      if (!owner?.active || snapshotOwnerRef.current !== owner) return;
       reportError(error, 'TournamentDetails.reentry_failed');
       toast.error(
         // Maintenance break refusal is definitive (2026-10-16).
         platformFrozenMessage(error) ??
-          `Re-Entry failed: ${(error as Error).message || 'Unknown error'}`
+          `Re-Entry Failed: ${(error as Error).message || 'Unknown Error'}`
       );
     } finally {
-      setIsReEntering(false);
+      if (owner?.active && snapshotOwnerRef.current === owner) setIsReEntering(false);
     }
   };
 
   const handleUnregister = async () => {
     if (isProcessing || !tournament) return;
     if (!user) {
-      toast.error('Loading your profile... please try again in a moment');
+      toast.error('Loading Your Profile... Please Try Again In A Moment');
       return;
     }
     const owner = snapshotOwnerRef.current;
@@ -1758,8 +1786,8 @@ export default function TournamentDetails({
     } catch (error) {
       if (!owner?.active || snapshotOwnerRef.current !== owner) return;
       reportError(error, 'TournamentDetails.Unregistration_failed');
-      const msg = (error as Error).message || 'Unknown error';
-      toast.error(`Unregister failed: ${msg}`);
+      const msg = (error as Error).message || 'Unknown Error';
+      toast.error(`Unregister Failed: ${msg}`);
     } finally {
       if (owner?.active && snapshotOwnerRef.current === owner) setIsProcessing(false);
     }
@@ -1908,20 +1936,24 @@ export default function TournamentDetails({
     if (!Array.isArray(raw)) return [];
     const rows = raw as Parameters<typeof blindLevelMinutes>[0];
     return raw.map((row: Record<string, unknown>, i: number) => {
-      const level = Number(row.level ?? i + 1);
+      const rawLevel = Number(row.level ?? i + 1);
+      const level = Number.isFinite(rawLevel) && rawLevel > 0 ? rawLevel : i + 1;
       const isBreak = Boolean(row.isBreak ?? row.is_break ?? false);
-      const duration =
+      const rawDuration =
         playableLevelSeconds(
           blindLevelMinutes(rows, level) * 60,
           tournament?.buy_in_amount,
           isBreak
         ) / 60;
+      const rawSb = Number(row.smallBlind ?? row.small_blind ?? 0);
+      const rawBb = Number(row.bigBlind ?? row.big_blind ?? 0);
+      const rawAnte = Number(row.ante ?? 0);
       return {
         level,
-        smallBlind: Number(row.smallBlind ?? row.small_blind ?? 0),
-        bigBlind: Number(row.bigBlind ?? row.big_blind ?? 0),
-        ante: Number(row.ante ?? 0),
-        duration,
+        smallBlind: Number.isFinite(rawSb) && rawSb > 0 ? rawSb : 0,
+        bigBlind: Number.isFinite(rawBb) && rawBb > 0 ? rawBb : 0,
+        ante: Number.isFinite(rawAnte) && rawAnte > 0 ? rawAnte : 0,
+        duration: Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 0,
         isBreak,
       };
     });
@@ -2477,10 +2509,15 @@ export default function TournamentDetails({
             </p>
           }
           terms={[
-            tournament.starting_chips &&
-              `${Number(tournament.starting_chips).toLocaleString()} Starting Stack`,
-            tabProps.blindLevels?.[0]?.duration && `${tabProps.blindLevels[0].duration} Min Levels`,
-            tournament.late_reg_levels && `Late Reg Through Lv ${tournament.late_reg_levels}`,
+            Number.isFinite(Number(tournament.starting_chips)) &&
+              Number(tournament.starting_chips) > 0 &&
+              `${Math.trunc(Number(tournament.starting_chips)).toLocaleString()} Starting Stack`,
+            Number.isFinite(tabProps.blindLevels?.[0]?.duration) &&
+              (tabProps.blindLevels?.[0]?.duration ?? 0) > 0 &&
+              `${tabProps.blindLevels[0].duration} Min Levels`,
+            Number.isFinite(Number(tournament.late_reg_levels)) &&
+              Number(tournament.late_reg_levels) > 0 &&
+              `Late Reg Through Lv ${Math.trunc(Number(tournament.late_reg_levels))}`,
           ]
             .filter(Boolean)
             .join('　·　')}

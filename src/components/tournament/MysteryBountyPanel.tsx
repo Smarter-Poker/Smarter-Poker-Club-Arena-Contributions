@@ -120,6 +120,11 @@ function ArenaCase(props: ComponentProps<typeof SpadeConsole>) {
 /** How many awards to list before "Show All". */
 const COLLAPSED_AWARD_LIMIT = 8;
 
+function safeCount(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0;
+}
+
 function shortWhen(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -249,13 +254,18 @@ export default function MysteryBountyPanel({
         );
         if (!alive) return;
         if (error) throw error;
+        const rawPos = (data as { position: number | null } | null)?.position;
+        const rawPrize = Number((data as { prize: number | null } | null)?.prize);
         setPayoutRead({
           scope: payoutScope,
           status: data ? 'loaded' : 'missing',
           payout: data
             ? {
-                position: (data as { position: number | null }).position ?? null,
-                prize: Number((data as { prize: number | null }).prize) || 0,
+                position:
+                  typeof rawPos === 'number' && Number.isFinite(rawPos) && rawPos > 0
+                    ? Math.trunc(rawPos)
+                    : null,
+                prize: Number.isFinite(rawPrize) && rawPrize >= 0 ? rawPrize : 0,
                 status: (data as { status: string | null }).status ?? null,
               }
             : null,
@@ -315,7 +325,8 @@ export default function MysteryBountyPanel({
    */
   const visibleTiers = tiers;
   const notDrawnYet = tiers.length === 0 && stage === 'pending';
-  const showPoolSoFar = notDrawnYet && poolSoFar !== null && poolSoFar > 0;
+  const showPoolSoFar =
+    notDrawnYet && poolSoFar !== null && Number.isFinite(poolSoFar) && poolSoFar > 0;
 
   const visibleAwards = showAllAwards ? awards : awards.slice(0, COLLAPSED_AWARD_LIMIT);
 
@@ -331,8 +342,18 @@ export default function MysteryBountyPanel({
     : undefined;
   /* Leaderboard first: it is the server's own aggregate. The award-derived
      totals are the fallback and the only source for "largest". */
-  const selectedBounties = selectedBoardRow?.bountiesWon ?? selectedTotals?.bountiesWon ?? 0;
-  const selectedEarnings = selectedBoardRow?.earningsCents ?? selectedTotals?.earningsCents ?? 0;
+  const selectedBounties = safeCount(
+    selectedBoardRow?.bountiesWon ?? selectedTotals?.bountiesWon ?? 0
+  );
+  const rawSelectedEarnings = selectedBoardRow?.earningsCents ?? selectedTotals?.earningsCents ?? 0;
+  const selectedEarnings =
+    Number.isFinite(rawSelectedEarnings) && rawSelectedEarnings >= 0 ? rawSelectedEarnings : 0;
+  const playerPrizeCents = Math.round(
+    (Number.isFinite(playerPayout?.prize) ? (playerPayout?.prize ?? 0) : 0) * 100
+  );
+  const originalChestCount = safeCount(counts.original);
+  const remainingChestCount = safeCount(counts.remaining);
+  const revealedAwardsCount = Math.max(awards.length, safeCount(awardsTotal));
 
   return (
     <Frame
@@ -354,7 +375,7 @@ export default function MysteryBountyPanel({
             {formatCents(top, unitCents)}
           </span>
           <span className={`${styles.headlineSub} mbp-sub`}>
-            {counts.original.toLocaleString('en-US')} Mystery Bounties Drawn From A{' '}
+            {originalChestCount.toLocaleString('en-US')} Mystery Bounties Drawn From A{' '}
             {formatCents(inventory?.poolCents ?? 0, unitCents)} {moneyAdjectiveAtUnit(unitCents)}{' '}
             Pool
           </span>
@@ -362,7 +383,7 @@ export default function MysteryBountyPanel({
       )}
 
       {/* ── Section 73: before it opens, say why ── */}
-      <div className={`${styles.status} mbp-status`}>
+      <div className={`${styles.status} mbp-status`} aria-live="polite">
         {stage === 'active' && <span className={styles.livePulse} aria-hidden="true" />}
         <span>{activationStatusLine(inventory)}</span>
       </div>
@@ -419,7 +440,7 @@ export default function MysteryBountyPanel({
             <span className={`${styles.figureValue}${painted('sc-ink--silver')} mbp-value`}>
               {notDrawnYet
                 ? 'Not Drawn Yet'
-                : `${counts.remaining.toLocaleString('en-US')} Of ${counts.original.toLocaleString('en-US')}`}
+                : `${remainingChestCount.toLocaleString('en-US')} Of ${originalChestCount.toLocaleString('en-US')}`}
             </span>
           </div>
         </div>
@@ -455,6 +476,7 @@ export default function MysteryBountyPanel({
             visibleTiers.map((t) => {
               const exhausted = t.remaining === 0;
               const winners = wonByTier.get(`${t.tier}:${t.amountCents}`) ?? [];
+              const origCount = safeCount(t.original).toLocaleString('en-US');
               return (
                 <div
                   key={`${t.tier}:${t.amountCents}`}
@@ -476,7 +498,7 @@ export default function MysteryBountyPanel({
                               : 'sc-ink--silver'
                       }`}
                     >
-                      {formatCents(t.amountCents, unitCents)} x{t.original.toLocaleString('en-US')}
+                      {formatCents(t.amountCents, unitCents)} x{origCount}
                     </span>
                     <span
                       className={`${styles.tierName}${painted('sc-label sc-ink--blue')} mbp-live`}
@@ -501,11 +523,11 @@ export default function MysteryBountyPanel({
                             : 'sc-ink--silver'
                       }`}
                     >
-                      {t.remaining.toLocaleString('en-US')} Available
+                      {safeCount(t.remaining).toLocaleString('en-US')} Available
                     </span>
                     <span className={`${styles.tierOriginal}${painted('sc-ink--muted')} mbp-muted`}>
-                      {t.awarded.toLocaleString('en-US')} Paid Out Of{' '}
-                      {t.original.toLocaleString('en-US')}
+                      {safeCount(t.awarded).toLocaleString('en-US')} Paid Out Of{' '}
+                      {safeCount(t.original).toLocaleString('en-US')}
                     </span>
                   </span>
                 </div>
@@ -522,7 +544,7 @@ export default function MysteryBountyPanel({
             Mystery Bounties Awarded
           </h4>
           <span className={`${styles.sectionNote}${painted('sc-ink--blue')} mbp-section-note`}>
-            {Math.max(awards.length, awardsTotal ?? 0).toLocaleString('en-US')} Revealed
+            {revealedAwardsCount.toLocaleString('en-US')} Revealed
           </span>
         </div>
         <div className={`${styles.rows} mbp-rows`}>
@@ -610,37 +632,45 @@ export default function MysteryBountyPanel({
               Nobody Has Won A Mystery Bounty Yet
             </div>
           ) : (
-            leaderboard.map((row, i) => (
-              <button
-                type="button"
-                key={row.userId}
-                className={`${rowCls(styles.lbRow)} ${row.userId === currentUserId ? `${styles.lbRowMe} mbp-lb-me` : ''}`}
-                onClick={() =>
-                  setSelectedUserId((prev) => (prev === row.userId ? null : row.userId))
-                }
-              >
-                <span className={`${styles.lbRank}${painted('sc-ink--blue')} mbp-live`}>
-                  {i + 1}
-                </span>
-                <span className={`${styles.lbName}${painted('sc-ink--silver')} mbp-value`}>
-                  {row.username}
-                  <span className={`${styles.lbCount}${painted('sc-ink--muted')} mbp-muted`}>
-                    {row.bountiesWon.toLocaleString('en-US')} Bount
-                    {row.bountiesWon === 1 ? 'y' : 'ies'} Won
+            leaderboard.map((row, i) => {
+              const rowBountiesWon = safeCount(row.bountiesWon);
+              return (
+                <button
+                  type="button"
+                  key={row.userId}
+                  className={`${rowCls(styles.lbRow)} ${row.userId === currentUserId ? `${styles.lbRowMe} mbp-lb-me` : ''}`}
+                  onClick={() =>
+                    setSelectedUserId((prev) => (prev === row.userId ? null : row.userId))
+                  }
+                >
+                  <span className={`${styles.lbRank}${painted('sc-ink--blue')} mbp-live`}>
+                    {i + 1}
                   </span>
-                </span>
-                <span className={`${styles.lbEarnings}${painted('sc-ink--silver')} mbp-value`}>
-                  {formatCents(row.earningsCents, unitCents)}
-                </span>
-              </button>
-            ))
+                  <span className={`${styles.lbName}${painted('sc-ink--silver')} mbp-value`}>
+                    {row.username}
+                    <span className={`${styles.lbCount}${painted('sc-ink--muted')} mbp-muted`}>
+                      {rowBountiesWon.toLocaleString('en-US')} Bount
+                      {rowBountiesWon === 1 ? 'y' : 'ies'} Won
+                    </span>
+                  </span>
+                  <span className={`${styles.lbEarnings}${painted('sc-ink--silver')} mbp-value`}>
+                    {formatCents(row.earningsCents, unitCents)}
+                  </span>
+                </button>
+              );
+            })
           )}
         </div>
       </section>
 
       {/* ══ Section 41: one player's payout, public ══ */}
       {selectedUserId && (
-        <div className={`${styles.playerCard} mbp-player-card`}>
+        <div
+          className={`${styles.playerCard} mbp-player-card`}
+          role="region"
+          aria-label="Player Payout Summary"
+          aria-live="polite"
+        >
           <div className={`${styles.playerHead} mbp-section-head`}>
             <span className={`${styles.playerName}${painted('sc-ink--white')} mbp-section-title`}>
               {selectedBoardRow?.username ?? selectedTotals?.username ?? 'Player'}
@@ -694,9 +724,7 @@ export default function MysteryBountyPanel({
                     Tournament Prize
                   </span>
                   <span className={`${styles.figureValue}${painted('sc-ink--silver')} mbp-value`}>
-                    {payoutMessage
-                      ? payoutMessage
-                      : formatCents(Math.round((playerPayout?.prize ?? 0) * 100), unitCents)}
+                    {payoutMessage ? payoutMessage : formatCents(playerPrizeCents, unitCents)}
                   </span>
                 </div>
               </>
@@ -706,10 +734,7 @@ export default function MysteryBountyPanel({
               <span className={`${styles.figureValue}${painted('sc-ink--gold')} mbp-gold`}>
                 {payoutMessage
                   ? payoutMessage
-                  : formatCents(
-                      Math.round((playerPayout?.prize ?? 0) * 100) + selectedEarnings,
-                      unitCents
-                    )}
+                  : formatCents(playerPrizeCents + selectedEarnings, unitCents)}
               </span>
             </div>
           </div>

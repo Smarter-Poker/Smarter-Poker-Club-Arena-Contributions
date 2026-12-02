@@ -37,6 +37,68 @@
   white-space: nowrap;
 }
 
+/* ── Compact depth, BBA, flight and live late-reg badges ─────────────────── */
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(1.4 * var(--tournament-unit, 1cqw)) calc(2 * var(--tournament-unit, 1cqw));
+  margin: 0;
+  padding: calc(1.4 * var(--tournament-unit, 1cqw)) calc(0.5 * var(--tournament-unit, 1cqw))
+    calc(1.2 * var(--tournament-unit, 1cqw));
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(1.2 * var(--tournament-unit, 1cqw));
+  padding: calc(0.5 * var(--tournament-unit, 1cqw)) calc(1.8 * var(--tournament-unit, 1cqw));
+  border: 1px solid rgb(255 255 255 / 16%);
+  background: rgb(255 255 255 / 6%);
+  color: #e6e9ee;
+  font:
+    800 calc(2.3 * var(--tournament-unit, 1cqw)) / 1.15 'Roboto Condensed',
+    Inter,
+    sans-serif;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.badgeDepth {
+  border-color: rgb(143 212 255 / 34%);
+  background: rgb(22 139 255 / 12%);
+  color: #cfe9ff;
+}
+
+.badgeBba {
+  border-color: rgb(94 234 212 / 36%);
+  background: rgb(20 184 166 / 14%);
+  color: #99f6e4;
+}
+
+.badgeFlight {
+  border-color: rgb(245 197 66 / 42%);
+  background: rgb(245 197 66 / 14%);
+  color: #fde68a;
+}
+
+.badgeLateReg {
+  border-color: rgb(52 211 153 / 45%);
+  background: rgb(16 185 129 / 16%);
+  color: #a7f3d0;
+}
+
+.badgeDot {
+  width: calc(1.4 * var(--tournament-unit, 1cqw));
+  height: calc(1.4 * var(--tournament-unit, 1cqw));
+  border-radius: 50%;
+  background: #34d399;
+  flex: 0 0 auto;
+}
+
 /* ── The figures ─────────────────────────────────────────────────────────── */
 
 .rows {

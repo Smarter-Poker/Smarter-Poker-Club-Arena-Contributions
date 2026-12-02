@@ -81,6 +81,7 @@ import { spinMultiplierLabel } from '../../utils/spinReveal';
 import { SpadeConsole, type ConsoleInk, type PlateButtonProps } from '../console/SpadeConsole';
 import { ClubPageSection } from '../club/ClubPageSection';
 import { DAY_COMPLETE_LABEL } from '../../utils/multiDaySchedule';
+import { classifyTournamentBadges } from '../../utils/tournamentLobbyFilters';
 
 interface Tournament extends TournamentEntryWindowRow {
   format_contract?: unknown;
@@ -154,6 +155,16 @@ interface Tournament extends TournamentEntryWindowRow {
      passes neither gets the chip ladder's ceiling, as before. */
   arena?: TournamentArenaEmbed['arena'];
   diamond_spin_ceiling?: number | null;
+  big_blind_ante?: boolean | null;
+  bigBlindAnte?: boolean | null;
+  flight_label?: string | null;
+  flightLabel?: string | null;
+  flight_number?: string | number | null;
+  day_number?: number | null;
+  total_days?: number | null;
+  parent_tournament_id?: string | null;
+  is_turbo?: boolean | null;
+  blind_speed?: string | null;
 }
 
 interface TournamentLobbyCardProps {
@@ -774,6 +785,19 @@ function TournamentLobbyCardInner({
   if (tournament.isMultiDay) tags.push('Multi-Day');
   if (tournament.isRebuy) tags.push('Rebuy');
 
+  const lobbyBadges = classifyTournamentBadges({
+    ...tournament,
+    structureFacts,
+    blind_structure: tournament.blind_structure ?? tournament.blindStructure,
+  });
+  const showLateRegBadge =
+    tournament.status === 'running' ? lateRegActive : lobbyBadges.lateRegOpen;
+  const hasCompactBadges =
+    lobbyBadges.startingBB !== null ||
+    lobbyBadges.isBba ||
+    lobbyBadges.flightLabel !== null ||
+    showLateRegBadge;
+
   /* THE PILL SLOT. One short word for the state a player is deciding on. */
   const pill =
     tournament.status === 'running' && hasLateReg && lateRegActive
@@ -945,6 +969,44 @@ function TournamentLobbyCardInner({
               </span>
             ))}
           </p>
+        )}
+
+        {hasCompactBadges && (
+          <div className={styles.badges} data-testid="tournament-lobby-badges">
+            {lobbyBadges.startingBB !== null && (
+              <span
+                className={`${styles.badge} ${styles.badgeDepth}`}
+                data-testid="tournament-badge-depth"
+              >
+                {`${lobbyBadges.startingBB} BB`}
+              </span>
+            )}
+            {lobbyBadges.isBba && (
+              <span
+                className={`${styles.badge} ${styles.badgeBba}`}
+                data-testid="tournament-badge-bba"
+              >
+                BBA
+              </span>
+            )}
+            {lobbyBadges.flightLabel && (
+              <span
+                className={`${styles.badge} ${styles.badgeFlight}`}
+                data-testid="tournament-badge-flight"
+              >
+                {lobbyBadges.flightLabel}
+              </span>
+            )}
+            {showLateRegBadge && (
+              <span
+                className={`${styles.badge} ${styles.badgeLateReg}`}
+                data-testid="tournament-badge-late-reg"
+              >
+                <span className={styles.badgeDot} aria-hidden="true" />
+                Late Reg Open
+              </span>
+            )}
+          </div>
         )}
 
         <div className={styles.rows}>

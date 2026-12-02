@@ -281,7 +281,7 @@ export function winnerAutoOpenMs(speed?: number): number {
  * never "the first one".
  */
 export function randomPickSlot(slots: number): number | undefined {
-  const n = Math.max(1, Math.floor(slots));
+  const n = Number.isFinite(slots) ? Math.max(1, Math.floor(slots)) : 1;
   try {
     const buf = new Uint32Array(1);
     // Rejection sampling keeps the three slots exactly equally likely.
@@ -362,7 +362,9 @@ export function formatBountyTierLabel(tier: string | null | undefined): string |
  * names depending on which surface showed it.
  */
 export function getTier(amount: number, avgBounty: number): { label: string; color: string } {
-  if (!avgBounty || avgBounty <= 0) return { label: 'Prize', color: '#60a5fa' };
+  if (!Number.isFinite(amount) || !Number.isFinite(avgBounty) || avgBounty <= 0) {
+    return { label: 'Prize', color: '#60a5fa' };
+  }
   const ratio = amount / avgBounty;
   // Dan 2026-08-21: "capitalize the first letter of very word" — the house
   // rule already binding on popups now applies to every label the chest shows.
@@ -391,8 +393,15 @@ export function getTier(amount: number, avgBounty: number): { label: string; col
  */
 const confettiTimers = new Set<ReturnType<typeof setTimeout>>();
 let confettiReset: (() => void) | null = null;
+let confettiGeneration = 0;
+
+function safeAnimationSpeed(): number {
+  const raw = getAnimationSpeed();
+  return Number.isFinite(raw) && raw > 0 ? raw : 1;
+}
 
 export function stopConfetti() {
+  confettiGeneration += 1;
   for (const t of confettiTimers) clearTimeout(t);
   confettiTimers.clear();
   try {
@@ -404,8 +413,10 @@ export function stopConfetti() {
 }
 
 function fireConfetti(isJackpot: boolean) {
+  const generation = confettiGeneration;
   import('canvas-confetti')
     .then((mod) => {
+      if (generation !== confettiGeneration) return;
       const confetti = mod.default;
       confettiReset = () => (confetti as unknown as { reset?: () => void }).reset?.();
       const gold = ['#6fdcff', '#00b4e6', '#0a5dc2', '#1877f2', '#e8eaf0'];
@@ -417,30 +428,28 @@ function fireConfetti(isJackpot: boolean) {
         scalar: isJackpot ? 1.3 : 1,
       });
       if (isJackpot) {
-        confettiTimers.add(
-          setTimeout(
-            () =>
-              confetti({
-                particleCount: 150,
-                spread: 120,
-                origin: { y: 0.2, x: 0.2 },
-                colors: gold,
-              }),
-            200
-          )
-        );
-        confettiTimers.add(
-          setTimeout(
-            () =>
-              confetti({
-                particleCount: 150,
-                spread: 120,
-                origin: { y: 0.2, x: 0.8 },
-                colors: gold,
-              }),
-            380
-          )
-        );
+        const leftTimer = setTimeout(() => {
+          confettiTimers.delete(leftTimer);
+          if (generation !== confettiGeneration) return;
+          confetti({
+            particleCount: 150,
+            spread: 120,
+            origin: { y: 0.2, x: 0.2 },
+            colors: gold,
+          });
+        }, 200);
+        confettiTimers.add(leftTimer);
+        const rightTimer = setTimeout(() => {
+          confettiTimers.delete(rightTimer);
+          if (generation !== confettiGeneration) return;
+          confetti({
+            particleCount: 150,
+            spread: 120,
+            origin: { y: 0.2, x: 0.8 },
+            colors: gold,
+          });
+        }, 380);
+        confettiTimers.add(rightTimer);
       }
     })
     .catch(() => {
@@ -460,8 +469,15 @@ export default function MysteryBountyChest({
   queuedBehind = 0,
   playSounds = true,
 }: MysteryBountyChestProps) {
+  const mountedRef = useRef(true);
   // The celebration must not outlive the overlay that fired it.
-  useEffect(() => stopConfetti, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopConfetti();
+    };
+  }, []);
   const [phase, setPhase] = useState<Phase>('idle');
   const [displayAmount, setDisplayAmount] = useState(0);
   /**
@@ -541,8 +557,12 @@ export default function MysteryBountyChest({
    * opening the instant it is tapped, and the number lands during the lid
    * swing.
    */
-  const amountRef = useRef(data?.amount ?? 0);
-  amountRef.current = data?.amount ?? 0;
+  const safeDataAmount =
+    typeof data?.amount === 'number' && Number.isFinite(data.amount) && data.amount >= 0
+      ? data.amount
+      : 0;
+  const amountRef = useRef(safeDataAmount);
+  amountRef.current = safeDataAmount;
 
   /**
    * THE CHEST'S IDENTITY, and why it is not the `data` object.
@@ -632,7 +652,7 @@ export default function MysteryBountyChest({
       // construction rather than by two guards that have to agree.
       requestReveal(slot);
 
-      const speed = getAnimationSpeed();
+      const speed = safeAnimationSpeed();
       const reduced = prefersReducedMotion();
       setPhase('opening');
 
@@ -690,6 +710,7 @@ export default function MysteryBountyChest({
       const AMOUNT_WAIT_MAX_MS = 9000;
       let waitedMs = 0;
       const awaitAmount = () => {
+        if (!mountedRef.current) return;
         if (amountRef.current > 0 || waitedMs >= AMOUNT_WAIT_MAX_MS) {
           revealNow();
           return;
@@ -699,6 +720,7 @@ export default function MysteryBountyChest({
       };
 
       const revealNow = () => {
+        if (!mountedRef.current) return;
         setPhase('revealed');
         if (playSoundsRef.current) {
           try {
@@ -720,13 +742,19 @@ export default function MysteryBountyChest({
           setDisplayAmount(amountRef.current);
         } else {
           const started = performance.now();
-          const durationMs = 1100 * speed;
+          const durationMs = Math.max(1, 1100 * speed);
           const step = (now: number) => {
+            if (!mountedRef.current) {
+              rafRef.current = null;
+              return;
+            }
             // The reveal can also arrive DURING the climb. The amount effect
             // defers to this loop while it runs, so each frame must read the
             // latest prize rather than finish on the pre-reveal zero.
-            const target = amountRef.current;
-            const t = Math.min(1, (now - started) / durationMs);
+            const rawTarget = amountRef.current;
+            const target = Number.isFinite(rawTarget) && rawTarget >= 0 ? rawTarget : 0;
+            const elapsed = Number.isFinite(now) ? Math.max(0, now - started) : durationMs;
+            const t = Math.min(1, elapsed / durationMs);
             // Ease-out cubic: fast at first, settling onto the true figure.
             const eased = 1 - Math.pow(1 - t, 3);
             setDisplayAmount(Math.round(target * eased));
@@ -744,6 +772,7 @@ export default function MysteryBountyChest({
         timersRef.current.push(
           setTimeout(
             () => {
+              if (!mountedRef.current) return;
               setPhase('idle');
               onDoneRef.current();
             },
@@ -815,7 +844,7 @@ export default function MysteryBountyChest({
       return;
     }
 
-    const speed = getAnimationSpeed();
+    const speed = safeAnimationSpeed();
     const reduced = prefersReducedMotion();
 
     setPhase('landing');
@@ -827,7 +856,12 @@ export default function MysteryBountyChest({
       }
     }
 
-    const toLocked = setTimeout(() => setPhase('locked'), (reduced ? 200 : 700) * speed);
+    const toLocked = setTimeout(
+      () => {
+        if (mountedRef.current) setPhase('locked');
+      },
+      (reduced ? 200 : 700) * speed
+    );
     timersRef.current.push(toLocked);
 
     return clearTimers;
@@ -843,9 +877,9 @@ export default function MysteryBountyChest({
   useEffect(() => {
     if (phase !== 'revealed') return;
     if (rafRef.current !== null) return; // the climb is still running
-    const target = data?.amount ?? 0;
+    const target = safeDataAmount;
     if (target > 0) setDisplayAmount(target);
-  }, [phase, data?.amount]);
+  }, [phase, safeDataAmount]);
 
   // ── Auto-open failsafes ───────────────────────────────────────────────────
   useEffect(() => {
@@ -861,7 +895,7 @@ export default function MysteryBountyChest({
          so the five-second clock never restarts. */
       const remaining = Math.max(
         0,
-        winnerAutoOpenMs(getAnimationSpeed()) - (Date.now() - lockedAtRef.current)
+        winnerAutoOpenMs(safeAnimationSpeed()) - (Date.now() - lockedAtRef.current)
       );
       const t = setTimeout(() => {
         if (openedRef.current) return;
@@ -883,16 +917,22 @@ export default function MysteryBountyChest({
         runOpen(slot);
       }, remaining);
       timersRef.current.push(t);
-      return () => clearTimeout(t);
+      return () => {
+        clearTimeout(t);
+        timersRef.current = timersRef.current.filter((id) => id !== t);
+      };
     }
 
     // Spectators: open anyway if no broadcast ever arrives, so a dropped
     // packet cannot leave the table staring at a chest forever.
     const t = setTimeout(() => {
       if (!openedRef.current) runOpen();
-    }, SPECTATOR_FAILSAFE_MS * getAnimationSpeed());
+    }, SPECTATOR_FAILSAFE_MS * safeAnimationSpeed());
     timersRef.current.push(t);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      timersRef.current = timersRef.current.filter((id) => id !== t);
+    };
   }, [chestKey, phase, isWinner, runOpen, onBroadcastOpen]);
 
   // ── The pick countdown, shown to the revealer and the table alike ─────────
@@ -900,7 +940,7 @@ export default function MysteryBountyChest({
     if (!chestKey || phase !== 'locked') return;
     if (lockedAtRef.current == null) lockedAtRef.current = Date.now();
     const started = lockedAtRef.current;
-    const windowMs = winnerAutoOpenMs(getAnimationSpeed());
+    const windowMs = winnerAutoOpenMs(safeAnimationSpeed());
     setSecondsLeft(Math.max(0, Math.ceil((windowMs - (Date.now() - started)) / 1000)));
     const id = setInterval(() => {
       setSecondsLeft(Math.max(0, Math.ceil((windowMs - (Date.now() - started)) / 1000)));
@@ -927,14 +967,16 @@ export default function MysteryBountyChest({
 
   if (!data || phase === 'idle') return null;
 
-  const currency = data.currency ?? '';
+  const currency = (data.currency ?? '').replace(/\$/g, '');
   /**
    * One figure, at the event's unit. The chip branch is the chest's own
    * rendering, node for node; `currency` is a chip mark and never rides on a
    * Diamond. Unread (null) prints nothing at all.
    */
-  const figure = (n: number): React.ReactNode =>
-    unitCents == null ? null : normalizeUnitCents(unitCents) === CHIP_UNIT_CENTS ? (
+  const figure = (n: number): React.ReactNode => {
+    if (unitCents == null) return null;
+    if (typeof n !== 'number' || !Number.isFinite(n)) return '--';
+    return normalizeUnitCents(unitCents) === CHIP_UNIT_CENTS ? (
       <>
         {currency}
         {n.toLocaleString()}
@@ -942,6 +984,7 @@ export default function MysteryBountyChest({
     ) : (
       `${formatPrizeAtUnit(n, unitCents)}${moneySuffixAtUnit(unitCents)}`
     );
+  };
   const canTap = isWinner && phase === 'locked';
   /** The slot that holds this player's prize, as far as this seat knows. */
   const pickedSlot =
@@ -954,7 +997,7 @@ export default function MysteryBountyChest({
     (data.chosen === false && !(isWinner && tappedRef.current));
   const opened = phase === 'opening' || phase === 'explosion' || phase === 'revealed';
   /** The prize has reached this seat. Until it has, no figure is printed. */
-  const amountKnown = (data.amount ?? 0) > 0;
+  const amountKnown = safeDataAmount > 0;
   // Dan 2026-08-21: 'you should never have "50x the average bounty" — it's
   // just a random payout prize.' Mystery bounties are drawn from a prize
   // table; framing one as a multiple of the average implies the player earned
@@ -1134,7 +1177,7 @@ export default function MysteryBountyChest({
               isJackpot={!!isJackpot}
               originX={0.5}
               originY={0.46}
-              speed={getAnimationSpeed()}
+              speed={safeAnimationSpeed()}
               reduced={prefersReducedMotion()}
             />
           </>
@@ -1242,7 +1285,7 @@ export default function MysteryBountyChest({
 
         {/* ── Reveal ── */}
         {phase === 'revealed' && (
-          <div className="mbc__reveal">
+          <div className="mbc__reveal" aria-live="polite">
             {/* PICK 1 OF 3: which chest held this prize. The server's record
                 (the slot picked, or the one the self-opened chest stood in) is
                 what every seat shows; the revealer's own tap fills the gap

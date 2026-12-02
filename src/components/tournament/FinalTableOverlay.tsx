@@ -50,25 +50,37 @@ export const FinalTableOverlay: React.FC<FinalTableOverlayProps> = ({
   const stopAudio = React.useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
+    stopAudio.current?.();
+    stopAudio.current = undefined;
+    timerRefs.current.forEach(clearTimeout);
+    timerRefs.current = [];
+    setIsVisible(false);
+    setPlayers([]);
+    setPhase('enter');
     return () => {
       stopAudio.current?.();
+      stopAudio.current = undefined;
       timerRefs.current.forEach(clearTimeout);
+      timerRefs.current = [];
     };
-  }, []);
+  }, [tournamentId]);
 
   // Listen for FINAL_TABLE bus event
   useMasterBusSubscription('FINAL_TABLE_REACHED', (payload) => {
     if (payload.tournamentId !== tournamentId || seen.current === tournamentId) return;
     seen.current = tournamentId;
 
-    const ftPlayers = payload.players || [];
+    const ftPlayers = Array.isArray(payload.players) ? payload.players : [];
+    const safeChipsOf = (chips: number) =>
+      typeof chips === 'number' && Number.isFinite(chips) && chips >= 0 ? Math.trunc(chips) : 0;
     // Sort by chips descending — spread first to avoid mutating source array
-    const sorted = [...ftPlayers].sort((a, b) => b.chips - a.chips);
+    const sorted = [...ftPlayers].sort((a, b) => safeChipsOf(b.chips) - safeChipsOf(a.chips));
     setPlayers(sorted);
     setPhase('enter');
     setIsVisible(true);
 
     // Cinematic power-chord fanfare for final table reveal
+    stopAudio.current?.();
     stopAudio.current = soundService.playTournamentFinalTable();
 
     // Clear any previous timers
@@ -81,6 +93,7 @@ export const FinalTableOverlay: React.FC<FinalTableOverlayProps> = ({
     timerRefs.current.push(
       setTimeout(() => {
         stopAudio.current?.();
+        stopAudio.current = undefined;
         setIsVisible(false);
       }, 8000)
     );
@@ -89,6 +102,7 @@ export const FinalTableOverlay: React.FC<FinalTableOverlayProps> = ({
   // Dismiss on tap
   const handleDismiss = useCallback(() => {
     stopAudio.current?.();
+    stopAudio.current = undefined;
     timerRefs.current.forEach(clearTimeout);
     timerRefs.current = [];
     setPhase('exit');
@@ -106,8 +120,16 @@ export const FinalTableOverlay: React.FC<FinalTableOverlayProps> = ({
 
   if (!isVisible) return null;
 
-  const totalChips = players.reduce((s, p) => s + p.chips, 0);
+  const totalChips = players.reduce(
+    (s, p) =>
+      s +
+      (typeof p.chips === 'number' && Number.isFinite(p.chips) && p.chips >= 0
+        ? Math.trunc(p.chips)
+        : 0),
+    0
+  );
   const seatsLeft = players.length;
+  const safePrizePool = Number.isFinite(prizePool) && prizePool > 0 ? prizePool : 0;
 
   return (
     <section className={`ft-overlay ft-overlay--${phase}`} aria-label="Final Table Announcement">
@@ -121,23 +143,34 @@ export const FinalTableOverlay: React.FC<FinalTableOverlayProps> = ({
               <i key={i} style={{ '--ray': i } as React.CSSProperties} />
             ))}
           </div>
-          <button type="button" className="ft-overlay__dismiss" onClick={handleDismiss}>
+          <button
+            type="button"
+            className="ft-overlay__dismiss"
+            onClick={handleDismiss}
+            aria-label="Return To Table"
+          >
             Return To Table
           </button>
           <p>{tournamentName}</p>
-          <h2 aria-live="polite">Final Table</h2>
-          {seatsLeft > 0 && <span>{seatsLeft} Finalists</span>}
+          <h2 aria-live="polite" aria-atomic="true">
+            Final Table
+          </h2>
+          {seatsLeft > 0 && (
+            <span>
+              {seatsLeft} {seatsLeft === 1 ? 'Finalist' : 'Finalists'}
+            </span>
+          )}
         </header>
         <div className="ft-scoreboard">
-          {prizePool > 0 && unitCents != null && (
+          {safePrizePool > 0 && unitCents != null && (
             <div className="ft-overlay__prize-row">
               <span className="ft-overlay__prize-label">Prize Pool</span>
               {/* A chip pool prints exactly as it always has; a Diamond pool
                   is whole Diamonds, named, never "Chips" (2026-09-21). */}
               <span className="ft-overlay__prize">
                 {normalizeUnitCents(unitCents) === CHIP_UNIT_CENTS
-                  ? compactChips(prizePool)
-                  : formatPrizeAtUnit(prizePool, unitCents)}{' '}
+                  ? compactChips(safePrizePool)
+                  : formatPrizeAtUnit(safePrizePool, unitCents)}{' '}
                 {moneyWordAtUnit(unitCents)}
               </span>
             </div>
@@ -146,7 +179,14 @@ export const FinalTableOverlay: React.FC<FinalTableOverlayProps> = ({
           {/* Player List */}
           <ol className="ft-overlay__players" aria-label="Finalists By Chip Count">
             {players.map((player, index) => {
-              const chipPct = totalChips > 0 ? (player.chips / totalChips) * 100 : 0;
+              const hasValidChips =
+                typeof player.chips === 'number' &&
+                Number.isFinite(player.chips) &&
+                player.chips >= 0;
+              const safeChips = hasValidChips ? Math.trunc(player.chips) : 0;
+              const chipPct =
+                totalChips > 0 ? Math.min(100, Math.max(0, (safeChips / totalChips) * 100)) : 0;
+              const roundedPct = Number.isFinite(chipPct) ? Math.round(chipPct) : 0;
               return (
                 <li
                   key={player.userId}
@@ -162,9 +202,11 @@ export const FinalTableOverlay: React.FC<FinalTableOverlayProps> = ({
                       <span className="ft-player__name">{player.username}</span>
                     </div>
                     <div className="ft-player__chips-row">
-                      <span className="ft-player__chips">{compactChips(player.chips)}</span>
+                      <span className="ft-player__chips">
+                        {hasValidChips ? compactChips(safeChips) : '--'}
+                      </span>
                       {/* Whole numbers on a forward-facing page. */}
-                      <span className="ft-player__chip-pct">{Math.round(chipPct)}%</span>
+                      <span className="ft-player__chip-pct">{roundedPct}%</span>
                     </div>
                   </div>
 

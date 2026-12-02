@@ -128,19 +128,24 @@ interface LooseLevel {
   isBreak?: boolean;
 }
 
+function safePositive(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 function sbOf(level: LooseLevel | null | undefined): number {
-  return Number(level?.small_blind ?? level?.smallBlind ?? 0) || 0;
+  return safePositive(level?.small_blind ?? level?.smallBlind);
 }
 function bbOf(level: LooseLevel | null | undefined): number {
-  return Number(level?.big_blind ?? level?.bigBlind ?? 0) || 0;
+  return safePositive(level?.big_blind ?? level?.bigBlind);
 }
 function anteOf(level: LooseLevel | null | undefined): number {
-  return Number(level?.ante ?? 0) || 0;
+  return safePositive(level?.ante);
 }
 
 /** A wait longer than a day reads as "2d 4h"; anything shorter is a clock. */
 function untilText(seconds: number): string {
-  if (seconds <= 0) return '0:00';
+  if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
   if (seconds >= 86_400) {
     const d = Math.floor(seconds / 86_400);
     const h = Math.floor((seconds % 86_400) / 3600);
@@ -314,11 +319,10 @@ export default function DetailOverviewTab({
     const list = Array.isArray(entries) ? entries : [];
     const alive = aliveList;
     const eliminated = list.length - alive.length;
-    const totalChips = alive.reduce((sum, e) => sum + (Number(e.chips) || 0), 0);
+    const totalChips = alive.reduce((sum, e) => sum + safePositive(e.chips), 0);
+    const startingChips = Math.trunc(safePositive(tournament?.starting_chips));
     const avgStack =
-      alive.length > 0 && totalChips > 0
-        ? Math.trunc(totalChips / alive.length)
-        : Number(tournament?.starting_chips) || 0;
+      alive.length > 0 && totalChips > 0 ? Math.trunc(totalChips / alive.length) : startingChips;
     return {
       entries: list.length,
       alive: alive.length,
@@ -336,20 +340,21 @@ export default function DetailOverviewTab({
       index: Math.max(0, Number(tournament?.current_level) || 0),
       isBreak: false,
       amountsKnown: false,
-      sb: opening?.smallBlind ?? 0,
-      bb: opening?.bigBlind ?? 0,
-      ante: opening?.ante ?? 0,
-      nextSb: blindLevels?.[1]?.smallBlind ?? 0,
-      nextBb: blindLevels?.[1]?.bigBlind ?? 0,
+      sb: safePositive(opening?.smallBlind),
+      bb: safePositive(opening?.bigBlind),
+      ante: safePositive(opening?.ante),
+      nextSb: safePositive(blindLevels?.[1]?.smallBlind),
+      nextBb: safePositive(blindLevels?.[1]?.bigBlind),
       remaining: 0,
-      duration: (opening?.duration ?? 0) * 60,
+      duration: safePositive(opening?.duration) * 60,
     };
     if (!tournament) return fallback;
     try {
       const ls = tournamentService.getCurrentLevelState(tournament, serverNow());
       const cur = ls.currentLevel as LooseLevel | null;
       const next = ls.nextLevel as LooseLevel | null;
-      const durMin = Number(blindLevels?.[ls.levelIndex]?.duration) || 0;
+      const durMin = safePositive(blindLevels?.[ls.levelIndex]?.duration);
+      const rawRemaining = Number(ls.timeRemainingSeconds);
       return {
         index: ls.levelIndex,
         isBreak: Boolean(cur?.isBreak),
@@ -359,7 +364,7 @@ export default function DetailOverviewTab({
         ante: anteOf(cur),
         nextSb: sbOf(next),
         nextBb: bbOf(next),
-        remaining: Math.max(0, Math.floor(Number(ls.timeRemainingSeconds) || 0)),
+        remaining: Number.isFinite(rawRemaining) && rawRemaining > 0 ? Math.floor(rawRemaining) : 0,
         duration: durMin * 60,
       };
     } catch (e) {
@@ -393,6 +398,23 @@ export default function DetailOverviewTab({
         : formatPrizeAtUnit(n, overviewUnitCents)
     } ${moneyWordAtUnit(overviewUnitCents)}`;
 
+  const isBountyEvent = Boolean(
+    tournament?.is_bounty || tournament?.is_pko || tournament?.is_mystery_bounty
+  );
+  const isCurrentBba =
+    level.amountsKnown &&
+    !level.isBreak &&
+    level.ante > 0 &&
+    level.bb > 0 &&
+    (Boolean(tournament?.big_blind_ante) || level.ante === level.bb);
+  const isOpeningBba = useMemo(() => {
+    const opening = (blindLevels || []).find((row) => !row.isBreak);
+    if (!opening) return false;
+    const ante = safePositive(opening.ante);
+    const bb = safePositive(opening.bigBlind);
+    return ante > 0 && bb > 0 && (Boolean(tournament?.big_blind_ante) || ante === bb);
+  }, [blindLevels, tournament?.big_blind_ante]);
+
   /* ── Prize pool: the stored pool is authoritative. The total is places plus
      bounties, net of rake; the guarantee is never printed as the pool, and
      the house share still owed is shown on its own (guaranteeShortfall). ── */
@@ -407,19 +429,21 @@ export default function DetailOverviewTab({
         tournament?.total_rake,
         tournament?.prize_pool_finalized === true
       ),
+      places: safePositive(tournament?.prize_pool),
+      bounties: safePositive(tournament?.bounty_pool),
       ladder: effectivePlaceLadderPool(
         tournament?.prize_pool,
         tournament?.guaranteed_prize,
         payoutStructure,
         field.entries,
         tournament?.bubble_protection === true,
-        Number(tournament?.buy_in_amount) || 0,
+        safePositive(tournament?.buy_in_amount),
         isSatellite,
         tournament?.bounty_pool,
         tournament?.total_rake,
         tournament?.prize_pool_finalized === true
       ),
-      guarantee: Number(tournament?.guaranteed_prize) || 0,
+      guarantee: safePositive(tournament?.guaranteed_prize),
     };
   }, [tournament, field.entries, payoutStructure, isSatellite]);
 
@@ -441,6 +465,15 @@ export default function DetailOverviewTab({
   /* ── The nine stat tiles. ── */
   const stats = useMemo<StatTile[]>(() => {
     const maxPlayers = tournament ? getTournamentEntryCapacity(tournament) : null;
+    const bountyShortLabel = tournament?.is_mystery_bounty ? 'Mystery' : 'Bounty';
+    const prizeSub =
+      isBountyEvent && prize.bounties > 0
+        ? prize.guarantee > 0
+          ? `${chipsCompact(prize.guarantee)} GTD · ${chipsCompact(prize.bounties)} ${bountyShortLabel}`
+          : `${chipsCompact(prize.places)} Places · ${chipsCompact(prize.bounties)} ${bountyShortLabel}`
+        : prize.guarantee > 0
+          ? `${chipsCompact(prize.guarantee)} GTD`
+          : undefined;
     /* A FINISHED EVENT (2026-10-04). The nine tiles below describe an event in
        progress. On a finished one they read "Remaining 7" (the seat winners,
        who are not playing), "Tables 0", "Blinds Up -" and "Late Reg Closed":
@@ -453,7 +486,7 @@ export default function DetailOverviewTab({
           key: 'prize',
           label: 'Prize Pool',
           value: prize.effective > 0 ? chipsCompact(prize.effective) : '-',
-          sub: prize.guarantee > 0 ? `${chipsCompact(prize.guarantee)} GTD` : undefined,
+          sub: prizeSub,
           tone: 'accent',
         },
       ];
@@ -480,14 +513,23 @@ export default function DetailOverviewTab({
           key: 'buyin',
           label: 'Buy-In',
           value: formatBuyIn(
-            Number(tournament?.buy_in_amount) || 0,
-            Number(tournament?.buy_in_fee) || 0,
+            safePositive(tournament?.buy_in_amount),
+            safePositive(tournament?.buy_in_fee),
             tournament
           ),
         },
         { key: 'state', label: 'Status', value: closingStatus, tone: 'warn' },
       ];
     }
+    const avgStackBB =
+      isRunning &&
+      field.alive > 0 &&
+      field.totalChips > 0 &&
+      level.amountsKnown &&
+      !level.isBreak &&
+      level.bb > 0
+        ? Math.trunc(field.avgStack / level.bb)
+        : null;
     return [
       {
         key: 'remaining',
@@ -503,12 +545,13 @@ export default function DetailOverviewTab({
         key: 'avg',
         label: 'Avg Stack',
         value: stackChips(field.avgStack),
+        sub: avgStackBB !== null ? `${chips(avgStackBB)} BB` : undefined,
       },
       {
         key: 'total',
         label: 'Total Chips',
         value: stackChips(
-          field.totalChips || field.entries * (Number(tournament?.starting_chips) || 0)
+          field.totalChips || field.entries * Math.trunc(safePositive(tournament?.starting_chips))
         ),
       },
       { key: 'tables', label: 'Tables', value: chips(tables?.length || 0) },
@@ -528,7 +571,7 @@ export default function DetailOverviewTab({
         key: 'prize',
         label: 'Prize Pool',
         value: prize.effective > 0 ? chipsCompact(prize.effective) : 'TBD',
-        sub: prize.guarantee > 0 ? `${chipsCompact(prize.guarantee)} GTD` : undefined,
+        sub: prizeSub,
         tone: 'accent',
       },
       { key: 'out', label: 'Eliminated', value: chips(field.eliminated) },
@@ -543,6 +586,7 @@ export default function DetailOverviewTab({
     clockPaused,
     lateRegText,
     prize,
+    isBountyEvent,
     tournament,
     finished,
     payoutStructure,
@@ -701,10 +745,32 @@ export default function DetailOverviewTab({
       });
     }
 
-    if (t.is_bounty) {
+    if (isCurrentBba || isOpeningBba) {
+      rows.push({
+        key: 'ante-structure',
+        label: 'Ante Structure',
+        value: 'Big Blind Ante (BBA)',
+      });
+    }
+
+    if (isBountyEvent && (prize.places > 0 || prize.bounties > 0)) {
+      rows.push({
+        key: 'place-pool',
+        label: 'Place Prize Pool',
+        value: prize.places > 0 ? podiumPrize(prize.places) : '--',
+      });
+      rows.push({
+        key: 'bounty-pool',
+        label: t.is_mystery_bounty ? 'Mystery Bounty Pool' : 'Bounty Pool',
+        value: prize.bounties > 0 ? podiumPrize(prize.bounties) : '--',
+        tone: 'danger',
+      });
+    }
+
+    if (t.is_bounty || t.is_pko || (t.is_mystery_bounty && safePositive(t.bounty_amount) > 0)) {
       /* THE HEAD AT THE EVENT'S UNIT (2026-09-21): `money` at a chip event,
          exactly as before, and whole Diamonds that say so at a Diamond one. */
-      const head = Number(t.bounty_amount) || 0;
+      const head = safePositive(t.bounty_amount);
       const headFigure =
         normalizeUnitCents(overviewUnitCents) === CHIP_UNIT_CENTS
           ? money(head)
@@ -759,7 +825,7 @@ export default function DetailOverviewTab({
       rows.push({
         key: 'spin',
         label: 'Spin Multiplier',
-        value: spinMultiplierLabel(tournament) ?? 'Revealed at start',
+        value: spinMultiplierLabel(tournament) ?? 'Revealed At Start',
         tone: 'accent',
       });
     }
@@ -767,7 +833,7 @@ export default function DetailOverviewTab({
       rows.push({
         key: 'days',
         label: 'Multi-Day',
-        value: `Day ${Number(t.day_number) || 1} of ${Number(t.total_days) || 2}`,
+        value: `Day ${Number(t.day_number) || 1} Of ${Number(t.total_days) || 2}`,
       });
     }
     return rows;
@@ -782,6 +848,11 @@ export default function DetailOverviewTab({
     field.entries,
     mysteryBounty?.inventory,
     overviewUnitCents,
+    isBountyEvent,
+    isCurrentBba,
+    isOpeningBba,
+    prize.places,
+    prize.bounties,
     clockPaused,
     maintenanceBreak.active,
     tick,
@@ -895,7 +966,7 @@ export default function DetailOverviewTab({
   }
 
   const levelProgress =
-    level.duration > 0
+    Number.isFinite(level.duration) && level.duration > 0 && Number.isFinite(level.remaining)
       ? Math.min(100, Math.max(0, (1 - level.remaining / level.duration) * 100))
       : 0;
   const urgent = isRunning && !clockPaused && level.remaining > 0 && level.remaining <= 60;
@@ -1116,12 +1187,25 @@ export default function DetailOverviewTab({
             {[
               ['Level', level.index + 1],
               ['Blinds', level.amountsKnown ? `${level.sb} / ${level.bb}` : '-'],
+              ...(level.amountsKnown && level.ante > 0
+                ? [
+                    [
+                      'Ante',
+                      isCurrentBba ? `${chipsCompact(level.ante)} BBA` : chipsCompact(level.ante),
+                    ],
+                  ]
+                : []),
               [
                 'Next',
                 blindLevels[1] ? `${blindLevels[1].smallBlind} / ${blindLevels[1].bigBlind}` : '-',
               ],
               ['Late Reg', lateRegText],
-              ['Levels', level.duration ? `${level.duration / 60} Min` : '-'],
+              [
+                'Levels',
+                Number.isFinite(level.duration) && level.duration > 0
+                  ? `${Math.round((level.duration / 60) * 100) / 100} Min`
+                  : '-',
+              ],
               ['Tables', tables?.length ?? 0],
             ].map(([label, value]) => (
               <div key={label}>
@@ -1175,6 +1259,11 @@ export default function DetailOverviewTab({
                       ? `Ante ${chipsCompact(level.ante)}`
                       : 'No Ante'}
                 </span>
+                {isCurrentBba && (
+                  <span className="tl-badge dov-blind__bba" title="Big Blind Ante">
+                    BBA
+                  </span>
+                )}
               </div>
               <div className="dov-blind dov-blind--next">
                 <span className="dov-blind__label">Next</span>

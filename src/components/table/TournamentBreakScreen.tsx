@@ -151,15 +151,21 @@ export interface TournamentBreakScreenProps {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 function formatTime(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
+  const safe = Number.isFinite(seconds) ? Math.max(0, Math.trunc(seconds)) : 0;
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
 // This is the break summary, outside the felt. Full amounts remain available
 // on the value's title; compactChips floors rather than overstating a stack.
 function formatStack(amount: number): string {
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) return '--';
   return compactChips(amount);
+}
+
+function safeWholeChips(value: number | null | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : 0;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -195,6 +201,13 @@ export function TournamentBreakScreen({
   useEffect(() => {
     if (isVisible) setMinimized(false);
   }, [isVisible, tournamentId, !!addOnNotice, breakEndsAtMs]);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const sharing = useRef(false);
   const [shareMessage, setShareMessage] = useState('');
   const [shareFallbackUrl, setShareFallbackUrl] = useState('');
@@ -219,6 +232,7 @@ export function TournamentBreakScreen({
         title: tournamentName,
         url,
       });
+      if (!mountedRef.current) return;
       if (outcome === 'copied') setShareMessage('Tournament Link Copied');
       else if (outcome === 'failed') {
         setShareMessage('Could Not Share Tournament. Copy The Link Below.');
@@ -461,13 +475,26 @@ export function TournamentBreakScreen({
       );
   const bigBlind = resumedBlinds?.bigBlind;
   const knownBigBlind = typeof bigBlind === 'number' && Number.isFinite(bigBlind) && bigBlind > 0;
-  const playersRemaining = playersRemainingProp ?? currentFacts?.playersRemaining ?? 0;
-  const totalPlayers = totalPlayersProp ?? currentFacts?.totalPlayers ?? playersRemaining;
+  const rawPlayersRemaining = playersRemainingProp ?? currentFacts?.playersRemaining ?? 0;
+  const playersRemaining = safeWholeChips(rawPlayersRemaining);
+  const rawTotalPlayers = totalPlayersProp ?? currentFacts?.totalPlayers ?? playersRemaining;
+  const totalPlayers = safeWholeChips(rawTotalPlayers);
   // An average stack is whole chips whoever supplies it (Dan 2026-11-14).
-  const averageStack = Math.trunc(averageStackProp ?? currentFacts?.averageStack ?? 0);
+  const rawAverageStack = averageStackProp ?? currentFacts?.averageStack ?? 0;
+  const averageStack = Math.trunc(
+    Number.isFinite(rawAverageStack) && rawAverageStack >= 0 ? rawAverageStack : 0
+  );
   const topPlayers = topPlayersProp ?? currentFacts?.topPlayers ?? [];
   const myPlayer = myPlayerProp ?? currentFacts?.myPlayer;
-  const prizePool = prizePoolProp ?? currentFacts?.prizePool ?? 0;
+  const rawPrizePool = prizePoolProp ?? currentFacts?.prizePool ?? 0;
+  const prizePool = Number.isFinite(rawPrizePool) && rawPrizePool >= 0 ? rawPrizePool : 0;
+  const avgStackBb = knownBigBlind ? Math.trunc(averageStack / bigBlind) : null;
+  const myPlayerStack =
+    myPlayer && typeof myPlayer.stack === 'number' && Number.isFinite(myPlayer.stack)
+      ? Math.max(0, Math.trunc(myPlayer.stack))
+      : null;
+  const myPlayerBb =
+    knownBigBlind && myPlayerStack !== null ? Math.trunc(myPlayerStack / bigBlind) : null;
   const factsPending = Boolean(tournamentId) && currentFacts === null;
   const unknownValue = factsFailed ? 'N/A' : '...';
   /* THE TALLY FOLLOWS THE PLAYER OFF THE CARD (Dan 2026-11-11): "IT SHOULD BE
@@ -479,10 +506,16 @@ export function TournamentBreakScreen({
     ? currentFacts.addOnsTaken.toLocaleString('en-US')
     : unknownValue;
   const countingDown = phase === 'counting_down';
+  const safeBreakTimeRemaining =
+    typeof breakTimeRemaining === 'number' && Number.isFinite(breakTimeRemaining)
+      ? Math.max(0, breakTimeRemaining)
+      : 0;
+  const hasValidEndTime =
+    typeof breakEndsAtMs === 'number' && Number.isFinite(breakEndsAtMs) && breakEndsAtMs > 0;
   const [displayTime, setDisplayTime] = useState(() =>
-    breakEndsAtMs
+    breakEndsAtMs != null && Number.isFinite(breakEndsAtMs) && breakEndsAtMs > 0
       ? Math.max(0, Math.round((breakEndsAtMs - serverNow()) / 1000))
-      : breakTimeRemaining
+      : safeBreakTimeRemaining
   );
 
   /**
@@ -502,16 +535,16 @@ export function TournamentBreakScreen({
       return;
     }
     const read = () =>
-      breakEndsAtMs
+      breakEndsAtMs != null && Number.isFinite(breakEndsAtMs) && breakEndsAtMs > 0
         ? Math.max(0, Math.round((breakEndsAtMs - serverNow()) / 1000))
-        : Math.max(0, breakTimeRemaining);
+        : Math.max(0, safeBreakTimeRemaining);
     setDisplayTime(read());
     // Without an absolute end time all we can do is count the seeded value
     // down, but the seed is re-sent when the countdown truly starts.
     let fallback = read();
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      if (breakEndsAtMs) {
+      if (hasValidEndTime) {
         setDisplayTime(read());
       } else {
         fallback = Math.max(0, fallback - 1);
@@ -530,7 +563,7 @@ export function TournamentBreakScreen({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [isVisible, countingDown, breakEndsAtMs, breakTimeRemaining]);
+  }, [isVisible, countingDown, hasValidEndTime, breakEndsAtMs, safeBreakTimeRemaining]);
 
   /**
    * The ring and the bar are a fraction of THIS BREAK, not of the next blind
@@ -545,9 +578,9 @@ export function TournamentBreakScreen({
    * TableModalsLayer used `duration: 0`, which is NaN by a second route.
    */
   const breakTotalSeconds = useMemo(() => {
-    const seeded = Math.max(0, Math.round(breakTimeRemaining));
+    const seeded = Math.max(0, Math.round(safeBreakTimeRemaining));
     return seeded > 0 ? seeded : 300;
-  }, [breakTimeRemaining]);
+  }, [safeBreakTimeRemaining]);
 
   const progressPercent = useMemo(() => {
     if (!countingDown) return 100;
@@ -766,9 +799,13 @@ export function TournamentBreakScreen({
                     ? '...'
                     : 'N/A'}
               </span>
-              {resumedBlinds?.ante && resumedBlinds?.ante > 0 ? (
+              {resumedBlinds &&
+              typeof resumedBlinds.ante === 'number' &&
+              Number.isFinite(resumedBlinds.ante) &&
+              resumedBlinds.ante > 0 ? (
                 <span className="break-screen__ante">
-                  Ante <strong>{formatStack(resumedBlinds.ante)}</strong>
+                  {resumedBlinds.ante === resumedBlinds.bigBlind ? 'BBA' : 'Ante'}{' '}
+                  <strong>{formatStack(resumedBlinds.ante)}</strong>
                 </span>
               ) : null}
             </div>
@@ -791,7 +828,9 @@ export function TournamentBreakScreen({
               <div className="break-screen__stat">
                 <span className="break-screen__stat-label">Add-On Cost</span>
                 <span className="break-screen__stat-value">
-                  {addOnNotice.cost.toLocaleString('en-US')}
+                  {Number.isFinite(addOnNotice.cost)
+                    ? addOnNotice.cost.toLocaleString('en-US')
+                    : '--'}
                 </span>
                 <span className="break-screen__stat-sub">
                   {addOnNotice.asset === 'diamonds'
@@ -805,7 +844,11 @@ export function TournamentBreakScreen({
                 <span className="break-screen__stat-label">Chips Received</span>
                 <span
                   className="break-screen__stat-value"
-                  title={addOnNotice.chips.toLocaleString('en-US')}
+                  title={
+                    Number.isFinite(addOnNotice.chips)
+                      ? Math.trunc(addOnNotice.chips).toLocaleString('en-US')
+                      : undefined
+                  }
                 >
                   {formatStack(addOnNotice.chips)}
                 </span>
@@ -873,9 +916,11 @@ export function TournamentBreakScreen({
               <span className="break-screen__stat-sub">
                 {factsPending && averageStackProp === undefined
                   ? 'Chips'
-                  : knownBigBlind
-                    ? `${Math.trunc(averageStack / bigBlind)} BB`
-                    : 'N/A'}
+                  : !knownBigBlind
+                    ? 'N/A'
+                    : avgStackBb !== null
+                      ? `${avgStackBb.toLocaleString('en-US')} BB`
+                      : '--'}
               </span>
             </div>
             <div className="break-screen__stat">
@@ -902,15 +947,20 @@ export function TournamentBreakScreen({
             <div className="break-screen__my-position">
               <span className="break-screen__section-title">Your Status</span>
               <span className="break-screen__my-rank">
-                #{myPlayer.rank} <small>Of {playersRemaining}</small>
+                #{Number.isFinite(myPlayer.rank) ? Math.trunc(myPlayer.rank) : '--'}{' '}
+                <small>Of {playersRemaining}</small>
               </span>
               <span
                 className="break-screen__my-stack"
-                title={myPlayer.stack.toLocaleString('en-US')}
+                title={myPlayerStack !== null ? myPlayerStack.toLocaleString('en-US') : undefined}
               >
-                {formatStack(myPlayer.stack)}{' '}
+                {myPlayerStack !== null ? formatStack(myPlayerStack) : '--'}{' '}
                 <small>
-                  {knownBigBlind ? `${Math.trunc(myPlayer.stack / bigBlind)} BB` : 'N/A'}
+                  {!knownBigBlind
+                    ? 'N/A'
+                    : myPlayerBb !== null
+                      ? `${myPlayerBb.toLocaleString('en-US')} BB`
+                      : '--'}
                 </small>
               </span>
             </div>
@@ -947,9 +997,13 @@ export function TournamentBreakScreen({
                     </span>
                     <span
                       className="break-screen__leader-stack"
-                      title={player.stack.toLocaleString('en-US')}
+                      title={
+                        Number.isFinite(player.stack)
+                          ? Math.trunc(player.stack).toLocaleString('en-US')
+                          : undefined
+                      }
                     >
-                      {formatStack(player.stack)}
+                      {Number.isFinite(player.stack) ? formatStack(Math.trunc(player.stack)) : '--'}
                     </span>
                   </li>
                 ))

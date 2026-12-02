@@ -183,6 +183,7 @@ function bandLabel(band: PayoutBand): string {
 
 /** Percentages print without a trailing ".0" but keep a real decimal. */
 function pct(n: number): string {
+  if (!Number.isFinite(n)) return '0%';
   return `${Number.isInteger(n) ? n : Number(n.toFixed(2))}%`;
 }
 
@@ -683,9 +684,11 @@ export default function RewardsTab({
     parsedPlaces,
     entryCount,
     t.bubble_protection === true,
-    num(t.buy_in_amount),
+    Math.max(0, num(t.buy_in_amount)),
     isSatellite,
-    t.bounty_pool
+    t.bounty_pool,
+    t.total_rake,
+    t.prize_pool_finalized === true
   );
   const bubbleProtectionReserve =
     placeLadderPool === null ? 0 : Math.max(0, effectivePool - placeLadderPool);
@@ -704,7 +707,8 @@ export default function RewardsTab({
   const housePostedNow = currentFunding ? Math.max(0, currentFunding.housePosted ?? 0) : 0;
   const housePostedEarly = !isFinalised && !isComplete && housePostedNow > 0 && overlay > 0;
   const toTheMoney = finalPaidPlace > 0 ? Math.max(0, playersRemaining - finalPaidPlace) : 0;
-  const inTheMoney = finalPaidPlace > 0 && playersRemaining <= finalPaidPlace;
+  const inTheMoney =
+    finalPaidPlace > 0 && playersRemaining > 0 && playersRemaining <= finalPaidPlace;
   const onTheBubble = stoneBubblePlace > 0 && playersRemaining === stoneBubblePlace;
 
   /* ── THE HERO ─────────────────────────────────────────────────────────── */
@@ -756,9 +760,9 @@ export default function RewardsTab({
   const bounty = useMemo(() => {
     if (!isBountyEvent) return null;
 
-    const perKnockout = num(t.bounty_amount);
-    const fundedPool = num(t.bounty_pool);
-    const fundedPaid = num(t.bounty_pool_paid);
+    const perKnockout = Math.max(0, num(t.bounty_amount));
+    const fundedPool = Math.max(0, num(t.bounty_pool));
+    const fundedPaid = Math.max(0, num(t.bounty_pool_paid));
 
     const liveTotal = chipCents(ledger.liveHeads.reduce((s, v) => s + v, 0));
     const claimedTotal = chipCents(ledger.claimedHeads.reduce((s, v) => s + v, 0));
@@ -767,12 +771,13 @@ export default function RewardsTab({
        transaction that pays a bounty, so they win when they exist. The head
        ledger is the fallback for an event whose pool was never funded as a
        lump (bounty_pool = 0), where the heads themselves ARE the pool. */
-    const total = fundedPool > 0 ? fundedPool : claimedTotal + liveTotal;
-    const claimed = fundedPool > 0 ? fundedPaid : claimedTotal;
-    const available = Math.max(0, total - claimed);
+    const total = cents(fundedPool > 0 ? fundedPool : claimedTotal + liveTotal);
+    const claimed = cents(fundedPool > 0 ? fundedPaid : claimedTotal);
+    const available = cents(Math.max(0, total - claimed));
     /* What is LEFT, as a percentage, so the meter empties as heads are pulled.
        It was called `drained`, which is the opposite of what it measures. */
-    const remainingPct = total > 0 ? Math.min(100, Math.max(0, (available / total) * 100)) : 0;
+    const rawPct = total > 0 ? (available / total) * 100 : 0;
+    const remainingPct = Number.isFinite(rawPct) ? Math.min(100, Math.max(0, rawPct)) : 0;
 
     /* A "top rungs" ladder, derived by grouping `current_bounty` values, used
        to be built here. It is gone, and so is the advertised
@@ -819,12 +824,12 @@ export default function RewardsTab({
        `rebuy_cost` (or the buy-in when unset) and sheds the same fee RATIO as
        the buy-in; an add-on costs `addon_cost` (or the buy-in) and sheds no
        fee at all. What is left of each purchase is what reaches the pool. */
-    const buyIn = num(t.buy_in_amount);
-    const fee = num(t.buy_in_fee);
+    const buyIn = Math.max(0, num(t.buy_in_amount));
+    const fee = Math.max(0, num(t.buy_in_fee));
     const feeRatio = buyIn + fee > 0 ? fee / (buyIn + fee) : 0;
     const rebuyGross = num(t.rebuy_cost) > 0 ? num(t.rebuy_cost) : buyIn + fee;
-    const perRebuy = cents(rebuyGross * (1 - feeRatio));
-    const perAddOn = cents(num(t.addon_cost) > 0 ? num(t.addon_cost) : buyIn);
+    const perRebuy = cents(Math.max(0, rebuyGross * (1 - feeRatio)));
+    const perAddOn = cents(Math.max(0, num(t.addon_cost) > 0 ? num(t.addon_cost) : buyIn));
 
     const buyInTotal = cents(buyInCount * buyIn);
     const rebuyTotal = cents(rebuyCount * perRebuy);
@@ -977,6 +982,18 @@ export default function RewardsTab({
               <dt>Overlay</dt>
               <dd>{currentFunding ? chips(overlay) : '-'}</dd>
             </div>
+            {isBountyEvent && (effectivePool > 0 || bountyShare > 0) && (
+              <>
+                <div>
+                  <dt>Place Prize Pool</dt>
+                  <dd>{effectivePool > 0 ? unitMoney(effectivePool) : '--'}</dd>
+                </div>
+                <div>
+                  <dt>{isMystery ? 'Mystery Bounty Pool' : 'Bounty Pool'}</dt>
+                  <dd>{bountyShare > 0 ? unitMoney(bountyShare) : '--'}</dd>
+                </div>
+              </>
+            )}
           </dl>
         </section>
       )}
@@ -1017,6 +1034,31 @@ export default function RewardsTab({
                   : 'Still Growing'}
             </span>
           </div>
+
+          {isBountyEvent && (effectivePool > 0 || bountyShare > 0) && (
+            <>
+              <div className="tl-stat">
+                <span className="tl-stat__label">Place Prize Pool</span>
+                <span className="tl-stat__value">
+                  {effectivePool > 0 ? unitMoney(effectivePool) : '--'}
+                </span>
+                <span className="tl-stat__sub">Paid By Finish Place</span>
+              </div>
+              <div className="tl-stat">
+                <span className="tl-stat__label">
+                  {isMystery ? 'Mystery Bounty Pool' : 'Bounty Pool'}
+                </span>
+                <span className="tl-stat__value">
+                  {bountyShare > 0 ? unitMoney(bountyShare) : '--'}
+                </span>
+                <span className="tl-stat__sub">
+                  {bounty && bounty.available > 0
+                    ? `${unitMoney(bounty.available)} Still Available`
+                    : 'Paid For Knockouts'}
+                </span>
+              </div>
+            </>
+          )}
 
           {hasGuarantee && (
             <div className="tl-stat">
@@ -1100,7 +1142,13 @@ export default function RewardsTab({
             <div className="tl-meter" aria-hidden="true">
               <div
                 className="tl-meter__fill tl-meter__fill--under"
-                style={{ width: `${Math.min(100, ((collectedPool ?? 0) / guarantee) * 100)}%` }}
+                style={{
+                  width: `${
+                    guarantee > 0
+                      ? Math.min(100, Math.max(0, (num(collectedPool) / guarantee) * 100))
+                      : 0
+                  }%`,
+                }}
               />
             </div>
             <p className="rw-gtd__note">
@@ -1175,7 +1223,9 @@ export default function RewardsTab({
                   <span className="rw-mix__part-value">{chips(effectivePool)}</span>
                 </span>
                 <span className="rw-mix__part">
-                  <span className="rw-mix__part-label">Bounty Pool</span>
+                  <span className="rw-mix__part-label">
+                    {isMystery ? 'Mystery Bounty Pool' : 'Bounty Pool'}
+                  </span>
                   <span className="rw-mix__part-value">{chips(bountyShare)}</span>
                 </span>
               </div>
@@ -1218,7 +1268,10 @@ export default function RewardsTab({
             paidDepth === null &&
             entryCount >= paidPlaces && (
               <span className="tl-section-note">
-                {Math.round((paidPlaces / Math.max(1, entryCount)) * 1000) / 10}% Of The Field Paid
+                {entryCount > 0
+                  ? Math.min(100, Math.max(0, Math.round((paidPlaces / entryCount) * 1000) / 10))
+                  : 0}
+                % Of The Field Paid
               </span>
             )}
         </div>

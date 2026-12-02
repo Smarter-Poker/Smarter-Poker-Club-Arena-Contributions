@@ -145,6 +145,12 @@ interface EntryPatch {
    about whether a winner is still in. */
 const isOut = isPlayerOut;
 
+/** Coerce a chip or blind figure into a finite non-negative number. */
+function safePositive(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 //  ONE ROW
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -194,10 +200,13 @@ const RankRow = React.memo(function RankRow({
   awardLabel,
   onPick,
 }: RankRowProps) {
-  const stack = Number(entry.chips) || 0;
-  const bb = bigBlind > 0 ? Math.floor(stack / bigBlind) : null;
-  const fillPct = leaderChips > 0 ? Math.min(100, (stack / leaderChips) * 100) : 0;
-  const markPct = leaderChips > 0 ? Math.min(100, (avgStack / leaderChips) * 100) : 0;
+  const stack = safePositive(entry.chips);
+  const validBB = safePositive(bigBlind);
+  const bb = validBB > 0 ? Math.trunc(stack / validBB) : null;
+  const validLeader = safePositive(leaderChips);
+  const fillPct = validLeader > 0 ? Math.min(100, Math.max(0, (stack / validLeader) * 100)) : 0;
+  const markPct =
+    validLeader > 0 ? Math.min(100, Math.max(0, (safePositive(avgStack) / validLeader) * 100)) : 0;
   const underAverage = avgStack > 0 && stack < avgStack;
 
   // A player with no seat cannot be watched. Say why on the row rather than
@@ -412,8 +421,9 @@ function WatchModal({ entry, tableName, bigBlind, onCancel, onConfirm }: WatchMo
     };
   }, [onCancel]);
 
-  const stack = Number(entry.chips) || 0;
-  const bb = bigBlind > 0 ? Math.floor(stack / bigBlind) : null;
+  const stack = safePositive(entry.chips);
+  const validBB = safePositive(bigBlind);
+  const bb = validBB > 0 ? Math.trunc(stack / validBB) : null;
 
   // Rendered into <body>: the list lives inside an `overflow: auto` panel, and
   // a dialog clipped by its own scroll container is not a dialog.
@@ -659,10 +669,16 @@ function RankingTabForTournament({
                written, so a partial row can NEVER blank a column that the
                props already hold - the exact way this lobby has broken before. */
             const patch: EntryPatch = {};
-            if (typeof row.chips === 'number') patch.chips = row.chips;
+            if (typeof row.chips === 'number' && Number.isFinite(row.chips))
+              patch.chips = row.chips;
             if (typeof row.status === 'string')
               patch.status = row.status as TournamentEntry['status'];
-            if (typeof row.position === 'number') patch.position = row.position;
+            if (
+              typeof row.position === 'number' &&
+              Number.isFinite(row.position) &&
+              row.position > 0
+            )
+              patch.position = row.position;
             if (row.table_id !== undefined) patch.table_id = row.table_id;
             if (Object.keys(patch).length === 0) return;
 
@@ -694,8 +710,14 @@ function RankingTabForTournament({
     (payload: { tournamentId: string; userId: string; position: number }) => {
       if (!tournamentId || payload?.tournamentId !== tournamentId || !payload.userId) return;
       const patch: EntryPatch = { status: 'eliminated' };
-      // A bus payload with no position must not overwrite a real one with NaN.
-      if (Number.isFinite(Number(payload.position))) patch.position = Number(payload.position);
+      // A bus payload with no position (or null -> 0) must not overwrite a real one.
+      if (
+        payload.position != null &&
+        Number.isFinite(Number(payload.position)) &&
+        Number(payload.position) > 0
+      ) {
+        patch.position = Number(payload.position);
+      }
       queuePatch(payload.userId, patch);
     },
     [tournamentId, queuePatch]
@@ -808,32 +830,56 @@ function RankingTabForTournament({
   );
 
   const totalChips = useMemo(
-    () => living.reduce((sum, e) => sum + (Number(e.chips) || 0), 0),
+    () => living.reduce((sum, e) => sum + safePositive(e.chips), 0),
     [living]
   );
   // Whole chips, as DetailOverviewTab, TournamentHUD and TournamentBreakScreen read it.
   const avgStack = living.length > 0 ? Math.trunc(totalChips / living.length) : 0;
-  const leaderChips = living.length > 0 ? Number(living[0].chips) || 0 : 0;
+  const leaderChips = living.length > 0 ? safePositive(living[0].chips) : 0;
 
-  const bigBlind = useMemo(() => {
+  const currentBlinds = useMemo(() => {
     // Preserve the existing table-backed display for legacy rows with neither
     // a playable ladder nor a receipt. The service's default ladder is not a
     // recorded current blind. A present receipt always goes through validation.
     if (
       tournament.blind_level_state == null &&
-      !blindLevels.some((level) => !level.isBreak && level.bigBlind > 0)
+      !blindLevels.some((level) => !level.isBreak && safePositive(level.bigBlind) > 0)
     ) {
-      return tables.find((table) => (table.big_blind || 0) > 0)?.big_blind || 0;
+      const tableBb = safePositive(
+        tables.find((table) => safePositive(table.big_blind) > 0)?.big_blind
+      );
+      return { bigBlind: tableBb, ante: 0 };
     }
     const index = Math.max(0, Number(tournament.current_level) || 0);
     const committed = readCommittedTournamentBlinds(index, tournament.blind_level_state);
-    if (committed) return committed.bigBlind;
+    if (committed) {
+      return { bigBlind: safePositive(committed.bigBlind), ante: safePositive(committed.ante) };
+    }
     const current =
       tournament.blind_level_state == null && Number.isInteger(index) ? blindLevels[index] : null;
     // Zero suppresses BB figures. A stale or missing overflow receipt must
     // never divide stacks by the final advertised level's unrelated amount.
-    return current && !current.isBreak ? current.bigBlind : 0;
+    return current && !current.isBreak
+      ? { bigBlind: safePositive(current.bigBlind), ante: safePositive(current.ante) }
+      : { bigBlind: 0, ante: 0 };
   }, [tournament, blindLevels, tables]);
+  const bigBlind = currentBlinds.bigBlind;
+  const currentAnte = currentBlinds.ante;
+  const isCurrentBba =
+    currentAnte > 0 &&
+    bigBlind > 0 &&
+    (Boolean(tournament.big_blind_ante) || currentAnte === bigBlind);
+
+  const openingPlayable = useMemo(
+    () => blindLevels.find((level) => !level.isBreak && safePositive(level.bigBlind) > 0) ?? null,
+    [blindLevels]
+  );
+  const startingChips = Math.trunc(safePositive(tournament.starting_chips));
+  const startingDepthBB =
+    openingPlayable && startingChips > 0
+      ? Math.trunc(startingChips / openingPlayable.bigBlind)
+      : null;
+  const avgStackBB = bigBlind > 0 && avgStack > 0 ? Math.trunc(avgStack / bigBlind) : null;
 
   const tableNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -968,8 +1014,8 @@ function RankingTabForTournament({
   const finishedPaid =
     finished.paid > 0 ? finished.paid : (resolvePayoutStructure(tournament) ?? []).length;
 
-  const heroStack = hero ? Number(hero.chips) || 0 : 0;
-  const heroBB = hero && bigBlind > 0 ? Math.floor(heroStack / bigBlind) : null;
+  const heroStack = hero ? safePositive(hero.chips) : 0;
+  const heroBB = hero && bigBlind > 0 ? Math.trunc(heroStack / bigBlind) : null;
   const heroOut = hero ? isOut(hero) : false;
   const heroQualified = hero ? isRecordedSatelliteQualifier(tournament, hero) : false;
   const heroAboveAvg = heroStack >= avgStack;
@@ -1026,7 +1072,13 @@ function RankingTabForTournament({
               {isRegistering && !totalChips ? '-' : stackChips(avgStack)}
             </span>
             <span className="tl-stat__sub">
-              {bigBlind > 0 ? `${chips(Math.floor(avgStack / bigBlind))} BB` : 'Chips'}
+              {isRegistering && !totalChips
+                ? startingDepthBB !== null
+                  ? `${chips(startingDepthBB)} BB Start`
+                  : '--'
+                : avgStackBB !== null
+                  ? `${chips(avgStackBB)} BB`
+                  : '--'}
             </span>
           </div>
           <div className="tl-stat">
@@ -1145,9 +1197,21 @@ function RankingTabForTournament({
       )}
 
       <div className="tl-section-head rk-head">
-        <h3>Ranking</h3>
+        <h3>
+          Ranking
+          {isCurrentBba && (
+            <span className="tl-badge" title="Big Blind Ante">
+              {' '}
+              BBA
+            </span>
+          )}
+        </h3>
         <span className="tl-section-note">
-          {filterActive ? 'Your Players, In Field Order' : 'Marker Shows The Average Stack'}
+          {filterActive
+            ? 'Your Players, In Field Order'
+            : isRegistering && startingDepthBB !== null
+              ? `Starting Depth ${chips(startingDepthBB)} BB`
+              : 'Marker Shows The Average Stack'}
         </span>
       </div>
 

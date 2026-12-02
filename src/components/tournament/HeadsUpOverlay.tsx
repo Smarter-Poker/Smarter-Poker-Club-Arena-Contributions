@@ -31,17 +31,34 @@ export const HeadsUpOverlay: React.FC<HeadsUpOverlayProps> = ({
   const stopAudio = React.useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
+    stopAudio.current?.();
+    stopAudio.current = undefined;
+    timerRefs.current.forEach(clearTimeout);
+    timerRefs.current = [];
+    setIsVisible(false);
+    setPlayer1(null);
+    setPlayer2(null);
+    setPhase('enter');
     return () => {
       stopAudio.current?.();
+      stopAudio.current = undefined;
       timerRefs.current.forEach(clearTimeout);
+      timerRefs.current = [];
     };
-  }, []);
+  }, [tournamentId]);
 
   // Listen for HEADS_UP_SWITCH event
   useMasterBusSubscription('HEADS_UP_SWITCH', (payload) => {
-    if (payload.tournamentId !== tournamentId || seen.current === tournamentId) return;
+    if (
+      payload.tournamentId !== tournamentId ||
+      seen.current === tournamentId ||
+      !payload.player1 ||
+      !payload.player2
+    )
+      return;
     seen.current = tournamentId;
 
+    stopAudio.current?.();
     stopAudio.current = soundService.playTournamentHeadsUp();
     setPlayer1(payload.player1);
     setPlayer2(payload.player2);
@@ -58,6 +75,7 @@ export const HeadsUpOverlay: React.FC<HeadsUpOverlayProps> = ({
     timerRefs.current.push(
       setTimeout(() => {
         stopAudio.current?.();
+        stopAudio.current = undefined;
         setIsVisible(false);
       }, 8000)
     );
@@ -65,6 +83,7 @@ export const HeadsUpOverlay: React.FC<HeadsUpOverlayProps> = ({
 
   const handleDismiss = useCallback(() => {
     stopAudio.current?.();
+    stopAudio.current = undefined;
     timerRefs.current.forEach(clearTimeout);
     timerRefs.current = [];
     setPhase('exit');
@@ -85,12 +104,19 @@ export const HeadsUpOverlay: React.FC<HeadsUpOverlayProps> = ({
     <section className={`hu-overlay hu-overlay--${phase}`} aria-label="Heads Up Announcement">
       <div className="hu-stage">
         <div className="hu-stage__scenery" aria-hidden="true" />
-        <button className="hu-stage__dismiss" type="button" onClick={handleDismiss}>
+        <button
+          className="hu-stage__dismiss"
+          type="button"
+          onClick={handleDismiss}
+          aria-label="Return To Table"
+        >
           Return To Table
         </button>
         <header className="hu-stage__heading">
           <p>{tournamentName}</p>
-          <h2>Heads Up</h2>
+          <h2 aria-live="polite" aria-atomic="true">
+            Heads Up
+          </h2>
         </header>
         <div className="hu-stage__match">
           {[player1, player2].map((player, index) => (
@@ -109,7 +135,13 @@ export const HeadsUpOverlay: React.FC<HeadsUpOverlayProps> = ({
               />
               <div className="hu-contender__plate">
                 <strong>{player.username}</strong>
-                <span>{compactChips(player.chips)}</span>
+                <span>
+                  {typeof player.chips === 'number' &&
+                  Number.isFinite(player.chips) &&
+                  player.chips >= 0
+                    ? compactChips(Math.trunc(player.chips))
+                    : '--'}
+                </span>
               </div>
             </div>
           ))}

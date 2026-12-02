@@ -203,6 +203,10 @@ function ClubLogo({ club }: { club: ClubRow | null }) {
   const [broken, setBroken] = useState(false);
   const url = club?.logo_url;
 
+  useEffect(() => {
+    setBroken(false);
+  }, [url]);
+
   if (!url || broken) {
     return (
       <span className="tl-avatar un-logo" aria-hidden="true">
@@ -224,6 +228,10 @@ function ClubLogo({ club }: { club: ClubRow | null }) {
 
 function PlayerAvatar({ entry }: { entry: TournamentEntry }) {
   const [broken, setBroken] = useState(false);
+
+  useEffect(() => {
+    setBroken(false);
+  }, [entry.avatar_url]);
 
   if (!entry.avatar_url || broken) {
     return (
@@ -255,11 +263,13 @@ function statusOf(entry: TournamentEntry): { text: string; badge: string } {
         text: entry.position ? `Finished ${ordinal(entry.position)}` : 'Eliminated',
         badge: 'tl-badge--mute',
       };
-    case 'playing':
+    case 'playing': {
+      const stack = Number(entry.chips);
       return {
-        text: entry.chips ? `${chips(entry.chips)} Chips` : 'Playing',
+        text: Number.isFinite(stack) && stack > 0 ? `${chips(stack)} Chips` : 'Playing',
         badge: 'tl-badge--good',
       };
+    }
     default:
       return { text: 'Registered', badge: '' };
   }
@@ -355,9 +365,11 @@ const ClubCard = React.memo(function ClubCard({
                   <span className={`tl-badge ${state.badge}`}>
                     {player.status === 'playing'
                       ? 'In'
-                      : player.status === 'winner'
-                        ? 'Won'
-                        : 'Out'}
+                      : player.status === 'registered'
+                        ? 'Registered'
+                        : player.status === 'winner'
+                          ? 'Won'
+                          : 'Out'}
                   </span>
                 </div>
               </li>
@@ -510,6 +522,7 @@ function EventUnionsTab({ tournament, entries, currentUserId }: TournamentTabPro
     ): Promise<T[]> {
       const out: T[] = [];
       for (let i = 0; i < ids.length; i += ID_CHUNK) {
+        if (cancelled || controller.signal.aborted) return out;
         const { data: rows, error } = await run(ids.slice(i, i + ID_CHUNK));
         if (error) throw error;
         if (rows) out.push(...rows);
@@ -535,6 +548,7 @@ function EventUnionsTab({ tournament, entries, currentUserId }: TournamentTabPro
       const MAX_PAGES = 60; // 60k entrants is far past any real field.
       const out: T[] = [];
       for (let i = 0; i < MAX_PAGES; i++) {
+        if (cancelled || controller.signal.aborted) return out;
         const { data: rows, error } = await run(i * PAGE, (i + 1) * PAGE - 1);
         if (error) throw error;
         const got = rows || [];

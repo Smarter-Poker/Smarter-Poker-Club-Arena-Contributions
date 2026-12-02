@@ -71,12 +71,45 @@ GQL_QUERY='query($owner: String!, $repo: String!, $branch: String!) {
   }
 }'
 
-GQL_RESP="$(GH_PAGER=cat gh api graphql \
+GQL_RAW="$(GH_PAGER=cat gh api graphql \
   -f "query=$GQL_QUERY" \
   -f "owner=$OWNER" \
   -f "repo=$REPO" \
   -f "branch=$BRANCH" \
-  2>/dev/null || true)"
+  2>&1 || true)"
+if [[ "$GQL_RAW" == "{"* ]]; then
+  GQL_RESP="$GQL_RAW"
+else
+  GQL_RESP=""
+fi
+
+# On macOS behind an HTTPS proxy that supplies its CA via NODE_EXTRA_CA_CERTS /
+# SSL_CERT_FILE, Go's darwin crypto/x509 ignores SSL_CERT_FILE and fails with
+# "x509: ... certificate is not trusted". When that exact TLS failure occurs
+# under an active proxy CA, query the exact same GitHub GraphQL endpoint via
+# Node fetch (which verifies TLS against NODE_EXTRA_CA_CERTS through the proxy),
+# authenticated solely from the GitHub CLI credential store via env.
+if [[ -z "$GQL_RESP" ]] && [[ -n "${HTTPS_PROXY:-}${https_proxy:-}" ]] && [[ -n "${NODE_EXTRA_CA_CERTS:-}" ]] && [[ "$GQL_RAW" == *"x509:"*"certificate is not trusted"* ]]; then
+  GQL_RESP="$(GH_PAGER=cat gh auth token 2>/dev/null | node --input-type=module -e '
+import { readFileSync } from "node:fs";
+const token = readFileSync(0, "utf8").trim();
+if (!token) process.exit(0);
+const [owner, repo, branch, query] = process.argv.slice(1);
+try {
+  const res = await fetch("https://api.github.com/graphql", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      Accept: "application/vnd.github+json",
+      "User-Agent": "smarter-poker-guard-merged-branch"
+    },
+    body: JSON.stringify({ query, variables: { owner, repo, branch } })
+  });
+  if (res.ok) process.stdout.write(await res.text());
+} catch {}
+' "$OWNER" "$REPO" "$BRANCH" "$GQL_QUERY" 2>/dev/null || true)"
+fi
 
 VERDICT=""
 if [[ -n "$GQL_RESP" ]]; then
