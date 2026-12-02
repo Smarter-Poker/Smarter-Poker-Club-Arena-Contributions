@@ -1,0 +1,3 @@
+# tests/financial-alerts-late-resolution-is-proved-by-verified-rows.law.test.ts
+
+Pins migration 20261202065752 (incident 24cc0da7, 2026-12-02): `smarter_private.reliability_proved_source_resolution(uuid)` admits `financial-alerts` incidents that aged into `stale_unverified` only when a same-episode `financial-alerts-updates` resolved observation arrived and every episode member maps to a `public.financial_alerts` row with `resolved = true`, `resolved_at >= last_firing_at`, and verified or re-measured resolution text; already-received proved stale resolutions transition strictly through `smarter_private.reliability_transition`.
