@@ -369,7 +369,7 @@ jobs:
   # prerequisite to masquerade as successful verification of affected source.
   typecheck:
     name: TypeScript Check
-    needs: [typecheck_compile, changes, fixture_native]
+    needs: [typecheck_compile, typecheck_runtime_probes, changes, fixture_native]
     if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -388,6 +388,7 @@ jobs:
         env:
           CI_EVENT_NAME: ${{ github.event_name }}
           COMPILE_RESULT: ${{ needs.typecheck_compile.result }}
+          RUNTIME_PROBES_RESULT: ${{ needs.typecheck_runtime_probes.result }}
           DIFF_RESULT: ${{ needs.changes.result }}
           FIXTURE_CHANGED: ${{ needs.changes.outputs.fixture }}
           NATIVE_RESULT: ${{ needs.fixture_native.result }}
@@ -567,15 +568,6 @@ jobs:
         id: timer
         run: echo "start=$(date +%s)" >> $GITHUB_OUTPUT
 
-      # Exact policy prose or a positive unchanged-simulation-input proof can
-      # omit this SQL fixture. CSS/raster-only edits still run their full visual
-      # and asset checks. Financial/executable/shared inputs still run replay.
-      # Keep all compiler, invariant and source-contract checks.
-      # Unavailable classification always executes the existing replay.
-      - name: Chip journal transactions survive failures and replays
-        if: steps.compile_scope.outputs.instructions_only != 'true' && steps.compile_scope.outputs.isolated_simulations_unchanged != 'true'
-        run: bash scripts/ci/probes/chip-journal-atomicity/run-isolated.sh
-
       - name: TypeScript Check
         run: |
           npx tsc --noEmit
@@ -591,6 +583,14 @@ jobs:
       # above Node's default 2 GB heap on the runner (it aborted with "heap
       # out of memory" on #12123); measured locally it finishes at 4 GB, so
       # the step gives it 6 GB of the runner's 16.
+      - name: Restore server node_modules for engine promise lint
+        id: nm-server-cache
+        if: steps.compile_scope.outputs.instructions_only != 'true'
+        uses: actions/cache@v4
+        with:
+          path: server/node_modules
+          key: nm-server-lite-${{ runner.os }}-node20-${{ hashFiles('server/package-lock.json') }}
+
       - name: Engine promises are never dropped by accident
         if: steps.compile_scope.outputs.instructions_only != 'true'
         env:
@@ -601,7 +601,9 @@ jobs:
             echo "No engine source changed; nothing to lint."
             exit 0
           fi
-          npm ci --prefix server --ignore-scripts --no-audit --no-fund
+          if [ "${{ steps.nm-server-cache.outputs.cache-hit }}" != "true" ]; then
+            npm ci --prefix server --ignore-scripts --no-audit --no-fund
+          fi
           npm run -s lint:engine-promises
 
       # BLOCKING (2026-08-15 incident): the server ships as ESM, so a CommonJS
@@ -808,9 +810,6 @@ jobs:
           echo "All $TOTAL invariant guards passed." >> "$GITHUB_STEP_SUMMARY"
       - name: Evaluate real SLO alert durations, thresholds and recovery
         run: bash scripts/ci/test-slo-stall-duration.sh
-      - name: Evaluate fleet throughput against live dealing capacity
-        if: steps.compile_scope.outputs.isolated_simulations_unchanged != 'true'
-        run: bash scripts/ci/test-fleet-throughput.sh
       - name: Report Typecheck Time
         if: always()
         run: |
@@ -1327,6 +1326,72 @@ jobs:
   # This job is deliberately cheap (about 15s of tests) so there is never a
   # reason to skip it. It MUST stay blocking.
   # ═══════════════════════════════════════════════════════════════════════════
+  # Parallel runtime probes split from typecheck_compile (2026-12-02, Wave G).
+  # Chip journal (6.2-8.7m) and Fleet throughput (4.3-6.7m) ran serially inside
+  # typecheck_compile, turning TypeScript Check into a 23.8m PR critical path.
+  # Running them in a parallel sibling job wired into the required `typecheck`
+  # aggregator preserves every check, condition, and fail-closed verdict while
+  # cutting TypeScript Check wall-clock time by 10-15 minutes.
+  typecheck_runtime_probes:
+    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    name: TypeScript runtime probes (Chip journal + Fleet throughput)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CA_GATE_BASE: ${{ github.event.merge_group.base_sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Bind the merge group base for the diff gates
+        if: github.event_name == 'merge_group'
+        run: |
+          [[ "$CA_GATE_BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::merge group base is not a commit SHA"; exit 1; }
+          [ "$CA_GATE_BASE" != "$(git rev-parse HEAD)" ] || { echo "::error::merge group base equals its head"; exit 1; }
+          git merge-base --is-ancestor "$CA_GATE_BASE" HEAD || { echo "::error::merge group base is not an ancestor of the checkout"; exit 1; }
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Restore node_modules
+        id: nm-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: nm-lite-${{ runner.os }}-node20-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Dependencies
+        if: steps.nm-cache.outputs.cache-hit != 'true'
+        run: npm ci --ignore-scripts
+
+      - name: Classify the actual checked compiler tree
+        id: compile_scope
+        env:
+          CI_BASE_SHA: ${{ (github.event.pull_request.base.sha || github.event.merge_group.base_sha) }}
+          CI_HEAD_SHA: ${{ github.sha }}
+        run: |
+          node scripts/ci/classify-ci-changes.mjs
+          node scripts/ci/ui-test-selection.mjs scope
+
+      # Exact policy prose or a positive unchanged-simulation-input proof can
+      # omit this SQL fixture. CSS/raster-only edits still run their full visual
+      # and asset checks. Financial/executable/shared inputs still run replay.
+      # Keep all compiler, invariant and source-contract checks.
+      # Unavailable classification always executes the existing replay.
+      - name: Chip journal transactions survive failures and replays
+        if: steps.compile_scope.outputs.instructions_only != 'true' && steps.compile_scope.outputs.isolated_simulations_unchanged != 'true'
+        run: bash scripts/ci/probes/chip-journal-atomicity/run-isolated.sh
+
+      - name: Evaluate fleet throughput against live dealing capacity
+        if: steps.compile_scope.outputs.isolated_simulations_unchanged != 'true'
+        run: bash scripts/ci/test-fleet-throughput.sh
+
   # ===========================================================================
   # CLIENT UNIT TESTS - added 2026-08-20.
   #
@@ -1510,7 +1575,7 @@ jobs:
         needs.changes.outputs.head_current != 'false' &&
         (needs.changes.result != 'success' ||
          needs.changes.outputs.server == 'true')))
-    name: Accounting transactions (PostgreSQL 17) shard ${{ matrix.shard }}/7
+    name: Accounting transactions (PostgreSQL 17) shard ${{ matrix.shard }}/9
     # Standard GitHub-hosted runners are free for this public repository.
     # Preserve the complete qualification matrix and fail-closed required verdict.
     # Shard 2 builds pinned pg_net against the proven compatible system headers.
@@ -1614,12 +1679,20 @@ jobs:
     # header compilers on [1,3,4], isolationtester on [3,4], and Lightning whole
     # on shard 3. Simulated 5-run averages: 1247/1250/1243/1240/1105/1247s on
     # shards 1..6 and 677s (phase4=false) / 1217s (phase4=true) on shard 7.
+    # Wave G expansion (2026-12-02, 5-run baseline: 46817818135, 46813944986,
+    # 46812426720, 46809596219, 46807669012): expanded from 7 to 9 shards and
+    # cached root node_modules (nm-lite Node 22) to slash PR critical path from
+    # 22.3-23.8m to ~14-15m. Isolated Weekly recompute (692s avg / 848s max) on
+    # shard 5, Full weekly accounting (577s avg / 711s max) with light companions
+    # on shard 6, Scoped launch reset (533s) on shard 1, kept pg_net on shard 2
+    # (ubuntu-24.04), headers on [1,3,4], isolationtester on [3,4], Lightning
+    # whole on shard 3, and Certified V31 (~540s) budgeted on shard 7.
     # tests/ci-tells-the-truth-faster.law.test.ts pins the split:
     # every suite step belongs to exactly one shard.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     permissions:
       contents: read
       actions: read
@@ -1635,11 +1708,18 @@ jobs:
       - name: Install server test dependencies
         working-directory: server
         run: npm ci
+      - name: Restore root node_modules
+        id: nm-root-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: nm-lite-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+      # Every accounting shard installs the root lockfile itself, so no
+      # suite can depend on another suite's install having run earlier on
+      # its shard. Run 42344546975 proved On-time starts silently resolved
+      # typescript through the scoped launch reset's own npm ci.
       - name: Install root test dependencies
-        # Every accounting shard installs the root lockfile itself, so no
-        # suite can depend on another suite's install having run earlier on
-        # its shard. Run 42344546975 proved On-time starts silently resolved
-        # typescript through the scoped launch reset's own npm ci.
+        if: steps.nm-root-cache.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts
       - name: Install PostgreSQL 17 tools without a default database service
         env:
@@ -1705,11 +1785,12 @@ jobs:
                 fi
               fi
               ;;
-            5|6|7)
-              # Isolated weekly recompute, full weekly activation and V31 use
-              # the common PG17 tools; no native compiler or fixture builder.
-              # The shared install/readiness check below retains pg_cron,
-              # including the full weekly activation fixture on shard 6.
+            5|6|7|8|9)
+              # Isolated weekly recompute, full weekly activation, V31 and
+              # shards 8-9 use the common PG17 tools; no native compiler or
+              # fixture builder. The shared install/readiness check below
+              # retains pg_cron, including the full weekly activation fixture
+              # on shard 6.
               ;;
             *) echo 'Unknown accounting shard' >&2; exit 1 ;;
           esac
@@ -1917,13 +1998,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Satellite awards retain reusable same-value ticket backing
-        if: matrix.shard == 4
+        if: matrix.shard == 9
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/ci/test-satellite-value-awards.py --pg-bin /usr/lib/postgresql/17/bin --evidence "${{ runner.temp }}/satellite-value-awards-${{ github.run_id }}-${{ github.run_attempt }}"
       - name: Retain reusable satellite ticket financial proof
-        if: always() && matrix.shard == 4
+        if: always() && matrix.shard == 9
         uses: actions/upload-artifact@v4
         with:
           name: satellite-value-awards-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1995,11 +2076,11 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/ci/test-owner-alert-finding.py
       - name: Native Leaderboard Metadata Batching Retains Exact Export And Restore
-        if: matrix.shard == 2
+        if: matrix.shard == 9
         timeout-minutes: 8
         run: bash scripts/verification-harness/leaderboard-native-function-batch-build.sh "${{ runner.temp }}"
       - name: Isolated leaderboard restore retains custom extension-table triggers
-        if: matrix.shard == 2
+        if: matrix.shard == 9
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           TMPDIR: ${{ runner.temp }}
@@ -2211,7 +2292,7 @@ jobs:
         run: python3 scripts/ci/test-horse-hand-review-atomic.py
 
       - name: Horse daily counts share the original accepted-hand receipt
-        if: matrix.shard == 3
+        if: matrix.shard == 8
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/ci/test-horse-daily-counts.py
@@ -2235,11 +2316,11 @@ jobs:
         run: python3 -B scripts/ci/test-horse-multiway-river-nodes.py
 
       - name: Reserved certification identities retain immutable ledger actors
-        if: matrix.shard == 4
+        if: matrix.shard == 9
         run: python3 scripts/ci/test-certification-retirement-postgres.py
 
       - name: Backed payout discovery preserves every conservation term
-        if: matrix.shard == 2
+        if: matrix.shard == 9
         run: python3 scripts/ci/test-backed-payout-scan-postgres.py
 
       - name: Reserved cleanup finds immutable cash sources without a trailing-key scan
@@ -2247,7 +2328,7 @@ jobs:
         run: python3 scripts/ci/test-certification-player-index-postgres.py
 
       - name: Adaptive membership batch ranges use their exact covering index
-        if: matrix.shard == 4
+        if: matrix.shard == 9
         run: >-
           python3 -B scripts/ci/test-adaptive-membership-batch-index.py
           --scratch "$RUNNER_TEMP"
@@ -2270,7 +2351,7 @@ jobs:
         run: python3 -B scripts/ci/test-player-period-fees.py
 
       - name: Satellite conservation keeps exact results through an online source index
-        if: matrix.shard == 4
+        if: matrix.shard == 9
         run: python3 scripts/ci/test-satellite-audit-index-postgres.py
 
       - name: Satellite pool-transfer reads keep exact financial results
@@ -2286,7 +2367,7 @@ jobs:
         run: python3 scripts/ci/test-bbj-audit-reads.py
 
       - name: BBJ cumulative and recent reads preserve all financial outcomes
-        if: matrix.shard == 1
+        if: matrix.shard == 8
         run: python3 scripts/ci/test-bbj-cumulative-reads.py
 
       - name: Chip store coverage preserves results with one ledger read
@@ -2302,14 +2383,14 @@ jobs:
         run: python3 scripts/ci/test-stranded-player-read-postgres.py
       - name: Interrupted contract index recovery preserves source and concurrent writers
         id: contract_index_recovery
-        if: matrix.shard == 1
+        if: matrix.shard == 8
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: |
           node --test scripts/ci/contract-index-recovery.test.mjs
           python3 -B scripts/ci/test-contract-index-recovery-postgres.py --root "$GITHUB_WORKSPACE" --scratch-parent "$RUNNER_TEMP" --output "$GITHUB_WORKSPACE/artifacts/contract-index-recovery"
       - name: Retain original contract index recovery proof
-        if: always() && matrix.shard == 1 && steps.contract_index_recovery.outcome != 'skipped'
+        if: always() && matrix.shard == 8 && steps.contract_index_recovery.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: contract-index-recovery-${{ github.run_id }}-${{ github.run_attempt }}
@@ -2339,7 +2420,7 @@ jobs:
           retention-days: 3
 
       - name: Settlement conservation preserves full results through a narrow online index
-        if: matrix.shard == 4
+        if: matrix.shard == 9
         run: python3 scripts/ci/test-settlement-conservation-index-postgres.py
 
       - name: The rakeback settler reads only what every writer has committed
@@ -2349,7 +2430,7 @@ jobs:
         run: python3 scripts/ci/test-rakeback-settler-read-horizon-postgres.py
 
       - name: On-time starts prepare a full certified thaw without early entry or chip movement
-        if: matrix.shard == 1
+        if: matrix.shard == 8
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 -B scripts/ci/test-on-time-maintenance-thaw.py
@@ -2599,7 +2680,7 @@ jobs:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: bash scripts/dev/test-credit-invoice-generation.sh
       - name: Accounting and Diamond entries commit exact invoices and private delivery receipts
-        if: matrix.shard == 1
+        if: matrix.shard == 8
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           TMPDIR: /tmp
@@ -2627,22 +2708,22 @@ jobs:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: bash scripts/dev/test-credit-invoice-payment.sh
       - name: Agent statements isolate clubs and use posted evidence
-        if: matrix.shard == 6
+        if: matrix.shard == 9
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: bash scripts/dev/test-agent-accounting-statements.sh
       - name: Deleted cashier accounts conserve their bank returns
-        if: matrix.shard == 6
+        if: matrix.shard == 9
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/ci/test-cashier-deleted-accounts.py --output artifacts/cashier-deleted-accounts
       - name: Cashier withdrawn authority retains original operation receipts
-        if: matrix.shard == 6
+        if: matrix.shard == 7
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/ci/test-cashier-authority-exact-intent-postgres.py --output artifacts/cashier-authority-recovery
       - name: Cashier statements follow the trade ledger scope and export what is on screen
-        if: matrix.shard == 6
+        if: matrix.shard == 9
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: bash scripts/dev/test-cashier-statements.sh
@@ -2999,12 +3080,12 @@ jobs:
           retention-days: 7
       - name: Adaptive raw horse facts become exact sufficient statistics after qualified retention
         id: horse_adaptive_statistics_retention
-        if: matrix.shard == 5
+        if: matrix.shard == 9
         env:
           POKER_AUDIT_PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/verification-harness/horse-adaptive-statistics-retention.py --pg-bin "$POKER_AUDIT_PG_BIN" --evidence artifacts/horse-adaptive-statistics-retention
       - name: Retain adaptive raw retirement and consumer proof
-        if: always() && matrix.shard == 5 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.horse_adaptive_statistics_retention.outcome)
+        if: always() && matrix.shard == 9 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.horse_adaptive_statistics_retention.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: horse-adaptive-statistics-retention-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3327,14 +3408,14 @@ jobs:
 
       - name: Midway weekly promo pays each eligible club wallet once
         id: midway_weekly_promo
-        if: matrix.shard == 5
+        if: matrix.shard == 9
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: |
           set -euo pipefail
           python3 -B scripts/qualification/midway-weekly-promo/run-native.py --output "$RUNNER_TEMP/midway-weekly-promo"
       - name: Retain Midway weekly promo native proof
-        if: always() && matrix.shard == 5 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.midway_weekly_promo.outcome)
+        if: always() && matrix.shard == 9 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.midway_weekly_promo.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: midway-weekly-promo-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3593,13 +3674,13 @@ jobs:
           if-no-files-found: error
 
       - name: Roster tournament fees read only their charged window
-        if: matrix.shard == 4
+        if: matrix.shard == 9
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 -B scripts/ci/test-roster-tournament-fee-window.py --pg-bin "$PG_BIN" --scratch "$RUNNER_TEMP" --output artifacts/roster-fee-window/native.json
 
       - name: Retain roster fee window index qualification
-        if: always() && matrix.shard == 4
+        if: always() && matrix.shard == 9
         uses: actions/upload-artifact@v4
         with:
           name: roster-fee-window-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3678,13 +3759,13 @@ jobs:
 
       - name: Spin expiry lock order and committed refund contracts
         id: spin_expiry_postgres
-        if: matrix.shard == 5
+        if: matrix.shard == 8
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/ci/test-spin-expiry-postgres.py
 
       - name: Retain Spin expiry PostgreSQL evidence
-        if: always() && matrix.shard == 5 && steps.spin_expiry_postgres.outcome != 'skipped'
+        if: always() && matrix.shard == 8 && steps.spin_expiry_postgres.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: spin-expiry-postgres-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3766,13 +3847,13 @@ jobs:
           retention-days: 7
 
       - name: Certification cleanup reserves a turn without blocking players
-        if: matrix.shard == 3
+        if: matrix.shard == 8
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 -B scripts/ci/test-certification-retention-admission.py
 
       - name: Retain certification admission concurrency evidence
-        if: always() && matrix.shard == 3
+        if: always() && matrix.shard == 8
         uses: actions/upload-artifact@v4
         with:
           name: certification-retention-admission-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3920,7 +4001,7 @@ jobs:
 
       - name: Commission and tournament writers preserve measured lock order
         id: chip_deadlocks
-        if: matrix.shard == 7
+        if: matrix.shard == 9
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: |
@@ -3930,7 +4011,7 @@ jobs:
             --out "$RUNNER_TEMP/chip_deadlocks/result.json" \
             > "$RUNNER_TEMP/chip_deadlocks/run.log" 2>&1
       - name: Retain Commission and tournament writers preserve measured lock order
-        if: always() && matrix.shard == 7 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.chip_deadlocks.outcome)
+        if: always() && matrix.shard == 9 && contains(fromJSON('["success", "failure", "cancelled"]'), steps.chip_deadlocks.outcome)
         uses: actions/upload-artifact@v4
         with:
           name: chip_deadlocks-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3971,7 +4052,7 @@ jobs:
         run: python3 -B scripts/ci/test-stall-progress-proof.py
 
       - name: The Horse option switch writes on only with its authority, and keeps off and clear
-        if: matrix.shard == 7
+        if: matrix.shard == 8
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           TMPDIR: ${{ runner.temp }}
@@ -4068,20 +4149,19 @@ jobs:
         if: steps.nm-cache.outputs.cache-hit != 'true'
         run: npm ci
 
-      # server/ is a separate package with its own tsconfig; the root typecheck
-      # job never compiles it, so a type error here used to ship to production.
-      # Same program as the opponent-memory typecheck, which ran out of Node's
-      # default heap on 2026-11-27; this one gets the same 6 GB before it does too.
-      # Shard rebalancing (2026-11-28): deterministic single-run server gates
-      # (tsc, build, Postgres cash/lightning proofs, targeted freeze suite, V31
-      # controller tests, and RetainedHistoricalCheckpointQualification) run once
-      # on shard 2 (lightest Vitest shard ~9.7m vs shard 1 ~22.7m, matching
-      # engine-release-prequalification.yml O37), shaving ~7.5-12m off PR critical path.
-      - name: TypeScript Check (server)
+      # THE PULL REQUEST BUILDS WHAT SHIPS (2026-11-27, release custody). The
+      # engine release prequalification ("Compile and test the exact server
+      # tree") runs `npm run build` (the hist215 native step plus an emitting
+      # tsc on server/tsconfig.json) after merge. 2026-12-02 (Wave G): dropped
+      # the duplicate `npx tsc --noEmit` (84s) on Shard 2 because `npm run build`
+      # already compiles the exact same `server/tsconfig.json` program with the
+      # same 6 GB heap. tests/the-pull-request-builds-what-ships.law.test.ts
+      # keeps every prequalification command here.
+      - name: Build the exact server tree (as engine prequalification does)
         if: matrix.shard == 2
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-        run: npx tsc --noEmit
+        run: npm run build
 
       # server/scripts/*.ts are operator CLIs outside tsconfig.json's rootDir,
       # so until 2026-10-31 nothing compiled them (the Hold'em live measure CLI
@@ -4090,21 +4170,6 @@ jobs:
       - name: TypeScript Check (server scripts)
         if: matrix.shard == 2
         run: npx tsc -p tsconfig.scripts.json --noEmit
-
-      # THE PULL REQUEST BUILDS WHAT SHIPS (2026-11-27, release custody). The
-      # engine release prequalification ("Compile and test the exact server
-      # tree") runs `npm run build` (the hist215 native step plus an emitting
-      # tsc) after merge; this job only ran `tsc --noEmit`. On 2026-11-27 four
-      # merged commits passed this check and then failed prequalification
-      # with "heap out of memory" in `npm run build`, and the 07:00 Chicago
-      # cycle kept serving. The build is deterministic, so one shard runs it.
-      # tests/the-pull-request-builds-what-ships.law.test.ts keeps every
-      # prequalification command here.
-      - name: Build the exact server tree (as engine prequalification does)
-        if: matrix.shard == 2
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: npm run build
 
       # Exercise the cash policy on the runner's installed PostgreSQL as well
       # as native PG17; the driver discovers the bundled major without a new

@@ -147,7 +147,7 @@ describe('scheduled horse timing stays in required native accounting', () => {
     readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
   it('keeps Accounting3 → daily counts → purchase budget → timing checked and bounded', () => {
     expect(source('.github/workflows/ci.yml')).toMatch(
-      /- name: Horse daily counts share the original accepted-hand receipt\s+if: matrix\.shard == 3\s+env:\s+PG_BIN: \/usr\/lib\/postgresql\/17\/bin\s+run: python3 scripts\/ci\/test-horse-daily-counts\.py/
+      /- name: Horse daily counts share the original accepted-hand receipt\s+if: matrix\.shard == 8\s+env:\s+PG_BIN: \/usr\/lib\/postgresql\/17\/bin\s+run: python3 scripts\/ci\/test-horse-daily-counts\.py/
     );
     expect(source('scripts/ci/test-horse-daily-counts.py')).toContain(
       "subprocess.run([sys.executable, '-B', str(ROOT/'scripts/ci/test-horse-future-purchase-budget.py')], cwd=ROOT, env={**ENV, 'PG_BIN':str(PG), 'TMPDIR':str(BASE)}, check=True, timeout=120)"

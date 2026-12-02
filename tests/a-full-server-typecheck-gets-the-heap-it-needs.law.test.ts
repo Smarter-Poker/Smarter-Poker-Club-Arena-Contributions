@@ -30,6 +30,10 @@
  * `NODE_OPTIONS` replaces `job.env`/`workflow.env` completely rather than merging), added composite action
  * scanning under `.github/actions/**`, subshell/chained `cd server` tracking, and all `npm` server build
  * forms (`npm run --prefix server build`, `npm -C server run build`, `npm run build -- ...`).
+ *
+ * 2026-12-02 (Wave G): closed inline shell `NODE_OPTIONS=""` / `unset NODE_OPTIONS` / `export NODE_OPTIONS=`
+ * overrides inside `step.run`, matched `npm exec tsc` / `timeout <n> npx tsc` / `node .../tsc` / `env ... tsc`,
+ * and handled server tsconfigs omitting `include` (TypeScript defaults to `**\/\*`) or `extends` without `./`.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, posix, relative } from 'node:path';
@@ -45,9 +49,27 @@ const SERVER_BUILD_WITH_DIR =
   /^npm\s+(?:(?:--prefix|-C)(?:[\s=])(['"]?)server\1\s+run\s+build|run\s+(?:--prefix|-C)(?:[\s=])(['"]?)server\2\s+build|run\s+build\s+(?:--prefix|-C)(?:[\s=])(['"]?)server\3)(?:\s|$)/;
 /** The same build script run from server/ itself (`npm run build` or `npm run build -- ...`). */
 const SERVER_BUILD_IN_SERVER = /^npm\s+run\s+build(?:\s|$)/;
-/** Any invocation of the TypeScript compiler (bare `tsc`, `npx tsc`, or `.../node_modules/.bin/tsc`). */
+/** Any invocation of the TypeScript compiler (`tsc`, `npx tsc`, `npm exec tsc`, `node .../tsc`, `.../node_modules/.bin/tsc`). */
 const TSC_INVOCATION =
-  /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+|(?:\S*\/)?node_modules\/\.bin\/)?tsc(?:\s|$)/;
+  /^(?:npx\s+(?:--\s+)?|npm\s+exec\s+(?:--\s+)?|node\s+(?:--\S+\s+)*(?:\S*\/)?tsc(?:\.js)?(?=\s|$)|(?:\S*\/)?node_modules\/\.bin\/)?(?:tsc(?:\s|$)|(?<=tsc(?:\.js)?)(?:\s|$))/;
+/** Matches `node [flags] .../tsc[.js]` explicitly alongside bare/npx/npm-exec/bin `tsc`. */
+function isTscInvocation(cmd: string): boolean {
+  if (
+    /^(?:npx\s+(?:--yes\s+|-y\s+)?(?:--\s+)?|npm\s+exec\s+(?:--yes\s+|-y\s+)?(?:--\s+)?|(?:\S*\/)?node_modules\/\.bin\/)?tsc(?:\s|$)/.test(
+      cmd
+    )
+  ) {
+    return true;
+  }
+  if (
+    /^node\s+(?:-[A-Za-z0-9_-]+(?:=\S+)?\s+)*(['"]?)(?:\S*\/)?(?:typescript\/bin\/)?tsc(?:\.js)?\1(?:\s|$)/.test(
+      cmd
+    )
+  ) {
+    return true;
+  }
+  return TSC_INVOCATION.test(cmd);
+}
 
 type Step = {
   name?: string;
@@ -62,15 +84,46 @@ type Job = {
 };
 type Finding = { where: string; heap: number };
 
-/** The include list of a server tsconfig, following `extends` within server/. */
-function includes(tsconfig: string): string[] {
-  const doc = JSON.parse(readFileSync(join(ROOT, 'server', tsconfig), 'utf8')) as {
+/** Whether a tsconfig's resolved include patterns cover all of `server/src`. */
+function coversAllServerSrc(patterns: string[]): boolean {
+  return patterns.some((p) => p === 'src/**/*' || p === '**/*' || p === '**' || p === './src/**/*');
+}
+
+/**
+ * The include list of a server tsconfig, following `extends` within server/ (with or without `./`).
+ * When a tsconfig (and its base chain) omits both `include` and `files`, TypeScript defaults to `['**\/\*']`.
+ */
+function includes(
+  tsconfig: string,
+  reader: (relPath: string) => string = (relPath) =>
+    readFileSync(join(ROOT, 'server', relPath), 'utf8'),
+  exists: (relPath: string) => boolean = (relPath) => existsSync(join(ROOT, 'server', relPath)),
+  visited = new Set<string>()
+): string[] {
+  const normalized = posix.normalize(tsconfig);
+  if (visited.has(normalized)) return [];
+  visited.add(normalized);
+  const doc = JSON.parse(reader(normalized)) as {
     include?: string[];
+    files?: string[];
     extends?: string;
   };
   if (doc.include) return doc.include;
-  if (doc.extends && doc.extends.startsWith('./')) return includes(doc.extends.slice(2));
-  return [];
+  if (doc.extends) {
+    const baseDir = posix.dirname(normalized);
+    const rawExt = doc.extends.replace(/^['"]|['"]$/g, '');
+    const candidate = posix.normalize(posix.join(baseDir, rawExt));
+    const resolved = exists(candidate)
+      ? candidate
+      : !candidate.endsWith('.json') && exists(`${candidate}.json`)
+        ? `${candidate}.json`
+        : null;
+    if (resolved && !resolved.startsWith('..')) {
+      return includes(resolved, reader, exists, visited);
+    }
+  }
+  if (doc.files) return doc.files;
+  return ['**/*'];
 }
 
 /** Resolve a `-p`/`--project` path (or default `tsconfig.json`) to a path relative to `server/`, or null if outside `server/`. */
@@ -85,6 +138,13 @@ function resolveServerTsconfig(rawProject: string | undefined, wd: string): stri
   return resolved.slice('server/'.length);
 }
 
+/** Parse `--max-old-space-size=<N>` from a single NODE_OPTIONS string (last wins, matching Node). */
+function parseHeapValue(raw: unknown): number {
+  if (raw === undefined || raw === null) return 0;
+  const matches = [...String(raw).matchAll(/--max-old-space-size=(\d+)/g)];
+  return matches.length > 0 ? Number(matches[matches.length - 1][1]) : 0;
+}
+
 /**
  * Effective `--max-old-space-size` across GitHub Actions env scopes (step -> job -> workflow).
  * In GitHub Actions, a narrower scope that sets `NODE_OPTIONS` completely replaces outer scopes
@@ -93,12 +153,99 @@ function resolveServerTsconfig(rawProject: string | undefined, wd: string): stri
 function heapOf(...envs: Array<Record<string, unknown> | undefined>): number {
   for (const env of envs) {
     if (!env || !Object.prototype.hasOwnProperty.call(env, 'NODE_OPTIONS')) continue;
-    const raw = env.NODE_OPTIONS;
-    if (raw === undefined || raw === null) return 0;
-    const matches = [...String(raw).matchAll(/--max-old-space-size=(\d+)/g)];
-    return matches.length > 0 ? Number(matches[matches.length - 1][1]) : 0;
+    return parseHeapValue(env.NODE_OPTIONS);
   }
   return 0;
+}
+
+/** Unquote a simple single- or double-quoted shell token. */
+function unquoteShell(raw: string): string {
+  const s = raw.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1);
+  }
+  return s;
+}
+
+/**
+ * Strip leading shell wrappers (`VAR=val`, `env ...`, `timeout <dur> ...`) from a command segment,
+ * returning the underlying command plus any per-command inline `NODE_OPTIONS` override (string or
+ * `null` for `env -u NODE_OPTIONS`, or `undefined` when inherited).
+ */
+function unwrapCommandPrefixes(rawSeg: string): {
+  cmd: string;
+  inlineNodeOptions: string | null | undefined;
+} {
+  let cmd = rawSeg.trim();
+  let inlineNodeOptions: string | null | undefined = undefined;
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    // Leading VAR=value assignment (supports quoted values with spaces, e.g. NODE_OPTIONS="--foo --bar")
+    const assignMatch =
+      /^([A-Za-z_][A-Za-z0-9_]*)=("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S*)(?:\s+(.*))?$/.exec(cmd);
+    if (assignMatch && assignMatch[3] !== undefined) {
+      if (assignMatch[1] === 'NODE_OPTIONS') {
+        inlineNodeOptions = unquoteShell(assignMatch[2]);
+      }
+      cmd = assignMatch[3].trim();
+      progressed = true;
+      continue;
+    }
+    // `env [-i] [-u VAR]... [VAR=val]... <cmd>`
+    const envMatch = /^env\s+(.+)$/.exec(cmd);
+    if (envMatch) {
+      let rest = envMatch[1].trim();
+      let consumed = false;
+      while (rest) {
+        const unsetOpt = /^(?:-u\s+|--unset=?)([A-Za-z_][A-Za-z0-9_]*)(?:\s+(.*))?$/.exec(rest);
+        if (unsetOpt) {
+          if (unsetOpt[1] === 'NODE_OPTIONS') inlineNodeOptions = null;
+          rest = (unsetOpt[2] ?? '').trim();
+          consumed = true;
+          continue;
+        }
+        const clearOpt = /^(?:-i|--ignore-environment)(?:\s+(.*))?$/.exec(rest);
+        if (clearOpt) {
+          inlineNodeOptions = null;
+          rest = (clearOpt[1] ?? '').trim();
+          consumed = true;
+          continue;
+        }
+        const envAssign =
+          /^([A-Za-z_][A-Za-z0-9_]*)=("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S*)(?:\s+(.*))?$/.exec(
+            rest
+          );
+        if (envAssign) {
+          if (envAssign[1] === 'NODE_OPTIONS') inlineNodeOptions = unquoteShell(envAssign[2]);
+          rest = (envAssign[3] ?? '').trim();
+          consumed = true;
+          continue;
+        }
+        if (/^--\s+/.test(rest)) {
+          rest = rest.replace(/^--\s+/, '').trim();
+          consumed = true;
+        }
+        break;
+      }
+      if (consumed && rest) {
+        cmd = rest;
+        progressed = true;
+        continue;
+      }
+    }
+    // `timeout [flags] <duration> <cmd>`
+    const timeoutMatch =
+      /^timeout\s+(?:(?:--preserve-status|--foreground|--verbose|-v)\s+|(?:--kill-after|--signal|-k|-s)(?:\s+\S+|=\S+)\s+)*\d+(?:\.\d+)?[smhd]?\s+(.+)$/.exec(
+        cmd
+      );
+    if (timeoutMatch) {
+      cmd = timeoutMatch[1].trim();
+      progressed = true;
+      continue;
+    }
+  }
+  return { cmd, inlineNodeOptions };
 }
 
 /** Scan one shell step for full server typechecks / builds across subshells and chained commands. */
@@ -111,20 +258,36 @@ function scanStep(
   if (typeof step.run !== 'string') return [];
   const results: Finding[] = [];
   let wd = step['working-directory'] ?? defaultWd;
-  const effectiveHeap = () => heapOf(step.env, ...outerEnvs);
+  // Persistent shell-level NODE_OPTIONS state across lines:
+  // undefined = inherit YAML env, null = unset NODE_OPTIONS, string = export/assign NODE_OPTIONS=...
+  let shellNodeOptions: string | null | undefined = undefined;
+  const yamlHeap = heapOf(step.env, ...outerEnvs);
+  const resolveHeap = (
+    activeShellNodeOptions: string | null | undefined,
+    inlineNodeOptions: string | null | undefined
+  ) => {
+    if (inlineNodeOptions !== undefined) {
+      return inlineNodeOptions === null ? 0 : parseHeapValue(inlineNodeOptions);
+    }
+    if (activeShellNodeOptions !== undefined) {
+      return activeShellNodeOptions === null ? 0 : parseHeapValue(activeShellNodeOptions);
+    }
+    return yamlHeap;
+  };
   const stepLabel = `${scopePrefix} "${step.name ?? '(unnamed)'}"`;
 
   for (const rawLine of step.run.split('\n')) {
     const trimmed = rawLine.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
     let lineWd = wd;
-    const subshellStack: string[] = [];
+    let lineNodeOptions = shellNodeOptions;
+    const subshellStack: Array<{ wd: string; nodeOptions: string | null | undefined }> = [];
     const segments = trimmed.split(/\s*(?:&&|\|\||;|\|)\s*/);
     for (const rawSeg of segments) {
       let seg = rawSeg.trim();
       if (!seg) continue;
       while (seg.startsWith('(')) {
-        subshellStack.push(lineWd);
+        subshellStack.push({ wd: lineWd, nodeOptions: lineNodeOptions });
         seg = seg.slice(1).trim();
       }
       let closeCount = 0;
@@ -133,35 +296,53 @@ function scanStep(
         seg = seg.slice(0, -1).trim();
       }
       if (seg) {
+        const unsetMatch = /^unset\s+(?:-v\s+)?(.+)$/.exec(seg);
+        const exportMatch =
+          /^export\s+NODE_OPTIONS=("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S*)$/.exec(seg);
+        const standaloneAssignMatch =
+          /^NODE_OPTIONS=("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S*)$/.exec(seg);
         const cdMatch = /^(?:cd|pushd)\s+(['"]?)([^'"\s;&|)]+)\1(?:\s|$)/.exec(seg);
-        if (cdMatch) {
+        if (unsetMatch && /\bNODE_OPTIONS\b/.test(unsetMatch[1])) {
+          lineNodeOptions = null;
+          if (subshellStack.length === 0) shellNodeOptions = lineNodeOptions;
+        } else if (exportMatch) {
+          lineNodeOptions = unquoteShell(exportMatch[1]);
+          if (subshellStack.length === 0) shellNodeOptions = lineNodeOptions;
+        } else if (standaloneAssignMatch) {
+          lineNodeOptions = unquoteShell(standaloneAssignMatch[1]);
+          if (subshellStack.length === 0) shellNodeOptions = lineNodeOptions;
+        } else if (cdMatch) {
           lineWd = posix.normalize(posix.join(lineWd, cdMatch[2]));
           if (subshellStack.length === 0) wd = lineWd;
         } else {
-          const isRootServerBuild = SERVER_BUILD_WITH_DIR.test(seg);
-          const isInServerBuild = lineWd === 'server' && SERVER_BUILD_IN_SERVER.test(seg);
+          const { cmd, inlineNodeOptions } = unwrapCommandPrefixes(seg);
+          const heap = resolveHeap(lineNodeOptions, inlineNodeOptions);
+          const isRootServerBuild = SERVER_BUILD_WITH_DIR.test(cmd);
+          const isInServerBuild = lineWd === 'server' && SERVER_BUILD_IN_SERVER.test(cmd);
           if (isRootServerBuild || isInServerBuild) {
-            const afterDash = /\s--\s+(.*)$/.exec(seg)?.[1] ?? '';
+            const afterDash = /\s--\s+(.*)$/.exec(cmd)?.[1] ?? '';
             const rawProject = /(?:-p|--project)(?:\s+|=)(\S+)/.exec(afterDash)?.[1];
             const project = resolveServerTsconfig(rawProject, 'server');
-            if (project && includes(project).includes('src/**/*')) {
+            if (project && coversAllServerSrc(includes(project))) {
               const suffix =
                 project === 'tsconfig.json'
                   ? 'server npm run build'
                   : `server npm run build (${project})`;
-              results.push({ where: `${stepLabel} (${suffix})`, heap: effectiveHeap() });
+              results.push({ where: `${stepLabel} (${suffix})`, heap });
             }
-          } else if (TSC_INVOCATION.test(seg)) {
-            const rawProject = /(?:-p|--project)(?:\s+|=)(\S+)/.exec(seg)?.[1];
+          } else if (isTscInvocation(cmd)) {
+            const rawProject = /(?:-p|--project)(?:\s+|=)(\S+)/.exec(cmd)?.[1];
             const project = resolveServerTsconfig(rawProject, lineWd);
-            if (project && includes(project).includes('src/**/*')) {
-              results.push({ where: `${stepLabel} (${project})`, heap: effectiveHeap() });
+            if (project && coversAllServerSrc(includes(project))) {
+              results.push({ where: `${stepLabel} (${project})`, heap });
             }
           }
         }
       }
       while (closeCount > 0 && subshellStack.length > 0) {
-        lineWd = subshellStack.pop()!;
+        const saved = subshellStack.pop()!;
+        lineWd = saved.wd;
+        lineNodeOptions = saved.nodeOptions;
         closeCount--;
       }
     }
@@ -280,6 +461,84 @@ describe('a full server typecheck gets the heap it needs', () => {
         heap: 0,
       },
     ]);
+  });
+
+  it('catches inline shell NODE_OPTIONS overrides, wrapper forms (npm exec, timeout, node .../tsc), and implicit tsconfig include', () => {
+    const outer = [{ NODE_OPTIONS: '--max-old-space-size=6144' }];
+    // Inline prefix `NODE_OPTIONS=""` overrides outer env for that command only
+    const inlineBlank = scanStep(
+      'synthetic.yml job',
+      {
+        name: 'inline blank',
+        'working-directory': 'server',
+        run: 'NODE_OPTIONS="" npx tsc --noEmit\nnpx tsc --noEmit',
+      },
+      outer
+    );
+    expect(inlineBlank).toEqual([
+      { where: 'synthetic.yml job "inline blank" (tsconfig.json)', heap: 0 },
+      { where: 'synthetic.yml job "inline blank" (tsconfig.json)', heap: 6144 },
+    ]);
+
+    // `unset NODE_OPTIONS` clears heap for subsequent commands
+    const unsetCmd = scanStep(
+      'synthetic.yml job',
+      {
+        name: 'unset',
+        'working-directory': 'server',
+        run: 'unset NODE_OPTIONS\nnpm run build',
+      },
+      outer
+    );
+    expect(unsetCmd).toEqual([
+      { where: 'synthetic.yml job "unset" (server npm run build)', heap: 0 },
+    ]);
+
+    // `export NODE_OPTIONS=` overrides heap for subsequent commands (and subshell export stays local)
+    const exportCmd = scanStep(
+      'synthetic.yml job',
+      {
+        name: 'export override',
+        'working-directory': 'server',
+        run: '(export NODE_OPTIONS="--enable-source-maps" && npx tsc --noEmit)\nexport NODE_OPTIONS="--max-old-space-size=2048"\nnpx tsc --noEmit',
+      },
+      outer
+    );
+    expect(exportCmd).toEqual([
+      { where: 'synthetic.yml job "export override" (tsconfig.json)', heap: 0 },
+      { where: 'synthetic.yml job "export override" (tsconfig.json)', heap: 2048 },
+    ]);
+
+    // Wrapper forms: `npm exec tsc`, `timeout <n> npx tsc`, `node .../tsc`, `env -u NODE_OPTIONS tsc`
+    for (const cmd of [
+      'npm exec tsc -- --noEmit',
+      'npm exec -- tsc --noEmit',
+      'timeout 300 npx tsc --noEmit',
+      'timeout -k 10 300s npx tsc --noEmit',
+      'node node_modules/typescript/bin/tsc --noEmit',
+      'env -u NODE_OPTIONS npx tsc --noEmit',
+    ]) {
+      const hits = scanStep(
+        'synthetic.yml job',
+        { name: cmd, 'working-directory': 'server', run: cmd },
+        cmd.includes('env -u') ? outer : [{}]
+      );
+      expect(hits, cmd).toHaveLength(1);
+      expect(hits[0].heap, cmd).toBe(0);
+    }
+
+    // Server tsconfigs omitting `include` default to `**/*`, and `extends` without `./` resolves
+    const syntheticConfigs: Record<string, string> = {
+      'tsconfig.no-include.json': JSON.stringify({ compilerOptions: { noEmit: true } }),
+      'tsconfig.base.json': JSON.stringify({ include: ['src/**/*'] }),
+      'tsconfig.child.json': JSON.stringify({ extends: 'tsconfig.base.json' }),
+      'tsconfig.files-only.json': JSON.stringify({ files: ['src/index.ts'] }),
+    };
+    const readMem = (p: string) => syntheticConfigs[p];
+    const hasMem = (p: string) => Object.prototype.hasOwnProperty.call(syntheticConfigs, p);
+    expect(coversAllServerSrc(includes('tsconfig.no-include.json', readMem, hasMem))).toBe(true);
+    expect(coversAllServerSrc(includes('tsconfig.child.json', readMem, hasMem))).toBe(true);
+    expect(coversAllServerSrc(includes('tsconfig.files-only.json', readMem, hasMem))).toBe(false);
   });
 
   it('finds the full server typechecks it guards', () => {

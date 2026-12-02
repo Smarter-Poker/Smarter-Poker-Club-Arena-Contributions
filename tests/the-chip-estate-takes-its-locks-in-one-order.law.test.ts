@@ -325,7 +325,7 @@ describe('native contention regression enforcement', () => {
     const steps = ci.jobs.accounting_postgres.steps;
     const run = steps.find((step: { id?: string }) => step.id === 'chip_deadlocks');
     expect(run).toBeDefined();
-    expect(run.if).toBe('matrix.shard == 7');
+    expect(run.if).toBe('matrix.shard == 9');
     expect(run.env.PG_BIN).toBe('/usr/lib/postgresql/17/bin');
     expect(run.run).toContain('python3 -B scripts/qualification/chip-deadlocks.py');
     expect(run.run).toContain('--out "$RUNNER_TEMP/chip_deadlocks/result.json"');

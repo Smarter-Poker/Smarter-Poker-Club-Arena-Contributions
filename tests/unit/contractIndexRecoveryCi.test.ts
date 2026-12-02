@@ -21,7 +21,7 @@ describe('interrupted contract index recovery reaches the required real database
     const step = ci.jobs.accounting_postgres.steps.find(
       (s: { id?: string }) => s.id === 'contract_index_recovery'
     );
-    expect(step.if).toBe('matrix.shard == 1');
+    expect(step.if).toBe('matrix.shard == 8');
     expect(step.run).toContain('node --test scripts/ci/contract-index-recovery.test.mjs');
     expect(step.run).toContain('python3 -B scripts/ci/test-contract-index-recovery-postgres.py');
     expect(step['continue-on-error']).toBeUndefined();

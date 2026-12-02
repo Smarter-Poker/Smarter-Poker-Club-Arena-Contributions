@@ -23,6 +23,7 @@ import {
 } from '../../server/src/testing/measuredShards';
 import {
   calibrateReleasePreload,
+  calibrateServerPreload,
   parseVitestFileDurations,
   recordedDurations,
 } from '../../scripts/ops/refresh-server-test-durations.mjs';
@@ -209,5 +210,12 @@ describe('the server shards are balanced by measured time', () => {
     const expected = calibrateReleasePreload(durations, checkedIn).preload;
     expect(checkedIn['7']).toBeGreaterThanOrEqual(800000);
     expect(checkedIn).toEqual(expected);
+
+    // SERVER_TEST_SHARD[2] is also calibrated from solo Vitest + non-Vitest solo steps (~1,800,000 ms).
+    const checkedInServer = preloadFor(text, { SERVER_TEST_SHARD: '2' });
+    const expectedServer = calibrateServerPreload(durations, checkedInServer).preload;
+    expect(checkedInServer['2']).toBeGreaterThanOrEqual(1800000);
+    expect(checkedInServer).toEqual(expectedServer);
+    expect(calibrateServerPreload({}, { '2': 1800000 }).preload).toEqual({ '2': 1800000 });
   });
 });

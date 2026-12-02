@@ -9,6 +9,7 @@ it('doubles only the declared qualification envelopes and preserves production o
       source_windows: 12,
       typecheck: 4,
       typecheck_compile: 40,
+      typecheck_runtime_probes: 30,
       unit_shards: 30,
       accounting_postgres: 100,
       server_shards: 80,

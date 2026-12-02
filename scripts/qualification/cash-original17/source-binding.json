@@ -482,8 +482,8 @@
       "sha256": "0c3c357e106b6daf5461587e707e63d47260837870a7fb423d2f4fdd00b339bd"
     },
     "scripts/qualification/ci-accounting-inputs.json": {
-      "bytes": 150981,
-      "sha256": "26ad81b55e6052c6e0cbf347f7a8f04328122aed62f6f1c3e12d4b63cac7c62e"
+      "bytes": 151939,
+      "sha256": "3055fd21341f373a3aabf61306c7c8bdcffc19ce54aa8edc459852aebc236491"
     },
     "scripts/ci/qualification-input-projections.py": {
       "bytes": 9270,
@@ -3297,6 +3297,21 @@
         "kind": "sha256",
         "previous": "cc92e739962a6640f800d301972efdd1f126cba59d385d2c889ef6fa0169bc42",
         "current": "26ad81b55e6052c6e0cbf347f7a8f04328122aed62f6f1c3e12d4b63cac7c62e"
+      }
+    ],
+    "financialRecertification": false,
+    "executionPerformed": false
+  },
+  "accountingShardExpansion9_20261202": {
+    "reason": "Wave G CI acceleration (2026-12-02, 5-run baseline: 46817818135, 46813944986, 46812426720, 46809596219, 46807669012): expanded accounting_postgres from 7 to 9 shards in .github/workflows/ci.yml, cached root node_modules (nm-lite Node 22) ahead of npm ci --ignore-scripts, and rebalanced 33 unchanged suite/upload matrix.shard assignments to isolate Weekly recompute on shard 5, Full weekly accounting with light companions on shard 6, Scoped launch reset on shard 1, and budget ~540s for conditional Certified V31 on shard 7 (cutting PR critical path from 22.3-23.8m to ~14-15.9m). Zero steps removed; zero commands, assertions, timeouts, admission rules, or financial inputs changed; pg_net stays on shard 2 (ubuntu-24.04), server-header compilers on [1,3,4], isolationtester on [3,4], Lightning whole on shard 3, and every paired upload/evidence step moved with its producer. Regenerated with qualification-input-projections.py --write. Current input identity only.",
+    "changes": [
+      {
+        "path": "scripts/qualification/ci-accounting-inputs.json",
+        "kind": "sha256",
+        "previous": "26ad81b55e6052c6e0cbf347f7a8f04328122aed62f6f1c3e12d4b63cac7c62e",
+        "current": "3055fd21341f373a3aabf61306c7c8bdcffc19ce54aa8edc459852aebc236491",
+        "previousBytes": 150981,
+        "currentBytes": 151939
       }
     ],
     "financialRecertification": false,

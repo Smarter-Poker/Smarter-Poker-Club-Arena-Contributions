@@ -25,7 +25,7 @@ describe('certification identity retention qualification', () => {
       step.run?.includes('test-certification-retirement-postgres.py')
     );
     expect(matches).toHaveLength(1);
-    expect(matches[0].if).toBe('matrix.shard == 4');
+    expect(matches[0].if).toBe('matrix.shard == 9');
     expect(matches[0]['continue-on-error']).toBeUndefined();
   });
 });

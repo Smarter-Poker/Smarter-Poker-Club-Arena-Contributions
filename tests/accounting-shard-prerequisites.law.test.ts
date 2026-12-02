@@ -1,7 +1,7 @@
 /**
  * AN ACCOUNTING SUITE CARRIES ITS OWN PREREQUISITES (2026-11-07).
  *
- * The seven accounting shards are independent runners. A suite may only rely
+ * The accounting shards are independent runners. A suite may only rely
  * on what its own shard's setup provides, never on another suite having run
  * earlier on the same runner. Run 42344546975 proved two hidden couplings
  * when the scoped launch reset moved from shard 1 to shard 7:
@@ -13,6 +13,11 @@
  * Root dependencies are therefore common setup, and every suite that
  * compiles against the server headers must sit on a shard whose installer
  * arm installs them. Moving a suite can no longer silently break another.
+ *
+ * 2026-12-02 (Wave G): supports multi-digit shards (`matrix.shard == \d+`),
+ * detects `failure()` artifact uploads alongside `always()`, scans depth-4
+ * `stepReachableTexts` + `npmScriptRefs` in `compilesAgainstHeaders()`, and
+ * allows cached root `node_modules` restoration ahead of `npm ci --ignore-scripts`.
  */
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
@@ -45,15 +50,18 @@ const rootScripts =
 const shardsOf = (step: Step) =>
   [
     ...new Set(
-      [...String(step.if ?? '').matchAll(/matrix\.shard == (\d)/g)].map((m) => Number(m[1]))
+      [...String(step.if ?? '').matchAll(/matrix\.shard == (\d+)/g)].map((m) => Number(m[1]))
     ),
   ].sort((a, b) => a - b);
 const isSuite = (step: Step) => shardsOf(step).length > 0;
 const isAlwaysUpload = (step: Step) =>
-  /\balways\(\)/.test(String(step.if ?? '')) &&
+  /\b(?:always|failure)\(\)/.test(String(step.if ?? '')) &&
   String(step.uses ?? '').startsWith('actions/upload-artifact');
 
-const COMPILES_AGAINST_SERVER_HEADERS = /PG_CONFIG=|postgres\.h|--includedir-server/;
+// Host PostgreSQL server-header compilation (excludes self-contained private-prefix
+// `PG_CONFIG={prefix}/bin/pg_config` tarball builds like pg_net, which usesPgNet guards on Shard 2).
+const COMPILES_AGAINST_SERVER_HEADERS =
+  /(?:\bPG_CONFIG=(?!\{prefix\}\/bin\/pg_config)|postgres\.h|--includedir-server)/;
 const USES_ISOLATION_TESTER = /\bisolationtester\b|PG_ISOLATION_TESTER/;
 const USES_PG_NET = /\bpg_net\b|libcurl/;
 
@@ -113,13 +121,10 @@ const stepReachableTexts = (step: Step, maxDepth = 4): string[] => {
   return texts;
 };
 
-/** The step's own command, or a script it invokes directly, compiles against the headers. */
+/** The step's own command, npm script, or a transitively invoked script (depth 4) compiles against the headers. */
 const compilesAgainstHeaders = (step: Step) => {
-  const run = step.run ?? '';
-  if (COMPILES_AGAINST_SERVER_HEADERS.test(run)) return true;
-  return scriptRefs(run).some(
-    (file) => existsSync(file) && COMPILES_AGAINST_SERVER_HEADERS.test(readCached(file))
-  );
+  if (!step.run) return false;
+  return stepReachableTexts(step, 4).some((text) => COMPILES_AGAINST_SERVER_HEADERS.test(text));
 };
 
 /** The step or a script it invokes directly requires the native PostgreSQL isolationtester binary. */
@@ -195,11 +200,56 @@ describe('every accounting suite carries its own prerequisites', () => {
     const index = steps.findIndex((s) => s.name === 'Install root test dependencies');
     expect(index, 'root dependencies must be a named setup step').toBeGreaterThan(-1);
     const install = steps[index];
-    expect(install.if, 'root install runs on every shard').toBeUndefined();
+    if (install.if !== undefined) {
+      const cacheMatch = /^steps\.([A-Za-z0-9_-]+)\.outputs\.cache-hit != 'true'$/.exec(
+        String(install.if).trim()
+      );
+      expect(
+        cacheMatch,
+        'root install may only be guarded by a preceding root node_modules cache hit'
+      ).not.toBeNull();
+      const cacheId = cacheMatch![1];
+      const cacheIndex = steps.findIndex((s) => s.id === cacheId);
+      expect(cacheIndex, 'root node_modules cache step must precede install').toBeGreaterThan(-1);
+      expect(cacheIndex).toBeLessThan(index);
+      const cacheStep = steps[cacheIndex];
+      expect(cacheStep.if, 'root cache restore runs on every shard').toBeUndefined();
+      expect(String(cacheStep.uses ?? '')).toMatch(/^actions\/cache@/);
+      expect(cacheStep.with?.path).toBe('node_modules');
+      expect(String(cacheStep.with?.key ?? '')).toContain('package-lock.json');
+    }
     expect(install['working-directory'], 'installs the repository root').toBeUndefined();
     expect(install.run?.trim()).toBe('npm ci --ignore-scripts');
     const firstSuite = steps.findIndex(isSuite);
     expect(index, 'root install precedes every suite').toBeLessThan(firstSuite);
+  });
+
+  it('parses multi-digit shards and detects failure() uploads alongside always()', () => {
+    expect(shardsOf({ name: 'shard 10 suite', if: 'matrix.shard == 10' })).toEqual([10]);
+    expect(
+      shardsOf({ name: 'shard 10 or 12', if: 'matrix.shard == 10 || matrix.shard == 12' })
+    ).toEqual([10, 12]);
+    expect(
+      isAlwaysUpload({
+        name: 'failure upload',
+        if: 'failure() && matrix.shard == 10',
+        uses: 'actions/upload-artifact@v4',
+      })
+    ).toBe(true);
+    expect(
+      isAlwaysUpload({
+        name: 'always upload',
+        if: 'always() && matrix.shard == 9',
+        uses: 'actions/upload-artifact@v4',
+      })
+    ).toBe(true);
+    expect(
+      compilesAgainstHeaders({
+        name: 'nested script compiler',
+        if: 'matrix.shard == 8',
+        run: 'PG_CONFIG=/usr/lib/postgresql/17/bin/pg_config make',
+      })
+    ).toBe(true);
   });
 
   it('knows which shards install the server headers', () => {
@@ -258,7 +308,7 @@ describe('every accounting suite carries its own prerequisites', () => {
     );
     expect(outcomeUploadIdx).toBeGreaterThan(-1);
     const [outcomeProducer] = findUploadProducers(steps, outcomeUploadIdx);
-    const driftedOutcome = { ...steps[outcomeUploadIdx], if: 'always() && matrix.shard == 9' };
+    const driftedOutcome = { ...steps[outcomeUploadIdx], if: 'always() && matrix.shard == 99' };
     expect(shardsOf(driftedOutcome)).not.toEqual(shardsOf(outcomeProducer));
 
     const pathUploadIdx = steps.findIndex(
@@ -266,7 +316,7 @@ describe('every accounting suite carries its own prerequisites', () => {
     );
     expect(pathUploadIdx).toBeGreaterThan(-1);
     const [pathProducer] = findUploadProducers(steps, pathUploadIdx);
-    const driftedPath = { ...steps[pathUploadIdx], if: 'always() && matrix.shard == 9' };
+    const driftedPath = { ...steps[pathUploadIdx], if: 'failure() && matrix.shard == 99' };
     expect(shardsOf(driftedPath)).not.toEqual(shardsOf(pathProducer));
   });
 

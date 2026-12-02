@@ -8,9 +8,9 @@
  * "Qualify exact engine" job the job log is read with `gh api` (read-only) and
  * the per-file line Vitest prints (`✓ src/x.test.ts (3 tests) 1234ms`) is
  * parsed. The table keeps the median per file, for files of one second or
- * more, and recalibrates `preload.RELEASE_TEST_SHARD` from the observed solo
- * durations (printing each solo shard's observed duration and preload delta)
- * while keeping `SERVER_TEST_SHARD` untouched.
+ * more, and recalibrates both `preload.RELEASE_TEST_SHARD` and
+ * `preload.SERVER_TEST_SHARD` from the observed solo durations (printing each
+ * solo shard's observed duration and preload delta).
  *
  * Read-only towards GitHub; writes one file in this checkout. It changes only
  * which shard a file runs in (server/src/testing/measuredShards.ts), never
@@ -28,6 +28,18 @@ export const RELEASE_SOLO_SHARD_FILES = Object.freeze({
   '5': 'src/maintenance/legacyCensusNativeQualification.test.ts',
   '7': 'src/engine/RetainedHistoricalCheckpointQualification.test.ts',
 });
+/** Solo Vitest files run ahead of sharded Vitest on Shard 2 of `ci.yml` `server_shards`. */
+export const SERVER_SOLO_SHARD_FILES = Object.freeze({
+  '2': Object.freeze([
+    'src/maintenance/legacyCensusNativeQualification.test.ts',
+    'src/engine/RetainedHistoricalCheckpointQualification.test.ts',
+  ]),
+});
+/**
+ * Measured non-Vitest solo wall-time on Shard 2 of `ci.yml` `server_shards`
+ * (server build + server scripts tsc + 4 PG cash/lightning proofs + freeze suite + V31 controller ≈ 254s).
+ */
+export const SERVER_SHARD_2_NON_VITEST_SOLO_MS = 254000;
 /** Empirical weight-ms per solo wall-ms on the 4-core hosted runner (includes sharded collect overhead). */
 export const SOLO_WEIGHT_MULTIPLIER = 3.35;
 const PRELOAD_ROUNDING_MS = 5000;
@@ -93,6 +105,37 @@ export function calibrateReleasePreload(
   return { preload, observations };
 }
 
+/**
+ * Recalibrate `preload.SERVER_TEST_SHARD` from Shard 2's observed solo Vitest
+ * durations plus its measured non-Vitest solo steps (build, scripts tsc, PG
+ * proofs, freeze regression, V31 contracts).
+ */
+export function calibrateServerPreload(
+  files,
+  currentPreload = {},
+  multiplier = SOLO_WEIGHT_MULTIPLIER,
+  nonVitestSoloMs = SERVER_SHARD_2_NON_VITEST_SOLO_MS
+) {
+  const preload = { ...currentPreload };
+  const observations = [];
+  for (const [shard, soloFiles] of Object.entries(SERVER_SOLO_SHARD_FILES)) {
+    const previous = currentPreload[shard] ?? 0;
+    const durations = soloFiles.map((f) => files[f]);
+    if (durations.some((ms) => typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0)) {
+      observations.push({ shard, soloFiles, observedMs: null, previous, next: previous });
+      continue;
+    }
+    const observedMs = durations.reduce((a, b) => a + b, 0) + nonVitestSoloMs;
+    const next = Math.max(
+      PRELOAD_ROUNDING_MS,
+      Math.ceil((observedMs * multiplier) / PRELOAD_ROUNDING_MS) * PRELOAD_ROUNDING_MS
+    );
+    preload[shard] = next;
+    observations.push({ shard, soloFiles, observedMs, previous, next });
+  }
+  return { preload, observations };
+}
+
 function main(argv) {
   const runs = argv.filter((id) => /^\d+$/.test(id));
   if (runs.length === 0 || runs.length !== argv.length) {
@@ -132,7 +175,12 @@ function main(argv) {
   table.source = `Engine release prequalification runs ${runs.join(', ')}: median milliseconds per file, files of one second or more. Refresh with scripts/ops/refresh-server-test-durations.mjs.`;
   table.files = files;
   const calibrated = calibrateReleasePreload(files, table.preload?.RELEASE_TEST_SHARD ?? {});
-  table.preload = { ...(table.preload ?? {}), RELEASE_TEST_SHARD: calibrated.preload };
+  const calibratedServer = calibrateServerPreload(files, table.preload?.SERVER_TEST_SHARD ?? {});
+  table.preload = {
+    ...(table.preload ?? {}),
+    RELEASE_TEST_SHARD: calibrated.preload,
+    SERVER_TEST_SHARD: calibratedServer.preload,
+  };
   writeFileSync(target, JSON.stringify(table, null, 2) + '\n');
   console.log(`recorded ${Object.keys(files).length} files from ${runs.length} run(s)`);
   for (const obs of calibrated.observations) {
@@ -143,6 +191,17 @@ function main(argv) {
     } else {
       console.log(
         `preload RELEASE_TEST_SHARD[${obs.shard}]: ${obs.previous} -> ${obs.next} (solo ${obs.soloFile} median ${obs.observedMs}ms * ${SOLO_WEIGHT_MULTIPLIER})`
+      );
+    }
+  }
+  for (const obs of calibratedServer.observations) {
+    if (obs.observedMs === null) {
+      console.log(
+        `preload SERVER_TEST_SHARD[${obs.shard}]: unchanged at ${obs.previous} (solo files not observed)`
+      );
+    } else {
+      console.log(
+        `preload SERVER_TEST_SHARD[${obs.shard}]: ${obs.previous} -> ${obs.next} (solo ${obs.observedMs}ms * ${SOLO_WEIGHT_MULTIPLIER})`
       );
     }
   }

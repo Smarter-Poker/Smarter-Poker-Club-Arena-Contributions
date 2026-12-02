@@ -5,6 +5,7 @@ import { requireFixtureNativeResult } from '../../scripts/ci/fixture-native-gate
 const verified = {
   eventName: 'pull_request',
   compileResult: 'success',
+  runtimeProbesResult: 'success',
   diffResult: 'success',
   fixtureChanged: 'true',
   nativeResult: 'success',
@@ -54,16 +55,26 @@ test('missing or failed classification cannot turn skipped native work green', (
   }
 });
 
-test('successful native work cannot hide skipped or failed compilation', () => {
+test('successful native work cannot hide skipped or failed compilation or runtime probes', () => {
   for (const compileResult of ['skipped', 'failure', 'timed_out', '', undefined]) {
     assert.throws(
       () => requireFixtureNativeResult({ ...verified, compileResult }),
       /FIXTURE_GATE_COMPILATION_REQUIRED/
     );
   }
-  // Cancelled compilation is superseded, not failed, and never green.
+  for (const runtimeProbesResult of ['skipped', 'failure', 'timed_out', '', undefined]) {
+    assert.throws(
+      () => requireFixtureNativeResult({ ...verified, runtimeProbesResult }),
+      /FIXTURE_GATE_RUNTIME_PROBES_REQUIRED/
+    );
+  }
+  // Cancelled compilation or runtime probes is superseded, not failed, and never green.
   assert.throws(
     () => requireFixtureNativeResult({ ...verified, compileResult: 'cancelled' }),
+    /FIXTURE_GATE_NO_VERDICT_CANCELLED/
+  );
+  assert.throws(
+    () => requireFixtureNativeResult({ ...verified, runtimeProbesResult: 'cancelled' }),
     /FIXTURE_GATE_NO_VERDICT_CANCELLED/
   );
   // A real failure beside a cancellation is still reported as the failure.
@@ -75,6 +86,15 @@ test('successful native work cannot hide skipped or failed compilation', () => {
         nativeResult: 'failure',
       }),
     /FIXTURE_GATE_COMPILATION_REQUIRED/
+  );
+  assert.throws(
+    () =>
+      requireFixtureNativeResult({
+        ...verified,
+        runtimeProbesResult: 'cancelled',
+        nativeResult: 'failure',
+      }),
+    /FIXTURE_GATE_RUNTIME_PROBES_REQUIRED/
   );
 });
 

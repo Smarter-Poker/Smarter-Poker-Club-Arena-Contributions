@@ -12,7 +12,7 @@ describe('Prospective satellite value-ticket financial qualification', () => {
       start,
       ci.indexOf('      - name: Retain reusable satellite ticket financial proof', start)
     );
-    expect(step).toContain('if: matrix.shard == 4');
+    expect(step).toContain('if: matrix.shard == 9');
     expect(step).toContain('python3 -B scripts/ci/test-satellite-value-awards.py');
     expect(step).not.toContain('continue-on-error');
     expect(ci).toContain('name: Retain reusable satellite ticket financial proof');

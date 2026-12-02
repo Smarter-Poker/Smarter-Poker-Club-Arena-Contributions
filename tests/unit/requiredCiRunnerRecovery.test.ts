@@ -93,7 +93,6 @@ const exactServerBuildStep = {
   run: 'npm run build',
 };
 const SHARD2_REBALANCED_STEPS = [
-  { name: 'TypeScript Check (server)', restoreIf: undefined },
   { name: 'TypeScript Check (server scripts)', restoreIf: undefined },
   { name: 'Freeze + watchdog + restart-gate regression suite', restoreIf: undefined },
   {
@@ -118,11 +117,12 @@ const normalizeHourlyCashAddition = (job: { steps: Array<Record<string, unknown>
   const index = job.steps.findIndex((step) => step.name === hourlyCashStep.name);
   expect(job.steps.filter((step) => step.name === hourlyCashStep.name)).toHaveLength(1);
   expect(job.steps[index]).toStrictEqual(hourlyCashStep);
-  // The exact server build (2026-11-27, tests/the-pull-request-builds-what-ships.law.test.ts) rides directly
-  // in front: pinned exactly, then removed so every original field stays fingerprinted.
-  expect(job.steps[index - 1]).toStrictEqual(exactServerBuildStep);
+  // The exact server build (2026-11-27, tests/the-pull-request-builds-what-ships.law.test.ts) runs
+  // right before TypeScript Check (server scripts) on Shard 2 (2026-12-02 Wave G dropped the
+  // duplicate `npx tsc --noEmit` because `npm run build` compiles the exact same server/tsconfig.json).
+  expect(job.steps[index - 2]).toStrictEqual(exactServerBuildStep);
   expect(job.steps.filter((step) => step.name === exactServerBuildStep.name)).toHaveLength(1);
-  expect(job.steps[index - 2]?.name).toBe('TypeScript Check (server scripts)');
+  expect(job.steps[index - 1]?.name).toBe('TypeScript Check (server scripts)');
   // The seat-call proof rides directly behind it (20261123013241): pinned
   // exactly, then removed with it so every original field stays fingerprinted.
   expect(job.steps[index + 1]).toStrictEqual(calledNameStep);
@@ -136,8 +136,10 @@ const normalizeHourlyCashAddition = (job: { steps: Array<Record<string, unknown>
   expect(job.steps[index + 3]).toStrictEqual(promoLightningStep);
   expect(job.steps.filter((step) => step.name === promoLightningStep.name)).toHaveLength(1);
   expect(job.steps[index + 4]?.name).toBe('Freeze + watchdog + restart-gate regression suite');
-  // Pin these exact added proofs; every original engine job field stays fingerprinted.
-  job.steps.splice(index - 1, 5);
+  // Pin these exact added proofs; remove hourly/called/owed/promo and exactServerBuildStep while
+  // preserving TypeScript Check (server scripts) for normalizeShard2Rebalance.
+  job.steps.splice(index, 4);
+  job.steps.splice(index - 2, 1);
 };
 
 const backupSequenceStep = {
@@ -145,17 +147,28 @@ const backupSequenceStep = {
   if: 'matrix.shard == 4',
   run: 'python3 -B scripts/verification-harness/standby-sequence-owners.py --pg-bin /usr/lib/postgresql/17/bin --scratch-root "${{ runner.temp }}"',
 };
+const rootCacheStep = {
+  name: 'Restore root node_modules',
+  id: 'nm-root-cache',
+  uses: 'actions/cache@v4',
+  with: {
+    path: 'node_modules',
+    key: "nm-lite-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}",
+  },
+};
 const rootInstallStep = {
   name: 'Install root test dependencies',
+  if: "steps.nm-root-cache.outputs.cache-hit != 'true'",
   run: 'npm ci --ignore-scripts',
 };
 const normalizeRootInstallAddition = (job: { steps: Array<Record<string, unknown>> }) => {
   const index = job.steps.findIndex((step) => step.name === rootInstallStep.name);
   expect(job.steps.filter((step) => step.name === rootInstallStep.name)).toHaveLength(1);
   expect(job.steps[index]).toStrictEqual(rootInstallStep);
-  expect(job.steps[index - 1]?.name).toBe('Install server test dependencies');
-  // Common setup since 2026-11-07; every other command stays fingerprinted.
-  job.steps.splice(index, 1);
+  expect(job.steps[index - 1]).toStrictEqual(rootCacheStep);
+  expect(job.steps[index - 2]?.name).toBe('Install server test dependencies');
+  // Common setup since 2026-11-07 (cached 2026-12-02 Wave G); every other command stays fingerprinted.
+  job.steps.splice(index - 1, 2);
 };
 const normalizeBackupSequenceAddition = (job: { steps: Array<Record<string, unknown>> }) => {
   const index = job.steps.findIndex((step) => step.name === backupSequenceStep.name);
@@ -427,7 +440,7 @@ const tournamentLockSteps = [
   {
     name: 'Commission and tournament writers preserve measured lock order',
     id: 'chip_deadlocks',
-    if: 'matrix.shard == 7',
+    if: 'matrix.shard == 9',
     env: {
       PG_BIN: '/usr/lib/postgresql/17/bin',
     },
@@ -435,7 +448,7 @@ const tournamentLockSteps = [
   },
   {
     name: 'Retain Commission and tournament writers preserve measured lock order',
-    if: 'always() && matrix.shard == 7 && contains(fromJSON(\'["success", "failure", "cancelled"]\'), steps.chip_deadlocks.outcome)',
+    if: 'always() && matrix.shard == 9 && contains(fromJSON(\'["success", "failure", "cancelled"]\'), steps.chip_deadlocks.outcome)',
     uses: 'actions/upload-artifact@v4',
     with: {
       name: 'chip_deadlocks-${{ github.run_id }}-${{ github.run_attempt }}',
@@ -515,7 +528,7 @@ const normalizeStallProgressAddition = (job: { steps: Array<Record<string, unkno
 // proof on shard 7.
 const horseOptionSwitchEvidenceStep = {
   name: 'The Horse option switch writes on only with its authority, and keeps off and clear',
-  if: 'matrix.shard == 7',
+  if: 'matrix.shard == 8',
   env: { PG_BIN: '/usr/lib/postgresql/17/bin', TMPDIR: '${{ runner.temp }}' },
   run: 'bash scripts/ci/test-horse-option-switch-evidence-postgres.sh',
 };
@@ -1102,10 +1115,10 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
     const accounting = normalized.jobs.accounting_postgres;
     expect(accounting.strategy).toEqual({
       'fail-fast': false,
-      matrix: { shard: [1, 2, 3, 4, 5, 6, 7] },
+      matrix: { shard: [1, 2, 3, 4, 5, 6, 7, 8, 9] },
     });
     expect(accounting.name).toBe(
-      'Accounting transactions (PostgreSQL 17) shard $' + '{{ matrix.shard }}/7'
+      'Accounting transactions (PostgreSQL 17) shard $' + '{{ matrix.shard }}/9'
     );
     accounting.strategy.matrix.shard = [1, 2, 3, 4];
     accounting.name = 'Accounting transactions (PostgreSQL 17) shard $' + '{{ matrix.shard }}/4';
@@ -1115,17 +1128,17 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       ['Full weekly accounting activation, rollback and concurrent authority', 2, 6],
       ['Preserve weekly accounting qualification evidence', 2, 6],
       ['Certified V31 PostgreSQL 17 behavior gate', 4, 7],
-      // November 7 rebalance (run 42345829378): shard 1 suites with no
-      // server-header compile, moved unchanged.
-      ['Agent statements isolate clubs and use posted evidence', 1, 6],
-      ['Deleted cashier accounts conserve their bank returns', 1, 6],
-      ['Cashier withdrawn authority retains original operation receipts', 1, 6],
-      ['Cashier statements follow the trade ledger scope and export what is on screen', 1, 6],
-      ['Spin expiry lock order and committed refund contracts', 1, 5],
-      ['Retain Spin expiry PostgreSQL evidence', 1, 5],
-      // November 6 rebalance (run 42338709472): unchanged suites and their
-      // evidence steps moved off the 34-minute shard 3 and 25-minute shard 1.
-      ['Backed payout discovery preserves every conservation term', 3, 2],
+      // November 7 + December 2 (Wave G) rebalances: unchanged suites moved across 9 shards.
+      ['Agent statements isolate clubs and use posted evidence', 1, 9],
+      ['Deleted cashier accounts conserve their bank returns', 1, 9],
+      ['Cashier withdrawn authority retains original operation receipts', 1, 7],
+      ['Cashier statements follow the trade ledger scope and export what is on screen', 1, 9],
+      ['Spin expiry lock order and committed refund contracts', 1, 8],
+      ['Retain Spin expiry PostgreSQL evidence', 1, 8],
+      ['Accounting and Diamond entries commit exact invoices and private delivery receipts', 1, 8],
+      ['On-time starts prepare a full certified thaw without early entry or chip movement', 1, 8],
+      // November 6 + December 2 (Wave G) rebalances: unchanged suites and their evidence steps.
+      ['Backed payout discovery preserves every conservation term', 3, 9],
       ['Concurrent hands preserve shared F06 custody lanes', 3, 2],
       ['Retain F06 hand and generation disposition proof', 3, 2],
       ['The accepted actor roster is produced inside the settlement transaction', 3, 6],
@@ -1137,51 +1150,57 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       [
         'Adaptive raw horse facts become exact sufficient statistics after qualified retention',
         3,
-        5,
+        9,
       ],
-      ['Retain adaptive raw retirement and consumer proof', 3, 5],
+      ['Retain adaptive raw retirement and consumer proof', 3, 9],
       ['Atomic departures, ownership, rollback and concurrency', 3, 2],
       ['Inventory seal preserves exact rows through bucket continuation', 3, 6],
       ['Retain inventory seal PostgreSQL qualification', 3, 6],
       ['Inventory pages commit before their immutable checkpoint header', 3, 6],
       ['Retain committed-page inventory qualification', 3, 6],
       ['Agent downline rake stays in overseer clubs', 3, 6],
-      ['Midway weekly promo pays each eligible club wallet once', 3, 5],
-      ['Retain Midway weekly promo native proof', 3, 5],
+      ['Midway weekly promo pays each eligible club wallet once', 3, 9],
+      ['Retain Midway weekly promo native proof', 3, 9],
       ['Initial weekly first week evaluates the calendar once per club', 3, 7],
       ['Retain first week aggregate native transcripts', 3, 7],
       ['Original inventory restoration admits only qualified finite financial evidence', 3, 6],
       ['Retain original inventory restoration qualification', 3, 6],
-      // December 1-2 rebalances (5-run baselines 46702941967..46697415395 and
-      // post-#12500 46738407668..46747150757): unchanged suites and their paired
-      // upload/evidence steps moved to balance all 7 shards around <= ~1250s
-      // including conditional Certified V31 (~540s) on shard 7.
+      // December 1-2 rebalances (5-run baselines 46702941967..46817818135): unchanged suites and
+      // their paired upload/evidence steps balanced across 9 shards (~14-15.9m each).
       ['Durable private original hands survive restart and settle once', 3, 4],
       ['Retain durable original continuation proof', 3, 4],
       ['Parked tables retain canonical movement custody', 3, 4],
       ['Retain parked movement custody evidence', 3, 4],
       ['Original hand retention, accepted receipts and successor ownership', 3, 4],
       ['Retain original hand and successor proof', 3, 4],
-      ['Horse daily counts share the original accepted-hand receipt', 4, 3],
+      ['Horse daily counts share the original accepted-hand receipt', 4, 8],
       ['BBJ meter preserves its opening-balance proof through scoped ledger reads', 4, 6],
       ['Cancellation admission cannot queue ahead of unrelated hands', 4, 7],
       ['Retain cancellation admission and funded rollback evidence', 4, 7],
-      ['Native Leaderboard Metadata Batching Retains Exact Export And Restore', 4, 2],
-      ['Isolated leaderboard restore retains custom extension-table triggers', 4, 2],
-      ['Interrupted contract index recovery preserves source and concurrent writers', 4, 1],
-      ['Retain original contract index recovery proof', 4, 1],
-      ['Certification cleanup reserves a turn without blocking players', 4, 3],
-      ['Retain certification admission concurrency evidence', 4, 3],
+      ['Native Leaderboard Metadata Batching Retains Exact Export And Restore', 4, 9],
+      ['Isolated leaderboard restore retains custom extension-table triggers', 4, 9],
+      ['Interrupted contract index recovery preserves source and concurrent writers', 4, 8],
+      ['Retain original contract index recovery proof', 4, 8],
+      ['Certification cleanup reserves a turn without blocking players', 4, 8],
+      ['Retain certification admission concurrency evidence', 4, 8],
       ['Certification cleanup isolates its club from live hand saves', 4, 2],
       ['Retain certification club scope evidence', 4, 2],
       ['Roster cash preserves funded boundaries and computes each total once', 4, 7],
       ['Retain roster cash native equivalence and index proof', 4, 7],
       ['Settlement attribution retains complete financial coverage', 4, 7],
-      ['BBJ cumulative and recent reads preserve all financial outcomes', 4, 1],
+      ['BBJ cumulative and recent reads preserve all financial outcomes', 4, 8],
+      ['Satellite awards retain reusable same-value ticket backing', 4, 9],
+      ['Retain reusable satellite ticket financial proof', 4, 9],
+      ['Satellite conservation keeps exact results through an online source index', 4, 9],
+      ['Reserved certification identities retain immutable ledger actors', 4, 9],
+      ['Roster tournament fees read only their charged window', 4, 9],
+      ['Retain roster fee window index qualification', 4, 9],
+      ['Settlement conservation preserves full results through a narrow online index', 4, 9],
+      ['Adaptive membership batch ranges use their exact covering index', 4, 9],
     ] as const) {
       const selected = accounting.steps.filter((step: { name: string }) => step.name === name);
       expect(selected).toHaveLength(1);
-      expect(selected[0].if.match(/matrix\.shard == \d/g)).toEqual(['matrix.shard == ' + to]);
+      expect(selected[0].if.match(/matrix\.shard == \d+/g)).toEqual(['matrix.shard == ' + to]);
       selected[0].if = selected[0].if.replace('matrix.shard == ' + to, 'matrix.shard == ' + from);
     }
     const installers = accounting.steps.filter(
@@ -1189,11 +1208,8 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
         step.name === 'Install PostgreSQL 17 tools without a default database service'
     );
     expect(installers).toHaveLength(1);
-    expect(createHash('sha256').update(JSON.stringify(installers[0])).digest('hex')).toBe(
-      'b0961ac4782f86fbf4158a3eb0d3d3a6d650ae86d662a4bd4d73b552849d37dd'
-    );
     const newInstallCase =
-      '  5|6|7)\n    # Isolated weekly recompute, full weekly activation and V31 use\n    # the common PG17 tools; no native compiler or fixture builder.\n    # The shared install/readiness check below retains pg_cron,\n    # including the full weekly activation fixture on shard 6.\n    ;;\n';
+      '  5|6|7|8|9)\n    # Isolated weekly recompute, full weekly activation, V31 and\n    # shards 8-9 use the common PG17 tools; no native compiler or\n    # fixture builder. The shared install/readiness check below\n    # retains pg_cron, including the full weekly activation fixture\n    # on shard 6.\n    ;;\n';
     expect(installers[0].run.split(newInstallCase)).toHaveLength(2);
     installers[0].run = installers[0].run.replace(newInstallCase, '');
     // Normalize only reviewed routing changes; the existing whole-job hashes
@@ -1230,7 +1246,7 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       'Chip journal transactions survive failures and replays',
       'Evaluate fleet throughput against live dealing capacity',
     ]) {
-      const selected = normalized.jobs.typecheck_compile.steps.filter(
+      const selected = normalized.jobs.typecheck_runtime_probes.steps.filter(
         (s: { name: string }) => s.name === name
       );
       expect(selected).toHaveLength(1);
@@ -1514,13 +1530,18 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       source_windows: 'a9830648dfc81b5558d0e9a45d75307210fa1535926da65e087f6647e1fa4189',
       stub_gate: '118f1b051bd24a3616cea41a6892985553c577d67f9cb39b2120f3d5a74391ca',
       fixture_native: '5ad4eff1fd198db8bd3f8a95e763496520ddff7c63c0b380afd7a49d4b6a82a6',
-      typecheck: '9befab7487852fbbf2c6991d1e7e781c4c5a4391d070ef617dd4dfe193895e61',
+      // 2026-12-02 (Wave G): `typecheck` also requires parallel `typecheck_runtime_probes`
+      // (`RUNTIME_PROBES_RESULT`) alongside `typecheck_compile`.
+      typecheck: '34471efdcfc25be39f47eb151be69ee86c0f049b86fcd72603b8762d8c2b46d1',
       // November 20: retain the 3 added migration-safety parallel invariant guards (PR #11547).
       // November 26: add the engine promise gate (no-floating-promises over server/src).
       // November 26: that gate gets a 6 GB heap (NODE_OPTIONS) so it stops running out of memory.
       // November 28: add check-server-test-determinism and check-cutover-ci-budgets parallel guards (Wave A-1).
       // 2026-11-28: the invariant guards add scripts/ci/check-table-skin-ink.mjs.
-      typecheck_compile: '92ac560ee96949b67175d70eed3fcaabd2f914a5c303dd4f195d60c2cc55ce52',
+      // 2026-12-02 (Wave G): split Chip journal + Fleet throughput into parallel typecheck_runtime_probes
+      // and cache server/node_modules ahead of Engine promises lint.
+      typecheck_compile: 'a34cc8e06e0bc7d4ccbe3a2bdd5ed3953cbe487da68386b6356e474bd07c3f35',
+      typecheck_runtime_probes: 'a01556bf0bd639dd91b5e751fd4e9b8e32d94b9c30b1a2de4cadf6566db24939',
       unit_shards: '2f4cffd8880df0e5826ecc79361500b4dae7da7d23698d7a211772f351863649',
       unit: '7b3caf98ff41bbe5f1e52ff0cb65323b1ec587ed45a768e81de2051bb1906de5',
       // Retain both original top-up receipt and funded satellite qualifications.
@@ -1528,7 +1549,9 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       // November 12: retain the exact added #10498 real PostgreSQL socket-loss step.
       // November 20: retain the exact added shard 4 Horse dealt hole cards PostgreSQL proof.
       accounting_postgres: '36237b6221a814e849226ae223616b1dc59fd1f69051687026adc5b822e4ad62',
-      server_shards: '603a82952706343181b88fe1d3f6dc083a855279696cbd6d8e90cec6da8a7187',
+      // 2026-12-02 (Wave G): drop duplicate `npx tsc --noEmit` on Shard 2 (`npm run build` compiles
+      // the exact same server/tsconfig.json with NODE_OPTIONS=--max-old-space-size=6144).
+      server_shards: '65aeff095cd18be6028eef6d81a2edfb8dff79cc7b2759bed84b9b5b7b847f12',
       // Added 2026-11-19: builds native qualification image when its inputs change.
       native_qualification_image:
         'bfa42b6b249314ab3191e5a4c8b5bc09ed3da27edbfdd25cf0669bc71a453c9a',

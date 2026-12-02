@@ -23,7 +23,7 @@ describe('settlement conservation index qualification', () => {
       step.run?.includes('python3 scripts/ci/test-settlement-conservation-index-postgres.py')
     );
     expect(steps).toHaveLength(1);
-    expect(steps[0].if).toBe('matrix.shard == 4');
+    expect(steps[0].if).toBe('matrix.shard == 9');
     expect(steps[0]['continue-on-error']).toBeUndefined();
     expect(job['continue-on-error']).toBeUndefined();
   });

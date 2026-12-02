@@ -1,24 +1,25 @@
 /**
- * V54 RIVER BLUFF — PLO6 6,000-PAIR DIVERGENCE (2026-10-24)
+ * V54 RIVER BLUFF — PLO6 6,000-PAIR DIVERGENCE, SLICE 1 OF 3 (2026-10-24; split 2026-12-02)
  *
- * Split from monolithic server/src/benchmark/HorseV54RiverBluff.test.ts onto
- * Shard 3/8 (the fastest prequalification shard) so the heavy 6,000-pair PLO6
- * matchup no longer compounds with HoldemPersonaReplayVsMainOptionsFalse on
- * Shard 2/8. Zero dropped tests, pairs, seeds, or assertions.
- *
- * Verifies the PLO6 card plays different poker in its two arms at fixed
- * development seed 4242 over the full declared 6,000-pair card.
+ * Split into 3 equal 2,000-pair deterministic slices (seeds 4242, 4243, 4244;
+ * 6,000 pairs / 12,000 hands total across HorseV54RiverBluffPlo6Evaluation*.test.ts)
+ * so no single prequalification shard carries a ~673s single-core floor.
+ * Zero dropped tests, pairs, seeds, or assertions.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { LEAGUE_MATCHUPS, runMatchup } from './HorseLeague.js';
 import { drainFires, enableBrainTelemetry } from '../engine/BrainTelemetry.js';
 import { HorseMind } from '../engine/HorseMind.js';
-import { V54_BENCHMARK_SEED, V54_BENCHMARK_TIMEOUT_MS } from './HorseV54RiverBluff.test-support.js';
+import {
+  V54_BENCHMARK_TIMEOUT_MS,
+  V54_PLO6_SLICE_PAIRS,
+  V54_PLO6_SLICE_SEEDS,
+} from './HorseV54RiverBluff.test-support.js';
 
 enableBrainTelemetry();
 
 describe(
-  'V54 river bluff is measured in every variant',
+  'V54 river bluff is measured in every variant (PLO6 slice 1/3)',
   { timeout: V54_BENCHMARK_TIMEOUT_MS },
   () => {
     beforeAll(() => {
@@ -33,10 +34,10 @@ describe(
       drainFires();
     });
 
-    it('plo6_v54_river_bluff: the two arms do not play identical poker', async () => {
-      const pairs = 6000;
+    it('plo6_v54_river_bluff (slice 1/3): the two arms do not play identical poker', async () => {
+      const pairs = V54_PLO6_SLICE_PAIRS;
       const card = LEAGUE_MATCHUPS.find((m) => m.name === 'plo6_v54_river_bluff')!;
-      const r = await runMatchup(card, pairs, V54_BENCHMARK_SEED);
+      const r = await runMatchup(card, pairs, V54_PLO6_SLICE_SEEDS[0]);
       expect(r.hands).toBe(pairs * 2);
       expect(r.divergentPairs).toBeGreaterThan(0);
       expect(r.inert).toBe(false);

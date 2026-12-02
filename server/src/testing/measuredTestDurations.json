@@ -8,7 +8,7 @@
       "7": 820000
     },
     "SERVER_TEST_SHARD": {
-      "2": 750000
+      "2": 1800000
     }
   },
   "files": {
@@ -70,7 +70,9 @@
     "src/benchmark/HorseV52RangeAdvantage.test.ts": 43643,
     "src/benchmark/HorseV54RiverBluffLeagueGates.test.ts": 12969,
     "src/benchmark/HorseV54RiverBluffNlhCard.test.ts": 118453,
-    "src/benchmark/HorseV54RiverBluffPlo6Evaluation.test.ts": 503111,
+    "src/benchmark/HorseV54RiverBluffPlo6Evaluation.test.ts": 224200,
+    "src/benchmark/HorseV54RiverBluffPlo6EvaluationSlice2.test.ts": 224200,
+    "src/benchmark/HorseV54RiverBluffPlo6EvaluationSlice3.test.ts": 224200,
     "src/benchmark/HumanCalibratedPopulation.test.ts": 1116,
     "src/benchmark/IncrementalPressureDevelopment.test.ts": 5308,
     "src/benchmark/JointBoardReference.test.ts": 1927,

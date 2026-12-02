@@ -55,6 +55,7 @@ describe('a duplicate run for the same commit is not a verdict', () => {
   const verified = {
     eventName: 'pull_request',
     compileResult: 'success',
+    runtimeProbesResult: 'success',
     diffResult: 'success',
     fixtureChanged: 'true',
     nativeResult: 'success',
@@ -63,9 +64,10 @@ describe('a duplicate run for the same commit is not a verdict', () => {
     nativeSourceSha: 'a'.repeat(40),
   };
 
-  it('names a cancelled compilation or native job as no verdict, and never passes it', () => {
+  it('names a cancelled compilation, runtime probes, or native job as no verdict, and never passes it', () => {
     for (const change of [
       { compileResult: 'cancelled' },
+      { runtimeProbesResult: 'cancelled' },
       { nativeResult: 'cancelled' },
       { compileResult: 'cancelled', nativeResult: 'cancelled' },
       { compileResult: 'cancelled', nativeResult: 'skipped', fixtureChanged: 'false' },
@@ -79,6 +81,7 @@ describe('a duplicate run for the same commit is not a verdict', () => {
   it('reports a real failure as the failure, however much was cancelled beside it', () => {
     for (const change of [
       { compileResult: 'failure', nativeResult: 'cancelled' },
+      { runtimeProbesResult: 'failure', nativeResult: 'cancelled' },
       { compileResult: 'cancelled', nativeResult: 'failure' },
       { compileResult: 'timed_out', nativeResult: 'cancelled' },
     ]) {
@@ -102,6 +105,7 @@ describe('a duplicate run for the same commit is not a verdict', () => {
           PATH: process.env.PATH ?? '',
           CI_EVENT_NAME: 'pull_request',
           COMPILE_RESULT: 'success',
+          RUNTIME_PROBES_RESULT: 'success',
           DIFF_RESULT: 'success',
           FIXTURE_CHANGED: 'false',
           NATIVE_RESULT: 'skipped',
@@ -115,16 +119,19 @@ describe('a duplicate run for the same commit is not a verdict', () => {
     expect(cancelled.status).toBe(3);
     expect(cancelled.stdout).toContain('NO VERDICT (CANCELLED)');
     expect(run({ COMPILE_RESULT: 'failure' }).status).toBe(1);
+    expect(run({ RUNTIME_PROBES_RESULT: 'failure' }).status).toBe(1);
   });
 
   it('keeps the gate behind the required TypeScript Check on always()', () => {
     expect(ci.jobs.typecheck.name).toBe('TypeScript Check');
     expect(ci.jobs.typecheck.if).toMatch(/^always\(\)/);
+    expect(ci.jobs.typecheck.needs).toContain('typecheck_compile');
+    expect(ci.jobs.typecheck.needs).toContain('typecheck_runtime_probes');
     expect(ci.jobs.typecheck.steps.at(-1).run).toBe('node scripts/ci/fixture-native-gate.mjs');
   });
 });
 
-describe('the PostgreSQL accounting qualification runs as seven shards of one job', () => {
+describe('the PostgreSQL accounting qualification runs as nine shards of one job', () => {
   const job = ci.jobs.accounting_postgres;
   const steps: Step[] = job.steps;
   const SETUP = new Set([
@@ -133,15 +140,19 @@ describe('the PostgreSQL accounting qualification runs as seven shards of one jo
     'Install server test dependencies',
     // Common since 2026-11-07: no suite may rely on another's root install
     // (tests/accounting-shard-prerequisites.law.test.ts).
+    'Restore root node_modules',
     'Install root test dependencies',
     'Install PostgreSQL 17 tools without a default database service',
   ]);
   const shardsOf = (step: Step) =>
-    [...String(step.if ?? '').matchAll(/matrix\.shard == (\d)/g)].map((m) => Number(m[1]));
+    [...String(step.if ?? '').matchAll(/matrix\.shard == (\d+)/g)].map((m) => Number(m[1]));
 
-  it('is a seven-way matrix that lets every shard finish', () => {
-    expect(job.strategy).toEqual({ 'fail-fast': false, matrix: { shard: [1, 2, 3, 4, 5, 6, 7] } });
-    expect(job.name).toBe('Accounting transactions (PostgreSQL 17) shard ${{ matrix.shard }}/7');
+  it('is a nine-way matrix that lets every shard finish', () => {
+    expect(job.strategy).toEqual({
+      'fail-fast': false,
+      matrix: { shard: [1, 2, 3, 4, 5, 6, 7, 8, 9] },
+    });
+    expect(job.name).toBe('Accounting transactions (PostgreSQL 17) shard ${{ matrix.shard }}/9');
     expect(job['timeout-minutes']).toBe(100);
   });
 
@@ -149,7 +160,11 @@ describe('the PostgreSQL accounting qualification runs as seven shards of one jo
     const perShard = new Map<number, number>();
     for (const step of steps) {
       if (SETUP.has(step.name ?? '')) {
-        expect(step.if, `${step.name} is setup and runs in every shard`).toBeUndefined();
+        if (step.name === 'Install root test dependencies') {
+          expect(step.if).toBe("steps.nm-root-cache.outputs.cache-hit != 'true'");
+        } else {
+          expect(step.if, `${step.name} is setup and runs in every shard`).toBeUndefined();
+        }
         continue;
       }
       const shards = shardsOf(step);
@@ -160,7 +175,7 @@ describe('the PostgreSQL accounting qualification runs as seven shards of one jo
       expect(shards, `${step.name} must name exactly one shard`).toHaveLength(1);
       perShard.set(shards[0], (perShard.get(shards[0]) ?? 0) + 1);
     }
-    expect([...perShard.keys()].sort()).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect([...perShard.keys()].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
   it('executes the real socket-loss regression once in the required PostgreSQL aggregate', () => {

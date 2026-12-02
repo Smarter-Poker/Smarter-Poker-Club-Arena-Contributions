@@ -22,7 +22,7 @@ describe('satellite audit index native enforcement', () => {
       step.run?.includes('python3 scripts/ci/test-satellite-audit-index-postgres.py')
     );
     expect(steps).toHaveLength(1);
-    expect(steps[0].if).toBe('matrix.shard == 4');
+    expect(steps[0].if).toBe('matrix.shard == 9');
     expect(steps[0]['continue-on-error']).toBeUndefined();
     expect(workflow.jobs.accounting_postgres['continue-on-error']).toBeUndefined();
   });
