@@ -203,10 +203,14 @@ DO $$BEGIN
 END $$;
 ROLLBACK;'''
  e.sql(db,nonpart_before,label='non-dealt-held-seat-repro-before-fix',seconds=120)
+ nonpart_fix_mig=ROOT/'supabase/migrations/20261202003458_promo_integrity_accept_hand_skips_seated_non_participants.sql'
+ nonpart_fix_sql=nonpart_fix_mig.read_text()
+ guarded_np_fix=subprocess.run(['node','--input-type=module','-e',wrapper,nonpart_fix_mig.name],input=nonpart_fix_sql,text=True,capture_output=True,check=True,cwd=ROOT).stdout
+ e.sql(db,guarded_np_fix,label='real-applier-nonparticipant-integrity-fix-003458')
  nonpart_mig=ROOT/'supabase/migrations/20261202003500_promo_integrity_hand_accepts_only_dealt_participants.sql'
  nonpart_sql=nonpart_mig.read_text()
  guarded_np=subprocess.run(['node','--input-type=module','-e',wrapper,nonpart_mig.name],input=nonpart_sql,text=True,capture_output=True,check=True,cwd=ROOT).stdout
- e.sql(db,guarded_np,label='real-applier-nonparticipant-integrity-fix')
+ e.sql(db,guarded_np,label='real-applier-nonparticipant-integrity-guard-003500')
  nonpart_after='BEGIN;\n'+(out/'opening.sql').read_text()+(root/roster.FIXTURE).read_text()+'''
 UPDATE ca_promo_play_through_settings SET enforced_from=clock_timestamp()-interval '1 second';
 SELECT fn_ca_promo_play_through_record_grant('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',70,'club_promo','native-full-hand');
@@ -242,10 +246,10 @@ END $$;
 SET CONSTRAINTS ALL IMMEDIATE;ROLLBACK;'''
  e.sql(db,nonpart_only,label='non-dealt-only-hand-skips-integrity-receipt',seconds=120)
  e.report['native'].append({'case':'non-dealt-held-seat-before-and-after','assertions':9})
- if winnings.read_text()!=winnings_sql or nonpart_mig.read_text()!=nonpart_sql:raise RuntimeError('winnings source changed during qualification')
+ if winnings.read_text()!=winnings_sql or nonpart_fix_mig.read_text()!=nonpart_fix_sql or nonpart_mig.read_text()!=nonpart_sql:raise RuntimeError('winnings source changed during qualification')
  e.report['selected_winnings_sha256']=roster.sha(winnings)
  e.report['qualification_limits']=['Actual original accepted-hand/seat/journal/provenance chain; original W/P opening source is explicitly typed. Selected W prefix excludes separately qualified BBJ source. Notification-only fixture sink, no notice-delivery claim.']
- inputs_w=[winnings,nonpart_mig]
+ inputs_w=[winnings,nonpart_fix_mig,nonpart_mig]
  if fee.read_text()!=fee_sql or ticket.read_text()!=ticket_sql or integrity.read_text()!=integrity_sql:raise RuntimeError('prerequisite changed during qualification')
  e.report['status']='passed'
  e.report['native'].append({'case':'actual-accepted-cash-hand-and-replay','assertions':5})

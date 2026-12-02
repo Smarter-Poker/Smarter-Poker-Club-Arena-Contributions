@@ -51,7 +51,7 @@ DO $guard$DECLARE v_recorded boolean:=false;BEGIN
   EXECUTE 'SELECT EXISTS(SELECT 1 FROM supabase_migrations.schema_migrations WHERE version=''20261202003510'')' INTO v_recorded;
   IF v_recorded THEN RAISE EXCEPTION 'promo_integrity_nonparticipant_history_replay';END IF;
  END IF;
- IF position('jsonb_array_elements(p_stacks) el WHERE (el->>''user_id'')::uuid=c.user_id' IN (SELECT pg_get_functiondef(f.oid) FROM pg_proc f WHERE f.oid='public.fn_ca_promo_integrity_accept_hand(uuid,uuid,jsonb,jsonb,jsonb,numeric)'::regprocedure))=0 THEN RAISE EXCEPTION 'promo_integrity_nonparticipant_fix_missing';END IF;
+ IF position('IF (p_places ? (r->>''user_id''))' IN (SELECT pg_get_functiondef(f.oid) FROM pg_proc f WHERE f.oid='public.fn_ca_promo_integrity_accept_hand(uuid,uuid,jsonb,jsonb,jsonb,numeric)'::regprocedure))=0 THEN RAISE EXCEPTION 'promo_integrity_nonparticipant_fix_missing';END IF;
  IF to_regprocedure('smarter_private.promo_integrity_nonparticipant_source_correction_proof(uuid)') IS NOT NULL THEN RAISE EXCEPTION 'promo_integrity_nonparticipant_proof_exists';END IF;
 END $guard$;
 
@@ -89,8 +89,8 @@ BEGIN
   SELECT FROM public.table_seats t WHERE t.table_id=s.table_id AND t.id=(o.value->>'seat_id')::uuid
    AND t.user_id=(o.value->>'user_id')::uuid AND t.joined_at=(o.value->>'seat_joined_at')::timestamptz AND t.left_at IS NULL
    AND t.stack=(o.value->>'stack_before')::numeric))
- -- The root cause fix (20261202003500) is live in fn_ca_promo_integrity_accept_hand.
- OR position('jsonb_array_elements(p_stacks) el WHERE (el->>''user_id'')::uuid=c.user_id' IN (SELECT pg_get_functiondef(f.oid) FROM pg_proc f WHERE f.oid='public.fn_ca_promo_integrity_accept_hand(uuid,uuid,jsonb,jsonb,jsonb,numeric)'::regprocedure))=0
+ -- The root cause fix (20261202003458) is live in fn_ca_promo_integrity_accept_hand.
+ OR position('IF (p_places ? (r->>''user_id''))' IN (SELECT pg_get_functiondef(f.oid) FROM pg_proc f WHERE f.oid='public.fn_ca_promo_integrity_accept_hand(uuid,uuid,jsonb,jsonb,jsonb,numeric)'::regprocedure))=0
  OR EXISTS(SELECT FROM public.settlement_idempotency_keys c WHERE c.table_id=s.table_id AND c.hand_id=stack_hand)
  OR EXISTS(SELECT FROM public.ca_settlements c WHERE c.settlement_type='hand_stacks' AND c.external_ref=s.table_id::text||':'||stack_hand::text)
  OR EXISTS(SELECT FROM smarter_private.hand_submission_failures f WHERE f.submission_id=e)
@@ -104,7 +104,7 @@ BEGIN
  RETURN jsonb_build_object('submission_id',e,'table_id',s.table_id,'hand_number',s.hand_number,'request_hash',s.request_hash,
  'request_md5',x.request_md5,'handoff_md5',x.handoff_md5,'result_md5',x.result_md5,'original_generation',s.lease_generation,
  'scope','cash','source_cause','promo_integrity_nonparticipant_held_seat',
- 'source_version','20261202003500','proof_version','20261202003510');
+ 'source_version','20261202003458','proof_version','20261202003510');
 END $function$
 ;
 REVOKE ALL ON FUNCTION smarter_private.promo_integrity_nonparticipant_source_correction_proof(uuid) FROM PUBLIC;
