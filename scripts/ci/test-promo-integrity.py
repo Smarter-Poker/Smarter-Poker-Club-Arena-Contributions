@@ -14,6 +14,7 @@ C,A,B=base.CLUB,base.ALICE,base.BOB
 T='60000000-0000-0000-0000-000000000001'
 H='60000000-0000-0000-0000-000000000002'
 MIGRATION=ROOT/'supabase/migrations/20261116161707_suspect_promo_chip_dumping_holds_only_attributable_incoming_.sql'
+NONPARTICIPANT_MIGRATION=ROOT/'supabase/migrations/20261202003458_promo_integrity_accept_hand_skips_seated_non_participants.sql'
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True)
  p.add_argument('--custody-root',type=Path,default=ROOT);p.add_argument('--fee-root',type=Path,default=ROOT)
@@ -357,6 +358,44 @@ permutation {" ".join('"'+x+'"' for x in steps)}
   foreign=str(uuid.uuid4());case=str(uuid.uuid4())
   db.run(f"INSERT INTO ca_promo_integrity_cases(id,hand_id,source_club_id,source_user_id,club_id,recipient_id,amount,evidence) VALUES('{case}',gen_random_uuid(),'{foreign}','{A}','{foreign}','{A}',10,'{{}}');INSERT INTO ca_promo_integrity_custody VALUES('{case}','{C}','{A}','player_wallet','{A}',10)")
   check('target-club admin cannot release a foreign original case',f"SET ROLE authenticated;SET test.uid='{B}';SELECT (k->>'can_release')::boolean FROM jsonb_array_elements(fn_ca_promo_integrity_read('{C}','{A}')->'cases') k WHERE k->>'case_id'='{case}'",'f')
+  # Incident 7cba5bcb / 8d60fbac regression: a held player seated at T who was
+  # NOT dealt into a hand (sitting out, waiting for BB, or moved into an open
+  # seat mid-hand) must never block that hand's settlement.
+  D='60000000-0000-0000-0000-000000000099'
+  seed(promo=0,h=20,balance=50);cash_fund(50,50)
+  np_hand=str(uuid.uuid4())
+  np_stacks=json.dumps([dict(user_id=B,stack_before=100,stack=90),dict(user_id=D,stack_before=100,stack=110)])
+  np_facts=json.dumps(dict(contributions={B:10,D:10},returned_uncalled={},insurance=[]))
+  before_fix=db.run(f"BEGIN;INSERT INTO hand_atomic_commits VALUES('{np_hand}','{T}',{uuid.uuid4().int%1000000000},clock_timestamp());SELECT fn_ca_promo_integrity_accept_hand('{np_hand}','{T}','{np_stacks}','{np_facts}','{{}}',0);ROLLBACK;",check=False)
+  check('before 20261202003458 seated non-participant with hold fails settlement',"SELECT "+('true' if before_fix.returncode and 'held_original_hand_participant_missing' in before_fix.stderr else 'false'),'t')
+  runfile(NONPARTICIPANT_MIGRATION)
+  db.run(f"BEGIN;INSERT INTO hand_atomic_commits VALUES('{np_hand}','{T}',{uuid.uuid4().int%1000000000},clock_timestamp());SELECT fn_ca_promo_integrity_accept_hand('{np_hand}','{T}','{np_stacks}','{np_facts}','{{}}',0);COMMIT;")
+  check('after 20261202003458 seated non-participant hand settles without receipt bloat and keeps hold',f"SELECT (SELECT count(*) FROM ca_promo_integrity_hand_receipts WHERE hand_id='{np_hand}')||':'||{held('table_stack',A,T)}",'0:20')
+  # Both a held playing participant (B) and a held non-participant (A) at T:
+  # B's hold is accounted for normally while A's hold stays intact.
+  b_case=str(uuid.uuid4())
+  db.run(f"INSERT INTO ca_promo_integrity_cases(id,hand_id,source_club_id,source_user_id,club_id,recipient_id,amount,evidence) VALUES('{b_case}',gen_random_uuid(),'{C}','{D}','{C}','{B}',15,'{{}}');INSERT INTO ca_promo_integrity_custody VALUES('{b_case}','{C}','{B}','table_stack','{T}',15)")
+  mixed_np_hand=str(uuid.uuid4())
+  mixed_np_stacks=json.dumps([dict(user_id=B,stack_before=20,stack=10),dict(user_id=D,stack_before=100,stack=110)])
+  mixed_np_facts=json.dumps(dict(contributions={B:10,D:10},returned_uncalled={},insurance=[]))
+  db.run(f"BEGIN;INSERT INTO hand_atomic_commits VALUES('{mixed_np_hand}','{T}',{uuid.uuid4().int%1000000000},clock_timestamp());SELECT fn_ca_promo_integrity_accept_hand('{mixed_np_hand}','{T}','{mixed_np_stacks}','{mixed_np_facts}','{{}}',0);COMMIT;")
+  check('playing held participant updates while seated non-participant keeps hold',f"SELECT {held('table_stack',B,T)}||':'||{held('table_stack',A,T)}",'10:20')
+  # Fail-closed preserved: held player omitted from p_stacks despite non-zero
+  # contribution OR Lightning p_places membership STILL raises.
+  bad_contrib_hand=str(uuid.uuid4())
+  bad_contrib_facts=json.dumps(dict(contributions={A:5,B:10,D:10},returned_uncalled={},insurance=[]))
+  bad_contrib=db.run(f"BEGIN;INSERT INTO hand_atomic_commits VALUES('{bad_contrib_hand}','{T}',{uuid.uuid4().int%1000000000},clock_timestamp());SELECT fn_ca_promo_integrity_accept_hand('{bad_contrib_hand}','{T}','{np_stacks}','{bad_contrib_facts}','{{}}',0);ROLLBACK;",check=False)
+  check('missing held participant with non-zero contribution still fails closed',"SELECT "+('true' if bad_contrib.returncode and 'held_original_hand_participant_missing' in bad_contrib.stderr else 'false'),'t')
+  bad_places_hand=str(uuid.uuid4())
+  bad_places=json.dumps({A:T})
+  bad_lightning=db.run(f"BEGIN;INSERT INTO hand_atomic_commits VALUES('{bad_places_hand}','{T}',{uuid.uuid4().int%1000000000},clock_timestamp());SELECT fn_ca_promo_integrity_accept_hand('{bad_places_hand}','{T}','{np_stacks}','{np_facts}','{bad_places}',0);ROLLBACK;",check=False)
+  check('missing held Lightning participant in p_places still fails closed',"SELECT "+('true' if bad_lightning.returncode and 'held_original_hand_participant_missing' in bad_lightning.stderr else 'false'),'t')
+  # On the next hand where A IS dealt in, A's hold is enforced normally.
+  next_a_hand=str(uuid.uuid4())
+  next_a_stacks=json.dumps([dict(user_id=A,stack_before=20,stack=12),dict(user_id=D,stack_before=100,stack=108)])
+  next_a_facts=json.dumps(dict(contributions={A:8,D:8},returned_uncalled={},insurance=[]))
+  db.run(f"BEGIN;INSERT INTO hand_atomic_commits VALUES('{next_a_hand}','{T}',{uuid.uuid4().int%1000000000},clock_timestamp());SELECT fn_ca_promo_integrity_accept_hand('{next_a_hand}','{T}','{next_a_stacks}','{next_a_facts}','{{}}',0);COMMIT;")
+  check('next hand with previously seated non-participant enforces their hold normally',f"SELECT {held('table_stack',A,T)}",'12')
   a.output.joinpath('QUALIFICATION-LIMITS.txt').write_text('Actual custody, original cash funding owner, eligible-fee helpers and original event principal source execute. Typed minimal balances/receipts isolate this proof. Full accepted-hand/commission/payable integration is a separate required proof.\n')
   if any(hashlib.sha256(Path(f).read_bytes()).hexdigest()!=digest for f,digest in input_hashes.items()):raise RuntimeError('prerequisite changed during qualification')
   status='passed'
