@@ -45,7 +45,7 @@ const cleanEnv = (): NodeJS.ProcessEnv =>
 const scratch: string[] = [];
 afterAll(() => {
   for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
-});
+}, 60_000);
 function temp(prefix: string) {
   const dir = mkdtempSync(resolve(tmpdir(), prefix));
   scratch.push(dir);
@@ -158,6 +158,11 @@ python3() {
   if [ "\${1:-}" = -B ] && [ "\${2:-}" = scripts/release/copy-age.py ]; then
     shift 2
     command python3 -B "$LAW_ROOT/scripts/release/copy-age.py" "$@"
+    return
+  fi
+  if [ "\${1:-}" = -B ] && [ "\${2:-}" = scripts/release/backup-step-helpers.py ]; then
+    shift 2
+    command python3 -B "$LAW_ROOT/scripts/release/backup-step-helpers.py" "$@"
     return
   fi
   command python3 "$@"
@@ -848,13 +853,16 @@ describe('prequalification-aware pre-soak step-down and hand-back (O37)', () => 
     expect(script.indexOf("'cat /var/lib/club-arena-standby/restored-by'")).toBeLessThan(
       script.indexOf(call)
     );
-    // The restore step is the only writer of that record, after the restore.
+    // The restore step is the only writer of that record, after the restore, pinned to $CONTROL_SHA.
     const ship = refresh.steps.find((s: any) => s.name === 'Ship to the standby host and restore');
     const shipRun = String(ship.run);
     expect(shipRun.indexOf('standby-engine seed seed')).toBeGreaterThan(0);
-    expect(
-      shipRun.indexOf('$GITHUB_SHA > /var/lib/club-arena-standby/restored-by')
-    ).toBeGreaterThan(shipRun.indexOf('standby-engine seed seed'));
+    expect(shipRun.indexOf('/var/lib/club-arena-standby/restored-by')).toBeGreaterThan(
+      shipRun.indexOf('standby-engine seed seed')
+    );
+    expect(shipRun).toContain(
+      String.raw`$CONTROL_SHA > \"\$rb.tmp\" && mv -f \"\$rb.tmp\" \"\$rb\"`
+    );
     expect(
       read('.github/workflows/backup-engine.yml').split('club-arena-standby/restored-by').length - 1
     ).toBe(2);

@@ -175,6 +175,21 @@ def _select_trusted_run(runs_payload: Any, repo: str, sha: str) -> dict[str, Any
     return None
 
 
+def _prestage_ghcr_step_ready(job: dict[str, Any]) -> bool:
+    """True when an in_progress prestage job has already completed GHCR publish
+    (ahead of the up-to-36m ca-engine prestage-door wait) with no failed steps."""
+    steps = job.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return False
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        conc = step.get("conclusion")
+        if conc in ("failure", "cancelled", "timed_out"):
+            return False
+    return _resolve_from_step_markers(job) is not None
+
+
 def _find_succeeded_prestage_job(
     jobs_payload: Any, rid: int, attempt: int, sha: str
 ) -> dict[str, Any] | None:
@@ -195,7 +210,11 @@ def _find_succeeded_prestage_job(
     if len(matches) != 1:
         return None
     job = matches[0]
-    if job.get("status") == "completed" and job.get("conclusion") == "success":
+    status = job.get("status")
+    conclusion = job.get("conclusion")
+    if status == "completed" and conclusion == "success":
+        return job
+    if status == "in_progress" and conclusion is None and _prestage_ghcr_step_ready(job):
         return job
     return None
 

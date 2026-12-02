@@ -199,6 +199,70 @@ class ResolvePrestagedImageTests(unittest.TestCase):
         self.assertEqual(res["ref"], VALID_REF)
         self.assertEqual(res["source"], "prestage_step_marker")
 
+    def test_in_progress_prestage_job_with_completed_ghcr_step_resolves_during_door_wait(self) -> None:
+        """While prestage sleeps on the ca-engine prestage door (status=in_progress),
+        a completed Published GHCR image step must unlock immediate Backup prepull."""
+        mod = load_module()
+        zip_bytes, zip_digest = make_zip(
+            {
+                "prestage.json": json.dumps(
+                    {"sha": SHA, "prestagedImageRef": VALID_REF}
+                ).encode("utf-8")
+            }
+        )
+
+        def fake_api(path: str, *, binary: bool = False):
+            if "actions/workflows/engine-release-prequalification.yml/runs" in path:
+                return {"workflow_runs": [sample_run(status="in_progress", conclusion=None)]}
+            if "actions/runs/9001/attempts/1/jobs" in path:
+                return sample_jobs(
+                    prestage_status="in_progress",
+                    prestage_conclusion=None,
+                    steps=[
+                        {
+                            "name": "Build the exact candidate on the isolated runner",
+                            "status": "completed",
+                            "conclusion": "success",
+                        },
+                        {
+                            "name": "Publish immutable candidate image to GHCR",
+                            "status": "completed",
+                            "conclusion": "success",
+                        },
+                        {
+                            "name": f"Published GHCR image {VALID_REF}",
+                            "status": "completed",
+                            "conclusion": "success",
+                        },
+                        {
+                            "name": "Transfer immutable image and prove local rollback",
+                            "status": "in_progress",
+                            "conclusion": None,
+                        },
+                    ],
+                )
+            if "actions/runs/9001/artifacts" in path:
+                return {
+                    "total_count": 1,
+                    "artifacts": [
+                        {
+                            "id": 556,
+                            "name": f"prestaged-image-{SHA}",
+                            "expired": False,
+                            "size_in_bytes": len(zip_bytes),
+                            "digest": zip_digest,
+                        }
+                    ],
+                }
+            if path == f"repos/{REPO}/actions/artifacts/556/zip":
+                assert binary is True
+                return zip_bytes
+            raise AssertionError(f"unexpected api path: {path}")
+
+        res = mod.resolve_prestaged_image(REPO, SHA, api_call=fake_api)
+        self.assertEqual(res["ref"], VALID_REF)
+        self.assertEqual(res["source"], "prestage_artifact")
+
     def test_failed_or_incomplete_prestage_job_returns_empty(self) -> None:
         mod = load_module()
         for st, conc in [("in_progress", None), ("completed", "failure"), ("completed", "cancelled")]:

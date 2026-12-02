@@ -2823,6 +2823,11 @@ python3() {
     command python3 -B ${JSON.stringify(realStepDown)} "$@"
     return
   fi
+  if [ "$1" = -B ] && [ "$2" = scripts/release/backup-step-helpers.py ]; then
+    shift 2
+    command python3 -B ${JSON.stringify(resolve(process.cwd(), 'scripts/release/backup-step-helpers.py'))} "$@"
+    return
+  fi
   if [ "$1" = -B ] && [ "$2" = server/scripts/engine-release-installed-migrations.py ] && [ "$3" = refresh-due ]; then
     echo "TOOL $*" >> "$CALLS"
     [ -n "\${DATABASE_URL:-}" ] || { echo "TOOL_WITHOUT_DATABASE_URL" >> "$CALLS"; }

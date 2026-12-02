@@ -42,18 +42,27 @@ jobs:
           node-version: '22.23.2'
           cache: npm
           cache-dependency-path: server/package-lock.json
+      - name: Restore server node_modules
+        id: nm-cache
+        uses: actions/cache@v4
+        with:
+          path: server/node_modules
+          key: nm-server-${{ runner.os }}-node22-${{ hashFiles('server/package-lock.json') }}
 
       - name: Compile and test the exact server tree
         working-directory: server
         env:
           RELEASE_TEST_SHARD: ${{ matrix.shard }}
+          NM_CACHE_HIT: ${{ steps.nm-cache.outputs.cache-hit }}
           # npm run build is a full tsc over server/src: over Node's default heap on this runner since 2026-11-27
           # (4,314 MB on main 84749b1c). tests/a-full-server-typecheck-gets-the-heap-it-needs.law.test.ts
           NODE_OPTIONS: --max-old-space-size=6144
         run: |
           set -euo pipefail
           [[ "$RELEASE_TEST_SHARD" =~ ^[1-8]$ ]]
-          npm ci --no-audit --no-fund
+          if [ "${NM_CACHE_HIT:-}" != "true" ] || [ ! -d node_modules ]; then
+            npm ci --no-audit --no-fund
+          fi
           npm run build
           # Run this nested historical qualification once on shard 7 (fastest shard ~7m54s vs shard 2's ~14m)
           # before CPU-heavy tests, cutting ~2.8m off critical-path prequalification.
@@ -88,6 +97,73 @@ jobs:
           set -euo pipefail
           ENGINE_BUILD_CONTEXT_ROOT="$RUNNER_TEMP/build" ENGINE_BUILD_LOCK_FILE="$RUNNER_TEMP/build.lock" \
             bash server/scripts/build-engine-image.sh "$GITHUB_WORKSPACE" "$GITHUB_SHA" "club-arena-engine:$GITHUB_SHA"
+      - name: Publish immutable candidate image to GHCR
+        id: ghcr_publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          ghcr_repo="ghcr.io/smarter-software-piq/club-arena-engine"
+          ghcr_tag="${ghcr_repo}:sha-${GITHUB_SHA}"
+          ghcr_image_ref=""
+          ghcr_image_digest=""
+          image_id="${IMAGE_ID:-$(docker image inspect -f '{{.Id}}' "club-arena-engine:$GITHUB_SHA" 2>/dev/null || true)}"
+          server_tree="${SERVER_TREE:-$(git rev-parse "$GITHUB_SHA:server" 2>/dev/null || true)}"
+          rollback_image_id="${ROLLBACK_IMAGE_ID:-}"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          if [ -z "${GITHUB_TOKEN:-}" ] || [ -z "${GITHUB_ACTOR:-}" ]; then
+            echo "::warning::GHCR prestage publish skipped: missing GITHUB_TOKEN or GITHUB_ACTOR; failing open"
+          elif printf '%s\n' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null 2>&1; then
+            if docker tag "club-arena-engine:$GITHUB_SHA" "$ghcr_tag" && docker push "$ghcr_tag"; then
+              raw_ref="$(docker inspect --format='{{range .RepoDigests}}{{println .}}{{end}}' "$ghcr_tag" 2>/dev/null | grep -E '^ghcr\.io/smarter-software-piq/club-arena-engine@sha256:[0-9a-f]{64}$' | head -1 || true)"
+              if [[ "$raw_ref" =~ ^ghcr\.io/smarter-software-piq/club-arena-engine@sha256:[0-9a-f]{64}$ ]]; then
+                ghcr_image_ref="$raw_ref"
+                ghcr_image_digest="${raw_ref#*@}"
+                echo "Published immutable GHCR candidate image: $ghcr_image_ref"
+              else
+                echo "::warning::GHCR prestage publish returned unexpected RepoDigest '${raw_ref}'; failing open"
+              fi
+            else
+              echo "::warning::GHCR prestage publish failed during docker tag/push for ${ghcr_tag}; failing open"
+            fi
+          else
+            echo "::warning::GHCR prestage publish failed during docker login ghcr.io; failing open"
+          fi
+          mkdir -p "$RUNNER_TEMP/prestage-evidence"
+          IMAGE_ID="$image_id" ROLLBACK_IMAGE_ID="$rollback_image_id" SERVER_TREE="$server_tree" \
+            GHCR_IMAGE_REF="$ghcr_image_ref" GHCR_IMAGE_DIGEST="$ghcr_image_digest" \
+            python3 -B - "$RUNNER_TEMP/prestage-evidence/prestage.json" <<'PY' || echo "::warning::Failed to write prestage.json; failing open"
+          import json, os, pathlib, sys
+          payload = {
+              "schema": 1,
+              "sha": os.environ["GITHUB_SHA"],
+              "targetSha": os.environ["GITHUB_SHA"],
+              "package": "club-arena-engine",
+              "imageId": os.environ.get("IMAGE_ID", ""),
+              "rollbackImageId": os.environ.get("ROLLBACK_IMAGE_ID", ""),
+              "serverTree": os.environ.get("SERVER_TREE", ""),
+              "ghcrImageRef": os.environ.get("GHCR_IMAGE_REF", ""),
+              "ghcrImageDigest": os.environ.get("GHCR_IMAGE_DIGEST", ""),
+              "prestagedImageRef": os.environ.get("GHCR_IMAGE_REF", ""),
+          }
+          pathlib.Path(sys.argv[1]).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          PY
+          {
+            echo "ghcr_image_ref=$ghcr_image_ref"
+            echo "ghcr_image_digest=$ghcr_image_digest"
+          } >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Upload prestage evidence artifact
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: prestaged-image-${{ github.sha }}
+          path: ${{ runner.temp }}/prestage-evidence/prestage.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Published GHCR image ${{ steps.ghcr_publish.outputs.ghcr_image_ref }}
+        if: steps.ghcr_publish.outputs.ghcr_image_ref != ''
+        run: 'true'
       - name: Transfer immutable image and prove local rollback
         id: stage
         env:
@@ -165,72 +241,6 @@ jobs:
           with open(sys.argv[2], 'a') as output:
               output.write(data)
           PYTHON
-      - name: Publish immutable candidate image to GHCR
-        id: ghcr_publish
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE_ID: ${{ steps.stage.outputs.image }}
-          ROLLBACK_IMAGE_ID: ${{ steps.stage.outputs.rollback }}
-          SERVER_TREE: ${{ steps.stage.outputs.tree }}
-        run: |
-          set -uo pipefail
-          ghcr_repo="ghcr.io/smarter-software-piq/club-arena-engine"
-          ghcr_tag="${ghcr_repo}:sha-${GITHUB_SHA}"
-          ghcr_image_ref=""
-          ghcr_image_digest=""
-          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          if [ -z "${GITHUB_TOKEN:-}" ] || [ -z "${GITHUB_ACTOR:-}" ]; then
-            echo "::warning::GHCR prestage publish skipped: missing GITHUB_TOKEN or GITHUB_ACTOR; failing open"
-          elif printf '%s\n' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null 2>&1; then
-            if docker tag "club-arena-engine:$GITHUB_SHA" "$ghcr_tag" && docker push "$ghcr_tag"; then
-              raw_ref="$(docker inspect --format='{{range .RepoDigests}}{{println .}}{{end}}' "$ghcr_tag" 2>/dev/null | grep -E '^ghcr\.io/smarter-software-piq/club-arena-engine@sha256:[0-9a-f]{64}$' | head -1 || true)"
-              if [[ "$raw_ref" =~ ^ghcr\.io/smarter-software-piq/club-arena-engine@sha256:[0-9a-f]{64}$ ]]; then
-                ghcr_image_ref="$raw_ref"
-                ghcr_image_digest="${raw_ref#*@}"
-                echo "Published immutable GHCR candidate image: $ghcr_image_ref"
-              else
-                echo "::warning::GHCR prestage publish returned unexpected RepoDigest '${raw_ref}'; failing open"
-              fi
-            else
-              echo "::warning::GHCR prestage publish failed during docker tag/push for ${ghcr_tag}; failing open"
-            fi
-          else
-            echo "::warning::GHCR prestage publish failed during docker login ghcr.io; failing open"
-          fi
-          mkdir -p "$RUNNER_TEMP/prestage-evidence"
-          GHCR_IMAGE_REF="$ghcr_image_ref" GHCR_IMAGE_DIGEST="$ghcr_image_digest" \
-            python3 -B - "$RUNNER_TEMP/prestage-evidence/prestage.json" <<'PY' || echo "::warning::Failed to write prestage.json; failing open"
-          import json, os, pathlib, sys
-          payload = {
-              "schema": 1,
-              "sha": os.environ["GITHUB_SHA"],
-              "targetSha": os.environ["GITHUB_SHA"],
-              "package": "club-arena-engine",
-              "imageId": os.environ.get("IMAGE_ID", ""),
-              "rollbackImageId": os.environ.get("ROLLBACK_IMAGE_ID", ""),
-              "serverTree": os.environ.get("SERVER_TREE", ""),
-              "ghcrImageRef": os.environ.get("GHCR_IMAGE_REF", ""),
-              "ghcrImageDigest": os.environ.get("GHCR_IMAGE_DIGEST", ""),
-              "prestagedImageRef": os.environ.get("GHCR_IMAGE_REF", ""),
-          }
-          pathlib.Path(sys.argv[1]).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-          PY
-          {
-            echo "ghcr_image_ref=$ghcr_image_ref"
-            echo "ghcr_image_digest=$ghcr_image_digest"
-          } >> "$GITHUB_OUTPUT"
-          exit 0
-      - name: Upload prestage evidence artifact
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: prestaged-image-${{ github.sha }}
-          path: ${{ runner.temp }}/prestage-evidence/prestage.json
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Published GHCR image ${{ steps.ghcr_publish.outputs.ghcr_image_ref }}
-        if: steps.ghcr_publish.outputs.ghcr_image_ref != ''
-        run: 'true'
       - name: Prepared image ${{ steps.stage.outputs.image }} rollback ${{ steps.stage.outputs.rollback }} tree ${{ steps.stage.outputs.tree }}
         run: 'true'
 

@@ -65,6 +65,9 @@ describe('prestage publishes immutable GHCR candidate image', () => {
   };
   const prestage = wf.jobs.prestage;
   const steps = prestage.steps ?? [];
+  const buildIdx = steps.findIndex((s) =>
+    String(s.run ?? '').includes('server/scripts/build-engine-image.sh')
+  );
   const stageIdx = steps.findIndex((s) => s.id === 'stage');
   const publishIdx = steps.findIndex((s) => s.id === 'ghcr_publish');
   const uploadIdx = steps.findIndex((s) =>
@@ -82,9 +85,9 @@ describe('prestage publishes immutable GHCR candidate image', () => {
     expect(wf.jobs.prequalification.permissions).toEqual({ contents: 'read', actions: 'write' });
   });
 
-  it('orders ghcr_publish after ca-engine SSH staging and before artifact upload and step markers', () => {
-    expect(stageIdx).toBeGreaterThan(-1);
-    expect(publishIdx, 'prestage must define id: ghcr_publish').toBeGreaterThan(stageIdx);
+  it('orders ghcr_publish, artifact upload, and GHCR marker immediately after build and BEFORE ca-engine prestage-door wait/SSH transfer', () => {
+    expect(buildIdx, 'prestage must build candidate image first').toBeGreaterThan(-1);
+    expect(publishIdx, 'prestage must define id: ghcr_publish').toBeGreaterThan(buildIdx);
     expect(uploadIdx, 'prestage must upload prestage evidence artifact').toBeGreaterThan(
       publishIdx
     );
@@ -92,10 +95,16 @@ describe('prestage publishes immutable GHCR candidate image', () => {
       ghcrMarkerIdx,
       'prestage must emit conditional Published GHCR image marker'
     ).toBeGreaterThan(uploadIdx);
-    expect(preparedIdx).toBeGreaterThan(ghcrMarkerIdx);
+    expect(
+      stageIdx,
+      'ca-engine prestage-door wait/SSH transfer (id: stage) must run AFTER GHCR publish + artifact upload + GHCR marker'
+    ).toBeGreaterThan(ghcrMarkerIdx);
+    expect(preparedIdx, 'Prepared image marker must remain after stage').toBeGreaterThan(stageIdx);
 
     const publishStep = steps[publishIdx];
     expect(publishStep.env?.GITHUB_TOKEN).toBe('${{ secrets.GITHUB_TOKEN }}');
+    // Running ahead of stage means ghcr_publish must not depend on steps.stage.outputs.*
+    expect(JSON.stringify(publishStep.env ?? {})).not.toContain('steps.stage.outputs.');
     expect(publishStep.run).toContain('docker login ghcr.io');
     expect(publishStep.run).toContain('--password-stdin');
     expect(publishStep.run).toContain('docker logout ghcr.io');
@@ -114,6 +123,32 @@ describe('prestage publishes immutable GHCR candidate image', () => {
     expect(ghcrMarker.name).toBe(
       'Published GHCR image ${{ steps.ghcr_publish.outputs.ghcr_image_ref }}'
     );
+
+    const stageStep = steps[stageIdx];
+    expect(stageStep.run).toContain('PRESTAGE_WAIT_PY');
+    expect(stageStep.run).toContain('scripts/ci/prestage-engine-image.sh');
+  });
+
+  it('restores the shared nm-server cache on qualify shards while keeping npm ci fallback', () => {
+    const qualifySteps = wf.jobs.qualify.steps ?? [];
+    const cacheIdx = qualifySteps.findIndex((s) =>
+      String(s.uses ?? '').startsWith('actions/cache@')
+    );
+    const compileIdx = qualifySteps.findIndex(
+      (s) => s.name === 'Compile and test the exact server tree'
+    );
+    expect(cacheIdx, 'qualify must restore server/node_modules cache').toBeGreaterThan(-1);
+    expect(compileIdx).toBeGreaterThan(cacheIdx);
+    const cacheStep = qualifySteps[cacheIdx];
+    expect(cacheStep.id).toBe('nm-cache');
+    expect(cacheStep.with?.path).toBe('server/node_modules');
+    expect(cacheStep.with?.key).toBe(
+      "nm-server-${{ runner.os }}-node22-${{ hashFiles('server/package-lock.json') }}"
+    );
+    const compileStep = qualifySteps[compileIdx];
+    expect(compileStep.env?.NM_CACHE_HIT).toBe('${{ steps.nm-cache.outputs.cache-hit }}');
+    expect(compileStep.run).toContain('NM_CACHE_HIT');
+    expect(compileStep.run).toContain('npm ci --no-audit --no-fund');
   });
 
   it('keeps every run step in engine-release-prequalification.yml well under the 18,900-char ceiling', () => {

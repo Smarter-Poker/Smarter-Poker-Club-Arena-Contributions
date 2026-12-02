@@ -782,6 +782,7 @@ jobs:
             scripts/ci/ubuntu-apt-mirrors.txt
             scripts/dr
             scripts/release/backup-dedupe-check.py
+            scripts/release/backup-step-helpers.py
             scripts/release/copy-age.py
             scripts/release/step-down-past-held-migration.py
             scripts/verification-harness/leaderboard-native-function-batch.mjs
@@ -1204,6 +1205,12 @@ jobs:
       # main merged in the last day that production has not installed yet, so
       # a refresh does not copy in the minute before Apply Merged Migration.
       # Commit and restore times are printed as diagnostics only.
+      # O24/O7/O29/O37/FM2/FM3/FM4/O10: post-seal waits up to 25m for held installs;
+      # step down or defer on held migrations, failed prequal, or prior deterministic
+      # Backup failure on identical (comparable_digest, live_serving, backup_projection).
+      # Freeze-baseline, booking, forced push, manual without after_cycle, and explicit
+      # INPUT_SHA stay exempt; unreadable answers keep existing behavior (CLAUDE.md 10.86).
+      # Pure-logic/formatting helpers live in scripts/release/backup-step-helpers.py.
       - name: Decide whether the production copy is due
         id: due
         if: steps.turn.outputs.acquired == '1' && steps.late_inherit.outputs.inherited != '1'
@@ -1227,24 +1234,10 @@ jobs:
           set -euo pipefail
           install -m 700 -d ~/.ssh; printf '%s\n' "$SSH_KEY" > ~/.ssh/standby; chmod 600 ~/.ssh/standby
           printf '%s\n' "$STANDBY_HOST_KEY" > ~/.ssh/known_hosts
-          release_turn() {
-            ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" \
-              "python3 - '$RUN_ID' '$RUN_ATTEMPT'" <<'PY' || true
-          import fcntl, json, os, sys
-          run_id, attempt = sys.argv[1], sys.argv[2]
-          lease_path = '/var/lib/club-arena-standby/run-lease.json'
-          os.makedirs('/var/lock', exist_ok=True)
-          with open('/var/lock/club-arena-standby-lease.lock', 'w') as lf:
-              fcntl.flock(lf, fcntl.LOCK_EX)
-              if os.path.exists(lease_path):
-                  try:
-                      cur = json.load(open(lease_path))
-                  except Exception:
-                      cur = None
-                  if cur and str(cur.get('runId')) == run_id and str(cur.get('attempt')) == attempt:
-                      os.unlink(lease_path)
-          PY
-          }
+          sb_ssh() { ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" "$@"; }
+          summary() { printf '### Backup Engine\n\n- %s\n' "$1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
+          defer_exit() { echo "due=false" >> "$GITHUB_OUTPUT"; echo "deferred=1" >> "$GITHUB_OUTPUT"; exit 0; }
+          release_turn() { python3 -B scripts/release/backup-step-helpers.py lease-release-script | sb_ssh "python3 - '$RUN_ID' '$RUN_ATTEMPT'" || true; }
           read_standing() {
             gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" \
               --jq "[.[] | select(.context == \"$STATUS_CONTEXT\")][0] | select(. != null) | \"\(.state)|\(.target_url // \"\")|\(.description // \"\")\"" 2>/dev/null || true
@@ -1264,10 +1257,9 @@ jobs:
           }
           owners_sha=$(sha256sum server/standby/standby-owners.sql | cut -d' ' -f1)
           stamp=$(ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" "python3 -c 'import json;print((lambda d,s: d[\"restoredAt\"] if d.get(\"ownersSha256\") == \"$owners_sha\" and d.get(\"restoreValidated\") is True and d.get(\"schemaEvidenceValidated\") is True and d.get(\"restoreErrors\") == 0 and s.get(\"cashClusterParentsValidated\") is True and s.get(\"authFixtureVersion\") == 2 and s.get(\"tablesFailed\") == 0 and s[\"seededAt\"] >= d[\"restoredAt\"] else \"1970-01-01T00:00:00Z\")(json.load(open(\"/var/lib/club-arena-standby/database.json\")),json.load(open(\"/var/lib/club-arena-standby/seed.json\"))))'" 2>/dev/null || echo 1970-01-01T00:00:00Z)
-          copy_evidence_sha=$(ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" "python3 -c 'import json;print(json.load(open(\"/var/lib/club-arena-standby/database.json\")).get(\"schemaEvidenceSha256\") or \"\")'" 2>/dev/null || echo '')
-          ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" 'cat /var/lib/club-arena-standby/schema-evidence.json' > copy-evidence.json 2>/dev/null || : > copy-evidence.json
+          copy_evidence_sha=$(sb_ssh "python3 -c 'import json;print(json.load(open(\"/var/lib/club-arena-standby/database.json\")).get(\"schemaEvidenceSha256\") or \"\")'" 2>/dev/null || echo '')
+          sb_ssh 'cat /var/lib/club-arena-standby/schema-evidence.json' > copy-evidence.json 2>/dev/null || : > copy-evidence.json
           [ "$stamp" != 1970-01-01T00:00:00Z ] || copy_evidence_sha=''
-          # O24: post-seal next-candidate waits up to 25m for held installs; freeze baseline waits for nothing.
           refresh_wait=()
           if [ "${POST_SEAL:-}" = 1 ] && [ "${FREEZE_BASELINE:-}" != 1 ]; then refresh_wait=(--wait 1500); fi
           verdict=$(python3 -B server/scripts/engine-release-installed-migrations.py refresh-due \
@@ -1277,10 +1269,6 @@ jobs:
           pending_migrations=$(printf '%s\n' "$verdict" | sed -n 's/^pending=//p')
           comparable_digest=$(printf '%s\n' "$verdict" | sed -n 's/^comparable=//p')
           [ "$contents_due" = false ] || contents_due=true
-          # O7/O29/O37/FM2/FM3/FM4: step down or defer on held migrations, failed prequal,
-          # or prior deterministic Backup failure on identical (comparable_digest, live_serving,
-          # backup_projection). Freeze-baseline, booking, forced push, manual without after_cycle,
-          # and explicit INPUT_SHA stay exempt; unreadable answers keep existing behavior (CLAUDE.md 10.86).
           today=''; copy_day=''
           if [ "$EVENT" = schedule ]; then
             today=$(TZ=America/Chicago date +%F); copy_day=$(TZ=America/Chicago date -d "$stamp" +%F)
@@ -1311,56 +1299,29 @@ jobs:
           fi
           if [ "$fail_check_eligible" = 1 ]; then
             IFS='|' read -r fail_state fail_url fail_desc <<< "$(read_standing)"
-            if [ "$fail_state" = failure ] && [[ "$fail_desc" == "Backup Engine refused: "* ]] && [ "$fail_desc" != "Backup Engine refused: see run" ]; then
-              comp12="${comparable_digest:0:12}"
-              if [[ "$fail_desc" == *"; installed migrations $comp12 serving "* ]]; then
-                fail_live_serving=$(read_live_serving)
-                if [[ "$fail_live_serving" =~ ^[0-9a-f]{40}$ ]]; then
-                  serv12="${fail_live_serving:0:12}"
-                  if [[ "$fail_desc" == *"; installed migrations $comp12 serving $serv12"* ]]; then
-                    proj_match=0
-                    cur_proj=$(python3 -B -c 'import hashlib,runpy,sys; m=runpy.run_path("scripts/ci/read-engine-prequalification.py"); print(hashlib.sha256(m["backup_projection"](sys.argv[1]).encode("utf-8")).hexdigest()[:12])' "$CONTROL" 2>/dev/null) || cur_proj=''
-                    if [[ "$cur_proj" =~ ^[0-9a-f]{12}$ ]]; then
-                      if [[ "$fail_desc" == *" proj "* ]]; then
-                        [[ "$fail_desc" == *" proj $cur_proj" ]] && proj_match=1
-                      else
-                        sha_proj=$(python3 -B -c 'import hashlib,runpy,sys; m=runpy.run_path("scripts/ci/read-engine-prequalification.py"); print(hashlib.sha256(m["backup_projection"](sys.argv[1]).encode("utf-8")).hexdigest()[:12])' "$SHA" 2>/dev/null) || sha_proj=''
-                        [ "$sha_proj" = "$cur_proj" ] && proj_match=1
-                      fi
-                    fi
-                    if [ "$proj_match" = 1 ]; then
-                      already_failed=1
-                      already_failed_reason="$fail_desc"
-                    fi
-                  fi
-                fi
+            if [ "$fail_state" = failure ] && [[ "$fail_desc" == "Backup Engine refused: "* ]] && [ "$fail_desc" != "Backup Engine refused: see run" ] \
+               && [[ "$fail_desc" == *"; installed migrations ${comparable_digest:0:12} serving "* ]]; then
+              fail_live_serving=$(read_live_serving)
+              if [[ "$fail_live_serving" =~ ^[0-9a-f]{40}$ ]] \
+                 && python3 -B scripts/release/backup-step-helpers.py match-prior-failure --desc "$fail_desc" --comparable "$comparable_digest" \
+                    --serving "$fail_live_serving" --control "$CONTROL" --sha "$SHA" 2>/dev/null; then
+                already_failed=1
+                already_failed_reason="$fail_desc"
               fi
             fi
           fi
           step_why=''
           if [ "$held" = 1 ] || [ "$prequal_failed" = 1 ] || { [ "$already_failed" = 1 ] && [ "$step_eligible" = 1 ]; }; then
-            serving=''
-            if [ "${POST_SEAL:-}" = 1 ]; then serving="${SEALED_SHA:-}"; fi
-            step_flags=()
-            if [ "$prequal_failed" = 1 ] || [ "$already_failed" = 1 ]; then step_flags=(--skip-failed-prequal); fi
+            serving=''; [ "${POST_SEAL:-}" = 1 ] && serving="${SEALED_SHA:-}"
+            step_flags=(); if [ "$prequal_failed" = 1 ] || [ "$already_failed" = 1 ]; then step_flags=(--skip-failed-prequal); fi
             step=$(python3 -B scripts/release/step-down-past-held-migration.py --sha "$SHA" --control "$CONTROL" \
               --producer "${GITHUB_SHA:-}" --serving "$serving" --pending "$pending_migrations" \
               --input-sha "${INPUT_SHA:-}" --repo "${GITHUB_REPOSITORY:-}" ${step_flags[@]+"${step_flags[@]}"} 2>/dev/null) && step_rc=0 || step_rc=$?
             fallback=$(printf '%s\n' "$step" | sed -n 's/^fallback=//p')
             if [ "$step_rc" = 0 ] && [[ "$fallback" =~ ^[0-9a-f]{40}$ ]] && { { [ "$prequal_failed" != 1 ] && [ "$already_failed" != 1 ]; } || [ "$fallback" != "$SHA" ]; }; then
-              if [ "$fallback" = "$SHA" ]; then
-                echo "NOT HELD: migration(s) ($pending_migrations) held until the dispatcher's window were added above $SHA, which carries none of them; certifying it."
-                { echo "### Backup Engine"; echo ""; echo "- NOT HELD \`$SHA\`: held migration(s) \`$pending_migrations\` were added above it; certified as planned."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-              elif [ "$prequal_failed" = 1 ] && [ -z "$pending_migrations" ]; then
-                echo "STEPPED DOWN: $SHA failed Engine release prequalification (${prequal_conclusion:-failure}${prequal_run_id:+, run $prequal_run_id}); certifying $fallback, the newest shippable commit below it."
-                { echo "### Backup Engine"; echo ""; echo "- STEPPED DOWN \`$SHA\` -> \`$fallback\`: failed Engine release prequalification (${prequal_conclusion:-failure}${prequal_run_id:+, run $prequal_run_id}); the newest shippable commit below is certified, no status written on \`$SHA\`."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-              elif [ "$already_failed" = 1 ]; then
-                echo "STEPPED DOWN: $SHA already failed Backup certification deterministically for identical inputs ($already_failed_reason); certifying $fallback, the newest shippable commit below it."
-                { echo "### Backup Engine"; echo ""; echo "- STEPPED DOWN \`$SHA\` -> \`$fallback\`: already failed Backup certification deterministically on identical inputs; the newest shippable commit below is certified, no status written on \`$SHA\`."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-              else
-                echo "STEPPED DOWN: $SHA carries held migration(s) ($pending_migrations) not installed until the dispatcher's window; certifying $fallback, the newest shippable commit below it."
-                { echo "### Backup Engine"; echo ""; echo "- STEPPED DOWN \`$SHA\` -> \`$fallback\`: held migration(s) \`$pending_migrations\`; the newest shippable commit below is certified, no status written on \`$SHA\`."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-              fi
+              python3 -B scripts/release/backup-step-helpers.py emit-stepdown --sha "$SHA" --fallback "$fallback" --pending "$pending_migrations" \
+                --prequal-failed "$prequal_failed" --prequal-conclusion "$prequal_conclusion" --prequal-run-id "$prequal_run_id" \
+                --already-failed "$already_failed" --already-failed-reason "$already_failed_reason"
               SHA="$fallback"
               echo "sha=$fallback" >> "$GITHUB_OUTPUT"
               verdict=$(python3 -B server/scripts/engine-release-installed-migrations.py refresh-due \
@@ -1384,19 +1345,16 @@ jobs:
             release_turn
             if [ "$held" = 1 ]; then
               echo "DEFERRED: $SHA carries uninstalled ordinary migration(s) ($pending_migrations) still absent from production after wait; certifying on a copy lacking them can never be selected. Host handed back cleanly, no status written.$step_why"
-              { echo "### Backup Engine"; echo ""; echo "- DEFERRED \`$SHA\`: uninstalled ordinary migration(s) \`$pending_migrations\` still absent from production after wait; host handed back cleanly, no status written."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              summary "DEFERRED \`$SHA\`: uninstalled ordinary migration(s) \`$pending_migrations\` still absent from production after wait; host handed back cleanly, no status written."
             elif [ "$prequal_failed" = 1 ]; then
               echo "DEFERRED: $SHA failed Engine release prequalification (${prequal_conclusion:-failure}${prequal_run_id:+, run $prequal_run_id}); certifying an unselectable commit wastes the Backup host. Host handed back cleanly, no status written.$step_why"
-              { echo "### Backup Engine"; echo ""; echo "- DEFERRED \`$SHA\`: failed Engine release prequalification (${prequal_conclusion:-failure}${prequal_run_id:+, run $prequal_run_id}); host handed back cleanly, no status written."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              summary "DEFERRED \`$SHA\`: failed Engine release prequalification (${prequal_conclusion:-failure}${prequal_run_id:+, run $prequal_run_id}); host handed back cleanly, no status written."
             else
               echo "DEFERRED: $SHA already failed Backup certification deterministically on identical inputs ($already_failed_reason); skipping duplicate soak. Host handed back cleanly, no status written.$step_why"
-              { echo "### Backup Engine"; echo ""; echo "- DEFERRED \`$SHA\`: already failed Backup certification deterministically on identical inputs; host handed back cleanly, no status written."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              summary "DEFERRED \`$SHA\`: already failed Backup certification deterministically on identical inputs; host handed back cleanly, no status written."
             fi
-            echo "due=false" >> "$GITHUB_OUTPUT"
-            echo "deferred=1" >> "$GITHUB_OUTPUT"
-            exit 0
+            defer_exit
           fi
-          # O24: post-seal standing success rehearsed against SEALED_SHA hands host back.
           if [ "${POST_SEAL:-}" = 1 ] \
              && [[ "$comparable_digest" =~ ^[0-9a-f]{64}$ ]] && [[ "${SEALED_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
             IFS='|' read -r standing_state standing_url standing_desc <<< "$(read_standing)"
@@ -1409,20 +1367,15 @@ jobs:
             if [ "$rehearsed" = "$SEALED_SHA" ]; then
               release_turn
               echo "ALREADY CERTIFIED: $SHA already carries backup-engine/certified = success from run $standing_run for current installed migrations ($comparable_digest), rehearsed against the sealed build $SEALED_SHA; that run certified it, this post-seal run hands the host back without re-soaking."
-              { echo "### Backup Engine"; echo ""; echo "- ALREADY CERTIFIED \`$SHA\` by run $standing_run after the seal of \`$SEALED_SHA\`: host handed back cleanly, no status written."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-              echo "due=false" >> "$GITHUB_OUTPUT"
-              echo "deferred=1" >> "$GITHUB_OUTPUT"
-              exit 0
+              summary "ALREADY CERTIFIED \`$SHA\` by run $standing_run after the seal of \`$SEALED_SHA\`: host handed back cleanly, no status written."
+              defer_exit
             fi
           fi
           due=false
           [ "$MODE" = force ] && due=true
           [ "$contents_due" = true ] && due=true
           [ "$EVENT" = schedule ] && [ "$copy_day" != "$today" ] && due=true
-          # A RIG CHANGE IS CERTIFIED ON A FRESH COPY (2026-11-29, 2026-12-01):
-          # decided in scripts/release/copy-age.py, above the standing-success
-          # hand-back on purpose. restored-by is the commit whose run restored.
-          restored_by=$(ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" 'cat /var/lib/club-arena-standby/restored-by' 2>/dev/null || true)
+          restored_by=$(sb_ssh 'cat /var/lib/club-arena-standby/restored-by' 2>/dev/null || true)
           due=$(python3 -B scripts/release/copy-age.py rig "$due" "$stamp" "${FREEZE_BASELINE:-}" "$CONTROL" "${GITHUB_SHA:-}" "$restored_by" || echo "$due")
           # O10/O37b/FM3/FM4: standing success matching current comparable digest and live serving hands host back.
           if [ "$due" = false ] && [ "$MODE" != force ] && [ "${FREEZE_BASELINE:-}" != 1 ] \
@@ -1442,13 +1395,10 @@ jobs:
                && [[ "$live_serving" =~ ^[0-9a-f]{40}$ ]] && [ "$rehearsed" = "$live_serving" ]; then
               release_turn
               echo "ALREADY CERTIFIED: $SHA already carries backup-engine/certified = success for current installed migrations ($comparable_digest), rehearsed against live serving $live_serving, and Backup copy is not due; handing host back cleanly without overwriting status or re-soaking."
-              { echo "### Backup Engine"; echo ""; echo "- ALREADY CERTIFIED \`$SHA\`: standing \`backup-engine/certified = success\` already matches current installed migrations \`$comparable_digest\` and live serving \`$live_serving\`, and Backup copy is not due; host handed back cleanly, no status written."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-              echo "due=false" >> "$GITHUB_OUTPUT"
-              echo "deferred=1" >> "$GITHUB_OUTPUT"
-              exit 0
+              summary "ALREADY CERTIFIED \`$SHA\`: standing \`backup-engine/certified = success\` already matches current installed migrations \`$comparable_digest\` and live serving \`$live_serving\`, and Backup copy is not due; host handed back cleanly, no status written."
+              defer_exit
             fi
           fi
-          # A STALE COPY IS NEVER REHEARSED (2026-12-01).
           due=$(python3 -B scripts/release/copy-age.py age "$due" "$stamp" "${FREEZE_BASELINE:-}" || echo "$due")
           newest=$(git log -1 --format=%cI origin/main -- supabase/migrations 2>/dev/null || echo unknown)
           echo "productionInstalledSet=$(printf '%s\n' "$verdict" | sed -n 's/^production=//p') contentsDue=$contents_due due=$due"
@@ -1534,16 +1484,27 @@ jobs:
         if: steps.turn.outputs.acquired == '1' && steps.late_inherit.outputs.inherited != '1' && steps.due.outputs.deferred != '1' && steps.due.outputs.due == 'true'
         env:
           SSH_KEY: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          CONTROL_SHA: ${{ steps.late_retarget.outputs.control_sha || needs.plan.outputs.control_sha }}
         run: |
           set -euo pipefail
+          [[ "$CONTROL_SHA" =~ ^[0-9a-f]{40}$ ]]
           scp -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "$RUNNER_TEMP/bundle.tgz" "root@$STANDBY_HOST:/var/lib/club-arena-standby/bundle.tgz"
-          ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" 'set -e; cd /var/lib/club-arena-standby; rm -rf seed; tar -xzf bundle.tgz;
-            git -C /opt/club-arena fetch -q origin; git -C /opt/club-arena show origin/main:server/standby/standby-engine.sh > /usr/local/sbin/standby-engine; chmod +x /usr/local/sbin/standby-engine; mkdir -p /usr/local/share/club-arena-standby; git -C /opt/club-arena show origin/main:server/standby/schema-evidence.py > /usr/local/share/club-arena-standby/schema-evidence.py; git -C /opt/club-arena show origin/main:server/standby/standby-owners.sql > /usr/local/share/club-arena-standby/owners.sql; git -C /opt/club-arena show origin/main:server/standby/standby-placeholders.sql > /usr/local/share/club-arena-standby/placeholders.sql && git -C /opt/club-arena show origin/main:server/standby/standby-trials.sh > /usr/local/share/club-arena-standby/standby-trials.sh && git -C /opt/club-arena show origin/main:server/standby/qualify-tournament-freeze-fixes.py > /usr/local/share/club-arena-standby/qualify-tournament-freeze-fixes.py;
-            BACKUP_COW_SNAPSHOT=1 standby-engine restore schema.dump; BACKUP_COW_SNAPSHOT=1 standby-engine seed seed'
-          # The copy records which commit's run restored it, so a later run can
+          ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" "set -e; cd /var/lib/club-arena-standby; rm -rf seed; tar -xzf bundle.tgz;
+            git -C /opt/club-arena fetch -q origin;
+            mkdir -p /usr/local/share/club-arena-standby;
+            install_atomic() { src=\"\$1\"; dst=\"\$2\"; mode=\"\${3:-0644}\"; (git -C /opt/club-arena show $CONTROL_SHA:\$src > \"\$dst.tmp\" && chmod \"\$mode\" \"\$dst.tmp\" && mv -f \"\$dst.tmp\" \"\$dst\") || { rm -f \"\$dst.tmp\"; return 1; }; };
+            install_atomic server/standby/standby-engine.sh /usr/local/sbin/standby-engine 0755;
+            install_atomic server/standby/schema-evidence.py /usr/local/share/club-arena-standby/schema-evidence.py;
+            install_atomic server/standby/standby-owners.sql /usr/local/share/club-arena-standby/owners.sql;
+            install_atomic server/standby/standby-placeholders.sql /usr/local/share/club-arena-standby/placeholders.sql;
+            install_atomic server/standby/standby-trials.sh /usr/local/share/club-arena-standby/standby-trials.sh;
+            install_atomic server/standby/qualify-tournament-freeze-fixes.py /usr/local/share/club-arena-standby/qualify-tournament-freeze-fixes.py;
+            install_atomic server/standby/player-reconnect.mjs /usr/local/share/club-arena-standby/player-reconnect.mjs;
+            install_atomic scripts/release/check-host-posture.sh /usr/local/share/club-arena-standby/check-host-posture.sh 0755 || true;
+            BACKUP_COW_SNAPSHOT=1 standby-engine restore schema.dump; BACKUP_COW_SNAPSHOT=1 standby-engine seed seed"
+          # The copy records which control commit restored it, so a later run can
           # tell a copy restored by an older Backup workflow (copy-age.py rig).
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" "printf '%s\n' $GITHUB_SHA > /var/lib/club-arena-standby/restored-by"
+          ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" "rb=/var/lib/club-arena-standby/restored-by; printf '%s\n' $CONTROL_SHA > \"\$rb.tmp\" && mv -f \"\$rb.tmp\" \"\$rb\""
 
       # A BOOKING MADE WHILE THIS RUN WAITED STILL GOES FIRST (2026-11-21).
       # The plan step asks backup-candidate-priority.py once, at plan time.
@@ -1702,6 +1663,7 @@ jobs:
           fetch-depth: 0
           sparse-checkout: |
             scripts/ci/read-engine-prequalification.py
+            scripts/release/backup-step-helpers.py
             scripts/release/step-down-past-held-migration.py
             scripts/release/draft-revert-bad-commit.py
             scripts/release/resolve-prestaged-image.py
@@ -1804,6 +1766,17 @@ jobs:
           printf '%s\n' "$GH_TOKEN" | ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" \
             "((git -C /opt/club-arena fetch -q origin </dev/null && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-engine.sh </dev/null > /usr/local/sbin/standby-engine.tmp && chmod +x /usr/local/sbin/standby-engine.tmp && mv -f /usr/local/sbin/standby-engine.tmp /usr/local/sbin/standby-engine) || { rm -f /usr/local/sbin/standby-engine.tmp; exit 1; }) && if grep -q 'pull-prestaged)' /usr/local/sbin/standby-engine </dev/null; then standby-engine pull-prestaged '$SHA' '$PRESTAGED_IMAGE_REF'; else echo 'standby-engine lacks pull-prestaged; certify will use local build fallback'; fi" \
             || echo "Pre-pull from GHCR did not complete for $SHA; certify will fall back to local BuildKit build."
+      # MID-SOAK YIELD FOR OBSOLETE UNSELECTABLE RUNS (O1/O16/O35/O37, 2026-11-21..27):
+      # Keep cmd_certify on the offline standby host completely network-free: run SSH
+      # certify in the background on this runner while a bounded runner-side check runs
+      # every 60s for non-booking, non-freeze-baseline runs. Yield cleanly (stop standby
+      # container, exit 0, write NO failure/error status) when prequalification already
+      # failed (O37) or when a newer active push run is queued/in_progress AND either
+      # projection(SHA) diverged on origin/main or production installed a migration/def
+      # the soaking copy lacks (O16/O35; unreadable -> keep soaking, CLAUDE.md 10.86).
+      # Also pins 3rd-SHA fallback ancestor during disk reclaim and binds the copy's
+      # installed migration digest into the certificate verdict (2026-11-08).
+      # Pure-logic helpers live in scripts/release/backup-step-helpers.py.
       - name: Build, boot, crash, soak and judge on the Backup Engine
         id: certify
         env:
@@ -1829,94 +1802,33 @@ jobs:
           fi
           install -m 700 -d ~/.ssh; printf '%s\n' "$SSH_KEY" > ~/.ssh/standby; chmod 600 ~/.ssh/standby
           printf '%s\n' "$STANDBY_HOST_KEY" > ~/.ssh/known_hosts
-          # MID-SOAK YIELD FOR OBSOLETE UNSELECTABLE PUSH RUNS (2026-11-21, O1).
-          # Keep cmd_certify on the offline standby host completely network-free:
-          # run SSH certify in the background on this GitHub Actions runner while
-          # a bounded runner-side check runs every 60 s for non-booking,
-          # non-freeze-baseline push runs. Yield cleanly (stop standby container,
-          # exit 0, write NO failure/error status) ONLY when ALL FOUR hold:
-          #   (a) a newer active push run of backup-engine.yml is queued/in_progress on main,
-          #   (b) projection(SHA) on origin/main already differs from SHA, or
-          #       supabase/migrations differs AND production now holds a migration
-          #       (or required definition) the soaking copy lacks (O16),
-          #   (c) the time to the next scheduled 3-hourly/daily cutoff could be read
-          #       (it is reported; since O35 it no longer has to be under 75 minutes),
-          #   (d) every read succeeded (unreadable -> keep soaking, CLAUDE.md 10.86).
-          #
-          # AN UNSELECTABLE SOAK YIELDS AT ONCE, HOWEVER FAR THE CUTOFF (2026-11-26, O35).
-          # Until O35 the yield also required fewer than 75 minutes to the next
-          # cutoff. Backup 45938154669 began soaking e21eb7d915ed at 22:09 Chicago
-          # on a copy read at 22:08; migrations 20261127005018 and 20261126222226
-          # merged in the 22:10 merge window and installed at 22:13 and 22:16,
-          # so from 22:16 that certificate could never be selected. The cutoff was
-          # 134 minutes away, so the soak ran to 22:54 and the run for the
-          # selectable commit (45940769729) waited 38 minutes for the host: one
-          # attempt was left for the 01:00 cycle instead of two. A copy production
-          # has moved past, or a diverged release-control projection, never
-          # becomes selectable again by waiting, so with (a), (b) and (d) the
-          # soak stops whatever the clock says.
-          #
-          # A NEW MIGRATION FILE IS NOT A NEW INSTALL (2026-11-23, O16). At
-          # 02:44:02Z Backup 45099104481 stopped certifying a9fde5791f0a sixteen
-          # seconds after main gained 20261123002808 (f2fa22672808), which
-          # merged inside the O3 deferral (02:30-04:10Z): the dispatcher was
-          # holding it and production had not installed it, so the soak was
-          # still a selectable candidate when it was stopped. (Its author then
-          # recorded that version by hand at 02:49Z as held, so the cycle was
-          # lost either way; the yield rule was still wrong.) The selector
-          # judges the copy against production's INSTALLED set, so a
-          # migration-only divergence now yields only once production actually
-          # holds a version or required definition the copy lacks (the same
-          # refresh-due comparison the refresh job makes, read-only). Deferred,
-          # window or unreadable answers keep soaking. The nightly freeze holds
-          # migrations merged after 23:45 Chicago the same way.
+          sb_ssh() { ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" "$@"; }
           o1_copy_state() {
-            local judge_control="${1:-${CONTROL_SHA:-}}"
-            local evidence_sha verdict due_answer production_digest
-            ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" \
-              'cat /var/lib/club-arena-standby/schema-evidence.json' > o1-copy-evidence.json 2>/dev/null || : > o1-copy-evidence.json
-            evidence_sha=$(ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" \
-              "python3 -c 'import json;print(json.load(open(\"/var/lib/club-arena-standby/database.json\")).get(\"schemaEvidenceSha256\") or \"\")'" 2>/dev/null) || evidence_sha=''
+            local judge_control="${1:-${CONTROL_SHA:-}}" evidence_sha verdict due_answer production_digest
+            sb_ssh 'cat /var/lib/club-arena-standby/schema-evidence.json' > o1-copy-evidence.json 2>/dev/null || : > o1-copy-evidence.json
+            evidence_sha=$(sb_ssh "python3 -c 'import json;print(json.load(open(\"/var/lib/club-arena-standby/database.json\")).get(\"schemaEvidenceSha256\") or \"\")'" 2>/dev/null) || evidence_sha=''
             if ! [ -s o1-copy-evidence.json ] || ! [[ "$evidence_sha" =~ ^[0-9a-f]{64}$ ]]; then
-              echo unreadable
-              return 0
+              echo unreadable; return 0
             fi
-            # O37/O35: judge against origin/main ($judge_control), not the old soaking
-            # CONTROL_SHA; refresh-due filters by tree_versions(control) (O23), so
-            # passing the old control treated newly merged+installed Club Arena
-            # migrations as foreign and kept soaking forever.
             verdict=$(python3 -B server/scripts/engine-release-installed-migrations.py refresh-due \
               --copy-evidence o1-copy-evidence.json --copy-evidence-sha "$evidence_sha" \
               --control "$judge_control" 2> o1-copy-reason.txt) || verdict=''
             due_answer=$(printf '%s\n' "$verdict" | sed -n 's/^due=//p')
             production_digest=$(printf '%s\n' "$verdict" | sed -n 's/^production=//p')
-            if ! [[ "$production_digest" =~ ^[0-9a-f]{64}$ ]]; then
-              echo unreadable
-            elif [ "$due_answer" = false ]; then
-              echo current
-            elif grep -qE "lacks installed migration|does not hold production's definition" o1-copy-reason.txt 2>/dev/null; then
-              echo stale
-            else
-              echo unreadable
+            if ! [[ "$production_digest" =~ ^[0-9a-f]{64}$ ]]; then echo unreadable
+            elif [ "$due_answer" = false ]; then echo current
+            elif grep -qE "lacks installed migration|does not hold production's definition" o1-copy-reason.txt 2>/dev/null; then echo stale
+            else echo unreadable
             fi
           }
           o1_stop_soak() {
             kill -TERM "$ssh_pid" 2>/dev/null || true
-            for _ in 1 2 3 4 5; do
-              kill -0 "$ssh_pid" 2>/dev/null || break
-              sleep 1
-            done
+            for _ in 1 2 3 4 5; do kill -0 "$ssh_pid" 2>/dev/null || break; sleep 1; done
             kill -KILL "$ssh_pid" 2>/dev/null || true
             wait "$ssh_pid" 2>/dev/null || true
-            ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" \
-              "pids=\$(pgrep -f '[s]tandby-engine certify $SHA' || true); for p in \$pids; do pkill -TERM -P \"\$p\" 2>/dev/null || true; kill -TERM \"\$p\" 2>/dev/null || true; done; bash -c '. /usr/local/sbin/standby-engine && stop_for_restore' >/dev/null 2>&1 || true" || true
+            sb_ssh "pids=\$(pgrep -f '[s]tandby-engine certify $SHA' || true); for p in \$pids; do pkill -TERM -P \"\$p\" 2>/dev/null || true; kill -TERM \"\$p\" 2>/dev/null || true; done; bash -c '. /usr/local/sbin/standby-engine && stop_for_restore' >/dev/null 2>&1 || true" || true
           }
           o1_noted=''
-          # 3rd-SHA fallback image pinning: resolve the cycle's newest certified
-          # selectable fallback ancestor (excluding $SHA and live serving) so a
-          # late failed certification can never evict it during disk reclaim.
-          # Unreadable/empty falls back cleanly to standby-engine.sh's local
-          # $CERT_DIR auto-resolution (CLAUDE.md 10.86).
           BACKUP_FALLBACK_SHA=''
           fb_serving=$(curl -fsS --max-time 10 -H 'Cache-Control: no-cache' https://engine.smarter.poker/health 2>/dev/null \
             | jq -r '.releaseSha // ""' 2>/dev/null) || fb_serving=''
@@ -1926,10 +1838,7 @@ jobs:
             [ "$anc" = "$fb_serving" ] && continue
             anc_state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$anc/statuses?per_page=100" \
               --jq "[.[] | select(.context == \"$STATUS_CONTEXT\")][0].state // \"missing\"" 2>/dev/null) || anc_state=unreadable
-            if [ "$anc_state" = success ]; then
-              BACKUP_FALLBACK_SHA="$anc"
-              break
-            fi
+            if [ "$anc_state" = success ]; then BACKUP_FALLBACK_SHA="$anc"; break; fi
           done < <(git log -20 --first-parent --format=%H "$SHA" -- server 2>/dev/null || true)
           [[ "$BACKUP_FALLBACK_SHA" =~ ^[0-9a-f]{40}$ ]] || BACKUP_FALLBACK_SHA=''
           if [ -n "$BACKUP_FALLBACK_SHA" ]; then
@@ -1954,89 +1863,35 @@ jobs:
           ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 "root@$STANDBY_HOST" \
             "git -C /opt/club-arena fetch -q origin && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-engine.sh > /usr/local/sbin/standby-engine && chmod +x /usr/local/sbin/standby-engine && mkdir -p /usr/local/share/club-arena-standby && git -C /opt/club-arena show $CONTROL_SHA:server/standby/schema-evidence.py > /usr/local/share/club-arena-standby/schema-evidence.py && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-owners.sql > /usr/local/share/club-arena-standby/owners.sql && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-placeholders.sql > /usr/local/share/club-arena-standby/placeholders.sql && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-trials.sh > /usr/local/share/club-arena-standby/standby-trials.sh && git -C /opt/club-arena show $CONTROL_SHA:server/standby/qualify-tournament-freeze-fixes.py > /usr/local/share/club-arena-standby/qualify-tournament-freeze-fixes.py && git -C /opt/club-arena show $CONTROL_SHA:server/standby/player-reconnect.mjs > /usr/local/share/club-arena-standby/player-reconnect.mjs && ((git -C /opt/club-arena show $CONTROL_SHA:scripts/release/check-host-posture.sh > /usr/local/share/club-arena-standby/check-host-posture.sh.tmp && chmod +x /usr/local/share/club-arena-standby/check-host-posture.sh.tmp && mv -f /usr/local/share/club-arena-standby/check-host-posture.sh.tmp /usr/local/share/club-arena-standby/check-host-posture.sh) || rm -f /usr/local/share/club-arena-standby/check-host-posture.sh.tmp) && BACKUP_FALLBACK_SHA='${BACKUP_FALLBACK_SHA:-}' PRESTAGED_IMAGE_REF='${PRESTAGED_IMAGE_REF:-}' BACKUP_COW_SNAPSHOT=1 standby-engine certify $SHA \"${SOAK_SECONDS:-900}\"" \
             > certificate.out 2>&1 &
-          ssh_pid=$!
-          yielded=0
-          yield_reason=''
-          check_interval="${YIELD_CHECK_INTERVAL:-60}"
+          ssh_pid=$!; yielded=0; yield_reason=''; check_interval="${YIELD_CHECK_INTERVAL:-60}"
           if { [ "${EVENT:-}" = push ] || [ "${EVENT:-}" = schedule ] || [ "${POST_SEAL:-}" = 1 ] || [ "${KEEP_SERVING:-}" = 1 ]; } && [ "${FREEZE_BASELINE:-}" != 1 ] && [ "${PLAN_PRIORITY:-}" != booking ] && [[ "${RUN_ID:-}" =~ ^[0-9]+$ ]]; then
             while kill -0 "$ssh_pid" 2>/dev/null; do
               elapsed=0
-              while [ "$elapsed" -lt "$check_interval" ] && kill -0 "$ssh_pid" 2>/dev/null; do
-                sleep 1
-                elapsed=$((elapsed + 1))
-              done
+              while [ "$elapsed" -lt "$check_interval" ] && kill -0 "$ssh_pid" 2>/dev/null; do sleep 1; elapsed=$((elapsed + 1)); done
               kill -0 "$ssh_pid" 2>/dev/null || break
-              # O37 (2026-11-27): if Engine release prequalification for the soaking
-              # SHA has already completed with a non-success conclusion, it can NEVER
-              # be selected by Stage; yield cleanly immediately even when no newer
-              # push run has arrived yet. Unreadable/pending/absent keeps soaking
-              # (CLAUDE.md 10.86).
               o37_out=$(python3 -B scripts/release/step-down-past-held-migration.py --check-prequal-only \
                 --repo "${GITHUB_REPOSITORY:-}" --sha "$SHA" 2>/dev/null) || o37_out=''
-              o37_prequal=$(printf '%s\n' "$o37_out" | sed -n 's/^prequal=//p' | head -1)
-              if [ "$o37_prequal" = failed ]; then
+              if [ "$(printf '%s\n' "$o37_out" | sed -n 's/^prequal=//p' | head -1)" = failed ]; then
                 o37_run_id=$(printf '%s\n' "$o37_out" | sed -n 's/^run_id=//p' | head -1)
                 o37_conclusion=$(printf '%s\n' "$o37_out" | sed -n 's/^conclusion=//p' | head -1)
                 yielded=1
                 yield_reason="prequalification_failed (${o37_conclusion:-failure}${o37_run_id:+, run $o37_run_id})"
                 echo "YIELDED_OBSOLETE: prequalification_failed: $SHA failed Engine release prequalification (${o37_conclusion:-failure}${o37_run_id:+, run $o37_run_id}). Stopping standby certification cleanly so the Backup host is free for a selectable commit."
-                o1_stop_soak
-                break
+                o1_stop_soak; break
               fi
-              secs_to_cutoff=$(python3 -B -c '
-          import os, runpy, time
-          from datetime import datetime
-          from zoneinfo import ZoneInfo
-          m = runpy.run_path("scripts/ci/read-engine-prequalification.py")
-          hours = m["THREE_HOURLY_START_HOURS"]
-          now = int(os.environ.get("O1_NOW_EPOCH") or time.time())
-          zone = ZoneInfo("America/Chicago")
-          base_hour = ((now // 3600) + 1) * 3600
-          for step in range(48):
-              start = base_hour + step * 3600
-              cutoff = start - 1800
-              if cutoff <= now:
-                  continue
-              chicago = datetime.fromtimestamp(start, zone)
-              if chicago.hour in hours and chicago.minute == 0 and datetime.fromtimestamp(start - 3600, zone).hour != chicago.hour:
-                  print(cutoff - now)
-                  raise SystemExit(0)
-          raise SystemExit(1)
-          ' 2>/dev/null) || secs_to_cutoff=unreadable
-              if ! [[ "$secs_to_cutoff" =~ ^[0-9]+$ ]]; then
-                continue
-              fi
+              secs_to_cutoff=$(python3 -B scripts/release/backup-step-helpers.py secs-to-cutoff 2>/dev/null) || secs_to_cutoff=unreadable
+              [[ "$secs_to_cutoff" =~ ^[0-9]+$ ]] || continue
               newer_waiting=$(gh api "repos/${GITHUB_REPOSITORY:-}/actions/workflows/backup-engine.yml/runs?event=push&branch=main&per_page=100" \
                 --jq "[.workflow_runs[] | select(.id > $RUN_ID and .head_sha != \"$SHA\" and (.status == \"queued\" or .status == \"in_progress\" or .status == \"waiting\" or .status == \"pending\" or .status == \"requested\"))] | length" 2>/dev/null) || newer_waiting=unreadable
-              if ! [[ "$newer_waiting" =~ ^[0-9]+$ ]] || [ "$newer_waiting" -le 0 ]; then
-                continue
-              fi
+              [[ "$newer_waiting" =~ ^[0-9]+$ ]] && [ "$newer_waiting" -gt 0 ] || continue
               if ! git fetch -q origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null; then
                 echo "O1 mid-soak check: git fetch origin main unreadable; keeping soak (CLAUDE.md 10.86)."
                 continue
               fi
               main_sha=$(git rev-parse --verify refs/remotes/origin/main^{commit} 2>/dev/null || echo '')
-              if ! [[ "$main_sha" =~ ^[0-9a-f]{40}$ ]] || [ "$main_sha" = "$SHA" ] || ! git merge-base --is-ancestor "$SHA" "$main_sha" 2>/dev/null; then
-                continue
-              fi
-              diverged=$(python3 -B -c '
-          import runpy, subprocess, sys
-          m = runpy.run_path("scripts/ci/read-engine-prequalification.py")
-          sha, main_sha = sys.argv[1], sys.argv[2]
-          proj_sha = m["projection"](sha)
-          proj_main = m["projection"](main_sha)
-          mig_sha = subprocess.check_output(["git", "--no-replace-objects", "ls-tree", "-r", sha, "--", "supabase/migrations"], text=True, timeout=30).strip()
-          mig_main = subprocess.check_output(["git", "--no-replace-objects", "ls-tree", "-r", main_sha, "--", "supabase/migrations"], text=True, timeout=30).strip()
-          reasons = []
-          if proj_sha != proj_main:
-              reasons.append("control_projection_diverged")
-          if mig_sha != mig_main:
-              reasons.append("migrations_tree_diverged")
-          print(",".join(reasons))
-          ' "$SHA" "$main_sha" 2>/dev/null) || diverged=unreadable
-              if [ "$diverged" = unreadable ] || [ -z "$diverged" ]; then
-                continue
-              fi
+              [[ "$main_sha" =~ ^[0-9a-f]{40}$ ]] && [ "$main_sha" != "$SHA" ] && git merge-base --is-ancestor "$SHA" "$main_sha" 2>/dev/null || continue
+              diverged=$(python3 -B scripts/release/backup-step-helpers.py check-divergence "$SHA" "$main_sha" 2>/dev/null) || diverged=unreadable
+              [ "$diverged" != unreadable ] && [ -n "$diverged" ] || continue
               if [ "$diverged" = migrations_tree_diverged ]; then
                 copy_state=$(o1_copy_state "$main_sha")
                 case "$copy_state" in
@@ -2058,13 +1913,12 @@ jobs:
               yielded=1
               yield_reason="$diverged (main=$main_sha, ${secs_to_cutoff}s to next cutoff, $newer_waiting newer active push run(s))"
               echo "YIELDED_OBSOLETE: $SHA became unselectable mid-soak: $yield_reason. Stopping standby certification cleanly so the waiting selectable commit can acquire the host."
-              o1_stop_soak
-              break
+              o1_stop_soak; break
             done
           fi
           if [ "$yielded" = 1 ]; then
             tail -n 40 certificate.out || true
-            { echo "### Backup Engine"; echo ""; echo "- YIELDED_OBSOLETE \`$SHA\` mid-soak: $yield_reason; standby container stopped, host lease released, no failure or error certificate written."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            printf '### Backup Engine\n\n- YIELDED_OBSOLETE `%s` mid-soak: %s; standby container stopped, host lease released, no failure or error certificate written.\n' "$SHA" "$yield_reason" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
             echo "yielded=1" >> "$GITHUB_OUTPUT"
           else
             if wait "$ssh_pid"; then rc=0; else rc=1; fi
@@ -2077,15 +1931,8 @@ jobs:
             echo "rc=$rc" >> "$GITHUB_OUTPUT"
             tail -1 certificate.out > certificate.json || true
             if [ "$rc" = 0 ] && [ "${POST_SEAL:-}" = 1 ]; then
-              # Diagnostic only (O24): the standby rehearses against live /health.
-              echo "post-seal next candidate $SHA rehearsed its rollback against $(python3 -c 'import json;print(json.load(open("certificate.json")).get("rehearsedServingSha") or "none")' 2>/dev/null || echo unreadable) (sealed: ${SEALED_SHA:-unknown})"
+              echo "post-seal next candidate $SHA rehearsed its rollback against $(python3 -B scripts/release/backup-step-helpers.py cert-field certificate.json rehearsedServingSha none 2>/dev/null || echo unreadable) (sealed: ${SEALED_SHA:-unknown})"
             fi
-            # THE CERTIFICATE NAMES THE SET THE COPY HOLDS (2026-11-08). The
-            # retained schema evidence must be the file the certified copy
-            # recorded and bound to its dump; its installed set (less this
-            # target's own break-window files) is named in the verdict, so the
-            # release host compares production with it at cutover. No bound
-            # set, no success (the verdict step below requires it).
             if [ "$rc" = 0 ] && installed=$(python3 -B server/scripts/engine-release-installed-migrations.py certified-digest \
                 --evidence schema-evidence.json --certificate certificate.json --sha "$SHA" \
                 --control "${CONTROL_SHA:-}"); then
@@ -2094,11 +1941,11 @@ jobs:
               failed_installed=$(python3 -B server/scripts/engine-release-installed-migrations.py certified-digest \
                 --evidence schema-evidence.json --certificate certificate.json --sha "$SHA" \
                 --control "${CONTROL_SHA:-}" 2>/dev/null) || failed_installed=''
-              failed_serving=$(python3 -c 'import json; s=json.load(open("certificate.json")).get("rehearsedServingSha") or ""; print(s)' 2>/dev/null) || failed_serving=''
-              failed_proj=$(python3 -B -c 'import hashlib,runpy,sys; m=runpy.run_path("scripts/ci/read-engine-prequalification.py"); print(hashlib.sha256(m["backup_projection"](sys.argv[1]).encode("utf-8")).hexdigest()[:12])' "${CONTROL_SHA:-}" 2>/dev/null) || failed_proj=''
-              if [[ "$failed_installed" =~ ^[0-9a-f]{64}$ ]]; then echo "failed_installed=$failed_installed" >> "$GITHUB_OUTPUT"; fi
-              if [[ "$failed_serving" =~ ^[0-9a-f]{40}$ ]]; then echo "failed_serving=$failed_serving" >> "$GITHUB_OUTPUT"; fi
-              if [[ "$failed_proj" =~ ^[0-9a-f]{12}$ ]]; then echo "failed_proj=$failed_proj" >> "$GITHUB_OUTPUT"; fi
+              failed_serving=$(python3 -B scripts/release/backup-step-helpers.py cert-field certificate.json rehearsedServingSha '' 2>/dev/null) || failed_serving=''
+              failed_proj=$(python3 -B scripts/release/backup-step-helpers.py backup-proj "${CONTROL_SHA:-}" 2>/dev/null) || failed_proj=''
+              [[ "$failed_installed" =~ ^[0-9a-f]{64}$ ]] && echo "failed_installed=$failed_installed" >> "$GITHUB_OUTPUT"
+              [[ "$failed_serving" =~ ^[0-9a-f]{40}$ ]] && echo "failed_serving=$failed_serving" >> "$GITHUB_OUTPUT"
+              [[ "$failed_proj" =~ ^[0-9a-f]{12}$ ]] && echo "failed_proj=$failed_proj" >> "$GITHUB_OUTPUT"
             fi
           fi
           exit 0

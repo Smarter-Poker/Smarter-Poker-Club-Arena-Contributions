@@ -49,7 +49,7 @@ function temp(prefix: string) {
 
 afterAll(() => {
   for (const dir of temps) rmSync(dir, { recursive: true, force: true });
-});
+}, 60_000);
 
 function runShell(script: string, env: NodeJS.ProcessEnv, cwd?: string) {
   const dir = temp('rc-loop-shell-');
@@ -371,6 +371,11 @@ python3() {
     command python3 -B ${JSON.stringify(resolve(ROOT, 'server/scripts/engine-release-installed-migrations.py'))} "\${args[@]}" --production "$PRODUCTION"
     return
   fi
+  if [ "\${1:-}" = -B ] && [ "\${2:-}" = scripts/release/backup-step-helpers.py ]; then
+    shift 2
+    command python3 -B ${JSON.stringify(resolve(ROOT, 'scripts/release/backup-step-helpers.py'))} "$@"
+    return
+  fi
   command python3 "$@"
 }
 `;
@@ -543,6 +548,11 @@ python3() {
   if [ "\${1:-}" = -B ] && [ "\${2:-}" = scripts/release/step-down-past-held-migration.py ]; then
     shift 2
     command python3 -B ${JSON.stringify(resolve(ROOT, 'scripts/release/step-down-past-held-migration.py'))} "$@"
+    return
+  fi
+  if [ "\${1:-}" = -B ] && [ "\${2:-}" = scripts/release/backup-step-helpers.py ]; then
+    shift 2
+    command python3 -B ${JSON.stringify(resolve(ROOT, 'scripts/release/backup-step-helpers.py'))} "$@"
     return
   fi
   command python3 "$@"

@@ -561,20 +561,60 @@ print(json.dumps(mod.soak_is_sufficient(cert) if serving is None else mod.soak_i
     });
   });
 
-  describe('5. Workflow step character ceiling (<= 18,900 chars)', () => {
-    it('keeps every run step in backup-engine.yml within the 18,900-char headroom limit', () => {
+  describe('5. Workflow step character ceiling (<= 14,000 chars, >= 4,900 headroom under 18,900 limit)', () => {
+    it('keeps every run step in backup-engine.yml within <= 14,000 chars (>= 4,900 headroom under 18,900 limit)', () => {
       const CROWDED = 18_900;
+      const TARGET_CEILING = 14_000;
       const violations: string[] = [];
+      const overTarget: string[] = [];
       for (const [jobName, jobBody] of Object.entries<any>(workflow.jobs ?? {})) {
         for (const [idx, step] of (jobBody?.steps ?? []).entries()) {
           if (typeof step?.run !== 'string') continue;
           if (step.run.length > CROWDED) {
             violations.push(`${jobName}/${step.id || step.name || idx}: ${step.run.length}`);
           }
+          if (step.run.length > TARGET_CEILING) {
+            overTarget.push(`${jobName}/${step.id || step.name || idx}: ${step.run.length}`);
+          }
         }
       }
       expect(violations).toEqual([]);
-      expect(dueStep.run.length).toBeLessThanOrEqual(CROWDED);
+      expect(overTarget).toEqual([]);
+      expect(dueStep.run.length).toBeLessThanOrEqual(TARGET_CEILING);
+      expect(certifyStep.run.length).toBeLessThanOrEqual(TARGET_CEILING);
+    });
+  });
+
+  describe('5b. Wave G: refresh ship step pins standby installs and restored-by atomically to $CONTROL_SHA', () => {
+    it('installs every standby asset from $CONTROL_SHA with atomic .tmp && mv -f and records $CONTROL_SHA in restored-by', () => {
+      const shipStep = refreshSteps.find((s) => s.name === 'Ship to the standby host and restore');
+      expect(
+        shipStep,
+        'refresh job must define Ship to the standby host and restore'
+      ).toBeDefined();
+      expect(shipStep.env?.CONTROL_SHA).toBe(
+        '${{ steps.late_retarget.outputs.control_sha || needs.plan.outputs.control_sha }}'
+      );
+      const run = String(shipStep.run ?? '');
+      expect(run).toContain('[[ "$CONTROL_SHA" =~ ^[0-9a-f]{40}$ ]]');
+      expect(run).not.toContain('origin/main:');
+      for (const src of [
+        'server/standby/standby-engine.sh',
+        'server/standby/schema-evidence.py',
+        'server/standby/standby-owners.sql',
+        'server/standby/standby-placeholders.sql',
+        'server/standby/standby-trials.sh',
+        'server/standby/qualify-tournament-freeze-fixes.py',
+        'server/standby/player-reconnect.mjs',
+        'scripts/release/check-host-posture.sh',
+      ]) {
+        expect(run, `ship step must install ${src} from $CONTROL_SHA`).toContain(src);
+      }
+      expect(run).toContain('$CONTROL_SHA:');
+      expect(run).toContain('.tmp');
+      expect(run).toContain('mv -f');
+      expect(run).not.toContain('$GITHUB_SHA');
+      expect(run).toContain('/var/lib/club-arena-standby/restored-by');
     });
   });
 
