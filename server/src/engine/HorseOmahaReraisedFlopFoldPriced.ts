@@ -38,6 +38,11 @@ import type { HorseGameStateV2 } from './HorseLogic.js';
 import { noteFire } from './BrainTelemetry.js';
 import { omahaBetSizeBucket } from './HorseOmahaFacingBetEv.js';
 import {
+  OMAHA_FLOP_EV_REALIZATION_FIT,
+  OMAHA_FLOP_EV_REALIZATION_PRIOR_CALLS,
+} from './HorseOmahaFlopFacingBetEv.js';
+import {
+  OMAHA_PEOPLE_PRIOR_ANCHOR_BETS,
   OMAHA_PEOPLE_PRIOR_MAX,
   OMAHA_PEOPLE_PRIOR_MIN,
   omahaFlopBalancedShare,
@@ -64,6 +69,89 @@ import {
  * limit only at 3 (this option's cost law: on 12.7 ms against off 5.5 ms per decision at 3, 20.1 ms at 6).
  */
 export const OMAHA_RERAISED_FLOP_FOLD_RIVERS = 3;
+
+/**
+ * THE FIELD THE OPTION MAY ACT IN (runtime setting horse.reraisedFlopFoldField, read as opts.omahaReraisedFlopFoldField;
+ * lead-12 ruling 2026-12-01): 0 = heads-up and multiway (the compiled default, the option as built), 1 = heads-up only.
+ * Like the game scope it narrows where the option may act to where its evidence holds; it is not a rule of play. A
+ * spot is heads-up when exactly one opponent is still in and the wager was made heads-up (nobody folded on the flop
+ * after it): the field the people fit files the wager under.
+ */
+export const OMAHA_RERAISED_FLOP_FOLD_FIELD_DEFAULT = 0;
+
+/** Whether the spot is heads-up as the field scope reads it. */
+export function omahaReraisedFlopFoldIsHeadsUp(player: SeatPlayer, gs: HorseGameStateV2): boolean {
+  const others = (gs.players ?? []).filter(
+    (p) => p.seat !== player.seat && !p.is_folded && !p.is_sitting_out
+  ).length;
+  return others === 1 && omahaFlopBetWasMadeHeadsUp(gs.actionHistory);
+}
+
+/**
+ * THE MEASUREMENT ERROR OF THE PRICED CALL (v2, lead-12 ruling 2026-12-01). v1 turned every fold the verdict priced as a
+ * call into a call, the marginal ones included (448 changes on the memory-on replay; PLO5 heads-up fold 33.3% -> 18.8%
+ * against a 40.7% break-even). The audit proved the call only where the edge is wide (one pair / two pair at
+ * 0.45-0.60 equity: +67.1 +/- 26.1 bb n 109, +94.4 +/- 45.1 n 26; 0.30-0.45 not proven, +41.7 +/- 37.8 n 48). So the
+ * fold becomes a call only when EV(call) - EV(fold) (EV(fold) = 0) exceeds the standard error of that difference,
+ * built from the n of every measured input the price reads:
+ *   q   the bettor's non-value share: people's re-raised cell, binomial SE sqrt(s(1 - s) / n) carried through the
+ *       blend toward the anchor (weight n / (n + 30)); d EV / d q = R x (vsOther - vsValue) x (pot + call);
+ *   R   the measured realization: the fit cell's per-call spread (2.92, OMAHA_FLOP_REALIZATION_CALL_SPREAD) over
+ *       sqrt(n) of the cell, through its shrink weight and what is left to bet; d EV / d R = (EV + call) / R
+ *       (the call's realized value is proportional to R); absent where the two-street tree or no later street prices it;
+ *   eq  the sampled showdown share: sqrt(e(1 - e) / samples) of the verdict's own sample; d EV / d eq = R x (pot + call).
+ * SE = sqrt of the sum of the three squares. No equity cut-off, no pot rule, no constant margin of its own: inside the
+ * error the fold the rules made stands.
+ */
+/** The per-call spread of the flop realization in the fit table (CONSTANTS of omahaFlopFacingBetEv: SE 0.046 x sqrt(4,059)). */
+export const OMAHA_FLOP_REALIZATION_CALL_SPREAD = 2.92;
+
+export function omahaReraisedFlopCallEdgeSe(i: {
+  /** the verdict's numbers */
+  ev: number;
+  paid: number;
+  winnable: number;
+  rake: number;
+  realization: number;
+  modelRealization: number;
+  later: number;
+  treePriced: boolean;
+  final: boolean;
+  vsValue: number;
+  vsOther: number;
+  bluffShare: number;
+  samples: number;
+  /** the realization fit cell of the hand's class and position */
+  fitN: number;
+  /** people's re-raised cell (share, n) behind the non-value share */
+  peopleShare: number | null;
+  peopleN: number;
+}): number {
+  const stake = Math.max(0, i.winnable) * (1 - Math.max(0, Math.min(0.2, i.rake))) + i.paid;
+  const R = i.treePriced || i.final ? 1 : Math.max(1e-6, i.realization);
+  // q
+  let seQ = 0;
+  if (i.peopleShare !== null && i.peopleN > 0) {
+    const s = Math.max(0, Math.min(1, i.peopleShare));
+    seQ =
+      Math.sqrt((s * (1 - s)) / i.peopleN) *
+      (i.peopleN / (i.peopleN + OMAHA_PEOPLE_PRIOR_ANCHOR_BETS));
+  }
+  const termQ = R * Math.abs(i.vsOther - i.vsValue) * stake * seQ;
+  // R
+  let termR = 0;
+  if (!i.treePriced && !i.final && i.fitN > 0) {
+    const w = i.fitN / (i.fitN + OMAHA_FLOP_EV_REALIZATION_PRIOR_CALLS);
+    const seM = (w * OMAHA_FLOP_REALIZATION_CALL_SPREAD) / Math.sqrt(i.fitN);
+    const seR = Math.max(0, i.modelRealization) * Math.max(0, Math.min(1, i.later)) * seM;
+    termR = (Math.max(0, i.ev + i.paid) / R) * seR;
+  }
+  // eq
+  const e = Math.max(0, Math.min(1, i.bluffShare * i.vsOther + (1 - i.bluffShare) * i.vsValue));
+  const termE = i.samples > 0 ? R * stake * Math.sqrt((e * (1 - e)) / i.samples) : 0;
+  const se = Math.sqrt(termQ * termQ + termR * termR + termE * termE);
+  return Number.isFinite(se) ? se : Infinity;
+}
 
 type Hist =
   | ReadonlyArray<{ stage?: unknown; seat?: number; action?: string; amount?: number }>
@@ -143,9 +231,14 @@ export function omahaReraisedFlopFoldRule(
   decision: HorseDecision,
   player: SeatPlayer,
   gs: HorseGameStateV2,
-  ctx: OmahaFlopFacingBetEvRuleContext & { tournament: boolean }
+  ctx: OmahaFlopFacingBetEvRuleContext & {
+    tournament: boolean;
+    /** horse.reraisedFlopFoldField = 1: the option acts heads-up only */
+    headsUpOnly?: boolean;
+  }
 ): HorseDecision {
   if (decision.action !== 'fold') return decision;
+  if (ctx.headsUpOnly === true && !omahaReraisedFlopFoldIsHeadsUp(player, gs)) return decision;
   try {
     if (
       !omahaReraisedFlopFoldIsPricedInScope({
@@ -159,6 +252,7 @@ export function omahaReraisedFlopFoldRule(
     )
       return decision;
     const game = String(gs.gameVariant ?? '').toLowerCase() === 'plo5' ? 'plo5' : 'plo4';
+    const peopleCell: { v: { share: number | null; n: number } | null } = { v: null };
     const answer = omahaFlopFacingBetEvAnswer(player, gs, {
       mind: ctx.mind,
       telemetry: ctx.telemetry,
@@ -187,6 +281,7 @@ export function omahaReraisedFlopFoldRule(
           final: spot.final,
           record,
         });
+        peopleCell.v = priced ? { share: priced.people, n: priced.peopleN } : null;
         return priced ? priced.share : null;
       },
     });
@@ -194,6 +289,30 @@ export function omahaReraisedFlopFoldRule(
     const { spot, verdict } = answer;
     if (!verdict.call) {
       if (ctx.telemetry) noteFire('omaha_reraised_flop_fold_priced_fold');
+      return decision;
+    }
+    // v2: the call's edge must exceed the measurement error of what it reads; inside it the fold stands
+    const fitCell = OMAHA_FLOP_EV_REALIZATION_FIT[verdict.klass][ctx.inPosition ? 'ip' : 'oop'];
+    const se = omahaReraisedFlopCallEdgeSe({
+      ev: verdict.ev,
+      paid: spot.paid,
+      winnable: spot.winnable,
+      rake: ctx.rake,
+      realization: verdict.realization,
+      modelRealization: verdict.modelRealization,
+      later: spot.later,
+      treePriced: !!verdict.tree,
+      final: spot.final,
+      vsValue: verdict.vsValue,
+      vsOther: verdict.vsOther,
+      bluffShare: verdict.bluffShare,
+      samples: verdict.samples,
+      fitN: fitCell?.n ?? 0,
+      peopleShare: peopleCell.v?.share ?? null,
+      peopleN: peopleCell.v?.n ?? 0,
+    });
+    if (!(verdict.ev > se)) {
+      if (ctx.telemetry) noteFire('omaha_reraised_flop_fold_priced_inside_error');
       return decision;
     }
     if (ctx.telemetry) noteFire('omaha_reraised_flop_fold_priced_call');

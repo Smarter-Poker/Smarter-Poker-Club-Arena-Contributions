@@ -4089,6 +4089,12 @@ export interface HorseDecideOpts {
    */
   omahaReraisedFlopFoldIsPriced?: boolean;
   /**
+   * Runtime setting horse.reraisedFlopFoldField (compiled default 0; lead-12 ruling 2026-12-01): the field
+   * omahaReraisedFlopFoldIsPriced may act in, 0 heads-up and multiway, 1 heads-up only (its evidence scope, like the
+   * game scope). Read only while that option is on.
+   */
+  omahaReraisedFlopFoldField?: number;
+  /**
    * PLO-OWNER lead-11 lane TURN 2026-11-29 (default OFF, read === true). PLO4/PLO5 cash, heads-up, a turn BET after a
    * flop that CHECKED THROUGH, only inside omahaPeoplePriorCountsHiddenBets' price (whose people cell for this bet is
    * the checked-flop cell): the bettor's own record is his checked-through cell (his turn bets after a checked flop)
@@ -15175,6 +15181,7 @@ function omahaReraisedFlopFoldAfterRules(
       : rakeDrag(gs.pot, gs.bigBlind, gs.rakeConfig, dealtHorseTableSize(gs, player.seat)),
     inPosition: actsLastPostflop(player.seat, gs.dealerSeat, gs.players ?? []),
     bareOverpairContinuation: opts.omahaBareOverpairOopFlopCheck === true,
+    headsUpOnly: opts.omahaReraisedFlopFoldField === 1,
   });
 }
 

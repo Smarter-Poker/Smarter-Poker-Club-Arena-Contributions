@@ -48,6 +48,7 @@ import {
   VPIP_FLOOR_TEN_HAND_WINDOW_GAME_SETTING_PREFIX,
   vpipFloorTenHandWindowGamesFromSettings,
 } from '../HorseVpipFloorTenHandWindowGames.js';
+import { OMAHA_RERAISED_FLOP_FOLD_FIELD_DEFAULT } from '../HorseOmahaReraisedFlopFoldPriced.js';
 import { RUNTIME_SETTINGS_REGISTRY } from './registry.js';
 import { COMPILED_RUNTIME_SETTINGS, parseRuntimeSettings } from './snapshot.js';
 
@@ -87,6 +88,7 @@ const CODE_VALUE: Readonly<Record<string, number>> = {
   'horse.cashStackCeilingBB': HORSE_CASH_STACK_CEILING_COMPILED_BB,
   'horse.reraiseFoldShareCap': RERAISE_FOLD_SHARE_CAP_DEFAULT,
   'horse.openerAnswersPriorVersion': OPENER_ANSWERS_PRIOR_VERSION_DEFAULT,
+  'horse.reraisedFlopFoldField': OMAHA_RERAISED_FLOP_FOLD_FIELD_DEFAULT,
   // HorseOmahaOptionGameScope: 0 is "no scope" (only 4 or 5 confines an option to a game)
   ...Object.fromEntries(GAME_SCOPE_KEYS.map((key) => [key, 0])),
   // HorseOmahaBlanketRowsOffInPlo45Cash: 0 is "not listed" (only 1 lists a blanket row)
@@ -104,6 +106,7 @@ const ADDED_AFTER_THE_SEED: readonly string[] = [
   'horse.cashStackCeilingBB',
   'horse.reraiseFoldShareCap',
   'horse.openerAnswersPriorVersion',
+  'horse.reraisedFlopFoldField',
   ...GAME_SCOPE_KEYS,
   ...BLANKET_ROW_OFF_KEYS,
   ...TEN_HAND_WINDOW_GAME_KEYS,

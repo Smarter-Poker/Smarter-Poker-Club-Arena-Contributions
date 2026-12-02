@@ -784,6 +784,9 @@ export const OMAHA_OPTION_CLASSES: Readonly<Record<string, OmahaOptionRuling>> =
   ),
   omahaEvFoldModelSkipsPlo45: outside('a model scope switch (PLO4 / PLO5 cash only)'),
   omahaStrategyInTournaments: outside('a scope gate (tournaments)'),
+  omahaReraisedFlopFoldField: outside(
+    'a scope parameter (the field omahaReraisedFlopFoldIsPriced may act in, from the runtime setting horse.reraisedFlopFoldField): it decides no action, it leaves a multiway fold to the rules before the option when the scope is heads-up only'
+  ),
   omahaOptionGameScope: outside(
     'a scope parameter (the game an omaha* option may be on in, from the runtime settings horse.omahaGameScope.<option>): it decides no action, it passes an option scoped to the other game as off'
   ),

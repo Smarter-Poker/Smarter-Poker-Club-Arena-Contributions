@@ -190,6 +190,18 @@ export const RUNTIME_SETTINGS_REGISTRY: readonly RuntimeSettingSpec[] = Object.f
       description:
         "PLO4/PLO5 And NLH Cash: The Prior Of The Opener's Answer To An Out-Of-Position 3-Bet (1 Fitted Table, 2 Indifference Points)",
     },
+    {
+      key: 'horse.reraisedFlopFoldField',
+      kind: 'integer',
+      min: 0,
+      max: 1,
+      compiledDefault: 0,
+      consumer: 'horse_decision',
+      source:
+        'HorseOmahaReraisedFlopFoldPriced.ts OMAHA_RERAISED_FLOP_FOLD_FIELD_DEFAULT (opts.omahaReraisedFlopFoldField; read only while omahaReraisedFlopFoldIsPriced is on): 0 heads-up and multiway, 1 heads-up only',
+      description:
+        'PLO4/PLO5 Cash: The Field The Re-Raised Flop Fold Price May Act In (0 Heads-Up And Multiway, 1 Heads-Up Only)',
+    },
     // ---- Horse stack management (HorseCashStackCeiling.ts): not a decision option, read at the hand boundary ----
     {
       key: 'horse.cashStackCeilingBB',

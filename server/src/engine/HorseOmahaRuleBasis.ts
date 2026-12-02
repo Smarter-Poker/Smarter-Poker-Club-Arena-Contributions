@@ -687,6 +687,7 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
     [],
     'a first-in raise below the strongest 20% of the two-card strength order becomes a fold: a measured class-by-spot cell used directly as the action (fit and held-out real chips by structure class, spot and depth band), not an EV against a stated range at this decision'
   ),
+  omahaReraisedFlopFoldField: exempt('scope', 'decides where a rule applies, never the action'),
   omahaOptionGameScope: exempt('scope', 'decides where a rule applies, never the action'),
   omahaOverpairNoOopBarrelVsValueLeader: blanket(
     ['omahaNoCategoricalRules'],
@@ -1093,6 +1094,7 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
   omaha_flop_people_priced_equity_call: FACING_BET_EV,
   omaha_reraised_flop_fold_priced_call: FACING_BET_EV,
   omaha_reraised_flop_fold_priced_fold: FACING_BET_EV,
+  omaha_reraised_flop_fold_priced_inside_error: FACING_BET_EV,
   omaha_flop_call_tree_call: FACING_BET_EV,
   omaha_flop_call_tree_fold: FACING_BET_EV,
   omaha_flop_call_tree_changed: FACING_BET_EV,

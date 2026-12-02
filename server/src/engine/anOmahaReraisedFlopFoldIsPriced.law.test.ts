@@ -21,6 +21,8 @@ import { describe, expect, it } from 'vitest';
 import { flopCapDecide, flopCapKey } from './HorseOmahaFlopPressureCap.test-support.js';
 import { loadReraisedFlopFoldNodes } from './HorseOmahaReraisedFlopFold.test-support.js';
 import {
+  omahaReraisedFlopCallEdgeSe,
+  omahaReraisedFlopFoldIsHeadsUp,
   omahaReraisedFlopFoldIsPricedInScope,
   omahaReraisedFlopPeopleShare,
 } from './HorseOmahaReraisedFlopFoldPriced.js';
@@ -103,6 +105,31 @@ describe('LAW: a re-raised-pot flop fold is priced against people', () => {
     }
   });
 
+  it('the field scope (horse.reraisedFlopFoldField = 1): heads-up changes stay, a multiway spot decides as off', () => {
+    let hu = 0;
+    let mw = 0;
+    for (const r of runs) {
+      if (flopCapKey(r.on.decision) === flopCapKey(r.off.decision)) continue;
+      const extra = LOOKS[r.look as keyof typeof LOOKS];
+      const scoped = flopCapDecide(r.n.player, r.n.gs, {
+        ...r.n.opts,
+        ...extra,
+        [OPTION]: true,
+        omahaReraisedFlopFoldField: 1,
+      });
+      if (omahaReraisedFlopFoldIsHeadsUp(r.n.player, r.n.gs)) {
+        hu++;
+        expect(flopCapKey(scoped.decision)).toBe(flopCapKey(r.on.decision));
+      } else {
+        mw++;
+        expect(flopCapKey(scoped.decision)).toBe(flopCapKey(r.off.decision));
+        expect(scoped.fired.has(CALL) || scoped.fired.has(FOLD)).toBe(false);
+      }
+    }
+    expect(hu).toBeGreaterThan(0);
+    expect(mw).toBeGreaterThan(0);
+  });
+
   it('the scope: PLO4/PLO5 cash, the flop, a re-raised pot; nothing else', () => {
     const rr = [
       { stage: 'preflop', seat: 1, action: 'raise', amount: 3 },
@@ -175,6 +202,43 @@ describe('LAW: a re-raised-pot flop fold is priced against people', () => {
       record: { shown, value: 0 },
     })!;
     expect(raise.shown).toBe(0);
+  });
+
+  it('v2: the call edge is tested against the measurement error built from the n of what it reads', () => {
+    const base = {
+      ev: 20,
+      paid: 50,
+      winnable: 150,
+      rake: 0.03,
+      realization: 0.7,
+      modelRealization: 0.8,
+      later: 1,
+      treePriced: false,
+      final: false,
+      vsValue: 0.25,
+      vsOther: 0.55,
+      bluffShare: 0.4,
+      samples: 400,
+      fitN: 800,
+      peopleShare: 0.4,
+      peopleN: 300,
+    };
+    const se = omahaReraisedFlopCallEdgeSe(base);
+    expect(se).toBeGreaterThan(0);
+    expect(Number.isFinite(se)).toBe(true);
+    // fewer measurements, more error: each input's n moves it, and nothing else does
+    expect(omahaReraisedFlopCallEdgeSe({ ...base, peopleN: 30 })).toBeGreaterThan(se);
+    expect(omahaReraisedFlopCallEdgeSe({ ...base, fitN: 50 })).toBeGreaterThan(se);
+    expect(omahaReraisedFlopCallEdgeSe({ ...base, samples: 40 })).toBeGreaterThan(se);
+    // a final call has no later street: the realization term is absent
+    expect(omahaReraisedFlopCallEdgeSe({ ...base, final: true })).toBeLessThan(
+      omahaReraisedFlopCallEdgeSe({ ...base, final: false, realization: 1, modelRealization: 1 })
+    );
+    // in the engine, every changed decision passed the test (no call inside the error)
+    for (const r of runs) {
+      if (flopCapKey(r.on.decision) === flopCapKey(r.off.decision)) continue;
+      expect(r.on.fired.has('omaha_reraised_flop_fold_priced_inside_error')).toBe(false);
+    }
   });
 
   it('source law: the option reads no identity', () => {

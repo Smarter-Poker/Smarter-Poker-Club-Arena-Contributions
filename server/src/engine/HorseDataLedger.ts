@@ -1337,6 +1337,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaReraisedFlopFoldField',
+    'Runtime setting horse.reraisedFlopFoldField (compiled default 0; PLO-OWNER lead-12 ruling 2026-12-01): the field omahaReraisedFlopFoldIsPriced may act in, 0 heads-up and multiway, 1 heads-up only (the evidence scope of the option, like the game scope; a spot is heads-up when one opponent is still in and the flop wager was made heads-up). Read only while that option is on. HorseOmahaReraisedFlopFoldPriced.ts',
+    'V94'
+  ),
+  flag(
     'reraiseFoldShareCap',
     'Runtime setting horse.reraiseFoldShareCap (default 0.45): the most of the out-of-position 3-bet range the two OOP re-raise range options let fold to a 4-bet (planned blocker folds kept at the frequency that holds it); never above the pure-bluff break-even of the 4-bet size; a parameter, not a switch',
     'V94'
@@ -6599,6 +6604,12 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'omaha_reraised_flop_fold_priced_call',
     'HorseLogic omahaFacingBetEvRule (HorseOmahaReraisedFlopFoldPriced)',
     "a re-raised-pot flop fold was priced against people's re-raised flop wagers and the verdict called: the Horse called (omahaReraisedFlopFoldIsPriced)",
+    'V94'
+  ),
+  receipt(
+    'omaha_reraised_flop_fold_priced_inside_error',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaReraisedFlopFoldPriced)',
+    "a re-raised-pot flop fold was priced as a call, but the call's edge was inside the standard error of what it reads (people cell n, realization fit n, equity sample): the fold stands (omahaReraisedFlopFoldIsPriced v2)",
     'V94'
   ),
   receipt(
