@@ -98,4 +98,34 @@ describe('PlayerExperienceTelemetry', () => {
     expect(snap.samples.wsAbnormalClosed).toBe(3);
     expect(snap.samples.wsActive).toBe(85);
   });
+
+  it('counts explicit { abnormal: true } drops on close code 1001 unless gracefulShutdown is true', () => {
+    const t = new PlayerExperienceTelemetry();
+    const base = 1_700_000_000_000;
+    for (let i = 0; i < 10; i++) {
+      t.recordWsConnected(15, base + i * 10);
+    }
+    // Server-initiated abnormal drops with close code 1001 (heartbeat timeout, transport send failed).
+    t.recordWsClosed({ code: 1001, abnormal: true }, base + 1000);
+    t.recordWsClosed({ code: 1001, abnormal: true }, base + 1100);
+    // Graceful shutdown overrides abnormal even if passed.
+    t.recordWsClosed({ code: 1001, abnormal: true, gracefulShutdown: true }, base + 1200);
+    // Ordinary 1001 close stays normal.
+    t.recordWsClosed({ code: 1001 }, base + 1300);
+
+    const snap = t.snapshot(base + 2000);
+    expect(snap.samples.wsAbnormalClosed).toBe(2);
+    expect(snap.wsDisconnectRatePct).toBe(20);
+  });
+
+  it('preserves firstHandAfterThawMs across >64 subsequent hands without re-observing', () => {
+    const t = new PlayerExperienceTelemetry();
+    const t0 = 1_700_000_000_000;
+    t.observeThawStarted(t0);
+    t.recordHandDealt(t0 + 950);
+    for (let i = 1; i <= 80; i++) {
+      t.recordHandDealt(t0 + 2000 + i * 1000);
+    }
+    expect(t.snapshot(t0 + 90_000).firstHandAfterThawMs).toBe(950);
+  });
 });

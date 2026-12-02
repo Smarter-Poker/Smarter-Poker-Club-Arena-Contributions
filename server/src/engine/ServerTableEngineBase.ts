@@ -6227,15 +6227,14 @@ export abstract class ServerTableEngineBase {
     this.reconcileSeatMoveHolds(pending);
     // A vacancy may be planned during the between-hand rest, after settlement
     // already read its moves. Feed it here before another feeder hand starts.
-    // Departures held for cashout (`heldDepartures`) are filtered out of
-    // `executePendingSeatMoves` (they cash out via the departure sweep, never
-    // move), so exclude them here too or `mainMoves` would defer every deal
-    // behind the 3-second sleep while they remain seated (run 46810284755).
+    // Use the single shared runnability predicate (`isSeatMoveRunnableNow`)
+    // across mainMoves, post-exec defer checks, skipAnnounce, and
+    // executePendingSeatMoves so heldDepartures, variety/drain holds, and
+    // cooling-down destinations never defer deals behind the 3-second sleep.
     const mainMoves = pending.filter(
       (move) =>
         seatMoveIsDue(move, { announcedOnly: true, mustMoveOnly: true }) &&
-        !this.heldDepartures?.has(move.source_occupancy_id) &&
-        !isSeatMoveDestinationRefused(move.to_table_id) &&
+        this.isSeatMoveRunnableNow(move) &&
         this.seatedPlayers.some(
           (seat) =>
             seat.user_id === move.player_id && seat.occupancy_id === move.source_occupancy_id
@@ -6261,13 +6260,13 @@ export abstract class ServerTableEngineBase {
       // A frozen, held, or transiently unresolved transfer must not be sent
       // into another hand. Terminally refused moves where the executor already
       // cancelled the row and the player keeps their chair — or sibling moves
-      // whose destination entered refusal cooldown during this batch — do not
-      // defer the next deal behind the 3-second sleep.
+      // that are no longer runnable after this batch — do not defer the next
+      // deal behind the 3-second sleep.
       if (
         mainMoves.some(
           (move) =>
             !refusedMoveIds.has(move.move_id) &&
-            !isSeatMoveDestinationRefused(move.to_table_id) &&
+            this.isSeatMoveRunnableNow(move) &&
             this.seatedPlayers.some(
               (seat) =>
                 seat.user_id === move.player_id && seat.occupancy_id === move.source_occupancy_id
@@ -6277,9 +6276,7 @@ export abstract class ServerTableEngineBase {
         return false;
     }
     const skipAnnounce = (m: PendingSeatMove) =>
-      refusedMoveIds.has(m.move_id) ||
-      Boolean(this.heldDepartures?.has(m.source_occupancy_id)) ||
-      this.isMustMoveDestinationCoolingDown(m);
+      refusedMoveIds.has(m.move_id) || !this.isSeatMoveRunnableNow(m);
     const fresh: string[] = [];
     for (const m of pending) {
       if (
@@ -6459,6 +6456,19 @@ export abstract class ServerTableEngineBase {
     );
   }
 
+  /**
+   * Single shared runnability predicate for pending seat moves, used by both
+   * `announcePendingSeatMoves()` and `executePendingSeatMoves()` so the two
+   * phases can never disagree on whether a move is eligible to run right now.
+   */
+  private isSeatMoveRunnableNow(move: PendingSeatMove): boolean {
+    return (
+      !this.heldDepartures?.has(move.source_occupancy_id) &&
+      !feederStartWaitsForVariety(move) &&
+      !this.isMustMoveDestinationCoolingDown(move)
+    );
+  }
+
   protected async executePendingSeatMoves(
     opts: ExecuteSeatMovesOptions = { announcedOnly: false },
     /** Read at this boundary by the caller; `null` is a read that FAILED. */
@@ -6486,13 +6496,11 @@ export abstract class ServerTableEngineBase {
     // cashed out by the next-hand sweep and is never moved to another table.
     // Hold reconciliation above still sees the complete list.
     const movable = pending.filter((m) => !this.heldDepartures?.has(m.source_occupancy_id));
-    // 2026-12-01: a must-move whose destination is operator-floor parked or
-    // inside a destination_refused cooldown stays pending without hammering
-    // fn_cash_seat_move_execute every hand.
-    const baseWaits = opts.waits;
+    // Enforce the single shared runnability predicate (`isSeatMoveRunnableNow`)
+    // across both `announcePendingSeatMoves()` and `executePendingSeatMoves()`.
     const runOpts: ExecuteSeatMovesOptions = {
       ...opts,
-      waits: (move) => Boolean(baseWaits?.(move)) || this.isMustMoveDestinationCoolingDown(move),
+      waits: (move) => !this.isSeatMoveRunnableNow(move),
     };
     // Stage the hand-boundary state BEFORE the transaction. The destination
     // may observe its committed seat before this RPC response returns, including
@@ -6548,7 +6556,9 @@ export abstract class ServerTableEngineBase {
       refusedMoveIds?.add(r.move_id);
       if (r.reason === 'destination_refused') {
         const refusedMove = movable.find((m) => m.move_id === r.move_id);
-        if (refusedMove) {
+        // Only one-way moves attribute destination_refused unambiguously to
+        // `to_table_id`; a two-table swap can be refused at `this.tableId`.
+        if (refusedMove && refusedMove.swap_move_id == null) {
           noteSeatMoveDestinationRefused(
             refusedMove.to_table_id,
             this.tableInfo?.cluster_id,

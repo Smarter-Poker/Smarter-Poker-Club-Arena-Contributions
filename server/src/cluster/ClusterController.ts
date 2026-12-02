@@ -161,6 +161,8 @@ export interface ClusterControllerDeps {
   hasEngine(tableId: string): boolean;
   /** Seated count at a table, from rows; the wake decision needs it. */
   seatedCount(tableId: string): Promise<number>;
+  /** Optional: known destination (Main) table IDs for a game in multi-main clusters. */
+  destinationTableIds?(gameId: string): ReadonlyArray<string>;
   /** Injected for tests. */
   frozen?: () => boolean;
   rpc?: typeof supabase.rpc;
@@ -186,15 +188,28 @@ export interface ClusterTickSummary {
 }
 
 /** Signal each game the pass reported `moves_planned` for. Never throws. */
-function noteCommittedPlans(data: unknown): void {
+function noteCommittedPlans(
+  data: unknown,
+  destinationTableIdsForGame?: (gameId: string) => ReadonlyArray<string> | undefined
+): void {
   const results = (data as { results?: unknown } | null)?.results;
   if (!Array.isArray(results)) return;
   for (const entry of results) {
     const game = (entry as { game_id?: unknown } | null)?.game_id;
     if (typeof game !== 'string') continue;
     const main1 = (entry as { main1_table_id?: unknown } | null)?.main1_table_id;
-    if (isClusterGameDestinationRefused(game, typeof main1 === 'string' ? main1 : null)) continue;
     const result = (entry as { result?: unknown }).result;
+    const rawTables = (result as { tables?: unknown } | null | undefined)?.tables;
+    const tableCount =
+      typeof rawTables === 'number' && Number.isFinite(rawTables) ? rawTables : null;
+    if (
+      isClusterGameDestinationRefused(game, typeof main1 === 'string' ? main1 : null, {
+        tableCount,
+        destinationTableIds: destinationTableIdsForGame?.(game),
+      })
+    ) {
+      continue;
+    }
     if (tickReportsMovesPlanned(result)) {
       noteMovesPlanned(game, tickPlannedSourceTableIds(result));
     }
@@ -215,6 +230,12 @@ function noteCommittedPlans(data: unknown): void {
  */
 export interface ClusterWakeOptions {
   now?: boolean;
+  /**
+   * Optional specific destination table targeted by this wake (e.g. a Main 2
+   * vacancy or parked Main 2) so multi-main refusal gating evaluates the exact
+   * destination instead of assuming Main 1.
+   */
+  targetTableId?: string;
 }
 
 /**
@@ -269,6 +290,10 @@ export class ClusterController {
   private readonly wakeAgain = new Set<string>();
   /** ...and a vacancy among them keeps its urgency for that later pass. */
   private readonly wakeAgainNow = new Set<string>();
+  /** Optional targeted destination table associated with a queued wake. */
+  private readonly wakeTargetTable = new Map<string, string | null>();
+  /** Optional targeted destination table retained for a wakeAgain follow-up. */
+  private readonly wakeAgainTargetTable = new Map<string, string | null>();
   /** Wakes that reached the RPC (for the summary line and tests). */
   private wakesFiredCount = 0;
   private wakesCoalescedCount = 0;
@@ -285,7 +310,7 @@ export class ClusterController {
    */
   private rowByGame = new Map<
     string,
-    { main1_table_id: string | null; enabled: boolean; seenAtPass: number }
+    { main1_table_id: string | null; enabled: boolean; tables: number | null; seenAtPass: number }
   >();
   /**
    * Passes completed, so a row can say how long it has been since the worklist
@@ -370,6 +395,8 @@ export class ClusterController {
     this.wakeTimers.clear();
     this.wakeAgain.clear();
     this.wakeAgainNow.clear();
+    this.wakeTargetTable.clear();
+    this.wakeAgainTargetTable.clear();
     if (activeController === this) activeController = null;
 
     const drain = this.drainLifecycleJobs();
@@ -392,6 +419,11 @@ export class ClusterController {
     };
   }
 
+  private mergeWakeTarget(gameId: string, targetTableId: string | null): void {
+    const existingTarget = this.wakeTargetTable.get(gameId) ?? null;
+    this.wakeTargetTable.set(gameId, existingTarget === targetTableId ? targetTableId : null);
+  }
+
   /**
    * A seat changed or a hand ended on one of this game's tables. Tick it
    * soon - once, however many times this is called inside the debounce
@@ -399,11 +431,25 @@ export class ClusterController {
    */
   wake(gameId: string, opts: ClusterWakeOptions = {}): void {
     if (!this.running || !gameId) return;
+    // A wake explicitly targeting a refused/parked destination (e.g. parked Main 2)
+    // is skipped immediately without disturbing healthy sibling wakes.
+    if (opts.targetTableId && isSeatMoveDestinationRefused(opts.targetTableId)) return;
+    const targetTableId = opts.targetTableId ?? null;
     if (this.wakeInFlight.has(gameId)) {
       this.wakeAgain.add(gameId);
       if (opts.now) this.wakeAgainNow.add(gameId);
+      if (!this.wakeAgainTargetTable.has(gameId) || targetTableId === null) {
+        this.wakeAgainTargetTable.set(gameId, targetTableId);
+      } else if (this.wakeAgainTargetTable.get(gameId) !== targetTableId) {
+        this.wakeAgainTargetTable.set(gameId, null);
+      }
       this.wakesCoalescedCount++;
       return;
+    }
+    if (this.wakeTimers.has(gameId)) {
+      this.mergeWakeTarget(gameId, targetTableId);
+    } else {
+      this.wakeTargetTable.set(gameId, targetTableId);
     }
     const pending = this.wakeTimers.get(gameId);
     if (pending) {
@@ -428,7 +474,14 @@ export class ClusterController {
               this.wakeInFlight.delete(gameId);
               const again = this.wakeAgain.delete(gameId);
               const now = this.wakeAgainNow.delete(gameId);
-              if (again && this.lifecycleIsCurrent(generation)) this.wake(gameId, { now });
+              const againTarget = this.wakeAgainTargetTable.get(gameId) ?? undefined;
+              this.wakeAgainTargetTable.delete(gameId);
+              if (again && this.lifecycleIsCurrent(generation)) {
+                this.wake(gameId, {
+                  now,
+                  ...(againTarget ? { targetTableId: againTarget } : {}),
+                });
+              }
             }
           },
           'ClusterController.wake_tick_error',
@@ -447,27 +500,51 @@ export class ClusterController {
    * Any changes received meanwhile become one new debounced wake afterwards.
    */
   private async tickGame(gameId: string): Promise<void> {
+    const targetTableId = this.wakeTargetTable.get(gameId) ?? null;
+    this.wakeTargetTable.delete(gameId);
     const generation = this.lifecycleGeneration;
     const frozen = this.deps.frozen ?? isMaintenanceFrozen;
     if (frozen() || !this.running) return;
     const rpc = this.deps.rpc ?? supabase.rpc.bind(supabase);
     const row = this.rowByGame.get(gameId);
-    // Do not thrash doomed must-move plans every 2.5 s while the destination
-    // is operator-floor parked or inside a destination_refused cooldown.
-    if (isClusterGameDestinationRefused(gameId, row?.main1_table_id)) return;
+    const refusalOpts = {
+      targetTableId,
+      tableCount: row?.tables ?? null,
+      destinationTableIds: this.deps.destinationTableIds?.(gameId),
+    };
+    // Do not thrash doomed must-move plans every 2.5 s while the targeted
+    // destination (or every destination in the game) is operator-floor parked
+    // or inside a destination_refused cooldown.
+    if (isClusterGameDestinationRefused(gameId, row?.main1_table_id, refusalOpts)) return;
     // A full pass may replace or retire this hint while the wake is waiting.
     // Its old Main 1 must not be started after the newer roster wins.
     const wakeIsCurrent = () =>
       this.lifecycleIsCurrent(generation) && this.rowByGame.get(gameId) === row;
     // A horse is a buyer. The fleet counted, this cycle, how many could sit
-    // at Main 1; that is the game's horse demand.
-    const eligible = row?.main1_table_id ? this.deps.eligibleHorseCount(row.main1_table_id) : 0;
+    // at the target destination (or Main 1 when healthy); that is the game's
+    // horse demand. When Main 1 is refused and a healthy sibling target (e.g.
+    // Main 2) woke the game, read demand for that healthy destination instead.
+    const demandTableId =
+      targetTableId && !isSeatMoveDestinationRefused(targetTableId)
+        ? targetTableId
+        : row?.main1_table_id && !isSeatMoveDestinationRefused(row.main1_table_id)
+          ? row.main1_table_id
+          : null;
+    const eligible = demandTableId ? this.deps.eligibleHorseCount(demandTableId) : 0;
     this.wakesFiredCount++;
     const { data, error } = await rpc(uncappedTickRpcName, {
       p_game_id: gameId,
       p_eligible_horses: eligible,
     });
     if (!this.lifecycleIsCurrent(generation)) return;
+    const postResultTables =
+      typeof (data as { tables?: unknown } | null | undefined)?.tables === 'number' &&
+      Number.isFinite((data as { tables: number }).tables)
+        ? (data as { tables: number }).tables
+        : (row?.tables ?? null);
+    if (row && postResultTables !== null) {
+      row.tables = postResultTables;
+    }
     // Tell the game's feeders now, before anything below awaits
     // (seatBoundarySignals). Even if a periodic 5 s pass refreshed `rowByGame`
     // while this wake RPC was in flight, this controller generation still owns
@@ -475,7 +552,10 @@ export class ClusterController {
     // stopped/superseded controller generation signals nothing.
     if (
       !error &&
-      !isClusterGameDestinationRefused(gameId, row?.main1_table_id) &&
+      !isClusterGameDestinationRefused(gameId, row?.main1_table_id, {
+        ...refusalOpts,
+        tableCount: postResultTables,
+      }) &&
       tickReportsMovesPlanned(data)
     ) {
       noteMovesPlanned(gameId, tickPlannedSourceTableIds(data));
@@ -599,7 +679,7 @@ export class ClusterController {
         // now, before the per-game follow-up below awaits anything
         // (seatBoundarySignals). A fenced pass signals nothing; its committed
         // plans are still found by each feeder's next pending-move read.
-        if (!error) noteCommittedPlans(data);
+        if (!error) noteCommittedPlans(data, this.deps.destinationTableIds);
         if (error) {
           reportError(error, 'ClusterController.pass_failed');
           summary.errors++;
@@ -644,9 +724,14 @@ export class ClusterController {
             state: typeof entry.state === 'string' ? entry.state : undefined,
             enabled: entry.enabled === true,
           };
+          const entryTables =
+            typeof entry.result?.tables === 'number' && Number.isFinite(entry.result.tables)
+              ? entry.result.tables
+              : null;
           this.rowByGame.set(row.game_id, {
             main1_table_id: row.main1_table_id,
             enabled: row.enabled,
+            tables: entryTables,
             seenAtPass: this.passCount,
           });
           seen.push(row);
@@ -693,9 +778,11 @@ export class ClusterController {
             state: typeof entry.state === 'string' ? entry.state : undefined,
             enabled: entry.enabled === true,
           };
+          const previousTables = this.rowByGame.get(row.game_id)?.tables ?? null;
           this.rowByGame.set(row.game_id, {
             main1_table_id: row.main1_table_id,
             enabled: row.enabled,
+            tables: previousTables,
             seenAtPass: this.passCount,
           });
           seen.push(row);

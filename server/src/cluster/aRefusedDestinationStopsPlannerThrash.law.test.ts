@@ -24,6 +24,7 @@ import {
 import {
   clearSeatMoveDestinationRefusal,
   DESTINATION_REFUSED_COOLDOWN_MS,
+  isClusterGameDestinationRefused,
   noteSeatMoveDestinationRefused,
   resetDestinationRefusalCooldownForTest,
   setOperatorFloorParkedDestination,
@@ -216,6 +217,179 @@ describe('ClusterController stops thrashing when a destination is refused or ope
       controller.wake(parkedGame, { now: true });
       await vi.advanceTimersByTimeAsync(0);
       expect(calls.filter((c) => c.fn === 'fn_cash_cluster_tick_uncapped')).toHaveLength(1);
+    } finally {
+      await controller.stop();
+    }
+  });
+
+  it('skips a parked Main 2 when targeting Main 2 even while Main 1 is healthy', async () => {
+    const multiGame = 'game-multi-main-2-parked';
+    const main1 = 'dddddddd-0000-4000-8000-000000000001';
+    const main2 = 'dddddddd-0000-4000-8000-000000000002';
+    const feeder = 'dddddddd-0000-4000-8000-000000000003';
+    const calls: Array<{ fn: string; args?: Record<string, unknown> }> = [];
+    const rpc = vi.fn(async (fn: string, args?: Record<string, unknown>) => {
+      calls.push({ fn, args });
+      if (fn === 'fn_cash_clusters_tick_all_uncapped') {
+        return {
+          data: {
+            ok: true,
+            games: 1,
+            ticked: 1,
+            errors: 0,
+            rested: 0,
+            rested_games: [],
+            results: [
+              {
+                game_id: multiGame,
+                main1_table_id: main1,
+                enabled: true,
+                result: {
+                  ok: true,
+                  seated_total: 10,
+                  tables: 3,
+                  actions: [{ moves_planned: 1, source_table_ids: [feeder] }],
+                },
+              },
+            ],
+          },
+          error: null,
+        };
+      }
+      return {
+        data: {
+          ok: true,
+          seated_total: 10,
+          tables: 3,
+          actions: [{ moves_planned: 1, source_table_ids: [feeder] }],
+        },
+        error: null,
+      };
+    }) as unknown as Rpc;
+
+    const { controller } = buildController({
+      rpc,
+      eligibleCounts: () =>
+        new Map([
+          [main1, 2],
+          [main2, 2],
+        ]),
+    });
+
+    await controller.tick();
+    calls.length = 0;
+
+    setOperatorFloorParkedDestination(main2, true, multiGame);
+    expect(isClusterGameDestinationRefused(multiGame, main1, { targetTableId: main2 })).toBe(true);
+    expect(isClusterGameDestinationRefused(multiGame, main1, { targetTableId: main1 })).toBe(false);
+
+    controller.start();
+    try {
+      // Targeting the parked Main 2 is skipped.
+      controller.wake(multiGame, { now: true, targetTableId: main2 });
+      await vi.advanceTimersByTimeAsync(CLUSTER_WAKE_DEBOUNCE_MS);
+      expect(calls.filter((c) => c.fn === 'fn_cash_cluster_tick_uncapped')).toHaveLength(0);
+
+      // Healthy Main 1 still wakes normally.
+      controller.wake(multiGame, { now: true, targetTableId: main1 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls.filter((c) => c.fn === 'fn_cash_cluster_tick_uncapped')).toHaveLength(1);
+    } finally {
+      await controller.stop();
+    }
+  });
+
+  it('does NOT suppress wakes for healthy Main 2 tables or vacancies when Main 1 is parked in a multi-main game', async () => {
+    const multiGame = 'game-multi-main-1-parked';
+    const main1 = 'eeeeeeee-0000-4000-8000-000000000001';
+    const main2 = 'eeeeeeee-0000-4000-8000-000000000002';
+    const feeder = 'eeeeeeee-0000-4000-8000-000000000003';
+    const calls: Array<{ fn: string; args?: Record<string, unknown> }> = [];
+    const rpc = vi.fn(async (fn: string, args?: Record<string, unknown>) => {
+      calls.push({ fn, args });
+      if (fn === 'fn_cash_clusters_tick_all_uncapped') {
+        return {
+          data: {
+            ok: true,
+            games: 1,
+            ticked: 1,
+            errors: 0,
+            rested: 0,
+            rested_games: [],
+            results: [
+              {
+                game_id: multiGame,
+                main1_table_id: main1,
+                enabled: true,
+                result: {
+                  ok: true,
+                  seated_total: 10,
+                  tables: 3,
+                  actions: [{ moves_planned: 1, source_table_ids: [feeder] }],
+                },
+              },
+            ],
+          },
+          error: null,
+        };
+      }
+      return {
+        data: {
+          ok: true,
+          seated_total: 10,
+          tables: 3,
+          actions: [{ moves_planned: 1, source_table_ids: [feeder] }],
+        },
+        error: null,
+      };
+    }) as unknown as Rpc;
+
+    const { controller } = buildController({
+      rpc,
+      eligibleHorseCount: (tableId) => (tableId === main2 ? 3 : 2),
+      eligibleCounts: () =>
+        new Map([
+          [main1, 2],
+          [main2, 3],
+        ]),
+    });
+
+    await controller.tick();
+    calls.length = 0;
+    resetSeatBoundarySignalsForTest();
+
+    // Park Main 1 while Main 2 remains healthy.
+    noteSeatMoveDestinationRefused(main1, multiGame, 'destination_refused');
+
+    expect(isClusterGameDestinationRefused(multiGame, main1, { targetTableId: main2 })).toBe(false);
+    expect(isClusterGameDestinationRefused(multiGame, main1, { tableCount: 3 })).toBe(false);
+
+    controller.start();
+    try {
+      // Explicit wake targeting healthy Main 2 proceeds and delivers noteMovesPlanned.
+      controller.wake(multiGame, { now: true, targetTableId: main2 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls.filter((c) => c.fn === 'fn_cash_cluster_tick_uncapped')).toEqual([
+        {
+          fn: 'fn_cash_cluster_tick_uncapped',
+          args: { p_game_id: multiGame, p_eligible_horses: 3 },
+        },
+      ]);
+      expect(tableMovesPlannedGeneration(feeder)).toBe(1);
+
+      // Generic wake (e.g. feeder hand_complete) also proceeds while Main 2 is healthy.
+      calls.length = 0;
+      controller.wake(multiGame, { now: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls.filter((c) => c.fn === 'fn_cash_cluster_tick_uncapped')).toHaveLength(1);
+
+      // Once BOTH Main 1 and Main 2 are parked, wakes are suppressed.
+      calls.length = 0;
+      setOperatorFloorParkedDestination(main2, true, multiGame);
+      expect(isClusterGameDestinationRefused(multiGame, main1, { tableCount: 3 })).toBe(true);
+      controller.wake(multiGame, { now: true });
+      await vi.advanceTimersByTimeAsync(CLUSTER_WAKE_DEBOUNCE_MS);
+      expect(calls.filter((c) => c.fn === 'fn_cash_cluster_tick_uncapped')).toHaveLength(0);
     } finally {
       await controller.stop();
     }

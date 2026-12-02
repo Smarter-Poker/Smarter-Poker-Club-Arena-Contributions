@@ -111,33 +111,100 @@ export function isSeatMoveDestinationRefused(
   return pruneExpired(toTableId, nowMs) !== null;
 }
 
+export interface ClusterDestinationRefusalOptions {
+  /**
+   * Specific destination table targeted by this wake or check (for example a
+   * Main 2 vacancy or parked Main 2). Checked directly so a parked Main 2 is
+   * skipped even while Main 1 is healthy, and a healthy Main 2 is never
+   * suppressed by a parked Main 1.
+   */
+  targetTableId?: string | null;
+  /**
+   * Known destination (Main) table IDs for this game. When multiple
+   * destinations exist, a game-wide check suppresses work only when EVERY
+   * known destination is refused.
+   */
+  destinationTableIds?: ReadonlyArray<string> | null;
+  /**
+   * Total active table count reported by the cluster tick (`result.tables`).
+   * A cluster with `tableCount >= 3` has at least two destination tables
+   * (e.g. Main 1 + Main 2 + Feeder), so a single refused destination does not
+   * suppress wakes for the healthy destination(s).
+   */
+  tableCount?: number | null;
+  /** Explicit wall-clock override for deterministic tests. */
+  nowMs?: number;
+}
+
+function countRefusedDestinationsForGame(
+  gameId: string | null | undefined,
+  main1TableId: string | null | undefined,
+  nowMs: number
+): number {
+  const refused = new Set<string>();
+  if (main1TableId && isSeatMoveDestinationRefused(main1TableId, nowMs)) {
+    refused.add(main1TableId);
+  }
+  if (gameId) {
+    for (const [tableId, parkedGameId] of operatorFloorParkedTables) {
+      if (parkedGameId === gameId) refused.add(tableId);
+    }
+    for (const [tableId, entry] of destinationRefusedUntil) {
+      if (nowMs >= entry.untilMs) {
+        destinationRefusedUntil.delete(tableId);
+        continue;
+      }
+      if (entry.gameId === gameId) refused.add(tableId);
+    }
+  }
+  return refused.size;
+}
+
 /**
  * True while `ClusterController` should hold back wake ticks / plan signals
- * for `gameId` because its destination table is actively refusing entries.
+ * for `gameId` because its targeted destination (or every destination of the
+ * game) is actively refusing entries.
  *
- * When `main1TableId` is known, checks that destination directly so a healthy
- * Main 1 is never muted by an unrelated table. When `main1TableId` is not yet
- * known (e.g. a wake before the first 5 s pass), checks whether any refused
- * or operator-parked destination belongs to `gameId`.
+ * - When `targetTableId` is supplied (e.g. Main 2), evaluates that destination
+ *   directly so a parked Main 2 is skipped while a healthy Main 2 is never
+ *   suppressed by a parked Main 1.
+ * - When `destinationTableIds` is supplied, suppresses only when every listed
+ *   destination is refused.
+ * - When `tableCount >= 3` (multi-main game), suppresses game-wide wakes only
+ *   when every destination table (`Math.max(2, tableCount - 1)`) is refused.
+ * - Otherwise, checks `main1TableId` when known, or falls back to any refused
+ *   destination recorded for `gameId` before the first 5 s pass.
  */
 export function isClusterGameDestinationRefused(
   gameId: string | null | undefined,
   main1TableId?: string | null,
-  nowMs: number = Date.now()
+  nowMsOrOpts?: number | ClusterDestinationRefusalOptions
 ): boolean {
+  const nowMs = typeof nowMsOrOpts === 'number' ? nowMsOrOpts : (nowMsOrOpts?.nowMs ?? Date.now());
+  const opts = typeof nowMsOrOpts === 'object' && nowMsOrOpts !== null ? nowMsOrOpts : undefined;
+
+  if (opts?.targetTableId) {
+    return isSeatMoveDestinationRefused(opts.targetTableId, nowMs);
+  }
+
+  if (opts?.destinationTableIds && opts.destinationTableIds.length > 0) {
+    return opts.destinationTableIds.every((id) => isSeatMoveDestinationRefused(id, nowMs));
+  }
+
+  const refusedCount = countRefusedDestinationsForGame(gameId, main1TableId, nowMs);
+  if (refusedCount === 0) return false;
+
+  if (
+    typeof opts?.tableCount === 'number' &&
+    Number.isFinite(opts.tableCount) &&
+    opts.tableCount >= 3
+  ) {
+    const minDestinations = Math.max(2, opts.tableCount - 1);
+    return refusedCount >= minDestinations;
+  }
+
   if (main1TableId) return isSeatMoveDestinationRefused(main1TableId, nowMs);
-  if (!gameId) return false;
-  for (const [, parkedGameId] of operatorFloorParkedTables) {
-    if (parkedGameId === gameId) return true;
-  }
-  for (const [tableId, entry] of destinationRefusedUntil) {
-    if (nowMs >= entry.untilMs) {
-      destinationRefusedUntil.delete(tableId);
-      continue;
-    }
-    if (entry.gameId === gameId) return true;
-  }
-  return false;
+  return refusedCount > 0;
 }
 
 /** Test seam only: production state expires by TTL or clears on landed moves. */

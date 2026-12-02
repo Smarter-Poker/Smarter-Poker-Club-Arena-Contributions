@@ -161,4 +161,38 @@ describe('public progress is bounded inside the real health snapshot', () => {
     expect(body.playerExperience.firstHandAfterThawMs).toBeGreaterThanOrEqual(0);
     expect(body.playerExperience.wsDisconnectRatePct).toBe(0);
   });
+
+  it('keeps GET /health pure read-only so resumeWaves.startedAt cannot overwrite firstHandAfterThawMs after >64 hands evict the first hand', async () => {
+    const t0 = Date.UTC(2026, 11, 1, 12, 0, 0);
+    vi.spyOn(Date, 'now').mockReturnValue(t0 + 100_000);
+    const server = new GameServer();
+
+    // MaintenanceBreak release observes thaw once; first hand deals 1,200 ms later.
+    playerExperienceTelemetry.observeThawStarted(t0);
+    playerExperienceTelemetry.recordHandDealt(t0 + 1200);
+    // Deal 70 subsequent hands (> HAND_DEAL_RING_CAPACITY = 64) to evict the first hand from the ring.
+    for (let i = 1; i <= 70; i += 1) {
+      playerExperienceTelemetry.recordHandDealt(t0 + 2000 + i * 1000);
+    }
+    expect(playerExperienceTelemetry.snapshot(t0 + 100_000).firstHandAfterThawMs).toBe(1200);
+
+    // Simulate resumeWaves.startedAt slightly later than breakEndedAtMs.
+    const maintenanceBreak = (
+      server as unknown as { maintenanceBreak: { snapshot: () => Record<string, unknown> } }
+    ).maintenanceBreak;
+    const realSnapshot = maintenanceBreak.snapshot.bind(maintenanceBreak);
+    vi.spyOn(maintenanceBreak, 'snapshot').mockImplementation(() => ({
+      ...realSnapshot(),
+      resumeWaves: { startedAt: t0 + 50 },
+    }));
+
+    const { res, captured } = mockRes();
+    await createRouter({ gameServer: server } as never)(
+      { method: 'GET', url: '/health', headers: {} } as IncomingMessage,
+      res
+    );
+    const body = parseJson(captured) as Record<string, any>;
+
+    expect(body.playerExperience.firstHandAfterThawMs).toBe(1200);
+  });
 });

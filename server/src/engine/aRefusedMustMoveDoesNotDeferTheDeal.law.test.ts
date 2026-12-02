@@ -31,6 +31,7 @@ import {
   isSeatMoveDestinationRefused,
   resetDestinationRefusalCooldownForTest,
 } from '../cluster/destinationRefusalCooldown.js';
+import { __resetVarietyDrain, publishVarietyDrain } from '../services/HorseVarietyFirst.js';
 
 const feeder = '11111111-1111-4111-8111-111111111111';
 const parkedMain = '22222222-2222-4222-8222-222222222222';
@@ -90,6 +91,7 @@ function feederEngine(pending: PendingSeatMove[]) {
   ];
   engine.announcedSeatMoves = new Set<string>();
   engine.heldForSwap = new Set<string>();
+  engine.heldDepartures = new Map();
   engine.leaveHeldByClock = new Map();
   engine.depositPresenceForMove = vi.fn();
   engine.disconnectEngine = { unregisterPlayer: vi.fn() };
@@ -108,10 +110,12 @@ function feederEngine(pending: PendingSeatMove[]) {
 beforeEach(() => {
   vi.resetAllMocks();
   resetDestinationRefusalCooldownForTest();
+  __resetVarietyDrain();
 });
 
 afterEach(() => {
   resetDestinationRefusalCooldownForTest();
+  __resetVarietyDrain();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -247,7 +251,7 @@ describe('announcePendingSeatMoves handles terminal refusals without a 3-second 
     // return false -> sleep(3000) repeatedly until the move row expired (10 min).
     const move = makeMove({ to_table_id: parkedMain });
     const engine = feederEngine([move]);
-    engine.heldDepartures = new Set([sourceStay]);
+    engine.heldDepartures = new Map([[sourceStay, { userId: player, seatNumber: 1 }]]);
 
     expect(await engine.announcePendingSeatMoves()).toBe(true);
     expect(transport.rpc).not.toHaveBeenCalled();
@@ -362,7 +366,7 @@ describe('announcePendingSeatMoves handles terminal refusals without a 3-second 
       to_table_id: parkedMain,
     });
     const engine = feederEngine([move1, move2]);
-    engine.heldDepartures = new Set([secondStay]);
+    engine.heldDepartures = new Map([[secondStay, { userId: secondPlayer, seatNumber: 2 }]]);
     transport.rpc.mockResolvedValueOnce({
       data: { ok: false, reason: 'destination_refused', detail: 'OPERATOR_FLOOR_PARKED' },
       error: null,
@@ -373,5 +377,43 @@ describe('announcePendingSeatMoves handles terminal refusals without a 3-second 
     expect(readyToDeal).toBe(true);
     expect(transport.rpc).toHaveBeenCalledTimes(1);
     expect(isSeatMoveDestinationRefused(parkedMain)).toBe(true);
+  });
+
+  it('returns true immediately without 3s sleep or announcement when a must_move is drain-held by feederStartWaitsForVariety', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-01T20:00:00Z'));
+
+    publishVarietyDrain(otherMain, Date.now(), new Set([player]));
+    const move = makeMove({ to_table_id: otherMain, reason: 'must_move' });
+    const engine = feederEngine([move]);
+
+    const readyToDeal = await engine.announcePendingSeatMoves();
+
+    expect(readyToDeal).toBe(true);
+    expect(transport.rpc).not.toHaveBeenCalled();
+    expect(engine.hub.emitEvent).not.toHaveBeenCalled();
+    expect(engine.announcedSeatMoves.has(moveId)).toBe(false);
+  });
+
+  it('does NOT arm destination refusal cooldown on to_table_id when a swap move receives destination_refused', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-01T20:00:00Z'));
+
+    const swapMove = makeMove({
+      to_table_id: otherMain,
+      reason: 'seat_change',
+      swap_move_id: '88888888-8888-4888-8888-888888888888',
+      announced_at: '2026-12-01T19:59:59Z',
+    });
+    const engine = feederEngine([swapMove]);
+    transport.rpc.mockResolvedValueOnce({
+      data: { ok: false, reason: 'destination_refused', detail: 'OPERATOR_FLOOR_PARKED' },
+      error: null,
+    });
+
+    await engine.executePendingSeatMoves({ announcedOnly: false }, [swapMove]);
+
+    expect(transport.rpc).toHaveBeenCalledTimes(1);
+    expect(isSeatMoveDestinationRefused(otherMain)).toBe(false);
   });
 });

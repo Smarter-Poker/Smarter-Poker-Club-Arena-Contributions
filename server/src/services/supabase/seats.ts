@@ -304,6 +304,93 @@ export interface CashoutOptions {
 }
 
 const LEAVE_LOCKED_RE = /LEAVE_LOCKED:(\d+)/;
+const CLUB_CREDIT_DESTINATION_MISSING_RE = /CLUB_CREDIT_DESTINATION_MISSING/;
+
+export const CASHOUT_DESTINATION_MISSING_INITIAL_BACKOFF_MS = 15_000;
+export const CASHOUT_DESTINATION_MISSING_MAX_BACKOFF_MS = 300_000;
+
+interface CashoutDestinationMissingBackoff {
+  tableId: string;
+  escalations: number;
+  nextRetryAtMs: number;
+}
+
+const cashoutDestinationMissingBackoff = new Map<string, CashoutDestinationMissingBackoff>();
+
+function isClubCreditDestinationMissingError(error: unknown): boolean {
+  if (!error) return false;
+  const message =
+    typeof error === 'string'
+      ? error
+      : typeof error === 'object' && error !== null && 'message' in error
+        ? String((error as { message?: unknown }).message ?? '')
+        : String(error);
+  return CLUB_CREDIT_DESTINATION_MISSING_RE.test(message);
+}
+
+function isCashoutDestinationMissingCoolingDown(
+  occupancyId: string,
+  nowMs: number = Date.now()
+): boolean {
+  const entry = cashoutDestinationMissingBackoff.get(occupancyId);
+  if (!entry) return false;
+  return nowMs < entry.nextRetryAtMs;
+}
+
+function recordCashoutDestinationMissingBackoff(
+  occupancyId: string,
+  tableId: string,
+  userId: string,
+  seatNumber: number,
+  error: unknown,
+  nowMs: number = Date.now()
+): void {
+  const prev = cashoutDestinationMissingBackoff.get(occupancyId);
+  const escalations = (prev?.escalations ?? 0) + 1;
+  const backoffMs = Math.min(
+    CASHOUT_DESTINATION_MISSING_MAX_BACKOFF_MS,
+    CASHOUT_DESTINATION_MISSING_INITIAL_BACKOFF_MS * 2 ** Math.min(escalations - 1, 10)
+  );
+  const nextRetryAtMs = nowMs + backoffMs;
+  cashoutDestinationMissingBackoff.set(occupancyId, {
+    tableId,
+    escalations,
+    nextRetryAtMs,
+  });
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? ((error as { code?: unknown }).code ?? null)
+      : null;
+  reportError(error, 'atomicCashout.club_credit_destination_missing', {
+    userId,
+    tableId,
+    seatNumber,
+    occupancyId,
+    code,
+    escalations,
+    backoffMs,
+    nextRetryAtMs,
+  });
+}
+
+function clearCashoutDestinationMissingBackoff(occupancyId: string): void {
+  cashoutDestinationMissingBackoff.delete(occupancyId);
+}
+
+function pruneAbsentDestinationMissingBackoffs(
+  tableId: string,
+  activePendingOccupancyIds: ReadonlySet<string>
+): void {
+  for (const [occupancyId, entry] of cashoutDestinationMissingBackoff) {
+    if (entry.tableId === tableId && !activePendingOccupancyIds.has(occupancyId)) {
+      cashoutDestinationMissingBackoff.delete(occupancyId);
+    }
+  }
+}
+
+export function __resetCashoutDestinationMissingBackoffForTest(): void {
+  cashoutDestinationMissingBackoff.clear();
+}
 
 export async function atomicCashout(
   userId: string,
@@ -326,6 +413,10 @@ export async function atomicCashout(
       !Number.isInteger(seatNumber)
     ) {
       throw new Error('Cash-out requires the original seat occupancy');
+    }
+    if (opts?.onFailed && isCashoutDestinationMissingCoolingDown(occupancyId)) {
+      opts.onFailed('CLUB_CREDIT_DESTINATION_MISSING backoff active');
+      return 0;
     }
     const cashoutArgs = {
       p_user_id: userId,
@@ -356,10 +447,14 @@ export async function atomicCashout(
         opts.onLightningHandInProgress();
         return 0;
       }
+      if (isClubCreditDestinationMissingError(error)) {
+        recordCashoutDestinationMissingBackoff(occupancyId, tableId, userId, seatNumber, error);
+      }
       throw new Error(String(error.message || 'cash-out failed'));
     }
 
     const receipt = confirmedCashout(data, { userId, tableId, seatNumber, occupancyId });
+    clearCashoutDestinationMissingBackoff(occupancyId);
     void notifyWaitlistSeatOpen(tableId);
     pushFinancialUpdate(userId, {
       tableId,
@@ -570,11 +665,14 @@ export async function processLeavePending(
     throw new Error(pendingReadError.message || 'Pending Departure Read Failed');
   }
   diagnostic?.phase('departure_processing');
+  const activePendingOccupancies = new Set((pendingSeats ?? []).map((s) => s.occupancy_id));
+  pruneAbsentDestinationMissingBackoffs(tableId, activePendingOccupancies);
   if (!pendingSeats || pendingSeats.length === 0) return [];
 
   const cashedOut: Array<{ userId: string; occupancyId: string }> = [];
   for (const seat of pendingSeats) {
     if (holdSeat?.(seat.user_id, seat.occupancy_id)) continue;
+    if (isCashoutDestinationMissingCoolingDown(seat.occupancy_id)) continue;
     const out: { lockedMs: number | null; failed: boolean; lightning: boolean } = {
       lockedMs: null,
       failed: false,

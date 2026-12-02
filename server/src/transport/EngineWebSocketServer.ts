@@ -1223,10 +1223,15 @@ export class EngineWebSocketServer {
   }
 
   /** Retire a physical connection before any callback can revive its adapters. */
-  private retireConnection(conn: ConnectionState, code: number, reason: string): void {
+  private retireConnection(
+    conn: ConnectionState,
+    code: number,
+    reason: string,
+    opts?: { abnormal?: boolean }
+  ): void {
     const ws = conn.ws;
     if (this.connections.get(ws) !== conn) return;
-    this.onClose(ws, code);
+    this.onClose(ws, code, opts?.abnormal);
     try {
       ws.close(code, reason);
     } catch {
@@ -1275,7 +1280,7 @@ export class EngineWebSocketServer {
       conn.ws.send(JSON.stringify(message));
       return true;
     } catch {
-      this.retireConnection(conn, 1001, 'transport send failed');
+      this.retireConnection(conn, 1001, 'transport send failed', { abnormal: true });
       return false;
     }
   }
@@ -1670,10 +1675,14 @@ export class EngineWebSocketServer {
     }
   }
 
-  private onClose(ws: WebSocket, code?: number): void {
+  private onClose(ws: WebSocket, code?: number, abnormal?: boolean): void {
     const conn = this.connections.get(ws);
     if (!conn) return;
-    playerExperienceTelemetry.recordWsClosed({ code, gracefulShutdown: this.closing });
+    playerExperienceTelemetry.recordWsClosed({
+      code,
+      abnormal,
+      gracefulShutdown: this.closing,
+    });
     if (conn.isMux) {
       this.connections.delete(ws);
       if (conn.subs) {
@@ -1809,7 +1818,7 @@ export class EngineWebSocketServer {
       }
       const lastFairLivenessAt = Math.max(conn.lastPongAt, conn.heartbeatGraceAt);
       if (now - lastFairLivenessAt > HEARTBEAT_TIMEOUT_MS) {
-        this.retireConnection(conn, 1001, 'heartbeat timeout');
+        this.retireConnection(conn, 1001, 'heartbeat timeout', { abnormal: true });
         continue;
       }
       this.sendControl(conn, { type: 'PING', ts: now });

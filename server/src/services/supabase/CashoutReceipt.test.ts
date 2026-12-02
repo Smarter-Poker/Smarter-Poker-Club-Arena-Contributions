@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mock = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn() }));
 vi.mock('./client.js', () => ({ supabase: mock }));
 vi.mock('../errorReporter.js', () => ({ reportError: vi.fn() }));
 vi.mock('./tables.js', () => ({ tableCountChangedFilter: () => 'current_players.neq.1' }));
+import { reportError } from '../errorReporter.js';
 import {
+  __resetCashoutDestinationMissingBackoffForTest,
   atomicCashout,
   markSeatAsLeft,
   processLeavePending,
@@ -25,6 +27,7 @@ const receipt = {
 };
 beforeEach(() => {
   vi.resetAllMocks();
+  __resetCashoutDestinationMissingBackoffForTest();
 });
 function arrange(data: unknown, error: unknown = null) {
   mock.rpc.mockImplementation(async (name: string) =>
@@ -379,4 +382,124 @@ describe('Lightning expiry uses a locked unfunded predicate', () => {
       ]);
     }
   );
+});
+
+describe('CLUB_CREDIT_DESTINATION_MISSING bounded exponential backoff and structured reporting', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('backs off per occupancy (15s -> 30s -> 60s -> max 5m), emits reportError once per escalation, and resets on success or seat gone', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-01T20:00:00Z'));
+
+    const missingDestError = {
+      code: '23503',
+      message: 'CLUB_CREDIT_DESTINATION_MISSING: player player, club club',
+    };
+    const destOccupancy = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const arrangeMissing = (
+      seats: Array<{ user_id: string; seat_number: number; occupancy_id: string }> = [
+        { user_id: 'player', seat_number: 2, occupancy_id: destOccupancy },
+      ],
+      rpcResult: { data: unknown; error: unknown } = { data: null, error: missingDestError }
+    ) => {
+      mock.rpc.mockImplementation(async () => rpcResult);
+      const chain: any = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        update: vi.fn().mockReturnThis(),
+        or: vi.fn().mockResolvedValue({ error: null }),
+        is: vi.fn().mockResolvedValue({ data: seats, count: seats.length, error: null }),
+      };
+      mock.from.mockReturnValue(chain);
+    };
+
+    arrangeMissing();
+
+    // 1st failure: executes RPC once, reports structured error once, arms 15s backoff.
+    expect(await processLeavePending('table-backoff', 'club')).toEqual([]);
+    expect(mock.rpc).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(reportError)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(reportError)).toHaveBeenLastCalledWith(
+      missingDestError,
+      'atomicCashout.club_credit_destination_missing',
+      expect.objectContaining({
+        userId: 'player',
+        tableId: 'table-backoff',
+        seatNumber: 2,
+        occupancyId: destOccupancy,
+        code: '23503',
+        escalations: 1,
+        backoffMs: 15_000,
+      })
+    );
+
+    // Immediate retries inside the 15s window do NOT hit Postgres or re-emit reportError.
+    vi.advanceTimersByTime(14_999);
+    expect(await processLeavePending('table-backoff', 'club')).toEqual([]);
+    expect(mock.rpc).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(reportError)).toHaveBeenCalledTimes(1);
+
+    // At 15s: 2nd failure escalates to 30s.
+    vi.advanceTimersByTime(1);
+    expect(await processLeavePending('table-backoff', 'club')).toEqual([]);
+    expect(mock.rpc).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(reportError)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(reportError)).toHaveBeenLastCalledWith(
+      missingDestError,
+      'atomicCashout.club_credit_destination_missing',
+      expect.objectContaining({ escalations: 2, backoffMs: 30_000 })
+    );
+
+    // Inside 30s window: still skipped.
+    vi.advanceTimersByTime(29_999);
+    expect(await processLeavePending('table-backoff', 'club')).toEqual([]);
+    expect(mock.rpc).toHaveBeenCalledTimes(2);
+
+    // Escalate 30s -> 60s -> 120s -> 240s -> 300s cap (5m).
+    const expectedLadder = [60_000, 120_000, 240_000, 300_000, 300_000];
+    let prevDelay = 30_000;
+    for (let i = 0; i < expectedLadder.length; i++) {
+      vi.advanceTimersByTime(i === 0 ? 1 : prevDelay);
+      expect(await processLeavePending('table-backoff', 'club')).toEqual([]);
+      expect(vi.mocked(reportError)).toHaveBeenLastCalledWith(
+        missingDestError,
+        'atomicCashout.club_credit_destination_missing',
+        expect.objectContaining({
+          escalations: i + 3,
+          backoffMs: expectedLadder[i],
+        })
+      );
+      prevDelay = expectedLadder[i]!;
+    }
+
+    // Seat gone resets the backoff immediately so a future failure starts back at 15s.
+    arrangeMissing([]);
+    expect(await processLeavePending('table-backoff', 'club')).toEqual([]);
+    arrangeMissing();
+    const rpcCountBeforeReset = mock.rpc.mock.calls.length;
+    expect(await processLeavePending('table-backoff', 'club')).toEqual([]);
+    expect(mock.rpc).toHaveBeenCalledTimes(rpcCountBeforeReset + 1);
+    expect(vi.mocked(reportError)).toHaveBeenLastCalledWith(
+      missingDestError,
+      'atomicCashout.club_credit_destination_missing',
+      expect.objectContaining({ escalations: 1, backoffMs: 15_000 })
+    );
+
+    // Success after cooldown clears backoff cleanly.
+    vi.advanceTimersByTime(15_000);
+    arrangeMissing([{ user_id: 'player', seat_number: 2, occupancy_id: destOccupancy }], {
+      data: {
+        ...receipt,
+        table_id: 'table-backoff',
+        occupancy_id: destOccupancy,
+        idempotency_key: 'cashout:occupancy:' + destOccupancy,
+      },
+      error: null,
+    });
+    expect(await processLeavePending('table-backoff', 'club')).toEqual([
+      { userId: 'player', occupancyId: destOccupancy },
+    ]);
+  });
 });

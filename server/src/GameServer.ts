@@ -6465,14 +6465,6 @@ export class GameServer {
       }
     }
 
-    const resumeWaves = this.maintenanceBreak.snapshot().resumeWaves as
-      | { startedAt?: unknown }
-      | null
-      | undefined;
-    if (typeof resumeWaves?.startedAt === 'number' && Number.isFinite(resumeWaves.startedAt)) {
-      playerExperienceTelemetry.observeThawStarted(resumeWaves.startedAt);
-    }
-
     return {
       // ── Phase 5.1.4: spec-compliant top-level fields (master plan §8.1.4)
       //   status: 'ok' while the dealer loop is running, 'degraded' otherwise

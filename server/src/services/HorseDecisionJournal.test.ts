@@ -270,6 +270,15 @@ describe('bounded isolated Horse journal publisher', () => {
       'phase15_journal_recorded',
       'phase15_journal_replayed',
     ]);
+    expect((p as unknown as { queuedBytes: number }).queuedBytes).toBe(0);
+  });
+  it('subtracts queuedBytes on ACK with horseJournalJson(head) matching enqueue accounting', () => {
+    const source = readFileSync(
+      join(process.cwd(), 'src/services/HorseDecisionJournal.ts'),
+      'utf8'
+    );
+    expect(source).toContain('this.queuedBytes -= Buffer.byteLength(horseJournalJson(head));');
+    expect(source).not.toContain('this.queuedBytes -= Buffer.byteLength(JSON.stringify(head));');
   });
   it('counts a Phase 15.1 plan receipt durable only on its exact fsynced ACK, never on enqueue', async () => {
     const w = new FakeWorker(),

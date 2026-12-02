@@ -991,7 +991,7 @@ export class HorseDecisionJournalPublisher {
     }
     for (let i = 0; i < this.inFlight; i++) {
       const head = this.queue.shift()!;
-      this.queuedBytes -= Buffer.byteLength(JSON.stringify(head));
+      this.queuedBytes -= Buffer.byteLength(horseJournalJson(head));
       this.count(message.receipts[i].status);
       // Phase 15.1: a plan receipt is durable accepted intent only from here,
       // the writer's exact fsynced ACK; enqueue never counts.
