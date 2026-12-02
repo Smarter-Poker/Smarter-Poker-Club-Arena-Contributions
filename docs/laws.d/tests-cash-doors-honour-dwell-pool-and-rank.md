@@ -1,0 +1,3 @@
+# tests/cash-doors-honour-dwell-pool-and-rank.law.test.ts
+
+Every authoritative cash door (`fn_cash_hourly_table_admit`, `fn_cash_hourly_call_admissible`, `fn_cash_hourly_feeder_admissible`) honours the 30-60 minute human departure wait (`fn_cash_table_holds_its_human`), Lightning pool fullest-first packing (`fn_lightning_pool_prefers_another_table`), and gives dormant first-three-tables games one fleet cycle (45 s) after floor pacing expires before a 4th+ feeder can claim the slot. Found 2026-12-01 during post-install audit when a 6th PLO6 feeder claimed the 18:38:25 slot 0.4 s after pacing expired and both buy-in/call doors lagged behind the advisory projection.

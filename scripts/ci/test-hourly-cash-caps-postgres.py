@@ -390,5 +390,7 @@ finally:
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-hourly-cash-census-single-pass-postgres.py')],check=True)
 # 20261201153659: a Lightning pool fills its fullest table first (Dan 2026-12-01). Its own disposable PostgreSQL.
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-lightning-pool-fills-its-fullest-table-first-postgres.py')],check=True)
+# 20261202040731: every cash door honours the human wait, pool packing and first-three-tables order.
+subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-doors-honour-dwell-pool-and-rank-postgres.py')],check=True)
 # Also verify 20261129220330: a table never breaks within 30-60 minutes of its last human (Dan 2026-11-29).
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-table-keeps-its-last-human-postgres.py')],check=True)
