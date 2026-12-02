@@ -83,3 +83,14 @@ Receipts: r2 `horse_slowplay_priced_bet` 76 / `horse_slowplay_priced_checked` 1;
 - A rebuild that prices every remaining street was graded and closed unmerged (#12338): harness pooled +0.51 ± 0.44 and -0.44 ± 0.46 with the never-folding opponent left out, failing its own declared bar; people-only 14 changed, +0.94 ± 1.87 per changed decision. It is not better than main on either measure.
 - Measured input for a later attempt: a person's first bet into an unbet pot averages 0.652 pot on the flop (n 393, 33 people) and 0.638 on the turn (n 304). The pinned 0.5009 and 0.6185 are dominated by Horses' own bets.
 - The harness has no opponent that folds and bets the way people do, which is why it cannot separate the two versions.
+
+## Graded 2026-12-01 Against The People Opponent: Stays OFF
+
+The grading harness now has a seat that folds, calls, raises and bets at people's measured Hold'em cash frequencies (`docs/HORSE-GRADE-PEOPLE-OPPONENT.md`; 14,141 hands, 87 people, 2026-10-19 to 2026-12-01). The bar was written and hashed at 10:10 AM CST, before the first graded cell at 10:49 AM (`grade-runs/peopleopp/CRITERIA-PEOPLEOPP-01BNteGX.md`, sha256 `1ec3fae5233ef32d1b8c687a74db91a660c71e0be87eb705b5a6d7b02b0dd51d`). Code graded: main at `7dd3e8b608a0`, option OFF everywhere, base switch rows of 2026-11-28.
+
+- Cells: heads-up and 6-max at 100 bb, seeds 1, 7 and 42, read as ON minus the same-seed no-op. 6,000 deals per cell left the pooled standard error at 1.47, so by the declared sample-size rule every cell was run again at 24,000 deals. 0 illegal, 0 truncated, 0 no-op divergence in every cell.
+- At 24,000 deals: pooled +1.57 ± 0.70 bb per 100 hands (z 2.25). Heads-up +1.32 ± 0.85, 6-max +2.11 ± 1.23. No cell at or below -2 standard errors. 1,250 deals differed between the arms, +2.16 bb per differing deal.
+- By the declared bar this is a pass, and the harness agrees in sign with the real-hand people-only figure of 2026-11-28 (+2.79 ± 1.18 bb per changed decision, 12 decisions). The two per-decision sizes are close (+2.16 against +2.79).
+- How far to trust it: not far. At 6,000 deals the same six cells read +2.68 ± 1.47 (z 1.82), which the bar calls "cannot tell". The six cells disagree with each other more than their own errors allow (seed 1 pooled -1.46 ± 1.15, seed 7 +2.00 ± 1.22, seed 42 +4.73 ± 1.26), so the ± 0.70 is too narrow; counting the three seeds as three readings gives about +1.8 ± 1.8. Without the one heads-up cell of seed 42 the pool is +0.60 ± 0.80. The pooled standard error also stayed above the 0.60 the criteria aimed for.
+- What the opponent cannot show: its frequencies and sizes are measured, but which hands people act with is not. It bets only its strongest hands, so a checked strong hand is paid less by it than by a person who also bluffs. That leans against this option.
+- The switch bar is unchanged: 20 changed people-only decisions on real hands (12 at 2026-11-28). The option stays OFF.
