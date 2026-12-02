@@ -73,6 +73,12 @@ import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { supersededBy } from './check-migrations-are-live.mjs';
 import { declaresMaintenanceWindow } from './maintenance-window-migrations.mjs';
+import {
+  inReleaseSchemaFreeze,
+  threeHourlyDeferralWindow,
+  THREE_HOURLY_PRE_CUTOFF_DEFER_MINUTES,
+} from './merged-migration-dispatch.mjs';
+import { declaredCutoverCadence } from './release-freeze-admission.mjs';
 
 export const ORDER_FLOOR = '20261110000000';
 // One run installs at most this many older files before V, so the applier
@@ -152,6 +158,138 @@ export function installOlderFirst({ target, plan, send, log }) {
   return 0;
 }
 
+/** Format epoch ms as a 14-digit UTC migration version string (YYYYMMDDHHMMSS). */
+export function utcVersionAt(ms) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return (
+    String(d.getUTCFullYear()) +
+    pad(d.getUTCMonth() + 1) +
+    pad(d.getUTCDate()) +
+    pad(d.getUTCHours()) +
+    pad(d.getUTCMinutes()) +
+    pad(d.getUTCSeconds())
+  );
+}
+
+/**
+ * Newer already-merged ordinary migrations on main that were stranded behind a
+ * broken head-of-queue migration (incidents 13ba4d28 / c1b92486, 2026-12-02:
+ * fixing 20261202003500..20261202003520 left 20261202013927 stranded past the
+ * 23:45 Chicago freeze, blocking Backup certification and causing the 4 AM
+ * cutover miss).
+ *
+ * Safety boundaries:
+ *   - Never drains inside the 23:45-04:15 Chicago nightly freeze without an
+ *     explicit outage override.
+ *   - Inside a three-hourly pre-cutoff deferral window without an override,
+ *     only drains migrations whose version timestamp strictly predates the
+ *     deferral start (already merged before the hold, stranded behind an older
+ *     head-of-queue failure); never steals a newly-merged deferred migration.
+ *   - Never touches window-queued or SUPERSEDED files.
+ */
+export function pendingNewerDrainFiles({
+  target,
+  files,
+  readSql,
+  installed,
+  nowMs = Date.now(),
+  override = '',
+  cadence = declaredCutoverCadence(),
+}) {
+  const t = FILE.exec(target);
+  if (!t) throw new Error(`"${target}" is not a migration filename`);
+  const hasOverride = Boolean(String(override || '').trim());
+  if (!hasOverride && inReleaseSchemaFreeze(nowMs)) {
+    return {
+      install: [],
+      windowQueued: [],
+      superseded: [],
+      deferredByCycle: [],
+      heldByFreeze: true,
+    };
+  }
+  const cycleWin =
+    !hasOverride && cadence === 'three-hourly' ? threeHourlyDeferralWindow(nowMs) : null;
+  const deferralStartVersion = cycleWin
+    ? utcVersionAt(cycleWin.cycleStartMs - THREE_HOURLY_PRE_CUTOFF_DEFER_MINUTES * 60_000)
+    : null;
+
+  const versions = new Set();
+  const names = new Set();
+  for (const r of installed) {
+    versions.add(String(r.version));
+    names.add(String(r.name));
+  }
+  const install = [];
+  const windowQueued = [];
+  const superseded = [];
+  const deferredByCycle = [];
+  for (const f of [...files].sort()) {
+    const m = FILE.exec(f);
+    if (!m) continue;
+    const [, version, slug] = m;
+    if (version < ORDER_FLOOR || version <= t[1]) continue;
+    if (versions.has(version) || names.has(slug) || names.has(slug.slice(0, 55))) continue;
+    const sql = readSql(f);
+    if (supersededBy(sql, files)) {
+      superseded.push(f);
+      continue;
+    }
+    if (declaresMaintenanceWindow(sql)) {
+      windowQueued.push(f);
+      continue;
+    }
+    if (deferralStartVersion && version >= deferralStartVersion) {
+      deferredByCycle.push(f);
+      continue;
+    }
+    install.push(f);
+  }
+  return { install, windowQueued, superseded, deferredByCycle, heldByFreeze: false };
+}
+
+/**
+ * Drain stranded newer pending migrations after `target` succeeded, oldest
+ * first, capped at MAX_OLDER per run so the job timeout always holds.
+ */
+export function drainNewerBlocked({ target, plan, send, log }) {
+  if (plan.heldByFreeze) {
+    log(
+      `[drain] nightly release schema freeze is active; leaving any newer pending migrations after ${target} for the post-freeze window.`
+    );
+    return 0;
+  }
+  if (plan.install.length === 0) {
+    if (plan.deferredByCycle?.length) {
+      log(
+        `[drain] no pre-deferral stranded migration after ${target} (${plan.deferredByCycle.length} newer file(s) stay held for the active cutover cycle: ${plan.deferredByCycle.join(', ')}).`
+      );
+    } else {
+      log(`[drain] no newer stranded ordinary migration pending after ${target}.`);
+    }
+    return 0;
+  }
+  const batch = plan.install.slice(0, MAX_OLDER);
+  const remaining = plan.install.length - batch.length;
+  log(
+    `[drain] ${plan.install.length} stranded newer ordinary migration(s) pending after ${target}; draining ${batch.length} oldest first: ${batch.join(', ')}${remaining > 0 ? ` (${remaining} more left for next run)` : ''}`
+  );
+  for (const f of batch) {
+    log(`[drain] --- newer ${f} ---`);
+    const code = send(f);
+    if (code !== 0) {
+      const verdict = code === 1 ? 'REFUSED' : 'UNKNOWN';
+      log(
+        `[drain] ${verdict}: newer ${f} did not install (exit ${code}); stopping drain so later migrations stay in version order.`
+      );
+      return code === 1 ? 1 : 3;
+    }
+  }
+  log(`[drain] drained ${batch.length} stranded newer migration(s) after ${target}.`);
+  return 0;
+}
+
 async function readInstalled() {
   const conn = new URL(process.env.DATABASE_URL);
   const sslRoot = argValue('--ssl-root-cert');
@@ -185,6 +323,8 @@ function argValue(n) {
 async function main() {
   const target = argValue('--migration') || '';
   const dryRun = args.includes('--dry-run');
+  const drainNewer = args.includes('--drain-newer');
+  const override = argValue('--release-freeze-override') || '';
   const DIR = 'supabase/migrations';
   if (!FILE.exec(target)) {
     // The applier refuses a malformed name itself, with its own sentence.
@@ -197,11 +337,46 @@ async function main() {
     installed = await readInstalled();
   } catch (e) {
     console.log(
-      `[order] REFUSED: could not read production's migration history (${e.message}), so whether an older file is still pending is unread. Nothing was sent; dispatch again.`
+      `[${drainNewer ? 'drain' : 'order'}] REFUSED: could not read production's migration history (${e.message}), so whether ${drainNewer ? 'a newer stranded' : 'an older'} file is still pending is unread. Nothing was sent; dispatch again.`
     );
     return 1;
   }
   const files = readdirSync(DIR);
+  const sendFile = (f) => {
+    const r = spawnSync(
+      process.execPath,
+      [
+        'scripts/ci/apply-recorded-migration.mjs',
+        '--ssl-root-cert',
+        argValue('--ssl-root-cert') || 'system',
+        '--migration',
+        f,
+        ...(dryRun ? ['--dry-run'] : []),
+        ...(override ? ['--release-freeze-override', override] : []),
+      ],
+      { stdio: 'inherit' }
+    );
+    return r.status === null ? 3 : r.status;
+  };
+  if (drainNewer) {
+    const plan = pendingNewerDrainFiles({
+      target,
+      files,
+      readSql: (f) => readFileSync(join(DIR, f), 'utf8'),
+      installed,
+      override,
+    });
+    for (const f of plan.windowQueued)
+      console.log(`[drain] newer ${f} is QUEUED for the daily maintenance window; not sent here.`);
+    for (const f of plan.superseded)
+      console.log(`[drain] newer ${f} is marked SUPERSEDED; it never installs.`);
+    return drainNewerBlocked({
+      target,
+      plan,
+      log: (m) => console.log(m),
+      send: sendFile,
+    });
+  }
   const plan = pendingOlderFiles({
     target,
     files,
@@ -216,24 +391,7 @@ async function main() {
     target,
     plan,
     log: (m) => console.log(m),
-    send: (f) => {
-      const r = spawnSync(
-        process.execPath,
-        [
-          'scripts/ci/apply-recorded-migration.mjs',
-          '--ssl-root-cert',
-          argValue('--ssl-root-cert') || 'system',
-          '--migration',
-          f,
-          ...(dryRun ? ['--dry-run'] : []),
-          ...(argValue('--release-freeze-override')
-            ? ['--release-freeze-override', argValue('--release-freeze-override')]
-            : []),
-        ],
-        { stdio: 'inherit' }
-      );
-      return r.status === null ? 3 : r.status;
-    },
+    send: sendFile,
   });
 }
 

@@ -26,7 +26,9 @@ import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
 import {
+  drainNewerBlocked,
   installOlderFirst,
+  pendingNewerDrainFiles,
   pendingOlderFiles,
   MAX_OLDER,
   ORDER_FLOOR,
@@ -268,5 +270,105 @@ describe('the workflows carry the guarantee', () => {
     expect(src).toContain('declaresMaintenanceWindow(sql)');
     expect(src).not.toContain('--maintenance-window');
     expect(src).not.toContain('--owner-window');
+  });
+
+  it('the workflow drains stranded newer ordinary files after the target succeeds (incidents 13ba4d28 / c1b92486)', () => {
+    const target = APPLY_RUN.indexOf('node scripts/ci/apply-recorded-migration.mjs');
+    const drain = APPLY_RUN.indexOf('--drain-newer');
+    expect(target).toBeGreaterThan(0);
+    expect(drain).toBeGreaterThan(target);
+    const afterTarget = APPLY_RUN.slice(target);
+    expect(afterTarget).toContain('if [[ "$code" == "0" ]]');
+    expect(afterTarget).toContain('--drain-newer');
+  });
+});
+
+describe('fixing a head-of-queue migration drains stranded newer files without breaking freeze or cycle holds', () => {
+  const HEAD_FIXED = '20261202003520_rejoin_floor_follows_returning_players_actual_exit_stack.sql';
+  const STRANDED = '20261202013927_weekly_pnl_precertify_alerts_close_on_completed_week.sql';
+  const NEW_IN_DEFERRAL = '20261202045500_merged_inside_deferral.sql';
+  const WINDOW_NEWER = '20261202020000_window_newer.sql';
+  const SUPERSEDED_NEWER = '20261202015000_superseded_newer.sql';
+
+  it('Dec 2 incident replay: at 05:06Z (23:06 CST, 39m before nightly freeze), draining after 20261202003520 installs stranded 20261202013927 while keeping newly deferred files held', () => {
+    const files = {
+      [HEAD_FIXED]: ORDINARY,
+      [STRANDED]: ORDINARY,
+      [NEW_IN_DEFERRAL]: ORDINARY,
+      [WINDOW_NEWER]: WINDOW,
+      [SUPERSEDED_NEWER]: `-- SUPERSEDED BY 20261202045500\n${ORDINARY}`,
+    };
+    const plan = pendingNewerDrainFiles({
+      target: HEAD_FIXED,
+      files: Object.keys(files),
+      readSql: (f) => files[f],
+      installed: [{ version: '20261202003520', name: 'rejoin_floor' }],
+      nowMs: Date.parse('2026-12-02T05:06:39Z'), // 23:06:39 CST (01:00 cycle deferral started 04:30Z)
+      cadence: 'three-hourly',
+    });
+    expect(plan.heldByFreeze).toBe(false);
+    expect(plan.install).toEqual([STRANDED]);
+    expect(plan.deferredByCycle).toEqual([NEW_IN_DEFERRAL]);
+    expect(plan.windowQueued).toEqual([WINDOW_NEWER]);
+    expect(plan.superseded).toEqual([SUPERSEDED_NEWER]);
+
+    const sent: string[] = [];
+    const code = drainNewerBlocked({
+      target: HEAD_FIXED,
+      plan,
+      send: (f: string) => (sent.push(f), 0),
+      log: () => {},
+    });
+    expect(code).toBe(0);
+    expect(sent).toEqual([STRANDED]);
+  });
+
+  it('never drains inside the 23:45-04:15 Chicago nightly release schema freeze without an explicit override', () => {
+    const files = { [HEAD_FIXED]: ORDINARY, [STRANDED]: ORDINARY };
+    const plan = pendingNewerDrainFiles({
+      target: HEAD_FIXED,
+      files: Object.keys(files),
+      readSql: (f) => files[f],
+      installed: [{ version: '20261202003520', name: 'rejoin_floor' }],
+      nowMs: Date.parse('2026-12-02T07:12:00Z'), // 01:12 CST (inside nightly freeze)
+      cadence: 'three-hourly',
+    });
+    expect(plan.heldByFreeze).toBe(true);
+    expect(plan.install).toEqual([]);
+    const sent: string[] = [];
+    expect(
+      drainNewerBlocked({
+        target: HEAD_FIXED,
+        plan,
+        send: (f: string) => (sent.push(f), 0),
+        log: () => {},
+      })
+    ).toBe(0);
+    expect(sent).toEqual([]);
+  });
+
+  it('outside freeze and cycle deferral, drains newer pending files in ascending order and stops on first refusal', () => {
+    const files = { [HEAD_FIXED]: ORDINARY, [STRANDED]: ORDINARY, [NEW_IN_DEFERRAL]: ORDINARY };
+    const plan = pendingNewerDrainFiles({
+      target: HEAD_FIXED,
+      files: Object.keys(files),
+      readSql: (f) => files[f],
+      installed: [{ version: '20261202003520', name: 'rejoin_floor' }],
+      nowMs: Date.parse('2026-12-02T16:15:00Z'), // 10:15 CST (open window)
+      cadence: 'three-hourly',
+    });
+    expect(plan.install).toEqual([STRANDED, NEW_IN_DEFERRAL]);
+    const sent: string[] = [];
+    const code = drainNewerBlocked({
+      target: HEAD_FIXED,
+      plan,
+      send: (f: string) => {
+        sent.push(f);
+        return f === STRANDED ? 1 : 0;
+      },
+      log: () => {},
+    });
+    expect(code).toBe(1);
+    expect(sent).toEqual([STRANDED]);
   });
 });

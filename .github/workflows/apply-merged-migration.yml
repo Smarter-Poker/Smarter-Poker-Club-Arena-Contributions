@@ -333,6 +333,20 @@ jobs:
             "${recovery_args[@]}" \
             ${{ (inputs.dry_run || toJSON(github.event.client_payload.dry_run) == 'true') && '--dry-run' || '' }} 2>&1 | tee -a /tmp/apply.log
           code=${PIPESTATUS[0]}
+          # UNBLOCK STRANDED NEWER MIGRATIONS AFTER A HEAD-OF-QUEUE FIX
+          # (incidents 13ba4d28 / c1b92486, 2026-12-02): when an older failed
+          # migration is fixed and installed, drain any newer already-merged
+          # ordinary migrations that were blocked behind it (outside the
+          # nightly freeze and excluding files created during an active cycle
+          # deferral) so they cannot strand Backup certification before 23:45.
+          if [[ "$code" == "0" ]] && [[ "${#recovery_args[@]}" -eq 0 ]] && [[ "${{ (inputs.dry_run || toJSON(github.event.client_payload.dry_run) == 'true') && 'true' || 'false' }}" != "true" ]]; then
+            node scripts/ci/install-older-merged-first.mjs \
+              --drain-newer \
+              --ssl-root-cert scripts/ci/certificates/supabase-prod-ca-2021.crt \
+              --migration "$MIGRATION_FILE" \
+              ${RELEASE_FREEZE_OVERRIDE:+--release-freeze-override "$RELEASE_FREEZE_OVERRIDE"} 2>&1 | tee -a /tmp/apply.log
+            code=${PIPESTATUS[0]}
+          fi
           set -e
           echo "code=$code" >> "$GITHUB_OUTPUT"
           exit "$code"
