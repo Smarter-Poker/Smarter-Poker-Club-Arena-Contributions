@@ -44,6 +44,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useIsMounted } from '../../hooks/useIsMounted';
 import { supabase } from '../../lib/supabase';
 import { useAuthUser } from '../../hooks/useAuthUser';
+import { holdUnsavedWork } from '../../lib/navigationGuard';
 import { useToast } from '../common/Toast';
 import { CLUB_BANK_ROLES } from '../wallet/walletRows';
 import {
@@ -141,6 +142,8 @@ export default function ChipTransferModal({
   const senderKnown = senderRole !== null;
   const viaClubBank = senderKnown && CLUB_BANK_ROLES.includes(normaliseRole(senderRole));
   const sourceLabel = !senderKnown ? 'Wallet' : viaClubBank ? 'Club Bank' : 'Agent Wallet';
+
+  useEffect(() => (isOpen ? holdUnsavedWork() : undefined), [isOpen]);
 
   useEffect(() => {
     if (isOpen) {

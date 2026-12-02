@@ -329,6 +329,8 @@ export default function ClubDashboard() {
     ''
   );
   const [membersLoading, setMembersLoading] = useState(false);
+  const [membersError, setMembersError] = useState(false);
+  const membersReadyRef = useRef(false);
   const [memberSort, setMemberSort] = usePlayerPreference<MemberSortId>(
     'club/ClubDashboard:memberSort',
     () => getLocalStorage('ca_dashboard_member_sort', 'hands')
@@ -627,7 +629,11 @@ export default function ClubDashboard() {
               : [],
           }
         : null;
-      setDashStats(stats);
+      if (stats) {
+        setDashStats(stats);
+      } else if (!silent) {
+        setDashStats(null);
+      }
 
       // The club's owner_id outranks the membership row, as it does in
       // fn_club_bank_role and ca_can_view_club_finances: an owner need not
@@ -692,21 +698,25 @@ export default function ClubDashboard() {
         });
       }
 
-      const players: TopPlayer[] = (playersResult.data || []).map((p: any) => ({
-        userId: p.user_id,
-        displayName: p.display_name || 'Player',
-        avatarUrl: p.avatar_url,
-        isHorse: !!p.is_horse,
-        totalProfit: Number(p.profit) || 0,
-        totalWon: Number(p.total_won) || 0,
-        handsPlayed: Number(p.hands_played) || 0,
-        handsAttributed: Number(p.hands_attributed) || 0,
-        handsWon: Number(p.hands_won) || 0,
-        biggestPotWon: Number(p.biggest_pot_won) || 0,
-        winRate: Number(p.win_rate) || 0,
-        rank: 0,
-      }));
-      setTopPlayers(players);
+      if (!playersResult.error) {
+        const players: TopPlayer[] = (playersResult.data || []).map((p: any) => ({
+          userId: p.user_id,
+          displayName: p.display_name || 'Player',
+          avatarUrl: p.avatar_url,
+          isHorse: !!p.is_horse,
+          totalProfit: Number(p.profit) || 0,
+          totalWon: Number(p.total_won) || 0,
+          handsPlayed: Number(p.hands_played) || 0,
+          handsAttributed: Number(p.hands_attributed) || 0,
+          handsWon: Number(p.hands_won) || 0,
+          biggestPotWon: Number(p.biggest_pot_won) || 0,
+          winRate: Number(p.win_rate) || 0,
+          rank: 0,
+        }));
+        setTopPlayers(players);
+      } else if (!silent) {
+        setTopPlayers([]);
+      }
       setLastUpdated(Date.now());
     } catch (error: any) {
       if (!isCurrent()) return;
@@ -754,6 +764,7 @@ export default function ClubDashboard() {
       const isCurrent = () =>
         mountedRef.current && scope === scopeRef.current && reqId === memberRequestIdRef.current;
       setMembersLoading(true);
+      setMembersError(false);
       try {
         const { data, error } = await supabase.rpc('ca_club_members', {
           p_club_id: resolvedClubId,
@@ -782,12 +793,17 @@ export default function ClubDashboard() {
         }));
         setMembers(rows);
         setMemberTotal(Number((data || [])[0]?.total_count) || 0);
+        membersReadyRef.current = true;
         setMembersReady(true);
+        setMembersError(false);
       } catch (err: any) {
         if (!isCurrent()) return;
         if (!isAuthzError(err)) reportError(err, 'ClubDashboard.members_rpc_error');
-        setMembers([]);
-        setMemberTotal(0);
+        setMembersError(true);
+        if (!membersReadyRef.current) {
+          setMembers([]);
+          setMemberTotal(0);
+        }
       } finally {
         if (isCurrent()) setMembersLoading(false);
       }
@@ -927,7 +943,9 @@ export default function ClubDashboard() {
     setLoading(Boolean(clubId));
     setMembers([]);
     setMemberTotal(0);
+    membersReadyRef.current = false;
     setMembersReady(false);
+    setMembersError(false);
     setMembersLoading(false);
     setMemberPage(0);
     setRevenue(null);
@@ -1409,6 +1427,21 @@ export default function ClubDashboard() {
             <div className={styles.playersList}>
               {membersLoading && members.length === 0 ? (
                 <ArenaState tone="loading" title="Loading Members..." />
+              ) : membersError && members.length === 0 ? (
+                <ArenaState
+                  tone="error"
+                  title="Could Not Load Club Members"
+                  actions={
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void loadMembers(memberPage, memberSearch, memberSort, memberRole)
+                      }
+                    >
+                      Try Again
+                    </button>
+                  }
+                />
               ) : members.length === 0 ? (
                 <ArenaState
                   tone="empty"

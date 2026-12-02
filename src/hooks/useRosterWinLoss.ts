@@ -80,6 +80,7 @@ export function useRosterWinLoss(
     ownerRef.current = { scope, revision: refreshRevision, epoch: ownerRef.current.epoch + 1 };
     askedRef.current = new Map();
     loadedAtRef.current = new Map();
+    failuresRef.current = new Map();
   }
   const owner = ownerRef.current;
   const allowed = new Set(
@@ -126,6 +127,17 @@ export function useRosterWinLoss(
     askedRef.current.set(period, asked);
     const pending = (askKey ? askKey.split(',') : []).filter((id) => !asked.has(id));
     if (pending.length === 0) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      const seen = () => {
+        if (document.visibilityState === 'hidden') return;
+        document.removeEventListener('visibilitychange', seen);
+        if (ownerRef.current === owner) setRetryTick((tick) => tick + 1);
+      };
+      document.addEventListener('visibilitychange', seen);
+      return () => {
+        document.removeEventListener('visibilitychange', seen);
+      };
+    }
     pending.forEach((id) => asked.add(id));
 
     const controller = new AbortController();
@@ -161,8 +173,8 @@ export function useRosterWinLoss(
         setVersion((v) => v + 1);
       })
       .catch((error) => {
-        pending.forEach((id) => asked.delete(id));
         if (!current()) return;
+        pending.forEach((id) => asked.delete(id));
         reportError(error, 'useRosterWinLoss.Load');
         completed = true;
         // Say so, keep any verified figure, and ask again on a backoff.

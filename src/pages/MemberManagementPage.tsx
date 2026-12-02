@@ -2,6 +2,7 @@ import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
 import ClubDataReturnLink from '../components/club/ClubDataReturnLink';
 import { lastDaysRange, nextChicagoDay } from '../lib/clubDataDay';
 import { useFlooredRefresh } from '../lib/flooredRefresh';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
  *  MEMBER MANAGEMENT - one member, everything about them
@@ -436,8 +437,16 @@ export default function MemberManagementPage() {
     enabled: !!resolvedClubId && !!user?.id,
     onPayload: (value) => {
       if (value?.new) walletUpdates.membership(value.new);
-      if (value?.eventType !== 'UPDATE' || value?.new?.user_id === user?.id)
+      const rowUserId =
+        (value?.new?.user_id as string | undefined) ?? (value?.old?.user_id as string | undefined);
+      const affectsThisPair =
+        !rowUserId || sameMember(rowUserId, userId) || sameMember(rowUserId, user?.id);
+      if (
+        (value?.eventType !== 'UPDATE' && affectsThisPair) ||
+        sameMember(value?.new?.user_id as string | undefined, user?.id)
+      ) {
         authorityRefreshRef.current();
+      }
     },
     onSubscriptionStatus: (status) => {
       if (status === 'SUBSCRIBED') automaticRefresh.request();
@@ -451,8 +460,9 @@ export default function MemberManagementPage() {
     onPayload: (value) => {
       const payload = (value as { payload?: { club_id?: string; user_id?: string } } | null)
         ?.payload;
-      if (payload?.club_id === resolvedClubId && payload.user_id === userId)
+      if (sameMember(payload?.club_id, resolvedClubId) && sameMember(payload?.user_id, userId)) {
         walletUpdates.refresh(userId);
+      }
     },
     onSubscriptionStatus: (status) => {
       if (status === 'SUBSCRIBED') automaticRefresh.request();
@@ -768,7 +778,8 @@ export default function MemberManagementPage() {
      those wait for the floor. */
   useEffect(() => {
     const controller = new AbortController();
-    const owner = { active: false, queued: false };
+    const owner = { active: false, queued: false, deferredWhileHidden: false };
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const live = () => !controller.signal.aborted && isMountedRef.current;
     const answer = (covers: number, unverified: boolean) => {
       accessAnsweredRef.current = Math.max(accessAnsweredRef.current, covers);
@@ -871,10 +882,23 @@ export default function MemberManagementPage() {
     authorityRefreshRef.current = () => {
       if (!resolvedClubId || !userId || !user?.id) return;
       accessHintRef.current += 1;
+      if (isHidden()) {
+        owner.deferredWhileHidden = true;
+        return;
+      }
+      owner.deferredWhileHidden = false;
       run();
     };
+    const onVisibility = () => {
+      if (!isHidden() && owner.deferredWhileHidden) {
+        owner.deferredWhileHidden = false;
+        run();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       controller.abort();
+      document.removeEventListener('visibilitychange', onVisibility);
       authorityRefreshRef.current = () => {};
       // A check this effect can no longer finish answers nothing. Release a
       // held first answer as unverified rather than leave the skeleton up.
@@ -1622,6 +1646,8 @@ function NotesEditor({
   const [remarkUnsaved, setRemarkUnsaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
+  const hasDirtyNote = nicknameUnsaved || remarkUnsaved || saving || saveUnconfirmed;
+  useEffect(() => (hasDirtyNote ? holdUnsavedWork() : undefined), [hasDirtyNote]);
 
   // The saved values, so a blur that changed nothing does not write anything.
   const savedRef = useRef({
@@ -1863,6 +1889,8 @@ export function RoleSection({
   const [editingRakeback, setEditingRakeback] = useState(false);
   const [editingCredit, setEditingCredit] = useState(false);
   const [confirmRole, setConfirmRole] = useState<ClubRole | null>(null);
+  const hasActiveRoleChange = confirmRole !== null || promoting;
+  useEffect(() => (hasActiveRoleChange ? holdUnsavedWork() : undefined), [hasActiveRoleChange]);
   const roleConfirmationRef = useRef<HTMLDivElement>(null);
   const roleButtonsRef = useRef(new Map<ClubRole, HTMLButtonElement>());
   const cancelledRoleRef = useRef<ClubRole | null>(null);

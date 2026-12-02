@@ -11,13 +11,23 @@ type WalletRow = Pick<
   RosterMember,
   | 'user_id'
   | 'chip_balance'
+  | 'chip_balance_text'
   | 'player_wallet'
+  | 'player_wallet_text'
   | 'agent_wallet'
+  | 'agent_wallet_text'
   | 'promo_wallet'
+  | 'promo_wallet_text'
   | 'can_view_financials'
 >;
 type WalletPatch = Omit<WalletRow, 'user_id'>;
+type FieldPatchEntry = { revision: number; value: WalletPatch[keyof WalletPatch] };
+type FieldPatchMap = Partial<Record<keyof WalletPatch, FieldPatchEntry>>;
 type Pending = { controller: AbortController; queued: boolean };
+
+function sameId(a: string | null | undefined, b: string | null | undefined): boolean {
+  return Boolean(a && b && a.toLowerCase() === b.toLowerCase());
+}
 
 /** Wallet signals update only authorized loaded rows, without restarting pagination. */
 export function useRosterWalletUpdates<T extends WalletRow>(
@@ -31,7 +41,7 @@ export function useRosterWalletUpdates<T extends WalletRow>(
   const scopeRef = useRef({
     key: scopeKey,
     revision: 0,
-    patches: new Map<string, { revision: number; patch: Partial<WalletPatch> }>(),
+    patches: new Map<string, FieldPatchMap>(),
     pending: new Map<string, Pending>(),
   });
   if (scopeRef.current.key !== scopeKey) {
@@ -48,15 +58,22 @@ export function useRosterWalletUpdates<T extends WalletRow>(
   const current = () => scopeRef.current === scope;
   const patch = (userId: string, values: Partial<WalletPatch>) => {
     if (!current()) return;
-    const member = rows.current.find((row) => row.user_id === userId && row.can_view_financials);
+    const member = rows.current.find(
+      (row) => sameId(row.user_id, userId) && row.can_view_financials
+    );
     if (!member) return;
-    const previous = scope.patches.get(userId);
-    scope.patches.set(userId, {
-      revision: ++scope.revision,
-      patch: { ...previous?.patch, ...values },
-    });
+    const canonicalId = member.user_id;
+    const revision = ++scope.revision;
+    const previous = scope.patches.get(canonicalId) ?? {};
+    const nextFields: FieldPatchMap = { ...previous };
+    for (const [field, value] of Object.entries(values) as Array<
+      [keyof WalletPatch, WalletPatch[keyof WalletPatch]]
+    >) {
+      nextFields[field] = { revision, value };
+    }
+    scope.patches.set(canonicalId, nextFields);
     rows.current = rows.current.map((row) =>
-      row.user_id === userId && row.can_view_financials ? { ...row, ...values } : row
+      row.user_id === canonicalId && row.can_view_financials ? { ...row, ...values } : row
     );
     publish(rows.current);
   };
@@ -66,11 +83,13 @@ export function useRosterWalletUpdates<T extends WalletRow>(
      rejoin sent 80 reads in a second. A signal that names no player is a
      reason to re-read the page, which the page does on its own floor; it is
      never a reason to fan out here. The id is required, and an absent or
-     empty one reads nothing. */
+     empty one reads nothing. A hidden tab reads nothing either: tab return
+     re-reads the window on the floor. */
   const refresh = (userId: string | null | undefined) => {
     if (!clubId || !current() || !userId) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     for (const member of rows.current) {
-      if (!member.can_view_financials || member.user_id !== userId) continue;
+      if (!member.can_view_financials || !sameId(member.user_id, userId)) continue;
       const id = member.user_id;
       const existing = scope.pending.get(id);
       if (existing) {
@@ -106,9 +125,13 @@ export function useRosterWalletUpdates<T extends WalletRow>(
               patch(id, {
                 can_view_financials: false,
                 chip_balance: null,
+                chip_balance_text: undefined,
                 player_wallet: null,
+                player_wallet_text: undefined,
                 agent_wallet: null,
+                agent_wallet_text: undefined,
                 promo_wallet: null,
+                promo_wallet_text: undefined,
               });
               onAccessDenied?.(detail, id);
               request.queued = false;
@@ -118,27 +141,43 @@ export function useRosterWalletUpdates<T extends WalletRow>(
             // while this detail read is running. Keep it, but print the agent
             // wallet answer and perform one coalesced read for newer signals.
             const newer = scope.patches.get(id);
-            const playerChanged = newer && newer.revision > revision;
+            const playerRev = Math.max(
+              newer?.chip_balance?.revision ?? 0,
+              newer?.player_wallet?.revision ?? 0
+            );
+            const playerChanged = playerRev > revision;
             patch(id, {
               agent_wallet: detail.wallets.agent_wallet,
+              agent_wallet_text: detail.wallets.agent_wallet_text ?? undefined,
               promo_wallet: detail.wallets.promo_wallet,
+              promo_wallet_text: detail.wallets.promo_wallet_text ?? undefined,
               ...(playerChanged
                 ? {}
                 : {
                     chip_balance: detail.wallets.chip_balance,
+                    chip_balance_text: detail.wallets.chip_balance_text ?? undefined,
                     player_wallet: detail.wallets.player_wallet,
+                    player_wallet_text: detail.wallets.player_wallet_text ?? undefined,
                   }),
             });
-          } while (request.queued && current());
+          } while (
+            request.queued &&
+            current() &&
+            !(typeof document !== 'undefined' && document.visibilityState === 'hidden')
+          );
         } catch (error) {
           if (!current() || request.controller.signal.aborted) return;
           if (error instanceof MemberAccessDeniedError) {
             patch(id, {
               can_view_financials: false,
               chip_balance: null,
+              chip_balance_text: undefined,
               player_wallet: null,
+              player_wallet_text: undefined,
               agent_wallet: null,
+              agent_wallet_text: undefined,
               promo_wallet: null,
+              promo_wallet_text: undefined,
             });
             onAccessDenied?.(null, id);
             return;
@@ -157,20 +196,32 @@ export function useRosterWalletUpdates<T extends WalletRow>(
     snapshot: () => ({ scope: scopeRef.current, revision: scopeRef.current.revision }),
     reconcile: (incoming: T[], startedAt: { scope: typeof scope; revision: number }) =>
       incoming.map((row) => {
-        const change = startedAt.scope.patches.get(row.user_id);
-        return scopeRef.current === startedAt.scope &&
-          row.can_view_financials &&
-          change &&
-          change.revision > startedAt.revision
-          ? { ...row, ...change.patch }
-          : row;
+        if (scopeRef.current !== startedAt.scope || !row.can_view_financials) return row;
+        const fields = startedAt.scope.patches.get(row.user_id);
+        if (!fields) return row;
+        let updated: Partial<WalletPatch> | null = null;
+        for (const [field, entry] of Object.entries(fields) as Array<
+          [keyof WalletPatch, FieldPatchEntry]
+        >) {
+          if (entry && entry.revision > startedAt.revision) {
+            updated ??= {};
+            (updated as Record<string, unknown>)[field] = entry.value;
+          }
+        }
+        return updated ? { ...row, ...updated } : row;
       }),
     membership: (record: Record<string, unknown>) => {
       if (record.club_id !== clubId || typeof record.user_id !== 'string') return;
       const raw = record.chip_balance;
-      const balance = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
+      const text = typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+      const balance = text !== undefined ? Number(text) : raw;
       if (typeof balance !== 'number' || !Number.isFinite(balance)) return;
-      patch(record.user_id, { chip_balance: balance, player_wallet: balance });
+      patch(record.user_id, {
+        chip_balance: balance,
+        chip_balance_text: text,
+        player_wallet: balance,
+        player_wallet_text: text,
+      });
     },
     refresh,
   };

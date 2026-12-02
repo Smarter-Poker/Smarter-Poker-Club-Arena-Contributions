@@ -4,6 +4,7 @@ import { runWithRequestDeadline } from '../../utils/requestDeadline';
 import { safeErrorMessage } from '../../utils/safeErrorMessage';
 import { toTitleCase } from '../../utils/titleCase';
 import { masterBus } from '../../core/MasterBus';
+import { holdUnsavedWork } from '../../lib/navigationGuard';
 import type { ClubRole } from '../../types/clubRoles';
 import '../../pages/MemberManagementPage.css';
 
@@ -40,6 +41,7 @@ export default function MemberCreditEditor({
   const [attempt, setAttempt] = useState(0);
   const inFlight = useRef(false);
   const generation = useRef(0);
+  useEffect(() => holdUnsavedWork(), []);
 
   useEffect(() => {
     const current = ++generation.current;

@@ -57,7 +57,7 @@ import { type RosterConnectionState } from '../utils/rosterReadReliability';
 import { countFigure, feeFigure, formatWalletChips, winLossChips } from '../utils/format';
 import { useRosterWinLoss } from '../hooks/useRosterWinLoss';
 import { titleCase } from '../utils/titleCase';
-import { AGENT_ROLES, clubLevel, roleLabel } from '../types/clubRoles';
+import { AGENT_ROLES, clubLevel, normaliseRole, roleLabel } from '../types/clubRoles';
 import ClubRosterService, {
   type RosterCursor,
   type RosterFilter,
@@ -576,6 +576,11 @@ export default function ClubMembersPage() {
     setLastSuccessfulSyncAt(null);
     realtimeConnectionRef.current = 'connecting';
     setRealtimeConnection('connecting');
+    recordDegradedRef.current = false;
+    setRecordDegraded(false);
+    setRecordConnecting(false);
+    walletChannelDegradedRef.current = false;
+    offlineInterruptedReadRef.current = false;
     failedRealtimeFeedsRef.current.clear();
     liveRealtimeFeedsRef.current.clear();
 
@@ -1141,6 +1146,12 @@ export default function ClubMembersPage() {
       offlineInterruptedReadRef.current = false;
       // A read already under way is the re-read.
       if (activePageReadRef.current && !activePageReadRef.current.signal.aborted) return;
+      // A hidden tab reads nothing: preserve the interrupted flag so the next
+      // visible return picks it up without firing background RPCs.
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        if (interrupted) offlineInterruptedReadRef.current = true;
+        return;
+      }
       // Read at once only what the network loss cost: a read it cut short, or
       // a directory that was never verified. A healthy page on screen waits
       // for the floor like every other background signal.
@@ -1199,8 +1210,10 @@ export default function ClubMembersPage() {
       const displayedIdentityChanged =
         member &&
         next &&
-        ((typeof next.role === 'string' && next.role !== member.role) ||
-          ('agent_id' in next && next.agent_id !== member.upline_user_id) ||
+        ((typeof next.role === 'string' && normaliseRole(next.role) !== member.role) ||
+          (member.can_view_financials &&
+            'agent_id' in next &&
+            next.agent_id !== member.upline_user_id) ||
           (member.can_view_notes &&
             (('nickname' in next && next.nickname !== member.nickname) ||
               ('notes' in next && next.notes !== member.remark))));
@@ -1737,8 +1750,8 @@ export default function ClubMembersPage() {
             >
               Agents
             </button>
-            {summary.capabilities.can_manage_members && (
-              <Link to={`/clubs/${routeClubId}/applicants`}>Applicants</Link>
+            {summary.capabilities.can_manage_members && routeClub && (
+              <Link to={`/clubs/${routeClub}/applicants`}>Applicants</Link>
             )}
           </div>
         }

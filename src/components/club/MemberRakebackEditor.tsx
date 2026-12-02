@@ -3,6 +3,7 @@ import { supabase } from '../../lib/supabase';
 import { runWithRequestDeadline } from '../../utils/requestDeadline';
 import { safeErrorMessage } from '../../utils/safeErrorMessage';
 import { masterBus } from '../../core/MasterBus';
+import { holdUnsavedWork } from '../../lib/navigationGuard';
 import { toTitleCase } from '../../utils/titleCase';
 import type { ClubRole } from '../../types/clubRoles';
 import '../../pages/MemberManagementPage.css';
@@ -52,6 +53,7 @@ export default function MemberRakebackEditor({
   const [attempt, setAttempt] = useState(0);
   const live = useRef(true);
   const inFlight = useRef(false);
+  useEffect(() => holdUnsavedWork(), []);
   useEffect(() => {
     live.current = true;
     let active = true;

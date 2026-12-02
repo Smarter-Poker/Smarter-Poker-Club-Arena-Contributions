@@ -231,10 +231,23 @@ export default function PlayerStatisticsPage() {
      own record. A real access change still re-checks at once (below). */
   const automaticRefresh = useFlooredRefresh(() => refreshRef.current());
 
+  const deferredAuthorityRefreshRef = useRef(false);
+  const searchParamsRef = useRef(searchParams);
+  searchParamsRef.current = searchParams;
+
   useEffect(() => {
+    const params = searchParamsRef.current;
+    const nextRange = readMemberRangeSearch(params);
+    setLinkedWindow(params.has('range') ? nextRange : null);
+    setLinkedCustom(
+      params.has('range') && nextRange.mode === 'custom'
+        ? { from: nextRange.range.from!, to: nextRange.range.to! }
+        : null
+    );
     setStats(null);
     setResolvedScope(null);
     queuedRefreshRef.current = false;
+    deferredAuthorityRefreshRef.current = false;
     setKnownVariants([]);
     setVariant(null);
     setNotFound(false);
@@ -352,8 +365,14 @@ export default function PlayerStatisticsPage() {
 
   // One current read plus one queued reconciliation: event bursts cannot keep
   // aborting the RPC, and current filters/drafts remain owned by the controls.
+  // A hidden tab reads nothing: defer until the tab becomes visible.
   refreshRef.current = () => {
     if (!isMountedRef.current || !clubId || !userId || !user?.id) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      deferredAuthorityRefreshRef.current = true;
+      return;
+    }
+    deferredAuthorityRefreshRef.current = false;
     const days = relativeDays(rangeMode);
     if (days !== null) {
       const current = lastDaysRange(days);
@@ -372,7 +391,7 @@ export default function PlayerStatisticsPage() {
   const sameMemberAndViewer = user?.id?.toLowerCase() === userId?.toLowerCase();
   const recordTopic =
     resolvedClubId && userId && isUUID(userId)
-      ? `member-record:${resolvedClubId}:${userId.toLowerCase()}`
+      ? `member-record:${resolvedClubId.toLowerCase()}:${userId.toLowerCase()}`
       : null;
   useMasterBusBroadcastChannel({
     channelName: recordTopic,
@@ -391,7 +410,7 @@ export default function PlayerStatisticsPage() {
   useMasterBusBroadcastChannel({
     channelName:
       resolvedClubId && user?.id && !sameMemberAndViewer
-        ? `member-record:${resolvedClubId}:${user.id.toLowerCase()}`
+        ? `member-record:${resolvedClubId.toLowerCase()}:${user.id.toLowerCase()}`
         : null,
     event: 'record_changed',
     private: true,
@@ -405,7 +424,7 @@ export default function PlayerStatisticsPage() {
 
   // A viewer who loses access stops seeing private figures promptly: a role
   // change or leaving the club reads at once, through the same one-in-flight,
-  // one-queued refresh.
+  // one-queued refresh (deferred while hidden until tab return).
   useMasterBusSubscriptions(['MEMBER_ROLE_CHANGED', 'CLUB_LEFT'], (payload) => {
     const change = payload as { clubId?: string } | null;
     if (!resolvedClubId || (change?.clubId && change.clubId !== resolvedClubId)) return;
@@ -427,7 +446,8 @@ export default function PlayerStatisticsPage() {
     if (change?.clubId && change.clubId !== resolvedClubId) return;
     if (change?.scope === 'club' && change.scopeId && change.scopeId !== resolvedClubId) return;
     // A change among the players below the viewer may be this player moving
-    // out of reach: it re-reads at once, like a real access change.
+    // out of reach: it re-reads at once when visible (deferred until visible if
+    // hidden).
     if (change?.recheck && !change.members) automaticRefresh.request();
     else refreshRef.current();
   });
@@ -435,7 +455,13 @@ export default function PlayerStatisticsPage() {
   useEffect(() => {
     const request = () => automaticRefresh.request();
     const visible = () => {
-      if (document.visibilityState !== 'hidden') request();
+      if (document.visibilityState === 'hidden') return;
+      if (deferredAuthorityRefreshRef.current) {
+        deferredAuthorityRefreshRef.current = false;
+        refreshRef.current();
+        return;
+      }
+      request();
     };
     window.addEventListener('focus', request);
     window.addEventListener('online', request);

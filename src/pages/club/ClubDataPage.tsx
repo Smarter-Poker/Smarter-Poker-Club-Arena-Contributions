@@ -2051,9 +2051,18 @@ export default function ClubDataPage({
 
   useEffect(() => {
     if (!snapshot) return;
-    setTelemetryClock(Date.now());
-    const id = setInterval(() => setTelemetryClock(Date.now()), 1_000);
-    return () => clearInterval(id);
+    const tick = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        setTelemetryClock(Date.now());
+      }
+    };
+    tick();
+    const id = setInterval(tick, 1_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', tick);
+    };
   }, [snapshot]);
 
   useEffect(() => {
@@ -2956,6 +2965,13 @@ export default function ClubDataPage({
     if (manualRefreshingRef.current) return;
     const pending = pendingEventRefreshRef.current;
     if (!pending.ledger && !pending.invoices) return;
+    // Re-check the 60s background floor in case a deliberate filter/range change
+    // or manual refresh ran after this timer was armed.
+    const remaining = lastBackgroundReadAtRef.current + REFRESH_MS - Date.now();
+    if (remaining > 0) {
+      scheduleBackgroundRefresh(remaining);
+      return;
+    }
     pendingEventRefreshRef.current = { ledger: false, invoices: false };
     lastBackgroundReadAtRef.current = Date.now();
     if (pending.ledger) {
@@ -3058,8 +3074,13 @@ export default function ClubDataPage({
     const myRefresh = ++manualRefreshVersion.current;
     const ownsRefresh = () => !cancelledRef.current && manualRefreshVersion.current === myRefresh;
     manualRefreshingRef.current = true;
-    // A deliberate full read starts the background floor over.
+    // A deliberate full read starts the background floor over and supersedes
+    // any previously armed background timer.
     lastBackgroundReadAtRef.current = Date.now();
+    if (eventRefreshTimerRef.current) {
+      clearTimeout(eventRefreshTimerRef.current);
+      eventRefreshTimerRef.current = null;
+    }
     setRakeRefreshKey((current) => current + 1);
     // Verified RPC reads and live joins are independent. The same deliberate
     // recovery action must restart failed feeds, without disturbing live ones.
@@ -3096,15 +3117,22 @@ export default function ClubDataPage({
         manualRefreshingRef.current = false;
         setManualRefreshing(false);
         const pending = pendingEventRefreshRef.current;
-        pendingEventRefreshRef.current = { ledger: false, invoices: false };
-        if (pending.ledger) {
-          void load(false, true);
-          if (tabRef.current === 'players') void loadPlayers(true);
+        if (pending.ledger || pending.invoices) {
+          scheduleBackgroundRefresh(EVENT_REFRESH_DEBOUNCE_MS);
         }
-        if (pending.invoices) void loadInvoices();
       }
     }
-  }, [clubUuid, isHydrating, userId, load, loadInvoices, loadPlayers, tab, realtimeFeeds]);
+  }, [
+    clubUuid,
+    isHydrating,
+    userId,
+    load,
+    loadInvoices,
+    loadPlayers,
+    tab,
+    realtimeFeeds,
+    scheduleBackgroundRefresh,
+  ]);
 
   const exportCsv = useCallback(async () => {
     // The window comes from the verified answer this export belongs to: the

@@ -127,6 +127,7 @@ export function ClubWorkspaceProvider({ children }: { children: ReactNode }) {
   // auth-hydration event, and aborted whatever they were reading. A
   // revocation still lands, because the new answer replaces the old one.
   const verifiedAccessRef = useRef<string | null>(null);
+  const verifiedPlatformStaffRef = useRef<boolean>(false);
 
   useEffect(() => {
     const onOnline = () => {
@@ -177,6 +178,7 @@ export function ClubWorkspaceProvider({ children }: { children: ReactNode }) {
       setLoadedRouteClubId(routeClubId);
       setLoadedUserId(user?.id || null);
       verifiedAccessRef.current = null;
+      verifiedPlatformStaffRef.current = false;
     };
 
     /* ONE READ AT A TIME, AND THE LAST ONE ASKED IS THE ONE THAT LANDS LAST
@@ -265,10 +267,18 @@ export function ClubWorkspaceProvider({ children }: { children: ReactNode }) {
         ]);
         if (cancelled) return;
         if (membershipResult.error) throw membershipResult.error;
+        const alreadyVerified = verifiedAccessRef.current === accessKey;
+        let nextIsPlatformStaff: boolean;
         if (profileResult.error) {
           reportError(profileResult.error, 'ClubWorkspace.Platform_role_lookup_failed', {
             routeClubId,
           });
+          // A transient profiles lookup error on a background re-check is not a
+          // demotion: flipping isPlatformStaff true -> false re-keys
+          // ClubPrivateDataBoundary and resets every open private page.
+          nextIsPlatformStaff = alreadyVerified ? verifiedPlatformStaffRef.current : false;
+        } else {
+          nextIsPlatformStaff = isPlatformStaffRole(profileResult.data?.role);
         }
 
         const nextMembershipStatus = membershipResult.data?.status || null;
@@ -276,15 +286,16 @@ export function ClubWorkspaceProvider({ children }: { children: ReactNode }) {
         setClubUUID(resolvedId);
         setClubRole(membershipResult.data?.role || null);
         setMembershipStatus(nextMembershipStatus);
-        setIsPlatformStaff(!profileResult.error && isPlatformStaffRole(profileResult.data?.role));
+        setIsPlatformStaff(nextIsPlatformStaff);
         const verifiedAt = Date.now();
         setLastSyncedAt(verifiedAt);
         setUsingCachedAccess(false);
-        setRecheckFailed(false);
+        setRecheckFailed(Boolean(profileResult.error && alreadyVerified && isActive));
         setStatus(isActive ? 'ready' : 'denied');
         setLoadedRouteClubId(routeClubId);
         setLoadedUserId(user.id);
         verifiedAccessRef.current = isActive ? accessKey : null;
+        verifiedPlatformStaffRef.current = isActive ? nextIsPlatformStaff : false;
         if (isActive) {
           writeClubWorkspaceCache({
             userId: user.id,
@@ -292,7 +303,7 @@ export function ClubWorkspaceProvider({ children }: { children: ReactNode }) {
             clubUUID: resolvedId,
             clubRole: membershipResult.data?.role || null,
             membershipStatus: nextMembershipStatus!,
-            isPlatformStaff: !profileResult.error && isPlatformStaffRole(profileResult.data?.role),
+            isPlatformStaff: nextIsPlatformStaff,
             verifiedAt,
           });
         } else {

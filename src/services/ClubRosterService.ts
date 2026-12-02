@@ -851,7 +851,10 @@ export const ClubRosterService = {
         },
         { ...WIN_LOSS_READ, signal }
       );
-      for (const row of (Array.isArray(data) ? data : []) as Array<Record<string, unknown>>) {
+      if (!Array.isArray(data)) {
+        throw new Error('The Period Summary Response Was Incomplete');
+      }
+      for (const row of data as Array<Record<string, unknown>>) {
         if (typeof row.user_id === 'string') {
           const validFee = (value: unknown) =>
             (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) &&

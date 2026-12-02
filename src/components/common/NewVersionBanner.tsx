@@ -29,13 +29,15 @@ import { IS_NATIVE_BUILD } from '../../lib/appBase';
 import { DEV_BUILD_ID, runningBuildId } from '../../lib/buildIdentity';
 import { hasLiveTables } from '../../lib/liveTableHold';
 import { hasUnsavedWork } from '../../lib/navigationGuard';
-import { readServedBuildId } from '../../utils/lazyWithRetry';
+import { hardReload, readServedBuildId } from '../../utils/lazyWithRetry';
 
 export const NEW_VERSION_CHECK_FLOOR_MS = 10 * 60_000;
 export const NEW_VERSION_AWAY_RELOAD_MS = 5 * 60_000;
 export const NEW_VERSION_RELOADED_FOR_KEY = 'ca-new-version-reloaded-for';
 
-const CASHIER_ROUTE = /\/cashier(?:[-/]|$)/;
+const PROTECTED_ROUTE =
+  /\/(cashier|wallet|settlement|credit-admin|financial-admin|finance|financials|create-table)(?:[-/]|$)/;
+const TABLE_ROUTE = /\/table(?:\/|$)/;
 
 function tabIsHidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden';
@@ -55,16 +57,19 @@ function reloadInto(sha: string): void {
   } catch {
     /* storage unavailable: the reload still happens once, by hand or here */
   }
-  window.location.reload();
+  // Cache-busting hardReload defeats CDN s-maxage / stale-while-revalidate HTML
+  // and sw-bus.js shell cache so the reloaded document actually fetches the new
+  // build rather than landing back on the old build with the guard spent.
+  void hardReload();
 }
 
 /** Why an automatic reload into `sha` must not happen now, or null when it may. */
 export function autoReloadBlocker(
   sha: string
 ): 'live-table' | 'unsaved-work' | 'cashier' | 'already-reloaded' | null {
-  if (hasLiveTables()) return 'live-table';
+  if (hasLiveTables() || TABLE_ROUTE.test(window.location.pathname)) return 'live-table';
   if (hasUnsavedWork()) return 'unsaved-work';
-  if (CASHIER_ROUTE.test(window.location.pathname)) return 'cashier';
+  if (PROTECTED_ROUTE.test(window.location.pathname)) return 'cashier';
   if (reloadedFor() === sha) return 'already-reloaded';
   return null;
 }
@@ -73,6 +78,7 @@ function NewVersionWatcher() {
   const [served, setServed] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const servedRef = useRef<string | null>(null);
+  const dismissedRef = useRef<string | null>(null);
   const lastCheckAt = useRef(Number.NEGATIVE_INFINITY);
   const hiddenSince = useRef<number | null>(null);
   const inFlight = useRef(false);
@@ -80,6 +86,7 @@ function NewVersionWatcher() {
   const mounted = useRef(false);
 
   const autoReload = useCallback((sha: string) => {
+    if (dismissedRef.current === sha) return;
     if (autoReloadBlocker(sha) === null) reloadInto(sha);
   }, []);
 
@@ -88,15 +95,22 @@ function NewVersionWatcher() {
       if (tabIsHidden() || inFlight.current) return;
       if (Date.now() - lastCheckAt.current < NEW_VERSION_CHECK_FLOOR_MS) return;
       inFlight.current = true;
-      lastCheckAt.current = Date.now();
       let sha: string | null;
       try {
         sha = await readServedBuildId();
       } finally {
         inFlight.current = false;
       }
-      // Unreadable says nothing about staleness.
-      if (sha === null) return;
+      if (!mounted.current) return;
+      // Unreadable says nothing about staleness and must not burn the 10-minute
+      // floor (so a subsequent `online` event right after wake still checks).
+      if (sha === null) {
+        if (awayMs >= NEW_VERSION_AWAY_RELOAD_MS && servedRef.current !== null) {
+          autoReload(servedRef.current);
+        }
+        return;
+      }
+      lastCheckAt.current = Date.now();
       if (sha === runningBuildId()) {
         servedRef.current = null;
         setServed(null);
@@ -113,7 +127,8 @@ function NewVersionWatcher() {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
     if (!mounted.current || tabIsHidden()) return;
-    const wait = Math.max(0, lastCheckAt.current + NEW_VERSION_CHECK_FLOOR_MS - Date.now());
+    const base = Number.isFinite(lastCheckAt.current) ? lastCheckAt.current : Date.now();
+    const wait = Math.max(0, base + NEW_VERSION_CHECK_FLOOR_MS - Date.now());
     timer.current = setTimeout(() => {
       timer.current = null;
       void check(0).finally(schedule);
@@ -202,7 +217,10 @@ function NewVersionWatcher() {
       </button>
       <button
         type="button"
-        onClick={() => setDismissed(served)}
+        onClick={() => {
+          dismissedRef.current = served;
+          setDismissed(served);
+        }}
         style={{
           padding: '6px 12px',
           borderRadius: 8,

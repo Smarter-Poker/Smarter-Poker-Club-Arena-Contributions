@@ -424,4 +424,64 @@ describe('presence: only the accounts another tab answered are taken', () => {
     }
     expect(h.readPresence).toHaveBeenCalledTimes(22);
   });
+
+  it('rejects future-skewed readAt without poisoning heard, isolates viewers, skips rapid tab-return re-reads, and skips hidden mount reads', async () => {
+    // 1) Hidden initial mount reads nothing until visible
+    visibility = 'hidden';
+    const hiddenTab = await openTab('viewer-1');
+    hiddenTab.seats.watchClubLiveSeats('c1', vi.fn());
+    hiddenTab.presence.watchProfilePresence(['a'], vi.fn());
+    await flush();
+    expect(seatReads()).toBe(0);
+    expect(h.readPresence).toHaveBeenCalledTimes(0);
+
+    // 2) Becoming visible performs one initial read; rapid 2s return re-reads nothing
+    visibility = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flush();
+    expect(seatReads()).toBe(1);
+    expect(h.readPresence).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(2_000);
+    visibility = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(2_000);
+    visibility = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flush();
+    expect(seatReads()).toBe(1);
+    expect(h.readPresence).toHaveBeenCalledTimes(1);
+
+    // 3) Future-skewed readAt never poisons clubLiveSeats `heard`
+    vi.advanceTimersByTime(5_000);
+    sendFromElsewhere('club-arena-live-seats-v1', {
+      kind: 'club-live-seats',
+      v: 1,
+      viewer: 'viewer-1',
+      clubId: 'c1',
+      readAt: Date.now() + 300_000,
+      seats: [row('future-poison')],
+    });
+    // Another viewer's broadcast also never overwrites viewer-1's heard entry
+    sendFromElsewhere('club-arena-live-seats-v1', {
+      kind: 'club-live-seats',
+      v: 1,
+      viewer: 'viewer-1',
+      clubId: 'c1',
+      readAt: Date.now(),
+      seats: [row('real-peer')],
+    });
+    sendFromElsewhere('club-arena-live-seats-v1', {
+      kind: 'club-live-seats',
+      v: 1,
+      viewer: 'viewer-other',
+      clubId: 'c1',
+      readAt: Date.now(),
+      seats: [row('other-viewer')],
+    });
+    // At the minute boundary, viewer-1 adopts its own peer's fresh answer instead of hitting the server
+    await vi.advanceTimersByTimeAsync(INTERVAL - 9_000);
+    await flush();
+    expect(seatReads()).toBe(1);
+  });
 });

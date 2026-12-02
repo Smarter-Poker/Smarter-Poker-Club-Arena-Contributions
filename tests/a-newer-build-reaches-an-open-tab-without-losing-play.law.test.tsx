@@ -75,6 +75,7 @@ beforeEach(() => {
     configurable: true,
     get: () => visibility,
   });
+  vi.spyOn(window.location, 'replace').mockImplementation(reload);
   vi.spyOn(window.location, 'reload').mockImplementation(reload);
   window.history.replaceState({}, '', '/hub/club-arena/clubs/kings-club');
   sessionStorage.clear();
@@ -113,11 +114,13 @@ describe('New Version Available', () => {
     expect(screen.queryByTestId('new-version-banner')).toBeNull();
   });
 
-  it('Reload reloads into the served build', async () => {
+  it('Reload reloads into the served build with a cache-busting query', async () => {
     served = NEWER;
     await mount();
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await flush();
     expect(reload).toHaveBeenCalledTimes(1);
+    expect(String(reload.mock.calls[0][0])).toMatch(/[?&]_cb=\d+/);
     expect(sessionStorage.getItem(NEW_VERSION_RELOADED_FOR_KEY)).toBe(NEWER);
   });
 
@@ -126,9 +129,11 @@ describe('New Version Available', () => {
     await mount();
     expect(reload).not.toHaveBeenCalled();
     setVisibility('hidden');
+    await flush();
     expect(reload).toHaveBeenCalledTimes(1);
     setVisibility('visible');
     setVisibility('hidden');
+    await flush();
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
@@ -183,16 +188,53 @@ describe('New Version Available', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('never auto-reloads on a cashier route', async () => {
-    window.history.replaceState({}, '', '/hub/club-arena/clubs/kings-club/cashier');
+  it('never auto-reloads on a cashier, financial, create-table, or table route', async () => {
+    for (const path of [
+      '/hub/club-arena/clubs/kings-club/cashier',
+      '/hub/club-arena/cashier',
+      '/hub/club-arena/table/11111111-1111-1111-1111-111111111111',
+      '/hub/club-arena/clubs/kings-club/settlement',
+      '/hub/club-arena/clubs/kings-club/financials',
+      '/hub/club-arena/clubs/kings-club/create-table',
+      '/hub/club-arena/wallet',
+    ]) {
+      window.history.replaceState({}, '', path);
+      served = NEWER;
+      await mount();
+      setVisibility('hidden');
+      await flush();
+      expect(reload, path).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it('Later suppresses hidden auto-reload for the dismissed build until a newer build ships', async () => {
     served = NEWER;
     await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Later' }));
     setVisibility('hidden');
+    await flush();
     expect(reload).not.toHaveBeenCalled();
-    window.history.replaceState({}, '', '/hub/club-arena/cashier');
     setVisibility('visible');
+    served = NEWEST;
+    await flush(NEW_VERSION_CHECK_FLOOR_MS);
     setVisibility('hidden');
-    expect(reload).not.toHaveBeenCalled();
+    await flush();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed build-info read does not burn the 10-minute cooldown before online recovers', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response('offline', { status: 503 }));
+    served = NEWER;
+    await mount();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('new-version-banner')).toBeNull();
+    // Online 2 seconds later must actually re-check rather than waiting 10 minutes
+    await flush(2_000);
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('new-version-banner')).toBeTruthy();
   });
 
   it('never loops: a reload already made for this SHA is not repeated', async () => {
@@ -212,6 +254,7 @@ describe('New Version Available', () => {
     served = NEWEST;
     await flush(NEW_VERSION_CHECK_FLOOR_MS);
     setVisibility('hidden');
+    await flush();
     expect(reload).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem(NEW_VERSION_RELOADED_FOR_KEY)).toBe(NEWEST);
   });
@@ -304,7 +347,14 @@ describe('the holds are wired where the work lives', () => {
     'src/components/club/TickerManagementPanel.tsx',
     'src/components/club/ClubMessageManagementPanel.tsx',
     'src/hooks/useLiveBonusGuard.ts',
-  ])('%s holds unsaved work while dirty', (path) => {
+    'src/pages/MemberManagementPage.tsx',
+    'src/pages/club/ClubRosterExportPage.tsx',
+    'src/components/club/MemberCreditEditor.tsx',
+    'src/components/club/MemberRakebackEditor.tsx',
+    'src/components/agent/ChipTransferModal.tsx',
+    'src/components/wallet/WalletCashierModal.tsx',
+    'src/components/club/CreateTournamentModal.tsx',
+  ])('%s holds unsaved work while dirty or active', (path) => {
     expect(source(path)).toMatch(/holdUnsavedWork\(\)/);
   });
 

@@ -1,5 +1,6 @@
 import { PROMO_PLAY_THROUGH_SENDER_TERMS } from '../legal/promoPlayThroughTerms';
 import { usePlayerPreference } from '../../hooks/usePlayerPreference';
+import { holdUnsavedWork } from '../../lib/navigationGuard';
 import {
   claimReturnWallets,
   CLAIM_DESTINATION_LABELS,
@@ -354,6 +355,7 @@ export default function WalletCashierModal({
   const { user } = useAuthUser();
   const toast = useToast();
   const isMounted = useIsMounted();
+  useEffect(() => (isOpen ? holdUnsavedWork() : undefined), [isOpen]);
 
   const [clubLoading, setClubLoading] = useState(true);
   const [clubUuid, setClubUuid] = useState<string | null>(null);

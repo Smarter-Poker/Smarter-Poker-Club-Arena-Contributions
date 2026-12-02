@@ -1218,6 +1218,7 @@ test.describe('Production Kings Club Players', () => {
     const probe = observeMembersPath(page);
     await openMembers(page, probe);
     const record = await page.context().newPage();
+    const recordProbe = observeMembersPath(record);
     await record.goto(MEMBERS_PATH, { waitUntil: 'domcontentloaded', timeout: 60_000 });
     const directory = record.getByRole('list', { name: 'Club Member Directory' });
     await expect(directory.getByRole('listitem').first()).toBeVisible({ timeout: 45_000 });
@@ -1263,12 +1264,39 @@ test.describe('Production Kings Club Players', () => {
       preferences: rosterReads('user_page_preferences'),
     };
     const recordDetail = recordReads('ca_club_member_detail');
-    const evidence = JSON.stringify({ roster, recordDetail });
+    const evidence = JSON.stringify({
+      roster,
+      recordDetail,
+      rosterErrors: {
+        responseFailures: probe.responseFailures,
+        requestFailureCount: probe.requestFailureCount,
+        requestAbortCount: probe.requestAbortCount,
+        pageErrorCount: probe.pageErrorCount,
+        criticalConsoleFailures: probe.criticalConsoleFailures,
+      },
+      recordErrors: {
+        responseFailures: recordProbe.responseFailures,
+        requestFailureCount: recordProbe.requestFailureCount,
+        requestAbortCount: recordProbe.requestAbortCount,
+        pageErrorCount: recordProbe.pageErrorCount,
+        criticalConsoleFailures: recordProbe.criticalConsoleFailures,
+      },
+    });
     expect(roster.page, evidence).toBeLessThanOrEqual(2);
     expect(roster.summary, evidence).toBeLessThanOrEqual(2);
     expect(roster.winLoss, evidence).toBeLessThanOrEqual(6);
     expect(roster.preferences, evidence).toBe(0);
     expect(recordDetail, evidence).toBeLessThanOrEqual(4);
+    expect(probe.responseFailures, evidence).toEqual([]);
+    expect(probe.requestFailureCount, evidence).toBe(0);
+    expect(probe.requestAbortCount, evidence).toBe(0);
+    expect(probe.pageErrorCount, evidence).toBe(0);
+    expect(probe.criticalConsoleErrorCount, evidence).toBe(0);
+    expect(recordProbe.responseFailures, evidence).toEqual([]);
+    expect(recordProbe.requestFailureCount, evidence).toBe(0);
+    expect(recordProbe.requestAbortCount, evidence).toBe(0);
+    expect(recordProbe.pageErrorCount, evidence).toBe(0);
+    expect(recordProbe.criticalConsoleErrorCount, evidence).toBe(0);
     await record.close();
   });
 

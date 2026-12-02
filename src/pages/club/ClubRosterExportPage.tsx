@@ -16,7 +16,8 @@ import { RosterExportCase } from '../../components/club/RosterRecords';
 import { useAuthUser } from '../../hooks/useAuthUser';
 import { useDebounce } from '../../hooks/useDebounce';
 import { exportToCSV } from '../../lib/export';
-import { DEFAULT_ROSTER_SORT } from '../../lib/rosterWorkspace';
+import { holdUnsavedWork } from '../../lib/navigationGuard';
+import { DEFAULT_ROSTER_SORT, rosterServerSearch } from '../../lib/rosterWorkspace';
 import ClubRosterService, {
   MemberAccessDeniedError,
   type RosterCursor,
@@ -39,6 +40,7 @@ import { titleCase } from '../../utils/titleCase';
 import '../ClubMembersPage.css';
 import '../../components/club/RosterRecords.css';
 
+const FIRST_PAGE_SIZE = 200;
 const PAGE_SIZE = 80;
 
 const FILTER_LABEL: Record<RosterFilter, string> = {
@@ -101,6 +103,7 @@ export default function ClubRosterExportPage() {
   const [resolvedClubId, setResolvedClubId] = useState<string | null>(null);
   const [summary, setSummary] = useState<RosterSummary>(DEFAULT_SUMMARY);
   const [summaryLoaded, setSummaryLoaded] = useState(false);
+  const summaryLoadedRef = useRef(false);
   const [members, setMembers] = useState<RosterMember[]>([]);
   const [cursor, setCursor] = useState<RosterCursor | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -120,7 +123,9 @@ export default function ClubRosterExportPage() {
   const [notFound, setNotFound] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [refreshTick, setRefreshTick] = useState(0);
+  const [resolutionAttempt, setResolutionAttempt] = useState(0);
+  const [summaryTick, setSummaryTick] = useState(0);
+  const [pageRefreshTick, setPageRefreshTick] = useState(0);
 
   const exportScopeKey = `${routeClub}:${user?.id ?? ''}`;
   const exportScopeRef = useRef({ key: exportScopeKey });
@@ -128,19 +133,20 @@ export default function ClubRosterExportPage() {
     exportScopeRef.current = { key: exportScopeKey };
   }
 
+  const querySearch = rosterServerSearch(debouncedSearch);
   const selectionQuery = JSON.stringify([routeClub, user?.id ?? '', searchQuery, filter, sortKey]);
   const selectionQueryRef = useRef(selectionQuery);
-  const currentQueryKey = JSON.stringify([
-    exportScopeKey,
-    debouncedSearch.trim().slice(0, 120),
-    filter,
-    sortKey,
-  ]);
+  const currentQueryKey = JSON.stringify([exportScopeKey, querySearch, filter, sortKey]);
 
   const abortRef = useRef<AbortController | null>(null);
   const moreAbortRef = useRef<AbortController | null>(null);
   const summaryAbortRef = useRef<AbortController | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
+  const pageEpochRef = useRef(0);
+  const activePageReadRef = useRef<AbortController | null>(null);
+  const moreInFlightRef = useRef(false);
+  const lastRefreshTickRef = useRef(0);
+  const pendingOnlineWhileHiddenRef = useRef(false);
   const membersRef = useRef<RosterMember[]>([]);
   membersRef.current = members;
 
@@ -191,6 +197,7 @@ export default function ClubRosterExportPage() {
     setSelected(new Set());
     setResolvedClubId(null);
     setSummary(DEFAULT_SUMMARY);
+    summaryLoadedRef.current = false;
     setSummaryLoaded(false);
     setMembers([]);
     setCursor(null);
@@ -204,6 +211,10 @@ export default function ClubRosterExportPage() {
     setFilter('all');
     setSortKey(DEFAULT_ROSTER_SORT);
     setLoading(true);
+    pageEpochRef.current += 1;
+    activePageReadRef.current = null;
+    moreInFlightRef.current = false;
+    pendingOnlineWhileHiddenRef.current = false;
 
     if (!routeClub) {
       setNotFound(true);
@@ -227,7 +238,10 @@ export default function ClubRosterExportPage() {
     return () => {
       active = false;
     };
-  }, [routeClub, user?.id]);
+  }, [routeClub, user?.id, resolutionAttempt]);
+
+  // Hold New Version Available auto-reload while an audited CSV export is in flight.
+  useEffect(() => (isExporting ? holdUnsavedWork() : undefined), [isExporting]);
 
   // Abort any in-flight work on unmount.
   useEffect(
@@ -256,139 +270,231 @@ export default function ClubRosterExportPage() {
     });
   }, [loadedMemberIds]);
 
-  // Load summary + first page for the active query.
-  const loadRoster = useCallback(
+  // Summary only depends on the resolved club (plus explicit Retry / visible online
+  // reconnect), never on sort, filter, or search changes.
+  useEffect(() => {
+    if (!resolvedClubId) return;
+    const scope = exportScopeRef.current;
+    summaryAbortRef.current?.abort();
+    const summaryController = new AbortController();
+    summaryAbortRef.current = summaryController;
+
+    void ClubRosterService.getSummary(resolvedClubId, summaryController.signal)
+      .then((nextSummary) => {
+        if (exportScopeRef.current !== scope || summaryAbortRef.current !== summaryController) {
+          return;
+        }
+        // Confirmed denial or revoked export capability retires any active export.
+        if (!nextSummary?.capabilities.can_export) {
+          exportAbortRef.current?.abort();
+          exportAbortRef.current = null;
+          setIsExporting(false);
+          setExportingAll(false);
+          setExportOperation(null);
+          setSelected(new Set());
+        }
+        if (!nextSummary) {
+          abortRef.current?.abort();
+          moreAbortRef.current?.abort();
+          setAccessDenied(true);
+          setSummary(DEFAULT_SUMMARY);
+          summaryLoadedRef.current = true;
+          setSummaryLoaded(true);
+          setMembers([]);
+          setFilteredTotal(0);
+          setHasMore(false);
+          setCursor(null);
+          setLoading(false);
+          setIsRefreshing(false);
+          return;
+        }
+        setAccessDenied(false);
+        setSummary(nextSummary);
+        summaryLoadedRef.current = true;
+        setSummaryLoaded(true);
+      })
+      .catch((error) => {
+        if (summaryController.signal.aborted || exportScopeRef.current !== scope) return;
+        // An unreadable summary never fabricates revocation of an authorized pending export.
+        reportError(error, 'ClubRosterExportPage.summary');
+        if (!summaryLoadedRef.current) setLoadError(true);
+      });
+  }, [resolvedClubId, summaryTick]);
+
+  // Load first page (or preserve loaded window on refresh) for the active query.
+  const loadRosterPage = useCallback(
     async (options: { isRefresh?: boolean } = {}) => {
       if (!resolvedClubId) return;
       const scope = exportScopeRef.current;
       const queryKey = currentQueryKey;
+      const epoch = ++pageEpochRef.current;
       abortRef.current?.abort();
       moreAbortRef.current?.abort();
-      summaryAbortRef.current?.abort();
+      moreInFlightRef.current = false;
+      setIsLoadingMore(false);
 
       const pageController = new AbortController();
-      const summaryController = new AbortController();
       abortRef.current = pageController;
-      summaryAbortRef.current = summaryController;
+      activePageReadRef.current = pageController;
 
-      if (options.isRefresh) setIsRefreshing(true);
+      const preserveWindow = options.isRefresh === true;
+      const retainedRows = preserveWindow
+        ? Math.max(FIRST_PAGE_SIZE, membersRef.current.length)
+        : FIRST_PAGE_SIZE;
+
+      if (preserveWindow) setIsRefreshing(true);
       else setLoading(true);
       setLoadError(false);
 
       const isCurrent = () =>
         !pageController.signal.aborted &&
         exportScopeRef.current === scope &&
+        pageEpochRef.current === epoch &&
         abortRef.current === pageController;
 
-      const summaryPromise = ClubRosterService.getSummary(resolvedClubId, summaryController.signal)
-        .then((nextSummary) => {
-          if (exportScopeRef.current !== scope || summaryAbortRef.current !== summaryController) {
-            return;
-          }
-          // Confirmed denial or revoked export capability retires any active export.
-          if (!nextSummary?.capabilities.can_export) {
-            exportAbortRef.current?.abort();
-            exportAbortRef.current = null;
-            setIsExporting(false);
-            setExportingAll(false);
-            setExportOperation(null);
-            setSelected(new Set());
-          }
-          if (!nextSummary) {
-            pageController.abort();
-            setAccessDenied(true);
-            setSummary(DEFAULT_SUMMARY);
-            setSummaryLoaded(true);
-            setMembers([]);
-            setFilteredTotal(0);
-            setHasMore(false);
-            setCursor(null);
-            setLoading(false);
-            setIsRefreshing(false);
-            return;
-          }
-          setAccessDenied(false);
-          setSummary(nextSummary);
-          setSummaryLoaded(true);
-        })
-        .catch((error) => {
-          if (summaryController.signal.aborted || exportScopeRef.current !== scope) return;
-          // An unreadable summary never fabricates revocation of an authorized pending export.
-          reportError(error, 'ClubRosterExportPage.summary');
+      try {
+        let page = await ClubRosterService.getRosterPage(resolvedClubId, {
+          search: querySearch,
+          filter,
+          sort: sortKey,
+          cursor: null,
+          limit: FIRST_PAGE_SIZE,
+          signal: pageController.signal,
         });
-
-      const pagePromise = ClubRosterService.getRosterPage(resolvedClubId, {
-        search: debouncedSearch.trim().slice(0, 120),
-        filter,
-        sort: sortKey,
-        cursor: null,
-        limit: PAGE_SIZE,
-        signal: pageController.signal,
-      })
-        .then((page) => {
-          if (!isCurrent()) return;
-          setMembers(page.items);
-          setCursor(page.next_cursor);
-          setHasMore(page.has_more);
-          setFilteredTotal(page.filtered_total);
-          setLoadedQueryKey(queryKey);
-          setLoadError(false);
-        })
-        .catch((error) => {
-          if (!isCurrent()) return;
-          if (error instanceof MemberAccessDeniedError) {
-            setAccessDenied(true);
-            setMembers([]);
-            setFilteredTotal(0);
-            setHasMore(false);
-            setCursor(null);
-          } else {
-            reportError(error, 'ClubRosterExportPage.page');
-            setLoadError(true);
+        const items = [...page.items];
+        const seen = new Set(items.map((row) => row.user_id));
+        while (isCurrent() && items.length < retainedRows && page.has_more && page.next_cursor) {
+          const nextCursor = page.next_cursor;
+          const next = await ClubRosterService.getRosterPage(resolvedClubId, {
+            search: querySearch,
+            filter,
+            sort: sortKey,
+            cursor: nextCursor,
+            limit: FIRST_PAGE_SIZE,
+            signal: pageController.signal,
+          });
+          let added = 0;
+          for (const row of next.items) {
+            if (!seen.has(row.user_id)) {
+              seen.add(row.user_id);
+              items.push(row);
+              added += 1;
+            }
           }
-        })
-        .finally(() => {
-          if (isCurrent()) {
-            setLoading(false);
-            setIsRefreshing(false);
-          }
-        });
-
-      await Promise.allSettled([summaryPromise, pagePromise]);
+          page = next;
+          if (!added || JSON.stringify(next.next_cursor) === JSON.stringify(nextCursor)) break;
+        }
+        if (!isCurrent()) return;
+        setMembers(items);
+        setCursor(page.next_cursor);
+        setHasMore(page.has_more);
+        setFilteredTotal(page.filtered_total);
+        setLoadedQueryKey(queryKey);
+        setLoadError(false);
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (error instanceof MemberAccessDeniedError) {
+          setAccessDenied(true);
+          setMembers([]);
+          setFilteredTotal(0);
+          setHasMore(false);
+          setCursor(null);
+        } else {
+          reportError(error, 'ClubRosterExportPage.page');
+          setLoadError(true);
+        }
+      } finally {
+        if (activePageReadRef.current === pageController) activePageReadRef.current = null;
+        if (isCurrent()) {
+          setLoading(false);
+          setIsRefreshing(false);
+        }
+      }
     },
-    [currentQueryKey, debouncedSearch, filter, resolvedClubId, sortKey]
+    [currentQueryKey, filter, querySearch, resolvedClubId, sortKey]
   );
 
   useEffect(() => {
     if (!resolvedClubId) return;
-    void loadRoster({ isRefresh: refreshTick > 0 });
-  }, [loadRoster, refreshTick, resolvedClubId]);
+    const isRefresh = pageRefreshTick !== lastRefreshTickRef.current;
+    lastRefreshTickRef.current = pageRefreshTick;
+    void loadRosterPage({ isRefresh });
+  }, [loadRosterPage, pageRefreshTick, resolvedClubId]);
+
+  const triggerRetry = useCallback(() => {
+    if (!resolvedClubId) {
+      setLoadError(false);
+      setNotFound(false);
+      setLoading(true);
+      setResolutionAttempt((n) => n + 1);
+      return;
+    }
+    setSummaryTick((tick) => tick + 1);
+    setPageRefreshTick((tick) => tick + 1);
+  }, [resolvedClubId]);
 
   useEffect(() => {
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const onOnline = () => {
-      if (resolvedClubId) setRefreshTick((tick) => tick + 1);
+      if (!resolvedClubId) return;
+      if (isHidden()) {
+        pendingOnlineWhileHiddenRef.current = true;
+        return;
+      }
+      pendingOnlineWhileHiddenRef.current = false;
+      setSummaryTick((tick) => tick + 1);
+      setPageRefreshTick((tick) => tick + 1);
+    };
+    const onVisibility = () => {
+      if (!isHidden() && pendingOnlineWhileHiddenRef.current && resolvedClubId) {
+        pendingOnlineWhileHiddenRef.current = false;
+        setSummaryTick((tick) => tick + 1);
+        setPageRefreshTick((tick) => tick + 1);
+      }
     };
     window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [resolvedClubId]);
 
   const loadMore = useCallback(async () => {
-    if (!resolvedClubId || !hasMore || !cursor || isLoadingMore) return;
+    if (
+      !resolvedClubId ||
+      !hasMore ||
+      !cursor ||
+      isLoadingMore ||
+      moreInFlightRef.current ||
+      activePageReadRef.current !== null ||
+      searchQuery.trim() !== debouncedSearch.trim()
+    ) {
+      return;
+    }
     const scope = exportScopeRef.current;
+    const epoch = pageEpochRef.current;
     const controller = new AbortController();
     moreAbortRef.current?.abort();
     moreAbortRef.current = controller;
+    moreInFlightRef.current = true;
     setIsLoadingMore(true);
     try {
       const page = await ClubRosterService.getRosterPage(resolvedClubId, {
-        search: debouncedSearch.trim().slice(0, 120),
+        search: querySearch,
         filter,
         sort: sortKey,
         cursor,
         limit: PAGE_SIZE,
         signal: controller.signal,
       });
-      if (controller.signal.aborted || exportScopeRef.current !== scope) return;
+      if (
+        controller.signal.aborted ||
+        exportScopeRef.current !== scope ||
+        pageEpochRef.current !== epoch
+      ) {
+        return;
+      }
       setMembers((prev) => {
         const seen = new Set(prev.map((row) => row.user_id));
         const additions = page.items.filter((row) => !seen.has(row.user_id));
@@ -398,16 +504,31 @@ export default function ClubRosterExportPage() {
       setHasMore(page.has_more);
       setFilteredTotal(page.filtered_total);
     } catch (error) {
-      if (!controller.signal.aborted && exportScopeRef.current === scope) {
+      if (
+        !controller.signal.aborted &&
+        exportScopeRef.current === scope &&
+        pageEpochRef.current === epoch
+      ) {
         reportError(error, 'ClubRosterExportPage.loadMore');
       }
     } finally {
       if (moreAbortRef.current === controller) {
         moreAbortRef.current = null;
+        moreInFlightRef.current = false;
         setIsLoadingMore(false);
       }
     }
-  }, [cursor, debouncedSearch, filter, hasMore, isLoadingMore, resolvedClubId, sortKey]);
+  }, [
+    cursor,
+    debouncedSearch,
+    filter,
+    hasMore,
+    isLoadingMore,
+    querySearch,
+    resolvedClubId,
+    searchQuery,
+    sortKey,
+  ]);
 
   const toggleSelected = useCallback((id: string) => {
     if (!membersRef.current.some((row) => row.user_id === id)) return;
@@ -680,9 +801,18 @@ export default function ClubRosterExportPage() {
               <button
                 type="button"
                 onClick={() => void handleExport()}
-                disabled={loading || isRefreshing || isExporting || searchIsSettling}
+                disabled={loading || isRefreshing || isExporting || searchIsSettling || loadError}
               >
                 Export Selected
+              </button>
+            </div>
+          )}
+
+          {loadError && (
+            <div className="members-error" role="alert">
+              Could Not Load The Roster.
+              <button type="button" className="members-export" onClick={triggerRetry}>
+                Try Again
               </button>
             </div>
           )}
@@ -707,7 +837,9 @@ export default function ClubRosterExportPage() {
               onExport={() => void handleExport()}
               onExportAll={() => void handleExport('all')}
               onCancelExport={cancelExport}
-              exportDisabled={loading || isRefreshing || isExporting || searchIsSettling}
+              exportDisabled={
+                loading || isRefreshing || isExporting || searchIsSettling || loadError
+              }
               isExporting={isExporting}
               exportingAll={exportingAll}
               definitions={
@@ -789,18 +921,7 @@ export default function ClubRosterExportPage() {
               </h2>
               {loading && members.length === 0 ? (
                 <PageSkeleton variant="list" />
-              ) : loadError && members.length === 0 ? (
-                <div className="members-error" role="alert">
-                  Could Not Load The Roster.
-                  <button
-                    type="button"
-                    className="members-export"
-                    onClick={() => setRefreshTick((tick) => tick + 1)}
-                  >
-                    Try Again
-                  </button>
-                </div>
-              ) : members.length === 0 ? (
+              ) : loadError && members.length === 0 ? null : members.length === 0 ? (
                 <p className="roster-records__note" role="status">
                   No Players Match This Filter.
                 </p>
@@ -825,7 +946,7 @@ export default function ClubRosterExportPage() {
                     <div className="arena-switch roster-records__actions">
                       <button
                         type="button"
-                        disabled={isLoadingMore}
+                        disabled={isLoadingMore || loading || isRefreshing || searchIsSettling}
                         onClick={() => void loadMore()}
                       >
                         {isLoadingMore ? 'Loading More Players...' : 'Load More Players'}

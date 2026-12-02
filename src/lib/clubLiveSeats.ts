@@ -120,6 +120,8 @@ interface ClubWatch {
   last: { answer: LiveSeatAnswer; seats: LiveSeat[] } | null;
   /** When the answer in `last` was read (the read's start, ms epoch). */
   lastReadAt: number;
+  /** The signed-in viewer whose answer sits in `last`. */
+  lastViewer: string | null;
 }
 
 const clubs = new Map<string, ClubWatch>();
@@ -128,8 +130,8 @@ let visibilityBound = false;
 /*
  * One tab reads, every tab of the same account knows (2026-12-01, see
  * src/lib/tabShare.ts). Each read this tab completes is sent on a dedicated
- * channel; what other tabs read is kept here per club, with the account that
- * read it. Open only while this tab watches a club.
+ * channel; what other tabs read is kept here per (viewer, club), so another
+ * account's broadcast never overwrites this viewer's fresh answer.
  */
 interface HeardSeats {
   viewer: string;
@@ -143,6 +145,10 @@ interface SeatsMessage extends HeardSeats {
 }
 const heard = new Map<string, HeardSeats>();
 let channel: TabChannel | null = null;
+
+function heardKey(viewer: string, clubId: string): string {
+  return `${viewer}\u0000${clubId}`;
+}
 
 function tabHidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden';
@@ -158,9 +164,10 @@ function byUser(seats: readonly LiveSeat[]): LiveSeatAnswer {
   return map;
 }
 
-function publish(watch: ClubWatch, seats: LiveSeat[], readAt: number): void {
+function publish(watch: ClubWatch, seats: LiveSeat[], readAt: number, viewer: string | null): void {
   watch.last = { answer: byUser(seats), seats };
   watch.lastReadAt = readAt;
+  watch.lastViewer = viewer;
   for (const listener of watch.listeners) listener(watch.last.answer, watch.last.seats);
 }
 
@@ -219,27 +226,43 @@ function heardMessage(data: unknown): SeatsMessage | null {
 function onHeard(data: unknown): void {
   const msg = heardMessage(data);
   if (!msg) return;
-  const prev = heard.get(msg.clubId);
-  if (prev && prev.viewer === msg.viewer && prev.readAt >= msg.readAt) return;
-  heard.set(msg.clubId, { viewer: msg.viewer, readAt: msg.readAt, seats: msg.seats });
+  for (const [key, entry] of heard) {
+    if (!sharedAnswerIsFresh(entry.readAt, PRESENCE_RECHECK_MS)) heard.delete(key);
+  }
+  // Reject stale or future-skewed timestamps BEFORE storing into `heard`, so a
+  // skewed clock can never poison the cache and block real answers.
+  if (!sharedAnswerIsFresh(msg.readAt, PRESENCE_RECHECK_MS)) return;
+  const key = heardKey(msg.viewer, msg.clubId);
+  const prev = heard.get(key);
+  if (prev && prev.readAt >= msg.readAt) return;
+  heard.set(key, { viewer: msg.viewer, readAt: msg.readAt, seats: msg.seats });
   const watch = clubs.get(msg.clubId);
   if (!watch || msg.readAt <= watch.lastReadAt) return;
   if (readingViewerId() !== msg.viewer) return;
-  if (!sharedAnswerIsFresh(msg.readAt, PRESENCE_RECHECK_MS)) return;
-  publish(watch, msg.seats, msg.readAt);
+  publish(watch, msg.seats, msg.readAt, msg.viewer);
 }
 
 /**
- * A due read may stand on another tab's answer: same account, same club, read
- * less than one interval ago. True when it did, so the read is skipped.
+ * A due read may stand on another tab's fresh answer — or this tab's own
+ * answer read less than one interval ago for the same signed-in account.
  */
 function adoptHeard(clubId: string, watch: ClubWatch): boolean {
-  const h = heard.get(clubId);
-  if (!h || !sharedAnswerIsFresh(h.readAt, PRESENCE_RECHECK_MS)) return false;
   const viewer = readingViewerId();
-  if (!viewer || viewer !== h.viewer) return false;
-  if (h.readAt > watch.lastReadAt) publish(watch, h.seats, h.readAt);
-  return true;
+  if (viewer) {
+    const h = heard.get(heardKey(viewer, clubId));
+    if (h && sharedAnswerIsFresh(h.readAt, PRESENCE_RECHECK_MS)) {
+      if (h.readAt > watch.lastReadAt) publish(watch, h.seats, h.readAt, viewer);
+      return true;
+    }
+  }
+  if (
+    watch.last &&
+    watch.lastViewer === viewer &&
+    sharedAnswerIsFresh(watch.lastReadAt, PRESENCE_RECHECK_MS)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -264,7 +287,7 @@ async function ask(clubId: string, due: boolean): Promise<void> {
   if (clubs.get(clubId) !== watch || watch.seq !== seq || seats === null) return;
   // Another tab's answer read after this ask began has already landed.
   if (readAt < watch.lastReadAt) return;
-  publish(watch, seats, readAt);
+  publish(watch, seats, readAt, viewer);
   if (viewer && channel && readingViewerId() === viewer) {
     const msg: SeatsMessage = { kind: 'club-live-seats', v: 1, viewer, clubId, readAt, seats };
     channel.post(msg);
@@ -290,7 +313,14 @@ export function watchClubLiveSeats(clubId: string, listener: Listener): () => vo
   let watch = clubs.get(clubId);
   const first = !watch;
   if (!watch) {
-    watch = { listeners: new Set(), timer: null, seq: 0, last: null, lastReadAt: -Infinity };
+    watch = {
+      listeners: new Set(),
+      timer: null,
+      seq: 0,
+      last: null,
+      lastReadAt: -Infinity,
+      lastViewer: null,
+    };
     clubs.set(clubId, watch);
     watch.timer = setInterval(() => {
       if (!tabHidden()) void ask(clubId, true);
@@ -304,7 +334,7 @@ export function watchClubLiveSeats(clubId: string, listener: Listener): () => vo
     visibilityBound = true;
   }
   channel ??= openTabChannel(LIVE_SEATS_TAB_CHANNEL, onHeard);
-  if (first) void ask(clubId, true);
+  if (first && !tabHidden()) void ask(clubId, true);
   const owner = watch;
   return () => {
     if (!owner.listeners.delete(listener)) return;

@@ -16,7 +16,11 @@ export function useClubDataDayRollover(basis: ClubDataDayBasis, onDay: (day: str
       clearTimeout(timer);
       const now = new Date();
       const day = clubDataDayOn(basis, now);
-      notify.current(day);
+      // Hidden tabs never trigger reporting reads at midnight; the visibility
+      // listener below advances the day as soon as the tab comes back.
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        notify.current(day);
+      }
       const next = clubDataDayStart(addCalendarDays(day, 1), basis);
       if (next) timer = setTimeout(refresh, Math.max(1, next.getTime() - now.getTime() + 1));
     };

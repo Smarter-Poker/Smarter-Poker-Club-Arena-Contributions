@@ -80,8 +80,9 @@ let epoch = 0;
  * was read later than the one held.
  */
 const answeredAt = new Map<string, number>();
+const answeredViewer = new Map<string, string | null>();
 
-/** What other tabs read, per account, with the signed-in account that read it. */
+/** What other tabs read, per (viewer, account), so another account never overwrites ours. */
 interface HeardPresence {
   viewer: string;
   readAt: number;
@@ -96,6 +97,10 @@ interface PresenceMessage {
 }
 const heard = new Map<string, HeardPresence>();
 let channel: TabChannel | null = null;
+
+function heardKey(viewer: string, id: string): string {
+  return `${viewer}\u0000${id}`;
+}
 
 function watchedIds(): Set<string> {
   const ids = new Set<string>();
@@ -142,6 +147,7 @@ async function ask(ids: readonly string[]): Promise<void> {
     if (readAt < (answeredAt.get(id) ?? -Infinity)) continue;
     answeredBy.set(id, seq);
     answeredAt.set(id, readAt);
+    answeredViewer.set(id, viewer);
     // Unreadable is offline: a failed read never leaves the last "online".
     answers.set(id, fresh?.get(id) === true);
     changed = true;
@@ -179,9 +185,10 @@ function onHeard(data: unknown): void {
   }
   if (!sharedAnswerIsFresh(msg.readAt, PRESENCE_RECHECK_MS)) return;
   for (const [id, online] of msg.answers) {
-    const prev = heard.get(id);
-    if (prev && prev.viewer === msg.viewer && prev.readAt >= msg.readAt) continue;
-    heard.set(id, { viewer: msg.viewer, readAt: msg.readAt, online });
+    const key = heardKey(msg.viewer, id);
+    const prev = heard.get(key);
+    if (prev && prev.readAt >= msg.readAt) continue;
+    heard.set(key, { viewer: msg.viewer, readAt: msg.readAt, online });
   }
   if (readingViewerId() !== msg.viewer) return;
   const watched = watchedIds();
@@ -190,6 +197,7 @@ function onHeard(data: unknown): void {
     if (!watched.has(id)) continue;
     if (msg.readAt <= (answeredAt.get(id) ?? -Infinity)) continue;
     answeredAt.set(id, msg.readAt);
+    answeredViewer.set(id, msg.viewer);
     answers.set(id, online);
     changed = true;
   }
@@ -197,8 +205,9 @@ function onHeard(data: unknown): void {
 }
 
 /**
- * A due read: the accounts another tab of the same signed-in account answered
- * less than one interval ago take that answer; only the rest are asked.
+ * A due read: the accounts another tab (or this tab) of the same signed-in
+ * account answered less than one interval ago keep that answer; only the rest
+ * are asked.
  */
 function askDue(ids: readonly string[]): void {
   if (ids.length === 0) return;
@@ -206,21 +215,26 @@ function askDue(ids: readonly string[]): void {
   const rest: string[] = [];
   let changed = false;
   for (const id of ids) {
-    const h = heard.get(id);
-    if (
-      !viewer ||
-      !h ||
-      h.viewer !== viewer ||
-      !sharedAnswerIsFresh(h.readAt, PRESENCE_RECHECK_MS)
-    ) {
-      rest.push(id);
+    const h = viewer ? heard.get(heardKey(viewer, id)) : undefined;
+    if (h && sharedAnswerIsFresh(h.readAt, PRESENCE_RECHECK_MS)) {
+      if (h.readAt > (answeredAt.get(id) ?? -Infinity)) {
+        answeredAt.set(id, h.readAt);
+        answeredViewer.set(id, viewer);
+        answers.set(id, h.online);
+        changed = true;
+      }
       continue;
     }
-    if (h.readAt > (answeredAt.get(id) ?? -Infinity)) {
-      answeredAt.set(id, h.readAt);
-      answers.set(id, h.online);
-      changed = true;
+    const ownAt = answeredAt.get(id);
+    if (
+      answers.has(id) &&
+      ownAt !== undefined &&
+      answeredViewer.get(id) === viewer &&
+      sharedAnswerIsFresh(ownAt, PRESENCE_RECHECK_MS)
+    ) {
+      continue;
     }
+    rest.push(id);
   }
   if (changed) notify();
   void ask(rest);
@@ -234,6 +248,7 @@ function forgetUnwatched(): void {
       answers.delete(id);
       answeredBy.delete(id);
       answeredAt.delete(id);
+      answeredViewer.delete(id);
     }
   }
 }
@@ -260,6 +275,7 @@ function queue(ids: Iterable<string>): void {
     const watched = watchedIds();
     const batch = [...(queuedIds ?? [])].filter((id) => watched.has(id));
     queuedIds = null;
+    if (tabHidden()) return;
     askDue(batch);
   });
 }
@@ -308,6 +324,7 @@ export function watchProfilePresence(userIds: readonly string[], listener: Liste
       answers = new Map();
       answeredBy.clear();
       answeredAt.clear();
+      answeredViewer.clear();
       epoch++;
       return;
     }
@@ -324,6 +341,7 @@ export function resetProfilePresenceForTests(): void {
   answers = new Map();
   answeredBy.clear();
   answeredAt.clear();
+  answeredViewer.clear();
   epoch++;
   queuedIds = null;
 }

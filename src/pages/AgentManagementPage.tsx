@@ -150,10 +150,12 @@ export default function AgentManagementPage() {
   const scopeKey = `${user?.id || 'anonymous'}:${clubId || 'no-club'}`;
   const scopeKeyRef = useRef(scopeKey);
   const scopeGeneration = useRef(0);
+  const resolvedClubUuidRef = useRef<string | null>(null);
   if (scopeKeyRef.current !== scopeKey) {
     scopeKeyRef.current = scopeKey;
     scopeGeneration.current += 1;
     accessRevoked.current = false;
+    resolvedClubUuidRef.current = null;
   }
   const captureScope = useCallback(
     () => ({ key: scopeKeyRef.current, generation: scopeGeneration.current }),
@@ -381,6 +383,7 @@ export default function AgentManagementPage() {
     setPayablesError(null);
     try {
       const resolved = await resolveClubUUID(clubId);
+      if (resolved && scopeIsCurrent(requestScope)) resolvedClubUuidRef.current = resolved;
       const { data, error } = await supabase.rpc('fn_ca_agent_payables', {
         p_club_id: resolved,
       });
@@ -524,8 +527,21 @@ export default function AgentManagementPage() {
     if (!clubId) return;
     const requestScope = captureScope();
     let cancelled = false;
-    const quietly = () => requestQuietRefreshRef.current();
-    const afterAction = () => refreshForActionRef.current();
+    const forThisClub = (event?: { payload?: unknown }) => {
+      const eventClub = (event?.payload as { clubId?: unknown } | undefined)?.clubId;
+      return (
+        typeof eventClub !== 'string' ||
+        !eventClub ||
+        eventClub === clubId ||
+        (resolvedClubUuidRef.current !== null && eventClub === resolvedClubUuidRef.current)
+      );
+    };
+    const quietly = (event?: { payload?: unknown }) => {
+      if (forThisClub(event)) requestQuietRefreshRef.current();
+    };
+    const afterAction = (event?: { payload?: unknown }) => {
+      if (forThisClub(event)) refreshForActionRef.current();
+    };
 
     const channelKey = `agent-mgmt-${clubId}`;
     let acquiredChannel: ReturnType<typeof masterBus.getOrCreateChannel> | null = null;
@@ -533,6 +549,7 @@ export default function AgentManagementPage() {
     const setupRealtime = async () => {
       const resolvedId = await resolveClubUUID(clubId);
       if (cancelled || !scopeIsCurrent(requestScope)) return;
+      if (resolvedId) resolvedClubUuidRef.current = resolvedId;
 
       const channel = masterBus.getOrCreateChannel(channelKey);
       acquiredChannel = channel;
@@ -586,13 +603,7 @@ export default function AgentManagementPage() {
     // open (Phase 13: a clawback or a new distribution changes that list).
     const unsubWallet = masterBus.subscribeDebounced('WALLET_REFRESHED', quietly, 300);
     const unsubBalance = masterBus.subscribeDebounced('BALANCE_UPDATED', quietly, 300);
-    const unsubClub = masterBus.subscribeDebounced(
-      'CLUB_UPDATED',
-      (event) => {
-        if (event.payload?.clubId === clubId) quietly();
-      },
-      300
-    );
+    const unsubClub = masterBus.subscribeDebounced('CLUB_UPDATED', quietly, 300);
     // ── Ported from World Hub agent-dashboard.js: cross-page sync ──
     const unsubChipsDistributed = masterBus.subscribeDebounced(
       'CHIPS_DISTRIBUTED',
@@ -694,7 +705,10 @@ export default function AgentManagementPage() {
       const success = await AgentService.updateAgentStatus(agentId, 'suspended', clubId);
       if (!scopeIsCurrent(requestScope)) return;
       if (success) {
-        masterBus.emit('AGENT_UPDATED', { clubId: clubId || '', agentId });
+        masterBus.emit('AGENT_UPDATED', {
+          clubId: resolvedClubUuidRef.current || clubId || '',
+          agentId,
+        });
         masterBus.emit('ADMIN_ACTION', {
           action: 'agent_suspended',
           target: agentId,
@@ -734,7 +748,10 @@ export default function AgentManagementPage() {
       const success = await AgentService.updateAgentStatus(agentId, 'active', clubId);
       if (!scopeIsCurrent(requestScope)) return;
       if (success) {
-        masterBus.emit('AGENT_UPDATED', { clubId: clubId || '', agentId });
+        masterBus.emit('AGENT_UPDATED', {
+          clubId: resolvedClubUuidRef.current || clubId || '',
+          agentId,
+        });
         masterBus.emit('ADMIN_ACTION', {
           action: 'agent_reinstated',
           target: agentId,
@@ -797,7 +814,10 @@ export default function AgentManagementPage() {
           toast.success(
             `Agent role updated to ${newRole === 'super_agent' ? 'Super Agent' : 'Agent'}`
           );
-          masterBus.emit('AGENT_UPDATED', { clubId: clubId || '', agentId });
+          masterBus.emit('AGENT_UPDATED', {
+            clubId: resolvedClubUuidRef.current || clubId || '',
+            agentId,
+          });
           masterBus.emit('ADMIN_ACTION', {
             action: newRole === 'super_agent' ? 'agent_promoted' : 'agent_demoted',
             target: agentId,
@@ -940,7 +960,10 @@ export default function AgentManagementPage() {
       if (!scopeIsCurrent(requestScope)) return;
       setAgents((prev) => [newAgent, ...prev]);
       setShowAddModal(false);
-      masterBus.emit('AGENT_UPDATED', { clubId: clubId || '', agentId: newAgent.id });
+      masterBus.emit('AGENT_UPDATED', {
+        clubId: resolvedClubUuidRef.current || clubId || '',
+        agentId: newAgent.id,
+      });
       setNewAgentForm({ ...EMPTY_AGENT_FORM });
     } catch (err: unknown) {
       if (!scopeIsCurrent(requestScope)) return;

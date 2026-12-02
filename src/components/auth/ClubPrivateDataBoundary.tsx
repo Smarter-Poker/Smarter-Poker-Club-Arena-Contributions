@@ -8,7 +8,7 @@ export { clearClubPrivateReadCaches } from '../../lib/clubPrivateReadCaches';
 
 /** Only private reporting/management routes restart. Cashier drafts and tables stay mounted. */
 export function isPrivateClubDataRoute(path: string): boolean {
-  return /\/clubs\/[^/]+\/(members|data|agents|agent-dashboard|dashboard-full|operations|finance|control)(\/|$)/.test(
+  return /\/clubs\/[^/]+\/(members|roster-export|change-history|data|agents|agent-dashboard|dashboard-full|operations|finance|control)(\/|$)/.test(
     path
   );
 }

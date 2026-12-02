@@ -27,6 +27,7 @@ import styles from './CreateTournamentModal.module.css';
 import { useToast } from '../common/Toast';
 import { reportError } from '../../utils/errorReporter';
 import { supabase } from '../../lib/supabase';
+import { holdUnsavedWork } from '../../lib/navigationGuard';
 import { resolveClubUUID } from '../../utils/clubIdResolver';
 import { runWithRequestDeadline } from '../../utils/requestDeadline';
 import { digitsOnly, isWholeBuyIn, money, rakeRateFor, splitBuyIn } from '../../utils/buyIn';
@@ -148,6 +149,7 @@ export default function CreateTournamentModal({
   onSuccess,
 }: Props) {
   const toast = useToast();
+  useEffect(() => holdUnsavedWork(), []);
   /* A `visibleSections` state and six uncleaned setTimeouts used to sit here,
      driving a stagger nothing read - the value was never referenced anywhere
      in this file. Closing the modal inside 540ms still fired them, setting

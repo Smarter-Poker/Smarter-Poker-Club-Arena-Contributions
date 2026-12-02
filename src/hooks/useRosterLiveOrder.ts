@@ -26,10 +26,14 @@ export interface ClubLiveSeats {
 }
 
 export function useClubLiveSeats(clubId: string | null | undefined, enabled = true): ClubLiveSeats {
-  const [state, setState] = useState<ClubLiveSeats>({ byUser: NO_SEATS, seats: NO_LIST, known: false });
+  const [state, setState] = useState<ClubLiveSeats>({
+    byUser: NO_SEATS,
+    seats: NO_LIST,
+    known: false,
+  });
   useEffect(() => {
+    setState({ byUser: NO_SEATS, seats: NO_LIST, known: false });
     if (!clubId || !enabled) {
-      setState({ byUser: NO_SEATS, seats: NO_LIST, known: false });
       return;
     }
     return watchClubLiveSeats(clubId, (byUser, seats) => {
@@ -43,18 +47,33 @@ export function useClubLiveSeats(clubId: string | null | undefined, enabled = tr
 export function useLoadedPresence(userIds: readonly string[]): PresenceAnswer {
   const key = useMemo(() => [...new Set(userIds)].sort().join(','), [userIds]);
   const [answer, setAnswer] = useState<PresenceAnswer>(NO_PRESENCE);
+  const unsubRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!key) {
+      unsubRef.current?.();
+      unsubRef.current = null;
       setAnswer(NO_PRESENCE);
       return;
     }
     const ids = key.split(',');
-    return watchProfilePresence(ids, (all) => {
+    // Subscribe before dropping the previous watch so growing `userIds` (Load
+    // More) never drops `watches.size` to zero, wiping the shared cache and
+    // re-fetching every previously loaded row.
+    const previous = unsubRef.current;
+    unsubRef.current = watchProfilePresence(ids, (all) => {
       const mine = new Map<string, boolean>();
       for (const id of ids) if (all.has(id)) mine.set(id, all.get(id) === true);
       setAnswer(mine);
     });
+    previous?.();
   }, [key]);
+  useEffect(
+    () => () => {
+      unsubRef.current?.();
+      unsubRef.current = null;
+    },
+    []
+  );
   return answer;
 }
 

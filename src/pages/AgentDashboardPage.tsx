@@ -221,6 +221,8 @@ function AgentDashboardContent() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [clubId, setClubId] = useState<string | null>(null);
+  const clubIdRef = useRef<string | null>(null);
+  clubIdRef.current = clubId;
   const [processing, setProcessing] = useState(false);
   const [role, setRole] = useState('agent');
 
@@ -292,6 +294,7 @@ function AgentDashboardContent() {
   const requestQuietRefreshRef = useRef<() => void>(() => {});
   useVisibilityRefresh(() => requestQuietRefreshRef.current());
   const SWR_TTL_MS = 5 * 60 * 1000; // 5-minute cache TTL
+  const resolvedClubKeyRef = useRef<string | null>(null);
   const resolvedClubIdRef = useRef<string | null>(null);
   // Promo grant payment identity (launch audit 2026-10-09, S-04): minted once
   // per attempt, retained across a failure so a retry replays the same
@@ -313,9 +316,12 @@ function AgentDashboardContent() {
     return () => clearTimeout(t);
   }, [error]);
 
-  // Reset UUID cache when club changes
+  // Reset UUID cache only when club changes away from the target already resolved
   useEffect(() => {
-    resolvedClubIdRef.current = null;
+    if (clubId !== resolvedClubKeyRef.current) {
+      resolvedClubKeyRef.current = null;
+      resolvedClubIdRef.current = null;
+    }
   }, [clubId]);
 
   const dashLoadingRef = useRef(false);
@@ -346,19 +352,23 @@ function AgentDashboardContent() {
       const txWindow = Math.max(TX_PAGE, loadedTxCountRef.current);
       try {
         setError(null);
-        const targetClubId = cId || clubId;
+        const targetClubId = cId || clubIdRef.current;
         if (!targetClubId || !user?.id) {
           setError('No Club Selected.');
           setLoading(false);
           return;
         }
 
-        // Use cached UUID when available to avoid redundant async lookups
-        const uuid = resolvedClubIdRef.current || (await resolveClubUUID(targetClubId));
-        if (!resolvedClubIdRef.current) resolvedClubIdRef.current = uuid;
+        // Use cached UUID only when it belongs to this exact targetClubId
+        const uuid =
+          resolvedClubKeyRef.current === targetClubId && resolvedClubIdRef.current
+            ? resolvedClubIdRef.current
+            : await resolveClubUUID(targetClubId);
+        resolvedClubKeyRef.current = targetClubId;
+        resolvedClubIdRef.current = uuid;
 
         // Get current user's role
-        const { data: membership } = await retryFetch(
+        const { data: membership, error: membershipError } = await retryFetch(
           () =>
             supabase
               .from('club_members')
@@ -369,7 +379,26 @@ function AgentDashboardContent() {
               .then((r) => r),
           { maxRetries: 2, isMountedRef: mountedRef }
         );
-        if (mountedRef.current) setRole(membership?.role || 'agent');
+        if (membershipError) throw membershipError;
+        if (!membership) {
+          if (!isCurrent()) return;
+          cashoutRowsCurrent.current = null;
+          cashoutRowsVerifiedRef.current = false;
+          setCashoutsAvailable(false);
+          setPlayers([]);
+          setPendingCashouts([]);
+          setCommissions([]);
+          setRecentTx([]);
+          setAgents([]);
+          try {
+            sessionStorage.removeItem(`agent_dashboard_swr_${user.id}_${targetClubId}`);
+          } catch {
+            /* ignore storage access errors */
+          }
+          setError('You Do Not Have Access To This Club.');
+          return;
+        }
+        if (mountedRef.current) setRole(membership.role || 'agent');
 
         /*
           AN AGENT'S DOWNLINE IS club_members.agent_id, NOT invited_by.
@@ -389,7 +418,7 @@ function AgentDashboardContent() {
           kept as a fallback for the memberships that predate it, and a player
           who satisfies either is this agent's.
         */
-        const { data: downline } = await retryFetch(
+        const { data: downline, error: downlineError } = await retryFetch(
           () =>
             supabase
               .from('club_members')
@@ -400,18 +429,19 @@ function AgentDashboardContent() {
               .then((r) => r),
           { maxRetries: 2, isMountedRef: mountedRef }
         );
+        if (downlineError) throw downlineError;
 
         // Filter to downline for non-owners
         const myDownline = (downline || []).filter(
           (m: DownlineMember) =>
-            isClubStaff(membership?.role) || m.agent_id === user.id || m.referred_by === user.id
+            isClubStaff(membership.role) || m.agent_id === user.id || m.referred_by === user.id
         );
 
         // Get profiles for all relevant users
         const allUserIds = (downline || []).map((m: DownlineMember) => m.user_id).filter(Boolean);
         const profileMap: Record<string, AgentProfile> = {};
         if (allUserIds.length > 0) {
-          const { data: profiles } = await retryFetch(
+          const { data: profiles, error: profilesError } = await retryFetch(
             () =>
               supabase
                 .from('profiles')
@@ -420,6 +450,7 @@ function AgentDashboardContent() {
                 .then((r) => r),
             { maxRetries: 2, isMountedRef: mountedRef }
           );
+          if (profilesError) throw profilesError;
           // Who is online now (the presence door) and when each played here
           // last (this club's player_stats). Either may fail on its own; the
           // panel then shows nobody online / no hand played, never an error.
@@ -475,7 +506,7 @@ function AgentDashboardContent() {
         }
 
         // Get commission history
-        const { data: comms } = await retryFetch(
+        const { data: comms, error: commsError } = await retryFetch(
           () =>
             supabase
               // v_agent_commissions, not the table: since 20260908025653 round 2
@@ -493,9 +524,10 @@ function AgentDashboardContent() {
               .then((r) => r),
           { maxRetries: 2, isMountedRef: mountedRef }
         );
+        if (commsError) throw commsError;
 
         // Get recent transactions
-        const { data: txns } = await retryFetch(
+        const { data: txns, error: txnsError } = await retryFetch(
           () =>
             supabase
               .from('chip_transactions')
@@ -508,6 +540,7 @@ function AgentDashboardContent() {
               .then((r) => r),
           { maxRetries: 2, isMountedRef: mountedRef }
         );
+        if (txnsError) throw txnsError;
 
         const commissionRows = ((comms || []) as AgentCommission[]).slice(0, commissionWindow);
         const txRows = ((txns || []) as ChipTransaction[]).slice(0, txWindow);
@@ -571,7 +604,7 @@ function AgentDashboardContent() {
         }
       }
     },
-    [clubId, user?.id, isCurrent]
+    [user?.id, isCurrent]
   );
 
   // ── Initial Load ──────────────────────────────────────────
@@ -622,6 +655,7 @@ function AgentDashboardContent() {
       }
 
       if (targetClub && !cancelled) {
+        clubIdRef.current = targetClub;
         setClubId(targetClub);
         loadDashboard(targetClub);
       } else if (!cancelled) {
@@ -760,7 +794,12 @@ function AgentDashboardContent() {
     // Filtered: only this club's events (or ones that name no club) count.
     const forThisClub = (event?: { payload?: unknown }) => {
       const eventClub = (event?.payload as { clubId?: unknown } | undefined)?.clubId;
-      return typeof eventClub !== 'string' || !eventClub || eventClub === clubId;
+      return (
+        typeof eventClub !== 'string' ||
+        !eventClub ||
+        eventClub === clubId ||
+        (resolvedClubIdRef.current !== null && eventClub === resolvedClubIdRef.current)
+      );
     };
     const quietly = (event?: { payload?: unknown }) => {
       if (forThisClub(event)) requestQuietRefresh();

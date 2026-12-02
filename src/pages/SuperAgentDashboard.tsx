@@ -135,6 +135,7 @@ function SuperAgentDashboardForScope({ userId, clubId }: { userId: string; clubI
   /* A background re-read failed: the verified figures stay, and say so. */
   const [refreshFailed, setRefreshFailed] = useState(false);
   const verifiedRef = useRef(false);
+  const resolvedClubUuidRef = useRef<string | null>(null);
   const watchedMembersRef = useRef<ReadonlySet<string>>(new Set([userId]));
 
   const [transferPlayerId, setTransferPlayerId] = useState('');
@@ -202,6 +203,7 @@ function SuperAgentDashboardForScope({ userId, clubId }: { userId: string; clubI
       const setupRealtime = async () => {
         const resolvedId = await resolveClubUUID(clubId);
         if (!isMounted) return;
+        if (resolvedId) resolvedClubUuidRef.current = resolvedId;
 
         const channel = masterBus.getOrCreateChannel(channelKey);
         acquiredChannel = channel;
@@ -258,7 +260,12 @@ function SuperAgentDashboardForScope({ userId, clubId }: { userId: string; clubI
        reads at once while the page is in view (still one read at a time). */
     const sameClub = (event: { payload?: unknown }) => {
       const eventClub = (event?.payload as { clubId?: unknown } | undefined)?.clubId;
-      return typeof eventClub !== 'string' || !eventClub || eventClub === clubId;
+      return (
+        typeof eventClub !== 'string' ||
+        !eventClub ||
+        eventClub === clubId ||
+        (resolvedClubUuidRef.current !== null && eventClub === resolvedClubUuidRef.current)
+      );
     };
     const quietly = (event: { payload?: unknown }) => {
       if (sameClub(event)) requestQuietRefreshRef.current();
@@ -325,6 +332,7 @@ function SuperAgentDashboardForScope({ userId, clubId }: { userId: string; clubI
       const resolvedId = await resolveClubUUID(clubId);
       if (!current()) return;
       if (!resolvedId) throw new Error('The selected club could not be resolved.');
+      resolvedClubUuidRef.current = resolvedId;
       const [agents, club, membership] = await Promise.all([
         AgentService.getAgents(resolvedId),
         supabase.from('clubs').select('owner_id').eq('id', resolvedId).maybeSingle(),
