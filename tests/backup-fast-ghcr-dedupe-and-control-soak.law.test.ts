@@ -35,7 +35,15 @@
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
@@ -103,6 +111,7 @@ describe('Wave D Backup Engine optimization & selector lockstep', () => {
     (s) => typeof s.uses === 'string' && s.uses.startsWith('actions/checkout@')
   );
   const prestagedStep = certifySteps.find((s) => s.id === 'prestaged');
+  const prepullStep = certifySteps.find((s) => s.id === 'prepull');
   const certifyStep = certifySteps.find((s) => s.id === 'certify');
   const keepServingStep = keepServingSteps[0];
 
@@ -202,10 +211,12 @@ describe('Wave D Backup Engine optimization & selector lockstep', () => {
       expect(refreshSteps.indexOf(refreshCheckout)).toBeLessThan(refreshSteps.indexOf(dedupeStep));
       expect(refreshSteps.indexOf(dedupeStep)).toBeLessThan(refreshSteps.indexOf(turnStep));
       expect(dedupeStep.if).toBe(
-        "github.event_name == 'workflow_dispatch' && inputs.after_cycle != ''"
+        "github.event_name == 'workflow_dispatch' && inputs.after_cycle != '' && inputs.sha == '' && inputs.refresh != true && inputs.refresh != 'true'"
       );
+      expect(dedupeStep.env?.FREEZE_BASELINE).toBe('${{ needs.plan.outputs.freeze_baseline }}');
       expect(dedupeStep.run).toContain('[ ! -f scripts/release/backup-dedupe-check.py ]');
       expect(dedupeStep.run).toContain('python3 -B scripts/release/backup-dedupe-check.py');
+      expect(dedupeStep.run).toContain('--freeze-baseline "${FREEZE_BASELINE:-}"');
       expect(dedupeStep.run).toContain('--format env');
       expect(turnStep.if).toBe("steps.dedupe.outputs.deferred != '1'");
       expect(workflow.jobs.refresh.outputs.deferred).toContain(
@@ -231,21 +242,39 @@ describe('Wave D Backup Engine optimization & selector lockstep', () => {
       expect(absentRes.status, absentRes.stderr).toBe(0);
       expect(absentRes.output.trim()).toBe('');
 
-      // Active push duplicate: deferred=1
+      // Active push duplicate: deferred=1 (also forwards --freeze-baseline)
       const dupWork = makeTemp('backup-dedupe-hit-');
       const dupHelper = join(dupWork, 'scripts/release/backup-dedupe-check.py');
       mkdirSync(dirname(dupHelper), { recursive: true });
       writeFileSync(
         dupHelper,
-        'print("duplicate=true")\nprint("active_run_id=888777666")\nprint("reason=active_push_same_sha")\n',
+        [
+          'import sys',
+          'assert "--freeze-baseline" in sys.argv, f"missing --freeze-baseline: {sys.argv}"',
+          'fb = sys.argv[sys.argv.index("--freeze-baseline") + 1]',
+          'if fb == "1":',
+          '    print("duplicate=false")',
+          '    print("active_run_id=")',
+          '    print("reason=freeze_baseline_protected")',
+          'else:',
+          '    print("duplicate=true")',
+          '    print("active_run_id=888777666")',
+          '    print("reason=active_push_same_sha")',
+          '',
+        ].join('\n'),
         'utf8'
       );
-      const dupRes = runBash(dedupeStep.run, baseEnv, dupWork);
+      const dupRes = runBash(dedupeStep.run, { ...baseEnv, FREEZE_BASELINE: '' }, dupWork);
       expect(dupRes.status, dupRes.stderr).toBe(0);
       expect(dupRes.output.trim()).toBe('deferred=1');
       expect(dupRes.stdout).toContain('DEFERRED:');
       expect(dupRes.stdout).toContain('888777666');
       expect(dupRes.summary).toContain('888777666');
+
+      // Freeze baseline is protected when FREEZE_BASELINE=1 is forwarded
+      const fbRes = runBash(dedupeStep.run, { ...baseEnv, FREEZE_BASELINE: '1' }, dupWork);
+      expect(fbRes.status, fbRes.stderr).toBe(0);
+      expect(fbRes.output.trim()).toBe('');
 
       // Non-duplicate or helper error: fail-open (no deferred=1)
       for (const [label, body] of [
@@ -288,12 +317,15 @@ describe('Wave D Backup Engine optimization & selector lockstep', () => {
       expect(certifyStep.run).toContain('SOAK_SECONDS=900');
       expect(certifyStep.run).toContain('[ -f scripts/release/soak-duration-for-commit.py ]');
       expect(certifyStep.run).toContain('python3 -B scripts/release/soak-duration-for-commit.py');
-      expect(certifyStep.run).toContain('300|900) SOAK_SECONDS="$soak_cand" ;;');
-      expect(certifyStep.run).toContain('*) SOAK_SECONDS=900 ;;');
+      expect(certifyStep.run).toContain('--format env');
+      expect(certifyStep.run).toContain('300|900)');
+      expect(certifyStep.run).toContain('SOAK_SECONDS="$soak_cand"');
+      expect(certifyStep.run).toContain('SOAK_SECONDS=900');
+      expect(certifyStep.run).toContain('reason=${SOAK_REASON}');
       expect(certifyStep.run).toContain('standby-engine certify $SHA \\"${SOAK_SECONDS:-900}\\"');
     });
 
-    it('strictly validates soak-duration-for-commit.py output (300|900 only, fail-closed to 900)', () => {
+    it('strictly validates soak-duration-for-commit.py --format env output (300|900 only, fail-closed to 900) and logs reason=', () => {
       const start = certifyStep.run.indexOf('LIVE_SERVING="$fb_serving"');
       const end = certifyStep.run.indexOf(': > certificate.out');
       expect(start).toBeGreaterThan(0);
@@ -302,17 +334,53 @@ describe('Wave D Backup Engine optimization & selector lockstep', () => {
       const sha = 'd'.repeat(40);
       const serving = 'e'.repeat(40);
 
-      const cases: Array<[string, string | null, string, string]> = [
-        ['absent helper (pre-PR #3)', null, serving, '900'],
-        ['control-only 300s', 'print("300")\n', serving, '300'],
-        ['runtime-changed 900s', 'print("900")\n', serving, '900'],
-        ['invalid 60s fails closed', 'print("60")\n', serving, '900'],
-        ['injection attempt fails closed', 'print("300;id")\n', serving, '900'],
-        ['helper crash fails closed', 'import sys; sys.exit(1)\n', serving, '900'],
-        ['invalid LIVE_SERVING fails closed', 'print("300")\n', 'not-a-sha', '900'],
+      const cases: Array<[string, string | null, string, string, string]> = [
+        ['absent helper (pre-PR #3)', null, serving, '900', 'reason=default'],
+        [
+          'control-only 300s',
+          'print("soak_seconds=300\\nreason=zero_server_runtime_diff")\n',
+          serving,
+          '300',
+          'reason=zero_server_runtime_diff',
+        ],
+        [
+          'runtime-changed 900s',
+          'print("soak_seconds=900\\nreason=server_runtime_changed")\n',
+          serving,
+          '900',
+          'reason=server_runtime_changed',
+        ],
+        [
+          'invalid 60s fails closed',
+          'print("soak_seconds=60\\nreason=bogus")\n',
+          serving,
+          '900',
+          'reason=fail_closed_invalid_output',
+        ],
+        [
+          'injection attempt fails closed',
+          'print("soak_seconds=300;id\\nreason=evil")\n',
+          serving,
+          '900',
+          'reason=fail_closed_invalid_output',
+        ],
+        [
+          'helper crash fails closed',
+          'import sys; sys.exit(1)\n',
+          serving,
+          '900',
+          'reason=fail_closed_invalid_output',
+        ],
+        [
+          'invalid LIVE_SERVING fails closed',
+          'print("soak_seconds=300\\nreason=zero_server_runtime_diff")\n',
+          'not-a-sha',
+          '900',
+          'reason=default',
+        ],
       ];
 
-      for (const [label, stub, liveServing, expected] of cases) {
+      for (const [label, stub, liveServing, expected, expectedReason] of cases) {
         const work = makeTemp('backup-soak-size-');
         if (stub !== null) {
           const p = join(work, 'scripts/release/soak-duration-for-commit.py');
@@ -322,6 +390,7 @@ describe('Wave D Backup Engine optimization & selector lockstep', () => {
         const res = runBash(snippet, { SHA: sha, fb_serving: liveServing }, work);
         expect(res.status, `${label}: ${res.stderr}`).toBe(0);
         expect(res.stdout, label).toContain(`SELECTED=${expected}`);
+        expect(res.stdout, label).toContain(expectedReason);
       }
     });
 
@@ -506,6 +575,379 @@ print(json.dumps(mod.soak_is_sufficient(cert) if serving is None else mod.soak_i
       }
       expect(violations).toEqual([]);
       expect(dueStep.run.length).toBeLessThanOrEqual(CROWDED);
+    });
+  });
+
+  describe('6. Least-privilege GHCR packages: read + separate stdin-only prepull step', () => {
+    it('grants packages: read ONLY on certify (not top-level or plan) and wires a bounded fail-open prepull step before certify', () => {
+      expect(workflow.permissions).toEqual({
+        contents: 'read',
+        statuses: 'write',
+        actions: 'read',
+      });
+      expect(workflow.jobs.plan.permissions?.packages).toBeUndefined();
+      expect(workflow.jobs.refresh.permissions?.packages).toBeUndefined();
+      expect(workflow.jobs.certify.permissions).toEqual({
+        contents: 'read',
+        statuses: 'write',
+        actions: 'read',
+        packages: 'read',
+      });
+
+      expect(prepullStep, 'certify job must define id: prepull step').toBeDefined();
+      expect(prepullStep.name).toBe('Pre-pull immutable candidate image from GHCR on Backup host');
+      expect(certifySteps.indexOf(prestagedStep)).toBeLessThan(certifySteps.indexOf(prepullStep));
+      expect(certifySteps.indexOf(prepullStep)).toBeLessThan(certifySteps.indexOf(certifyStep));
+      expect(prepullStep.if).toBe(
+        "needs.refresh.result == 'success' && steps.prestaged.outputs.ref != ''"
+      );
+      expect(prepullStep['continue-on-error']).toBe(true);
+      expect(prepullStep['timeout-minutes']).toBeLessThanOrEqual(5);
+      expect(prepullStep.env?.GH_TOKEN).toBe('${{ github.token }}');
+      expect(prepullStep.env?.PRESTAGED_IMAGE_REF).toBe('${{ steps.prestaged.outputs.ref }}');
+
+      // Atomic standby-engine sync + pull-prestaged capability check + stdin-only token streaming
+      expect(prepullStep.run).toContain('/usr/local/sbin/standby-engine.tmp');
+      expect(prepullStep.run).toContain('chmod +x /usr/local/sbin/standby-engine.tmp');
+      expect(prepullStep.run).toContain(
+        'mv -f /usr/local/sbin/standby-engine.tmp /usr/local/sbin/standby-engine'
+      );
+      expect(prepullStep.run).toContain("grep -q 'pull-prestaged)' /usr/local/sbin/standby-engine");
+      expect(prepullStep.run).toContain('printf \'%s\\n\' "$GH_TOKEN" | ssh');
+      expect(prepullStep.run).toContain(
+        "standby-engine pull-prestaged '$SHA' '$PRESTAGED_IMAGE_REF'"
+      );
+      expect(prepullStep.run).not.toMatch(/pull-prestaged[^\n]*GH_TOKEN/);
+      expect(prepullStep.run).not.toMatch(/echo[^\n]*GH_TOKEN/);
+    });
+
+    it('streams GH_TOKEN strictly via stdin (never argv or logs) and fails open on SSH errors', () => {
+      const work = makeTemp('backup-prepull-');
+      const bin = join(work, 'bin');
+      const fakeHome = join(work, 'home');
+      mkdirSync(bin, { recursive: true });
+      mkdirSync(fakeHome, { recursive: true });
+
+      const argvFile = join(work, 'ssh-argv.txt');
+      const stdinFile = join(work, 'ssh-stdin.txt');
+      const sshStub = join(bin, 'ssh');
+      writeFileSync(
+        sshStub,
+        `#!/usr/bin/env bash
+printf '%s\n' "$@" > ${JSON.stringify(argvFile)}
+cat > ${JSON.stringify(stdinFile)}
+exit "\${STUB_SSH_RC:-0}"
+`,
+        'utf8'
+      );
+      chmodSync(sshStub, 0o755);
+
+      const sha = 'a'.repeat(40);
+      const controlSha = 'b'.repeat(40);
+      const ref = `ghcr.io/smarter-software-piq/club-arena-engine@sha256:${'3'.repeat(64)}`;
+      const secretToken = 'ghs_superSecretTokenNeverInArgv12345';
+
+      const okRes = runBash(
+        prepullStep.run,
+        {
+          HOME: fakeHome,
+          PATH: `${bin}:${process.env.PATH || ''}`,
+          SSH_KEY: 'dummy-private-key',
+          STANDBY_HOST: '5.161.236.0',
+          STANDBY_HOST_KEY: '5.161.236.0 ssh-ed25519 AAAA',
+          GH_TOKEN: secretToken,
+          SHA: sha,
+          CONTROL_SHA: controlSha,
+          PRESTAGED_IMAGE_REF: ref,
+        },
+        work
+      );
+      expect(okRes.status, okRes.stderr).toBe(0);
+      const capturedArgv = readFileSync(argvFile, 'utf8');
+      const capturedStdin = readFileSync(stdinFile, 'utf8');
+      expect(capturedStdin.trim()).toBe(secretToken);
+      expect(capturedArgv).not.toContain(secretToken);
+      expect(okRes.stdout).not.toContain(secretToken);
+      expect(okRes.stderr).not.toContain(secretToken);
+      expect(capturedArgv).toContain(`standby-engine pull-prestaged '${sha}' '${ref}'`);
+
+      // SSH failure fails open cleanly (exit 0) and still never prints GH_TOKEN
+      const failRes = runBash(
+        prepullStep.run,
+        {
+          HOME: fakeHome,
+          PATH: `${bin}:${process.env.PATH || ''}`,
+          STUB_SSH_RC: '1',
+          SSH_KEY: 'dummy-private-key',
+          STANDBY_HOST: '5.161.236.0',
+          STANDBY_HOST_KEY: '5.161.236.0 ssh-ed25519 AAAA',
+          GH_TOKEN: secretToken,
+          SHA: sha,
+          CONTROL_SHA: controlSha,
+          PRESTAGED_IMAGE_REF: ref,
+        },
+        work
+      );
+      expect(failRes.status, failRes.stderr).toBe(0);
+      expect(failRes.stdout).not.toContain(secretToken);
+      expect(failRes.stderr).not.toContain(secretToken);
+    });
+  });
+
+  describe('7. Selector serving-drift deferral for 300s certs (never crashes to outcome=blocked)', () => {
+    it('defers newer commit C holding a 300s cert against S1 after rollback to S0 and selects older commit B holding a 900s cert against S0', () => {
+      const repo = makeTemp('selector-drift-repo-');
+      const env = cleanEnv();
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: repo, env, encoding: 'utf8' }).trim();
+
+      git('init', '-q', '-b', 'main');
+      git('config', 'user.email', 'law-test@smarter.poker');
+      git('config', 'user.name', 'Law Test');
+      git('config', 'commit.gpgsign', 'false');
+
+      const commitFile = (relPath: string, content: string, msg: string) => {
+        const full = join(repo, relPath);
+        mkdirSync(dirname(full), { recursive: true });
+        writeFileSync(full, content, 'utf8');
+        git('add', relPath);
+        git('commit', '-q', '-m', msg);
+        return git('rev-parse', 'HEAD');
+      };
+
+      const s0 = commitFile('server/src/index.ts', 'export const v = 0;\n', 'S0 serving');
+      const b = commitFile('server/src/engine.ts', 'export const b = 1;\n', 'B runtime change');
+      const s1 = commitFile('server/src/other.ts', 'export const s1 = 1;\n', 'S1 later runtime');
+      const c = commitFile('docs/note.md', 'control-only note\n', 'C control-only on S1');
+
+      const pyCode = `
+import importlib.util, io, json, subprocess, sys, types, zipfile
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location('select_daily_engine', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+s0, b, s1, c = sys.argv[2:6]
+stamp = '2026-12-01T08:00:00Z'
+limit = mod.cutoff('2026-12-01')
+
+def make_zip(sha, soak, rehearsed_serving):
+    db = {'restoreValidated': True, 'restoreErrors': 0, 'restoredAt': stamp,
+          'dumpSha256': 'f' * 64, 'ownersSha256': 'e' * 64}
+    cert = {
+        'sha': sha, 'verdict': 'pass', 'reasons': [], 'fatalLogLines': 0,
+        'soakSeconds': soak, 'memoryGrowthCheck': {'status': 'pass'},
+        'rehearsedServingSha': rehearsed_serving,
+        'playerReconnectedBothDirections': True,
+        'rollbackAdoptionSeconds': 20, 'forwardAdoptionSeconds': 10,
+        'certifiedAt': stamp, 'database': db, 'seed': {'tablesFailed': 0, 'seededAt': stamp},
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as zf:
+        zf.writestr('certificate.json', json.dumps(cert))
+        zf.writestr('compatibility.json', json.dumps({'controlSha': c, 'targetSha': sha}))
+    return buf.getvalue()
+
+zips = {
+    '101': make_zip(c, 300, s1),
+    '102': make_zip(b, 900, s0),
+}
+
+def fake_api(path):
+    if path.endswith('/actions/runs/501'):
+        return {'path': '.github/workflows/backup-engine.yml', 'head_branch': 'main',
+                'head_sha': c, 'conclusion': 'success', 'id': 501, 'run_attempt': 1, 'updated_at': stamp}
+    if path.endswith('/actions/runs/501/artifacts?per_page=100'):
+        return {'artifacts': [{'id': 101, 'name': f'backup-certificate-{c}-1', 'expired': False, 'size_in_bytes': 1024}]}
+    if path.endswith('/actions/runs/502'):
+        return {'path': '.github/workflows/backup-engine.yml', 'head_branch': 'main',
+                'head_sha': c, 'conclusion': 'success', 'id': 502, 'run_attempt': 1, 'updated_at': stamp}
+    if path.endswith('/actions/runs/502/artifacts?per_page=100'):
+        return {'artifacts': [{'id': 102, 'name': f'backup-certificate-{b}-1', 'expired': False, 'size_in_bytes': 1024}]}
+    raise AssertionError(f'unexpected api: {path}')
+
+orig_command = mod.command
+def fake_command(*args):
+    if args[:2] == ('gh', 'api') and '/actions/artifacts/' in args[2]:
+        art_id = args[2].split('/actions/artifacts/')[1].split('/')[0]
+        return zips[art_id]
+    return orig_command(*args)
+
+def fake_statuses(repo, shas):
+    for sha in shas:
+        if sha == c:
+            yield sha, {'state': 'SUCCESS', 'createdAt': stamp, 'targetUrl': f'https://github.com/{repo}/actions/runs/501'}
+        elif sha == b:
+            yield sha, {'state': 'SUCCESS', 'createdAt': stamp, 'targetUrl': f'https://github.com/{repo}/actions/runs/502'}
+        else:
+            yield sha, None
+
+orig_run = subprocess.run
+def fake_run(cmd, *a, **kw):
+    if any('read-engine-prequalification.py' in str(x) for x in cmd):
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({'targetSha': b, 'controlSha': c}).encode(), b'')
+    if any('engine-release-activation-floor.py' in str(x) for x in cmd):
+        return subprocess.CompletedProcess(cmd, 0, b'{}', b'')
+    return orig_run(cmd, *a, **kw)
+
+args = types.SimpleNamespace(repo='Smarter-Software-PIQ/Smarter-Poker-Club-Arena', control=c, serving=s0)
+report = {'schema': 1, 'outcome': 'keep-serving', 'targetSha': None, 'deferredCandidates': [],
+          'refusedCandidates': [], 'uncertifiedCommits': 0, 'servingSha': s0, 'controlSha': c, 'cutoffEpoch': limit}
+
+with (patch.object(mod, 'api', side_effect=fake_api),
+      patch.object(mod, 'command', side_effect=fake_command),
+      patch.object(mod, 'statuses', side_effect=fake_statuses),
+      patch.object(mod, 'current_schema', return_value=(True, '', {})),
+      patch.object(mod.subprocess, 'run', side_effect=fake_run)):
+    mod.select(args, report)
+
+print(json.dumps({
+    'outcome': report['outcome'],
+    'targetSha': report['targetSha'],
+    'deferredCandidates': report['deferredCandidates'],
+}))
+`;
+
+      const res = spawnSync('python3', ['-B', '-c', pyCode, SELECTOR_PATH, s0, b, s1, c], {
+        cwd: repo,
+        env,
+        encoding: 'utf8',
+      });
+      expect(res.status, res.stderr).toBe(0);
+      const out = JSON.parse(res.stdout);
+      expect(out.outcome).toBe('selected');
+      expect(out.targetSha).toBe(b);
+      expect(out.deferredCandidates).toEqual([
+        {
+          sha: c,
+          reason: 'control-only 300s soak not reusable against current serving release',
+        },
+      ]);
+    });
+  });
+
+  describe('8. Rename and quoted-path fail-closed diff detection (--no-renames -z)', () => {
+    it('rejects 300s soak when a runtime file is renamed outside server/src or has non-ASCII/quoted path', () => {
+      const repo = makeTemp('selector-rename-repo-');
+      const env = cleanEnv();
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: repo, env, encoding: 'utf8' }).trim();
+
+      git('init', '-q', '-b', 'main');
+      git('config', 'user.email', 'law-test@smarter.poker');
+      git('config', 'user.name', 'Law Test');
+      git('config', 'commit.gpgsign', 'false');
+      git('config', 'diff.renames', 'true');
+      git('config', 'core.quotePath', 'true');
+
+      const xPath = join(repo, 'server/src/x.ts');
+      mkdirSync(dirname(xPath), { recursive: true });
+      writeFileSync(
+        xPath,
+        'export const importantRuntimeLogic = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];\n',
+        'utf8'
+      );
+      git('add', 'server/src/x.ts');
+      git('commit', '-q', '-m', 'base serving with server/src/x.ts');
+      const serving = git('rev-parse', 'HEAD');
+
+      // Pure rename out of server/src/ -> docs/x.ts (under diff.renames=true, default git diff --name-only prints ONLY docs/x.ts!)
+      mkdirSync(join(repo, 'docs'), { recursive: true });
+      git('mv', 'server/src/x.ts', 'docs/x.ts');
+      git('commit', '-q', '-m', 'rename server/src/x.ts -> docs/x.ts');
+      const renamedHead = git('rev-parse', 'HEAD');
+
+      // Non-ASCII quoted path under core.quotePath=true
+      git('checkout', '-q', serving);
+      const quotedPath = join(repo, 'server/src/café.ts');
+      writeFileSync(quotedPath, 'export const cafe = true;\n', 'utf8');
+      git('add', 'server/src/café.ts');
+      git('commit', '-q', '-m', 'add non-ascii runtime file');
+      const quotedHead = git('rev-parse', 'HEAD');
+
+      const pyCode = `
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location('select_daily_engine', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+serving, renamed_head, quoted_head = sys.argv[2:5]
+results = {}
+for label, head in [('rename', renamed_head), ('quoted', quoted_head)]:
+    cert = {
+        'sha': head,
+        'soakSeconds': 300,
+        'rehearsedServingSha': serving,
+        'memoryGrowthCheck': {'status': 'pass'},
+    }
+    results[label] = {
+        'zeroDiff': mod._zero_server_runtime_diff(serving, head),
+        'soak300': mod.soak_is_sufficient(cert, serving=serving),
+    }
+print(json.dumps(results))
+`;
+      const res = spawnSync(
+        'python3',
+        ['-B', '-c', pyCode, SELECTOR_PATH, serving, renamedHead, quotedHead],
+        { cwd: repo, env, encoding: 'utf8' }
+      );
+      expect(res.status, res.stderr).toBe(0);
+      const parsed = JSON.parse(res.stdout);
+      expect(parsed.rename.zeroDiff).toBe(false);
+      expect(parsed.rename.soak300).toBe(false);
+      expect(parsed.quoted.zeroDiff).toBe(false);
+      expect(parsed.quoted.soak300).toBe(false);
+    });
+  });
+
+  describe('9. server/Dockerfile COPY lockstep with runtime path matchers', () => {
+    it('matches every non---from= COPY source in server/Dockerfile in both soak-duration-for-commit.py and select-daily-engine.py', () => {
+      const dockerfile = readFileSync(join(ROOT, 'server/Dockerfile'), 'utf8');
+      const copySources: string[] = [];
+      for (const rawLine of dockerfile.split('\n')) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#')) continue;
+        if (!/^COPY\s+/i.test(line)) continue;
+        const tokens = line
+          .replace(/^COPY\s+/i, '')
+          .split(/\s+/)
+          .filter(Boolean);
+        if (tokens.some((t) => t.startsWith('--from='))) continue;
+        const positional = tokens.filter((t) => !t.startsWith('--'));
+        // All positional args except the final destination are COPY sources
+        for (const src of positional.slice(0, -1)) {
+          const normalized = 'server/' + src.replace(/^\.\//, '');
+          copySources.push(normalized);
+        }
+      }
+      expect(copySources.length).toBeGreaterThanOrEqual(10);
+
+      const soakScript = join(ROOT, 'scripts/release/soak-duration-for-commit.py');
+      const pyCode = `
+import importlib.util, json, sys
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+soak_mod = load('soak_duration', sys.argv[1])
+sel_mod = load('select_daily_engine', sys.argv[2])
+sources = json.loads(sys.argv[3])
+unmatched_soak = [s for s in sources if not soak_mod.is_runtime_build_or_migration_path(s)]
+unmatched_sel = [s for s in sources if not sel_mod._is_runtime_build_or_migration_path(s)]
+print(json.dumps({'unmatched_soak': unmatched_soak, 'unmatched_sel': unmatched_sel, 'count': len(sources)}))
+`;
+      const res = spawnSync(
+        'python3',
+        ['-B', '-c', pyCode, soakScript, SELECTOR_PATH, JSON.stringify(copySources)],
+        { cwd: ROOT, env: cleanEnv(), encoding: 'utf8' }
+      );
+      expect(res.status, res.stderr).toBe(0);
+      const out = JSON.parse(res.stdout);
+      expect(out.count).toBe(copySources.length);
+      expect(out.unmatched_soak).toEqual([]);
+      expect(out.unmatched_sel).toEqual([]);
     });
   });
 });

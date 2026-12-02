@@ -145,17 +145,28 @@ describe('Backup Engine GHCR pre-staged digest, CoW snapshot flag, and read-only
       expect(res.output.trim()).toBe(`ref=${expectedRef}`);
     });
 
-    it('derives the immutable GHCR digest ref from exact-SHA imageId when explicit ref key is absent', () => {
+    it('derives the immutable GHCR digest ref from exact-SHA imageDigest/ghcrImageDigest and refuses local imageId', () => {
       const sha = 'b'.repeat(40);
       const digest = 'sha256:' + '2'.repeat(64);
       const expectedRef = `ghcr.io/smarter-software-piq/club-arena-engine@${digest}`;
-      const res = runPrestagedWithStub(
+      for (const key of ['ghcrImageDigest', 'imageDigest']) {
+        const res = runPrestagedWithStub(
+          `import json; print(json.dumps({"schema": 1, "targetSha": "${sha}", "${key}": "${digest}"}))\n`,
+          sha,
+          sha
+        );
+        expect(res.status, `${key}: ${res.stderr}`).toBe(0);
+        expect(res.output.trim(), key).toBe(`ref=${expectedRef}`);
+      }
+
+      // Local Docker config imageId is NOT a GHCR manifest digest and must NEVER synthesize a GHCR ref.
+      const imageIdOnly = runPrestagedWithStub(
         `import json; print(json.dumps({"schema": 1, "targetSha": "${sha}", "imageId": "${digest}"}))\n`,
         sha,
         sha
       );
-      expect(res.status, res.stderr).toBe(0);
-      expect(res.output.trim()).toBe(`ref=${expectedRef}`);
+      expect(imageIdOnly.status, imageIdOnly.stderr).toBe(0);
+      expect(imageIdOnly.output.trim()).toBe('ref=');
     });
 
     it('fails open to empty string when prequalification is pending, unreadable, mismatched SHA, or malformed ref', () => {

@@ -791,12 +791,13 @@ jobs:
             supabase/migrations
       - name: Dedupe keep-serving dispatch against active push run
         id: dedupe
-        if: github.event_name == 'workflow_dispatch' && inputs.after_cycle != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.after_cycle != '' && inputs.sha == '' && inputs.refresh != true && inputs.refresh != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.plan.outputs.sha }}
           EVENT: ${{ github.event_name }}
           AFTER_CYCLE: ${{ inputs.after_cycle }}
+          FREEZE_BASELINE: ${{ needs.plan.outputs.freeze_baseline }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -805,7 +806,8 @@ jobs:
           fi
           verdict=$(python3 -B scripts/release/backup-dedupe-check.py \
             --repo "$GITHUB_REPOSITORY" --sha "$SHA" --event "$EVENT" \
-            --after-cycle "$AFTER_CYCLE" --current-run-id "$RUN_ID" --format env 2>/dev/null) || verdict=''
+            --after-cycle "$AFTER_CYCLE" --freeze-baseline "${FREEZE_BASELINE:-}" \
+            --current-run-id "$RUN_ID" --format env 2>/dev/null) || verdict=''
           dup=$(printf '%s\n' "$verdict" | sed -n 's/^duplicate=//p' | head -1)
           active_run=$(printf '%s\n' "$verdict" | sed -n 's/^active_run_id=//p' | head -1)
           if [ "$dup" = true ]; then
@@ -1625,6 +1627,11 @@ jobs:
     # Publish a failure for this exact SHA if refresh failed, including when a
     # previous attempt left a success status. Never certify a partial copy.
     if: always() && needs.plan.outputs.sha != '' && needs.refresh.outputs.deferred != '1' && (!((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) || (github.event_name == 'repository_dispatch' && github.event.action == 'run-post-deploy-e2e') || (github.event_name == 'workflow_dispatch' && inputs.after_cycle != '')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
+    permissions:
+      contents: read
+      statuses: write
+      actions: read
+      packages: read
     runs-on: ubuntu-latest
     environment: ci-main
     outputs:
@@ -1753,7 +1760,7 @@ jobs:
                   ref = val
                   break
           if not ref:
-              for key in ("ghcrImageDigest", "imageDigest", "imageId"):
+              for key in ("ghcrImageDigest", "imageDigest"):
                   val = data.get(key)
                   if isinstance(val, str) and DIGEST_RE.fullmatch(val):
                       cand = f"ghcr.io/{owner}/club-arena-engine@{val}"
@@ -1774,6 +1781,29 @@ jobs:
           else
             echo "No pre-staged GHCR image ref available for $SHA; standby-engine will use local BuildKit build."
           fi
+      - name: Pre-pull immutable candidate image from GHCR on Backup host
+        id: prepull
+        if: needs.refresh.result == 'success' && steps.prestaged.outputs.ref != ''
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          SSH_KEY: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.refresh.outputs.sha || needs.plan.outputs.sha }}
+          PRESTAGED_IMAGE_REF: ${{ steps.prestaged.outputs.ref }}
+        run: |
+          set -uo pipefail
+          [[ "${SHA:-}" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          [[ "${CONTROL_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          [[ "${PRESTAGED_IMAGE_REF:-}" =~ ^ghcr\.io/[a-zA-Z0-9._/-]+@sha256:[0-9a-f]{64}$ ]] || exit 0
+          [ -n "${GH_TOKEN:-}" ] || exit 0
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/standby
+          chmod 600 ~/.ssh/standby
+          printf '%s\n' "$STANDBY_HOST_KEY" > ~/.ssh/known_hosts
+          printf '%s\n' "$GH_TOKEN" | ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" \
+            "((git -C /opt/club-arena fetch -q origin </dev/null && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-engine.sh </dev/null > /usr/local/sbin/standby-engine.tmp && chmod +x /usr/local/sbin/standby-engine.tmp && mv -f /usr/local/sbin/standby-engine.tmp /usr/local/sbin/standby-engine) || { rm -f /usr/local/sbin/standby-engine.tmp; exit 1; }) && if grep -q 'pull-prestaged)' /usr/local/sbin/standby-engine </dev/null; then standby-engine pull-prestaged '$SHA' '$PRESTAGED_IMAGE_REF'; else echo 'standby-engine lacks pull-prestaged; certify will use local build fallback'; fi" \
+            || echo "Pre-pull from GHCR did not complete for $SHA; certify will fall back to local BuildKit build."
       - name: Build, boot, crash, soak and judge on the Backup Engine
         id: certify
         env:
@@ -1908,15 +1938,18 @@ jobs:
           [[ "${PRESTAGED_IMAGE_REF:-}" =~ ^ghcr\.io/[a-zA-Z0-9._/-]+@sha256:[0-9a-f]{64}$ ]] || PRESTAGED_IMAGE_REF=''
           LIVE_SERVING="$fb_serving"
           SOAK_SECONDS=900
+          SOAK_REASON=default
           if [ -f scripts/release/soak-duration-for-commit.py ] && [[ "$LIVE_SERVING" =~ ^[0-9a-f]{40}$ ]] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            soak_cand=$(python3 -B scripts/release/soak-duration-for-commit.py \
-              --repo . --base "$LIVE_SERVING" --head "$SHA" --format seconds 2>/dev/null) || soak_cand=''
+            soak_out=$(python3 -B scripts/release/soak-duration-for-commit.py \
+              --repo . --base "$LIVE_SERVING" --head "$SHA" --format env 2>/dev/null) || soak_out=''
+            soak_cand=$(printf '%s\n' "$soak_out" | sed -n 's/^soak_seconds=//p' | head -1)
+            soak_why=$(printf '%s\n' "$soak_out" | sed -n 's/^reason=//p' | head -1)
             case "$soak_cand" in
-              300|900) SOAK_SECONDS="$soak_cand" ;;
-              *) SOAK_SECONDS=900 ;;
+              300|900) SOAK_SECONDS="$soak_cand"; SOAK_REASON="${soak_why:-unknown}" ;;
+              *) SOAK_SECONDS=900; SOAK_REASON=fail_closed_invalid_output ;;
             esac
           fi
-          echo "Soak duration for $SHA (vs serving ${LIVE_SERVING:-unknown}): ${SOAK_SECONDS}s"
+          echo "Soak duration for $SHA (vs serving ${LIVE_SERVING:-unknown}): ${SOAK_SECONDS}s reason=${SOAK_REASON}"
           : > certificate.out
           ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 "root@$STANDBY_HOST" \
             "git -C /opt/club-arena fetch -q origin && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-engine.sh > /usr/local/sbin/standby-engine && chmod +x /usr/local/sbin/standby-engine && mkdir -p /usr/local/share/club-arena-standby && git -C /opt/club-arena show $CONTROL_SHA:server/standby/schema-evidence.py > /usr/local/share/club-arena-standby/schema-evidence.py && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-owners.sql > /usr/local/share/club-arena-standby/owners.sql && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-placeholders.sql > /usr/local/share/club-arena-standby/placeholders.sql && git -C /opt/club-arena show $CONTROL_SHA:server/standby/standby-trials.sh > /usr/local/share/club-arena-standby/standby-trials.sh && git -C /opt/club-arena show $CONTROL_SHA:server/standby/qualify-tournament-freeze-fixes.py > /usr/local/share/club-arena-standby/qualify-tournament-freeze-fixes.py && git -C /opt/club-arena show $CONTROL_SHA:server/standby/player-reconnect.mjs > /usr/local/share/club-arena-standby/player-reconnect.mjs && ((git -C /opt/club-arena show $CONTROL_SHA:scripts/release/check-host-posture.sh > /usr/local/share/club-arena-standby/check-host-posture.sh.tmp && chmod +x /usr/local/share/club-arena-standby/check-host-posture.sh.tmp && mv -f /usr/local/share/club-arena-standby/check-host-posture.sh.tmp /usr/local/share/club-arena-standby/check-host-posture.sh) || rm -f /usr/local/share/club-arena-standby/check-host-posture.sh.tmp) && BACKUP_FALLBACK_SHA='${BACKUP_FALLBACK_SHA:-}' PRESTAGED_IMAGE_REF='${PRESTAGED_IMAGE_REF:-}' BACKUP_COW_SNAPSHOT=1 standby-engine certify $SHA \"${SOAK_SECONDS:-900}\"" \

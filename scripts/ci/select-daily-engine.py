@@ -136,7 +136,7 @@ def backup(repo, sha, limit, status, refused=None, serving=None):
         raise ValueError('Backup retarget conflicts with protected producer provenance')
     db, seed = cert['database'], cert['seed']
     if (cert['sha'] != sha or cert['verdict'] != 'pass' or cert['reasons']
-            or cert['fatalLogLines'] != 0 or not soak_is_sufficient(cert, serving=serving)
+            or cert['fatalLogLines'] != 0 or not _soak_floor_is_valid(cert)
             or epoch(cert['certifiedAt']) > limit or compat['targetSha'] != sha
             or db['restoreValidated'] is not True
             or db['restoreErrors'] != 0 or seed['tablesFailed'] != 0
@@ -144,13 +144,17 @@ def backup(repo, sha, limit, status, refused=None, serving=None):
             or not re.fullmatch('[0-9a-f]{64}', db['dumpSha256'])
             or not re.fullmatch('[0-9a-f]{64}', db['ownersSha256'])):
         raise ValueError('successful Backup run conflicts with certificate contents')
-    return {'runId': run['id'], 'attempt': run['run_attempt'], 'artifactId': matches[0]['id'], 'producerSha': producer,
-            'rehearsedServingSha': cert.get('rehearsedServingSha'),
-            'playerReconnectedBothDirections': cert.get('playerReconnectedBothDirections'),
-            'rollbackAdoptionSeconds': cert.get('rollbackAdoptionSeconds'),
-            'forwardAdoptionSeconds': cert.get('forwardAdoptionSeconds'),
-            'certifiedAt': cert['certifiedAt'], 'database': db, 'seed': seed, 'compatibility': compat,
-            'schemaEvidence': schema_evidence}
+    result = {'runId': run['id'], 'attempt': run['run_attempt'], 'artifactId': matches[0]['id'], 'producerSha': producer,
+              'rehearsedServingSha': cert.get('rehearsedServingSha'),
+              'soakSeconds': cert['soakSeconds'],
+              'playerReconnectedBothDirections': cert.get('playerReconnectedBothDirections'),
+              'rollbackAdoptionSeconds': cert.get('rollbackAdoptionSeconds'),
+              'forwardAdoptionSeconds': cert.get('forwardAdoptionSeconds'),
+              'certifiedAt': cert['certifiedAt'], 'database': db, 'seed': seed, 'compatibility': compat,
+              'schemaEvidence': schema_evidence}
+    if 'memoryGrowthCheck' in cert:
+        result['memoryGrowthCheck'] = cert['memoryGrowthCheck']
+    return result
 
 
 SOAK_SECONDS = 900
@@ -158,8 +162,29 @@ CONTROL_ONLY_SOAK_SECONDS = 300
 UNJUDGED_SOAK_SECONDS = 1800
 
 
+def _soak_floor_is_valid(cert):
+    """Structural soak validity independent of current live serving release.
+
+    A certificate with 300 <= soakSeconds < 900 and a passing memoryGrowthCheck
+    is structurally valid; whether it is reusable against the current live
+    serving release is judged in select() (deferring on serving drift rather
+    than raising ValueError and blocking the entire cycle).
+    """
+    soak = cert['soakSeconds']
+    if type(soak) is not int:
+        return False
+    if 'memoryGrowthCheck' not in cert:
+        return soak >= UNJUDGED_SOAK_SECONDS
+    check = cert['memoryGrowthCheck']
+    if not (isinstance(check, dict) and check.get('status') == 'pass'):
+        return False
+    return soak >= CONTROL_ONLY_SOAK_SECONDS
+
+
 def _is_runtime_build_or_migration_path(path):
     """Fail-closed matcher aligned with scripts/release/soak-duration-for-commit.py."""
+    while path.startswith('./'):
+        path = path[2:]
     return (
         path.startswith('server/src/')
         or path.startswith('server/native/')
@@ -186,10 +211,15 @@ def _zero_server_runtime_diff(base, head):
     try:
         if git('merge-base', base, head) != base:
             return False
-        changed = git('diff', '--name-only', f'{base}..{head}').splitlines()
+        raw = command('git', '--no-replace-objects', 'diff', '--no-renames', '--name-only', '-z', f'{base}..{head}')
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
-    return not any(_is_runtime_build_or_migration_path(p.strip()) for p in changed if p.strip())
+    changed = [
+        entry.decode('utf-8', 'surrogateescape')
+        for entry in raw.split(b'\x00')
+        if entry
+    ]
+    return not any(_is_runtime_build_or_migration_path(p) for p in changed)
 
 
 def soak_is_sufficient(cert, serving=None):
@@ -361,6 +391,21 @@ def select(args, report):
                 elif not status:
                     report['uncertifiedCommits'] = report.get('uncertifiedCommits', 0) + 1
                 continue
+            soak_seconds = evidence.get('soakSeconds')
+            if type(soak_seconds) is int and soak_seconds < SOAK_SECONDS:
+                cert = {
+                    'sha': sha,
+                    'soakSeconds': soak_seconds,
+                    'rehearsedServingSha': evidence.get('rehearsedServingSha'),
+                }
+                if 'memoryGrowthCheck' in evidence:
+                    cert['memoryGrowthCheck'] = evidence['memoryGrowthCheck']
+                if not soak_is_sufficient(cert, serving=args.serving):
+                    report['deferredCandidates'].append({
+                        'sha': sha,
+                        'reason': 'control-only 300s soak not reusable against current serving release',
+                    })
+                    continue
             rollback = evidence.get('rollbackAdoptionSeconds')
             forward = evidence.get('forwardAdoptionSeconds')
             if (evidence.get('playerReconnectedBothDirections') is not True
