@@ -1,0 +1,4 @@
+{
+  "_owner": "BUG-F2097553 / CA-5275F332: proof helper for hand #61654815 stranded by non-participant integrity custody row on 37dc02e9.",
+  "functions": ["smarter_private.promo_integrity_nonparticipant_source_correction_proof"]
+}

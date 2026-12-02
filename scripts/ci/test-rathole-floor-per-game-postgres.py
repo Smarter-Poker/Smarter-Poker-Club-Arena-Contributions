@@ -18,6 +18,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = ROOT / 'supabase/migrations/20261118071741_rathole_floor_is_per_game_not_per_stakes.sql'
+RETURN_EXIT_MIGRATION = ROOT / 'supabase/migrations/20261202003520_rejoin_floor_follows_returning_players_actual_exit_stack.sql'
 pg = Path(os.environ.get('PG_BIN', '/usr/lib/postgresql/17/bin'))
 cluster = Path(tempfile.mkdtemp(prefix='rathole-per-game-'))
 socket = cluster / 's'
@@ -47,6 +48,7 @@ CREATE TABLE public.tables(
   tournament_id uuid, cluster_id uuid, seat_game_scope text, min_buy_in numeric, max_buy_in numeric);
 CREATE TABLE public.cash_player_session(
   id uuid DEFAULT gen_random_uuid(), player_id uuid, scope_type text, scope_id uuid,
+  opened_at timestamptz DEFAULT clock_timestamp(), baseline numeric,
   closed_at timestamptz, closed_reason text, final_stack numeric,
   final_stack_captured_at timestamptz, financial_capture_status text, close_table_id uuid);
 CREATE TABLE public.cash_rejoin_constraints(
@@ -128,6 +130,72 @@ SELECT test_assert(NOT has_function_privilege('authenticated','public.fn_cash_se
 SELECT test_assert(NOT has_function_privilege('authenticated','public.fn_cash_game_scope_of_table(uuid)','EXECUTE'), 'scope helper is not browser-reachable');
 '''
 
+# Regression BUG-604B29E7 (@BANKAI, 2026-11-17): returning with full prior stack
+# and losing down (or busting) previously kept required_stack pinned at the old
+# pre-loss high-water mark and extended the 2-hour lockout.
+BANKAI = "'00000000-0000-0000-0000-000000000444'"
+MULTI = "'00000000-0000-0000-0000-000000000555'"
+VPIP_RET = "'00000000-0000-0000-0000-000000000666'"
+
+PRE_FIX_REPRO = f'''
+INSERT INTO cash_player_session(player_id,scope_type,scope_id,opened_at,baseline)
+VALUES ({BANKAI},'table',{CLASSIC_FEEDER},clock_timestamp()-interval '30 minutes',8.55);
+SELECT fn_cash_session_close({BANKAI},{CLASSIC_FEEDER},18.39,'voluntary');
+SELECT test_assert(fn_cash_rejoin_floor({BANKAI},{CLASSIC_MAIN}) = 18.39, 'initial exit sets 18.39 floor');
+INSERT INTO cash_player_session(player_id,scope_type,scope_id,opened_at,baseline)
+VALUES ({BANKAI},'table',{CLASSIC_MAIN},clock_timestamp()+interval '1 second',18.39);
+SELECT fn_cash_session_close({BANKAI},{CLASSIC_MAIN},7.88,'voluntary');
+SELECT test_assert(fn_cash_rejoin_floor({BANKAI},{CLASSIC_MAIN}) = 18.39, 'pre-fix reproduces stale 18.39 floor after losing to 7.88');
+'''
+
+POST_FIX_ASSERTIONS = f'''
+-- Reset Bankai and replay with 20261202003520 installed: returning with 18.39
+-- and losing to 7.88 updates the floor to 7.88, and busting clears it.
+DELETE FROM cash_rejoin_constraints WHERE player_id = {BANKAI};
+DELETE FROM cash_player_session WHERE player_id = {BANKAI};
+INSERT INTO cash_player_session(player_id,scope_type,scope_id,opened_at,baseline)
+VALUES ({BANKAI},'table',{CLASSIC_FEEDER},clock_timestamp()-interval '30 minutes',8.55);
+SELECT fn_cash_session_close({BANKAI},{CLASSIC_FEEDER},18.39,'voluntary');
+SELECT test_assert(fn_cash_rejoin_floor({BANKAI},{CLASSIC_MAIN}) = 18.39, 'post-fix initial exit sets 18.39 floor');
+INSERT INTO cash_player_session(player_id,scope_type,scope_id,opened_at,baseline)
+VALUES ({BANKAI},'table',{CLASSIC_MAIN},clock_timestamp()+interval '1 second',18.39);
+SELECT fn_cash_session_close({BANKAI},{CLASSIC_MAIN},7.88,'voluntary');
+SELECT test_assert(fn_cash_rejoin_floor({BANKAI},{CLASSIC_MAIN}) = 7.88, 'post-fix losing exit lowers floor to actual exit stack 7.88');
+INSERT INTO cash_player_session(player_id,scope_type,scope_id,opened_at,baseline)
+VALUES ({BANKAI},'table',{CLASSIC_FEEDER},clock_timestamp()+interval '2 seconds',7.88);
+SELECT fn_cash_session_close({BANKAI},{CLASSIC_FEEDER},0,'voluntary');
+SELECT test_assert(fn_cash_rejoin_floor({BANKAI},{CLASSIC_MAIN}) IS NULL, 'post-fix returning and busting clears the satisfied floor');
+
+-- Concurrent multi-table seat opened BEFORE the prior cashout still keeps GREATEST.
+INSERT INTO cash_player_session(player_id,scope_type,scope_id,opened_at,baseline)
+VALUES ({MULTI},'table',{CLASSIC_FEEDER},clock_timestamp()-interval '20 minutes',10.00),
+       ({MULTI},'table',{CLASSIC_MAIN},clock_timestamp()-interval '15 minutes',10.00);
+SELECT fn_cash_session_close({MULTI},{CLASSIC_FEEDER},25.00,'voluntary');
+SELECT fn_cash_session_close({MULTI},{CLASSIC_MAIN},5.00,'voluntary');
+SELECT test_assert(fn_cash_rejoin_floor({MULTI},{CLASSIC_FEEDER}) = 25.00, 'concurrent second seat cannot erase larger seat floor');
+
+-- Returning with full stack and getting VPIP-evicted at 0 preserves the VPIP bar.
+INSERT INTO cash_player_session(player_id,scope_type,scope_id,opened_at,baseline)
+VALUES ({VPIP_RET},'table',{CLASSIC_FEEDER},clock_timestamp()-interval '20 minutes',10.00);
+SELECT fn_cash_session_close({VPIP_RET},{CLASSIC_FEEDER},15.00,'voluntary');
+INSERT INTO cash_player_session(player_id,scope_type,scope_id,opened_at,baseline)
+VALUES ({VPIP_RET},'table',{CLASSIC_MAIN},clock_timestamp()+interval '1 second',15.00);
+SELECT fn_cash_session_close({VPIP_RET},{CLASSIC_MAIN},0,'vpip_evicted');
+DO $$ BEGIN
+  BEGIN
+    PERFORM fn_cash_rejoin_floor({VPIP_RET},{CLASSIC_FEEDER});
+    RAISE EXCEPTION 'assert: VPIP bar must remain active after bust eviction';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM NOT LIKE 'VPIP_BARRED:%' THEN RAISE; END IF;
+  END;
+END $$;
+
+-- Re-verify existing no-session callers still work without unassigned-record error.
+SELECT fn_cash_session_close({WOOWOO},{CLASSIC_MAIN},100,'voluntary');
+SELECT test_assert(fn_cash_rejoin_floor({WOOWOO},{CLASSIC_MAIN}) = 3762.18, 'no-session close retains GREATEST without record error');
+SELECT test_assert(NOT has_function_privilege('authenticated','public.fn_cash_session_close(uuid,uuid,numeric,text)','EXECUTE'), 'browsers still cannot write floors');
+'''
+
 try:
     shared = Path(run([pg / 'pg_config', '--sharedir']).strip())
     run([pg / 'initdb', '-L', shared, '-D', cluster / 'data', '-U', 'postgres', '-A', 'trust', '--no-locale', '-E', 'UTF8'])
@@ -136,6 +204,9 @@ try:
     query(FIXTURE)
     query(MIGRATION.read_text())
     query(ASSERTIONS)
-    print('rathole floor per game: every assertion held on native PostgreSQL')
+    query(PRE_FIX_REPRO)
+    query(RETURN_EXIT_MIGRATION.read_text())
+    query(POST_FIX_ASSERTIONS)
+    print('rathole floor per game + returning exit stack: every assertion held on native PostgreSQL')
 finally:
     subprocess.run([str(pg / 'pg_ctl'), '-D', str(cluster / 'data'), '-m', 'immediate', 'stop'], capture_output=True)

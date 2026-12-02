@@ -185,10 +185,67 @@ DO $$DECLARE r jsonb;BEGIN
 END$$;SET CONSTRAINTS ALL IMMEDIATE;ROLLBACK;"""
  e.sql(db,cent,label='actual-half-cent-source-intersection-and-replay',seconds=120)
  e.report['native'].append({'case':'actual-half-cent-source-intersection-and-replay','assertions':3})
- if winnings.read_text()!=winnings_sql:raise RuntimeError('winnings source changed during qualification')
+ # Regression CA-5275F332 / BUG-F2097553 (2026-12-01): a non-dealt player with
+ # an unreleased integrity hold on p_table previously caused
+ # held_original_hand_participant_missing and froze the table.
+ nonpart_before='BEGIN;\n'+(out/'opening.sql').read_text()+(root/roster.FIXTURE).read_text()+'''
+UPDATE ca_promo_play_through_settings SET enforced_from=clock_timestamp()-interval '1 second';
+INSERT INTO ca_promo_integrity_cases(id,hand_id,source_club_id,source_user_id,club_id,recipient_id,amount,evidence)
+VALUES('70000000-0000-0000-0000-000000000099',gen_random_uuid(),'20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000099',4.46,'{"fixture":"non-dealt held seat"}');
+INSERT INTO ca_promo_integrity_custody VALUES('70000000-0000-0000-0000-000000000099','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000099','table_stack','88100000-0000-0000-0000-000000000001',4.46);
+DO $$BEGIN
+ BEGIN
+  PERFORM pg_temp.roster_commit(8800007,'88400000-0000-0000-0000-000000000007');
+  RAISE EXCEPTION 'expected pre-fix non-dealt held seat to fail';
+ EXCEPTION WHEN OTHERS THEN
+  IF position('held_original_hand_participant_missing' IN SQLERRM)=0 THEN RAISE; END IF;
+ END;
+END $$;
+ROLLBACK;'''
+ e.sql(db,nonpart_before,label='non-dealt-held-seat-repro-before-fix',seconds=120)
+ nonpart_mig=ROOT/'supabase/migrations/20261202003500_promo_integrity_hand_accepts_only_dealt_participants.sql'
+ nonpart_sql=nonpart_mig.read_text()
+ guarded_np=subprocess.run(['node','--input-type=module','-e',wrapper,nonpart_mig.name],input=nonpart_sql,text=True,capture_output=True,check=True,cwd=ROOT).stdout
+ e.sql(db,guarded_np,label='real-applier-nonparticipant-integrity-fix')
+ nonpart_after='BEGIN;\n'+(out/'opening.sql').read_text()+(root/roster.FIXTURE).read_text()+'''
+UPDATE ca_promo_play_through_settings SET enforced_from=clock_timestamp()-interval '1 second';
+SELECT fn_ca_promo_play_through_record_grant('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',70,'club_promo','native-full-hand');
+SELECT fn_ca_promo_move_custody('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','player_wallet','10000000-0000-0000-0000-000000000001','table_stack','88100000-0000-0000-0000-000000000001',70);
+INSERT INTO ca_promo_integrity_cases(id,hand_id,source_club_id,source_user_id,club_id,recipient_id,amount,evidence) VALUES
+ ('70000000-0000-0000-0000-000000000001',gen_random_uuid(),'20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',30,'{"fixture":"dealt held seat"}'),
+ ('70000000-0000-0000-0000-000000000099',gen_random_uuid(),'20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000099',4.46,'{"fixture":"non-dealt held seat"}');
+INSERT INTO ca_promo_integrity_custody VALUES
+ ('70000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','table_stack','88100000-0000-0000-0000-000000000001',30),
+ ('70000000-0000-0000-0000-000000000099','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000099','table_stack','88100000-0000-0000-0000-000000000001',4.46);
+DO $$DECLARE r jsonb;BEGIN
+ r:=pg_temp.roster_commit(8800007,'88400000-0000-0000-0000-000000000007');
+ IF r->>'success' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'patched hand refused with non-dealt held seat %',r; END IF;
+ IF public.fn_ca_promo_integrity_locked_at('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000099','table_stack','88100000-0000-0000-0000-000000000001') IS DISTINCT FROM 4.46::numeric THEN RAISE EXCEPTION 'non-dealt held custody was altered'; END IF;
+ IF EXISTS(SELECT 1 FROM ca_promo_integrity_hand_funding WHERE hand_id='88400000-0000-0000-0000-000000000007' AND user_id='10000000-0000-0000-0000-000000000099') THEN RAISE EXCEPTION 'non-dealt seat recorded in hand funding'; END IF;
+ IF public.fn_ca_promo_integrity_locked_at('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','table_stack','88100000-0000-0000-0000-000000000001') IS DISTINCT FROM 20::numeric THEN RAISE EXCEPTION 'dealt held seat was not accounted properly'; END IF;
+ r:=pg_temp.roster_commit(8800007,'88400000-0000-0000-0000-000000000007');
+ IF r->>'success' IS DISTINCT FROM 'true' OR public.fn_ca_promo_integrity_locked_at('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000099','table_stack','88100000-0000-0000-0000-000000000001') IS DISTINCT FROM 4.46::numeric THEN RAISE EXCEPTION 'patched replay failed'; END IF;
+END $$;
+SET CONSTRAINTS ALL IMMEDIATE;ROLLBACK;'''
+ e.sql(db,nonpart_after,label='non-dealt-held-seat-passes-after-fix',seconds=120)
+ nonpart_only='BEGIN;\n'+(out/'opening.sql').read_text()+(root/roster.FIXTURE).read_text()+'''
+UPDATE ca_promo_play_through_settings SET enforced_from=clock_timestamp()-interval '1 second';
+INSERT INTO ca_promo_integrity_cases(id,hand_id,source_club_id,source_user_id,club_id,recipient_id,amount,evidence)
+VALUES('70000000-0000-0000-0000-000000000099',gen_random_uuid(),'20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000099',4.46,'{"fixture":"only non-dealt held seat"}');
+INSERT INTO ca_promo_integrity_custody VALUES('70000000-0000-0000-0000-000000000099','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000099','table_stack','88100000-0000-0000-0000-000000000001',4.46);
+DO $$DECLARE r jsonb;BEGIN
+ r:=pg_temp.roster_commit(8800007,'88400000-0000-0000-0000-000000000007');
+ IF r->>'success' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'non-dealt-only hand refused %',r; END IF;
+ IF public.fn_ca_promo_integrity_locked_at('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000099','table_stack','88100000-0000-0000-0000-000000000001') IS DISTINCT FROM 4.46::numeric THEN RAISE EXCEPTION 'non-dealt-only custody altered'; END IF;
+ IF EXISTS(SELECT 1 FROM ca_promo_integrity_hand_receipts WHERE hand_id='88400000-0000-0000-0000-000000000007') THEN RAISE EXCEPTION 'uninvolved hand wrote an integrity receipt'; END IF;
+END $$;
+SET CONSTRAINTS ALL IMMEDIATE;ROLLBACK;'''
+ e.sql(db,nonpart_only,label='non-dealt-only-hand-skips-integrity-receipt',seconds=120)
+ e.report['native'].append({'case':'non-dealt-held-seat-before-and-after','assertions':9})
+ if winnings.read_text()!=winnings_sql or nonpart_mig.read_text()!=nonpart_sql:raise RuntimeError('winnings source changed during qualification')
  e.report['selected_winnings_sha256']=roster.sha(winnings)
  e.report['qualification_limits']=['Actual original accepted-hand/seat/journal/provenance chain; original W/P opening source is explicitly typed. Selected W prefix excludes separately qualified BBJ source. Notification-only fixture sink, no notice-delivery claim.']
- inputs_w=[winnings]
+ inputs_w=[winnings,nonpart_mig]
  if fee.read_text()!=fee_sql or ticket.read_text()!=ticket_sql or integrity.read_text()!=integrity_sql:raise RuntimeError('prerequisite changed during qualification')
  e.report['status']='passed'
  e.report['native'].append({'case':'actual-accepted-cash-hand-and-replay','assertions':5})
