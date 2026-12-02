@@ -1508,6 +1508,62 @@ jobs:
           receipt="$(timeout 8s "$HSSH" "cat /var/lib/club-arena/engine-release-results/$RUN_KEY.json" | jq -ce --arg run "$RUN_KEY" --arg sha "$SHA" 'select(.runId==$run and .sha==$sha and .result=="sealed") | {runId,sha,result,instanceId,startedAt,completionRuntime:{instanceId:.completionRuntime.instanceId}}')"
           echo "receipt=$receipt" >> "$GITHUB_OUTPUT"
 
+      - name: Surface freeze-drain histogram in job summary
+        id: freeze_drain_summary
+        if: always() && steps.release.outcome != 'skipped'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          [ -n "${GITHUB_STEP_SUMMARY:-}" ] || exit 0
+          HIST_LINE=''
+          LOG_FILE="${RUNNER_TEMP:-}/engine-release-${RUN_KEY:-}.log"
+          if [ -r "$LOG_FILE" ]; then
+            HIST_LINE="$(grep '\[engine-release-transaction\] freezeDrainHistogram: ' "$LOG_FILE" 2>/dev/null | tail -1 || true)"
+          fi
+          if [ -z "$HIST_LINE" ] && [ -n "${HSSH:-}" ] && [ -x "$HSSH" ] && [[ "${RUN_KEY:-}" =~ ^[1-9][0-9]*-[1-9][0-9]*$ ]]; then
+            HIST_LINE="$(timeout --signal=TERM --kill-after=2s 10s "$HSSH" "journalctl -u 'club-arena-engine-release-v1@$RUN_KEY.service' --no-pager -o cat -n 400 2>/dev/null | grep '\\[engine-release-transaction\\] freezeDrainHistogram: ' | tail -1 || true" 2>/dev/null || true)"
+          fi
+          [ -n "$HIST_LINE" ] || exit 0
+          SUMMARY_LINE="$(python3 -B - "$HIST_LINE" <<'PY' 2>/dev/null || true
+          import json, sys
+          raw = sys.argv[1].strip()
+          marker = "freezeDrainHistogram: "
+          idx = raw.find(marker)
+          if idx < 0:
+              raise SystemExit(0)
+          try:
+              data = json.loads(raw[idx + len(marker):])
+          except Exception:
+              raise SystemExit(0)
+          if not isinstance(data, dict):
+              raise SystemExit(0)
+          top = data.get("topSlowest") if isinstance(data.get("topSlowest"), list) else []
+          top_durs = sorted(
+              int(r["drainSeconds"]) for r in top
+              if isinstance(r, dict) and isinstance(r.get("drainSeconds"), (int, float)) and not isinstance(r.get("drainSeconds"), bool)
+          )
+          def pick_num(key, fallback):
+              v = data.get(key)
+              if isinstance(v, (int, float)) and not isinstance(v, bool):
+                  return int(v)
+              return fallback
+          def pct(arr, p):
+              if not arr:
+                  return 0
+              return arr[max(0, min(len(arr) - 1, (len(arr) * p + 99) // 100 - 1))]
+          samples = pick_num("totalTablesTracked", len(top_durs))
+          p50 = pick_num("p50DrainSeconds", pct(top_durs, 50))
+          p95 = pick_num("p95DrainSeconds", pct(top_durs, 95))
+          max_s = pick_num("maxDrainSeconds", top_durs[-1] if top_durs else pick_num("totalDrainSeconds", 0))
+          blockers = pick_num("remainingBlockers", sum(1 for r in top if isinstance(r, dict) and r.get("drained") is False))
+          suffix = " (timed out)" if data.get("timedOut") is True else ""
+          print(f"- **Freeze-Drain Histogram:** p50=`{p50}s`, p95=`{p95}s`, max=`{max_s}s`, samples=`{samples}`, remaining blockers=`{blockers}`{suffix}")
+          PY
+          )"
+          if [ -n "$SUMMARY_LINE" ]; then
+            printf '\n%s\n' "$SUMMARY_LINE" >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+
       - name: Remove exact staging and ephemeral SSH material
         if: always()
         env:

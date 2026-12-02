@@ -4113,24 +4113,24 @@ for tid, rec in tables.items():
         drained = False
         drained_at = None
         drain_s = max(0, now - first_seen)
-    entry = {
-        "tableId": str(rec.get("tableId") or tid),
-        "firstSeenAt": first_seen,
-        "drainedAt": drained_at,
-        "drainSeconds": drain_s,
-        "drained": drained,
-    }
+    entry = {"tableId": str(rec.get("tableId") or tid), "firstSeenAt": first_seen, "drainedAt": drained_at, "drainSeconds": drain_s, "drained": drained}
     if isinstance(rec.get("game"), str) and rec["game"]:
         entry["game"] = rec["game"]
     if isinstance(rec.get("variant"), str) and rec["variant"]:
         entry["variant"] = rec["variant"]
     rows.append(entry)
 rows.sort(key=lambda r: (-r["drainSeconds"], r["firstSeenAt"], r["tableId"]))
+durations = sorted(r["drainSeconds"] for r in rows)
+n = len(durations)
+p50 = durations[max(0, min(n - 1, (n * 50 + 99) // 100 - 1))] if n else 0
+p95 = durations[max(0, min(n - 1, (n * 95 + 99) // 100 - 1))] if n else 0
+max_d = durations[-1] if n else 0
+remaining_blockers = sum(1 for r in rows if not r["drained"])
 end_ts = max_drained if (not timed_out and rows and all(r["drained"] for r in rows)) else now
 payload = {
-    "totalTablesTracked": len(rows),
-    "totalDrainSeconds": max(0, end_ts - started_at),
-    "timedOut": timed_out,
+    "totalTablesTracked": n, "totalDrainSeconds": max(0, end_ts - started_at),
+    "timedOut": timed_out, "p50DrainSeconds": p50, "p95DrainSeconds": p95,
+    "maxDrainSeconds": max_d, "remainingBlockers": remaining_blockers,
     "topSlowest": rows[:5],
 }
 print(json.dumps(payload, separators=(",", ":")))

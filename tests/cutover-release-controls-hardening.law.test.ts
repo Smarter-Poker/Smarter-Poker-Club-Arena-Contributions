@@ -501,8 +501,9 @@ CREATE POLICY training_bad ON public.training_x FOR SELECT USING (EXISTS (SELECT
     expect(retainSrc).toContain('BUILD_CONTEXTS_ROOT');
     expect(retainSrc).toContain('INTAKE_REQUESTS_ROOT');
     expect(retainSrc).toContain(
-      'docker builder prune --force --filter until=168h --keep-storage 10GB'
+      'docker builder prune --force --filter until=168h --max-used-space 10GB'
     );
+    expect(retainSrc).not.toContain('--keep-storage');
     const retainCode = retainSrc
       .split('\n')
       .filter((l) => !/^\s*#/.test(l))
@@ -651,8 +652,10 @@ esac
 
       // Best-effort docker builder prune ran with exact bounded flags and NEVER docker system prune
       const calls = readFileSync(dockerLog, 'utf8');
-      expect(calls).toContain('builder prune --force --filter until=168h --keep-storage 10GB');
+      expect(calls).toContain('builder prune --force --filter until=168h --max-used-space 10GB');
+      expect(calls).not.toContain('--keep-storage');
       expect(calls).not.toContain('system prune');
+      expect(res.stderr).toContain('simulated builder prune failure');
 
       // Stdout logs reclaimed counts and root inode percentage without breaking clean summary
       expect(res.stdout).toMatch(/inode hygiene:.*1 stale control-staging.*1 stale build-context/i);
@@ -1565,6 +1568,267 @@ echo "EXISTING_STATE=$(wc -l < ${JSON.stringify(curlLog)} | tr -d ' ')"
       expect(pollRes.stdout).toContain('INSIDE_WINDOW=2');
       expect(pollRes.stdout).toContain('RECOVERY_WINDOW=3');
       expect(pollRes.stdout).toContain('EXISTING_STATE=4');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('14. freezeDrainHistogram emits p50/p95/max/remainingBlockers and Publish Through Hetzner Club Arena surfaces it fail-open into GITHUB_STEP_SUMMARY', () => {
+    const tx = read('server/scripts/engine-release-transaction.sh');
+    const wf = read('.github/workflows/auto-deploy-hetzner.yml');
+
+    const startIdx = tx.indexOf('freeze_drain_histogram_observe() {');
+    const endIdx = tx.indexOf('freeze_drain_histogram_on_exit() {');
+    expect(startIdx).toBeGreaterThan(-1);
+    expect(endIdx).toBeGreaterThan(startIdx);
+    const onExitEnd = tx.indexOf('\n}\n', endIdx) + 3;
+    const histogramFns = tx.slice(startIdx, onExitEnd);
+
+    // Workflow must contain the fail-open summary step inside the deploy job
+    const deployJobStart = wf.indexOf('name: Publish Through Hetzner Club Arena');
+    const nextJobStart = wf.indexOf('\n  record-receipt:\n', deployJobStart);
+    expect(deployJobStart).toBeGreaterThan(-1);
+    expect(nextJobStart).toBeGreaterThan(deployJobStart);
+    const deployJob = wf.slice(deployJobStart, nextJobStart);
+
+    const stepMarker = 'id: freeze_drain_summary';
+    const stepIdx = deployJob.indexOf(stepMarker);
+    expect(
+      stepIdx,
+      'auto-deploy-hetzner.yml deploy job must define id: freeze_drain_summary'
+    ).toBeGreaterThan(-1);
+    const stepRunStart = deployJob.indexOf('run: |\n', stepIdx);
+    expect(stepRunStart).toBeGreaterThan(stepIdx);
+    const afterRun = deployJob.slice(stepRunStart + 'run: |\n'.length);
+    const nextStepMatch = afterRun.match(/\n {6}- /);
+    const rawStepBlock = nextStepMatch ? afterRun.slice(0, nextStepMatch.index) : afterRun;
+    const stepScript = rawStepBlock
+      .split('\n')
+      .map((line) => (line.startsWith('          ') ? line.slice(10) : line))
+      .join('\n');
+
+    mkdirSync(TMP_BASE, { recursive: true });
+    const dir = mkdtempSync(join(TMP_BASE, 'freeze-drain-summary-'));
+    try {
+      const T = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+      // 1. Run engine-release-transaction.sh histogram emitter on 6 tables (drain times: 5, 10, 15, 25, 40, 80 -> p50=15, p95=80, max=80, samples=6, blockers=0)
+      const stateClean = join(dir, 'clean.json');
+      const cleanScript = `
+set -Eeuo pipefail
+FREEZE_DRAIN_HISTOGRAM_FILE=${JSON.stringify(stateClean)}
+FREEZE_DRAIN_HISTOGRAM_EMITTED=0
+${histogramFns}
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'last_hand',
+          unparkedTableIds: [1, 2, 3, 4, 5, 6].map((n) => ({
+            tableId: T(n),
+            reason: 'cards_in_air',
+          })),
+        },
+      })}' 1000
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'last_hand',
+          unparkedTableIds: [2, 3, 4, 5, 6].map((n) => ({
+            tableId: T(n),
+            reason: 'cards_in_air',
+          })),
+        },
+      })}' 1005
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'last_hand',
+          unparkedTableIds: [3, 4, 5, 6].map((n) => ({
+            tableId: T(n),
+            reason: 'cards_in_air',
+          })),
+        },
+      })}' 1010
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'last_hand',
+          unparkedTableIds: [4, 5, 6].map((n) => ({
+            tableId: T(n),
+            reason: 'cards_in_air',
+          })),
+        },
+      })}' 1015
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'last_hand',
+          unparkedTableIds: [5, 6].map((n) => ({
+            tableId: T(n),
+            reason: 'cards_in_air',
+          })),
+        },
+      })}' 1025
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'last_hand',
+          unparkedTableIds: [{ tableId: T(6), reason: 'cards_in_air' }],
+        },
+      })}' 1040
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: { active: true, phase: 'counting_down', unparkedTableIds: [] },
+      })}' 1080
+freeze_drain_histogram_emit false 1080
+`;
+      const emitRes = spawnSync('bash', ['-c', cleanScript], { encoding: 'utf8' });
+      expect(emitRes.status, emitRes.stderr).toBe(0);
+      const histLine = emitRes.stdout
+        .split('\n')
+        .find((l) => l.includes('[engine-release-transaction] freezeDrainHistogram: '));
+      expect(histLine).toBeTruthy();
+      const parsed = JSON.parse(
+        histLine!.slice(
+          histLine!.indexOf('freezeDrainHistogram: ') + 'freezeDrainHistogram: '.length
+        )
+      );
+      expect(parsed).toMatchObject({
+        totalTablesTracked: 6,
+        totalDrainSeconds: 80,
+        timedOut: false,
+        p50DrainSeconds: 15,
+        p95DrainSeconds: 80,
+        maxDrainSeconds: 80,
+        remainingBlockers: 0,
+      });
+
+      // 2. Feed emitted log into the workflow step script -> verify concise Markdown line in GITHUB_STEP_SUMMARY
+      const runKey = '987654321-1';
+      const logFile = join(dir, `engine-release-${runKey}.log`);
+      const summaryFile = join(dir, 'summary-clean.md');
+      writeFileSync(logFile, `some preamble\n${histLine}\nENGINE_RELEASE_RESULT=sealed\n`);
+      writeFileSync(summaryFile, '');
+      const wfCleanRes = spawnSync('bash', ['-c', stepScript], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          RUNNER_TEMP: dir,
+          RUN_KEY: runKey,
+          GITHUB_STEP_SUMMARY: summaryFile,
+          HSSH: '',
+        },
+      });
+      expect(wfCleanRes.status, wfCleanRes.stderr).toBe(0);
+      const mdClean = readFileSync(summaryFile, 'utf8');
+      expect(mdClean).toMatch(/Freeze-Drain Histogram/i);
+      expect(mdClean).toContain('p50=`15s`');
+      expect(mdClean).toContain('p95=`80s`');
+      expect(mdClean).toContain('max=`80s`');
+      expect(mdClean).toContain('samples=`6`');
+      expect(mdClean).toContain('remaining blockers=`0`');
+
+      // 3. Timeout with 2 remaining blockers
+      const stateTo = join(dir, 'timeout.json');
+      const toScript = `
+set -Eeuo pipefail
+FREEZE_DRAIN_HISTOGRAM_FILE=${JSON.stringify(stateTo)}
+FREEZE_DRAIN_HISTOGRAM_EMITTED=0
+${histogramFns}
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'last_hand',
+          unparkedTableIds: [1, 2, 3].map((n) => ({ tableId: T(n), reason: 'cards_in_air' })),
+        },
+      })}' 2000
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'last_hand',
+          unparkedTableIds: [2, 3].map((n) => ({ tableId: T(n), reason: 'cards_in_air' })),
+        },
+      })}' 2020
+freeze_drain_histogram_emit true 2120
+`;
+      const toEmitRes = spawnSync('bash', ['-c', toScript], { encoding: 'utf8' });
+      expect(toEmitRes.status, toEmitRes.stderr).toBe(0);
+      const toHistLine = toEmitRes.stdout
+        .split('\n')
+        .find((l) => l.includes('[engine-release-transaction] freezeDrainHistogram: '))!;
+      const toParsed = JSON.parse(
+        toHistLine.slice(
+          toHistLine.indexOf('freezeDrainHistogram: ') + 'freezeDrainHistogram: '.length
+        )
+      );
+      expect(toParsed).toMatchObject({
+        totalTablesTracked: 3,
+        timedOut: true,
+        p50DrainSeconds: 120,
+        p95DrainSeconds: 120,
+        maxDrainSeconds: 120,
+        remainingBlockers: 2,
+      });
+
+      const summaryTo = join(dir, 'summary-timeout.md');
+      writeFileSync(logFile, `${toHistLine}\n`);
+      writeFileSync(summaryTo, '');
+      const wfToRes = spawnSync('bash', ['-c', stepScript], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          RUNNER_TEMP: dir,
+          RUN_KEY: runKey,
+          GITHUB_STEP_SUMMARY: summaryTo,
+          HSSH: '',
+        },
+      });
+      expect(wfToRes.status, wfToRes.stderr).toBe(0);
+      const mdTo = readFileSync(summaryTo, 'utf8');
+      expect(mdTo).toContain('samples=`3`');
+      expect(mdTo).toContain('remaining blockers=`2`');
+      expect(mdTo).toMatch(/timed out/i);
+
+      // 4. Fail-open when absent or malformed
+      const summaryAbsent = join(dir, 'summary-absent.md');
+      writeFileSync(logFile, 'ENGINE_RELEASE_RESULT=sealed\n');
+      writeFileSync(summaryAbsent, '');
+      const wfAbsentRes = spawnSync('bash', ['-c', stepScript], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          RUNNER_TEMP: dir,
+          RUN_KEY: runKey,
+          GITHUB_STEP_SUMMARY: summaryAbsent,
+          HSSH: '',
+        },
+      });
+      expect(wfAbsentRes.status, wfAbsentRes.stderr).toBe(0);
+      expect(readFileSync(summaryAbsent, 'utf8')).toBe('');
+
+      const summaryBad = join(dir, 'summary-bad.md');
+      writeFileSync(logFile, '[engine-release-transaction] freezeDrainHistogram: {not-json\n');
+      writeFileSync(summaryBad, '');
+      const wfBadRes = spawnSync('bash', ['-c', stepScript], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          RUNNER_TEMP: dir,
+          RUN_KEY: runKey,
+          GITHUB_STEP_SUMMARY: summaryBad,
+          HSSH: '',
+        },
+      });
+      expect(wfBadRes.status, wfBadRes.stderr).toBe(0);
+      expect(readFileSync(summaryBad, 'utf8')).toBe('');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
