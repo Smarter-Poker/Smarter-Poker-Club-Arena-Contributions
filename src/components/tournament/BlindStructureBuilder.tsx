@@ -1,34 +1,38 @@
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
- *  BLIND STRUCTURE BUILDER — Visual Drag-and-Drop Level Editor
+ *  BLIND STRUCTURE BUILDER — Visual Level Editor & TD Quick Actions
  * ═══════════════════════════════════════════════════════════════════════════════
  *
  * Full-featured blind structure editor for tournament creation:
- * - Preset templates (Turbo, Standard, Deep Stack)
- * - Add/remove/reorder blind levels
+ * - Preset templates (Hyper-Turbo, Turbo, Standard, Deep Stack, Custom)
+ * - Compact TD Quick-Action bar (Apply BBA, +5 Levels, Duration Scaler)
+ * - Add/remove/reorder blind levels with smooth TDA stepping
  * - Custom SB/BB/ante/duration per level
  * - Playing levels only; synchronized breaks belong to the engine
  * - Exports BlindLevel[] for tournament creation
  */
 
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
-import { BLIND_STRUCTURES, newTournamentPlayingLevels } from '../../config/blindStructures';
+import {
+  BLIND_STRUCTURES,
+  newTournamentPlayingLevels,
+  type BlindLevel,
+} from '../../config/blindStructures';
+import {
+  analyzePlayingStructure,
+  applyBbaToLevels,
+  extendPlayingLevels,
+  scalePlayingLevelDurations,
+} from '../../config/mttQuickTemplates';
 import './BlindStructureBuilder.css';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TYPES
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export interface BlindLevel {
-  level: number;
-  smallBlind: number;
-  bigBlind: number;
-  ante: number;
-  durationMinutes: number;
-  isBreak?: boolean;
-}
+export type { BlindLevel };
 
-export type StructurePreset = 'turbo' | 'regular' | 'deepStack' | 'custom';
+export type StructurePreset = 'hyperTurbo' | 'turbo' | 'regular' | 'deepStack' | 'custom';
 
 interface BlindStructureBuilderProps {
   initialStructure?: BlindLevel[];
@@ -37,15 +41,18 @@ interface BlindStructureBuilderProps {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// PRESET DEFINITIONS
+// PRESET & QUICK-ACTION DEFINITIONS
 // ═══════════════════════════════════════════════════════════════════════════════
 
 const PRESET_LABELS: Record<StructurePreset, string> = {
+  hyperTurbo: 'Hyper-Turbo',
   turbo: 'Turbo',
   regular: 'Standard',
   deepStack: 'Deep Stack',
-  custom: '✏ Custom',
+  custom: 'Custom',
 };
+
+const DURATION_PRESETS = [5, 8, 10, 12, 15, 20] as const;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // COMPONENT
@@ -67,11 +74,13 @@ export const BlindStructureBuilder: React.FC<BlindStructureBuilderProps> = ({
     if (p === 'custom') return;
 
     const base =
-      p === 'turbo'
-        ? BLIND_STRUCTURES.turbo
-        : p === 'deepStack'
-          ? BLIND_STRUCTURES.deepStack
-          : BLIND_STRUCTURES.regular;
+      p === 'hyperTurbo'
+        ? BLIND_STRUCTURES.hyperTurbo
+        : p === 'turbo'
+          ? BLIND_STRUCTURES.turbo
+          : p === 'deepStack'
+            ? BLIND_STRUCTURES.deepStack
+            : BLIND_STRUCTURES.regular;
 
     const newLevels = newTournamentPlayingLevels(base);
     setLevels(newLevels);
@@ -82,32 +91,37 @@ export const BlindStructureBuilder: React.FC<BlindStructureBuilderProps> = ({
     (index: number, field: keyof BlindLevel, value: number | boolean) => {
       setLevels((prev) => {
         const updated = [...prev];
-        updated[index] = { ...updated[index], [field]: value };
+        const nextValue = typeof value === 'number' ? Math.max(0, Math.trunc(value)) : value;
+        updated[index] = { ...updated[index], [field]: nextValue };
         // Auto-set BB = 2x SB
-        if (field === 'smallBlind') {
-          updated[index].bigBlind = (value as number) * 2;
+        if (field === 'smallBlind' && typeof nextValue === 'number') {
+          updated[index].bigBlind = nextValue * 2;
         }
-        setPreset('custom');
         return updated;
       });
+      setPreset('custom');
     },
     []
   );
 
   const addLevel = useCallback(() => {
-    setLevels((prev) => {
-      const lastLevel = prev.filter((l) => !l.isBreak).pop();
-      const newLevel: BlindLevel = {
-        level: prev.length + 1,
-        smallBlind: lastLevel ? lastLevel.smallBlind * 2 : 50,
-        bigBlind: lastLevel ? lastLevel.bigBlind * 2 : 100,
-        ante: lastLevel ? Math.max(lastLevel.ante, lastLevel.bigBlind / 4) : 0,
-        durationMinutes: lastLevel?.durationMinutes || 15,
-      };
-      const updated = [...prev, newLevel];
-      setPreset('custom');
-      return updated;
-    });
+    setLevels((prev) => extendPlayingLevels(prev, 1));
+    setPreset('custom');
+  }, []);
+
+  const handleApplyBba = useCallback(() => {
+    setLevels((prev) => applyBbaToLevels(prev, 1));
+    setPreset('custom');
+  }, []);
+
+  const handleExtendFiveLevels = useCallback(() => {
+    setLevels((prev) => extendPlayingLevels(prev, 5));
+    setPreset('custom');
+  }, []);
+
+  const handleScaleDuration = useCallback((minutes: number) => {
+    setLevels((prev) => scalePlayingLevelDurations(prev, minutes));
+    setPreset('custom');
   }, []);
 
   const removeLevel = useCallback((index: number) => {
@@ -149,21 +163,17 @@ export const BlindStructureBuilder: React.FC<BlindStructureBuilderProps> = ({
   }, [levels, onChange]);
 
   // ── Stats ──
-  const stats = useMemo(() => {
-    const playLevels = levels.filter((l) => !l.isBreak);
-    const totalMinutes = playLevels.reduce((s, l) => s + l.durationMinutes, 0);
-    const avgStack = startingChips;
-    const lastSB = playLevels[playLevels.length - 1]?.smallBlind || 0;
-    const lastBB = playLevels[playLevels.length - 1]?.bigBlind || 0;
-    const startBBs = lastBB > 0 ? Math.round(avgStack / lastBB) : 0;
-    return {
-      playLevels: playLevels.length,
-      totalMinutes,
-      estimatedDuration: `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m`,
-      startingBBs: Math.round(startingChips / (playLevels[0]?.bigBlind || 1)),
-      finalBBs: startBBs,
-    };
-  }, [levels, startingChips]);
+  const stats = useMemo(
+    () => analyzePlayingStructure(levels, startingChips),
+    [levels, startingChips]
+  );
+
+  const uniformDuration = useMemo(() => {
+    const playLevels = levels.filter((row) => !row.isBreak);
+    if (playLevels.length === 0) return null;
+    const first = playLevels[0].durationMinutes;
+    return playLevels.every((row) => row.durationMinutes === first) ? first : null;
+  }, [levels]);
 
   return (
     <div className="blind-structure-builder">
@@ -181,6 +191,35 @@ export const BlindStructureBuilder: React.FC<BlindStructureBuilderProps> = ({
         ))}
       </div>
 
+      {/* ── TD Quick-Action Bar ── */}
+      <div className="bsb-quick-actions" role="toolbar" aria-label="Structure Quick Actions">
+        <div className="bsb-quick-group">
+          <button
+            type="button"
+            className={`bsb-quick-btn ${stats.isBba ? 'active' : ''}`}
+            onClick={handleApplyBba}
+          >
+            Apply BBA
+          </button>
+          <button type="button" className="bsb-quick-btn" onClick={handleExtendFiveLevels}>
+            +5 Levels
+          </button>
+        </div>
+        <div className="bsb-duration-group" role="group" aria-label="Duration Scaler">
+          <span className="bsb-duration-label">Level Clock</span>
+          {DURATION_PRESETS.map((minutes) => (
+            <button
+              type="button"
+              key={minutes}
+              className={`bsb-duration-btn ${uniformDuration === minutes ? 'active' : ''}`}
+              onClick={() => handleScaleDuration(minutes)}
+            >
+              {minutes}m
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* ── Stats Bar ── */}
       <div className="bsb-stats">
         <div className="bsb-stat">
@@ -194,6 +233,14 @@ export const BlindStructureBuilder: React.FC<BlindStructureBuilderProps> = ({
         <div className="bsb-stat">
           <span className="bsb-stat-value">{stats.startingBBs} BB</span>
           <span className="bsb-stat-label">Starting Depth</span>
+        </div>
+        <div className="bsb-stat">
+          <span className="bsb-stat-value">{stats.isBba ? 'Big Blind Ante' : 'Standard Ante'}</span>
+          <span className="bsb-stat-label">Ante Format</span>
+        </div>
+        <div className="bsb-stat">
+          <span className="bsb-stat-value">+{stats.avgJumpPct}% / Lvl</span>
+          <span className="bsb-stat-label">Avg Jump</span>
         </div>
       </div>
 

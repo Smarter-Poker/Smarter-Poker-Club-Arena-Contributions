@@ -301,6 +301,19 @@
   font-size: 16px;
   font-weight: 700;
   color: #f0f0f5;
+  font-variant-numeric: tabular-nums;
+}
+
+.tc-stat-subvalue {
+  font-size: 12px;
+  font-weight: 600;
+  color: #92dfff;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.tc--fullscreen .tc-stat-subvalue {
+  font-size: 16px;
 }
 
 /* "/ 48" after the remaining count — present but subordinate, so the number

@@ -52,6 +52,13 @@ import {
   newTournamentPlayingLevels,
   type BlindLevel,
 } from '../../config/blindStructures';
+import {
+  MTT_QUICK_TEMPLATES,
+  analyzePlayingStructure,
+  getMttQuickTemplate,
+  type MttQuickTemplate,
+  type MttQuickTemplateId,
+} from '../../config/mttQuickTemplates';
 import { canRunAsSpin, type TournamentGameVariant } from '../../config/tournamentVariants';
 import { SpadeConsole } from '../console/SpadeConsole';
 import { confirmDialog } from '../common/confirmDialog';
@@ -188,6 +195,9 @@ export default function CreateTournamentModal({
   // See CREATOR_PAID_FIELD_PERCENTS. 15 is the default for every new MTT.
   const [payoutPercent, setPayoutPercent] = useState<MttPayoutDepth>(MTT_DEFAULT_PAYOUT_DEPTH);
   const isSngOrSpin = format === 'sng' || format === 'spin';
+  const isSatellite = format === 'satellite';
+  /** Heads Up, Spin and Satellite carry no entry-rules or prize-style axes. */
+  const isFixedCategory = format === 'sng' || format === 'spin' || isSatellite;
   const fieldCap = isSngOrSpin ? fieldCapFor(maxPlayers) : null;
   const [blindSpeed, setBlindSpeed] = useState<'turbo' | 'regular' | 'deepStack' | 'custom'>(
     'turbo'
@@ -195,6 +205,11 @@ export default function CreateTournamentModal({
   // An explicit selection applies the shared new-draft profile. Mounting the
   // modal keeps the existing custom draft, and fixed-seat formats keep theirs.
   const [mttPreset, setMttPreset] = useState<MttCreationProfileId | 'custom' | null>(null);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<MttQuickTemplateId | null>(null);
+  const selectedTemplate = useMemo(
+    () => (selectedTemplateId ? (getMttQuickTemplate(selectedTemplateId) ?? null) : null),
+    [selectedTemplateId]
+  );
   /* Seeded from the builder's existing template on first opening. Keep that
      editor mounted after use so switching presets never discards custom work. */
   const [customBlinds, setCustomBlinds] = useState<BlindLevel[]>([]);
@@ -461,7 +476,11 @@ export default function CreateTournamentModal({
   });
   const isFreeBuy = freeBuyTerms.freeBuy === true;
   const showCustomBlinds =
-    !isSngOrSpin && mttPreset !== null ? mttPreset === 'custom' : blindSpeed === 'custom';
+    !isSngOrSpin && mttPreset !== null
+      ? mttPreset === 'custom'
+      : !isFixedCategory && selectedTemplate !== null
+        ? false
+        : blindSpeed === 'custom';
 
   // The selected custom blind ladder is used only while its control is on.
   const effectiveBlinds = useMemo(() => {
@@ -482,11 +501,25 @@ export default function CreateTournamentModal({
         (level) => ({ ...level, durationMinutes: values.blindsUpMinutes })
       );
     }
+    if (!isFixedCategory && selectedTemplate) {
+      return newTournamentPlayingLevels(
+        mttAndSngOpeningBlinds(selectedTemplate.levels.map((level) => ({ ...level })))
+      );
+    }
     if (blindSpeed === 'custom') return mttAndSngOpeningBlinds(customBlinds);
     return isSngOrSpin
       ? BLIND_STRUCTURES[blindSpeed]
       : newTournamentPlayingLevels(BLIND_STRUCTURES[blindSpeed]);
-  }, [blindSpeed, customBlinds, format, isSngOrSpin, mttPreset, showCustomBlinds]);
+  }, [
+    blindSpeed,
+    customBlinds,
+    format,
+    isFixedCategory,
+    isSngOrSpin,
+    mttPreset,
+    selectedTemplate,
+    showCustomBlinds,
+  ]);
   const mttPresetSelection = showCustomBlinds
     ? 'custom'
     : mttPreset && mttPreset !== 'custom'
@@ -497,8 +530,13 @@ export default function CreateTournamentModal({
       : 'custom';
   // Preview the same whole-chip input the existing submit path serializes.
   const structureFacts = describeStoredMttStructure(effectiveBlinds, parseInt(startingChips));
+  const structureAnalysis = useMemo(
+    () => analyzePlayingStructure(effectiveBlinds, parseInt(startingChips) || 0),
+    [effectiveBlinds, startingChips]
+  );
 
   const applyMttPreset = (selection: MttCreationProfileId | 'custom') => {
+    setSelectedTemplateId(null);
     setMttPreset(selection);
     if (selection !== 'custom') {
       setStartingChips(String(manualMttCreationProfile(selection).startingChips));
@@ -521,10 +559,6 @@ export default function CreateTournamentModal({
   );
   const payoutsValid = payoutTotalIsValid(payoutsTotal);
   const blindsValid = Array.isArray(effectiveBlinds) && effectiveBlinds.length > 0;
-
-  const isSatellite = format === 'satellite';
-  /** Heads Up, Spin and Satellite carry no entry-rules or prize-style axes. */
-  const isFixedCategory = format === 'sng' || format === 'spin' || isSatellite;
 
   // Load candidate target tournaments (upcoming, non-satellite in this club) once
   // the satellite format is chosen, so the organiser can pick what seats feed into.
@@ -591,9 +625,32 @@ export default function CreateTournamentModal({
     };
   }, [isSatellite, clubId]);
 
-  // Apply the selected format's defaults.
+  // Apply the selected format's defaults and reset incompatible cross-format state.
   const handleFormatChange = (f: TournamentFormat) => {
+    setSelectedTemplateId(null);
     setFormat(f);
+    if (f !== 'satellite') {
+      setSatelliteTargetId('');
+      setSatelliteSeats('1');
+    }
+    if (f !== 'mystery_bounty') {
+      setMysteryProfile('classic');
+    }
+    if (f !== 'bounty' && f !== 'progressive_bounty' && f !== 'mystery_bounty') {
+      setBountyAmount('5');
+    }
+    if (
+      f === 'bounty' ||
+      f === 'progressive_bounty' ||
+      f === 'mystery_bounty' ||
+      f === 'spin' ||
+      f === 'satellite'
+    ) {
+      setGenerateSatellites(false);
+    }
+    if ((f === 'sng' || f === 'spin' || f === 'satellite') && buyIn === '0') {
+      setBuyIn('10');
+    }
     switch (f) {
       case 'sng':
         setMttEntryRules('freezeout');
@@ -655,6 +712,38 @@ export default function CreateTournamentModal({
       ? format
       : 'regular';
 
+  const activeTemplateId = useMemo<MttQuickTemplateId | null>(() => {
+    if (isFixedCategory || showCustomBlinds || mttPreset !== null || !selectedTemplate) {
+      return null;
+    }
+    const parsedChips = parseInt(startingChips, 10);
+    const parsedBuyIn = parseInt(buyIn, 10);
+    const parsedLateReg = parseInt(lateRegLevels, 10);
+    const matches =
+      gameVariant === selectedTemplate.gameVariant &&
+      mttEntryRules === selectedTemplate.entryRules &&
+      mttPrizeStyle === selectedTemplate.prizeStyle &&
+      parsedChips === selectedTemplate.startingChips &&
+      parsedBuyIn === selectedTemplate.defaultBuyIn &&
+      parsedLateReg === selectedTemplate.lateRegLevels &&
+      bigBlindAnte === selectedTemplate.useBba &&
+      synchronizedBreaks === selectedTemplate.synchronizedBreaks;
+    return matches ? selectedTemplate.id : null;
+  }, [
+    bigBlindAnte,
+    buyIn,
+    gameVariant,
+    isFixedCategory,
+    lateRegLevels,
+    mttEntryRules,
+    mttPreset,
+    mttPrizeStyle,
+    selectedTemplate,
+    showCustomBlinds,
+    startingChips,
+    synchronizedBreaks,
+  ]);
+
   /* ENTRY RULES AND PRIZE STYLE ARE INDEPENDENT AXES. `format` carries the
      prize style (and, for a Regular event, the entry rules as well), so both
      handlers resolve a Regular format through this ONE map. The prize-style
@@ -668,6 +757,69 @@ export default function CreateTournamentModal({
         : rules === 'reentry'
           ? 'mtt_reentry'
           : 'mtt_freezeout';
+
+  const applyQuickTemplate = (template: MttQuickTemplate) => {
+    setDraftTouched(true);
+    const trimmedName = name.trim();
+    const matchesTemplateName = MTT_QUICK_TEMPLATES.some(
+      (entry) => entry.name.toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (!trimmedName || matchesTemplateName) {
+      setName(template.name.slice(0, 44));
+    }
+    setSelectedTemplateId(template.id);
+    setMttPreset(null);
+    setBlindSpeed(
+      template.blindRamp === 'slow'
+        ? 'deepStack'
+        : template.blindRamp === 'standard'
+          ? 'regular'
+          : 'turbo'
+    );
+    setMttEntryRules(template.entryRules);
+    setFormat(
+      template.prizeStyle === 'regular'
+        ? regularFormatFor(template.entryRules)
+        : template.prizeStyle
+    );
+    setGameVariant(template.gameVariant);
+    setBuyIn(String(template.defaultBuyIn));
+    setStartingChips(String(template.startingChips));
+    setLateRegLevels(String(template.lateRegLevels));
+    setAddOnAvailable(template.entryRules !== 'freezeout');
+    setRebuyCost('');
+    setRebuyChips('');
+    setAddOnCost('');
+    setBigBlindAnte(template.useBba);
+    setSynchronizedBreaks(template.synchronizedBreaks);
+
+    const templateRakeRate = rakeRateFor({
+      variant: template.prizeStyle === 'regular' ? 'mtt_freezeout' : template.prizeStyle,
+      maxPlayers: fieldCap,
+    });
+    if (template.prizeStyle === 'mystery_bounty') {
+      const nextSplit = splitBuyIn(template.defaultBuyIn, templateRakeRate);
+      const nextHalf = Math.max(
+        0,
+        Math.min(Math.floor(nextSplit.total / 2), Math.trunc(nextSplit.prize))
+      );
+      setBountyAmount(String(nextHalf));
+      setMysteryProfile('classic');
+      setGenerateSatellites(false);
+    } else if (template.prizeStyle === 'bounty' || template.prizeStyle === 'progressive_bounty') {
+      const nextSplit = splitBuyIn(template.defaultBuyIn, templateRakeRate);
+      const defaultBounty = Math.max(
+        1,
+        Math.min(Math.trunc(template.defaultBuyIn / 2), Math.trunc(nextSplit.prize))
+      );
+      setBountyAmount(String(defaultBounty));
+      setMysteryProfile('classic');
+      setGenerateSatellites(false);
+    } else {
+      setBountyAmount('5');
+      setMysteryProfile('classic');
+    }
+  };
 
   const applyMttEntryRules = (rules: MttEntryRules) => {
     // A bounty is funded out of the buy-in; a Free Buy's buy-in is 0. The
@@ -696,9 +848,24 @@ export default function CreateTournamentModal({
 
   const applyMttPrizeStyle = (style: MttPrizeStyle) => {
     if (style !== 'regular' && mttEntryRules === 'free_buy') return;
+    if (style !== 'mystery_bounty') {
+      setMysteryProfile('classic');
+    }
     if (style === 'regular') {
+      setBountyAmount('5');
       setFormat(regularFormatFor(mttEntryRules));
       return;
+    }
+    setGenerateSatellites(false);
+    if (style === 'bounty' || style === 'progressive_bounty') {
+      const currentBounty = Math.round(Number(bountyAmount));
+      if (!isWholeBuyIn(bountyAmount) || currentBounty > split.prize) {
+        const safeBounty = Math.max(
+          1,
+          Math.min(5, Math.trunc(split.prize) > 0 ? Math.trunc(split.prize) : 5)
+        );
+        setBountyAmount(String(safeBounty));
+      }
     }
     setFormat(style);
     setLateRegLevels('8');
@@ -1314,6 +1481,42 @@ export default function CreateTournamentModal({
               </select>
             </div>
 
+            {/* Quick-start MTT templates: one-click industry presets without clobbering scope. */}
+            {!isFixedCategory && (
+              <div className={styles.formGroup}>
+                <span className={styles.sectionLabel}>Quick-Start Templates</span>
+                <div
+                  className={styles.templateStrip}
+                  role="group"
+                  aria-label="Quick-Start Templates"
+                >
+                  {MTT_QUICK_TEMPLATES.map((template) => {
+                    const isActive = activeTemplateId === template.id;
+                    return (
+                      <button
+                        key={template.id}
+                        type="button"
+                        className={`${styles.templatePill}${isActive ? ` ${styles.templatePillActive}` : ''}`}
+                        aria-pressed={isActive}
+                        onClick={() => applyQuickTemplate(template)}
+                      >
+                        <span className={styles.templateCategory}>{template.category}</span>
+                        <span className={styles.templateName}>{template.name}</span>
+                        <span className={styles.templateMeta}>
+                          {money(template.defaultBuyIn)} Buy-In · {money(template.startingChips)}{' '}
+                          Chips · {template.levelMinutes} Min
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className={styles.helperText}>
+                  Pick A Preset To Pre-Fill Rules, Stack, And Blind Structure. You Can Still Adjust
+                  Any Field Below.
+                </span>
+              </div>
+            )}
+
             {/* Entry rules and prize style are independent tournament axes. */}
             {!isFixedCategory && (
               <div className={styles.formatAxes}>
@@ -1516,6 +1719,8 @@ export default function CreateTournamentModal({
                 {structureFacts.startingDepthBB === null
                   ? 'Opening Depth Unconfirmed'
                   : `${structureFacts.startingDepthBB.toLocaleString(undefined, { maximumFractionDigits: 2 })} Big Blinds At Start`}
+                {structureAnalysis.playLevels > 0 &&
+                  ` · ${structureAnalysis.playLevels} Playing ${structureAnalysis.playLevels === 1 ? 'Level' : 'Levels'} · ${structureAnalysis.estimatedDuration} Estimated Runtime · ${bigBlindAnte || structureAnalysis.isBba ? 'Big Blind Ante (BBA)' : 'Standard Ante'}`}
               </div>
             )}
 

@@ -92,6 +92,37 @@ function secondsUntil(endsAtMs: number | null | undefined): number {
   return Math.max(0, Math.floor((endsAtMs - serverNow()) / 1000));
 }
 
+/**
+ * Formats average stack in big blinds, truncated to 1 decimal place (never
+ * rounded up), or a double hyphen when the average stack or big blind is unknown.
+ */
+export function formatAverageStackBB(averageStack: number, bigBlind: number | null): string {
+  if (
+    bigBlind === null ||
+    !Number.isFinite(bigBlind) ||
+    bigBlind <= 0 ||
+    !Number.isFinite(averageStack) ||
+    averageStack <= 0
+  ) {
+    return '--';
+  }
+  const tenths = Math.trunc((averageStack * 10) / bigBlind);
+  return `${(tenths / 10).toFixed(1)} BB`;
+}
+
+/** Returns true when a level posts a Big Blind Ante (ante > 0 && ante === bigBlind). */
+export function isBigBlindAnteLevel(ante: number | null, bigBlind: number | null): boolean {
+  return (
+    ante !== null &&
+    bigBlind !== null &&
+    Number.isFinite(ante) &&
+    Number.isFinite(bigBlind) &&
+    ante > 0 &&
+    bigBlind > 0 &&
+    ante === bigBlind
+  );
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // COMPONENT
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -238,7 +269,9 @@ const TournamentClockForEvent: React.FC<TournamentClockProps> = ({
         nextSmallBlind: levelState.nextLevel?.smallBlind || 0,
         nextBigBlind: levelState.nextLevel?.bigBlind || 0,
         nextAnte: levelState.nextLevel?.ante || 0,
-        timeRemaining: levelState.timeRemainingSeconds,
+        timeRemaining: Number.isFinite(levelState.timeRemainingSeconds)
+          ? Math.max(0, Math.floor(levelState.timeRemainingSeconds))
+          : 0,
         isBreak: onBreak,
         breakTimeRemaining: onBreak ? secondsUntil(breakEndsAtMs) : 0,
         playersRemaining,
@@ -256,10 +289,12 @@ const TournamentClockForEvent: React.FC<TournamentClockProps> = ({
 
   // ── Client-side countdown tick ──
   useEffect(() => {
+    let disposed = false;
     refreshState();
 
     // Tick every second for smooth countdown
     tickRef.current = setInterval(() => {
+      if (disposed) return;
       setClock((prev) => {
         /* On a break: recompute from the ABSOLUTE end instant. Nothing is
            decremented, so a throttled background tab cannot accumulate drift —
@@ -277,13 +312,14 @@ const TournamentClockForEvent: React.FC<TournamentClockProps> = ({
         // Normal level countdown
         const next = Math.max(0, prev.timeRemaining - 1);
         // When countdown hits 0, trigger an immediate DB refresh to advance level
-        if (next === 0 && prev.timeRemaining > 0 && !refreshPendingRef.current) {
+        if (next === 0 && prev.timeRemaining > 0 && !refreshPendingRef.current && !disposed) {
           refreshPendingRef.current = true;
+          if (deferredRefreshRef.current) clearTimeout(deferredRefreshRef.current);
           // Small delay to let the server state settle (blind check is 30s granularity)
           deferredRefreshRef.current = setTimeout(() => {
             deferredRefreshRef.current = null;
-            refreshState();
             refreshPendingRef.current = false;
+            if (!disposed) refreshState();
           }, 1500);
         }
         return {
@@ -295,7 +331,7 @@ const TournamentClockForEvent: React.FC<TournamentClockProps> = ({
 
     // Full refresh from DB every 30s
     const refreshInterval = setInterval(() => {
-      if (document.hidden) return;
+      if (disposed || document.hidden) return;
       refreshState();
     }, 30_000);
 
@@ -325,10 +361,11 @@ const TournamentClockForEvent: React.FC<TournamentClockProps> = ({
           filter: `tournament_id=eq.${tournamentId}`,
         },
         () => {
-          refreshState();
+          if (!disposed) refreshState();
         }
       )
       .subscribe((status: string, err?: Error) => {
+        if (disposed) return;
         if (status === 'SUBSCRIBED') {
           if (hasSubscribedOnce) {
             refreshState();
@@ -343,15 +380,45 @@ const TournamentClockForEvent: React.FC<TournamentClockProps> = ({
       });
 
     return () => {
+      disposed = true;
       ++refreshSequenceRef.current;
       if (deferredRefreshRef.current) clearTimeout(deferredRefreshRef.current);
       deferredRefreshRef.current = null;
       refreshPendingRef.current = false;
       if (tickRef.current) clearInterval(tickRef.current);
+      tickRef.current = null;
       clearInterval(refreshInterval);
       masterBus.removeRegisteredChannel(channelKey, channel);
     };
   }, [refreshState, tournamentId]);
+
+  // ── Fullscreen / projector keyboard shortcuts (`F` toggles, `Escape` exits) ──
+  useEffect(() => {
+    if (compact) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === 'f' || event.key === 'F') {
+        event.preventDefault();
+        setIsFullscreen((prev) => !prev);
+      } else if (event.key === 'Escape') {
+        setIsFullscreen((prev) => (prev ? false : prev));
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [compact]);
 
   // ── Listen for tournament update bus events ──
   useMasterBusSubscription('TOURNAMENT_UPDATED', (payload: any) => {
@@ -417,7 +484,7 @@ const TournamentClockForEvent: React.FC<TournamentClockProps> = ({
         epochMs(payload?.resumeAt) ??
         epochMs(payload?.break_ends_at) ??
         (Number(payload?.durationMinutes) > 0
-          ? Date.now() + Number(payload.durationMinutes) * 60_000
+          ? serverNow() + Number(payload.durationMinutes) * 60_000
           : null);
       setClock((prev) => ({
         ...prev,
@@ -452,6 +519,10 @@ const TournamentClockForEvent: React.FC<TournamentClockProps> = ({
   // ── Chip count, exact: never K/M (Dan 2026-11-13) ──
   const formatChips = (n: number | null): string => (n === null ? '-' : exactChips(n));
 
+  const isCurrentBba = isBigBlindAnteLevel(clock.ante, clock.bigBlind);
+  const isNextBba = isBigBlindAnteLevel(clock.nextAnte, clock.nextBigBlind);
+  const avgStackBB = formatAverageStackBB(clock.averageStack, clock.bigBlind);
+
   // ── Timer urgency class ──
   const timerClass =
     clock.timeRemaining <= 30
@@ -476,9 +547,11 @@ const TournamentClockForEvent: React.FC<TournamentClockProps> = ({
         <h2 className="tc-name">{clock.tournamentName}</h2>
         {!compact && (
           <button
+            type="button"
             className="tc-fullscreen-btn"
-            onClick={() => setIsFullscreen(!isFullscreen)}
-            title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+            onClick={() => setIsFullscreen((prev) => !prev)}
+            title={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
+            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
           >
             {isFullscreen ? '⊟' : '⊞'}
           </button>
@@ -515,7 +588,9 @@ const TournamentClockForEvent: React.FC<TournamentClockProps> = ({
               <>
                 <span className="tc-blind-separator">+</span>
                 <div className="tc-blind-group">
-                  <span className="tc-blind-label">ANTE</span>
+                  <span className="tc-blind-label" title={isCurrentBba ? 'Big Blind Ante' : 'Ante'}>
+                    {isCurrentBba ? 'BBA' : 'ANTE'}
+                  </span>
                   <span className="tc-blind-value tc-ante-value">{formatChips(clock.ante)}</span>
                 </div>
               </>
@@ -533,7 +608,10 @@ const TournamentClockForEvent: React.FC<TournamentClockProps> = ({
               <span className="tc-next-label">NEXT</span>
               <span className="tc-next-blinds">
                 {formatChips(clock.nextSmallBlind)}/{formatChips(clock.nextBigBlind)}
-                {clock.nextAnte > 0 && ` +${formatChips(clock.nextAnte)}`}
+                {clock.nextAnte > 0 &&
+                  (isNextBba
+                    ? ` +${formatChips(clock.nextAnte)} BBA`
+                    : ` +${formatChips(clock.nextAnte)}`)}
               </span>
             </div>
           )}
@@ -554,6 +632,9 @@ const TournamentClockForEvent: React.FC<TournamentClockProps> = ({
           <div className="tc-stat">
             <span className="tc-stat-icon">▦</span>
             <span className="tc-stat-value">{formatChips(clock.averageStack)}</span>
+            <span className="tc-stat-subvalue" data-testid="tc-avg-stack-bb">
+              {avgStackBB}
+            </span>
             <span className="tc-stat-label">Avg Stack</span>
           </div>
           <div className="tc-stat">

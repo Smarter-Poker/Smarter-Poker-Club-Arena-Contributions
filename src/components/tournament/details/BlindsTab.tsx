@@ -152,6 +152,13 @@ function blindsText(level: NormalisedBlindLevel | null | undefined): string {
   return `${chips(level.smallBlind)} / ${chips(level.bigBlind)}`;
 }
 
+function isBigBlindAnte(level: { bigBlind: number; ante: number } | null | undefined): boolean {
+  if (!level) return false;
+  const bb = Number(level.bigBlind);
+  const ante = Number(level.ante);
+  return Number.isFinite(bb) && Number.isFinite(ante) && bb > 0 && ante > 0 && ante === bb;
+}
+
 export default function BlindsTab(props: TournamentTabProps) {
   return <EventBlindsTab key={props.tournament.id} {...props} />;
 }
@@ -210,7 +217,9 @@ function EventBlindsTab({ tournament, blindLevels, entries }: TournamentTabProps
 
   /* The row caught up: stop preferring the optimistic values. */
   useEffect(() => {
-    setBusLevel((prev) => (prev && prev.level > Number(row.current_level) + 1 ? prev : null));
+    setBusLevel((prev) =>
+      prev && prev.level > (Number(row.current_level) || 0) + 1 ? prev : null
+    );
   }, [row.current_level]);
 
   useEffect(() => {
@@ -352,27 +361,32 @@ function EventBlindsTab({ tournament, blindLevels, entries }: TournamentTabProps
     return startedMs + accumulated;
   })();
 
-  const durationSec = Math.round((Number(current?.duration) || 0) * 60);
+  const rawDurationMin = Number(current?.duration);
+  const durationSec =
+    Number.isFinite(rawDurationMin) && rawDurationMin > 0 ? Math.round(rawDurationMin * 60) : 0;
   const durationKnown = durationSec > 0;
 
   /** Seconds left in the current level. Null when it cannot be known. */
+  const levelClockMs = levelClockNow(row, nowMs);
   const remainingSec: number | null =
-    durationKnown && levelAnchorMs !== null
+    durationKnown && levelAnchorMs !== null && Number.isFinite(levelClockMs)
       ? Math.min(
           durationSec,
           // A maintenance break stops the level clock (Dan 2026-11-05).
-          Math.max(0, durationSec - Math.floor((levelClockNow(row, nowMs) - levelAnchorMs) / 1000))
+          Math.max(0, durationSec - Math.floor((levelClockMs - levelAnchorMs) / 1000))
         )
       : null;
 
-  const elapsedSec = remainingSec === null ? null : durationSec - remainingSec;
+  const elapsedSec = remainingSec === null ? null : Math.max(0, durationSec - remainingSec);
   const progressPct =
     remainingSec === null || !durationKnown
       ? 0
       : Math.min(100, Math.max(0, (elapsedSec! / durationSec) * 100));
 
   const secondsToStart =
-    startTimeMs === null ? null : Math.max(0, Math.floor((startTimeMs - nowMs) / 1000));
+    startTimeMs === null || !Number.isFinite(nowMs)
+      ? null
+      : Math.max(0, Math.floor((startTimeMs - nowMs) / 1000));
 
   /* BREAK STATE. A break is signalled three ways and any of them counts: the
      structure row itself, the tournament row's break columns, or the live
@@ -392,7 +406,7 @@ function EventBlindsTab({ tournament, blindLevels, entries }: TournamentTabProps
   const breakEndsAtMs = busBreak ? busBreak.endsAtMs : rowBreakEndsMs;
   const breakRemainingSec: number | null = structureBreak
     ? remainingSec
-    : breakEndsAtMs === null
+    : breakEndsAtMs === null || !Number.isFinite(nowMs)
       ? null
       : Math.max(0, Math.floor((breakEndsAtMs - nowMs) / 1000));
 
@@ -407,11 +421,15 @@ function EventBlindsTab({ tournament, blindLevels, entries }: TournamentTabProps
     }
     // A registering tournament cannot take a break before it starts.
     const anchor = !hasStarted && startTimeMs !== null ? Math.max(nowMs, startTimeMs) : nowMs;
+    if (!Number.isFinite(anchor) || !Number.isFinite(nowMs)) {
+      return { seconds: null, scheduled: false, unknown: true };
+    }
     const next = new Date(anchor);
     next.setUTCMinutes(55, 0, 0);
     if (next.getTime() < anchor) next.setUTCHours(next.getUTCHours() + 1);
+    const diffSec = Math.ceil((next.getTime() - nowMs) / 1000);
     return {
-      seconds: Math.max(0, Math.ceil((next.getTime() - nowMs) / 1000)),
+      seconds: Number.isFinite(diffSec) ? Math.max(0, diffSec) : 0,
       scheduled: true,
       unknown: false,
     };
@@ -516,24 +534,31 @@ function EventBlindsTab({ tournament, blindLevels, entries }: TournamentTabProps
     badgeTone = 'tl-badge--good';
   }
 
-  const renderBlinds = (level: NormalisedBlindLevel) => (
-    <div className="blinds-tab__blinds">
-      <div className="blinds-tab__blind">
-        <span className="blinds-tab__blind-value">{chips(level.smallBlind)}</span>
-        <span className="blinds-tab__blind-key">Small Blind</span>
+  const renderBlinds = (level: NormalisedBlindLevel) => {
+    const bba = isBigBlindAnte(level);
+    return (
+      <div className="blinds-tab__blinds">
+        <div className="blinds-tab__blind">
+          <span className="blinds-tab__blind-value">{chips(level.smallBlind)}</span>
+          <span className="blinds-tab__blind-key">Small Blind</span>
+        </div>
+        <span className="blinds-tab__blind-sep">/</span>
+        <div className="blinds-tab__blind">
+          <span className="blinds-tab__blind-value">{chips(level.bigBlind)}</span>
+          <span className="blinds-tab__blind-key">Big Blind</span>
+        </div>
+        <span className="blinds-tab__blind-sep">+</span>
+        <div className="blinds-tab__blind">
+          <span className="blinds-tab__blind-value">
+            {level.ante > 0 ? chips(level.ante) : '0'}
+          </span>
+          <span className="blinds-tab__blind-key" title={bba ? 'Big Blind Ante' : undefined}>
+            {bba ? 'BBA' : 'Ante'}
+          </span>
+        </div>
       </div>
-      <span className="blinds-tab__blind-sep">/</span>
-      <div className="blinds-tab__blind">
-        <span className="blinds-tab__blind-value">{chips(level.bigBlind)}</span>
-        <span className="blinds-tab__blind-key">Big Blind</span>
-      </div>
-      <span className="blinds-tab__blind-sep">+</span>
-      <div className="blinds-tab__blind">
-        <span className="blinds-tab__blind-value">{level.ante > 0 ? chips(level.ante) : '0'}</span>
-        <span className="blinds-tab__blind-key">Ante</span>
-      </div>
-    </div>
-  );
+    );
+  };
 
   const entryTerms = tournamentEntryTerms(
     tournament,
@@ -547,14 +572,18 @@ function EventBlindsTab({ tournament, blindLevels, entries }: TournamentTabProps
   const living = (entries || []).filter(isPlayerLive);
   const showAnte =
     blindLevels.some((level) => Number(level.ante) > 0) || Number(currentBlinds?.ante) > 0;
+  const rawStartingChips = Number(tournament.starting_chips);
   const averageStack = hasStarted
     ? living.length
       ? Math.trunc(
           living.reduce((sum, player) => sum + (Number(player.chips) || 0), 0) / living.length
         )
       : null
-    : Number(tournament.starting_chips) || null;
-  const rebuyCap = Number(row.rebuy_levels ?? row.late_reg_levels ?? 0);
+    : Number.isFinite(rawStartingChips) && rawStartingChips > 0
+      ? Math.trunc(rawStartingChips)
+      : null;
+  const rawRebuyCap = Number(row.rebuy_levels ?? row.late_reg_levels ?? 0);
+  const rebuyCap = Number.isFinite(rawRebuyCap) && rawRebuyCap > 0 ? Math.trunc(rawRebuyCap) : 0;
 
   return (
     <div className="blinds-tab">
@@ -608,7 +637,11 @@ function EventBlindsTab({ tournament, blindLevels, entries }: TournamentTabProps
               <span className="blinds-tab__resume-key">Resuming Blinds</span>
               <span className="blinds-tab__resume-value">
                 {blindsText(resumeBlinds)}
-                {resumeBlinds.ante > 0 ? ` + ${chips(resumeBlinds.ante)}` : ''}
+                {resumeBlinds.ante > 0
+                  ? isBigBlindAnte(resumeBlinds)
+                    ? ` + ${chips(resumeBlinds.ante)} BBA`
+                    : ` + ${chips(resumeBlinds.ante)}`
+                  : ''}
               </span>
             </div>
           ) : null}
@@ -799,7 +832,15 @@ function EventBlindsTab({ tournament, blindLevels, entries }: TournamentTabProps
                       {level.isBreak ? 'Break' : amounts ? blindsText(amounts) : 'Unavailable'}
                     </td>
                     {showAnte && (
-                      <td>{level.isBreak ? '--' : amounts ? chips(amounts.ante) : '--'}</td>
+                      <td>
+                        {level.isBreak
+                          ? '--'
+                          : amounts
+                            ? isBigBlindAnte(amounts)
+                              ? `${chips(amounts.ante)} BBA`
+                              : chips(amounts.ante)
+                            : '--'}
+                      </td>
                     )}
                     <td>{minutesText(level.duration)}</td>
                   </tr>

@@ -212,6 +212,7 @@ function wholeNumberOf(value: unknown): number | null {
 }
 
 function fmtClock(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds)) return '--:--';
   const s = Math.max(0, Math.floor(totalSeconds));
   const m = Math.floor(s / 60);
   const sec = s % 60;
@@ -313,9 +314,10 @@ function rowDeadline(row: Tournament, nowMs: number): { key: string; atMs: numbe
   // No anchor means the countdown is the whole level; nothing can expire.
   if (!row.level_started_at) return null;
   const state = tournamentService.getCurrentLevelState(row, nowMs);
+  if (!Number.isFinite(state.timeRemainingSeconds)) return null;
   return {
     key: `level:${String(row.current_level)}:${String(row.level_started_at)}`,
-    atMs: nowMs + state.timeRemainingSeconds * 1000,
+    atMs: nowMs + Math.max(0, state.timeRemainingSeconds) * 1000,
   };
 }
 
@@ -346,7 +348,9 @@ function lateRegBanner(row: Tournament, nowMs: number): string | null {
     return sellsRebuys(row) ? 'Last Rebuy Level' : 'Last Late Reg Level';
   }
   if (entry.mode === 'minutes') {
-    const closesAt = Date.parse(String(row.started_at ?? '')) + entry.minutes * 60_000;
+    const startedAtMs = epochMs(row.started_at);
+    if (startedAtMs === null) return null;
+    const closesAt = startedAtMs + entry.minutes * 60_000;
     return `Late Reg Closes In ${fmtClock((closesAt - nowMs) / 1000)}`;
   }
   return null;
@@ -788,7 +792,8 @@ class HudFeed {
     let hero: { user_id: string; chips: number | null } | undefined;
     for (let i = 0; i < field.length; i += 1) {
       const r = field[i];
-      totalChips += Number(r.chips ?? 0);
+      const c = Number(r.chips ?? 0);
+      if (Number.isFinite(c) && c > 0) totalChips += c;
       if (this.userId && r.user_id === this.userId) hero = r;
     }
     /* Rank = 1 + players with strictly more chips. Ties share the better
@@ -802,11 +807,14 @@ class HudFeed {
         heroRank = tournamentChipRanks(field).get(hero.user_id) ?? null;
       } else {
         const heroChips = Number(hero.chips ?? 0);
-        let strictlyGreater = 0;
-        for (let i = 0; i < field.length; i += 1) {
-          if (Number(field[i].chips ?? 0) > heroChips) strictlyGreater += 1;
+        if (Number.isFinite(heroChips)) {
+          let strictlyGreater = 0;
+          for (let i = 0; i < field.length; i += 1) {
+            const c = Number(field[i].chips ?? 0);
+            if (Number.isFinite(c) && c > heroChips) strictlyGreater += 1;
+          }
+          heroRank = strictlyGreater + 1;
         }
-        heroRank = strictlyGreater + 1;
       }
     }
     // A bubble count that arrived after this read began is the newer fact.
@@ -919,6 +927,8 @@ const TournamentHUDInner = memo(function TournamentHUDInner({
     return () => {
       feed.retire();
       if (feedRef.current === feed) feedRef.current = null;
+      setShown((prev) => (prev && prev.key === feed.key ? null : prev));
+      setField((prev) => (prev && prev.key === feed.key ? null : prev));
     };
   }, [tournamentId, userId, readsField]);
 
@@ -1050,7 +1060,18 @@ const TournamentHUDInner = memo(function TournamentHUDInner({
   /** A break row written into the blind ladder itself. */
   const ladderBreak = !!cur?.isBreak;
   const isBreak = paused || ladderBreak;
-  const remaining = levelState.timeRemainingSeconds;
+  const remaining = Number.isFinite(levelState.timeRemainingSeconds)
+    ? Math.max(0, levelState.timeRemainingSeconds)
+    : 0;
+  const isCurrentBba =
+    !ladderBreak &&
+    cur !== null &&
+    cur !== undefined &&
+    Number.isFinite(cur.ante) &&
+    Number.isFinite(cur.bigBlind) &&
+    cur.ante > 0 &&
+    cur.bigBlind > 0 &&
+    cur.ante === cur.bigBlind;
   const pauseSeconds =
     pause.kind !== 'none' && pause.endsAtMs !== null
       ? Math.max(0, (pause.endsAtMs - nowMs) / 1000)
@@ -1206,10 +1227,16 @@ const TournamentHUDInner = memo(function TournamentHUDInner({
           {/* Blinds + ante. A real break resumes on these, so they stay; a break
               row in the ladder has none. */}
           <div className="tournament-dock__seg tournament-dock__seg--wide">
-            <DockFitText className="tournament-dock__label" fitKey={`blinds-${cur?.ante}`}>
+            <DockFitText
+              className="tournament-dock__label"
+              fitKey={`blinds-${cur?.ante}-${isCurrentBba ? 'bba' : 'ante'}`}
+            >
               Blinds
               {!ladderBreak && (cur?.ante ?? 0) > 0 && (
-                <span className="tournament-dock__sublabel"> Ante {fmtChips(cur!.ante)}</span>
+                <span className="tournament-dock__sublabel">
+                  {' '}
+                  {isCurrentBba ? 'BBA' : 'Ante'} {fmtChips(cur!.ante)}
+                </span>
               )}
             </DockFitText>
             <DockFitText className="tournament-dock__value" fitKey={blindsText}>
