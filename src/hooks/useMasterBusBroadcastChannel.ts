@@ -53,6 +53,215 @@ function identityKey(isAuthenticated: boolean, userId: string | null | undefined
   return isAuthenticated ? `account:${userId ?? ''}` : 'signed-out';
 }
 
+interface BroadcastTopicSubscriber {
+  event: string;
+  isSupersededByEngine: () => boolean;
+  isEngineRecord: boolean;
+  onPayload: (payload: unknown) => void;
+  onStatus: (status: string) => void;
+  onError: (status: string, err?: Error) => void;
+  isDegraded: () => boolean;
+}
+
+interface BroadcastTopicOwner {
+  key: string;
+  channelName: string;
+  privateChannel: boolean;
+  subscribers: Set<BroadcastTopicSubscriber>;
+  boundEvents: Set<string>;
+  channel: RealtimeChannel | null;
+  lastStatus: string | null;
+  subscribeEvent: (event: string) => void;
+  restart: () => void;
+  teardown: () => void;
+}
+
+// Multiplex concurrent useMasterBusBroadcastChannel mounts sharing one topic so
+// a second consumer never hits channel_already_joined or removes the first
+// consumer's MasterBus recovery factory on unmount.
+const sharedBroadcastTopics = new Map<string, BroadcastTopicOwner>();
+
+function acquireBroadcastTopic(
+  channelName: string,
+  privateChannel: boolean,
+  subscriber: BroadcastTopicSubscriber
+): { owner: BroadcastTopicOwner; alreadyOwned: boolean } {
+  const key = `${privateChannel ? 'priv' : 'pub'}:${channelName}`;
+  const existing = sharedBroadcastTopics.get(key);
+  if (existing) {
+    existing.subscribers.add(subscriber);
+    existing.subscribeEvent(subscriber.event);
+    return { owner: existing, alreadyOwned: true };
+  }
+
+  let alive = true;
+  let subscriptionGeneration = 0;
+  let admission: AbortController | null = null;
+  let refusalReported = false;
+  const backoff = createResubscribeScheduler();
+  let disarmAuthRetry: (() => void) | null = null;
+
+  const owner: BroadcastTopicOwner = {
+    key,
+    channelName,
+    privateChannel,
+    subscribers: new Set(),
+    boundEvents: new Set(),
+    channel: null,
+    lastStatus: null,
+    subscribeEvent(event: string) {
+      if (owner.boundEvents.has(event)) return;
+      owner.boundEvents.add(event);
+      const ch = owner.channel;
+      if (!ch) return;
+      const gen = subscriptionGeneration;
+      ch.on('broadcast', { event }, (payload: unknown) => {
+        if (!alive || gen !== subscriptionGeneration) return;
+        for (const sub of owner.subscribers) {
+          if (sub.event === event && !sub.isSupersededByEngine()) {
+            sub.onPayload(payload);
+          }
+        }
+      });
+    },
+    restart() {
+      startSubscription();
+    },
+    teardown() {
+      alive = false;
+      backoff.cancel();
+      admission?.abort();
+      disarmAuthRetry?.();
+      masterBus.removeChannelFactory(channelName);
+      if (owner.channel) {
+        masterBus.removeRegisteredChannel(channelName, owner.channel);
+        owner.channel = null;
+      }
+      sharedBroadcastTopics.delete(key);
+    },
+  };
+
+  const armAuthRetry = () => {
+    if (disarmAuthRetry) return;
+    const retry = () => {
+      disarmAuthRetry?.();
+      if (alive) startSubscription();
+    };
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((authEvent) => {
+      if (authEvent === 'TOKEN_REFRESHED' || authEvent === 'SIGNED_IN') retry();
+    });
+    window.addEventListener('online', retry);
+    disarmAuthRetry = () => {
+      disarmAuthRetry = null;
+      window.removeEventListener('online', retry);
+      subscription.unsubscribe();
+    };
+  };
+
+  const subscribeChannel = () => {
+    if (!alive) return;
+    const generation = ++subscriptionGeneration;
+    admission?.abort();
+    if (owner.channel) masterBus.removeRegisteredChannel(channelName, owner.channel);
+    owner.channel = null;
+    owner.lastStatus = null;
+    admission = new AbortController();
+    const signal = admission.signal;
+    if (!alive || generation !== subscriptionGeneration) return;
+    const channel = masterBus.getOrCreateChannel(channelName, {
+      private: privateChannel,
+    });
+    owner.channel = channel;
+    const state = (channel as any)?.state;
+    if (state && state !== 'closed' && state !== 'errored') {
+      masterBus.removeRegisteredChannel(channelName, channel);
+      owner.channel = null;
+      reportError(
+        new Error(`Realtime channel ${channelName} was already ${state}; binding skipped`),
+        'useMasterBusBroadcastChannel.channel_already_joined'
+      );
+      return;
+    }
+
+    const eventsToBind = new Set<string>(owner.boundEvents);
+    for (const sub of owner.subscribers) eventsToBind.add(sub.event);
+    owner.boundEvents = eventsToBind;
+    for (const eventName of eventsToBind) {
+      channel.on('broadcast', { event: eventName }, (payload: unknown) => {
+        if (!alive || generation !== subscriptionGeneration) return;
+        for (const sub of owner.subscribers) {
+          if (sub.event === eventName && !sub.isSupersededByEngine()) {
+            sub.onPayload(payload);
+          }
+        }
+      });
+    }
+
+    const firstEvent = eventsToBind.values().next().value ?? 'broadcast';
+    void subscribeRealtime(
+      channel,
+      (status: string, err?: Error) => {
+        if (!alive || generation !== subscriptionGeneration) return;
+        owner.lastStatus = status;
+        if (status === 'SUBSCRIBED') {
+          disarmAuthRetry?.();
+          noteRealtimeTransportRecovered();
+          refusalReported = false;
+          backoff.noteSubscribed();
+        }
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          backoff.noteFailure(generation);
+        }
+        if (status === 'CHANNEL_ERROR') armAuthRetry();
+
+        const activeSubs = [...owner.subscribers].filter((sub) => !sub.isSupersededByEngine());
+        for (const sub of activeSubs) {
+          try {
+            if (status !== 'SUBSCRIBED' || !sub.isEngineRecord) sub.onStatus(status);
+          } catch (callbackError) {
+            reportError(callbackError, 'useMasterBusBroadcastChannel.onSubscriptionStatus_threw');
+          }
+        }
+        if (status !== 'CHANNEL_ERROR' && status !== 'TIMED_OUT' && status !== 'CLOSED') {
+          return;
+        }
+        if (activeSubs.length === 0 || activeSubs.every((sub) => sub.isDegraded())) return;
+
+        if (isRealtimeTransportLoss(status, err)) {
+          noteRealtimeTransportLoss(channelName, `useMasterBusBroadcastChannel.${firstEvent}`, err);
+        } else if (!(isRealtimeTopicRefusal(err) && refusalReported)) {
+          refusalReported = isRealtimeTopicRefusal(err);
+          reportError(
+            err ?? new Error(`Realtime ${status} on ${channelName}`),
+            `useMasterBusBroadcastChannel.${status}.${firstEvent}`
+          );
+        }
+        for (const sub of activeSubs) {
+          try {
+            sub.onError(status, err);
+          } catch (callbackError) {
+            reportError(callbackError, 'useMasterBusBroadcastChannel.onSubscriptionError_threw');
+          }
+        }
+      },
+      signal
+    );
+  };
+
+  const startSubscription = () => {
+    backoff.run(() => void subscribeChannel());
+  };
+
+  owner.subscribers.add(subscriber);
+  owner.boundEvents.add(subscriber.event);
+  sharedBroadcastTopics.set(key, owner);
+  masterBus.registerChannelFactory(channelName, startSubscription);
+  startSubscription();
+  return { owner, alreadyOwned: false };
+}
+
 export function useMasterBusBroadcastChannel({
   channelName,
   event,
@@ -229,146 +438,40 @@ export function useMasterBusBroadcastChannel({
     };
   }, [channelName, event, enabled, privateChannel, restartKey, engineRecord]);
 
+  const prevRestartKeyRef = useRef(restartKey);
+
   useEffect(() => {
     if (!enabled || !channelName || engineReady) return;
-    let alive = true;
-    // MasterBus may replace a dead channel while its previous Supabase
-    // subscription is still delivering a late CLOSED/error callback. Reserve
-    // ownership when an attempt starts (before async auth), so an older attempt
-    // that finishes auth last cannot supersede a newer channel or repaint stale
-    // data after recovery.
-    let subscriptionGeneration = 0;
-    let admission: AbortController | null = null;
-    let acquiredChannel: RealtimeChannel | null = null;
-    let refusalReported = false;
-    const backoff = createResubscribeScheduler();
-    /* Admission reserves a closed registered channel so the existing health
-       owner can recover it. Auth/online events also retain the private join's
-       event-driven retry, disarmed by SUBSCRIBED. No new timer is involved. */
-    let disarmAuthRetry: (() => void) | null = null;
+    const isRestart = prevRestartKeyRef.current !== restartKey;
+    prevRestartKeyRef.current = restartKey;
 
-    const subscribeChannel = () => {
-      if (!alive) return;
-      const generation = ++subscriptionGeneration;
-      admission?.abort();
-      if (acquiredChannel) masterBus.removeRegisteredChannel(channelName, acquiredChannel);
-      acquiredChannel = null;
-      admission = new AbortController();
-      const signal = admission.signal;
-      if (!alive || generation !== subscriptionGeneration) return;
-      const channel = masterBus.getOrCreateChannel(channelName, {
-        private: privateChannel,
-      });
-      acquiredChannel = channel;
-      const state = (channel as any)?.state;
-      if (state && state !== 'closed' && state !== 'errored') {
-        masterBus.removeRegisteredChannel(channelName, channel);
-        acquiredChannel = null;
-        reportError(
-          new Error(`Realtime channel ${channelName} was already ${state}; binding skipped`),
-          'useMasterBusBroadcastChannel.channel_already_joined'
-        );
-        return;
+    const subscriber: BroadcastTopicSubscriber = {
+      event,
+      isSupersededByEngine: () => Boolean(engineRecord && engineReadyRef.current),
+      isEngineRecord: engineRecord,
+      onPayload: (payload) => callbackRef.current(payload),
+      onStatus: (status) => statusCallbackRef.current?.(status),
+      onError: (status, err) => errorCallbackRef.current?.(status, err),
+      isDegraded: () => Boolean(gateRef.current?.gate.isDegraded()),
+    };
+
+    const { owner, alreadyOwned } = acquireBroadcastTopic(channelName, privateChannel, subscriber);
+
+    if (alreadyOwned && isRestart) {
+      owner.restart();
+    } else if (alreadyOwned && owner.lastStatus === 'SUBSCRIBED' && !engineRecord) {
+      try {
+        statusCallbackRef.current?.('SUBSCRIBED');
+      } catch (callbackError) {
+        reportError(callbackError, 'useMasterBusBroadcastChannel.onSubscriptionStatus_threw');
       }
-
-      channel.on('broadcast', { event }, (payload: unknown) => {
-        if (
-          alive &&
-          generation === subscriptionGeneration &&
-          !(engineRecord && engineReadyRef.current)
-        )
-          callbackRef.current(payload);
-      });
-      void subscribeRealtime(
-        channel,
-        (status: string, err?: Error) => {
-          if (
-            !alive ||
-            generation !== subscriptionGeneration ||
-            (engineRecord && engineReadyRef.current)
-          )
-            return;
-          if (status === 'SUBSCRIBED') {
-            disarmAuthRetry?.();
-            noteRealtimeTransportRecovered();
-            refusalReported = false;
-            backoff.noteSubscribed();
-          }
-          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED')
-            backoff.noteFailure(generation);
-          if (status === 'CHANNEL_ERROR') armAuthRetry();
-          try {
-            if (status !== 'SUBSCRIBED' || !engineRecord) statusCallbackRef.current?.(status);
-          } catch (callbackError) {
-            reportError(callbackError, 'useMasterBusBroadcastChannel.onSubscriptionStatus_threw');
-          }
-          if (status !== 'CHANNEL_ERROR' && status !== 'TIMED_OUT' && status !== 'CLOSED') {
-            return;
-          }
-          // Retries inside one degradation episode stay quiet: one report and
-          // one consumer notification per episode (realtimeDegradationPolicy.ts).
-          if (gateRef.current?.gate.isDegraded()) return;
-          /* The shared socket dropped, so every channel failed at once with no
-             reason: one report per outage, not one per channel. A refused
-             private topic repeats on every recovery attempt until the token
-             changes: one report per mount, until it joins. Everything else is
-             this channel's own failure and is reported as before. The
-             consumer's callback below runs in every case. */
-          if (isRealtimeTransportLoss(status, err)) {
-            noteRealtimeTransportLoss(channelName, `useMasterBusBroadcastChannel.${event}`, err);
-          } else if (!(isRealtimeTopicRefusal(err) && refusalReported)) {
-            refusalReported = isRealtimeTopicRefusal(err);
-            reportError(
-              err ?? new Error(`Realtime ${status} on ${channelName}`),
-              `useMasterBusBroadcastChannel.${status}.${event}`
-            );
-          }
-          try {
-            errorCallbackRef.current?.(status, err);
-          } catch (callbackError) {
-            reportError(callbackError, 'useMasterBusBroadcastChannel.onSubscriptionError_threw');
-          }
-        },
-        signal
-      );
-    };
-
-    /* Automatic recovery (the MasterBus health-monitor factory and the
-       auth/online retry) goes through the shared backoff: immediate after
-       one failure, then 1 s .. 30 s with jitter until SUBSCRIBED. */
-    const startSubscription = () => {
-      backoff.run(() => void subscribeChannel());
-    };
-
-    const armAuthRetry = () => {
-      if (disarmAuthRetry) return;
-      const retry = () => {
-        disarmAuthRetry?.();
-        if (alive) startSubscription();
-      };
-      const {
-        data: { subscription },
-      } = supabase.auth.onAuthStateChange((authEvent) => {
-        if (authEvent === 'TOKEN_REFRESHED' || authEvent === 'SIGNED_IN') retry();
-      });
-      window.addEventListener('online', retry);
-      disarmAuthRetry = () => {
-        disarmAuthRetry = null;
-        window.removeEventListener('online', retry);
-        subscription.unsubscribe();
-      };
-    };
-
-    masterBus.registerChannelFactory(channelName, startSubscription);
-    startSubscription();
+    }
 
     return () => {
-      alive = false;
-      backoff.cancel();
-      admission?.abort();
-      disarmAuthRetry?.();
-      masterBus.removeChannelFactory(channelName);
-      if (acquiredChannel) masterBus.removeRegisteredChannel(channelName, acquiredChannel);
+      owner.subscribers.delete(subscriber);
+      if (owner.subscribers.size === 0) {
+        owner.teardown();
+      }
     };
   }, [channelName, enabled, event, privateChannel, restartKey, engineReady, engineRecord]);
 }

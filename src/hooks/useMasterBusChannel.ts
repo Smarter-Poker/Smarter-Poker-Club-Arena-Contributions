@@ -296,7 +296,7 @@ export function useMasterBusChannel({
     // Register the factory FIRST so that if the very first subscribe attempt
     // dies, the health monitor can recover it. Recovery goes through the
     // shared backoff: immediate after one failure, then 1 s .. 30 s + jitter.
-    masterBus.registerChannelFactory(registryKey, () => backoff.run(subscribeChannel));
+    masterBus.registerChannelFactory?.(registryKey, () => backoff.run(subscribeChannel));
 
     // Initial subscription
     subscribeChannel();
@@ -307,7 +307,7 @@ export function useMasterBusChannel({
       alive = false;
       backoff.cancel();
       admission?.abort();
-      masterBus.removeChannelFactory(registryKey);
+      masterBus.removeChannelFactory?.(registryKey);
       if (acquiredChannel) masterBus.removeRegisteredChannel(registryKey, acquiredChannel);
     };
   }, [channelName, table, filter, event, enabled, restartKey, ownerId]);

@@ -88,8 +88,17 @@ export default function ClubOperationsPage() {
      something other than the next read or it silently ages on screen. */
   const [tick, setTick] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setTick(Date.now()), FRESHNESS_TICK_MS);
-    return () => clearInterval(timer);
+    const refreshTick = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        setTick(Date.now());
+      }
+    };
+    const timer = setInterval(refreshTick, FRESHNESS_TICK_MS);
+    document.addEventListener('visibilitychange', refreshTick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshTick);
+    };
   }, []);
 
   const groups = useMemo(

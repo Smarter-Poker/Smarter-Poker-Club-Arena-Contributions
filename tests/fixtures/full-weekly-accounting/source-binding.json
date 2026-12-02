@@ -387,7 +387,7 @@
     "tests/components/cashier-cashout-generations.test.tsx": "59a5713cda117104b0a95c621acb9535fceac1edeb347392c8c301a8b168b9dc",
     "tests/components/cashout-own-event-acknowledgment.test.tsx": "1755de4f15bd49984533911a5f87d028c6c6285e1488ffb208fed20b217ed98a",
     "tests/unit/FinancialAlertServiceRead.test.ts": "2e9f47a08edbc96afb48d026dbec4fdf55b12a07bcb1f8cbc924af3b13ff4934",
-    "tests/unit/discardedErrorReadRatchet.test.ts": "c2879ad46b403b3caab99ea2e5bae10373291e624426483805cdf7f596a4696d",
+    "tests/unit/discardedErrorReadRatchet.test.ts": "3f7253872b6f7e6ca81a2e8c0f30955e3d0d98f4b918745bbef10f2cc355556e",
     "tests/fixtures/correction-writer-authority/README.md": "9ac3f0c9954e25e93d357df32611e4cc08dd40d6b7a81df68537481a27c1a4b2",
     "tests/fixtures/correction-writer-authority/accepted-authority-supplement.sql": "af0366d687755efc1bd8c5b7534d7b3e0059c14f8dabcbe05e68121f3aa40fae",
     "tests/fixtures/correction-writer-authority/authority-regression.sql": "0786d373254eb6cd874577b8eb2cab16d82ec46c492d29d59288ed483a3ea939",
@@ -8963,6 +8963,19 @@
         "kind": "sha256",
         "previous": "92a8bc3b14f624f4dc59452622cb2c7708f0f4dfc2bf5b327357cd25c726e4b9",
         "current": "8e8de456efaa5f0f716246db0f3446bce4cfecee9969ab0d0f5785a78f528c94"
+      }
+    ],
+    "financialRecertification": false,
+    "executionPerformed": false
+  },
+  "round2UnionErrorReadRatchetTighten_20261202": {
+    "reason": "Round 2 client hardening bound and reported discarded Supabase read errors in UnionDashboardPage and CreateUnionPage. The reviewed ratchet diff tightens UnionDashboardPage from 7 to 6 and CreateUnionPage from 1 to 0; no baseline is widened and no financial source, fixture, or assertion changed.",
+    "changes": [
+      {
+        "path": "tests/unit/discardedErrorReadRatchet.test.ts",
+        "kind": "sha256",
+        "previous": "c2879ad46b403b3caab99ea2e5bae10373291e624426483805cdf7f596a4696d",
+        "current": "3f7253872b6f7e6ca81a2e8c0f30955e3d0d98f4b918745bbef10f2cc355556e"
       }
     ],
     "financialRecertification": false,

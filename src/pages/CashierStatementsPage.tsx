@@ -246,8 +246,16 @@ function StatementsContent({ clubParam, userId }: { clubParam: string; userId?: 
     'CashierStatementsPage:preset',
     'last7'
   );
-  const [range, setRange] = usePlayerPreference<StatementRange>('CashierStatementsPage:range', () =>
-    statementPresetRange('last7', Date.now())
+  const [presetAnchorMs, setPresetAnchorMs] = useState(() => Date.now());
+  const [customRange, setRange] = usePlayerPreference<StatementRange>(
+    'CashierStatementsPage:range',
+    () => statementPresetRange('last7', Date.now())
+  );
+  // Relative presets ("today", "last7", "week", etc.) must always compute from
+  // the current accounting day rather than freezing on a past saved timestamp.
+  const range = useMemo(
+    () => (preset === 'custom' ? customRange : statementPresetRange(preset, presetAnchorMs)),
+    [preset, customRange, presetAnchorMs]
   );
   const [customFrom, setCustomFrom] = usePlayerPreference(
     'CashierStatementsPage:customFrom',
@@ -264,8 +272,12 @@ function StatementsContent({ clubParam, userId }: { clubParam: string; userId?: 
     'CashierStatementsPage:filters',
     EMPTY_STATEMENT_FILTERS
   );
-  const draft = filters;
-  const setDraft = setFilters;
+  const [draft, setDraft] = useState<StatementFilters>(filters);
+  const committedFiltersKey = JSON.stringify(filters);
+  useEffect(() => {
+    setDraft(filters);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [committedFiltersKey]);
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -326,10 +338,14 @@ function StatementsContent({ clubParam, userId }: { clubParam: string; userId?: 
 
   const choosePreset = useCallback(
     (next: StatementPreset | 'custom') => {
+      const now = Date.now();
       setPreset(next);
       setRangeProblem(null);
       setOpenId(null);
-      if (next !== 'custom') setRange(statementPresetRange(next, Date.now()));
+      if (next !== 'custom') {
+        setPresetAnchorMs(now);
+        setRange(statementPresetRange(next, now));
+      }
     },
     [setPreset, setRange]
   );

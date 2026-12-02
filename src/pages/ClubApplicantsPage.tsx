@@ -74,43 +74,69 @@ function ApplicantQueue({ clubId }: { clubId: string }) {
   const mounted = useIsMounted();
   const request = useRef(0);
   const operation = useRef(false);
+  const resolvedClubIdRef = useRef<string | null>(null);
+  const ignoreSelfUpdateUntilRef = useRef(0);
   const [busy, setBusy] = useState<{ userId: string; approve: boolean } | null>(null);
   const [queue, setQueue] = useState<Queue>({ rows: [], error: null, loading: true });
 
-  const load = useCallback(async () => {
-    const version = ++request.current;
-    const current = () => mounted.current && request.current === version;
-    setQueue((previous) => ({
-      rows: previous.rows,
-      error: null,
-      loading: true,
-    }));
-    try {
-      const uuid = await resolveClubUUIDStrict(clubId);
-      if (!current()) return;
-      const { data, error } = await supabase.rpc('fn_list_pending_members', { p_club_id: uuid });
-      if (error) throw error;
-      if (!Array.isArray(data)) throw new Error('The Club Did Not Return An Applicant Queue');
-      if (current()) setQueue({ rows: data, error: null, loading: false });
-    } catch (error) {
-      reportError(error, 'ClubApplicantsPage.load');
-      if (current())
-        setQueue({
-          rows: [],
-          error: safeErrorMessage(error, 'Applicants Could Not Be Loaded'),
-          loading: false,
-        });
-    }
-  }, [clubId, mounted]);
+  const load = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const version = ++request.current;
+      const current = () => mounted.current && request.current === version;
+      const isSilent = options?.silent === true;
+      if (!isSilent) {
+        setQueue((previous) => ({
+          rows: previous.rows,
+          error: null,
+          loading: true,
+        }));
+      }
+      try {
+        const uuid = await resolveClubUUIDStrict(clubId);
+        if (!current()) return;
+        resolvedClubIdRef.current = uuid;
+        const { data, error } = await supabase.rpc('fn_list_pending_members', { p_club_id: uuid });
+        if (error) throw error;
+        if (!Array.isArray(data)) throw new Error('The Club Did Not Return An Applicant Queue');
+        if (current()) setQueue({ rows: data, error: null, loading: false });
+      } catch (error) {
+        reportError(error, 'ClubApplicantsPage.load');
+        if (current() && !isSilent)
+          setQueue({
+            rows: [],
+            error: safeErrorMessage(error, 'Applicants Could Not Be Loaded'),
+            loading: false,
+          });
+      }
+    },
+    [clubId, mounted]
+  );
 
   useEffect(() => {
+    resolvedClubIdRef.current = null;
     void load();
-    const unsubscribe = masterBus.subscribeDebounced('CLUB_UPDATED', () => void load(), 300);
+    const unsubscribe = masterBus.subscribeDebounced(
+      'CLUB_UPDATED',
+      (event) => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        if (Date.now() < ignoreSelfUpdateUntilRef.current) return;
+        const eventClub = event?.payload?.clubId;
+        if (
+          eventClub &&
+          eventClub !== clubId &&
+          (!resolvedClubIdRef.current || eventClub !== resolvedClubIdRef.current)
+        ) {
+          return;
+        }
+        void load({ silent: true });
+      },
+      300
+    );
     return () => {
       request.current += 1;
       unsubscribe();
     };
-  }, [load]);
+  }, [clubId, load]);
   const review = async (applicant: Applicant, approve: boolean) => {
     if (operation.current || !mounted.current) return;
     operation.current = true;
@@ -134,10 +160,11 @@ function ApplicantQueue({ clubId }: { clubId: string }) {
       if (error) throw error;
       if (data?.success !== true)
         throw new Error(data?.error || 'The Club Did Not Confirm This Decision');
+      ignoreSelfUpdateUntilRef.current = Date.now() + 1000;
       masterBus.emit('CLUB_UPDATED', { clubId: uuid });
       if (!mounted.current) return;
       toast.success(approve ? 'Applicant Approved' : 'Applicant Declined');
-      await load();
+      await load({ silent: true });
     } catch (error) {
       reportError(error, 'ClubApplicantsPage.review');
       if (mounted.current) {

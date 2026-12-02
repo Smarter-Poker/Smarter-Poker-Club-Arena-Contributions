@@ -46,18 +46,22 @@ function retryStoppedBecauseUnmounted(error: unknown): boolean {
 }
 
 export function useCanCreateUnion(): { canCreateUnion: boolean; checking: boolean } {
-  const { user } = useAuthUser();
+  const { user, isHydrating } = useAuthUser();
   const [state, setState] = useState<{ allowed: boolean; checking: boolean }>({
     allowed: false,
     checking: true,
   });
+  const [ownerUserId, setOwnerUserId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (isHydrating) return;
     if (!user?.id) {
+      setOwnerUserId(null);
       setState({ allowed: false, checking: false });
       return;
     }
     const mounted = { current: true };
+    const checkedUserId = user.id;
     setState({ allowed: false, checking: true });
     // No argument on purpose: the answer is about auth.uid(). The uuid-taking
     // fn_can_create_union is revoked from every browser role precisely so a
@@ -65,6 +69,7 @@ export function useCanCreateUnion(): { canCreateUnion: boolean; checking: boolea
     void readCapabilityWithRetry(() => supabase.rpc('fn_can_i_create_a_union'), mounted)
       .then(({ data, error }) => {
         if (!mounted.current) return;
+        setOwnerUserId(checkedUserId);
         if (error) {
           reportError(error, 'useCanCreateUnion');
           setState({ allowed: false, checking: false });
@@ -75,14 +80,21 @@ export function useCanCreateUnion(): { canCreateUnion: boolean; checking: boolea
       .catch((error: unknown) => {
         if (!mounted.current || retryStoppedBecauseUnmounted(error)) return;
         reportError(error, 'useCanCreateUnion');
+        setOwnerUserId(checkedUserId);
         setState({ allowed: false, checking: false });
       });
     return () => {
       mounted.current = false;
     };
-  }, [user?.id]);
+  }, [user?.id, isHydrating]);
 
-  return { canCreateUnion: state.allowed, checking: state.checking };
+  const targetUserId = user?.id ?? null;
+  const checking =
+    isHydrating || state.checking || (Boolean(targetUserId) && ownerUserId !== targetUserId);
+  const canCreateUnion =
+    !checking && targetUserId !== null && ownerUserId === targetUserId && state.allowed;
+
+  return { canCreateUnion, checking };
 }
 
 /**
@@ -123,23 +135,28 @@ export function useCanOperateUnionNetwork(): {
   canOperateUnionNetwork: boolean;
   checking: boolean;
 } {
-  const { user } = useAuthUser();
+  const { user, isHydrating } = useAuthUser();
   const [state, setState] = useState<{ allowed: boolean; checking: boolean }>({
     allowed: false,
     checking: true,
   });
+  const [ownerUserId, setOwnerUserId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (isHydrating) return;
     if (!user?.id) {
+      setOwnerUserId(null);
       setState({ allowed: false, checking: false });
       return;
     }
     const mounted = { current: true };
+    const checkedUserId = user.id;
     setState({ allowed: false, checking: true });
     // No argument on purpose: the answer is about auth.uid().
     void readCapabilityWithRetry(() => supabase.rpc('fn_can_i_operate_the_union_network'), mounted)
       .then(({ data, error }) => {
         if (!mounted.current) return;
+        setOwnerUserId(checkedUserId);
         if (error) {
           reportError(error, 'useCanOperateUnionNetwork');
           setState({ allowed: false, checking: false });
@@ -150,12 +167,19 @@ export function useCanOperateUnionNetwork(): {
       .catch((error: unknown) => {
         if (!mounted.current || retryStoppedBecauseUnmounted(error)) return;
         reportError(error, 'useCanOperateUnionNetwork');
+        setOwnerUserId(checkedUserId);
         setState({ allowed: false, checking: false });
       });
     return () => {
       mounted.current = false;
     };
-  }, [user?.id]);
+  }, [user?.id, isHydrating]);
 
-  return { canOperateUnionNetwork: state.allowed, checking: state.checking };
+  const targetUserId = user?.id ?? null;
+  const checking =
+    isHydrating || state.checking || (Boolean(targetUserId) && ownerUserId !== targetUserId);
+  const canOperateUnionNetwork =
+    !checking && targetUserId !== null && ownerUserId === targetUserId && state.allowed;
+
+  return { canOperateUnionNetwork, checking };
 }

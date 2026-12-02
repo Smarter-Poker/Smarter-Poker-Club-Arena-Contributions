@@ -250,18 +250,14 @@ describe('Settlement History keeps every figure, word, region and control', () =
           "button|button|Back|",
         ],
         "money": {
-          "figures": [
-            "0",
-            "0",
-            "0",
-          ],
+          "figures": [],
           "hooks": [],
         },
         "regions": [
           "section||Settlement Summary",
           "div|status|",
         ],
-        "text": "Total Rake | 0 | Net Settled | 0 | Cycles | 0 | Settlement Cycles | Loading Settlement Cycles...",
+        "text": "Total Rake | - | Net Settled | - | Cycles | - | Settlement Cycles | Loading Settlement Cycles...",
       }
     `);
   });

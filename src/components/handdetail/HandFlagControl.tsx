@@ -20,6 +20,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { holdUnsavedWork } from '../../lib/navigationGuard';
 import {
   handFlagService,
   FLAG_NOTE_MAX,
@@ -57,6 +58,9 @@ export default function HandFlagControl({
   const [state, setState] = useState<SendState>('idle');
   const [problem, setProblem] = useState<string | null>(null);
   const sentTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const hasFlagDraft = open && (text.trim().length > 0 || state === 'sending');
+  useEffect(() => (hasFlagDraft ? holdUnsavedWork() : undefined), [hasFlagDraft]);
 
   /* A different hand is a different flag. Keyed on the HAND so a re-render of
      the page's map cannot reset an open form mid-sentence. */

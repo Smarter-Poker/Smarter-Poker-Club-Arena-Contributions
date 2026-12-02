@@ -56,6 +56,7 @@ import { resolveClubUUIDStrict } from '../utils/strictClubIdResolver';
 import { runWithRequestDeadline } from '../utils/requestDeadline';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useIsMounted } from '../hooks/useIsMounted';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import { reportError } from '../utils/errorReporter';
 import { toTitleCase } from '../utils/titleCase';
 import { normaliseRole, type ClubRole } from '../types/clubRoles';
@@ -205,6 +206,12 @@ export default function PromoVaultPage() {
   const [grantTarget, setGrantTarget] = useState<VaultItem | null>(null);
   const grantDialogOwnerRef = useRef<object | null>(null);
   const buyDialogOwnerRef = useRef<object | null>(null);
+  const buyInFlightRef = useRef(false);
+  const grantInFlightRef = useRef(false);
+  useEffect(
+    () => (buyTarget || grantTarget ? holdUnsavedWork() : undefined),
+    [buyTarget, grantTarget]
+  );
   const openBuyDialog = useCallback((item: VaultItem) => {
     buyDialogOwnerRef.current = {};
     setBuyTarget(item);
@@ -405,7 +412,8 @@ export default function PromoVaultPage() {
 
   const handleBuy = useCallback(
     async (item: VaultItem, quantity: number) => {
-      if (!resolvedClubId) return;
+      if (!resolvedClubId || buyInFlightRef.current) return;
+      buyInFlightRef.current = true;
       const scope = vaultScopeRef.current;
       const dialogOwner = buyDialogOwnerRef.current;
       const live = () => isMountedRef.current && vaultScopeRef.current === scope;
@@ -448,6 +456,8 @@ export default function PromoVaultPage() {
       } catch (err) {
         reportError(err, 'PromoVaultPage.handleBuy');
         if (live()) toast.error('That Purchase Could Not Be Completed');
+      } finally {
+        buyInFlightRef.current = false;
       }
     },
     [resolvedClubId, tab, loadRecords, toast, vaultScope, isMountedRef]
@@ -457,7 +467,8 @@ export default function PromoVaultPage() {
 
   const handleGrant = useCallback(
     async (item: VaultItem, recipient: RosterMember, quantity: number) => {
-      if (!resolvedClubId) return;
+      if (!resolvedClubId || grantInFlightRef.current) return;
+      grantInFlightRef.current = true;
       /* ONE KEY PER ATTEMPT, HELD ACROSS RETRIES. The send is idempotent on it
          (20260905083005), so a response lost on the wire can be pressed again
          without sending twice: the second call returns the first record with
@@ -526,6 +537,8 @@ export default function PromoVaultPage() {
       } catch (err) {
         reportError(err, 'PromoVaultPage.handleGrant');
         if (live()) toast.error('That Item Could Not Be Sent');
+      } finally {
+        grantInFlightRef.current = false;
       }
     },
     [resolvedClubId, tab, loadRecords, toast, vaultScope, isMountedRef]
@@ -878,6 +891,7 @@ function BuyDialog({
 }) {
   const [quantity, setQuantity] = useState(1);
   const [busy, setBusy] = useState(false);
+  const dialogMounted = useIsMounted();
 
   const total = item.diamond_cost * quantity;
   const affordable = total <= diamonds;
@@ -936,9 +950,13 @@ function BuyDialog({
           className="pv-btn--primary active"
           disabled={busy || !affordable}
           onClick={async () => {
+            if (busy) return;
             setBusy(true);
-            await onConfirm(item, quantity);
-            setBusy(false);
+            try {
+              await onConfirm(item, quantity);
+            } finally {
+              if (dialogMounted.current) setBusy(false);
+            }
           }}
         >
           {busy ? 'Buying...' : 'Confirm'}
@@ -989,6 +1007,7 @@ function GrantDialog({
   const [search, setSearch] = usePlayerPreference('PromoVaultPage:search', '');
   const [quantity, setQuantity] = useState(1);
   const [busy, setBusy] = useState(false);
+  const grantDialogMounted = useIsMounted();
 
   const matches = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1140,9 +1159,13 @@ function GrantDialog({
               className="pv-btn--primary active"
               disabled={busy || item.quantity < 1}
               onClick={async () => {
+                if (busy) return;
                 setBusy(true);
-                await onConfirm(item, recipient, quantity);
-                setBusy(false);
+                try {
+                  await onConfirm(item, recipient, quantity);
+                } finally {
+                  if (grantDialogMounted.current) setBusy(false);
+                }
               }}
             >
               {busy ? 'Sending...' : 'Confirm'}
@@ -1272,19 +1295,23 @@ function Overlay({
   children,
   onClose,
   labelledBy,
+  disabled = false,
 }: {
   children: React.ReactNode;
   onClose: () => void;
   labelledBy: string;
+  disabled?: boolean;
 }) {
   const dialogRef = useFocusTrap(true);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
   // Escape closes, because on a phone the backdrop is often entirely covered by
   // the sheet and there is nothing left to tap outside it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCloseRef.current();
+      if (e.key === 'Escape' && !disabledRef.current) onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1292,7 +1319,13 @@ function Overlay({
 
   // Escape the isolated page stage so the dialog and backdrop cover navigation.
   return createPortal(
-    <div className="pv-overlay arena-workspace" onClick={onClose} role="presentation">
+    <div
+      className="pv-overlay arena-workspace"
+      onClick={() => {
+        if (!disabledRef.current) onClose();
+      }}
+      role="presentation"
+    >
       <div
         ref={dialogRef}
         className="pv-dialog arena-case arena-ops-case"

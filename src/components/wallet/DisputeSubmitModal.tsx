@@ -12,6 +12,7 @@ import { reportError } from '../../utils/errorReporter';
 import { DisputeService, type DisputeTarget } from '../../services/DisputeService';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useDialogEscape } from '../../hooks/useDialogEscape';
+import { holdUnsavedWork } from '../../lib/navigationGuard';
 import { SpadeConsole } from '../console/SpadeConsole';
 import styles from './DisputeSubmitModal.module.css';
 
@@ -47,6 +48,8 @@ export default function DisputeSubmitModal({
 
   /** Same synchronous double-tap guard as the cashout sheet. */
   const submitLockRef = useRef(false);
+
+  useEffect(() => (isOpen ? holdUnsavedWork() : undefined), [isOpen]);
 
   /**
    * THE FORM WAS STICKY ACROSS OPENS.

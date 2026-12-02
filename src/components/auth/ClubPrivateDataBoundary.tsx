@@ -8,8 +8,12 @@ export { clearClubPrivateReadCaches } from '../../lib/clubPrivateReadCaches';
 
 /** Only private reporting/management routes restart. Cashier drafts and tables stay mounted. */
 export function isPrivateClubDataRoute(path: string): boolean {
-  return /\/clubs\/[^/]+\/(members|roster-export|change-history|data|agents|agent-dashboard|dashboard-full|operations|finance|control)(\/|$)/.test(
-    path
+  return (
+    /\/clubs\/[^/]+\/(members|roster-export|change-history|data|agents|agent-dashboard|dashboard-full|operations|finance|control|applicants|table-management|settings|blacklist|anti-cheat|lightning|bomb-pot-report|financials|settlement|insurance-report|wheel-operations|diamond-games-operations|diamond-costs|reports|hand-review|disputes|welcome-message|banner-displays|advertise)(\/|$)/.test(
+      path
+    ) ||
+    /\/clubs\/[^/]+\/tables\/[^/]+\/bomb-settings(\/|$)/.test(path) ||
+    /\/clubs\/[^/]+\/cashier\/statements(\/|$)/.test(path)
   );
 }
 

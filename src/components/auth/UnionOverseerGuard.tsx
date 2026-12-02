@@ -26,14 +26,14 @@
  * takes a uuid and a slug in that argument is a 22P02 that reads as an outage.
  */
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useAuthUser } from '../../hooks/useAuthUser';
 import { useUnionRouteId } from '../../hooks/useUnionRouteId';
 import { reportError } from '../../utils/errorReporter';
 import { isUUID } from '../../utils/clubIdResolver';
-import { LoadingState, PermissionState } from '../common/EmptyState';
+import { ErrorState, LoadingState, PermissionState } from '../common/EmptyState';
 
 export default function UnionOverseerGuard({
   children,
@@ -43,8 +43,22 @@ export default function UnionOverseerGuard({
   /** Table Management deliberately admits only the owner or appointed union admins. */
   authority?: 'overseer' | 'game-management';
 }) {
+  return (
+    <UnionOverseerGuardForAuthority key={authority} authority={authority}>
+      {children}
+    </UnionOverseerGuardForAuthority>
+  );
+}
+
+function UnionOverseerGuardForAuthority({
+  children,
+  authority,
+}: {
+  children: ReactNode;
+  authority: 'overseer' | 'game-management';
+}) {
   const { user, isHydrating } = useAuthUser();
-  const { unionId, unionRef } = useUnionRouteId();
+  const { unionId, unionRef, resolutionStatus, retryResolution } = useUnionRouteId();
   const navigate = useNavigate();
   const [verdict, setVerdict] = useState<{
     unionId: string;
@@ -99,6 +113,22 @@ export default function UnionOverseerGuard({
     );
   }
 
+  if (resolutionStatus === 'error') {
+    return (
+      <ErrorState message="This Union Could Not Be Verified Right Now." onRetry={retryResolution} />
+    );
+  }
+
+  if (resolutionStatus === 'not_found') {
+    return (
+      <PermissionState
+        title="This Union Tool Is Restricted"
+        description="This Union Could Not Be Found Or You Do Not Have Access To Open It."
+        onBack={() => navigate(-1)}
+      />
+    );
+  }
+
   // The verdict is keyed by the union it was reached for, so a slug-to-slug
   // navigation cannot carry the previous union's answer across.
   if (
@@ -121,5 +151,5 @@ export default function UnionOverseerGuard({
     );
   }
 
-  return <>{children}</>;
+  return <Fragment key={`${user.id}:${unionId}:${authority}`}>{children}</Fragment>;
 }

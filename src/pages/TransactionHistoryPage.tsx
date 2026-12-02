@@ -112,7 +112,7 @@ export default function TransactionHistoryPage() {
           <DiamondArenaWallet key="diamond-history" initialOpen />
         ) : (
           <>
-            <RakebackWeekSoFar key={`week-${generation}`} />
+            <RakebackWeekSoFar refreshKey={generation} />
             <ChipStatement
               refreshKey={generation}
               scope="player"

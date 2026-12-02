@@ -18,8 +18,9 @@ import {
 } from '../components/common/EmptyStateArena';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import CreateUnionModal from '../components/union/CreateUnionModal';
 import PageBar from '../components/help/PageBar';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
@@ -207,32 +208,60 @@ export default function UnionsPage() {
      insert for everyone else; this stops the app offering it. */
   const { canCreateUnion } = useCanCreateUnion();
 
-  const loadUnions = useCallback(() => {
-    setLoading(true);
-    setLoadError(null);
-    unionService
-      .getUnions()
-      .then((data) => {
-        setUnions(data);
-        setLoading(false);
-      })
-      .catch((err: any) => {
-        reportError(err, 'UnionsPage.Failed_to_load_unions');
-        toast.error(err.message || 'Failed to load unions');
-        setLoadError('Club Arena Could Not Load Union Networks Right Now.');
-        setLoading(false);
-      });
-  }, [toast]);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const requestVersionRef = useRef(0);
 
-  useVisibilityRefresh(loadUnions);
+  useEffect(() => (isCreating ? holdUnsavedWork() : undefined), [isCreating]);
+
+  const loadUnions = useCallback(
+    (options?: { silent?: boolean }) => {
+      const isSilent = options?.silent === true;
+      const requestId = ++requestVersionRef.current;
+      const isCurrent = () => mountedRef.current && requestVersionRef.current === requestId;
+      if (!isSilent) {
+        setLoading(true);
+        setLoadError(null);
+      }
+      unionService
+        .getUnions()
+        .then((data) => {
+          if (!isCurrent()) return;
+          setUnions(data);
+          setLoadError(null);
+          setLoading(false);
+        })
+        .catch((err: any) => {
+          if (!isCurrent()) return;
+          reportError(err, 'UnionsPage.Failed_to_load_unions');
+          if (!isSilent) {
+            toast.error(err.message || 'Failed to load unions');
+            setLoadError('Club Arena Could Not Load Union Networks Right Now.');
+          }
+          setLoading(false);
+        });
+    },
+    [toast]
+  );
+
+  useVisibilityRefresh(() => loadUnions({ silent: true }));
 
   useEffect(() => {
     loadUnions();
 
-    // Refresh when club membership or union data changes (debounced)
-    const unsubJoined = masterBus.subscribeDebounced('CLUB_JOINED', () => loadUnions(), 500);
-    const unsubLeft = masterBus.subscribeDebounced('CLUB_LEFT', () => loadUnions(), 500);
-    const unsubUnion = masterBus.subscribeDebounced('UNION_UPDATED', () => loadUnions(), 500);
+    const silentRefresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      loadUnions({ silent: true });
+    };
+    // Refresh when club membership or union data changes (debounced, visible tab only)
+    const unsubJoined = masterBus.subscribeDebounced('CLUB_JOINED', silentRefresh, 500);
+    const unsubLeft = masterBus.subscribeDebounced('CLUB_LEFT', silentRefresh, 500);
+    const unsubUnion = masterBus.subscribeDebounced('UNION_UPDATED', silentRefresh, 500);
     return () => {
       unsubJoined();
       unsubLeft();

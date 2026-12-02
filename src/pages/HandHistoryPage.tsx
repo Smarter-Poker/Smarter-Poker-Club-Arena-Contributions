@@ -300,110 +300,120 @@ export default function HandHistoryPage() {
     setFlagsKnown(false);
   }, [archiveScope, userId]);
 
-  const loadFirstPage = useCallback(async () => {
-    if (
-      !userId ||
-      requestKeyRef.current !== archiveScope ||
-      firstReadPendingRef.current?.scope === archiveScope
-    )
-      return;
-    const requestSequence = ++firstPageSequenceRef.current;
-    firstReadPendingRef.current = { scope: archiveScope, sequence: requestSequence };
-    setFirstReading(true);
-    moreSequenceRef.current += 1;
-    morePendingRef.current = false;
-    setLoadingMore(false);
-    setLoading(firstLoadedScopeRef.current !== archiveScope);
-    setLoadFailed(false);
-    const requestKey = archiveScope;
-    try {
-      const page = useStatsEvidence
-        ? await retryFetch(
-            async () => {
-              const result = statsDrilldown.statsSession
-                ? await StatsEvidenceService.listCashSession(
-                    userId,
-                    statsAssetScope,
-                    statsDrilldown.statsSession,
-                    null,
-                    PAGE_SIZE
-                  )
-                : await StatsEvidenceService.list(
-                    userId,
-                    statsAssetScope,
-                    statsDrilldown.clubId ?? null,
-                    statsEvidenceQueryFromDrilldown(statsDrilldown),
-                    null,
-                    PAGE_SIZE
-                  );
-              if (result.error) throw new Error(result.error);
-              return result;
-            },
-            { maxRetries: 2, isMountedRef: isMounted }
-          )
-        : null;
-      const data = page
-        ? await retryFetch(
-            () => handHistoryService.getHandsByIds(page.hands.map((hand) => hand.hand_id)),
-            { maxRetries: 2, isMountedRef: isMounted }
-          )
-        : await retryFetch(
-            () =>
-              handHistoryService.getPlayerHands(userId, PAGE_SIZE, {
-                asset: arenaAssetScope,
-                clubId: statsDrilldown.clubId,
-                throwOnError: true,
-                indexedArchive: true,
-                gameMode,
-              }),
-            { maxRetries: 2, isMountedRef: isMounted }
-          );
+  const loadFirstPage = useCallback(
+    async (options?: { preserveLoaded?: boolean }) => {
       if (
-        !isMounted.current ||
-        requestKeyRef.current !== requestKey ||
-        firstPageSequenceRef.current !== requestSequence
+        !userId ||
+        requestKeyRef.current !== archiveScope ||
+        firstReadPendingRef.current?.scope === archiveScope
       )
         return;
-      setRows(data);
-      setLoadedScope(requestKey);
-      firstLoadedScopeRef.current = requestKey;
-      evidenceCursorRef.current = page?.next_cursor ?? null;
-      setHasMore(page ? page.has_more : data.length === PAGE_SIZE);
-    } catch (error) {
-      reportError(error, 'HandHistoryPage.Failed_to_load_hands');
-      if (
-        !isMounted.current ||
-        requestKeyRef.current !== requestKey ||
-        firstPageSequenceRef.current !== requestSequence
-      )
-        return;
-      toast.error('Could Not Load Hand History');
-      setLoadFailed(true);
-    } finally {
-      if (firstReadPendingRef.current?.sequence === requestSequence)
-        firstReadPendingRef.current = null;
-      if (
-        requestKeyRef.current === requestKey &&
-        firstPageSequenceRef.current === requestSequence
-      ) {
-        if (isMounted.current) {
-          setLoading(false);
-          setFirstReading(false);
+      const preserveLoaded =
+        options?.preserveLoaded === true && firstLoadedScopeRef.current === archiveScope;
+      const requestSequence = ++firstPageSequenceRef.current;
+      firstReadPendingRef.current = { scope: archiveScope, sequence: requestSequence };
+      setFirstReading(true);
+      moreSequenceRef.current += 1;
+      morePendingRef.current = false;
+      setLoadingMore(false);
+      if (!preserveLoaded) {
+        setLoading(firstLoadedScopeRef.current !== archiveScope);
+        setLoadFailed(false);
+      }
+      const requestKey = archiveScope;
+      try {
+        const page = useStatsEvidence
+          ? await retryFetch(
+              async () => {
+                const result = statsDrilldown.statsSession
+                  ? await StatsEvidenceService.listCashSession(
+                      userId,
+                      statsAssetScope,
+                      statsDrilldown.statsSession,
+                      null,
+                      PAGE_SIZE
+                    )
+                  : await StatsEvidenceService.list(
+                      userId,
+                      statsAssetScope,
+                      statsDrilldown.clubId ?? null,
+                      statsEvidenceQueryFromDrilldown(statsDrilldown),
+                      null,
+                      PAGE_SIZE
+                    );
+                if (result.error) throw new Error(result.error);
+                return result;
+              },
+              { maxRetries: 2, isMountedRef: isMounted }
+            )
+          : null;
+        const data = page
+          ? await retryFetch(
+              () => handHistoryService.getHandsByIds(page.hands.map((hand) => hand.hand_id)),
+              { maxRetries: 2, isMountedRef: isMounted }
+            )
+          : await retryFetch(
+              () =>
+                handHistoryService.getPlayerHands(userId, PAGE_SIZE, {
+                  asset: arenaAssetScope,
+                  clubId: statsDrilldown.clubId,
+                  throwOnError: true,
+                  indexedArchive: true,
+                  gameMode,
+                }),
+              { maxRetries: 2, isMountedRef: isMounted }
+            );
+        if (
+          !isMounted.current ||
+          requestKeyRef.current !== requestKey ||
+          firstPageSequenceRef.current !== requestSequence
+        )
+          return;
+        setRows(data);
+        evidenceCursorRef.current = page?.next_cursor ?? null;
+        setHasMore(page ? page.has_more : data.length === PAGE_SIZE);
+        setLoadedScope(requestKey);
+        firstLoadedScopeRef.current = requestKey;
+        setLoadFailed(false);
+      } catch (error) {
+        reportError(error, 'HandHistoryPage.Failed_to_load_hands');
+        if (
+          !isMounted.current ||
+          requestKeyRef.current !== requestKey ||
+          firstPageSequenceRef.current !== requestSequence
+        )
+          return;
+        if (!preserveLoaded) {
+          toast.error('Could Not Load Hand History');
+          setLoadFailed(true);
+        }
+      } finally {
+        if (firstReadPendingRef.current?.sequence === requestSequence)
+          firstReadPendingRef.current = null;
+        if (
+          requestKeyRef.current === requestKey &&
+          firstPageSequenceRef.current === requestSequence
+        ) {
+          if (isMounted.current) {
+            setLoading(false);
+            setFirstReading(false);
+          }
         }
       }
-    }
-  }, [
-    userId,
-    arenaAssetScope,
-    statsAssetScope,
-    statsDrilldown,
-    useStatsEvidence,
-    drilldownKey,
-    gameMode,
-    archiveScope,
-    isMounted,
-    toast,
-  ]);
+    },
+    [
+      userId,
+      arenaAssetScope,
+      statsAssetScope,
+      statsDrilldown,
+      useStatsEvidence,
+      drilldownKey,
+      gameMode,
+      archiveScope,
+      isMounted,
+      toast,
+    ]
+  );
 
   const loadMore = useCallback(async () => {
     if (
@@ -506,21 +516,18 @@ export default function HandHistoryPage() {
 
   useVisibilityRefresh(() => loadFirstPageRef.current());
 
-  // Refresh when a hand finishes anywhere, debounced for rapid multi-table finishes.
+  // Refresh when a hand finishes while this tab is visible, preserving any Load More pages.
   useEffect(() => {
     const unsub = masterBus.subscribeDebounced(
       'HAND_COMPLETED',
-      () => void loadFirstPageRef.current(),
+      () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        void loadFirstPageRef.current({ preserveLoaded: true });
+      },
       1000
-    );
-    const unsub2 = masterBus.subscribeDebounced(
-      'TABLE_CREATED',
-      () => void loadFirstPageRef.current(),
-      500
     );
     return () => {
       unsub();
-      unsub2();
     };
   }, []);
 

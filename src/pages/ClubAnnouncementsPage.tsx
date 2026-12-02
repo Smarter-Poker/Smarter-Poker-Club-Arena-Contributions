@@ -12,6 +12,7 @@ import { useToast } from '../components/common/Toast';
 import { sanitizeInput } from '../utils/sanitizeInput';
 import ConfirmModal from '../components/common/ConfirmModal';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import { resolveClubUUID } from '../utils/clubIdResolver';
 import { formatDate } from '../utils/format';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
@@ -44,7 +45,7 @@ export default function ClubAnnouncementsPage() {
   const { clubId } = useParams();
   const { user } = useAuthUser();
   const toast = useToast();
-  useVisibilityRefresh(() => loadAnnouncements());
+  useVisibilityRefresh(() => loadAnnouncements(undefined, { silent: true }));
 
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [clubName, setClubName] = useState('');
@@ -62,6 +63,9 @@ export default function ClubAnnouncementsPage() {
   const activeScopeRef = useRef(scopeKey);
   activeScopeRef.current = scopeKey;
   const requestVersionRef = useRef(0);
+
+  const hasComposerDraft = showComposer || Boolean(newTitle.trim() || newContent.trim());
+  useEffect(() => (hasComposerDraft ? holdUnsavedWork() : undefined), [hasComposerDraft]);
 
   // ── CRITICAL: Reset per-club state when navigating between clubs ──
   useEffect(() => {
@@ -110,6 +114,7 @@ export default function ClubAnnouncementsPage() {
             },
             (payload) => {
               if (!isMounted) return;
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
               if (payload.eventType === 'INSERT') {
                 toast.info(' New announcement posted!');
               } else if (payload.eventType === 'UPDATE') {
@@ -117,7 +122,7 @@ export default function ClubAnnouncementsPage() {
               } else if (payload.eventType === 'DELETE') {
                 toast.info(' Announcement removed!');
               }
-              loadAnnouncements(() => isMounted);
+              void loadAnnouncements(() => isMounted, { silent: true });
             }
           )
           .subscribe((status: string, err?: Error) => {
@@ -148,12 +153,26 @@ export default function ClubAnnouncementsPage() {
     }
   }, [clubId, user?.id]);
 
+  const resolvedClubIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    resolvedClubIdRef.current = null;
+  }, [clubId]);
+
   // ── Bus Listeners: cross-page event reactivity ──
   useEffect(() => {
+    const matchesClub = (eventClub?: unknown) => {
+      if (typeof eventClub !== 'string' || !eventClub) return true;
+      return (
+        eventClub === clubId ||
+        (resolvedClubIdRef.current !== null && eventClub === resolvedClubIdRef.current)
+      );
+    };
     const unsubJoined = masterBus.subscribeDebounced(
       'CLUB_JOINED',
-      () => {
-        loadAnnouncements();
+      (event) => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        if (!matchesClub(event?.payload?.clubId)) return;
+        void loadAnnouncements(undefined, { silent: true });
       },
       500
     );
@@ -161,8 +180,9 @@ export default function ClubAnnouncementsPage() {
     const unsubAnnouncement = masterBus.subscribeDebounced(
       'ANNOUNCEMENT_CHANGED',
       (event) => {
-        if (event.payload?.clubId === clubId) {
-          loadAnnouncements();
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        if (matchesClub(event?.payload?.clubId)) {
+          void loadAnnouncements(undefined, { silent: true });
         }
       },
       500
@@ -173,22 +193,29 @@ export default function ClubAnnouncementsPage() {
     };
   }, [clubId, user?.id]);
 
-  const loadAnnouncements = async (getIsMounted?: () => boolean) => {
+  const loadAnnouncements = async (
+    getIsMounted?: () => boolean,
+    options?: { silent?: boolean }
+  ) => {
     if (!clubId) return;
     if (activeScopeRef.current !== scopeKey || (getIsMounted && !getIsMounted())) return;
     if (loadingRef.current) return;
     loadingRef.current = true;
+    const isSilent = options?.silent === true;
     const requestScope = scopeKey;
     const requestId = ++requestVersionRef.current;
     const isCurrent = () =>
       activeScopeRef.current === requestScope &&
       requestVersionRef.current === requestId &&
       (!getIsMounted || getIsMounted());
-    setLoadError(false);
-    if (isCurrent()) setLoading(true);
+    if (!isSilent) {
+      setLoadError(false);
+      if (isCurrent()) setLoading(true);
+    }
     try {
       const resolvedId = await resolveClubUUID(clubId);
       if (!isCurrent()) return;
+      resolvedClubIdRef.current = resolvedId;
       const swrKey = `ann_cache_${user?.id || 'signed-out'}_${resolvedId}`;
 
       // SWR: show cached announcements instantly
@@ -281,17 +308,23 @@ export default function ClubAnnouncementsPage() {
 
         if (!isCurrent()) return;
         const memberRole = membership?.role || '';
-        if (membershipErr) reportError(membershipErr, 'ClubAnnouncementsPage.role_lookup_failed');
-        setIsAdmin(['owner', 'co_owner', 'admin'].includes(memberRole));
-        if (['owner', 'co_owner', 'admin', 'agent'].includes(memberRole)) {
-          setUserRole(memberRole as 'owner' | 'admin' | 'agent');
+        if (membershipErr) {
+          reportError(membershipErr, 'ClubAnnouncementsPage.role_lookup_failed');
+          if (!isSilent) setIsAdmin(false);
+        } else {
+          setIsAdmin(['owner', 'co_owner', 'admin'].includes(memberRole));
+          if (['owner', 'co_owner', 'admin', 'agent'].includes(memberRole)) {
+            setUserRole(memberRole as 'owner' | 'admin' | 'agent');
+          }
         }
       }
     } catch (error) {
       if (!isCurrent()) return;
       reportError(error, 'ClubAnnouncementsPage.Failed_to_load_announcements');
-      setLoadError(true);
-      if (isCurrent()) toast.error('Failed to load announcements');
+      if (!isSilent) {
+        setLoadError(true);
+        if (isCurrent()) toast.error('Failed to load announcements');
+      }
     } finally {
       if (requestVersionRef.current === requestId) loadingRef.current = false;
       if (isCurrent()) setLoading(false);
@@ -320,8 +353,8 @@ export default function ClubAnnouncementsPage() {
         setNewTitle('');
         setNewContent('');
         setShowComposer(false);
-        loadAnnouncements();
-        masterBus.emit('ANNOUNCEMENT_CHANGED', { clubId, action: 'created' });
+        loadAnnouncements(undefined, { silent: true });
+        masterBus.emit('ANNOUNCEMENT_CHANGED', { clubId: resolvedId, action: 'created' });
         toast.success('Announcement posted!');
       } else if (error) {
         toast.error('Failed to post announcement');
@@ -405,7 +438,11 @@ export default function ClubAnnouncementsPage() {
       } else {
         setAnnouncements((prev) => prev.filter((a) => a.id !== id));
         toast.success('Announcement deleted');
-        if (clubId) masterBus.emit('ANNOUNCEMENT_CHANGED', { clubId, action: 'deleted' });
+        if (clubId)
+          masterBus.emit('ANNOUNCEMENT_CHANGED', {
+            clubId: resolvedClubIdRef.current || clubId,
+            action: 'deleted',
+          });
       }
     } catch (err) {
       if (!isCurrent()) return;

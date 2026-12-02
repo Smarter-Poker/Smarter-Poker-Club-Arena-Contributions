@@ -326,180 +326,233 @@ export default function FinancialAdminHub() {
   // captured seven-day window. A failed financial source fails the reading;
   // the separately authorized drift queue is isolated and becomes explicitly
   // unavailable rather than erasing otherwise verified club figures.
-  const loadStats = useCallback(async () => {
-    const viewerId = user?.id;
-    if (!viewerId || scopeStatus !== 'ready' || scope.userId !== viewerId) return;
-    const requestScope = statsScope;
-    const request = ++statsRequest.current;
-    const isCurrent = () =>
-      isMounted.current &&
-      request === statsRequest.current &&
-      statsScopeRef.current === requestScope;
-    setLoading(true);
-    setStatsError(null);
-    setReading(null);
-    setLoadedStatsScope(null);
-    const scopeKey = { status: scopeStatus, clubId: scopeClubId, platformWide: scopePlatformWide };
-    try {
-      const [disputeResult, commResult, rakeResult, rakeDataResult, incidentAccessResult] =
-        await Promise.all([
-          clubScoped(
-            supabase
-              .from('disputes')
-              .select('*', { count: 'exact', head: true })
-              .in('status', ['open', 'under_review', 'escalated']),
-            /* error bound by disputeResult below */
-            scopeKey
-          ),
-          clubScoped(
-            supabase.from('commission_rate_audit').select('*', { count: 'exact', head: true }),
-            /* error bound by commResult below */
-            scopeKey
-          ),
-          clubScoped(
-            supabase.from('rake_rate_audit').select('*', { count: 'exact', head: true }),
-            /* error bound by rakeResult below */
-            scopeKey
-          ),
-          supabase.rpc('ca_financial_admin_revenue_series', {
-            p_club_id: scopePlatformWide ? null : scopeClubId,
-            p_days: 7,
-          }),
-          supabase.rpc('fn_ca_can_view_drift_console'),
-        ]);
-      const named = [
-        ['Disputes', disputeResult],
-        ['Commission Rates', commResult],
-        ['Rake Rates', rakeResult],
-        ['Revenue', rakeDataResult],
-      ] as const;
-      for (const [name, result] of named) {
-        if (result.error) throw new Error(`${name} Could Not Be Read`);
-      }
-      for (const [name, result] of [
-        ['Disputes', disputeResult],
-        ['Commission Rates', commResult],
-        ['Rake Rates', rakeResult],
-      ] as const) {
-        if (
-          typeof result.count !== 'number' ||
-          !Number.isInteger(result.count) ||
-          result.count < 0
-        ) {
-          throw new Error(`${name} Count Was Not Returned`);
-        }
-      }
-      const revenueReading = parseRevenueSeries(
-        rakeDataResult.data,
-        scopePlatformWide ? null : scopeClubId,
-        scopePlatformWide
-      );
+  const loadedStatsScopeRef = useRef<string | null>(null);
+  loadedStatsScopeRef.current = loadedStatsScope;
 
-      let incidentStatus: HubReading['incidentStatus'] = 'unavailable';
-      let openIncidents: number | null = null;
-      if (incidentAccessResult.error) {
-        reportError(incidentAccessResult.error, 'FinancialAdminHub.Incident_access_failed');
-      } else if (incidentAccessResult.data === false) {
-        incidentStatus = 'not_authorized';
-      } else if (incidentAccessResult.data === true) {
-        const incidentResult = await supabase.rpc('fn_ca_incident_dashboard', {
-          p_status: null,
-          p_limit: 500,
-        });
-        if (incidentResult.error) {
-          reportError(incidentResult.error, 'FinancialAdminHub.Incident_read_failed');
-        } else if (!Array.isArray(incidentResult.data)) {
-          reportError(
-            new Error('Drift Incidents Were Not Returned'),
-            'FinancialAdminHub.Incident_read_failed'
-          );
-        } else if (
-          incidentResult.data.some(
-            (incident) =>
-              !isRecord(incident) ||
-              typeof incident.status !== 'string' ||
-              (incident.club_id != null && typeof incident.club_id !== 'string')
-          )
-        ) {
-          reportError(
-            new Error('Drift Incidents Could Not Be Verified'),
-            'FinancialAdminHub.Incident_read_failed'
-          );
-        } else {
-          const verifiedIncidents = incidentResult.data as Array<{
-            status: string;
-            club_id: string | null;
-          }>;
-          openIncidents = verifiedIncidents.filter(
-            (incident) =>
-              incident.status !== 'resolved' &&
-              (scopePlatformWide || incident.club_id === scopeClubId)
-          ).length;
-          incidentStatus = 'ready';
-        }
-      } else {
-        reportError(
-          new Error('Drift Incident Access Could Not Be Verified'),
-          'FinancialAdminHub.Incident_access_failed'
-        );
-      }
-      if (!isCurrent()) return;
-
-      setReading({
-        stats: {
-          openIncidents,
-          openDisputes: disputeResult.count!,
-          rateChanges: commResult.count! + rakeResult.count!,
-        },
-        incidentStatus,
-        ...revenueReading,
-      });
-      setLoadedStatsScope(requestScope);
-      setStatsError(null);
-    } catch (err) {
-      reportError(err, 'FinancialAdminHub.Stats_load_failed');
-      if (isCurrent()) {
-        setStatsError('Financial Status Could Not Be Verified. No All Clear Is Being Shown.');
+  const loadStats = useCallback(
+    async (options?: { background?: boolean }) => {
+      const viewerId = user?.id;
+      if (!viewerId || scopeStatus !== 'ready' || scope.userId !== viewerId) return;
+      const requestScope = statsScope;
+      const isBackground =
+        options?.background === true && loadedStatsScopeRef.current === requestScope;
+      const request = ++statsRequest.current;
+      const isCurrent = () =>
+        isMounted.current &&
+        request === statsRequest.current &&
+        statsScopeRef.current === requestScope;
+      if (!isBackground) {
+        setLoading(true);
+        setStatsError(null);
         setReading(null);
-        setLoadedStatsScope(requestScope);
-        toast.error('Failed to load financial stats');
+        setLoadedStatsScope(null);
       }
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [
-    isMounted,
-    scope.userId,
-    scopeStatus,
-    scopeClubId,
-    scopePlatformWide,
-    statsScope,
-    toast,
-    user?.id,
-  ]);
+      const scopeKey = {
+        status: scopeStatus,
+        clubId: scopeClubId,
+        platformWide: scopePlatformWide,
+      };
+      try {
+        const [disputeResult, commResult, rakeResult, rakeDataResult, incidentAccessResult] =
+          await Promise.all([
+            clubScoped(
+              supabase
+                .from('disputes')
+                .select('*', { count: 'exact', head: true })
+                .in('status', ['open', 'under_review', 'escalated']),
+              /* error bound by disputeResult below */
+              scopeKey
+            ),
+            clubScoped(
+              supabase.from('commission_rate_audit').select('*', { count: 'exact', head: true }),
+              /* error bound by commResult below */
+              scopeKey
+            ),
+            clubScoped(
+              supabase.from('rake_rate_audit').select('*', { count: 'exact', head: true }),
+              /* error bound by rakeResult below */
+              scopeKey
+            ),
+            supabase.rpc('ca_financial_admin_revenue_series', {
+              p_club_id: scopePlatformWide ? null : scopeClubId,
+              p_days: 7,
+            }),
+            supabase.rpc('fn_ca_can_view_drift_console'),
+          ]);
+        const named = [
+          ['Disputes', disputeResult],
+          ['Commission Rates', commResult],
+          ['Rake Rates', rakeResult],
+          ['Revenue', rakeDataResult],
+        ] as const;
+        for (const [name, result] of named) {
+          if (result.error) throw new Error(`${name} Could Not Be Read`);
+        }
+        for (const [name, result] of [
+          ['Disputes', disputeResult],
+          ['Commission Rates', commResult],
+          ['Rake Rates', rakeResult],
+        ] as const) {
+          if (
+            typeof result.count !== 'number' ||
+            !Number.isInteger(result.count) ||
+            result.count < 0
+          ) {
+            throw new Error(`${name} Count Was Not Returned`);
+          }
+        }
+        const revenueReading = parseRevenueSeries(
+          rakeDataResult.data,
+          scopePlatformWide ? null : scopeClubId,
+          scopePlatformWide
+        );
 
-  useVisibilityRefresh(loadStats);
+        let incidentStatus: HubReading['incidentStatus'] = 'unavailable';
+        let openIncidents: number | null = null;
+        if (incidentAccessResult.error) {
+          reportError(incidentAccessResult.error, 'FinancialAdminHub.Incident_access_failed');
+        } else if (incidentAccessResult.data === false) {
+          incidentStatus = 'not_authorized';
+        } else if (incidentAccessResult.data === true) {
+          if (!isCurrent()) return;
+          const incidentResult = await supabase.rpc('fn_ca_incident_dashboard', {
+            p_status: null,
+            p_limit: 500,
+          });
+          if (incidentResult.error) {
+            reportError(incidentResult.error, 'FinancialAdminHub.Incident_read_failed');
+          } else if (!Array.isArray(incidentResult.data)) {
+            reportError(
+              new Error('Drift Incidents Were Not Returned'),
+              'FinancialAdminHub.Incident_read_failed'
+            );
+          } else if (
+            incidentResult.data.some(
+              (incident) =>
+                !isRecord(incident) ||
+                typeof incident.status !== 'string' ||
+                (incident.club_id != null && typeof incident.club_id !== 'string')
+            )
+          ) {
+            reportError(
+              new Error('Drift Incidents Could Not Be Verified'),
+              'FinancialAdminHub.Incident_read_failed'
+            );
+          } else {
+            const verifiedIncidents = incidentResult.data as Array<{
+              status: string;
+              club_id: string | null;
+            }>;
+            openIncidents = verifiedIncidents.filter(
+              (incident) =>
+                incident.status !== 'resolved' &&
+                (scopePlatformWide || incident.club_id === scopeClubId)
+            ).length;
+            incidentStatus = 'ready';
+          }
+        } else {
+          reportError(
+            new Error('Drift Incident Access Could Not Be Verified'),
+            'FinancialAdminHub.Incident_access_failed'
+          );
+        }
+        if (!isCurrent()) return;
+
+        setReading({
+          stats: {
+            openIncidents,
+            openDisputes: disputeResult.count!,
+            rateChanges: commResult.count! + rakeResult.count!,
+          },
+          incidentStatus,
+          ...revenueReading,
+        });
+        setLoadedStatsScope(requestScope);
+        setStatsError(null);
+      } catch (err) {
+        reportError(err, 'FinancialAdminHub.Stats_load_failed');
+        if (isCurrent() && !isBackground) {
+          setStatsError('Financial Status Could Not Be Verified. No All Clear Is Being Shown.');
+          setReading(null);
+          setLoadedStatsScope(requestScope);
+          toast.error('Failed to load financial stats');
+        }
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    },
+    [
+      isMounted,
+      scope.userId,
+      scopeStatus,
+      scopeClubId,
+      scopePlatformWide,
+      statsScope,
+      toast,
+      user?.id,
+    ]
+  );
+
+  const loadStatsRef = useRef(loadStats);
+  loadStatsRef.current = loadStats;
+
+  useVisibilityRefresh(() => void loadStatsRef.current({ background: true }));
 
   useEffect(() => {
-    loadStats();
+    void loadStats();
   }, [loadStats]);
 
-  // Bus listeners: refresh stats when financial events fire
+  // Bus & realtime listeners: only open after authorized scope is ready,
+  // coalesce into one debounced visibility-aware background refresh, and keep
+  // verified KPIs and Financial Tools mounted.
   useEffect(() => {
-    const unsubBalance = masterBus.subscribeDebounced('BALANCE_UPDATED', loadStats, 1000);
-    const unsubAlert = masterBus.subscribeDebounced('FINANCIAL_ALERT', loadStats, 500);
-    return () => {
-      unsubBalance();
-      unsubAlert();
+    if (scopeStatus !== 'ready' || !user?.id || scope.userId !== user.id) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let missedWhileHidden = false;
+    const scheduleBackground = (busEvent?: { payload?: unknown }) => {
+      const payload = busEvent?.payload as { clubId?: string } | undefined;
+      if (!scopePlatformWide && scopeClubId && payload?.clubId && payload.clubId !== scopeClubId) {
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        missedWhileHidden = true;
+        return;
+      }
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void loadStatsRef.current({ background: true });
+      }, 1000);
     };
-  }, [loadStats]);
+    const onVisibility = () => {
+      if (document.visibilityState !== 'hidden' && missedWhileHidden) {
+        missedWhileHidden = false;
+        scheduleBackground();
+      }
+    };
+    const subscribeBus = (
+      eventName: 'BALANCE_UPDATED' | 'FINANCIAL_ALERT',
+      handler: (ev?: { payload?: unknown }) => void
+    ) =>
+      typeof masterBus.subscribe === 'function'
+        ? masterBus.subscribe(eventName, handler)
+        : masterBus.subscribeDebounced(eventName, handler, 0);
+    const unsubBalance = subscribeBus('BALANCE_UPDATED', scheduleBackground);
+    const unsubAlert = subscribeBus('FINANCIAL_ALERT', scheduleBackground);
 
-  // Real-time subscription: disputes table changes
-  useEffect(() => {
-    const channelKey = 'financial-admin-hub-disputes';
+    const channelKey = `financial-admin-hub-disputes:${scopePlatformWide ? 'platform' : (scopeClubId ?? 'none')}`;
     const channel = masterBus.getOrCreateChannel(channelKey);
+    const filterConfig =
+      !scopePlatformWide && scopeClubId
+        ? {
+            event: '*' as const,
+            schema: 'public',
+            table: 'disputes',
+            filter: `club_id=eq.${scopeClubId}`,
+          }
+        : { event: '*' as const, schema: 'public', table: 'disputes' };
     channel
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'disputes' }, loadStats)
+      .on('postgres_changes', filterConfig, () => scheduleBackground())
       .subscribe((status: string, err?: Error) => {
         if (status === 'CHANNEL_ERROR') {
           if (err) reportError(err?.message || err, 'FinancialAdminHub._Realtime_channel_error');
@@ -508,10 +561,15 @@ export default function FinancialAdminHub() {
           console.warn('[FinancialAdminHub] Realtime channel timed out');
         }
       });
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      unsubBalance();
+      unsubAlert();
       masterBus.removeRegisteredChannel(channelKey);
     };
-  }, [loadStats]);
+  }, [scopeStatus, scope.userId, user?.id, scopeClubId, scopePlatformWide]);
 
   useEffect(() => {
     const timers: ReturnType<typeof setTimeout>[] = [];
@@ -599,7 +657,7 @@ export default function FinancialAdminHub() {
           secondary: { label: 'Back', onClick: () => navigate(-1) },
           primary: {
             label: loading ? 'Reading' : 'Refresh',
-            onClick: loadStats,
+            onClick: () => void loadStats(),
             disabled: loading,
           },
         }}
@@ -607,7 +665,7 @@ export default function FinancialAdminHub() {
         {statsError ? (
           <div className={styles.statusBlock} role="alert">
             <p className="sc-copy sc-copy--center">{statsError}</p>
-            <button type="button" className={styles.litAction} onClick={loadStats}>
+            <button type="button" className={styles.litAction} onClick={() => void loadStats()}>
               Retry Financial Reading
             </button>
           </div>

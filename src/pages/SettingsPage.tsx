@@ -59,6 +59,8 @@ import styles from './SettingsPage.module.css';
 import ConfirmModal from '../components/common/ConfirmModal';
 import { useToast } from '../components/common/Toast';
 import { reportError } from '../utils/errorReporter';
+import { resolveVipStatus } from '../utils/vipStatus';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import { ThemeSettingsModal } from '../components/table/ThemeSettingsModal';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
 import PageBar from '../components/help/PageBar';
@@ -397,7 +399,7 @@ export default function SettingsPage() {
     let mounted = true;
     supabase
       .from('profiles')
-      .select('is_vip, tier')
+      .select('is_vip, vip_tier, vip_expires_at')
       .eq('id', authUser.id)
       .maybeSingle()
       .then(({ data, error }) => {
@@ -405,7 +407,7 @@ export default function SettingsPage() {
           reportError(error, 'SettingsPage.Vip_status_load_failed');
           return;
         }
-        if (mounted) setIsVip(data?.is_vip === true || data?.tier === 'vip');
+        if (mounted) setIsVip(resolveVipStatus(data) !== 'none');
       });
     return () => {
       mounted = false;
@@ -492,6 +494,7 @@ export default function SettingsPage() {
     const unsub2 = masterBus.subscribeDebounced(
       'PROFILE_UPDATED',
       (event) => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         if (event.payload.userId && event.payload.userId !== authUser?.id) return;
         getAuthUser().then(({ data }) => {
           if (isMounted && data?.user?.email) setUserEmail(data.user.email);
@@ -521,8 +524,11 @@ export default function SettingsPage() {
         /* parse error */
       }
     }
+    const expectedOwner = authUser?.id;
     getAuthUser().then(({ data }) => {
-      if (data?.user?.email) setUserEmail(data.user.email);
+      if (data?.user?.email && (!expectedOwner || data.user.id === expectedOwner)) {
+        setUserEmail(data.user.email);
+      }
     });
   });
 
@@ -638,6 +644,12 @@ export default function SettingsPage() {
           .contains('players', JSON.stringify([{ userId: user.id }]))
           .limit(100),
       ]);
+
+      // Verify all four queries succeeded before emitting a personal data archive;
+      // otherwise a failed query silently produces an incomplete export.
+      const exportError =
+        profiles.error || wallets.error || achievements.error || handHistory.error;
+      if (exportError) throw exportError;
 
       const exportData = {
         exportDate: new Date().toISOString(),
@@ -786,22 +798,6 @@ export default function SettingsPage() {
   };
 
   // 2FA Handlers
-  const check2FAStatus = async () => {
-    try {
-      const {
-        data: { user },
-      } = await getAuthUser();
-      if (!user) return;
-
-      const { data: factors } = await supabase.auth.mfa.listFactors();
-      const totpFactor = factors?.totp?.find((f) => f.status === 'verified');
-      setTwoFactorEnabled(!!totpFactor);
-      if (totpFactor) setFactorId(totpFactor.id);
-    } catch (err) {
-      reportError(err, 'SettingsPage.Failed_to_check_2FA_status');
-    }
-  };
-
   const handleEnable2FA = async () => {
     setActionLoading(true);
     try {
@@ -859,10 +855,57 @@ export default function SettingsPage() {
     });
   };
 
-  // Check 2FA status on mount
+  // Check 2FA status per signed-in account and reset security modal drafts on switch
   useEffect(() => {
-    check2FAStatus();
-  }, []);
+    let active = true;
+    setTwoFactorEnabled(false);
+    setFactorId('');
+    setTotpSecret('');
+    setTotpQRCode('');
+    setVerificationCode('');
+    setShow2FAModal(false);
+    setShowEmailModal(false);
+    setShowPasswordModal(false);
+    setNewEmail('');
+    setNewPassword('');
+    setConfirmPassword('');
+    if (!authUser?.id)
+      return () => {
+        active = false;
+      };
+    const expectedId = authUser.id;
+    void (async () => {
+      try {
+        const {
+          data: { user },
+        } = await getAuthUser();
+        if (!active || !user || user.id !== expectedId) return;
+
+        const { data: factors } = await supabase.auth.mfa.listFactors();
+        if (!active) return;
+        const totpFactor = factors?.totp?.find((f) => f.status === 'verified');
+        setTwoFactorEnabled(!!totpFactor);
+        setFactorId(totpFactor ? totpFactor.id : '');
+      } catch (err) {
+        if (active) reportError(err, 'SettingsPage.Failed_to_check_2FA_status');
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [authUser?.id]);
+
+  // Hold NewVersionBanner auto-reload while editing settings or security modals.
+  const hasActiveSettingsWork = Boolean(
+    hasChanges ||
+    saving ||
+    actionLoading ||
+    showEmailModal ||
+    showPasswordModal ||
+    show2FAModal ||
+    showThemeSettings
+  );
+  useEffect(() => (hasActiveSettingsWork ? holdUnsavedWork() : undefined), [hasActiveSettingsWork]);
 
   // Does THIS device hold a push subscription? Not "did the OS dialog get
   // accepted at some point", which is the question the old code asked.
@@ -1704,7 +1747,9 @@ export default function SettingsPage() {
       {showEmailModal && (
         <div
           className={styles.modalOverlay}
-          onClick={(e) => e.target === e.currentTarget && setShowEmailModal(false)}
+          onClick={(e) =>
+            !actionLoading && e.target === e.currentTarget && setShowEmailModal(false)
+          }
         >
           <div
             className={styles.modal}
@@ -1728,7 +1773,11 @@ export default function SettingsPage() {
               autoFocus
             />
             <div className={styles.modalActions}>
-              <button className={styles.cancelBtn} onClick={() => setShowEmailModal(false)}>
+              <button
+                className={styles.cancelBtn}
+                disabled={actionLoading}
+                onClick={() => setShowEmailModal(false)}
+              >
                 Cancel
               </button>
               <button
@@ -1747,7 +1796,9 @@ export default function SettingsPage() {
       {showPasswordModal && (
         <div
           className={styles.modalOverlay}
-          onClick={(e) => e.target === e.currentTarget && setShowPasswordModal(false)}
+          onClick={(e) =>
+            !actionLoading && e.target === e.currentTarget && setShowPasswordModal(false)
+          }
         >
           <div
             className={styles.modal}
@@ -1786,7 +1837,11 @@ export default function SettingsPage() {
               <p style={{ color: '#ef4444', fontSize: '0.85rem' }}>Passwords Don't Match</p>
             )}
             <div className={styles.modalActions}>
-              <button className={styles.cancelBtn} onClick={() => setShowPasswordModal(false)}>
+              <button
+                className={styles.cancelBtn}
+                disabled={actionLoading}
+                onClick={() => setShowPasswordModal(false)}
+              >
                 Cancel
               </button>
               <button
@@ -1810,7 +1865,7 @@ export default function SettingsPage() {
       {show2FAModal && (
         <div
           className={styles.modalOverlay}
-          onClick={(e) => e.target === e.currentTarget && setShow2FAModal(false)}
+          onClick={(e) => !actionLoading && e.target === e.currentTarget && setShow2FAModal(false)}
         >
           <div
             className={styles.modal}
@@ -1855,7 +1910,11 @@ export default function SettingsPage() {
             />
 
             <div className={styles.modalActions}>
-              <button className={styles.cancelBtn} onClick={() => setShow2FAModal(false)}>
+              <button
+                className={styles.cancelBtn}
+                disabled={actionLoading}
+                onClick={() => setShow2FAModal(false)}
+              >
                 Cancel
               </button>
               <button

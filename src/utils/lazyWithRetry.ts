@@ -68,9 +68,20 @@ function markLeaving(): void {
   leavingAt = Date.now();
 }
 
+function clearStaleLeaving(): void {
+  // If a user clicked "Stay" on an unsaved-work beforeunload prompt or triggered
+  // a file download, leavingAt would stay finite forever unless cleared once
+  // user interaction resumes after the departure grace window.
+  if (Number.isFinite(leavingAt) && Date.now() - leavingAt >= NAVIGATION_GRACE_MS) {
+    leavingAt = Number.NEGATIVE_INFINITY;
+  }
+}
+
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('beforeunload', markLeaving);
   window.addEventListener('pagehide', markLeaving);
+  window.addEventListener('pointerdown', clearStaleLeaving, { passive: true });
+  window.addEventListener('keydown', clearStaleLeaving, { passive: true });
   // Restored from the back/forward cache: this document is in use again.
   window.addEventListener('pageshow', (event) => {
     if ((event as PageTransitionEvent).persisted) leavingAt = Number.NEGATIVE_INFINITY;
@@ -294,15 +305,43 @@ export function isChunkLoadError(error: unknown): boolean {
  * the Cache Storage it was serving from, then navigate with a cache-busting
  * query so the browser and the edge are both forced to fetch a fresh document.
  */
-export async function hardReload(onDeclined?: () => void): Promise<void> {
-  if (Number.isFinite(leavingAt)) {
-    afterNavigationGrace(() => void hardReload(onDeclined), onDeclined);
+function isClubArenaServiceWorker(reg: ServiceWorkerRegistration): boolean {
+  const scope = reg.scope || '';
+  const scriptUrl =
+    reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
+  // Never unregister the shared Web Push worker (/push/sw.js), which owns the
+  // user's PushSubscription across the smarter.poker origin.
+  if (/\/push(?:\/|$)/.test(scope) || /\/push\/sw\.js(?:[?#]|$)/.test(scriptUrl)) {
+    return false;
+  }
+  return (
+    /\/sw-bus\.js(?:[?#]|$)/.test(scriptUrl) ||
+    /\/hub\/club-arena(?:\/|$)/.test(scope) ||
+    (!scope && !scriptUrl)
+  );
+}
+
+function isClubArenaShellOrAssetCache(cacheKey: string): boolean {
+  // Preserve the ~60 MB unversioned media cache and any sibling World Hub caches
+  // on the shared smarter.poker origin.
+  return cacheKey.startsWith('club-arena-') && cacheKey !== 'club-arena-media-v1';
+}
+
+export async function hardReload(
+  onDeclined?: () => void,
+  options?: { force?: boolean }
+): Promise<void> {
+  const force = options?.force === true;
+  if (!force && Number.isFinite(leavingAt)) {
+    afterNavigationGrace(() => void hardReload(onDeclined, options), onDeclined);
     return;
   }
   try {
     if ('serviceWorker' in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
+      await Promise.all(
+        regs.filter(isClubArenaServiceWorker).map((r) => r.unregister().catch(() => false))
+      );
     }
   } catch {
     /* ignore — best effort */
@@ -310,15 +349,17 @@ export async function hardReload(onDeclined?: () => void): Promise<void> {
   try {
     if (typeof caches !== 'undefined') {
       const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+      await Promise.all(
+        keys.filter(isClubArenaShellOrAssetCache).map((k) => caches.delete(k).catch(() => false))
+      );
     }
   } catch {
     /* ignore — best effort */
   }
   // The purge above is asynchronous; a departure remains relevant even if
   // its grace elapsed while service workers or caches were being removed.
-  if (Number.isFinite(leavingAt)) {
-    afterNavigationGrace(() => void hardReload(onDeclined), onDeclined);
+  if (!force && Number.isFinite(leavingAt)) {
+    afterNavigationGrace(() => void hardReload(onDeclined, options), onDeclined);
     return;
   }
   try {

@@ -14,6 +14,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useAuthUser } from '../hooks/useAuthUser';
 import { masterBus } from '../core/MasterBus';
+import { useMasterBusChannel } from '../hooks/useMasterBusChannel';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
 import { useToast } from '../components/common/Toast';
 import { retryFetch } from '../utils/retryFetch';
@@ -113,97 +114,98 @@ export default function SessionHistoryPage() {
     }
   }, [user?.id, timeFilter, scopeKey]);
 
-  const loadSessions = useCallback(async () => {
-    if (!user?.id) return;
-    if (scopeRef.current !== scopeKey || loadingRef.current?.key === scopeKey) return;
-    const sequence = ++requestSequence.current;
-    loadingRef.current = { key: scopeKey, sequence };
-    const isCurrent = () =>
-      isMounted.current && scopeRef.current === scopeKey && requestSequence.current === sequence;
-    setLoadError(null);
-    if (!hasDataRef.current) setLoading(true);
-    try {
-      let query = supabase
-        .from('session_history')
-        .select(
-          'id, table_id, user_id, session_start, session_end, initial_stack, final_stack, buy_in_total, hands_played, hands_won, vpip_percent, pfr_percent, profit_loss, big_blind, bb_won, rebuys, biggest_pot, trajectory'
-        )
-        .eq('user_id', user.id)
-        .order('session_end', { ascending: false })
-        .limit(100);
-
-      if (timeFilter === '7d') {
-        const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
-        query = query.gte('session_end', cutoff);
-      } else if (timeFilter === '30d') {
-        const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
-        query = query.gte('session_end', cutoff);
+  const loadSessions = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!user?.id) return;
+      if (scopeRef.current !== scopeKey || loadingRef.current?.key === scopeKey) return;
+      const isSilent = options?.silent === true && hasDataRef.current;
+      const sequence = ++requestSequence.current;
+      loadingRef.current = { key: scopeKey, sequence };
+      const isCurrent = () =>
+        isMounted.current && scopeRef.current === scopeKey && requestSequence.current === sequence;
+      if (!isSilent) {
+        setLoadError(null);
+        if (!hasDataRef.current) setLoading(true);
       }
+      try {
+        let query = supabase
+          .from('session_history')
+          .select(
+            'id, table_id, user_id, session_start, session_end, initial_stack, final_stack, buy_in_total, hands_played, hands_won, vpip_percent, pfr_percent, profit_loss, big_blind, bb_won, rebuys, biggest_pot, trajectory'
+          )
+          .eq('user_id', user.id)
+          .order('session_end', { ascending: false })
+          .limit(100);
 
-      const { data, error } = await retryFetch(() => query.then((r) => r), {
-        maxRetries: 2,
-        isMountedRef: isMounted,
-      });
-      if (error) throw error;
-      if (!isCurrent()) return;
-      const fetched = data || [];
-      setSessionRead({ key: scopeKey, data: fetched });
-      hasDataRef.current = fetched.length > 0;
-      setCachedSH(user.id, timeFilter, fetched);
-    } catch (err) {
-      if (!isCurrent()) return;
-      setLoadError('Could Not Load Session History.');
-      reportError(err, 'SessionHistoryPage.Load_failed');
-      toast.error('Failed to load session history');
-    } finally {
-      if (loadingRef.current?.sequence === sequence) loadingRef.current = null;
-      if (isCurrent()) setLoading(false);
-    }
-  }, [user?.id, timeFilter, scopeKey]);
+        if (timeFilter === '7d') {
+          const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
+          query = query.gte('session_end', cutoff);
+        } else if (timeFilter === '30d') {
+          const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
+          query = query.gte('session_end', cutoff);
+        }
+
+        const { data, error } = await retryFetch(() => query.then((r) => r), {
+          maxRetries: 2,
+          isMountedRef: isMounted,
+        });
+        if (error) throw error;
+        if (!isCurrent()) return;
+        const fetched = data || [];
+        setSessionRead({ key: scopeKey, data: fetched });
+        hasDataRef.current = true;
+        setLoadError(null);
+        setCachedSH(user.id, timeFilter, fetched);
+      } catch (err) {
+        if (!isCurrent()) return;
+        reportError(err, 'SessionHistoryPage.Load_failed');
+        if (!isSilent) {
+          setLoadError('Could Not Load Session History.');
+          toast.error('Failed to load session history');
+        }
+      } finally {
+        if (loadingRef.current?.sequence === sequence) loadingRef.current = null;
+        if (isCurrent()) setLoading(false);
+      }
+    },
+    [user?.id, timeFilter, scopeKey]
+  );
 
   useEffect(() => {
     if (!user?.id) return;
-    loadSessions();
+    void loadSessions();
   }, [user?.id, timeFilter, loadSessions]);
 
   // Auto-refresh on tab return
-  useVisibilityRefresh(() => loadSessions());
+  useVisibilityRefresh(() => loadSessions({ silent: true }));
 
-  // Bus listener: refresh when a session ends or balance changes (debounced)
-  // Uses loadSessions from useCallback so deps stay stable
+  const handleSessionInsert = useCallback(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    void loadSessions({ silent: true });
+  }, [loadSessions]);
+
+  useMasterBusChannel({
+    channelName: user?.id ? `session-history-${user.id}` : null,
+    table: 'session_history',
+    filter: user?.id ? `user_id=eq.${user.id}` : null,
+    event: 'INSERT',
+    onPayload: handleSessionInsert,
+    enabled: !!user?.id,
+  });
+
+  // Bus listener: refresh when a session ends or balance changes while tab is visible
   useEffect(() => {
     if (!user?.id) return;
+    const onVisibleRefresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void loadSessions({ silent: true });
+    };
     const unsubs = [
-      masterBus.subscribeDebounced('SESSION_ENDED', () => loadSessions(), 500),
-      masterBus.subscribeDebounced('BALANCE_UPDATED', () => loadSessions(), 2000),
+      masterBus.subscribeDebounced('SESSION_ENDED', onVisibleRefresh, 500),
+      masterBus.subscribeDebounced('BALANCE_UPDATED', onVisibleRefresh, 2000),
     ];
-
-    // WebSocket: live session history updates
-    const channelKey = `session-history-${user.id}`;
-    const channel = masterBus.getOrCreateChannel(channelKey);
-    channel
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'session_history',
-          filter: `user_id=eq.${user.id}`,
-        },
-        () => loadSessions()
-      )
-      .subscribe((status: string, err?: Error) => {
-        if (status === 'CHANNEL_ERROR') {
-          if (err) reportError(err?.message || err, 'SessionHistoryPage._Realtime_channel_error');
-        }
-        if (status === 'TIMED_OUT') {
-          console.warn('[SessionHistoryPage] Realtime channel timed out');
-        }
-      });
-
     return () => {
       unsubs.forEach((u) => u());
-      masterBus.removeRegisteredChannel(channelKey);
     };
   }, [user?.id, loadSessions]);
 

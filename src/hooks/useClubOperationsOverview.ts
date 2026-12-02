@@ -539,18 +539,25 @@ export function useClubOperationsOverview(
     // hidden tab leaves it to the visibility refresh. One timer serves both.
     let forceNext = false;
     const nudge = (force: boolean) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       forceNext = forceNext || force;
       if (coalesce) return;
       coalesce = setTimeout(() => {
         coalesce = null;
         const forced = forceNext;
         forceNext = false;
-        if (disposed) return;
-        if (!forced && document.visibilityState === 'hidden') return;
+        if (disposed || (typeof document !== 'undefined' && document.visibilityState === 'hidden'))
+          return;
         void load({ silent: true, force: forced });
       }, COALESCE_MS);
     };
-    const unsubs = BUS_EVENTS.map((event) => masterBus.subscribe(event, () => nudge(true)));
+    const unsubs = BUS_EVENTS.map((event) =>
+      masterBus.subscribe(event, (busEvent) => {
+        const payload = busEvent?.payload as { clubId?: string } | undefined;
+        if (payload?.clubId && payload.clubId !== clubUUID) return;
+        nudge(true);
+      })
+    );
     const recheck = () => nudge(false);
     recheckListeners.add(recheck);
 

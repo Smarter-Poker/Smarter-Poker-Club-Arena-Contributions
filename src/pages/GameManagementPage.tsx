@@ -49,7 +49,7 @@ import { mergeById } from '../utils/mergeById';
 import { reportError } from '../utils/errorReporter';
 import { safeErrorMessage } from '../utils/safeErrorMessage';
 import { titleCase } from '../utils/titleCase';
-import { holdInAppNavigation } from '../lib/navigationGuard';
+import { holdInAppNavigation, holdUnsavedWork } from '../lib/navigationGuard';
 import CreateTablePage, { isCreateTableGameType } from './CreateTablePage';
 import TableConfigPage from './TableConfigPage';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
@@ -327,6 +327,7 @@ export function ScheduleCloseDialog({
   const [executeAt, setExecuteAt] = useState(
     toLocalDateTimeInput(new Date(Date.now() + 60 * 60_000))
   );
+  useEffect(() => holdUnsavedWork(), []);
   useDialogEscape(true, onClose, busy);
   return (
     <div className={`${styles.dialogBackdrop} arena-workspace`} role="presentation">
@@ -387,6 +388,7 @@ export function EditGameDialog({
   onSave: (patch: ManagedGamePatch) => void;
 }) {
   const dialogRef = useFocusTrap<HTMLFormElement>(true);
+  useEffect(() => holdUnsavedWork(), []);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [name, setName] = useState(game.name);
   const [smallBlind, setSmallBlind] = useState(String(game.smallBlind || 1));
@@ -397,9 +399,8 @@ export function EditGameDialog({
   const minBuyIn = String(Math.round(Number(bigBlind) * CASH_TABLE_MIN_BB * 100) / 100);
   const [maxBuyIn, setMaxBuyIn] = useState(String(game.maxBuyIn || 200));
   const [maxPlayers, setMaxPlayers] = useState(String(game.maxPlayers || 9));
-  const [startTime, setStartTime] = useState(
-    game.startTime ? new Date(game.startTime).toISOString().slice(0, 16) : ''
-  );
+  const initialStartTime = game.startTime ? toLocalDateTimeInput(new Date(game.startTime)) : '';
+  const [startTime, setStartTime] = useState(initialStartTime);
   const unlimitedCash = game.kind === 'table' && isFixedLimitVariant(game.variant);
   const unlimitedMtt = game.kind === 'tournament' && isUnlimitedTournamentFormat(game);
   const entryCapacityLocked =
@@ -419,8 +420,7 @@ export function EditGameDialog({
       (smallBlind !== String(game.smallBlind || 1) ||
         bigBlind !== String(game.bigBlind || 2) ||
         (!unlimitedCash && maxBuyIn !== String(game.maxBuyIn || 200)))) ||
-    (game.kind === 'tournament' &&
-      startTime !== (game.startTime ? new Date(game.startTime).toISOString().slice(0, 16) : ''));
+    (game.kind === 'tournament' && startTime !== initialStartTime);
 
   const requestClose = useCallback(() => {
     if (busy) return;
@@ -489,7 +489,7 @@ export function EditGameDialog({
       patch.bigBlind = big;
       patch.minBuyIn = minimum;
       if (!unlimitedCash) patch.maxBuyIn = maximum;
-    } else if (startTime) {
+    } else if (game.kind === 'tournament' && startTime) {
       const timestamp = new Date(startTime);
       if (!Number.isFinite(timestamp.getTime())) {
         setValidationError('Enter A Valid Tournament Start Time.');
@@ -1309,6 +1309,10 @@ export default function GameManagementPage({ scope }: { scope: Scope }) {
     // Nothing was named and nothing was unnamed: there is nothing to refresh.
     // Reloading here would turn a spurious wake into a full board read.
     if (ids.length === 0) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      requestBoardRefresh();
+      return;
+    }
     const known = ids
       .map((key) => gamesRef.current.find((game) => managedGameKey(game) === key))
       .filter((game): game is ManagedGame => Boolean(game));
@@ -1382,12 +1386,18 @@ export default function GameManagementPage({ scope }: { scope: Scope }) {
      still refreshes at once. The debounced handler only sees the last payload
      of a burst, so a real change is remembered as it arrives. */
   const realAccessChangeRef = useRef(false);
+  const relevantAccessChangeRef = useRef(false);
   useMasterBusSubscription('GAME_MANAGEMENT_ACCESS_CHANGED', (payload) => {
+    const targetScopeId = payload?.scopeId ?? payload?.clubId;
+    if (targetScopeId && scopeId && targetScopeId !== scopeId) return;
+    relevantAccessChangeRef.current = true;
     if (payload?.recheck !== true) realAccessChangeRef.current = true;
   });
   useMasterBusSubscriptions(
     ['GAME_MANAGEMENT_ACCESS_CHANGED'],
     () => {
+      if (!relevantAccessChangeRef.current) return;
+      relevantAccessChangeRef.current = false;
       const recheckOnly = !realAccessChangeRef.current;
       realAccessChangeRef.current = false;
       if (recheckOnly) {

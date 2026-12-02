@@ -55,6 +55,7 @@ describe('Club Operations failure receipts', () => {
       scopeKey: 'club-a:user',
       activeScopeRef: { current: 'club-a:user' },
       requestVersionRef: { current: 0 },
+      resolvedClubIdRef: { current: null },
       user: null,
       loadingRef: { current: false },
       setLoadError,

@@ -143,155 +143,177 @@ function CreditAdminPanelForScope() {
     navigate('/financial-admin', { replace: true });
   }, [navigate]);
 
-  useVisibilityRefresh(() => {
-    if (scopeStatus === 'ready') loadAgents();
-  });
+  const editingAgentRef = useRef<string | null>(null);
+  editingAgentRef.current = editingAgent;
+  const loadedScopeRef = useRef<string | null>(null);
+  loadedScopeRef.current = loadedScope;
 
-  const loadAgents = useCallback(async () => {
-    if (!scopeIdentity || currentScopeRef.current !== scopeIdentity || !isMounted.current) return;
-    const generation = ++loadGeneration.current;
-    const isCurrent = () =>
-      isMounted.current &&
-      loadGeneration.current === generation &&
-      currentScopeRef.current === scopeIdentity;
-    const retryOwner = {
-      get current() {
-        return isCurrent();
-      },
-    };
-    setLoading(true);
-    setLoadError(null);
-    setLoadedScope(null);
-    setAgents([]);
-    setAuditLog([]);
-    setAuditError(false);
-    setEditingAgent(null);
-    setNewLimit('');
-    const scopeKey = { status: scopeStatus, clubId: scopeClubId, platformWide: scopePlatformWide };
-    try {
-      const { data, error } = await retryFetch(
-        () =>
-          clubScoped(
-            supabase
-              .from('agents')
-              .select(
-                'id, user_id, club_id, agent_wallet_balance::text, credit_limit::text, status'
-              ),
-            scopeKey
-          )
-            .order('credit_limit', { ascending: false })
-            .order('id', { ascending: true })
-            .limit(CREDIT_ADMIN_VIEW_LIMIT)
-            .then((r) => r),
-        { maxRetries: 2, isMountedRef: retryOwner }
-      );
-      if (!isCurrent()) return;
-      if (error) throw error;
-      if (!Array.isArray(data)) throw new Error('The agent credit records were not returned.');
-
-      const userIds = [...new Set(data.map((a) => a.user_id).filter(Boolean))];
-      const clubIds = [...new Set(data.map((a) => a.club_id).filter(Boolean))];
-      const profileMap: Record<string, { display_name?: string; username?: string }> = {};
-      const clubMap: Record<string, string> = {};
-      if (userIds.length > 0 || clubIds.length > 0) {
-        try {
-          const [profilesResult, clubsResult] = await Promise.all([
-            userIds.length > 0
-              ? supabase.from('profiles').select(`id, ${PLAYER_NAME_COLUMNS}`).in('id', userIds)
-              : Promise.resolve({ data: [], error: null }),
-            clubIds.length > 0
-              ? supabase.from('clubs').select('id, name').in('id', clubIds)
-              : Promise.resolve({ data: [], error: null }),
-          ]);
-          if (!isCurrent()) return;
-          if (profilesResult.error) throw profilesResult.error;
-          if (clubsResult.error) throw clubsResult.error;
-          for (const profile of profilesResult.data || []) profileMap[profile.id] = profile;
-          for (const club of clubsResult.data || []) {
-            if (typeof club.id === 'string' && typeof club.name === 'string' && club.name.trim()) {
-              clubMap[club.id] = titleCase(club.name);
-            }
-          }
-        } catch (err) {
-          if (!isCurrent()) return;
-          reportError(err, 'CreditAdminPanel.names');
-          throw new Error('Agent And Club Names Could Not Be Verified.');
-        }
+  const loadAgents = useCallback(
+    async (options?: { background?: boolean }) => {
+      if (!scopeIdentity || currentScopeRef.current !== scopeIdentity || !isMounted.current) return;
+      const isBackground = options?.background === true && loadedScopeRef.current === scopeIdentity;
+      if (isBackground && (editingAgentRef.current !== null || savingRef.current)) return;
+      const generation = ++loadGeneration.current;
+      const isCurrent = () =>
+        isMounted.current &&
+        loadGeneration.current === generation &&
+        currentScopeRef.current === scopeIdentity;
+      const retryOwner = {
+        get current() {
+          return isCurrent();
+        },
+      };
+      if (!isBackground) {
+        setLoading(true);
+        setLoadError(null);
+        setLoadedScope(null);
+        setAgents([]);
+        setAuditLog([]);
+        setAuditError(false);
+        setEditingAgent(null);
+        setNewLimit('');
       }
-      if (!isCurrent()) return;
-      if (clubIds.some((clubId) => !clubMap[clubId])) {
-        throw new Error('Every Agent Club Name Could Not Be Verified.');
-      }
-      const mapped = data.map((row) =>
-        creditAdminRow(
-          row,
-          profileMap[row.user_id]
-            ? playerDisplayName(profileMap[row.user_id])
-            : 'Agent Name Unavailable',
-          clubMap[row.club_id]
-        )
-      );
-      const agentIds = new Set<string>();
-      const agentAccounts = new Set<string>();
-      for (const row of mapped) {
-        const accountKey = `${row.clubId}:${row.userId}`;
-        if (agentIds.has(row.id) || agentAccounts.has(accountKey)) {
-          throw new Error('Duplicate Agent Credit Records Could Not Be Verified.');
-        }
-        agentIds.add(row.id);
-        agentAccounts.add(accountKey);
-      }
-      if (!scopePlatformWide && mapped.some((row) => row.clubId !== scopeClubId)) {
-        throw new Error('The returned agent records do not belong to this club.');
-      }
-      setAgents(mapped);
-      setLoadedScope(scopeIdentity);
-      setLoadedGeneration(generation);
-
+      const scopeKey = {
+        status: scopeStatus,
+        clubId: scopeClubId,
+        platformWide: scopePlatformWide,
+      };
       try {
-        if (mapped.length === 0) return;
-        const shownAgents = new Map(mapped.map((agent) => [agent.id, agent]));
-        // Canonical audit rows carry agent_id, not club_id. Restrict this
-        // recent view to the already scoped agents; existing RLS still decides
-        // which of their changes the caller may read. No global-history claim.
-        const { data: auditData, error: auditReadError } = await retryFetch(
+        const { data, error } = await retryFetch(
           () =>
-            supabase
-              .from('credit_assignments')
-              .select('id, agent_id, old_limit::text, new_limit::text, created_at')
-              .in('agent_id', [...shownAgents.keys()])
-              .order('created_at', { ascending: false })
-              .order('id', { ascending: false })
-              .limit(CREDIT_ADMIN_AUDIT_LIMIT)
+            clubScoped(
+              supabase
+                .from('agents')
+                .select(
+                  'id, user_id, club_id, agent_wallet_balance::text, credit_limit::text, status'
+                ),
+              scopeKey
+            )
+              .order('credit_limit', { ascending: false })
+              .order('id', { ascending: true })
+              .limit(CREDIT_ADMIN_VIEW_LIMIT)
               .then((r) => r),
           { maxRetries: 2, isMountedRef: retryOwner }
         );
         if (!isCurrent()) return;
-        if (
-          auditReadError ||
-          !Array.isArray(auditData) ||
-          auditData.length > CREDIT_ADMIN_AUDIT_LIMIT
-        ) {
-          throw auditReadError || new Error('The credit change history was not returned.');
+        if (error) throw error;
+        if (!Array.isArray(data)) throw new Error('The agent credit records were not returned.');
+
+        const userIds = [...new Set(data.map((a) => a.user_id).filter(Boolean))];
+        const clubIds = [...new Set(data.map((a) => a.club_id).filter(Boolean))];
+        const profileMap: Record<string, { display_name?: string; username?: string }> = {};
+        const clubMap: Record<string, string> = {};
+        if (userIds.length > 0 || clubIds.length > 0) {
+          try {
+            const [profilesResult, clubsResult] = await Promise.all([
+              userIds.length > 0
+                ? supabase.from('profiles').select(`id, ${PLAYER_NAME_COLUMNS}`).in('id', userIds)
+                : Promise.resolve({ data: [], error: null }),
+              clubIds.length > 0
+                ? supabase.from('clubs').select('id, name').in('id', clubIds)
+                : Promise.resolve({ data: [], error: null }),
+            ]);
+            if (!isCurrent()) return;
+            if (profilesResult.error) throw profilesResult.error;
+            if (clubsResult.error) throw clubsResult.error;
+            for (const profile of profilesResult.data || []) profileMap[profile.id] = profile;
+            for (const club of clubsResult.data || []) {
+              if (
+                typeof club.id === 'string' &&
+                typeof club.name === 'string' &&
+                club.name.trim()
+              ) {
+                clubMap[club.id] = titleCase(club.name);
+              }
+            }
+          } catch (err) {
+            if (!isCurrent()) return;
+            reportError(err, 'CreditAdminPanel.names');
+            throw new Error('Agent And Club Names Could Not Be Verified.');
+          }
         }
-        setAuditLog(auditData.map((row) => creditAdminAuditRow(row, shownAgents)));
+        if (!isCurrent()) return;
+        if (clubIds.some((clubId) => !clubMap[clubId])) {
+          throw new Error('Every Agent Club Name Could Not Be Verified.');
+        }
+        const mapped = data.map((row) =>
+          creditAdminRow(
+            row,
+            profileMap[row.user_id]
+              ? playerDisplayName(profileMap[row.user_id])
+              : 'Agent Name Unavailable',
+            clubMap[row.club_id]
+          )
+        );
+        const agentIds = new Set<string>();
+        const agentAccounts = new Set<string>();
+        for (const row of mapped) {
+          const accountKey = `${row.clubId}:${row.userId}`;
+          if (agentIds.has(row.id) || agentAccounts.has(accountKey)) {
+            throw new Error('Duplicate Agent Credit Records Could Not Be Verified.');
+          }
+          agentIds.add(row.id);
+          agentAccounts.add(accountKey);
+        }
+        if (!scopePlatformWide && mapped.some((row) => row.clubId !== scopeClubId)) {
+          throw new Error('The returned agent records do not belong to this club.');
+        }
+        setAgents(mapped);
+        setLoadedScope(scopeIdentity);
+        setLoadedGeneration(generation);
+
+        try {
+          if (mapped.length === 0) return;
+          const shownAgents = new Map(mapped.map((agent) => [agent.id, agent]));
+          // Canonical audit rows carry agent_id, not club_id. Restrict this
+          // recent view to the already scoped agents; existing RLS still decides
+          // which of their changes the caller may read. No global-history claim.
+          const { data: auditData, error: auditReadError } = await retryFetch(
+            () =>
+              supabase
+                .from('credit_assignments')
+                .select('id, agent_id, old_limit::text, new_limit::text, created_at')
+                .in('agent_id', [...shownAgents.keys()])
+                .order('created_at', { ascending: false })
+                .order('id', { ascending: false })
+                .limit(CREDIT_ADMIN_AUDIT_LIMIT)
+                .then((r) => r),
+            { maxRetries: 2, isMountedRef: retryOwner }
+          );
+          if (!isCurrent()) return;
+          if (
+            auditReadError ||
+            !Array.isArray(auditData) ||
+            auditData.length > CREDIT_ADMIN_AUDIT_LIMIT
+          ) {
+            throw auditReadError || new Error('The credit change history was not returned.');
+          }
+          setAuditLog(auditData.map((row) => creditAdminAuditRow(row, shownAgents)));
+        } catch (err) {
+          if (!isCurrent()) return;
+          reportError(err, 'CreditAdminPanel.audit_log');
+          setAuditLog([]);
+          setAuditError(true);
+        }
       } catch (err) {
         if (!isCurrent()) return;
-        reportError(err, 'CreditAdminPanel.audit_log');
-        setAuditLog([]);
-        setAuditError(true);
+        reportError(err, 'CreditAdminPanel.Load_failed');
+        if (!isBackground) {
+          setAgents([]);
+          setLoadedScope(null);
+          setLoadError(safeErrorMessage(err, 'The Agent Credit Lines Could Not Be Loaded.'));
+          toast.error('Failed to load agents');
+        }
+      } finally {
+        if (isCurrent()) setLoading(false);
       }
-    } catch (err) {
-      if (!isCurrent()) return;
-      reportError(err, 'CreditAdminPanel.Load_failed');
-      setAgents([]);
-      setLoadedScope(null);
-      setLoadError(safeErrorMessage(err, 'The Agent Credit Lines Could Not Be Loaded.'));
-      toast.error('Failed to load agents');
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [toast, scopeIdentity, scopeStatus, scopeClubId, scopePlatformWide, isMounted]);
+    },
+    [toast, scopeIdentity, scopeStatus, scopeClubId, scopePlatformWide, isMounted]
+  );
+
+  useVisibilityRefresh(() => {
+    if (scopeStatus === 'ready') void loadAgents({ background: true });
+  });
 
   useEffect(() => {
     // A refreshed authority can change without changing the URL or account.
@@ -321,37 +343,39 @@ function CreditAdminPanelForScope() {
   }, []);
 
   useEffect(() => {
+    if (!scopeIdentity) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = (busEvent?: { payload?: unknown }) => {
+      const payload = busEvent?.payload as { clubId?: string } | undefined;
+      if (!scopePlatformWide && scopeClubId && payload?.clubId && payload.clubId !== scopeClubId) {
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (editingAgentRef.current !== null || savingRef.current) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void loadAgents({ background: true });
+      }, 600);
+    };
+    // public.agents is intentionally excluded from supabase_realtime (see
+    // 20260919141903); cross-component sync relies on MasterBus + visibility.
+    const subscribeBus = (
+      eventName: 'CREDIT_UPDATED' | 'AGENT_UPDATED',
+      handler: (ev?: { payload?: unknown }) => void
+    ) =>
+      typeof masterBus.subscribe === 'function'
+        ? masterBus.subscribe(eventName, handler)
+        : masterBus.subscribeDebounced(eventName, handler, 0);
     const unsubs = [
-      masterBus.subscribeDebounced('BALANCE_UPDATED', () => loadAgents(), 1000),
-      masterBus.subscribeDebounced('CREDIT_UPDATED', () => loadAgents(), 500),
-      masterBus.subscribeDebounced('AGENT_UPDATED', () => loadAgents(), 500),
+      subscribeBus('CREDIT_UPDATED', schedule),
+      subscribeBus('AGENT_UPDATED', schedule),
     ];
     return () => {
+      if (timer) clearTimeout(timer);
       unsubs.forEach((u) => u());
     };
-  }, [loadAgents]);
-
-  // ── Supabase Realtime — cross-user WebSocket updates ──
-  useEffect(() => {
-    if (!scopeIdentity) return;
-    const channelKey = `credit-admin-agents:${scopeIdentity}`;
-    const channel = masterBus.getOrCreateChannel(channelKey);
-    channel
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'agents' }, () =>
-        loadAgents()
-      )
-      .subscribe((status: string, err?: Error) => {
-        if (status === 'CHANNEL_ERROR') {
-          if (err) reportError(err?.message || err, 'CreditAdminPanel._Realtime_channel_error');
-        }
-        if (status === 'TIMED_OUT') {
-          console.warn('[CreditAdminPanel] Realtime channel timed out');
-        }
-      });
-    return () => {
-      masterBus.removeRegisteredChannel(channelKey);
-    };
-  }, [loadAgents, scopeIdentity]);
+  }, [loadAgents, scopeIdentity, scopeClubId, scopePlatformWide]);
 
   const handleSaveLimit = async (agentId: string) => {
     const agent = agents.find((row) => row.id === agentId);
@@ -406,8 +430,12 @@ function CreditAdminPanelForScope() {
         userId: agent.userId,
         amount: limit,
       });
-      masterBus.emit('BALANCE_UPDATED', { source: 'credit_limit_change', agentId });
-      void loadAgents();
+      masterBus.emit('BALANCE_UPDATED', {
+        source: 'credit_limit_change',
+        clubId: agent.clubId,
+        agentId,
+      });
+      void loadAgents({ background: true });
     } catch (err) {
       if (saveIsCurrent()) {
         if (isAuthzError(err)) {

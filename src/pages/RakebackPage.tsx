@@ -2,13 +2,12 @@
  *  RAKEBACK PAGE — Player Rakeback Dashboard with Charts
  */
 
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { masterBus } from '../core/MasterBus';
 import { requestPushNudge } from '../lib/pushNudgePolicy';
 import { useAuthUser } from '../hooks/useAuthUser';
-import { useMasterBusChannel } from '../hooks/useMasterBusChannel';
 import { useToast } from '../components/common/Toast';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import './RakebackPage.css';
@@ -65,10 +64,12 @@ export default function RakebackPage() {
   if (scopeRef.current.userId !== user?.id) {
     scopeRef.current = { userId: user?.id, epoch: scopeRef.current.epoch + 1 };
   }
-  const loadRakebackDataRef = useRef<() => void>(() => {});
+  const loadRakebackDataRef = useRef<(options?: { silent?: boolean }) => void>(() => {});
   const loadingRef = useRef(false);
   const reloadQueuedRef = useRef(false);
   const ownsData = dataEpoch === scopeRef.current.epoch && !!user?.id;
+  const ownsDataRef = useRef(ownsData);
+  ownsDataRef.current = ownsData;
   const periods = useMemo(() => (ownsData ? loadedPeriods : []), [ownsData, loadedPeriods]);
   const discoveredPeriods = useMemo(
     () => (ownsData && readyPeriod ? [readyPeriod] : []),
@@ -96,17 +97,20 @@ export default function RakebackPage() {
     };
   }, []);
 
-  const loadRakebackData = async () => {
+  const loadRakebackData = async (options?: { silent?: boolean }) => {
     const { userId, epoch } = scopeRef.current;
     if (!userId || !mountedRef.current) return;
     if (loadingRef.current) {
       reloadQueuedRef.current = true;
       return;
     }
+    const isSilent = options?.silent === true && ownsDataRef.current;
     const ownsRequest = () => mountedRef.current && scopeRef.current.epoch === epoch;
     loadingRef.current = true;
-    setLoading(true);
-    setLoadError(null);
+    if (!isSilent) {
+      setLoading(true);
+      setLoadError(null);
+    }
     try {
       // The book is a Pacific calendar; a UTC date opens the window early.
       const accountingToday = rakebackAccountingDay(Date.now());
@@ -134,18 +138,21 @@ export default function RakebackPage() {
       setPeriods(history.data || []);
       setReadyPeriod(eligible.data?.[0] || null);
       setDataEpoch(epoch);
+      setLoadError(null);
       setReadinessAt(Date.now());
     } catch (error) {
       if (ownsRequest() && !reloadQueuedRef.current) {
         reportError(error, 'RakebackPage.Failed_to_load_rakeback');
-        setLoadError('Rakeback Data Could Not Be Refreshed. Please Try Again.');
-        toast.error('Failed To Load Rakeback Data.');
+        if (!isSilent) {
+          setLoadError('Rakeback Data Could Not Be Refreshed. Please Try Again.');
+          toast.error('Failed To Load Rakeback Data.');
+        }
       }
     } finally {
       loadingRef.current = false;
       if (reloadQueuedRef.current && mountedRef.current && scopeRef.current.userId) {
         reloadQueuedRef.current = false;
-        loadRakebackDataRef.current();
+        loadRakebackDataRef.current({ silent: true });
       } else if (ownsRequest()) {
         setLoading(false);
       }
@@ -166,40 +173,17 @@ export default function RakebackPage() {
     }
   }, [user?.id]);
 
-  // Real-time updates when rakeback periods change
-  const handleRakebackUpdate = useCallback(() => {
-    loadRakebackDataRef.current();
-  }, []);
+  // public.rakeback_periods is excluded from supabase_realtime (20260919141903);
+  // live refreshes arrive via BALANCE_UPDATED on MasterBus and visibility refresh.
 
-  useMasterBusChannel({
-    channelName: user?.id ? `rakeback-updates-${user.id}` : null,
-    table: 'rakeback_periods',
-    filter: user?.id ? `user_id=eq.${user.id}` : null,
-    event: '*',
-    onPayload: handleRakebackUpdate,
-    enabled: !!user?.id,
-  });
-
-  // Real-time wallet updates: NOT subscribed here any more (2026-08-24).
-  //
-  // A `wallet-updates-<uid>` channel on `wallets` filtered by user_id used to
-  // sit here with a handleWalletUpdate callback. PostgresSyncHooks'
-  // `global_db_sync:<userId>` channel already carries that exact listener -
-  // same table, same filter - created once at sign-in and never torn down by
-  // navigation, and it emits BALANCE_UPDATED. The bus subscriber below already
-  // reloads on BALANCE_UPDATED, so the refresh path is unchanged and one
-  // subscription per visit to this page disappears.
-  //
-  // The rakeback_periods channel above STAYS: it is genuinely specific to this
-  // page and has no equivalent in the global channel.
-
-  // Bus listeners: reload when balance changes or settlements complete
+  // Bus listeners: reload when balance changes or settlements complete (visible tab only)
   useEffect(() => {
     if (!user?.id) return;
     const unsubBalance = masterBus.subscribeDebounced(
       'BALANCE_UPDATED',
       () => {
-        loadRakebackDataRef.current();
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        loadRakebackDataRef.current({ silent: true });
       },
       500
     );
@@ -252,7 +236,9 @@ export default function RakebackPage() {
     const timer = setTimeout(
       () => {
         setReadinessAt(Date.now());
-        loadRakebackDataRef.current();
+        if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+          loadRakebackDataRef.current({ silent: true });
+        }
       },
       Math.max(0, boundary - Date.now())
     );

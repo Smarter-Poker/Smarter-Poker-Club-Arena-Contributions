@@ -1493,6 +1493,25 @@ class MasterBusCore {
     'TABLE_MENU_ACTION',
   ]);
 
+  // Tab-local UI, transport, and telemetry events never cross tabs: broadcasting
+  // them opens menus/toasts in sibling tabs, inserts duplicate shell telemetry
+  // rows, and flashes foreground ConnectionStatusBars when background tabs sleep.
+  private static readonly LOCAL_ONLY_EVENTS = new Set<BusEventType>([
+    ...MasterBusCore.LOCAL_NAVIGATION_EVENTS,
+    'HAMBURGER_TOGGLE',
+    'MENU_STATE_CHANGED',
+    'TABLE_SETTINGS_OPEN',
+    'SHOW_TOAST',
+    'SHELL_STALENESS_CHECKED',
+    'SHELL_RELOADED',
+    'WS_CONNECTED',
+    'WS_DISCONNECTED',
+    'WS_RECONNECTING',
+    'WS_CONNECTION_FAILED',
+    'REALTIME_CONNECTED',
+    'REALTIME_DISCONNECTED',
+  ]);
+
   // #4b Channel factory registry for auto-recovery
   private channelFactoryRegistry: Map<string, () => void> = new Map();
 
@@ -1584,7 +1603,7 @@ class MasterBusCore {
     if (typeof window !== 'undefined' && window.BroadcastChannel) {
       this.broadcastChannel = new BroadcastChannel('smarter-poker-master-bus');
       this.broadcastChannel.onmessage = (event) => {
-        if (event.data && event.data.type && event.data.payload) {
+        if (event.data && typeof event.data.type === 'string' && 'payload' in event.data) {
           // Re-emit local events received from other tabs, explicitly marking them as fromBroadcast
           this.emit(event.data.type, event.data.payload, true);
         }
@@ -1624,7 +1643,7 @@ class MasterBusCore {
     payload: K extends keyof BusPayloadMap ? BusPayloadMap[K] : unknown,
     fromBroadcast: boolean = false
   ): void {
-    if (fromBroadcast && MasterBusCore.LOCAL_NAVIGATION_EVENTS.has(type)) return;
+    if (fromBroadcast && MasterBusCore.LOCAL_ONLY_EVENTS.has(type)) return;
 
     // Private account invalidations can also travel over this browser's shared
     // BroadcastChannel. Refuse another account before any subscriber sees them.
@@ -1665,11 +1684,7 @@ class MasterBusCore {
     }
 
     // Phase 7: Cross-tab synchronization
-    if (
-      !fromBroadcast &&
-      !MasterBusCore.LOCAL_NAVIGATION_EVENTS.has(type) &&
-      this.broadcastChannel
-    ) {
+    if (!fromBroadcast && !MasterBusCore.LOCAL_ONLY_EVENTS.has(type) && this.broadcastChannel) {
       try {
         this.broadcastChannel.postMessage({ type, payload });
       } catch (e: any) {
@@ -1700,7 +1715,8 @@ class MasterBusCore {
     });
 
     // #9b: Forward critical events to Service Worker for background notifications
-    if (CRITICAL_EVENTS.includes(type)) {
+    // (originating tab only: sibling tabs receiving fromBroadcast must not fire duplicate OS alerts)
+    if (!fromBroadcast && CRITICAL_EVENTS.includes(type)) {
       if (IS_NATIVE_BUILD) {
         // The app has no service worker (App.tsx). The same events become
         // native local notifications, shown only while the app is in the
@@ -2078,6 +2094,9 @@ class MasterBusCore {
     if (this.healthCheckInterval) return; // Already running
 
     this.healthCheckInterval = setInterval(() => {
+      // Hidden background tabs have OS-throttled sockets; wait until visible
+      // rather than churning dead-channel recovery loops every 30s in the dark.
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const deadChannels: string[] = [];
 
       this.channelRegistry.forEach((channel, key) => {
@@ -2095,19 +2114,19 @@ class MasterBusCore {
         // #4b: Auto-recovery — try to re-create via factory if registered
         const factory = this.channelFactoryRegistry.get(key);
         if (factory) {
-          this.removeRegisteredChannel(key);
+          // Evict dead channel regardless of refcount so factory() receives a
+          // fresh RealtimeChannel instead of the same dead zombie channel.
+          this.forceRemoveRegisteredChannel(key);
           console.debug(`[BUS HEALTH] Auto-recovering channel: "${key}"`);
           try {
             factory();
-            // Emit REALTIME_CONNECTED after successful recovery
-            this.emit('REALTIME_CONNECTED', { channelName: key });
           } catch (e) {
             reportError(e, 'MasterBus.Recovery_failed_for_key');
           }
         } else if (this.isCriticalChannelKey(key)) {
           this.noteCriticalChannelWithoutFactory(key);
         } else {
-          this.removeRegisteredChannel(key);
+          this.forceRemoveRegisteredChannel(key);
           console.warn(`[BUS HEALTH] No factory for "${key}" -- removed only`);
         }
       });

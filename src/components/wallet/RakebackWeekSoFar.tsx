@@ -5,7 +5,7 @@
  * effect when it was played). Read by fn_my_rakeback_week_so_far, bound to the
  * caller. The paid amount is computed at the Monday close, never here.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { compactChips } from '../../utils/format';
 import { reportError } from '../../utils/errorReporter';
@@ -41,25 +41,31 @@ const payday = (iso: string) => {
       });
 };
 
-export function RakebackWeekSoFar() {
+export function RakebackWeekSoFar({ refreshKey = 0 }: { refreshKey?: number }) {
   const [data, setData] = useState<WeekSoFar | null>(null);
   const [failed, setFailed] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      const { data: answer, error } = await supabase.rpc('fn_my_rakeback_week_so_far');
-      if (error) throw error;
-      setData(answer as WeekSoFar);
-      setFailed(false);
-    } catch (err) {
-      reportError(err, 'RakebackWeekSoFar.load');
-      setFailed(true);
-    }
-  }, []);
+  const hasDataRef = useRef(false);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { data: answer, error } = await supabase.rpc('fn_my_rakeback_week_so_far');
+        if (cancelled) return;
+        if (error) throw error;
+        setData(answer as WeekSoFar);
+        hasDataRef.current = true;
+        setFailed(false);
+      } catch (err) {
+        if (cancelled) return;
+        reportError(err, 'RakebackWeekSoFar.load');
+        if (!hasDataRef.current) setFailed(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshKey]);
 
   if (failed) {
     return (

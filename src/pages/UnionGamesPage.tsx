@@ -117,7 +117,7 @@ export default function UnionGamesPage() {
 
   const { user } = useAuthUser();
   const toast = useToast();
-  const { unionId: paramUnionId, unionRef } = useUnionRouteId();
+  const { unionId: paramUnionId, unionRef, resolutionStatus } = useUnionRouteId();
   const [searchParams] = useSearchParams();
 
   const [tab, setTab] = useState<'tournaments' | 'tables' | 'bbj'>('tournaments');
@@ -127,6 +127,7 @@ export default function UnionGamesPage() {
   const [canManageGames, setCanManageGames] = useState(false);
   const [authorityError, setAuthorityError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [unregisteringId, setUnregisteringId] = useState<string | null>(null);
 
   // Tournaments
   const [tournamentRows, setTournaments] = useState<UnionTournament[]>([]);
@@ -152,26 +153,41 @@ export default function UnionGamesPage() {
   const mountedRef = useIsMounted();
 
   const loadingRef = useRef(false);
+  const requestVersionRef = useRef(0);
+  const activeUnionRef = useRef<string | null>(paramUnionId || null);
 
   // ── CRITICAL: Reset per-union state when navigating between unions ──
   useEffect(() => {
+    requestVersionRef.current += 1;
+    activeUnionRef.current = paramUnionId || null;
     setTab('tournaments');
     setCanManageGames(false);
     setAuthorityError(null);
     setLoadError(null);
+    setTournaments([]);
+    setTables([]);
+    setBbjPool(null);
     loadingRef.current = false;
-  }, [paramUnionId]);
+  }, [paramUnionId, unionRef]);
 
   // ── Load Data ────────────────────────────────────────────
   const loadUnionData = useCallback(
-    async (uId?: string) => {
+    async (uId?: string, options?: { silent?: boolean }) => {
       const targetUnion = uId || unionId;
       if (!targetUnion) return;
       if (loadingRef.current) return;
+      const isSilent = options?.silent === true;
+      const requestId = ++requestVersionRef.current;
+      const isCurrent = () =>
+        mountedRef.current &&
+        requestVersionRef.current === requestId &&
+        (!activeUnionRef.current || activeUnionRef.current === targetUnion);
       loadingRef.current = true;
       try {
-        setLoading(true);
-        setLoadError(null);
+        if (!isSilent) {
+          setLoading(true);
+          setLoadError(null);
+        }
 
         // Load union info + clubs
         const [unionResult, unionClubsResult] = await Promise.all([
@@ -187,7 +203,7 @@ export default function UnionGamesPage() {
         const unionData = unionResult.data;
         const unionClubs = unionClubsResult.data;
 
-        if (!mountedRef.current) return;
+        if (!isCurrent()) return;
         setUnionName(unionData?.name || 'Union');
         const cIds = (unionClubs || []).map((c: any) => c.club_id).filter(Boolean);
         if (cIds.length === 0) {
@@ -253,7 +269,7 @@ export default function UnionGamesPage() {
         const tableData = tableResult.data;
         const bbjData = bbjResult.data;
 
-        if (!mountedRef.current) return;
+        if (!isCurrent()) return;
 
         // Sort tournaments: registering first, then running, then completed
         const statusOrder: Record<string, number> = {
@@ -276,29 +292,31 @@ export default function UnionGamesPage() {
         setTournaments(sorted);
         setTables(tableData || []);
         setBbjPool(bbjData as BBJPool | null);
+        setLoadError(null);
       } catch (error) {
         reportError(error, 'UnionGamesPage.load');
-        if (mountedRef.current) {
+        if (isCurrent() && !isSilent) {
           setLoadError('Union Games Could Not Be Loaded. No Game Counts Were Changed.');
         }
       } finally {
-        loadingRef.current = false;
-        if (mountedRef.current) setLoading(false);
+        if (requestVersionRef.current === requestId) loadingRef.current = false;
+        if (isCurrent()) setLoading(false);
       }
     },
-    [unionId]
+    [mountedRef, unionId]
   );
 
   // Init
   useEffect(() => {
     if (!user) return;
+    if (unionRef && resolutionStatus === 'loading') return;
     let isMounted = true;
     const init = async () => {
       try {
         setAuthorityError(null);
         let targetUnion = paramUnionId || searchParams.get('union') || searchParams.get('unionId');
 
-        if (!targetUnion) {
+        if (!targetUnion && !unionRef) {
           // Find user's union through their club membership
           const { data: mem, error: membershipError } = await supabase
             .from('club_members')
@@ -320,6 +338,7 @@ export default function UnionGamesPage() {
         }
 
         if (targetUnion && isMounted) {
+          activeUnionRef.current = targetUnion;
           setUnionId(targetUnion);
           const operator = await unionService.isUnionAdmin(targetUnion, user.id);
           if (!isMounted) return;
@@ -341,52 +360,28 @@ export default function UnionGamesPage() {
     return () => {
       isMounted = false;
     };
-  }, [user, paramUnionId, searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user, paramUnionId, unionRef, resolutionStatus, searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Realtime (debounced)
+  // Bus updates (debounced, visibility-gated; public.tournaments is excluded from
+  // supabase_realtime per 20260919141903 so no dead postgres_changes channel is opened)
   useEffect(() => {
     if (!unionId) return;
-    const refresh = () => loadUnionData(unionId);
+    const refresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void loadUnionData(unionId, { silent: true });
+    };
     const unsubs = [
       masterBus.subscribeDebounced('TOURNAMENT_REGISTERED', refresh, 500),
       masterBus.subscribeDebounced('TABLE_UPDATED', refresh, 500),
     ];
 
-    // WebSocket: live tournament updates for this union
-    const channelKey = `union-games-${unionId}`;
-    const channel = masterBus.getOrCreateChannel(channelKey);
-    channel
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'tournaments',
-          /* DB LOAD PASS 2026-08-24: unfiltered, this reloaded the whole union
-             games list on every tournament write anywhere on the platform.
-             `union_id` is the page's own scope — the effect already returns
-             early without it. Do not widen this. */
-          filter: `union_id=eq.${unionId}`,
-        },
-        () => refresh()
-      )
-      .subscribe((status: string, err?: Error) => {
-        if (status === 'CHANNEL_ERROR') {
-          if (err) reportError(err?.message || err, 'UnionGamesPage._Realtime_channel_error');
-        }
-        if (status === 'TIMED_OUT') {
-          console.warn('[UnionGamesPage] Realtime channel timed out');
-        }
-      });
-
     return () => {
       unsubs.forEach((u) => u());
-      masterBus.removeRegisteredChannel(channelKey);
     };
   }, [unionId, loadUnionData]);
 
   useVisibilityRefresh(async () => {
-    if (unionId) loadUnionData(unionId);
+    if (unionId) void loadUnionData(unionId, { silent: true });
   });
 
   // Filtered tournaments
@@ -441,14 +436,18 @@ export default function UnionGamesPage() {
   };
 
   const handleUnregister = async (tournamentId: string) => {
-    if (!user) return;
+    if (!user || unregisteringId) return;
+    setUnregisteringId(tournamentId);
     try {
       // unregisterPlayer handles buy-in refund, status validation, CAS deletion, and rollback
       const result = await tournamentService.unregisterPlayer(tournamentId, user.id);
+      if (!mountedRef.current) return;
       toast.success(tournamentUnregisterSuccessText(result));
-      loadUnionData(unionId || undefined);
+      void loadUnionData(unionId || undefined, { silent: true });
     } catch (err: any) {
-      toast.error(err.message);
+      if (mountedRef.current) toast.error(err.message);
+    } finally {
+      if (mountedRef.current) setUnregisteringId(null);
     }
   };
 
@@ -646,11 +645,19 @@ export default function UnionGamesPage() {
                     </Link>
                     {t.status?.toLowerCase() === 'registering' && (
                       <>
-                        <button onClick={() => handleRegister(t.id)} className={styles.btnRegister}>
-                          Register
+                        <button
+                          onClick={() => handleRegister(t.id)}
+                          disabled={isRegisteringMtt || unregisteringId === t.id}
+                          className={styles.btnRegister}
+                        >
+                          {isRegisteringMtt ? 'Registering...' : 'Register'}
                         </button>
-                        <button onClick={() => handleUnregister(t.id)} className={styles.btnGhost}>
-                          Unregister
+                        <button
+                          onClick={() => handleUnregister(t.id)}
+                          disabled={isRegisteringMtt || unregisteringId === t.id}
+                          className={styles.btnGhost}
+                        >
+                          {unregisteringId === t.id ? 'Unregistering...' : 'Unregister'}
                         </button>
                       </>
                     )}

@@ -104,7 +104,13 @@ async function save(owner: string, name: string, value: unknown, id: string): Pr
       const pending = readTableSettingIntent(owner, `page:${name}`);
       if (pending) void save(owner, name, pending.value, pending.id);
     });
-    if (outcome.status === 'conflict') cache(owner, name, outcome.value);
+    if (
+      outcome.status === 'conflict' &&
+      useUserStore.getState().user?.id === owner &&
+      latestSelections.get(selectionKey)?.id === id
+    ) {
+      cache(owner, name, outcome.value);
+    }
   });
 }
 

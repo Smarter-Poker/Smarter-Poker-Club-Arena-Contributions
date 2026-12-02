@@ -68,7 +68,6 @@ import {
   BUYIN_BB_CEILING,
   BUYIN_BB_FLOOR,
   CLUB_NAME_MAX,
-  WATCHED_COLUMNS,
   type ClubRetirementImpact,
   blockingRetirementReason,
   clubAssetPathFromPublicUrl,
@@ -81,7 +80,7 @@ import {
 import { publicOrigin } from '../lib/appBase';
 import { getMyInviteLink } from '../services/ClubInviteService';
 import { storedCardActiveSource, type ClubCardActiveSource } from '../lib/clubCardActiveSource';
-import { holdUnsavedWork } from '../lib/navigationGuard';
+import { holdInAppNavigation, holdUnsavedWork } from '../lib/navigationGuard';
 
 const DESCRIPTION_MAX = 500;
 const TAGLINE_MAX = 72;
@@ -372,16 +371,12 @@ export default function ClubSettingsPage() {
   // Release the pending-logo blob URL when the page goes away. The per-club
   // reset and the save/discard paths revoke it, but plain unmount did not.
   const pendingLogoRef = useRef<{ file: File; preview: string } | null>(null);
-  const currentLogoUrlRef = useRef<string | null>(null);
   const isMountedRef = useIsMounted();
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const retirementTriggerRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     pendingLogoRef.current = pendingLogo;
   }, [pendingLogo]);
-  useEffect(() => {
-    currentLogoUrlRef.current = currentLogoUrl;
-  }, [currentLogoUrl]);
   useEffect(
     () => () => {
       if (pendingLogoRef.current) URL.revokeObjectURL(pendingLogoRef.current.preview);
@@ -451,9 +446,13 @@ export default function ClubSettingsPage() {
     };
     window.addEventListener('beforeunload', warn);
     const releaseUnsavedWork = holdUnsavedWork();
+    const releaseInAppNav = holdInAppNavigation(() =>
+      window.confirm('You Have Unsaved Club Settings Changes. Leave Without Saving?')
+    );
     return () => {
       window.removeEventListener('beforeunload', warn);
       releaseUnsavedWork();
+      releaseInAppNav();
     };
   }, [hasUnsavedChanges, isOwner]);
 
@@ -637,75 +636,14 @@ export default function ClubSettingsPage() {
   }, [clubId, user?.id]);
 
   // ── Realtime: live club settings changes ──
-  useEffect(() => {
-    if (!clubId) return;
-    let isMounted = true;
-    let acquiredChannel: ReturnType<typeof masterBus.getOrCreateChannel> | null = null;
-    const channelKey = `club-settings-${clubId}`;
-
-    // Resolve UUID for realtime filter (integer club IDs need translation)
-    const setupRealtime = async () => {
-      const resolvedId = await resolveClubUUID(clubId);
-      if (!isMounted) return;
-      const channel = masterBus.getOrCreateChannel(channelKey);
-      acquiredChannel = channel;
-      channel
-        .on(
-          'postgres_changes',
-          {
-            event: 'UPDATE',
-            schema: 'public',
-            table: 'clubs',
-            filter: `id=eq.${resolvedId}`,
-          },
-          (payload: { new?: Record<string, unknown> }) => {
-            if (!isMounted) return;
-            // clubs rows are rewritten on hot paths - chip_pool by the rake
-            // waterfall, member_count by the membership sync trigger - so an
-            // unfiltered UPDATE subscription refetched this page continuously
-            // on a busy club. Only react when a column this page shows moved.
-            const next = payload?.new;
-            if (next && originalSettings.current) {
-              const base = originalSettings.current as unknown as Record<string, unknown>;
-              const touched = WATCHED_COLUMNS.some(
-                (k) => k in next && String(next[k]) !== String(base[k])
-              );
-              const logoTouched =
-                'logo_url' in next &&
-                (next.logo_url ?? null) !== (currentLogoUrlRef.current ?? null);
-              if (!touched && !logoTouched) return;
-            }
-            loadClubSettings(() => isMounted, { silent: true });
-          }
-        )
-        .subscribe((status: string, err?: Error) => {
-          if (status === 'CHANNEL_ERROR') {
-            if (err) reportError(err?.message || err, 'ClubSettingsPage._Realtime_channel_error');
-          }
-          if (status === 'TIMED_OUT') {
-            console.warn('[ClubSettingsPage] Realtime channel timed out');
-          }
-        });
-    };
-
-    masterBus.registerChannelFactory?.(channelKey, () => {
-      if (isMounted) void setupRealtime();
-    });
-    setupRealtime().catch((e) => console.warn('[ClubSettingsPage] Realtime setup failed:', e));
-
-    return () => {
-      isMounted = false;
-      masterBus.removeChannelFactory?.(channelKey);
-      if (acquiredChannel) {
-        masterBus.removeRegisteredChannel(channelKey, acquiredChannel);
-      }
-    };
-  }, [clubId]);
+  // public.clubs is excluded from supabase_realtime (20260919141903); cross-page
+  // updates arrive through CLUB_UPDATED on MasterBus and visibility refresh.
 
   // ── Bus Listeners: cross-page event reactivity (debounced, scoped by clubId) ──
   useEffect(() => {
     let isMounted = true;
     const handler = (evt?: any) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       // Handlers get the BusEvent envelope ({type, payload, timestamp}), not
       // the bare payload - reading .clubId off the envelope made this filter
       // a no-op and the page refetched on every club's events.
@@ -907,7 +845,7 @@ export default function ClubSettingsPage() {
           } catch (e) {
             if (!isCurrent()) return;
             reportError(e, 'ClubSettingsPage');
-            /* non-critical */
+            setRoleLoadFailed(true);
           }
         }
       } else if (isCurrent()) {

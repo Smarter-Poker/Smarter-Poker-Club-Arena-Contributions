@@ -1426,11 +1426,22 @@ function CashierTradeWorkspace() {
   // server transaction; explicit role changes invalidate controls immediately.
   useEffect(() => {
     const events = ['MEMBER_ROLE_CHANGED', 'MEMBER_UPDATED', 'AGENT_UPDATED'] as const;
-    const unsubs = events.map((event) =>
-      masterBus.subscribe(event, (payload: unknown) => {
-        const changed = payload as { clubId?: string; userId?: string } | null;
-        if (changed?.clubId && changed.clubId !== clubUuid) return;
-        if (changed?.userId !== user?.id) return;
+    const unsubs = events.map((eventName) =>
+      masterBus.subscribe(eventName, (busEvent) => {
+        const changed = (
+          busEvent && typeof busEvent === 'object' && 'payload' in busEvent
+            ? (busEvent as { payload?: unknown }).payload
+            : busEvent
+        ) as {
+          clubId?: string;
+          userId?: string;
+          agentId?: string;
+          newRole?: string;
+        } | null;
+        if (changed?.clubId && clubUuid && changed.clubId !== clubUuid) return;
+        const targetId = changed?.userId ?? changed?.agentId;
+        if (targetId && targetId !== user?.id) return;
+        if (!targetId && !changed?.clubId) return;
         ++loadVersion.current;
         transferAuthorityEpoch.current++;
         setLoading(false);
@@ -1440,8 +1451,7 @@ function CashierTradeWorkspace() {
         setDownline([]);
         setSelected(new Set());
         setAmountModal(null);
-        const role = (payload as { newRole?: string } | null)?.newRole;
-        if (role) setMyRole(role);
+        if (changed?.newRole) setMyRole(changed.newRole);
       })
     );
     return () => unsubs.forEach((unsubscribe) => unsubscribe());
@@ -1913,7 +1923,25 @@ function CashierTradeWorkspace() {
             complete,
           });
           setHistoryTotalsState('ready');
-          if (!complete && attempt < 40) timer = setTimeout(() => void ask(attempt + 1), 1200);
+          if (!complete && attempt < 40) {
+            const scheduleNext = () => {
+              timer = setTimeout(() => {
+                if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                  const resume = () => {
+                    if (document.visibilityState === 'hidden') return;
+                    document.removeEventListener('visibilitychange', resume);
+                    if (active && isMounted.current && seq === totalsSeqRef.current) {
+                      void ask(attempt + 1);
+                    }
+                  };
+                  document.addEventListener('visibilitychange', resume);
+                  return;
+                }
+                void ask(attempt + 1);
+              }, 1200);
+            };
+            scheduleNext();
+          }
           return;
         }
         const incoming = historyTotalAmount(t.incoming);
@@ -2070,18 +2098,36 @@ function CashierTradeWorkspace() {
   useEffect(() => {
     if (tab !== 'record') return;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const soon = () => {
+    let missedWhileHidden = false;
+    const schedule = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => setRecordsReload((value) => value + 1), 500);
     };
+    const soon = (busEvent?: { payload?: unknown }) => {
+      const payload = busEvent?.payload as { clubId?: string; userId?: string } | undefined;
+      if (payload?.clubId && clubUuid && payload.clubId !== clubUuid) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        missedWhileHidden = true;
+        return;
+      }
+      schedule();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== 'hidden' && missedWhileHidden) {
+        missedWhileHidden = false;
+        schedule();
+      }
+    };
     const offBalance = masterBus.subscribe('BALANCE_UPDATED', soon);
     const offMutation = masterBus.subscribe('DATA_MUTATED', soon);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       if (timer) clearTimeout(timer);
       offBalance?.();
       offMutation?.();
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [tab]);
+  }, [tab, clubUuid]);
 
   // ── Chip requests (Chip Request tab) ───────────────────────────────────────
   /** Open chip requests in this club. Drives the tab badge. */
@@ -4095,8 +4141,17 @@ function CashierTradeWorkspace() {
   useEffect(() => {
     if (!claimOpen || !clubUuid) return;
     void loadReversible();
-    const t = setInterval(() => setNowTick((n) => n + 1), 1000);
-    return () => clearInterval(t);
+    const tick = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        setNowTick((n) => n + 1);
+      }
+    };
+    const t = setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', tick);
+    };
   }, [claimOpen, clubUuid, loadReversible]);
 
   /**
@@ -4258,16 +4313,20 @@ function CashierTradeWorkspace() {
       toast?.error?.('Recipients Changed. Review The Roster Before Starting A New Transfer');
       return;
     }
+    const restoredTicketSource =
+      saved.kind === 'ticket'
+        ? saved.source === 'promo_wallet'
+          ? 'promo_wallet'
+          : saved.source === 'agent_wallet'
+            ? 'agent_wallet'
+            : 'player_wallet'
+        : ticketSource;
     restoringTransferRecoveryRef.current = JSON.stringify([
       user.id,
       clubUuid,
       String(saved.amount),
       saved.source ?? 'agent_wallet',
-      saved.kind === 'ticket'
-        ? saved.source === 'promo_wallet'
-          ? 'promo_wallet'
-          : 'player_wallet'
-        : ticketSource,
+      restoredTicketSource,
       Object.entries(saved.destinations ?? {}).sort(([left], [right]) => left.localeCompare(right)),
       Object.entries(saved.targetAmounts ?? {})
         .map(([id, value]) => [id, String(value)] as [string, string])
@@ -4297,14 +4356,7 @@ function CashierTradeWorkspace() {
     );
     setSelected(new Set(pendingTargets));
     if (saved.tournamentId) setTicketTournamentId(saved.tournamentId);
-    if (saved.kind === 'ticket')
-      setTicketSource(
-        saved.source === 'promo_wallet'
-          ? 'promo_wallet'
-          : saved.source === 'agent_wallet'
-            ? 'agent_wallet'
-            : 'player_wallet'
-      );
+    if (saved.kind === 'ticket') setTicketSource(restoredTicketSource);
     setTransferRecovery(saved);
     // Persisted recovery deliberately omits names and raw server messages.
     // Restore names only from the freshly authorized roster for this club.

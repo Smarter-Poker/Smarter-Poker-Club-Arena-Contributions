@@ -17,6 +17,7 @@ import { sanitizeInput } from '../utils/sanitizeInput';
 import { resolveClubUUID, resolveClubUUIDStrict } from '../utils/clubIdResolver';
 import { resolveClubLookupFilter } from '../utils/strictClubIdResolver';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
 import { ArenaState } from '../components/ops/ArenaOps';
 import '../components/lobby/ArenaWorkspace.css';
@@ -35,9 +36,11 @@ export default function ClubRulesPage() {
   const { user } = useAuthUser();
   const toast = useToast();
 
-  // Re-fetch rules when user tabs back (covers WS disconnect gap)
+  // Re-fetch rules when user tabs back (covers WS disconnect gap; never wipes an open edit draft)
   useVisibilityRefresh(() => {
-    if (clubId && user?.id) loadRules();
+    if (clubId && user?.id && !isEditingRef.current) {
+      void loadRules(undefined, { silent: true });
+    }
   });
 
   const [rules, setRules] = useState('');
@@ -50,10 +53,17 @@ export default function ClubRulesPage() {
   const [userRole, setUserRole] = useState<ClubRole>('player');
   const [loadError, setLoadError] = useState(false);
   const loadingRef = useRef(false);
+  const resolvedClubIdRef = useRef<string | null>(null);
   const scopeKey = `${clubId || ''}:${user?.id || ''}`;
   const activeScopeRef = useRef(scopeKey);
   activeScopeRef.current = scopeKey;
   const requestVersionRef = useRef(0);
+
+  useEffect(() => (isEditing ? holdUnsavedWork() : undefined), [isEditing]);
+
+  useEffect(() => {
+    resolvedClubIdRef.current = null;
+  }, [clubId]);
 
   // ── CRITICAL: Reset per-club state when navigating between clubs ──
   useEffect(() => {
@@ -90,40 +100,15 @@ export default function ClubRulesPage() {
   useEffect(() => {
     if (!clubId) return;
     let isMounted = true;
-    let acquiredChannel: ReturnType<typeof masterBus.getOrCreateChannel> | null = null;
-    const channelKey = `club-rules-${clubId}`;
-    const setup = async () => {
+    // public.clubs is excluded from supabase_realtime (20260919141903); cross-page
+    // updates arrive through CLUB_UPDATED on MasterBus and visibility refresh.
+    const resolveForFilter = async () => {
       const resolvedId = await resolveClubUUID(clubId);
-      if (!isMounted) return;
-      const channel = masterBus.getOrCreateChannel(channelKey);
-      acquiredChannel = channel;
-      channel
-        .on(
-          'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'clubs', filter: `id=eq.${resolvedId}` },
-          () => {
-            if (isMounted && !isEditingRef.current) loadRules(() => isMounted);
-          }
-        )
-        .subscribe((status: string, err?: Error) => {
-          if (status === 'CHANNEL_ERROR') {
-            if (err) reportError(err?.message || err, 'ClubRulesPage._Realtime_channel_error');
-          }
-          if (status === 'TIMED_OUT') {
-            console.warn('[ClubRulesPage] Realtime channel timed out');
-          }
-        });
+      if (isMounted && resolvedId) resolvedClubIdRef.current = resolvedId;
     };
-    masterBus.registerChannelFactory?.(channelKey, () => {
-      if (isMounted) void setup();
-    });
-    setup().catch((e) => console.warn('[ClubRulesPage] Realtime setup failed:', e));
+    void resolveForFilter();
     return () => {
       isMounted = false;
-      masterBus.removeChannelFactory?.(channelKey);
-      if (acquiredChannel) {
-        masterBus.removeRegisteredChannel(channelKey, acquiredChannel);
-      }
     };
   }, [clubId, user?.id]);
 
@@ -132,8 +117,19 @@ export default function ClubRulesPage() {
     let isMounted = true;
     const unsub = masterBus.subscribeDebounced(
       'CLUB_UPDATED',
-      () => {
-        if (isMounted && clubId && user?.id && !isEditing) loadRules(() => isMounted);
+      (event) => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        const eventClub = event?.payload?.clubId;
+        if (
+          eventClub &&
+          eventClub !== clubId &&
+          (!resolvedClubIdRef.current || eventClub !== resolvedClubIdRef.current)
+        ) {
+          return;
+        }
+        if (isMounted && clubId && user?.id && !isEditingRef.current) {
+          void loadRules(() => isMounted, { silent: true });
+        }
       },
       1000
     );
@@ -141,20 +137,23 @@ export default function ClubRulesPage() {
       isMounted = false;
       unsub();
     };
-  }, [clubId, user?.id, isEditing]);
+  }, [clubId, user?.id]);
 
-  const loadRules = async (getIsMounted?: () => boolean) => {
+  const loadRules = async (getIsMounted?: () => boolean, options?: { silent?: boolean }) => {
     if (activeScopeRef.current !== scopeKey || (getIsMounted && !getIsMounted())) return;
     if (loadingRef.current) return;
     loadingRef.current = true;
+    const isSilent = options?.silent === true;
     const requestScope = scopeKey;
     const requestId = ++requestVersionRef.current;
     const isCurrent = () =>
       activeScopeRef.current === requestScope &&
       requestVersionRef.current === requestId &&
       (!getIsMounted || getIsMounted());
-    setLoadError(false);
-    setLoading(true);
+    if (!isSilent) {
+      setLoadError(false);
+      setLoading(true);
+    }
     try {
       // SWR: show cached rules instantly
       const swrKey = `rules_cache_${user?.id || 'signed-out'}_${clubId}`;
@@ -236,8 +235,10 @@ export default function ClubRulesPage() {
     } catch (err) {
       if (!isCurrent()) return;
       reportError(err, 'ClubRulesPage.Failed_to_load_rules');
-      setLoadError(true);
-      toast.error('Failed to load rules');
+      if (!isSilent) {
+        setLoadError(true);
+        toast.error('Failed to load rules');
+      }
     } finally {
       if (requestVersionRef.current === requestId) loadingRef.current = false;
       if (isCurrent()) setLoading(false);
@@ -300,7 +301,7 @@ export default function ClubRulesPage() {
       setEditValue(storedText);
       setIsEditing(false);
       toast.success('Club Rules Updated');
-      masterBus.emit('CLUB_UPDATED', { clubId });
+      masterBus.emit('CLUB_UPDATED', { clubId: resolvedForSave });
     } catch (err) {
       if (!isCurrent()) return;
       reportError(err, 'ClubRulesPage.Failed_to_save_rules');

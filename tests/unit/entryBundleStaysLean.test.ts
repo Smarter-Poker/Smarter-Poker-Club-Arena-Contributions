@@ -29,16 +29,18 @@ const ROOT = join(__dirname, '..', '..');
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
 
 describe('the eager app shell stays free of lazy-only code', () => {
-  it('initializes React lazy before module-level loaders in the Vite dev shell', () => {
-    // Vite's CommonJS interop emits React named imports as const bindings at
-    // their source position. ES module import hoisting does not protect a
-    // loader evaluated before those bindings, even when the production build works.
+  it('initializes lazyWithRetry before module-level loaders in the Vite dev shell', () => {
+    // Module-level lazy loaders in App.tsx must evaluate after their loader
+    // binding is imported so Vite dev mode cannot hit a TDZ ReferenceError
+    // before the helper (and its top-of-file React.lazy import) is initialized.
     const app = read('src/App.tsx');
-    const reactImport = app.match(/import\s*\{[^}]*\blazy\b[^}]*\}\s*from\s*['"]react['"]/);
-    expect(reactImport).not.toBeNull();
-    const loader = app.indexOf('const LightningSessionSummaryHost = lazy(');
+    const loaderImport = app.match(
+      /import\s*\{[^}]*\blazyWithRetry\b[^}]*\}\s*from\s*['"]\.\/utils\/lazyWithRetry['"]/
+    );
+    expect(loaderImport).not.toBeNull();
+    const loader = app.indexOf('const LightningSessionSummaryHost = lazyWithRetry(');
     expect(loader).toBeGreaterThan(-1);
-    expect(reactImport!.index).toBeLessThan(loader);
+    expect(loaderImport!.index).toBeLessThan(loader);
     expect(app).toContain("import('./components/lightning/LightningSessionSummary')");
   });
 

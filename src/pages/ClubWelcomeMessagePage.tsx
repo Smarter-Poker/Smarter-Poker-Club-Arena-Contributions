@@ -12,6 +12,7 @@ import StandardContentLayout from '../components/layouts/StandardContentLayout';
 import { resolveClubUUIDStrict } from '../utils/clubIdResolver';
 import { titleCase } from '../utils/titleCase';
 import { reportError } from '../utils/errorReporter';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import {
   readClubWelcomeSettings,
   saveClubWelcomeSettings,
@@ -48,6 +49,13 @@ export default function ClubWelcomeMessagePage() {
   const [reload, setReload] = useState(0);
   const pending = useRef<{ signature: string; requestId: string } | null>(null);
   const selected = clubs.find((club) => club.club_id === selectedId);
+  const currentTemplate = selected ? clubWelcomeTemplate(selected, messageKind) : null;
+  const hasWelcomeDraft = Boolean(
+    saving ||
+    (currentTemplate &&
+      (content !== (currentTemplate.content || '') || enabled !== Boolean(currentTemplate.enabled)))
+  );
+  useEffect(() => (hasWelcomeDraft ? holdUnsavedWork() : undefined), [hasWelcomeDraft]);
   useEffect(() => {
     let live = true;
     const accountId = user?.id;

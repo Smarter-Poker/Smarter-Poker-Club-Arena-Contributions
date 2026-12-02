@@ -32,6 +32,7 @@ import { masterBus } from '../core/MasterBus';
 import { useAuthUser } from '../hooks/useAuthUser';
 import { useToast } from '../components/common/Toast';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import ClubIntegrityHeader from '../components/club/ClubIntegrityHeader';
 import {
   DisputeService,
@@ -121,60 +122,86 @@ export default function DisputeManagementPage() {
     setRequestState({ scope: scopeKey, loading: true, loadError: false });
   }, [scopeKey]);
 
-  const loadDisputes = useCallback(async () => {
-    if (!clubId && !user?.id) {
-      setSnapshot(null);
-      setRequestState({ scope: scopeKey, loading: false, loadError: false });
-      return;
-    }
-    const requestScope = scopeKey;
-    if (inFlightRef.current?.scope === requestScope) return;
-    const requestId = ++requestVersionRef.current;
-    inFlightRef.current = { scope: requestScope, requestId };
-    const isCurrent = () =>
-      isMounted.current &&
-      activeScopeRef.current === requestScope &&
-      requestVersionRef.current === requestId;
+  const loadDisputes = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!clubId && !user?.id) {
+        setSnapshot(null);
+        setRequestState({ scope: scopeKey, loading: false, loadError: false });
+        return;
+      }
+      const isSilent = options?.silent === true;
+      const requestScope = scopeKey;
+      if (inFlightRef.current?.scope === requestScope) return;
+      const requestId = ++requestVersionRef.current;
+      inFlightRef.current = { scope: requestScope, requestId };
+      const isCurrent = () =>
+        isMounted.current &&
+        activeScopeRef.current === requestScope &&
+        requestVersionRef.current === requestId;
 
-    setRequestState({ scope: requestScope, loading: true, loadError: false });
-    try {
-      if (clubId) {
-        // Club-scoped: load disputes for this club
-        const data = await DisputeService.getClubDisputes(clubId);
-        if (isCurrent()) setSnapshot({ scope: requestScope, disputes: data });
-      } else if (user?.id) {
-        // Global route (/disputes): load user's own disputes
-        const data = await DisputeService.getMyDisputes(user.id);
-        if (isCurrent()) setSnapshot({ scope: requestScope, disputes: data });
+      if (!isSilent) {
+        setRequestState({ scope: requestScope, loading: true, loadError: false });
       }
-    } catch (err) {
-      reportError(err, 'DisputeManagementPage.Load_failed');
-      if (isCurrent()) {
-        setSnapshot({ scope: requestScope, disputes: [] });
-        setRequestState((current) =>
-          current.scope === requestScope ? { ...current, loadError: true } : current
-        );
-        toast.error('Failed to load disputes');
+      try {
+        if (clubId) {
+          // Club-scoped: load disputes for this club
+          const data = await DisputeService.getClubDisputes(clubId);
+          if (isCurrent()) {
+            setSnapshot({ scope: requestScope, disputes: data });
+            setRequestState((current) =>
+              current.scope === requestScope ? { ...current, loadError: false } : current
+            );
+          }
+        } else if (user?.id) {
+          // Global route (/disputes): load user's own disputes
+          const data = await DisputeService.getMyDisputes(user.id);
+          if (isCurrent()) {
+            setSnapshot({ scope: requestScope, disputes: data });
+            setRequestState((current) =>
+              current.scope === requestScope ? { ...current, loadError: false } : current
+            );
+          }
+        }
+      } catch (err) {
+        reportError(err, 'DisputeManagementPage.Load_failed');
+        if (isCurrent() && !isSilent) {
+          setSnapshot({ scope: requestScope, disputes: [] });
+          setRequestState((current) =>
+            current.scope === requestScope ? { ...current, loadError: true } : current
+          );
+          toast.error('Failed to load disputes');
+        }
+      } finally {
+        if (inFlightRef.current?.requestId === requestId) inFlightRef.current = null;
+        if (isCurrent()) {
+          setRequestState((current) =>
+            current.scope === requestScope ? { ...current, loading: false } : current
+          );
+        }
       }
-    } finally {
-      if (inFlightRef.current?.requestId === requestId) inFlightRef.current = null;
-      if (isCurrent()) {
-        setRequestState((current) =>
-          current.scope === requestScope ? { ...current, loading: false } : current
-        );
-      }
-    }
-  }, [clubId, isMounted, scopeKey, toast, user?.id]);
+    },
+    [clubId, isMounted, scopeKey, toast, user?.id]
+  );
 
-  useVisibilityRefresh(() => loadDisputes());
+  useVisibilityRefresh(() => loadDisputes({ silent: true }));
 
   useEffect(() => {
     loadDisputes();
   }, [loadDisputes]);
 
+  // Hold NewVersionBanner auto-reload while an operator is drafting a resolution.
+  const hasResolutionDraft = Boolean(
+    resolutionText.trim() || adjustmentAmount.trim() || adjustmentType !== 'none' || resolving
+  );
+  useEffect(() => (hasResolutionDraft ? holdUnsavedWork() : undefined), [hasResolutionDraft]);
+
   // Real-time subscription
   const loadDisputesRef = useRef(loadDisputes);
   loadDisputesRef.current = loadDisputes;
+  const resolvedClubIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    resolvedClubIdRef.current = null;
+  }, [clubId]);
 
   useEffect(() => {
     if (!clubId) return; // RT subscription only for club-scoped route
@@ -185,6 +212,7 @@ export default function DisputeManagementPage() {
     const setupRealtime = async () => {
       const resolvedId = await resolveClubUUID(clubId);
       if (!isMounted) return;
+      resolvedClubIdRef.current = resolvedId;
 
       const channel = masterBus.getOrCreateChannel(channelKey);
       acquiredChannel = channel;
@@ -192,7 +220,10 @@ export default function DisputeManagementPage() {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'disputes', filter: `club_id=eq.${resolvedId}` },
-          () => loadDisputesRef.current()
+          () => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            void loadDisputesRef.current({ silent: true });
+          }
         )
         .subscribe((status: string, err?: Error) => {
           if (status === 'CHANNEL_ERROR') {
@@ -221,11 +252,27 @@ export default function DisputeManagementPage() {
 
   // Balance changes may resolve disputes; the database subscription also refreshes.
   useEffect(() => {
-    const unsubBalance = masterBus.subscribeDebounced('BALANCE_UPDATED', () => loadDisputes(), 500);
+    const unsubBalance = masterBus.subscribeDebounced(
+      'BALANCE_UPDATED',
+      (event) => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        const eventClub = event?.payload?.clubId;
+        if (
+          clubId &&
+          eventClub &&
+          eventClub !== clubId &&
+          (!resolvedClubIdRef.current || eventClub !== resolvedClubIdRef.current)
+        ) {
+          return;
+        }
+        void loadDisputes({ silent: true });
+      },
+      500
+    );
     return () => {
       unsubBalance();
     };
-  }, [loadDisputes]);
+  }, [clubId, loadDisputes]);
 
   const handleStartReview = async (disputeId: string) => {
     if (!clubId || !user?.id || reviewing) return;

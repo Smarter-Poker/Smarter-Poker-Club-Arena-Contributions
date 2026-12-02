@@ -142,8 +142,27 @@ async function lookupCachedResponse(cacheName, request) {
 }
 
 function keepOptionalCacheWork(event, work) {
-  // A rejected write/trim must not reject an already successful real fetch.
-  event.waitUntil(Promise.resolve().then(work).catch(() => {}));
+  // A rejected write/trim or a late InvalidStateError when the FetchEvent
+  // lifetime already settled (Safari/WebKit & Firefox) must never turn a 200 OK
+  // network response into a 503 or Response.error().
+  const pending = Promise.resolve().then(work).catch(() => {});
+  try {
+    event.waitUntil(pending);
+  } catch {
+    /* event lifetime already settled; cache write still runs best-effort */
+  }
+}
+
+async function cacheBackgroundResponse(request, cache, response, cacheName, maxEntries) {
+  if (!cache || !response.ok || !response.body || response.redirected || response.status === 206) {
+    return;
+  }
+  try {
+    await cache.put(request, response);
+    await trimCache(cacheName, maxEntries);
+  } catch {
+    /* ignore best-effort background revalidation failures */
+  }
 }
 
 function cacheAssetResponse(event, cache, response, cacheName, maxEntries) {
@@ -413,13 +432,26 @@ sw.addEventListener('fetch', (event) => {
           return cached;
         }
 
+        if (cached) {
+          // Returning the cached response immediately: store the revalidated
+          // response directly without tee() so no unread pageBody stream is
+          // buffered in SW memory.
+          const backgroundRevalidate = fetch(
+            new Request(event.request, { cache: 'no-cache' })
+          )
+            .then((response) =>
+              cacheBackgroundResponse(event.request, cache, response, MEDIA_CACHE, MAX_MEDIA_ENTRIES)
+            )
+            .catch(() => {});
+          keepOptionalCacheWork(event, () => backgroundRevalidate);
+          return cached;
+        }
+
         const revalidate = fetch(
           new Request(event.request, { cache: 'no-cache' })
         ).then((response) => {
           return cacheAssetResponse(event, cache, response, MEDIA_CACHE, MAX_MEDIA_ENTRIES);
         }).catch(() => {
-          // Offline: the cached copy, however old, beats a broken image.
-          if (cached) return cached;
           // No cache and no network: a real network error, never an empty
           // 200. A 0-byte "image/png" paints nothing, fires no error and
           // can never be retried, which is how the table felt and room art
@@ -427,11 +459,6 @@ sw.addEventListener('fetch', (event) => {
           // 2026-10-15). An error lets the page's own loader retry it.
           return Response.error();
         });
-
-        if (cached) {
-          event.waitUntil(revalidate);
-          return cached;
-        }
         return revalidate;
       })
     );
@@ -464,11 +491,12 @@ sw.addEventListener('message', (event) => {
     if (!eventType || NEVER_NOTIFY.has(eventType)) return;
     const title = EVENT_LABELS[eventType] || `🚌 ${eventType}`;
 
-    // Only show notification if page is not visible
+    // Only show notification if page is not visible and permission is granted
     // (clients.matchAll checks if any tab is focused)
-    sw.clients.matchAll({ type: 'window', includeUncontrolled: false }).then(clients => {
+    const notifyWork = sw.clients.matchAll({ type: 'window', includeUncontrolled: false }).then(clients => {
         const anyFocused = clients.some(c => c.visibilityState === 'visible');
         if (anyFocused) return; // Don't notify if user is looking at the app
+        if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') return;
 
         let body = '';
         if (eventType === 'CLUB_JOINED' || eventType === 'CLUB_LEFT') {
@@ -478,7 +506,7 @@ sw.addEventListener('message', (event) => {
             body = `Table: ${payload?.tableId || ''}`;
         }
 
-        sw.registration.showNotification(arenaDisplayText(title), {
+        return sw.registration.showNotification(arenaDisplayText(title), {
             body: arenaDisplayText(body),
             icon: '/favicon.ico',
             badge: '/favicon.ico',
@@ -486,7 +514,14 @@ sw.addEventListener('message', (event) => {
             renotify: true,
             silent: false,
         });
-    });
+    }).catch(() => {});
+    if (typeof event.waitUntil === 'function') {
+        try {
+            event.waitUntil(notifyWork);
+        } catch {
+            /* ignore if message event lifetime already settled */
+        }
+    }
 });
 
 // Notification click → focus the app tab
@@ -495,10 +530,9 @@ sw.addEventListener('notificationclick', (event) => {
     event.waitUntil(
         sw.clients.matchAll({ type: 'window' }).then(clients => {
             if (clients.length > 0) {
-                clients[0].focus();
-            } else {
-                sw.clients.openWindow('/');
+                return clients[0].focus();
             }
+            return sw.clients.openWindow('/hub/club-arena/');
         })
     );
 });

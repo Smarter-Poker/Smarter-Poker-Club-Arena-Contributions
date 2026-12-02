@@ -140,7 +140,10 @@ export function resolveClubUUIDSync(clubIdParam: string): string | null {
  * visited clubs straight back to localStorage and undid the purge.
  * walletCache exports `clearWalletMemoryCache` for exactly this reason.
  */
+let cacheGeneration = 0;
+
 export function clearClubUUIDCache(): void {
+  cacheGeneration += 1;
   uuidCache.clear();
   persistedLoaded = false;
 }
@@ -230,6 +233,7 @@ export async function resolveClubUUID(clubIdParam: string, signal?: AbortSignal)
   if (cached) return cached;
 
   const filter = resolveClubIdFilter(clubIdParam);
+  const startGen = cacheGeneration;
 
   // Query clubs table to get the UUID
   const query = supabase.from('clubs').select('id').eq(filter.column, filter.value);
@@ -245,8 +249,10 @@ export async function resolveClubUUID(clubIdParam: string, signal?: AbortSignal)
   if (error) reportError(error, 'clubIdResolver.resolveClubUUID', { clubIdParam });
 
   if (data?.id) {
-    uuidCache.set(clubIdParam, data.id);
-    persistMap();
+    if (startGen === cacheGeneration) {
+      uuidCache.set(clubIdParam, data.id);
+      persistMap();
+    }
     return data.id;
   }
 

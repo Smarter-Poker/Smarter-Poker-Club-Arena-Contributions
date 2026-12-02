@@ -66,103 +66,113 @@ export default function SettlementHistoryPage() {
   activeScopeRef.current = readScope;
   const cycles = loadedScope === readScope ? storedCycles : [];
 
+  const loadedScopeRef = useRef<string | null>(null);
+  loadedScopeRef.current = loadedScope;
   const requestSequence = useRef(0);
 
-  const loadHistory = useCallback(async () => {
-    if (
-      scopeStatus !== 'ready' ||
-      !user?.id ||
-      scope.userId !== user.id ||
-      !scopeClubId ||
-      scopePlatformWide
-    )
-      return;
-    const requestScope = readScope;
-    const request = ++requestSequence.current;
-    const current = () =>
-      requestSequence.current === request &&
-      isMounted.current &&
-      activeScopeRef.current === requestScope;
-    setLoading(true);
-    setLoadError(null);
-    setCycles([]);
-    setLoadedScope(null);
-    setVisibleRows(new Set());
-    staggerTimersRef.current.forEach(clearTimeout);
-    staggerTimersRef.current = [];
-    try {
-      // SWEEP #3 (2026-07-23): repointed off the phantom club_settlements table
-      // onto settlement_invoices. gross_amount = rake collected in the period;
-      // net_amount = the union's hold (union tax); breakdown.club_retained =
-      // what the club kept.
-      // FIX 2026-08-19: this query had NO invoice_type filter, and the mapper
-      // assumes every row is a union rake-hold invoice (reading
-      // breakdown.union_hold_amount / breakdown.club_retained). A
-      // 'union_club_pnl' row — the new weekly player win/loss settlement — has
-      // neither key and gross_amount == net_amount, so it rendered as
-      // "Rake: X / Fee: -X / Net: 0", i.e. "the union took 100% of your rake",
-      // and it corrupted every summary tile and the chart scale. Scope to the
-      // rake-hold invoices this screen is actually about.
-      const { data, error } = await clubScoped(
-        supabase
-          .from('settlement_invoices')
-          .select(
-            'id, club_id, period_id, invoice_type, gross_amount, net_amount, breakdown, status, created_at'
-          )
-          .eq('invoice_type', 'union_to_club')
-          // invoice_type records transfer direction, so later rakeback and
-          // commission documents also use union_to_club. A settlement cycle
-          // is the narrower rake-split record with both duplicated split
-          // fields. Filter before ordering and limiting so unrelated transfer
-          // documents cannot displace valid history or corrupt its totals.
-          .not('breakdown->>union_hold_amount', 'is', null)
-          .not('breakdown->>club_retained', 'is', null),
-        { status: scopeStatus, clubId: scopeClubId, platformWide: scopePlatformWide }
+  const loadHistory = useCallback(
+    async (options?: { background?: boolean }) => {
+      if (
+        scopeStatus !== 'ready' ||
+        !user?.id ||
+        scope.userId !== user.id ||
+        !scopeClubId ||
+        scopePlatformWide
       )
-        .order('created_at', { ascending: false })
-        .limit(50);
-      if (error) throw error;
-
-      if (current()) {
-        const mapped = parseSettlementHistory(data, scopeClubId);
-        if (!mapped) throw new Error('Settlement history response was malformed');
-        setCycles(mapped);
-        setLoadedScope(requestScope);
-        // Clear previous stagger timers before starting new ones
+        return;
+      const requestScope = readScope;
+      const isBackground = options?.background === true && loadedScopeRef.current === requestScope;
+      const request = ++requestSequence.current;
+      const current = () =>
+        requestSequence.current === request &&
+        isMounted.current &&
+        activeScopeRef.current === requestScope;
+      if (!isBackground) {
+        setLoading(true);
+        setLoadError(null);
+        setCycles([]);
+        setLoadedScope(null);
+        setVisibleRows(new Set());
         staggerTimersRef.current.forEach(clearTimeout);
-        staggerTimersRef.current = mapped.map((_, i) =>
-          setTimeout(() => {
-            if (current()) setVisibleRows((prev) => new Set(prev).add(i));
-          }, i * 50)
-        );
+        staggerTimersRef.current = [];
       }
-    } catch (err) {
-      if (!current()) return;
-      reportError(err, 'SettlementHistoryPage.Load_failed');
-      setCycles([]);
-      setLoadedScope(requestScope);
-      setLoadError(
-        safeErrorMessage(
-          err,
-          'The Settlement History Could Not Be Loaded. Nothing Has Been Changed.'
+      try {
+        // SWEEP #3 (2026-07-23): repointed off the phantom club_settlements table
+        // onto settlement_invoices. gross_amount = rake collected in the period;
+        // net_amount = the union's hold (union tax); breakdown.club_retained =
+        // what the club kept.
+        // FIX 2026-08-19: this query had NO invoice_type filter, and the mapper
+        // assumes every row is a union rake-hold invoice (reading
+        // breakdown.union_hold_amount / breakdown.club_retained). A
+        // 'union_club_pnl' row — the new weekly player win/loss settlement — has
+        // neither key and gross_amount == net_amount, so it rendered as
+        // "Rake: X / Fee: -X / Net: 0", i.e. "the union took 100% of your rake",
+        // and it corrupted every summary tile and the chart scale. Scope to the
+        // rake-hold invoices this screen is actually about.
+        const { data, error } = await clubScoped(
+          supabase
+            .from('settlement_invoices')
+            .select(
+              'id, club_id, period_id, invoice_type, gross_amount, net_amount, breakdown, status, created_at'
+            )
+            .eq('invoice_type', 'union_to_club')
+            // invoice_type records transfer direction, so later rakeback and
+            // commission documents also use union_to_club. A settlement cycle
+            // is the narrower rake-split record with both duplicated split
+            // fields. Filter before ordering and limiting so unrelated transfer
+            // documents cannot displace valid history or corrupt its totals.
+            .not('breakdown->>union_hold_amount', 'is', null)
+            .not('breakdown->>club_retained', 'is', null),
+          { status: scopeStatus, clubId: scopeClubId, platformWide: scopePlatformWide }
         )
-      );
-      toast.error('Failed to load settlement history');
-    } finally {
-      if (current()) setLoading(false);
-    }
-  }, [
-    scopeStatus,
-    scopeClubId,
-    scopePlatformWide,
-    scope.userId,
-    user?.id,
-    readScope,
-    toast,
-    isMounted,
-  ]);
+          .order('created_at', { ascending: false })
+          .limit(50);
+        if (error) throw error;
 
-  useVisibilityRefresh(() => loadHistory());
+        if (current()) {
+          const mapped = parseSettlementHistory(data, scopeClubId);
+          if (!mapped) throw new Error('Settlement history response was malformed');
+          setCycles(mapped);
+          setLoadedScope(requestScope);
+          // Clear previous stagger timers before starting new ones
+          staggerTimersRef.current.forEach(clearTimeout);
+          staggerTimersRef.current = mapped.map((_, i) =>
+            setTimeout(() => {
+              if (current()) setVisibleRows((prev) => new Set(prev).add(i));
+            }, i * 50)
+          );
+        }
+      } catch (err) {
+        if (!current()) return;
+        reportError(err, 'SettlementHistoryPage.Load_failed');
+        if (!isBackground) {
+          setCycles([]);
+          setLoadedScope(requestScope);
+          setLoadError(
+            safeErrorMessage(
+              err,
+              'The Settlement History Could Not Be Loaded. Nothing Has Been Changed.'
+            )
+          );
+          toast.error('Failed to load settlement history');
+        }
+      } finally {
+        if (current()) setLoading(false);
+      }
+    },
+    [
+      scopeStatus,
+      scopeClubId,
+      scopePlatformWide,
+      scope.userId,
+      user?.id,
+      readScope,
+      toast,
+      isMounted,
+    ]
+  );
+
+  useVisibilityRefresh(() => void loadHistory({ background: true }));
 
   useEffect(() => {
     void loadHistory();
@@ -181,8 +191,12 @@ export default function SettlementHistoryPage() {
     };
   }, []);
 
+  const loadHistoryRef = useRef(loadHistory);
+  loadHistoryRef.current = loadHistory;
+
   useEffect(() => {
-    // WebSocket: live settlement updates
+    // WebSocket: live settlement updates scoped to this exact club, debounced,
+    // and deferred while hidden so weekly batch runs never blank the screen.
     if (
       scopeStatus !== 'ready' ||
       !user?.id ||
@@ -191,23 +205,41 @@ export default function SettlementHistoryPage() {
       scopePlatformWide
     )
       return;
-    const channelKey = `settlement-history-updates:${scopeClubId ?? 'platform'}`;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let missedWhileHidden = false;
+    const scheduleBackground = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        missedWhileHidden = true;
+        return;
+      }
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void loadHistoryRef.current({ background: true });
+      }, 1000);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== 'hidden' && missedWhileHidden) {
+        missedWhileHidden = false;
+        scheduleBackground();
+      }
+    };
+    const channelKey = `settlement-history-updates:${scopeClubId}`;
     const channel = masterBus.getOrCreateChannel(channelKey);
     channel
       .on(
         'postgres_changes',
         {
-          // SWEEP #3 (2026-07-23): club_settlements never existed — the real
-          // club settlement record is settlement_invoices (union<->club wires).
-          // 2026-08-19: scope to the invoice type this screen renders, so the
-          // new weekly player-P&L rows do not trigger a full reload of a list
-          // they are not part of.
           event: '*',
           schema: 'public',
           table: 'settlement_invoices',
-          filter: 'invoice_type=eq.union_to_club',
+          filter: `club_id=eq.${scopeClubId}`,
         },
-        () => loadHistory()
+        (payload: { new?: { invoice_type?: string }; old?: { invoice_type?: string } }) => {
+          const invoiceType = payload?.new?.invoice_type ?? payload?.old?.invoice_type;
+          if (invoiceType && invoiceType !== 'union_to_club') return;
+          scheduleBackground();
+        }
       )
       .subscribe((status: string, err?: Error) => {
         if (status === 'CHANNEL_ERROR') {
@@ -218,11 +250,14 @@ export default function SettlementHistoryPage() {
           console.warn('[SettlementHistoryPage] Realtime channel timed out');
         }
       });
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
       masterBus.removeRegisteredChannel(channelKey);
     };
-  }, [loadHistory, scopeStatus, scopeClubId, scopePlatformWide, scope.userId, user?.id]);
+  }, [scopeStatus, scopeClubId, scopePlatformWide, scope.userId, user?.id]);
 
   // The mast names the club the scope chose, from the membership already held;
   // with none held the line stays blank rather than naming another club.
@@ -303,17 +338,29 @@ export default function SettlementHistoryPage() {
             {
               id: 'rake',
               label: 'Total Rake',
-              value: loadError ? 'Unavailable' : compactChips(totalRakeAllTime),
+              value: loadError
+                ? 'Unavailable'
+                : loading && loadedScope !== readScope
+                  ? '-'
+                  : compactChips(totalRakeAllTime),
             },
             {
               id: 'net',
               label: 'Net Settled',
-              value: loadError ? 'Unavailable' : compactChips(totalSettled),
+              value: loadError
+                ? 'Unavailable'
+                : loading && loadedScope !== readScope
+                  ? '-'
+                  : compactChips(totalSettled),
             },
             {
               id: 'cycles',
               label: 'Cycles',
-              value: loadError ? 'Unavailable' : compactChips(cycles.length),
+              value: loadError
+                ? 'Unavailable'
+                : loading && loadedScope !== readScope
+                  ? '-'
+                  : compactChips(cycles.length),
             },
           ]}
         />

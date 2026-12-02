@@ -76,6 +76,7 @@ export default function PublicProfilePage() {
   >('none');
   const [isBlocked, setIsBlocked] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [showBlockModal, setShowBlockModal] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [playerStatus, setPlayerStatus] = useState<PlayerStatus | null>(null);
@@ -85,71 +86,102 @@ export default function PublicProfilePage() {
   const activeRecordScopeRef = useRef(activeRecordScope);
   activeRecordScopeRef.current = activeRecordScope;
 
+  // Clear previous player's data synchronously when navigating /profile/A -> /profile/B.
+  useEffect(() => {
+    setProfile(null);
+    setRecord(null);
+    setMutualFriends([]);
+    setFriendStatus('none');
+    setIsBlocked(false);
+    setPlayerStatus(null);
+    setShowBlockModal(false);
+    setLoadError(null);
+    setLoading(Boolean(userId && user?.id && userId !== user?.id));
+    loadingRef.current = null;
+  }, [activeRecordScope, userId, user?.id]);
+
   useEffect(() => {
     document.title = profile
       ? `${arenaDisplayText(profile.displayName || 'Player')} | Smarter Poker`
       : 'Player Profile | Smarter Poker';
   }, [profile]);
 
-  useVisibilityRefresh(() => loadProfile());
-  const loadProfile = useCallback(async () => {
-    if (!userId || !user?.id) return;
+  useVisibilityRefresh(() => loadProfile({ silent: true }));
+  const loadProfile = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!userId || !user?.id) return;
 
-    // If viewing own profile, redirect
-    if (userId === user.id) {
-      navigate('/profile', { replace: true });
-      return;
-    }
-
-    const requestScope = `${user?.id ?? ''}:${userId ?? ''}`;
-    if (loadingRef.current === requestScope) return;
-    loadingRef.current = requestScope;
-    setLoading(true);
-    try {
-      const [profileData, mutuals, blocked, friendship, status, arenaRecord] = await Promise.all([
-        profileService.getPublicProfile(userId),
-        friendSuggestionService.getMutualFriends(user.id, userId),
-        blockService.isBlocked(user.id, userId),
-        checkFriendship(user.id, userId),
-        playerStatusService.getPlayerStatus(userId),
-        readSeparatedPublicArenaRecord(userId).catch((error) => {
-          reportError(error, 'PublicProfilePage.record');
-          return null;
-        }),
-      ]);
-
-      if (!isMounted.current || activeRecordScopeRef.current !== requestScope) return;
-      setProfile(profileData);
-      setRecord(arenaRecord);
-      setMutualFriends(mutuals);
-      setIsBlocked(blocked);
-      setFriendStatus(friendship);
-      setPlayerStatus(status);
-    } catch (err) {
-      reportError(err, 'PublicProfilePage.Load_error');
-      if (isMounted.current && activeRecordScopeRef.current === requestScope)
-        toast.error('Failed to load profile');
-    } finally {
-      if (loadingRef.current === requestScope) {
-        loadingRef.current = null;
-        if (isMounted.current) setLoading(false);
+      // If viewing own profile, redirect
+      if (userId === user.id) {
+        navigate('/profile', { replace: true });
+        return;
       }
-    }
-  }, [isMounted, navigate, toast, userId, user?.id]);
+
+      const isSilent = options?.silent === true;
+      const requestScope = `${user?.id ?? ''}:${userId ?? ''}`;
+      if (loadingRef.current === requestScope) return;
+      loadingRef.current = requestScope;
+      if (!isSilent) {
+        setLoading(true);
+        setLoadError(null);
+      }
+      try {
+        const [profileData, mutuals, blocked, friendship, status, arenaRecord] = await Promise.all([
+          profileService.getPublicProfile(userId),
+          friendSuggestionService.getMutualFriends(user.id, userId),
+          blockService.isBlocked(user.id, userId),
+          checkFriendship(user.id, userId).catch((error) => {
+            reportError(error, 'PublicProfilePage.Friendship_check_failed');
+            return null;
+          }),
+          playerStatusService.getPlayerStatus(userId),
+          readSeparatedPublicArenaRecord(userId).catch((error) => {
+            reportError(error, 'PublicProfilePage.record');
+            return null;
+          }),
+        ]);
+
+        if (!isMounted.current || activeRecordScopeRef.current !== requestScope) return;
+        setProfile(profileData);
+        setRecord(arenaRecord);
+        setMutualFriends(mutuals);
+        setIsBlocked(blocked);
+        if (friendship !== null) setFriendStatus(friendship);
+        setPlayerStatus(status);
+        setLoadError(null);
+      } catch (err) {
+        reportError(err, 'PublicProfilePage.Load_error');
+        if (isMounted.current && activeRecordScopeRef.current === requestScope && !isSilent) {
+          setLoadError('Could Not Load This Player Profile Right Now.');
+          toast.error('Failed to load profile');
+        }
+      } finally {
+        if (loadingRef.current === requestScope) {
+          loadingRef.current = null;
+          if (isMounted.current) setLoading(false);
+        }
+      }
+    },
+    [isMounted, navigate, toast, userId, user?.id]
+  );
 
   useEffect(() => {
     loadProfile();
   }, [loadProfile]);
 
-  // Bus listeners: real-time friend/block state sync
+  // Bus listeners: real-time friend/block state sync (guarded on visibility + active scope)
   useEffect(() => {
+    const scopeAtMount = activeRecordScope;
+    const stillCurrent = () => isMounted.current && activeRecordScopeRef.current === scopeAtMount;
     const unsubFriend = masterBus.subscribeDebounced(
       'FRIEND_REQUEST_ACCEPTED',
       () => {
-        // Re-check friendship status when any request is accepted
-        if (user?.id && userId) {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        if (user?.id && userId && stillCurrent()) {
           checkFriendship(user.id, userId)
-            .then(setFriendStatus)
+            .then((next) => {
+              if (stillCurrent()) setFriendStatus(next);
+            })
             .catch((e) => console.warn('[PublicProfile] Friendship check failed:', e));
         }
       },
@@ -158,7 +190,7 @@ export default function PublicProfilePage() {
     const unsubFriendSent = masterBus.subscribeDebounced(
       'FRIEND_REQUEST_SENT',
       (event) => {
-        if (event.payload?.toUserId === userId) {
+        if (stillCurrent() && event.payload?.toUserId === userId) {
           setFriendStatus('pending_sent');
         }
       },
@@ -167,7 +199,7 @@ export default function PublicProfilePage() {
     const unsubBlock = masterBus.subscribeDebounced(
       'USER_BLOCKED',
       (event) => {
-        if (event.payload?.blockedUserId === userId) {
+        if (stillCurrent() && event.payload?.blockedUserId === userId) {
           setIsBlocked(true);
         }
       },
@@ -176,7 +208,7 @@ export default function PublicProfilePage() {
     const unsubUnblock = masterBus.subscribeDebounced(
       'USER_UNBLOCKED',
       (event) => {
-        if (event.payload?.unblockedUserId === userId) {
+        if (stillCurrent() && event.payload?.unblockedUserId === userId) {
           setIsBlocked(false);
         }
       },
@@ -186,10 +218,13 @@ export default function PublicProfilePage() {
     const unsubProfile = masterBus.subscribeDebounced(
       'PROFILE_UPDATED',
       (event) => {
-        if (event.payload?.userId === userId) {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        if (stillCurrent() && event.payload?.userId === userId) {
           playerStatusService
             .getPlayerStatus(userId)
-            .then(setPlayerStatus)
+            .then((next) => {
+              if (stillCurrent()) setPlayerStatus(next);
+            })
             .catch((e) => console.warn('[PublicProfile] Player status refresh failed:', e));
         }
       },
@@ -202,9 +237,9 @@ export default function PublicProfilePage() {
       unsubUnblock();
       unsubProfile();
     };
-  }, [userId, user?.id]);
+  }, [activeRecordScope, isMounted, userId, user?.id]);
 
-  // Check friendship status
+  // Check friendship status (propagates DB error to caller instead of fabricating 'none')
   async function checkFriendship(
     myId: string,
     theirId: string
@@ -220,8 +255,7 @@ export default function PublicProfilePage() {
       // PGRST116 error, so inspect the bounded pair instead.
       .limit(2);
     if (error) {
-      reportError(error, 'PublicProfilePage.Friendship_check_failed');
-      return 'none';
+      throw error;
     }
 
     if (!friendshipRows?.length) return 'none';
@@ -366,15 +400,32 @@ export default function PublicProfilePage() {
           title="Player Profile"
           summary={PUBLIC_PROFILE_SUMMARY}
         />
-        <div className={`${styles.publicProfileEmpty} arena-case arena-ops-case`}>
-          <span className={styles.emptyIcon} aria-hidden="true">
-            ◉
-          </span>
-          <h2 className={`${styles.emptyTitle} arena-section-title`}>Player Not Found</h2>
+        <div
+          className={`${styles.publicProfileEmpty} arena-case arena-ops-case`}
+          role={loadError ? 'alert' : undefined}
+        >
+          {!loadError && (
+            <span className={styles.emptyIcon} aria-hidden="true">
+              ◉
+            </span>
+          )}
+          <h2 className={`${styles.emptyTitle} arena-section-title`}>
+            {loadError || 'Player Not Found'}
+          </h2>
           <div className={`${styles.emptyActions} arena-switch arena-ops-primary`}>
-            <button type="button" className={styles.actionBtn} onClick={() => navigate('/search')}>
-              Find Players
-            </button>
+            {loadError ? (
+              <button type="button" className={styles.actionBtn} onClick={() => void loadProfile()}>
+                Retry
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={styles.actionBtn}
+                onClick={() => navigate('/search')}
+              >
+                Find Players
+              </button>
+            )}
           </div>
         </div>
       </div>

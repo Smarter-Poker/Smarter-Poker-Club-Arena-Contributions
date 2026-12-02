@@ -37,6 +37,7 @@ import UnionAccountingRunStatus from '../components/agent/UnionAccountingRunStat
 import CasinoSurfaceHeader from '../components/rewards/RewardsSurfaceHeader';
 import { SpadeConsole } from '../components/console/SpadeConsole';
 import { useIsMounted } from '../hooks/useIsMounted';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import { titleCase } from '../utils/titleCase';
 import { figureDigits, formatWalletChips } from '../utils/format';
 import {
@@ -379,6 +380,11 @@ export default function UnionStatementsPage() {
   const issuing = issuingScope === scopeIdentity;
   const payBusy = payingScope === scopeIdentity;
   const settlingId = settlingAction?.scope === scopeIdentity ? settlingAction.invoiceId : null;
+
+  const hasStatementWork = Boolean(
+    confirmIssue || payingClub || payAmount.trim() || payBusy || issuing || settlingId
+  );
+  useEffect(() => (hasStatementWork ? holdUnsavedWork() : undefined), [hasStatementWork]);
 
   useEffect(() => {
     setExpanded(null);

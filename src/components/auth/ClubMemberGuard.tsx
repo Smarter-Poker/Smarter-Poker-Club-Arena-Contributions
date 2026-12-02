@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { Suspense, useEffect, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useClubWorkspace } from '../../contexts/ClubWorkspaceContext';
 import { ErrorState } from '../common/EmptyState';
@@ -6,7 +6,8 @@ import PageSkeleton from '../common/PageSkeleton';
 import ClubCapabilityGuard from './ClubCapabilityGuard';
 import ClubPrivateDataBoundary from './ClubPrivateDataBoundary';
 import { useAutomaticArenaMembership } from '../arena/arenaAccess';
-const ArenaAccessBoundary = lazy(() => import('../arena/ArenaAccessBoundary'));
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+const ArenaAccessBoundary = lazyWithRetry(() => import('../arena/ArenaAccessBoundary'));
 
 function ChipMemberGuard({ children }: { children: ReactNode }) {
   const [searchParams] = useSearchParams();

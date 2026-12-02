@@ -995,9 +995,12 @@ function CashierContent({ embeddedClubId }: { embeddedClubId?: string }) {
     // The latest request owns the spinner. A superseded (stale) request
     // returns early, and before this the spinner it raised was never lowered.
     const recipientsSeq = ++recipientsRequestRef.current;
+    const recipientsCurrent = () =>
+      isMounted.current && !stale() && recipientsRequestRef.current === recipientsSeq;
     setLoadingRecipients(true);
     try {
       const resolvedId = await resolveClubUUID(clubId);
+      if (!recipientsCurrent()) return;
       // Determine which roles this user can send to
       let roleFilter: string[];
       // 'admin' was missing from every branch, so a club admin fell through to
@@ -1029,8 +1032,10 @@ function CashierContent({ embeddedClubId }: { embeddedClubId?: string }) {
         roleFilter = ['sub_agent', 'member', 'player'];
       } else {
         // Regular members can't send chips
-        setRecipients([]);
-        setLoadingRecipients(false);
+        if (recipientsCurrent()) {
+          setRecipients([]);
+          setLoadingRecipients(false);
+        }
         return;
       }
 
@@ -1249,14 +1254,14 @@ function CashierContent({ embeddedClubId }: { embeddedClubId?: string }) {
           return (order[a.role] ?? 3) - (order[b.role] ?? 3);
         });
 
-      if (isMounted.current) {
+      if (recipientsCurrent()) {
         setRecipients(list);
         setSelectedRecipient((current) => (list.some((r) => r.id === current) ? current : ''));
         // Update cache
         recipientsCacheRef.current = { data: list, ts: Date.now(), clubId };
       }
     } catch (err: unknown) {
-      if (!isMounted.current || stale()) return;
+      if (!recipientsCurrent()) return;
       // A failed status read cannot leave a previously verified recipient payable.
       recipientsCacheRef.current = null;
       setRecipients([]);
@@ -1438,12 +1443,20 @@ function CashierContent({ embeddedClubId }: { embeddedClubId?: string }) {
       const change = payload as
         | {
             clubId?: string;
+            userId?: string;
+            agentId?: string;
             eventType?: string;
             new?: { club_id?: string; role?: string; status?: string | null };
             old?: { club_id?: string };
           }
         | undefined;
       const prior = memberAuthoritySnapshot.current;
+      // Ignore bare SUBSCRIBED / empty signals before the initial context read
+      // has established memberAuthoritySnapshot; otherwise initial channel join
+      // aborts the in-flight mount load and double-fetches.
+      if (!change && !prior) return;
+      const targetUserId = change?.userId ?? change?.agentId;
+      if (targetUserId && user?.id && targetUserId !== user.id) return;
       const changedClub = change?.clubId || change?.new?.club_id || change?.old?.club_id;
       if (changedClub && prior && changedClub !== prior.clubId) return;
       if (
@@ -1466,18 +1479,30 @@ function CashierContent({ embeddedClubId }: { embeddedClubId?: string }) {
       // hid a committed send's confirmation and left the form filled, inviting a
       // second real send, and stranded the recipient list on "Loading".
       if (!change?.new && prior && user?.id) {
-        void Promise.resolve(
+        const isAgentRole = ['agent', 'super_agent', 'sub_agent'].includes(prior.role);
+        void Promise.all([
           supabase
             .from('club_members')
             .select('role,status')
             .eq('club_id', prior.clubId)
             .eq('user_id', user.id)
-            .maybeSingle()
-        ).then(({ data, error }) => {
-          if (error) return;
+            .maybeSingle(),
+          isAgentRole
+            ? supabase
+                .from('agents')
+                .select('status')
+                .eq('club_id', prior.clubId)
+                .eq('user_id', user.id)
+                .maybeSingle()
+            : Promise.resolve({ data: null, error: null }),
+        ]).then(([memberRes, agentRes]) => {
+          if (memberRes.error || agentRes.error) return;
+          const data = memberRes.data;
           const now = memberAuthoritySnapshot.current;
           if (!now || now.clubId !== prior.clubId) return;
+          const agentSuspended = isAgentRole && agentRes.data && agentRes.data.status !== 'active';
           if (
+            !agentSuspended &&
             data &&
             (data.role || 'player') === now.role &&
             (data.status || 'active') === now.status
@@ -1511,10 +1536,11 @@ function CashierContent({ embeddedClubId }: { embeddedClubId?: string }) {
     (payload) => {
       const event = payload as { userId?: string };
       if (!user?.id || (event?.userId && event.userId !== user.id)) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       clearClubChipBalanceCache();
       void loadBalances(user.id, true);
       setClubChipsNonce((value) => value + 1);
-      void loadTransactions();
+      if (action === 'history') void loadTransactions();
     },
     { debounce: 200 }
   );
@@ -2203,8 +2229,8 @@ function CashierContent({ embeddedClubId }: { embeddedClubId?: string }) {
     } finally {
       if (isTransfer) {
         transferBusy.current = false;
-        if (isMounted.current) setIsProcessing(false);
       }
+      if (isMounted.current) setIsProcessing(false);
       if (cashoutActionToken && cashoutActionInFlight.current === cashoutActionToken) {
         cashoutActionInFlight.current = null;
       }
@@ -2845,7 +2871,7 @@ function CashierContent({ embeddedClubId }: { embeddedClubId?: string }) {
                         {selectedRecipientData.username}
                       </span>
                       <span className={`${styles.value} sc-ink--silver`}>
-                        {canHoldAgentWallet(selectedRecipientData.role)
+                        {distributeDestination === 'agent_wallet'
                           ? `Agent Wallet Receives ${chipFigure(typedChips)} Chips`
                           : `${formatWalletChips(selectedRecipientData.balance)} → ${formatWalletChips(chipCents(selectedRecipientData.balance + typedChips))}`}
                       </span>
@@ -3185,7 +3211,7 @@ function CashierContent({ embeddedClubId }: { embeddedClubId?: string }) {
                           text: `Distributed ${chipFigure(value)} chips to ${recipient?.username || 'player'}`,
                         });
                       masterBus.emit('CHIPS_DISTRIBUTED', {
-                        clubId: clubId || '',
+                        clubId: resolvedForDistribute || clubId || '',
                         amount: value,
                         userId: selectedRecipient,
                       });

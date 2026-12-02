@@ -30,9 +30,15 @@ export function useDiamondWalletSummary(
 ): DiamondWalletSummaryState {
   const [summary, setSummary] = useState<DiamondWalletSummary | null | undefined>(undefined);
   const seqRef = useRef(0);
+  const missedWhileHiddenRef = useRef(false);
 
   const load = useCallback(async () => {
     if (!userId) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      missedWhileHiddenRef.current = true;
+      return;
+    }
+    missedWhileHiddenRef.current = false;
     const seq = ++seqRef.current;
     const next = await DiamondService.getWalletSummary();
     if (!isMounted.current || seq !== seqRef.current) return;
@@ -42,13 +48,29 @@ export function useDiamondWalletSummary(
   // A different player is a different wallet.
   useEffect(() => {
     seqRef.current += 1;
+    missedWhileHiddenRef.current = false;
     setSummary(undefined);
     if (userId) void load();
   }, [userId, load]);
 
   useEffect(() => {
     if (!userId) return;
-    return masterBus.subscribeDebounced('BALANCE_UPDATED', () => void load(), 1200);
+    const unsub = masterBus.subscribeDebounced('BALANCE_UPDATED', () => void load(), 1200);
+    const onVisibility = () => {
+      if (document.visibilityState !== 'hidden' && missedWhileHiddenRef.current) {
+        missedWhileHiddenRef.current = false;
+        void load();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      unsub();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, [userId, load]);
 
   return { summary, load };

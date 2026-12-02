@@ -36,6 +36,7 @@ import { useAuthUser } from '../hooks/useAuthUser';
 import { useToast } from '../components/common/Toast';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { LeaderboardPrizeWizard } from '../components/leaderboard/LeaderboardPrizeWizard';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import { LeaderboardSettlementCard } from '../components/leaderboard/LeaderboardSettlementCard';
 import { ClubPageSection as SpadeConsole } from '../components/club/ClubPageSection';
 import PageBar from '../components/help/PageBar';
@@ -245,6 +246,8 @@ export default function LeaderboardPage() {
   const metricChosenRef = useRef(false);
   metricChosenRef.current = Boolean(supportedMetric);
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
+  const entriesLengthRef = useRef(0);
+  entriesLengthRef.current = entries.length;
   const [totalRanked, setTotalRanked] = useState<number | null>(null);
   const [baselineDate, setBaselineDate] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -326,16 +329,13 @@ export default function LeaderboardPage() {
     }
   });
 
-  // Safety timeout: prevent infinite skeleton if auth/Supabase hangs
+  useEffect(() => (showSettings ? holdUnsavedWork() : undefined), [showSettings]);
+
+  // Track mounted lifetime without falsely ending loading on a fixed timer.
   useEffect(() => {
     isMountedRef.current = true;
-    const timeout = setTimeout(() => {
-      if (!isMountedRef.current) return;
-      setLoading(false);
-    }, 5000);
     return () => {
       isMountedRef.current = false;
-      clearTimeout(timeout);
     };
   }, []);
 
@@ -875,13 +875,16 @@ export default function LeaderboardPage() {
       }
     }
     try {
+      const fetchLimit = silent
+        ? Math.max(PAGE_SIZE, Math.min(entriesLengthRef.current, 200))
+        : PAGE_SIZE;
       const data = await retryFetch(
         () =>
           isGlobal
             ? LeaderboardService.getGlobalLeaderboard(
                 metric,
                 period,
-                PAGE_SIZE,
+                fetchLimit,
                 0,
                 periodOffset,
                 true
@@ -890,7 +893,7 @@ export default function LeaderboardPage() {
                 selectedClubId as string,
                 metric,
                 period,
-                PAGE_SIZE,
+                fetchLimit,
                 0,
                 periodOffset,
                 true
@@ -1061,9 +1064,9 @@ export default function LeaderboardPage() {
       setTournamentError(null);
     } catch (error) {
       reportError(error, 'LeaderboardPage.Failed_to_load_tournament_stats');
-      if (myReq === tournReqSeqRef.current) {
+      if (myReq === tournReqSeqRef.current && (!getIsMounted || getIsMounted()) && !silent) {
         setTournamentError('Tournament Stats Could Not Be Refreshed.');
-        if (!silent) toast.error('Failed to load tournament stats');
+        toast.error('Failed to load tournament stats');
       }
     } finally {
       if (myReq === tournReqSeqRef.current && (!getIsMounted || getIsMounted()))

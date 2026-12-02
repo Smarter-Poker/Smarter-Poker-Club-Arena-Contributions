@@ -40,6 +40,7 @@ import StandardContentLayout from '../components/layouts/StandardContentLayout';
 import styles from './ProfilePage.module.css';
 
 import { useIsMounted } from '../hooks/useIsMounted';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import { generateDefaultAvatar } from '../utils/avatarGenerator';
 import { reportError } from '../utils/errorReporter';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
@@ -372,11 +373,14 @@ export default function ProfilePage() {
   const [stats, setStats] = useState<PokerStats>(DEFAULT_STATS);
   const [statsAvailable, setStatsAvailable] = useState(false);
   const [achievements, setAchievements] = useState<Achievement[]>([]);
+  const [achievementsUnavailable, setAchievementsUnavailable] = useState(false);
   const [diamonds, setDiamonds] = useState(0);
   const [isVIP, setIsVIP] = useState(false);
   const [dailyStreak, setDailyStreak] = useState(0);
   const [transactions, setTransactions] = useState<any[]>([]);
   const [visibleStats, setVisibleStats] = useState<Set<number>>(new Set());
+
+  useEffect(() => (showProfileEdit ? holdUnsavedWork() : undefined), [showProfileEdit]);
 
   /* Mobile-fit sweep (2026-08-22): three 120px gauges plus gaps and padding
      measured 429px inside a 375px viewport — the Win Rate gauge ran off the
@@ -427,6 +431,7 @@ export default function ProfilePage() {
     setStats(DEFAULT_STATS);
     setStatsAvailable(false);
     setAchievements([]);
+    setAchievementsUnavailable(false);
     setDiamonds(0);
     setIsVIP(false);
     setDailyStreak(0);
@@ -568,6 +573,7 @@ export default function ProfilePage() {
 
         // Process achievements
         if (achievementsResult.status === 'fulfilled') {
+          setAchievementsUnavailable(false);
           setAchievements(
             achievementsResult.value.flatMap((ua): Achievement[] => {
               const def = ua.achievement ?? achievementService.getById(ua.achievementId);
@@ -589,15 +595,25 @@ export default function ProfilePage() {
           );
         } else {
           reportError(achievementsResult.reason, 'ProfilePage.achievements');
+          setAchievementsUnavailable(true);
           setAchievements([]);
         }
 
         // Process transactions
-        if (transactionsResult.status === 'fulfilled' && transactionsResult.value.data) {
+        if (
+          transactionsResult.status === 'fulfilled' &&
+          !transactionsResult.value.error &&
+          transactionsResult.value.data
+        ) {
           // DB returned them descending (newest first). Reverse them so the array is ascending
           // (oldest first) which the chart requires to draw chronologically left-to-right.
           setTransactions([...transactionsResult.value.data].reverse());
         } else {
+          if (transactionsResult.status === 'rejected') {
+            reportError(transactionsResult.reason, 'ProfilePage.transactions');
+          } else if (transactionsResult.value.error) {
+            reportError(transactionsResult.value.error, 'ProfilePage.transactions');
+          }
           setTransactions([]);
         }
 
@@ -653,9 +669,12 @@ export default function ProfilePage() {
       }
     };
 
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
     const unsubProfile = masterBus.subscribeDebounced(
       'PROFILE_UPDATED',
       () => {
+        if (isHidden()) return;
         invalidateProfileCache();
         // Re-load profile when updated from settings or other pages
         supabase.auth
@@ -675,7 +694,7 @@ export default function ProfilePage() {
                     setUser(toUserProfile(profile));
                     setProfileOwnerUserId(requestedUserId);
                     setDiamonds(profile.diamonds || 0);
-                    setIsVIP(profile.is_vip || false);
+                    setIsVIP(resolveVipStatus(profile) !== 'none');
                     setDailyStreak(profile.login_streak || 0);
                   }
                 });
@@ -688,6 +707,7 @@ export default function ProfilePage() {
     const unsubHand = masterBus.subscribeDebounced(
       'HAND_COMPLETED',
       () => {
+        if (isHidden()) return;
         invalidateProfileCache();
         // Refresh stats after a hand is completed
         supabase.auth
@@ -709,6 +729,7 @@ export default function ProfilePage() {
       2000
     );
     const refreshDiamondBalance = () => {
+      if (isHidden()) return;
       invalidateProfileCache();
       supabase.auth
         .getUser()
@@ -741,7 +762,7 @@ export default function ProfilePage() {
     const unsubDailyReward = masterBus.subscribeDebounced(
       'DAILY_REWARD_CLAIMED',
       (event: any) => {
-        if (!isMounted) return;
+        if (!isMounted || isHidden()) return;
         // WRAPPER BUG (fixed 2026-08-28): subscribers receive the event
         // WRAPPER ({ type, payload, timestamp }), not the raw payload.
         // Reading .rewardType off the wrapper was always undefined, so the
@@ -772,7 +793,7 @@ export default function ProfilePage() {
     const unsubMissionClaim = masterBus.subscribeDebounced(
       'MISSION_CLAIMED',
       (event: any) => {
-        if (!isMounted) return;
+        if (!isMounted || isHidden()) return;
         // Wrapper unwrap — see the DAILY_REWARD_CLAIMED note above.
         const payload = event?.payload ?? event;
         if (payload?.rewardType === 'diamonds') setShowDiamondRain(true);
@@ -798,7 +819,7 @@ export default function ProfilePage() {
     const unsubWheelSpin = masterBus.subscribeDebounced(
       'WHEEL_SPIN_RESULT',
       (event: any) => {
-        if (!isMounted) return;
+        if (!isMounted || isHidden()) return;
         // Wrapper unwrap — the most insidious variant of the class: the
         // WRAPPER has a real `.type` field holding the event NAME
         // ('WHEEL_SPIN_RESULT'), so `payload?.type === 'diamonds'` was
@@ -1549,6 +1570,10 @@ export default function ProfilePage() {
                   ))}
                 </div>
               </>
+            ) : achievementsUnavailable ? (
+              <div className={styles.emptyAchievements} role="alert">
+                <p>Achievements Could Not Be Loaded Right Now.</p>
+              </div>
             ) : (
               <div className={styles.emptyAchievements}>
                 <p>No Achievements Yet. Start Playing To Unlock Achievements!</p>

@@ -203,7 +203,7 @@ export default function ClubFinancialsPage() {
         };
   const { loading, loadError, denied, notFound } = stateForScope;
 
-  // ── Reset per-club state when navigating between clubs ──
+  // ── Reset per-club / per-account state when navigating between clubs or accounts ──
   useEffect(() => {
     setUserRole(null);
     setClubName(null);
@@ -212,7 +212,7 @@ export default function ClubFinancialsPage() {
     setActiveCashier(null);
     setShowPlayerWallet(false);
     setResolvedClubId(isUUID(clubId || '') ? (clubId as string) : null);
-  }, [clubId]);
+  }, [clubId, user?.id]);
 
   // Hydrate userRole so DynamicWallet and the cashier show the right variant.
   // The owner_id outranks the membership row: a club owner with no
@@ -233,17 +233,22 @@ export default function ClubFinancialsPage() {
         const [membership, club] = await Promise.all([
           supabase
             .from('club_members')
-            .select('role')
+            .select('role, status')
             .eq('club_id', resolved)
             .eq('user_id', user.id)
             .maybeSingle(),
           supabase.from('clubs').select('owner_id, name').eq('id', resolved).maybeSingle(),
         ]);
         if (!isCurrentRole()) return;
+        if (membership.error) throw membership.error;
+        if (club.error) throw club.error;
         setClubName(club.data?.name ?? null);
         if (club.data?.owner_id === user.id) {
           setUserRole('owner');
-        } else if (membership.data?.role) {
+        } else if (
+          membership.data?.role &&
+          (!membership.data.status || ['active', 'approved'].includes(membership.data.status))
+        ) {
           setUserRole(membership.data.role as ClubRole);
         } else {
           setUserRole('player');
@@ -369,17 +374,41 @@ export default function ClubFinancialsPage() {
   });
 
   useEffect(() => {
-    const refresh = () => loadRef.current();
-    const unsubs = [
-      masterBus.subscribeDebounced('BALANCE_UPDATED', refresh, 500),
-      masterBus.subscribeDebounced('WALLET_REFRESHED', refresh, 500),
-      masterBus.subscribeDebounced('CHIPS_ADDED', refresh, 500),
-      masterBus.subscribeDebounced('CHIPS_DISTRIBUTED', refresh, 1000),
-      masterBus.subscribeDebounced('CLUB_UPDATED', refresh, 1000),
-      masterBus.subscribeDebounced('TRANSACTION_LOGGED', refresh, 2000),
-    ];
-    return () => unsubs.forEach((off) => off());
-  }, [clubId]);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = (busEvent?: { payload?: unknown }) => {
+      const payload = busEvent?.payload as { clubId?: string } | undefined;
+      if (
+        payload?.clubId &&
+        payload.clubId !== clubId &&
+        (!resolvedClubId || payload.clubId !== resolvedClubId)
+      ) {
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        loadRef.current();
+      }, 1000);
+    };
+    const events = [
+      'BALANCE_UPDATED',
+      'WALLET_REFRESHED',
+      'CHIPS_ADDED',
+      'CHIPS_DISTRIBUTED',
+      'CLUB_UPDATED',
+      'TRANSACTION_LOGGED',
+    ] as const;
+    const unsubs = events.map((eventName) =>
+      typeof masterBus.subscribe === 'function'
+        ? masterBus.subscribe(eventName, scheduleRefresh)
+        : masterBus.subscribeDebounced(eventName, scheduleRefresh, 0)
+    );
+    return () => {
+      if (timer) clearTimeout(timer);
+      unsubs.forEach((off) => off());
+    };
+  }, [clubId, resolvedClubId]);
 
   /** Days actually plotted, for the heading when it is fewer than the window. */
   const chartDays = data?.daily?.length ?? 0;

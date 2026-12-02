@@ -50,6 +50,7 @@ import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
 import { useDiamondWalletSummary } from '../hooks/useDiamondWalletSummary';
 import { readCashierOnlineState } from '../services/CashierResilience';
 import { useIsMounted } from '../hooks/useIsMounted';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import { useToast } from '../components/common/Toast';
 import DiamondsToChipsButton from '../components/games/DiamondsToChipsButton';
 import { confirmDialog } from '../components/common/confirmDialog';
@@ -699,6 +700,15 @@ function PlayerWalletAccount({
   const [sendAmount, setSendAmount] = useState('');
   const [isSending, setIsSending] = useState(false);
   const sendInFlightRef = useRef(false);
+  const hasWalletWork = Boolean(
+    recipientId ||
+    sendAmount.trim() ||
+    isSending ||
+    showDepositModal ||
+    showWithdrawModal ||
+    showDisputeModal
+  );
+  useEffect(() => (hasWalletWork ? holdUnsavedWork() : undefined), [hasWalletWork]);
   /**
    * ONE KEY PER SEND INTENT. /api/store/diamond-transfer REFUSES a request
    * without `X-Idempotency-Key` (400 "Invalid Transfer Request"), which is
@@ -771,12 +781,15 @@ function PlayerWalletAccount({
   // re-subscribing, and every OTHER page gains them too.
 
   // ── Bus Listeners ──
+  // Visible tab only; hidden tabs catch up via useVisibilityRefresh.
   useEffect(() => {
     if (!user?.id) return;
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const unsubs = [
       masterBus.subscribeDebounced(
         'BALANCE_UPDATED',
         () => {
+          if (isHidden()) return;
           loadBalances(user.id, { force: true });
           loadDiamonds(user.id, { force: true });
         },
@@ -785,6 +798,7 @@ function PlayerWalletAccount({
       masterBus.subscribeDebounced(
         'WALLET_REFRESHED',
         () => {
+          if (isHidden()) return;
           loadBalances(user.id, { force: true });
           loadDiamonds(user.id, { force: true });
         },
@@ -793,6 +807,7 @@ function PlayerWalletAccount({
       masterBus.subscribeDebounced(
         'CHIPS_ADDED',
         () => {
+          if (isHidden()) return;
           loadBalances(user.id, { force: true });
         },
         500
@@ -803,6 +818,7 @@ function PlayerWalletAccount({
       masterBus.subscribeDebounced(
         'TRANSACTION_LOGGED',
         () => {
+          if (isHidden()) return;
           loadBalances(user.id, { force: true });
           loadDiamonds(user.id, { force: true });
         },
@@ -1047,7 +1063,10 @@ function PlayerWalletAccount({
     if (activeTab !== 'receive' || !user?.id) return;
     return masterBus.subscribeDebounced(
       'BALANCE_UPDATED',
-      () => void loadIncoming('refresh'),
+      () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        void loadIncoming('refresh');
+      },
       1500
     );
   }, [activeTab, user?.id, loadIncoming]);
@@ -1109,12 +1128,19 @@ function PlayerWalletAccount({
     }
   }, [user?.id, isMounted]);
 
-  const loadLifetime = useCallback(async () => {
-    if (!user?.id) return;
-    setLifetime(undefined);
-    const stats = await DiamondService.getLifetimeStats(user.id);
-    if (ownsAccount()) setLifetime(stats);
-  }, [user?.id, isMounted]);
+  const lifetimeSeqRef = useRef(0);
+  const loadLifetime = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!user?.id) return;
+      const seq = ++lifetimeSeqRef.current;
+      if (!options?.silent) setLifetime(undefined);
+      const stats = await DiamondService.getLifetimeStats(user.id);
+      if (ownsAccount() && lifetimeSeqRef.current === seq) {
+        if (stats !== null || !options?.silent) setLifetime(stats);
+      }
+    },
+    [user?.id, isMounted]
+  );
 
   useEffect(() => {
     if (activeTab === 'earn' && progress === null && !progressError) void loadProgress();
@@ -1131,7 +1157,14 @@ function PlayerWalletAccount({
      while the pane is open rather than serving the number from before. */
   useEffect(() => {
     if (activeTab !== 'earn' || !user?.id) return;
-    return masterBus.subscribeDebounced('BALANCE_UPDATED', () => void loadLifetime(), 1500);
+    return masterBus.subscribeDebounced(
+      'BALANCE_UPDATED',
+      () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        void loadLifetime({ silent: true });
+      },
+      1500
+    );
   }, [activeTab, user?.id, loadLifetime]);
 
   const handleClaimDaily = async () => {

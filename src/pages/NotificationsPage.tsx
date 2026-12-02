@@ -456,6 +456,7 @@ function NotificationFeed({ userId }: { userId: string | null }) {
   // through its destination resolver and must not overwrite resolved rows.
   const handleChange = useCallback(
     (payload: { new?: Record<string, unknown>; old?: Record<string, unknown> }) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const changed = payload?.new?.id ? payload.new : payload?.old;
       if (!changed?.id || (changed.user_id && changed.user_id !== userId)) return;
       void refresh();
@@ -472,7 +473,14 @@ function NotificationFeed({ userId }: { userId: string | null }) {
     onSubscriptionStatus: (status) => {
       if (status === 'SUBSCRIBED') {
         setConnectionStatus('Live Feed');
-        void refresh();
+        // Skip duplicate fetch when initial mount refresh is still in flight or tab is hidden;
+        // still refetch on recovered subscriptions after initial snapshot is settled.
+        if (
+          !ownerRef.current?.inFlight &&
+          (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+        ) {
+          void refresh();
+        }
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
         setConnectionStatus('Reconnecting');
       }

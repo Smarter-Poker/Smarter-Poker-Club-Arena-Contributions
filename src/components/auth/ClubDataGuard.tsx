@@ -41,7 +41,18 @@ export default function ClubDataGuard({
     };
   }, [key, user?.id, clubId, isHydrating]);
 
-  if (isHydrating || !verdict || verdict.key !== key) {
+  if (isHydrating) {
+    return <LoadingState message="Checking Your Data Access" />;
+  }
+  if (!user?.id || !clubId) {
+    return (
+      <PermissionState
+        description="Only Owners, CO-Owners, Admins And Agents Can Open Data. Agents Can See Only Themselves And Their Downline."
+        onBack={() => navigate(-1)}
+      />
+    );
+  }
+  if (!verdict || verdict.key !== key) {
     return <LoadingState message="Checking Your Data Access" />;
   }
   if (!verdict.scope) {

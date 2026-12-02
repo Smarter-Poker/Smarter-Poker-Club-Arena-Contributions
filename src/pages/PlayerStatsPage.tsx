@@ -1044,8 +1044,9 @@ function SeparatedPlayerStatsPage({ gameMode }: { gameMode: StatsGameMode }) {
     if (gameMode !== 'cash' || !targetUserId || !isOwnProfile || category !== 'analysis') return;
     let alive = true;
     const query = JSON.stringify([targetUserId, selectedClubId, statsScope, handMode]);
-    setHandsLoading(loadedHandsQuery.current !== query);
-    setHandsError(false);
+    const hasVerifiedForQuery = loadedHandsQuery.current === query;
+    setHandsLoading(!hasVerifiedForQuery);
+    if (!hasVerifiedForQuery) setHandsError(false);
     Promise.all([
       supabase
         .rpc(statsRpcName('ca_player_hands_separated', selectedClubId), {
@@ -1064,10 +1065,13 @@ function SeparatedPlayerStatsPage({ gameMode }: { gameMode: StatsGameMode }) {
           // An empty list and a failed read are different statements. This
           // used to render both as "No Hands In This Range Yet." - the same
           // lie about a player's history that this page was rebuilt to stop
-          // telling, reintroduced one section further down.
+          // telling, reintroduced one section further down. On a background
+          // refresh of already-verified hands, preserve them instead of blanking.
           reportError(error, 'PlayerStatsPage.rpc_ca_player_hands_v2');
-          setHandsError(true);
-          setHands([]);
+          if (!hasVerifiedForQuery) {
+            setHandsError(true);
+            setHands([]);
+          }
         } else {
           const verifiedHands = normalizeHands(data, {
             targetUserId,
@@ -1081,10 +1085,13 @@ function SeparatedPlayerStatsPage({ gameMode }: { gameMode: StatsGameMode }) {
               new Error('notable hands payload did not match its v2 request contract'),
               'PlayerStatsPage.rpc_ca_player_hands_v2_shape'
             );
-            setHandsError(true);
-            setHands([]);
+            if (!hasVerifiedForQuery) {
+              setHandsError(true);
+              setHands([]);
+            }
           } else {
             loadedHandsQuery.current = query;
+            setHandsError(false);
             setHands(verifiedHands);
           }
         }
@@ -1093,8 +1100,10 @@ function SeparatedPlayerStatsPage({ gameMode }: { gameMode: StatsGameMode }) {
       (err: unknown) => {
         if (!alive || !isMounted.current) return;
         reportError(err, 'PlayerStatsPage.rpc_ca_player_hands_v2');
-        setHandsError(true);
-        setHands([]);
+        if (!hasVerifiedForQuery) {
+          setHandsError(true);
+          setHands([]);
+        }
         setHandsLoading(false);
       }
     );

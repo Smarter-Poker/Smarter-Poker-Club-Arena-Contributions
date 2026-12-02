@@ -24,6 +24,7 @@ import { sanitizeInput } from '../utils/sanitizeInput';
 import { reportError } from '../utils/errorReporter';
 
 import { safeErrorMessage } from '../utils/safeErrorMessage';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
 import PageBar from '../components/help/PageBar';
 import { formatPopupText } from '../utils/popupStyle';
@@ -98,33 +99,64 @@ export default function CreateUnionPage() {
     return () => clearTimeout(timer);
   }, [step]);
 
+  const [ownershipError, setOwnershipError] = useState(false);
+  const [ownershipRetryTick, setOwnershipRetryTick] = useState(0);
+  const creatingRef = useRef(false);
+
+  const hasUnionDraft = Boolean(form.name.trim() || form.description.trim() || creating);
+  useEffect(() => (hasUnionDraft ? holdUnsavedWork() : undefined), [hasUnionDraft]);
+
   // Check if user owns any clubs (required to create union)
   useEffect(() => {
+    if (!user?.id) {
+      setCheckingClubs(true);
+      setOwnershipError(false);
+      return;
+    }
     let isMounted = true;
+    setCheckingClubs(true);
+    setOwnershipError(false);
     const checkClubOwnership = async () => {
       try {
-        const { count } = await supabase
+        const { count, error: countError } = await supabase
           .from('clubs')
           .select('id', { count: 'exact', head: true })
-          .eq('owner_id', user?.id);
-
+          .eq('owner_id', user.id);
+        if (countError) throw countError;
         if (isMounted) setOwnsClub((count || 0) > 0);
       } catch (e) {
         reportError(e, 'CreateUnionPage.Failed_to_check_club_ownership');
         if (isMounted) {
           toast.error('Failed to verify club ownership');
-          setOwnsClub(false);
+          setOwnershipError(true);
         }
       } finally {
         if (isMounted) setCheckingClubs(false);
       }
     };
 
-    checkClubOwnership();
+    void checkClubOwnership();
     return () => {
       isMounted = false;
     };
-  }, [user?.id]);
+  }, [user?.id, ownershipRetryTick]);
+
+  if (!checkingClubs && ownershipError) {
+    return (
+      <div className="create-union arena-workspace">
+        <ForgeMast />
+        <div className="create-union__body">
+          <section className="arena-case arena-ops-case create-union__case">
+            <h2 className="arena-section-title">Could Not Verify Club Ownership</h2>
+            <p className="arena-ops-copy">Please Try Again Before Creating A Union.</p>
+            <div className="arena-switch arena-ops-keys arena-ops-primary">
+              <button onClick={() => setOwnershipRetryTick((n) => n + 1)}>Try Again</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
 
   // Show "create club first" message if user doesn't own a club
   if (!checkingClubs && !ownsClub) {
@@ -151,20 +183,49 @@ export default function CreateUnionPage() {
     setError(null);
   };
 
-  const validateStep = (): boolean => {
-    switch (step) {
-      case 1:
-        if (!form.name.trim()) {
-          setError('Union Name Is Required');
-          return false;
-        }
-        if (form.name.length < 3) {
-          setError('Union Name Must Be At Least 3 Characters');
-          return false;
-        }
-        break;
+  const validateAllFields = (): boolean => {
+    const trimmed = form.name.trim();
+    if (!trimmed) {
+      setError('Union Name Is Required');
+      return false;
+    }
+    if (trimmed.length < 3) {
+      setError('Union Name Must Be At Least 3 Characters');
+      return false;
+    }
+    if (
+      !Number.isFinite(form.revenueSharePercent) ||
+      form.revenueSharePercent < 0 ||
+      form.revenueSharePercent > 50
+    ) {
+      setError('Revenue Share Must Be Between 0 And 50 Percent');
+      return false;
+    }
+    if (
+      !Number.isFinite(form.gracePeriodDays) ||
+      form.gracePeriodDays < 1 ||
+      form.gracePeriodDays > 30
+    ) {
+      setError('Grace Period Must Be Between 1 And 30 Days');
+      return false;
     }
     return true;
+  };
+
+  const validateStep = (): boolean => {
+    if (step === 1) {
+      const trimmed = form.name.trim();
+      if (!trimmed) {
+        setError('Union Name Is Required');
+        return false;
+      }
+      if (trimmed.length < 3) {
+        setError('Union Name Must Be At Least 3 Characters');
+        return false;
+      }
+      return true;
+    }
+    return validateAllFields();
   };
 
   const handleNext = () => {
@@ -177,8 +238,8 @@ export default function CreateUnionPage() {
   };
 
   const handleCreate = async () => {
-    if (!validateStep()) return;
-
+    if (creatingRef.current || !validateAllFields()) return;
+    creatingRef.current = true;
     setCreating(true);
     setError(null);
 
@@ -191,6 +252,7 @@ export default function CreateUnionPage() {
         sanitizeInput(form.name.trim()),
         form.description.trim() ? sanitizeInput(form.description.trim()) : '',
         {
+          is_public: form.isPublic,
           revenue_share_percent: form.revenueSharePercent,
           shared_player_pool: form.sharedPlayerPool,
           cross_club_tournaments: form.crossClubTournaments,
@@ -207,6 +269,7 @@ export default function CreateUnionPage() {
       reportError(err, 'CreateUnionPage.Failed_to_create_union');
       setError(safeErrorMessage(err, 'Failed to create union'));
     } finally {
+      creatingRef.current = false;
       setCreating(false);
     }
   };

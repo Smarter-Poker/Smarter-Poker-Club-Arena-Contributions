@@ -17,7 +17,7 @@ import { useIsMounted } from '../hooks/useIsMounted';
 import { useMasterBusChannel } from '../hooks/useMasterBusChannel';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
 import { exportToCSV } from '../lib/export';
-import { mayLeaveCurrentPage } from '../lib/navigationGuard';
+import { holdUnsavedWork, mayLeaveCurrentPage } from '../lib/navigationGuard';
 import { supabase } from '../lib/supabase';
 import { readPresence } from '../lib/ownProfile';
 import { generateAvatarSvg, sizedStorageUrl } from '../utils/avatarGenerator';
@@ -161,9 +161,15 @@ export default function FriendsPage() {
   const [challengeTarget, setChallengeTarget] = useState<{ id: string; name: string } | null>(null);
   const [removeTarget, setRemoveTarget] = useState<Friend | null>(null);
   const [removingFriend, setRemovingFriend] = useState(false);
+  const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const loadFriendsRef = useRef(async () => {});
   const hasDataRef = useRef(false);
   const loadingRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const activeUserIdRef = useRef<string | null>(user?.id ?? null);
+  activeUserIdRef.current = user?.id ?? null;
+
+  useEffect(() => (challengeTarget ? holdUnsavedWork() : undefined), [challengeTarget]);
 
   useEffect(() => {
     document.title = 'Community Connections | Smarter Poker';
@@ -188,8 +194,22 @@ export default function FriendsPage() {
     setSearchParams(next);
   };
 
+  // Reset account-scoped state immediately when switching accounts or signing out.
   useEffect(() => {
-    if (!user?.id) return;
+    requestSeqRef.current += 1;
+    loadingRef.current = false;
+    hasDataRef.current = false;
+    setFriends([]);
+    setPendingRequests([]);
+    setLoadError(null);
+    setChallengeTarget(null);
+    setRemoveTarget(null);
+    setBusyRequestId(null);
+    setConnectionDiagnostics({ unavailableProfiles: 0 });
+    if (!user?.id) {
+      setLoading(false);
+      return;
+    }
     const cached = getCachedFriends(user.id);
     if (cached && cached.length > 0) {
       setFriends(cached);
@@ -198,6 +218,8 @@ export default function FriendsPage() {
       });
       hasDataRef.current = true;
       setLoading(false);
+    } else {
+      setLoading(true);
     }
   }, [user?.id]);
 
@@ -235,6 +257,7 @@ export default function FriendsPage() {
      pending row announces itself. */
   const handleFriendshipChange = useCallback(
     (payload?: { eventType?: string; new?: { status?: string | null } | null }) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       loadFriendsRef.current();
       const isNewPendingRequest =
         payload?.eventType === 'INSERT' && payload?.new?.status === 'pending';
@@ -260,6 +283,7 @@ export default function FriendsPage() {
     let active = true;
     const handler = () => {
       if (!active) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       setIsRefreshing(true);
       loadFriendsRef.current().finally(() => {
         if (active) setIsRefreshing(false);
@@ -280,8 +304,15 @@ export default function FriendsPage() {
 
   const loadFriends = useCallback(
     async (getIsMounted?: () => boolean) => {
-      if (!user?.id || loadingRef.current) return;
+      const targetUserId = user?.id;
+      if (!targetUserId || loadingRef.current) return;
       loadingRef.current = true;
+      const reqSeq = ++requestSeqRef.current;
+      const isCurrent = () =>
+        (!getIsMounted || getIsMounted()) &&
+        isMounted.current &&
+        activeUserIdRef.current === targetUserId &&
+        requestSeqRef.current === reqSeq;
       if (!hasDataRef.current) setLoading(true);
 
       try {
@@ -416,10 +447,10 @@ export default function FriendsPage() {
           });
         });
 
-        if ((getIsMounted && !getIsMounted()) || !isMounted.current) return;
+        if (!isCurrent()) return;
         const nextFriends = Array.from(unique.values());
         setFriends(nextFriends);
-        setCachedFriends(user.id, nextFriends);
+        setCachedFriends(targetUserId, nextFriends);
         setConnectionDiagnostics({
           unavailableProfiles: nextFriends.filter((friend) => !friend.profile_available).length,
         });
@@ -450,13 +481,13 @@ export default function FriendsPage() {
         setLoadError(null);
       } catch (error) {
         reportError(error, 'FriendsPage.Failed_to_load_friends');
-        toast.error('Failed to load friends');
-        if ((!getIsMounted || getIsMounted()) && isMounted.current) {
+        if (isCurrent()) {
+          toast.error('Failed to load friends');
           setLoadError('Your Connections Could Not Be Reached');
         }
       } finally {
-        loadingRef.current = false;
-        if ((!getIsMounted || getIsMounted()) && isMounted.current) setLoading(false);
+        if (requestSeqRef.current === reqSeq) loadingRef.current = false;
+        if (isCurrent()) setLoading(false);
       }
     },
     [isMounted, toast, user?.id]
@@ -471,6 +502,8 @@ export default function FriendsPage() {
   }, [loadFriends, user?.id]);
 
   const acceptRequest = async (friendshipId: string) => {
+    if (busyRequestId) return;
+    setBusyRequestId(friendshipId);
     try {
       const { data, error } = await supabase.rpc('accept_friendship', {
         p_friendship_id: friendshipId,
@@ -479,14 +512,18 @@ export default function FriendsPage() {
       if (data?.success !== true) throw new Error(data?.error || 'Friend request was not accepted');
       masterBus.emit('FRIEND_REQUEST_ACCEPTED', { friendshipId });
       await loadFriends();
-      toast.success('Friend request accepted!');
+      if (isMounted.current) toast.success('Friend request accepted!');
     } catch (error) {
       reportError(error, 'FriendsPage.Failed_to_accept_request');
-      toast.error('Failed to accept request');
+      if (isMounted.current) toast.error('Failed to accept request');
+    } finally {
+      if (isMounted.current) setBusyRequestId(null);
     }
   };
 
   const declineRequest = async (friendshipId: string) => {
+    if (busyRequestId) return;
+    setBusyRequestId(friendshipId);
     try {
       const { error } = await supabase
         .from('friendships')
@@ -495,10 +532,12 @@ export default function FriendsPage() {
         .eq('friend_id', user?.id);
       if (error) throw error;
       await loadFriends();
-      toast.success('Friend request declined');
+      if (isMounted.current) toast.success('Friend request declined');
     } catch (error) {
       reportError(error, 'FriendsPage.Failed_to_decline_request');
-      toast.error('Failed to decline request');
+      if (isMounted.current) toast.error('Failed to decline request');
+    } finally {
+      if (isMounted.current) setBusyRequestId(null);
     }
   };
 
@@ -812,7 +851,20 @@ export default function FriendsPage() {
             role="tabpanel"
             aria-labelledby="friends-tab-requests"
           >
-            {pendingRequests.length === 0 ? (
+            {loading && pendingRequests.length === 0 ? (
+              <div className="friends-empty">
+                <p>Loading Connection Requests...</p>
+              </div>
+            ) : loadError && pendingRequests.length === 0 ? (
+              <div className="friends-empty" role="alert">
+                <h3>{loadError}</h3>
+                <div className="friends-keys arena-switch arena-ops-primary">
+                  <button type="button" onClick={() => void loadFriends()}>
+                    Retry
+                  </button>
+                </div>
+              </div>
+            ) : pendingRequests.length === 0 ? (
               <div className="friends-empty">
                 <span aria-hidden="true">⌁</span>
                 <h3>No Pending Requests</h3>
@@ -845,12 +897,16 @@ export default function FriendsPage() {
                       <button
                         className="is-accept"
                         type="button"
-                        disabled={!request.profile_available}
+                        disabled={!request.profile_available || busyRequestId !== null}
                         onClick={() => acceptRequest(request.id)}
                       >
-                        Accept
+                        {busyRequestId === request.id ? 'Working...' : 'Accept'}
                       </button>
-                      <button type="button" onClick={() => declineRequest(request.id)}>
+                      <button
+                        type="button"
+                        disabled={busyRequestId !== null}
+                        onClick={() => declineRequest(request.id)}
+                      >
                         Decline
                       </button>
                     </div>

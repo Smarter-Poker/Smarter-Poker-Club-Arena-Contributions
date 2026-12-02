@@ -32,6 +32,7 @@ import { COUNT_UNKNOWN, countText, type CountFigure } from '../lib/countFigure';
 import { PRESENCE_RECHECK_MS } from '../lib/profilePresence';
 import { masterBus } from '../core/MasterBus';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import type { PokerTable, Tournament } from '../types/database.types';
 import type { Club } from '../types/club.types';
 import { useUnionStore } from '../stores/useUnionStore';
@@ -201,6 +202,25 @@ export default function UnionDetailPage() {
     sharedPlayerPool: true,
     crossClubTournaments: false,
   });
+
+  // Reset per-union transient state when navigating between unions.
+  useEffect(() => {
+    setUnion(null);
+    setClubs([]);
+    setTables([]);
+    setUnionTournaments([]);
+    setSettlements([]);
+    setFinancialSummary(null);
+    setFinancialError(null);
+    setLoadError(null);
+    setEcoSettingsDirty(false);
+    setShowClubSelector(false);
+    setConfirmJoin({ show: false, club: null });
+    setShowXmttModal(false);
+  }, [unionId, unionRef]);
+
+  const hasUnsavedUnionWork = ecoSettingsDirty || isUpdatingSettings || showXmttModal || applying;
+  useEffect(() => (hasUnsavedUnionWork ? holdUnsavedWork() : undefined), [hasUnsavedUnionWork]);
 
   // ── Recurring tournament schedules (2026-08-22): the union owner's compact
   // manager over tournament_schedules. Loaded when the Tournaments tab opens. ──
@@ -450,9 +470,15 @@ export default function UnionDetailPage() {
     };
   }, [unionId, loadRevision]);
 
-  // Sync settings form when union data loads or tab switches to settings
+  const clubsRef = useRef(clubs);
+  clubsRef.current = clubs;
+  const ecoSettingsDirtyRef = useRef(ecoSettingsDirty);
+  ecoSettingsDirtyRef.current = ecoSettingsDirty;
+
+  // Sync settings form when union data loads or tab switches to settings,
+  // unless the operator has unsaved edits in progress.
   useEffect(() => {
-    if (activeTab === 'settings' && union?.settings) {
+    if (activeTab === 'settings' && union?.settings && !ecoSettingsDirtyRef.current) {
       setEcoSettingsDirty(false);
       setSettingsForm({
         eco_cash_enabled: union.settings.eco_cash_enabled,
@@ -466,95 +492,44 @@ export default function UnionDetailPage() {
     }
   }, [activeTab, union]);
 
-  // Stagger animation for clubs
+  // Stagger animation for clubs (keyed on membership IDs, not object identity,
+  // so background refreshes do not fade cards out and back in).
+  const clubIdsSignature = clubs.map((club) => club.clubId).join('|');
   useEffect(() => {
-    if (clubs.length === 0) return;
+    const currentClubs = clubsRef.current;
+    if (currentClubs.length === 0) return;
     setVisibleClubs(new Set());
-    const timers = clubs.map((club, index) =>
+    const timers = currentClubs.map((club, index) =>
       setTimeout(() => {
         setVisibleClubs((prev) => new Set(prev).add(club.clubId));
       }, index * 60)
     );
     return () => timers.forEach(clearTimeout);
-  }, [clubs]);
+  }, [clubIdsSignature]);
 
   // ── Realtime: live union data updates ──
   useEffect(() => {
     if (!unionId) return;
+    let alive = true;
 
     // Helper functions to reload data
     const reloadUnionClubs = async () => {
       try {
         const clubsData = await unionService.getUnionClubs(unionId);
-        setClubs(clubsData || []);
+        if (alive) setClubs(clubsData || []);
       } catch (err) {
         // Non-critical: clubs reload failed
-      }
-    };
-
-    const reloadUnionTournaments = async () => {
-      try {
-        if (union?.settings?.crossClubTournaments) {
-          const clubIds = clubs.map((c) => c.clubId);
-          if (clubIds.length === 0) {
-            setUnionTournaments([]);
-            return;
-          }
-          // Fetch both club-hosted and XMTT tournaments (same as initial load)
-          const [{ data: clubTournaments }, { data: xmttTournaments }] = await Promise.all([
-            // PRIVACY + COMPLETENESS FIX 2026-08-19: the first query listed by
-            // member club id, exposing every club's PRIVATE tournaments
-            // union-wide; the second required is_xmtt, hiding union-owned
-            // non-XMTT games. Both are replaced by one union-scoped query:
-            // union-OWNED tournaments only (private games carry union_id NULL).
-            supabase
-              .from('tournaments')
-              .select('*, clubs(name)')
-              .eq('union_id', unionId)
-              .order('start_time', { ascending: true }),
-            supabase
-              .from('tournaments')
-              .select('*, clubs(name)')
-              .eq('union_id', unionId)
-              .eq('is_xmtt', true)
-              .limit(0),
-          ]);
-          const allT = [...(clubTournaments || []), ...(xmttTournaments || [])];
-          const seen = new Set<string>();
-          const tournaments = allT.filter((t) => {
-            if (seen.has(t.id)) return false;
-            seen.add(t.id);
-            return true;
-          });
-
-          // Sort: REGISTERING/ANNOUNCED first, then RUNNING, then by start_time desc
-          const statusOrder: Record<string, number> = {
-            REGISTERING: 0,
-            ANNOUNCED: 1,
-            RUNNING: 2,
-            COMPLETED: 3,
-            CANCELLED: 4,
-          };
-          const sorted = (tournaments || []).sort((a: Tournament, b: Tournament) => {
-            const aOrder = statusOrder[a.status] ?? 5;
-            const bOrder = statusOrder[b.status] ?? 5;
-            if (aOrder !== bOrder) return aOrder - bOrder;
-            return new Date(b.start_time).getTime() - new Date(a.start_time).getTime();
-          });
-          setUnionTournaments(sorted);
-        }
-      } catch (err) {
-        // Non-critical: tournaments reload failed
       }
     };
 
     const reloadUnion = async () => {
       try {
         const unionData = await unionService.getUnion(unionId);
+        if (!alive) return;
         // Apply same totalPlayers→memberCount sync as initial load
         if (unionData) {
           if (!unionData.totalPlayers && !unionData.memberCount) {
-            const computedMemberCount = (clubs || []).reduce(
+            const computedMemberCount = (clubsRef.current || []).reduce(
               (sum, c) => sum + (c.memberCount || 0),
               0
             );
@@ -571,21 +546,11 @@ export default function UnionDetailPage() {
 
     const channelKey = `union-detail-${unionId}`;
 
+    // Only subscribe to published realtime tables (public.unions). union_clubs
+    // and tournaments are excluded from supabase_realtime (20260919141903);
+    // cross-component updates arrive via MasterBus and visibility refresh.
     const channel = masterBus.getOrCreateChannel(channelKey);
     channel
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'union_clubs',
-          filter: `union_id=eq.${unionId}`,
-        },
-        (payload) => {
-          // Reload clubs on INSERT/UPDATE/DELETE
-          void reloadUnionClubs();
-        }
-      )
       .on(
         'postgres_changes',
         {
@@ -594,40 +559,9 @@ export default function UnionDetailPage() {
           table: 'unions',
           filter: `id=eq.${unionId}`,
         },
-        (payload) => {
-          // Reload union data on UPDATE
+        () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
           void reloadUnion();
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'tournaments',
-          /* DB LOAD PASS 2026-08-24: unfiltered, every tournament write on the
-             platform woke this page, which then threw almost all of them away
-             with the clubIds check below. `tournaments.union_id` is the exact
-             scope this page cares about and it is evaluated server-side. The
-             clubIds check stays as a second, narrower gate. */
-          filter: `union_id=eq.${unionId}`,
-        },
-        (payload) => {
-          // Reload tournaments on INSERT/UPDATE events
-          const newRecord = payload.new as { club_id?: string; [key: string]: unknown } | null;
-          const oldRecord = payload.old as { club_id?: string; [key: string]: unknown } | null;
-
-          // Check if this tournament belongs to any of our union clubs
-          const clubIds = clubs.map((c) => c.clubId);
-          const relevantRecord = newRecord || oldRecord;
-
-          if (
-            relevantRecord &&
-            relevantRecord.club_id &&
-            clubIds.includes(relevantRecord.club_id)
-          ) {
-            void reloadUnionTournaments();
-          }
         }
       )
       .subscribe((status: string, err?: Error) => {
@@ -643,6 +577,7 @@ export default function UnionDetailPage() {
     const unsubUnion = masterBus.subscribeDebounced(
       'UNION_UPDATED',
       (event) => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         if (event.payload?.unionId === unionId) {
           void reloadUnion();
           void reloadUnionClubs();
@@ -655,17 +590,19 @@ export default function UnionDetailPage() {
     const unsubTable = masterBus.subscribeDebounced(
       'TABLE_UPDATED',
       () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         void reloadUnionClubs();
       },
       1000
     );
 
     return () => {
+      alive = false;
       masterBus.removeRegisteredChannel(channelKey);
       unsubUnion();
       unsubTable();
     };
-  }, [unionId, union?.settings?.crossClubTournaments, clubs]);
+  }, [unionId]);
 
   const handleApplyClick = async () => {
     if (!user) return;

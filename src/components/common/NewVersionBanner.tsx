@@ -51,7 +51,7 @@ function reloadedFor(): string | null {
   }
 }
 
-function reloadInto(sha: string): void {
+function reloadInto(sha: string, force = false): void {
   try {
     sessionStorage.setItem(NEW_VERSION_RELOADED_FOR_KEY, sha);
   } catch {
@@ -60,7 +60,7 @@ function reloadInto(sha: string): void {
   // Cache-busting hardReload defeats CDN s-maxage / stale-while-revalidate HTML
   // and sw-bus.js shell cache so the reloaded document actually fetches the new
   // build rather than landing back on the old build with the guard spent.
-  void hardReload();
+  void hardReload(undefined, force ? { force: true } : undefined);
 }
 
 /** Why an automatic reload into `sha` must not happen now, or null when it may. */
@@ -202,7 +202,7 @@ function NewVersionWatcher() {
       <span style={{ fontWeight: 600 }}>New Version Available</span>
       <button
         type="button"
-        onClick={() => reloadInto(served)}
+        onClick={() => reloadInto(served, true)}
         style={{
           padding: '6px 12px',
           borderRadius: 8,

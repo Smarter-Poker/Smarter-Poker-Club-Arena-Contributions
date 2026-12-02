@@ -20,6 +20,7 @@ import { reportError } from '../utils/errorReporter';
 import { sanitizeInput } from '../utils/sanitizeInput';
 import { titleCase } from '../utils/titleCase';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import { masterBus } from '../core/MasterBus';
 import './ReportReviewPage.css';
 
@@ -75,6 +76,8 @@ export default function ReportReviewPage() {
   const [selectedReport, setSelectedReport] = useState<SelectedReport | null>(null);
   const [adminNotes, setAdminNotes] = useState('');
   const [processing, setProcessing] = useState(false);
+  const hasReviewDraft = Boolean(adminNotes.trim() || processing);
+  useEffect(() => (hasReviewDraft ? holdUnsavedWork() : undefined), [hasReviewDraft]);
   const mountedRef = useRef(false);
   const loadRequestRef = useRef(0);
   const actionRequestRef = useRef(0);
@@ -115,81 +118,74 @@ export default function ReportReviewPage() {
     setProcessing(false);
   }, [viewKey, clubId]);
 
-  const loadReports = useCallback(async () => {
-    if (!clubId) return;
-    const requestedViewKey = `${clubId}:${user?.id ?? 'signed-out'}:${filter}`;
-    const requestId = ++loadRequestRef.current;
-    const isCurrent = () =>
-      mountedRef.current &&
-      requestId === loadRequestRef.current &&
-      requestedViewKey === currentViewKeyRef.current;
-    setLoading(true);
-    setLoadError(false);
-    try {
-      /* SCOPED TO THIS CLUB (20260905194441). The RPC returns only reports
-           the caller may moderate - that gate is unchanged - but it took no
-           club argument, so this page pooled every club an operator runs under
-           whichever club header they happened to open, and the three counts
-           above described the pool. `clubId` was previously used only as an
-           `if` gate before this call. */
-      const resolvedForReports = await resolveClubUUIDStrict(clubId);
-      if (!isCurrent()) return;
-      const { data, error } = await supabase.rpc('fn_list_player_reports', {
-        p_status: filter,
-        p_club_id: resolvedForReports,
-      });
-      if (!isCurrent()) return;
-      if (error) throw error;
-      listRevisionRef.current += 1;
-      setReports((data as PlayerReport[]) || []);
-      setListScope({ viewKey: requestedViewKey, clubUuid: resolvedForReports });
-      setLoadedViewKey(requestedViewKey);
-    } catch (error) {
-      if (!isCurrent()) return;
-      listRevisionRef.current += 1;
-      setReports([]);
-      setListScope(null);
-      setLoadedViewKey(requestedViewKey);
-      setLoadError(true);
-      reportError(error, 'ReportReviewPage.Failed_to_load_reports');
-      toast.error('Failed to load reports');
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [filter, toast, clubId, user?.id]);
+  const loadReports = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!clubId) return;
+      const requestedViewKey = `${clubId}:${user?.id ?? 'signed-out'}:${filter}`;
+      const requestId = ++loadRequestRef.current;
+      const isSilent = options?.silent === true;
+      const isCurrent = () =>
+        mountedRef.current &&
+        requestId === loadRequestRef.current &&
+        requestedViewKey === currentViewKeyRef.current;
+      if (!isSilent) {
+        setLoading(true);
+        setLoadError(false);
+      }
+      try {
+        /* SCOPED TO THIS CLUB (20260905194441). The RPC returns only reports
+             the caller may moderate - that gate is unchanged - but it took no
+             club argument, so this page pooled every club an operator runs under
+             whichever club header they happened to open, and the three counts
+             above described the pool. `clubId` was previously used only as an
+             `if` gate before this call. */
+        const resolvedForReports = await resolveClubUUIDStrict(clubId);
+        if (!isCurrent()) return;
+        const { data, error } = await supabase.rpc('fn_list_player_reports', {
+          p_status: filter,
+          p_club_id: resolvedForReports,
+        });
+        if (!isCurrent()) return;
+        if (error) throw error;
+        listRevisionRef.current += 1;
+        setReports((data as PlayerReport[]) || []);
+        setListScope({ viewKey: requestedViewKey, clubUuid: resolvedForReports });
+        setLoadedViewKey(requestedViewKey);
+        setLoadError(false);
+      } catch (error) {
+        if (!isCurrent()) return;
+        reportError(error, 'ReportReviewPage.Failed_to_load_reports');
+        if (!isSilent) {
+          listRevisionRef.current += 1;
+          setReports([]);
+          setListScope(null);
+          setLoadedViewKey(requestedViewKey);
+          setLoadError(true);
+          toast.error('Failed to load reports');
+        }
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    },
+    [filter, toast, clubId, user?.id]
+  );
 
   useEffect(() => {
     if (clubId) void loadReports();
   }, [clubId, loadReports]);
 
-  /**
-   * POLLING, BECAUSE THE SUBSCRIPTION HERE WAS NEVER LIVE.
-   *
-   * This block used to open a postgres_changes channel on `user_reports`. Two
-   * separate reasons it could not deliver anything:
-   *
-   *   1. `user_reports` is not in the `supabase_realtime` publication, so no
-   *      change on it is ever decoded into a realtime message at all.
-   *   2. Realtime applies RLS to what it sends, and the SELECT policy on that
-   *      table is reporter, reported, or service_role. A moderator matches
-   *      none of the three, so even if the table were published they would
-   *      receive nothing.
-   *
-   * Adding the table to the publication is the wrong fix on this estate:
-   * realtime is already the single largest consumer of the database at 17.5%
-   * of all query time, with 114 tables published against 65 live
-   * subscriptions. A moderation queue does not need sub-second delivery, so
-   * this polls while the tab is visible and refreshes on focus instead - and
-   * the list is authoritative after every action because each action reloads
-   * it.
-   */
   useEffect(() => {
     if (!clubId) return;
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void loadReports({ silent: true });
+    };
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') void loadReports();
+      if (document.visibilityState === 'visible') void loadReports({ silent: true });
     }, REPORT_POLL_MS);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [clubId, loadReports]);
 

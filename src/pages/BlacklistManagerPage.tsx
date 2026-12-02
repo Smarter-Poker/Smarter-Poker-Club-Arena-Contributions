@@ -10,9 +10,11 @@ import { useAuthUser } from '../hooks/useAuthUser';
 import { supabase } from '../lib/supabase';
 import type { BlacklistEntry } from '../types/club.types';
 import { resolveClubUUID } from '../utils/clubIdResolver';
+import { reportError } from '../utils/errorReporter';
 import { safeErrorMessage } from '../utils/safeErrorMessage';
 import { adminRemovePlayerFromClubTables } from '../services/IntegrityActionService';
 import { playerDisplayName, PLAYER_NAME_COLUMNS } from '../utils/playerDisplayName';
+import { holdUnsavedWork } from '../lib/navigationGuard';
 import styles from './BlacklistManagerPage.module.css';
 
 interface MemberOption {
@@ -55,6 +57,11 @@ export default function BlacklistManagerPage() {
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const [confirmingRemoval, setConfirmingRemoval] = useState<string | null>(null);
+
+  const hasExclusionDraft = Boolean(
+    newUserId.trim() || newReason.trim() || newExpiry.trim() || adding
+  );
+  useEffect(() => (hasExclusionDraft ? holdUnsavedWork() : undefined), [hasExclusionDraft]);
 
   const scopeKey = `${clubId || ''}:${user?.id || ''}`;
   const activeScopeRef = useRef(scopeKey);
@@ -124,28 +131,54 @@ export default function BlacklistManagerPage() {
   }, [loadEntries]);
 
   /* The ledger printed a bare uuid in its first column, which is not a person.
-     One batched read gives every excluded player their name. */
+     One batched read gives every excluded player their name; track attempted IDs
+     in a ref and write a fallback for any missing profile so absent rows never
+     trigger an infinite HTTP query loop. */
+  const attemptedNameIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    attemptedNameIdsRef.current.clear();
+  }, [scopeKey]);
+
   useEffect(() => {
     const ids = [...new Set(entries.map((entry) => entry.user_id).filter(Boolean))];
-    const missing = ids.filter((id) => !(id in names));
+    const missing = ids.filter((id) => !attemptedNameIdsRef.current.has(id));
     if (missing.length === 0) return;
+    for (const id of missing) attemptedNameIdsRef.current.add(id);
     let cancelled = false;
     void (async () => {
       const { data, error: nameError } = await supabase
         .from('profiles')
         .select(`id, ${PLAYER_NAME_COLUMNS}`)
         .in('id', missing);
-      if (cancelled || nameError || !data) return;
+      if (cancelled) return;
+      if (nameError || !data) {
+        if (nameError) reportError(nameError, 'BlacklistManagerPage.names');
+        setNames((current) => {
+          const next = { ...current };
+          for (const id of missing) {
+            if (!(id in next)) next[id] = 'Unknown Player';
+          }
+          return next;
+        });
+        return;
+      }
       setNames((current) => {
         const next = { ...current };
-        for (const row of data) next[row.id] = playerDisplayName(row);
+        const found = new Set<string>();
+        for (const row of data) {
+          next[row.id] = playerDisplayName(row);
+          found.add(row.id);
+        }
+        for (const id of missing) {
+          if (!found.has(id) && !(id in next)) next[id] = 'Unknown Player';
+        }
         return next;
       });
     })();
     return () => {
       cancelled = true;
     };
-  }, [entries, names]);
+  }, [entries]);
 
   /* Search this club's own roster. 300ms of quiet before asking, and the last
      answer wins, so a fast typist does not paint a stale list. */

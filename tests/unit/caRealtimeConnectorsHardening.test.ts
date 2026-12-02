@@ -78,12 +78,12 @@ describe('Club Arena Realtime Connectors & Lifecycle Hardening', () => {
       'src/pages/DisputeManagementPage.tsx',
       'src/pages/AdminDashboardPage.tsx',
       'src/pages/ClubAnnouncementsPage.tsx',
-      'src/pages/ClubRulesPage.tsx',
+      // ClubRulesPage and ClubSettingsPage no longer open a realtime channel
+      // because public.clubs is excluded from supabase_realtime (20260919141903).
       'src/pages/BadBeatJackpotPage.tsx',
       'src/pages/TournamentPage.tsx',
       'src/pages/AgentDashboardPage.tsx',
       'src/pages/ClubDetailPage.tsx',
-      'src/pages/ClubSettingsPage.tsx',
       'src/pages/AgentManagementPage.tsx',
       'src/pages/PromotionsPage.tsx',
       'src/pages/AntiCheatPage.tsx',
