@@ -16,7 +16,12 @@ import {
 } from './handlers/tournamentOriginalRecovery.js';
 import { mttGuaranteeEntryAmount } from './services/mttHorseArrivalPlan.js';
 import { tournamentStallExposure } from './observability/tournamentStallExposure.js';
-import { snapshotEventLoopDelay } from './observability/eventLoopMonitor.js';
+import { snapshotEventLoopDelay, startEventLoopMonitor } from './observability/eventLoopMonitor.js';
+import {
+  summarizeHorseActionClamped,
+  summarizeHorseUpgradeAuthorities,
+} from './observability/horseTelemetrySummary.js';
+import { horseDecisionJournalHealth } from './services/HorseDecisionJournal.js';
 import { playerExperienceTelemetry } from './observability/PlayerExperienceTelemetry.js';
 import { fleetStallMaxMs } from './fleetStallMax.js';
 import {
@@ -257,7 +262,11 @@ import {
   leaseRenewalLoopRunning,
   leaseRenewalLoopRelaunchesTotal,
 } from './observability/engineInstruments.js';
-import { processMemoryHealth, sampleProcessMemory } from './observability/processMemory.js';
+import {
+  buildMemoryHealthBreakdown,
+  processMemoryHealth,
+  sampleProcessMemory,
+} from './observability/processMemory.js';
 import { MemoryGovernor } from './observability/memoryGovernor.js';
 import {
   pendingPostCommitObservation,
@@ -6451,6 +6460,7 @@ export class GameServer {
         : 0;
     // Bible V8 §9.1: Aggregate action performance metrics
     let totalActionProcessingMs = 0;
+    let totalActionBroadcastMs = 0;
     let actionCount = 0;
     let processingViolations = 0;
     let broadcastViolations = 0;
@@ -6459,10 +6469,17 @@ export class GameServer {
       const perf = engine.getPerformanceSummary();
       if (perf) {
         totalActionProcessingMs += perf.avgProcessingMs * perf.actionCount;
+        totalActionBroadcastMs += perf.avgBroadcastMs * perf.actionCount;
         actionCount += perf.actionCount;
         processingViolations += perf.processingViolations;
         broadcastViolations += perf.broadcastViolations;
       }
+    }
+    let journalCatalogBytes: number | null = null;
+    try {
+      journalCatalogBytes = horseDecisionJournalHealth()?.catalogBytes ?? null;
+    } catch {
+      journalCatalogBytes = null;
     }
 
     return {
@@ -6588,10 +6605,14 @@ export class GameServer {
       // Still useful, but a different question: can the realtime table loop
       // service sockets, clocks, leases and state broadcasts without delay?
       mainEventLoopGovernor: equityGovernor.snapshot(),
-      // Whole-process RSS and main-isolate memory, rounded to decimal MB.
-      // Unavailable /proc observations are null. The legacy arena field is
-      // [heap] virtual extent, not RSS or allocation ownership.
-      memory: processMemoryHealth(),
+      // Whole-process RSS and main-isolate memory, rounded to decimal MB,
+      // enriched with non-heap attribution (arrayBuffersMb, nonHeapRssMb,
+      // decision worker V8 heaps, and Horse decision journal catalog size).
+      memory: buildMemoryHealthBreakdown(
+        processMemoryHealth(),
+        liveHorseDecision.workers,
+        journalCatalogBytes
+      ),
       // Phase 6: what the process is DOING about that memory (soft: no new
       // cash tables + journal ring bounded; hard: controlled hand-off).
       memoryGovernor: this.memoryGovernor?.health() ?? null,
@@ -6603,11 +6624,17 @@ export class GameServer {
       // running (handsAudited, riverActionsAudited) and whether it is firing.
       horseRiverValueAlarm: horseRiverValueAlarmSnapshot(),
       horseWatchcounters: peekBrainWatchcounters(),
+      horseActionClampedSummary: summarizeHorseActionClamped(
+        peekBrainWatchcounters().poker_horse_action_clamped_total
+      ),
       // Per-hand option receipt writes (2026-11-26): attempted, written, failed
       // and the last failure class, so a lost receipt is visible without a shell.
       // Pure counter read; it cannot throw.
       horseHandReceipts: horseHandReceiptsSnapshot(),
       horseUpgradeManifest: computeHorseUpgradeActivationManifest(),
+      horseAuthoritySummary: summarizeHorseUpgradeAuthorities(
+        computeHorseUpgradeActivationManifest()
+      ),
       engineStartedAt: new Date(this.startTime).toISOString(),
       adaptiveJournalWorker: horseAdaptiveJournalWorker.status(),
       // HTTP and WebSocket handlers are reachable before the leader boot has
@@ -6812,6 +6839,7 @@ export class GameServer {
       performance: {
         avgActionProcessingMs:
           actionCount > 0 ? Math.round(totalActionProcessingMs / actionCount) : 0,
+        avgBroadcastMs: actionCount > 0 ? Math.round(totalActionBroadcastMs / actionCount) : 0,
         totalActionsRecorded: actionCount,
         processingThresholdViolations: processingViolations,
         broadcastThresholdViolations: broadcastViolations,
@@ -15127,6 +15155,7 @@ export class GameServer {
     this.dealerPrerequisitesReady = true;
     this.settleDealerPrerequisiteGate(generation, true);
     this.bootTimeline.markDealerReady();
+    startEventLoopMonitor();
     return true;
   }
 

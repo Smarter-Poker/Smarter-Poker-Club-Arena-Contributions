@@ -552,6 +552,11 @@ export class ServerTableEngine extends ServerTableEngineHandEvents {
     if (this.lastActionAcceptedAtMs > 0) {
       try {
         const actMs = Date.now() - this.lastActionAcceptedAtMs;
+        if (this.actionPerformanceInFlight) {
+          this.lastActionBroadcastMs = actMs;
+        } else {
+          this.attachActionBroadcastLatency(actMs);
+        }
         EngineMetrics.actToBroadcastLatency.observe(actMs, {
           table_id: this.tableId,
         });

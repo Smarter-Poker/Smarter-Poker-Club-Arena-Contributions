@@ -769,6 +769,12 @@ export abstract class ServerTableEngineBase {
   protected handSpan: EngineSpan | null = null;
   /** Epoch ms an action was accepted — used for the act→broadcast latency histogram. */
   protected lastActionAcceptedAtMs: number = 0;
+  /** Most recent sync broadcast latency captured during an action's performAction() call. */
+  protected lastActionBroadcastMs: number | null = null;
+  /** True while performAction() is executing synchronously so sync broadcasts don't attach to a prior action. */
+  protected actionPerformanceInFlight: boolean = false;
+  /** Epoch ms of the most recent internal action timing recorded directly on the engine. */
+  protected lastInternalActionRecordedAtMs: number = 0;
   /**
    * Phase 1.1 PR-2: Authoritative state hub for native-WS delivery to clients.
    * When set, every broadcastCurrentState() publishes to the hub in parallel
@@ -8990,15 +8996,70 @@ export abstract class ServerTableEngineBase {
   }
 
   // FIX-224: Bible V8 §9.1.1/§9.1.2 — Record action processing performance
-  recordActionPerformance(userId: string, action: string, processingMs: number): void {
-    // broadcastMs tracked separately when available; pass null for now
+  recordActionPerformance(
+    userId: string,
+    action: string,
+    processingMs: number,
+    broadcastMs: number | null = null
+  ): void {
+    // Deduplicate outer HTTP handler timing calls against the authoritative
+    // engine-level action timing already recorded inside handlePlayerAction().
+    if (
+      broadcastMs === null &&
+      this.lastInternalActionRecordedAtMs > 0 &&
+      Date.now() - this.lastInternalActionRecordedAtMs <= 1_000 &&
+      this.engineTelemetry.updateLatestActionProcessingTime(
+        this.tableId,
+        userId,
+        action,
+        processingMs,
+        1_000
+      )
+    ) {
+      this.lastInternalActionRecordedAtMs = 0;
+      return;
+    }
     this.engineTelemetry.recordActionProcessingTime(
       this.tableId,
       userId,
       action,
       processingMs,
-      null
+      broadcastMs
     );
+  }
+
+  /**
+   * Authoritative engine-level action timing recorder called on every accepted
+   * live action (human, horse, pre-action, forced/timeout) so /health.performance
+   * tracks real fleet action latency and broadcast duration with O(1) overhead.
+   */
+  protected recordEngineActionTiming(
+    userId: string,
+    action: string,
+    processingMs: number,
+    broadcastMs: number | null = null
+  ): void {
+    try {
+      this.engineTelemetry.recordActionProcessingTime(
+        this.tableId,
+        userId,
+        action,
+        processingMs,
+        broadcastMs
+      );
+      this.lastInternalActionRecordedAtMs = Date.now();
+    } catch {
+      /* metrics must never affect gameplay */
+    }
+  }
+
+  /** Attach an async broadcast duration to the latest recorded action. */
+  protected attachActionBroadcastLatency(broadcastMs: number): void {
+    try {
+      this.engineTelemetry.attachBroadcastLatencyToLatestAction(broadcastMs);
+    } catch {
+      /* metrics must never affect gameplay */
+    }
   }
 
   // FIX-224: Bible V8 §9.1 — Expose performance summary for health endpoint

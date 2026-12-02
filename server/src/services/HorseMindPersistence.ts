@@ -483,19 +483,29 @@ async function readStatsWithWindow(
  * replay — the exact pre-V12 behavior).
  */
 export async function hydrateHorseMindFromDb(): Promise<string | null> {
-  // V12.1: pair hydration rides the same boot call, with its own fail-safe —
-  // a pairs failure must never cost the stats hydration (or vice versa).
+  // V12.1 + V45 + Wave H boot acceleration: pairs, scoped, and pooled stats
+  // read three independent tables into three independent HorseMind maps
+  // (importPairs, importScoped, importStats). Running all three concurrently
+  // eliminates two serial PostgREST scans per decision worker shard while
+  // preserving per-table fail-safe isolation and the V12.3 replay bound.
   pairsNewestFlush = null;
-  const pairsApplied = await hydrateHorsePairsFromDb();
-  // V45: the scoped overlay rides the same boot call, same fail-safe.
-  await hydrateHorseMindScopedFromDb();
-  try {
-    const t0 = Date.now();
-    const { data, error } = await readStatsWithWindow(
+  const t0 = Date.now();
+  const [pairsApplied, _scopedApplied, statsOutcome] = await Promise.all([
+    hydrateHorsePairsFromDb(),
+    hydrateHorseMindScopedFromDb(),
+    readStatsWithWindow(
       'horse_mind_stats',
       'user_id,hands,vpip,pfr,three_bet,aggr,passive,folds,faced_aggr,cbet_opps,cbet_folds,f3b_opps,f3b_folds,bigbet_sd,bigbet_sd_strong,post_aggr,post_passive,river_bet_opps,river_bet_folds,checks,snap_bet_sd,snap_bet_sd_strong,tank_bet_sd,tank_bet_sd_strong,r_checks,r_hands,r_folds,r_faced_aggr,r_aggr,r_passive,updated_at',
       HYDRATE_LIMIT
-    );
+    ).then(
+      (result) => ({ ok: true as const, result }),
+      (error: unknown) => ({ ok: false as const, error })
+    ),
+  ]);
+  void _scopedApplied;
+  try {
+    if (!statsOutcome.ok) throw statsOutcome.error;
+    const { data, error } = statsOutcome.result;
     if (error) throw new Error(error.message || 'horse_mind_stats read failed');
     if (!data || data.length === 0) return null;
 

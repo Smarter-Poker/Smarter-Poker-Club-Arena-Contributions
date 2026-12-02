@@ -187,11 +187,13 @@ export function resetProcessMemorySampleForTests(): void {
 }
 
 /** The /health block: megabytes, rounded, because a human reads this one. */
-export function processMemoryHealth(sample: ProcessMemorySample = sampleProcessMemory()): {
+export interface ProcessMemoryHealth {
   rssMb: number;
   heapUsedMb: number;
   heapTotalMb: number;
   externalMb: number;
+  arrayBuffersMb: number;
+  nonHeapRssMb: number;
   heapLimitMb: number | null;
   hostTotalMb: number | null;
   constrainedMb: number | null;
@@ -200,13 +202,34 @@ export function processMemoryHealth(sample: ProcessMemorySample = sampleProcessM
   nativeMainArenaMb: number | null;
   rssAnonMb: number | null;
   threads: number | null;
-} {
+}
+
+export interface ProcessMemoryHealthBreakdown extends ProcessMemoryHealth {
+  /** Sum of V8 isolate heapTotalBytes reported by live Horse decision worker shards (MB). */
+  workerPoolEstimatedMb: number | null;
+  /** Sum of V8 isolate heapUsedBytes reported by live Horse decision worker shards (MB). */
+  workerPoolHeapUsedMb: number | null;
+  /** Number of decision worker shards contributing valid isolateMemory samples. */
+  workerPoolSampledShards: number;
+  /** On-disk/mmap Horse decision journal SQLite catalog size (MB), when enabled. */
+  horseJournalCatalogMb: number | null;
+  /** Remaining non-heap RSS after main external, worker V8 heaps, and journal catalog (MB). */
+  unattributedNonHeapMb: number;
+}
+
+export function processMemoryHealth(
+  sample: ProcessMemorySample = sampleProcessMemory()
+): ProcessMemoryHealth {
   const mb = (b: number) => Math.round(b / 1e6);
+  const rssMb = mb(sample.rssBytes);
+  const heapTotalMb = mb(sample.heapTotalBytes);
   return {
-    rssMb: mb(sample.rssBytes),
+    rssMb,
     heapUsedMb: mb(sample.heapUsedBytes),
-    heapTotalMb: mb(sample.heapTotalBytes),
+    heapTotalMb,
     externalMb: mb(sample.externalBytes),
+    arrayBuffersMb: mb(sample.arrayBuffersBytes),
+    nonHeapRssMb: Math.max(0, rssMb - heapTotalMb),
     heapLimitMb: sample.heapLimitBytes >= 0 ? mb(sample.heapLimitBytes) : null,
     hostTotalMb: sample.hostTotalBytes >= 0 ? mb(sample.hostTotalBytes) : null,
     constrainedMb: sample.constrainedBytes >= 0 ? mb(sample.constrainedBytes) : null,
@@ -215,5 +238,68 @@ export function processMemoryHealth(sample: ProcessMemorySample = sampleProcessM
     nativeMainArenaMb: sample.nativeMainArenaBytes >= 0 ? mb(sample.nativeMainArenaBytes) : null,
     rssAnonMb: sample.rssAnonBytes >= 0 ? mb(sample.rssAnonBytes) : null,
     threads: sample.threads >= 0 ? sample.threads : null,
+  };
+}
+
+/**
+ * Enrich `processMemoryHealth()` with zero-syscall attribution from already-sampled
+ * worker isolate heaps and Horse decision journal catalog size so operators can
+ * immediately explain non-heap RSS without SSHing into the host.
+ */
+export function buildMemoryHealthBreakdown(
+  base: ProcessMemoryHealth,
+  workers:
+    | ReadonlyArray<{
+        isolateMemory?: { heapTotalBytes?: number; heapUsedBytes?: number } | null;
+      }>
+    | null
+    | undefined,
+  journalCatalogBytes: number | null | undefined
+): ProcessMemoryHealthBreakdown {
+  let workerHeapTotalBytes = 0;
+  let workerHeapUsedBytes = 0;
+  let sampledShards = 0;
+  if (Array.isArray(workers)) {
+    for (const w of workers) {
+      const im = w?.isolateMemory;
+      if (
+        im &&
+        typeof im.heapTotalBytes === 'number' &&
+        Number.isFinite(im.heapTotalBytes) &&
+        im.heapTotalBytes >= 0
+      ) {
+        workerHeapTotalBytes += im.heapTotalBytes;
+        workerHeapUsedBytes +=
+          typeof im.heapUsedBytes === 'number' &&
+          Number.isFinite(im.heapUsedBytes) &&
+          im.heapUsedBytes >= 0
+            ? im.heapUsedBytes
+            : 0;
+        sampledShards++;
+      }
+    }
+  }
+  const workerPoolEstimatedMb = sampledShards > 0 ? Math.round(workerHeapTotalBytes / 1e6) : null;
+  const workerPoolHeapUsedMb = sampledShards > 0 ? Math.round(workerHeapUsedBytes / 1e6) : null;
+  const horseJournalCatalogMb =
+    typeof journalCatalogBytes === 'number' &&
+    Number.isFinite(journalCatalogBytes) &&
+    journalCatalogBytes >= 0
+      ? Math.round(journalCatalogBytes / 1e6)
+      : null;
+  const unattributedNonHeapMb = Math.max(
+    0,
+    base.nonHeapRssMb -
+      base.externalMb -
+      (workerPoolEstimatedMb ?? 0) -
+      (horseJournalCatalogMb ?? 0)
+  );
+  return {
+    ...base,
+    workerPoolEstimatedMb,
+    workerPoolHeapUsedMb,
+    workerPoolSampledShards: sampledShards,
+    horseJournalCatalogMb,
+    unattributedNonHeapMb,
   };
 }

@@ -5140,6 +5140,9 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
       // stale), and the old try/catch never saw that: no action, no clock, no
       // retry. Permanent freeze.
       let applied = false;
+      this.lastActionBroadcastMs = null;
+      this.actionPerformanceInFlight = true;
+      const perfStart = performance.now();
       try {
         applied = this.handController.performAction(
           dcPlayer.seat,
@@ -5149,6 +5152,17 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
         );
       } catch (err) {
         reportError(err, 'ServerTableEngine.' + this.tableId + '.disconnect_autoaction_threw');
+      } finally {
+        this.actionPerformanceInFlight = false;
+      }
+      if (applied) {
+        this.recordEngineActionTiming(
+          dcPlayer.user_id,
+          disconnectAction.action,
+          Math.max(0, Math.round(performance.now() - perfStart)),
+          this.lastActionBroadcastMs
+        );
+        this.lastActionBroadcastMs = null;
       }
       if (!applied) applied = this.forceResolveSeat(dcPlayer.seat, true, 'disconnect_auto_action');
       if (applied) {

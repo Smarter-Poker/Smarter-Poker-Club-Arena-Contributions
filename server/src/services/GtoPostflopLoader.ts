@@ -34,6 +34,8 @@ const REFRESH_MS = 6 * 60 * 60_000;
 const RETRY_MS = 30_000;
 const MAX_RETRY_MS = 5 * 60_000;
 const PAGE = 500;
+/** Bounded page-fetch concurrency once exact row count is known at snapshotBoundary(). */
+export const GTO_POSTFLOP_FETCH_CONCURRENCY = 4;
 
 export interface GtoPostflopSnapshotBoundary {
   count: number | null;
@@ -85,6 +87,23 @@ export interface GtoPostflopSnapshot {
   boundary: GtoPostflopSnapshotBoundary;
 }
 
+async function fetchGtoPostflopPage(offset: number): Promise<GtoPostflopRow[]> {
+  const { data, error } = await supabase
+    .from('gto_postflop_compact')
+    .select('street, game_family, position, depth_bucket, texture_class, facing, hand_matrix')
+    // the full unique key, so paging stays stable while the V30 driver
+    // inserts rows into the same table
+    .order('street', { ascending: true })
+    .order('game_family', { ascending: true })
+    .order('position', { ascending: true })
+    .order('depth_bucket', { ascending: true })
+    .order('texture_class', { ascending: true })
+    .order('facing', { ascending: true })
+    .range(offset, offset + PAGE - 1);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as GtoPostflopRow[];
+}
+
 /**
  * The one read of the open-node source: a complete, boundary-checked snapshot.
  * The live load and the offline Phase 6C store snapshot
@@ -94,23 +113,32 @@ export async function fetchGtoPostflopSnapshot(): Promise<GtoPostflopSnapshot> {
   const before = await snapshotBoundary();
 
   const rows: GtoPostflopRow[] = [];
-  for (let offset = 0; ; offset += PAGE) {
-    const { data, error } = await supabase
-      .from('gto_postflop_compact')
-      .select('street, game_family, position, depth_bucket, texture_class, facing, hand_matrix')
-      // the full unique key, so paging stays stable while the V30 driver
-      // inserts rows into the same table
-      .order('street', { ascending: true })
-      .order('game_family', { ascending: true })
-      .order('position', { ascending: true })
-      .order('depth_bucket', { ascending: true })
-      .order('texture_class', { ascending: true })
-      .order('facing', { ascending: true })
-      .range(offset, offset + PAGE - 1);
-    if (error) throw new Error(error.message);
-    if (!data || data.length === 0) break;
-    rows.push(...(data as GtoPostflopRow[]));
-    if (data.length < PAGE) break;
+  if (before.count !== null && before.count >= 0) {
+    const totalPages = Math.ceil(before.count / PAGE);
+    if (totalPages > 0) {
+      const pages: Array<GtoPostflopRow[]> = new Array(totalPages);
+      let nextPage = 0;
+      const concurrency = Math.min(GTO_POSTFLOP_FETCH_CONCURRENCY, totalPages);
+      const workers = Array.from({ length: concurrency }, async () => {
+        for (;;) {
+          const pageIndex = nextPage++;
+          if (pageIndex >= totalPages) return;
+          pages[pageIndex] = await fetchGtoPostflopPage(pageIndex * PAGE);
+        }
+      });
+      await Promise.all(workers);
+      for (let i = 0; i < totalPages; i++) {
+        const page = pages[i];
+        if (page && page.length > 0) rows.push(...page);
+      }
+    }
+  } else {
+    for (let offset = 0; ; offset += PAGE) {
+      const page = await fetchGtoPostflopPage(offset);
+      if (page.length === 0) break;
+      rows.push(...page);
+      if (page.length < PAGE) break;
+    }
   }
   const after = await snapshotBoundary();
   assertCompleteGtoPostflopSnapshot(before, rows.length, after);

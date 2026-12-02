@@ -604,8 +604,6 @@ export async function startOwnedServices(shard?: {
     // horseDecisionWorkerEnv). Refuse readiness rather than decide with it.
     assertDecisionWorkerRunsFullSample();
     const step = bootStepTimer(shard?.index ?? 0);
-    const opponentSchema = await step('opponent_memory_schema', () => horseOpponentMemorySchema());
-    noteFire(`horse_opponent_memory_schema_${opponentSchema}`);
     // Persistence starts before hydration, matching the production invariant:
     // a slow read may never prevent newly learned rows from becoming flushable.
     startHorseMindPersistence();
@@ -616,18 +614,14 @@ export async function startOwnedServices(shard?: {
     equityGovernor.startSampling();
     startSolverPolicyArtifactLoader();
 
-    if (opponentSchema === 'installed') HorseMind.enableDurableOpponentMemory();
-    /* THE MIND'S OWN CHAIN NO LONGER HOLDS THE OTHER LOADS (2026-10-24).
-       The durable mind read (pairs, scoped, stats) used to be awaited on its
-       own before anything else started, and its pair read alone is twenty
-       serial PostgREST pages (156 ms mean each in pg_stat_statements). Only
-       the replay depends on it - it needs the last flush mark, and it must
-       follow the import so it never double-counts - so that ordering is kept
-       as one chain. The exploit replay, the chart, open-node and V31 stores
-       touch none of the stats/pairs/scoped maps (the exploit replay writes
-       only the exploit counters, through mergeSandboxExploit), so they start
-       at the same instant instead of after it. READY is still withheld until
-       every one of them has finished, exactly as before. */
+    /* THE MIND'S OWN CHAIN NO LONGER HOLDS THE OTHER LOADS (2026-10-24, Wave H).
+       The durable mind read (pairs, scoped, stats) and its preceding
+       opponent_memory_schema probe used to hold independent solver/bootstrap
+       loads behind them. Only the mind hydration + replay chain depends on
+       opponent_memory_schema, so that ordering is kept as one chain while the
+       pooled public bootstrap, exploit replay, chart, open-node and V31 stores
+       start immediately beside it. READY is still withheld until every one of
+       them has finished, exactly as before. */
     const bootLoads = await Promise.allSettled([
       step('pooled_public_profiles', async () => {
         publicProfileBootstrap = await readHorsePooledPublicBootstrap();
@@ -643,9 +637,13 @@ export async function startOwnedServices(shard?: {
             : 'horse_pooled_public_bootstrap_unavailable'
         );
       }),
-      step('horse_mind_db', () => hydrateHorseMindFromDb()).then((lastFlush) =>
-        step('horse_mind_replay', () => hydrateHorseMind(lastFlush))
-      ),
+      step('opponent_memory_schema', () => horseOpponentMemorySchema()).then((opponentSchema) => {
+        noteFire(`horse_opponent_memory_schema_${opponentSchema}`);
+        if (opponentSchema === 'installed') HorseMind.enableDurableOpponentMemory();
+        return step('horse_mind_db', () => hydrateHorseMindFromDb()).then((lastFlush) =>
+          step('horse_mind_replay', () => hydrateHorseMind(lastFlush))
+        );
+      }),
       // 2026-10-22: the maniac read survives the daily reset - replay the
       // recent human hands into the decayed exploit counters before READY.
       step('exploit_reads', async () => {

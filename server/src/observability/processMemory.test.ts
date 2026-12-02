@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+  buildMemoryHealthBreakdown,
   sampleProcessMemory,
   processMemoryHealth,
   readMainArenaBytesFromPath,
@@ -114,6 +115,8 @@ describe('processMemoryHealth', () => {
       heapUsedMb: 651,
       heapTotalMb: 900,
       externalMb: 40,
+      arrayBuffersMb: 0,
+      nonHeapRssMb: 1247,
       heapLimitMb: 4000,
       hostTotalMb: 64000,
       constrainedMb: null,
@@ -151,6 +154,42 @@ describe('processMemoryHealth', () => {
     const h = processMemoryHealth();
     expect(h.rssMb).toBeGreaterThan(0);
     expect(h.heapUsedMb).toBeGreaterThan(0);
+    expect(h.nonHeapRssMb).toBeGreaterThanOrEqual(0);
+    expect(h.arrayBuffersMb).toBeGreaterThanOrEqual(0);
+  });
+
+  it('attributes non-heap RSS across decision worker V8 heaps and Horse journal catalog', () => {
+    const base = processMemoryHealth({
+      rssBytes: 8_146_000_000,
+      heapTotalBytes: 1_411_000_000,
+      heapUsedBytes: 998_000_000,
+      externalBytes: 286_000_000,
+      arrayBuffersBytes: 64_000_000,
+      nativeMainArenaBytes: 470_000_000,
+      rssAnonBytes: 8_026_000_000,
+      threads: 42,
+      heapLimitBytes: 13_086_000_000,
+      hostTotalBytes: 65_839_000_000,
+      constrainedBytes: -1,
+      availableBytes: 51_676_000_000,
+      sampledAt: 0,
+    });
+    const breakdown = buildMemoryHealthBreakdown(
+      base,
+      [
+        { isolateMemory: { heapTotalBytes: 510_000_000, heapUsedBytes: 380_000_000 } },
+        { isolateMemory: { heapTotalBytes: 490_000_000, heapUsedBytes: 320_000_000 } },
+        { isolateMemory: null },
+      ],
+      1_375_000_000
+    );
+    expect(breakdown.arrayBuffersMb).toBe(64);
+    expect(breakdown.nonHeapRssMb).toBe(6735);
+    expect(breakdown.workerPoolEstimatedMb).toBe(1000);
+    expect(breakdown.workerPoolHeapUsedMb).toBe(700);
+    expect(breakdown.workerPoolSampledShards).toBe(2);
+    expect(breakdown.horseJournalCatalogMb).toBe(1375);
+    expect(breakdown.unattributedNonHeapMb).toBe(6735 - 286 - 1000 - 1375);
   });
 });
 
