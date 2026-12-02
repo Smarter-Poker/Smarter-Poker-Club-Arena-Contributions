@@ -54,6 +54,10 @@ import {
   tickPlannedSourceTableIds,
   tickReportsMovesPlanned,
 } from './seatBoundarySignals.js';
+import {
+  isClusterGameDestinationRefused,
+  isSeatMoveDestinationRefused,
+} from './destinationRefusalCooldown.js';
 
 export const CLUSTER_TICK_MS = 5000;
 
@@ -188,6 +192,8 @@ function noteCommittedPlans(data: unknown): void {
   for (const entry of results) {
     const game = (entry as { game_id?: unknown } | null)?.game_id;
     if (typeof game !== 'string') continue;
+    const main1 = (entry as { main1_table_id?: unknown } | null)?.main1_table_id;
+    if (isClusterGameDestinationRefused(game, typeof main1 === 'string' ? main1 : null)) continue;
     const result = (entry as { result?: unknown }).result;
     if (tickReportsMovesPlanned(result)) {
       noteMovesPlanned(game, tickPlannedSourceTableIds(result));
@@ -446,6 +452,9 @@ export class ClusterController {
     if (frozen() || !this.running) return;
     const rpc = this.deps.rpc ?? supabase.rpc.bind(supabase);
     const row = this.rowByGame.get(gameId);
+    // Do not thrash doomed must-move plans every 2.5 s while the destination
+    // is operator-floor parked or inside a destination_refused cooldown.
+    if (isClusterGameDestinationRefused(gameId, row?.main1_table_id)) return;
     // A full pass may replace or retire this hint while the wake is waiting.
     // Its old Main 1 must not be started after the newer roster wins.
     const wakeIsCurrent = () =>
@@ -464,7 +473,11 @@ export class ClusterController {
     // while this wake RPC was in flight, this controller generation still owns
     // leadership and the SQL already committed those planned moves. Only a
     // stopped/superseded controller generation signals nothing.
-    if (!error && tickReportsMovesPlanned(data)) {
+    if (
+      !error &&
+      !isClusterGameDestinationRefused(gameId, row?.main1_table_id) &&
+      tickReportsMovesPlanned(data)
+    ) {
       noteMovesPlanned(gameId, tickPlannedSourceTableIds(data));
     }
     if (!wakeIsCurrent()) return;
@@ -574,7 +587,7 @@ export class ClusterController {
         // could actually sit at are sent; the SQL reads a missing key as 0.
         const eligible: Record<string, number> = {};
         for (const [tableId, n] of this.deps.eligibleCounts()) {
-          if (n > 0) eligible[tableId] = n;
+          if (n > 0 && !isSeatMoveDestinationRefused(tableId)) eligible[tableId] = n;
         }
 
         summary.rpcs++;

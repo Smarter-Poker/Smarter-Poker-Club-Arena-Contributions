@@ -195,6 +195,12 @@ import {
   tableMovesPlannedGeneration,
 } from '../cluster/seatBoundarySignals.js';
 import { noteCashSeatCommitted } from '../cluster/cashSeatCommittedSignal.js';
+import {
+  clearSeatMoveDestinationRefusal,
+  isSeatMoveDestinationRefused,
+  noteSeatMoveDestinationRefused,
+  setOperatorFloorParkedDestination,
+} from '../cluster/destinationRefusalCooldown.js';
 import { ChipContinuityTracker } from './ChipContinuity.js';
 import { SeatArrivalDisplay } from './SeatArrivalDisplay.js';
 import {
@@ -1197,6 +1203,12 @@ export abstract class ServerTableEngineBase {
     this.operatorFloorHoldRead = Boolean(data.hold);
     this.operatorCloseRequest = data.close ?? null;
     const paused = Boolean(this.operatorClosureOnlyId || data.hold || this.operatorCloseRequest);
+    const entryParked = Boolean(
+      this.operatorClosureOnlyId || this.operatorCloseRequest || data.hold?.mode === 'park'
+    );
+    if (!this.isTournamentTable()) {
+      setOperatorFloorParkedDestination(this.tableId, entryParked, this.tableInfo?.cluster_id);
+    }
     const wasPaused = this.operatorFloorPaused;
     this.operatorFloorPaused = paused;
     if (paused !== wasPaused && (paused || (!this.isNextHandPaused() && !this.handForHandPaused))) {
@@ -6210,37 +6222,51 @@ export abstract class ServerTableEngineBase {
     const mainMoves = pending.filter(
       (move) =>
         seatMoveIsDue(move, { announcedOnly: true, mustMoveOnly: true }) &&
+        !isSeatMoveDestinationRefused(move.to_table_id) &&
         this.seatedPlayers.some(
           (seat) =>
             seat.user_id === move.player_id && seat.occupancy_id === move.source_occupancy_id
         )
     );
+    const refusedMoveIds = new Set<string>();
     if (mainMoves.length > 0) {
       // The outer read/deal budget cannot cancel an issued transfer. Keep this
       // boundary until its actual result settles, including after a timeout.
       const release = await this.acquireSeatBoundary();
       try {
         if (!this.lifecycleCanMutate()) return false;
-        await this.executePendingSeatMoves({ announcedOnly: true, mustMoveOnly: true }, pending);
+        await this.executePendingSeatMoves(
+          { announcedOnly: true, mustMoveOnly: true },
+          pending,
+          undefined,
+          refusedMoveIds
+        );
         if (!this.lifecycleCanMutate()) return false;
       } finally {
         release();
       }
-      // A frozen or unresolved transfer must not be sent into another hand.
-      // The next normal boundary read resolves a terminal refusal as well.
+      // A frozen, held, or transiently unresolved transfer must not be sent
+      // into another hand. Terminally refused moves where the executor already
+      // cancelled the row and the player keeps their chair do not defer the
+      // next deal behind the 3-second sleep.
       if (
-        mainMoves.some((move) =>
-          this.seatedPlayers.some(
-            (seat) =>
-              seat.user_id === move.player_id && seat.occupancy_id === move.source_occupancy_id
-          )
+        mainMoves.some(
+          (move) =>
+            !refusedMoveIds.has(move.move_id) &&
+            this.seatedPlayers.some(
+              (seat) =>
+                seat.user_id === move.player_id && seat.occupancy_id === move.source_occupancy_id
+            )
         )
       )
         return false;
     }
+    const skipAnnounce = (m: PendingSeatMove) =>
+      refusedMoveIds.has(m.move_id) || this.isMustMoveDestinationCoolingDown(m);
     const fresh: string[] = [];
     for (const m of pending) {
       if (
+        skipAnnounce(m) ||
         !this.seatedPlayers.some(
           (p) => p.user_id === m.player_id && p.occupancy_id === m.source_occupancy_id
         )
@@ -6408,11 +6434,20 @@ export abstract class ServerTableEngineBase {
     }
   }
 
+  private isMustMoveDestinationCoolingDown(move: PendingSeatMove): boolean {
+    return (
+      move.swap_move_id == null &&
+      move.reason === 'must_move' &&
+      isSeatMoveDestinationRefused(move.to_table_id)
+    );
+  }
+
   protected async executePendingSeatMoves(
     opts: ExecuteSeatMovesOptions = { announcedOnly: false },
     /** Read at this boundary by the caller; `null` is a read that FAILED. */
     prefetched?: readonly PendingSeatMove[] | null,
-    diagnostic?: LeavePendingAttempt
+    diagnostic?: LeavePendingAttempt,
+    refusedMoveIds?: Set<string>
   ): Promise<string[]> {
     if (this.isTournamentTable() || !this.tableInfo?.cluster_id) return [];
     // 2026-11-18: a Horse's feeder-start move onto an EMPTY extra table waits
@@ -6434,11 +6469,19 @@ export abstract class ServerTableEngineBase {
     // cashed out by the next-hand sweep and is never moved to another table.
     // Hold reconciliation above still sees the complete list.
     const movable = pending.filter((m) => !this.heldDepartures?.has(m.source_occupancy_id));
+    // 2026-12-01: a must-move whose destination is operator-floor parked or
+    // inside a destination_refused cooldown stays pending without hammering
+    // fn_cash_seat_move_execute every hand.
+    const baseWaits = opts.waits;
+    const runOpts: ExecuteSeatMovesOptions = {
+      ...opts,
+      waits: (move) => Boolean(baseWaits?.(move)) || this.isMustMoveDestinationCoolingDown(move),
+    };
     // Stage the hand-boundary state BEFORE the transaction. The destination
     // may observe its committed seat before this RPC response returns, including
     // idle moves that never passed through a hand-start announcement.
     for (const m of movable) {
-      if (!seatMoveIsDue(m, opts)) continue;
+      if (!seatMoveIsDue(m, runOpts)) continue;
       this.depositPresenceForMove(m.player_id, m.to_table_id, m.move_id, m.source_occupancy_id);
     }
     let outcome: SeatMoveOutcome;
@@ -6447,7 +6490,7 @@ export abstract class ServerTableEngineBase {
       outcome = await executePendingSeatMoves(
         this.tableId,
         {
-          ...opts,
+          ...runOpts,
           shouldContinue: () => this.lifecycleCanMutate(),
         },
         movable,
@@ -6467,6 +6510,7 @@ export abstract class ServerTableEngineBase {
     // instead of dealing the roster it read under the rest. A swap partner
     // arrived HERE. See seatBoundarySignals.
     for (const landed of done) {
+      clearSeatMoveDestinationRefusal(landed.to_table_id);
       noteSeatArrival(landed.to_table_id);
       if (landed.partner) noteSeatArrival(this.tableId);
     }
@@ -6484,6 +6528,17 @@ export abstract class ServerTableEngineBase {
     // keep the chair they are in; this says so, once, for the one player it
     // is about. The row is already terminal, so it cannot repeat.
     for (const r of refused) {
+      refusedMoveIds?.add(r.move_id);
+      if (r.reason === 'destination_refused') {
+        const refusedMove = movable.find((m) => m.move_id === r.move_id);
+        if (refusedMove) {
+          noteSeatMoveDestinationRefused(
+            refusedMove.to_table_id,
+            this.tableInfo?.cluster_id,
+            r.reason
+          );
+        }
+      }
       this.announcedSeatMoves.delete(r.move_id);
       this.heldForSwap.delete(r.player_id);
       this.hub?.emitEvent(this.tableId, {
