@@ -22,6 +22,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -32,6 +33,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -2278,9 +2280,101 @@ describe('Wave H release-control hygiene & spectator hardening', () => {
     expect(changeStep!.run).toContain(`':(exclude)server/standby/**'`);
   });
 
+  /**
+   * 2026-12-03, receiver 47174687783-1: the 13:00 Chicago cycle was refused.
+   * #12620 added `install -d -m 0755 /etc/systemd/journald.conf.d` to
+   * install-engine-supervisor.sh. That script runs inside the frozen intake
+   * unit (ProtectSystem=full; ReadWritePaths below), the directory did not
+   * exist on the production host, and the sandbox refused the mkdir, so the
+   * control generation "failed permanently" before anything reached the engine.
+   * The Backup Engine certifies the engine image, never this installer inside
+   * this sandbox, and the two pins of that line only read its text.
+   */
+  it("the control-generation installer never needs a path the intake unit's own sandbox forbids", () => {
+    const installer = read('server/scripts/install-engine-supervisor.sh');
+    const intake = read('server/scripts/install-engine-intake.sh');
+    expect(intake).toContain('ProtectSystem=full');
+    const writable = /^ReadWritePaths=(.+)$/m.exec(intake)![1].split(/\s+/);
+    expect(writable).toEqual([
+      '/var/lib/club-arena',
+      '/var/lock',
+      '/usr/local/lib/club-arena',
+      '/etc/systemd/system',
+      '/run',
+    ]);
+    const under = (p: string) => writable.some((w) => p === w || p.startsWith(w + '/'));
+    // ProtectSystem=full leaves /var and /opt writable; /usr, /boot, /efi and /etc are read-only.
+    const readOnly = (p: string) => /^\/(usr|boot|efi|etc)(\/|$)/.test(p) && !under(p);
+    expect(readOnly('/etc/systemd/journald.conf.d')).toBe(true);
+    expect(readOnly('/etc/systemd/system/x.service.d')).toBe(false);
+    // Every directory the installer creates unconditionally by a literal path is writable in that sandbox.
+    const unconditional = [
+      ...installer.matchAll(/^(?:install -d(?: -m \d+)?|mkdir(?: -p)?) ((?:\/[^\s"$]+ ?)+)$/gm),
+    ].flatMap((m) => m[1].trim().split(/\s+/));
+    expect(unconditional).toContain('/var/lib/club-arena');
+    expect(unconditional.filter(readOnly)).toEqual([]);
+    expect(installer).not.toMatch(/^install -d -m 0755 \/etc\/systemd\/journald\.conf\.d$/m);
+    expect(installer).not.toContain('fsync_paths /etc/systemd/journald.conf.d /etc/systemd');
+
+    // The function itself, run for real against the three hosts it can meet.
+    const fn =
+      /^JOURNALD_CONF_DIR=.*\nensure_journald_conf_dir\(\) \{\n[\s\S]*?\n\}\nensure_journald_conf_dir$/m.exec(
+        installer
+      );
+    expect(fn, 'ensure_journald_conf_dir block').not.toBeNull();
+    const dir = mkdtempSync(join(tmpdir(), 'journald-conf-dir-'));
+    try {
+      const run = (target: string) =>
+        spawnSync(
+          'bash',
+          ['-c', `set -euo pipefail\nfsync_paths() { :; }\n${fn![0]}\necho INSTALLER_CONTINUED`],
+          {
+            encoding: 'utf8',
+            env: { ...process.env, ENGINE_JOURNALD_CONF_DIR: target },
+          }
+        );
+      // 1. The host has it (production since 2026-12-03 12:37): left alone, no chmod attempted.
+      const present = join(dir, 'present', 'journald.conf.d');
+      mkdirSync(present, { recursive: true });
+      chmodSync(present, 0o500);
+      chmodSync(join(dir, 'present'), 0o500);
+      const a = run(present);
+      chmodSync(join(dir, 'present'), 0o700);
+      chmodSync(present, 0o700);
+      expect(a.status, a.stderr).toBe(0);
+      expect(a.stdout).toContain('INSTALLER_CONTINUED');
+      expect(a.stderr).toBe('');
+      // 2. Absent and creatable: created.
+      const creatable = join(dir, 'creatable', 'journald.conf.d');
+      mkdirSync(join(dir, 'creatable'));
+      const b = run(creatable);
+      expect(b.status, b.stderr).toBe(0);
+      expect(existsSync(creatable)).toBe(true);
+      expect(b.stderr).toBe('');
+      // 3. Absent and not creatable (the production host at 12:34): reported, skipped, and the installer continues.
+      writeFileSync(join(dir, 'refused'), 'a file where the parent directory would be\n');
+      const refused = join(dir, 'refused', 'journald.conf.d');
+      const c = run(refused);
+      expect(c.status, c.stderr).toBe(0);
+      expect(c.stdout).toContain('INSTALLER_CONTINUED');
+      expect(c.stderr).toContain(`[install-engine-supervisor] WARN: ${refused} is absent`);
+      expect(existsSync(refused)).toBe(false);
+      // The line #12620 shipped stops the installer on that same host.
+      const old = spawnSync(
+        'bash',
+        ['-c', `set -euo pipefail\ninstall -d -m 0755 "${refused}"\necho INSTALLER_CONTINUED`],
+        { encoding: 'utf8' }
+      );
+      expect(old.status).not.toBe(0);
+      expect(old.stdout).not.toContain('INSTALLER_CONTINUED');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('Bug 1A: install-engine-supervisor.sh installs mutable hygiene-write-paths.conf drop-in and creates /etc/systemd/journald.conf.d without mutating the frozen v1 unit', () => {
     const installer = read('server/scripts/install-engine-supervisor.sh');
-    expect(installer).toContain('install -d -m 0755 /etc/systemd/journald.conf.d');
+    expect(installer).toContain('install -d -m 0755 "$JOURNALD_CONF_DIR" 2>/dev/null');
     expect(installer).toContain(
       'RELEASE_UNIT_V1_HYGIENE_DROPIN="$RELEASE_UNIT_V1_DROPIN_DIR/hygiene-write-paths.conf"'
     );

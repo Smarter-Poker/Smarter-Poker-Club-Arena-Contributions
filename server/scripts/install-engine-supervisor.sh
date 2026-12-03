@@ -605,8 +605,35 @@ NEXT_DROPIN=''
 # /etc/systemd/system/multi-user.target.wants, retain-engine-images.sh needs
 # this drop-in to retire completed per-run unit files/masks under
 # /etc/systemd/system and maintain the bounded journald retention drop-in.
-install -d -m 0755 /etc/systemd/journald.conf.d
-fsync_paths /etc/systemd/journald.conf.d /etc/systemd
+#
+# THE INSTALLER NEVER NEEDS A PATH ITS OWN SANDBOX FORBIDS (2026-12-03).
+# This script runs inside club-arena-engine-intake-v1@, whose frozen unit is
+# ProtectSystem=full with ReadWritePaths limited to /var/lib/club-arena,
+# /var/lock, /usr/local/lib/club-arena, /etc/systemd/system and /run
+# (install-engine-intake.sh), so /etc/systemd is read-only here. #12620 created
+# this directory unconditionally; it did not exist on the production host, the
+# sandbox refused the mkdir ("install: cannot change permissions of
+# '/etc/systemd/journald.conf.d': No such file or directory"), the control
+# generation "failed permanently" and the 13:00 Chicago cycle of 2026-12-03
+# was refused before anything reached the engine (receiver 47174687783-1).
+# The directory is a convenience for retain-engine-images.sh, which already
+# skips its journald drop-in with a warning when it cannot write there. So: a
+# directory that exists is left alone (no chmod on a read-only mount), one that
+# can be created is created, and one that cannot is reported and skipped.
+JOURNALD_CONF_DIR="${ENGINE_JOURNALD_CONF_DIR:-/etc/systemd/journald.conf.d}"
+ensure_journald_conf_dir() {
+  if [ -d "$JOURNALD_CONF_DIR" ] && [ ! -L "$JOURNALD_CONF_DIR" ]; then
+    return 0
+  fi
+  if install -d -m 0755 "$JOURNALD_CONF_DIR" 2>/dev/null \
+    && [ -d "$JOURNALD_CONF_DIR" ] && [ ! -L "$JOURNALD_CONF_DIR" ]; then
+    fsync_paths "$JOURNALD_CONF_DIR" "$(dirname "$JOURNALD_CONF_DIR")" || true
+    return 0
+  fi
+  echo "[install-engine-supervisor] WARN: $JOURNALD_CONF_DIR is absent and this unit's sandbox cannot create it; the control generation installs without it and retain-engine-images.sh skips the journald retention drop-in until the host has the directory" >&2
+  return 0
+}
+ensure_journald_conf_dir
 RELEASE_UNIT_V1_HYGIENE_DROPIN="$RELEASE_UNIT_V1_DROPIN_DIR/hygiene-write-paths.conf"
 NEXT_HYGIENE_DROPIN="$RELEASE_UNIT_V1_DROPIN_DIR/.hygiene-write-paths.conf.next.$$"
 cat > "$NEXT_HYGIENE_DROPIN" <<'DROPIN'

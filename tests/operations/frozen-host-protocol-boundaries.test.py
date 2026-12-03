@@ -68,7 +68,10 @@ class FrozenHostProtocolBoundaries(unittest.TestCase):
         self.assertRegex(supervisor, re.compile(r'RELEASE_UNIT_V1_DROPIN="\$RELEASE_UNIT_V1_DROPIN_DIR/bounded-restarts\.conf"'))
         self.assertRegex(supervisor, re.compile(r'RELEASE_UNIT_V1_HYGIENE_DROPIN="\$RELEASE_UNIT_V1_DROPIN_DIR/hygiene-write-paths\.conf"'))
         self.assertIn('ReadWritePaths=/etc/systemd/system -/etc/systemd/journald.conf.d', supervisor)
-        self.assertIn('install -d -m 0755 /etc/systemd/journald.conf.d', supervisor)
+        # 2026-12-03: the journald directory is outside the intake sandbox's write
+        # paths, so it is never created unconditionally (receiver 47174687783-1).
+        self.assertIn('install -d -m 0755 "$JOURNALD_CONF_DIR" 2>/dev/null', supervisor)
+        self.assertNotRegex(supervisor, re.compile(r'^install -d -m 0755 /etc/systemd/journald\.conf\.d$', re.M))
 
 
 if __name__ == '__main__':
