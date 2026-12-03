@@ -63,6 +63,7 @@ function harness(sequence, { rootB = false, onSleep, onRpc, retainSequence } = {
     'dealtStacksFromAtomicCommit',
     'tournamentStackProofIsExact',
     'isLedgerInvariantRefusal',
+    'isDeterministicHandCommitSqlError',
   ].map((n) =>
     ha.statements
       .find((x) => ts.isFunctionDeclaration(x) && x.name?.text === n)

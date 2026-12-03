@@ -141,6 +141,33 @@ export function isLedgerInvariantRefusal(
 }
 
 /**
+ * Deterministic SQL semantic refusals from the hand settlement or post-commit
+ * door (e.g. P0001 RAISE EXCEPTION / promo_integrity_*, 23505 unique_violation,
+ * 23514 check_violation, 23502/23503/22023/22P02). Retrying the exact same
+ * request 13 times over 41+ seconds cannot succeed and previously hid the
+ * refusal behind `authoritative_hand_unreachable` without `hand_request_identity_v1`.
+ * Self-contained so OriginalPayloadRetry.runtime.mjs can evaluate it directly.
+ */
+export function isDeterministicHandCommitSqlError(
+  error: { code?: unknown; message?: unknown } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = String(error.code ?? '').trim();
+  if (
+    code === 'P0001' ||
+    code === '23505' ||
+    code === '23514' ||
+    code === '23502' ||
+    code === '23503' ||
+    code === '22023' ||
+    code === '22P02'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * THE DOOR'S DURABLE "NOT COMPLETED" ANSWERS ARE STANDING TOO (2026-11-21).
  *
  * fn_ca_resume_hand_submission answers found=true, completed=false with a
@@ -1487,8 +1514,14 @@ async function insertHandHistoryRow(
           p_request: payload,
         });
         if (retained.error) {
-          if (retained.error.code === '22023' || retained.error.code === '55000') {
-            throw new Error('atomic hand commit refused (submission_retention_refused)');
+          if (
+            retained.error.code === '22023' ||
+            retained.error.code === '55000' ||
+            isDeterministicHandCommitSqlError(retained.error)
+          ) {
+            throw new Error(
+              `atomic hand commit refused (submission_retention_refused:${String(retained.error.code ?? 'unknown')}): ${String(retained.error.message ?? '')}`
+            );
           }
           throw new Error('original hand submission acknowledgement unavailable');
         }
@@ -1518,6 +1551,15 @@ async function insertHandHistoryRow(
         // replay is refused identically, so it is a semantic refusal, not a
         // lost response.
         throw new Error(`atomic hand commit refused (ledger_invariant): ${String(error!.message)}`);
+      }
+      if (isDeterministicHandCommitSqlError(error)) {
+        // Deterministic SQL semantic refusal (P0001 / 23505 / 23514 / etc.):
+        // fail fast on attempt 0 so the engine escalates immediately as
+        // authoritative_hand_semantic_refusal with hand_request_identity_v1
+        // instead of retrying 13 times over 41+ seconds.
+        throw new Error(
+          `atomic hand commit refused (sql_semantic_refusal:${String(error!.code ?? 'unknown')}): ${String(error!.message ?? '')}`
+        );
       }
       const result = (data ?? {}) as AtomicCommitResult;
       if (!error && result.success === true && result.atomic_hand_commit === true) {

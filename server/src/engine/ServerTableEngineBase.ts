@@ -19,6 +19,7 @@ import { AllocatorIssuerMeasurement } from '../services/AllocatorIssuerMeasureme
 import { FinancialPublicationBoundary } from '../services/FinancialPublicationBoundary.js';
 import { F06HandPermit } from '../services/F06HandPermit.js';
 import type { F06MovementAdmission } from '../tournament/f06MovementAdmission.js';
+import { SETTLEMENT_BLOCKED_MS } from '../observability/SettlementHealth.js';
 /**
  * ServerTableEngine, layer 1/8 — fields, construction, lifecycle, seat/rake helpers, crash recovery.
  *
@@ -3644,6 +3645,7 @@ export abstract class ServerTableEngineBase {
   // rather than by the next hand. See trackSettlementInFlight().
   protected settlementInFlight: Set<Promise<void>> = new Set();
   private settlementStartedAtMs: number | null = null;
+  private settlementBlockedNoticeTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * The one dealing-loop generation owned by this engine instance.
@@ -8688,21 +8690,52 @@ export abstract class ServerTableEngineBase {
     // very writer teardown must wait for.
     const settlements =
       this.settlementInFlight ?? (this.settlementInFlight = new Set<Promise<void>>());
+    const clearBlockedNoticeTimer = (): void => {
+      if (this.settlementBlockedNoticeTimer) {
+        clearTimeout(this.settlementBlockedNoticeTimer);
+        this.settlementBlockedNoticeTimer = null;
+      }
+    };
     if (!p) {
       settlements.clear();
       this.settlementStartedAtMs = null;
+      clearBlockedNoticeTimer();
       this.notifyParkedPauseReadyIfDrained();
       return;
     }
     // Extending a hand's barrier must retain its original age. Retry
     // heartbeats prove the process runs, not that this settlement completed.
-    if (settlements.size === 0) this.settlementStartedAtMs = Date.now();
+    if (settlements.size === 0) {
+      this.settlementStartedAtMs = Date.now();
+      clearBlockedNoticeTimer();
+      const handNo = this.handCount;
+      const timer = this.tableTimeout(
+        'settlement_blocked_notice',
+        () => {
+          this.settlementBlockedNoticeTimer = null;
+          if (!this.hasSettlementInFlight()) return;
+          this.hub?.emitEvent(this.tableId, {
+            type: 'settlement_status',
+            table_id: this.tableId,
+            hand_number: handNo,
+            reason: 'settlement_delayed',
+            timestamp: Date.now(),
+          });
+        },
+        SETTLEMENT_BLOCKED_MS
+      );
+      timer.unref?.();
+      this.settlementBlockedNoticeTimer = timer;
+    }
     settlements.add(p);
     const tracked = p;
     const clear = (failed: boolean): void => {
       settlements.delete(tracked);
       if (failed) this.terminalBoundaryPersistenceFailed = true;
-      if (settlements.size === 0) this.settlementStartedAtMs = null;
+      if (settlements.size === 0) {
+        this.settlementStartedAtMs = null;
+        clearBlockedNoticeTimer();
+      }
       if (this.postHandTasksPromise === tracked) this.postHandTasksPromise = null;
       this.notifyParkedPauseReadyIfDrained();
     };

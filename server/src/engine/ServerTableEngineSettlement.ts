@@ -56,6 +56,7 @@ import {
 } from '../config/RakeConfig.js';
 import type { BBJDetectionResult } from '../config/RakeConfig.js';
 import { maybeArmed } from '../services/supabase/bbjDrillRegistry.js';
+import { isDeterministicHandCommitSqlError } from '../services/supabase/handHistory.js';
 import {
   loadTable,
   persistTimeBanks,
@@ -3058,6 +3059,13 @@ export abstract class ServerTableEngineSettlement extends ServerTableEngineDeali
           );
 
           this.setLoopPhase(semantic ? 'settlement_fault_semantic' : 'settlement_fault_transport');
+          this.hub?.emitEvent(this.tableId, {
+            type: 'settlement_status',
+            table_id: this.tableId,
+            hand_number: snap.handNumber,
+            reason: semantic ? 'settlement_refused' : 'settlement_delayed',
+            timestamp: Date.now(),
+          });
           // logHandHistory already performs the bounded identical-response-loss
           // replay. Exhausting it (or receiving a deterministic refusal) makes
           // this generation terminal; resolving normally here would let the
@@ -3451,6 +3459,18 @@ export abstract class ServerTableEngineSettlement extends ServerTableEngineDeali
               handId: v_handHistoryId,
               attempt,
             });
+          }
+          // Deterministic SQL semantic refusals (P0001 / 23505 / 23514 /
+          // promo_integrity_*) cannot clear by retrying the same obligation
+          // envelope; exit the drain loop so the existing give-up alert below
+          // escalates immediately instead of spinning forever behind markProgress.
+          if (
+            isDeterministicHandCommitSqlError(
+              err as { code?: unknown; message?: unknown } | null | undefined
+            ) ||
+            (err instanceof Error && /sql_semantic_refusal|promo_integrity_/.test(err.message))
+          ) {
+            break;
           }
           /* THE ALERT BELONGS TO THE GIVE-UP, NOT TO ATTEMPT 1 (2026-09-09).
              A critical financial alert used to be filed here, on the FIRST
