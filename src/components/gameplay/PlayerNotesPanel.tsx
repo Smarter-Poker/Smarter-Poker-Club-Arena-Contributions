@@ -25,7 +25,7 @@ import {
   PLAYER_NAME_COLUMNS,
   type NameableProfile,
 } from '../../utils/playerDisplayName';
-import { formatNoteDate, formatNotedLine } from '../../utils/playerNoteDates';
+import { formatLastPlayed, formatNoteDate, formatNotedLine } from '../../utils/playerNoteDates';
 
 interface PlayerNote {
   id: string;
@@ -36,9 +36,17 @@ interface PlayerNote {
   tags: string[];
   color: string;
   lastUpdated: string;
+  /** When the viewer last held a seat at a table with this player; null until then. */
+  lastSeen: string | null;
 }
 
-type LibrarySort = 'updated' | 'name';
+type LibrarySort = 'updated' | 'name' | 'played';
+
+/** Newest first; a date that is missing or unreadable sorts as the oldest. */
+const timeOf = (iso: string | null | undefined): number => {
+  const time = iso ? new Date(iso).getTime() : NaN;
+  return Number.isNaN(time) ? -Infinity : time;
+};
 
 interface PlayerNotesPanelProps {
   targetUserId?: string;
@@ -173,7 +181,7 @@ export default function PlayerNotesPanel({
     const loadAllNotes = async () => {
       const { data, error } = await supabase
         .from('player_notes')
-        .select('id, target_user_id, notes, tags, color_label, updated_at')
+        .select('id, target_user_id, notes, tags, color_label, updated_at, last_seen_at')
         .eq('user_id', requestedUserId)
         .order('updated_at', { ascending: false });
 
@@ -209,6 +217,7 @@ export default function PlayerNotesPanel({
           tags: note.tags || [],
           color: LABEL_TO_HEX[note.color_label as string] || LABEL_TO_HEX.none,
           lastUpdated: note.updated_at,
+          lastSeen: note.last_seen_at ?? null,
         }));
         if (isCurrent()) setNotes(mapped);
       }
@@ -360,13 +369,24 @@ export default function PlayerNotesPanel({
       n.tags.some((t) => t.toLowerCase().includes(searchQuery.toLowerCase()))
   );
   /* The read arrives newest first ("Recently Updated"). "Name (A To Z)" sorts
-     a copy by the opponent's current table name, newest first among equals. */
+     a copy by the opponent's current table name, newest first among equals.
+     "Recently Played Against" sorts a copy by when the viewer last sat with
+     the player, never-played last, most recently updated first among equals.
+     A stored choice this build does not know reads as "Recently Updated". */
+  const activeSort: LibrarySort =
+    librarySort === 'name' || librarySort === 'played' ? librarySort : 'updated';
   const filteredNotes =
-    librarySort === 'name'
+    activeSort === 'name'
       ? [...matchingNotes].sort((a, b) =>
           a.targetName.localeCompare(b.targetName, undefined, { sensitivity: 'base' })
         )
-      : matchingNotes;
+      : activeSort === 'played'
+        ? [...matchingNotes].sort(
+            (a, b) =>
+              timeOf(b.lastSeen) - timeOf(a.lastSeen) ||
+              timeOf(b.lastUpdated) - timeOf(a.lastUpdated)
+          )
+        : matchingNotes;
   const notedLine = formatNotedLine(visibleNoteDates?.created, visibleNoteDates?.updated);
 
   // Single note editor mode
@@ -521,9 +541,9 @@ export default function PlayerNotesPanel({
         <button
           type="button"
           className={`${styles.word} ${styles.sortBtn} ${
-            librarySort === 'name' ? 'sc-ink--muted' : `${styles.selected} sc-ink--white`
+            activeSort === 'updated' ? `${styles.selected} sc-ink--white` : 'sc-ink--muted'
           }`}
-          aria-pressed={librarySort !== 'name'}
+          aria-pressed={activeSort === 'updated'}
           onClick={() => setLibrarySort('updated')}
         >
           Recently Updated
@@ -531,12 +551,22 @@ export default function PlayerNotesPanel({
         <button
           type="button"
           className={`${styles.word} ${styles.sortBtn} ${
-            librarySort === 'name' ? `${styles.selected} sc-ink--white` : 'sc-ink--muted'
+            activeSort === 'name' ? `${styles.selected} sc-ink--white` : 'sc-ink--muted'
           }`}
-          aria-pressed={librarySort === 'name'}
+          aria-pressed={activeSort === 'name'}
           onClick={() => setLibrarySort('name')}
         >
           Name (A To Z)
+        </button>
+        <button
+          type="button"
+          className={`${styles.word} ${styles.sortBtn} ${
+            activeSort === 'played' ? `${styles.selected} sc-ink--white` : 'sc-ink--muted'
+          }`}
+          aria-pressed={activeSort === 'played'}
+          onClick={() => setLibrarySort('played')}
+        >
+          Recently Played Against
         </button>
       </div>
 
@@ -574,6 +604,11 @@ export default function PlayerNotesPanel({
                   {formatDate(note.lastUpdated)}
                 </span>
               </div>
+              {note.lastSeen && formatLastPlayed(note.lastSeen) && (
+                <p className={`${styles.quiet} sc-ink--muted`} data-testid="note-last-played">
+                  {formatLastPlayed(note.lastSeen)}
+                </p>
+              )}
               <p className={`${styles.noteText} sc-copy`}>{note.note}</p>
               <div className={styles.noteFoot}>
                 {note.tags.length > 0 && (

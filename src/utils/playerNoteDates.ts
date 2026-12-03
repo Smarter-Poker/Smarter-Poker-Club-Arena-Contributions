@@ -1,6 +1,6 @@
 /**
  * Dates printed on a player note (2026-12-02): the Notes Library's row date
- * and the editor's quiet "Noted" line.
+ * and the editor's quiet "Noted" line, and the row's "Last Played" line.
  */
 
 /** "Nov 27", with the year only when it is not the current one. */
@@ -37,4 +37,17 @@ export function formatNotedLine(
     return `Noted ${noted}, Updated ${formatNoteDate(updatedAt as string, now)}`;
   }
   return `Noted ${noted}`;
+}
+
+/**
+ * "Last Played Dec 2": when the note's owner last held a seat at a table with
+ * the noted player (player_notes.last_seen_at). Empty until that has happened.
+ */
+export function formatLastPlayed(
+  lastSeenAt: string | null | undefined,
+  now: Date = new Date()
+): string {
+  if (!lastSeenAt) return '';
+  const seen = formatNoteDate(lastSeenAt, now);
+  return seen ? `Last Played ${seen}` : '';
 }

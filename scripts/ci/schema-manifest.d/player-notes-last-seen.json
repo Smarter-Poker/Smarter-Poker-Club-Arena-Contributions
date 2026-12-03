@@ -1,0 +1,4 @@
+{
+  "_owner": "claude/notes2-g-lastseen: player_notes.last_seen_at, migration 20261203033836, installed and read back on production 2026-12-02 22:14 Chicago",
+  "columns": { "player_notes": ["last_seen_at"] }
+}

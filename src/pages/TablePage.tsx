@@ -373,6 +373,7 @@ import {
 } from '../lib/preActionPanelGate';
 import { seatTapTarget } from '../lib/heroSeatTap';
 import { usePlayerNoteMarkers } from '../hooks/usePlayerNoteMarkers';
+import { useStampNotedPlayersSeen } from '../hooks/useStampNotedPlayersSeen';
 import { MAX_SUPPORTED_SEATS } from '../lib/heroSeatReconcile';
 import { useEngineHeroSeatInvariant } from '../hooks/useEngineHeroSeatInvariant';
 import {
@@ -5275,6 +5276,7 @@ function LiveTablePage({
      who is sitting there, so at an anonymous table no seat reads a note at
      all. The hero hub's library door (no seat target) is unaffected. */
   const notedPlayerIds = tableIsAnonymous ? NO_NOTED_PLAYERS : ownNotedPlayerIds;
+  useStampNotedPlayersSeen(userId, tableState.heroSeat > 0, tableState.players, notedPlayerIds);
   const [selectedPlayerForNotes, setSelectedPlayerForNotes] = useState<{
     id: string;
     name: string;

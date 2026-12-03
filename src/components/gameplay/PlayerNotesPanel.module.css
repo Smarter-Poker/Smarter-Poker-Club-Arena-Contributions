@@ -79,7 +79,9 @@
   overflow-wrap: anywhere;
 }
 
-/* The library's sort: two lit words, the chosen one lit white. */
+/* The library's sort: three lit words, the chosen one lit white. Each word
+   stays whole on one line; on a phone the row wraps to a second line rather
+   than shortening or clipping a word. */
 .sortRow {
   display: flex;
   flex-wrap: wrap;
