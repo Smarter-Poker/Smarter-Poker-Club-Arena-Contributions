@@ -6,13 +6,12 @@
     "fn_ca_bankroll_challenge_end",
     "fn_ca_bankroll_challenge_on_diamonds",
     "fn_ca_bankroll_challenge_on_ledger",
+    "fn_ca_bankroll_challenge_pay_bonus",
     "fn_ca_kingfish_signup_bonus",
     "fn_ca_kingfish_signup_bonus_on_event",
     "fn_ca_promo_play_through_on_ledger",
     "fn_ca_signup_bonus",
     "fn_ca_signup_bonus_on_member"
   ],
-  "tables": [
-    "ca_bankroll_challenge_entries"
-  ]
+  "tables": ["ca_bankroll_challenge_entries"]
 }

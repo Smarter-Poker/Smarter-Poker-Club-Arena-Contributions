@@ -228,17 +228,38 @@ describe('the 25 to 1K bankroll challenge', () => {
     );
   });
 
-  it('pays exactly 2,500 once from the union promo wallet, marked complete before paying', () => {
+  it('pays exactly 2,500 once off the chip_ledger hand path, marked complete before paying', () => {
     expect(sql).toContain('bonus_amount numeric NOT NULL DEFAULT 2500');
     expect(sql).toContain('target_amount numeric NOT NULL DEFAULT 1000');
-    const complete = ledger.indexOf("SET status = 'completed'");
-    const pay = ledger.indexOf(
-      "public.fn_promo_disburse(\n                'union', v_union, 'player', v_user, v_entry.bonus_amount,"
-    );
-    expect(complete).toBeGreaterThan(-1);
-    expect(pay).toBeGreaterThan(complete);
-    expect(ledger).toContain("md5('bankroll-challenge-bonus:' || v_user::text)::uuid");
+    // The chip_ledger trigger sits on promo_apply_playthrough's hand-path closure;
+    // it must ONLY mark the single-row entry completed and NEVER call fn_promo_disburse
+    // (which takes blocking FOR UPDATE locks on shared clubs/union_wallets rows).
+    expect(ledger).toContain("SET status = 'completed'");
+    expect(ledger).not.toMatch(/fn_promo_disburse/);
     expect(ledger).not.toMatch(/UPDATE\s+(public\.)?(union_wallets|club_members)\b/i);
+
+    const payBonus = body('fn_ca_bankroll_challenge_pay_bonus');
+    expect(payBonus).toContain('IF NOT public.fn_caller_is_engine() THEN');
+    expect(payBonus).toContain("AND status = 'completed'");
+    expect(payBonus).toContain('AND bonus_transaction_id IS NULL');
+    expect(payBonus).toContain(
+      "public.fn_promo_disburse(\n        'union', v_union, 'player', p_user_id, v_entry.bonus_amount,"
+    );
+    expect(payBonus).toContain("md5('bankroll-challenge-bonus:' || p_user_id::text)::uuid");
+    expect(payBonus).not.toMatch(/UPDATE\s+(public\.)?(union_wallets|club_members)\b/i);
+    expect(sql).toContain(
+      'REVOKE ALL ON FUNCTION public.fn_ca_bankroll_challenge_pay_bonus(uuid) FROM PUBLIC, anon, authenticated;'
+    );
+    expect(sql).toContain(
+      'GRANT EXECUTE ON FUNCTION public.fn_ca_bankroll_challenge_pay_bonus(uuid) TO service_role;'
+    );
+    expect(sql).toContain("'fn_ca_bankroll_challenge_pay_bonus',");
+
+    const status = body('fn_bankroll_challenge_my_status');
+    expect(status).toContain(
+      "IF v_entry.status = 'completed' AND v_entry.bonus_transaction_id IS NULL THEN"
+    );
+    expect(status).toContain('PERFORM public.fn_ca_bankroll_challenge_pay_bonus(v_uid);');
   });
 
   it('can never fail the wallet or diamond write it watches', () => {
