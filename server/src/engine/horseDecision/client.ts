@@ -607,6 +607,15 @@ function errorMessage(error: unknown): string {
  * .receive), so a full window can never starve its timers, its CANCEL handling
  * or its governor's sampler.
  */
+/**
+ * Bounded per-shard witness retention on live engine workers (incident 5dce66d5).
+ * 8 shards × 1,024 = 8,192 live/recent decision receipts fleet-wide with a 5-minute
+ * TTL (>5× longest hand), preserving in-flight hand binding and duplicate/conflict
+ * detection without pinning 65,536 deep frozen witness graphs in V8 Old Space.
+ */
+export const LIVE_COMMITTED_DECISION_MAX_ENTRIES = 1024;
+export const LIVE_COMMITTED_DECISION_TTL_MS = 300_000;
+
 let journalRelaySources = 0;
 export class LiveHorseDecisionWorkerClient {
   private readonly journalConfigured = horseDecisionJournalConfigured();
@@ -616,7 +625,10 @@ export class LiveHorseDecisionWorkerClient {
   private readonly journalRelaySource = `shard-${++journalRelaySources}`;
   private retirementCaptureCount = 0;
   private retirementCaptureBytes = 0;
-  private readonly committedDecisions = new HorseCommittedDecisionTracker();
+  private readonly committedDecisions = new HorseCommittedDecisionTracker({
+    maxEntries: LIVE_COMMITTED_DECISION_MAX_ENTRIES,
+    ttlMs: LIVE_COMMITTED_DECISION_TTL_MS,
+  });
   private static readonly DEFAULT_READY_TIMEOUT_MS = 90_000;
   private static readonly DEFAULT_JOB_TIMEOUT_MS = 8_000;
   /**

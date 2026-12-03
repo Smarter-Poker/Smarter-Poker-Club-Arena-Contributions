@@ -65,11 +65,28 @@ describe('the long-pause threshold', () => {
 });
 
 describe('the monitor', () => {
-  it('ignores ordinary pauses entirely', () => {
-    const h = harness();
-    for (const ms of [0.4, 3, 40, 250, 499]) expect(h.monitor.observe(major(ms))).toBe(false);
-    expect(h.counted).toEqual([]);
-    expect(h.reports).toEqual([]);
+  it('ignores ordinary pauses for long-pause reports while still surfacing them to onAny (5dce66d5)', () => {
+    const anyObserved: Array<[string, number]> = [];
+    const counted: Array<[string, number]> = [];
+    const reports: GcPauseReport[] = [];
+    const monitor = new GcPauseMonitor({
+      onAny: (kind, ms) => anyObserved.push([kind, ms]),
+      count: (kind, ms) => counted.push([kind, ms]),
+      report: (r) => reports.push(r),
+    });
+    for (const ms of [0.4, 3, 40, 250, 486, 499]) {
+      expect(monitor.observe(major(ms))).toBe(false);
+    }
+    expect(counted).toEqual([]);
+    expect(reports).toEqual([]);
+    expect(anyObserved).toEqual([
+      ['major', 0.4],
+      ['major', 3],
+      ['major', 40],
+      ['major', 250],
+      ['major', 486],
+      ['major', 499],
+    ]);
   });
 
   it('reports the first long pause at once and names its collector', () => {
@@ -139,6 +156,17 @@ describe('the exposed series', () => {
       ['incremental', 'major', 'minor', 'unknown', 'weakcb'].sort()
     );
     expect(snap.gauges.some((g) => g.name === 'poker_engine_gc_pause_longest_ms')).toBe(true);
+    const observed = snap.counters.filter((c) => c.name === 'poker_engine_gc_pause_observed_total');
+    const duration = snap.counters.filter(
+      (c) => c.name === 'poker_engine_gc_pause_duration_ms_total'
+    );
+    expect(observed.map((c) => c.labels.kind).sort()).toEqual(
+      ['incremental', 'major', 'minor', 'unknown', 'weakcb'].sort()
+    );
+    expect(duration.map((c) => c.labels.kind).sort()).toEqual(
+      ['incremental', 'major', 'minor', 'unknown', 'weakcb'].sort()
+    );
+    expect(snap.gauges.some((g) => g.name === 'poker_engine_gc_pause_max_observed_ms')).toBe(true);
   });
 
   it('startGcPauseMonitor wires a real perf_hooks observer without throwing', async () => {

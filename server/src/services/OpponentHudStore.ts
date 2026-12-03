@@ -248,7 +248,12 @@ export class OpponentHudStore {
   private readonly cache = new Map<string, Entry>();
   /** first time each player was asked for (event time), cleared when ready: the 15-second clock */
   private readonly asked = new Map<string, { at: number; event: HudEvent }>();
-  private readonly ring: HudHandRecord[] = [];
+  private ring: HudHandRecord[] = [];
+  private ringHead = 0;
+  /** Per-(family|user) index over live `ring` entries so load()/reloadMerge() visit only
+   *  the player's own recent hands instead of scanning all 20,000 ring hands per user
+   *  synchronously on the main event loop (incident 5dce66d5). */
+  private readonly ringByPlayer = new Map<string, HudHandRecord[]>();
   private readonly priors: Record<HudFamily, HudPopulation> = {
     plo4: { family: {}, stakes: {} },
     plo5: { family: {}, stakes: {} },
@@ -430,7 +435,7 @@ export class OpponentHudStore {
       if (!this.armedState) {
         this.cache.clear();
         this.asked.clear();
-        this.ring.length = 0;
+        this.clearRing();
         this.packetCache.clear();
         this.loadAttempts.clear();
         this.syncHold = null;
@@ -648,8 +653,8 @@ export class OpponentHudStore {
         const got = byUser.get(u);
         const profile = got?.profile ?? emptyHudProfile(u, family);
         let ringFrom: number | null = null;
-        for (const h of this.ring)
-          if (h.family === family && applyHudHand(profile, h) === null)
+        for (const h of this.ringForPlayer(family, u))
+          if (applyHudHand(profile, h) === null)
             ringFrom = ringFrom === null ? h.at : Math.min(ringFrom, h.at);
         // asked for before the oldest hand the ring still holds: the hands he played meanwhile are read back from
         // hand_history (each still once)
@@ -887,12 +892,8 @@ export class OpponentHudStore {
     try {
       const rec = handRecordFromRow(row);
       if (typeof rec === 'string') return 0;
-      this.ring.push(rec);
       const cutoff = rec.at - HUD_RING_MS;
-      while (this.ring.length && (this.ring.length > HUD_RING_MAX || this.ring[0].at < cutoff)) {
-        const dropped = this.ring.shift()!;
-        if (dropped.at > this.ringDroppedAt) this.ringDroppedAt = dropped.at;
-      }
+      this.pushRing(rec, cutoff);
       const deltas = extractHandDeltas(rec);
       let updated = 0;
       for (const d of deltas) {
@@ -958,8 +959,8 @@ export class OpponentHudStore {
         }
         if (got.rev === e.rev) continue; // nobody else wrote it
         let ringFrom: number | null = null;
-        for (const h of this.ring)
-          if (h.family === family && applyHudHand(got.profile, h) === null)
+        for (const h of this.ringForPlayer(family, u))
+          if (applyHudHand(got.profile, h) === null)
             ringFrom = ringFrom === null ? h.at : Math.min(ringFrom, h.at);
         if (e.dirtyFrom !== null && e.dirtyFrom <= this.ringDroppedAt)
           gapFrom = gapFrom === null ? e.dirtyFrom : Math.min(gapFrom, e.dirtyFrom);
@@ -1261,8 +1262,7 @@ export class OpponentHudStore {
           const rec = handRecordFromRow(r);
           if (typeof rec === 'string') continue;
           // kept for the profiles loaded later (a player not prewarmed is caught up when he is warmed)
-          this.ring.push(rec);
-          if (this.ring.length > HUD_RING_MAX) this.ring.shift();
+          this.pushRing(rec);
           const deltas = extractHandDeltas(rec);
           for (const d of deltas) {
             const e = this.cache.get(key(rec.family, d.user));
@@ -1596,6 +1596,62 @@ export class OpponentHudStore {
     return out;
   }
 
+  private ringLength(): number {
+    return this.ring.length - this.ringHead;
+  }
+
+  private clearRing(): void {
+    this.ring = [];
+    this.ringHead = 0;
+    this.ringByPlayer.clear();
+  }
+
+  private ringForPlayer(family: HudFamily, userId: string): readonly HudHandRecord[] {
+    return this.ringByPlayer.get(key(family, userId)) ?? [];
+  }
+
+  private pushRing(rec: HudHandRecord, cutoff?: number): void {
+    this.ring.push(rec);
+    const seen = new Set<string>();
+    for (const s of rec.seats) {
+      if (seen.has(s.userId)) continue;
+      seen.add(s.userId);
+      const pk = key(rec.family, s.userId);
+      const bucket = this.ringByPlayer.get(pk);
+      if (bucket) bucket.push(rec);
+      else this.ringByPlayer.set(pk, [rec]);
+    }
+    while (
+      this.ringHead < this.ring.length &&
+      (this.ring.length - this.ringHead > HUD_RING_MAX ||
+        (cutoff !== undefined && this.ring[this.ringHead].at < cutoff))
+    ) {
+      const dropped = this.ring[this.ringHead++];
+      if (cutoff !== undefined && dropped.at > this.ringDroppedAt) {
+        this.ringDroppedAt = dropped.at;
+      }
+      const droppedSeen = new Set<string>();
+      for (const s of dropped.seats) {
+        if (droppedSeen.has(s.userId)) continue;
+        droppedSeen.add(s.userId);
+        const pk = key(dropped.family, s.userId);
+        const bucket = this.ringByPlayer.get(pk);
+        if (!bucket) continue;
+        if (bucket[0] === dropped) {
+          bucket.shift();
+        } else {
+          const idx = bucket.indexOf(dropped);
+          if (idx >= 0) bucket.splice(idx, 1);
+        }
+        if (bucket.length === 0) this.ringByPlayer.delete(pk);
+      }
+    }
+    if (this.ringHead >= 1024 && this.ringHead * 2 >= this.ring.length) {
+      this.ring = this.ring.slice(this.ringHead);
+      this.ringHead = 0;
+    }
+  }
+
   /** Operator / metrics snapshot. */
   stats(): { ready: number; loading: number; failed: number; dirty: number; ring: number } {
     let ready = 0,
@@ -1609,7 +1665,7 @@ export class OpponentHudStore {
       } else if (e.state === 'loading') loading += 1;
       else failed += 1;
     }
-    return { ready, loading, failed, dirty, ring: this.ring.length };
+    return { ready, loading, failed, dirty, ring: this.ringLength() };
   }
 }
 

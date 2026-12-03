@@ -1492,4 +1492,48 @@ describe('OpponentHudStore: the nightly verification waits for the catch-up of t
     expect(alerts).toEqual([]);
     store.stop();
   });
+
+  it('indexes ring hands per player for O(player hands) load/reloadMerge replay and evicts ringByPlayer buckets cleanly (5dce66d5)', async () => {
+    const t0 = Date.parse('2027-01-14T12:00:00Z');
+    const deps = fakeDeps(new Map());
+    deps.tick(t0 - deps.now());
+    const store = new OpponentHudStore(deps);
+    store.setArmed(true);
+    await flush();
+
+    // Populate the ring with 200 hands for unrelated players (10..29) plus 3 hands for U(1)/U(2).
+    for (let i = 0; i < 200; i++) {
+      const a = 10 + (i % 10);
+      const b = 20 + (i % 10);
+      store.onAcceptedHand(row(80_000 + i, a, b, t0 + i * 1_000));
+    }
+    store.onAcceptedHand(row(81_001, 1, 2, t0 + 201_000));
+    store.onAcceptedHand(row(81_002, 1, 2, t0 + 202_000));
+    store.onAcceptedHand(row(81_003, 1, 2, t0 + 203_000));
+    expect(store.stats().ring).toBe(203);
+
+    // Loading U(1) replays only U(1)'s 3 indexed ring hands in order.
+    store.warm([U(1)], 'plo5', 'sit');
+    await flush();
+    await flush();
+    expect(store.profile(U(1), 'plo5')?.hands).toBe(3);
+
+    // Advance past HUD_RING_MS so all 203 hands age out; ring and per-player index stay bounded.
+    deps.tick(HUD_RING_MS + 500_000);
+    store.onAcceptedHand(row(82_001, 3, 4, deps.now()));
+    expect(store.stats().ring).toBe(1);
+    const indexSize = (store as unknown as { ringByPlayer: Map<string, unknown[]> }).ringByPlayer
+      .size;
+    expect(indexSize).toBe(2);
+
+    // Deactivation clears both ring and per-player index.
+    store.setArmed(false);
+    await flush();
+    await flush();
+    expect(store.stats().ring).toBe(0);
+    expect((store as unknown as { ringByPlayer: Map<string, unknown[]> }).ringByPlayer.size).toBe(
+      0
+    );
+    store.stop();
+  });
 });

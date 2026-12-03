@@ -173,12 +173,23 @@ export const EVENT_DB_HIGH_PRIORITY_RPCS: ReadonlySet<string> = new Set([
   'fn_ca_operator_floor_state',
   'fn_ca_resolve_unbound_pending_addons',
   'insert_hole_cards',
-  'save_hand_state_snapshot',
-  'complete_hand_snapshot',
   // Post-commit obligations on the live hand boundary
   'fn_ca_process_hand_post_commit_obligations',
   // Atomic tournament seat move (unparks fenced gap-balance source tables)
   'fn_move_tournament_player',
+]);
+
+/**
+ * Detached crash-recovery snapshot RPCs that fire during live play via
+ * `detachTableWork('flushSnapshot', ...)` and are not awaited on the
+ * between-hands gap. Routing them to the `'midhand'` bulkhead tier keeps them
+ * ahead of `'normal'` background scans without head-of-line blocking `'high'`
+ * between-hands boundary RPCs (`load_seats`, `fn_f06_begin_hand`,
+ * `insert_hole_cards`, `fn_move_tournament_player`) (incident 5dce66d5).
+ */
+export const EVENT_DB_MIDHAND_PRIORITY_RPCS: ReadonlySet<string> = new Set([
+  'save_hand_state_snapshot',
+  'complete_hand_snapshot',
 ]);
 
 /**
@@ -215,6 +226,7 @@ export function classifyEventDbPriority(input: string | URL | Request): EventDbP
   for (const rpcPrefix of EVENT_DB_HIGH_PRIORITY_RPC_PREFIXES) {
     if (rpcName.startsWith(rpcPrefix)) return 'high';
   }
+  if (EVENT_DB_MIDHAND_PRIORITY_RPCS.has(rpcName)) return 'midhand';
   return 'normal';
 }
 

@@ -5694,6 +5694,13 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
           event: ContinuationEvent,
           identity?: ContinuationEventIdentity
         ): Promise<void> => {
+          // Flush any coalesced CARDS_DEALT hole-card batch as soon as the
+          // contiguous deal events (CARDS_DEALT / HOLE_CARDS_DEALT) finish
+          // (before TURN_CHANGE / ALL_IN_RUNOUT / HAND_COMPLETE) so the single
+          // batched insert_hole_cards RPC starts immediately without waiting
+          // behind later events in the batch (incident 5dce66d5).
+          if (event.type !== 'CARDS_DEALT' && (event.type as string) !== 'HOLE_CARDS_DEALT')
+            this.flushScopedHoleCardBatches();
           if (event.type === 'CONTINUATION_TIME_BANK') {
             this.dispatchContinuationTimeBank(
               event.event,
@@ -5815,11 +5822,13 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
               ? () =>
                   this.runOwnedReadContinuation(async () => {
                     const originalDecisionCount = controllerForHand.getState().actionHistory.length;
-                    for (const [index, event] of recovered.batch.events.entries())
-                      await dispatchOriginalEvent(event, {
-                        sequence: recovered.batch.sequence,
-                        index,
-                      });
+                    await this.withHoleCardBatchScope(async () => {
+                      for (const [index, event] of recovered.batch.events.entries())
+                        await dispatchOriginalEvent(event, {
+                          sequence: recovered.batch.sequence,
+                          index,
+                        });
+                    });
                     if (
                       controllerForHand.getState().actionHistory.length === originalDecisionCount &&
                       !this.ownsContinuationTimeBankClock() &&
@@ -5861,6 +5870,7 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
                       controllerForHand.capturePublicContinuationMetadata(),
                   }
                 : {}),
+              wrapBatchDispatch: (run) => this.withHoleCardBatchScope(run),
             }
           );
         };
@@ -6019,6 +6029,34 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
       promise: Promise<void>;
     }
   >;
+  private holeCardBatchScopeDepth = 0;
+  private scopedHoleCardFlushes?: Array<() => void>;
+
+  /**
+   * Hold microtask hole-card batch flushes across an async continuation batch
+   * dispatch so `await this.dispatch(...)` between per-seat `CARDS_DEALT`
+   * events coalesces all seats of a deal into one `insert_hole_cards` RPC
+   * instead of N single-seat RPCs (incident 5dce66d5).
+   */
+  protected async withHoleCardBatchScope<T>(run: () => Promise<T>): Promise<T> {
+    this.holeCardBatchScopeDepth = (this.holeCardBatchScopeDepth ?? 0) + 1;
+    try {
+      return await run();
+    } finally {
+      this.holeCardBatchScopeDepth = Math.max(0, (this.holeCardBatchScopeDepth ?? 0) - 1);
+      if (this.holeCardBatchScopeDepth === 0) {
+        this.flushScopedHoleCardBatches();
+      }
+    }
+  }
+
+  /** Trigger any scoped hole-card batches queued during continuation dispatch. */
+  protected flushScopedHoleCardBatches(): void {
+    const flushes = this.scopedHoleCardFlushes;
+    if (!flushes || flushes.length === 0) return;
+    this.scopedHoleCardFlushes = [];
+    for (const flush of flushes) flush();
+  }
 
   protected async persistHoleCardsWithRetry(
     userId: string,
@@ -6045,10 +6083,13 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
       },
     });
 
-    // HandController emits the whole deal synchronously. One microtask groups
-    // those rows into the existing array RPC, without an added timer or cache.
-    // Each engine owns its queue. Service work and manager generations cannot
-    // share it, and the flush inherits the first caller's async authority.
+    // HandController emits the whole deal synchronously (cash), while
+    // HandContinuationLane dispatches batch.events with `await this.dispatch(...)`
+    // (tournaments). When inside `withHoleCardBatchScope`, hold the flush behind
+    // a deferred gate Promise (which preserves this caller's AsyncLocalStorage
+    // tournament authority) until the contiguous CARDS_DEALT events finish;
+    // outside a scope (cash deals, reconnect rePush, Pineapple draws), flush on
+    // the next microtask as before.
     const authority = currentTournamentDataAuthority();
     const key = JSON.stringify([
       handNumberAtDeal,
@@ -6060,6 +6101,30 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
     if (pending) {
       pending.rows.push(row);
       return pending.promise;
+    }
+    if ((this.holeCardBatchScopeDepth ?? 0) > 0) {
+      let releaseFlush!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseFlush = resolve;
+      });
+      let flushed = false;
+      const batch = {
+        rows: [row],
+        promise: gate.then(async () => {
+          // Retire the queue BEFORE awaiting HTTP. A later reconnect/draw must
+          // get its own write, even while this batch is still in flight.
+          if (batches.get(key) === batch) batches.delete(key);
+          await this.persistHoleCardBatchWithRetry(handNumberAtDeal, batch.rows);
+        }),
+      };
+      batches.set(key, batch);
+      (this.scopedHoleCardFlushes ??= []).push(() => {
+        if (flushed) return;
+        flushed = true;
+        if (batches.get(key) === batch) batches.delete(key);
+        releaseFlush();
+      });
+      return batch.promise;
     }
     const batch = {
       rows: [row],

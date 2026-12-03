@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServerTableEngine } from './ServerTableEngine.js';
 import { HandController } from './HandController.js';
+import { HandContinuationLane, type ContinuationEvent } from './HandContinuationLane.js';
 import { supabase } from '../services/supabase.js';
 import {
   currentTournamentDataAuthority,
@@ -313,4 +314,123 @@ describe('private hole-card writes batch one synchronous deal', () => {
       expect(engine.hub.emitEvent).not.toHaveBeenCalled();
     }
   );
+
+  it('coalesces all 9 tournament CARDS_DEALT events into ONE insert_hole_cards RPC across HandContinuationLane async dispatch (5dce66d5)', async () => {
+    const engine = setup();
+    const rpc = vi.spyOn(supabase, 'rpc').mockResolvedValue({ error: null } as any);
+    const players = Array.from({ length: 9 }, (_, i) => ({
+      user_id: user(i + 1),
+      seat: i + 1,
+      stack: 400,
+      bet: 0,
+      is_folded: false,
+      is_all_in: false,
+      is_sitting_out: false,
+      cards: [],
+    }));
+    const controller = new HandController(
+      {
+        tableId: TABLE,
+        handNumber: 123,
+        gameVariant: 'nlh',
+        smallBlind: 2,
+        bigBlind: 4,
+        rakeConfig: { percent: 0, cap: 0, noFlopNoDrop: true },
+      } as any,
+      players as any,
+      1
+    );
+    engine.handController = controller;
+    const writes: Promise<void>[] = [];
+    const seenAuthorities: Array<unknown> = [];
+    rpc.mockImplementation((() => {
+      seenAuthorities.push(currentTournamentDataAuthority());
+      return Promise.resolve({ error: null });
+    }) as any);
+    let rpcCountBeforeTurnChange = -1;
+
+    await runWithTournamentDataAuthority(
+      { tournamentId: TOURNEY, leaseGeneration: GEN },
+      async () => {
+        const dispatchOriginalEvent = async (event: ContinuationEvent): Promise<void> => {
+          if (event.type !== 'CARDS_DEALT' && (event.type as string) !== 'HOLE_CARDS_DEALT') {
+            engine.flushScopedHoleCardBatches?.();
+            if (event.type === 'TURN_CHANGE') {
+              await Promise.resolve();
+              rpcCountBeforeTurnChange = rpc.mock.calls.length;
+            }
+            return;
+          }
+          if (event.type !== 'CARDS_DEALT') return;
+          const handled = engine.handleHandEvent(event, []);
+          writes.push(handled);
+        };
+        const lane = new HandContinuationLane(
+          0,
+          () => controller.serializeRecoveryState(),
+          () => ({}),
+          async () => {},
+          dispatchOriginalEvent,
+          () => true,
+          (err) => {
+            throw err;
+          },
+          undefined,
+          undefined,
+          undefined,
+          typeof engine.withHoleCardBatchScope === 'function'
+            ? { wrapBatchDispatch: (run) => engine.withHoleCardBatchScope(run) }
+            : undefined
+        );
+        controller.onEvent((event) => lane.enqueue(event));
+        controller.start();
+        await lane.join();
+        await Promise.all(writes);
+      }
+    );
+
+    expect(engine.hub.sendToUser).toHaveBeenCalledTimes(9);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpcCountBeforeTurnChange).toBe(1);
+    const rows = JSON.parse((rpc.mock.calls[0][1] as any).p_cards);
+    expect(rows).toHaveLength(9);
+    expect(seenAuthorities).toEqual([{ tournamentId: TOURNEY, leaseGeneration: GEN }]);
+  });
+
+  it('flushes scoped CARDS_DEALT batches on scope exit even without a trailing event and cleans up on error (5dce66d5)', async () => {
+    const engine = setup();
+    const rpc = vi.spyOn(supabase, 'rpc').mockResolvedValue({ error: null } as any);
+    const writes: Promise<void>[] = [];
+
+    // 1. Batch ending with CARDS_DEALT (no TURN_CHANGE): flushed cleanly in finally.
+    await engine.withHoleCardBatchScope(async () => {
+      writes.push(engine.persistHoleCardsWithRetry(user(1), 1, cards('A')));
+      await Promise.resolve();
+      writes.push(engine.persistHoleCardsWithRetry(user(2), 2, cards('K')));
+      await Promise.resolve();
+      // Still coalescing inside the scope before exit.
+      expect(rpc).toHaveBeenCalledTimes(0);
+    });
+    await Promise.all(writes);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(JSON.parse((rpc.mock.calls[0][1] as any).p_cards)).toHaveLength(2);
+
+    // 2. Subsequent reconnect outside the scope gets its own immediate microtask RPC.
+    engine.handController = {};
+    engine.currentHandHoleCards.set(user(1), { seat: 1, cards: cards('A') });
+    await engine.rePushHoleCards(user(1));
+    expect(rpc).toHaveBeenCalledTimes(2);
+
+    // 3. Thrown error inside scope resets depth and still flushes already-queued seats.
+    let queuedOnError!: Promise<void>;
+    await expect(
+      engine.withHoleCardBatchScope(async () => {
+        queuedOnError = engine.persistHoleCardsWithRetry(user(3), 3, cards('Q'));
+        throw new Error('Hand Continuation Is Fenced');
+      })
+    ).rejects.toThrow('Hand Continuation Is Fenced');
+    await queuedOnError;
+    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(JSON.parse((rpc.mock.calls[2][1] as any).p_cards)).toHaveLength(1);
+  });
 });

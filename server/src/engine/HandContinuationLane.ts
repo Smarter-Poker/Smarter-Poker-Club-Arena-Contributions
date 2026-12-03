@@ -66,6 +66,13 @@ export interface HandContinuationLaneOptions {
    * as `captureController()` and passed alongside `batch` to `persist`.
    */
   captureControllerMetadata?: () => HandContinuationControllerMetadata;
+  /**
+   * Optional scope wrapper around the per-batch event dispatch loop so async
+   * `await this.dispatch(...)` boundaries can coalesce sibling events (such as
+   * per-seat `CARDS_DEALT` hole-card writes) into a single batched RPC instead
+   * of draining microtask queues after every seat (incident 5dce66d5).
+   */
+  wrapBatchDispatch?: (run: () => Promise<void>) => Promise<void>;
 }
 
 /**
@@ -229,9 +236,16 @@ export class HandContinuationLane {
             await this.beforeFirstDispatch();
             if (this.closed || !this.current()) throw new Error('Hand Continuation Is Fenced');
           }
-          for (const [index, event] of batch.events.entries()) {
-            if (this.closed || !this.current()) throw new Error('Hand Continuation Is Fenced');
-            await this.dispatch(cloneContinuationEvent(event), { sequence, index });
+          const dispatchEvents = async (): Promise<void> => {
+            for (const [index, event] of batch.events.entries()) {
+              if (this.closed || !this.current()) throw new Error('Hand Continuation Is Fenced');
+              await this.dispatch(cloneContinuationEvent(event), { sequence, index });
+            }
+          };
+          if (this.options?.wrapBatchDispatch) {
+            await this.options.wrapBatchDispatch(dispatchEvents);
+          } else {
+            await dispatchEvents();
           }
           // A snapshot requested during retention deliberately has no input
           // capability. When this original lane becomes ready, let its owner

@@ -80,6 +80,8 @@ export interface GcPauseMonitorOptions {
   thresholdMs?: number;
   windowMs?: number;
   now?: () => number;
+  /** Optional observer invoked for every valid GC pause, including pauses below thresholdMs. */
+  onAny?: (kind: GcKind, durationMs: number) => void;
   /** Every long pause, never throttled (metrics). */
   count: (kind: GcKind, durationMs: number) => void;
   /** At most one per window (durable log + console). */
@@ -104,9 +106,12 @@ export class GcPauseMonitor {
   observe(entry: GcEntryLike): boolean {
     try {
       const durationMs = Number(entry.duration);
-      if (!isLongGcPause(durationMs, this.thresholdMs)) return false;
       const detail = entry.detail as { kind?: unknown } | undefined;
       const kind = gcKindName(typeof detail?.kind === 'number' ? detail.kind : undefined);
+      if (Number.isFinite(durationMs) && durationMs >= 0) {
+        this.options.onAny?.(kind, durationMs);
+      }
+      if (!isLongGcPause(durationMs, this.thresholdMs)) return false;
       this.options.count(kind, durationMs);
 
       const at = this.now();
@@ -142,20 +147,44 @@ const longestPauseMs = alwaysOnRegistry.gauge(
   'poker_engine_gc_pause_longest_ms',
   'Longest V8 garbage-collection pause seen at or past the threshold since boot, in ms'
 );
+const observedPauses = alwaysOnRegistry.counter(
+  'poker_engine_gc_pause_observed_total',
+  'All V8 garbage-collection pauses observed since boot, including sub-threshold pauses (label: kind)'
+);
+const observedPauseDurationMs = alwaysOnRegistry.counter(
+  'poker_engine_gc_pause_duration_ms_total',
+  'Cumulative V8 garbage-collection pause milliseconds observed since boot (label: kind)'
+);
+const maxObservedPauseMs = alwaysOnRegistry.gauge(
+  'poker_engine_gc_pause_max_observed_ms',
+  'Longest V8 garbage-collection pause observed since boot across all durations, in ms'
+);
 // The series exist at boot, so a rule can tell zero from absent.
 for (const kind of ['minor', 'major', 'incremental', 'weakcb', 'unknown'] as const) {
   longPauses.inc(0, { kind });
+  observedPauses.inc(0, { kind });
+  observedPauseDurationMs.inc(0, { kind });
 }
 longestPauseMs.set(0);
+maxObservedPauseMs.set(0);
 
 let observer: PerformanceObserver | null = null;
 let longestSeenMs = 0;
+let maxObservedSeenMs = 0;
 
 /** Start watching V8 `gc` entries for the life of the process. Idempotent. */
 export function startGcPauseMonitor(thresholdMs = GC_PAUSE_THRESHOLD_MS): void {
   if (observer) return;
   const monitor = new GcPauseMonitor({
     thresholdMs,
+    onAny: (kind, durationMs) => {
+      observedPauses.inc(1, { kind });
+      observedPauseDurationMs.inc(durationMs, { kind });
+      if (durationMs > maxObservedSeenMs) {
+        maxObservedSeenMs = durationMs;
+        maxObservedPauseMs.set(Math.round(durationMs));
+      }
+    },
     count: (kind, durationMs) => {
       longPauses.inc(1, { kind });
       if (durationMs > longestSeenMs) {
@@ -204,4 +233,5 @@ export function _stopGcPauseMonitorForTests(): void {
   observer?.disconnect();
   observer = null;
   longestSeenMs = 0;
+  maxObservedSeenMs = 0;
 }

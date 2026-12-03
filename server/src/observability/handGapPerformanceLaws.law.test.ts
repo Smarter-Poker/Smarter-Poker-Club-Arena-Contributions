@@ -13,7 +13,13 @@ import {
   EVENT_DB_HEALTHY_RECOVERY_MS,
   EVENT_DB_HIGH_PRIORITY_RPCS,
   EVENT_DB_IDLE_RESET_MS,
+  EVENT_DB_MIDHAND_PRIORITY_RPCS,
+  classifyEventDbPriority,
 } from '../services/supabase/eventDatabaseBulkhead.js';
+import {
+  LIVE_COMMITTED_DECISION_MAX_ENTRIES,
+  LIVE_COMMITTED_DECISION_TTL_MS,
+} from '../engine/horseDecision/client.js';
 import { sliceMethod } from '../testHelpers/sourceWindow.js';
 
 const SERVER_ROOT = process.cwd();
@@ -321,5 +327,73 @@ describe('hand-gap performance & anti-regression laws (1e532243)', () => {
     const forSnapshotSrc = sliceMethod(historySrc, 'forSnapshot(');
     expect(forSnapshotSrc).toContain("Buffer.from(JSON.stringify(packet), 'utf8')");
     expect(forSnapshotSrc).not.toContain('entry.packet = packet;');
+  });
+
+  it('pins scoped hole-card batching across HandContinuationLane async dispatch, midhand snapshot isolation, zero-JSON.parse prepared original verification, indexed OpponentHudStore ring, bounded live witness retention, and sub-500ms GC observability (5dce66d5)', () => {
+    const laneSrc = readServer('src/engine/HandContinuationLane.ts');
+    const dealingSrc = readServer('src/engine/ServerTableEngineDealing.ts');
+    const baseSrc = readServer('src/engine/ServerTableEngineBase.ts');
+    const hudSrc = readServer('src/services/OpponentHudStore.ts');
+    const clientSrc = readServer('src/engine/horseDecision/client.ts');
+    const gcSrc = readServer('src/observability/gcPauseMonitor.ts');
+
+    // 1. HandContinuationLane wraps batch.events dispatch so async `await this.dispatch(...)`
+    // cannot split per-seat CARDS_DEALT writes into N separate insert_hole_cards RPCs.
+    expect(laneSrc).toContain('wrapBatchDispatch?: (run: () => Promise<void>) => Promise<void>');
+    expect(laneSrc).toContain('await this.options.wrapBatchDispatch(dispatchEvents)');
+    expect(dealingSrc).toContain('wrapBatchDispatch: (run) => this.withHoleCardBatchScope(run)');
+    expect(dealingSrc).toContain('await this.withHoleCardBatchScope(async () =>');
+    expect(dealingSrc).toContain(
+      "if (event.type !== 'CARDS_DEALT' && (event.type as string) !== 'HOLE_CARDS_DEALT')"
+    );
+    expect(dealingSrc).toContain('this.flushScopedHoleCardBatches();');
+    expect(sliceMethod(dealingSrc, 'protected async persistHoleCardsWithRetry(')).toContain(
+      'this.holeCardBatchScopeDepth'
+    );
+
+    // 2. Detached crash-recovery snapshot RPCs route to 'midhand' (never 'high') so they
+    // cannot head-of-line block between-hands gap RPCs under EventDatabaseBulkhead pressure.
+    for (const rpc of ['save_hand_state_snapshot', 'complete_hand_snapshot']) {
+      expect(EVENT_DB_HIGH_PRIORITY_RPCS.has(rpc), `${rpc} must not occupy high priority`).toBe(
+        false
+      );
+      expect(EVENT_DB_MIDHAND_PRIORITY_RPCS.has(rpc), `${rpc} must be midhand priority`).toBe(true);
+      expect(classifyEventDbPriority(`https://example.supabase.co/rest/v1/rpc/${rpc}`)).toBe(
+        'midhand'
+      );
+    }
+
+    // 3. markRetainedPreparedOriginal uses O(1) getLifecyclePhase() instead of JSON.parse(batch.controller).
+    const markRetained = sliceMethod(baseSrc, 'protected markRetainedPreparedOriginal(');
+    expect(markRetained).toContain('controller.getLifecyclePhase().handStarted !== false');
+    expect(markRetained).not.toContain('JSON.parse(batch.controller)');
+
+    // 4. OpponentHudStore indexes its recent-hand ring per player and uses O(1) head eviction
+    // instead of scanning all 20,000 ring hands per user in load()/reloadMerge() or shifting O(N).
+    expect(hudSrc).toContain('private readonly ringByPlayer = new Map<string, HudHandRecord[]>()');
+    expect(hudSrc).toContain('private ringHead = 0;');
+    expect(sliceMethod(hudSrc, 'private async load(')).toContain('this.ringForPlayer(family, u)');
+    expect(sliceMethod(hudSrc, 'private async load(')).not.toContain('for (const h of this.ring)');
+    expect(sliceMethod(hudSrc, 'private async reloadMerge(')).toContain(
+      'this.ringForPlayer(family, u)'
+    );
+    expect(sliceMethod(hudSrc, 'private async reloadMerge(')).not.toContain(
+      'for (const h of this.ring)'
+    );
+    expect(hudSrc).not.toContain('this.ring.shift()');
+
+    // 5. LiveHorseDecisionWorkerClient bounds per-shard committedDecisions witness retention so
+    // 8 shards do not pin 65,536 deep frozen witness graphs in V8 Old Space.
+    expect(LIVE_COMMITTED_DECISION_MAX_ENTRIES).toBeGreaterThan(0);
+    expect(LIVE_COMMITTED_DECISION_MAX_ENTRIES).toBeLessThanOrEqual(2048);
+    expect(LIVE_COMMITTED_DECISION_TTL_MS).toBeGreaterThan(0);
+    expect(LIVE_COMMITTED_DECISION_TTL_MS).toBeLessThanOrEqual(600_000);
+    expect(clientSrc).toContain('maxEntries: LIVE_COMMITTED_DECISION_MAX_ENTRIES');
+    expect(clientSrc).toContain('ttlMs: LIVE_COMMITTED_DECISION_TTL_MS');
+
+    // 6. gcPauseMonitor exposes all-duration GC pause observability alongside the 500ms alert series.
+    expect(gcSrc).toContain('poker_engine_gc_pause_observed_total');
+    expect(gcSrc).toContain('poker_engine_gc_pause_duration_ms_total');
+    expect(gcSrc).toContain('poker_engine_gc_pause_max_observed_ms');
   });
 });

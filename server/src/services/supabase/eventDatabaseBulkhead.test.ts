@@ -439,8 +439,6 @@ describe('priority queueing for hand-path and seat-move RPCs (1e532243)', () => 
       'fn_ca_operator_floor_state',
       'fn_ca_resolve_unbound_pending_addons',
       'insert_hole_cards',
-      'save_hand_state_snapshot',
-      'complete_hand_snapshot',
       'fn_ca_commit_hand_settlement',
       'fn_ca_process_hand_post_commit_obligations',
       'fn_move_tournament_player',
@@ -450,6 +448,18 @@ describe('priority queueing for hand-path and seat-move RPCs (1e532243)', () => 
         'high'
       );
       expect(classifyEventDbPriority(new Request(`${base}/rest/v1/rpc/${rpc}`)), rpc).toBe('high');
+    }
+
+    // Detached crash-recovery snapshots run via detachTableWork and must not
+    // head-of-line block between-hands high-priority RPCs (5dce66d5).
+    for (const rpc of ['save_hand_state_snapshot', 'complete_hand_snapshot']) {
+      expect(classifyEventDbPriority(`${base}/rest/v1/rpc/${rpc}`), rpc).toBe('midhand');
+      expect(classifyEventDbPriority(new URL(`${base}/rest/v1/rpc/${rpc}?select=*`)), rpc).toBe(
+        'midhand'
+      );
+      expect(classifyEventDbPriority(new Request(`${base}/rest/v1/rpc/${rpc}`)), rpc).toBe(
+        'midhand'
+      );
     }
 
     for (const url of [

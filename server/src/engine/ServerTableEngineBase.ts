@@ -588,7 +588,7 @@ export abstract class ServerTableEngineBase {
       this.handCount !== Number(original.hand_number) ||
       batch.sequence !== 0 ||
       batch.events.length !== 0 ||
-      JSON.parse(batch.controller).handStarted !== false ||
+      controller.getLifecyclePhase().handStarted !== false ||
       controller.serializeRecoveryState() !== batch.controller ||
       !permit ||
       permit.recoveryState() !== 'attempted' ||

@@ -587,3 +587,45 @@ it('forwards pre-captured controller metadata alongside batch without mutating d
     publicState: { ...liveParsed.state, deck: [] },
   });
 });
+
+it('wrapBatchDispatch scopes all batch events and runs cleanup on fence or error (5dce66d5)', async () => {
+  const trace: string[] = [];
+  let current = true;
+  const lane = new HandContinuationLane(
+    0,
+    () => 'ctrl',
+    () => ({}),
+    async () => {},
+    async (event) => {
+      trace.push(`dispatch:${event.type}`);
+      if (event.type === 'TURN_CHANGE') current = false;
+    },
+    () => current,
+    () => {},
+    undefined,
+    undefined,
+    undefined,
+    {
+      wrapBatchDispatch: async (run) => {
+        trace.push('enter');
+        try {
+          await run();
+        } finally {
+          trace.push('exit');
+        }
+      },
+    }
+  );
+  lane.enqueue({ type: 'CARDS_DEALT', seat: 1, cards: [] });
+  lane.enqueue({ type: 'CARDS_DEALT', seat: 2, cards: [] });
+  lane.enqueue(action);
+  lane.enqueue({ type: 'CARDS_DEALT', seat: 3, cards: [] });
+  await expect(lane.join()).rejects.toThrow('Hand Continuation Is Fenced');
+  expect(trace).toEqual([
+    'enter',
+    'dispatch:CARDS_DEALT',
+    'dispatch:CARDS_DEALT',
+    'dispatch:TURN_CHANGE',
+    'exit',
+  ]);
+});
