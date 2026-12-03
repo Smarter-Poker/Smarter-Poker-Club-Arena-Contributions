@@ -35,6 +35,12 @@ bash "$(git rev-parse --show-toplevel)/scripts/guard-commit-identity.sh"
 # being emptied. See the script for what did that and how it got through.
 bash "$(git rev-parse --show-toplevel)/scripts/guard-mass-deletion.sh"
 
+# This repository is PUBLIC: a committed credential is published and stays in
+# history after deletion (2026-08-22, the production Postgres password). Refuse
+# a staged change that adds one, before it exists as a commit. Never prints the
+# value. Node only, no node_modules needed. CI repeats this on every pull request.
+node "$(git rev-parse --show-toplevel)/scripts/ci/live-credential-scan.mjs" --staged
+
 # FORMATTING IS BEST EFFORT; THE GUARDS ABOVE ARE NOT.
 #
 # Until 2026-08-23 this was a bare `npx lint-staged`. Agent worktrees have no

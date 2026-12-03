@@ -829,7 +829,32 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
   });
 
   it('preserves all other CI commands, gates, budgets, permissions and client partitions', () => {
+    const fingerprint = (value: unknown) =>
+      createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    const CREDENTIAL_GATE_FINGERPRINT = 'da20329cc2efc94748c013d031a0e7f66407a72f9523da43476554c77972b69a';
     const normalized = structuredClone(ci);
+    {
+      // Added 2026-12-02 (public repository, credential exposure): one fast
+      // job scans what a change adds for live credentials, and TypeScript
+      // Check refuses unless it succeeded. Pin that exact addition, then
+      // normalize it away so every prior pin below stays as reviewed.
+      const gate = normalized.jobs.credential_gate;
+      expect(fingerprint(gate)).toBe(CREDENTIAL_GATE_FINGERPRINT);
+      delete normalized.jobs.credential_gate;
+      const typecheck = normalized.jobs.typecheck;
+      expect(typecheck.needs.at(-1)).toBe('credential_gate');
+      typecheck.needs = typecheck.needs.slice(0, -1);
+      const carrier = typecheck.steps.findIndex(
+        (step: { name?: string }) => step.name === 'Require that the change adds no live credential'
+      );
+      expect(carrier).toBe(1);
+      expect(typecheck.steps[carrier].env).toEqual({
+        CREDENTIAL_RESULT: '${{ needs.credential_gate.result }}',
+      });
+      expect(typecheck.steps[carrier].run).toContain('if [ "$CREDENTIAL_RESULT" != "success" ]; then');
+      expect(typecheck.steps[carrier].run).toContain('exit 1');
+      typecheck.steps.splice(carrier, 1);
+    }
     {
       // Moved 2026-11-11 (merge queue, review finding 3): typecheck_compile passes
       // a merge group's own base to its diff gates. Normalize those additions
@@ -1542,8 +1567,6 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
     delete normalized.jobs.verdict.steps[0].with;
     // Ordered inventories plus all non-job fields and every whole job cover the
     // complete reviewed workflow. Unrelated job edits update only their own pin.
-    const fingerprint = (value: unknown) =>
-      createHash('sha256').update(JSON.stringify(value)).digest('hex');
     expect(Object.keys(normalized)).toEqual(['name', 'on', 'concurrency', 'jobs']);
     expect(
       fingerprint(Object.fromEntries(Object.entries(normalized).filter(([key]) => key !== 'jobs')))

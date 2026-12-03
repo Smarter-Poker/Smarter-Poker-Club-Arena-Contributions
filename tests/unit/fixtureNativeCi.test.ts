@@ -1272,6 +1272,9 @@ describe('required CI owns native fixture verification', () => {
       'typecheck_fleet_throughput',
       'changes',
       'fixture_native',
+      // 2026-12-02: the credential gate (scripts/ci/live-credential-scan.mjs)
+      // runs beside compilation and is carried by this required check.
+      'credential_gate',
     ]);
     expect(ci.jobs.typecheck.if).toBe(
       "always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')"
