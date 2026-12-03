@@ -6,8 +6,10 @@
  * `legacy-census.cc`), or compiled runtime packaging defect is caught before
  * merge instead of failing post-merge during Engine release prequalification.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
@@ -95,5 +97,170 @@ describe('server/Dockerfile shift-left build and hist215 native smoke check', ()
     expect(runtimeStage.indexOf('COPY package-lock.json ./')).toBeGreaterThan(
       runtimeStage.indexOf('npm prune --omit=dev')
     );
+  });
+
+  it('HEALTHCHECK honors INTERNAL_LIVENESS_PORT=0|off|false|none by probing /health on PORT instead of PORT+10000', async () => {
+    const dockerfile = readFileSync(join(ROOT, 'server/Dockerfile'), 'utf8');
+    const hcMatch = dockerfile.match(/HEALTHCHECK[^\n]*\\\n\s*CMD node -e "([^"]+)"/);
+    expect(hcMatch, 'HEALTHCHECK CMD node -e script missing from server/Dockerfile').toBeTruthy();
+    const healthcheckJs = hcMatch![1];
+
+    // Helper that runs the verbatim Dockerfile HEALTHCHECK script in a child Node
+    // process with synthetic /proc/1/stat + /proc/uptime past the 300s boot grace.
+    // Must be async so the parent event loop remains free to answer loopback HTTP.
+    const runProbe = (
+      env: Record<string, string | undefined>,
+      procAgeSeconds = 400
+    ): Promise<{ status: number | null; stdout: string; stderr: string }> =>
+      new Promise((resolveDone, rejectDone) => {
+        const shim = `
+          (() => {
+            const _fs = require('fs');
+            const origReadFileSync = _fs.readFileSync.bind(_fs);
+            _fs.readFileSync = (p, ...args) => {
+              if (p === '/proc/1/stat') return '1 (node) S ' + Array(19).fill('0').join(' ') + ' 1000';
+              if (p === '/proc/uptime') return '${10 + procAgeSeconds}.00 0.00';
+              return origReadFileSync(p, ...args);
+            };
+          })();
+          ${healthcheckJs}
+        `;
+        const cleanEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH };
+        for (const [k, v] of Object.entries(env)) {
+          if (v !== undefined) cleanEnv[k] = v;
+        }
+        const child = spawn(process.execPath, ['-e', shim], { env: cleanEnv });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (chunk) => {
+          stdout += String(chunk);
+        });
+        child.stderr.on('data', (chunk) => {
+          stderr += String(chunk);
+        });
+        const timer = setTimeout(() => {
+          child.kill('SIGKILL');
+          rejectDone(new Error(`HEALTHCHECK probe timed out: ${stderr}`));
+        }, 10000);
+        child.on('error', (err) => {
+          clearTimeout(timer);
+          rejectDone(err);
+        });
+        child.on('close', (status) => {
+          clearTimeout(timer);
+          resolveDone({ status, stdout, stderr });
+        });
+      });
+
+    let verdict: { running: boolean; liveness: string } = { running: true, liveness: 'ok' };
+    const seenPaths: string[] = [];
+    const mainServer = createServer((req, res) => {
+      seenPaths.push(req.url ?? '');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(verdict));
+    });
+    const livezPaths: string[] = [];
+    const livezServer = createServer((req, res) => {
+      livezPaths.push(req.url ?? '');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(verdict));
+    });
+
+    await new Promise<void>((resolveListen) => mainServer.listen(0, '127.0.0.1', resolveListen));
+    await new Promise<void>((resolveListen) => livezServer.listen(0, '127.0.0.1', resolveListen));
+    try {
+      const mainPort = (mainServer.address() as AddressInfo).port;
+      const livezPort = (livezServer.address() as AddressInfo).port;
+
+      // Explicit disable tokens (matching createInternalLivenessServer.ts + none) probe 127.0.0.1:${PORT}/health,
+      // never a non-existent PORT+10000 /livez endpoint.
+      for (const disabledValue of ['0', 'off', 'false', 'none', ' OFF ', 'False']) {
+        seenPaths.length = 0;
+        verdict = { running: true, liveness: 'ok' };
+        const okRes = await runProbe({
+          PORT: String(mainPort),
+          INTERNAL_LIVENESS_PORT: disabledValue,
+        });
+        expect(okRes.status, `disabled=${disabledValue}: ${okRes.stderr}`).toBe(0);
+        expect(seenPaths).toEqual(['/health']);
+      }
+
+      // Standby liveness passes; dead or running=false fails closed.
+      verdict = { running: true, liveness: 'standby' };
+      expect((await runProbe({ PORT: String(mainPort), INTERNAL_LIVENESS_PORT: '0' })).status).toBe(
+        0
+      );
+
+      verdict = { running: true, liveness: 'dead' };
+      expect(
+        (await runProbe({ PORT: String(mainPort), INTERNAL_LIVENESS_PORT: 'off' })).status
+      ).toBe(1);
+
+      verdict = { running: false, liveness: 'ok' };
+      expect(
+        (await runProbe({ PORT: String(mainPort), INTERNAL_LIVENESS_PORT: 'false' })).status
+      ).toBe(1);
+
+      // Explicit custom INTERNAL_LIVENESS_PORT still probes /livez, not /health.
+      seenPaths.length = 0;
+      livezPaths.length = 0;
+      verdict = { running: true, liveness: 'ok' };
+      const livezRes = await runProbe({
+        PORT: String(mainPort),
+        INTERNAL_LIVENESS_PORT: String(livezPort),
+      });
+      expect(livezRes.status, livezRes.stderr).toBe(0);
+      expect(livezPaths).toEqual(['/livez']);
+      expect(seenPaths).toEqual([]);
+
+      // Unset INTERNAL_LIVENESS_PORT resolves PORT+10000 on /livez (verified via fetch capture).
+      const captureUrl = (env: Record<string, string | undefined>) => {
+        const shim = `
+          (() => {
+            const _fs = require('fs');
+            const origReadFileSync = _fs.readFileSync.bind(_fs);
+            _fs.readFileSync = (p, ...args) => {
+              if (p === '/proc/1/stat') return '1 (node) S ' + Array(19).fill('0').join(' ') + ' 1000';
+              if (p === '/proc/uptime') return '410.00 0.00';
+              return origReadFileSync(p, ...args);
+            };
+          })();
+          globalThis.fetch = async (url) => {
+            console.log('PROBE_URL=' + url);
+            return { json: async () => ({ running: true, liveness: 'ok' }) };
+          };
+          ${healthcheckJs}
+        `;
+        const cleanEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH };
+        for (const [k, v] of Object.entries(env)) {
+          if (v !== undefined) cleanEnv[k] = v;
+        }
+        const res = spawnSync(process.execPath, ['-e', shim], {
+          env: cleanEnv,
+          encoding: 'utf8',
+          timeout: 10000,
+        });
+        expect(res.status, res.stderr).toBe(0);
+        return res.stdout.trim();
+      };
+
+      expect(captureUrl({ PORT: '8080' })).toBe('PROBE_URL=http://127.0.0.1:18080/livez');
+      expect(captureUrl({ PORT: '8081', INTERNAL_LIVENESS_PORT: '' })).toBe(
+        'PROBE_URL=http://127.0.0.1:18081/livez'
+      );
+      expect(captureUrl({ PORT: '8080', INTERNAL_LIVENESS_PORT: '8080' })).toBe(
+        'PROBE_URL=http://127.0.0.1:18080/livez'
+      );
+      expect(captureUrl({ PORT: '60000' })).toBe('PROBE_URL=http://127.0.0.1:50000/livez');
+      expect(captureUrl({ PORT: '8080', INTERNAL_LIVENESS_PORT: '0' })).toBe(
+        'PROBE_URL=http://127.0.0.1:8080/health'
+      );
+      expect(captureUrl({ PORT: '8081', INTERNAL_LIVENESS_PORT: 'none' })).toBe(
+        'PROBE_URL=http://127.0.0.1:8081/health'
+      );
+    } finally {
+      await new Promise<void>((resolveClose) => mainServer.close(() => resolveClose()));
+      await new Promise<void>((resolveClose) => livezServer.close(() => resolveClose()));
+    }
   });
 });

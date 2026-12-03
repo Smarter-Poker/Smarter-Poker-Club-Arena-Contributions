@@ -43,9 +43,9 @@ function run(script: string, dir: string) {
   );
 }
 
-// GNU date is `date` on the Backup host and `gdate` on the Ops Mac (BSD date has no -d).
+const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
 const DOCKER_STUB = (calls: string, refuse = IN_USE) => `
-if ! date -u -d '-1 day' +%s >/dev/null 2>&1 && command -v gdate >/dev/null 2>&1; then date() { gdate "$@"; }; fi
 docker() {
   echo "$*" >> ${JSON.stringify(calls)}
   case "$1 $2" in
@@ -56,8 +56,8 @@ docker() {
       esac ;;
     "image inspect")
       case "$*" in
-        *${FRESH}*) date -u -d '-2 hours' +%FT%TZ ;;
-        *) date -u -d '-3 days' +%FT%TZ ;;
+        *${FRESH}*) echo "${isoAgo(2 * 3600_000)}" ;;
+        *) echo "${isoAgo(3 * 86_400_000)}" ;;
       esac ;;
     "image rm")
       case "$*" in *${IN_USE}*|*${refuse}*) return 1 ;; esac ;;

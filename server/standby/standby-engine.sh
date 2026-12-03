@@ -1143,8 +1143,17 @@ cmd_pull_prestaged() {
   return 0
 }
 
-cmd_build() {
-  local sha="$1"; valid_sha "$sha"
+cmd_build() { # sha [serving_sha] [fallback_sha]
+  local sha="$1" serving='' fallback=''
+  if [ "$#" -ge 2 ]; then serving="$2"; else serving="${STANDBY_SERVING_SHA:-}"; fi
+  if [ "$#" -ge 3 ]; then fallback="$3"; else fallback="${STANDBY_FALLBACK_SHA:-}"; fi
+  valid_sha "$sha"
+  [[ "$serving" =~ ^[0-9a-f]{40}$ ]] || serving=''
+  [[ "$fallback" =~ ^[0-9a-f]{40}$ ]] || fallback=''
+  if [ -z "$fallback" ]; then
+    fallback=$(newest_certified_fallback_sha "$sha" "$serving" 2>/dev/null) || fallback=''
+    [[ "$fallback" =~ ^[0-9a-f]{40}$ ]] || fallback=''
+  fi
   if docker image inspect "$IMAGE_REPO:$sha" >/dev/null 2>&1; then echo "$IMAGE_REPO:$sha"; return; fi
   local prestaged_ref="${PRESTAGED_IMAGE_REF:-}"
   if [ -z "$prestaged_ref" ] && [ -n "${PRESTAGED_IMAGE_DIGEST:-}" ]; then
@@ -1164,7 +1173,7 @@ cmd_build() {
         log "prestaged pull fallback: docker tag failed for $prestaged_ref -> $IMAGE_REPO:$sha"
       else
         log "build: reused prestaged image $prestaged_ref as $IMAGE_REPO:$sha (revision=$sha)"
-        prune_standby_docker_cache "$sha" >/dev/null || true
+        prune_standby_docker_cache "$sha" "$serving" "$fallback" >/dev/null || true
         echo "$IMAGE_REPO:$sha"
         return 0
       fi
@@ -1179,7 +1188,7 @@ cmd_build() {
     --label "org.opencontainers.image.revision=$sha" "$ctx/server" >> "$LOG_DIR/build-$sha.log" 2>&1 \
     || { rm -rf "$ctx"; die "image build failed for $sha (see $LOG_DIR/build-$sha.log)"; }
   rm -rf "$ctx"
-  prune_standby_docker_cache "$sha" >/dev/null || true
+  prune_standby_docker_cache "$sha" "$serving" "$fallback" >/dev/null || true
   echo "$IMAGE_REPO:$sha"
 }
 
@@ -1245,11 +1254,14 @@ PY_CHECK
   verify_schema_evidence
 }
 
-cmd_run() {
-  local sha="$1"; valid_sha "$sha"
+cmd_run() { # sha [serving_sha] [fallback_sha]
+  local sha="$1" serving='' fallback=''
+  if [ "$#" -ge 2 ]; then serving="$2"; else serving="${STANDBY_SERVING_SHA:-}"; fi
+  if [ "$#" -ge 3 ]; then fallback="$3"; else fallback="${STANDBY_FALLBACK_SHA:-}"; fi
+  valid_sha "$sha"
   assert_isolated || return 1
   assert_valid_copy || return 1
-  cmd_build "$sha" >/dev/null || return 1
+  cmd_build "$sha" "$serving" "$fallback" >/dev/null || return 1
   write_env || return 1
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   log "run: $sha"
@@ -2168,6 +2180,25 @@ except OSError:
 PY_PRUNE_LOGS
 }
 
+iso_to_epoch() {
+  local ts="${1:-}" epoch=''
+  [ -n "$ts" ] || return 1
+  if epoch=$(date -d "$ts" +%s 2>/dev/null) && [[ "$epoch" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' "$epoch"
+    return 0
+  fi
+  epoch=$(python3 - "$ts" <<'PY' 2>/dev/null
+import datetime, sys
+s = sys.argv[1].strip()
+if s.endswith('Z'):
+    s = s[:-1] + '+00:00'
+print(int(datetime.datetime.fromisoformat(s).timestamp()))
+PY
+  ) || return 1
+  [[ "$epoch" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$epoch"
+}
+
 reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback sha (may be empty)
   local keep="$1" serving="${2:-}" fallback="${3:-}" now cutoff tag created_epoch removed=0 removed_by_count=0 kept_serving='' kept_fallback=''
   local keep_images="$BACKUP_DISK_KEEP_IMAGES"
@@ -2233,7 +2264,7 @@ reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback s
         protected_count=$((protected_count + 1))
         continue
       fi
-      created_epoch=$(date -d "$(docker image inspect -f '{{.Created}}' "$tag" 2>/dev/null)" +%s 2>/dev/null) || continue
+      created_epoch=$(iso_to_epoch "$(docker image inspect -f '{{.Created}}' "$tag" 2>/dev/null)") || continue
       if [ "$created_epoch" -lt "$cutoff" ]; then
         # No -f: an image a container still uses is refused and kept.
         if docker image rm "$tag" >/dev/null 2>&1; then removed=$((removed + 1)); fi
@@ -2308,13 +2339,19 @@ reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback s
 # $IMAGE_REPO:* SHAs; prunes older $IMAGE_REPO:* tags, unreferenced prestaged
 # GHCR digest refs, dangling (<none>) images, and BuildKit cache > 4GB.
 prune_standby_docker_cache() { # target_sha [serving_sha] [fallback_sha]
-  local target="${1:-}" serving="${2:-}" fallback="${3:-}"
+  local target="${1:-}" serving='' fallback=''
+  if [ "$#" -ge 2 ]; then serving="$2"; else serving="${STANDBY_SERVING_SHA:-}"; fi
+  if [ "$#" -ge 3 ]; then fallback="$3"; else fallback="${STANDBY_FALLBACK_SHA:-}"; fi
   local keep_recent="${STANDBY_CACHE_KEEP_IMAGES:-2}"
   local builder_cap="${STANDBY_BUILDER_MAX_USED_SPACE:-4GB}"
   [[ "$keep_recent" =~ ^[1-9][0-9]*$ ]] || keep_recent=2
   [[ "$target" =~ ^[0-9a-f]{40}$ ]] || target=''
   [[ "$serving" =~ ^[0-9a-f]{40}$ ]] || serving=''
   [[ "$fallback" =~ ^[0-9a-f]{40}$ ]] || fallback=''
+  if [ -z "$fallback" ]; then
+    fallback=$(newest_certified_fallback_sha "$target" "$serving" 2>/dev/null) || fallback=''
+    [[ "$fallback" =~ ^[0-9a-f]{40}$ ]] || fallback=''
+  fi
 
   local container_refs='' container_ids='' c_ids='' protected_ids=''
   container_refs=$(docker ps -a --no-trunc --format '{{.Image}}' 2>/dev/null || true)
@@ -2326,59 +2363,78 @@ prune_standby_docker_cache() { # target_sha [serving_sha] [fallback_sha]
 
   local candidates='' tag='' img_id='' created_epoch='' is_protected=0
   local protected_standby=0 removed=0 removed_prestaged=0
-  while read -r tag; do
-    [ -n "$tag" ] || continue
-    case "$tag" in
-      "$IMAGE_REPO:"*) ;;
-      *) continue ;;
-    esac
-    is_protected=0
-    if { [ -n "$target" ] && [ "$tag" = "$IMAGE_REPO:$target" ]; } \
-       || { [ -n "$serving" ] && [ "$tag" = "$IMAGE_REPO:$serving" ]; } \
-       || { [ -n "$fallback" ] && [ "$tag" = "$IMAGE_REPO:$fallback" ]; }; then
-      is_protected=1
-    fi
-    if [ "$is_protected" -eq 0 ] && [ -n "$container_refs" ] && printf '%s\n' "$container_refs" | grep -Fqx -- "$tag"; then
-      is_protected=1
-    fi
-    img_id=$(docker image inspect -f '{{.Id}}' "$tag" 2>/dev/null || true)
-    if [ "$is_protected" -eq 0 ] && [[ "$img_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-      if { [ -n "$container_ids" ] && printf '%s\n' "$container_ids" | grep -Fqx -- "$img_id"; } \
-         || { [ -n "$container_refs" ] && printf '%s\n' "$container_refs" | grep -Fqx -- "$img_id"; }; then
+  # Fail closed (matching reclaim_backup_disk): when serving is empty/unreadable,
+  # refuse to prune ANY $IMAGE_REPO:* tag so an unreadable serving SHA can never
+  # evict the serving or fallback image right before rollback rehearsal. Still
+  # record existing $IMAGE_REPO:* image IDs in protected_ids so safe BuildKit
+  # cache, dangling image, and stale prestaged digest pruning proceed cleanly.
+  if [ -n "$serving" ]; then
+    while read -r tag; do
+      [ -n "$tag" ] || continue
+      case "$tag" in
+        "$IMAGE_REPO:"*) ;;
+        *) continue ;;
+      esac
+      is_protected=0
+      if { [ -n "$target" ] && [ "$tag" = "$IMAGE_REPO:$target" ]; } \
+         || [ "$tag" = "$IMAGE_REPO:$serving" ] \
+         || { [ -n "$fallback" ] && [ "$tag" = "$IMAGE_REPO:$fallback" ]; }; then
         is_protected=1
       fi
-    fi
-    if [ "$is_protected" -eq 1 ]; then
-      protected_standby=$((protected_standby + 1))
-      if [[ "$img_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        protected_ids="${protected_ids}${img_id}"$'\n'
+      if [ "$is_protected" -eq 0 ] && [ -n "$container_refs" ] && printf '%s\n' "$container_refs" | grep -Fqx -- "$tag"; then
+        is_protected=1
       fi
-      continue
-    fi
-    created_epoch=$(date -d "$(docker image inspect -f '{{.Created}}' "$tag" 2>/dev/null)" +%s 2>/dev/null) || created_epoch=0
-    candidates="${candidates}${created_epoch}"$'\t'"${tag}"$'\t'"${img_id}"$'\n'
-  done < <(docker image ls --filter "reference=$IMAGE_REPO:*" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
-
-  if [ -n "$candidates" ]; then
-    local keep_unprotected=$((keep_recent - protected_standby))
-    [ "$keep_unprotected" -ge 0 ] || keep_unprotected=0
-    local seen=0 c_epoch='' c_tag='' c_id=''
-    while IFS=$'\t' read -r c_epoch c_tag c_id; do
-      [ -n "$c_tag" ] || continue
-      seen=$((seen + 1))
-      if [ "$seen" -le "$keep_unprotected" ]; then
-        if [[ "$c_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-          protected_ids="${protected_ids}${c_id}"$'\n'
+      img_id=$(docker image inspect -f '{{.Id}}' "$tag" 2>/dev/null || true)
+      if [ "$is_protected" -eq 0 ] && [[ "$img_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        if { [ -n "$container_ids" ] && printf '%s\n' "$container_ids" | grep -Fqx -- "$img_id"; } \
+           || { [ -n "$container_refs" ] && printf '%s\n' "$container_refs" | grep -Fqx -- "$img_id"; }; then
+          is_protected=1
+        fi
+      fi
+      if [ "$is_protected" -eq 1 ]; then
+        protected_standby=$((protected_standby + 1))
+        if [[ "$img_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          protected_ids="${protected_ids}${img_id}"$'\n'
         fi
         continue
       fi
-      # Never force-remove: Docker refuses if any container still references it.
-      if docker image rm "$c_tag" >/dev/null 2>&1; then
-        removed=$((removed + 1))
-      else
-        log "disk: post-prune could not remove $c_tag (skipped)"
+      created_epoch=$(iso_to_epoch "$(docker image inspect -f '{{.Created}}' "$tag" 2>/dev/null)") || created_epoch=0
+      candidates="${candidates}${created_epoch}"$'\t'"${tag}"$'\t'"${img_id}"$'\n'
+    done < <(docker image ls --filter "reference=$IMAGE_REPO:*" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
+
+    if [ -n "$candidates" ]; then
+      local keep_unprotected=$((keep_recent - protected_standby))
+      [ "$keep_unprotected" -ge 0 ] || keep_unprotected=0
+      local seen=0 c_epoch='' c_tag='' c_id=''
+      while IFS=$'\t' read -r c_epoch c_tag c_id; do
+        [ -n "$c_tag" ] || continue
+        seen=$((seen + 1))
+        if [ "$seen" -le "$keep_unprotected" ]; then
+          if [[ "$c_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            protected_ids="${protected_ids}${c_id}"$'\n'
+          fi
+          continue
+        fi
+        # Never force-remove: Docker refuses if any container still references it.
+        if docker image rm "$c_tag" >/dev/null 2>&1; then
+          removed=$((removed + 1))
+        else
+          log "disk: post-prune could not remove $c_tag (skipped)"
+        fi
+      done < <(printf '%s' "$candidates" | sort -t $'\t' -k1,1nr)
+    fi
+  else
+    while read -r tag; do
+      [ -n "$tag" ] || continue
+      case "$tag" in
+        "$IMAGE_REPO:"*) ;;
+        *) continue ;;
+      esac
+      img_id=$(docker image inspect -f '{{.Id}}' "$tag" 2>/dev/null || true)
+      if [[ "$img_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        protected_ids="${protected_ids}${img_id}"$'\n'
       fi
-    done < <(printf '%s' "$candidates" | sort -t $'\t' -k1,1nr)
+    done < <(docker image ls --filter "reference=$IMAGE_REPO:*" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
   fi
 
   # Prune stale unreferenced prestaged GHCR digest refs whose image ID is no
@@ -2406,15 +2462,21 @@ prune_standby_docker_cache() { # target_sha [serving_sha] [fallback_sha]
   done < <(docker image ls --no-trunc --digests --format '{{.Repository}}@{{.Digest}} {{.ID}}' "$prestaged_repo" 2>/dev/null || true)
 
   # Prune dangling (<none>) images only — never `docker image prune -a` so
-  # supabase_* and base images remain intact.
+  # supabase_* and base images remain intact. Use `-af` for builder prune
+  # (matching reclaim_backup_disk) so non-dangling multi-stage builder and
+  # public-hist215-native BuildKit cache layers are actually reclaimed.
   local prune_err=''
   if ! prune_err=$(docker image prune -f 2>&1 >/dev/null); then
     log "disk: post-prune dangling image prune warning: ${prune_err:-unknown error}"
   fi
-  if ! prune_err=$(docker builder prune -f --max-used-space "$builder_cap" 2>&1 >/dev/null); then
+  if ! prune_err=$(docker builder prune -af --max-used-space "$builder_cap" 2>&1 >/dev/null); then
     log "disk: post-prune builder prune (--max-used-space $builder_cap) warning: ${prune_err:-unknown error}"
   fi
-  log "disk: post-prune removed $removed stale standby image(s) and $removed_prestaged prestaged ref(s); buildkit cap $builder_cap"
+  if [ -z "$serving" ]; then
+    log "disk: post-prune serving release unknown, no standby engine image removed; removed $removed_prestaged prestaged ref(s); buildkit cap $builder_cap"
+  else
+    log "disk: post-prune removed $removed stale standby image(s) and $removed_prestaged prestaged ref(s); buildkit cap $builder_cap"
+  fi
   return 0
 }
 
@@ -2830,6 +2892,7 @@ cmd_certify() {
   reclaim_serving=$(curl -fsS -m 10 https://engine.smarter.poker/health | health_field releaseSha 2>/dev/null) || reclaim_serving=''
   [[ "$reclaim_serving" =~ ^[0-9a-f]{40}$ ]] || reclaim_serving=''
   reclaim_fallback=$(newest_certified_fallback_sha "$sha" "$reclaim_serving" 2>/dev/null) || reclaim_fallback=''
+  local STANDBY_SERVING_SHA="$reclaim_serving" STANDBY_FALLBACK_SHA="$reclaim_fallback"
   reclaim_backup_disk "$sha" "$reclaim_serving" "$reclaim_fallback"
   local free_gib; free_gib=$(backup_disk_free_gib)
   if ! [[ "$free_gib" =~ ^[0-9]+$ ]]; then
@@ -2870,6 +2933,7 @@ cmd_certify() {
        || ! [[ "$serving" =~ ^[0-9a-f]{40}$ ]]; then
       record 'serving_baseline_unknown'
     elif [ "$serving" != "$sha" ]; then
+      STANDBY_SERVING_SHA="$serving"
       if declare -F certified_player_swap >/dev/null; then
         # Exercise the predecessor against the database after candidate boot.
         # End on the candidate for the crash and soak checks below.
@@ -3092,8 +3156,8 @@ case "${1:-}" in
   restore-snapshot) cmd_restore_snapshot "${2:-}" "${3:-}" "${4:-}" ;;
   pull-prestaged) cmd_pull_prestaged "${2:?sha}" "${3:?ref}" ;;
   configure-log-rotation) shift; cmd_configure_log_rotation "$@" ;;
-  build)   cmd_build "${2:?sha}" ;;
-  run)     cmd_run "${2:?sha}" ;;
+  build)   : "${2:?sha}"; shift; cmd_build "$@" ;;
+  run)     : "${2:?sha}"; shift; cmd_run "$@" ;;
   certify) cmd_certify "${2:?sha}" "${3:-900}" ;;
   trial)   shift; cmd_trial "$@" ;;
   status)  cmd_status ;;
