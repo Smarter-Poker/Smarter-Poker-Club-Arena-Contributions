@@ -26,7 +26,11 @@ import {
   recordChartPolicyRefreshError,
   solverPolicyArtifactStatus,
 } from '../gto/SolverPolicyArtifactLoader.js';
-import { assertCompleteGtoChartCorpus } from '../gto/GtoChartCorpus.js';
+import {
+  assertCompleteGtoChartCorpus,
+  CANONICAL_GTO_CHART_GAME_TYPES,
+  CANONICAL_GTO_CHART_VILLAIN_ACTIONS,
+} from '../gto/GtoChartCorpus.js';
 import { createAdaptiveRefreshLoop, type BootRetryOptions } from './AdaptiveRefreshLoop.js';
 
 const REFRESH_MS = 60 * 60_000;
@@ -37,13 +41,22 @@ const MAX_RETRY_MS = 5 * 60_000;
  * The one read of the chart source. The live load and the offline Phase 6C
  * store snapshot (scripts/phase6c-store-snapshot.mjs) both use it, so a
  * snapshot is the exact row set a worker would hydrate.
+ *
+ * Scoped to the canonical 240-row no-ante Cash/Tournament push/fold lattice
+ * (`game_type` IN ('Cash', 'Tournament') AND `villain_action` IN
+ * ('fold_to_hero', 'sb_push')) so additional BBA/PKO chart families stored in
+ * `memory_charts_gold` (e.g. `Tournament_bba`, `Tournament_6max_pko_bba`) do
+ * not trip `assertValidChartPolicyRow` and leave the engine with 0 cached
+ * charts.
  */
 export async function fetchGtoChartRows(): Promise<GtoChartRow[]> {
   const { data, error } = await supabase
     .from('memory_charts_gold')
     .select(
       'chart_id, game_type, stack_depth, hero_position, villain_action, hand_matrix, created_at'
-    );
+    )
+    .in('game_type', [...CANONICAL_GTO_CHART_GAME_TYPES])
+    .in('villain_action', [...CANONICAL_GTO_CHART_VILLAIN_ACTIONS]);
   if (error) throw new Error(error.message);
   const rows = (data ?? []) as GtoChartRow[];
   assertCompleteGtoChartCorpus(rows);

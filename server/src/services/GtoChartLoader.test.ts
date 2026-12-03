@@ -2,14 +2,20 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GtoChartRow } from '../engine/GtoCharts.js';
-import { assertCompleteGtoChartCorpus, expectedGtoChartCorpusKeys } from '../gto/GtoChartCorpus.js';
+import {
+  assertCompleteGtoChartCorpus,
+  CANONICAL_GTO_CHART_GAME_TYPES,
+  CANONICAL_GTO_CHART_VILLAIN_ACTIONS,
+  expectedGtoChartCorpusKeys,
+} from '../gto/GtoChartCorpus.js';
 import {
   _clearSolverPolicyArtifactsForTests,
   hydrateChartPolicyArtifact,
   recordChartPolicyRefreshError,
   solverPolicyArtifactStatus,
 } from '../gto/SolverPolicyArtifactLoader.js';
-import { startGtoChartLoader, stopGtoChartLoader } from './GtoChartLoader.js';
+import { fetchGtoChartRows, startGtoChartLoader, stopGtoChartLoader } from './GtoChartLoader.js';
+import { supabase } from './supabase/client.js';
 import {
   assertCompleteGtoPostflopSnapshot,
   startGtoPostflopLoader,
@@ -18,6 +24,7 @@ import {
 import { startGtoPostflopV31Loader, stopGtoPostflopV31Loader } from './GtoPostflopV31Loader.js';
 
 afterEach(() => {
+  vi.restoreAllMocks();
   stopGtoPostflopV31Loader();
   stopGtoPostflopLoader();
   stopGtoChartLoader();
@@ -176,5 +183,71 @@ describe('GTO chart corpus refresh guard', () => {
       expect(loaderSource).not.toContain('BOOT_DELAY_MS');
       expect(loaderSource).not.toContain('setInterval(');
     }
+  });
+
+  it('scopes fetchGtoChartRows to canonical Cash/Tournament push-fold rows so BBA/PKO variants never abort chart hydration', async () => {
+    const allRows: GtoChartRow[] = [
+      ...completeCorpus(),
+      {
+        chart_id: 'Tournament_bba-UTG-10',
+        game_type: 'Tournament_bba',
+        stack_depth: 10,
+        hero_position: 'UTG',
+        villain_action: 'fold_to_hero',
+        hand_matrix: { AA: { push: 1, fold: 0 } },
+      },
+      {
+        chart_id: 'Tournament_6max_pko_bba-BB-12',
+        game_type: 'Tournament_6max_pko_bba',
+        stack_depth: 12,
+        hero_position: 'BB',
+        villain_action: 'btn_push',
+        hand_matrix: { AA: { call: 1, fold: 0 } },
+      },
+    ];
+
+    const appliedFilters: Array<{ column: string; values: unknown[] }> = [];
+    const builder = {
+      select: vi.fn().mockImplementation(() => builder),
+      in: vi.fn().mockImplementation((column: string, values: unknown[]) => {
+        appliedFilters.push({ column, values });
+        return builder;
+      }),
+      then: (resolve: (value: { data: GtoChartRow[]; error: null }) => void) => {
+        const filtered = allRows.filter((row) =>
+          appliedFilters.every((f) =>
+            f.values.includes((row as unknown as Record<string, unknown>)[f.column])
+          )
+        );
+        resolve({ data: filtered, error: null });
+      },
+    };
+    const fromSpy = vi
+      .spyOn(supabase, 'from')
+      .mockReturnValue(builder as unknown as ReturnType<typeof supabase.from>);
+
+    const rows = await fetchGtoChartRows();
+    expect(fromSpy).toHaveBeenCalledWith('memory_charts_gold');
+    expect(appliedFilters).toEqual([
+      { column: 'game_type', values: [...CANONICAL_GTO_CHART_GAME_TYPES] },
+      { column: 'villain_action', values: [...CANONICAL_GTO_CHART_VILLAIN_ACTIONS] },
+    ]);
+    expect(rows).toHaveLength(240);
+  });
+
+  it('still fails closed when the canonical filtered query returns an unexpected or incomplete corpus', async () => {
+    const incomplete = completeCorpus().slice(0, -1);
+    const builder = {
+      select: vi.fn().mockImplementation(() => builder),
+      in: vi.fn().mockImplementation(() => builder),
+      then: (resolve: (value: { data: GtoChartRow[]; error: null }) => void) => {
+        resolve({ data: incomplete, error: null });
+      },
+    };
+    vi.spyOn(supabase, 'from').mockReturnValue(
+      builder as unknown as ReturnType<typeof supabase.from>
+    );
+
+    await expect(fetchGtoChartRows()).rejects.toThrow(/incomplete_gto_chart_corpus/);
   });
 });

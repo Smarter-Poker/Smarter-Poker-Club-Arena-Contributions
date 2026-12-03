@@ -1,6 +1,9 @@
 import type { GtoChartRow } from '../engine/GtoCharts.js';
 import { assertValidChartPolicyRow } from './SolverPolicyArtifactLoader.js';
 
+export const CANONICAL_GTO_CHART_GAME_TYPES = ['Cash', 'Tournament'] as const;
+export const CANONICAL_GTO_CHART_VILLAIN_ACTIONS = ['fold_to_hero', 'sb_push'] as const;
+
 const EXPECTED_DEPTHS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25];
 const EXPECTED_OPEN_POSITIONS = ['UTG', 'MP', 'CO', 'BTN', 'SB'];
 
@@ -10,7 +13,7 @@ function identity(row: GtoChartRow): string {
 
 export function expectedGtoChartCorpusKeys(): Set<string> {
   const keys = new Set<string>();
-  for (const game of ['Cash', 'Tournament']) {
+  for (const game of CANONICAL_GTO_CHART_GAME_TYPES) {
     for (const depth of EXPECTED_DEPTHS) {
       for (const position of EXPECTED_OPEN_POSITIONS) {
         keys.add(`${game}|fold_to_hero|${position}|${depth}`);
