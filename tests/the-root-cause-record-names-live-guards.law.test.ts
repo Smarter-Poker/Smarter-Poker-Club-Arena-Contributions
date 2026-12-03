@@ -52,6 +52,9 @@ const COVERED = [
   'omahaRaiseFoldIsPeopleMeasured',
   'omahaFlopTurnBluffIsLinePriced',
   'omahaBarrelPlanRollIsPriced',
+  // 2026-12-02: #12507 added this section while #12579 added the rule that every section is listed; both merged.
+  'omahaOwnRecordReadsLongWindow',
+  'holdemOwnRecordReadsLongWindow',
 ];
 
 /** Where a bare test file name is looked up. */
