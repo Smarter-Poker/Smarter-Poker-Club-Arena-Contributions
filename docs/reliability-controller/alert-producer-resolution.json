@@ -50,6 +50,11 @@
       "kind": "mirror",
       "via": "fn_operational_alert_mirror_classify"
     },
+    "engine-crash-alarm": {
+      "kind": "in-function",
+      "resolvers": ["fn_ca_engine_crash_watch_step", "fn_ca_engine_crash_watch_selfcheck"],
+      "condition": "the engine answers /health again (30 seconds after the page), and the 15-second watch runs again"
+    },
     "engine-cutover-watch": {
       "kind": "in-function",
       "resolvers": ["fn_ca_engine_cutover_watch"]
