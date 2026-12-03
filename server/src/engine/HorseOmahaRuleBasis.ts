@@ -1238,6 +1238,17 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
       "his fold share to each raise: his own fold-to-raise record where read -> PEOPLE's measured answers to postflop raises for the raise's cell -> the equilibrium share (omahaRaiseFoldIsPeopleMeasured)",
     price: 'the sampled flop/turn raise price on that fold share',
   },
+  omaha_raise_fold_people_measured_changed: {
+    kind: 'priced',
+    range:
+      "no new range: the raise price that read people's fold to a raise keeps the bettor's range it reads",
+    equity:
+      "the Horse's equity against the continuing part of his range, as that raise price computes it",
+    realization:
+      "his fold share to each raise: his own fold-to-raise record where read -> PEOPLE's measured answers to postflop raises for the raise's cell -> the equilibrium share (omahaRaiseFoldIsPeopleMeasured)",
+    price:
+      'the flop, turn/river or sampled raise price on that fold share; the receipt names the change it made',
+  },
   omaha_bluff_roll_priced_scare_blocker_plan: {
     kind: 'priced',
     range: 'no new range: the V38 EV engine prices the turn bet against the check',

@@ -345,6 +345,9 @@ export interface OmahaFlopRaiseResult {
   decision: HorseDecision;
   changed: 'resized' | 'called' | 'folded' | null;
   verdict?: OmahaFlopRaiseVerdict;
+  /** omahaRaiseFoldIsPeopleMeasured per-hand receipt only (asked for with `withoutPeopleFoldToo`): the decision the
+   *  same price leaves at the equilibrium fold share, on the same equity bins (arithmetic only). Read by no decision. */
+  withoutPeopleFold?: HorseDecision;
 }
 
 /**
@@ -361,7 +364,9 @@ export function omahaFlopRaisePricedRule(
   legalize: (d: HorseDecision) => HorseDecision,
   record: OmahaMeasuredRecord | null,
   /** omahaRaiseFoldIsPeopleMeasured (default off): his fold share from people's answers; null: equilibrium */
-  peopleFold: { heroActsLast: boolean } | null = null
+  peopleFold: { heroActsLast: boolean } | null = null,
+  /** the per-hand receipt of omahaRaiseFoldIsPeopleMeasured (telemetry only): also price the equilibrium fold share */
+  withoutPeopleFoldToo = false
 ): OmahaFlopRaiseResult {
   const same: OmahaFlopRaiseResult = { decision, changed: null };
   if (!on) return same;
@@ -437,6 +442,40 @@ export function omahaFlopRaisePricedRule(
       foldOf
     );
     if (!v) return same;
+    const out = omahaFlopRaiseDecidedBy(v, decision, legalize, spot, stackCap, own, min, max, rnd);
+    if (!peopleFold || !withoutPeopleFoldToo) return out;
+    // evidence only: a failure here leaves the answer as it is, without the comparison
+    try {
+      const vEq = omahaFlopRaisePrice(range.hist, bins, spot, targets, stackCap, realization, rake);
+      return {
+        ...out,
+        withoutPeopleFold: vEq
+          ? omahaFlopRaiseDecidedBy(vEq, decision, legalize, spot, stackCap, own, min, max, rnd)
+              .decision
+          : decision,
+      };
+    } catch {
+      return out;
+    }
+  } catch {
+    return same;
+  }
+}
+
+/** What the price `v` leaves of the chain's raise (the rule's tail, one price at a time). */
+function omahaFlopRaiseDecidedBy(
+  v: OmahaFlopRaiseVerdict,
+  decision: HorseDecision,
+  legalize: (d: HorseDecision) => HorseDecision,
+  spot: { toCall: number },
+  stackCap: number,
+  own: number,
+  min: number,
+  max: number,
+  rnd: (x: number) => number
+): OmahaFlopRaiseResult {
+  const same: OmahaFlopRaiseResult = { decision, changed: null };
+  {
     const ownRow = v.rows.find(
       (x) =>
         x.action === 'raise' && Math.abs(x.to - rnd(clamp(own, Math.min(min, max), max))) < 0.01
@@ -481,7 +520,5 @@ export function omahaFlopRaisePricedRule(
       };
     }
     return { decision: { ...decision, action: 'fold', amount: 0 }, changed: 'folded', verdict: v };
-  } catch {
-    return same;
   }
 }

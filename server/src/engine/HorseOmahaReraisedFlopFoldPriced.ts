@@ -35,7 +35,7 @@
  */
 import type { HorseDecision, SeatPlayer } from '../types.js';
 import type { HorseGameStateV2 } from './HorseLogic.js';
-import { noteFire } from './BrainTelemetry.js';
+import { noteDecisionRuleReceipt, noteFire } from './BrainTelemetry.js';
 import { omahaBetSizeBucket } from './HorseOmahaFacingBetEv.js';
 import {
   OMAHA_FLOP_EV_REALIZATION_FIT,
@@ -322,6 +322,9 @@ export function omahaReraisedFlopFoldRule(
     // the whole-stack call carries no amount key at all
     if (spot.allIn) delete called.amount;
     delete called.continuationGuard;
+    // PER-HAND OPTION RECEIPT (telemetry only): the fold this option turned into the call (HorseHandOptionReceipts).
+    if (ctx.telemetry)
+      noteDecisionRuleReceipt('omaha_reraised_flop_fold_priced_call', decision, called);
     return called;
   } catch {
     if (ctx.telemetry) noteFire('omaha_strategy_rule_failed');

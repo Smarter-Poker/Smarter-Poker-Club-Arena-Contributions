@@ -1634,6 +1634,12 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     "a PLO4/PLO5 cash flop or turn sampled raise priced with people's measured fold to a raise (omahaRaiseFoldIsPeopleMeasured)",
     'V94'
   ),
+  receipt(
+    'omaha_raise_fold_people_measured_changed',
+    'HorseLogic (receiptWagerRuleStage, omahaFlopRaisePricedRule; omahaRaiseFoldIsPeopleMeasured)',
+    "a PLO4/PLO5 cash decision facing a wager whose action people's measured fold to a raise changed: the flop raise price's answer differs from its equilibrium-fold answer, or a wager-rule stage that read it changed the action; the per-hand receipt of the same name records the change in the hand (lead-13 RECEIPTS 2026-12-03)",
+    'V94'
+  ),
   flag(
     'omahaFlopTurnBluffIsLinePriced',
     "PLO-OWNER lead-11 lane bluff job B 2026-11-29 (plo-lead7-01TLQer8/l11-bluff/BUILD.md). PLO4/PLO5 cash in the priced scope (table and Lightning, one board, high only, no bomb pot), heads-up flop and turn, nothing to call; default off (read === true). The V38 EV engine's fold share to every bet size is m x s / (P + s) with m his own fold-to-bet record over the person population -> people's heads-up answers by line, pot type and size (HorseOmahaV38PeopleFoldTables.json, people only) -> 1, instead of the pooled foldOverMdf chain, and the called branch carries the value of his best zero-equity later barrel (turn and river) at people-measured folds: the LINE price (job C, HorseOmahaV38PeopleFold.ts).",

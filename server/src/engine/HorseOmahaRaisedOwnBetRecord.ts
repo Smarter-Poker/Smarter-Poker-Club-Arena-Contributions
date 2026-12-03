@@ -35,7 +35,7 @@
  */
 import type { Card, HorseDecision, SeatPlayer } from '../types.js';
 import type { HorseGameStateV2 } from './HorseLogic.js';
-import { noteFire } from './BrainTelemetry.js';
+import { noteDecisionRuleReceipt, noteFire } from './BrainTelemetry.js';
 import { omahaIsTournamentMode } from './HorseOmahaTournamentScope.js';
 import { v81StreetWager } from './HorseOmahaBigBetCalls.js';
 import {
@@ -322,6 +322,9 @@ export function omahaRaisedOwnBetRule(
     }
     const called: HorseDecision = { ...decision, action: 'call', amount: s.paid };
     delete called.continuationGuard;
+    // PER-HAND OPTION RECEIPT (telemetry only): the fold this option turned into the call (HorseHandOptionReceipts).
+    if (deps.telemetry)
+      noteDecisionRuleReceipt('omaha_raised_own_bet_record_call', decision, called);
     return called;
   } catch {
     if (deps.telemetry) noteFire('omaha_strategy_rule_failed');

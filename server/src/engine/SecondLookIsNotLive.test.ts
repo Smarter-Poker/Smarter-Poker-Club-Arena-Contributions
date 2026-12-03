@@ -487,9 +487,13 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         1,
         'pure arithmetic: the same persona shift the live base takes, on the untrimmed base of that receipt',
       ],
+      omahaBluffRollReceiptBits: [
+        1,
+        'pure: which roll options own a yielded site (reads two option flags and the site), for the per-hand receipt bits',
+      ],
       noteDecisionRuleReceipt: [
-        44,
-        "BrainTelemetry: copies the action a receipted rule was given and the one it left into the active isolated decision or second-look capture; never alters the decision (2026-11-26: +3, the river opening value and bluff receipts and the trips-board full house call; +3 the flop raise price receipts; +3 the opening bluff receipts; 2026-11-27: +2 the multiway river bluff receipts, three-way and four-way plus; 2026-11-29: +1 the river math-leg bluff receipt; +1 the committed aces re-raise receipt; +1 its fold twin; 2026-12-01: +8 the per-hand option receipts of the facing-bet prior, the flop people-priced call, the limp re-raise (2), the VPIP-floor limp fold and the three Hold'em people-priced options; 2026-12-02: +1 the opener facing a 3-bet priced on realised chips)",
+        50,
+        "BrainTelemetry: copies the action a receipted rule was given and the one it left into the active isolated decision or second-look capture; never alters the decision (2026-11-26: +3, the river opening value and bluff receipts and the trips-board full house call; +3 the flop raise price receipts; +3 the opening bluff receipts; 2026-11-27: +2 the multiway river bluff receipts, three-way and four-way plus; 2026-11-29: +1 the river math-leg bluff receipt; +1 the committed aces re-raise receipt; +1 its fold twin; 2026-12-01: +8 the per-hand option receipts of the facing-bet prior, the flop people-priced call, the limp re-raise (2), the VPIP-floor limp fold and the three Hold'em people-priced options; 2026-12-02: +1 the opener facing a 3-bet priced on realised chips; 2026-12-03 lead-13 RECEIPTS: +6 the per-hand receipts of omahaTurnBetPriorIsPotTypeSplit (the kept call), omahaRaiseFoldIsPeopleMeasured (the flop price) and the four options that decide in place of a random draw)",
       ],
     },
     methods: {
@@ -514,6 +518,10 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
       huDefendToPricePending: [
         1,
         'a per-decision pending receipt, reset at each decide, read only by noteFire',
+      ],
+      omahaPricedInPlacePending: [
+        2,
+        'the per-decision pending per-hand option receipts (lead-13 RECEIPTS 2026-12-03): bits OR-ed in beside the line price and a yielded bluff roll, reset at each decide, read only by noteDecisionRuleReceipt after decidePostflop',
       ],
     },
     outside: {
@@ -600,8 +608,8 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         'omahaMultiwayRiverBetPriorIsPeopleMeasured: decides whether to re-run the verdict on the reads before the multiway river people cell only to name the changed receipt; the decision is the same either way',
       ],
       tele: [
-        2,
-        'the gate passed as an argument to a module that counts with it (and to omahaValueSizeIsUnreadableRule, which only counts with it)',
+        3,
+        'the gate passed as an argument to a module that counts with it (and to omahaValueSizeIsUnreadableRule, which only counts with it; 2026-12-03: +1 omahaFlopRaisePricedRule, which with it also prices the equilibrium fold share beside its answer for the omahaRaiseFoldIsPeopleMeasured per-hand receipt: arithmetic on the same equity bins, read by no decision)',
       ],
       'tele: boolean': [
         6,

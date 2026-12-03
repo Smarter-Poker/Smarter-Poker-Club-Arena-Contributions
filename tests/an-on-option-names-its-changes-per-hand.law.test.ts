@@ -85,17 +85,12 @@ const ON_BEFORE_PER_HAND_RECEIPTS = Object.freeze([
 
 /**
  * Lane options merged with no per-hand receipt that may be switched ON before one is added (the receipt is OWED:
- * docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P17, gap list). May only shrink.
+ * docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P17, gap list). May only shrink. EMPTY since 2026-12-03 (lead-13
+ * RECEIPTS): the seven owed options record their per-hand receipts, proven on their real nodes by
+ * server/src/engine/aLaneOptionNamesItsChangesPerHand.law.test.ts, which also refuses a new option registered
+ * ON-capable without one. Nothing may be added.
  */
-const PER_HAND_RECEIPT_OWED = Object.freeze([
-  'omahaBarrelPlanRollIsPriced',
-  'omahaFlopTurnBluffIsLinePriced',
-  'omahaFlopTurnBluffRollIsPriced',
-  'omahaRaiseFoldIsPeopleMeasured',
-  'omahaReraisedFlopFoldIsPriced',
-  'omahaRiverBluffRollIsPriced',
-  'omahaTurnBetPriorIsPotTypeSplit',
-]);
+const PER_HAND_RECEIPT_OWED: readonly string[] = Object.freeze([]);
 
 const ACTING = new Set(['on', 'on_shadow']);
 
@@ -135,6 +130,20 @@ describe('an option that is switched ON names its changes per hand', () => {
       onOptionsWithoutPerHandReceipts(snapshot.rows, named, allowed),
       'Add the per-hand rule receipt (HAND_OPTION_RULE_RECEIPTS) before switching it ON; see P17.'
     ).toEqual([]);
+  });
+
+  it('the owed list is empty and stays empty (2026-12-03): no ON-capable lane option owes its receipt', () => {
+    expect(PER_HAND_RECEIPT_OWED).toEqual([]);
+    for (const o of [
+      'omahaBarrelPlanRollIsPriced',
+      'omahaFlopTurnBluffIsLinePriced',
+      'omahaFlopTurnBluffRollIsPriced',
+      'omahaRaiseFoldIsPeopleMeasured',
+      'omahaReraisedFlopFoldIsPriced',
+      'omahaRiverBluffRollIsPriced',
+      'omahaTurnBetPriorIsPotTypeSplit',
+    ])
+      expect(named.has(o), o).toBe(true);
   });
 
   it('the closed lists only shrink: a member that names its changes per hand leaves its list', () => {

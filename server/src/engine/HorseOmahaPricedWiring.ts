@@ -319,6 +319,21 @@ function mixTakesLower(
   return true;
 }
 
+/**
+ * omahaRaiseFoldIsPeopleMeasured PER-HAND RECEIPT (PLO-OWNER lead-13 worker RECEIPTS 2026-12-03, telemetry only): how
+ * many times a raise price read people's measured fold to a raise with telemetry on. HorseLogic.receiptWagerRuleStage
+ * compares it across a stage and names a change of that stage under the option (omaha_raise_fold_people_measured_changed).
+ * Counted only beside the option's telemetry-gated receipt; no decision reads it.
+ */
+let peopleRaiseFoldReads = 0;
+export function omahaPeopleRaiseFoldReadCount(): number {
+  return peopleRaiseFoldReads;
+}
+/** One read of people's fold to a raise by a raise price, telemetry on (called only beside its receipt). */
+export function noteOmahaPeopleRaiseFoldRead(): void {
+  peopleRaiseFoldReads++;
+}
+
 function raiseVerdictOf(
   decision: HorseDecision,
   player: SeatPlayer,
@@ -336,7 +351,10 @@ function raiseVerdictOf(
           heroActsLast: omahaHeroActsLastPostflop(player.seat, gs.dealerSeat, gs.players ?? []),
         }
       : null;
-  if (peopleFold && telemetryOn(opts)) noteFire('omaha_raise_fold_people_measured_turn_river');
+  if (peopleFold && telemetryOn(opts)) {
+    noteFire('omaha_raise_fold_people_measured_turn_river');
+    noteOmahaPeopleRaiseFoldRead();
+  }
   const peek = omahaPricedRaise(player, state, {
     rake: deps.rake,
     realization: deps.realization,
@@ -664,8 +682,10 @@ function sampledVerdict(
   spot: SampledSpot,
   to: number
 ) {
-  if (opts.omahaRaiseFoldIsPeopleMeasured === true && telemetryOn(opts))
+  if (opts.omahaRaiseFoldIsPeopleMeasured === true && telemetryOn(opts)) {
     noteFire('omaha_raise_fold_people_measured_sampled');
+    noteOmahaPeopleRaiseFoldRead();
+  }
   return omahaPricedSampledRaise({
     street: spot.street,
     hole: player.cards ?? [],

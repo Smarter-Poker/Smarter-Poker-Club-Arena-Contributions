@@ -1540,7 +1540,7 @@
     "omahaRaiseFoldIsPeopleMeasured": {
       "releaseDefault": "off",
       "source": "declared",
-      "keys": [],
+      "keys": ["omaha_raise_fold_people_measured_changed"],
       "prefixes": ["omaha_raise_fold_people_measured_"],
       "unlessOn": []
     },

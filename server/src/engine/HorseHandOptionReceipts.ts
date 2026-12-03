@@ -57,6 +57,18 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   holdem_river_people_bluff_bet: 'holdemRiverBluffIsPricedOnPeople',
   holdem_turn_people_bluff_bet: 'holdemTurnBluffIsPricedOnPeople',
   holdem_river_people_prior_call: 'holdemRiverFacingBetPriorIsPeopleMeasured',
+  // PLO-OWNER lead-13 worker RECEIPTS 2026-12-03: the seven lane options that shipped ON-capable without a per-hand
+  // receipt (docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P17). The four whose option-off answer is a random draw (the
+  // V38 mix, the bluff rolls) name the action they decided in place of the draw with `before` none.
+  omaha_reraised_flop_fold_priced_call: 'omahaReraisedFlopFoldIsPriced',
+  omaha_turn_pot_prior_call: 'omahaTurnBetPriorIsPotTypeSplit',
+  omaha_raise_fold_people_measured_changed: 'omahaRaiseFoldIsPeopleMeasured',
+  omaha_flop_turn_line_priced_decided: 'omahaFlopTurnBluffIsLinePriced',
+  omaha_river_bluff_roll_priced_decided: 'omahaRiverBluffRollIsPriced',
+  omaha_flop_turn_bluff_roll_priced_decided: 'omahaFlopTurnBluffRollIsPriced',
+  omaha_barrel_plan_roll_priced_decided: 'omahaBarrelPlanRollIsPriced',
+  // lead-14 RECEIPTS 2026-12-03: #12514 merged ON-capable without one (refused by the registry law on the merge result)
+  omaha_raised_own_bet_record_call: 'omahaRaisedOwnBetReadsRaiserRecord',
 } as const;
 
 export const HAND_OPTION_RECEIPT_OPTIONS = [
@@ -82,6 +94,14 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'holdemRiverBluffIsPricedOnPeople',
   'holdemTurnBluffIsPricedOnPeople',
   'holdemRiverFacingBetPriorIsPeopleMeasured',
+  'omahaReraisedFlopFoldIsPriced',
+  'omahaTurnBetPriorIsPotTypeSplit',
+  'omahaRaiseFoldIsPeopleMeasured',
+  'omahaFlopTurnBluffIsLinePriced',
+  'omahaRiverBluffRollIsPriced',
+  'omahaFlopTurnBluffRollIsPriced',
+  'omahaBarrelPlanRollIsPriced',
+  'omahaRaisedOwnBetReadsRaiserRecord',
 ] as const;
 export type HandOptionReceiptOption = (typeof HAND_OPTION_RECEIPT_OPTIONS)[number];
 

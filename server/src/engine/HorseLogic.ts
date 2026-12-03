@@ -404,8 +404,13 @@ import {
   type OmahaV38FoldRecord,
 } from './HorseOmahaV38PeopleFold.js';
 import {
+  OMAHA_PRICED_IN_PLACE_BARREL_PLAN_ROLL,
+  OMAHA_PRICED_IN_PLACE_FLOP_TURN_ROLL,
+  OMAHA_PRICED_IN_PLACE_LINE,
+  OMAHA_PRICED_IN_PLACE_RIVER_ROLL,
   omahaBluffRollIsPricedApplies,
   omahaBluffRollOpponents,
+  omahaBluffRollReceiptBits,
   omahaBluffRollSiteIsOn,
   omahaBluffRollSiteNeedsHeadsUp,
   type OmahaBluffRollSite,
@@ -861,6 +866,7 @@ import {
 import {
   omahaHudPricedBetOverCheck,
   omahaHudPricedRaiseOverCall,
+  omahaPeopleRaiseFoldReadCount,
 } from './HorseOmahaPricedWiring.js';
 import { hudStat, hudStatIn } from './opponentHud/OpponentHud.js';
 import {
@@ -10199,6 +10205,10 @@ let nearNutFlatExceptionUsed = false;
 let plo6RefusalHandOffPending: 'floored' | 'unfloored' | null = null;
 // barrelContinuationOutlook changed the reference choice; judged at the end.
 let barrelOutlookAppliedPending = false;
+// PER-HAND OPTION RECEIPTS (lead-13 RECEIPTS 2026-12-03, telemetry only): the options that decided this postflop
+// decision in place of a random draw (OMAHA_PRICED_IN_PLACE_* bits: the line price of omahaFlopTurnBluffIsLinePriced,
+// a yielded bluff roll of the three roll options); named with the action decidePostflop returns. Reset per decide.
+let omahaPricedInPlacePending = 0;
 
 function plo6RiverNutDiscipline(
   decision: HorseDecision,
@@ -13293,11 +13303,18 @@ export function receiptWagerRuleStage(
   if (tele !== true) return run();
   const was = { action: before.action, amount: before.amount };
   const receiptsBefore = decisionRuleReceiptsSoFar()?.length ?? 0;
+  const peopleRaiseFoldBefore = omahaPeopleRaiseFoldReadCount();
   const after = run();
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const changed = was.action !== after.action || num(was.amount) !== num(after.amount);
   if (changed && (decisionRuleReceiptsSoFar()?.length ?? 0) === receiptsBefore)
     noteDecisionRuleReceipt(`wager_rules.${stage}`, was, after);
+  // PER-HAND OPTION RECEIPT (lead-13 RECEIPTS 2026-12-03): omahaRaiseFoldIsPeopleMeasured is an input of the raise
+  // prices, so its change is the change of the stage in which a raise price read people's fold to a raise.
+  if (changed && omahaPeopleRaiseFoldReadCount() !== peopleRaiseFoldBefore) {
+    noteFire('omaha_raise_fold_people_measured_changed');
+    noteDecisionRuleReceipt('omaha_raise_fold_people_measured_changed', was, after);
+  }
   return after;
 }
 
@@ -15395,7 +15412,13 @@ function omahaFacingBetEvRule(
         if (ev.pricedChanged) noteFire('omaha_priced_facing_bet_changed');
       }
     }
-    if (evCall === legacyCall) return decision;
+    if (evCall === legacyCall) {
+      // PER-HAND OPTION RECEIPT (telemetry only): omahaTurnBetPriorIsPotTypeSplit kept a call the verdict without its
+      // re-raised pot's turn read folds (fold -> call only: that verdict would have folded this call).
+      if (tele && evCall && ev.turnPot?.called)
+        noteDecisionRuleReceipt('omaha_turn_pot_prior_call', { action: 'fold' }, decision);
+      return decision;
+    }
     if (tele) noteFire('omaha_facing_bet_ev_changed');
     let changedTo: HorseDecision;
     if (evCall) {
@@ -19920,6 +19943,7 @@ export class HorseLogic {
       huDefendToPricePending = null;
       nearNutFlatExceptionUsed = false;
       barrelOutlookAppliedPending = false;
+      omahaPricedInPlacePending = 0;
       phase7EquityEvidence = null;
       phase10EquityEvidence = null;
       phase11DecisionEquityCeiling = null;
@@ -19958,6 +19982,7 @@ export class HorseLogic {
     huDefendToPricePending = null;
     nearNutFlatExceptionUsed = false;
     barrelOutlookAppliedPending = false;
+    omahaPricedInPlacePending = 0;
     // Authored JSON and older direct callers can supply arbitrary strings.
     // Inherited object keys are not styles; keep every downstream style
     // branch on the same valid fallback as the numerical parameters.
@@ -20358,6 +20383,20 @@ export class HorseLogic {
           rangeCapture,
           planReadCapture
         );
+        if (omahaPricedInPlacePending !== 0) {
+          const pricedInPlace = omahaPricedInPlacePending;
+          omahaPricedInPlacePending = 0;
+          // PER-HAND OPTION RECEIPTS (telemetry only): the option-off answer here is a random draw, so the receipt
+          // names the action the option decided in its place (before: none).
+          if (tele && (pricedInPlace & OMAHA_PRICED_IN_PLACE_LINE) !== 0)
+            noteDecisionRuleReceipt('omaha_flop_turn_line_priced_decided', null, decision);
+          if (tele && (pricedInPlace & OMAHA_PRICED_IN_PLACE_RIVER_ROLL) !== 0)
+            noteDecisionRuleReceipt('omaha_river_bluff_roll_priced_decided', null, decision);
+          if (tele && (pricedInPlace & OMAHA_PRICED_IN_PLACE_FLOP_TURN_ROLL) !== 0)
+            noteDecisionRuleReceipt('omaha_flop_turn_bluff_roll_priced_decided', null, decision);
+          if (tele && (pricedInPlace & OMAHA_PRICED_IN_PLACE_BARREL_PLAN_ROLL) !== 0)
+            noteDecisionRuleReceipt('omaha_barrel_plan_roll_priced_decided', null, decision);
+        }
         if (classCapFloorHeldPending) {
           classCapFloorHeldPending = false;
           const beforeClassCapHold = decision;
@@ -22186,10 +22225,27 @@ export class HorseLogic {
         // raise from people's measured answers (HorseOmahaPeopleRaiseFold.ts) instead of the equilibrium share.
         flopRaiseOn && opts.omahaRaiseFoldIsPeopleMeasured === true
           ? { heroActsLast: actsLastPostflop(player.seat, gs.dealerSeat, gs.players ?? []) }
-          : null
+          : null,
+        // its per-hand receipt: the equilibrium answer beside it, priced only with telemetry on (read by no decision)
+        tele
       );
       if (flopRaiseOn && opts.omahaRaiseFoldIsPeopleMeasured === true && flopRaise.verdict && tele)
         noteFire('omaha_raise_fold_people_measured_flop');
+      // PER-HAND OPTION RECEIPT (lead-13 RECEIPTS 2026-12-03, telemetry only): omahaRaiseFoldIsPeopleMeasured changed
+      // the flop raise price's answer from the one the equilibrium fold share gives (same equity bins, arithmetic).
+      if (
+        tele &&
+        flopRaise.withoutPeopleFold !== undefined &&
+        (flopRaise.withoutPeopleFold.action !== flopRaise.decision.action ||
+          flopRaise.withoutPeopleFold.amount !== flopRaise.decision.amount)
+      ) {
+        noteFire('omaha_raise_fold_people_measured_changed');
+        noteDecisionRuleReceipt(
+          'omaha_raise_fold_people_measured_changed',
+          flopRaise.withoutPeopleFold,
+          flopRaise.decision
+        );
+      }
       if (flopRaise.changed && tele) {
         if (flopRaise.changed === 'resized') {
           noteFire('omaha_flop_raise_priced_resized');
@@ -26645,7 +26701,10 @@ export class HorseLogic {
         omahaBluffRollOpponents(player, gs) !== 1
       )
         return false;
-      if (tele15) noteFire(`omaha_bluff_roll_priced_${site}`);
+      if (tele15) {
+        noteFire(`omaha_bluff_roll_priced_${site}`);
+        omahaPricedInPlacePending |= omahaBluffRollReceiptBits(opts, site, gs.stage);
+      }
       return true;
     };
     // V53 CONTINUED PRESSURE (2026-10-24): while hero holds the initiative, a
@@ -32455,7 +32514,10 @@ export class HorseLogic {
                     /* a record is best-effort: none reads people's cell */
                   }
                 }
-                if (tele15) noteFire('omaha_flop_turn_line_priced');
+                if (tele15) {
+                  noteFire('omaha_flop_turn_line_priced');
+                  omahaPricedInPlacePending |= OMAHA_PRICED_IN_PLACE_LINE;
+                }
                 let riverRec: OmahaLineRecords['river'] = null;
                 if (useMind) {
                   try {

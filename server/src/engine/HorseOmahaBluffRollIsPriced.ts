@@ -77,6 +77,30 @@ export function omahaBluffRollSiteIsOn(
   );
 }
 
+/**
+ * PER-HAND OPTION RECEIPTS (PLO-OWNER lead-13 worker RECEIPTS 2026-12-03, telemetry only): the options a yielded site
+ * belongs to, as bits of HorseLogic's per-decision pending mask (OMAHA_PRICED_IN_PLACE_*): the river roll option owns
+ * the river sites and the river barrel plan; on the flop and turn every option that is on and owns the site (the
+ * flop/turn roll option owns them all, the barrel-plan option its three). No decision reads it.
+ */
+export const OMAHA_PRICED_IN_PLACE_LINE = 1;
+export const OMAHA_PRICED_IN_PLACE_RIVER_ROLL = 2;
+export const OMAHA_PRICED_IN_PLACE_FLOP_TURN_ROLL = 4;
+export const OMAHA_PRICED_IN_PLACE_BARREL_PLAN_ROLL = 8;
+export function omahaBluffRollReceiptBits(
+  opts: { omahaFlopTurnBluffRollIsPriced?: boolean; omahaBarrelPlanRollIsPriced?: boolean },
+  site: OmahaBluffRollSite,
+  street: string | undefined
+): number {
+  if (!omahaBluffRollSiteNeedsHeadsUp(site, street)) return OMAHA_PRICED_IN_PLACE_RIVER_ROLL;
+  return (
+    (opts.omahaFlopTurnBluffRollIsPriced === true ? OMAHA_PRICED_IN_PLACE_FLOP_TURN_ROLL : 0) |
+    (opts.omahaBarrelPlanRollIsPriced === true && OMAHA_BARREL_PLAN_ROLL_SITES.has(site)
+      ? OMAHA_PRICED_IN_PLACE_BARREL_PLAN_ROLL
+      : 0)
+  );
+}
+
 /** The flop/turn option acts heads-up only: multiway its price (V38) would add multiway flop/turn bets, which the
  *  people data measure as losing (lead-9 lane UB: -3 to -7 bb a bet), so the multiway roll is left as it is. */
 export function omahaBluffRollSiteNeedsHeadsUp(
