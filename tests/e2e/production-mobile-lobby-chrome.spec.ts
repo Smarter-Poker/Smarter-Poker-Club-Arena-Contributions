@@ -36,7 +36,6 @@ import {
   selectLobbyPreference,
   observeLobbyPreferenceProof,
   readLobbyPreferenceOwner,
-  lobbyTabLabel,
   type LobbyPreferenceProof,
 } from './support/lobbyPreferenceProof';
 import {
@@ -46,6 +45,7 @@ import {
   pageSaveAccepted,
   requestOwner,
 } from './support/preferenceSaveProof';
+import { lobbySectionTabLabels, lobbyTabKeyOf, lobbyTabLabel } from './support/lobbyGameTabs';
 
 /**
  * THE THREE THINGS DAN PHOTOGRAPHED, ON THE LIVE LOBBY (2026-09-10).
@@ -187,7 +187,9 @@ test.describe('the mobile lobby chrome on production', () => {
     const certificateOwner = await openPreferenceLobby(page, 'original-open');
     const tabs = page.getByRole('tablist', { name: 'Game Type', exact: true });
     const original = (await tabs.getByRole('tab', { selected: true }).textContent())!.trim();
-    const target = ["MTT'S", 'SPINS', 'HEADS UP'].includes(original) ? 'PLO' : "MTT'S";
+    const target = ['MTT', 'SPIN', 'SNG', 'SATELLITE'].includes(lobbyTabKeyOf(original))
+      ? lobbyTabLabel('OMAHA')
+      : lobbyTabLabel('MTT');
     let returningPage: Page | undefined;
     let returningReady = false;
     const failures: unknown[] = [];
@@ -346,7 +348,7 @@ test.describe('the mobile lobby chrome on production', () => {
   }, testInfo) => {
     await openLobby(page);
     await openLobbyGameSection(page, 'ALL');
-    const allGames = page.getByRole('tab', { name: 'ALL', exact: true });
+    const allGames = page.getByRole('tab', { name: lobbyTabLabel('ALL'), exact: true });
     await allGames.click();
     await expect(allGames).toHaveAttribute('aria-selected', 'true');
     const row = page.getByTestId('lobby-game-row').first();
@@ -402,14 +404,9 @@ test.describe('the mobile lobby chrome on production', () => {
     await expect(tournamentDoor).toHaveAttribute('aria-expanded', 'true');
     await expect(cashDoor).toHaveAttribute('aria-expanded', 'false');
     const gameTypes = page.getByRole('tablist', { name: 'Game Type', exact: true });
-    await expect(gameTypes.getByRole('tab')).toHaveText([
-      "MTT'S",
-      'SPINS',
-      "SIT N GO'S",
-      'SATELLITES',
-    ]);
-    await gameTypes.getByRole('tab', { name: "MTT'S", exact: true }).click();
-    await expect(gameTypes.getByRole('tab', { name: "MTT'S", exact: true })).toHaveAttribute(
+    await expect(gameTypes.getByRole('tab')).toHaveText(lobbySectionTabLabels('tournaments'));
+    await gameTypes.getByRole('tab', { name: lobbyTabLabel('MTT'), exact: true }).click();
+    await expect(gameTypes.getByRole('tab', { name: lobbyTabLabel('MTT'), exact: true })).toHaveAttribute(
       'aria-selected',
       'true'
     );
@@ -440,7 +437,7 @@ test.describe('the mobile lobby chrome on production', () => {
     await expect(gameTypes).toHaveCount(1);
     await cashDoor.click();
     await expect(cashDoor).toHaveAttribute('aria-expanded', 'true');
-    await expect(gameTypes.getByRole('tab')).toHaveText(['ALL', 'NLH', 'PLO', 'LIMIT']);
+    await expect(gameTypes.getByRole('tab')).toHaveText(lobbySectionTabLabels('cash'));
     await testInfo.attach('live-cash-filters.png', {
       body: await page.locator('.lobby-controls').screenshot(),
       contentType: 'image/png',
@@ -449,7 +446,7 @@ test.describe('the mobile lobby chrome on production', () => {
     await expect(cashDoor).toHaveAttribute('aria-expanded', 'true');
     await expect(tournamentDoor).toHaveAttribute('aria-expanded', 'false');
     await expect(gameTypes).toHaveCount(1);
-    await expect(gameTypes.getByRole('tab')).toHaveText(['ALL', 'NLH', 'PLO', 'LIMIT']);
+    await expect(gameTypes.getByRole('tab')).toHaveText(lobbySectionTabLabels('cash'));
   });
 
   test('View Game opens four spectator games while preserving the lobby page', async ({
@@ -473,7 +470,7 @@ test.describe('the mobile lobby chrome on production', () => {
     );
     await openLobby(page);
     await openLobbyGameSection(page, 'ALL');
-    await page.getByRole('tab', { name: 'ALL', exact: true }).click();
+    await page.getByRole('tab', { name: lobbyTabLabel('ALL'), exact: true }).click();
     const cards = page.locator(`${CASH_TABLE_CARD_SELECTOR}:visible`);
     await expect.poll(() => cards.count()).toBeGreaterThanOrEqual(4);
     const ids = await cards.evaluateAll((rows) =>
@@ -497,7 +494,7 @@ test.describe('the mobile lobby chrome on production', () => {
           : page.locator('.multi-table-page__lobby-tab .club-home:visible');
       await expect(lobby).toBeVisible();
       await openLobbyGameSection(lobby, 'ALL');
-      await lobby.getByRole('tab', { name: 'ALL', exact: true }).click();
+      await lobby.getByRole('tab', { name: lobbyTabLabel('ALL'), exact: true }).click();
       const row = lobby.locator(`tr[data-id="${ids[i]}"]:visible`);
       const details = row.getByRole('button', { name: /^Details:/ });
       // Bring this card into the readable area between the pinned controls.
@@ -563,7 +560,7 @@ test.describe('the mobile lobby chrome on production', () => {
       expect(wallets.data?.length).toBeGreaterThan(0);
       expect(wallets.data?.every((row) => Number(row.chip_balance) === 0)).toBe(true);
       await openLobby(page);
-      const allGames = page.getByRole('tab', { name: 'ALL', exact: true });
+      const allGames = page.getByRole('tab', { name: lobbyTabLabel('ALL'), exact: true });
       await allGames.click();
       await expect(allGames).toHaveAttribute('aria-selected', 'true');
       const cards = page.locator(`${CASH_TABLE_CARD_SELECTOR}:visible`);
@@ -672,7 +669,7 @@ test.describe('the mobile lobby chrome on production', () => {
     try {
       await openLobby(page);
       await openLobbyGameSection(page, 'ALL');
-      await page.getByRole('tab', { name: 'ALL', exact: true }).click();
+      await page.getByRole('tab', { name: lobbyTabLabel('ALL'), exact: true }).click();
       const cash = page.locator(`${CASH_TABLE_CARD_SELECTOR}:visible`).first();
       await expect(cash, 'the certificate club has a live cash game to view').toBeVisible({
         timeout: 20_000,
@@ -694,7 +691,7 @@ test.describe('the mobile lobby chrome on production', () => {
       const lobby = page.locator('.multi-table-page__lobby-tab .club-home:visible');
       await expect(lobby).toBeVisible({ timeout: 30_000 });
       await openLobbyGameSection(lobby, 'MTT');
-      await lobby.getByRole('tab', { name: "MTT'S", exact: true }).click();
+      await lobby.getByRole('tab', { name: lobbyTabLabel('MTT'), exact: true }).click();
       const tournament = lobby
         .locator('[data-testid="lobby-game-row"][data-kind="mtt"]:visible')
         .first();
@@ -905,15 +902,15 @@ test.describe('the mobile lobby chrome on production', () => {
         );
       });
     const appearance: unknown[] = [];
-    for (const [family, tab, mode] of [
-      ['ALL', 'PLO', 'cash'],
-      ['MTT', 'SPINS', 'spins'],
-      ['MTT', "SIT N GO'S", 'sng'],
-      ['MTT', 'SATELLITES', 'satellites'],
-      ['MTT', "MTT'S", 'mtt'],
-    ]) {
-      await openLobbyGameSection(page, family);
-      const selectedTab = page.getByRole('tab', { name: tab, exact: true });
+    for (const [tab, mode] of [
+      ['OMAHA', 'cash'],
+      ['SPIN', 'spins'],
+      ['SNG', 'sng'],
+      ['SATELLITE', 'satellites'],
+      ['MTT', 'mtt'],
+    ] as const) {
+      await openLobbyGameSection(page, tab);
+      const selectedTab = page.getByRole('tab', { name: lobbyTabLabel(tab), exact: true });
       await selectedTab.click();
       await expect(selectedTab).toHaveAttribute('aria-selected', 'true');
       const format =
@@ -1336,7 +1333,7 @@ test.describe('the mobile lobby chrome on production', () => {
           const cleanupState = (await favoritesRead(cleanupResponse))!;
           if (cleanupState.some((row) => row.game_id === chosen && row.active)) {
             await openLobbyGameSection(page, 'MTT');
-            await page.getByRole('tab', { name: "MTT'S", exact: true }).click();
+            await page.getByRole('tab', { name: lobbyTabLabel('MTT'), exact: true }).click();
             const accepted = saveChoice(false);
             await selected()
               .getByRole('button', { name: 'Remove From Favorites', exact: true })
@@ -1774,10 +1771,10 @@ preferenceLifecycleTest.describe('owned preference lifecycle', () => {
       await ensureClubMembership(page, testInfo.project.use.baseURL!, CLUB_ID);
       await page.goto(`clubs/${CLUB_ID}`, { waitUntil: 'domcontentloaded' });
       await prepareCashLobbyActions(page);
-      await openLobbyGameSection(page, 'NLH');
+      await openLobbyGameSection(page, 'HOLDEM');
       const tabs = page.getByRole('tablist', { name: 'Game Type', exact: true });
-      await tabs.getByRole('tab', { name: 'NLH', exact: true }).click();
-      await expect(tabs.getByRole('tab', { name: 'NLH', exact: true })).toHaveAttribute(
+      await tabs.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true }).click();
+      await expect(tabs.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true })).toHaveAttribute(
         'aria-selected',
         'true'
       );
@@ -1860,8 +1857,8 @@ preferenceLifecycleTest.describe('owned preference lifecycle', () => {
         await acknowledgePreferenceWelcome(fresh.page);
         await prepareCashLobbyActions(fresh.page);
         await expect(fresh.page).toHaveURL(exactUrl);
-        await openLobbyGameSection(fresh.page, 'NLH');
-        await expect(fresh.page.getByRole('tab', { name: 'NLH', exact: true })).toHaveAttribute(
+        await openLobbyGameSection(fresh.page, 'HOLDEM');
+        await expect(fresh.page.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true })).toHaveAttribute(
           'aria-selected',
           'true',
           { timeout: 30_000 }

@@ -1,4 +1,5 @@
 import { openLobbyGameSection } from './support/lobbyGameSections';
+import { lobbyTabLabel } from './support/lobbyGameTabs';
 /**
  * THE FROZEN DOOR, PROVEN IN THE BROWSER ON THE DEPLOYED SITE (2026-11-07).
  *
@@ -133,7 +134,7 @@ async function openLobby(page: Page) {
   if (await greeting.isVisible())
     await prepareCashLobbyActions(page, { retainInvitationHandler: false });
   await expect(greeting).toHaveCount(0);
-  const allGames = page.getByRole('tab', { name: 'ALL', exact: true });
+  const allGames = page.getByRole('tab', { name: lobbyTabLabel('ALL'), exact: true });
   if (await allGames.count()) await allGames.click();
   const rows = page.locator(LIGHTNING_ROWS);
   await expect(rows.first(), 'the member lobby lists a Lightning game').toBeVisible({

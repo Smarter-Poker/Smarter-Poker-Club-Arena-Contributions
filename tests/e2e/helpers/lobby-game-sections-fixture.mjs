@@ -10,6 +10,7 @@ export async function lobbyGameSectionsFixture() {
         import {createRoot} from 'react-dom/client';
         import LobbyGameSections from './src/components/lobby/LobbyGameSections';
         import LobbyFilterLabel from './src/components/lobby/LobbyFilterLabel';
+        import {gameTypeTabLabel, tabsInSection} from './src/components/lobby/gameTypeTabs';
         import {
           IconFavoriteStar,
           IconFilterSliders,
@@ -19,15 +20,14 @@ export async function lobbyGameSectionsFixture() {
 
         function Fixture() {
           const [selected, setSelected] = React.useState<'cash' | 'tournaments' | null>(null);
-          const [activeTab, setActiveTab] = React.useState('All Games');
+          const [activeTab, setActiveTab] = React.useState(gameTypeTabLabel('ALL'));
           const [status, setStatus] = React.useState('ALL');
           const [favoritesOnly, setFavoritesOnly] = React.useState(false);
           const [sortKey, setSortKey] = React.useState('stakes_high');
           const showsCash = selected !== 'tournaments';
           const defaultStatusLabel = showsCash ? 'All Tables' : 'All Statuses';
-          const tabs = showsCash
-            ? ['All Games', 'NLH', 'PLO', 'Limit']
-            : ['MTTs', 'Spins', 'Sit & Go', 'Satellites'];
+          // The lobby's own tab list (incident 838c2142), never a typed copy.
+          const tabs = tabsInSection(showsCash ? 'cash' : 'tournaments').map(gameTypeTabLabel);
           const statuses = showsCash
             ? [
                 { key: 'ALL', label: 'All Tables' },
@@ -65,7 +65,7 @@ export async function lobbyGameSectionsFixture() {
                           if (selected === section) return;
                           setSelected(section);
                           setStatus('ALL');
-                          setActiveTab(section === 'cash' ? 'All Games' : 'MTTs');
+                          setActiveTab(gameTypeTabLabel(section === 'cash' ? 'ALL' : 'MTT'));
                           setSortKey(section === 'cash' ? 'stakes_high' : 'starting_soon');
                         }}
                       />

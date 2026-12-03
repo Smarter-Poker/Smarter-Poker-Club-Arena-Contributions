@@ -1,4 +1,5 @@
 import type { Page, Request, Response } from '@playwright/test';
+import { lobbyTabLabel } from '../e2e/support/lobbyGameTabs';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -104,7 +105,7 @@ function fixture({
           selected = options.name!;
           const value = exchange({
             ownerId: postOwner,
-            tab: selected === "MTT'S" ? 'MTT' : 'OMAHA',
+            tab: selected === lobbyTabLabel('MTT') ? 'MTT' : 'OMAHA',
             status,
           });
           if (responseMode !== 'normal') {
@@ -305,7 +306,7 @@ describe('cold-return preference proof', () => {
         returningPage: f.page,
         returningReady: true,
         clubId: club,
-        original: "MTT'S",
+        original: lobbyTabLabel('MTT'),
         ownerId: owner,
         proofFor: () => f.proof,
         verify: vi.fn(),
@@ -413,7 +414,7 @@ describe('cold-return preference proof', () => {
         returningPage: returned.page,
         returningReady: ready,
         clubId: club,
-        original: "MTT'S",
+        original: lobbyTabLabel('MTT'),
         ownerId: owner,
         proofFor: (page) => (page === old.page ? old.proof : returned.proof),
         verify,
@@ -434,7 +435,7 @@ describe('cold-return preference proof', () => {
       returningPage: f.page,
       returningReady: true,
       clubId: club,
-      original: "MTT'S",
+      original: lobbyTabLabel('MTT'),
       ownerId: owner,
       proofFor: () => f.proof,
       verify,

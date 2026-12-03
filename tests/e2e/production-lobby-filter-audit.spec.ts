@@ -16,6 +16,7 @@ import {
   TournamentCensusPages,
   type ObservedLobbyScope,
 } from './support/lobbySourceCensus';
+import { lobbyTabLabel } from './support/lobbyGameTabs';
 
 // The catalogue supplies control names only. Expected membership below is an
 // independent calculation over actual responses, never the product matcher.
@@ -23,15 +24,9 @@ const TYPES = ['HOLDEM', 'OMAHA', 'LIMIT', 'MTT', 'SPIN', 'SNG', 'SATELLITE'] as
 type Tab = (typeof TYPES)[number];
 type Row = Record<string, unknown> & { id: string };
 const CLUB_ID = process.env.E2E_CLUB_ID || 'a41434bb-8d0c-400a-8f0d-e8b3d65afed4';
-const LABEL: Record<Tab, string> = {
-  HOLDEM: 'NLH',
-  OMAHA: 'PLO',
-  LIMIT: 'LIMIT',
-  MTT: "MTT'S",
-  SPIN: 'SPINS',
-  SNG: "SIT N GO'S",
-  SATELLITE: 'SATELLITES',
-};
+const LABEL: Record<Tab, string> = Object.fromEntries(
+  TYPES.map((type) => [type, lobbyTabLabel(type)])
+) as Record<Tab, string>;
 const CASH = new Set<string>(['HOLDEM', 'OMAHA', 'LIMIT']);
 const SORTS = [
   ['recommended', 'Recommended'],
@@ -1707,7 +1702,7 @@ async function setup(page: Page) {
       await clickControl(familyButton);
     const tab = page
       .getByRole('tablist', { name: 'Game Type', exact: true })
-      .getByRole('tab', { name: type === 'ALL' ? 'ALL' : LABEL[type], exact: true });
+      .getByRole('tab', { name: lobbyTabLabel(type), exact: true });
     await clickControl(tab);
     await expect(tab).toHaveAttribute('aria-selected', 'true');
   };

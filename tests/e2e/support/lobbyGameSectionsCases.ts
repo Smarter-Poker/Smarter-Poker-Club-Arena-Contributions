@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { lobbySectionTabLabels } from './lobbyGameTabs';
 
 export function registerLobbyGameSectionsCases(lobbyGameSectionsFixture: () => Promise<string>) {
   for (const width of [320, 375, 393, 1280]) {
@@ -44,7 +45,7 @@ export function registerLobbyGameSectionsCases(lobbyGameSectionsFixture: () => P
       // Open Cash Games and verify tabs, 3-key row, touch targets, popup hit-testing, and sorting.
       await cash.click();
       await expect(cash).toHaveAttribute('aria-expanded', 'true');
-      await expect(page.getByRole('tab')).toHaveText(['All Games', 'NLH', 'PLO', 'Limit']);
+      await expect(page.getByRole('tab')).toHaveText(lobbySectionTabLabels('cash'));
 
       const assertNoHorizontalOverflow = async () => {
         const overflow = await page.evaluate(
@@ -106,7 +107,7 @@ export function registerLobbyGameSectionsCases(lobbyGameSectionsFixture: () => P
       await tournaments.click();
       await expect(tournaments).toHaveAttribute('aria-expanded', 'true');
       await expect(cash).toHaveAttribute('aria-expanded', 'false');
-      await expect(page.getByRole('tab')).toHaveText(['MTTs', 'Spins', 'Sit & Go', 'Satellites']);
+      await expect(page.getByRole('tab')).toHaveText(lobbySectionTabLabels('tournaments'));
       await expect(page.getByRole('button', { name: 'All Statuses', exact: true })).toBeVisible();
       await assertNoHorizontalOverflow();
 

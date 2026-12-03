@@ -8,6 +8,7 @@ import { CASH_SPECTATOR_ACTION, CASH_TABLE_CARD_SELECTOR } from './support/cashT
 import { prepareCashLobbyActions } from './support/cashLobbyOverlays';
 import { diamondEntryRead, settleDiamondSpinsOffer } from './support/diamondInvitationOffer';
 import { missingFixtureError, proveCashSubjectAbsence } from './support/productionFixture';
+import { lobbyTabLabel } from './support/lobbyGameTabs';
 
 const CLUB_ID = process.env.E2E_CLUB_ID || 'a41434bb-8d0c-400a-8f0d-e8b3d65afed4';
 test.use({ viewport: { width: 393, height: 852 }, trace: 'off', video: 'off', screenshot: 'off' });
@@ -127,7 +128,7 @@ test('both club views keep receiving rows and one survives the other unmounting'
     })
     .catch(() => null);
   await openLobby(page);
-  await page.getByRole('tab', { name: 'ALL', exact: true }).click();
+  await page.getByRole('tab', { name: lobbyTabLabel('ALL'), exact: true }).click();
   const cards = page.locator(`${CASH_TABLE_CARD_SELECTOR}:visible`);
   const shown = await cards
     .first()

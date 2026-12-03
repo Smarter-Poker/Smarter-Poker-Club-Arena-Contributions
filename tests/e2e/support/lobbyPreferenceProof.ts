@@ -1,16 +1,13 @@
-import { openLobbyGameSection } from './lobbyGameSections';
+import { lobbyTabKeyOf, openLobbyGameSection } from './lobbyGameTabs';
+import { GAME_TYPE_TABS } from '../../../src/components/lobby/gameTypeTabs';
 import type { Page, Request, Response } from '@playwright/test';
 import { lobbySaveAccepted, preferenceCall, requestOwner } from './preferenceSaveProof';
 
-const TAB_KEYS: Record<string, string> = {
-  ALL: 'ALL',
-  "MTT'S": 'MTT',
-  NLH: 'HOLDEM',
-  PLO: 'OMAHA',
-  LIMIT: 'LIMIT',
-  SPINS: 'SPIN',
-  'HEADS UP': 'SNG',
-};
+// Rendered label -> stored view.tab key, from the lobby's own tab list
+// (src/components/lobby/gameTypeTabs.ts), never a typed copy (incident 838c2142).
+const TAB_KEYS: Record<string, string> = Object.fromEntries(
+  GAME_TYPE_TABS.map((tab) => [tab.label, tab.key])
+);
 const SAVE_TIMEOUT_MS = 30_000;
 // Reads come from the account's row; every change goes through the owner-only
 // save function (migration 20261105183133), never a direct row write.
@@ -262,7 +259,7 @@ export async function selectLobbyPreference(
       .catch(() => {});
   };
   page.on('request', observeRequest);
-  await openLobbyGameSection(page, label);
+  await openLobbyGameSection(page, lobbyTabKeyOf(label));
   const tabs = page.getByRole('tablist', { name: 'Game Type', exact: true });
   const tab = tabs.getByRole('tab', { name: label, exact: true });
   const before = await tabs.getByRole('tab', { selected: true }).textContent();

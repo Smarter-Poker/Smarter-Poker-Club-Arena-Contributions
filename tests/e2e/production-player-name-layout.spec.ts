@@ -5,6 +5,7 @@ import { openLobbyGameSection } from './support/lobbyGameSections';
 import { prepareCashLobbyActions } from './support/cashLobbyOverlays';
 import { diamondEntryRead, settleDiamondSpinsOffer } from './support/diamondInvitationOffer';
 import { isReadOnlySpectatorSocketType } from './support/spectatorSocketRead';
+import { lobbyTabLabel } from './support/lobbyGameTabs';
 
 const CLUB_ID = process.env.E2E_CLUB_ID || 'a41434bb-8d0c-400a-8f0d-e8b3d65afed4';
 test.use({ viewport: { width: 393, height: 852 }, trace: 'off', video: 'off' });
@@ -141,7 +142,7 @@ test('live spectator player names stay complete on one line inside their plates'
   });
   await settleDiamondSpinsOffer(page, offer);
   await openLobbyGameSection(page, 'ALL');
-  await page.getByRole('tab', { name: 'ALL', exact: true }).click();
+  await page.getByRole('tab', { name: lobbyTabLabel('ALL'), exact: true }).click();
   const cards = page.locator(`${CASH_TABLE_CARD_SELECTOR}:visible`);
   await expect(cards.first()).toBeVisible();
   const ids = (await cards.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-id'))))

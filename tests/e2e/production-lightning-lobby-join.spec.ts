@@ -1,4 +1,5 @@
 import { openLobbyGameSection } from './support/lobbyGameSections';
+import { lobbyTabLabel } from './support/lobbyGameTabs';
 /**
  * JOIN LIGHTNING FROM THE GAME LOBBY, ON THE DEPLOYED SITE (2026-10-24).
  *
@@ -69,7 +70,7 @@ for (const width of [393, 1440]) {
     // holds Join Lightning: the exact path #7879 repaired. Games named
     // "Lightning" that are not running Lightning offer Join Game instead, so
     // the first panel that offers an enabled Join Lightning is the door.
-    const allGames = page.getByRole('tab', { name: 'ALL', exact: true });
+    const allGames = page.getByRole('tab', { name: lobbyTabLabel('ALL'), exact: true });
     if (await allGames.count()) await allGames.click();
     // A row is chosen by its live mode, not its name (post-deploy run
     // 40292901952): games named "Lightning" that are not running Lightning -

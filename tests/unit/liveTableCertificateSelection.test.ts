@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { transpileModule } from 'typescript';
-import { openLobbyGameSection } from '../e2e/support/lobbyGameSections';
+import { lobbyTabLabel, openLobbyGameSection } from '../e2e/support/lobbyGameTabs';
 import { admitsForCoverage, coverageComplete } from '../e2e/support/cashTableCandidates';
 import { missingFixtureError } from '../e2e/support/productionFixture';
 import {
@@ -418,6 +418,7 @@ describe('the actual cash selector scans across lobby tabs', () => {
       'CASH_FIXTURE',
       'proveMissingFixture',
       'missingFixtureError',
+      'lobbyTabLabel',
       transpileModule(body, {}).outputText +
         transpileModule(
           `async function openWinner(page, selected) {
@@ -469,7 +470,8 @@ describe('the actual cash selector scans across lobby tabs', () => {
         },
         dealing: [],
       }),
-      missingFixtureError
+      missingFixtureError,
+      lobbyTabLabel
     );
     return {
       result: await selector.select(page, {}),

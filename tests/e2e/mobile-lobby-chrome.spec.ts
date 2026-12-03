@@ -1,4 +1,5 @@
 import { registerMissionTextReflowCases } from './css/missionTextReflowCases';
+import { lobbySectionTabLabels, lobbyTabLabel } from './support/lobbyGameTabs';
 registerMissionTextReflowCases();
 import { registerLobbyGameSectionsCases } from './support/lobbyGameSectionsCases';
 import { lobbyGameSectionsFixture } from './helpers/lobby-game-sections-fixture.mjs';
@@ -380,7 +381,7 @@ for (const clubMessage of [false, true]) {
     // The control becomes actionable after the optional two-second probe.
     // The old ordering stranded its handler when that probe timed out.
     await prepareCashLobbyActions(page);
-    const tab = page.getByRole('tab', { name: 'NLH', exact: true });
+    const tab = page.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true });
     await tab.click({ timeout: 6_000 });
     await expect(page.getByRole('dialog', { name: 'Diamond Spins', exact: true })).toBeHidden();
     await expect(page.locator('#declines')).toHaveText('1');
@@ -513,7 +514,7 @@ async function mountLobbyDoors(
     [first, invitationCloses, notNowDelayMs, startClosed] as const
   );
   if (startClosed) {
-    await expect(page.getByRole('tab', { name: 'NLH', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true })).toBeVisible();
     // The tab paints before the fixture's effect installs showLobbyDoor, and
     // WebKit can run a caller's evaluate in between (post-deploy run
     // 39051205956: "window.showLobbyDoor is not a function").
@@ -556,7 +557,7 @@ for (const first of ['invitation', 'greeting'] as const) {
   }) => {
     await mountLobbyDoors(page, first);
     await prepareCashLobbyActions(page);
-    const tab = page.getByRole('tab', { name: 'NLH', exact: true });
+    const tab = page.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true });
     await tab.click({ timeout: 10_000 });
     await expect(tab).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -607,7 +608,7 @@ for (const first of ['invitation', 'greeting'] as const) {
     // Re-register the optional offer only when it exists, as a later lobby
     // action can. The greeting must also own the standalone late case below.
     await prepareCashLobbyActions(page);
-    const tab = page.getByRole('tab', { name: 'NLH', exact: true });
+    const tab = page.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true });
     await tab.click({ timeout: 10_000 });
     await expect(tab).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -629,7 +630,7 @@ test('cash lobby handles a standalone late greeting after Diamond retirement', a
       )
     )
     .toBe(true);
-  const tab = page.getByRole('tab', { name: 'NLH', exact: true });
+  const tab = page.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true });
   await tab.click({ timeout: 10_000 });
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -651,7 +652,7 @@ test('cash lobby refuses an unowned layer over a late greeting', async ({ page }
   await expect(prepareCashLobbyActions(page, { retainInvitationHandler: false })).rejects.toThrow(
     /Club Message Enter Lobby control is covered by an unowned layer/
   );
-  await expect(page.getByRole('tab', { name: 'NLH', exact: true })).toHaveAttribute(
+  await expect(page.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true })).toHaveAttribute(
     'aria-selected',
     'false'
   );
@@ -692,7 +693,7 @@ test('an unowned layer over the invitation is reported, never clicked through', 
   `);
   const failures: unknown[] = [];
   await registerDiamondInvitationDismissal(page, { onFailure: (error) => failures.push(error) });
-  const tab = page.getByRole('tab', { name: 'NLH', exact: true });
+  const tab = page.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true });
   await expect(tab.click({ timeout: 12_000 })).rejects.toThrow(/Timeout 12000ms exceeded/);
   expect(String((failures[0] as Error)?.message)).toMatch(/intercepts pointer events/);
   // Retire the handler so these reads do not re-run it: the invitation was
@@ -884,10 +885,10 @@ function lobby(opts: { countText: string; publishControlsHeight: boolean; inTab?
               </div>
               <div class="game-bar">
                 <div class="game-bar__types" role="tablist">
-                  ${['All', 'MTT', 'NLH', 'PLO', 'Limit', 'Spins', 'Heads Up']
+                  ${[...lobbySectionTabLabels('cash'), ...lobbySectionTabLabels('tournaments')]
                     .map(
                       (t) =>
-                        `<button type="button" role="tab" class="game-bar__type${t === 'NLH' ? ' is-active' : ''}">${t}</button>`
+                        `<button type="button" role="tab" class="game-bar__type${t === lobbyTabLabel('HOLDEM') ? ' is-active' : ''}">${t}</button>`
                     )
                     .join('')}
                 </div>
@@ -1035,11 +1036,13 @@ for (const width of [320, 393]) {
     // This historical chrome fixture also serves scroll/nav tests with all
     // game types. This case represents the opened tournament family: four
     // types, and the five supported tournament statuses.
-    await page.locator('.game-bar__types').evaluate((types) => {
-      types.innerHTML = ["MTT'S", 'Spins', "Sit N Go's", 'Satellites']
+    // The tournament family's real labels (incident 838c2142): a fit test
+    // measured against retired lettering proves nothing about today's lobby.
+    await page.locator('.game-bar__types').evaluate((types, labels) => {
+      types.innerHTML = labels
         .map((label) => `<button type="button" role="tab" class="game-bar__type">${label}</button>`)
         .join('');
-    });
+    }, lobbySectionTabLabels('tournaments'));
     await page.locator('.quickprefs__row--status').evaluate((status) => {
       status.innerHTML = ['All', 'Running', 'Open Registration', 'Late Reg', 'Starting Soon']
         .map((label) => `<button type="button" class="quickprefs__chip">${label}</button>`)
