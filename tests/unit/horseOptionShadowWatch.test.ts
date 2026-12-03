@@ -8,6 +8,7 @@ import {
   buildWatchQueries,
   evaluateWatch,
   formatWatchReport,
+  gcRateCheck,
   histogramQuantile,
   parseWatchArgs,
 } from '../../scripts/ops/horse-option-shadow-watch-lib.mjs';
@@ -300,5 +301,53 @@ describe('the CLI', () => {
     expect(dirty.exitCode).toBe(1);
     const bad = await runWatch([HOLDEM], { queryDb: byQuery, stdout: () => {} });
     expect(bad.exitCode).toBe(2);
+  });
+});
+
+// A SLOW RE-DECISION IS A GC PAUSE, NOT BLINDLY (2026-12-02, lead-13 lane cost): an option whose re-decisions overlap
+// major collections more often than the acted decide does is flagged (its gc-only-slow re-decisions are not excused)
+describe('major-collection rate against the acted decide', () => {
+  const withGc = (optionMajor: number, optionProfiled: number, gcOnlySlow = 0) => {
+    const rows = cleanHoldemRows();
+    rows.fires.push(
+      fire(`option_shadow_${HOLDEM}_stage_gc_profiled_seen`, optionProfiled),
+      fire(`option_shadow_${HOLDEM}_stage_major_gc_seen`, optionMajor),
+      fire(`option_shadow_${HOLDEM}_stage_gc_only_slow_seen`, gcOnlySlow),
+      fire('decide_gc_profiled_seen', 24_000),
+      fire('decide_major_gc_seen', 24)
+    );
+    return evaluateWatch({ option: HOLDEM, since: SINCE }, rows);
+  };
+  it('at the live rate the option is not flagged and its gc-only-slow re-decisions are excused', () => {
+    const rep = withGc(2, 2_000, 1);
+    expect(rep.gc.flagged).toBe(false);
+    expect(rep.reasons).not.toContain('gc_rate_above_live');
+    expect(formatWatchReport(rep)).toContain('within the live rate');
+  });
+  it('above the live rate by more than 2 SE it is flagged and DIRTY', () => {
+    const rep = withGc(12, 2_000, 2);
+    expect(rep.gc.flagged).toBe(true);
+    expect(rep.verdict).toBe('DIRTY');
+    expect(rep.reasons).toContain('gc_rate_above_live');
+    expect(formatWatchReport(rep)).toContain('NOT excused');
+  });
+  it('needs both rates and at least three events', () => {
+    expect(
+      gcRateCheck({ optionMajor: 2, optionProfiled: 10, liveMajor: 0, liveProfiled: 1000 }).flagged
+    ).toBe(false);
+    expect(
+      gcRateCheck({ optionMajor: 3, optionProfiled: 10, liveMajor: 0, liveProfiled: 1000 }).flagged
+    ).toBe(true);
+    expect(
+      gcRateCheck({ optionMajor: 9, optionProfiled: 0, liveMajor: 1, liveProfiled: 10 }).flagged
+    ).toBe(false);
+    expect(
+      gcRateCheck({ optionMajor: 9, optionProfiled: 10, liveMajor: 0, liveProfiled: 0 }).flagged
+    ).toBe(false);
+  });
+  it('the SELECT reads the acted decide counters', () => {
+    expect(buildWatchQueries({ option: HOLDEM, since: SINCE }).fires).toContain(
+      'decide_major_gc_seen'
+    );
   });
 });

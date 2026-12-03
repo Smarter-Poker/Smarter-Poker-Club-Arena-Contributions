@@ -108,6 +108,7 @@ import {
 import { resolveReleaseIdentity } from '../../releaseIdentity.js';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import v8 from 'node:v8';
 import {
   startHorseDecisionJournal,
   stopHorseDecisionJournal,
@@ -335,6 +336,9 @@ import {
   optionShadowStageInScope,
   optionShadowStageIsLightning,
   optionShadowStageChargedMs,
+  optionShadowStageAllocatedBytes,
+  optionShadowStageGcOnlySlow,
+  optionShadowStageMajorGcMs,
   optionShadowStageOptionSkipKeys,
   optionShadowStagePloDirectionKeys,
   optionShadowStageWallOnlySlow,
@@ -519,6 +523,13 @@ export interface HorseDecisionWorkerDependencies {
    * (optionShadowStageChargedMs). NaN when it cannot be read. Absent in an injected test runtime: wall time only.
    */
   threadCpuMs?(): number;
+  /**
+   * A SLOW RE-DECISION IS A GARBAGE-COLLECTION PAUSE (2026-12-02, lead-13 lane cost): starts a GC profile of the span
+   * that follows (v8.GCProfiler); stop() gives the major-collection time in it (ms) and the bytes it allocated, NaN when
+   * unreadable. Read around a staged re-decision (its charge excludes the major collection) and around the acted fast
+   * decide (the live rate the watch compares the option's against). Absent in an injected test runtime: none.
+   */
+  gcProfile?(): HorseDecisionGcProfile | null;
   /**
    * Admit the committed protected-release Phase 8 selection. Absent in an
    * injected test runtime means no selection: every decision stays shadow.
@@ -893,6 +904,43 @@ export function learnCompletedHandInPersistedMemory(
   else persistedMemoryMirror.learn(request, observeCompletedHandInMind);
 }
 
+/** A started GC profile (HorseDecisionWorkerDependencies.gcProfile). */
+export interface HorseDecisionGcProfile {
+  stop(): { majorGcMs: number; allocatedBytes: number };
+}
+
+/** See HorseDecisionWorkerDependencies.gcProfile. Never throws: null when the runtime has no GCProfiler. */
+export function liveGcProfile(): HorseDecisionGcProfile | null {
+  try {
+    const Profiler = (
+      v8 as unknown as { GCProfiler?: new () => { start(): void; stop(): unknown } }
+    ).GCProfiler;
+    if (typeof Profiler !== 'function') return null;
+    const used0 = v8.getHeapStatistics().used_heap_size;
+    const p = new Profiler();
+    p.start();
+    return {
+      stop: () => {
+        try {
+          const r = p.stop() as { statistics?: unknown } | undefined;
+          const used1 = v8.getHeapStatistics().used_heap_size;
+          const stats = Array.isArray(r?.statistics)
+            ? (r!.statistics as Parameters<typeof optionShadowStageMajorGcMs>[0])
+            : null;
+          return {
+            majorGcMs: optionShadowStageMajorGcMs(stats),
+            allocatedBytes: optionShadowStageAllocatedBytes(used0, used1, stats),
+          };
+        } catch {
+          return { majorGcMs: Number.NaN, allocatedBytes: Number.NaN };
+        }
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** See HorseDecisionWorkerDependencies.threadCpuMs. Never throws: NaN when the runtime cannot read it. */
 export function liveThreadCpuMs(): number {
   try {
@@ -979,6 +1027,7 @@ export const defaultHorseDecisionWorkerDependencies: HorseDecisionWorkerDependen
   noteFeature: noteFire,
   now: () => performance.now(),
   threadCpuMs: liveThreadCpuMs,
+  gcProfile: liveGcProfile,
 };
 
 /** SHADOW STAGE (2026-11-20): staged receipts held for the next journaled decision record, at most this many. */
@@ -1271,6 +1320,8 @@ export class HorseDecisionWorkerRuntime {
   private readonly optionShadowStageGuard = new OptionShadowStageGuard();
   /** The one staged re-decision waiting for its answered decision's job to end (scheduleOptionShadowStage). */
   private optionShadowStageDeferred: OptionShadowStageDeferred | null = null;
+  /** The acted decide's GC profile while it runs (noteDecideGc); see startGcProfile. */
+  private openDecideGc: HorseDecisionGcProfile | null = null;
   /** OPPONENT RECORD LONG WINDOW: the window the runtime settings named (null: the default, nothing written or loaded). */
   private ownRecordWindow: { longDays: number; halfLifeDays: number } | null = null;
   private ownRecordLoad: 'idle' | 'loading' | 'loaded' | 'failed' = 'idle';
@@ -3352,6 +3403,10 @@ export class HorseDecisionWorkerRuntime {
     );
     this.deps.restoreRng(rngBefore);
     const startedAt = this.deps.now();
+    // A SLOW RE-DECISION IS A GC PAUSE (2026-12-02): the live rate of major collections inside the acted decide
+    // (a profile a thrown decide left open is stopped here, so none is ever left collecting)
+    if (this.openDecideGc) this.stopGcProfile(this.openDecideGc);
+    const decideGc = (this.openDecideGc = this.startGcProfile());
     const fastStage = request.gameState.stage;
     if (
       (fastStage === 'flop' || fastStage === 'turn' || fastStage === 'river') &&
@@ -3773,6 +3828,7 @@ export class HorseDecisionWorkerRuntime {
     });
     const computeMs = Math.max(0, this.deps.now() - startedAt);
     this.deps.noteDecision(request.gameState.gameVariant || 'nlh', computeMs);
+    this.noteDecideGc(decideGc);
     try {
       const ruleReceipts = decisionRuleReceiptsSoFar();
       if (this.deps.journalEnabled?.() ?? true)
@@ -4088,7 +4144,7 @@ export class HorseDecisionWorkerRuntime {
     committedScale: number,
     stage: OptionShadowStageTable | null = null,
     sink: ((receipt: OptionShadowReceipt) => void) | null = null
-  ): { wallMs: number; threadCpuMs: number } | null {
+  ): { wallMs: number; threadCpuMs: number; majorGcMs: number } | null {
     const flippedTo = optionSwitchShadowFlip(
       option,
       base as Readonly<Record<string, unknown>>,
@@ -4099,6 +4155,9 @@ export class HorseDecisionWorkerRuntime {
     // SHADOW STAGE BREAKER (2026-11-23): a staged re-decision is also timed on this thread's CPU (read only when
     // staged, so the inline option shadow is unchanged)
     const c0 = stage ? this.readThreadCpuMs() : Number.NaN;
+    // A SLOW RE-DECISION IS A GC PAUSE (2026-12-02): a staged re-decision's major collections are not the option's
+    const gc = stage ? this.startGcProfile() : null;
+    let majorGcMs = Number.NaN;
     const t0 = performance.now();
     let redecideMs = 0;
     let threadCpuMs = Number.NaN;
@@ -4144,6 +4203,7 @@ export class HorseDecisionWorkerRuntime {
       takeStyleReadMs();
       redecideMs = performance.now() - t0;
       if (stage) threadCpuMs = this.readThreadCpuMs() - c0;
+      if (gc) majorGcMs = this.stopGcProfile(gc).majorGcMs;
       this.deps.noteDecision('option_shadow_redecide', redecideMs);
     }
     try {
@@ -4168,7 +4228,36 @@ export class HorseDecisionWorkerRuntime {
     } catch {
       this.deps.noteFeature('option_shadow_unencodable_seen');
     }
-    return { wallMs: redecideMs, threadCpuMs };
+    return { wallMs: redecideMs, threadCpuMs, majorGcMs };
+  }
+
+  /** A started GC profile, or null (absent dependency, no profiler, or it threw). Never throws. */
+  private startGcProfile(): HorseDecisionGcProfile | null {
+    try {
+      return this.deps.gcProfile?.() ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Stops a GC profile. Never throws: NaN readings when it cannot. */
+  private stopGcProfile(p: HorseDecisionGcProfile): { majorGcMs: number; allocatedBytes: number } {
+    try {
+      return p.stop();
+    } catch {
+      return { majorGcMs: Number.NaN, allocatedBytes: Number.NaN };
+    }
+  }
+
+  /** The acted decide's major collections: decide_major_gc_seen when one ran inside it (the live rate's numerator;
+   *  its denominator is decide_gc_profiled_seen). Telemetry only. */
+  private noteDecideGc(p: HorseDecisionGcProfile | null): void {
+    if (this.openDecideGc === p) this.openDecideGc = null;
+    if (!p) return;
+    const { majorGcMs } = this.stopGcProfile(p);
+    if (!Number.isFinite(majorGcMs)) return;
+    this.deps.noteFeature('decide_gc_profiled_seen');
+    if (majorGcMs > 0) this.deps.noteFeature('decide_major_gc_seen');
   }
 
   /** This thread's CPU time in ms, NaN when the dependency is absent or cannot read it (never throws). */
@@ -4484,16 +4573,36 @@ export class HorseDecisionWorkerRuntime {
           this.deps.noteDecision('option_shadow_stage_redecide_cpu', timed.threadCpuMs);
         if (optionShadowStageWallOnlySlow(timed.wallMs, timed.threadCpuMs))
           this.deps.noteFeature('option_shadow_stage_wall_only_slow_seen');
+        // A SLOW RE-DECISION IS A GC PAUSE (2026-12-02): the major collection time inside it, a re-decision with one,
+        // and a re-decision slow only by it, counted apart (the watch flags an option whose rate of major collections
+        // is above the acted decide's own, decide_major_gc_seen / decide_gc_profiled_seen: not excused then)
+        if (Number.isFinite(timed.majorGcMs) && timed.majorGcMs >= 0) {
+          this.deps.noteDecision('option_shadow_stage_redecide_major_gc', timed.majorGcMs);
+          this.deps.noteFeature(`option_shadow_${task.option}_stage_gc_profiled_seen`);
+          if (timed.majorGcMs > 0)
+            this.deps.noteFeature(`option_shadow_${task.option}_stage_major_gc_seen`);
+        }
+        if (optionShadowStageGcOnlySlow(timed.wallMs, timed.threadCpuMs, timed.majorGcMs)) {
+          this.deps.noteFeature('option_shadow_stage_gc_only_slow_seen');
+          this.deps.noteFeature(`option_shadow_${task.option}_stage_gc_only_slow_seen`);
+        }
         // PER-OPTION STAGE COUNTERS (2026-11-27): its time, a slow charge and a trip under the option itself
         this.deps.noteDecision(`option_shadow_stage_redecide_opt_${task.option}`, timed.wallMs);
         if (
           !(
-            optionShadowStageChargedMs(timed.wallMs, timed.threadCpuMs) <=
+            optionShadowStageChargedMs(timed.wallMs, timed.threadCpuMs, timed.majorGcMs) <=
             OPTION_SHADOW_STAGE_SLOW_MS
           )
         )
           this.deps.noteFeature(`option_shadow_${task.option}_stage_slow_seen`);
-        if (this.optionShadowStageGuard.note(task.option, timed.wallMs, timed.threadCpuMs)) {
+        if (
+          this.optionShadowStageGuard.note(
+            task.option,
+            timed.wallMs,
+            timed.threadCpuMs,
+            timed.majorGcMs
+          )
+        ) {
           this.deps.noteFeature('option_shadow_stage_self_disabled_seen');
           this.deps.noteFeature(`option_shadow_${task.option}_stage_self_disabled_seen`);
         }

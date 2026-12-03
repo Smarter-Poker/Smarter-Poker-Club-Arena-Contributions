@@ -47,6 +47,7 @@ import type {
 import { buildHorseDecisionKey } from './protocol.js';
 import {
   HorseDecisionWorkerRuntime,
+  liveGcProfile,
   liveThreadCpuMs,
   type HorseDecisionWorkerDependencies,
 } from './workerRuntime.js';
@@ -265,8 +266,11 @@ import {
   OPTION_SHADOW_STAGE_SLOW_MS,
   OPTION_SHADOW_STAGE_SLOW_STRIKES,
   OPTION_SHADOW_STAGE_WINDOW,
+  optionShadowStageAllocatedBytes,
   optionShadowStageChargedMs,
   optionShadowStageCompanions,
+  optionShadowStageGcOnlySlow,
+  optionShadowStageMajorGcMs,
   OptionShadowStageGuard,
   optionShadowStageDirection,
   optionShadowStageGameOf,
@@ -1570,6 +1574,146 @@ describe('the breaker charges the time a re-decision ran: a pause it did not cau
     expect(r.staged.map((x) => x.receipt)).toEqual(plain.staged.map((x) => x.receipt));
     const none = await run(requests, brain, null, stage());
     expect(r.fasts.map(comparable)).toEqual(none.fasts.map(comparable));
+  });
+
+  // A SLOW RE-DECISION IS A GARBAGE-COLLECTION PAUSE (2026-12-02, PLO-OWNER lead-13 lane cost): the major collection
+  // inside a staged re-decision is not charged to the option; a re-decision that computes still trips as before
+  it('the charge less the major collection: never below 0, never above the run time; no reading = as before', () => {
+    expect(optionShadowStageChargedMs(107.96, 106.47, 80)).toBeCloseTo(26.47, 6);
+    expect(optionShadowStageChargedMs(74.17, 73.98, 0)).toBe(73.98);
+    expect(optionShadowStageChargedMs(40, 30, 90)).toBe(0);
+    for (const none of [undefined, null, Number.NaN, -3])
+      expect(optionShadowStageChargedMs(195.8, 20, none)).toBe(20);
+    expect(optionShadowStageChargedMs(Number.NaN, 5, 3)).toBeNaN();
+    expect(optionShadowStageGcOnlySlow(107.96, 106.47, 80)).toBe(true);
+    expect(optionShadowStageGcOnlySlow(107.96, 106.47, 10)).toBe(false);
+    expect(optionShadowStageGcOnlySlow(30, 30, 25)).toBe(false);
+    const g = new OptionShadowStageGuard();
+    expect(
+      g.note('a', OPTION_SHADOW_STAGE_HARD_MS + 40, OPTION_SHADOW_STAGE_HARD_MS + 39, 160)
+    ).toBe(false);
+    expect(g.note('a', OPTION_SHADOW_STAGE_HARD_MS + 40, OPTION_SHADOW_STAGE_HARD_MS + 39, 0)).toBe(
+      true
+    );
+  });
+
+  it('the profile readings: major phases only (scavenges stay charged); bytes = used delta + what collections freed', () => {
+    const st = (gcType: string, cost: number, before = 0, after = 0) => ({
+      gcType,
+      cost,
+      beforeGC: { heapStatistics: { usedHeapSize: before } },
+      afterGC: { heapStatistics: { usedHeapSize: after } },
+    });
+    const stats = [
+      st('Scavenge', 2000, 9e6, 6e6),
+      st('MarkSweepCompact', 70_000, 8e6, 3e6),
+      st('IncrementalMarking', 500),
+      st('ProcessWeakCallbacks', 100),
+    ];
+    expect(optionShadowStageMajorGcMs(stats)).toBeCloseTo(70.6, 6);
+    expect(optionShadowStageMajorGcMs([st('Scavenge', 9000)])).toBe(0);
+    expect(optionShadowStageMajorGcMs(null)).toBeNaN();
+    expect(optionShadowStageAllocatedBytes(5e6, 4e6, stats)).toBe(4e6 - 5e6 + 3e6 + 5e6);
+    expect(optionShadowStageAllocatedBytes(Number.NaN, 4e6, stats)).toBeNaN();
+    const live = liveGcProfile();
+    expect(live).not.toBeNull();
+    const junk: unknown[] = [];
+    for (let i = 0; i < 2e5; i++) junk.push({ i });
+    const read = live!.stop();
+    expect(junk.length).toBe(2e5);
+    expect(read.allocatedBytes).toBeGreaterThan(1e6);
+    expect(read.majorGcMs).toBeGreaterThanOrEqual(0);
+  });
+
+  /** A GC profile dependency that reports `majorGcMs` for every profiled span (a staged re-decision or acted decide). */
+  const gcOf = (majorGcMs: number) => () => ({ stop: () => ({ majorGcMs, allocatedBytes: 0 }) });
+
+  it('(d) through the worker: a re-decision slow only by a major collection does not trip and is counted; the acted rate is counted', async () => {
+    const requests = four();
+    const r = await run(
+      requests,
+      slowly(spin),
+      { [STAGED]: 'shadow' },
+      {
+        ...stage(),
+        threadCpuMs: liveThreadCpuMs,
+        gcProfile: gcOf(OPTION_SHADOW_STAGE_HARD_MS + 15),
+      }
+    );
+    expect(r.calls).toHaveLength(8);
+    expect(count(r, 'option_shadow_stage_self_disabled_seen')).toBe(0);
+    expect(count(r, 'option_shadow_stage_gc_only_slow_seen')).toBe(4);
+    expect(count(r, `option_shadow_${STAGED}_stage_gc_only_slow_seen`)).toBe(4);
+    expect(count(r, `option_shadow_${STAGED}_stage_major_gc_seen`)).toBe(4);
+    expect(count(r, `option_shadow_${STAGED}_stage_gc_profiled_seen`)).toBe(4);
+    expect(count(r, `option_shadow_${STAGED}_stage_slow_seen`)).toBe(0);
+    expect(count(r, 'decide_gc_profiled_seen')).toBe(4);
+    expect(count(r, 'decide_major_gc_seen')).toBe(4);
+    // the raw time stays recorded under the option
+    for (const [, ms] of r.latency.filter(
+      ([k]) => k === `option_shadow_stage_redecide_opt_${STAGED}`
+    ))
+      expect(ms).toBeGreaterThan(OPTION_SHADOW_STAGE_HARD_MS);
+    expect(r.latency.filter(([k]) => k === 'option_shadow_stage_redecide_major_gc')).toHaveLength(
+      4
+    );
+    const none = await run(requests, slowly(spin), null, stage());
+    expect(r.fasts.map(comparable)).toEqual(none.fasts.map(comparable));
+  });
+
+  it('(e) through the worker: with no major collection in it, a re-decision that computes trips exactly as before', async () => {
+    const requests = four();
+    const r = await run(
+      requests,
+      slowly(spin),
+      { [STAGED]: 'shadow' },
+      { ...stage(), threadCpuMs: liveThreadCpuMs, gcProfile: gcOf(0) }
+    );
+    const before = await run(
+      requests,
+      slowly(spin),
+      { [STAGED]: 'shadow' },
+      { ...stage(), threadCpuMs: liveThreadCpuMs }
+    );
+    for (const x of [r, before]) {
+      expect(x.calls).toHaveLength(5);
+      expect(count(x, 'option_shadow_stage_self_disabled_seen')).toBe(1);
+      expect(count(x, 'option_shadow_stage_gc_only_slow_seen')).toBe(0);
+    }
+    expect(count(r, 'decide_major_gc_seen')).toBe(0);
+    expect(r.fasts.map(comparable)).toEqual(before.fasts.map(comparable));
+  });
+
+  it('(f) an unreadable or throwing profile changes nothing: the charge and counters are those of no profile', async () => {
+    const requests = four();
+    const plain = await run(
+      requests,
+      slowly(spin),
+      { [STAGED]: 'shadow' },
+      { ...stage(), threadCpuMs: liveThreadCpuMs }
+    );
+    for (const gcProfile of [
+      () => null,
+      gcOf(Number.NaN),
+      () => {
+        throw new Error('no profiler');
+      },
+      () => ({
+        stop: () => {
+          throw new Error('stop failed');
+        },
+      }),
+    ]) {
+      const r = await run(
+        requests,
+        slowly(spin),
+        { [STAGED]: 'shadow' },
+        { ...stage(), threadCpuMs: liveThreadCpuMs, gcProfile }
+      );
+      expect(count(r, 'option_shadow_stage_self_disabled_seen')).toBe(1);
+      expect(count(r, 'decide_gc_profiled_seen')).toBe(0);
+      expect(r.fasts.map(comparable)).toEqual(plain.fasts.map(comparable));
+    }
   });
 });
 

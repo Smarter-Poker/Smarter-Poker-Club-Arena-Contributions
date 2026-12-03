@@ -9,7 +9,10 @@
 //                                         option_shadow_<option>_dir_<from>_to_<to>[_person]_seen (hold'em stage),
 //                                         the stage's guards and skips, and the option's own acted receipts
 //   horse_brain_flush_receipts.latency    option_shadow_stage_redecide, option_shadow_redecide,
-//                                         option_shadow_stage_redecide_game_<game>, option_shadow_stage_redecide_cpu
+//                                         option_shadow_stage_redecide_game_<game>, option_shadow_stage_redecide_cpu,
+//                                         option_shadow_stage_redecide_major_gc
+//   (fires, since 2026-12-02)             option_shadow_<option>_stage_<gc_profiled|major_gc|gc_only_slow>_seen and the
+//                                         acted decide's decide_gc_profiled_seen / decide_major_gc_seen (the live rate)
 //   horse_error_log                       errors in the window
 
 import { readFileSync } from 'node:fs';
@@ -25,6 +28,27 @@ export const ACTED_PREFIX_RE = /^[a-z][a-z0-9_]{2,99}$/;
 export const LATENCY_BUCKET_MS = Object.freeze([1, 2, 5, 10, 15, 25, 50, 100, 200]);
 /** A re-decision share over 100 ms at or above this makes the trial DIRTY. */
 export const OVER_100_MS_DIRTY_PCT = 1;
+
+/**
+ * A SLOW RE-DECISION IS A GARBAGE-COLLECTION PAUSE, NOT BLINDLY (2026-12-02, PLO-OWNER lead-13 lane cost). The stage
+ * no longer charges a major collection inside a re-decision to the option (HorseOptionShadowStage
+ * optionShadowStageChargedMs), but an option that allocates heavily CAUSES the collections it would be excused for.
+ * So the watch compares the share of the option's profiled re-decisions that overlapped a major collection with the
+ * share of the acted decides that did, in the same window and workers, and flags the option (DIRTY,
+ * gc_rate_above_live: its gc-only-slow re-decisions are then NOT excused) when its count is above the live rate's
+ * expectation by more than 2 SE (binomial) and at least GC_RATE_MIN_EVENTS. Pure.
+ */
+export const GC_RATE_MIN_EVENTS = 3;
+export function gcRateCheck({ optionMajor, optionProfiled, liveMajor, liveProfiled }) {
+  const optionRate = optionProfiled > 0 ? optionMajor / optionProfiled : null;
+  const liveRate = liveProfiled > 0 ? liveMajor / liveProfiled : null;
+  if (optionRate === null || liveRate === null)
+    return { optionRate, liveRate, expected: null, flagged: false };
+  const expected = optionProfiled * liveRate;
+  const se = Math.sqrt(Math.max(expected * (1 - liveRate), 0));
+  const flagged = optionMajor >= GC_RATE_MIN_EVENTS && optionMajor > expected + 2 * se;
+  return { optionRate, liveRate, expected, flagged };
+}
 
 /**
  * The receipts an option fires only when it ACTS. In shadow the acted decision passes nothing for the option and
@@ -149,6 +173,7 @@ export function buildWatchQueries({ option, since, release = null, actedPrefixes
     `e->>'feature' LIKE ${likeLit('option_shadow_')}`,
     ...acted.prefixes.map((p) => `e->>'feature' LIKE ${likeLit(p)}`),
     ...(acted.keys.length ? [`e->>'feature' IN (${acted.keys.map(lit).join(', ')})`] : []),
+    `e->>'feature' IN (${['decide_gc_profiled_seen', 'decide_major_gc_seen'].map(lit).join(', ')})`,
   ].join(' OR ');
   return {
     switchRows: `SELECT option, state, updated_at FROM ca_horse_style_switch WHERE option IN (${switchNames
@@ -304,8 +329,17 @@ export function evaluateWatch({ option, since, release = null, actedPrefixes = [
   const errorTotal = errors.reduce((a, e) => a + e.n, 0);
   const w = (rows.workers ?? [])[0] ?? {};
 
+  const gc = {
+    optionProfiled: f(`${own}stage_gc_profiled_seen`),
+    optionMajor: f(`${own}stage_major_gc_seen`),
+    gcOnlySlow: f(`${own}stage_gc_only_slow_seen`),
+    liveProfiled: f('decide_gc_profiled_seen'),
+    liveMajor: f('decide_major_gc_seen'),
+  };
+  Object.assign(gc, gcRateCheck(gc));
   const reasons = [];
   if (redecisions === 0) reasons.push('no_redecisions');
+  if (gc.flagged) reasons.push('gc_rate_above_live');
   if (leakCheck === 'checked' && actedLeaks > 0) reasons.push('acted_leak');
   if (leakCheck === 'unknown') reasons.push('acted_leak_unchecked');
   if (guards.breaker > 0 || guards.inlineBreaker > 0) reasons.push('breaker');
@@ -335,6 +369,7 @@ export function evaluateWatch({ option, since, release = null, actedPrefixes = [
     directions,
     directionTotal,
     guards,
+    gc,
     skips,
     others,
     actedLeaks,
@@ -391,6 +426,12 @@ export function formatWatchReport(rep) {
   L.push(
     `  breaker(self_disabled)=${rep.guards.breaker} inline_breaker=${rep.guards.inlineBreaker} stage_disabled_skips=${rep.guards.breakerSkips} redecide_failed=${rep.guards.redecideFailed} unencodable=${rep.guards.unencodable} scale_mismatch=${rep.guards.scaleMismatch} receipt_dropped=${rep.guards.receiptDropped} wall_only_slow=${rep.guards.wallOnlySlow}`
   );
+  if (rep.gc) {
+    const r = (x) => (x === null || x === undefined ? 'n/a' : pct(100 * x));
+    L.push(
+      `  major_gc: option ${rep.gc.optionMajor}/${rep.gc.optionProfiled} (${r(rep.gc.optionRate)}) vs acted decide ${rep.gc.liveMajor}/${rep.gc.liveProfiled} (${r(rep.gc.liveRate)}) gc_only_slow=${rep.gc.gcOnlySlow} ${rep.gc.flagged ? 'FLAGGED: above the live rate, gc-only-slow re-decisions NOT excused' : 'within the live rate'}`
+    );
+  }
   for (const s of rep.skips) L.push(`  ${s.feature} = ${s.n}`);
   for (const o of rep.others) L.push(`  other option: ${o.feature} = ${o.n}`);
   L.push('--- acted leaks (must be 0) ---');

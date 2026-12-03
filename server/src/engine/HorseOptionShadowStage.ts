@@ -543,13 +543,24 @@ export const OPTION_SHADOW_STAGE_HORSE_ONLY_PER_MINUTE = 2;
  * (descheduled, or blocked in a synchronous wait); the staged decide path does no synchronous I/O (the core reads
  * its tables when its modules load).
  */
-export function optionShadowStageChargedMs(wallMs: number, threadCpuMs?: number | null): number {
-  if (typeof threadCpuMs !== 'number' || !Number.isFinite(threadCpuMs) || threadCpuMs < 0)
-    return wallMs;
-  return threadCpuMs < wallMs ? threadCpuMs : wallMs;
+export function optionShadowStageChargedMs(
+  wallMs: number,
+  threadCpuMs?: number | null,
+  majorGcMs?: number | null
+): number {
+  const ran =
+    typeof threadCpuMs !== 'number' || !Number.isFinite(threadCpuMs) || threadCpuMs < 0
+      ? wallMs
+      : threadCpuMs < wallMs
+        ? threadCpuMs
+        : wallMs;
+  if (typeof majorGcMs !== 'number' || !Number.isFinite(majorGcMs) || majorGcMs <= 0) return ran;
+  // a NaN wall time stays NaN (charged as such and trips, as before)
+  return ran - majorGcMs > 0 ? ran - majorGcMs : ran === ran ? 0 : ran;
 }
 
-/** True when the wall time alone would have been a slow (or hard) re-decision and the charged time is not. */
+/** True when the wall time alone would have been a slow (or hard) re-decision and the run time (min of wall and
+ *  thread CPU, before the major-GC exclusion) is not: a pause of the thread it did not cause. */
 export function optionShadowStageWallOnlySlow(
   wallMs: number,
   threadCpuMs?: number | null
@@ -557,6 +568,90 @@ export function optionShadowStageWallOnlySlow(
   return (
     wallMs > OPTION_SHADOW_STAGE_SLOW_MS &&
     !(optionShadowStageChargedMs(wallMs, threadCpuMs) > OPTION_SHADOW_STAGE_SLOW_MS)
+  );
+}
+
+/**
+ * A SLOW RE-DECISION IS A GARBAGE-COLLECTION PAUSE, NOT THE OPTION (2026-12-02, PLO-OWNER lead-13 lane cost).
+ *
+ * WHY. omahaBarrelPlanRollIsPriced (watch-only) re-decided in 74.17 and 107.96 ms (2 of 2,119, flushes 2026-12-02
+ * 23:46:36Z and 2026-12-03 00:38:37Z) and omahaHiddenBetsArePricedAsGiveUps in 127.32 and 56.34 ms (2 of 12,298), thread
+ * CPU about equal to wall, so the charge above (min of wall and CPU) put all of it on the options and the watch bar
+ * "no decision over 50 ms attributable to the option" failed. Timed on 11,282 real heads-up PLO4/PLO5 flop/turn nodes
+ * (memory on, live v21 options): the option re-decision after the live decide adds at most 13 ms anywhere; decided
+ * cold, the on and off arms have the same tail (barrel plan PLO5 p99.9 19.6 vs 20.6 ms), the 60-130 ms readings hit
+ * both arms on different nodes (one in PLO4, where the option is scoped off and its path is the off path), and every
+ * one of them overlaps a major mark-compact collection of 60-90 ms: thread CPU counts the main-thread part of a
+ * collection. Live, the acted PLO5 decide is over 50 ms at the same rate (20 of 24,271 in the same window). A major
+ * collection runs when the WHOLE worker heap reaches its limit, filled by every decision since the last one, and its
+ * cost scales with the live heap, not with the decision it lands in. Charging it to the option that happens to be
+ * running read noise as cost (and would trip the breaker on any option at random).
+ *
+ * WHAT. The re-decision is profiled (v8.GCProfiler, about 1.5 microseconds) and the time of the major collection
+ * phases inside it (OPTION_SHADOW_STAGE_MAJOR_GC_TYPES) is taken off its charge. Young-generation collections
+ * (Scavenge, MinorMarkSweep) scale with what the re-decision itself allocated and stay charged. With no profile (NaN,
+ * absent) the charge is exactly as before. The charge is never above the run time, so the breaker trips nowhere it
+ * did not trip before except where a major collection was the slow part. Counted apart: latency scope
+ * option_shadow_stage_redecide_major_gc and option_shadow_stage_gc_only_slow_seen (+ per option).
+ */
+export const OPTION_SHADOW_STAGE_MAJOR_GC_TYPES: ReadonlySet<string> = new Set([
+  'MarkSweepCompact',
+  'IncrementalMarking',
+  'ProcessWeakCallbacks',
+]);
+
+/** The major-collection time (ms) in a GCProfiler result's statistics (cost in microseconds); NaN if unreadable. */
+export function optionShadowStageMajorGcMs(
+  statistics: ReadonlyArray<OptionShadowStageGcStat> | null | undefined
+): number {
+  if (!Array.isArray(statistics)) return Number.NaN;
+  let us = 0;
+  for (const s of statistics) {
+    if (!s || !OPTION_SHADOW_STAGE_MAJOR_GC_TYPES.has(String(s.gcType))) continue;
+    const c = Number(s.cost);
+    if (Number.isFinite(c) && c > 0) us += c;
+  }
+  return us / 1000;
+}
+
+/** One GCProfiler statistics entry, as far as the stage reads it (cost in microseconds, heap sizes in bytes). */
+export interface OptionShadowStageGcStat {
+  gcType?: unknown;
+  cost?: unknown;
+  beforeGC?: { heapStatistics?: { usedHeapSize?: unknown } } | null;
+  afterGC?: { heapStatistics?: { usedHeapSize?: unknown } } | null;
+}
+
+/**
+ * The bytes a span allocated: the used heap at its end less at its start, plus what each collection inside it freed
+ * (used before less used after). NaN when a reading is missing. (An option that allocates heavily causes the
+ * collections it would otherwise be excused for: this is the number its cost tail law bounds against off.)
+ */
+export function optionShadowStageAllocatedBytes(
+  usedStart: number,
+  usedEnd: number,
+  statistics: ReadonlyArray<OptionShadowStageGcStat> | null | undefined
+): number {
+  if (!Number.isFinite(usedStart) || !Number.isFinite(usedEnd) || !Array.isArray(statistics))
+    return Number.NaN;
+  let freed = 0;
+  for (const s of statistics) {
+    const b = Number(s?.beforeGC?.heapStatistics?.usedHeapSize);
+    const a = Number(s?.afterGC?.heapStatistics?.usedHeapSize);
+    if (Number.isFinite(b) && Number.isFinite(a) && b > a) freed += b - a;
+  }
+  return Math.max(0, usedEnd - usedStart + freed);
+}
+
+/** True when the run time would have been a slow re-decision and the charge without the major collection is not. */
+export function optionShadowStageGcOnlySlow(
+  wallMs: number,
+  threadCpuMs?: number | null,
+  majorGcMs?: number | null
+): boolean {
+  return (
+    optionShadowStageChargedMs(wallMs, threadCpuMs) > OPTION_SHADOW_STAGE_SLOW_MS &&
+    !(optionShadowStageChargedMs(wallMs, threadCpuMs, majorGcMs) > OPTION_SHADOW_STAGE_SLOW_MS)
   );
 }
 
@@ -880,11 +975,17 @@ export class OptionShadowStageGuard {
 
   /**
    * Records one staged re-decision: its wall time and, when read, the worker thread's CPU time over the same span.
-   * It is charged optionShadowStageChargedMs(ms, threadCpuMs). True exactly when this one trips the breaker.
+   * It is charged optionShadowStageChargedMs(ms, threadCpuMs, majorGcMs) (the major collection inside it is not the
+   * option's). True exactly when this one trips the breaker.
    */
-  note(option: string, ms: number, threadCpuMs?: number | null): boolean {
+  note(
+    option: string,
+    ms: number,
+    threadCpuMs?: number | null,
+    majorGcMs?: number | null
+  ): boolean {
     if (this.off.has(option)) return false;
-    ms = optionShadowStageChargedMs(ms, threadCpuMs);
+    ms = optionShadowStageChargedMs(ms, threadCpuMs, majorGcMs);
     const slow = !(ms <= OPTION_SHADOW_STAGE_SLOW_MS);
     const ring = this.recent.get(option) ?? [];
     ring.push(slow);
