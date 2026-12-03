@@ -1,0 +1,3 @@
+# tests/roster-funding-selftest-and-horse-lightning-defer.law.test.ts
+
+Audit-hardened database invariants (2026-12-03, migration 20261203102431): `ca_club_members_cash_window` joins `cash_participant_funding_receipts` and `cash_seat_move_receipts` via `CROSS JOIN LATERAL (... OFFSET 0)` so misestimated occupancies never trigger full-table Merge Joins; `fn_union_treasury_selftest` and its 24 h checkpoint verifiers set `statement_timeout = '60s'` and stagger full-table verifies to at most one per cycle via `v_verified_this_cycle`; and `fn_horse_fund_from_treasury_before_maintenance_gate` defers with `lightning_hand_in_progress` when `smarter_private.lightning_addon_blocked_by_other_live_hand` is true instead of raising `PLT01`.
