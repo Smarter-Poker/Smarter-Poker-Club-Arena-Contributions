@@ -1,7 +1,13 @@
+import { useState } from 'react';
 import PromoPlayThroughHelp from './PromoPlayThroughHelp';
 import { useAuthUser } from '../../hooks/useAuthUser';
 import { usePromoPlayThrough } from '../../hooks/usePromoPlayThrough';
 import { formatWalletChips } from '../../utils/format';
+import { resolveClubUUID } from '../../utils/clubIdResolver';
+import {
+  readPromoIntegrityReview,
+  type PromoIntegrityReview,
+} from '../../services/PromoIntegrityService';
 import type { PromoPlayThroughSummary } from '../../services/PromoPlayThroughService';
 import {
   activePromoPercent,
@@ -158,6 +164,79 @@ export function PromoPlayThroughInline({
   );
 }
 
+function hasSourceReviewHold(summary: PromoPlayThroughSummary): boolean {
+  return (
+    (summary.integrity_held ?? 0) > 0 ||
+    (summary.agent_integrity_held ?? 0) > 0 ||
+    (summary.integrity_total_held ?? 0) > 0
+  );
+}
+
+function PlayerSourceReviewDetails({ clubId, userId }: { clubId: string; userId: string }) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [review, setReview] = useState<PromoIntegrityReview | null>(null);
+
+  const loadDetails = async () => {
+    setOpen(true);
+    setLoading(true);
+    setError(null);
+    try {
+      const resolvedClub = await resolveClubUUID(clubId);
+      const data = await readPromoIntegrityReview(resolvedClub, userId);
+      setReview(data);
+    } catch {
+      setError('Hold Details Are Unavailable.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <button className="promo-progress__retry" type="button" onClick={() => void loadDetails()}>
+        View Hold Details
+      </button>
+    );
+  }
+
+  return (
+    <div className="promo-progress__copy" role="region" aria-label="Source Review Hold Details">
+      {loading && <p role="status">Reading Hold Details...</p>}
+      {!loading && error && (
+        <p role="status">
+          {error}{' '}
+          <button
+            className="promo-progress__retry"
+            type="button"
+            onClick={() => void loadDetails()}
+          >
+            Retry
+          </button>
+        </p>
+      )}
+      {!loading && !error && review && (
+        <>
+          {review.cases.length === 0 ? (
+            <p role="status">No Active Source Review Cases.</p>
+          ) : (
+            review.cases.map((item) => (
+              <p key={item.case_id}>
+                {item.reason}: {formatWalletChips(item.held)} Held
+                {item.original_amount != null
+                  ? ` Of ${formatWalletChips(item.original_amount)} Original`
+                  : ''}{' '}
+                · Pending Club Review ({new Date(item.created_at).toLocaleDateString()})
+              </p>
+            ))
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function PromoPlayThroughProgress({
   clubId,
   cashoutRequested = false,
@@ -199,13 +278,24 @@ export function PromoPlayThroughProgress({
         </button>
       </p>
     );
-  if (cashoutRequested) return <PromoPlayThroughFigure summary={summary} />;
+  if (cashoutRequested)
+    return (
+      <div>
+        <PromoPlayThroughFigure summary={summary} />
+        {hasSourceReviewHold(summary) && (
+          <PlayerSourceReviewDetails clubId={clubId} userId={user.id} />
+        )}
+      </div>
+    );
   return (
     <div>
       {hasPromoRestrictionDetails(summary) ? (
         <PromoPlayThroughFigure summary={summary} />
       ) : (
         <p role="status">No Current Promo Restrictions.</p>
+      )}
+      {hasSourceReviewHold(summary) && (
+        <PlayerSourceReviewDetails clubId={clubId} userId={user.id} />
       )}
       <button className="promo-progress__retry" type="button" onClick={() => void reload()}>
         Refresh Promo Progress

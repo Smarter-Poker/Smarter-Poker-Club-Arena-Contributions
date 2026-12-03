@@ -103,6 +103,7 @@ export interface TableChatProps {
   isDisabled?: boolean;
   placeholder?: string;
   isMuted?: boolean;
+  onUnmute?: () => void;
   unreadCount?: number;
 }
 
@@ -210,6 +211,7 @@ export function TableChat({
   isDisabled = false,
   placeholder = 'Type a message...',
   isMuted = false,
+  onUnmute,
   unreadCount = 0,
 }: TableChatProps) {
   const [inputValue, setInputValue] = useState('');
@@ -441,14 +443,16 @@ export function TableChat({
     return () => document.removeEventListener('keydown', handleEscape);
   }, [isOpen, handleClose]);
 
-  // When muted, don't render the chat at all — just a silent icon
+  // When muted, clicking unmutes if an unmute handler is provided rather than
+  // toggling isCollapsed on a sheet that stays locked behind !isMuted.
   if (isMuted) {
     return (
       <button
+        type="button"
         className="chat-collapsed chat-collapsed--muted"
-        onClick={onToggleCollapse}
-        title="Chat Is Muted"
-        aria-label="Chat Is Muted"
+        onClick={onUnmute ?? onToggleCollapse}
+        title={onUnmute ? 'Unmute Table Chat' : 'Chat Is Muted'}
+        aria-label={onUnmute ? 'Unmute Table Chat' : 'Chat Is Muted'}
       >
         <span className="chat-collapsed__icon" style={{ opacity: 0.4 }}>
           <ChatBubbleIcon />

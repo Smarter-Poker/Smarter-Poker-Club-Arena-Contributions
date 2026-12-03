@@ -22,7 +22,12 @@
  * table's own recovery and the page sends the player there.
  */
 import { supabase } from '../lib/supabase';
-import { cashBuyInRange, cashBuyInRefusalText, cashBuyInSeatConflictText } from '../lib/cashBuyIn';
+import {
+  cashBuyInRange,
+  cashBuyInRefusalText,
+  cashBuyInSeatConflictText,
+  parseRejoinFloorExpiresAt,
+} from '../lib/cashBuyIn';
 import {
   joinCashGame,
   joinGameRefusalText,
@@ -52,6 +57,7 @@ export interface LightningBuyInContext {
   maxBuyIn: number;
   bigBlind: number;
   balance: number | null;
+  rejoinFloorExpiresAt?: number | null;
 }
 
 /** `code`: a reason code for join timing (lightningJoinReasonCode), never shown. */
@@ -148,13 +154,15 @@ export async function readLightningBuyInContext(
     floorRead,
     readTableFundingBalance(userId, { tableId: row.id }),
   ]);
-  if (f?.floor_applied === true && Number(f.min) > min) min = Number(f.min);
+  const floorApplied = f?.floor_applied === true && Number(f.min) > min;
+  if (floorApplied) min = Number(f.min);
   return {
     tableId: row.id,
     minBuyIn: min,
     maxBuyIn: range.unlimited ? Math.max(min, balance ?? min) : Math.max(min, range.max),
     bigBlind: Number(row.big_blind) || 0,
     balance: balance ?? null,
+    rejoinFloorExpiresAt: floorApplied ? parseRejoinFloorExpiresAt(f) : null,
   };
 }
 

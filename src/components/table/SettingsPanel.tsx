@@ -162,7 +162,7 @@ export function SettingsPanel({
     settings: v8Settings,
     loading: v8Loading,
     toggleSetting: v8Toggle,
-  } = useUserTableSettings(authUser?.id);
+  } = useUserTableSettings(authUser?.id || userId);
 
   // VIP status for the asset gates below.
   //
@@ -289,6 +289,10 @@ export function SettingsPanel({
           crest="flat"
           pill={settings.soundEnabled ? 'Sound On' : 'Muted'}
           pillInk={settings.soundEnabled ? 'green' : 'muted'}
+          onPillClick={() => handleToggle('soundEnabled')}
+          pillRole="switch"
+          pillAriaChecked={settings.soundEnabled}
+          pillAriaLabel={settings.soundEnabled ? 'Mute Table Sound' : 'Unmute Table Sound'}
           plates={{
             secondary: { label: 'Reset To Defaults', ink: 'silver', onClick: handleReset },
             primary: {

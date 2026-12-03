@@ -309,6 +309,7 @@ import {
   cashBuyInRange,
   cashBuyInRefusalText,
   cashBuyInSeatConflictText,
+  parseRejoinFloorExpiresAt,
 } from '../lib/cashBuyIn';
 import {
   cashBuyInJournal,
@@ -9971,6 +9972,9 @@ function LiveTablePage({
   }, []);
   // FIX 136: 2-hour re-entry restriction — minimum buy-in from recent cashout
   const [cashoutMinBuyIn, setCashoutMinBuyIn] = useState(0);
+  const [cashoutMinExpiresAt, setCashoutMinExpiresAt] = useState<number | null>(null);
+  const lastLeaveNoticeAtRef = useRef(0);
+  const lastSettlementNoticeHandRef = useRef<number | null>(null);
   /* CHIP CONTINUITY (2026-09-04): the rejoin floor is re-read every time the
      buy-in sheet opens, and cleared when none applies. It used to be read once
      at mount and only ever raised, so a floor earned at another table of the
@@ -10006,7 +10010,9 @@ function LiveTablePage({
         return;
       }
       const floorMin = Number(d?.min ?? 0);
-      setCashoutMinBuyIn(d?.floor_applied === true && floorMin > 0 ? floorMin : 0);
+      const floorActive = d?.floor_applied === true && floorMin > 0;
+      setCashoutMinBuyIn(floorActive ? floorMin : 0);
+      setCashoutMinExpiresAt(floorActive ? parseRejoinFloorExpiresAt(d) : null);
     })();
     return () => {
       live = false;
@@ -19207,6 +19213,7 @@ function LiveTablePage({
               floorMin > 0
             ) {
               setCashoutMinBuyIn(floorMin);
+              setCashoutMinExpiresAt(parseRejoinFloorExpiresAt(effectiveBuyIn));
             }
           }
         }
@@ -20659,6 +20666,44 @@ function LiveTablePage({
         setClusterRefreshKey((k) => k + 1);
         if (d?.user_id !== userId || !d?.message) break;
         toast.info(d.message);
+        break;
+      }
+      case 'LEAVE_BLOCKED': {
+        const d = evt.data as { user_id?: string; hands_remaining?: number };
+        if (d?.user_id !== userId) break;
+        if (hitRunConfirmHands != null) break;
+        const now = Date.now();
+        if (now - lastLeaveNoticeAtRef.current < 4000) break;
+        lastLeaveNoticeAtRef.current = now;
+        const owed = Number(d?.hands_remaining ?? heroHandsOwedRef.current ?? 0);
+        toast.info(
+          owed > 0
+            ? blindOffLeaveText(owed)
+            : 'Your Leave Is Held While Hands Are Remaining. Your Seat Will Blind Off Until Complete.'
+        );
+        break;
+      }
+      case 'LEAVE_BLIND_OFF': {
+        const d = evt.data as { user_id?: string; hands_remaining?: number };
+        if (d?.user_id !== userId) break;
+        setHeroSitsOutPerRow(true);
+        setSitOutNextHand(true);
+        const now = Date.now();
+        if (now - lastLeaveNoticeAtRef.current < 4000) break;
+        lastLeaveNoticeAtRef.current = now;
+        const owed = Number(d?.hands_remaining ?? heroHandsOwedRef.current ?? 1);
+        toast.info(blindOffLeaveText(owed > 0 ? owed : 1));
+        break;
+      }
+      case 'SETTLEMENT_STATUS': {
+        const d = evt.data as { reason?: string; hand_number?: number };
+        if (d?.reason !== 'settlement_delayed' && d?.reason !== 'settlement_refused') break;
+        const handNo = Number(d?.hand_number ?? 0);
+        if (handNo > 0 && lastSettlementNoticeHandRef.current === handNo) break;
+        if (handNo > 0) lastSettlementNoticeHandRef.current = handNo;
+        toast.info(
+          `Hand Settlement Is Being Verified. Your ${seatUnits(tableStateRef.current.arenaAsset)} Are Protected.`
+        );
         break;
       }
 
@@ -34016,6 +34061,7 @@ function LiveTablePage({
                 : 'Observers Cannot Chat'
           }
           isMuted={isChatMuted}
+          onUnmute={() => setIsChatMuted(false)}
           isDisabled={isChatBanned || !canChatAsObserver}
           unreadCount={unreadCount}
         />
@@ -34458,6 +34504,7 @@ function LiveTablePage({
         accountBalance={accountBalance}
         onRetryAccountBalance={retryAccountBalance}
         cashoutMinBuyIn={cashoutMinBuyIn}
+        cashoutMinExpiresAt={cashoutMinExpiresAt}
         buyInProcessingRef={buyInProcessingRef}
         onCloseCashier={() => setShowCashier(false)}
         onAddChips={(amount, opId, onTerminalRefusal) =>

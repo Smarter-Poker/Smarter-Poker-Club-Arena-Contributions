@@ -31,6 +31,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { reportError } from '../../utils/errorReporter';
 import DiamondsToChipsButton from '../games/DiamondsToChipsButton';
 import { gameTypeLongName } from '../../utils/handFormat';
+import { formatRejoinFloorCountdown } from '../../lib/cashBuyIn';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -70,6 +71,8 @@ export interface BuyInModalProps {
   countdown?: number; // Seconds remaining to buy in
   /** FIX 136: If set, player recently cashed out and must buy in for at least this amount */
   cashoutRestriction?: number;
+  /** Optional UTC ms timestamp when the rejoin floor expires (from fn_cash_effective_buyin). */
+  cashoutRestrictionExpiresAt?: number | null;
   /** Takes the player to the cashier. Without it the "Top Up Account" button is not rendered. */
   onTopUp?: () => void;
   /**
@@ -124,6 +127,7 @@ export function BuyInModal({
   currency = '',
   countdown,
   cashoutRestriction,
+  cashoutRestrictionExpiresAt,
   onTopUp,
   diamondGamesClubId,
   onPlayDiamonds,
@@ -131,6 +135,14 @@ export function BuyInModal({
   onLeave,
 }: BuyInModalProps) {
   const rebuyDialogRef = useFocusTrap(isOpen && purchaseKind === 'rebuy', '#buy-in-modal-title');
+  const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!isOpen || !cashoutRestrictionExpiresAt) return;
+    setFloorNowMs(Date.now());
+    const timer = window.setInterval(() => setFloorNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, cashoutRestrictionExpiresAt]);
+  const rejoinFloorCountdown = formatRejoinFloorCountdown(cashoutRestrictionExpiresAt, floorNowMs);
   // State
   const unlimitedBuyIn = isFixedLimitVariant(gameType);
   const minimumKnown = Number.isFinite(minBuyIn) && minBuyIn > 0;
@@ -650,6 +662,7 @@ export function BuyInModal({
                 >
                   You Left This Game With {formatAmount(cappedCashoutRestriction, currency)}. Your
                   Minimum Buy In Is {formatAmount(effectiveMinBuyIn, currency)}.
+                  {rejoinFloorCountdown ? ` ${rejoinFloorCountdown}.` : ''}
                 </p>
               )}
               {confirmError && !recovery && (

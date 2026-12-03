@@ -433,6 +433,10 @@ export function SpadeConsole({
   subtitle,
   pill,
   pillInk = 'blue',
+  onPillClick,
+  pillRole,
+  pillAriaChecked,
+  pillAriaLabel,
   crest = 'spade',
   family = 'spade',
   foot,
@@ -454,6 +458,11 @@ export function SpadeConsole({
   /** The word printed in the header's painted pill slot. */
   pill?: string;
   pillInk?: ConsoleInk;
+  /** Optional click handler making the header pill an interactive toggle/action. */
+  onPillClick?: () => void;
+  pillRole?: 'switch' | 'button';
+  pillAriaChecked?: boolean;
+  pillAriaLabel?: string;
   /** Which emblem the head wears. Same structure, different dress. */
   crest?: ConsoleCrest;
   /** Which approved master the frame is cut from. 'shark' carries ONE plate. */
@@ -527,7 +536,22 @@ export function SpadeConsole({
             </TitleTag>{' '}
             {subtitle && <span className="sc__subtitle sc-sd__subtitle">{subtitle} </span>}
           </div>
-          {pill && <span className={`sc__pill sc-sd__pill sc-ink--${pillInk}`}>{pill} </span>}
+          {pill &&
+            (onPillClick ? (
+              <button
+                type="button"
+                className={`sc__pill sc__pill--interactive sc-sd__pill sc-ink--${pillInk}`}
+                onClick={onPillClick}
+                role={pillRole}
+                aria-checked={pillRole === 'switch' ? pillAriaChecked : undefined}
+                aria-label={pillAriaLabel ?? pill}
+                data-testid="sc-pill-button"
+              >
+                {pill}{' '}
+              </button>
+            ) : (
+              <span className={`sc__pill sc-sd__pill sc-ink--${pillInk}`}>{pill} </span>
+            ))}
           {onClose && (
             <button
               type="button"
@@ -599,13 +623,28 @@ export function SpadeConsole({
             style={zonePct(head.subtitle, W, TOP_H)}
           />
         )}
-        {pill && head.pill && (
-          <ZoneText
-            text={pill}
-            className={`sc__pill sc-ink--${pillInk}`}
-            style={zonePct(head.pill, W, TOP_H)}
-          />
-        )}
+        {pill &&
+          head.pill &&
+          (onPillClick ? (
+            <button
+              type="button"
+              className={`sc-zone sc__pill sc__pill--interactive sc-ink--${pillInk}`}
+              onClick={onPillClick}
+              role={pillRole}
+              aria-checked={pillRole === 'switch' ? pillAriaChecked : undefined}
+              aria-label={pillAriaLabel ?? pill}
+              data-testid="sc-pill-button"
+              style={zonePct(head.pill, W, TOP_H)}
+            >
+              <span>{pill}</span>{' '}
+            </button>
+          ) : (
+            <ZoneText
+              text={pill}
+              className={`sc__pill sc-ink--${pillInk}`}
+              style={zonePct(head.pill, W, TOP_H)}
+            />
+          ))}
         {onClose && head.close && (
           <button
             type="button"

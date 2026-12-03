@@ -77,6 +77,7 @@ import {
 import { checkSettlementLock } from '../utils/settlementLock';
 import AgentPromoPanel from '../components/agent/AgentPromoPanel';
 import CashoutRequestModal from '../components/wallet/CashoutRequestModal';
+import { PromoPlayThroughProgress } from '../components/wallet/PromoPlayThroughProgress';
 import DynamicWallet from '../components/wallet/DynamicWallet';
 import WalletCashierModal from '../components/wallet/WalletCashierModal';
 import {
@@ -3337,6 +3338,9 @@ function CashierContent({ embeddedClubId }: { embeddedClubId?: string }) {
                 </div>
               ) : (
                 <div className={styles.stack}>
+                  {action === 'cashout' && !tableId && clubId && (
+                    <PromoPlayThroughProgress clubId={clubId} />
+                  )}
                   {action === 'cashout' && cashoutPreparations.error && (
                     <p className="sc-copy sc-ink--red" role="status">
                       {cashoutPreparations.error}{' '}

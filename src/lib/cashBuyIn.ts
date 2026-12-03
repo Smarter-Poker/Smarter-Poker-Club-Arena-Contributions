@@ -284,3 +284,50 @@ export function cashAutoTopUpTarget(row: CashBuyInSource): number {
   const bb = positive(row.big_blind);
   return bb > 0 ? Math.max(range.min, Math.round(bb * CASH_MAX_BB * 100) / 100) : 0;
 }
+
+/**
+ * Parse an optional rejoin-floor expiry from `fn_cash_effective_buyin`.
+ * Supports either an ISO timestamp (`floor_expires_at` / `expires_at`) or a
+ * positive remaining-seconds figure (`floor_remaining_seconds`).
+ */
+export function parseRejoinFloorExpiresAt(
+  data: unknown,
+  nowMs: number = Date.now()
+): number | null {
+  if (!data || typeof data !== 'object') return null;
+  const d = data as {
+    floor_applied?: unknown;
+    floor_expires_at?: unknown;
+    expires_at?: unknown;
+    floor_remaining_seconds?: unknown;
+  };
+  if (d.floor_applied === false) return null;
+  const iso =
+    typeof d.floor_expires_at === 'string'
+      ? d.floor_expires_at
+      : typeof d.expires_at === 'string'
+        ? d.expires_at
+        : null;
+  if (iso) {
+    const parsed = Date.parse(iso);
+    if (Number.isFinite(parsed) && parsed > nowMs) return parsed;
+  }
+  const remSecs = Number(d.floor_remaining_seconds ?? 0);
+  if (Number.isFinite(remSecs) && remSecs > 0) {
+    return nowMs + Math.ceil(remSecs) * 1000;
+  }
+  return null;
+}
+
+/** Format a rejoin-floor countdown in Title Case for the buy-in sheet. */
+export function formatRejoinFloorCountdown(
+  expiresAtMs: number | null | undefined,
+  nowMs: number = Date.now()
+): string | null {
+  if (!expiresAtMs || !Number.isFinite(expiresAtMs)) return null;
+  const remMs = expiresAtMs - nowMs;
+  if (remMs <= 0) return null;
+  if (remMs < 60_000) return 'Expires In Under 1 Min';
+  const mins = Math.ceil(remMs / 60_000);
+  return `Expires In ${mins} Min`;
+}

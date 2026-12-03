@@ -338,6 +338,7 @@ export interface TableModalsLayerProps {
   accountBalance: number | null;
   onRetryAccountBalance?: () => void;
   cashoutMinBuyIn: number;
+  cashoutMinExpiresAt?: number | null;
   /** @deprecated unused by this layer — see the note on boardStage */
   buyInProcessingRef: React.MutableRefObject<boolean>;
   onCloseCashier: () => void;
@@ -694,6 +695,7 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
     accountBalance,
     onRetryAccountBalance,
     cashoutMinBuyIn,
+    cashoutMinExpiresAt,
     onCloseCashier,
     onAddChips,
     // Bust Rebuy
@@ -1293,6 +1295,7 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
         onRetryBalance={onRetryAccountBalance}
         bigBlind={safeBB(blinds)}
         cashoutRestriction={cashoutMinBuyIn > 0 ? cashoutMinBuyIn : undefined}
+        cashoutRestrictionExpiresAt={cashoutMinBuyIn > 0 ? cashoutMinExpiresAt : null}
         diamondGamesClubId={diamondGamesClubId}
         onPlayDiamonds={onPlayDiamonds}
         countdown={buyInSecondsLeft ?? undefined}

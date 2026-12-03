@@ -212,7 +212,11 @@ export function useTableChat(
      apply to: `table_chat_mutes` is admin-read-only, so a muted player sees
      zero rows and would conclude they are not muted. */
   useEffect(() => {
-    if (!tableId) return;
+    if (!tableId) {
+      isChatBannedRef.current = false;
+      setIsChatBanned(false);
+      return;
+    }
     let cancelled = false;
     void (async () => {
       try {
@@ -235,7 +239,7 @@ export function useTableChat(
     return () => {
       cancelled = true;
     };
-  }, [tableId]);
+  }, [tableId, userId]);
   const onThrowReceivedRef = useRef(onThrowReceived);
   useEffect(() => {
     onThrowReceivedRef.current = onThrowReceived;
