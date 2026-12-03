@@ -351,6 +351,197 @@
           "max": 100
         }
       }
+    },
+    {
+      "id": 17,
+      "title": "Engine action & broadcast avg latency (ms)",
+      "description": "Average action processing and table broadcast latencies bridged from /health performance. Unobserved (-1) points are excluded.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 48
+      },
+      "targets": [
+        {
+          "expr": "poker_engine_action_processing_avg_ms >= 0",
+          "legendFormat": "action processing avg ({{ host }})"
+        },
+        {
+          "expr": "poker_engine_broadcast_avg_ms >= 0",
+          "legendFormat": "broadcast avg ({{ host }})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0
+        }
+      }
+    },
+    {
+      "id": 18,
+      "title": "Event loop recent 60s p99 delay (ms)",
+      "description": "Rolling 60s p99 main event-loop delay bridged from /health eventLoopDelay.recentWindow.p99Ms. Unobserved (-1) points are excluded.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 48
+      },
+      "targets": [
+        {
+          "expr": "poker_event_loop_recent_p99_ms >= 0",
+          "legendFormat": "event loop recent p99 ({{ host }})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0
+        }
+      }
+    },
+    {
+      "id": 19,
+      "title": "Unattributed non-heap RSS (MB)",
+      "description": "Remaining non-heap RSS after main external, worker V8 heaps, and Horse journal catalog, bridged from /health memory.unattributedNonHeapMb.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 48
+      },
+      "targets": [
+        {
+          "expr": "poker_memory_unattributed_non_heap_mb >= 0",
+          "legendFormat": "unattributed non-heap MB ({{ host }})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decmbytes",
+          "min": 0
+        }
+      }
+    },
+    {
+      "id": 20,
+      "title": "Horse authority unexpected refusals",
+      "description": "Unexpected Horse upgrade authority refusals bridged from /health horseAuthoritySummary.unexpectedRefusalCount.",
+      "type": "stat",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 56
+      },
+      "targets": [
+        {
+          "expr": "poker_horse_authority_unexpected_refusals >= 0",
+          "legendFormat": "unexpected refusals ({{ host }})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 21,
+      "title": "Player experience 5m sample counts",
+      "description": "Rolling 5m WS close and reconnect sample counts guarding disconnect-rate and reconnect-p95 alert rules.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 56
+      },
+      "targets": [
+        {
+          "expr": "poker_player_experience_ws_closed_samples",
+          "legendFormat": "ws closed samples ({{ host }})"
+        },
+        {
+          "expr": "poker_player_experience_reconnect_samples",
+          "legendFormat": "reconnect samples ({{ host }})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        }
+      }
+    },
+    {
+      "id": 22,
+      "title": "Engine process uptime (s)",
+      "description": "Engine process uptime in seconds bridged from /health uptime or bootPhases.processStartedAt.",
+      "type": "stat",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 56
+      },
+      "targets": [
+        {
+          "expr": "poker_engine_uptime_seconds >= 0",
+          "legendFormat": "uptime ({{ host }})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        }
+      }
+    },
+    {
+      "id": 23,
+      "title": "Health exporter scrape OK",
+      "description": "1 when sp-engine-health-exporter received valid JSON from engine /health on its latest scrape, 0 otherwise.",
+      "type": "stat",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 56
+      },
+      "targets": [
+        {
+          "expr": "poker_health_exporter_scrape_ok",
+          "legendFormat": "scrape ok ({{ host }})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        }
+      }
     }
   ],
   "refresh": "10s",

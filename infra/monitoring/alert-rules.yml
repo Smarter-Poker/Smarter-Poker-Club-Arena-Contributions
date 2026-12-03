@@ -3414,6 +3414,7 @@ groups:
       - alert: ClubArenaFleetReconnectP95High
         expr: |
           poker_player_experience_reconnect_p95_ms > 5000
+          and poker_player_experience_reconnect_samples >= 5
         for: 10m
         labels:
           severity: warning
@@ -3422,13 +3423,15 @@ groups:
           summary: 'Player WS reconnect p95 latency > 5000ms ({{ $value | printf "%.0f" }}ms)'
           description: |
             Rolling 5m p95 WebSocket reconnect handshake latency exceeded 5s for
-            10 minutes. Inspect engine event-loop lag, auth latency, and WS
-            upgrade contention via /health playerExperience and engine logs.
+            10 minutes with at least 5 reconnect samples. Inspect engine
+            event-loop lag, auth latency, and WS upgrade contention via /health
+            playerExperience and engine logs.
           runbook: docs/runbooks/tables-say-reconnecting.md
 
       - alert: ClubArenaFleetWsDisconnectRateHigh
         expr: |
           poker_player_experience_ws_disconnect_rate_pct > 15
+          and poker_player_experience_ws_closed_samples >= 20
         for: 10m
         labels:
           severity: warning
@@ -3437,13 +3440,16 @@ groups:
           summary: 'Abnormal WebSocket disconnect rate > 15% ({{ $value | printf "%.1f" }}%)'
           description: |
             Rolling 5m abnormal WebSocket close rate exceeded 15% for 10 minutes
-            (normal closes 1000/1001/1012/4401/4403/4404/4426 excluded). Inspect
-            backpressure evictions, Caddy proxy health, and client reconnect churn.
+            with at least 20 WS close samples (normal closes
+            1000/1001/1012/4401/4403/4404/4426 excluded). Inspect backpressure
+            evictions, Caddy proxy health, and client reconnect churn.
           runbook: docs/runbooks/tables-say-reconnecting.md
 
       - alert: EngineReleaseFirstHandAfterThawSlow
         expr: |
           poker_player_experience_first_hand_after_thaw_ms > 30000
+          and on() max_over_time(poker_maintenance_break_active[30m]) == 1
+          unless on() poker_maintenance_break_active == 1
         for: 5m
         labels:
           severity: warning
@@ -3452,13 +3458,16 @@ groups:
           summary: 'First hand dealt after maintenance thaw took > 30s ({{ $value | printf "%.0f" }}ms)'
           description: |
             Elapsed time from maintenance resume-wave start to the first hand
-            dealt exceeded 30 seconds. Check post-thaw hydration, DB pool
-            saturation, and resume wave pacing.
+            dealt exceeded 30 seconds within 30 minutes of a completed
+            maintenance break. Check post-thaw hydration, DB pool saturation,
+            and resume wave pacing.
           runbook: docs/runbooks/engine-and-realtime-diagnostics.md
 
       - alert: EngineReleaseBootDealerReadySlow
         expr: |
           poker_boot_dealer_ready_ms > 45000
+          and poker_engine_uptime_seconds >= 0
+          and poker_engine_uptime_seconds < 1800
         for: 5m
         labels:
           severity: warning
@@ -3466,7 +3475,42 @@ groups:
         annotations:
           summary: 'Engine boot dealerReadyMs exceeded 45s ({{ $value | printf "%.0f" }}ms)'
           description: |
-            Cold boot time until dealerPrerequisitesReady opened exceeded 45s.
-            Inspect /health bootPhases breakdown to identify which startup phase
-            regressed against the cutover readiness budget.
+            Cold boot time until dealerPrerequisitesReady opened exceeded 45s
+            during the first 30 minutes of engine uptime. Inspect /health
+            bootPhases breakdown to identify which startup phase regressed
+            against the cutover readiness budget.
+          runbook: docs/runbooks/engine-and-realtime-diagnostics.md
+
+      - alert: EngineHealthExporterMetricsBlind
+        expr: |
+          up{job="engine_health_exporter"} == 0
+          or absent(up{job="engine_health_exporter"})
+        for: 5m
+        labels:
+          severity: warning
+          component: monitoring
+        annotations:
+          summary: 'Engine health exporter target is down or absent from Prometheus'
+          description: |
+            Prometheus cannot scrape engine-health-exporter:9108
+            (up{job="engine_health_exporter"} == 0 or absent). Wave D-H
+            playerExperience, bootPhases, and /health telemetry alerts are
+            blind until sp-engine-health-exporter recovers.
+          runbook: docs/runbooks/engine-and-realtime-diagnostics.md
+
+      - alert: EngineHealthExporterMetricsStale
+        expr: |
+          poker_health_exporter_scrape_ok == 0
+          unless on() max_over_time(poker_maintenance_break_active[6m]) == 1
+        for: 5m
+        labels:
+          severity: warning
+          component: monitoring
+        annotations:
+          summary: 'Engine health exporter cannot scrape engine /health'
+          description: |
+            sp-engine-health-exporter is running, but its scrape of engine
+            /health returned poker_health_exporter_scrape_ok == 0 for 5 minutes
+            outside a maintenance break. Inspect sp-engine-health-exporter logs
+            and engine /health reachability.
           runbook: docs/runbooks/engine-and-realtime-diagnostics.md

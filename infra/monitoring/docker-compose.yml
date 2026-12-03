@@ -128,13 +128,27 @@ services:
     image: node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5
     container_name: sp-engine-health-exporter
     restart: unless-stopped
+    mem_limit: 128m
     command: ["node", "/app/engine-health-exporter.mjs"]
     environment:
       - ENGINE_HEALTH_URL=http://host.docker.internal:8080/health
       - EXPORTER_PORT=9108
+      - NODE_OPTIONS=--max-old-space-size=96
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./engine-health-exporter.mjs:/app/engine-health-exporter.mjs:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:9108/healthz',{signal:AbortSignal.timeout(2000)}).then((r)=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     networks:
       - monitoring

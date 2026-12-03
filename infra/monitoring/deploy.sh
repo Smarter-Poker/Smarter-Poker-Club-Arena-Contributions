@@ -212,6 +212,11 @@ docker compose run --rm --no-deps --entrypoint /bin/amtool alertmanager \
 bash "$SRC_DIR/infra/monitoring/test-tournament-routes.sh" /etc/alertmanager/alertmanager.yml \
   docker compose run --rm --no-deps --entrypoint /bin/amtool alertmanager
 docker compose up -d
+# Force-recreate engine-health-exporter on every deploy so bind-mounted
+# engine-health-exporter.mjs updates (loaded once by Node on boot) take effect live.
+echo "🔁 Recreating engine-health-exporter to load shipped script..."
+docker compose up -d --no-deps --force-recreate engine-health-exporter
+EXPORTER_RECREATED_AT=$(date +%s)
 
 # ─── 6. Health check ─────────────────────────────────────────────────────
 echo "⏳ Waiting 8s for services to become ready..."
@@ -272,15 +277,52 @@ check "Prometheus ready"   "http://127.0.0.1:9090/-/ready"
 check "AlertManager ready" "http://127.0.0.1:9093/-/ready"
 check "Grafana health"     "http://127.0.0.1:3001/api/health"
 
-# Allow the engine-health-exporter target up to 15s for its initial Prometheus
-# scrape after reload so check-alert-rules-match.mjs sees Wave D-G series.
-for attempt in {1..15}; do
-  if curl -sf "http://127.0.0.1:9090/api/v1/query?query=poker_health_exporter_scrape_ok" 2>/dev/null \
-    | grep -q '"poker_health_exporter_scrape_ok"'; then
+# Probe /healthz inside the recreated engine-health-exporter container.
+EXPORTER_HEALTHZ_OK=0
+for attempt in {1..10}; do
+  if docker compose exec -T engine-health-exporter node -e \
+    "fetch('http://127.0.0.1:9108/healthz',{signal:AbortSignal.timeout(3000)}).then((r)=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))" \
+    >/dev/null 2>&1; then
+    EXPORTER_HEALTHZ_OK=1
     break
   fi
   sleep 1
 done
+if [[ "$EXPORTER_HEALTHZ_OK" == "1" ]]; then
+  echo "   ✅ Engine health exporter /healthz — http://127.0.0.1:9108/healthz"
+else
+  echo "   ❌ Engine health exporter /healthz — FAILED"
+  FAIL=$((FAIL + 1))
+fi
+
+# Wait for a fresh post-recreate Prometheus scrape of engine-health-exporter
+# and assert poker_health_exporter_scrape_ok == 1 (missing, stale, or 0 fails deploy).
+EXPORTER_SCRAPE_OK=0
+for attempt in {1..30}; do
+  if curl -sfG "http://127.0.0.1:9090/api/v1/query" \
+    --data-urlencode "query=(poker_health_exporter_scrape_ok == 1) and (timestamp(poker_health_exporter_scrape_ok) >= ${EXPORTER_RECREATED_AT})" \
+    2>/dev/null \
+    | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    res = data.get("data", {}).get("result", [])
+    ok = data.get("status") == "success" and len(res) > 0 and float(res[0]["value"][1]) == 1.0
+except Exception:
+    ok = False
+sys.exit(0 if ok else 1)
+'; then
+    EXPORTER_SCRAPE_OK=1
+    break
+  fi
+  sleep 1
+done
+if [[ "$EXPORTER_SCRAPE_OK" == "1" ]]; then
+  echo "   ✅ Engine health exporter scrape — poker_health_exporter_scrape_ok == 1 (fresh after recreate)"
+else
+  echo "   ❌ Engine health exporter scrape — poker_health_exporter_scrape_ok != 1 or stale after recreate"
+  FAIL=$((FAIL + 1))
+fi
 
 # Targets up?
 echo "🎯 Scrape targets:"
