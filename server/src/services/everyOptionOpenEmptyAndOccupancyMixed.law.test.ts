@@ -67,41 +67,40 @@ function deterministicRand(seedInit: number): (spanInclusive: number) => number 
 }
 
 describe('1. horse-seeded occupancy targets (Dan 2026-11-22)', () => {
-  it('caps horse-seeded Heads-Up SNGs to a couple (2) so the vast majority stay 0/2', () => {
-    expect(SNG_BOARD_OPEN_TARGET).toBe(2);
-    expect(seatFirstSeedsAllowedThisTick('sng', 0, null, 1_000_000, 12)).toBe(2);
-    expect(seatFirstSeedsAllowedThisTick('sng', 1, null, 1_000_000, 12)).toBe(1);
+  it('caps horse-seeded Heads-Up SNGs to one (2026-12-03; was a couple) so the vast majority stay 0/2', () => {
+    expect(SNG_BOARD_OPEN_TARGET).toBe(1);
+    expect(seatFirstSeedsAllowedThisTick('sng', 0, null, 1_000_000, 12)).toBe(1);
+    expect(seatFirstSeedsAllowedThisTick('sng', 1, null, 1_000_000, 12)).toBe(0);
     expect(seatFirstSeedsAllowedThisTick('sng', 2, null, 1_000_000, 12)).toBe(0);
     expect(seatFirstSeedsAllowedThisTick('sng', 6, null, 1_000_000, 12)).toBe(0);
   });
 
-  it('keeps 11 horse-seeded Spins with at most 5 at 2/3 so at least 6 sit at 1/3', () => {
-    expect(SPIN_BOARD_OPEN_TARGET).toBe(11);
-    expect(SPIN_MAX_TWO_OF_THREE).toBe(5);
+  it('keeps 4 horse-seeded Spins (2026-12-03; was 11) with at most 2 at 2/3 so at least half sit at 1/3', () => {
+    expect(SPIN_BOARD_OPEN_TARGET).toBe(4);
+    expect(SPIN_MAX_TWO_OF_THREE).toBe(2);
     expect(SPIN_MAX_TWO_OF_THREE).toBeLessThan(SPIN_BOARD_OPEN_TARGET);
   });
 });
 
 describe('2. staggered Spin horse-seeding breaks 6:00 AM lockstep waves', () => {
-  it('seeds SPIN_IMMEDIATE_SEED_FLOOR immediately at cold start, then 1 per 8 minutes up to 11', () => {
+  it('seeds SPIN_IMMEDIATE_SEED_FLOOR immediately at cold start, then 1 per 25 minutes up to 4', () => {
     const t0 = Date.UTC(2026, 10, 22, 12, 0, 0);
-    expect(SPIN_IMMEDIATE_SEED_FLOOR).toBe(3);
-    expect(SPIN_SEED_SPACING_MS).toBe(8 * MIN);
+    expect(SPIN_IMMEDIATE_SEED_FLOOR).toBe(2);
+    expect(SPIN_SEED_SPACING_MS).toBe(25 * MIN);
 
-    // Cold start: 0 opened -> allows 3 immediately (not all 11 at once)
-    expect(spinSeedsAllowedThisTick(0, null, t0, 12)).toBe(3);
-    expect(spinSeedsAllowedThisTick(1, t0, t0 + 30_000, 12)).toBe(2);
-    expect(spinSeedsAllowedThisTick(2, t0, t0 + 30_000, 12)).toBe(1);
+    // Cold start: 0 opened -> allows 2 immediately (not all 4 at once)
+    expect(spinSeedsAllowedThisTick(0, null, t0, 12)).toBe(2);
+    expect(spinSeedsAllowedThisTick(1, t0, t0 + 30_000, 12)).toBe(1);
 
-    // Once at floor (3+), waits 8 full minutes from the most recent opening seat
-    expect(spinSeedsAllowedThisTick(3, t0, t0 + 30_000, 12)).toBe(0);
-    expect(spinSeedsAllowedThisTick(3, t0, t0 + 7 * MIN + 59_000, 12)).toBe(0);
-    expect(spinSeedsAllowedThisTick(3, t0, t0 + 8 * MIN, 12)).toBe(1);
-    expect(spinSeedsAllowedThisTick(10, t0, t0 + 8 * MIN, 12)).toBe(1);
+    // Once at floor (2+), waits 25 full minutes from the most recent opening seat
+    expect(spinSeedsAllowedThisTick(2, t0, t0 + 30_000, 12)).toBe(0);
+    expect(spinSeedsAllowedThisTick(2, t0, t0 + 24 * MIN + 59_000, 12)).toBe(0);
+    expect(spinSeedsAllowedThisTick(2, t0, t0 + 25 * MIN, 12)).toBe(1);
+    expect(spinSeedsAllowedThisTick(3, t0, t0 + 25 * MIN, 12)).toBe(1);
 
-    // Full quota: never exceeds 11
+    // Full quota: never exceeds 4
+    expect(spinSeedsAllowedThisTick(4, t0, t0 + 60 * MIN, 12)).toBe(0);
     expect(spinSeedsAllowedThisTick(11, t0, t0 + 60 * MIN, 12)).toBe(0);
-    expect(spinSeedsAllowedThisTick(12, t0, t0 + 60 * MIN, 12)).toBe(0);
 
     // Respects maxPerTick and invalid inputs fail closed to 0
     expect(spinSeedsAllowedThisTick(0, null, t0, 2)).toBe(2);
@@ -187,7 +186,7 @@ describe('3. 2/3 cap defers safely inside the 140-minute SPIN_LADDER envelope', 
 });
 
 describe('4. 12-hour simulation from 6:00 AM cold start proves mixed 0/3, 1/3, 2/3 all day', () => {
-  it('maintains 53+ empty 0/3 boards, healthy 1/3 + 2/3 mix, never 11 at 2/3, and zero envelope breaches', () => {
+  it('maintains 60+ empty 0/3 boards, healthy 1/3 + 2/3 mix, never all 4 at 2/3, and zero envelope breaches', () => {
     const rand = deterministicRand(20261122);
     const TOTAL_CONFIGS = 64;
     type Board = {
@@ -276,7 +275,11 @@ describe('4. 12-hour simulation from 6:00 AM cold start proves mixed 0/3, 1/3, 2
       }
     }
 
-    expect(totalDeals).toBeGreaterThan(40);
+    // 2026-12-03 (horse-seeded boards follow human play): four boards still
+    // deal all day, but no faster than one per board per 90-minute ladder -
+    // 12 h x 4 / 90 min = 32 at most (was 11 boards and >40 deals).
+    expect(totalDeals).toBeGreaterThan(15);
+    expect(totalDeals).toBeLessThanOrEqual((12 * 60 * SPIN_BOARD_OPEN_TARGET) / 90);
     // Soft-bounded by the envelope safety valve: never all 11 at 2/3, at least
     // ~half of the 11 horse-seeded Spins stay at 1/3 even in worst-case draws.
     expect(maxTwoOfThree).toBeLessThanOrEqual(SPIN_MAX_TWO_OF_THREE + 1);

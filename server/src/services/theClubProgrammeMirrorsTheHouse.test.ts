@@ -141,9 +141,9 @@ describe('3. a club spin board is the house board, and cannot be starved', () =>
   it('an owner board is the house SPIN_CONFIGS filtered only by its own stake cap', () => {
     expect(RECURRING).toMatch(/SPIN_CONFIGS\.filter\(\(c\) => c\.buyIn <= board\.maxStake\)/);
   });
-  it('the horse-seeded board is eleven Spins and two Heads-Up, platform-wide (Dan 2026-11-22)', () => {
-    expect(SPIN_BOARD_OPEN_TARGET).toBe(11);
-    expect(SNG_BOARD_OPEN_TARGET).toBe(2);
+  it('the horse-seeded board is four Spins and one Heads-Up, platform-wide (Dan 2026-11-22, cut 2026-12-03)', () => {
+    expect(SPIN_BOARD_OPEN_TARGET).toBe(4);
+    expect(SNG_BOARD_OPEN_TARGET).toBe(1);
   });
   it('which price points are open is drawn fresh, so the ladder is not pinned', () => {
     // 64 Spin and 32 Heads-Up configs share 11 and 6 slots. Config order would

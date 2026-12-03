@@ -233,7 +233,8 @@ export function feederWaitMs(
  * live seat), NOT caps on how many empty `0/3` or `0/2` options exist:
  *   - Every Spin option in SPIN_CONFIGS (and owner's maxStake slice) stays
  *     open as a joinable REGISTERING board; at most SPIN_BOARD_OPEN_TARGET
- *     (11) carry a horse (with at most SPIN_MAX_TWO_OF_THREE = 5 at 2/3, so
+ *     (11, 4 since 2026-12-03) carry a horse (with at most
+ *     SPIN_MAX_TWO_OF_THREE = 5, 2 since 2026-12-03, at 2/3, so
  *     there is always a genuine mix of 1/3 and 2/3), and every remaining Spin
  *     option stays open at 0/3 for humans to sit down and start.
  *   - Every Heads-Up option in SNG_CONFIGS (and owner's maxStake slice) stays
@@ -241,8 +242,42 @@ export function feederWaitMs(
  *     "only a couple") carry a horse at 1/2, and the vast majority stay open
  *     at 0/2 for humans to sit down and play.
  */
-export const SPIN_BOARD_OPEN_TARGET = 11;
-export const SNG_BOARD_OPEN_TARGET = 2;
+/*
+ * ── HORSE-SEEDED BOARDS FOLLOW HUMAN PLAY (Dan, 2026-12-03, binding) ───────
+ *
+ * Dan, verbatim: "i would even cut the cash games by 33% more then your
+ * suggestion... we don't need this many running for a hand full of humans...
+ * make sure you audit the spins as well. make the same 'downgrades' to spins
+ * and sit n go's as well please."
+ *
+ * MEASURED on production (read-only, 2026-12-03): in the 23 days after the
+ * ladder settled (2026-11-10 .. 2026-12-03 Chicago) the fleet started a flat
+ * ~107 Spins and ~11-40 Heads-Up games a day, about six Spins in EVERY open
+ * Chicago hour whether or not anyone was online - 1 to 9 of them a day had a
+ * person in them. Twenty people played 197 boards in total. The most Spins
+ * with a person on them at one moment (5-minute buckets) in ANY hour was 3;
+ * the most Heads-Up games was 4. Last 7 days: 751 Spins dealt 27,906 hands
+ * and 117 Heads-Up games 3,080, 3.6% of the 862,062 hands on the platform.
+ *
+ * Sized the way the cash floor was (20261203194215): the demand baseline is
+ * the most Spins people ever used at once plus two of headroom (3 + 2 = 5),
+ * and the horse-seeded supply runs a third below it, rounded UP so it never
+ * falls below that measured maximum: ceil(5 x 2/3) = 4 Spins (was 11). The
+ * Heads-Up board was already below its human maximum at 2, so a third below
+ * it is ONE board at 1/2 (was 2).
+ *
+ * WHY NO PERSON WAITS LONGER OR IS REFUSED: these targets count only the
+ * boards a horse OPENS. Every Spin and Heads-Up option in the catalogue stays
+ * open at 0/3 and 0/2 (ensureBoardOpen does not read these numbers), a person
+ * who sits anywhere overtakes the ladder and is joined in HUMAN_ARRIVAL_MIN_MS
+ * to HUMAN_ARRIVAL_MAX_MS exactly as before, and a board a person sits at
+ * still counts as opened, so it is never cancelled or starved. Running and
+ * registering boards are never touched: the fleet simply opens fewer new
+ * boards and the existing ones finish on their own ladder (CLAUDE.md 10.5:
+ * every horse in a board still plays, is paid and is refunded as before).
+ */
+export const SPIN_BOARD_OPEN_TARGET = 4;
+export const SNG_BOARD_OPEN_TARGET = 1;
 
 export function boardOpenTarget(variant: 'spin' | 'sng'): number {
   return variant === 'spin' ? SPIN_BOARD_OPEN_TARGET : SNG_BOARD_OPEN_TARGET;
@@ -255,7 +290,9 @@ export function boardOpenTarget(variant: 'spin' | 'sng'): number {
  * drift into 2/3 together. A human sitting in a 1/3 Spin always overtakes
  * this cap and fills immediately after the 3-7 minute partner hold.
  */
-export const SPIN_MAX_TWO_OF_THREE = 5;
+/* 2026-12-03: two of the four (was five of eleven), so at least half of the
+   horse-seeded Spins still sit at 1/3 - the mix Dan asked for on 2026-11-22. */
+export const SPIN_MAX_TWO_OF_THREE = 2;
 
 /**
  * Staggered Spin horse-seeding (Dan, 2026-11-22). Opening all 11 Spins in one
@@ -269,8 +306,11 @@ export const SPIN_MAX_TWO_OF_THREE = 5;
  * (the length of rung 1) so the cohort naturally stays mixed across 1/3 and
  * 2/3 all day instead of marching in lockstep.
  */
-export const SPIN_IMMEDIATE_SEED_FLOOR = 3;
-export const SPIN_SEED_SPACING_MS = 8 * MIN;
+/* 2026-12-03: with four boards, two open at once and the other two follow
+   twenty-five minutes apart (was three, then one every eight minutes up to eleven),
+   so the smaller cohort still spreads across rung 1 instead of in lockstep. */
+export const SPIN_IMMEDIATE_SEED_FLOOR = 2;
+export const SPIN_SEED_SPACING_MS = 25 * MIN;
 
 /** How many Spins may receive an opening horse on this tick. Pure & durable. */
 export function spinSeedsAllowedThisTick(

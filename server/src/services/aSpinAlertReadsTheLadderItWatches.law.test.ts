@@ -40,6 +40,7 @@ import {
   SPIN_LADDER_FULL_ENVELOPE_SECONDS,
   HUMAN_ARRIVAL_MAX_SECONDS,
 } from './SpinMetrics.js';
+import { SPIN_BOARD_OPEN_TARGET } from '../config/seatFirstLadder.js';
 
 const read = (p: string) => readFileSync(join(__dirname, p), 'utf8');
 
@@ -217,7 +218,10 @@ describe('the runbook describes the fleet that exists', () => {
   it('states the ladder envelope and the designed throughput', () => {
     expect(RUNBOOK).toContain('140 minutes');
     expect(RUNBOOK).toContain(String(SPIN_LADDER_FULL_ENVELOPE_SECONDS));
-    expect(RUNBOOK).toMatch(/4\.7-7\.3 starts an hour/);
+    // Derived from the board target and the ladder (2026-12-03: 4 boards).
+    const lo = ((SPIN_BOARD_OPEN_TARGET * 60) / 140).toFixed(1);
+    const hi = ((SPIN_BOARD_OPEN_TARGET * 60) / 90).toFixed(1);
+    expect(RUNBOOK).toContain(`${lo}-${hi} starts an hour`);
   });
 
   it('opens triage on who holds the waiting seats, and has the designed case', () => {

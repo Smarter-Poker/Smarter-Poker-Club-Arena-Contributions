@@ -4156,7 +4156,8 @@ export class TournamentRecurringService {
       const owners = await this.activatedSpinOwners();
       /* TWO SEPARATE BUDGETS (Dan 2026-11-22):
          - `seedBudget`: capped by `room` (platform-wide horse-seeded Heads-Up
-           target SNG_BOARD_OPEN_TARGET = 2, "only a couple of 1 of 2's").
+           target SNG_BOARD_OPEN_TARGET, 1 since 2026-12-03: horse-seeded
+           boards follow human play).
          - `budget`: per-tick creation burst (BURST = 12) so every missing
            catalogue option stays open as an empty 0/2 board for humans to sit
            down and play even when `room === 0`.
@@ -4724,7 +4725,7 @@ export class TournamentRecurringService {
       const owners = await this.activatedSpinOwners();
       /* FULL CATALOGUE AT 0/3 + BOUNDED STAGGERED HORSE-SEEDING (Dan 2026-11-22).
          - `seedBudget`: capped by `room` (platform-wide SPIN_BOARD_OPEN_TARGET
-           = 11, staggered so Spins never open in a single lockstep 2/3 wave).
+           = 4 since 2026-12-03, staggered so Spins never open in a single lockstep 2/3 wave).
          - `budget`: per-tick creation burst (BURST = 12) so every Spin option
            in SPIN_CONFIGS (and an owner's maxStake slice) stays open as 0/3
            even when all 11 horse-seeded slots are already full (`room === 0`).

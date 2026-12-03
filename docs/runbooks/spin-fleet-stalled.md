@@ -29,13 +29,14 @@ a person played in.
 
 Under the seat-first ladder (`server/src/config/seatFirstLadder.ts`) ONE horse
 opens a Spin, a second may sit after 60-80 minutes and a third after 30-60 more
-and it deals. `SPIN_BOARD_OPEN_TARGET = 11` boards are open at once and every
+and it deals. `SPIN_BOARD_OPEN_TARGET = 4` boards are open at once (11 until
+2026-12-03, when horse-seeded boards were cut to follow human play) and every
 rung is randomised per board. So:
 
 - longest legitimate time from opening to dealing: **140 minutes**
   (`poker_spin_ladder_full_envelope_seconds`, 8400);
-- designed throughput: 11 boards at 90-140 minutes, **4.7-7.3 starts an hour**.
-  Measured 2026-11-10: 7 in the last hour, 34 over six (5.7/hr);
+- designed throughput: 4 boards at 90-140 minutes, **1.7-2.7 starts an hour**
+  (was 11 boards, 4.7-7.3 an hour; measured 2026-11-10: 5.7/hr);
 - a person who sits is joined in 3-7 minutes
   (`poker_spin_human_arrival_max_seconds`, 420) - the only fast path there is.
 
@@ -79,16 +80,17 @@ is waiting. The two ladder gauges are constants read from
    ORDER BY oldest_seat_at LIMIT 20;
    ```
 
-   | What you see | What it is |
-   | --- | --- |
-   | 1-2 of 3 live seats, `human_seats = 0` | **The ladder working. Not a fault.** A horse-only board holds its seats for up to 140 minutes on purpose. Stop here unless `poker_spin_seconds_since_last_start` is past the envelope, in which case go to step 3: the fault is production, not seating. |
-   | `human_seats > 0` and `longest_human_wait` past 7 minutes | A paying player is waiting and the fast lane is not delivering. `SpinHumanWaitingForOpponents` owns this; read the engine log for `GameServer.seat_first_human_waiting` and `"seat-first fill added nobody"` from TournamentRecurring. |
-   | 3 of 3 live seats and never starts | The start path is failing (step 4). |
-   | 0 live seats on an open board | Players cannot reach it (lobby or seating), and no horse opened it either - check `TournamentRecurringService` board-room counts. |
-   | `unresolved_seats > 0` | A seat with neither a `horse_id` nor a resolvable profile. It is deliberately counted as neither a person nor a horse, so it pages nothing; it is a data defect worth a separate look. |
+   | What you see                                              | What it is                                                                                                                                                                                                                                               |
+   | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | 1-2 of 3 live seats, `human_seats = 0`                    | **The ladder working. Not a fault.** A horse-only board holds its seats for up to 140 minutes on purpose. Stop here unless `poker_spin_seconds_since_last_start` is past the envelope, in which case go to step 3: the fault is production, not seating. |
+   | `human_seats > 0` and `longest_human_wait` past 7 minutes | A paying player is waiting and the fast lane is not delivering. `SpinHumanWaitingForOpponents` owns this; read the engine log for `GameServer.seat_first_human_waiting` and `"seat-first fill added nobody"` from TournamentRecurring.                   |
+   | 3 of 3 live seats and never starts                        | The start path is failing (step 4).                                                                                                                                                                                                                      |
+   | 0 live seats on an open board                             | Players cannot reach it (lobby or seating), and no horse opened it either - check `TournamentRecurringService` board-room counts.                                                                                                                        |
+   | `unresolved_seats > 0`                                    | A seat with neither a `horse_id` nor a resolvable profile. It is deliberately counted as neither a person nor a horse, so it pages nothing; it is a data defect worth a separate look.                                                                   |
 
    Do not cancel, fill or start a horse-only board to make this alert go
    quiet. It is waiting out a rung.
+
 3. Can the platform create a tournament at all? On 2026-09-01 every INSERT
    into `tournaments` failed for four hours in an AFTER INSERT trigger (a text
    column read as jsonb), and every Spin alert except this one stayed silent.

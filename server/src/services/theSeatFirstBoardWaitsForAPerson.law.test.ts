@@ -162,10 +162,10 @@ describe('4. a person overtakes the ladder', () => {
   });
 });
 
-describe('5. horse-seeded occupancy is 11 Spins and 2 regular heads-up, while every remaining option stays open empty (Dan 2026-11-22)', () => {
-  it('platform-wide horse-seeded targets: 11 Spins and a couple (2) of Heads-Up', () => {
-    expect(SPIN_BOARD_OPEN_TARGET).toBe(11);
-    expect(SNG_BOARD_OPEN_TARGET).toBe(2);
+describe('5. horse-seeded occupancy is 4 Spins and 1 regular heads-up, while every remaining option stays open empty (Dan 2026-11-22, cut 2026-12-03)', () => {
+  it('platform-wide horse-seeded targets: 4 Spins and 1 Heads-Up (horse-seeded boards follow human play, 2026-12-03)', () => {
+    expect(SPIN_BOARD_OPEN_TARGET).toBe(4);
+    expect(SNG_BOARD_OPEN_TARGET).toBe(1);
     // Counted over REGISTERING rows of that variant with no owner scope.
     const room = RECURRING.slice(
       RECURRING.indexOf('private async seatFirstBoardRoom('),
