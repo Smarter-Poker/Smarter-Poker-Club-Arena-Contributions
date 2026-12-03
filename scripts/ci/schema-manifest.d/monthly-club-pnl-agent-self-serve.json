@@ -1,0 +1,15 @@
+{
+  "_owner": "feat/monthly-club-pnl-agent-self-serve. PROMISED, installed through the merge of migration 20261203042248_monthly_club_p_l_from_the_closed_weeks_and_agents_read_their: the monthly club P&L (figures, page, delivery on the 1st, dashboard read) and the agent self-serve read of delivered weekly agent statements.",
+  "tables": [
+    "smarter_private.monthly_club_pnl_statements",
+    "smarter_private.monthly_club_pnl_deliveries"
+  ],
+  "functions": [
+    "fn_club_monthly_pnl",
+    "fn_my_agent_statements",
+    "smarter_private.monthly_club_pnl",
+    "smarter_private.monthly_club_pnl_body",
+    "smarter_private.deliver_monthly_club_pnl"
+  ],
+  "columns": {}
+}

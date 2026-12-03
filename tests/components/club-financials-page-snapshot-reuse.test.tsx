@@ -145,6 +145,8 @@ vi.mock('../../src/components/admin/RakeReports', () => ({
     return <div>Rake Embed Ready</div>;
   },
 }));
+// The monthly P&L owns its own read and has its own tests; this file pins the page's snapshot reuse.
+vi.mock('../../src/components/accounting/MonthlyClubPnl', () => ({ default: () => null }));
 vi.mock('../../src/components/charts/FinancialChart', () => ({ default: () => null }));
 vi.mock('../../src/components/common/TransactionLedgerView', () => ({ default: () => null }));
 vi.mock('../../src/components/wallet/ChipStatement', () => ({ default: () => null }));

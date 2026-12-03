@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('../../src/hooks/useAuthUser', () => ({ useAuthUser: () => ({ user: state.user }) }));
 vi.mock('../../src/utils/errorReporter', () => ({ reportError: vi.fn() }));
+vi.mock('../../src/components/agent/AgentSelfServe', () => ({ default: () => null }));
 vi.mock('../../src/services/UnionOpsService', () => ({
   UnionOpsService: { getAgentRoster: state.roster, getAgentStatement: state.statement },
   describeRpcError: (e: Error) => e.message,

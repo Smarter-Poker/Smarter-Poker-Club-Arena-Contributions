@@ -11,6 +11,7 @@ import { usePlayerPreference } from '../../hooks/usePlayerPreference';
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useAuthUser } from '../../hooks/useAuthUser';
+import AgentSelfServe from './AgentSelfServe';
 import {
   UnionOpsService,
   describeRpcError,
@@ -89,11 +90,26 @@ export default function AgentBackOffice({ agentUserId, clubId, title }: Props) {
     };
   }, [load]);
 
+  // Self-serve (Dan 2026-12-03): an agent reading their own book sees their
+  // prepaid balance and every weekly statement already sent to them, whatever
+  // the roster read below is doing. It holds the same place in every branch.
+  const selfServe =
+    user?.id && (!agentUserId || agentUserId === user.id) ? (
+      <AgentSelfServe key={user.id} clubId={clubId} />
+    ) : null;
+  const frame = (children: React.ReactNode) => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {title && <h3 style={{ color: '#e6f1f5', margin: 0 }}>{title}</h3>}
+      {selfServe}
+      {children}
+    </div>
+  );
+
   if (loading || loadedSelection !== selection)
-    return <div style={{ padding: 16, color: '#8aa' }}>Loading Roster…</div>;
+    return frame(<div style={{ padding: 16, color: '#8aa' }}>Loading Roster…</div>);
 
   if (loadError) {
-    return (
+    return frame(
       <div
         style={{
           padding: 16,
@@ -140,6 +156,8 @@ export default function AgentBackOffice({ agentUserId, clubId, title }: Props) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {title && <h3 style={{ color: '#e6f1f5', margin: 0 }}>{title}</h3>}
 
+      {selfServe}
+
       {/* Recorded activity is separate from an invoice with a verified amount due. */}
       {statement && (
         <div
@@ -183,7 +201,6 @@ export default function AgentBackOffice({ agentUserId, clubId, title }: Props) {
             <Line label="Paid To Players" value={money(statement.rakeback_passed_to_players)} />
             <Line label="Recorded Less Paid" value={money(statement.commission_net_of_rakeback)} />
             <Line label="Net Cash Wallet Movement" value={money(statement.player_net_result)} />
-            <Line label="Credit Outstanding" value={money(statement.credit_outstanding)} />
           </div>
         </div>
       )}

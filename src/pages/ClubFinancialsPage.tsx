@@ -67,6 +67,7 @@ import { useToast } from '../components/common/Toast';
 import { ClubFinancialDashboard } from '../components/dashboard/ClubFinancialDashboard';
 import FinancialChart from '../components/charts/FinancialChart';
 import RakeReports from '../components/admin/RakeReports';
+import MonthlyClubPnl from '../components/accounting/MonthlyClubPnl';
 import TransactionLedgerView from '../components/common/TransactionLedgerView';
 import ChipStatement from '../components/wallet/ChipStatement';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
@@ -733,6 +734,10 @@ export default function ClubFinancialsPage() {
           )}
         </section>
       )}
+
+      {/* Monthly P&L: the statement sent to owners and admins on the 1st. The
+          server decides who may read it and the section hides for anyone else. */}
+      {clubId && isClubStaff(userRole) && <MonthlyClubPnl clubId={clubId} />}
 
       {/* Where the rake came from */}
       {data && data.by_table.length > 0 && (

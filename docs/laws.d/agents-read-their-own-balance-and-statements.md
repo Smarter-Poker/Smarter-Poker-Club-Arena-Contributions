@@ -1,0 +1,3 @@
+# tests/agents-read-their-own-balance-and-statements.law.test.ts
+
+Dan, 2026-12-03: agents look up their own balance and weekly statements any time without asking a club owner; agents are prepaid, so the view shows balance, commission or rakeback earned and statement history, never a credit line. The law pins that fn_my_agent_statements reads only auth.uid(), from the weekly agent statements already delivered and the agent's own wallet, carries no credit field, is closed to anonymous callers, and that the agent back office shows it whenever an agent reads their own book, with no Credit Outstanding line.
