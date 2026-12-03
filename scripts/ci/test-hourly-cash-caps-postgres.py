@@ -394,5 +394,7 @@ subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-lightning-pool-f
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-doors-honour-dwell-pool-and-rank-postgres.py')],check=True)
 # 20261202174000: cash floor round 2 (lifecycle hygiene, depth consolidation, smooth caps, top-3 ranked swaps, 30d tiebreak).
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-floor-lifecycle-depth-and-cap-hardening-postgres.py')],check=True)
+# 20261203014500: cash floor round 2 post-install audit hardening (collision-free Lightning names, 2nd-seat opening count, host-scoped swap & free-slot yield).
+subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-floor-round2-postinstall-hardening-postgres.py')],check=True)
 # Also verify 20261129220330: a table never breaks within 30-60 minutes of its last human (Dan 2026-11-29).
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-table-keeps-its-last-human-postgres.py')],check=True)
