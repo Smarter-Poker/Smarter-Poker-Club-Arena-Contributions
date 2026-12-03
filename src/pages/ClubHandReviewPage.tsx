@@ -265,6 +265,12 @@ export default function ClubHandReviewPage() {
   const activeRead = read?.scopeKey === scopeKey ? read.value : null;
   const model: ReplayModel | null = useMemo(() => {
     if (!activeRead) return null;
+    /* REAL IDENTITIES, ON PURPOSE (2026-12-02). A player reviewing a hand
+       from an anonymous table sees `Player <seat>` (HandHistoryService scrubs
+       it). This read is not that one: it is the owner or admin integrity
+       read, refused by Postgres for anyone else and written to the club
+       audit trail with its reason, and working a collusion report needs to
+       know who sat where. So the row is used as the database returned it. */
     try {
       return buildReplay(
         replayInputFromRow(activeRead.row as never, {

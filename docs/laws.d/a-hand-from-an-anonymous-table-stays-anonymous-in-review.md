@@ -1,0 +1,3 @@
+# tests/a-hand-from-an-anonymous-table-stays-anonymous-in-review.law.test.ts
+
+A hand dealt at an anonymous table (`tables.is_anonymous`) is reviewed as the live table showed it: every seat is `Player <seat>` with no avatar, frame, aura, note marker or avatar lookup. `HandHistoryService.mapHandHistoryRow` reads the flag in its existing `tables` read and scrubs the stored row (and drops the resolved profiles) before anything is built from it, so Previous Hand, the Hand History page, the replayer, share links and the exports cannot print a name; a failed table read names nobody. The audited owner or admin read on the club Hand Review page (`fn_ca_operator_read_hand`) is the one surface that keeps real identities.

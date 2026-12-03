@@ -21,6 +21,7 @@ import { madeLabelFor, runWinnerLabel } from '../../utils/replayLabels';
 import { rotateSeatsForHero, seatLayoutFor, seatPixelMap } from '../../lib/tableSeatGeometry';
 import { resolveBackgroundLayers, resolveSkin } from '../../lib/tableTheme';
 import { publicReplayAvatar } from '../../lib/publicReplayAvatar';
+import { isAnonymousSeatName } from '../../lib/anonymousHand';
 import type { SharedTableAppearance } from '../../lib/sharedTableAppearance';
 import { fitRecordedTableLayout } from '../../lib/sharedTableGeometry';
 import SeatSlot, { type LastAction, type PositionBadge } from '../table/SeatSlot';
@@ -91,8 +92,16 @@ export default function SharedTableStage({
   useEffect(() => {
     if (appearance) return;
     const controller = new AbortController();
+    /* A seat name is not a username. An anonymous table's seats are `Player
+       <seat>`, on the model and on every link shared from it, and looking
+       that up as a public profile would put a stranger's art on the seat. */
+    if (model.anonymousTable) return;
     const names = [
-      ...new Set(model.players.filter((p) => !p.avatarUrl).map((p) => p.username)),
+      ...new Set(
+        model.players
+          .filter((p) => !p.avatarUrl && !isAnonymousSeatName(p.username))
+          .map((p) => p.username)
+      ),
     ].slice(0, 10);
     if (!names.length) return;
     void Promise.all(

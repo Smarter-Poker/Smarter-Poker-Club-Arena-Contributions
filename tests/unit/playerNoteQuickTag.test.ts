@@ -44,6 +44,9 @@ vi.mock('../../src/lib/supabase', () => ({
   },
 }));
 
+const reporter = vi.hoisted(() => ({ reportError: vi.fn() }));
+vi.mock('../../src/utils/errorReporter', () => reporter);
+
 import { playerNotesService } from '../../src/services/PlayerNotesService';
 import { QUICK_TAG_COLORS, quickTagPlayerColor } from '../../src/services/playerNoteQuickTag';
 
@@ -57,6 +60,7 @@ afterEach(() => {
   db.calls.length = 0;
   notify.mockClear();
   clearCache.mockClear();
+  reporter.reportError.mockClear();
 });
 
 describe('quickTagPlayerColor', () => {
@@ -158,6 +162,74 @@ describe('quickTagPlayerColor', () => {
       message: 'refused',
     });
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  /* A FAILED TAG LEAVES A RECORD (2026-12-02, round two). The menu only shows
+     a toast, and a law keeps the reporter out of it, so the writer reports. */
+  it('reports a failed read once, as the read', async () => {
+    db.readError = { message: 'offline' };
+    await expect(quickTagPlayerColor('me', 'villain', 'red')).rejects.toEqual({
+      message: 'offline',
+    });
+    expect(reporter.reportError).toHaveBeenCalledTimes(1);
+    expect(reporter.reportError).toHaveBeenCalledWith(
+      { message: 'offline' },
+      'playerNoteQuickTag.read'
+    );
+  });
+
+  it('reports a refused insert once, as the insert', async () => {
+    db.writeError = { message: 'refused' };
+    await expect(quickTagPlayerColor('me', 'villain', 'blue')).rejects.toEqual({
+      message: 'refused',
+    });
+    expect(reporter.reportError).toHaveBeenCalledTimes(1);
+    expect(reporter.reportError).toHaveBeenCalledWith(
+      { message: 'refused' },
+      'playerNoteQuickTag.insert'
+    );
+  });
+
+  it('reports a refused update once, as the update', async () => {
+    db.row = { id: 'note-1', notes: 'Read', tags: [] };
+    db.writeError = { message: 'refused' };
+    await expect(quickTagPlayerColor('me', 'villain', 'blue')).rejects.toEqual({
+      message: 'refused',
+    });
+    expect(reporter.reportError).toHaveBeenCalledTimes(1);
+    expect(reporter.reportError).toHaveBeenCalledWith(
+      { message: 'refused' },
+      'playerNoteQuickTag.update'
+    );
+  });
+
+  it('reports a refused delete once, as the delete', async () => {
+    db.row = { id: 'note-1', notes: '', tags: [] };
+    db.writeError = { message: 'refused' };
+    await expect(quickTagPlayerColor('me', 'villain', 'none')).rejects.toEqual({
+      message: 'refused',
+    });
+    expect(reporter.reportError).toHaveBeenCalledTimes(1);
+    expect(reporter.reportError).toHaveBeenCalledWith(
+      { message: 'refused' },
+      'playerNoteQuickTag.delete'
+    );
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('reports nothing when the tag is written, removed or not needed', async () => {
+    await quickTagPlayerColor('me', 'villain', 'red');
+    await quickTagPlayerColor('me', 'villain', 'none');
+    db.row = { id: 'note-1', notes: 'Read', tags: [] };
+    await quickTagPlayerColor('me', 'villain', 'green');
+    db.row = { id: 'note-1', notes: '', tags: [] };
+    await quickTagPlayerColor('me', 'villain', 'none');
+    expect(reporter.reportError).not.toHaveBeenCalled();
+  });
+
+  it("a refused argument is the caller's mistake and is not reported as a database failure", async () => {
+    await expect(quickTagPlayerColor('me', 'villain', 'pink')).rejects.toThrow();
+    expect(reporter.reportError).not.toHaveBeenCalled();
   });
 
   it('refuses an unknown colour and a tag on the viewer themself', async () => {

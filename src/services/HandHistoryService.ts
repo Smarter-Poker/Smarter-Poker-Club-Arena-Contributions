@@ -11,6 +11,7 @@ import type { Card } from '../types/database.types';
 import { derivePositions } from '../utils/pokerPositions';
 import { playerDisplayName, PLAYER_NAME_COLUMNS } from '../utils/playerDisplayName';
 import { buildReplay, replayInputFromRow, type ReplayModel } from '../utils/handReplay';
+import { anonymiseHandRow } from '../lib/anonymousHand';
 import { reportError } from '../utils/errorReporter';
 import { readLocalSession } from '../lib/authUtils';
 import { DIAMOND_ARENA_CLUB_ID } from '../lib/constants';
@@ -219,6 +220,13 @@ export interface HandRecord {
   tournament_id?: string | null;
   /** Seats at the table, when the table row still exists. */
   table_max_seats?: number | null;
+  /**
+   * The hand was dealt at an anonymous table (`tables.is_anonymous`). Every
+   * player on this record is already `Player <seat>` with no avatar; a
+   * surface reads this to keep note markers, avatar lookups and anything
+   * else keyed by user id switched off.
+   */
+  anonymous_table?: boolean;
   played_at: string;
   hand_number: number;
   total_hands: number;
@@ -326,6 +334,26 @@ export function withCalledRiverMucks<T extends Record<string, any>>(
     added = true;
   }
   return added ? { ...row, hole_cards: merged } : row;
+}
+
+/** What the archive reads from the hand's `tables` row, in one query. */
+interface HandTableFacts {
+  name?: string;
+  maxSeats?: number;
+  arenaAsset?: 'chips' | 'diamonds';
+  /** `tables.is_anonymous`: every seat of a hand dealt here is `Player <seat>`. */
+  anonymous?: boolean;
+}
+
+/**
+ * THE TABLE READ FAILED, SO NOBODY IS NAMED. Whether these tables are
+ * anonymous is not known, and "could not tell" must not read as "not
+ * anonymous": the page would print real names over a table that promised
+ * none. Every table asked about is treated as anonymous for this one read;
+ * the next successful read shows the names again where they are allowed.
+ */
+function anonymityUnknown(ids: string[]): Map<string, HandTableFacts> {
+  return new Map(ids.map((id) => [id, { anonymous: true }]));
 }
 
 class HandHistoryServiceClass {
@@ -955,35 +983,37 @@ class HandHistoryServiceClass {
    */
   private async fetchTableNames(
     rows: Array<{ table_id?: string | null }>
-  ): Promise<Map<string, { name?: string; maxSeats?: number; arenaAsset?: 'chips' | 'diamonds' }>> {
-    const out = new Map<
-      string,
-      { name?: string; maxSeats?: number; arenaAsset?: 'chips' | 'diamonds' }
-    >();
+  ): Promise<Map<string, HandTableFacts>> {
+    const out = new Map<string, HandTableFacts>();
     const ids = [...new Set(rows.map((r) => r?.table_id).filter(Boolean))] as string[];
     if (ids.length === 0) return out;
     try {
       const { data, error } = await supabase
         .from('tables')
-        .select('id, name, max_players, arena:clubs!fk_tables_club_id(asset)')
+        .select('id, name, max_players, is_anonymous, arena:clubs!fk_tables_club_id(asset)')
         .in('id', ids);
       if (error) {
         reportError(error, 'HandHistoryService.fetchTableNames');
-        return out;
+        return anonymityUnknown(ids);
       }
       for (const t of data || []) {
         const row = t as any;
         if (!row?.id) continue;
-        const entry: { name?: string; maxSeats?: number; arenaAsset?: 'chips' | 'diamonds' } = {};
+        const entry: HandTableFacts = {};
         if (typeof row.name === 'string' && row.name.trim()) entry.name = row.name.trim();
         const arena = Array.isArray(row.arena) ? row.arena[0] : row.arena;
         if (arena?.asset === 'chips' || arena?.asset === 'diamonds') entry.arenaAsset = arena.asset;
         const seats = Number(row.max_players);
         if (Number.isFinite(seats) && seats > 0) entry.maxSeats = seats;
-        if (entry.name || entry.maxSeats || entry.arenaAsset) out.set(String(row.id), entry);
+        /* The table's own promise, read with its name. A hand dealt there is
+           mapped as the live table showed it (see mapHandHistoryRow). */
+        if (row.is_anonymous === true) entry.anonymous = true;
+        if (entry.name || entry.maxSeats || entry.arenaAsset || entry.anonymous)
+          out.set(String(row.id), entry);
       }
     } catch (e) {
       reportError(e, 'HandHistoryService.fetchTableNames_threw');
+      return anonymityUnknown(ids);
     }
     return out;
   }
@@ -1070,16 +1100,33 @@ class HandHistoryServiceClass {
   }
 
   private mapHandHistoryRow(
-    row: any,
-    profileMap: Map<string, { username: string; avatar_url: string | null }>,
+    storedRow: any,
+    resolvedProfiles: Map<string, { username: string; avatar_url: string | null }>,
     discardsByHand?: Map<string, { seat: number; card: { rank: string; suit: string } }>,
     privateByHand?: Map<string, { user_id: string; cards: Card[]; facts: HeroHandFacts }>,
-    tableNames?: Map<
-      string,
-      { name?: string; maxSeats?: number; arenaAsset?: 'chips' | 'diamonds' }
-    >
+    tableNames?: Map<string, HandTableFacts>
   ): HandRecord | null {
-    if (!row?.id) return null;
+    if (!storedRow?.id) return null;
+    /**
+     * A HAND FROM AN ANONYMOUS TABLE STAYS ANONYMOUS (2026-12-02).
+     *
+     * This mapper is the one door every archived hand passes through on its
+     * way to Previous Hand, the Hand History page, the replayer, the share
+     * sheet and the tracker export. The stored row carries each player's real
+     * username, and the profiles read on top of it carries the current arena
+     * name and avatar, so a table that showed `Player 4` on the felt was
+     * printed with everybody's name the moment the hand was reviewed.
+     *
+     * So the identity is scrubbed HERE, before anything is built: the row's
+     * names become seat names and the resolved profiles are dropped. Nothing
+     * downstream can forget, because nothing downstream is handed a name.
+     * Uniform for every seat, the viewer's included, exactly as the engine's
+     * `seatIdentity` is: no viewer id enters this mapper (see above), and the
+     * surfaces already light the viewer's own row by user id.
+     */
+    const anonymousTable = tableNames?.get(String(storedRow.table_id))?.anonymous === true;
+    const row = anonymousTable ? anonymiseHandRow(storedRow) : storedRow;
+    const profileMap: typeof resolvedProfiles = anonymousTable ? new Map() : resolvedProfiles;
     const jsonbPlayers: any[] = Array.isArray(row.players) ? row.players : [];
     const jsonbActions: any[] = Array.isArray(row.actions) ? row.actions : [];
     const jsonbWinners: any[] = Array.isArray(row.winners) ? row.winners : [];
@@ -1177,6 +1224,7 @@ class HandHistoryServiceClass {
        `players[].isButton` floor above is kept for the position badges on the
        legacy per-player shape only. */
     replay.arenaAsset = tableNames?.get(String(row.table_id))?.arenaAsset;
+    if (anonymousTable) replay.anonymousTable = true;
     const netByUser = new Map(replay.players.map((p) => [p.userId, p.net]));
 
     const buildResult = (userId: string): number => netByUser.get(userId) ?? 0;
@@ -1343,6 +1391,7 @@ class HandHistoryServiceClass {
          when the table row has been recycled; the writer then derives a floor
          from the occupied seats rather than assuming one. */
       table_max_seats: tableNames?.get(String(row.table_id))?.maxSeats ?? null,
+      anonymous_table: anonymousTable,
       // Play time, not insert time: a retry-queued row lands minutes later.
       played_at: (row as any).started_at || row.created_at,
       hand_number: Number(row.hand_number) || 1,

@@ -45,6 +45,15 @@
  * the same route useMasterBusChannel takes: a factory registered with the
  * MasterBus channel health monitor, run through the shared resubscribe
  * backoff. No timer of its own.
+ *
+ * THE REJOIN IS PROMPT (2026-12-02, round two). The monitor looks every 30
+ * seconds, so a lost channel used to stay lost for up to that long. The owner
+ * now asks the same shared scheduler for a rejoin as soon as it is told of
+ * the loss: at once after the first failure, then 1 s, 2 s, 4 s ... capped at
+ * 30 s with jitter (resubscribeDelayMs). It is one scheduler with one pending
+ * run, so the monitor's request and the owner's can never both fire; the
+ * monitor stays as the backstop, and is the only route while the tab is
+ * hidden (it waits for a visible tab, and so does this).
  */
 
 import { useEffect, useState } from 'react';
@@ -220,6 +229,7 @@ function openFeed(userId: string): Feed {
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           mayHaveMissed = true;
           backoff.noteFailure(attempt);
+          rejoinPromptly(attempt);
           // One report per episode; a dropped shared socket is one transport
           // report for the whole page, not one per channel.
           if (!gate.shouldNotify()) return;
@@ -236,6 +246,21 @@ function openFeed(userId: string): Feed {
       admission.signal
     );
   };
+  /* Ask for the replacement now instead of at the monitor's next look. Out of
+     the SDK's callback stack first: a CLOSED can be delivered from inside the
+     monitor's own eviction, which then calls the factory itself, and a rejoin
+     started in the middle of that would have its fresh channel dropped from
+     the registry. By the microtask the monitor's rejoin has moved the
+     generation on and this request stands down. */
+  function rejoinPromptly(failedAttempt: number) {
+    queueMicrotask(() => {
+      if (cancelled || failedAttempt !== generation) return;
+      // A hidden tab's socket is throttled by the OS: leave it to the monitor,
+      // which waits for the tab to be visible for the same reason.
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      backoff.run(subscribeChannel);
+    });
+  }
   // Registered before the first join, so a first attempt that dies is
   // recovered too. The monitor evicts the dead channel and calls this.
   masterBus.registerChannelFactory(channelKey, () => backoff.run(subscribeChannel));

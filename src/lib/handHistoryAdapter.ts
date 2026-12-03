@@ -128,6 +128,8 @@ export function replayFromServiceRecord(h: ServiceHandRecord): ReplayModel {
   });
   replay.arenaAsset = h.arenaAsset;
   replay.tournamentId = h.tournament_id;
+  /* The record's names are already seat names; the flag keeps the markers off. */
+  if (h.anonymous_table) replay.anonymousTable = true;
   return replay;
 }
 
@@ -411,6 +413,10 @@ export function panelHandToShareable(hand: PanelHandRecord, tableName: string): 
         player.cards = observed.viewerCards;
         player.privateCards = true;
       }
+      /* An anonymous table's hand is shared as it was reviewed: seat names and
+         no art. The cosmetics are identity (engine `seatIdentity`), so nothing
+         this device observed is laid back over a scrubbed seat. */
+      if (hand.replay.anonymousTable) continue;
       if (seat?.avatar) player.avatar = seat.avatar;
       if (seat?.frame) player.frame = seat.frame;
       if (seat?.aura) player.aura = seat.aura;

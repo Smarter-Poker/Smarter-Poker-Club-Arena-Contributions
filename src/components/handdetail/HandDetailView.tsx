@@ -54,6 +54,8 @@ export interface HandDetailViewProps {
   /**
    * The hand was dealt at an anonymous table. The viewer's note post-its are
    * withheld, because a marker beside a seat would say who the seat is.
+   * A model that says so itself (`model.anonymousTable`, set by
+   * HandHistoryService) needs no prop: either one keeps the markers off.
    */
   anonymousTable?: boolean;
   /** Highlights the viewer's own rows. */
@@ -471,7 +473,9 @@ export function HandDetailView({
 }: HandDetailViewProps) {
   /* The viewer is the signed-in player, read from the store: `currentUserId`
      is whose rows to light, which on a shared replay is the sender. */
-  const noteColorFor = useNoteMarkerLookup({ anonymous: anonymousTable });
+  const noteColorFor = useNoteMarkerLookup({
+    anonymous: anonymousTable || model.anonymousTable === true,
+  });
   const money = moneyForHand(model);
   const equities = useStreetEquities(model);
   const nameOf = (uid: string) => model.players.find((p) => p.userId === uid)?.username || 'Player';

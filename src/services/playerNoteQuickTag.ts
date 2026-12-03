@@ -16,10 +16,14 @@
  *  - "none" on a row with no text and no tags removes the row;
  *  - the read that decides between those is checked: a failed read throws, it
  *    is never treated as "no note yet";
- *  - subscribers are told only after the database has confirmed the write.
+ *  - subscribers are told only after the database has confirmed the write;
+ *  - a failed read or write is reported here, once, before it is rethrown.
+ *    The menu that calls this only shows a toast (a law keeps the reporter out
+ *    of ThrowableSelector), so without this a failed tag left no record.
  */
 
 import { supabase } from '../lib/supabase';
+import { reportError } from '../utils/errorReporter';
 import { NOTE_COLORS, playerNotesService } from './PlayerNotesService';
 
 /** The six colours a player can tag with, in the order the menu prints them. */
@@ -55,7 +59,10 @@ export async function quickTagPlayerColor(
     .maybeSingle();
   // A failed read is not "no note yet": inserting on it could collide with a
   // note the player already holds, and deleting on it could remove one.
-  if (readError) throw readError;
+  if (readError) {
+    reportError(readError, 'playerNoteQuickTag.read');
+    throw readError;
+  }
 
   const text = (existing?.notes as string | null) || '';
   const tags = ((existing?.tags as string[] | null) || []).slice();
@@ -71,7 +78,10 @@ export async function quickTagPlayerColor(
       color_label: colorLabel,
       tags: [],
     });
-    if (error) throw error;
+    if (error) {
+      reportError(error, 'playerNoteQuickTag.insert');
+      throw error;
+    }
     playerNotesService.clearCache();
     playerNotesService.notifyChanged({ userId, targetUserId, hasNote: true, colorLabel });
     return { hasNote: true, colorLabel, text: '', tags: [] };
@@ -79,7 +89,12 @@ export async function quickTagPlayerColor(
 
   if (colorLabel === 'none' && text.trim() === '' && tags.length === 0) {
     // deleteNote confirms with the database, then notifies hasNote: false.
-    await playerNotesService.deleteNote(userId, targetUserId);
+    try {
+      await playerNotesService.deleteNote(userId, targetUserId);
+    } catch (error) {
+      reportError(error, 'playerNoteQuickTag.delete');
+      throw error;
+    }
     playerNotesService.clearCache();
     return { hasNote: false, colorLabel: 'none', text: '', tags: [] };
   }
@@ -89,7 +104,10 @@ export async function quickTagPlayerColor(
     .update({ color_label: colorLabel, updated_at: new Date().toISOString() })
     .eq('id', existing.id as string)
     .eq('user_id', userId);
-  if (error) throw error;
+  if (error) {
+    reportError(error, 'playerNoteQuickTag.update');
+    throw error;
+  }
   playerNotesService.clearCache();
   playerNotesService.notifyChanged({ userId, targetUserId, hasNote: true, colorLabel });
   return { hasNote: true, colorLabel, text, tags };

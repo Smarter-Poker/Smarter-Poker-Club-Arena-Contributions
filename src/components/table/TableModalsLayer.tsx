@@ -1177,7 +1177,10 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
             cashTableId={isTournament ? undefined : (props.cashStatsClusterId ?? tableId)}
             targetName={selectedPlayerForNotes?.name}
             targetUserId={selectedPlayerForNotes?.id}
-            hasNote={selectedPlayerHasNote}
+            /* No note target, no note fact: the menu reads the note's text
+               when told one exists, and an anonymous seat must not cause that
+               read (2026-12-02, round two). */
+            hasNote={noteTarget ? selectedPlayerHasNote : false}
             onOpenNotes={noteTarget ? onOpenPlayerNotes : undefined}
             onSelect={onThrowableSelect}
             onClose={onThrowableClose}

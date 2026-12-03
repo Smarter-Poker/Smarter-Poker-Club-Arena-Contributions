@@ -172,7 +172,9 @@ describe('the post-it marks a noted opponent', () => {
     expect(picker).toContain("{hasNote ? 'Edit Note' : 'Add Note'}");
     expect(picker).toContain('throwable-selector__note-preview');
     const modals = read('src/components/table/TableModalsLayer.tsx');
-    expect(modals).toContain('hasNote={selectedPlayerHasNote}');
+    // Passed through for a seat that can be noted, and withheld at an
+    // anonymous table so the menu never reads a hidden seat's note text.
+    expect(modals).toContain('hasNote={noteTarget ? selectedPlayerHasNote : false}');
     expect(modals).toContain('targetUserId={selectedPlayerForNotes?.id}');
   });
 
@@ -198,14 +200,18 @@ describe('the post-it marks a noted opponent', () => {
     expect(quickTag).toContain(
       '.update({ color_label: colorLabel, updated_at: new Date().toISOString() })'
     );
-    expect(quickTag).toContain('if (readError) throw readError;');
+    // A failed read still throws (never "no note yet"); since round two it
+    // is reported first, because the menu that calls this may not report.
+    expect(quickTag).toMatch(
+      /if \(readError\) \{\s*reportError\(readError, 'playerNoteQuickTag\.read'\);\s*throw readError;\s*\}/
+    );
     expect(quickTag).toContain(
       "if (colorLabel === 'none' && text.trim() === '' && tags.length === 0) {"
     );
     expect(quickTag).toContain('await playerNotesService.deleteNote(userId, targetUserId);');
     expect(
       quickTag.match(
-        /if \(error\) throw error;\s*playerNotesService\.clearCache\(\);\s*playerNotesService\.notifyChanged\(\{ userId, targetUserId, hasNote: true, colorLabel \}\);/g
+        /if \(error\) \{\s*reportError\(error, 'playerNoteQuickTag\.(?:insert|update)'\);\s*throw error;\s*\}\s*playerNotesService\.clearCache\(\);\s*playerNotesService\.notifyChanged\(\{ userId, targetUserId, hasNote: true, colorLabel \}\);/g
       )?.length
     ).toBe(2);
     const picker = read('src/components/table/ThrowableSelector.tsx');
@@ -264,11 +270,17 @@ describe('the post-it marks a noted opponent', () => {
     expect(hook).toContain("{ event: 'INSERT', ...scope }");
     expect(hook).toContain("{ event: 'UPDATE', ...scope }");
     // The channel recovers through the MasterBus health monitor, like every
-    // other owner, and never through a timer loop of its own.
+    // other owner, and never through a timer loop of its own. The owner also
+    // asks the same shared scheduler for a rejoin as soon as it hears of the
+    // loss (round two), so the monitor's 30 second look is the backstop.
     expect(hook).toContain(
       'masterBus.registerChannelFactory(channelKey, () => backoff.run(subscribeChannel));'
     );
     expect(hook).toContain('masterBus.removeChannelFactory(channelKey);');
+    expect(hook).toContain('rejoinPromptly(attempt);');
+    expect(hook).toMatch(
+      /function rejoinPromptly[\s\S]{0,400}document\.visibilityState === 'hidden'[\s\S]{0,80}backoff\.run\(subscribeChannel\);/
+    );
     expect(hook).not.toContain('setInterval');
     expect(hook).not.toContain("event: '*'");
     expect(hook).not.toContain("'DELETE'");

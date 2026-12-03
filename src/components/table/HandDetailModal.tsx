@@ -1259,7 +1259,9 @@ export function HandDetailModal({
                         key={row.key}
                         row={row}
                         isYou={isYou(row.userId, row.name)}
-                        anonymousTable={anonymousTable}
+                        /* The table said so live, or the record says so
+                           itself (a hand reviewed away from its table). */
+                        anonymousTable={anonymousTable || model.anonymousTable === true}
                         muckCount={muckCount}
                         collected={collectedBy.get(row.userId)}
                       />

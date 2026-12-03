@@ -448,6 +448,12 @@ export interface ReplayModel {
   tournamentId?: string | null;
   /** Read from the owning table arena; never inferred from a route or amount. */
   arenaAsset?: 'chips' | 'diamonds';
+  /**
+   * The hand was dealt at an anonymous table. Set by the producer that
+   * scrubbed the names (HandHistoryService); every surface that draws this
+   * model keeps note markers and avatar lookups off when it is true.
+   */
+  anonymousTable?: boolean;
   handNumber: number | string | null;
   playedAt: string | null;
   gameVariant: string | null;

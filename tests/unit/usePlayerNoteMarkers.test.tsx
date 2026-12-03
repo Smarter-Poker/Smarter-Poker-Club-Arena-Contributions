@@ -9,6 +9,8 @@
  *  - a save or delete flips exactly that opponent's bit without a re-read;
  *  - a change announced for another account is ignored (notes are private);
  *  - the live channel recovers after a failure and re-reads once on the rejoin;
+ *  - the rejoin is asked for at once (not at the monitor's next 30 s look),
+ *    backs off on repeated failure and waits while the tab is hidden;
  *  - one signed-in session reads the set once, however many tables come and go.
  */
 
@@ -100,6 +102,7 @@ afterEach(() => {
   // The feed outlives its last reader; a test must not inherit one.
   __closePlayerNoteFeedsForTests();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   mocks.rows = [];
   mocks.error = null;
   mocks.reads = 0;
@@ -222,7 +225,7 @@ describe('usePlayerNoteMarkers', () => {
      retires a binding on CHANNEL_ERROR / TIMED_OUT and leaves the replacement
      to its owner; this owner handled SUBSCRIBED only. */
   it.each(['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'])(
-    'after %s the feed binds a fresh channel through the health monitor factory and re-reads once on the rejoin',
+    'after %s the feed binds a fresh channel at once, without the health monitor, and re-reads once on the rejoin',
     async (failure) => {
       mocks.rows = [{ target_user_id: 'villain-1' }];
       const hook = renderHook(() => usePlayerNoteMarkers('hero'));
@@ -236,16 +239,13 @@ describe('usePlayerNoteMarkers', () => {
       await act(async () => {
         realtime.subscribed[0](failure, new Error('refused'));
       });
-      // The failure itself reads nothing and binds nothing: the monitor asks.
-      expect(mocks.reads).toBe(1);
-      expect(realtime.channels).toBe(1);
-
       // A note written elsewhere while the channel was down.
       mocks.rows = [{ target_user_id: 'villain-1' }, { target_user_id: 'villain-2' }];
-      await act(async () => {
-        realtime.factories.get('player-notes:hero')?.();
-      });
+      // The failure itself reads nothing, and the owner has already asked for
+      // the replacement: nobody waited for the monitor's next look.
+      expect(mocks.reads).toBe(1);
       expect(realtime.channels).toBe(2);
+      expect(realtime.released).toEqual(['player-notes:hero']);
       expect(realtime.subscribed).toHaveLength(2);
       expect(realtime.events).toEqual(['INSERT', 'UPDATE', 'INSERT', 'UPDATE']);
       // Not before the replacement has actually joined.
@@ -276,13 +276,139 @@ describe('usePlayerNoteMarkers', () => {
     await waitFor(() => expect(mocks.reads).toBe(1));
     await act(async () => {
       realtime.subscribed[0]('TIMED_OUT');
-      realtime.factories.get('player-notes:hero')?.();
     });
     expect(realtime.subscribed).toHaveLength(2);
     await act(async () => {
       realtime.subscribed[1]('SUBSCRIBED');
     });
     await waitFor(() => expect(mocks.reads).toBe(2));
+  });
+
+  /* THE REJOIN IS PROMPT (2026-12-02, round two). Recovery used to wait for
+     the MasterBus health monitor, which looks every 30 seconds. */
+  describe('recovery timing', () => {
+    const fail = async (status = 'CHANNEL_ERROR') => {
+      await act(async () => {
+        realtime.subscribed[realtime.subscribed.length - 1](status, new Error('refused'));
+      });
+    };
+    const open = async () => {
+      renderHook(() => usePlayerNoteMarkers('hero'));
+      await waitFor(() => expect(mocks.reads).toBe(1));
+      await act(async () => {
+        realtime.subscribed[0]('SUBSCRIBED');
+      });
+      vi.useFakeTimers();
+      vi.spyOn(Math, 'random').mockReturnValue(1);
+    };
+
+    it('the first rejoin needs no timer; repeated failure backs off 1 s, 2 s, 4 s and is capped at 30 s', async () => {
+      await open();
+      await fail();
+      // First loss: the replacement is bound with no time passing at all.
+      expect(realtime.subscribed).toHaveLength(2);
+
+      // Each later failure waits the shared backoff (jitter pinned to its top).
+      const waits = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000];
+      let attempts = 2;
+      for (const wait of waits) {
+        await fail();
+        expect(realtime.subscribed).toHaveLength(attempts);
+        // Never sooner than half the step (the fixed half of the jitter) ...
+        await act(async () => {
+          vi.advanceTimersByTime(wait / 2 - 1);
+        });
+        expect(realtime.subscribed).toHaveLength(attempts);
+        // ... and never later than the whole step.
+        await act(async () => {
+          vi.advanceTimersByTime(wait / 2 + 1);
+        });
+        attempts += 1;
+        expect(realtime.subscribed).toHaveLength(attempts);
+      }
+      // Eight failures, eight rejoin attempts, and not one read of the set.
+      expect(mocks.reads).toBe(1);
+
+      // The rejoin lands: one read. The next loss starts from "at once" again.
+      await act(async () => {
+        realtime.subscribed[realtime.subscribed.length - 1]('SUBSCRIBED');
+      });
+      await settle();
+      expect(mocks.reads).toBe(2);
+      await fail();
+      expect(realtime.subscribed).toHaveLength(attempts + 1);
+    });
+
+    it('one failure reported twice asks for one rejoin', async () => {
+      await open();
+      await act(async () => {
+        realtime.subscribed[0]('CHANNEL_ERROR');
+        realtime.subscribed[0]('CLOSED');
+      });
+      expect(realtime.subscribed).toHaveLength(2);
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(realtime.subscribed).toHaveLength(2);
+    });
+
+    it('the monitor and the owner asking together bind one channel, and a waiting rejoin absorbs the monitor', async () => {
+      await open();
+      // The monitor evicts and calls the factory in the same turn the owner
+      // hears of the loss: one replacement, not two.
+      await act(async () => {
+        realtime.subscribed[0]('CLOSED');
+        realtime.factories.get('player-notes:hero')?.();
+      });
+      expect(realtime.subscribed).toHaveLength(2);
+
+      // A second failure is waiting out its backoff when the monitor looks.
+      await fail();
+      await act(async () => {
+        realtime.factories.get('player-notes:hero')?.();
+        realtime.factories.get('player-notes:hero')?.();
+      });
+      expect(realtime.subscribed).toHaveLength(2);
+      await act(async () => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(realtime.subscribed).toHaveLength(3);
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(realtime.subscribed).toHaveLength(3);
+    });
+
+    it('a hidden tab does not rejoin on its own; the monitor recovers it when it looks', async () => {
+      await open();
+      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      await fail();
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(realtime.subscribed).toHaveLength(1);
+
+      visibility.mockReturnValue('visible');
+      await act(async () => {
+        realtime.factories.get('player-notes:hero')?.();
+      });
+      expect(realtime.subscribed).toHaveLength(2);
+      await act(async () => {
+        realtime.subscribed[1]('SUBSCRIBED');
+      });
+      await settle();
+      expect(mocks.reads).toBe(2);
+    });
+
+    it('a feed that closed before the rejoin ran binds nothing', async () => {
+      await open();
+      act(() => {
+        realtime.subscribed[0]('CHANNEL_ERROR');
+        __closePlayerNoteFeedsForTests();
+      });
+      await settle();
+      expect(realtime.subscribed).toHaveLength(1);
+    });
   });
 
   /* THE RELOAD STORM (2026-12-02): production showed the whole set being read
