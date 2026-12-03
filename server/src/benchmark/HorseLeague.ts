@@ -5842,6 +5842,16 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     a: { ...OMAHA_LIVE_OPTIONS_20261118, omahaAcesFoldReraisesWhenCommitted: true },
     b: { ...OMAHA_LIVE_OPTIONS_20261118 },
   })),
+  // 2026-12-02 PLO-OWNER lead-13 worker PREFLOP (default OFF, PLO4/PLO5 cash only): omahaOpenerFacingThreeBetRealisedPrice
+  // (the opener facing one 3-bet: fold / call / pot 4-bet priced on realised chips of its matched class).
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_opener_facing_three_bet_realised_price`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: { ...OMAHA_LIVE_OPTIONS_20261118, omahaOpenerFacingThreeBetRealisedPrice: true },
+    b: { ...OMAHA_LIVE_OPTIONS_20261118 },
+  })),
   // 2026-11-20 EMERG lane PREFLOP-2 (default OFF, PLO4/PLO5 cash only): omahaReraiseRangeIsMeasured (a final call
   // of kings facing a 3-bet in position becomes the pot-size 4-bet, the one cell of the measured re-raise range);
   // a switches it on, b is today's brain.

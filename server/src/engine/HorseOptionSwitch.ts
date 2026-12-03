@@ -416,6 +416,9 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   'omahaAcesReraiseWhenCommitted',
   // 2026-11-29 lead-11 lane aces-folds: its fold twin (ships dark)
   'omahaAcesFoldReraisesWhenCommitted',
+  // 2026-12-02 PLO-OWNER lead-13 worker PREFLOP: the opener facing one 3-bet, fold / call / pot 4-bet priced on the
+  // realised chips of matched classes (ships dark)
+  'omahaOpenerFacingThreeBetRealisedPrice',
   // 2026-11-24 PLO-LEAD-6 (hand a6f9206d): the out-of-position 3-bet range holds against a 4-bet, PLO4/PLO5 cash and
   // NLH cash (ships dark)
   'omahaOopReraiseRangeHoldsVsReraise',

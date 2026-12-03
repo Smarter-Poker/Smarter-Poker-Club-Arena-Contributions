@@ -505,6 +505,16 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
     [],
     'aces facing a 3-bet at 250 bb or less: the re-raise: a measured class-by-spot cell used directly as the action (fit and held-out real chips by structure class, spot and depth band), not an EV against a stated range at this decision'
   ),
+  omahaOpenerFacingThreeBetRealisedPrice: {
+    kind: 'priced',
+    range:
+      "the 3-bettor's own measured re-raise width (his record over the population mean, omahaPreflopReraiserReadOf); his fold share to a 4-bet from his own answers over the PEOPLE prior",
+    equity:
+      "the Horse's exact cards against that range, sampled with the seeded deterministic generator (no draw from the brain's stream)",
+    realization:
+      "the anchor realization model plus the realised-chip residual of the branch's own matched class (Horse continues against people's 3-bets, own stored cards), a three-level empirical-Bayes estimate applied only inside the branch's observed support; no fixed margin",
+    price: 'the largest of fold (0), call and the pot-size 4-bet in chips, in and out of position',
+  },
   omahaAcesFoldReraisesWhenCommitted: {
     kind: 'priced',
     range:
@@ -1116,6 +1126,15 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
   omaha_limp_reraise_limped: RERAISED_POT_PRICED,
   omaha_limp_reraise_open_kept: RERAISED_POT_PRICED,
   omaha_limp_reraise_reraised: RERAISED_POT_PRICED,
+  omaha_opener_three_bet_realised_changed: {
+    kind: 'priced',
+    range:
+      "the 3-bettor's own measured re-raise width (his record over the population mean); his fold share to a 4-bet from his own answers over the PEOPLE prior",
+    equity: "the Horse's exact cards against that range, seeded deterministic sampler",
+    realization:
+      "the anchor realization model plus the realised-chip residual of the branch's own matched class (HorseOmahaOpenerThreeBetRealisedPrice.data.ts), only inside the branch's observed support",
+    price: 'the largest of fold (0), call and the pot-size 4-bet in chips',
+  },
   omaha_aces_committed_fold_reraise: {
     kind: 'priced',
     range:

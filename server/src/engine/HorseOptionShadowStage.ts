@@ -149,6 +149,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     // PAIR (lead-12 2026-12-01): it acts only with the call rule on
     companions: Object.freeze(['omahaAcesReraiseWhenCommitted']),
   }),
+  // PLO-OWNER lead-13 worker PREFLOP 2026-12-02: preflop only, the Horse opened and faces one 3-bet
+  omahaOpenerFacingThreeBetRealisedPrice: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['preflop']),
+  }),
   // PLO-LEAD-6 2026-11-24: acts only preflop, facing one open out of position
   omahaOopReraiseRangeHoldsVsReraise: Object.freeze({
     games: Object.freeze([4, 5] as const),

@@ -103,6 +103,8 @@ export const OMAHA_OPTION_GAME_SCOPE_OPTIONS: readonly string[] = Object.freeze(
   'omahaLimpReraiseVsIsoRaiser',
   'omahaAcesReraiseWhenCommitted',
   'omahaAcesFoldReraisesWhenCommitted',
+  // PLO-OWNER lead-13 worker PREFLOP 2026-12-02: PLO4/PLO5 cash, default OFF
+  'omahaOpenerFacingThreeBetRealisedPrice',
   // EMERG lane CBET-DEFENCE 2026-11-21: PLO4/PLO5 cash, default OFF
   'omahaCbetRaiseIsPriced',
   // EMERG lane OFFENCE-BUILD 2026-11-20: PLO4/PLO5 cash, default OFF

@@ -1232,6 +1232,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaOpenerFacingThreeBetRealisedPrice',
+    "PLO-OWNER lead-13 worker PREFLOP 2026-12-02 (lead-13 ruling of the same day; cause 1+2 of l12-preflop/PREFLOP-CAUSES.md). Default OFF (read === true). PLO4/PLO5 cash (tables and Lightning), high only, one board, no bomb pot, preflop: the Horse opened and faces one 3-bet (heads-up or multiway). The final answer is the largest of fold (0), call and the pot-size 4-bet. Each continue is priced by the anchor verdict of the priced defence (no fixed margin: the V53 0.10/0.05, PLO5 domination 0.06 and maniac 0.03 do not enter) plus the realised-chip residual of its own matched class (Horse continues against PEOPLE's 3-bets with the Horse's own stored cards, 2026-11-20 19:12Z to 2026-12-01 15:00Z, 1,778 decisions) times the chips in play; the residual is a three-level empirical-Bayes estimate (level game x side x branch shrunk to 0, cell field x equity band x SPR band shrunk to its level, all weights tau^2/(tau^2+SE^2) from the data) and applies only where the branch has its own observations (n >= 2 and the node's equity inside the cell's observed range), else the anchor alone. Out of position the call is priced like every branch (lead-13 ruling on the measured chips: PLO5 out-of-position calls realise +0.079 +/- 0.023 of the chips in play above the anchor, n 243). Cells an aces option answered stand.",
+    'V94'
+  ),
+  flag(
     'omahaReraiseRangeIsMeasured',
     "EMERG lane PREFLOP-2 2026-11-20 (owner 2026-11-20 12:01 AM Chicago: everything depends on the math; lead item: the Horses' re-raise range is face-up, aces 47 to 84% of their re-raises facing a 3-bet; lead 1:42 AM: the metric is real chips). Default OFF (read === true). PLO4/PLO5 cash, high only, one board, no bomb pot, preflop: the node's final answer is a call of a pair of kings (no pair of aces) facing two raises (a 3-bet), the Horse acts after the last raiser on later streets, the engine offers a raise, and the call is not one that omahaPreflopJamFacingReraiseIsPriced priced. With the option on the call becomes the pot-size 4-bet. The re-raise against the call was measured by hand class and position on every Horse preflop decision in hands with a person, 2026-10-15 to 2026-11-19, fit to 11-14 and held out 11-15 to 11-19, in real chips (chips to and from persons plus 1.9% of deductions): kings in position facing a 3-bet fit +26.65 +/- 18.00 bb a decision, held out +73.89 +/- 29.58, the one cell positive in both periods by more than one standard error. Measured and not in the range: kings out of position (real held out -56.84 +/- 32.68), kings in the small blind 3-betting one raise (real fit +3.53 +/- 5.09), double-suited hands 4-betting on a table in position (real fit -6.02 +/- 18.38; net fit +16.52 +/- 14.91), queens or jacks with broadway (3-bet real held out -9.30 +/- 5.66), double-suited rundowns (4-bet real held out -47.58 +/- 47.64). Public information only (own cards, public actions, chips, seats); the same against every opponent; PLO6, PLO8, hold'em and tournaments byte-identical (HorseOmahaReraiseMeasured.law.test.ts). docs/horse-option-authority.d/omahaReraiseRangeIsMeasured.md.",
     'V94'
@@ -6355,6 +6360,30 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'omaha_aces_committed_fold_reraise',
     'HorseLogic wager_rules (omahaAcesFoldCommittedReraiseRule, omahaAcesFoldReraisesWhenCommitted)',
     'a PLO4/PLO5 cash heads-up preflop decision whose final fold of a pair of aces facing a 3-bet or more became the pot-size re-raise (the all-in when it is the whole stack) because that re-raise commits the stack and the share of the final pot still to put in is at most the measured aces equity floor (counted once per changed decision)',
+    'V94'
+  ),
+  receipt(
+    'omaha_opener_three_bet_realised_fold',
+    'HorseLogic wager_rules (omahaOpenerFacingThreeBetRealisedPrice)',
+    'a PLO4/PLO5 cash preflop decision of a Horse that opened and faces one 3-bet, priced by the option on realised chips: the chosen answer is the fold (counted every time it answers)',
+    'V94'
+  ),
+  receipt(
+    'omaha_opener_three_bet_realised_call',
+    'HorseLogic wager_rules (omahaOpenerFacingThreeBetRealisedPrice)',
+    'the same spot: the chosen answer is the call (counted every time it answers)',
+    'V94'
+  ),
+  receipt(
+    'omaha_opener_three_bet_realised_raise',
+    'HorseLogic wager_rules (omahaOpenerFacingThreeBetRealisedPrice)',
+    'the same spot: the chosen answer is the pot-size 4-bet (counted every time it answers)',
+    'V94'
+  ),
+  receipt(
+    'omaha_opener_three_bet_realised_changed',
+    'HorseLogic wager_rules (omahaOpenerFacingThreeBetRealisedPrice)',
+    'the same spot: the priced answer differs from the answer the node had before it (counted once per changed decision)',
     'V94'
   ),
   receipt(

@@ -1046,6 +1046,18 @@
       "prefixes": [],
       "unlessOn": []
     },
+    "omahaOpenerFacingThreeBetRealisedPrice": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": [
+        "omaha_opener_three_bet_realised_call",
+        "omaha_opener_three_bet_realised_changed",
+        "omaha_opener_three_bet_realised_fold",
+        "omaha_opener_three_bet_realised_raise"
+      ],
+      "prefixes": [],
+      "unlessOn": []
+    },
     "omahaReraiseRangeIsMeasured": {
       "releaseDefault": "code",
       "source": "ledger",

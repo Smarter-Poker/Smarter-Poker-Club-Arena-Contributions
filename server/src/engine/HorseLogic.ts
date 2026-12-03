@@ -340,6 +340,7 @@ import {
 import { omahaStabDefencePoolShare, omahaStabDefenceShare } from './HorseOmahaStabDefence.js';
 import { omahaColdCallOutsideBigBlindRule } from './HorseOmahaColdCallMeasured.js';
 import { omahaOpenMeasuredRule } from './HorseOmahaOpenMeasured.js';
+import { omahaOpenerFacingThreeBetRealisedPrice } from './HorseOmahaOpenerThreeBetRealisedPrice.js';
 import {
   omahaAcesReraiseMeasuredRule,
   omahaReraiseRangeMeasuredRule,
@@ -4371,6 +4372,12 @@ export interface HorseDecideOpts {
    * stack and the share of the final all-in pot still to put in is at most the measured aces equity floor (0.470
    * against people's shown re-raising ranges). Never a VPIP-floor limp. Default OFF (read `=== true`). */
   omahaAcesFoldReraisesWhenCommitted?: boolean;
+  /** PLO-OWNER lead-13 worker PREFLOP 2026-12-02 (HorseOmahaOpenerThreeBetRealisedPrice.ts): PLO4/PLO5 cash preflop, the
+   * Horse opened and faces one 3-bet (heads-up or multiway): the largest of fold, call and the pot-size 4-bet, each
+   * continue priced by the anchor verdict plus the realised-chip residual of its own matched class (no fixed margin),
+   * in and out of position. Default OFF (read `=== true`).
+   * Authority: docs/horse-option-authority.d/omahaOpenerFacingThreeBetRealisedPrice.md. */
+  omahaOpenerFacingThreeBetRealisedPrice?: boolean;
   /** EMERG lane PREFLOP-2 2026-11-20 (HorseOmahaReraiseMeasured.ts): PLO4/PLO5 cash, preflop, a final
    * call of a pair of kings facing a 3-bet, acting after the 3-bettor, becomes the pot-size 4-bet:
    * the one cell of the re-raise range for hands that are not aces that passes in real chips on fit
@@ -21792,6 +21799,40 @@ export class HorseLogic {
         noteFire('omaha_open_measured_fold');
         noteDecisionRuleReceipt('omaha_open_measured_fold', coldCallMeasured, openMeasured);
       }
+      // PLO-OWNER lead-13 worker PREFLOP 2026-12-02 (omahaOpenerFacingThreeBetRealisedPrice, default off): preflop only.
+      // The Horse opened and faces one 3-bet: the final answer becomes the largest of fold, call and the pot-size 4-bet,
+      // each continue priced by the anchor verdict plus the realised-chip residual of its own matched class
+      // (HorseOmahaOpenerThreeBetRealisedPrice.ts). A cell an aces option already answered stands.
+      let threeBetPriced = openMeasured;
+      if (
+        opts.omahaOpenerFacingThreeBetRealisedPrice === true &&
+        acesReraised === equityPriced &&
+        acesCommitted === acesReraised &&
+        acesFoldCommitted === acesCommitted
+      ) {
+        const priced3b = omahaOpenerFacingThreeBetRealisedPrice(openMeasured, player, gs, {
+          mind: opts.mind !== false,
+        });
+        if (priced3b) {
+          const before = openMeasured.action;
+          const after = priced3b.decision.action;
+          const changed =
+            before !== after ||
+            (after === 'raise' && Number(openMeasured.amount) !== Number(priced3b.decision.amount));
+          if (tele) {
+            noteFire(`omaha_opener_three_bet_realised_${priced3b.chosen}`);
+            if (changed) {
+              noteFire('omaha_opener_three_bet_realised_changed');
+              noteDecisionRuleReceipt(
+                'omaha_opener_three_bet_realised_changed',
+                openMeasured,
+                priced3b.decision
+              );
+            }
+          }
+          if (changed) threeBetPriced = priced3b.decision;
+        }
+      }
       // EMERG lane RANGE-MODEL-2 2026-11-20 (omahaRiverCurrentNutsCallFloor, default off): the
       // outermost answer of this node. A final river fold facing a wager with the exact current nuts,
       // where a full chop with every live opponent still returns the call, becomes the legal call
@@ -21846,7 +21887,7 @@ export class HorseLogic {
             }
           : undefined;
       const firstToAct = omahaRiverFirstToActBetRule(
-        openMeasured,
+        threeBetPriced,
         player,
         gs,
         firstToActOn,
@@ -21859,7 +21900,7 @@ export class HorseLogic {
         noteFire('omaha_river_first_to_act_bet_priced');
         noteDecisionRuleReceipt(
           'omaha_river_first_to_act_bet_priced',
-          openMeasured,
+          threeBetPriced,
           firstToAct.decision
         );
       }
