@@ -15,6 +15,12 @@
 -- did the new guard fire, and did it fire for the right reason. That survives
 -- a rollback perfectly well. The side effects are the part nobody wants.
 --
+-- A DRAFT MIGRATION IS NOT PROBED HERE EITHER. To see whether new DDL installs,
+-- run `bash scripts/dev/rehearse-migration.sh [verify.sql] [--wait]` from your
+-- pushed branch: it installs the branch's migrations into a throwaway
+-- schema-only copy of production (no rows), never production (CLAUDE.md
+-- section 2, DDL rule 7).
+--
 -- READ THE NEXT SECTION BEFORE YOU COPY ANYTHING BELOW IT. Which tool you are
 -- holding decides which of the two patterns is the safe one, and the wrong
 -- pairing commits your probe while printing exactly what success looks like.

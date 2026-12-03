@@ -113,7 +113,7 @@ describe('the window queue is rehearsed in the installer order before merge', ()
     const wf = parse(
       read('.github/workflows/window-migrations-install-before-merge.yml')
     ) as Record<string, any>;
-    expect(Object.keys(wf.on)).toEqual(['pull_request_target']);
+    expect(Object.keys(wf.on)).toEqual(['pull_request_target', 'workflow_dispatch']);
     expect(wf.on.schedule).toBeUndefined();
     const { scope, capture, rehearse } = wf.jobs;
     expect(scope.if).toContain(

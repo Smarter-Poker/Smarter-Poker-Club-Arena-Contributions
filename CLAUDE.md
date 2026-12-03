@@ -286,6 +286,13 @@ TABLE ... REFERENCES public.tournaments(id)` followed by ~10 s of function
    NO foreign key - an orphan row in a scan log is harmless, a lock on
    `tournaments` is not.
    `docs/changelog/2026-09-08-deep-sweep-two-and-the-probe-that-took-the-database-down.md`.
+   **Try a draft migration on a copy (2026-12-03).** From your pushed branch,
+   `bash scripts/dev/rehearse-migration.sh [verify.sql] [--wait]` sends the
+   manual door of `window-migrations-install-before-merge.yml` from main: the
+   branch's added or changed migrations install into a throwaway schema-only
+   copy of production (no rows) through the same rehearsal and DDL-guard jobs
+   a pull request gets, `verify.sql` runs there with its output and timing in
+   the run summary, and `--wait` exits 0 installed, 1 refused, 3 could not tell.
 8. **THE DATABASE REFUSES MIGRATIONS INSIDE THE HOURLY BREAK WINDOW
    (2026-09-10).** This is now a DDL-only guard; it never freezes players and is
    not an engine reset (the engine resets once daily at 04:00 Chicago,

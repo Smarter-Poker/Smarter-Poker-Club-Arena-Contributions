@@ -33,42 +33,109 @@
 #
 # NOT A SCHEDULE, NOT A WATCHER: one answer per pull-request event. It repairs
 # and installs nothing in production.
+#
+# A DRAFT MIGRATION HAS SOMEWHERE TO RUN (2026-12-03): workflow_dispatch is the
+# manual door for a branch with no pull request yet, sent from main by
+# scripts/dev/rehearse-migration.sh. The same jobs run: both captures still
+# check out only the default branch and are the only jobs with an environment
+# or a secret (ci-main admits main alone, so a run dispatched from any other
+# ref gets no secret at all); the branch's added or changed migrations, and an
+# optional verify query, are DATA fetched by name at the branch's commit and
+# sent only to the throwaway copy, which is schema-only and holds no rows.
 # ─────────────────────────────────────────────────────────────────────────────
 name: Window Migrations Install Before Merge
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Draft rehearsal {0}', inputs.ref) || github.event.pull_request.title }}
 
 on:
   pull_request_target:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: A branch of this repository; its migrations added or changed against main are rehearsed as data
+        required: true
+        type: string
+      verify_sql_path:
+        description: Optional repository path (at that branch) of a .sql file to run against the rehearsed schema-only copy
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: window-rehearsal-${{ github.event.pull_request.number }}
+  group: window-rehearsal-${{ github.event.pull_request.number || format('dispatch-{0}', inputs.ref) }}
   cancel-in-progress: true
 
 jobs:
   scope:
     name: Which migrations this pull request changes
-    if: github.event.pull_request.head.repo.full_name == github.repository && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
+    if: (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       rehearse: ${{ steps.files.outputs.rehearse }}
+      head_sha: ${{ steps.files.outputs.head_sha }}
+      verify: ${{ steps.files.outputs.verify }}
     steps:
+      # The manual door's input checks run the default branch's code, never the
+      # dispatched branch's.
+      - name: Checkout the default branch (dispatch input checks only)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/dev/draft-migration-rehearsal.mjs
+          sparse-checkout-cone-mode: false
       - name: List the migration files this pull request adds or modifies
         id: files
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          EVENT: ${{ github.event_name }}
+          RUN_REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DRAFT_REF: ${{ inputs.ref }}
+          VERIFY: ${{ inputs.verify_sql_path }}
         run: |
           set -euo pipefail
-          gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | select(.status != "removed") | .filename' \
-            | grep -E '^supabase/migrations/[0-9]{14}_[a-z0-9_]+\.sql$' > changed.txt || true
-          if [ -s changed.txt ]; then echo "rehearse=true" >> "$GITHUB_OUTPUT"; else echo "rehearse=false" >> "$GITHUB_OUTPUT"; fi
+          if [ "$EVENT" = workflow_dispatch ]; then
+            # Sent from main only: ci-main admits no other ref, so a run from a
+            # branch would rehearse without production's schema (UNKNOWN).
+            if [ "$RUN_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+              echo "::error::Dispatch this workflow from $DEFAULT_BRANCH (--ref $DEFAULT_BRANCH) and name the draft branch in the ref input; this run is from $RUN_REF."
+              exit 1
+            fi
+            node scripts/dev/draft-migration-rehearsal.mjs check-inputs "$DRAFT_REF" "$VERIFY"
+            HEAD_SHA=$(gh api "repos/$REPO/git/ref/heads/$DRAFT_REF" --jq .object.sha)
+            [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Branch $DRAFT_REF was not found in $REPO."; exit 1; }
+            gh api "repos/$REPO/compare/$DEFAULT_BRANCH...$HEAD_SHA" > compare.json
+            # The compare API lists at most 300 files: a longer list could hide a
+            # migration, so it is UNKNOWN rather than a smaller rehearsal.
+            [ "$(jq '.files | length' compare.json)" -lt 300 ] || { echo "::error::$DRAFT_REF changes 300 or more files against $DEFAULT_BRANCH; the changed migrations cannot be listed completely."; exit 1; }
+            jq -r '.files[] | select(.status != "removed") | .filename' compare.json \
+              | grep -E '^supabase/migrations/[0-9]{14}_[a-z0-9_]+\.sql$' > changed.txt || true
+            if [ ! -s changed.txt ] && [ -z "$VERIFY" ]; then
+              echo "::error::$DRAFT_REF adds or changes no migration against $DEFAULT_BRANCH and names no verify query; there is nothing to rehearse."
+              exit 1
+            fi
+            {
+              echo "rehearse=true"
+              echo "head_sha=$HEAD_SHA"
+              echo "verify=$VERIFY"
+            } >> "$GITHUB_OUTPUT"
+            echo "Draft $DRAFT_REF at $HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | select(.status != "removed") | .filename' \
+              | grep -E '^supabase/migrations/[0-9]{14}_[a-z0-9_]+\.sql$' > changed.txt || true
+            if [ -s changed.txt ]; then echo "rehearse=true" >> "$GITHUB_OUTPUT"; else echo "rehearse=false" >> "$GITHUB_OUTPUT"; fi
+          fi
           cat changed.txt
       - uses: actions/upload-artifact@v6
         with:
@@ -80,7 +147,7 @@ jobs:
   capture:
     name: Capture production's schema (read-only)
     needs: scope
-    if: needs.scope.outputs.rehearse == 'true' && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
+    if: needs.scope.outputs.rehearse == 'true' && (github.actor != 'github-actions[bot]' && github.triggering_actor != 'github-actions[bot]') && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
     runs-on: ubuntu-latest
     environment: ci-main
     timeout-minutes: 25
@@ -152,7 +219,7 @@ jobs:
   capture-guards:
     name: Capture what production's DDL guards read (read-only)
     needs: scope
-    if: needs.scope.outputs.rehearse == 'true' && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
+    if: needs.scope.outputs.rehearse == 'true' && (github.actor != 'github-actions[bot]' && github.triggering_actor != 'github-actions[bot]') && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
     runs-on: ubuntu-latest
     environment: ci-main
     timeout-minutes: 10
@@ -227,7 +294,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || needs.scope.outputs.head_sha }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/mig"
@@ -268,6 +335,36 @@ jobs:
           # is never applied again and defines nothing new (#12438).
           INSTALLED: ${{ runner.temp }}/in/installed.txt
         run: bash scripts/ci/plpgsql-check-changed.sh
+      # The manual door only: the draft's own verify query, fetched as data at
+      # the branch's commit and run in the throwaway copy it just installed.
+      - name: Run the draft's verify query against the schema-only copy
+        if: github.event_name == 'workflow_dispatch' && needs.scope.outputs.verify != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ needs.scope.outputs.head_sha }}
+          VERIFY: ${{ needs.scope.outputs.verify }}
+        run: |
+          set -uo pipefail
+          gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$VERIFY?ref=$HEAD_SHA" > "$RUNNER_TEMP/verify.sql" || { echo "::error::$VERIFY could not be read at $HEAD_SHA."; exit 1; }
+          start=$(date +%s%N)
+          { printf '%s\n' '\timing on'; cat "$RUNNER_TEMP/verify.sql"; } \
+            | docker exec -i window-rehearsal-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 > "$RUNNER_TEMP/verify.out" 2>&1
+          rc=$?
+          ms=$(( ($(date +%s%N) - start) / 1000000 ))
+          cat "$RUNNER_TEMP/verify.out"
+          {
+            echo "## Verify query \`$VERIFY\`"
+            echo
+            echo "Run against a schema-only copy of production restored into a throwaway container, after the queue and this branch's migrations installed. The copy holds production's schema and **no rows**, so counts read zero and timings measure an empty database, not production."
+            echo
+            echo "psql exited $rc after ${ms} ms."
+            echo
+            echo '```'
+            head -c 60000 "$RUNNER_TEMP/verify.out"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then echo "::warning::The verify query exited $rc; see its output above. The install verdict is unchanged."; fi
       - uses: actions/upload-artifact@v6
         if: always() && needs.scope.outputs.rehearse == 'true'
         with:
@@ -337,7 +434,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || needs.scope.outputs.head_sha }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/mig"

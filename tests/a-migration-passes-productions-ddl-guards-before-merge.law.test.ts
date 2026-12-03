@@ -374,7 +374,7 @@ COMMIT;`;
     const wf = parse(
       read('.github/workflows/window-migrations-install-before-merge.yml')
     ) as Record<string, any>;
-    expect(Object.keys(wf.on)).toEqual(['pull_request_target']);
+    expect(Object.keys(wf.on)).toEqual(['pull_request_target', 'workflow_dispatch']);
     const { capture, 'capture-guards': cg, rehearse, guards: pins } = wf.jobs;
     // What the guards read is captured in its own job: its failure makes only
     // `guards` UNKNOWN and never fails `rehearse`.
