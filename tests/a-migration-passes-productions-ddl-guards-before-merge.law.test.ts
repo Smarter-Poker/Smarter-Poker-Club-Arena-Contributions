@@ -281,6 +281,12 @@ COMMIT;`;
       'ca_release_freeze_refuses_drops',
       'ca_live_tables_refuse_manual_ddl',
       'ca_live_tables_refuse_manual_ddl_held',
+      // 2026-12-03: the third release-freeze guard and the backup-export
+      // guard decide by stored state and session, not by the file
+      // (tests/a-ddl-guard-rehearsal-never-guesses.law.test.ts).
+      'ca_release_freeze_refuses_mgmt_api_ddl',
+      'ca_backup_export_refuses_ddl',
+      'ca_backup_export_refuses_drops',
     ]);
     expect(arm.triggerSql).toContain(
       "CREATE EVENT TRIGGER ca_superseded_function_body_is_refused ON ddl_command_end WHEN TAG IN ('CREATE FUNCTION', 'CREATE PROCEDURE') EXECUTE FUNCTION smarter_private.fn_ca_function_lineage_on_create();"

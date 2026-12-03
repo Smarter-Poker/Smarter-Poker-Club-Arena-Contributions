@@ -616,6 +616,11 @@ export const NOT_REHEARSED = {
   ca_live_tables_refuse_manual_ddl:
     'refuses live-table DDL from any session that is not the claimed migration applier; the rehearsal sends files as plain psql, so on the copy it would refuse every window file for who sent it, not for what it does (native proof: scripts/ci/test-manual-ddl-guard-postgres.py)',
   ca_live_tables_refuse_manual_ddl_held: 'the same session guard on ddl_command_end',
+  ca_release_freeze_refuses_mgmt_api_ddl:
+    'refuses by the stored release-freeze row and the session (application_name), not by what the file does; it is the third release-freeze guard and was armed on the copy beside the two skipped above (2026-12-03, PR #12603 rehearsal)',
+  ca_backup_export_refuses_ddl:
+    'refuses while a Backup export is in progress (state) for operator sessions (session), not by what the file does',
+  ca_backup_export_refuses_drops: 'the same backup-export state guard on sql_drop',
 };
 const REHEARSED_SCHEMAS = new Set(['public', 'smarter_private']);
 
@@ -680,9 +685,48 @@ export const REFUSING_GUARDS = [
   'fn_ca_function_lineage_on_create',
   'fn_reject_retired_solver_option_rpc_ddl',
   'xp_ban_guard_fn',
-  'fn_ca_release_freeze_refuses_mgmt_api_ddl',
+  // Refuses a rake function whose body drops its provenance call: a verdict
+  // on the file. Unlisted until 2026-12-03, so its refusal would have read as
+  // not-installable and passed on the static half.
+  'fn_cash_rake_provenance_law_guard',
   'fn_ca_function_calls_must_resolve',
 ];
+
+/**
+ * The armed event-trigger functions that only log, rewrite or record (read
+ * from production's sources, 2026-12-03). An error raised in one of these is
+ * not a guard's verdict on the file, so the file is not-installable and the
+ * static half decides.
+ *
+ * Every armed function must be in REFUSING_GUARDS or here (incident 838c2142
+ * follow-up): a RAISE from one in neither is an UNCLASSIFIED guard, which
+ * fails the file with "classify it" instead of falling back to the static
+ * half and printing ok, the hole that let #12603's file pass overnight.
+ * tests/a-ddl-guard-rehearsal-never-guesses.law.test.ts requires every event
+ * trigger a migration creates to be classified in the same pull request.
+ */
+export const NON_REFUSING_EVENT_FUNCTIONS = [
+  'ca_log_ddl_event',
+  'ca_log_ddl_drop',
+  'fn_rls_on_new_public_table',
+  'fn_new_view_respects_the_caller',
+  'fn_strip_client_writes_from_new_views',
+  'fn_autorevoke_privileged_anon',
+  'fn_ca_queue_function_for_resolution',
+  'fn_ca_function_lineage_on_drop',
+  'fn_money_law_changed',
+];
+
+const baseName = (fn) => fn.replace(/^.*\./, '').replace(/\(.*$/, '');
+
+/** Armed functions in neither list: their RAISE is never read as "ok". */
+export function unclassifiedArmed(armed) {
+  return armed.filter(
+    (a) =>
+      !REFUSING_GUARDS.includes(baseName(a.fn)) &&
+      !NON_REFUSING_EVENT_FUNCTIONS.includes(baseName(a.fn))
+  );
+}
 export const COMMIT_TIME_GUARDS = ['fn_ca_function_calls_must_resolve'];
 
 /**
@@ -885,6 +929,17 @@ export function classifyExact(status, output, guardFunctions = []) {
     );
   if (raised && armed.has(raised[1]) && REFUSING_GUARDS.includes(raised[1]))
     return { outcome: 'guard-refused', guard: raised[1], detail: err };
+  if (
+    raised &&
+    armed.has(raised[1]) &&
+    !NON_REFUSING_EVENT_FUNCTIONS.includes(raised[1]) &&
+    !COMMIT_TIME_GUARDS.includes(raised[1])
+  )
+    return {
+      outcome: 'unclassified-guard',
+      guard: raised[1],
+      detail: `${err} (production's event trigger function ${raised[1]} refused this file and is in neither REFUSING_GUARDS nor NON_REFUSING_EVENT_FUNCTIONS in scripts/ci/migration-guards-before-merge.mjs: read its source and classify it; until then this check cannot tell, and that is not a pass)`,
+    };
   const probeMarks = [
     ...String(output).matchAll(/CA_REHEARSAL_PROBE_(ENTER|EXIT):([a-z0-9_.]+)/g),
   ];
@@ -933,6 +988,8 @@ export function planGuardCheck(files, installed, changed, evidence = {}) {
 export function verdict(exact, pins, guards = { findings: [] }) {
   if (exact.outcome === 'guard-refused')
     return { fail: true, by: 'exact', reason: `${exact.guard}: ${exact.detail}` };
+  if (exact.outcome === 'unclassified-guard')
+    return { fail: true, by: 'exact', reason: `unclassified guard ${exact.guard}: ${exact.detail}` };
   if (exact.outcome === 'probe-failed')
     return {
       fail: true,
@@ -1120,6 +1177,10 @@ function rehearse() {
     `- re-created ${arm.armed.length} of production's event triggers: ${arm.armed.map((a) => a.name).join(', ')}.`
   );
   for (const s of arm.skipped) say(`  - not re-created \`${s.name}\` (${s.fn}): ${s.why}`);
+  for (const u of unclassifiedArmed(arm.armed))
+    say(
+      `  - **UNCLASSIFIED** \`${u.name}\` (${u.fn}): armed, but in neither REFUSING_GUARDS nor NON_REFUSING_EVENT_FUNCTIONS; a refusal from it fails the file until it is classified`
+    );
 
   // Seed minimal, idempotent production-like control rows (promo enforcement
   // dial, terminal MTT admission contract, minimal profile row for Daily
