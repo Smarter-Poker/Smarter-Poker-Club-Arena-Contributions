@@ -28,6 +28,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  classifyStatus,
   ownRepoPath,
   declaredRunbookUrls,
   declaredRunbooks,
@@ -45,6 +46,35 @@ describe('a runbook link leads somewhere', () => {
     ).toBe('docs/runbooks/x.md');
     expect(ownRepoPath('https://monitor.smarter.poker/runbooks/engine-down')).toBeNull();
     expect(ownRepoPath('https://example.com/whatever')).toBeNull();
+  });
+
+  it('resolves a link through the renamed owner as a file too (MonitoringDeployFailed, 2026-12-02 22:13 UTC)', () => {
+    // Only the old owner was matched, so the one rule linking through
+    // Smarter-Software-PIQ was fetched over the network and GitHub's
+    // transient 503 failed Deploy Monitoring as a "dead" runbook.
+    expect(
+      ownRepoPath(
+        'https://github.com/Smarter-Software-PIQ/Smarter-Poker-Club-Arena/blob/main/docs/changelog/2026-11-07-break-start-follow-ups.md'
+      )
+    ).toBe('docs/changelog/2026-11-07-break-start-follow-ups.md');
+    expect(
+      ownRepoPath('https://github.com/smarter-software-piq/smarter-poker-club-arena/blob/main/docs/a.md?plain=1')
+    ).toBe('docs/a.md');
+    expect(ownRepoPath('https://github.com/Smarter-Software-PIQ/Another-Repo/blob/main/docs/a.md')).toBeNull();
+    expect(ownRepoPath('https://github.com/someone-else/Smarter-Poker-Club-Arena/blob/main/docs/a.md')).toBeNull();
+  });
+
+  it('every github.com runbook link points into this repository, so the check never needs the network for one', () => {
+    const fetched = [...declaredRunbookUrls().keys()].filter(
+      (url) => /^https?:\/\/github\.com\//i.test(url) && ownRepoPath(url) === null
+    );
+    expect(fetched, 'github.com runbook links the checker would fetch anonymously').toEqual([]);
+  });
+
+  it('a server that fails to answer is "could not tell", never "dead"', () => {
+    for (const code of [200, 204, 301, 302]) expect(classifyStatus(code)).toBe('ok');
+    for (const code of [400, 401, 403, 404, 410]) expect(classifyStatus(code)).toBe('dead');
+    for (const code of [0, Number.NaN, 408, 425, 429, 500, 502, 503, 504]) expect(classifyStatus(code)).toBe('unknown');
   });
 
   it('strips an anchor, so a deep link still names the file', () => {

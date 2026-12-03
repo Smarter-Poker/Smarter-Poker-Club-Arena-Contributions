@@ -43,8 +43,9 @@
  *   node scripts/ci/check-runbook-links.mjs
  *   ENGINE_MONITORING_SSH=user@host node scripts/ci/check-runbook-links.mjs
  *
- * Exit: 0 every link answers · 1 a link is dead · 2 could not ask
- *       (NEVER silently green)
+ * Exit: 0 every link answers · 1 a link is dead (a 4xx other than 408/425/429,
+ *       or a repo document that does not exist) · 2 could not tell (a fetch
+ *       error, or a 5xx/408/425/429 after bounded re-asks) (NEVER silently green)
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -58,10 +59,38 @@ const MON = join(ROOT, 'infra', 'monitoring');
  * The repository path a runbook URL points at, when it points into this
  * repository, and null when it points anywhere else.
  */
+// Every owner this repository has been published under. GitHub renamed the
+// owner from Smarter-Poker to Smarter-Software-PIQ; a rule written after the
+// rename links through the new owner. Matching only the old owner sent that
+// link to the network, and GitHub's transient 503 failed Deploy Monitoring as
+// a "dead runbook" on 2026-12-02 22:13 UTC (MonitoringDeployFailed, incident
+// 83b9f2a0) for a document that was in the repo the whole time.
+const OWN_REPO_OWNERS = ['smarter-poker', 'smarter-software-piq'];
+const OWN_REPO_NAME = 'smarter-poker-club-arena';
+
 export function ownRepoPath(url) {
-  const m = /^https?:\/\/github\.com\/Smarter-Poker\/[^/]+\/blob\/[^/]+\/(.+)$/.exec(url);
-  return m ? decodeURIComponent(m[1].split('#')[0]) : null;
+  const m = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:blob|tree)\/[^/]+\/(.+)$/i.exec(url);
+  if (!m) return null;
+  if (!OWN_REPO_OWNERS.includes(m[1].toLowerCase()) || m[2].toLowerCase() !== OWN_REPO_NAME) return null;
+  return decodeURIComponent(m[3].split('#')[0].split('?')[0]);
 }
+
+/**
+ * What an HTTP status says about a runbook link. A 5xx, 408, 425 or 429 is the
+ * server failing to answer, which says nothing about whether the document
+ * exists: it is 'unknown', never 'dead' (CLAUDE.md 10.86 rule 1).
+ */
+export function classifyStatus(code) {
+  if (!Number.isFinite(code) || code <= 0) return 'unknown';
+  if (code >= 500 || code === 408 || code === 425 || code === 429) return 'unknown';
+  if (code >= 400) return 'dead';
+  return 'ok';
+}
+
+/** Bounded re-asks for a link whose server could not answer. */
+export const UNKNOWN_RETRIES = 2;
+const RETRY_PAUSE_MS = 3000;
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** Every distinct runbook target declared in the rule files, http(s) or path, with owners. */
 export function declaredRunbooks(dir = MON) {
@@ -123,19 +152,27 @@ export function main() {
       continue;
     }
     let code;
-    try {
-      code = statusOf(url);
-    } catch (err) {
-      console.error('[runbook-links] COULD NOT FETCH A RUNBOOK LINK.');
-      console.error(`   ${url}: ${err?.message || err}`);
-      console.error('   This is not a pass. A link nobody can check is a link nobody can trust.');
+    let verdict = 'unknown';
+    for (let attempt = 0; attempt <= UNKNOWN_RETRIES && verdict === 'unknown'; attempt += 1) {
+      if (attempt > 0) pause(RETRY_PAUSE_MS);
+      try {
+        code = statusOf(url);
+      } catch (err) {
+        console.error('[runbook-links] COULD NOT FETCH A RUNBOOK LINK.');
+        console.error(`   ${url}: ${err?.message || err}`);
+        console.error('   This is not a pass. A link nobody can check is a link nobody can trust.');
+        process.exit(2);
+      }
+      verdict = classifyStatus(code);
+    }
+    if (verdict === 'unknown') {
+      console.error(
+        `[runbook-links] COULD NOT TELL whether ${url} answers: HTTP ${code || 'no status'} on ${UNKNOWN_RETRIES + 1} tries.`
+      );
+      console.error('   The server failed to answer; that is not proof the document is missing, and not a pass.');
       process.exit(2);
     }
-    if (!Number.isFinite(code) || code === 0) {
-      console.error(`[runbook-links] COULD NOT FETCH ${url} - no status returned.`);
-      process.exit(2);
-    }
-    if (code >= 400) dead.push([url, code, owners]);
+    if (verdict === 'dead') dead.push([url, code, owners]);
   }
 
   if (dead.length) {
@@ -148,7 +185,7 @@ export function main() {
       );
     }
     console.error('');
-    console.error('  This is the first thing read by whoever the page wakes up, and it is a 404.');
+    console.error('  This is the first thing read by whoever the page wakes up, and it does not answer.');
     console.error('  Point the rule at a document that answers, or make the host serve one.');
     process.exit(1);
   }
