@@ -102,10 +102,17 @@ describe('responsive premium Club Arena', () => {
     const launch = PAGE.indexOf('<ClubLaunchProgress', campaign);
     const games = PAGE.indexOf('className="club-home__games club-home__games--v2"', launch);
 
-    expect(PAGE).toContain('type AllStatusFilter =');
-    expect(PAGE).not.toContain("{ key: 'OPEN_REGISTRATION', label: 'Open Registration' }");
-    expect(PAGE).not.toContain("{ key: 'STARTING_SOON', label: 'Starting Soon' }");
-    expect(PAGE).toContain("{ key: 'RUNNING', label: 'Running' }");
+    // The status list lives in src/components/lobby/gameTypeTabs.ts since
+    // incident 838c2142 (named in one place for the page and the specs).
+    const TABS_MODULE = readFileSync(
+      resolve(ROOT, 'src/components/lobby/gameTypeTabs.ts'),
+      'utf8'
+    );
+    expect(TABS_MODULE).toContain('export type AllStatusFilter =');
+    expect(PAGE).toContain('type AllStatusFilter,');
+    expect(TABS_MODULE).not.toContain("{ key: 'OPEN_REGISTRATION', label: 'Open Registration' }");
+    expect(TABS_MODULE).not.toContain("{ key: 'STARTING_SOON', label: 'Starting Soon' }");
+    expect(TABS_MODULE).toContain("{ key: 'RUNNING', label: 'Running' }");
     expect(gameTypes).toBeGreaterThan(controls);
     expect(allStatuses).toBeGreaterThan(gameTypes);
     expect(campaign).toBeGreaterThan(allStatuses);

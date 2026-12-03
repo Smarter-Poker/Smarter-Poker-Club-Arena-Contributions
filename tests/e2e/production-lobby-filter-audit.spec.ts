@@ -16,7 +16,14 @@ import {
   TournamentCensusPages,
   type ObservedLobbyScope,
 } from './support/lobbySourceCensus';
-import { lobbyTabLabel } from './support/lobbyGameTabs';
+import {
+  lobbyAllStatusesLabel,
+  lobbyStatusOption,
+  lobbyTabLabel,
+  openLobbyStatusMenu,
+  selectLobbyAllStatuses,
+  selectLobbyStatus,
+} from './support/lobbyGameTabs';
 
 // The catalogue supplies control names only. Expected membership below is an
 // independent calculation over actual responses, never the product matcher.
@@ -2202,8 +2209,10 @@ test.describe('functional filter matrix', () => {
         // The original quick controls and sheet must write the very same statuses.
         await clickControl(sheet.getByRole('button', { name: 'Close Game Filters', exact: true }));
         const quick = page.locator('.lobby-refinements');
+        // The status chips live in the Game Status menu since #12582 (incident 838c2142).
+        await openLobbyStatusMenu(quick);
         for (const item of spec.statuses) {
-          const button = quick.getByRole('button', { name: item.label, exact: true });
+          const button = lobbyStatusOption(quick, item.label);
           await clickControl(button);
           await expect(button).toHaveAttribute('aria-pressed', 'true');
           await check(`quick/${item.key}/on`);
@@ -2211,10 +2220,8 @@ test.describe('functional filter matrix', () => {
           await expect(button).toHaveAttribute('aria-pressed', 'false');
           await check(`quick/${item.key}/off`);
         }
-        const all = quick.getByRole('button', { name: 'All', exact: true });
-        await clickControl(
-          quick.getByRole('button', { name: spec.statuses[0].label, exact: true })
-        );
+        const all = lobbyStatusOption(quick, lobbyAllStatusesLabel(type));
+        await clickControl(lobbyStatusOption(quick, spec.statuses[0].label));
         await clickControl(all);
         await expect(all).toHaveAttribute('aria-pressed', 'true');
         expect((await h.state(type)).statuses).toEqual([]);
@@ -2390,9 +2397,9 @@ async function assertCashControlsAndHeaders(page: Page, label: string) {
     await expect(primary).toHaveCount(1);
     await expect(primary).toBeInViewport();
     await expect.poll(inViewportDoors).toBe(1);
-    // Availability All and the independent All Games tab are different controls.
+    // The Game Status menu's All Tables and the All Games tab are different controls.
     await expect(
-      page.locator('.lobby-refinements').getByRole('button', { name: 'All', exact: true })
+      lobbyStatusOption(page.locator('.lobby-refinements'), lobbyAllStatusesLabel('cash'))
     ).toHaveCount(1);
     await test.info().attach(`cash-controls-${label}-${viewport.width}px.png`, {
       body: await page.screenshot(),
@@ -2932,8 +2939,8 @@ test('sticky lobby controls and cross-tab sorting remain accessible and durable'
   const allBaseline = await h.ids();
   expect(allBaseline.length).toBeGreaterThan(0);
   const quick = page.locator('.lobby-refinements');
-  await clickControl(quick.getByRole('button', { name: 'Running', exact: true }));
-  await expect(quick.getByRole('button', { name: 'Running', exact: true })).toHaveAttribute(
+  await selectLobbyStatus(quick, 'Running');
+  await expect(lobbyStatusOption(quick, 'Running')).toHaveAttribute(
     'aria-pressed',
     'true'
   );
@@ -2941,7 +2948,7 @@ test('sticky lobby controls and cross-tab sorting remain accessible and durable'
     ['RUNNING', 'IN_PROGRESS'].includes(text(h.rawRows.get(id)?.status).toUpperCase())
   );
   await expect.poll(async () => sorted(await h.ids())).toEqual(sorted(expectedRunning));
-  await clickControl(quick.getByRole('button', { name: 'All', exact: true }));
+  await selectLobbyAllStatuses(quick, 'ALL');
   await expect.poll(async () => sorted(await h.ids())).toEqual(sorted(allBaseline));
   sheet = await h.open();
   await expect(sheet).toHaveAttribute('aria-label', 'Sort');

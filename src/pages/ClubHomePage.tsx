@@ -1,9 +1,13 @@
 import { isRetiredTournament, isRetiredTournamentTable } from '../lib/retiredTournamentVisibility';
 import {
+  ALL_STATUS_FILTERS,
   CASH_TYPES,
+  GAME_STATUS_MENU_LABEL,
   GAME_TYPE_TABS,
   TOURNAMENT_TYPES,
+  allStatusesLabel as allStatusesLabelFor,
   tabsInSection,
+  type AllStatusFilter,
   type GameType,
 } from '../components/lobby/gameTypeTabs';
 import { copyText } from '../lib/share';
@@ -465,12 +469,6 @@ interface TournamentData {
  */
 type SortKey = 'recommended' | 'stakes_high' | 'stakes_low' | 'players' | 'starting_soon';
 type TournVariant = 'ALL' | 'MTT' | 'Spin-It' | 'SN';
-type AllStatusFilter = 'ALL' | 'RUNNING' | 'OPEN_REGISTRATION' | 'LATE_REG' | 'STARTING_SOON';
-
-const ALL_STATUS_FILTERS: ReadonlyArray<{ key: AllStatusFilter; label: string }> = [
-  { key: 'ALL', label: 'All' },
-  { key: 'RUNNING', label: 'Running' },
-];
 /* The CashSubFilter / TournamentSubFilter types went with the state they
    described (see the note further down). Status is one mechanism now:
    GameFilterValue.statuses, defined per game type in advancedFilterSpec. */
@@ -5746,7 +5744,9 @@ function ClubHomePageContent({
     isOwner &&
     launchTasks.every((task) => task.complete || task.skipped);
 
-  const allStatusesLabel = gameSection === 'tournaments' ? 'All Statuses' : 'All Tables';
+  const allStatusesLabel = allStatusesLabelFor(
+    gameSection === 'tournaments' ? 'tournaments' : 'cash'
+  );
 
   const favoritesButton = currentUserId ? (
     <button
@@ -6109,7 +6109,7 @@ function ClubHomePageContent({
                         <div className="quickprefs">
                           <div
                             className="quickprefs__row quickprefs__row--status"
-                            aria-label="Game Status"
+                            aria-label={GAME_STATUS_MENU_LABEL}
                           >
                             {(() => {
                               const currentAllStatus =
@@ -6121,7 +6121,7 @@ function ClubHomePageContent({
                                       ?.label ?? allStatusesLabel);
                               return (
                                 <LobbyMenu
-                                  ariaLabel="Game Status"
+                                  ariaLabel={GAME_STATUS_MENU_LABEL}
                                   triggerClassName="lobby-status-menu__trigger"
                                   closeOnSelect
                                   active={currentAllStatus !== 'ALL'}
@@ -6161,10 +6161,10 @@ function ClubHomePageContent({
                             <div className="quickprefs">
                               <div
                                 className="quickprefs__row quickprefs__row--status"
-                                aria-label="Game Status"
+                                aria-label={GAME_STATUS_MENU_LABEL}
                               >
                                 <LobbyMenu
-                                  ariaLabel="Game Status"
+                                  ariaLabel={GAME_STATUS_MENU_LABEL}
                                   triggerClassName="lobby-status-menu__trigger"
                                   active={qVal.statuses.length > 0}
                                   label={statusMenuSummaryLabel(

@@ -1,5 +1,5 @@
 import { openLobbyGameSection } from './support/lobbyGameSections';
-import { lobbyTabLabel } from './support/lobbyGameTabs';
+import { lobbyTabLabel, selectLobbyAllStatuses } from './support/lobbyGameTabs';
 /**
  * THE DIAMOND ARENA ROUTE ON A PHONE (D8, 2026-09-20)
  *
@@ -265,10 +265,7 @@ for (const [orientation, viewport] of ORIENTATIONS) {
       const allGames = page.getByRole('tab', { name: lobbyTabLabel('ALL'), exact: true });
       await allGames.click();
       await expect(allGames).toHaveAttribute('aria-selected', 'true');
-      const allStatuses = page
-        .getByLabel('Game Status', { exact: true })
-        .getByRole('button', { name: 'All', exact: true });
-      await allStatuses.click();
+      const allStatuses = await selectLobbyAllStatuses(page, 'ALL');
       await expect(allStatuses).toHaveAttribute('aria-pressed', 'true');
       const cards = page.getByTestId('lobby-game-row');
       await cards.first().waitFor({ state: 'visible', timeout: 20_000 });

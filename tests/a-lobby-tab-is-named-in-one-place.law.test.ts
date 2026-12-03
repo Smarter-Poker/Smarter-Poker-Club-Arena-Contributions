@@ -2,8 +2,11 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  ALL_STATUS_FILTERS,
   CASH_TYPES,
   GAME_SECTION_LABELS,
+  GAME_STATUS_MENU_LABEL,
+  allStatusesLabel,
   GAME_TYPE_TABS,
   TOURNAMENT_TYPES,
   gameSectionOf,
@@ -110,6 +113,30 @@ describe('a lobby tab is named in one place', () => {
       }
     }
     expect(offenders, 'use lobbyTabLabel / lobbySectionTabLabels from tests/e2e/support/lobbyGameTabs.ts').toEqual([]);
+  });
+
+  it('the Game Status menu is named in one place too (it stopped Post-Deploy E2E next)', () => {
+    // After the tab rename was fixed, the seat-move proof stopped at
+    // getByLabel('Game Status').getByRole('button', { name: 'All' }): #12582
+    // turned the chips into a LobbyMenu whose all-option reads All Tables /
+    // All Statuses and exists only while the menu is open.
+    const page = read('src/pages/ClubHomePage.tsx');
+    expect(page).not.toMatch(/'All Tables'|'All Statuses'/);
+    expect(page).not.toContain('"Game Status"');
+    expect(page).not.toMatch(/const ALL_STATUS_FILTERS\b/);
+    expect(allStatusesLabel('cash')).not.toBe(allStatusesLabel('tournaments'));
+    expect(ALL_STATUS_FILTERS[0].key).toBe('ALL');
+    const offenders: string[] = [];
+    for (const file of walk('tests/e2e')) {
+      if (file.endsWith('support/lobbyGameTabs.ts')) continue;
+      const text = read(file);
+      for (const label of [allStatusesLabel('cash'), allStatusesLabel('tournaments'), GAME_STATUS_MENU_LABEL])
+        if (text.includes(`'${label}'`) || text.includes(`"${label}"`))
+          offenders.push(`${file}: literal ${label}`);
+      if (/getByLabel\(\s*'Game Status'[\s\S]{0,120}name:\s*'All'/.test(text))
+        offenders.push(`${file}: the retired Game Status "All" chip`);
+    }
+    expect(offenders, 'use lobbyStatusOption / selectLobbyAllStatuses from tests/e2e/support/lobbyGameTabs.ts').toEqual([]);
   });
 
   it('the guard catches the exact lines that broke Post-Deploy E2E', () => {

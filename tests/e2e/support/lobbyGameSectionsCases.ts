@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { lobbySectionTabLabels } from './lobbyGameTabs';
+import { lobbyAllStatusesLabel, lobbySectionTabLabels, lobbyStatusTrigger } from './lobbyGameTabs';
 
 export function registerLobbyGameSectionsCases(lobbyGameSectionsFixture: () => Promise<string>) {
   for (const width of [320, 375, 393, 1280]) {
@@ -60,7 +60,7 @@ export function registerLobbyGameSectionsCases(lobbyGameSectionsFixture: () => P
         expect(box!.height).toBeGreaterThanOrEqual(44);
       }
 
-      const statusTrigger = page.getByRole('button', { name: 'All Tables', exact: true });
+      const statusTrigger = lobbyStatusTrigger(page);
       const favButton = page.getByRole('button', { name: 'Favorites', exact: true });
       const filtersButton = page.getByRole('button', { name: 'Filters And Sort', exact: true });
       const [statusBox, favBox, filtersBox] = await Promise.all([
@@ -108,7 +108,8 @@ export function registerLobbyGameSectionsCases(lobbyGameSectionsFixture: () => P
       await expect(tournaments).toHaveAttribute('aria-expanded', 'true');
       await expect(cash).toHaveAttribute('aria-expanded', 'false');
       await expect(page.getByRole('tab')).toHaveText(lobbySectionTabLabels('tournaments'));
-      await expect(page.getByRole('button', { name: 'All Statuses', exact: true })).toBeVisible();
+      await expect(lobbyStatusTrigger(page)).toHaveText(lobbyAllStatusesLabel('tournaments'));
+      await expect(lobbyStatusTrigger(page)).toBeVisible();
       await assertNoHorizontalOverflow();
 
       if (width === 393) {

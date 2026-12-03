@@ -1,5 +1,5 @@
 import { registerMissionTextReflowCases } from './css/missionTextReflowCases';
-import { lobbySectionTabLabels, lobbyTabLabel } from './support/lobbyGameTabs';
+import { lobbyAllStatusesLabel, lobbySectionTabLabels, lobbyTabLabel } from './support/lobbyGameTabs';
 registerMissionTextReflowCases();
 import { registerLobbyGameSectionsCases } from './support/lobbyGameSectionsCases';
 import { lobbyGameSectionsFixture } from './helpers/lobby-game-sections-fixture.mjs';
@@ -895,10 +895,10 @@ function lobby(opts: { countText: string; publishControlsHeight: boolean; inTab?
               </div>
               <div class="lobby-refinements">
               <div class="quickprefs"><div class="quickprefs__row quickprefs__row--status">
-                ${['All', 'Full', 'Empty', 'Open Seats', 'Favorites']
+                ${[lobbyAllStatusesLabel('cash'), 'Full', 'Empty', 'Open Seats', 'Favorites']
                   .map(
                     (s) =>
-                      `<button type="button" class="quickprefs__chip${s === 'All' ? ' is-on' : ''}">${s}</button>`
+                      `<button type="button" class="quickprefs__chip${s === lobbyAllStatusesLabel('cash') ? ' is-on' : ''}">${s}</button>`
                   )
                   .join('')}
               </div></div>
@@ -1043,11 +1043,11 @@ for (const width of [320, 393]) {
         .map((label) => `<button type="button" role="tab" class="game-bar__type">${label}</button>`)
         .join('');
     }, lobbySectionTabLabels('tournaments'));
-    await page.locator('.quickprefs__row--status').evaluate((status) => {
-      status.innerHTML = ['All', 'Running', 'Open Registration', 'Late Reg', 'Starting Soon']
+    await page.locator('.quickprefs__row--status').evaluate((status, all) => {
+      status.innerHTML = [all, 'Running', 'Open Registration', 'Late Reg', 'Starting Soon']
         .map((label) => `<button type="button" class="quickprefs__chip">${label}</button>`)
         .join('');
-    });
+    }, lobbyAllStatusesLabel('tournaments'));
     const metrics = await page.locator('.lobby-controls').evaluate((controls) => {
       const rects = (selector: string) =>
         [...controls.querySelectorAll<HTMLElement>(selector)].map((el) => {

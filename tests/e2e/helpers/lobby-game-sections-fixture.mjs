@@ -10,7 +10,7 @@ export async function lobbyGameSectionsFixture() {
         import {createRoot} from 'react-dom/client';
         import LobbyGameSections from './src/components/lobby/LobbyGameSections';
         import LobbyFilterLabel from './src/components/lobby/LobbyFilterLabel';
-        import {gameTypeTabLabel, tabsInSection} from './src/components/lobby/gameTypeTabs';
+        import {GAME_STATUS_MENU_LABEL, allStatusesLabel, gameTypeTabLabel, tabsInSection} from './src/components/lobby/gameTypeTabs';
         import {
           IconFavoriteStar,
           IconFilterSliders,
@@ -25,16 +25,16 @@ export async function lobbyGameSectionsFixture() {
           const [favoritesOnly, setFavoritesOnly] = React.useState(false);
           const [sortKey, setSortKey] = React.useState('stakes_high');
           const showsCash = selected !== 'tournaments';
-          const defaultStatusLabel = showsCash ? 'All Tables' : 'All Statuses';
+          const defaultStatusLabel = allStatusesLabel(showsCash ? 'cash' : 'tournaments');
           // The lobby's own tab list (incident 838c2142), never a typed copy.
           const tabs = tabsInSection(showsCash ? 'cash' : 'tournaments').map(gameTypeTabLabel);
           const statuses = showsCash
             ? [
-                { key: 'ALL', label: 'All Tables' },
+                { key: 'ALL', label: allStatusesLabel('cash') },
                 { key: 'RUNNING', label: 'Running' },
               ]
             : [
-                { key: 'ALL', label: 'All Statuses' },
+                { key: 'ALL', label: allStatusesLabel('tournaments') },
                 { key: 'REGISTERING', label: 'Registering' },
                 { key: 'LATE_REG', label: 'Late Reg' },
                 { key: 'RUNNING', label: 'Running' },
@@ -89,9 +89,9 @@ export async function lobbyGameSectionsFixture() {
                           </div>
                           <div className="lobby-refinements">
                             <div className="quickprefs">
-                              <div className="quickprefs__row quickprefs__row--status" aria-label="Game Status">
+                              <div className="quickprefs__row quickprefs__row--status" aria-label={GAME_STATUS_MENU_LABEL}>
                                 <LobbyMenu
-                                  ariaLabel="Game Status"
+                                  ariaLabel={GAME_STATUS_MENU_LABEL}
                                   triggerClassName="lobby-status-menu__trigger"
                                   closeOnSelect={showsCash}
                                   active={status !== 'ALL'}

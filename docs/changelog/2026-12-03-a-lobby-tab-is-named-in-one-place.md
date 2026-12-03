@@ -46,3 +46,21 @@ Measured: on the pre-fix tree the law fails three ways (page, helpers, specs). O
 - `npx playwright test --list` loads all 117 spec files (1,469 tests).
 - 155 suites that read the touched files pass (6,861 tests), including the two unit suites that drive the real helpers against fake pages.
 - Live acceptance is the incident's own: the Post-Deploy E2E run triggered by this merge.
+
+## Part 2: the Game Status menu (same incident, found by the first fix's own verification)
+
+The first Post-Deploy E2E run after #12650 (run 47223503782, on `2c3b36c3`) got past the tabs: the cash-tab realtime certification **passed** for the first time since #12582. The seat-move proof then stopped at the next lobby control:
+
+```
+waiting for getByLabel('Game Status', { exact: true }).getByRole('button', { name: 'All', exact: true })
+```
+
+#12582 had also turned the status chips into a `LobbyMenu`. The trigger shows the active choice, the options exist only while it is open, and the "everything" option reads `All Tables` (cash) or `All Statuses` (tournaments) where it used to read `All`.
+
+- **`gameTypeTabs.ts`** also holds `GAME_STATUS_MENU_LABEL`, `ALL_STATUS_FILTERS`, `AllStatusFilter` and `allStatusesLabel(section)`, and `ClubHomePage` renders both status menus from them.
+- **`lobbyGameTabs.ts`** gains `openLobbyStatusMenu`, `lobbyStatusOption`, `lobbyStatusTrigger`, `selectLobbyStatus`, `selectLobbyAllStatuses` and `lobbyAllStatusesLabel`. The helpers find the menu by its options group and open it the way a player does.
+- **Fixed callers:** seat-move, natural-board-reveal and diamond-arena-route (all in Post-Deploy E2E), and the filter audit's three status interactions (`lobby-ui-proof.yml`). The section fixture, its cases file and the two hand-built chip strips in the mobile chrome spec now use the module's labels.
+- **The law** also refuses literal `All Tables` / `All Statuses` / `Game Status` in `tests/e2e` and the retired `getByLabel('Game Status') … name: 'All'` chip. It catches all three specs that failed in production tonight.
+- **Pin moved:** `club-lobby-premium-machine.test.ts` now reads the status list from the module.
+
+A sweep of every accessible name #12582 removed against `tests/e2e` found nothing else still in use.

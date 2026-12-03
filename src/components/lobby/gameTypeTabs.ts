@@ -84,3 +84,27 @@ export function gameTypeTabLabel(key: LobbyTabKey): string {
   if (!tab) throw new Error(`No lobby tab for game type ${key}`);
   return tab.label;
 }
+
+/**
+ * THE GAME STATUS MENU (Streamlined Chrome, #12582). The status chips became
+ * a LobbyMenu: the trigger shows the active choice, and the options exist
+ * only while it is open. Its "everything" option reads All Tables on the cash
+ * side and All Statuses on the tournament side (it read "All" before).
+ * Post-Deploy E2E stopped here right after the tab rename was fixed
+ * (incident 838c2142), so these labels live here too and specs reach the
+ * menu through tests/e2e/support/lobbyGameTabs.ts.
+ */
+export const GAME_STATUS_MENU_LABEL = 'Game Status';
+
+export type AllStatusFilter = 'ALL' | 'RUNNING' | 'OPEN_REGISTRATION' | 'LATE_REG' | 'STARTING_SOON';
+
+/** The All Games tab's status options; 'ALL' renders as allStatusesLabel(section). */
+export const ALL_STATUS_FILTERS: ReadonlyArray<{ key: AllStatusFilter; label: string }> = [
+  { key: 'ALL', label: 'All' },
+  { key: 'RUNNING', label: 'Running' },
+];
+
+/** The menu's "everything" option, by section. */
+export function allStatusesLabel(section: LobbyGameSectionKey): string {
+  return section === 'tournaments' ? 'All Statuses' : 'All Tables';
+}
