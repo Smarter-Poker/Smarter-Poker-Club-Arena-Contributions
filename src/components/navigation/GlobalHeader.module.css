@@ -71,7 +71,15 @@
   --ca-header-action-count: 4;
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 32fr) minmax(0, 28fr) minmax(0, 40fr);
+  /* Identical side tracks keep the wordmark on the header's centre line at
+     every width (Dan 2026-12-02: "Smarter.Poker should be directly in the
+     middle", with larger left controls). Their shared minimum is the room the
+     action buttons need, so a narrow screen gives up wordmark width, never
+     touch targets or the centre line. World Hub parity. */
+  grid-template-columns:
+    minmax(calc(var(--ca-header-action-count) * 44px + 16px), 100fr)
+    minmax(0, 78fr)
+    minmax(calc(var(--ca-header-action-count) * 44px + 16px), 100fr);
   grid-template-rows: minmax(44px, 1fr);
   align-items: center;
   width: 100%;
@@ -402,7 +410,10 @@
    one horizontal row from 320px through 599px with 44px vertical targets. */
 @media (max-width: 599px) {
   .frame {
-    grid-template-columns: minmax(0, 30fr) minmax(0, 26fr) minmax(0, 44fr);
+    grid-template-columns:
+      minmax(calc(var(--ca-header-action-count) * 24px + 6px), 100fr)
+      minmax(0, 63fr)
+      minmax(calc(var(--ca-header-action-count) * 24px + 6px), 100fr);
     border-radius: 14px;
     background-size:
       240px 240px,
@@ -416,7 +427,7 @@
   }
 
   .headerBrand {
-    padding: 0 8%;
+    padding: 0 7%;
     height: 72%;
   }
 
@@ -458,6 +469,32 @@
   }
 }
 
+/* LEGACY HOME SCREEN INSTALLS STAY SHARP (2026-12-02)
+   ---------------------------------------------------------------------------
+   An iPhone Home Screen icon keeps the status-bar presentation it was added
+   with. Icons added while the site declared black-translucent still run the
+   page UNDER the status bar (safe-area-inset-top above 0 in standalone), and
+   there iOS 26+ draws its scroll-edge blur about 40pt past the status bar
+   with no page-side switch: the top chrome rail came out soft. Only in that
+   state the black band grows by 32px and the frame starts under the blur.
+   With inset 0 the `min()` term is 0 and nothing moves. World Hub parity.
+   https://github.com/rexdotsh/ios-pwa-top-blur */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    .header {
+      padding-top: calc(
+        max(env(safe-area-inset-top, 0px), 24px) + min(32px, env(safe-area-inset-top, 0px) * 1000)
+      );
+    }
+
+    .header::before {
+      height: calc(
+        max(env(safe-area-inset-top, 0px), 24px) + min(32px, env(safe-area-inset-top, 0px) * 1000)
+      );
+    }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .artButton {
     scroll-behavior: auto;
@@ -486,6 +523,18 @@
 
   .header.inTab::before {
     height: 0;
+  }
+}
+
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    .header.inTab {
+      padding-top: 0;
+    }
+
+    .header.inTab::before {
+      height: 0;
+    }
   }
 }
 

@@ -169,7 +169,7 @@ describe('mobile and desktop stay on one row with centered brand shine and no ic
     expect(CSS_CODE).not.toContain('flex-direction: column');
     expect(CSS_CODE).not.toContain('border-image-source');
     expect(CSS_CODE).toMatch(
-      /@media \(max-width: 599px\)[\s\S]*?grid-template-columns:\s*minmax\(0,\s*30fr\)\s*minmax\(0,\s*26fr\)\s*minmax\(0,\s*44fr\)/
+      /@media \(max-width: 599px\)[\s\S]*?grid-template-columns:\s*minmax\(calc\(var\(--ca-header-action-count\) \* 24px \+ 6px\), 100fr\)\s*minmax\(0, 63fr\)\s*minmax\(calc\(var\(--ca-header-action-count\) \* 24px \+ 6px\), 100fr\);/
     );
     expect(CSS_CODE).toMatch(
       /@media \(max-width: 599px\)[\s\S]*?\.artButton\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*44px;/
