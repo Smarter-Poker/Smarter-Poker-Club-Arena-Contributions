@@ -94,9 +94,12 @@ export default function PlayerNotesPanel({
     'global'
   );
   /** When the open note was first written and last changed, for the date line. */
-  const [noteDates, setNoteDates] = useState<{ created: string; updated: string | null } | null>(
-    null
-  );
+  const [noteDates, setNoteDates] = useState<{
+    created: string;
+    updated: string | null;
+    /** When the viewer last held a seat at a table with this player. */
+    lastSeen: string | null;
+  } | null>(null);
   const toast = useToast();
   const { style: staggerStyle } = useStaggerAnimation(notes.length);
   const activeScope = `${user?.id || 'anonymous'}:${targetUserId || 'library'}`;
@@ -153,7 +156,9 @@ export default function PlayerNotesPanel({
     const loadSingleNote = async () => {
       const { data, error } = await supabase
         .from('player_notes')
-        .select('id, user_id, target_user_id, notes, color_label, tags, created_at, updated_at')
+        .select(
+          'id, user_id, target_user_id, notes, color_label, tags, created_at, updated_at, last_seen_at'
+        )
         .eq('user_id', requestedUserId)
         .eq('target_user_id', requestedTargetUserId)
         .maybeSingle();
@@ -172,7 +177,13 @@ export default function PlayerNotesPanel({
         setSelectedTags(data.tags || []);
         setSelectedColor(data.color_label || 'none');
         setNoteDates(
-          data.created_at ? { created: data.created_at, updated: data.updated_at ?? null } : null
+          data.created_at
+            ? {
+                created: data.created_at,
+                updated: data.updated_at ?? null,
+                lastSeen: data.last_seen_at ?? null,
+              }
+            : null
         );
       }
       setLoading(false);
@@ -387,7 +398,11 @@ export default function PlayerNotesPanel({
               timeOf(b.lastUpdated) - timeOf(a.lastUpdated)
           )
         : matchingNotes;
-  const notedLine = formatNotedLine(visibleNoteDates?.created, visibleNoteDates?.updated);
+  /* "Noted Nov 27, Updated Dec 1, Last Played Dec 2": the last part only once
+     the viewer has sat at a table with this player since noting them. */
+  const notedOnly = formatNotedLine(visibleNoteDates?.created, visibleNoteDates?.updated);
+  const lastPlayed = formatLastPlayed(visibleNoteDates?.lastSeen);
+  const notedLine = notedOnly && lastPlayed ? `${notedOnly}, ${lastPlayed}` : notedOnly;
 
   // Single note editor mode
   if (targetUserId) {

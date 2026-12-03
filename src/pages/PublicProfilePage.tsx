@@ -480,6 +480,9 @@ export default function PublicProfilePage() {
               viewerId={user?.id ?? null}
               size={18}
               className={styles.profileNoteMark}
+              opensNote
+              playerName={arenaName}
+              playerAvatar={profile.avatarUrl}
             />
           </h1>
           {profile.playerNumber && (

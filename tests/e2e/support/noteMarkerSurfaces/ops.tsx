@@ -2,7 +2,7 @@
  * The operator's Seated Players list. TableOperationsPanel styles it inline,
  * so the same style objects are printed here.
  */
-import { NAMES, Surface, mark, type FamilyProps } from './shared';
+import { NAMES, Surface, openableMark, type FamilyProps } from './shared';
 
 const styles = {
   playerRow: {
@@ -51,7 +51,7 @@ export default function OpsFamily({ noted }: FamilyProps) {
               </div>
               <div>
                 <div data-name style={styles.playerName}>
-                  Seat {i + 3}: {mark(noted, 12)}
+                  Seat {i + 3}: {openableMark(noted, 12)}
                   {name}
                 </div>
                 <div data-cell style={styles.playerStack}>

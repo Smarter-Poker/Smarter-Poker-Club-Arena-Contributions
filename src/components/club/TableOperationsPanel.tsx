@@ -21,7 +21,7 @@ import { sizedStorageUrl } from '../../utils/avatarGenerator';
 import { reportError } from '../../utils/errorReporter';
 import { useToast } from '../common/Toast';
 import { playerDisplayName } from '../../utils/playerDisplayName';
-import { PlayerNoteMarker } from '../common/PlayerNoteMarker';
+import { PlayerNoteMarker, useNoteMarkerOpener } from '../common/PlayerNoteMarker';
 import { useNoteMarkerLookup } from '../../hooks/useNoteMarkerLookup';
 
 interface TableInfo {
@@ -332,6 +332,7 @@ export default function TableOperationsPanel({ clubId }: Props) {
   const isMounted = useIsMounted();
   const toast = useToast();
   const noteColorFor = useNoteMarkerLookup();
+  const openNoteFor = useNoteMarkerOpener();
   const staggerTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   // CA-24 BUG FIX (part 1): staggerTimersRef had no unmount-guard useEffect.
@@ -688,7 +689,12 @@ export default function TableOperationsPanel({ clubId }: Props) {
                             <div style={styles.playerName}>
                               Seat {player.seat_number}:{' '}
                               {noteColorFor(player.user_id) !== null && (
-                                <PlayerNoteMarker color={noteColorFor(player.user_id)} size={12} />
+                                <PlayerNoteMarker
+                                  color={noteColorFor(player.user_id)}
+                                  size={12}
+                                  playerName={name}
+                                  onOpen={openNoteFor(player.user_id, name)}
+                                />
                               )}
                               {name}
                             </div>

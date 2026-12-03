@@ -70,6 +70,49 @@
   --sp-note-ink: #faf5ff;
 }
 
+/* TAP TO OPEN (2026-12-02). A post-it given `onOpen` carries a real button
+   laid over the glyph: absolutely positioned, centred on the glyph and 44 by
+   44 pixels, so a thumb finds it on a phone while the inline box, the glyph
+   and every line and row keep exactly their size (the render spec
+   tests/e2e/css/note-markers-fit-their-rows.spec.ts measures that). The
+   button paints nothing; the glyph is the picture. Every longhand a dialog's
+   button chassis (src/styles/metallic-popups.css) sets is restated, so no
+   bevel, border or press shift ever draws over the post-it. */
+.player-note-marker--opens {
+  cursor: pointer;
+}
+.player-note-marker__open {
+  position: absolute;
+  left: calc(var(--player-note-size) / 2 - 22px);
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0;
+  padding: 0;
+  border: 0 !important;
+  border-radius: 8px;
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  transform: none !important;
+  color: inherit;
+  font: inherit;
+  line-height: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+  /* The marker itself never takes a tap; only this button does. */
+  pointer-events: auto;
+}
+.player-note-marker__open:focus-visible {
+  outline: 2px solid #58a6ff;
+  outline-offset: -13px;
+}
+.player-note-marker__open:active {
+  background: rgb(88 166 255 / 18%) !important;
+}
+
 /* A marker pinned to the corner of a small tile (the lobby seat map) instead
    of riding a text line: out of the flow, so the tile keeps its size. The
    anchor only positions a tile that is not already positioned; a tile its own

@@ -235,12 +235,15 @@ describe('the post-it marks a noted opponent', () => {
 
   it('the editor and the library say who can see a note, and the editor dates it', () => {
     expect(panel.match(/Only You Can See Your Notes/g)?.length).toBe(2);
+    // The single note's read carries last_seen_at (2026-12-02) so the date
+    // line can add "Last Played" once the viewer has sat with the player.
     expect(panel).toContain(
-      ".select('id, user_id, target_user_id, notes, color_label, tags, created_at, updated_at')"
+      "'id, user_id, target_user_id, notes, color_label, tags, created_at, updated_at, last_seen_at'"
     );
     expect(panel).toContain(
       'formatNotedLine(visibleNoteDates?.created, visibleNoteDates?.updated)'
     );
+    expect(panel).toContain('formatLastPlayed(visibleNoteDates?.lastSeen)');
     expect(panel).toContain("'playerNotes.librarySort',");
   });
 

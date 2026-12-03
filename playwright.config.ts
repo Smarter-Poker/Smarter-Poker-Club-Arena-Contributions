@@ -97,7 +97,7 @@ export default defineConfig({
          iPhone, and stacking, clamp() and aspect-ratio are the engine's own
          answer. The spec sets each viewport itself. */
       testMatch:
-        /(?:footer-(?:visual-regression|route)|mobile-lobby-chrome|table-surfaces-wear-smarterdesign|the-post-it-is-never-under-the-plate)\.spec\.ts$/,
+        /(?:footer-(?:visual-regression|route)|mobile-lobby-chrome|table-surfaces-wear-smarterdesign|the-post-it-is-never-under-the-plate|note-markers-fit-their-rows)\.spec\.ts$/,
       use: { ...devices['iPhone 13'] },
     },
     {

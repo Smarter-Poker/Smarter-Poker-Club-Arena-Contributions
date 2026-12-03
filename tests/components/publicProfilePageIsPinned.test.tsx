@@ -263,7 +263,10 @@ describe("the viewer's note post-it sits beside the profile name (2026-12-02)", 
     expect(heading).not.toBeNull();
     const marker = heading.querySelector('[data-testid="player-note-marker"]');
     expect(marker).not.toBeNull();
-    expect(marker).toHaveAttribute('aria-label', 'You Have A Note On This Player');
+    // Since 2026-12-02 the profile post-it is tappable: its button carries the
+    // name and opens the note (tests/components/tap-a-note-marker.test.tsx).
+    const open = heading.querySelector('button.player-note-marker__open');
+    expect(open).toHaveAttribute('aria-label', 'Open Your Note On RiverRat');
     expect(marker?.className).toContain('player-note-marker--red');
     expect(heading.textContent).toBe('RiverRat');
   });

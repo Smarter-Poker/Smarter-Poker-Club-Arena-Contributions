@@ -337,6 +337,13 @@
   background: rgb(0 0 0 / 60%);
 }
 
+/* The note opened from a post-it beside a name can be asked for from inside
+   another dialog (Find A Player sits at 9999, a tournament's Watch dialog at
+   9000), so it stacks above every dialog in the app. */
+.overlayAboveDialogs {
+  z-index: 10200;
+}
+
 .dialog {
   width: min(480px, 100%);
   max-height: calc(100dvh - 24px);

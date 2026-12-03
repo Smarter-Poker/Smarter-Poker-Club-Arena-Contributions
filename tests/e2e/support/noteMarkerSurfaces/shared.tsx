@@ -20,6 +20,26 @@ export function mark(noted: boolean, size?: number, className?: string): ReactNo
   return noted ? <PlayerNoteMarker color="yellow" size={size} className={className} /> : null;
 }
 
+/**
+ * The glyph a surface prints where a tap on it opens the note (2026-12-02):
+ * the same post-it carrying its 44px button. The spec holds the button's tap
+ * area clear of every other control in the row.
+ */
+export function openableMark(noted: boolean, size?: number, className?: string): ReactNode {
+  return noted ? (
+    <PlayerNoteMarker
+      color="yellow"
+      size={size}
+      className={className}
+      playerName="Noted Player"
+      onOpen={() => {
+        (globalThis as unknown as { __NOTE_OPENED?: number }).__NOTE_OPENED =
+          ((globalThis as unknown as { __NOTE_OPENED?: number }).__NOTE_OPENED ?? 0) + 1;
+      }}
+    />
+  ) : null;
+}
+
 /** A player id the stubbed lookup answers for (noted) or not (plain). */
 export const idFor = (noted: boolean, n: number) => `${noted ? 'noted' : 'plain'}-${n}`;
 

@@ -34,6 +34,11 @@ import GlobalWaitlistListener from './components/common/GlobalWaitlistListener';
 // Lazy: the message alerts host (tab title count, alerts ask) is not needed
 // for first paint. Live message pop-ups are the Messenger dock's.
 const MessageAlertsHost = lazyWithRetry(() => import('./components/common/MessageAlertsHost'));
+// Its own chunk: the note dialog host and its store stay out of the entry
+// chunk every player downloads before first paint (entry-chunk-delta).
+const PlayerNoteDialogHost = lazyWithRetry(
+  () => import('./components/common/PlayerNoteDialogHost')
+);
 const IncomingCallAlertHost = lazyWithRetry(
   () => import('./components/common/IncomingCallAlertHost')
 );
@@ -657,6 +662,11 @@ function FullApp() {
         <UnionSkinGuard />
         <BusToastBridge />
         <ConfirmHost />
+        {/* 2026-12-02: the ONE note dialog a tapped post-it beside a name opens,
+          so no surface that prints a post-it carries modal plumbing of its own. */}
+        <Suspense fallback={null}>
+          <PlayerNoteDialogHost />
+        </Suspense>
         {/* Dan 2026-08-25: the ONE tournament buy-in confirmation. Mounted here
           for the same reason ConfirmHost is - every register button in the app
           goes through useTournamentRegistration, which awaits this imperatively,

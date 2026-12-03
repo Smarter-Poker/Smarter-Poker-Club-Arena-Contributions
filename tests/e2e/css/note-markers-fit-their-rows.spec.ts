@@ -16,7 +16,11 @@
  *  - every other cell of the row is where it was without it, to the pixel,
  *    except the cells a surface lays out after the name on the same line,
  *    which may only move along that line;
- *  - the page never scrolls sideways.
+ *  - the page never scrolls sideways;
+ *  - where a tap on the post-it opens the note (2026-12-02), the whole 44px
+ *    square around the glyph takes the tap, nothing clips or covers it, it
+ *    overlaps no other control, and a real tap near its edge opens the note;
+ *    everywhere else the post-it is not a button.
  *
  * A name that was clipped with an ellipsis is still clipped, never pushed out.
  *
@@ -42,6 +46,11 @@ interface SurfaceSpec {
   cells: string;
   /** Cells that follow the name on its own line and may move along it. */
   inline?: string;
+  /**
+   * A tap on the post-it opens the note here (2026-12-02): each measured
+   * post-it carries its 44px button. Surfaces without it must carry none.
+   */
+  opens?: boolean;
   /** Cells that share the name's column and may widen with it, never move. */
   stretch?: string;
   /**
@@ -95,6 +104,8 @@ const FAMILIES: FamilySpec[] = [
         row: within('rewards-ladder', '.rw-row'),
         name: '.tl-name',
         cells: '.rw-rank, .rw-who > .rw-pct, .rw-tag, .rw-award',
+        // The percentage stands in the name's column (.rw-who stretches it).
+        stretch: '.rw-who > .rw-pct',
         inline: '.rw-tag',
       },
       {
@@ -206,6 +217,7 @@ FAMILIES.push(
     surfaces: [
       {
         id: 'profile-header',
+        opens: true,
         row: within('profile-header', 'header > div'),
         name: 'h1',
         cells: '.player-avatar, h1 ~ *',
@@ -228,6 +240,7 @@ FAMILIES.push(
     surfaces: [
       {
         id: 'ops-seated',
+        opens: true,
         row: within('ops-seated', '[data-row]'),
         name: '[data-name]',
         cells: '[data-cell]',
@@ -377,7 +390,7 @@ interface Measure {
 }
 
 async function measure(page: Page, surface: SurfaceSpec): Promise<Measure> {
-  const read = (s: SurfaceSpec & { names: string[] }): Measure => {
+  const read = async (s: SurfaceSpec & { names: string[] }): Promise<Measure> => {
     const box = (r: DOMRect) => ({ x: r.left, y: r.top, w: r.width, h: r.height });
     // The first row printing each name: the long one, then the short one.
     const all = Array.from(document.querySelectorAll<HTMLElement>(s.row));
@@ -395,7 +408,43 @@ async function measure(page: Page, surface: SurfaceSpec): Promise<Measure> {
             })
           )
           .filter((row): row is HTMLElement => !!row);
+    // A row a surface marks `content-visibility: auto` (the Previous Hand
+    // summary) is laid out only while it is near the viewport; off screen its
+    // contents are skipped and it measures as its placeholder height. Bring
+    // the measured rows on screen and wait, frame by frame, until the browser
+    // has rendered every cell inside them. Two fixed frames were not always
+    // enough in WebKit: a row still skipped when it was read measured 69.6px
+    // short (its 54px placeholder), and the comparison failed about one run
+    // in ten at 375px. A row that never renders is reported as that, not as a
+    // height difference.
+    const frame = () => new Promise((done) => requestAnimationFrame(() => done(null)));
+    const skipped = (row: HTMLElement) =>
+      Array.from(row.querySelectorAll<HTMLElement>(`${s.name}, ${s.cells}`)).some(
+        // Rendered when content-visibility is ignored, not when it counts:
+        // skipped by it, as opposed to a cell that is simply not displayed.
+        (cell) =>
+          typeof cell.checkVisibility === 'function' &&
+          cell.checkVisibility() &&
+          !cell.checkVisibility({ contentVisibilityAuto: true })
+      );
+    // Relevance is decided at the next rendering update, so a check made in
+    // the same task as a scroll would read the state from before it.
     picked[0]?.scrollIntoView({ block: 'center' });
+    await frame();
+    await frame();
+    let settled = false;
+    for (let tries = 0; tries < 120 && !settled; tries += 1) {
+      const waiting = picked.find(skipped);
+      if (!waiting) settled = true;
+      else {
+        // Scrolled to the nearest edge, which keeps the rows already on
+        // screen there.
+        waiting.scrollIntoView({ block: 'nearest' });
+        await frame();
+        await frame();
+      }
+    }
+    if (!settled) throw new Error(`${s.id}: a measured row was never rendered`);
     const rows = picked.map((row) => {
       const name = row.querySelector<HTMLElement>(s.name);
       if (!name) throw new Error(`${s.id}: no name cell (${s.name})`);
@@ -474,13 +523,7 @@ async function measure(page: Page, surface: SurfaceSpec): Promise<Measure> {
     };
   };
   const arg = { ...surface, names: [LONG_NAME, SHORT_NAME] };
-  // The first read scrolls the rows on screen; a list that skips the layout of
-  // rows scrolled out of view (content-visibility) has nothing to measure
-  // until a frame after that, so the second read is the one that counts.
-  await page.evaluate(read, arg);
-  await page.evaluate(
-    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
-  );
+  // The read brings the rows on screen and waits until they are rendered.
   return page.evaluate(read, arg);
 }
 
@@ -489,6 +532,140 @@ function overlap(a: Box, b: Box): number {
   const x = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
   const y = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
   return x > 0 && y > 0 ? Math.min(x, y) : 0;
+}
+
+/**
+ * TAP TO OPEN (2026-12-02). Where a surface lets a tap on the post-it open
+ * the note, the post-it carries a 44px button laid over the glyph. For each
+ * such button in the measured rows: the share of its square a tap really
+ * lands on (a clipping ancestor or a covering element takes the rest), and
+ * every other control of the page its square overlaps, another post-it's
+ * included. A tap meant for a neighbouring control must never open a note.
+ */
+interface HitMeasure {
+  buttons: {
+    /** The button's centre less the glyph's, in px. */
+    offset: { x: number; y: number } | null;
+    box: Box;
+    /** Of a 9 by 9 grid over the square, the points a tap lands on it. */
+    ownShare: number;
+    /** The widest and tallest run of grid points that land on it, in px. */
+    reach: { w: number; h: number };
+    conflicts: { control: string; overlap: number }[];
+  }[];
+}
+
+async function measureHits(page: Page, surface: SurfaceSpec): Promise<HitMeasure> {
+  return page.evaluate(async (s) => {
+    const frame = () => new Promise((done) => requestAnimationFrame(() => done(null)));
+    const box = (r: DOMRect) => ({ x: r.left, y: r.top, w: r.width, h: r.height });
+    const CONTROL =
+      'button, a[href], [role="button"], [role="option"], [role="tab"], input, select, textarea, summary, label, [onclick], [tabindex]:not([tabindex="-1"])';
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(s.row)).filter((row) =>
+      row.querySelector('.player-note-marker__open')
+    );
+    const buttons = [];
+    for (const row of rows.slice(0, 2)) {
+      const button = row.querySelector<HTMLElement>('.player-note-marker__open')!;
+      button.scrollIntoView({ block: 'center' });
+      await frame();
+      await frame();
+      const b = button.getBoundingClientRect();
+      const N = 9;
+      const step = { x: (b.width - 1) / (N - 1), y: (b.height - 1) / (N - 1) };
+      const lands: boolean[][] = [];
+      let landed = 0;
+      for (let j = 0; j < N; j += 1) {
+        lands.push([]);
+        for (let i = 0; i < N; i += 1) {
+          const hit = document.elementFromPoint(
+            b.left + 0.5 + i * step.x,
+            b.top + 0.5 + j * step.y
+          );
+          const own = hit === button;
+          lands[j].push(own);
+          if (own) landed += 1;
+        }
+      }
+      // The widest row and the tallest column of points that land, as px.
+      let runW = 0;
+      let runH = 0;
+      for (let j = 0; j < N; j += 1) {
+        let run = 0;
+        for (let i = 0; i < N; i += 1) {
+          run = lands[j][i] ? run + 1 : 0;
+          runW = Math.max(runW, run);
+        }
+      }
+      for (let i = 0; i < N; i += 1) {
+        let run = 0;
+        for (let j = 0; j < N; j += 1) {
+          run = lands[j][i] ? run + 1 : 0;
+          runH = Math.max(runH, run);
+        }
+      }
+      const conflicts = [];
+      for (const other of Array.from(document.querySelectorAll<HTMLElement>(CONTROL))) {
+        if (other === button || other.contains(button) || button.contains(other)) continue;
+        if (other.getClientRects().length === 0) continue;
+        const o = other.getBoundingClientRect();
+        const x = Math.min(b.right, o.right) - Math.max(b.left, o.left);
+        const y = Math.min(b.bottom, o.bottom) - Math.max(b.top, o.top);
+        if (x > 0.5 && y > 0.5)
+          conflicts.push({
+            control: `${other.tagName.toLowerCase()}.${String(other.className).slice(0, 60)}`,
+            overlap: Math.min(x, y),
+          });
+      }
+      const glyph = button.parentElement?.querySelector('svg')?.getBoundingClientRect();
+      buttons.push({
+        offset: glyph
+          ? {
+              x: b.left + b.width / 2 - (glyph.left + glyph.width / 2),
+              y: b.top + b.height / 2 - (glyph.top + glyph.height / 2),
+            }
+          : null,
+        box: box(b),
+        ownShare: landed / (N * N),
+        reach: {
+          w: runW <= 1 ? 0 : (runW - 1) * step.x + 1,
+          h: runH <= 1 ? 0 : (runH - 1) * step.y + 1,
+        },
+        conflicts,
+      });
+    }
+    return { buttons };
+  }, surface);
+}
+
+/* THE PRODUCTION FONT (2026-12-03). Every surface here is measured in Inter,
+   the face production serves (`--font-sans` in src/styles/globals.css, from
+   ca-static's fonts.css), never in whatever the runner's fontconfig maps
+   `sans-serif` to. Until this date the fixture asked for `system-ui`: on a
+   Mac and in a container with Inter installed that resolved to Inter, but on
+   the Ubuntu CI runners it was DejaVu Sans, a wider face production never
+   draws, so a short name with its post-it sat a few pixels past a wrap point
+   that does not exist on any player's screen (rewards rows, CI only). The
+   same embed as tests/e2e/support/observerAvatarSizingCases.ts. */
+let interFace: Promise<string> | undefined;
+function productionInter(page: Page) {
+  interFace ??= (async () => {
+    const sheet = await page.request.get('https://ca-static.smarter.poker/fonts/fonts.css');
+    expect(sheet.ok(), 'the production font sheet is readable').toBe(true);
+    const face = [...(await sheet.text()).matchAll(/@font-face\s*\{[^}]+\}/g)]
+      .map((m) => m[0])
+      .find((f) => f.includes("font-family: 'Inter'") && f.includes('U+0000-00FF'));
+    expect(face, 'the production sheet carries the Latin Inter face').toBeTruthy();
+    const url = /url\(([^)]+)\)/.exec(face!)![1];
+    const font = await page.request.get(
+      new URL(url.replace('/hub/club-arena/', '/'), 'https://ca-static.smarter.poker').href
+    );
+    expect(font.ok(), 'the production Inter file is readable').toBe(true);
+    return face!
+      .replace(/font-weight:\s*\d+;/, 'font-weight: 100 900;')
+      .replace(url, `data:font/woff2;base64,${(await font.body()).toString('base64')}`);
+  })();
+  return interFace;
 }
 
 async function open(page: Page, spec: FamilySpec, noted: boolean) {
@@ -511,6 +688,10 @@ for (const spec of FAMILIES)
     test(`${spec.family}${spec.tab ? `, ${spec.tab}` : ''} at ${viewport.width}px: the post-it fits its row and moves nothing`, async ({
       page,
     }) => {
+      // The first test of a family in a worker bundles its real components
+      // (the hand family is the largest); measured at 26.6s on a two-core
+      // WebKit run, so the default 30s left no headroom.
+      test.setTimeout(60_000);
       const fixture = await noteMarkerSurfacesFixture(spec.family);
       await page.setViewportSize(viewport);
       await page.route('http://note-markers.fixture/**', async (route) => {
@@ -529,11 +710,18 @@ for (const spec of FAMILIES)
       });
       await page.goto('http://note-markers.fixture/');
       await page.addStyleTag({
-        content: `html,body{margin:0;background:#05070b;color:#e8edf5;font-family:system-ui,sans-serif}*,*::before,*::after{box-sizing:border-box}${fixture.css}${STILL}`,
+        content: `${await productionInter(page)}html,body{margin:0;background:#05070b;color:#e8edf5;font-family:'Inter',sans-serif}*,*::before,*::after{box-sizing:border-box}${fixture.css}${STILL}`,
       });
       await page.addScriptTag({ content: fixture.javascript });
 
       await open(page, spec, true); // warm the fonts and the art
+      expect(
+        await page.evaluate(async () => {
+          await document.fonts.load("700 14px 'Inter'");
+          return document.fonts.check("700 14px 'Inter'");
+        }),
+        'measured in the production Inter, not a runner fallback'
+      ).toBe(true);
       await open(page, spec, false);
       const plain = new Map<string, Measure>();
       for (const surface of spec.surfaces) plain.set(surface.id, await measure(page, surface));
@@ -678,5 +866,49 @@ for (const spec of FAMILIES)
           if (before.nameClipped)
             expect(row.nameClipped, at('a clipped name stays clipped', i)).toBe(true);
         });
+
+        // Tap to open: where the surface opens the note from the post-it, the
+        // whole 44 by 44 square around the glyph takes the tap, sits on the
+        // glyph, and overlaps no other control; elsewhere there is no button.
+        const hits = await measureHits(page, surface);
+        if (process.env.NOTE_MARKER_HITS)
+          console.log(`HITS ${surface.id} ${viewport.width}: ${JSON.stringify(hits)}`);
+        if (!surface.opens) {
+          expect(
+            await page.locator(`${surface.row} .player-note-marker__open`).count(),
+            `${surface.id}, ${viewport.width}px: the post-it is not a button here`
+          ).toBe(0);
+        } else {
+          expect(hits.buttons.length, `${surface.id}: both post-its open the note`).toBe(2);
+          hits.buttons.forEach((hit, i) => {
+            const where = `${surface.id}, ${i === 0 ? 'long' : 'short'} name, ${viewport.width}px`;
+            expect(hit.box.w, `${where}: the tap square is 44px wide`).toBeGreaterThanOrEqual(44);
+            expect(hit.box.h, `${where}: the tap square is 44px tall`).toBeGreaterThanOrEqual(44);
+            expect(hit.offset, `${where}: the square sits on the glyph`).not.toBeNull();
+            expect(Math.abs(hit.offset!.x), `${where}: centred across the glyph`).toBeLessThan(0.5);
+            expect(Math.abs(hit.offset!.y), `${where}: centred down the glyph`).toBeLessThan(0.5);
+            // Nothing clips it and nothing covers it: a tap lands on it from
+            // edge to edge (the rounded corners alone fall outside).
+            expect(hit.reach.w, `${where}: a tap lands across all 44px`).toBeGreaterThanOrEqual(
+              43.5
+            );
+            expect(hit.reach.h, `${where}: a tap lands down all 44px`).toBeGreaterThanOrEqual(43.5);
+            expect(hit.ownShare, `${where}: nothing covers the square`).toBeGreaterThanOrEqual(0.9);
+            expect(hit.conflicts, `${where}: the square overlaps no other control`).toEqual([]);
+          });
+          // A real tap well off the glyph, near the square's edge, opens it.
+          const first = page.locator(`${surface.row} .player-note-marker__open`).first();
+          await first.scrollIntoViewIfNeeded();
+          const square = (await first.boundingBox())!;
+          const opened = () =>
+            page.evaluate(
+              () => (globalThis as unknown as { __NOTE_OPENED?: number }).__NOTE_OPENED ?? 0
+            );
+          const before = await opened();
+          await page.mouse.click(square.x + 6, square.y + square.height / 2 + 14);
+          expect(await opened(), `${surface.id}: a tap near the edge opens the note`).toBe(
+            before + 1
+          );
+        }
       }
     });

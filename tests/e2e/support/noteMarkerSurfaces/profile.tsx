@@ -3,7 +3,7 @@ import '../../../../src/components/lobby/ArenaWorkspace.css';
 import '../../../../src/components/ops/ArenaOps.css';
 import styles from '../../../../src/pages/PublicProfilePage.module.css';
 import PlayerAvatar from '../../../../src/components/avatars/PlayerAvatar';
-import { NAMES, Surface, mark, type FamilyProps } from './shared';
+import { NAMES, Surface, openableMark, type FamilyProps } from './shared';
 
 export default function ProfileFamily({ noted }: FamilyProps) {
   return (
@@ -16,7 +16,7 @@ export default function ProfileFamily({ noted }: FamilyProps) {
                 <PlayerAvatar name={name} size="xl" showPresence={false} showLevelBadge level={1} />
                 <h1 className={styles.profileUsername}>
                   {name}
-                  {mark(noted, 18, styles.profileNoteMark)}
+                  {openableMark(noted, 18, styles.profileNoteMark)}
                 </h1>
                 <span className={styles.profileHandle}>Player #100234</span>
                 <div className={styles.profileBadges}>
