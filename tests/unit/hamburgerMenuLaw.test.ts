@@ -197,3 +197,23 @@ describe('5. A union operator has a Table Management door', () => {
     expect(MENU).not.toContain('import { useUnionRouteId }');
   });
 });
+
+describe('6. Verify Your Phone Number is the top choice under the profile card for all unverified players', () => {
+  it('shows for every player with phone_verified !== true (not gated on !is_vip)', () => {
+    expect(MENU).toContain('setPhoneUnverified(data.phone_verified !== true);');
+    expect(MENU).not.toContain('data.phone_verified === false && !data.is_vip');
+  });
+
+  it('places the clickable Verify Your Phone Number plate immediately under the profile card and above arena context', () => {
+    const profileAt = MENU.indexOf('className={styles.profilePlate}');
+    const verifyAt = MENU.indexOf('className={styles.verifyPhonePlate}');
+    const contextAt = MENU.indexOf('className={styles.contextDeck}');
+    expect(profileAt).toBeGreaterThan(-1);
+    expect(verifyAt).toBeGreaterThan(profileAt);
+    expect(contextAt).toBeGreaterThan(verifyAt);
+    expect(MENU).toContain("tc('Verify Your Phone Number')");
+    expect(MENU).toContain("tc('Click To Verify Phone Number')");
+    expect(MENU).toContain('window.location.assign(verifyUrl);');
+    expect(MENU_CSS).toContain('.verifyPhonePlate {');
+  });
+});

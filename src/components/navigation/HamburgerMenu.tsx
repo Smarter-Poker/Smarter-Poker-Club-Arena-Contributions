@@ -789,7 +789,10 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
             /* `profiles.show_stack_bb` is NOT read here any more — see the note
                where the second query used to be. */
             setIsVIP(data.is_vip || data.tier === 'vip' || false);
-            setPhoneUnverified(data.phone_verified === false && !data.is_vip);
+            /* Dan 2026-12-03: every player who has not verified their phone
+               number yet (including VIP / null rows) must see the top-of-menu
+               Verify Your Phone Number link right under their profile card. */
+            setPhoneUnverified(data.phone_verified !== true);
             setIsPlatformStaff(isPlatformStaffRole(data.role));
           }
         });
@@ -822,6 +825,8 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
        * comment claimed it was "still WRITTEN ... for older surfaces". It was
        * not. `user_table_settings.show_stack_in_bb` is the only copy.
        */
+    } else {
+      setPhoneUnverified(false);
     }
   }, [user?.id]);
 
@@ -1267,6 +1272,44 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
           <span className={styles.navArrow}>›</span>
         </button>
 
+        {phoneUnverified && !IS_NATIVE_BUILD && (
+          <button
+            type="button"
+            className={styles.verifyPhonePlate}
+            onClick={() => {
+              if (!mayLeaveCurrentPage()) return;
+              capture('club_arena_navigation_selected', {
+                route: '/hub/verify-phone',
+                from_route: location.pathname,
+                source: 'hamburger',
+              });
+              onClose();
+              // The verify screen is a World Hub page, outside this app; carry
+              // the current Club Arena path so verification returns straight
+              // back to the club (e.g. KINGS CLUB).
+              const returnPath =
+                typeof window !== 'undefined' &&
+                window.location.pathname.startsWith('/hub/club-arena/')
+                  ? `${window.location.pathname}${window.location.search}`
+                  : '';
+              const verifyUrl = returnPath
+                ? `/hub/verify-phone?next=${encodeURIComponent(returnPath)}`
+                : '/hub/verify-phone';
+              window.location.assign(verifyUrl);
+            }}
+          >
+            <span>
+              <span className={styles.verifyPhoneLabel}>{tc('Verify Your Phone Number')}</span>
+              <span className={styles.verifyPhoneDescription}>
+                {tc('Click To Verify Phone Number')}
+              </span>
+            </span>
+            <span className={styles.navArrow} aria-hidden="true">
+              ›
+            </span>
+          </button>
+        )}
+
         <div style={dividerStyle} />
 
         <section className={styles.contextDeck} aria-label="Current Arena Context">
@@ -1471,34 +1514,6 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
                 </div>
               </div>
             )}
-          </section>
-        )}
-
-        {phoneUnverified && !IS_NATIVE_BUILD && (
-          <section className={styles.navGroup} aria-label="Welcome Package">
-            <button
-              type="button"
-              className={styles.navItem}
-              onClick={() => {
-                if (!mayLeaveCurrentPage()) return;
-                capture('club_arena_navigation_selected', {
-                  route: '/hub/verify-phone',
-                  from_route: location.pathname,
-                  source: 'hamburger',
-                });
-                onClose();
-                // The verify screen is a World Hub page, outside this app.
-                window.location.assign('/hub/verify-phone');
-              }}
-            >
-              <span>
-                <span className={styles.navLabel}>{tc('Verify Phone Number')}</span>
-                <span className={styles.navDescription}>
-                  {tc('Claim 1 Month Free VIP And 500 Diamonds')}
-                </span>
-              </span>
-              <span className={styles.navArrow}>›</span>
-            </button>
           </section>
         )}
 

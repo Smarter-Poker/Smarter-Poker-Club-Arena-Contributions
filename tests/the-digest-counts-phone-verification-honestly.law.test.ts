@@ -72,17 +72,24 @@ describe('the daily digest counts phone verification honestly', () => {
   });
 });
 
-describe('Club Arena re-offers the welcome package to an unverified player', () => {
+describe('Club Arena offers Verify Your Phone Number to every unverified player', () => {
   const menu = readFileSync(
     resolve(HERE, '../src/components/navigation/HamburgerMenu.tsx'),
     'utf8'
   );
-  it('reads phone_verified with the profile and shows Verify Phone Number while unverified', () => {
+  it('reads phone_verified with the profile and shows Verify Your Phone Number right under the profile card while unverified', () => {
     expect(menu).toMatch(/is_vip, tier, role, phone_verified`/);
-    expect(menu).toMatch(/setPhoneUnverified\(data\.phone_verified === false && !data\.is_vip\);/);
+    expect(menu).toMatch(/setPhoneUnverified\(data\.phone_verified !== true\);/);
     expect(menu).toMatch(/\{phoneUnverified && !IS_NATIVE_BUILD && \(/);
-    expect(menu).toMatch(/tc\('Verify Phone Number'\)/);
-    expect(menu).toMatch(/tc\('Claim 1 Month Free VIP And 500 Diamonds'\)/);
-    expect(menu).toMatch(/window\.location\.assign\('\/hub\/verify-phone'\);/);
+    expect(menu).toMatch(/tc\('Verify Your Phone Number'\)/);
+    expect(menu).toMatch(/tc\('Click To Verify Phone Number'\)/);
+    expect(menu).toMatch(/\/hub\/verify-phone/);
+    expect(menu).toMatch(/window\.location\.assign\(verifyUrl\);/);
+    const profileAt = menu.indexOf('className={styles.profilePlate}');
+    const verifyAt = menu.indexOf('className={styles.verifyPhonePlate}');
+    const contextAt = menu.indexOf('className={styles.contextDeck}');
+    expect(profileAt).toBeGreaterThan(-1);
+    expect(verifyAt).toBeGreaterThan(profileAt);
+    expect(contextAt).toBeGreaterThan(verifyAt);
   });
 });
