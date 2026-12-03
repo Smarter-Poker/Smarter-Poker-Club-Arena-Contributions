@@ -2894,6 +2894,26 @@ groups:
             failing, the only remaining signal is MonitoringCanary going absent
             from the dashboard.
 
+      - alert: VercelDeploymentFailed
+        expr: |
+          smarter_poker_web_deployment_paused == 1
+        for: 2m
+        labels:
+          severity: critical
+          component: web
+          reason: deployment_paused
+        annotations:
+          summary: 'smarter.poker deployment is paused (Vercel HTTP 402 / DEPLOYMENT_DISABLED)'
+          description: |
+            The independent Hetzner health probe of https://smarter.poker/api/health
+            observed HTTP 402 or x-vercel-error DEPLOYMENT_DISABLED / DEPLOYMENT_PAUSED
+            for at least 2 minutes (incident e00ab6af, 2026-12-02). This alert routes
+            directly to email-critical via Resend SMTP from engine-01 so the owner is
+            notified even while the World Hub alertmanager-page webhook is paused.
+            Check Vercel team billing and open invoices at
+            https://vercel.com/smarter-poker/~/settings/invoices.
+          runbook: 'docs/runbooks/operational-alert-intake.md'
+
   - name: monitoring-canary
     interval: 30s
     rules:

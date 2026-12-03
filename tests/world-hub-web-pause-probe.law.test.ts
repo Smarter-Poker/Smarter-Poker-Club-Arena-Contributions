@@ -120,4 +120,20 @@ describe('World Hub Vercel pause probe and PagerDeliveryFailing diagnostics', ()
     expect(block).toContain('DEPLOYMENT_DISABLED');
     expect(block).toContain('vercel.com/smarter-poker/~/settings/invoices');
   });
+
+  it('VercelDeploymentFailed alerts critically on smarter_poker_web_deployment_paused == 1 and routes to email-critical', () => {
+    const block =
+      /- alert: VercelDeploymentFailed\n([\s\S]*?)\n\s+- name: monitoring-canary/.exec(
+        RULES
+      )?.[1] ?? '';
+    expect(block).toContain('smarter_poker_web_deployment_paused == 1');
+    expect(block).toContain('for: 2m');
+    expect(block).toContain('severity: critical');
+    expect(block).toContain('component: web');
+    expect(block).toContain('reason: deployment_paused');
+    expect(block).toContain('vercel.com/smarter-poker/~/settings/invoices');
+
+    const alertmanager = readFileSync(join(ROOT, 'infra/monitoring/alertmanager.yml'), 'utf8');
+    expect(alertmanager).toMatch(/severity="critical"[\s\S]*?receiver:\s*email-critical/);
+  });
 });
