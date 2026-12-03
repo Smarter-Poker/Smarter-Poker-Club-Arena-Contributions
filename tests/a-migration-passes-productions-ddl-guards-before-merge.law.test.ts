@@ -208,11 +208,20 @@ COMMIT;`;
     expect(plan.prerequisites).toEqual(['20261118000003_main_pending.sql']);
   });
 
-  it("the exact half is the applier's own guard, spliced the applier's way", () => {
+  it("the exact half is the applier's own guards (stale-pin and hand-path), spliced the applier's way", () => {
     const sql = pinRehearsalSQL(NAME, ORIGINAL);
     expect(sql.indexOf('$ca_stale_pin_snapshot$')).toBeGreaterThan(sql.indexOf('BEGIN;'));
     expect(sql.indexOf('$ca_stale_pin_check$')).toBeLessThan(sql.lastIndexOf('COMMIT;'));
     expect(sql).toContain('migration_left_a_stale_pin');
+
+    // Migrations >= HAND_PATH_CHECKED_FROM (20261118084747) that touch functions
+    // or triggers also carry the applier's in-transaction hand-path guard
+    // (2026-12-03, incident 7a93c2e4 / PR #12603).
+    const postCutover = `BEGIN;\nCREATE OR REPLACE FUNCTION public.fn_example() RETURNS void LANGUAGE plpgsql AS $$ BEGIN NULL; END $$;\nCOMMIT;\n`;
+    const hpSql = pinRehearsalSQL('20261203051228_example_hand_path.sql', postCutover);
+    expect(hpSql.indexOf('$ca_hand_path_snapshot$')).toBeGreaterThan(hpSql.indexOf('BEGIN;'));
+    expect(hpSql.indexOf('$ca_hand_path_check$')).toBeLessThan(hpSql.lastIndexOf('COMMIT;'));
+    expect(hpSql).toContain('migration_adds_a_shared_write_to_the_hand_path');
   });
 
   it("the capture's questions are read-only and ask every schema for pins, as the guard does", () => {
@@ -243,10 +252,12 @@ COMMIT;`;
       expect(Object.values(CAPTURES).map(([q]) => q)).toContain(`COPY ${t} TO STDOUT;`);
   });
 
-  it("re-creates every production event trigger on the copy except the wall-clock guard and Supabase's own", () => {
+  it("re-creates every production event trigger on the copy except the wall-clock/session guards and Supabase's own", () => {
     const tsv = [
       'ab_ca_money_rpc_registered\tddl_command_end\tpublic.fn_ca_money_rpc_registry_guard()\tpublic\tCREATE FUNCTION',
       'ca_break_window_refuses_ddl\tddl_command_end\tpublic.fn_ca_break_window_ddl_guard()\tpublic\t',
+      'ca_release_freeze_refuses_ddl\tddl_command_end\tsmarter_private.fn_ca_release_freeze_ddl_guard()\tsmarter_private\t',
+      'ca_release_freeze_refuses_drops\tsql_drop\tsmarter_private.fn_ca_release_freeze_ddl_guard()\tsmarter_private\t',
       'ca_superseded_function_body_is_refused\tddl_command_end\tsmarter_private.fn_ca_function_lineage_on_create()\tsmarter_private\tCREATE FUNCTION|CREATE PROCEDURE',
       'pgrst_ddl_watch\tddl_command_end\textensions.pgrst_ddl_watch()\textensions\t',
     ].join('\n');
@@ -259,11 +270,15 @@ COMMIT;`;
     ]);
     expect(arm.skipped.map((a) => a.name)).toEqual([
       'ca_break_window_refuses_ddl',
+      'ca_release_freeze_refuses_ddl',
+      'ca_release_freeze_refuses_drops',
       'pgrst_ddl_watch',
     ]);
     expect(Object.keys(NOT_REHEARSED)).toEqual([
       'ca_break_window_refuses_ddl',
       'ca_break_window_refuses_drops',
+      'ca_release_freeze_refuses_ddl',
+      'ca_release_freeze_refuses_drops',
       'ca_live_tables_refuse_manual_ddl',
       'ca_live_tables_refuse_manual_ddl_held',
     ]);
@@ -312,6 +327,21 @@ COMMIT;`;
         'ERROR:  migration_left_a_stale_pin: f() (old md5 x) is still pinned by g()\n'
       ).outcome
     ).toBe('guard-refused');
+    expect(
+      classifyExact(
+        3,
+        'ERROR:  migration_adds_a_shared_write_to_the_hand_path: fn_promo_disburse row_lock clubs via fn_ca_process_hand_post_commit_obligations =T=> fn_x\n'
+      )
+    ).toMatchObject({
+      outcome: 'guard-refused',
+      guard: 'applier hand-path shared-write guard (hand-path-shared-writes.mjs)',
+    });
+    expect(
+      classifyExact(3, 'ERROR:  hand_path_door_missing: fn_ca_commit_hand_settlement\n')
+    ).toMatchObject({
+      outcome: 'guard-refused',
+      guard: 'applier hand-path shared-write guard (hand-path-shared-writes.mjs)',
+    });
   });
 
   it('reads the bodies a file creates and where it registers them, as the money-RPC guard needs', () => {

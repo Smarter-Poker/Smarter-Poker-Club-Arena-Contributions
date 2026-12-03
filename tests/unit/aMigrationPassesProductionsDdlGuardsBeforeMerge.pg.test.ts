@@ -167,7 +167,10 @@ function build(db: string, { production, bank }: { production: boolean; bank: bo
   ok('postgres', `CREATE DATABASE ${db}`);
   ok(db, fromHarness('RAKE_SCHEMA'));
   // The migration ledger the capture reads names from (installed-names.tsv).
-  ok(db, 'CREATE SCHEMA supabase_migrations; CREATE TABLE supabase_migrations.schema_migrations(version text PRIMARY KEY, name text, statements text[]);');
+  ok(
+    db,
+    'CREATE SCHEMA supabase_migrations; CREATE TABLE supabase_migrations.schema_migrations(version text PRIMARY KEY, name text, statements text[]);'
+  );
   loadFunctions(db, 'cash-rake-pending');
   ok(db, fromHarness('RAKE_TRIGGERS'));
   guards(db, production);
@@ -534,5 +537,103 @@ COMMIT;
     expect(good.status, good.summary).toBe(0);
     expect(good.summary).toContain('ok (decided by the exact half)');
     expect(good.summary).toContain('public.profiles');
+  });
+});
+
+describe('nightly release freeze never masks a hand-path shared-write refusal before merge (2026-12-03, incident 7a93c2e4 / PR #12603)', () => {
+  const HAND_PATH_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS public.clubs (
+      id uuid PRIMARY KEY,
+      name text
+    );
+    CREATE TABLE IF NOT EXISTS public.chip_ledger (
+      id uuid PRIMARY KEY,
+      club_id uuid
+    );
+    CREATE TABLE IF NOT EXISTS public.challenge_entries (
+      id uuid PRIMARY KEY,
+      status text
+    );
+    CREATE OR REPLACE FUNCTION public.fn_ca_process_hand_post_commit_obligations()
+    RETURNS void LANGUAGE plpgsql AS $fn$
+    BEGIN
+      INSERT INTO public.chip_ledger (id, club_id) VALUES (gen_random_uuid(), NULL);
+    END $fn$;
+    CREATE OR REPLACE FUNCTION smarter_private.fn_ca_release_freeze_ddl_guard()
+    RETURNS event_trigger LANGUAGE plpgsql AS $fn$
+    BEGIN
+      RAISE EXCEPTION 'migration refused: simulated 02:18:13 America/Chicago nightly release schema freeze (23:45-04:15 America/Chicago)';
+    END $fn$;
+  `;
+
+  it('skips ca_release_freeze_refuses_ddl on the copy and FAILS a migration adding a hand-path shared write while PASSING the off-hand-path fix', () => {
+    // Capture a "production" that has the wall-clock release freeze event trigger armed.
+    build('hpprod', { production: true, bank: false });
+    ok('hpprod', HAND_PATH_SCHEMA);
+    ok(
+      'hpprod',
+      `CREATE EVENT TRIGGER ca_release_freeze_refuses_ddl ON ddl_command_end EXECUTE FUNCTION smarter_private.fn_ca_release_freeze_ddl_guard();`
+    );
+    ok(
+      'hpprod',
+      `CREATE EVENT TRIGGER ca_release_freeze_refuses_drops ON sql_drop EXECUTE FUNCTION smarter_private.fn_ca_release_freeze_ddl_guard();`
+    );
+    const capDir = join(scratch, 'cap-hp');
+    capture('hpprod', capDir);
+
+    const brokenSql = `BEGIN;
+CREATE OR REPLACE FUNCTION public.fn_hp_disburse(p_club uuid)
+RETURNS void LANGUAGE plpgsql AS $fn$
+BEGIN
+  PERFORM 1 FROM public.clubs WHERE id = p_club FOR UPDATE;
+END $fn$;
+CREATE OR REPLACE FUNCTION public.fn_hp_on_ledger()
+RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  PERFORM public.fn_hp_disburse(NEW.club_id);
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER zz_hp_on_ledger
+  AFTER INSERT ON public.chip_ledger
+  FOR EACH ROW EXECUTE FUNCTION public.fn_hp_on_ledger();
+COMMIT;
+`;
+    const fixedSql = `BEGIN;
+CREATE OR REPLACE FUNCTION public.fn_hp_on_ledger()
+RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  UPDATE public.challenge_entries SET status = 'completed' WHERE id = NEW.id;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER zz_hp_on_ledger
+  AFTER INSERT ON public.chip_ledger
+  FOR EACH ROW EXECUTE FUNCTION public.fn_hp_on_ledger();
+COMMIT;
+`;
+
+    build('hpcopy1', { production: false, bank: false });
+    ok('hpcopy1', HAND_PATH_SCHEMA);
+    const bad = rehearse(
+      'hpcopy1',
+      capDir,
+      '20261203051228_hand_path_shared_write_regression.sql',
+      brokenSql
+    );
+    expect(bad.status, bad.summary).toBe(1);
+    expect(bad.summary).toContain('not re-created `ca_release_freeze_refuses_ddl`');
+    expect(bad.summary).toContain('**FAIL** (decided by the exact half)');
+    expect(bad.summary).toContain('applier hand-path shared-write guard');
+    expect(bad.summary).toContain('fn_hp_disburse row_lock clubs');
+
+    build('hpcopy2', { production: false, bank: false });
+    ok('hpcopy2', HAND_PATH_SCHEMA);
+    const good = rehearse(
+      'hpcopy2',
+      capDir,
+      '20261203051228_hand_path_shared_write_fixed.sql',
+      fixedSql
+    );
+    expect(good.status, good.summary).toBe(0);
+    expect(good.summary).toContain('ok (decided by the exact half)');
   });
 });

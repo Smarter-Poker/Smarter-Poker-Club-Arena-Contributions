@@ -63,6 +63,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { allowedStalePins, isPinChecked, stalePinGuardSQL } from './migration-stale-pins.mjs';
+import { handPathGuardSQL } from './hand-path-shared-writes.mjs';
 import { migrationTransactionShape } from './migration-transaction-shape.mjs';
 import { declaresMaintenanceWindow } from './maintenance-window-migrations.mjs';
 import { supersededBy } from './check-migrations-are-live.mjs';
@@ -609,6 +610,9 @@ export const NOT_REHEARSED = {
   ca_break_window_refuses_ddl:
     'refuses by wall clock (:50-:03 UTC) and session role, not by what the file does; the applier and installer schedule around it, and on the copy it would turn a pull request red by the time of day',
   ca_break_window_refuses_drops: 'the same wall-clock guard on sql_drop',
+  ca_release_freeze_refuses_ddl:
+    'refuses by wall clock (23:45-04:15 America/Chicago) and session role, not by what the file does; the applier schedules around it, and leaving it armed turned every overnight pull request into not-installable so exact rehearsal and the hand-path guard never ran (2026-12-03, incident 7a93c2e4 / PR #12603)',
+  ca_release_freeze_refuses_drops: 'the same wall-clock guard on sql_drop',
   ca_live_tables_refuse_manual_ddl:
     'refuses live-table DDL from any session that is not the claimed migration applier; the rehearsal sends files as plain psql, so on the copy it would refuse every window file for who sent it, not for what it does (native proof: scripts/ci/test-manual-ddl-guard-postgres.py)',
   ca_live_tables_refuse_manual_ddl_held: 'the same session guard on ddl_command_end',
@@ -819,7 +823,7 @@ export function pinRehearsalSQL(file, sql) {
   if (!shape.ok) throw new Error(shape.reason);
   let body = shape.body;
   if (declaresMaintenanceWindow(sql)) body = rehearsalSQL(file, body);
-  const guarded = stalePinGuardSQL(file, sql, body);
+  const guarded = handPathGuardSQL(file, sql, stalePinGuardSQL(file, sql, body));
   return (
     shape.indexes.map((i) => i.statement).join('\n') + (shape.indexes.length ? '\n' : '') + guarded
   );
@@ -856,6 +860,20 @@ export function classifyExact(status, output, guardFunctions = []) {
       outcome: 'guard-refused',
       guard: 'applier preimage-md5 guard (migration-stale-pins.mjs)',
       detail: pm[1].trim(),
+    };
+  const hp = /migration_adds_a_shared_write_to_the_hand_path:\s*([^\n]*)/.exec(output);
+  if (hp)
+    return {
+      outcome: 'guard-refused',
+      guard: 'applier hand-path shared-write guard (hand-path-shared-writes.mjs)',
+      detail: hp[1].trim(),
+    };
+  const hpm = /hand_path_door_missing:\s*([^\n]*)/.exec(output);
+  if (hpm)
+    return {
+      outcome: 'guard-refused',
+      guard: 'applier hand-path shared-write guard (hand-path-shared-writes.mjs)',
+      detail: hpm[1].trim(),
     };
   const armed = new Set([
     ...guardFunctions.map((f) => f.replace(/^.*\./, '').replace(/\(.*$/, '')),
