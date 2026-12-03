@@ -76,6 +76,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  /* The drawer is a scrolling flex column, so a rail left free to shrink is
+     squeezed down to its min-height and CLOSE hangs 4px over the first row.
+     The rail keeps its own height: padding, the 44px button, padding. */
+  flex: 0 0 auto;
   min-height: 62px;
   padding: calc(10px + env(safe-area-inset-top, 0px)) 6px 8px;
   background: linear-gradient(180deg, #070b10 70%, transparent);
@@ -184,64 +188,126 @@
 }
 
 .verifyPhonePlate {
+  /* #SmarterDesign primary plate (Dan 2026-12-03): the one lit control in the
+     drawer. A milled blue face in a chrome rim, an LED lamp, a specular top
+     edge and a press that drops into its own cavity. Built from the
+     --realism light tokens; no image, no motion. */
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   margin: 0 2px 12px;
-  padding: 13px 14px;
-  min-height: 58px;
+  padding: 13px 14px 13px 34px;
+  min-height: 60px;
   width: calc(100% - 4px);
   overflow: hidden;
-  border: 1px solid rgba(46, 155, 255, 0.72);
-  border-radius: 4px;
+  border: 1px solid rgba(176, 216, 255, 0.82);
+  border-radius: 7px;
   color: #f5f9ff;
   text-align: left;
-  background: linear-gradient(100deg, rgba(18, 56, 94, 0.94), rgba(6, 16, 28, 0.98) 72%);
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.2) 0%,
+      rgba(255, 255, 255, 0.05) 46%,
+      rgba(0, 0, 0, 0) 50%,
+      rgba(0, 0, 0, 0.3) 100%
+    ),
+    linear-gradient(180deg, #2273d1 0%, #124a94 48%, #0b3270 52%, #071f4a 100%);
   box-shadow:
-    inset 0 0 0 1px rgba(0, 0, 0, 0.75),
-    inset 0 1px rgba(145, 209, 255, 0.28),
-    0 6px 20px rgba(0, 0, 0, 0.38);
+    inset 0 1px 0 rgba(226, 242, 255, 0.62),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.62),
+    inset 0 0 0 1px rgba(2, 10, 22, 0.86),
+    inset 0 0 22px rgba(46, 155, 255, 0.3),
+    0 0 0 1px rgba(3, 8, 14, 0.92),
+    0 0 18px rgba(46, 155, 255, 0.46),
+    var(--realism-lift, 0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 24px rgba(0, 0, 0, 0.45));
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
   transition:
-    border-color 150ms ease,
-    background-color 150ms ease;
+    box-shadow 120ms ease,
+    filter 120ms ease,
+    transform 120ms ease;
 }
 
+/* The LED lamp: the same lamp as the Live Circuit status, lit. */
+.verifyPhonePlate::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #9fd4ff 34%, var(--menu-blue) 72%);
+  box-shadow:
+    0 0 0 2px rgba(2, 10, 22, 0.72),
+    0 0 0 3px rgba(176, 216, 255, 0.34),
+    0 0 12px 2px rgba(46, 155, 255, 0.95);
+  transform: translateY(-50%);
+}
+
+/* The LED strip along the lower rim, as on the profile plate above it. */
 .verifyPhonePlate::after {
   content: '';
   position: absolute;
-  inset: auto 14px 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--menu-blue), transparent);
+  inset: auto 14px 1px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, #8fd0ff, transparent);
+  box-shadow: 0 0 10px rgba(46, 155, 255, 0.95);
+}
+
+/* On a phone there is no hover: the press is the confirmation. */
+.verifyPhonePlate:active {
+  box-shadow:
+    inset 0 3px 8px rgba(0, 0, 0, 0.72),
+    inset 0 0 0 1px rgba(2, 10, 22, 0.86),
+    0 0 0 1px rgba(3, 8, 14, 0.92),
+    0 0 8px rgba(46, 155, 255, 0.3);
+  filter: brightness(0.92);
+  transform: translateY(1px);
 }
 
 .verifyPhonePlate:focus-visible {
-  border-color: #82c8ff;
-  outline: none;
-  box-shadow:
-    inset 0 1px rgba(145, 209, 255, 0.34),
-    0 0 0 2px rgba(46, 155, 255, 0.3);
+  border-color: #d6ecff;
+  outline: 2px solid rgba(143, 208, 255, 0.92);
+  outline-offset: 2px;
 }
 
+/* Chrome lettering: a polished face with a hard shadow under it. */
 .verifyPhoneLabel {
   display: block;
   color: #f5f9ff;
   font-family: 'Rajdhani', 'Roboto Condensed', system-ui, sans-serif;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 700;
-  letter-spacing: 0.03em;
-  line-height: 1.2;
+  letter-spacing: 0.035em;
+  line-height: 1.15;
+  background: linear-gradient(180deg, #ffffff 0%, #eef5fc 42%, #a9bfd4 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.78));
 }
 
 .verifyPhoneDescription {
   display: block;
   margin-top: 3px;
-  color: #7cc4ff;
-  font-size: 12px;
+  color: #bfe2ff;
+  font-family: 'Roboto Condensed', 'Rajdhani', system-ui, sans-serif;
+  font-size: 12.5px;
   font-weight: 600;
+  letter-spacing: 0.05em;
   line-height: 1.25;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.7);
+}
+
+.verifyPhonePlate .navArrow {
+  color: #e3f2ff;
+  font-size: 22px;
+  text-shadow: 0 0 8px rgba(46, 155, 255, 0.9);
 }
 
 .profileName {
@@ -365,7 +431,7 @@
 
 .menuSearch input,
 .menuSearch button {
-  min-height: 42px;
+  min-height: 44px;
   border: 1px solid rgba(131, 154, 175, 0.32);
   border-radius: 2px;
 }
@@ -377,8 +443,14 @@
   background: rgba(2, 5, 8, 0.88);
 }
 
+/* The placeholder is set in the condensed label face so the whole prompt
+   fits the field at 360px. The typed text keeps its 16px size (iOS zooms the
+   page for anything smaller). */
 .menuSearch input::placeholder {
   color: #617486;
+  font-family: var(--realism-font-label, 'Roboto Condensed', 'Rajdhani', system-ui, sans-serif);
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
 }
 
 .menuSearch button {
@@ -810,6 +882,7 @@
 @media (prefers-reduced-motion: reduce) {
   .drawer,
   .navItem,
+  .verifyPhonePlate,
   .quickAction,
   .toggleTrack,
   .toggleThumb {
