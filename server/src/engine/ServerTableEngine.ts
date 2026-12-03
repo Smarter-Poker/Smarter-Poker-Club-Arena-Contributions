@@ -37,6 +37,7 @@ import type { GameState, SeatedPlayer } from '../types.js';
 import { loadSeatedPlayers, loadSeatHoldIdentity } from '../services/supabase.js';
 import type { SeatArrival } from './SeatArrivalDisplay.js';
 import { noteCashSeatCommitted } from '../cluster/cashSeatCommittedSignal.js';
+import { anonymousSeatName } from './presentation/anonymousSeat.js';
 import {
   projectLiveHandState,
   projectResyncHandState,
@@ -272,9 +273,8 @@ export class ServerTableEngine extends ServerTableEngineHandEvents {
         equipped_aura: p.equipped_aura ?? '',
       };
     }
-    const seat = p.seat ?? p.seat_number ?? 0;
     return {
-      username: seat > 0 ? `Player ${seat}` : 'Player',
+      username: anonymousSeatName(p.seat ?? p.seat_number),
       avatar_url: '',
       equipped_frame: '',
       equipped_aura: '',

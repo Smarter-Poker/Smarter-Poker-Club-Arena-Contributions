@@ -11,7 +11,7 @@ import type { Card } from '../types/database.types';
 import { derivePositions } from '../utils/pokerPositions';
 import { playerDisplayName, PLAYER_NAME_COLUMNS } from '../utils/playerDisplayName';
 import { buildReplay, replayInputFromRow, type ReplayModel } from '../utils/handReplay';
-import { anonymiseHandRow } from '../lib/anonymousHand';
+import { anonymiseHandRow, handRowIsStampedAnonymous } from '../lib/anonymousHand';
 import { reportError } from '../utils/errorReporter';
 import { readLocalSession } from '../lib/authUtils';
 import { DIAMOND_ARENA_CLUB_ID } from '../lib/constants';
@@ -1124,7 +1124,11 @@ class HandHistoryServiceClass {
      * `seatIdentity` is: no viewer id enters this mapper (see above), and the
      * surfaces already light the viewer's own row by user id.
      */
-    const anonymousTable = tableNames?.get(String(storedRow.table_id))?.anonymous === true;
+    /* The hand's own stamp (written by the engine since 2026-12-02) decides
+       without the table; the table check covers hands written before it. */
+    const anonymousTable =
+      handRowIsStampedAnonymous(storedRow) ||
+      tableNames?.get(String(storedRow.table_id))?.anonymous === true;
     const row = anonymousTable ? anonymiseHandRow(storedRow) : storedRow;
     const profileMap: typeof resolvedProfiles = anonymousTable ? new Map() : resolvedProfiles;
     const jsonbPlayers: any[] = Array.isArray(row.players) ? row.players : [];

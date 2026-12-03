@@ -220,6 +220,7 @@ import {
 } from './LightningPoolVpipJudge.js';
 import type { HorseReviewInput } from '../services/HorseHandReview.js';
 import type { LiveHorseDecideOpts } from '../engine/horseDecision/protocol.js';
+import { anonymousHandRoster, anonymousSeatName } from '../engine/presentation/anonymousSeat.js';
 import {
   horseDecideOptsFromRuntimeSettings,
   lightningFastFoldTuningFrom,
@@ -1258,7 +1259,7 @@ export class LightningHandHost {
           const part = this.participants.get(p.user_id);
           if (anonymous)
             return {
-              username: `Player ${p.seat}`,
+              username: anonymousSeatName(p.seat),
               avatar_url: '',
               equipped_frame: '',
               equipped_aura: '',
@@ -3537,14 +3538,19 @@ export class LightningHandHost {
       })),
       winners_by_board: null,
       pots,
-      // Never a hole card here: the record keeps names and stacks only.
-      players: state.players.map((p) => ({
-        userId: p.user_id,
-        username: this.participants.get(p.user_id)?.username ?? '',
-        seat: p.seat,
-        stack: p.stack,
-        cards: [] as string[],
-      })),
+      // Never a hole card here: the record keeps names and stacks only. At an
+      // anonymous pool the stored name is the seat name the felt showed and
+      // the roster carries the hand's anonymous stamp (anonymousHandRoster).
+      players: anonymousHandRoster(
+        state.players.map((p) => ({
+          userId: p.user_id,
+          username: this.participants.get(p.user_id)?.username ?? '',
+          seat: p.seat,
+          stack: p.stack,
+          cards: [] as string[],
+        })),
+        rules.is_anonymous === true
+      ),
       actions: this.actions,
       hole_cards: Object.keys(holeCardsByUser).length > 0 ? holeCardsByUser : null,
       board: this.boards[0].length ? this.boards[0] : null,

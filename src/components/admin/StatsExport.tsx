@@ -29,7 +29,11 @@ import { clubGamesOrFilter } from '../../utils/unionScope';
 import { fetchAllRows } from '../../utils/fetchAllRows';
 import { playerDisplayName, PLAYER_NAME_COLUMNS } from '../../utils/playerDisplayName';
 import { downloadBlob } from '../../utils/downloadCsv';
-import { anonymiseHandRow, anonymousTableIdsFrom } from '../../lib/anonymousHand';
+import {
+  anonymiseHandRow,
+  anonymousTableIdsFrom,
+  handRowIsStampedAnonymous,
+} from '../../lib/anonymousHand';
 
 interface StatsExportProps {
   clubId?: string;
@@ -225,8 +229,9 @@ export function StatsExport({ clubId, isOpen, onClose }: StatsExportProps) {
       }
       anonymousTableIdsFrom(tables).forEach((id) => anonymous.add(id));
     }
-    if (anonymous.size === 0) return rows;
-    return rows.map((r) => (anonymous.has(String(r?.table_id)) ? anonymiseHandRow(r) : r));
+    return rows.map((r) =>
+      anonymous.has(String(r?.table_id)) || handRowIsStampedAnonymous(r) ? anonymiseHandRow(r) : r
+    );
   };
 
   const exportStats = async () => {

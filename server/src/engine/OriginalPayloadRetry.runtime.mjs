@@ -20,6 +20,7 @@ import {
   publicMemoryDomainFromRules,
 } from './HorsePublicMemoryDomain.ts';
 import { countLoggedHandMemoryDomain } from '../services/supabase/handMemoryDomainSignal.ts';
+import { anonymousHandRoster, anonymousSeatName } from './presentation/anonymousSeat.ts';
 import { drainFires, enableBrainTelemetry, noteFire } from './BrainTelemetry.ts';
 const readCurrent = (file) => fs.readFileSync(resolve(process.cwd(), 'src', file), 'utf8');
 const base = readCurrent('engine/ServerTableEngineBase.ts'),
@@ -179,6 +180,10 @@ function harness(sequence, { rootB = false, onSleep, onRpc, retainSequence } = {
     releaseHandFactsCapture: () => {},
     recordHorseHandReviews: async () => {},
     processHandPostCommitObligations: async () => ({ ok: true }),
+    // The extracted writer stores an anonymous table's roster with seat names
+    // (2026-12-02); the real helpers, so the VM writes what production writes.
+    anonymousHandRoster,
+    anonymousSeatName,
   };
   const code = `${retry}\n${hfunctions.join('\n')}\nclass Probe {static isCurrentEngineFor(){return false;} ${methods.join('\n')} ${post}};const ServerTableEngineBase=Probe;globalThis.Probe=Probe;`;
   vm.runInNewContext(

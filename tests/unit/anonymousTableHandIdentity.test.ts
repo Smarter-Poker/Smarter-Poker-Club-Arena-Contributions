@@ -22,13 +22,15 @@ import {
 const state = vi.hoisted(() => ({
   tables: { data: [], error: null } as { data: unknown; error: unknown },
   selects: {} as Record<string, string[]>,
+  /** The stored row the hand read returns; null means the fixture's unstamped row. */
+  hand: null as unknown,
 }));
 
 vi.mock('../../src/lib/supabase', async () => {
   const fixture = await import('../support/anonymousHandFixture');
   return {
     supabase: fixture.supabaseAnswering({
-      hand: fixture.storedHandRow,
+      hand: () => state.hand ?? fixture.storedHandRow(),
       tables: () => state.tables as TablesRead,
       selects: state.selects,
     }),
@@ -44,6 +46,7 @@ import {
   anonymiseHandRow,
   anonymousSeatName,
   anonymousTableIdsFrom,
+  handRowIsStampedAnonymous,
   isAnonymousSeatName,
 } from '../../src/lib/anonymousHand';
 import { adaptServiceHandToPanel, panelHandToShareable } from '../../src/lib/handHistoryAdapter';
@@ -55,6 +58,7 @@ const leaks = (value: unknown): string[] => {
 };
 
 beforeEach(() => {
+  state.hand = null;
   state.tables = { data: [tableRow(false)], error: null };
   for (const key of Object.keys(state.selects)) delete state.selects[key];
 });
@@ -218,12 +222,55 @@ describe('when the table cannot be read', () => {
   });
 
   it('a table row that no longer exists leaves the hand as it was stored', async () => {
-    /* The hand row does not record the flag (server-side remainder in the
-       changelog), so a deleted table cannot be asked. Pinned so the gap is a
-       decision somebody can see, not an accident. */
+    /* A hand written before the engine stamped anonymous hands (2026-12-02)
+       does not record the flag, so a deleted table cannot be asked. Pinned
+       so the gap is a decision somebody can see, not an accident; stamped
+       hands are covered below. */
     state.tables = { data: [], error: null };
     const hand = await handHistoryService.getHand(HAND_ID);
     expect(hand!.anonymous_table).toBe(false);
     expect(hand!.players[1].username).toBe('VillainAlias');
+  });
+});
+
+describe('a hand the engine stamped anonymous (written since 2026-12-02)', () => {
+  /* What the engine now stores at an anonymous table: seat names already in
+     players[] and every entry stamped. A real name is planted on one entry
+     to prove the reader scrubs on the stamp alone, not on the stored names. */
+  const stampedRow = () => {
+    const row = storedHandRow();
+    return {
+      ...row,
+      players: row.players.map((p, i) => ({
+        ...p,
+        username: i === 1 ? 'VillainStored' : anonymousSeatName(p.seat),
+        anonymous: true,
+      })),
+    };
+  };
+
+  it('reads the stamp off the stored roster', () => {
+    expect(handRowIsStampedAnonymous(stampedRow())).toBe(true);
+    expect(handRowIsStampedAnonymous(storedHandRow())).toBe(false);
+    expect(handRowIsStampedAnonymous({ players: null })).toBe(false);
+    expect(handRowIsStampedAnonymous(null)).toBe(false);
+  });
+
+  it.each([
+    ['the table says it is not anonymous (switched back)', () => [tableRow(false)]],
+    ['the table row no longer exists or RLS hides it', () => []],
+  ])('is anonymous even when %s', async (_name, tables) => {
+    state.hand = stampedRow();
+    state.tables = { data: tables(), error: null };
+    const hand = await handHistoryService.getHand(HAND_ID);
+    expect(hand!.anonymous_table).toBe(true);
+    expect(hand!.replay.anonymousTable).toBe(true);
+    expect(hand!.players.map((p) => [p.seat, p.username, p.avatar_url])).toEqual([
+      [1, 'Player 1', null],
+      [4, 'Player 4', null],
+      [6, 'Player 6', null],
+    ]);
+    expect(hand!.players.map((p) => p.user_id)).toEqual([HERO, VILLAIN, THIRD]);
+    expect(leaks(hand)).toEqual([]);
   });
 });

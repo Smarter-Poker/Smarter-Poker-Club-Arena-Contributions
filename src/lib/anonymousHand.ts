@@ -67,6 +67,25 @@ export function anonymiseHandRow<T>(row: T): T {
 }
 
 /**
+ * THE HAND SAYS SO ITSELF (2026-12-02). Since that date the engine writes an
+ * anonymous table's hand with the seat names already in `players[]` and stamps
+ * every entry `anonymous: true` (server/src/engine/presentation/anonymousSeat.ts).
+ * A reader honours the stamp without the `tables` row, so a table later
+ * deleted, hidden by RLS or switched back cannot un-anonymise its old hands.
+ * Hands written before the stamp have none; for those the table check stays.
+ */
+export function handRowIsStampedAnonymous(row: unknown): boolean {
+  if (!row || typeof row !== 'object') return false;
+  const players = (row as { players?: unknown }).players;
+  return (
+    Array.isArray(players) &&
+    players.some(
+      (p) => !!p && typeof p === 'object' && (p as { anonymous?: unknown }).anonymous === true
+    )
+  );
+}
+
+/**
  * Which of these tables are anonymous, from rows of `tables` that selected
  * `id, is_anonymous`. A table the read did not return is absent from the
  * set: the caller decides what "could not tell" means for it.

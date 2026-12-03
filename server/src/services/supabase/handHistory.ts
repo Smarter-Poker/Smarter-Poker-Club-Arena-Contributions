@@ -54,6 +54,7 @@ import {
   readAcceptedRosterReturn,
 } from '../horseAcceptedRoster/acceptance.js';
 import type { ReturnedRosterTransport } from '../horseAcceptedRoster/contract.js';
+import { anonymousHandRoster } from '../../engine/presentation/anonymousSeat.js';
 
 /**
  * A RETAINED HAND THE DOOR REFUSES FROM DURABLE STATE (2026-09-29).
@@ -760,6 +761,14 @@ export async function logHandHistory(params: {
     import('../../engine/handSeatGeneration.js').HandSeatGeneration
   >;
   players: { userId: string; username: string; seat: number; stack: number; cards: string[] }[];
+  /**
+   * AN ANONYMOUS TABLE'S HAND IS STORED ANONYMOUS (2026-12-02). `tables.is_anonymous`
+   * of the table that dealt the hand. When true every stored `players[].username` is
+   * the seat name the felt showed (`Player <seat>`, engine/presentation/anonymousSeat.ts)
+   * and each entry carries `anonymous: true`, the hand's own stamp. `userId` is kept.
+   * Absent or false leaves the row byte-identical to before.
+   */
+  anonymous?: boolean;
   actions: {
     seat: number;
     userId?: string;
@@ -989,7 +998,9 @@ export async function logHandHistory(params: {
             : {}),
         }))
       : null,
-    players: params.players,
+    // The stored roster is the RLS key (players @> [{userId}]): ids are never
+    // scrubbed, only the names, and only at an anonymous table.
+    players: anonymousHandRoster(params.players, params.anonymous === true),
     actions: acceptedActions,
     hole_cards: holeCardsPayload,
     board: boardPayload,

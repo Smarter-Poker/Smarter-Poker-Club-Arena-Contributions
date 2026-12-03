@@ -1375,6 +1375,42 @@ describe('logHandHistory - accepted-hand transaction', () => {
     await logHandHistory({ ...atomicParams(GLOBAL_HAND + 512), cadence: null });
     expect('cadence' in (rpcCalls[0].args.p_hand_row as Record<string, unknown>)).toBe(false);
   });
+
+  it('stores an anonymous table hand with seat names and the anonymous stamp, user ids unchanged', async () => {
+    // tables.is_anonymous: the felt showed `Player <seat>`; the stored roster
+    // says the same and carries the hand's own stamp. Horses are players: the
+    // roster is scrubbed uniformly, with no horse branch.
+    acceptAtomicHand();
+    await logHandHistory({
+      ...atomicParams(GLOBAL_HAND + 520),
+      anonymous: true,
+      roster: [
+        { userId: 'u1', isHorse: false },
+        { userId: 'u2', isHorse: true },
+      ],
+    });
+    expect(rpcCalls).toHaveLength(1);
+    const row = rpcCalls[0].args.p_hand_row as Record<string, unknown>;
+    expect(row.players).toEqual([
+      { userId: 'u1', username: 'Player 1', seat: 1, stack: 100, cards: [], anonymous: true },
+      { userId: 'u2', username: 'Player 2', seat: 2, stack: 100, cards: [], anonymous: true },
+    ]);
+    expect(JSON.stringify(row)).not.toMatch(/"username":"[AB]"/);
+    // Every id the platform keys on survives: winners, actions, the stack commit.
+    expect(row.winners).toEqual([{ userId: 'u1', amount: 38 }]);
+    expect((row.actions as Array<{ userId: string }>).map((a) => a.userId)).toEqual(['u1', 'u2']);
+  });
+
+  it('leaves an ordinary table hand byte-identical: real names, no stamp', async () => {
+    for (const anonymous of [undefined, false]) {
+      rpcCalls.length = 0;
+      acceptAtomicHand();
+      await logHandHistory({ ...atomicParams(GLOBAL_HAND + 521), anonymous });
+      const row = rpcCalls[0].args.p_hand_row as Record<string, unknown>;
+      expect(row.players).toEqual(params().players);
+      expect(JSON.stringify(row.players)).not.toContain('anonymous');
+    }
+  });
 });
 
 describe('logHandHistory - per-hand option receipts (ca_horse_hand_receipts)', () => {
@@ -2619,6 +2655,49 @@ describe('logHandHistory - a hand logged without its public memory domain is cou
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it('a tournament hand at an anonymous table is stored anonymous too, user ids unchanged', async () => {
+    const tournamentId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    rpcCalls.length = 0;
+    atomicRpcResults = [
+      {
+        data: {
+          success: true,
+          atomic_hand_commit: true,
+          history_id: historyId,
+          written: { u1: 118, u2: 80 },
+          tournament_id: tournamentId,
+          tournament_players_synced: true,
+          tournament_player_count: 2,
+          tournament_player_user_ids: ['u1', 'u2'],
+          tournament_player_chips: [
+            { user_id: 'u1', chips: 118 },
+            { user_id: 'u2', chips: 80 },
+          ],
+        },
+        error: null,
+      },
+    ];
+    const base = identityParams();
+    await logHandHistory({
+      ...base,
+      tournamentId,
+      publicMemoryDomain: null,
+      anonymous: true,
+      players: base.players.map((p, i) => ({ ...p, username: `Real${i}` })),
+    });
+    const commit = rpcCalls.find((c) => c.fn === 'fn_ca_commit_hand_settlement');
+    expect(commit).toBeDefined();
+    const row = commit!.args.p_hand_row as Record<string, unknown>;
+    const stored = row.players as Array<Record<string, unknown>>;
+    expect(stored.length).toBeGreaterThan(0);
+    for (const [i, p] of stored.entries()) {
+      expect(p.username).toBe(`Player ${base.players[i].seat}`);
+      expect(p.userId).toBe(base.players[i].userId);
+      expect(p.anonymous).toBe(true);
+    }
+    expect(JSON.stringify(row)).not.toContain('Real0');
   });
 
   it('a variant the exact-memory trigger never learns is exempt: unsupported_variant', async () => {

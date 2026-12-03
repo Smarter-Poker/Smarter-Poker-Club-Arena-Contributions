@@ -23,8 +23,13 @@ const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 
 describe('the seat name is the engine name', () => {
   it('matches what seatIdentity publishes at an anonymous table', () => {
+    /* One server helper names the seat on the felt and in the stored hand
+       (2026-12-02); the format below is that helper's, character for
+       character, and the live serializer calls it. */
+    const helper = read('server/src/engine/presentation/anonymousSeat.ts');
+    expect(helper).toContain("return Number.isFinite(n) && n > 0 ? `Player ${n}` : 'Player';");
     const engine = read('server/src/engine/ServerTableEngine.ts');
-    expect(engine).toContain('username: seat > 0 ? `Player ${seat}` : ');
+    expect(engine).toContain('username: anonymousSeatName(p.seat ?? p.seat_number),');
     expect(anonymousSeatName(3)).toBe('Player 3');
     expect(anonymousSeatName(0)).toBe('Player');
     expect(isAnonymousSeatName(anonymousSeatName(9))).toBe(true);
@@ -76,9 +81,10 @@ describe('the archive scrubs at its one door', () => {
       const at = mapper.indexOf(later);
       expect([later, at > scrub]).toEqual([later, true]);
     }
-    /* The untouched row is used for exactly two things: the id check and the
-       table lookup that decides. */
-    expect(mapper.match(/storedRow\b/g)).toHaveLength(5);
+    /* The untouched row is used for exactly three things: the id check, the
+       hand's own anonymous stamp and the table lookup that decide. */
+    expect(mapper.match(/storedRow\b/g)).toHaveLength(6);
+    expect(mapper).toContain('handRowIsStampedAnonymous(storedRow) ||');
   });
 
   it('every reader of a stored hand goes through that mapper', () => {
