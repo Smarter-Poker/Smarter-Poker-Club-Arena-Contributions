@@ -1,0 +1,3 @@
+# tests/a-horse-membership-is-a-flat-seventy-and-rakeback-pushes-once.law.test.ts
+
+Every horse player membership earns Dan's flat 70% rakeback because the club_members BEFORE INSERT trigger (fn_member_rakeback_explicit_guard) writes 0.7000 explicit and rakeback_rate 0.70 onto it, after the permission check, so no insert path can create a horse at another rate (22 Deep Stack Society horses were paid on the volume ladder for four weeks after the 2026-11-02 club split); and each weekly rakeback credit sends one push, weekly_payout_finalize's 'rakeback_received', because prepare_weekly_rakeback_credit_notices keeps the statement notice and its email but queues no push of its own.
