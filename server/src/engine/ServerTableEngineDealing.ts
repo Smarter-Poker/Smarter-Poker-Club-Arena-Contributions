@@ -5405,14 +5405,55 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
         events: [],
         engine: this.captureContinuationEngine(),
       };
-      await this.retainOriginalBatch(
-        original,
-        seats,
-        preparedBatch,
-        typeof preparedController?.capturePublicContinuationMetadata === 'function'
-          ? preparedController.capturePublicContinuationMetadata()
-          : undefined
-      );
+      try {
+        await this.retainOriginalBatch(
+          original,
+          seats,
+          preparedBatch,
+          typeof preparedController?.capturePublicContinuationMetadata === 'function'
+            ? preparedController.capturePublicContinuationMetadata()
+            : undefined
+        );
+      } catch (error) {
+        // A SEQUENCE-ZERO SAVE NOBODY ANSWERED FENCES THE TABLE NOW (2026-12-02).
+        //
+        // Incidents 153d749a / 816b36a9 / 84a55549 / 77e30480, 22:40 UTC: a
+        // 38 s lock on smarter_private.hand_submission_dispositions cost
+        // every table its fn_f06_retain_hand_continuation reply. Tables that
+        // lost a mid-hand batch were fenced by HandContinuationLane and
+        // rebuilt by a successor within two minutes. Six tables lost the
+        // sequence-zero save of a hand that had not started instead: that
+        // throw surfaced here as an ordinary deal error, and the engine kept
+        // running with a permit already `attempted`, a controller it may not
+        // start and a save it can neither prove nor cancel. A requested
+        // successor drain then parked those tables, where the no-seat
+        // watchdog (which would have fenced them a minute later) stands
+        // down, and the drain waited for a hand boundary they could never
+        // reach: 511, 35 and 26 players dealt nothing for twenty minutes
+        // until the dark-event sweep rebuilt the three managers.
+        //
+        // The save's outcome is unknown to this generation and only a
+        // successor generation can decide it, exactly as for a mid-hand
+        // batch. So it takes the same door, at the moment of the refusal.
+        const refusal = handContinuationWriteRefusal(error);
+        if (
+          refusal &&
+          this.handController === preparedController &&
+          this.running &&
+          this.isCurrentEngine()
+        ) {
+          attempt.cause = 'prepared_original_retention_unproven';
+          reportError(error, `ServerTableEngine.${this.tableId}.hand_continuation_unproven`);
+          this.killForRestart(
+            'hand_continuation_unproven',
+            true,
+            undefined,
+            `hand_continuation_unproven:${refusal}`
+          );
+          return;
+        }
+        throw error;
+      }
       if (
         this.handController !== preparedController ||
         !this.running ||

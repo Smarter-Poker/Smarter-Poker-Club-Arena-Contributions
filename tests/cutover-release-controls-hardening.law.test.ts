@@ -205,6 +205,8 @@ source ${JSON.stringify(STANDBY_PATH)}
 STATE_DIR=${JSON.stringify(stateDir)}
 CERT_DIR=${JSON.stringify(certDir)}
 LOG_DIR=${JSON.stringify(logDir)}
+# GNU date is date on the Backup host and gdate on the Ops Mac (BSD date has no -d).
+if ! date -u -d '-1 day' +%s >/dev/null 2>&1 && command -v gdate >/dev/null 2>&1; then date() { gdate "$@"; }; fi
 docker() {
   echo "$*" >> ${JSON.stringify(calls)}
   case "$1 $2" in

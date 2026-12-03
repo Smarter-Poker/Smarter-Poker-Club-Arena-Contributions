@@ -78,6 +78,51 @@ export function unretainedOriginalStopNeedsSuccessorGeneration(input: {
   return permit.binding.lease_generation === managerLeaseGeneration;
 }
 
+/**
+ * A SUCCESSOR DRAIN HELD ONLY BY PARKED TABLES CAN NEVER FINISH (2026-12-02).
+ *
+ * The drain waits for every running table to reach a hand boundary, which is
+ * right while a table has cards in front of its players. A table that is
+ * parked by design with no decision clock running has nobody to wait for: if
+ * it is still not at a boundary it is holding something this generation
+ * cannot resolve, and the drain would wait on it for ever. On 2026-12-02
+ * three events (572 players) sat exactly there for twenty minutes.
+ *
+ * Returns the tables holding the drain, only once the drain is older than
+ * `overdueMs` AND every one of them is parked that way. One table still
+ * playing a hand returns null: a long hand is never a wedge.
+ */
+export const SUCCESSOR_DRAIN_OVERDUE_MS = 3 * 60_000;
+
+export interface SuccessorDrainTableView {
+  isRunning(): boolean;
+  isBetweenHands(): boolean;
+  isPreparedOriginalParkedForSuccessor?(): boolean;
+  isPausedByDesign?(): boolean;
+  hasLiveDecisionClock?(): boolean;
+}
+
+export function successorDrainHeldOnlyByParkedTables(input: {
+  requestedAtMs: number;
+  handoffIssued: boolean;
+  nowMs: number;
+  tables: Iterable<readonly [string, SuccessorDrainTableView]>;
+  overdueMs?: number;
+}): string[] | null {
+  if (input.handoffIssued || !(input.requestedAtMs > 0)) return null;
+  if (input.nowMs - input.requestedAtMs < (input.overdueMs ?? SUCCESSOR_DRAIN_OVERDUE_MS))
+    return null;
+  const holding: string[] = [];
+  for (const [tableId, table] of input.tables) {
+    if (!table.isRunning()) continue;
+    if (table.isBetweenHands() || table.isPreparedOriginalParkedForSuccessor?.() === true) continue;
+    if (table.isPausedByDesign?.() !== true || table.hasLiveDecisionClock?.() !== false)
+      return null;
+    holding.push(tableId);
+  }
+  return holding.length > 0 ? holding : null;
+}
+
 export interface HandBoundaryView {
   isRunning(): boolean;
   isBetweenHands(): boolean;

@@ -212,6 +212,7 @@ import {
 } from './abandonedGenerationDoor.js';
 import { levelResumeRemainingMs } from './levelClockOutage.js';
 import {
+  successorDrainHeldOnlyByParkedTables,
   unprovedHandNeedsSuccessorGeneration,
   unretainedOriginalStopNeedsSuccessorGeneration,
 } from './unprovedHandSuccessor.js';
@@ -2815,11 +2816,35 @@ export abstract class TournamentManagerBase {
   // and resumes each dealer before the rest of the field can finish draining.
   protected successorDrainRequested = false;
   private successorHandoffIssued = false;
+  private successorDrainRequestedAtMs = 0;
+
+  /**
+   * The tables holding a requested successor drain that can never finish:
+   * see successorDrainHeldOnlyByParkedTables. GameServer asks on its stuck
+   * table sweep and rebuilds the manager from durable state, the same door
+   * the dark-event sweep uses, minutes instead of a quarter of an hour later.
+   */
+  getSuccessorDrainHeldAtAPark(
+    now = Date.now()
+  ): { msRequested: number; tableIds: string[] } | null {
+    if (!this.successorDrainRequested || this.successorHandoffIssued || !this.isRunning())
+      return null;
+    // A park edge that raced the last request is honoured before any verdict.
+    if (this.completeSuccessorDrain()) return null;
+    const tableIds = successorDrainHeldOnlyByParkedTables({
+      requestedAtMs: this.successorDrainRequestedAtMs,
+      handoffIssued: this.successorHandoffIssued,
+      nowMs: now,
+      tables: this.tableEngines,
+    });
+    return tableIds ? { msRequested: now - this.successorDrainRequestedAtMs, tableIds } : null;
+  }
 
   private requestSuccessorDrain(): boolean {
     if (!this.isRunning()) return false;
     const alreadyRequested = this.successorDrainRequested;
     this.successorDrainRequested = true;
+    if (!alreadyRequested) this.successorDrainRequestedAtMs = Date.now();
     for (const table of this.tableEngines.values()) {
       if (table.isRunning())
         table.pauseAfterHand(undefined, { beforeNextHand: true, untilResumed: true });

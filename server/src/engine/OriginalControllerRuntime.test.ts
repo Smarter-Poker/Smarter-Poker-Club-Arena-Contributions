@@ -518,6 +518,56 @@ it('keeps the retained prepared original when maintenance arrives during its fir
   expect(emitted.filter((event) => event.type === 'HAND_COMPLETE')).toHaveLength(1);
 });
 
+it('fences the table at once when the sequence-zero save of a prepared hand is never answered', async () => {
+  // 2026-12-02 22:40 UTC: six tables lost this reply behind a 38 s table lock,
+  // kept running with a save they could neither prove nor cancel, and held
+  // three events' successor drains for twenty minutes.
+  const { e, emitted, roster } = fixture();
+  const controller: HandController = e.handController;
+  await originalPermit(e);
+  const calls: number[] = [];
+  e.retainOriginalBatch = async (original: any, seats: any, batch: any) => {
+    calls.push(batch.sequence);
+    await retainHandContinuation(
+      original,
+      binding.lease_generation,
+      seats,
+      batch,
+      () => true,
+      async () => ({ data: null, error: { message: 'AbortError: signal timed out' } }),
+      async () => {}
+    );
+  };
+  const attempt = { started: false, cause: null as string | null };
+  await e.runOriginalController(roster, controller, 42, Date.now(), attempt);
+  expect(calls).toEqual([0]);
+  expect(e.killForRestart).toHaveBeenCalledTimes(1);
+  expect(e.killForRestart).toHaveBeenCalledWith(
+    'hand_continuation_unproven',
+    true,
+    undefined,
+    'hand_continuation_unproven:transport_error sqlstate=unknown'
+  );
+  expect(attempt).toEqual({ started: false, cause: 'prepared_original_retention_unproven' });
+  expect(emitted).toEqual([]);
+  expect(JSON.parse(controller.serializeRecoveryState()).handStarted).toBe(false);
+});
+
+it('leaves an unclassified sequence-zero failure to the dealing loop, as before', async () => {
+  const { e, roster } = fixture();
+  await originalPermit(e);
+  e.retainOriginalBatch = async () => {
+    throw Error('Hand Continuation Lease Is Unproven');
+  };
+  await expect(
+    e.runOriginalController(roster, e.handController, 42, Date.now(), {
+      started: false,
+      cause: null,
+    })
+  ).rejects.toThrow('Hand Continuation Lease Is Unproven');
+  expect(e.killForRestart).not.toHaveBeenCalled();
+});
+
 it.each([false, true])(
   'refuses a prepared original met by a polled owner: fences a claimed one, hands a saved one to its release (claimed: %s)',
   async (claimed) => {

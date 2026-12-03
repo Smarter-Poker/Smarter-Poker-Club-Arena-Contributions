@@ -11158,6 +11158,46 @@ export class GameServer {
         );
       }
     }
+    // A SUCCESSOR DRAIN HELD ONLY BY PARKED TABLES IS REBUILT (2026-12-02).
+    // Every table still holding the drain is parked with no decision clock,
+    // so no hand boundary is coming: the manager is retired through the
+    // dark-event door and RUNNING resume rebuilds it from durable state. See
+    // tournament/unprovedHandSuccessor.ts.
+    if (!isMaintenanceFrozen()) {
+      const heldDrains: Array<[string, TournamentManager, string[], number]> = [];
+      for (const [tournamentId, manager] of this.tournamentEngines) {
+        const held = manager.getSuccessorDrainHeldAtAPark?.(now);
+        if (!held) continue;
+        if (this.tournamentManagerQuarantine?.heldBy(tournamentId) === manager) continue;
+        heldDrains.push([tournamentId, manager, held.tableIds, held.msRequested]);
+      }
+      for (const [tournamentId, manager, tableIds, msRequested] of heldDrains) {
+        if (
+          !this.mayRebuildTournamentForStall(
+            tournamentId,
+            this.tournamentStallSignature(manager),
+            'GameServer.successor_drain_held_at_a_park_rebuild',
+            now,
+            manager.lastHandCompletedAtMs?.() ?? 0
+          )
+        )
+          continue;
+        reportError(
+          new Error(
+            `Tournament ${tournamentId} asked for a successor ${Math.round(msRequested / 1000)}s ago ` +
+              `and ${tableIds.length} parked table(s) with no hand in play still hold the drain - ` +
+              `retiring its manager so RUNNING resume rebuilds it`
+          ),
+          'GameServer.successor_drain_held_at_a_park_rebuilt',
+          { tournamentId, tableIds: tableIds.slice(0, 20) }
+        );
+        this.retireTournamentManagerInDiscovery(
+          tournamentId,
+          manager,
+          'GameServer.successor_drain_held_at_a_park_rebuild'
+        );
+      }
+    }
     // A stalled elimination sweep is handed on directly, before any table
     // has to die of it (Coffee Break Freeroll f5a98d7e, 2026-10-22).
     const sweepLastAt$ = (this.stalledSweepLastHandoffAt ??= new Map());
