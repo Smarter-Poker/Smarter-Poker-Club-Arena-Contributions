@@ -629,7 +629,15 @@
    tap is the way into the note. */
 .seat__note-marker {
   position: absolute;
-  bottom: 1px;
+  /* THE NAME PLATE NEVER COVERS THE POST-IT (2026-12-02). The plate
+     (`.seat__info`, z 3) paints over the bottom `--sp-wrap-overlap` of this
+     wrap (z 2), and the marker used to sit 1px off the wrap's floor, inside
+     that strip: the plate cut its lower edge on every seat and swallowed it
+     whole on the six-max top chair of a phone, where the overlap is a quarter
+     of the avatar. It stands on the same token the plate overlaps by, so its
+     floor is the plate's top edge at every seat, breakpoint and table size.
+     tests/e2e/css/the-post-it-is-never-under-the-plate.spec.ts measures it. */
+  bottom: calc(var(--sp-wrap-overlap, 6px) + 1px);
   left: -2px;
   width: 16px;
   height: 16px;

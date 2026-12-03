@@ -45,6 +45,20 @@ describe('the post-it marks a noted opponent', () => {
     expect(seat).toContain('#d6ad52');
   });
 
+  it('the marker stands on the overlap the name plate takes, so the plate never covers it', () => {
+    /* 2026-12-02: at `bottom: 1px` the marker sat inside the strip of the
+       avatar wrap that `.seat__info` (z 3) paints over, and on the six-max
+       top chair of a phone the plate hid it completely. Its floor is the
+       plate's top edge: the same token, never a literal. */
+    const block = seatCss.slice(
+      seatCss.indexOf('.seat__note-marker {'),
+      seatCss.indexOf('.seat__note-marker svg {')
+    );
+    expect(block).toContain('bottom: calc(var(--sp-wrap-overlap, 6px) + 1px);');
+    expect(block).not.toMatch(/bottom:\s*-?\d+(\.\d+)?px;/);
+    expect(block).toMatch(/z-index: 4;/);
+  });
+
   it("TablePage feeds the marker from the signed-in user's own notes and excludes the hero", () => {
     expect(table).toContain(
       "import { usePlayerNoteMarkers } from '../hooks/usePlayerNoteMarkers';"

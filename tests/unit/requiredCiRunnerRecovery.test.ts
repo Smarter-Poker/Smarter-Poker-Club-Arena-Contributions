@@ -1602,7 +1602,7 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       'post-deploy-check': '86936192ff526aab46d57a6e263e27475c3e60da754b0f04f4948ec40b8b4fcd',
       // 2026-11-28: css-beats-e2e names the table surface ink guard
       // (tests/e2e/css/table-surfaces-wear-smarterdesign.spec.ts).
-      'css-beats-e2e': 'cecf5c1a93c45df1bf77b66bc225010510ed4cea8a83f39d0c47091cde6f108a',
+      'css-beats-e2e': '22d43e5671bc9d1daeabaf28a2855f221e5a07cb8c0347f6eac602b27a6130d7',
       'diamond-playfield-e2e': '64bf4d44870ecc46a7cd8de9b62346fd28f0cbebe928c835a404a6e45823a393',
       'css-beats-gate': '79747df21d67d09db6eaee0451c2e2cb8befbfdac82fc45c497760bb4d8521f2',
       // 2026-11-19 (browser cache): build, live-e2e, css-beats-e2e and
