@@ -1937,6 +1937,10 @@ export abstract class ServerTableEngineSettlement extends ServerTableEngineDeali
         'topup'
       );
       if (!this.lifecycleCanMutate()) return;
+      if (funding.status === 'pending') {
+        this.requestPendingAddOnSweep();
+        continue;
+      }
       if (funding.status !== 'funded') continue; // declined or unknown: no chips moved here
       horse.stack = funding.stack;
       this.hub?.emitEvent(this.tableId, {

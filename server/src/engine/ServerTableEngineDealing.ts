@@ -7013,10 +7013,11 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
       // An unreadable response may follow a committed transfer. Preserve the seat.
       if (funding.status === 'unknown') return;
       // A rebuy already pending on the ledger delivers through the sweep; the
-      // seat is kept (2026-11-30, one rebuy per bust).
+      // seat is kept (2026-11-30, one rebuy per bust). Keep the 30s throttle
+      // intact while awaiting the sweep so dead-table recovery never hammers
+      // fn_horse_fund_from_treasury in a tight loop.
       if (funding.status === 'pending') {
         this.requestPendingAddOnSweep();
-        this.bustRecoveryLastAttempt.delete(horse.user_id);
         continue;
       }
       if (funding.status === 'funded') {

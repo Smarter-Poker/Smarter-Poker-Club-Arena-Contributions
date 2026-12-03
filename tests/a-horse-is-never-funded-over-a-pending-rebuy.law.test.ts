@@ -49,15 +49,24 @@ describe('a horse is never funded over a pending rebuy', () => {
     expect(code(sql)).not.toMatch(/is_horse/);
   });
 
-  it('the engine keeps the seat on a pending answer', () => {
+  it('the engine keeps the seat and requests the sweep at EVERY autoRebuyHorse call site, without dropping the dead-table throttle', () => {
     expect(wallets).toContain("data.error === 'rebuy_already_pending'");
     expect(wallets).toContain("return { status: 'pending' };");
-    for (const src of [settlement, dealing]) {
-      const at = src.indexOf("if (funding.status === 'pending') {");
-      expect(at).toBeGreaterThan(0);
-      const block = src.slice(at, src.indexOf('}', at));
-      expect(block).toContain('this.requestPendingAddOnSweep();');
-      expect(block).not.toContain('releaseBustedSeat');
+    for (const [label, src] of [
+      ['ServerTableEngineSettlement.ts', settlement],
+      ['ServerTableEngineDealing.ts', dealing],
+    ] as const) {
+      const calls = [...src.matchAll(/await autoRebuyHorse\(/g)];
+      expect(calls.length, `${label} must call autoRebuyHorse`).toBeGreaterThan(0);
+      for (const call of calls) {
+        const after = src.slice(call.index!, call.index! + 900);
+        const at = after.indexOf("if (funding.status === 'pending') {");
+        expect(at, `${label} call at offset ${call.index} must handle funding.status === 'pending'`).toBeGreaterThan(0);
+        const block = after.slice(at, after.indexOf('}', at));
+        expect(block).toContain('this.requestPendingAddOnSweep();');
+        expect(block).not.toContain('releaseBustedSeat');
+        expect(block).not.toContain('bustRecoveryLastAttempt.delete');
+      }
     }
   });
 });

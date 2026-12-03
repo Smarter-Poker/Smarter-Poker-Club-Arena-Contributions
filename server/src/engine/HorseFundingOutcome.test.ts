@@ -46,4 +46,16 @@ describe('idle rebuy consumes the funding verdict without destroying an uncertai
     expect(e.horseRebuys.get(user)).toBe(1);
     expect(mocks.leave).not.toHaveBeenCalled();
   });
+  it('keeps the seat, requests the pending add-on sweep, and preserves the 30s throttle on a pending verdict', async () => {
+    const e = engine();
+    const sweep = vi.spyOn(e, 'requestPendingAddOnSweep').mockImplementation(() => {});
+    mocks.funding.mockResolvedValue({ status: 'pending' });
+    await e.recoverBustedSeatedHorses();
+    await e.recoverBustedSeatedHorses();
+    expect(sweep).toHaveBeenCalledTimes(1);
+    expect(mocks.funding).toHaveBeenCalledTimes(1);
+    expect(mocks.leave).not.toHaveBeenCalled();
+    expect(e.seatedPlayers[0].stack).toBe(0);
+    expect(e.bustRecoveryLastAttempt.has(user)).toBe(true);
+  });
 });

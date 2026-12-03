@@ -29,6 +29,7 @@ function engine() {
     lifecycleCanMutate: () => true,
     getMaxBuyIn: () => 200,
     clusterLightningEnabled: false,
+    requestPendingAddOnSweep: vi.fn(),
     hub: { emitEvent: vi.fn() },
   };
 }
@@ -181,4 +182,19 @@ describe('maximum 1/2 purchases use the existing hand boundary', () => {
       expect(e.hub.emitEvent).toHaveBeenCalledTimes(1);
     }
   );
+  it('requests the pending add-on sweep and emits no fake credit when a top-up sees a pending rebuy/add-on', async () => {
+    const e = engine();
+    const p = players();
+    calls.batch.mockResolvedValue(
+      new Map([
+        ['horse-0', { ...context }],
+        ['horse-1', { ...context }],
+      ])
+    );
+    calls.fund.mockClear().mockResolvedValue({ status: 'pending' });
+    await run(e, p);
+    expect(e.requestPendingAddOnSweep).toHaveBeenCalledTimes(2);
+    expect(e.hub.emitEvent).not.toHaveBeenCalled();
+    expect(p.map((horse) => horse.stack)).toEqual([100, 100]);
+  });
 });
