@@ -1929,7 +1929,14 @@ jobs:
               scp -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST:/var/lib/club-arena-standby/schema-evidence.json" schema-evidence.json 2>/dev/null || true
             fi
             echo "rc=$rc" >> "$GITHUB_OUTPUT"
-            tail -1 certificate.out > certificate.json || true
+            # THE CERTIFICATE IS READ BY ITS SCHEMA, NOT BY ITS POSITION (2026-12-02).
+            # certificate.out is the whole session (2>&1). A log line written after
+            # the certificate (#12552's cache prune) made `tail -1` hand a log line
+            # to the reader, and two passing builds were refused. The last line
+            # carrying the certificate schema is the certificate; a session with
+            # none keeps the old last-line reading, which fails closed as before.
+            { grep -a '^{"schema": "club-arena-standby-certificate/v1"' certificate.out || true; } | tail -1 > certificate.json || true
+            [ -s certificate.json ] || tail -1 certificate.out > certificate.json || true
             if [ "$rc" = 0 ] && [ "${POST_SEAL:-}" = 1 ]; then
               echo "post-seal next candidate $SHA rehearsed its rollback against $(python3 -B scripts/release/backup-step-helpers.py cert-field certificate.json rehearsedServingSha none 2>/dev/null || echo unreadable) (sealed: ${SEALED_SHA:-unknown})"
             fi

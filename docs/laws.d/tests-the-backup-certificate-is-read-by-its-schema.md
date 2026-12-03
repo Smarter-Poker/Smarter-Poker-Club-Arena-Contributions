@@ -1,0 +1,3 @@
+# tests/the-backup-certificate-is-read-by-its-schema.law.test.ts
+
+The certify step of `backup-engine.yml` takes the Backup certificate as the last line of the captured host session that carries `"schema": "club-arena-standby-certificate/v1"`, not the last line (a session with none keeps the last-line reading and fails closed), and `cmd_certify` in `server/standby/standby-engine.sh` writes nothing after it prints the certificate. The failure of 2026-12-02: a cache prune logged after the certificate (#12552) made two passing builds read as `Backup Engine refused: see run`, and the 16:00 and 19:00 Chicago cycles kept serving.
