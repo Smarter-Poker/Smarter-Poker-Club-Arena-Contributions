@@ -1,0 +1,3 @@
+# tests/monday-close-blockers-are-found-days-early.law.test.ts
+
+The Monday union close no longer meets its blockers for the first time at 4 AM Monday: smarter_private.weekly_close_blocker_watch runs at 10 PM Chicago every night and reads the week in progress with the close's own predicates (hands the P&L will refuse, outcomes and flows with no game scope, receipts with no transaction, the Monday payout plan, the cash settler and blocked cash sources), and on Sunday night it also proves every club statement exactly as the cascade will; it writes nothing but one weekly-payout alert per week, check and scope, which it resolves when the blocker is gone, so the square-ups go out on Monday instead of a day or two late.
