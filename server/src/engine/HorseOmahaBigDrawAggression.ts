@@ -83,6 +83,8 @@ import type { HorseGameStateV2 } from './HorseLogic.js';
 import { RANKS, RANK_VALUES, SUITS } from './PokerEngine.js';
 import { omahaRankMask, omahaStraightOutRanks } from './HorseOmahaCardImpact.js';
 import {
+  createOmahaHiBoardScorer,
+  type OmahaHiBoardScorer,
   omahaCardId,
   omahaNutStatus,
   omahaRunTriples,
@@ -458,13 +460,18 @@ export function omahaBigDrawStraightOutCards(opp: readonly Card[], board: readon
 export function omahaBigDrawContinues(
   opp: readonly Card[],
   board: readonly Card[],
-  straightOutsToContinue = 0
+  straightOutsToContinue = 0,
+  onBoard?: OmahaBigDrawBoard
 ): 0 | 1 | 2 {
-  const cat = catOf([...opp], [...board]);
+  // onBoard (lead-13 lane cost 2026-12-02): the board's scorer and draw suits computed once by a sampler; the same
+  // category (scoreOmahaHiPartial, bit-identical) and the same suits as computed here without it
+  const cat = onBoard
+    ? Math.floor(onBoard.scorer.score(opp as Card[]) / 0x100000)
+    : catOf([...opp], [...board]);
   if (cat >= 4) return 2;
   let fd = false;
   let nfd = false;
-  for (const { suit, top } of drawSuits(board)) {
+  for (const { suit, top } of onBoard ? onBoard.suits : drawSuits(board)) {
     const mine = opp.filter((c) => c.suit === suit);
     if (mine.length < 2) continue;
     fd = true;
@@ -483,6 +490,19 @@ export function omahaBigDrawContinues(
   )
     return 1;
   return 0;
+}
+
+/** A board read once for many omahaBigDrawContinues calls (omahaBigDrawBoardOf). */
+export interface OmahaBigDrawBoard {
+  scorer: OmahaHiBoardScorer;
+  suits: Array<{ suit: string; top: number }>;
+}
+
+/** The board's scorer and draw suits, for omahaBigDrawContinues over many holdings on one board. */
+export function omahaBigDrawBoardOf(board: readonly Card[]): OmahaBigDrawBoard {
+  const scorer = createOmahaHiBoardScorer();
+  scorer.setBoard([...board]);
+  return { scorer, suits: drawSuits(board) };
 }
 
 export interface OmahaBigDrawEquities {
@@ -556,6 +576,7 @@ export function omahaBigDrawEquities(
   const runIds = new Int32Array(5);
   for (let i = 0; i < board.length; i++) runIds[i] = omahaCardId(board[i]!);
   const heroByRun = new Float64Array(need <= 2 ? 4096 : 0).fill(-1);
+  const onBoard = omahaBigDrawBoardOf(board);
   const shuffle = (n: number, start: number): void => {
     for (let i = start; i < start + n; i++) {
       const j = i + Math.floor(rnd() * (len - i));
@@ -569,7 +590,7 @@ export function omahaBigDrawEquities(
     shuffle(size, 0);
     const opp: Card[] = [];
     for (let i = 0; i < size; i++) opp.push(cardOfId[work[i]!]!);
-    const level = omahaBigDrawContinues(opp, board, continueStraightOuts);
+    const level = omahaBigDrawContinues(opp, board, continueStraightOuts, onBoard);
     // the run-out shuffles below touch only positions size.., so his cards are read here once
     const oppBin = counts?.binOf ? counts.binOf(work, 0, size) : -1;
     let share = 0;

@@ -1412,6 +1412,105 @@ function scoreOmahaHiCachedBoard(hole: Card[], board: Card[]): number {
   return best;
 }
 
+/**
+ * OMAHA HIGH ON ONE FIVE-CARD BOARD, MANY HOLDINGS (2026-12-02, PLO-OWNER lead-13 lane cost). The board-triple
+ * prime/suit precomputation of scoreOmahaHiCachedBoard for a board of three to five cards (the board triples of
+ * scoreOmahaHiPartial), held by the scorer itself (not the shared module cache), so a sampler scores the hero and every drawn holding on a runout with one precomputation, no allocation per runout, and
+ * no other caller able to disturb it between calls. `setBoard` takes a board of three to five cards; `score` scores a holding;
+ * `scorePairs` scores a holding from its precomputed pair keys (omahaHiPairKeys), reading the hole cards only on a
+ * table miss. Bit-identical to scoreOmahaHiPartial (and scoreOmahaHi on five cards): same pairs, same triples, the
+ * exact five-card score tables with scoreFiveCards as their fallback); a holding of more than six cards falls back to
+ * scoreOmahaHi. Law: anOmahaHiFiveBoardScorerIsBitIdentical.law.test.ts (its users: omahaBigDrawContinues).
+ */
+export interface OmahaHiBoardScorer {
+  setBoard(board: Card[]): void;
+  score(hole: Card[]): number;
+  scorePairs(primes: Int32Array, suits: Int8Array, at: number, hole: Card[]): number;
+}
+
+/** A holding's pair keys for OmahaHiBoardScorer.scorePairs: C(n,2) prime products and pair suits (-1 offsuit). */
+export function omahaHiPairKeys(
+  hole: Card[],
+  primes: Int32Array,
+  suits: Int8Array,
+  at: number
+): number {
+  const pairs = PAIR_COMBOS[hole.length] || PAIR_COMBOS[4];
+  for (let p = 0; p < pairs.length; p++) {
+    const a = hole[pairs[p][0]];
+    const b = hole[pairs[p][1]];
+    primes[at + p] =
+      RANK_PRIME_BY_VALUE[RANK_VALUES[a.rank]] * RANK_PRIME_BY_VALUE[RANK_VALUES[b.rank]];
+    suits[at + p] = SUIT_INDEX[a.suit] === SUIT_INDEX[b.suit] ? SUIT_INDEX[a.suit] : -1;
+  }
+  return pairs.length;
+}
+
+export function createOmahaHiBoardScorer(): OmahaHiBoardScorer {
+  const tp = new Int32Array(10);
+  const ts = new Int8Array(10);
+  const hp6 = new Int32Array(15);
+  const hs6 = new Int8Array(15);
+  let board: Card[] = [];
+  let triples: number[][] | null = null;
+  let nt = 0;
+  const scratch: Card[] = [];
+  const pairsOf = (hole: Card[]): number[][] => PAIR_COMBOS[hole.length] || PAIR_COMBOS[4];
+  const scorePairs = (primes: Int32Array, suits: Int8Array, at: number, hole: Card[]): number => {
+    const pairs = pairsOf(hole);
+    let best = 0;
+    for (let p = 0; p < pairs.length; p++) {
+      const hp = primes[at + p];
+      const hs = suits[at + p];
+      for (let t = 0; t < nt; t++) {
+        const key = hp * tp[t];
+        const sc = hs >= 0 && hs === ts[t] ? fiveCardFlushNormal.get(key) : fiveCardNormal.get(key);
+        if (sc !== undefined) {
+          if (sc > best) best = sc;
+        } else {
+          const tr = triples![t];
+          scratch[0] = hole[pairs[p][0]];
+          scratch[1] = hole[pairs[p][1]];
+          scratch[2] = board[tr[0]];
+          scratch[3] = board[tr[1]];
+          scratch[4] = board[tr[2]];
+          const fb = scoreFiveCards(scratch);
+          if (fb > best) best = fb;
+        }
+      }
+    }
+    return best;
+  };
+  return {
+    setBoard(b: Card[]): void {
+      board = b;
+      triples = TRIPLES_BY_LEN[b.length] ?? null;
+      nt = triples ? triples.length : 0;
+      for (let t = 0; t < nt; t++) {
+        const tr = triples![t];
+        const x = b[tr[0]];
+        const y = b[tr[1]];
+        const z = b[tr[2]];
+        tp[t] =
+          RANK_PRIME_BY_VALUE[RANK_VALUES[x.rank]] *
+          RANK_PRIME_BY_VALUE[RANK_VALUES[y.rank]] *
+          RANK_PRIME_BY_VALUE[RANK_VALUES[z.rank]];
+        const sx = SUIT_INDEX[x.suit];
+        ts[t] = sx === SUIT_INDEX[y.suit] && sx === SUIT_INDEX[z.suit] ? sx : -1;
+      }
+    },
+    score(hole: Card[]): number {
+      if (hole.length > 6 || !triples) return scoreOmahaHiPartial(hole, board);
+      omahaHiPairKeys(hole, hp6, hs6, 0);
+      return scorePairs(hp6, hs6, 0, hole);
+    },
+    scorePairs(primes: Int32Array, suits: Int8Array, at: number, hole: Card[]): number {
+      if (hole.length > 6 || !triples) return scoreOmahaHiPartial(hole, board);
+      return scorePairs(primes, suits, at, hole);
+    },
+  };
+}
+
 export function scoreOmahaHi(hole: Card[], board: Card[]): number {
   const pairs = PAIR_COMBOS[hole.length] || PAIR_COMBOS[4];
   let best = 0;

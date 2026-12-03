@@ -19,6 +19,11 @@
  * the first source mutation, 12 MB allocated at each barrel-plan yield, read 1.36 on the mean). Measured on the Mac 2026-12-02 (cold, 11,282 nodes): barrel plan alloc 0.96-1.00,
  * E 1.07-1.13. MUTATION-CHECKED below: a slow path on 1% of nodes and an allocating loop each break it.
  * A new staged Omaha option is covered by being staged; nothing to register.
+ *
+ * HOLD'EM (2026-12-02, lead-13): every hold'em staged option (holdemStage entries, cash, Lightning and tournament,
+ * every street they are staged on) under the same bars on HorseHoldemTailCost.states.ndjson.gz: every Horse decision
+ * in the hands of the repository's hold'em fixtures (297 decisions, preflop to river, 20 of them tournament; public
+ * state and the Horse's own cards only).
  */
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
@@ -39,15 +44,24 @@ const BARS: TailBars = { tail: 2, max: 3, alloc: 1.5, allocTail: 2 };
  * off this list. The list may only shrink (a new name here is refused below).
  */
 const KNOWN_SLOW_TAIL: Readonly<Record<string, { tail: number; max: number }>> = Object.freeze({
-  omahaCbetRaiseIsPriced: { tail: 7.75, max: 7.34 },
-  omahaBigDrawBetIsPricedOnHisResponse: { tail: 3.78, max: 3.71 },
+  // 2026-12-02 follow-up: 3.78 -> 2.57 (paired five-round median in the law; 1.62 measured alone). The board is now
+  // read once per sample; what remains is its 700-sample x 3-runout equity (about 5 ms on the nodes it prices).
+  omahaBigDrawBetIsPricedOnHisResponse: { tail: 2.57, max: 2.68 },
+  // its flop call tree's measured-range sample (already on the integer fast score): 1.69-2.27 paired median, 2.47 with
+  // the first version's per-node minimum. Not fixed; fix before a switch row.
   omahaFlopRealizationIsPriced: { tail: 2.47, max: 2.56 },
-  omahaMultiwayValueBetIsPriced: { tail: 2.33, max: 2.87 },
   // LIVE ON (lead-13 ruling 2026-12-02): 2.10 on a hosted shard with the per-node minimum; paired five-round median
-  // 1.37 on the Mac (max 1.58). Kept here with its measured tail until its switch row is off (RETIRE: 0 acted
-  // receipts in 14 days), then dropped.
+  // 1.33-1.37 on the Mac (max 1.44-1.58). Kept here with its measured tail until its switch row is off (RETIRE: 0
+  // acted receipts in 14 days), then dropped.
   omahaMathCorePlo5Flop: { tail: 1.37, max: 1.58 },
+  // FOUND when the law was extended to hold'em (2026-12-03, both default OFF, no switch row): the paired median reads
+  // 1.82-2.24 (on 5.8 ms where off is 1.7 ms) and 1.46-2.43; their own pricing is the tail. Fix before a switch row.
+  holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced: { tail: 2.24, max: 1.98 },
+  holdemMultiwayOpeningBluffIsPriced: { tail: 2.43, max: 2.6 },
 });
+// Taken off (2026-12-02): omahaCbetRaiseIsPriced 7.75 -> 1.31 (its flop EV sample on the fast score, counts
+// byte-identical); omahaMultiwayValueBetIsPriced 1.28-1.51 under the paired median (2.33 only with the per-node
+// minimum of the first version of this law).
 const KNOWN_SLOW_TAIL_MAX = 5;
 
 interface TailNode {
@@ -66,6 +80,19 @@ const NODES: TailNode[] = gunzipSync(
   .split('\n')
   .filter((l) => l.trim())
   .map((l) => JSON.parse(l) as TailNode);
+
+const HOLDEM_NODES: TailNode[] = gunzipSync(
+  readFileSync(join(__dirname, 'HorseHoldemTailCost.states.ndjson.gz'))
+)
+  .toString('utf8')
+  .split('\n')
+  .filter((l) => l.trim())
+  .map((l) => JSON.parse(l) as TailNode);
+
+/** The hold'em staged options (no game 4/5), with the companions the stage passes. */
+const HOLDEM_STAGED = Object.entries(OPTION_SHADOW_STAGE)
+  .filter(([, e]) => !e.games.some((g) => g === 4 || g === 5))
+  .map(([name, e]) => ({ name, companions: [...(e.companions ?? [])] }));
 
 /** The staged options re-decided in PLO4/PLO5 after the flop, with the companions the stage passes. */
 const STAGED = Object.entries(OPTION_SHADOW_STAGE)
@@ -107,7 +134,7 @@ describe('LAW: every staged Omaha option has no slow tail and no allocation burs
   });
 
   it('the known-slow list only names staged options and only shrinks', () => {
-    const names = new Set(STAGED.map((x) => x.name));
+    const names = new Set([...STAGED, ...HOLDEM_STAGED].map((x) => x.name));
     for (const n of Object.keys(KNOWN_SLOW_TAIL)) expect(names.has(n), n).toBe(true);
     expect(Object.keys(KNOWN_SLOW_TAIL).length).toBeLessThanOrEqual(KNOWN_SLOW_TAIL_MAX);
   });
@@ -189,6 +216,38 @@ describe('LAW: every staged Omaha option has no slow tail and no allocation burs
       const top = (v: number[]) => Math.max(...v).toFixed(1);
       console.info(
         `[tail ${name}] ${NODES.length} nodes: tail ${r.tail.toFixed(2)} max ${r.max.toFixed(2)} alloc ${r.alloc.toFixed(2)} allocTail ${r.allocTail.toFixed(2)} spread ${r.tailSpread.toFixed(2)} (max ms on ${top(m.on.map((s) => s.ms))} off ${top(m.off.map((s) => s.ms))})${known ? ' KNOWN_SLOW_TAIL' : ''}`
+      );
+      expect(r.gaps).toEqual([]);
+    }, 300_000);
+});
+
+describe("LAW: every staged hold'em option has no slow tail and no allocation burst on real nodes", () => {
+  it("the hold'em node set holds every street, cash and tournament", () => {
+    expect(HOLDEM_NODES.length).toBeGreaterThanOrEqual(250);
+    for (const tag of ['cash_preflop', 'cash_flop', 'cash_turn', 'cash_river', 'tournament_river'])
+      expect(
+        HOLDEM_NODES.some((n) => n.tag === tag),
+        tag
+      ).toBe(true);
+    expect(HOLDEM_STAGED.length).toBeGreaterThanOrEqual(10);
+  });
+  for (const { name, companions } of HOLDEM_STAGED)
+    it(`${name}: tail, max and allocation within the bars`, () => {
+      const on = { [name]: true, ...Object.fromEntries(companions.map((c) => [c, true])) };
+      const off = Object.fromEntries(companions.map((c) => [c, true]));
+      const m = measureTailCost(
+        HOLDEM_NODES,
+        (n) => decide(n, off),
+        (n) => decide(n, { ...off, ...on })
+      );
+      const known = KNOWN_SLOW_TAIL[name];
+      const r = tailCostGaps(
+        m,
+        known ? { ...BARS, tail: 2 * known.tail, max: 2 * known.max } : BARS
+      );
+      const top = (v: number[]) => Math.max(...v).toFixed(1);
+      console.info(
+        `[tail ${name}] ${HOLDEM_NODES.length} hold'em nodes: tail ${r.tail.toFixed(2)} max ${r.max.toFixed(2)} alloc ${r.alloc.toFixed(2)} allocTail ${r.allocTail.toFixed(2)} (max ms on ${top(m.on.map((s) => s.ms))} off ${top(m.off.map((s) => s.ms))})${known ? ' KNOWN_SLOW_TAIL' : ''}`
       );
       expect(r.gaps).toEqual([]);
     }, 300_000);
