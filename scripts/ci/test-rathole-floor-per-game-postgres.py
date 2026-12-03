@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = ROOT / 'supabase/migrations/20261118071741_rathole_floor_is_per_game_not_per_stakes.sql'
 RETURN_EXIT_MIGRATION = ROOT / 'supabase/migrations/20261202003520_rejoin_floor_follows_returning_players_actual_exit_stack.sql'
 VPIP_HARDEN_MIGRATION = ROOT / 'supabase/migrations/20261202060953_rejoin_floor_preserves_prior_exit_across_vpip_eviction.sql'
+VPIP_ONE_HOUR_MIGRATION = ROOT / 'supabase/migrations/20261203020813_a_low_vpip_boot_bars_the_game_for_one_hour.sql'
 pg = Path(os.environ.get('PG_BIN', '/usr/lib/postgresql/17/bin'))
 cluster = Path(tempfile.mkdtemp(prefix='rathole-per-game-'))
 socket = cluster / 's'
@@ -269,6 +270,76 @@ SELECT fn_cash_session_close({DUP_RET},{CLASSIC_MAIN},7.88,'voluntary');
 SELECT test_assert(fn_cash_rejoin_floor({DUP_RET},{CLASSIC_FEEDER}) = 7.88, 'duplicate unexpired rows retire cleanly when satisfied');
 '''
 
+# Dan, 2026-12-02: "CURRENTLY YOU HAVE TO SIT OUT 2 HOURS BEFORE COMING BACK IN,
+# CHANGE THAT TO 1 HOUR." The low-VPIP bar is one hour; the no-rathole window
+# stays two hours; bars already running are moved to boot + 1 hour.
+BAR_RUN = "'00000000-0000-0000-0000-000000000a01'"
+BAR_SERVED = "'00000000-0000-0000-0000-000000000a02'"
+BAR_PAST = "'00000000-0000-0000-0000-000000000a03'"
+BAR_NEW = "'00000000-0000-0000-0000-000000000a04'"
+BAR_BUST = "'00000000-0000-0000-0000-000000000a05'"
+BAR_LEAVE = "'00000000-0000-0000-0000-000000000a06'"
+
+VPIP_TWO_HOUR_REPRO = f'''
+-- Before the one-hour migration a boot bars the game for two hours.
+SELECT fn_cash_session_close({BAR_RUN},{SOLO_B},40,'vpip_evicted');
+SELECT test_assert((SELECT barred_until - left_at = interval '2 hours' FROM cash_rejoin_constraints WHERE player_id={BAR_RUN}), 'pre-one-hour: a boot bars for two hours');
+-- Booted 30 minutes ago: 90 minutes of bar left under the old rule.
+UPDATE cash_rejoin_constraints SET left_at = left_at - interval '30 minutes', barred_until = barred_until - interval '30 minutes', expires_at = expires_at - interval '30 minutes' WHERE player_id={BAR_RUN};
+-- Booted 90 minutes ago: 30 minutes of bar left under the old rule, already past one hour.
+INSERT INTO cash_rejoin_constraints(player_id,club_id,variant,sb,bb,required_stack,left_at,expires_at,source_table_id,barred_until,game_scope) VALUES
+ ({BAR_SERVED},'00000000-0000-0000-0000-00000000000c','plo5',1,2,55.00,clock_timestamp()-interval '90 minutes',clock_timestamp()+interval '30 minutes',{SOLO_B},clock_timestamp()+interval '30 minutes','table:' || {SOLO_B}),
+-- A bar that ended yesterday is history and is not rewritten.
+ ({BAR_PAST},'00000000-0000-0000-0000-00000000000c','plo5',1,2,5.00,now()-interval '26 hours',now()-interval '24 hours',{SOLO_B},now()-interval '24 hours','table:' || {SOLO_B});
+'''
+
+VPIP_ONE_HOUR_ASSERTIONS = f'''
+-- Bars already running moved to boot + 1 hour; the no-rathole expiry did not move.
+SELECT test_assert((SELECT barred_until - left_at = interval '1 hour' FROM cash_rejoin_constraints WHERE player_id={BAR_RUN}), 'running bar is boot + 1 hour');
+SELECT test_assert((SELECT expires_at - left_at = interval '2 hours' FROM cash_rejoin_constraints WHERE player_id={BAR_RUN}), 'running bar keeps its two-hour no-rathole expiry');
+SELECT test_assert((SELECT required_stack FROM cash_rejoin_constraints WHERE player_id={BAR_RUN}) = 40, 'running bar keeps its floor');
+DO $$ BEGIN
+  BEGIN
+    PERFORM fn_cash_rejoin_floor({BAR_RUN},{SOLO_B});
+    RAISE EXCEPTION 'assert: 30 minutes into a one-hour bar the door still refuses';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM NOT LIKE 'VPIP_BARRED:%' THEN RAISE; END IF;
+    IF split_part(SQLERRM, ':', 2)::integer NOT BETWEEN 1700 AND 1800 THEN
+      RAISE EXCEPTION 'assert: 30 minutes of bar left, door said %', SQLERRM;
+    END IF;
+  END;
+END $$;
+-- 90 minutes served: the bar is lifted now, and the floor is still owed until two hours.
+SELECT test_assert(fn_cash_rejoin_floor({BAR_SERVED},{SOLO_B}) = 55.00, 'a player who sat out an hour is let in at the stack they left with');
+SELECT test_assert((SELECT barred_until <= clock_timestamp() AND expires_at > clock_timestamp() FROM cash_rejoin_constraints WHERE player_id={BAR_SERVED}), 'served bar lifted, floor still running');
+SELECT test_assert((SELECT barred_until - left_at = interval '2 hours' FROM cash_rejoin_constraints WHERE player_id={BAR_PAST}), 'a bar that already ended is not rewritten');
+
+-- A new boot with chips: one-hour bar, two-hour no-rathole floor at the exit stack.
+SELECT fn_cash_session_close({BAR_NEW},{SOLO_A},25,'vpip_evicted');
+SELECT test_assert((SELECT barred_until - left_at = interval '1 hour' FROM cash_rejoin_constraints WHERE player_id={BAR_NEW}), 'a new boot bars the game for exactly one hour');
+SELECT test_assert((SELECT expires_at - left_at = interval '2 hours' FROM cash_rejoin_constraints WHERE player_id={BAR_NEW}), 'a new boot with chips keeps the two-hour no-rathole window');
+SELECT test_assert((SELECT required_stack FROM cash_rejoin_constraints WHERE player_id={BAR_NEW}) = 25, 'a new boot with chips owes its exit stack');
+DO $$ BEGIN
+  BEGIN
+    PERFORM fn_cash_rejoin_floor({BAR_NEW},{SOLO_A});
+    RAISE EXCEPTION 'assert: a fresh boot must be refused';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM NOT LIKE 'VPIP_BARRED:%' THEN RAISE; END IF;
+    IF split_part(SQLERRM, ':', 2)::integer NOT BETWEEN 3540 AND 3600 THEN
+      RAISE EXCEPTION 'assert: the door must count down from one hour, said %', SQLERRM;
+    END IF;
+  END;
+END $$;
+
+-- A new boot that busted: one-hour bar, nothing owed after it.
+SELECT fn_cash_session_close({BAR_BUST},{SOLO_A},0,'vpip_evicted');
+SELECT test_assert((SELECT barred_until - left_at = interval '1 hour' AND expires_at = barred_until AND required_stack = 0.01 FROM cash_rejoin_constraints WHERE player_id={BAR_BUST}), 'a busted boot is barred one hour and owes no floor');
+
+-- Leaving by choice is not a bar, and the no-rathole window is still two hours.
+SELECT fn_cash_session_close({BAR_LEAVE},{SOLO_A},300,'voluntary');
+SELECT test_assert((SELECT barred_until IS NULL AND expires_at - left_at = interval '2 hours' AND required_stack = 300 FROM cash_rejoin_constraints WHERE player_id={BAR_LEAVE}), 'no-rathole window is still two hours');
+'''
+
 try:
     shared = Path(run([pg / 'pg_config', '--sharedir']).strip())
     run([pg / 'initdb', '-L', shared, '-D', cluster / 'data', '-U', 'postgres', '-A', 'trust', '--no-locale', '-E', 'UTF8'])
@@ -283,6 +354,9 @@ try:
     query(VPIP_PRE_FIX_REPRO)
     query(VPIP_HARDEN_MIGRATION.read_text())
     query(VPIP_POST_FIX_ASSERTIONS)
-    print('rathole floor per game + returning exit stack + vpip_evicted hardening: every assertion held on native PostgreSQL')
+    query(VPIP_TWO_HOUR_REPRO)
+    query(VPIP_ONE_HOUR_MIGRATION.read_text())
+    query(VPIP_ONE_HOUR_ASSERTIONS)
+    print('rathole floor per game + returning exit stack + vpip_evicted hardening + one-hour VPIP bar: every assertion held on native PostgreSQL')
 finally:
     subprocess.run([str(pg / 'pg_ctl'), '-D', str(cluster / 'data'), '-m', 'immediate', 'stop'], capture_output=True)

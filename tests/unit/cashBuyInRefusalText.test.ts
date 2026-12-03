@@ -155,10 +155,10 @@ describe('cashBuyInRefusalText', () => {
   });
 });
 
-describe('booted for low VPIP is barred for two hours (Dan 2026-09-05)', () => {
+describe('booted for low VPIP is barred for one hour (Dan 2026-12-02; two hours from 2026-09-05)', () => {
   it('reads the bar in minutes, from either door', () => {
-    expect(cashBuyInRefusalText({ message: 'VPIP_BARRED:7200' })).toBe(
-      'You Were Removed For Low VPIP. You May Rejoin This Game In 120 Minutes'
+    expect(cashBuyInRefusalText({ message: 'VPIP_BARRED:3600' })).toBe(
+      'You Were Removed For Low VPIP. You May Rejoin This Game In 60 Minutes'
     );
     expect(cashBuyInRefusalText({ message: 'GAME_BARRED:59' })).toBe(
       'You Were Removed For Low VPIP. You May Rejoin This Game In 1 Minute'
