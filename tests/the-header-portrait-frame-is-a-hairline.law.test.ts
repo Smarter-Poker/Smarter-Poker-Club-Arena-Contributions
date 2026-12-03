@@ -102,6 +102,13 @@ function rulesFor(selector: string): Rule[] {
 }
 
 describe('LAW: Club Arena global header uses the approved Nov 29 leather & chrome skin with 1px chrome portrait rim', () => {
+  it('uses the dark footer rim for both leather image formats', () => {
+    expect(CSS).toContain(
+      '--ca-header-rim: linear-gradient(180deg, #292929, #131313 18%, #090909 82%, #3b3b3a)'
+    );
+    expect(CSS.match(/var\(--ca-header-rim\)/g)).toHaveLength(2);
+  });
+
   it('ships all six canonical immutable Nov 29 AVIF/WebP assets byte-identical to World Hub', () => {
     for (const [rel, expectedSha] of Object.entries(CANONICAL_NOV29_ASSETS)) {
       expect(existsSync(join(ROOT, rel)), `missing ${rel}`).toBe(true);

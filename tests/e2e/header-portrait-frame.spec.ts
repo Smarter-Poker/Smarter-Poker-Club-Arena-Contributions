@@ -20,8 +20,8 @@ import sharp from 'sharp';
  *      strictly circular (|w - h| <= 1px), and the photo renders strictly
  *      square (|w - h| <= 1px) filling the circle from center to top/bottom
  *      with zero clipping and zero legacy black mask disc.
- *   5. Zero `.frameFinish` dark veil, zero icon text captions, and crisp
- *      unfaded chrome top border pixels at both mobile and desktop widths.
+ *   5. Zero `.frameFinish` dark veil, zero icon text captions, and a
+ *      black footer-style top bevel at both mobile and desktop widths.
  *
  * Same harness shape as footer-visual-regression.spec.ts: no server, no auth,
  * page.setContent with the real stylesheet and the real committed assets.
@@ -227,7 +227,7 @@ test.describe('Club Arena approved Nov 29 leather & chrome global header', () =>
     }
   });
 
-  test('renders crisp unfaded metallic chrome rails with zero dimming veil at mobile and desktop widths', async ({
+  test('renders the black footer-style rim with a visible bevel and zero dimming veil at mobile and desktop widths', async ({
     page,
   }) => {
     for (const width of [393, 1680]) {
@@ -243,15 +243,15 @@ test.describe('Club Arena approved Nov 29 leather & chrome global header', () =>
         .toBuffer({ resolveWithObject: true });
       let railPeak = 0;
       for (let row = 0; row < Math.min(6, decoded.info.height); row++) {
-        for (let col = Math.floor(width * 0.15); col < Math.floor(width * 0.45); col++) {
+        for (let col = Math.floor(width * 0.15); col < Math.floor(width * 0.3); col++) {
           const i = (row * decoded.info.width + col) * decoded.info.channels;
           railPeak = Math.max(railPeak, decoded.data[i], decoded.data[i + 1], decoded.data[i + 2]);
         }
       }
-      expect(
-        railPeak,
-        `${width}px: top chrome bezel must remain crisp and unfaded`
-      ).toBeGreaterThan(160);
+      // Sample away from the centered blue accent. The charcoal bevel has a
+      // visible edge above the black leather without the former white rail.
+      expect(railPeak, `${width}px: bevel remains visible`).toBeGreaterThan(55);
+      expect(railPeak, `${width}px: rim stays charcoal`).toBeLessThan(90);
     }
   });
 });

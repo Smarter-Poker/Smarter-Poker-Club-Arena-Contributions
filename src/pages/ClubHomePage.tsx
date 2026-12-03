@@ -201,6 +201,7 @@ import {
   type LobbyViewPrefs,
   type LobbyTabKey,
 } from '../components/lobby/lobbyViewPrefs';
+import { LobbyPlayerWalletRow } from '../components/lobby/LobbyPlayerWalletRow';
 import { useUserStore } from '../stores/useUserStore';
 import ClubLobbyCommandTop from '../components/lobby/ClubLobbyCommandTop';
 import MaintenanceBreakBanner from '../components/common/MaintenanceBreakBanner';
@@ -5982,6 +5983,7 @@ function ClubHomePageContent({
                 )}
               </button>
             )}
+            <LobbyPlayerWalletRow userId={currentUser?.id} clubId={clubId} />
           </div>
 
           {/* ── NO SEARCH BOX ────────────────────────────────────────────────
