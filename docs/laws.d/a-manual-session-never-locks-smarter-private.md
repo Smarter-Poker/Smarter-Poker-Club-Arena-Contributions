@@ -1,0 +1,3 @@
+# tests/a-manual-session-never-locks-smarter-private.law.test.ts
+
+smarter_private is a live schema: a postgres session that is not the bound migration applier is refused table, index, trigger, policy and rule DDL on every relation in it before the command asks for its lock, with the ddl_command_end backstop on the locks actually held (only the table a CREATE TABLE has just created is exempt). The schema is registered, never a list of its table names, and the public rules are unchanged. Written after the 2026-12-02 22:40 UTC probe whose DROP TRIGGER on smarter_private.hand_submission_dispositions held every hand save for 38 s; proved natively by scripts/ci/test-live-guards-reach-smarter-private-postgres.py on PostgreSQL 16 and 17.

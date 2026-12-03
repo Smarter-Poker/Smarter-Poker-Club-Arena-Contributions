@@ -1,0 +1,3 @@
+# tests/the-writer-lock-sentinel-guards-every-schema.law.test.ts
+
+The writer lock sentinel chooses the relations it guards by schema owner (every schema this project owns, never a schema name), so a direct session that holds a writer-blocking lock on a smarter_private hand table is ended like one on public; a holder idle in transaction is terminated because a cancel cannot reach it; the 2026-10-22 contract (modes, exemptions, 15 s ceiling, 5 s job, record and warning) is otherwise unchanged. Written after the 2026-12-02 22:40 UTC probe that locked smarter_private.hand_submission_dispositions for 38 s and froze three events.

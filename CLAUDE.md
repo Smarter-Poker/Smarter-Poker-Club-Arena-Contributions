@@ -331,9 +331,19 @@ supabase_migrations.schema_migrations ADD COLUMN IF NOT EXISTS`, and each
    lock once with a short `lock_timeout`; if refused, apply again later. The
    database enforces it: `fn_ca_writer_lock_sentinel` (cron every 5 s) cancels
    any direct session older than 15 s that queues or holds a writer-blocking
-   lock on a public table while it is queued or blocking someone, and records
-   it in `ca_writer_lock_sentinel_cancels`. Pinned by
-   `tests/a-migration-never-holds-the-live-tables-hostage.law.test.ts`.
+   lock on a table in any schema this project owns while it is queued or
+   blocking someone (it terminates a holder that is idle in transaction), and
+   records it in `ca_writer_lock_sentinel_cancels`. Until 2026-12-02 it read
+   `public` only: a probe that ran DROP/CREATE TRIGGER on
+   `smarter_private.hand_submission_dispositions` and then a 35 s query in the
+   same transaction (rule 7, again) held every hand save for 38 s, 63 table
+   engines fenced themselves and three events froze for twenty minutes.
+   Pinned by `tests/a-migration-never-holds-the-live-tables-hostage.law.test.ts`
+   and `tests/the-writer-lock-sentinel-guards-every-schema.law.test.ts`;
+   since the same day every relation in `smarter_private` is also refused
+   manual DDL before its lock (`ca_live_schemas`,
+   `tests/a-manual-session-never-locks-smarter-private.law.test.ts`);
+   `docs/changelog/2026-12-02-a-probe-locked-the-hand-save-and-three-events-froze.md`.
 10. **A MIGRATION THAT NEEDS THE LIVE TABLES WAITS FOR THE DAILY BREAK
     (2026-10-22).** clubs, tables and hand_history are held by some
     transaction in effectively every instant of play, so a migration that

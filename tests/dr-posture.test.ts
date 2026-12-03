@@ -130,7 +130,10 @@ function standbyShell(body: string, files: Record<string, unknown> = {}) {
       'bash',
       [
         '-c',
-        'source "$1"; STATE_DIR="$2"; LOG_DIR="$2/logs"; ' + body,
+        'source "$1"; STATE_DIR="$2"; LOG_DIR="$2/logs"; ' +
+          // GNU date is `date` on the Backup host and `gdate` on the Ops Mac (BSD date has no -d).
+          'if ! date -u -d \'-1 day\' +%s >/dev/null 2>&1 && command -v gdate >/dev/null 2>&1; then date() { gdate "$@"; }; fi; ' +
+          body,
         'regression',
         root(STANDBY),
         dir,
