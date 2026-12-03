@@ -637,7 +637,11 @@ async function selectOccupiedRunningCashTables(
 
   // Explicit tabs preserve each witness's navigation owner. The initial active
   // tab can vary, and an unlabelled default witness cannot be restored safely.
-  const tabs = ['NLH', 'PLO', 'LIMIT'];
+  // The tabs' own lettering: #12582 (the Streamlined Chrome lobby, 2026-12-02)
+  // relabelled LIMIT as Limit, and the exact name then failed "LIMIT cash-game
+  // tab is missing" in the cutover spectator job (seen on the 04:00, 07:00 and
+  // 13:00 Chicago cycles of 2026-12-03). GAME_TYPE_TABS in ClubHomePage.tsx.
+  const tabs = ['NLH', 'PLO', 'Limit'];
   const totalLimit = options.perVariantLimit
     ? options.perVariantLimit * tabs.length
     : CASH_PROGRESS_CANDIDATES;
