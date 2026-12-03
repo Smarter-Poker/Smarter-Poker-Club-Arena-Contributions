@@ -356,7 +356,17 @@ provision_node_modules() {
   # but carries no manifest still gets ~700 packages dropped into it.
   [ -f "$dst/package.json" ] || return 0
 
-  [ -e "$dst/node_modules" ] && return 0
+  if [ -e "$dst/node_modules" ]; then
+    # Reused worktree lockfile parity (2026-12-02): a pre-existing server/node_modules
+    # or root node_modules whose lockfile moved would otherwise slip past presence checks
+    # and fail pre-push later. Repair only in-tree when non-Mac lockfile drifts.
+    if [ -f "$dst/package-lock.json" ] \
+       && ! node_modules_matches_lockfile "$dst/node_modules" "$dst/package-lock.json"; then
+      echo "# $label: existing install does not satisfy this tree's lockfile; syncing in-tree" >&2
+      install_in_tree "$dst" "$label"
+    fi
+    return 0
+  fi
 
   # PRESENT IS NOT USABLE, at the source either (2026-09-08). The World Hub's
   # main clone held ONE package (typescript) after an interrupted install and a

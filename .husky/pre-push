@@ -1158,6 +1158,15 @@ if [ -n "$FILES" ] && [ -f "$CA_TREE_TOP/scripts/ci/prepush-fast-selector.mjs" ]
   fi
 fi
 
+# FAST NEW-MIGRATION LAW INVARIANT CHECK (2026-12-02): catch banned dashes and
+# referencing migration-corpus law tests in ~2s BEFORE waiting in heavy-queue.
+if [ -f "$CA_TREE_TOP/scripts/ci/check-new-migration-law-invariants.mjs" ]; then
+  if ! node "$CA_TREE_TOP/scripts/ci/check-new-migration-law-invariants.mjs"; then
+    echo "[club-arena pre-push] BLOCKED: new migration failed fast law-invariant gate."
+    exit 1
+  fi
+fi
+
 # THE HOST-WIDE HEAVY-JOB QUEUE (Dan, 2026-11-19 17:26 Chicago). On a full
 # local selection the suites below are the heaviest thing an agent runs on
 # the shared Mac, and dozens of them at once drove the load to 60-90 and
