@@ -80,6 +80,47 @@ describe('handleAction', () => {
     expect((engine as any).recordActionPerformance).toHaveBeenCalled();
   });
 
+  it('400 rejected actions do NOT pollute action performance telemetry', async () => {
+    vi.mocked(authenticateRequest).mockResolvedValue({ userId: 'u1' });
+    vi.mocked(readBody).mockResolvedValue(JSON.stringify({ tableId: 't1', action: 'raise', amount: 50 }));
+    const engine = mockEngine({
+      handlePlayerAction: vi.fn(() => ({ success: false, error: 'Not your turn' })),
+    });
+    const { res, captured } = mockRes();
+    await handleAction(mockReq(), res, { gameServer: mockGameServer(engine, 't1') });
+    expect(captured.statusCode).toBe(400);
+    expect((engine as any).recordActionPerformance).not.toHaveBeenCalled();
+  });
+
+  it('binds outer timing by monotonic actionTimingSeq across slow persistence and concurrent seats', async () => {
+    vi.mocked(authenticateRequest).mockResolvedValue({ userId: 'u1' });
+    vi.mocked(readBody).mockResolvedValue(JSON.stringify({ tableId: 't1', action: 'call' }));
+    let seq = 10;
+    const engine = {
+      getLastActionTimingSeq: vi.fn(() => seq),
+      handlePlayerAction: vi.fn(() => {
+        seq = 11;
+        return { success: true };
+      }),
+      awaitActionPersistence: vi.fn(async () => {
+        // Another seat acts while persistence is in flight, advancing seq.
+        seq = 14;
+      }),
+      recordActionPerformance: vi.fn(),
+    };
+    const { res, captured } = mockRes();
+    await handleAction(mockReq(), res, { gameServer: mockGameServer(engine as any, 't1') });
+    expect(captured.statusCode).toBe(200);
+    expect(engine.recordActionPerformance).toHaveBeenCalledTimes(1);
+    expect(engine.recordActionPerformance).toHaveBeenCalledWith(
+      'u1',
+      'call',
+      expect.any(Number),
+      null,
+      11
+    );
+  });
+
   it('userId always comes from JWT, never from request body (spoofing defense)', async () => {
     vi.mocked(authenticateRequest).mockResolvedValue({ userId: 'authenticated_user' });
     vi.mocked(readBody).mockResolvedValue(

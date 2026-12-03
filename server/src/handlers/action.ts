@@ -51,13 +51,21 @@ export interface ActionDeps {
 export interface ActionEngine {
   /** Present on the ordinary dealer; existing Lightning admission is separate. */
   awaitActionPersistence?(): Promise<void>;
+  /** Monotonic per-table telemetry seq of the last internal action recorded on this engine. */
+  getLastActionTimingSeq?(): number | null;
   handlePlayerAction(
     userId: string,
     action: string,
     amount?: number,
     actionContext?: string | null
   ): { success: boolean; [k: string]: unknown };
-  recordActionPerformance(userId: string, action: string, processingMs: number): void;
+  recordActionPerformance(
+    userId: string,
+    action: string,
+    processingMs: number,
+    broadcastMs?: number | null,
+    actionTimingSeq?: number | null
+  ): void;
 }
 
 export async function handleAction(
@@ -161,7 +169,10 @@ export async function handleAction(
         return sendJSON(res, 503, { success: false, error: 'Action persistence is busy' });
       flight = reservation;
     }
+    const seqBefore = engine.getLastActionTimingSeq?.() ?? null;
     let result = engine.handlePlayerAction(userId, action, amount, actionContext ?? null);
+    const seqAfter = result.success ? (engine.getLastActionTimingSeq?.() ?? null) : null;
+    const actionTimingSeq = seqAfter !== null && seqAfter !== seqBefore ? seqAfter : null;
     let persistenceUnknown = false;
     if (result.success && engine.awaitActionPersistence) {
       try {
@@ -176,9 +187,17 @@ export async function handleAction(
         reportError(error, 'HTTP.action_persistence_unknown');
       }
     }
-    const actionProcessingMs = Date.now() - actionStartMs;
-    // Record to telemetry (broadcast timing tracked inside engine)
-    engine.recordActionPerformance(userId, action, actionProcessingMs);
+    if (result.success) {
+      const actionProcessingMs = Date.now() - actionStartMs;
+      // Record/update outer timing only for accepted actions (never pollute telemetry
+      // with rejected 400s), binding by monotonic actionTimingSeq when available so
+      // concurrent seats or >1s persistence stalls never double-count.
+      if (actionTimingSeq !== null) {
+        engine.recordActionPerformance(userId, action, actionProcessingMs, null, actionTimingSeq);
+      } else {
+        engine.recordActionPerformance(userId, action, actionProcessingMs);
+      }
+    }
 
     // Old bundles only read JSON on HTTP 200. Deliver the reload instruction
     // in their understood envelope, always with success:false and no mutation.

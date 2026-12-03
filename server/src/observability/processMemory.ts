@@ -211,9 +211,15 @@ export interface ProcessMemoryHealthBreakdown extends ProcessMemoryHealth {
   workerPoolHeapUsedMb: number | null;
   /** Number of decision worker shards contributing valid isolateMemory samples. */
   workerPoolSampledShards: number;
-  /** On-disk/mmap Horse decision journal SQLite catalog size (MB), when enabled. */
+  /**
+   * Informational on-disk Horse decision journal SQLite catalog size (MB), when enabled.
+   * Retained for backwards compatibility; NOT resident RAM and never subtracted from
+   * `unattributedNonHeapMb`.
+   */
   horseJournalCatalogMb: number | null;
-  /** Remaining non-heap RSS after main external, worker V8 heaps, and journal catalog (MB). */
+  /** Explicit alias for `horseJournalCatalogMb` clarifying on-disk storage (not RSS). */
+  horseJournalCatalogDiskMb: number | null;
+  /** Remaining non-heap RSS after resident/estimated RAM (`externalMb` and `workerPoolEstimatedMb`) (MB). */
   unattributedNonHeapMb: number;
 }
 
@@ -287,12 +293,13 @@ export function buildMemoryHealthBreakdown(
     journalCatalogBytes >= 0
       ? Math.round(journalCatalogBytes / 1e6)
       : null;
+  // On-disk SQLite catalog bytes reside on disk (and OS page cache), not in
+  // process RSS. Subtract only resident/estimated process RAM (`externalMb`,
+  // `workerPoolEstimatedMb`) so multi-GB journal files never clamp
+  // `unattributedNonHeapMb` to 0 and hide real native memory leaks.
   const unattributedNonHeapMb = Math.max(
     0,
-    base.nonHeapRssMb -
-      base.externalMb -
-      (workerPoolEstimatedMb ?? 0) -
-      (horseJournalCatalogMb ?? 0)
+    base.nonHeapRssMb - base.externalMb - (workerPoolEstimatedMb ?? 0)
   );
   return {
     ...base,
@@ -300,6 +307,7 @@ export function buildMemoryHealthBreakdown(
     workerPoolHeapUsedMb,
     workerPoolSampledShards: sampledShards,
     horseJournalCatalogMb,
+    horseJournalCatalogDiskMb: horseJournalCatalogMb,
     unattributedNonHeapMb,
   };
 }

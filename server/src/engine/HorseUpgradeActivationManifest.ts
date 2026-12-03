@@ -80,7 +80,7 @@ export interface HorseUpgradeActivationManifest {
     phase11: Record<string, HorseAuthorityAdmissionSummary>;
     phase12: Record<string, HorseAuthorityAdmissionSummary>;
     phase13: Record<string, HorseAuthorityAdmissionSummary>;
-    phase14: Record<string, { status: string; mode: string }>;
+    phase14: Record<string, { status: string; mode: string; reason: string | null }>;
   };
   upgrades: readonly HorseUpgradeCapabilityEntry[];
 }
@@ -433,6 +433,8 @@ export function computeHorseUpgradeActivationManifest(): HorseUpgradeActivationM
           {
             status: attachment.admission.status,
             mode: activeCandidate ? 'candidate' : 'off',
+            reason:
+              attachment.admission.status === 'refused' ? attachment.admission.reason : null,
           },
         ];
       })

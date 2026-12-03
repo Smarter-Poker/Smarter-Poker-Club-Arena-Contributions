@@ -87,8 +87,11 @@ export interface GtoPostflopSnapshot {
   boundary: GtoPostflopSnapshotBoundary;
 }
 
-async function fetchGtoPostflopPage(offset: number): Promise<GtoPostflopRow[]> {
-  const { data, error } = await supabase
+async function fetchGtoPostflopPage(
+  offset: number,
+  signal?: AbortSignal
+): Promise<GtoPostflopRow[]> {
+  const query = supabase
     .from('gto_postflop_compact')
     .select('street, game_family, position, depth_bucket, texture_class, facing, hand_matrix')
     // the full unique key, so paging stays stable while the V30 driver
@@ -100,6 +103,13 @@ async function fetchGtoPostflopPage(offset: number): Promise<GtoPostflopRow[]> {
     .order('texture_class', { ascending: true })
     .order('facing', { ascending: true })
     .range(offset, offset + PAGE - 1);
+  const abortable = query as typeof query & {
+    abortSignal?: (s: AbortSignal) => typeof query;
+  };
+  const { data, error } =
+    signal && typeof abortable.abortSignal === 'function'
+      ? await abortable.abortSignal(signal)
+      : await query;
   if (error) throw new Error(error.message);
   return (data ?? []) as GtoPostflopRow[];
 }
@@ -111,33 +121,51 @@ async function fetchGtoPostflopPage(offset: number): Promise<GtoPostflopRow[]> {
  */
 export async function fetchGtoPostflopSnapshot(): Promise<GtoPostflopSnapshot> {
   const before = await snapshotBoundary();
+  if (before.count === null) {
+    throw new Error('gto_postflop_exact_count_unavailable');
+  }
 
   const rows: GtoPostflopRow[] = [];
-  if (before.count !== null && before.count >= 0) {
-    const totalPages = Math.ceil(before.count / PAGE);
-    if (totalPages > 0) {
-      const pages: Array<GtoPostflopRow[]> = new Array(totalPages);
-      let nextPage = 0;
-      const concurrency = Math.min(GTO_POSTFLOP_FETCH_CONCURRENCY, totalPages);
-      const workers = Array.from({ length: concurrency }, async () => {
-        for (;;) {
-          const pageIndex = nextPage++;
-          if (pageIndex >= totalPages) return;
-          pages[pageIndex] = await fetchGtoPostflopPage(pageIndex * PAGE);
+  const totalPages = Math.ceil(before.count / PAGE);
+  if (totalPages > 0) {
+    const pages: Array<GtoPostflopRow[]> = new Array(totalPages);
+    let nextPage = 0;
+    let aborted = false;
+    let firstError: unknown = null;
+    const abortController = new AbortController();
+    const concurrency = Math.min(GTO_POSTFLOP_FETCH_CONCURRENCY, totalPages);
+    const workers = Array.from({ length: concurrency }, async () => {
+      for (;;) {
+        if (aborted || abortController.signal.aborted) return;
+        const pageIndex = nextPage++;
+        if (pageIndex >= totalPages) return;
+        try {
+          const page = await fetchGtoPostflopPage(pageIndex * PAGE, abortController.signal);
+          if (aborted || abortController.signal.aborted) return;
+          pages[pageIndex] = page;
+        } catch (err) {
+          if (!aborted) {
+            aborted = true;
+            firstError = err;
+            abortController.abort();
+          }
+          return;
         }
-      });
-      await Promise.all(workers);
-      for (let i = 0; i < totalPages; i++) {
-        const page = pages[i];
-        if (page && page.length > 0) rows.push(...page);
       }
+    });
+    const settled = await Promise.allSettled(workers);
+    if (aborted) {
+      throw firstError;
     }
-  } else {
-    for (let offset = 0; ; offset += PAGE) {
-      const page = await fetchGtoPostflopPage(offset);
-      if (page.length === 0) break;
-      rows.push(...page);
-      if (page.length < PAGE) break;
+    const rejected = settled.find(
+      (result): result is PromiseRejectedResult => result.status === 'rejected'
+    );
+    if (rejected) {
+      throw rejected.reason;
+    }
+    for (let i = 0; i < totalPages; i++) {
+      const page = pages[i];
+      if (page && page.length > 0) rows.push(...page);
     }
   }
   const after = await snapshotBoundary();

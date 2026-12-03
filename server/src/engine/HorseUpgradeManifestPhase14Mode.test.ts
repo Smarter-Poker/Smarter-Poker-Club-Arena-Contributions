@@ -58,14 +58,21 @@ describe('the manifest Phase 14 mode is the mode the worker gate gives', () => {
       expect(manifest.authorities.phase14[domain]).toEqual({
         status: 'admitted',
         mode: 'candidate',
+        reason: null,
       });
   });
 
-  it('still reports a domain with no admitted catalog as off', () => {
+  it('still reports a domain with no admitted catalog as off with its refusal reason', () => {
     const refused = CORRECTIVE_DOMAINS.map(correctiveDomainKey).filter(
       (domain) => qualifiedReplayAdmissions.admitPhase14Attachment(domain).catalog === null
     );
     expect(refused.length).toBeGreaterThan(0);
-    for (const domain of refused) expect(manifest.authorities.phase14[domain].mode).toBe('off');
+    for (const domain of refused) {
+      const attachment = qualifiedReplayAdmissions.admitPhase14Attachment(domain);
+      expect(manifest.authorities.phase14[domain].mode).toBe('off');
+      expect(manifest.authorities.phase14[domain].reason).toBe(
+        attachment.admission.status === 'refused' ? attachment.admission.reason : null
+      );
+    }
   });
 });

@@ -1804,13 +1804,16 @@ export abstract class ServerTableEngineSeating extends ServerTableEngineBase {
     }
     leavers.add(userId);
     let folded = false;
-    try {
-      folded =
-        seatPlayer.seat === state.currentPlayerSeat
-          ? hc.performAction(seatPlayer.seat, 'fold', undefined, 'forced') === true
-          : false;
-    } catch (err) {
-      console.warn(`[ServerTableEngine:${this.tableId}] Fold on leave threw: ${err}`);
+    if (seatPlayer.seat === state.currentPlayerSeat) {
+      const { accepted } = this.runTimedPerformAction({
+        userId,
+        action: 'fold',
+        run: () => hc.performAction(seatPlayer.seat, 'fold', undefined, 'forced') === true,
+        onError: (err) => {
+          console.warn(`[ServerTableEngine:${this.tableId}] Fold on leave threw: ${err}`);
+        },
+      });
+      folded = accepted;
     }
     if (folded) {
       console.log(`[ServerTableEngine:${this.tableId}] Player ${userId} folded on leave`);

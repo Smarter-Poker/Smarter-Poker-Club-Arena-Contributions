@@ -181,9 +181,19 @@ const fromDb = (r: DbRow): { user_id: string } & OpponentStats => ({
   rChecks: r.r_checks ?? 0,
 });
 
-/** V12.3: the newest flush timestamp seen by the pair hydrate, so the caller
- *  can bound the history replay by BOTH tables (see hydrateHorseMindFromDb). */
-let pairsNewestFlush: string | null = null;
+function parseTimestampMs(iso: string | null | undefined): number {
+  if (!iso) return Number.NaN;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : Number.NaN;
+}
+
+function pickNewerTimestamp(current: string | null, candidate: string | undefined): string | null {
+  const candidateMs = parseTimestampMs(candidate);
+  if (!Number.isFinite(candidateMs)) return current;
+  const currentMs = parseTimestampMs(current);
+  if (!Number.isFinite(currentMs) || candidateMs > currentMs) return candidate!;
+  return current;
+}
 
 type DbPairRow = {
   attacker_id: string;
@@ -352,9 +362,12 @@ async function fetchHorsePairPage(
  * observed opportunities via the generated `opps` column, ties broken by the
  * primary key so the order is total). Fail-safe: any error is reported and
  * swallowed — the pre-V12.1 behavior (replay only) is the fallback. Returns
- * the number of rows applied.
+ * `{ applied, newestFlush }` without module-level mutable state.
  */
-export async function hydrateHorsePairsFromDb(): Promise<number> {
+export async function hydrateHorsePairsFromDb(): Promise<{
+  applied: number;
+  newestFlush: string | null;
+}> {
   try {
     const t0 = Date.now();
     let applied = 0;
@@ -371,20 +384,18 @@ export async function hydrateHorsePairsFromDb(): Promise<number> {
         }))
       );
       for (const r of data) {
-        if (r.updated_at && (!newest || Date.parse(r.updated_at) > Date.parse(newest)))
-          newest = r.updated_at;
+        newest = pickNewerTimestamp(newest, r.updated_at);
       }
     });
-    if (read === 0) return 0;
-    pairsNewestFlush = newest;
+    if (read === 0) return { applied: 0, newestFlush: null };
     console.log(
       `[HorseMind] DB pair hydration: ${applied}/${read} targeting pairs restored in ` +
         `${Date.now() - t0}ms`
     );
-    return applied;
+    return { applied, newestFlush: newest };
   } catch (err) {
     reportError(err, 'HorseMindPersistence.hydratePairs');
-    return 0;
+    return { applied: 0, newestFlush: null };
   }
 }
 
@@ -488,9 +499,8 @@ export async function hydrateHorseMindFromDb(): Promise<string | null> {
   // (importPairs, importScoped, importStats). Running all three concurrently
   // eliminates two serial PostgREST scans per decision worker shard while
   // preserving per-table fail-safe isolation and the V12.3 replay bound.
-  pairsNewestFlush = null;
   const t0 = Date.now();
-  const [pairsApplied, _scopedApplied, statsOutcome] = await Promise.all([
+  const [pairsOutcome, _scopedApplied, statsOutcome] = await Promise.all([
     hydrateHorsePairsFromDb(),
     hydrateHorseMindScopedFromDb(),
     readStatsWithWindow(
@@ -503,16 +513,29 @@ export async function hydrateHorseMindFromDb(): Promise<string | null> {
     ),
   ]);
   void _scopedApplied;
+  const pairsApplied = pairsOutcome.applied;
+  const pairsNewestFlush = pairsOutcome.newestFlush;
+  const clearPairsForFullReplay = (reason: string): void => {
+    if (pairsApplied > 0) {
+      HorseMind.clearPairs();
+      console.warn(
+        `[HorseMind] ${reason}; dropped hydrated pairs so the full replay cannot double-count them`
+      );
+    }
+  };
   try {
     if (!statsOutcome.ok) throw statsOutcome.error;
     const { data, error } = statsOutcome.result;
     if (error) throw new Error(error.message || 'horse_mind_stats read failed');
-    if (!data || data.length === 0) return null;
+    if (!data || data.length === 0) {
+      clearPairsForFullReplay('horse_mind_stats is empty');
+      return null;
+    }
 
     const applied = HorseMind.importStats((data as DbRow[]).map(fromDb));
     let newest: string | null = null;
     for (const r of data as DbRow[]) {
-      if (r.updated_at && (!newest || r.updated_at > newest)) newest = r.updated_at;
+      newest = pickNewerTimestamp(newest, r.updated_at);
     }
     // ── V12.3: bound the replay by BOTH tables ───────────────────────────
     // observe() INCREMENTS pair counters, so replaying history that the
@@ -520,15 +543,23 @@ export async function hydrateHorseMindFromDb(): Promise<string | null> {
     // GREATEST-monotonic, which makes that inflation permanent and
     // unrecoverable. Replay from the OLDER of the two flush marks so neither
     // table is double-fed and neither has a gap.
+    const newestMs = parseTimestampMs(newest);
+    const pairsMs = parseTimestampMs(pairsNewestFlush);
     const replayFrom =
-      newest && pairsNewestFlush
-        ? Date.parse(pairsNewestFlush) < Date.parse(newest)
+      Number.isFinite(newestMs) && Number.isFinite(pairsMs)
+        ? pairsMs < newestMs
           ? pairsNewestFlush
           : newest
-        : newest;
+        : Number.isFinite(newestMs)
+          ? newest
+          : null;
+    if (replayFrom === null) {
+      clearPairsForFullReplay('horse_mind_stats had no valid flush timestamp');
+      return null;
+    }
     console.log(
       `[HorseMind] DB hydration: ${applied}/${data.length} opponent profiles restored in ` +
-        `${Date.now() - t0}ms (replay tail since ${replayFrom ?? 'n/a'})`
+        `${Date.now() - t0}ms (replay tail since ${replayFrom})`
     );
     return replayFrom;
   } catch (err) {
@@ -537,12 +568,7 @@ export async function hydrateHorseMindFromDb(): Promise<string | null> {
     // Any pairs we just hydrated would then be incremented by history they
     // already contain. Drop them and let the replay rebuild them cleanly —
     // the DB copy is untouched and the next boot restores it.
-    if (pairsApplied > 0) {
-      HorseMind.clearPairs();
-      console.warn(
-        '[HorseMind] stats hydrate failed; dropped hydrated pairs so the full replay cannot double-count them'
-      );
-    }
+    clearPairsForFullReplay('stats hydrate failed');
     return null;
   }
 }

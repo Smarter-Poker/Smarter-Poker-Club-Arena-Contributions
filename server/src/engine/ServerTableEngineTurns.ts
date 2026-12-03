@@ -933,43 +933,40 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
       // next seat's freshly scheduled work instead.
       const brainDecisionPending = this.horseDecisionAbortController !== null;
       this.cancelHorseDecisionWork();
-      let appliedVerb: string = forced;
-      this.lastActionBroadcastMs = null;
-      this.actionPerformanceInFlight = true;
-      const perfStart = performance.now();
-      try {
-        applied = this.handController.performAction(seat, forced as any, undefined, 'forced');
-        if (applied) {
+      const firstAttempt = this.runTimedPerformAction({
+        userId: p.user_id,
+        action: forced,
+        run: () => this.handController!.performAction(seat, forced as any, undefined, 'forced'),
+        onError: (err) => {
+          reportError(err, 'ServerTableEngine.' + this.tableId + '.watchdog_force_action_failed');
+        },
+      });
+      if (firstAttempt.accepted) {
+        applied = true;
+        this.noteHorseTurnResolvedWithoutDecision(
+          seat,
+          forced,
+          'watchdog_forced',
+          brainDecisionPending
+        );
+      } else if (!firstAttempt.threw) {
+        const foldAttempt = this.runTimedPerformAction({
+          userId: p.user_id,
+          action: 'fold',
+          run: () => this.handController!.performAction(seat, 'fold' as any, undefined, 'forced'),
+          onError: (err) => {
+            reportError(err, 'ServerTableEngine.' + this.tableId + '.watchdog_force_action_failed');
+          },
+        });
+        if (foldAttempt.accepted) {
+          applied = true;
           this.noteHorseTurnResolvedWithoutDecision(
             seat,
-            forced,
+            'fold',
             'watchdog_forced',
             brainDecisionPending
           );
-        } else {
-          appliedVerb = 'fold';
-          applied = this.handController.performAction(seat, 'fold' as any, undefined, 'forced');
-          if (applied)
-            this.noteHorseTurnResolvedWithoutDecision(
-              seat,
-              'fold',
-              'watchdog_forced',
-              brainDecisionPending
-            );
         }
-      } catch (err) {
-        reportError(err, 'ServerTableEngine.' + this.tableId + '.watchdog_force_action_failed');
-      } finally {
-        this.actionPerformanceInFlight = false;
-      }
-      if (applied) {
-        this.recordEngineActionTiming(
-          p.user_id,
-          appliedVerb,
-          Math.max(0, Math.round(performance.now() - perfStart)),
-          this.lastActionBroadcastMs
-        );
-        this.lastActionBroadcastMs = null;
       }
       // CRITICAL: markProgress() also zeroes watchdogTrips. Calling it after a
       // REJECTED force (the exact state a stale currentPlayerSeat produces)
@@ -1051,10 +1048,16 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
           `seat_${seat}`)
         : `seat_${seat}`;
     for (const a of order) {
+      const prevClock = this.lastActionAcceptedAtMs ?? 0;
+      const prevInFlight = this.actionPerformanceInFlight ?? false;
+      const prevBroadcastMs = this.lastActionBroadcastMs ?? null;
+      this.lastActionAcceptedAtMs = Date.now();
       this.lastActionBroadcastMs = null;
       this.actionPerformanceInFlight = true;
-      const perfStart = performance.now();
-      let missedOrThrew = false;
+      const forcePerfStart = performance.now();
+      let fellThrough = false;
+      let threw = false;
+      let capturedBroadcastMs: number | null = null;
       try {
         if (
           this.handController.performAction(
@@ -1072,21 +1075,25 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
           this.noteHorseTurnResolvedWithoutDecision(seat, a, reason, brainDecisionPending);
           return true;
         }
-        missedOrThrew = true;
+        fellThrough = true;
       } catch (err) {
-        missedOrThrew = true;
+        threw = true;
         reportError(err, 'ServerTableEngine.' + this.tableId + '.force_' + a + '_threw');
       } finally {
-        this.actionPerformanceInFlight = false;
-        if (!missedOrThrew) {
+        const applied = !threw && !fellThrough;
+        capturedBroadcastMs = this.lastActionBroadcastMs;
+        this.actionPerformanceInFlight = prevInFlight;
+        this.lastActionBroadcastMs = prevBroadcastMs;
+        if (!applied) {
+          this.lastActionAcceptedAtMs = prevClock;
+        } else {
           this.recordEngineActionTiming(
             seatPlayerId,
             a,
-            Math.max(0, Math.round(performance.now() - perfStart)),
-            this.lastActionBroadcastMs
+            Math.max(0, Math.round(performance.now() - forcePerfStart)),
+            capturedBroadcastMs
           );
         }
-        this.lastActionBroadcastMs = null;
       }
     }
     return false;
@@ -2915,16 +2922,21 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
       // name says: accepted -> every seat has it. Rejection disarms below,
       // so a refused action cannot leave a live clock for the next broadcast
       // to pick up.
-      const actClockWasArmed = this.lastActionAcceptedAtMs;
-      this.lastActionAcceptedAtMs = Date.now();
-      this.lastActionBroadcastMs = null;
-      this.actionPerformanceInFlight = true;
-      const perfStart = performance.now();
       // What the engine actually executed. Since the 2026-10-04 ruling an
       // all-in press can be accepted as a call, and the log line below must
       // say what happened to the chips, not which button was pressed.
       const accepted: { record: Readonly<ActionRecord> | null } = { record: null };
-      let appliedOutcome = false;
+      // Arm the act->broadcast clock BEFORE performAction (LAW 7: performAction
+      // emits PLAYER_ACTION synchronously and calls broadcastCurrentState).
+      const actClockWasArmed = this.lastActionAcceptedAtMs;
+      const prevInFlight = this.actionPerformanceInFlight ?? false;
+      const prevBroadcastMs = this.lastActionBroadcastMs ?? null;
+      this.lastActionAcceptedAtMs = Date.now();
+      this.lastActionBroadcastMs = null;
+      this.actionPerformanceInFlight = true;
+      const humanPerfStart = performance.now();
+      let actionAppliedResult = false;
+      let capturedBroadcastMs: number | null = null;
       try {
         const actionApplied = this.handController.performAction(
           seat,
@@ -2936,23 +2948,23 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
             preClock?.(record);
           }
         );
-        appliedOutcome = actionApplied;
+        actionAppliedResult = actionApplied;
       } finally {
-        this.actionPerformanceInFlight = false;
+        capturedBroadcastMs = this.lastActionBroadcastMs;
+        this.actionPerformanceInFlight = prevInFlight;
+        this.lastActionBroadcastMs = prevBroadcastMs;
+        if (!actionAppliedResult) {
+          this.lastActionAcceptedAtMs = actClockWasArmed;
+        }
       }
-      const actionApplied = appliedOutcome;
-      if (!actionApplied) {
-        // Restore whatever was pending; this action contributed nothing.
-        this.lastActionAcceptedAtMs = actClockWasArmed;
-        this.lastActionBroadcastMs = null;
-      } else {
+      const actionApplied = actionAppliedResult;
+      if (actionApplied) {
         this.recordEngineActionTiming(
           userId,
           accepted.record?.action ?? normalizedAction,
-          Math.max(0, Math.round(performance.now() - perfStart)),
-          this.lastActionBroadcastMs
+          Math.max(0, Math.round(performance.now() - humanPerfStart)),
+          capturedBroadcastMs
         );
-        this.lastActionBroadcastMs = null;
       }
       // SWEEP #4 FIX (2026-07-23): performAction returns false (it does NOT throw)
       // when the engine rejects an action the validator let through — most reachably
@@ -2963,6 +2975,7 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
       // with no clock until the 10-minute HAND_SAFETY_TIMEOUT void (and the acting client
       // was told the action succeeded). Re-arm this player's turn and surface the rejection.
       if (!actionApplied) {
+        this.lastActionAcceptedAtMs = actClockWasArmed;
         console.warn(
           `[ServerTableEngine:${this.tableId}] Engine REJECTED action ${normalizedAction} from ${userId} - re-arming turn timer`
         );
@@ -3599,42 +3612,28 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
         const st = controllerAtBeat.getState();
         if (st.currentPlayerSeat !== seat) return;
       }
-      let preApplied = false;
-      // FORCED-ACTION COUNTING (2026-11-15): the fold of a player who left while not on turn is the engine's, not
-      // a choice he made at this node, exactly as the on-turn leave fold (foldLeaverNow) and a timeout are. It is
-      // recorded 'forced', so no learner (exploit counters, SQL reducer, style tallies, public stats) counts it as
-      // a voluntary fold or its hand as a participation opportunity. A pre-action fold he armed himself stays
-      // 'pre_action'.
       const leaveFold = this.hasCommittedLeaveFold(player.user_id);
-      this.lastActionBroadcastMs = null;
-      this.actionPerformanceInFlight = true;
-      const prePerfStart = performance.now();
-      try {
-        preApplied = controllerAtBeat.performAction(
-          seat,
-          (leaveFold ? 'fold' : preResult.action) as any,
-          leaveFold ? undefined : preResult.amount,
-          leaveFold ? 'forced' : 'pre_action',
-          this.horseClockObserver(
+      const { accepted: preApplied } = this.runTimedPerformAction({
+        userId: player.user_id,
+        action: leaveFold ? 'fold' : preResult.action,
+        run: () =>
+          controllerAtBeat.performAction(
             seat,
-            armedPreAction === 'auto_check_fold' && !this.hasCommittedLeaveFold(player.user_id)
-              ? 'quick_check_fold'
-              : 'pre_action'
-          )
-        );
-      } catch (err) {
-        reportError(err, 'ServerTableEngine.' + this.tableId + '.preaction_threw');
-      } finally {
-        this.actionPerformanceInFlight = false;
-      }
+            (leaveFold ? 'fold' : preResult.action) as any,
+            leaveFold ? undefined : preResult.amount,
+            leaveFold ? 'forced' : 'pre_action',
+            this.horseClockObserver(
+              seat,
+              armedPreAction === 'auto_check_fold' && !this.hasCommittedLeaveFold(player.user_id)
+                ? 'quick_check_fold'
+                : 'pre_action'
+            )
+          ),
+        onError: (err) => {
+          reportError(err, 'ServerTableEngine.' + this.tableId + '.preaction_threw');
+        },
+      });
       if (preApplied) {
-        this.recordEngineActionTiming(
-          player.user_id,
-          leaveFold ? 'fold' : preResult.action,
-          Math.max(0, Math.round(performance.now() - prePerfStart)),
-          this.lastActionBroadcastMs
-        );
-        this.lastActionBroadcastMs = null;
         console.log(
           `[ServerTableEngine:${this.tableId}] Pre-action executed: ${player.user_id} → ${preResult.action}${preResult.amount ? ` ${preResult.amount}` : ''}`
         );
@@ -5793,8 +5792,6 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
             const acceptanceObserver = (record: Readonly<ActionRecord>): void => {
               acceptedActions.push({ record, intended: !attemptingFallback });
             };
-            const horseClockWasArmed = this.lastActionAcceptedAtMs;
-            this.lastActionAcceptedAtMs = Date.now();
             const worker = getLiveHorseDecisionWorker();
             const attemptAction = (
               attemptedAction: ActionType,
@@ -5814,56 +5811,56 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
                 return false;
               }
               const receiptsBefore = acceptedActions.length;
-              let returned = false;
-              this.lastActionBroadcastMs = null;
-              this.actionPerformanceInFlight = true;
-              const horsePerfStart = performance.now();
-              try {
-                const capture = this.horseClockObserver(
-                  seat,
-                  origin === 'horse_policy' ? 'strategy' : 'fallback',
-                  origin === 'horse_fallback'
-                    ? (workerRefusalReason ?? decision.policyFallback ?? 'action_refused')
-                    : undefined
-                );
-                returned = handControllerRef.performAction(
-                  seat,
-                  attemptedAction,
-                  attemptedAmount,
-                  origin,
-                  (record) => {
-                    acceptanceObserver(record);
-                    capture?.(record);
-                  }
-                );
-              } catch (err) {
-                reportError(err, 'ServerTableEngine.' + this.tableId + '.horse_action_threw');
-              } finally {
-                this.actionPerformanceInFlight = false;
-              }
-              // The controller records acceptance before advancing the game.
-              // A later exception or contradictory return cannot undo that
-              // action and must never authorize another action for this turn.
-              const acceptedNow = returned || acceptedActions.length > receiptsBefore;
-              if (acceptedNow) {
-                const lastRecord =
-                  acceptedActions.length > receiptsBefore
-                    ? acceptedActions[acceptedActions.length - 1]!.record
-                    : null;
-                this.recordEngineActionTiming(
-                  lastRecord?.userId ?? authoritativePlayer.user_id,
-                  lastRecord?.action ?? attemptedAction,
-                  Math.max(0, Math.round(performance.now() - horsePerfStart)),
-                  this.lastActionBroadcastMs
-                );
-                this.lastActionBroadcastMs = null;
-              }
+              const { accepted: acceptedNow } = this.runTimedPerformAction({
+                userId: authoritativePlayer.user_id,
+                action: attemptedAction,
+                armClock: false,
+                run: () => {
+                  const capture = this.horseClockObserver(
+                    seat,
+                    origin === 'horse_policy' ? 'strategy' : 'fallback',
+                    origin === 'horse_fallback'
+                      ? (workerRefusalReason ?? decision.policyFallback ?? 'action_refused')
+                      : undefined
+                  );
+                  return handControllerRef.performAction(
+                    seat,
+                    attemptedAction,
+                    attemptedAmount,
+                    origin,
+                    (record) => {
+                      acceptanceObserver(record);
+                      capture?.(record);
+                    }
+                  );
+                },
+                // The controller records acceptance before advancing the game.
+                // A later exception or contradictory return cannot undo that
+                // action and must never authorize another action for this turn.
+                isAccepted: (returned) =>
+                  returned === true || acceptedActions.length > receiptsBefore,
+                resolveRecorded: () => {
+                  const lastRecord =
+                    acceptedActions.length > receiptsBefore
+                      ? acceptedActions[acceptedActions.length - 1]!.record
+                      : null;
+                  return {
+                    userId: lastRecord?.userId ?? authoritativePlayer.user_id,
+                    action: lastRecord?.action ?? attemptedAction,
+                  };
+                },
+                onError: (err) => {
+                  reportError(err, 'ServerTableEngine.' + this.tableId + '.horse_action_threw');
+                },
+              });
               return acceptedNow;
             };
+            const horseClockWasArmed = this.lastActionAcceptedAtMs;
             worker.runWithDispatchBarrier(() => {
               if (decision.policyFallback === 'brain_exception') {
                 noteLegalizerCorrection('brain_exception');
               }
+              this.lastActionAcceptedAtMs = Date.now();
               if (!promotedShoveIsIllegal) {
                 applied = attemptAction(
                   action as ActionType,
@@ -5955,10 +5952,8 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
                     seat +
                     ' - falling back to check/fold'
                 );
-                // Bible V8 §1.7.4 preferCheckOverFold. Re-arm: the rejected attempt
-                // above produced no broadcast, so the clock must start again for
-                // whichever of these two lands.
-                this.lastActionAcceptedAtMs = Date.now();
+                // Bible V8 §1.7.4 preferCheckOverFold. Each fallback attemptAction()
+                // arms and restores its own act->broadcast clock cleanly.
                 // COREGUARD: a refused core choice facing a bet is priced, never an
                 // automatic fold: the minimal exact computation on the fresh price
                 // calls when the equity beats it (then check, then fold, as before).
@@ -5979,6 +5974,7 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
                     })
                   : null;
                 applied = false;
+                this.lastActionAcceptedAtMs = Date.now();
                 if (refusedCore?.action === 'call' || refusedCore?.action === 'all_in') {
                   const coreCallAmount =
                     refusedCore.action === 'call' ? snapWagerNearest(toCall) : undefined;
@@ -5999,6 +5995,9 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
                     executedAction = 'fold';
                     executedAmount = null;
                   }
+                }
+                if (!applied) {
+                  this.lastActionAcceptedAtMs = horseClockWasArmed;
                 }
               }
               settleHorseExecutionWitness(decision.executionWitness, {
@@ -6312,9 +6311,6 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
               }
               this.markProgress();
             } else {
-              // Nothing landed, so no broadcast carries this clock. Put back what
-              // was pending; a dead attempt must not become the next sample.
-              this.lastActionAcceptedAtMs = horseClockWasArmed;
               try {
                 EngineMetrics.horseSeatUnactableTotal.inc(1);
               } catch {

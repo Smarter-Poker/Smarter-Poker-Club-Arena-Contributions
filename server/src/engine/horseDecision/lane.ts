@@ -897,7 +897,9 @@ export class LiveHorseDecisionWorkerPool implements LiveHorseDecisionLane {
 }
 
 let singleton: LiveHorseDecisionWorkerPool | null = null;
+let stoppingPool: LiveHorseDecisionWorkerPool | null = null;
 let styleSwitchDelivery: ReturnType<typeof createStyleSwitchDelivery> | null = null;
+let lifecycleGeneration = 0;
 /**
  * HA-10878-1 LIFECYCLE, THE RULE: a decision worker resolves the persisted, authorised switch state before it serves
  * a decision that reads a switched option.
@@ -918,62 +920,95 @@ let styleSwitchFirstDelivery: Promise<void> | null = null;
 export async function startLiveHorseDecisionWorker(
   options: LiveHorseDecisionLaneOptions = {}
 ): Promise<LiveHorseDecisionLane> {
+  const generation = lifecycleGeneration;
   // ENGINE RUNTIME SETTINGS (2026-11-19 + Wave H): start the bounded database
   // runtime-settings RPC immediately alongside journal capacity probing and
   // decision worker hydration so it adds zero serial latency after READY while
   // still completing before startLiveHorseDecisionWorker resolves.
-  const runtimeSettingsBoot =
-    options.styleSwitchRead === undefined && options.runtimeSettings !== false
-      ? startEngineRuntimeSettingsFromDatabase()
-      : null;
-  if (!singleton) {
-    // The archive walk runs as a child process the event loop does not wait
-    // on (horseJournalShardCapacityMeasured, 2026-10-15).
-    const journalCapacity = options.journalCapacity ?? {
-      shards: await horseJournalShardCapacityMeasured(process.env, {
-        sufficientShards: MAX_HORSE_DECISION_WORKERS,
-      }),
-    };
-    if (!singleton) singleton = new LiveHorseDecisionWorkerPool({ ...options, journalCapacity });
-    console.log(
-      `[LiveHorseDecisionWorker] ${singleton.workerCount} decision worker(s) sharded by table ` +
-        `on ${availableParallelism()} logical CPU(s)` +
-        (singleton.journalShardCapacity === undefined
-          ? ''
-          : `, journal disk ceiling ${singleton.journalShardCapacity} shard(s)`) +
-        (process.env[HORSE_DECISION_WORKERS_ENV]
-          ? ` (${HORSE_DECISION_WORKERS_ENV}=${process.env[HORSE_DECISION_WORKERS_ENV]})`
-          : '')
-    );
+  const startedRuntimeSettings =
+    options.styleSwitchRead === undefined && options.runtimeSettings !== false;
+  const runtimeSettingsBoot = startedRuntimeSettings
+    ? startEngineRuntimeSettingsFromDatabase()
+    : null;
+
+  let createdPool: LiveHorseDecisionWorkerPool | null = null;
+  const assertCurrent = (): void => {
+    if (lifecycleGeneration !== generation) {
+      throw new Error('live horse decision worker was stopped during startup');
+    }
+  };
+
+  try {
+    if (!singleton) {
+      // The archive walk runs as a child process the event loop does not wait
+      // on (horseJournalShardCapacityMeasured, 2026-10-15).
+      const journalCapacity = options.journalCapacity ?? {
+        shards: await horseJournalShardCapacityMeasured(process.env, {
+          sufficientShards: MAX_HORSE_DECISION_WORKERS,
+        }),
+      };
+      assertCurrent();
+      if (!singleton) {
+        createdPool = new LiveHorseDecisionWorkerPool({ ...options, journalCapacity });
+        singleton = createdPool;
+        console.log(
+          `[LiveHorseDecisionWorker] ${singleton.workerCount} decision worker(s) sharded by table ` +
+            `on ${availableParallelism()} logical CPU(s)` +
+            (singleton.journalShardCapacity === undefined
+              ? ''
+              : `, journal disk ceiling ${singleton.journalShardCapacity} shard(s)`) +
+            (process.env[HORSE_DECISION_WORKERS_ENV]
+              ? ` (${HORSE_DECISION_WORKERS_ENV}=${process.env[HORSE_DECISION_WORKERS_ENV]})`
+              : '')
+        );
+      }
+    }
+    const activePool = singleton;
+    if (!activePool || lifecycleGeneration !== generation) {
+      throw new Error('live horse decision worker was stopped during startup');
+    }
+    await Promise.all([activePool.ready(), runtimeSettingsBoot ?? Promise.resolve()]);
+    assertCurrent();
+    if (singleton !== activePool) {
+      throw new Error('live horse decision worker was stopped during startup');
+    }
+    if (!styleSwitchDelivery && options.styleSwitchRead !== false) {
+      const switchRead = options.styleSwitchRead ?? readStyleSwitchFromDatabase;
+      const publishRegistry =
+        options.optionRegistryPublish === false
+          ? null
+          : (options.optionRegistryPublish ??
+            (options.styleSwitchRead === undefined ? publishOptionRegistryToDatabase : null));
+      styleSwitchDelivery = createStyleSwitchDelivery({
+        // The registry publish rides the same tick and is never awaited by the read: a failed publish cannot delay,
+        // fail or change a delivery (optionRegistryPublisher.ts).
+        read: publishRegistry
+          ? () => {
+              void Promise.resolve()
+                .then(publishRegistry)
+                .catch(() => undefined);
+              return switchRead();
+            }
+          : switchRead,
+        // whichever pool is live now, never one captured at start (review 72615f60 L2)
+        broadcast: (message) => singleton?.broadcastStyleSwitch(message),
+      });
+      // the production boot (no injected reader) starts the Horses' shared opponent memory
+      if (options.styleSwitchRead === undefined) startOpponentHudStore();
+      styleSwitchFirstDelivery = styleSwitchDelivery.start().catch(() => undefined);
+    }
+    if (styleSwitchFirstDelivery) await styleSwitchFirstDelivery;
+    return singleton;
+  } catch (error) {
+    if (startedRuntimeSettings && lifecycleGeneration === generation) {
+      stopEngineRuntimeSettings();
+    }
+    if (createdPool && singleton === createdPool) {
+      singleton = null;
+      await createdPool.stop().catch(() => undefined);
+    }
+    throw error;
   }
-  await Promise.all([singleton.ready(), runtimeSettingsBoot ?? Promise.resolve()]);
-  if (!styleSwitchDelivery && singleton && options.styleSwitchRead !== false) {
-    const switchRead = options.styleSwitchRead ?? readStyleSwitchFromDatabase;
-    const publishRegistry =
-      options.optionRegistryPublish === false
-        ? null
-        : (options.optionRegistryPublish ??
-          (options.styleSwitchRead === undefined ? publishOptionRegistryToDatabase : null));
-    styleSwitchDelivery = createStyleSwitchDelivery({
-      // The registry publish rides the same tick and is never awaited by the read: a failed publish cannot delay,
-      // fail or change a delivery (optionRegistryPublisher.ts).
-      read: publishRegistry
-        ? () => {
-            void Promise.resolve()
-              .then(publishRegistry)
-              .catch(() => undefined);
-            return switchRead();
-          }
-        : switchRead,
-      // whichever pool is live now, never one captured at start (review 72615f60 L2)
-      broadcast: (message) => singleton?.broadcastStyleSwitch(message),
-    });
-    // the production boot (no injected reader) starts the Horses' shared opponent memory
-    if (options.styleSwitchRead === undefined) startOpponentHudStore();
-    styleSwitchFirstDelivery = styleSwitchDelivery.start().catch(() => undefined);
-  }
-  if (styleSwitchFirstDelivery) await styleSwitchFirstDelivery;
-  return singleton;
 }
 
 export function getLiveHorseDecisionWorker(): LiveHorseDecisionLane {
@@ -1016,7 +1051,7 @@ const stoppedLaneStatus = (): LiveHorseDecisionLaneStatus => ({
 });
 
 export function liveHorseDecisionWorkerStatus(): LiveHorseDecisionLaneStatus {
-  return singleton?.status() ?? stoppedLaneStatus();
+  return singleton?.status() ?? stoppingPool?.status() ?? stoppedLaneStatus();
 }
 
 export function liveHorseDecisionOldestQueuedAgeMs(): number | null {
@@ -1024,15 +1059,18 @@ export function liveHorseDecisionOldestQueuedAgeMs(): number | null {
 }
 
 export async function stopLiveHorseDecisionWorker(): Promise<void> {
+  lifecycleGeneration += 1;
   const owned = singleton;
+  singleton = null;
   styleSwitchDelivery?.stop();
   styleSwitchDelivery = null;
   styleSwitchFirstDelivery = null;
   stopEngineRuntimeSettings();
   if (!owned) return;
+  stoppingPool = owned;
   try {
     await owned.stop();
   } finally {
-    if (singleton === owned) singleton = null;
+    if (stoppingPool === owned) stoppingPool = null;
   }
 }

@@ -90,6 +90,12 @@ export function summarizeHorseActionClamped(
   };
 }
 
+export const INTENTIONALLY_OFF_REASONS: ReadonlySet<string> = new Set([
+  'intentionally_off',
+  'caller_off',
+  'disabled',
+]);
+
 export interface HorseAuthoritySummary {
   admittedCount: number;
   intentionallyUnselectedCount: number;
@@ -106,12 +112,11 @@ function walkAuthorities(node: unknown, prefix: string, out: HorseAuthoritySumma
     if (rec.status === 'admitted') {
       out.admittedCount++;
     } else if (rec.status === 'refused') {
-      const reason = typeof rec.reason === 'string' ? rec.reason : null;
-      const mode = typeof rec.mode === 'string' ? rec.mode : null;
+      const reason = typeof rec.reason === 'string' && rec.reason.length > 0 ? rec.reason : null;
       if (reason === 'unselected') {
         out.intentionallyUnselectedCount++;
         out.intentionallyUnselected.push(prefix);
-      } else if (reason === null && mode === 'off') {
+      } else if (reason !== null && INTENTIONALLY_OFF_REASONS.has(reason)) {
         out.intentionallyOffCount++;
       } else {
         out.unexpectedRefusalCount++;

@@ -749,4 +749,47 @@ describe('HA-10878-1 lifecycle: a starting lane resolves the switch state before
       await stop(t.workers);
     }
   });
+
+  it('refuses to return a stopped pool when stopLiveHorseDecisionWorker races startup', async () => {
+    const { getLiveHorseDecisionWorker } = await import('./lane.js');
+    const t = booting(() => Promise.resolve(null));
+    await settle();
+    const stopping = stopLiveHorseDecisionWorker();
+    await settle();
+    for (const worker of t.workers) worker.emit({ type: 'STOPPED' } as never);
+    await stopping;
+    await expect(t.lane).rejects.toThrow();
+    expect(() => getLiveHorseDecisionWorker()).toThrow('has not been started');
+  });
+
+  it('cleans up failed pool and stops runtimeSettings on startup readiness failure', async () => {
+    const { getLiveHorseDecisionWorker } = await import('./lane.js');
+    const workers: FakeWorker[] = [];
+    const startup = startLiveHorseDecisionWorker({
+      workers: 2,
+      journalCapacity: { shards: undefined },
+      styleSwitchRead: () => Promise.resolve(null),
+      workerFactory: () => {
+        const worker = new FakeWorker(workers.length);
+        workers.push(worker);
+        return worker;
+      },
+    });
+    void startup.catch(() => undefined);
+    await settle();
+    // Divergent solver stores cause ready() to reject and trigger pool stop
+    workers[0]!.emit(ready());
+    workers[1]!.emit(
+      ready({
+        solverStores: { charts: 99, postflop: 2, postflopV31: 3, postflopV31Dataset: V31_DATASET },
+      })
+    );
+    await settle();
+    for (const worker of workers) {
+      expect(worker.sent.some((m) => m.type === 'SHUTDOWN')).toBe(true);
+      worker.emit({ type: 'STOPPED' } as never);
+    }
+    await expect(startup).rejects.toThrow('different solver corpus');
+    expect(() => getLiveHorseDecisionWorker()).toThrow('has not been started');
+  });
 });

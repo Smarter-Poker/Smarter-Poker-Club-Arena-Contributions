@@ -158,7 +158,7 @@ describe('processMemoryHealth', () => {
     expect(h.arrayBuffersMb).toBeGreaterThanOrEqual(0);
   });
 
-  it('attributes non-heap RSS across decision worker V8 heaps and Horse journal catalog', () => {
+  it('attributes non-heap RSS across resident RAM only and keeps on-disk Horse journal catalog informational', () => {
     const base = processMemoryHealth({
       rssBytes: 8_146_000_000,
       heapTotalBytes: 1_411_000_000,
@@ -189,7 +189,20 @@ describe('processMemoryHealth', () => {
     expect(breakdown.workerPoolHeapUsedMb).toBe(700);
     expect(breakdown.workerPoolSampledShards).toBe(2);
     expect(breakdown.horseJournalCatalogMb).toBe(1375);
-    expect(breakdown.unattributedNonHeapMb).toBe(6735 - 286 - 1000 - 1375);
+    expect(breakdown.horseJournalCatalogDiskMb).toBe(1375);
+    // On-disk SQLite catalog bytes must NEVER be subtracted from process RAM nonHeapRssMb.
+    expect(breakdown.unattributedNonHeapMb).toBe(6735 - 286 - 1000);
+
+    // Even when the on-disk journal catalog exceeds total nonHeapRssMb (e.g. 12 GB on disk),
+    // unattributedNonHeapMb must NOT be clamped to 0 and hide native memory leaks.
+    const largeDiskJournal = buildMemoryHealthBreakdown(
+      base,
+      [{ isolateMemory: { heapTotalBytes: 1_000_000_000, heapUsedBytes: 700_000_000 } }],
+      12_000_000_000
+    );
+    expect(largeDiskJournal.horseJournalCatalogMb).toBe(12_000);
+    expect(largeDiskJournal.horseJournalCatalogDiskMb).toBe(12_000);
+    expect(largeDiskJournal.unattributedNonHeapMb).toBe(6735 - 286 - 1000);
   });
 });
 

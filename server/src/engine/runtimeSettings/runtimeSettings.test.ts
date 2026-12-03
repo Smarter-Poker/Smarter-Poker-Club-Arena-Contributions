@@ -1,8 +1,13 @@
 /**
  * ENGINE RUNTIME SETTINGS (2026-11-19): load, validate, apply at the hand boundary, fail safe, roll back, audit.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { horseDecideOptsFromRuntimeSettings, lightningFastFoldTuningFrom } from './apply.js';
+import {
+  resetEngineRuntimeSettingsForTests,
+  startEngineRuntimeSettingsFromDatabase,
+  stopEngineRuntimeSettings,
+} from './index.js';
 import { RUNTIME_SETTINGS_REGISTRY } from './registry.js';
 import { COMPILED_RUNTIME_SETTINGS, parseRuntimeSettings } from './snapshot.js';
 import { createRuntimeSettingsStore, type RuntimeSettingsUseRow } from './store.js';
@@ -215,6 +220,30 @@ describe('the store', () => {
     expect(reads).toBe(1);
     expect(store.current().version).toBe(1);
     store.stop();
+  });
+
+  it('refuses to install a polling timer when stopEngineRuntimeSettings runs during startup', async () => {
+    const attach = vi.fn();
+    const start = vi.fn(async () => {});
+    const stop = vi.fn();
+    const baseStore = createRuntimeSettingsStore({ ...quiet });
+    resetEngineRuntimeSettingsForTests({
+      ...baseStore,
+      attach,
+      start,
+      stop,
+    });
+    try {
+      const boot = startEngineRuntimeSettingsFromDatabase();
+      // Stop immediately while the dynamic imports are still awaiting.
+      stopEngineRuntimeSettings();
+      await boot;
+      expect(attach).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+      expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      resetEngineRuntimeSettingsForTests();
+    }
   });
 });
 

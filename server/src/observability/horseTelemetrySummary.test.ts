@@ -43,22 +43,34 @@ describe('horseTelemetrySummary', () => {
     expect(summary.intentionallyOffCount).toBeGreaterThanOrEqual(0);
     expect(summary.admittedCount).toBeGreaterThan(0);
 
-    // Unexpected refusal with a non-unselected reason IS flagged
+    // Refused with reason=null/missing MUST be flagged as an unexpected refusal
+    // (never silently classified as intentionally off). Only explicit intentional-off
+    // reasons count as intentionallyOffCount, and reason='unselected' counts as
+    // intentionallyUnselectedCount.
     const withBroken = summarizeHorseUpgradeAuthorities({
       authorities: {
         features: { status: 'refused', reason: 'unselected' },
-        phase14: { 'plo4-mtt': { status: 'refused', mode: 'off' } },
+        phase14: {
+          'plo4-mtt': { status: 'refused', mode: 'off', reason: 'unselected' },
+          'plo5-mtt': { status: 'refused', mode: 'off', reason: 'intentionally_off' },
+          'plo6-mtt': { status: 'refused', mode: 'off', reason: null },
+          'nlh-cash': { status: 'refused', mode: 'off' },
+        },
         phase10: { status: 'refused', reason: 'hash_mismatch' },
         phase8: { status: 'admitted', reason: null },
       },
     });
     expect(withBroken).toEqual({
       admittedCount: 1,
-      intentionallyUnselectedCount: 1,
+      intentionallyUnselectedCount: 2,
       intentionallyOffCount: 1,
-      unexpectedRefusalCount: 1,
-      intentionallyUnselected: ['features'],
-      unexpectedRefusals: [{ authority: 'phase10', reason: 'hash_mismatch' }],
+      unexpectedRefusalCount: 3,
+      intentionallyUnselected: ['features', 'phase14.plo4-mtt'],
+      unexpectedRefusals: [
+        { authority: 'phase14.plo6-mtt', reason: null },
+        { authority: 'phase14.nlh-cash', reason: null },
+        { authority: 'phase10', reason: 'hash_mismatch' },
+      ],
     });
   });
 });

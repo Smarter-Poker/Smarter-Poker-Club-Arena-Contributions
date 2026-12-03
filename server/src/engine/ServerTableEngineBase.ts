@@ -776,6 +776,8 @@ export abstract class ServerTableEngineBase {
   protected actionPerformanceInFlight: boolean = false;
   /** Epoch ms of the most recent internal action timing recorded directly on the engine. */
   protected lastInternalActionRecordedAtMs: number = 0;
+  /** Monotonic per-table telemetry sequence number of the most recently recorded internal action. */
+  protected lastActionTimingSeq: number | null = null;
   /**
    * Phase 1.1 PR-2: Authoritative state hub for native-WS delivery to clients.
    * When set, every broadcastCurrentState() publishes to the hub in parallel
@@ -9028,15 +9030,51 @@ export abstract class ServerTableEngineBase {
     return this.engineTelemetry.getSnapshot();
   }
 
+  /** Monotonic telemetry seq of the last internal action recorded on this table engine. */
+  getLastActionTimingSeq(): number | null {
+    return typeof this.lastActionTimingSeq === 'number' ? this.lastActionTimingSeq : null;
+  }
+
   // FIX-224: Bible V8 §9.1.1/§9.1.2 — Record action processing performance
   recordActionPerformance(
     userId: string,
     action: string,
     processingMs: number,
-    broadcastMs: number | null = null
+    broadcastMs: number | null = null,
+    actionTimingSeq: number | null = null
   ): void {
-    // Deduplicate outer HTTP handler timing calls against the authoritative
-    // engine-level action timing already recorded inside handlePlayerAction().
+    // When the outer HTTP handler captured an exact monotonic actionTimingSeq
+    // from handlePlayerAction(), update that exact entry (bounded scan) and
+    // NEVER fall through to record a duplicate action even if concurrent seats
+    // acted or durability persistence stalled > 1s.
+    if (typeof actionTimingSeq === 'number' && actionTimingSeq > 0) {
+      this.engineTelemetry.updateActionProcessingTimeBySeq(
+        actionTimingSeq,
+        this.tableId,
+        userId,
+        processingMs
+      );
+      if (this.lastActionTimingSeq === actionTimingSeq) {
+        this.lastActionTimingSeq = null;
+        this.lastInternalActionRecordedAtMs = 0;
+      }
+      return;
+    }
+    // Legacy/direct fallback deduplication when no explicit actionTimingSeq was passed.
+    if (
+      broadcastMs === null &&
+      typeof this.lastActionTimingSeq === 'number' &&
+      this.engineTelemetry.updateActionProcessingTimeBySeq(
+        this.lastActionTimingSeq,
+        this.tableId,
+        userId,
+        processingMs
+      )
+    ) {
+      this.lastActionTimingSeq = null;
+      this.lastInternalActionRecordedAtMs = 0;
+      return;
+    }
     if (
       broadcastMs === null &&
       this.lastInternalActionRecordedAtMs > 0 &&
@@ -9063,27 +9101,95 @@ export abstract class ServerTableEngineBase {
 
   /**
    * Authoritative engine-level action timing recorder called on every accepted
-   * live action (human, horse, pre-action, forced/timeout) so /health.performance
-   * tracks real fleet action latency and broadcast duration with O(1) overhead.
+   * live action (human, horse, pre-action, forced/timeout, leave-fold) so
+   * `/health.performance` tracks real fleet action latency and broadcast
+   * duration with O(1) overhead. Returns the monotonic per-table seq.
    */
   protected recordEngineActionTiming(
     userId: string,
     action: string,
     processingMs: number,
     broadcastMs: number | null = null
-  ): void {
+  ): number | null {
     try {
-      this.engineTelemetry.recordActionProcessingTime(
+      const seq = this.engineTelemetry.recordActionProcessingTime(
         this.tableId,
         userId,
         action,
         processingMs,
         broadcastMs
       );
+      this.lastActionTimingSeq = seq;
       this.lastInternalActionRecordedAtMs = Date.now();
+      return seq;
     } catch {
       /* metrics must never affect gameplay */
+      return null;
     }
+  }
+
+  /**
+   * Centralized timing and act->broadcast clock wrapper for every
+   * `HandController.performAction(...)` call site on the engine.
+   *
+   * Saves and arms `lastActionAcceptedAtMs`, marks `actionPerformanceInFlight`,
+   * always clears/restores `lastActionBroadcastMs` and `actionPerformanceInFlight`
+   * in `finally`, and restores `lastActionAcceptedAtMs` whenever `performAction`
+   * rejects or throws before acceptance.
+   */
+  protected runTimedPerformAction<T = boolean>(params: {
+    userId: string;
+    action: string;
+    run: () => T;
+    armClock?: boolean;
+    isAccepted?: (outcome: T) => boolean;
+    resolveRecorded?: (outcome: T) => { userId?: string; action?: string } | void;
+    onError?: (err: unknown) => void;
+  }): { outcome: T | undefined; accepted: boolean; threw: boolean; timingSeq: number | null } {
+    const manageClock = params.armClock !== false;
+    const prevClock = this.lastActionAcceptedAtMs ?? 0;
+    const prevInFlight = this.actionPerformanceInFlight ?? false;
+    const prevBroadcastMs = this.lastActionBroadcastMs ?? null;
+    if (manageClock) {
+      this.lastActionAcceptedAtMs = Date.now();
+    }
+    this.lastActionBroadcastMs = null;
+    this.actionPerformanceInFlight = true;
+    const perfStart = performance.now();
+    let outcome: T | undefined;
+    let accepted = false;
+    let threw = false;
+    let capturedBroadcastMs: number | null = null;
+    let timingSeq: number | null = null;
+    try {
+      outcome = params.run();
+      accepted = params.isAccepted ? params.isAccepted(outcome) : outcome === true;
+    } catch (err) {
+      threw = true;
+      accepted = params.isAccepted ? params.isAccepted(outcome as T) : false;
+      if (params.onError) {
+        params.onError(err);
+      } else {
+        throw err;
+      }
+    } finally {
+      capturedBroadcastMs = this.lastActionBroadcastMs;
+      this.actionPerformanceInFlight = prevInFlight;
+      this.lastActionBroadcastMs = prevBroadcastMs;
+      if (manageClock && !accepted) {
+        this.lastActionAcceptedAtMs = prevClock;
+      }
+    }
+    if (accepted) {
+      const resolved = params.resolveRecorded?.(outcome as T);
+      timingSeq = this.recordEngineActionTiming(
+        resolved?.userId ?? params.userId,
+        resolved?.action ?? params.action,
+        Math.max(0, Math.round(performance.now() - perfStart)),
+        capturedBroadcastMs
+      );
+    }
+    return { outcome, accepted, threw, timingSeq };
   }
 
   /** Attach an async broadcast duration to the latest recorded action. */

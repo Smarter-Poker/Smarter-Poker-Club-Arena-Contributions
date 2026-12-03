@@ -36,6 +36,7 @@ export {
 
 let processStore: RuntimeSettingsStore = createRuntimeSettingsStore();
 let started: Promise<void> | null = null;
+let lifecycleGeneration = 0;
 
 export function engineRuntimeSettings(): RuntimeSettingsStore {
   return processStore;
@@ -58,12 +59,15 @@ const missing = (error: { message?: string; code?: string }): boolean =>
 /** Production: the service-role client reads fn_ca_engine_runtime_settings_current and writes the hand-use audit. */
 export function startEngineRuntimeSettingsFromDatabase(): Promise<void> {
   if (started) return started;
-  started = (async () => {
+  const generation = ++lifecycleGeneration;
+  const targetStore = processStore;
+  const startPromise = (async () => {
     const [{ supabase }, { ENGINE_RELEASE_IDENTITY }] = await Promise.all([
       import('../../services/supabase/client.js'),
       import('../../releaseIdentity.js'),
     ]);
-    processStore.attach({
+    if (lifecycleGeneration !== generation || processStore !== targetStore) return;
+    targetStore.attach({
       read: async () => {
         const { data, error } = await supabase.rpc('fn_ca_engine_runtime_settings_current');
         if (error) {
@@ -83,22 +87,32 @@ export function startEngineRuntimeSettingsFromDatabase(): Promise<void> {
         if (error) throw new Error(error.message ?? error.code ?? 'unknown error');
       },
     });
-    await processStore.start();
+    if (lifecycleGeneration !== generation || processStore !== targetStore) return;
+    await targetStore.start();
+    if (lifecycleGeneration !== generation || processStore !== targetStore) {
+      targetStore.stop();
+    }
   })().catch((error: unknown) => {
+    if (lifecycleGeneration === generation && started === startPromise) {
+      started = null;
+    }
     console.warn(
       `[EngineRuntimeSettings] could not start; compiled defaults serve: ${error instanceof Error ? error.message : String(error)}`
     );
   });
-  return started;
+  started = startPromise;
+  return startPromise;
 }
 
 export function stopEngineRuntimeSettings(): void {
+  lifecycleGeneration += 1;
   processStore.stop();
   started = null;
 }
 
 /** Tests only: a fresh process store. */
 export function resetEngineRuntimeSettingsForTests(store?: RuntimeSettingsStore): void {
+  lifecycleGeneration += 1;
   processStore.stop();
   processStore = store ?? createRuntimeSettingsStore();
   started = null;

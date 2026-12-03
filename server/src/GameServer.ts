@@ -16,7 +16,11 @@ import {
 } from './handlers/tournamentOriginalRecovery.js';
 import { mttGuaranteeEntryAmount } from './services/mttHorseArrivalPlan.js';
 import { tournamentStallExposure } from './observability/tournamentStallExposure.js';
-import { snapshotEventLoopDelay, startEventLoopMonitor } from './observability/eventLoopMonitor.js';
+import {
+  snapshotEventLoopDelay,
+  startEventLoopMonitor,
+  stopEventLoopMonitor,
+} from './observability/eventLoopMonitor.js';
 import {
   summarizeHorseActionClamped,
   summarizeHorseUpgradeAuthorities,
@@ -5128,6 +5132,7 @@ export class GameServer {
        * of becoming a leader that does nothing. See markBootedAsStandby().
        */
       markBootedAsStandby();
+      startEventLoopMonitor({ reset: false });
       const d = leadershipDiagnostics();
       console.log(
         `[GameServer] STANDBY - ${d.holder} holds leadership. Claiming nothing, ` +
@@ -5619,6 +5624,7 @@ export class GameServer {
     // leak - but a stopped engine should not keep reading a loop it no
     // longer drives.
     equityGovernor.stopSampling();
+    stopEventLoopMonitor();
     this.memoryGovernor?.stop();
     const stoppingGeneration = this.lifecycleGeneration;
     this.running = false;
@@ -6458,31 +6464,21 @@ export class GameServer {
       tableMetrics.length > 0
         ? Math.round(tableMetrics.reduce((s, t) => s + t.handsPerHour, 0) / tableMetrics.length)
         : 0;
-    // Bible V8 §9.1: Aggregate action performance metrics
-    let totalActionProcessingMs = 0;
-    let totalActionBroadcastMs = 0;
-    let actionCount = 0;
-    let processingViolations = 0;
-    let broadcastViolations = 0;
+    // Bible V8 §9.1: Aggregate monotonic fleet action performance metrics
+    const liveTelemetries: EngineTelemetry[] = [];
     for (const engine of this.tableEngines.values()) {
-      // Performance summary is on the telemetry instance via engine
-      const perf = engine.getPerformanceSummary();
-      if (perf) {
-        totalActionProcessingMs += perf.avgProcessingMs * perf.actionCount;
-        totalActionBroadcastMs += perf.avgBroadcastMs * perf.actionCount;
-        actionCount += perf.actionCount;
-        processingViolations += perf.processingViolations;
-        broadcastViolations += perf.broadcastViolations;
+      if (engine.telemetry) {
+        liveTelemetries.push(engine.telemetry);
       }
     }
+    const performance = EngineTelemetry.aggregateFleetPerformance(liveTelemetries);
     let journalCatalogBytes: number | null = null;
     try {
       journalCatalogBytes = horseDecisionJournalHealth()?.catalogBytes ?? null;
     } catch {
       journalCatalogBytes = null;
     }
-
-    return {
+    const status = {
       // ── Phase 5.1.4: spec-compliant top-level fields (master plan §8.1.4)
       //   status: 'ok' while the dealer loop is running, 'degraded' otherwise
       //   version: git SHA baked in at build time (GIT_COMMIT_SHA env var)
@@ -6606,8 +6602,8 @@ export class GameServer {
       // service sockets, clocks, leases and state broadcasts without delay?
       mainEventLoopGovernor: equityGovernor.snapshot(),
       // Whole-process RSS and main-isolate memory, rounded to decimal MB,
-      // enriched with non-heap attribution (arrayBuffersMb, nonHeapRssMb,
-      // decision worker V8 heaps, and Horse decision journal catalog size).
+      // enriched with non-heap RAM attribution (arrayBuffersMb, nonHeapRssMb,
+      // decision worker V8 heaps) plus informational on-disk Horse journal catalog size.
       memory: buildMemoryHealthBreakdown(
         processMemoryHealth(),
         liveHorseDecision.workers,
@@ -6624,17 +6620,11 @@ export class GameServer {
       // running (handsAudited, riverActionsAudited) and whether it is firing.
       horseRiverValueAlarm: horseRiverValueAlarmSnapshot(),
       horseWatchcounters: peekBrainWatchcounters(),
-      horseActionClampedSummary: summarizeHorseActionClamped(
-        peekBrainWatchcounters().poker_horse_action_clamped_total
-      ),
       // Per-hand option receipt writes (2026-11-26): attempted, written, failed
       // and the last failure class, so a lost receipt is visible without a shell.
       // Pure counter read; it cannot throw.
       horseHandReceipts: horseHandReceiptsSnapshot(),
       horseUpgradeManifest: computeHorseUpgradeActivationManifest(),
-      horseAuthoritySummary: summarizeHorseUpgradeAuthorities(
-        computeHorseUpgradeActivationManifest()
-      ),
       engineStartedAt: new Date(this.startTime).toISOString(),
       adaptiveJournalWorker: horseAdaptiveJournalWorker.status(),
       // HTTP and WebSocket handlers are reachable before the leader boot has
@@ -6836,14 +6826,14 @@ export class GameServer {
         tablesWithMetrics: tableMetrics.length,
       },
       // Bible V8 §9.1 Performance Instrumentation
-      performance: {
-        avgActionProcessingMs:
-          actionCount > 0 ? Math.round(totalActionProcessingMs / actionCount) : 0,
-        avgBroadcastMs: actionCount > 0 ? Math.round(totalActionBroadcastMs / actionCount) : 0,
-        totalActionsRecorded: actionCount,
-        processingThresholdViolations: processingViolations,
-        broadcastThresholdViolations: broadcastViolations,
-      },
+      performance,
+    };
+    return {
+      ...status,
+      horseActionClampedSummary: summarizeHorseActionClamped(
+        status.horseWatchcounters.poker_horse_action_clamped_total
+      ),
+      horseAuthoritySummary: summarizeHorseUpgradeAuthorities(status.horseUpgradeManifest),
     };
   }
 
@@ -15195,7 +15185,7 @@ export class GameServer {
     this.dealerPrerequisitesReady = true;
     this.settleDealerPrerequisiteGate(generation, true);
     this.bootTimeline.markDealerReady();
-    startEventLoopMonitor();
+    startEventLoopMonitor({ reset: true });
     return true;
   }
 

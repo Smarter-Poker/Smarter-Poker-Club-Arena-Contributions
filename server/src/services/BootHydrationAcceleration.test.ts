@@ -23,7 +23,7 @@ vi.mock('./errorReporter.js', () => ({
 }));
 
 import { HorseMind } from '../engine/HorseMind.js';
-import { hydrateHorseMindFromDb } from './HorseMindPersistence.js';
+import { hydrateHorseMindFromDb, hydrateHorsePairsFromDb } from './HorseMindPersistence.js';
 import { fetchGtoPostflopSnapshot, GTO_POSTFLOP_FETCH_CONCURRENCY } from './GtoPostflopLoader.js';
 
 afterEach(() => {
@@ -179,9 +179,183 @@ describe('HorseMindPersistence.hydrateHorseMindFromDb concurrent table hydration
     expect(replayFrom).toBeNull();
     expect(clearSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('drops hydrated pairs when horse_mind_stats is empty and compares timestamps numerically', async () => {
+    const clearSpy = vi.spyOn(HorseMind, 'clearPairs');
+    fromMock.mockImplementation((table: string) => {
+      const chain: Record<string, unknown> = {};
+      const returnChain = () => chain;
+      chain.select = returnChain;
+      chain.lte = returnChain;
+      chain.or = returnChain;
+      chain.order = returnChain;
+      chain.limit = () => {
+        if (table === 'horse_mind_pairs') {
+          return Promise.resolve({
+            data: [
+              {
+                attacker_id: 'a3',
+                victim_id: 'v3',
+                n3: 1,
+                opp3: 4,
+                n_r: 0,
+                opp_r: 2,
+                opps: 6,
+                updated_at: '2026-12-02T16:00:00+00:00',
+              },
+            ],
+            error: null,
+          });
+        }
+        return Promise.resolve({ data: [], error: null });
+      };
+      return chain;
+    });
+
+    const replayFrom = await hydrateHorseMindFromDb();
+    expect(replayFrom).toBeNull();
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+
+    // Verify hydrateHorsePairsFromDb returns { applied, newestFlush } directly and ignores malformed timestamps
+    HorseMind.reset();
+    fromMock.mockImplementation(() => {
+      const chain: Record<string, unknown> = {};
+      const returnChain = () => chain;
+      chain.select = returnChain;
+      chain.lte = returnChain;
+      chain.or = returnChain;
+      chain.order = returnChain;
+      chain.limit = () =>
+        Promise.resolve({
+          data: [
+            {
+              attacker_id: 'a4',
+              victim_id: 'v4',
+              n3: 1,
+              opp3: 2,
+              n_r: 0,
+              opp_r: 1,
+              opps: 3,
+              updated_at: 'not-a-timestamp',
+            },
+            {
+              attacker_id: 'a5',
+              victim_id: 'v5',
+              n3: 1,
+              opp3: 2,
+              n_r: 0,
+              opp_r: 1,
+              opps: 3,
+              updated_at: '2026-12-02T17:00:00+02:00', // 15:00Z
+            },
+            {
+              attacker_id: 'a6',
+              victim_id: 'v6',
+              n3: 1,
+              opp3: 2,
+              n_r: 0,
+              opp_r: 1,
+              opps: 3,
+              updated_at: '2026-12-02T16:00:00Z', // 16:00Z > 15:00Z even though '16' < '17' lexicographically
+            },
+          ],
+          error: null,
+        });
+      return chain;
+    });
+    const pairResult = await hydrateHorsePairsFromDb();
+    expect(pairResult).toEqual({ applied: 3, newestFlush: '2026-12-02T16:00:00Z' });
+  });
 });
 
 describe('GtoPostflopLoader.fetchGtoPostflopSnapshot bounded-concurrency paging', () => {
+  it('fails fast without fetching pages when before.count is null', async () => {
+    let pageCalls = 0;
+    fromMock.mockImplementation(() => ({
+      select: (_cols: string, opts?: { count?: string; head?: boolean }) => {
+        if (opts?.head) {
+          return Promise.resolve({ count: null, error: null });
+        }
+        const chain: Record<string, unknown> = {};
+        const returnChain = () => chain;
+        chain.order = returnChain;
+        chain.limit = () => ({
+          maybeSingle: () =>
+            Promise.resolve({ data: { built_at: '2026-12-02T15:00:00.000Z' }, error: null }),
+        });
+        chain.range = () => {
+          pageCalls++;
+          return Promise.resolve({ data: [], error: null });
+        };
+        return chain;
+      },
+    }));
+
+    await expect(fetchGtoPostflopSnapshot()).rejects.toThrow('gto_postflop_exact_count_unavailable');
+    expect(pageCalls).toBe(0);
+  });
+
+  it('aborts in-flight workers via AbortSignal and settles all workers before rethrowing on page error', async () => {
+    const totalRows = 4_000; // 8 pages of 500
+    const seenSignals: AbortSignal[] = [];
+    let pagesStarted = 0;
+    let settledInFlight = 0;
+    let failFirstPage!: () => void;
+
+    fromMock.mockImplementation(() => ({
+      select: (_cols: string, opts?: { count?: string; head?: boolean }) => {
+        if (opts?.head) {
+          return Promise.resolve({ count: totalRows, error: null });
+        }
+        const chain: Record<string, unknown> = {};
+        const returnChain = () => chain;
+        chain.order = returnChain;
+        chain.limit = () => ({
+          maybeSingle: () =>
+            Promise.resolve({ data: { built_at: '2026-12-02T15:00:00.000Z' }, error: null }),
+        });
+        chain.range = (from: number) => {
+          const query = {
+            abortSignal(signal: AbortSignal) {
+              seenSignals.push(signal);
+              pagesStarted++;
+              return new Promise((resolve, reject) => {
+                if (from === 0) {
+                  failFirstPage = () => {
+                    settledInFlight++;
+                    resolve({ data: null, error: { message: 'page_0_timeout' } });
+                  };
+                  return;
+                }
+                signal.addEventListener(
+                  'abort',
+                  () => {
+                    settledInFlight++;
+                    reject(new Error('aborted'));
+                  },
+                  { once: true }
+                );
+              });
+            },
+          };
+          return query;
+        };
+        return chain;
+      },
+    }));
+
+    const snapshotPromise = fetchGtoPostflopSnapshot();
+    await vi.waitFor(() => {
+      expect(pagesStarted).toBe(GTO_POSTFLOP_FETCH_CONCURRENCY);
+    });
+    failFirstPage();
+
+    await expect(snapshotPromise).rejects.toThrow('page_0_timeout');
+    // Every started worker was aborted and settled before rethrow; remaining pages never started.
+    expect(seenSignals.every((s) => s.aborted)).toBe(true);
+    expect(settledInFlight).toBe(GTO_POSTFLOP_FETCH_CONCURRENCY);
+    expect(pagesStarted).toBe(GTO_POSTFLOP_FETCH_CONCURRENCY);
+  });
   it('fetches multiple pages concurrently up to GTO_POSTFLOP_FETCH_CONCURRENCY in deterministic order', async () => {
     const totalRows = 2_500; // 5 pages of 500
     let activePageFetches = 0;

@@ -33,6 +33,22 @@ const NS_PER_MS = 1_000_000;
 let histogram: IntervalHistogram | null = null;
 let recentHistogram: IntervalHistogram | null = null;
 let recentWindowStartedAtMs = 0;
+let lastCompletedWindow: EventLoopDelayWindowSnapshot | null = null;
+
+function buildWindowSnapshot(
+  hist: IntervalHistogram,
+  ageMs: number
+): EventLoopDelayWindowSnapshot {
+  return {
+    p50Ms: toMs(hist.percentile(50)),
+    p95Ms: toMs(hist.percentile(95)),
+    p99Ms: toMs(hist.percentile(99)),
+    maxMs: toMs(hist.max),
+    sampleCount: hist.count,
+    windowMs: EVENT_LOOP_RECENT_WINDOW_MS,
+    ageMs: Math.max(0, ageMs),
+  };
+}
 
 function ensureHistograms(now = Date.now()): {
   allTime: IntervalHistogram;
@@ -46,7 +62,20 @@ function ensureHistograms(now = Date.now()): {
     recentHistogram = monitorEventLoopDelay({ resolution: 20 });
     recentHistogram.enable();
     recentWindowStartedAtMs = now;
+    lastCompletedWindow = null;
+  } else if (now < recentWindowStartedAtMs) {
+    // Guard against backward wall-clock adjustments.
+    recentWindowStartedAtMs = now;
   } else if (now - recentWindowStartedAtMs >= EVENT_LOOP_RECENT_WINDOW_MS) {
+    // Double-buffer rotation: preserve the completed window snapshot before
+    // resetting the active histogram so >=60s pollers and 20s Docker scrapes
+    // never read wiped zeroes right across the boundary.
+    const elapsedMs = now - recentWindowStartedAtMs;
+    if (recentHistogram.count > 0) {
+      lastCompletedWindow = buildWindowSnapshot(recentHistogram, elapsedMs);
+    } else if (elapsedMs >= EVENT_LOOP_RECENT_WINDOW_MS * 2) {
+      lastCompletedWindow = null;
+    }
     recentHistogram.reset();
     recentWindowStartedAtMs = now;
   }
@@ -58,27 +87,56 @@ function toMs(ns: number): number {
   return Math.round((ns / NS_PER_MS) * 100) / 100;
 }
 
-export function startEventLoopMonitor(): void {
-  ensureHistograms();
+export interface StartEventLoopMonitorOptions {
+  /**
+   * When true (default), resets already-running histograms to clear cold-boot
+   * hydration spikes (e.g. when called on dealer readiness after earlier
+   * `/health` scrapes lazily enabled the monitor). Pass `false` for an
+   * idempotent standby/startup enable that preserves accumulated samples.
+   */
+  reset?: boolean;
+  now?: number;
+}
+
+export function startEventLoopMonitor(options: StartEventLoopMonitorOptions = {}): void {
+  const now = options.now ?? Date.now();
+  const shouldReset = options.reset ?? true;
+  const alreadyRunning = histogram !== null || recentHistogram !== null;
+  ensureHistograms(now);
+  if (shouldReset && alreadyRunning) {
+    resetEventLoopMonitor(now);
+  }
+}
+
+export function stopEventLoopMonitor(): void {
+  if (histogram) {
+    histogram.disable();
+    histogram = null;
+  }
+  if (recentHistogram) {
+    recentHistogram.disable();
+    recentHistogram = null;
+  }
+  recentWindowStartedAtMs = 0;
+  lastCompletedWindow = null;
 }
 
 export function snapshotEventLoopDelay(now = Date.now()): EventLoopDelaySnapshot {
   const { allTime, recent } = ensureHistograms(now);
+  const activeAgeMs = Math.max(0, now - recentWindowStartedAtMs);
+  const recentWindow =
+    recent.count > 0
+      ? buildWindowSnapshot(recent, activeAgeMs)
+      : lastCompletedWindow
+        ? { ...lastCompletedWindow }
+        : buildWindowSnapshot(recent, activeAgeMs);
   return {
     p50Ms: toMs(allTime.percentile(50)),
     p95Ms: toMs(allTime.percentile(95)),
     p99Ms: toMs(allTime.percentile(99)),
     maxMs: toMs(allTime.max),
     sampleCount: allTime.count,
-    recentWindow: {
-      p50Ms: toMs(recent.percentile(50)),
-      p95Ms: toMs(recent.percentile(95)),
-      p99Ms: toMs(recent.percentile(99)),
-      maxMs: toMs(recent.max),
-      sampleCount: recent.count,
-      windowMs: EVENT_LOOP_RECENT_WINDOW_MS,
-      ageMs: Math.max(0, now - recentWindowStartedAtMs),
-    },
+    recentWindow,
   };
 }
 
@@ -90,4 +148,5 @@ export function resetEventLoopMonitor(now = Date.now()): void {
     recentHistogram.reset();
     recentWindowStartedAtMs = now;
   }
+  lastCompletedWindow = null;
 }
