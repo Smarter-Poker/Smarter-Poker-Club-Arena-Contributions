@@ -418,19 +418,14 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/ci/fixture-native-gate.mjs
-      # Required-check carrier for credential_gate (see that job). Fail closed:
-      # skipped, cancelled or failed all refuse.
-      - name: Require that the change adds no live credential
-        env:
-          CREDENTIAL_RESULT: ${{ needs.credential_gate.result }}
-        run: |
-          if [ "$CREDENTIAL_RESULT" != "success" ]; then
-            echo "::error::No live credential in the change reported '$CREDENTIAL_RESULT'. Open that job: it names the file, line and rule (never the value)."
-            exit 1
-          fi
+      # Required-check carrier for credential_gate, compilation, runtime probes, and native
+      # fixture verification. Fails closed (exit 1) on real failure/skip/missing result, and
+      # reports exit 3 (NO VERDICT (CANCELLED)) on cancelled superseded runs without failing
+      # as a credential error.
       - name: Require compilation and every applicable native fixture proof
         env:
           CI_EVENT_NAME: ${{ github.event_name }}
+          CREDENTIAL_RESULT: ${{ needs.credential_gate.result }}
           COMPILE_RESULT: ${{ needs.typecheck_compile.result }}
           CHIP_JOURNAL_RESULT: ${{ needs.typecheck_chip_journal.result }}
           FLEET_THROUGHPUT_RESULT: ${{ needs.typecheck_fleet_throughput.result }}

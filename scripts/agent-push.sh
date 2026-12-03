@@ -36,6 +36,7 @@ set -uo pipefail
 
 REMOTE=${AGENT_PUSH_REMOTE:-origin}
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+export AGENT_PUSH_ACTIVE=1
 
 say() { printf '[agent-push] %s\n' "$*" >&2; }
 
@@ -351,27 +352,40 @@ owned() {
 
 # Keep agent-push's own state file and child TMPDIR off the macOS boot drive
 # (/tmp or /var/folders symlink) when an external SmarterWork scratch root is
-# writable. Matches .husky/pre-push's external-SSD scratch policy.
+# writable. Matches .husky/pre-push's external-SSD scratch policy: verify the
+# path's df -P mountpoint is an actual mounted volume under /Volumes (not `/`),
+# skipping boot-disk scaffolds in favor of SSD2 extreme-capacity/.t, and never
+# clobber an exported TMPDIR to "" if no external candidate is available.
 if [ "$(uname -s)" = Darwin ]; then
+  ca_is_external_mount() {
+    local p="$1" m volumes="${CA_VOLUMES:-/Volumes}"
+    while [ ! -e "$p" ] && [ "$p" != / ]; do p=$(dirname -- "$p"); done
+    m=$(df -P -- "$p" 2>/dev/null | awk 'END { m = $NF; for (i = 1; i < NF; i++) if ($i ~ /%$/) { m = $(i + 1); for (j = i + 2; j <= NF; j++) m = m " " $j; break } print m }')
+    [ -n "$m" ] && [ "$m" != / ] || return 1
+    case "$m" in
+      "$volumes"/?*) return 0 ;;
+    esac
+    return 1
+  }
+  ca_selected_tmp=""
   case "${TMPDIR:-}" in
-    /Volumes/*)
-      if [ -d "$TMPDIR" ] && [ -w "$TMPDIR" ]; then
-        TMPDIR=$(cd "$TMPDIR" 2>/dev/null && pwd -P) || true
-        export TMPDIR
-      else
-        TMPDIR=""
+    "${CA_VOLUMES:-/Volumes}"/?*)
+      if [ -d "$TMPDIR" ] && [ -w "$TMPDIR" ] && ca_is_external_mount "$TMPDIR"; then
+        ca_selected_tmp=$(cd "$TMPDIR" 2>/dev/null && pwd -P) || ca_selected_tmp="$TMPDIR"
       fi
       ;;
-    *) TMPDIR="" ;;
   esac
-  if [ -z "${TMPDIR:-}" ]; then
+  if [ -z "$ca_selected_tmp" ]; then
     for ca_tmp_root in ${CA_PUSH_TMP_ROOT:-/Volumes/SmarterWork/agent-work/.t /Volumes/SmarterWork/agent-work/extreme-capacity/.t}; do
-      if mkdir -p "$ca_tmp_root" 2>/dev/null && [ -w "$ca_tmp_root" ]; then
-        TMPDIR=$(cd "$ca_tmp_root" 2>/dev/null && pwd -P) || TMPDIR="$ca_tmp_root"
-        export TMPDIR
+      if ca_is_external_mount "$ca_tmp_root" && mkdir -p "$ca_tmp_root" 2>/dev/null && [ -w "$ca_tmp_root" ]; then
+        ca_selected_tmp=$(cd "$ca_tmp_root" 2>/dev/null && pwd -P) || ca_selected_tmp="$ca_tmp_root"
         break
       fi
     done
+  fi
+  if [ -n "$ca_selected_tmp" ]; then
+    TMPDIR="$ca_selected_tmp"
+    export TMPDIR
   fi
 fi
 

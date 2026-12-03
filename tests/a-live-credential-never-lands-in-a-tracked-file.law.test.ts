@@ -46,7 +46,11 @@ const opaque = (n: number) => {
   return out;
 };
 const jwt = (payload: Record<string, unknown>) =>
-  ['eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9', Buffer.from(JSON.stringify(payload)).toString('base64url'), opaque(43)].join('.');
+  [
+    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9',
+    Buffer.from(JSON.stringify(payload)).toString('base64url'),
+    opaque(43),
+  ].join('.');
 const REF = 'qwertyuiopasdfghjklz';
 
 const REAL: Record<string, string> = {
@@ -107,13 +111,19 @@ describe('a live credential never lands in this public repository', () => {
       `+      run: ${REAL['postgres-url-with-inline-password']} -f supabase/migrations/x.sql`,
     ].join('\n');
     expect(scanDiff(diff)).toEqual([
-      expect.objectContaining({ path: '.github/workflows/run-sql.yml', rule: 'postgres-url-with-inline-password', line: 3 }),
+      expect.objectContaining({
+        path: '.github/workflows/run-sql.yml',
+        rule: 'postgres-url-with-inline-password',
+        line: 3,
+      }),
     ]);
   });
 
   it('ignores a credential a diff REMOVES (deleting one must never be blocked)', async () => {
     const { scanDiff } = await load();
-    const diff = ['--- a/x.yml', '+++ b/x.yml', '@@ -3,1 +3,0 @@', `-${REAL['github-token']}`].join('\n');
+    const diff = ['--- a/x.yml', '+++ b/x.yml', '@@ -3,1 +3,0 @@', `-${REAL['github-token']}`].join(
+      '\n'
+    );
     expect(scanDiff(diff)).toEqual([]);
   });
 
@@ -122,12 +132,27 @@ describe('a live credential never lands in this public repository', () => {
     for (const p of ['.env', '.env.local', '.env.check', '.env.vercel', 'server/.env.production']) {
       expect(isCommittedEnvFile(p), p).toBe(true);
     }
-    for (const p of ['.env.example', 'server/.env.example', 'infra/monitoring/.env.example', '.env.sample', '.env.template', '.envrc', 'docs/env.md']) {
+    for (const p of [
+      '.env.example',
+      'server/.env.example',
+      'infra/monitoring/.env.example',
+      '.env.sample',
+      '.env.template',
+      '.envrc',
+      'docs/env.md',
+    ]) {
       expect(isCommittedEnvFile(p), p).toBe(false);
     }
     // The shape history held: a committed .env.check. Refused even when its values look harmless.
-    const diff = ['--- /dev/null', '+++ b/.env.check', '@@ -0,0 +1,1 @@', '+NEXT_PUBLIC_FLAG=on'].join('\n');
-    expect(scanDiff(diff)).toEqual([expect.objectContaining({ path: '.env.check', rule: 'committed-env-file' })]);
+    const diff = [
+      '--- /dev/null',
+      '+++ b/.env.check',
+      '@@ -0,0 +1,1 @@',
+      '+NEXT_PUBLIC_FLAG=on',
+    ].join('\n');
+    expect(scanDiff(diff)).toEqual([
+      expect.objectContaining({ path: '.env.check', rule: 'committed-env-file' }),
+    ]);
   });
 
   it('finds no live credential anywhere in the tracked tree', async () => {
@@ -141,9 +166,15 @@ describe('a live credential never lands in this public repository', () => {
       const git = (...args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
       git('init', '-q');
       const secret = opaque(17);
-      writeFileSync(join(repo, 'deploy.yml'), `run: psql "postgres${'://'}postgres:${secret}@db.${REF}.supabase.co/postgres"\n`);
+      writeFileSync(
+        join(repo, 'deploy.yml'),
+        `run: psql "postgres${'://'}postgres:${secret}@db.${REF}.supabase.co/postgres"\n`
+      );
       git('add', 'deploy.yml');
-      const run = spawnSync(process.execPath, [SCANNER, '--staged'], { cwd: repo, encoding: 'utf8' });
+      const run = spawnSync(process.execPath, [SCANNER, '--staged'], {
+        cwd: repo,
+        encoding: 'utf8',
+      });
       expect(run.status).toBe(1);
       expect(run.stderr).toContain('deploy.yml:1');
       expect(run.stderr + run.stdout).not.toContain(secret);
@@ -160,19 +191,30 @@ describe('a live credential never lands in this public repository', () => {
     const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
     const job = ci.slice(ci.indexOf('\n  credential_gate:'), ci.indexOf('\n  typecheck:'));
     expect(job).toContain('name: No live credential in the change');
-    expect(job).toContain("github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+    expect(job).toContain(
+      "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
+    );
     expect(job).toContain('fetch-depth: 0');
-    expect(job).toContain('node scripts/ci/live-credential-scan.mjs --diff "$CI_BASE_SHA" "$CI_HEAD_SHA"');
+    expect(job).toContain(
+      'node scripts/ci/live-credential-scan.mjs --diff "$CI_BASE_SHA" "$CI_HEAD_SHA"'
+    );
 
     const typecheck = ci.slice(ci.indexOf('\n  typecheck:'), ci.indexOf('\n  typecheck_compile:'));
     expect(typecheck).toContain('name: TypeScript Check');
     expect(typecheck).toMatch(/needs: \[[^\]]*\bcredential_gate\b[^\]]*\]/);
     expect(typecheck).toContain('CREDENTIAL_RESULT: ${{ needs.credential_gate.result }}');
-    expect(typecheck).toContain('if [ "$CREDENTIAL_RESULT" != "success" ]; then');
+    expect(typecheck).toContain('run: node scripts/ci/fixture-native-gate.mjs');
+    const gateScript = readFileSync(join(ROOT, 'scripts/ci/fixture-native-gate.mjs'), 'utf8');
+    expect(gateScript).toContain(
+      "assert.equal(credentialResult, 'success', 'FIXTURE_GATE_CREDENTIAL_SCAN_REQUIRED')"
+    );
   });
 
   it('keeps the August workflow gone', () => {
-    const tracked = spawnSync('git', ['ls-files', '.github/workflows/run-sql.yml'], { cwd: ROOT, encoding: 'utf8' });
+    const tracked = spawnSync('git', ['ls-files', '.github/workflows/run-sql.yml'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    });
     expect(tracked.stdout.trim()).toBe('');
   });
 });

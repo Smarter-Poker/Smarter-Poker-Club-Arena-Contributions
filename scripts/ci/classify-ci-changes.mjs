@@ -128,17 +128,7 @@ const cssBeatInput =
 // nothing, any scripts/ci/test-* or scripts/dev/test-* change admits it.
 export function accountingJobInputs(root = REPO_ROOT) {
   try {
-    const workflow = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8');
-    const start = workflow.search(/^  accounting_postgres:\s*$/m);
-    if (start < 0) return null;
-    const rest = workflow.slice(start + 1);
-    const next = rest.search(/^  [A-Za-z0-9_-]+:\s*$/m);
-    const block = next < 0 ? rest : rest.slice(0, next);
-    const named = new Set(
-      block.match(
-        /(?:scripts|tests|server\/scripts|operations)\/[A-Za-z0-9_./-]+\.(?:py|sh|mjs|sql|ts|js|json)/g
-      ) || []
-    );
+    const named = accountingJobNamedInputs(root);
     if (!named.size) return null;
     const reads = accountingHarnessReadsManifest(root);
     return (p) => named.has(p) || p === ACCOUNTING_HARNESS_READS || reads.files.has(p);

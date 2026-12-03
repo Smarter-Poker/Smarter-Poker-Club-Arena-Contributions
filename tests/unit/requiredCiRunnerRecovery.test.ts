@@ -831,7 +831,8 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
   it('preserves all other CI commands, gates, budgets, permissions and client partitions', () => {
     const fingerprint = (value: unknown) =>
       createHash('sha256').update(JSON.stringify(value)).digest('hex');
-    const CREDENTIAL_GATE_FINGERPRINT = 'da20329cc2efc94748c013d031a0e7f66407a72f9523da43476554c77972b69a';
+    const CREDENTIAL_GATE_FINGERPRINT =
+      'da20329cc2efc94748c013d031a0e7f66407a72f9523da43476554c77972b69a';
     const normalized = structuredClone(ci);
     {
       // Added 2026-12-02 (public repository, credential exposure): one fast
@@ -844,16 +845,10 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       const typecheck = normalized.jobs.typecheck;
       expect(typecheck.needs.at(-1)).toBe('credential_gate');
       typecheck.needs = typecheck.needs.slice(0, -1);
-      const carrier = typecheck.steps.findIndex(
-        (step: { name?: string }) => step.name === 'Require that the change adds no live credential'
-      );
-      expect(carrier).toBe(1);
-      expect(typecheck.steps[carrier].env).toEqual({
-        CREDENTIAL_RESULT: '${{ needs.credential_gate.result }}',
-      });
-      expect(typecheck.steps[carrier].run).toContain('if [ "$CREDENTIAL_RESULT" != "success" ]; then');
-      expect(typecheck.steps[carrier].run).toContain('exit 1');
-      typecheck.steps.splice(carrier, 1);
+      const gateStep = typecheck.steps.at(-1);
+      expect(gateStep.run).toBe('node scripts/ci/fixture-native-gate.mjs');
+      expect(gateStep.env.CREDENTIAL_RESULT).toBe('${{ needs.credential_gate.result }}');
+      delete gateStep.env.CREDENTIAL_RESULT;
     }
     {
       // Moved 2026-11-11 (merge queue, review finding 3): typecheck_compile passes

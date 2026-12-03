@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,7 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { constants as osConstants, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Writable } from 'node:stream';
@@ -23,6 +24,7 @@ import {
 } from '../../scripts/ops/vitest-stall-guard.mjs';
 import {
   EMPTY_LOCK_GRACE_MS,
+  RECLAIM_LOCK_STALE_MS,
   isLiveNonZombiePid,
   runPushLock,
 } from '../../scripts/ops/push-lock.mjs';
@@ -248,6 +250,7 @@ test('pre-push hook and agent-push.sh wire vitest-stall-guard, bounded push time
   );
 
   assert.match(agentPush, /AGENT_PUSH_PUSH_TIMEOUT_SECONDS=\$\{AGENT_PUSH_PUSH_TIMEOUT_SECONDS:-1800\}/);
+  assert.match(agentPush, /export AGENT_PUSH_ACTIVE=1/);
   assert.match(agentPush, /trap 'request_stop "push step exceeded .*?" 124' USR2/);
   assert.match(agentPush, /on_stop\(\) \{[\s\S]*?release_push_lock/);
   assert.match(agentPush, /if \[ -n "\$gone" \]; then[\s\S]*?push-lock\.mjs|if \[ -n "\$gone" \]; then[\s\S]*?\$PUSH_LOCK_JS" release --pid "\$MAIN_PID"/);
@@ -274,7 +277,7 @@ import { runPushLock } from ${JSON.stringify(pushLockUrl)};
 
 const VIRTUAL_LOCK = ${JSON.stringify(virtualLockDir)};
 const REAL_LOCK = ${JSON.stringify(realLockDir)};
-const mapPath = (p) => (p === VIRTUAL_LOCK ? REAL_LOCK : p.startsWith(VIRTUAL_LOCK + '/') ? REAL_LOCK + p.slice(VIRTUAL_LOCK.length) : p);
+const mapPath = (p) => (p === VIRTUAL_LOCK || p.startsWith(VIRTUAL_LOCK + '/') || p.startsWith(VIRTUAL_LOCK + '.') ? REAL_LOCK + p.slice(VIRTUAL_LOCK.length) : p);
 
 process.exitCode = runPushLock(process.argv.slice(2), {
   gitCommonDir: () => ${JSON.stringify(virtualGitDir)},
@@ -426,6 +429,434 @@ test('agent-push.sh releases ca-push-lock and terminates child tree immediately 
         // Ignore
       }
     }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('F1: runWithStallGuard kills reparented SIGTERM-ignoring fork before resolving even when direct child exits immediately', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vitest-stall-reparent-'));
+  const forkPidFile = join(dir, 'reparented-fork.pid');
+  let forkPid = null;
+  try {
+    const out = bufferStream();
+    const err = bufferStream();
+    // Direct child spawns a SIGTERM-ignoring fork (stdio: 'ignore' so pipes close as soon as
+    // direct child exits!) and exits immediately on SIGTERM, reparenting the fork to PID 1.
+    const script = `
+      const { spawn } = require('node:child_process');
+      const fs = require('node:fs');
+      const fork = spawn(
+        process.execPath,
+        ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 10000);'],
+        { stdio: 'ignore' }
+      );
+      fs.writeFileSync(${JSON.stringify(forkPidFile)}, String(fork.pid));
+      process.on('SIGTERM', () => process.exit(0));
+      console.log(' ❯ tests/unit/reparentedFork.test.ts');
+      setInterval(() => {}, 10000);
+    `;
+    const result = await runWithStallGuard({
+      command: process.execPath,
+      args: ['-e', script],
+      idleTimeoutMs: 350,
+      maxDurationMs: 5_000,
+      killGraceMs: 400,
+      stdout: out.stream,
+      stderr: err.stream,
+    });
+
+    assert.equal(result.code, STALL_EXIT_CODE);
+    assert.equal(result.stalled, true);
+    assert.equal(result.reason, 'output-inactivity');
+    forkPid = Number(readFileSync(forkPidFile, 'utf8').trim());
+    assert.ok(Number.isInteger(forkPid) && forkPid > 1);
+    // Must ALREADY be dead when runWithStallGuard resolves (child.on('close') waited for terminateProcessTree).
+    assert.equal(
+      pidExists(forkPid),
+      false,
+      'reparented SIGTERM-ignoring fork must be SIGKILLed before runWithStallGuard resolves'
+    );
+  } finally {
+    if (forkPid && pidExists(forkPid)) {
+      try {
+        process.kill(forkPid, 'SIGKILL');
+      } catch {
+        // Ignore
+      }
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('F2: forwarded SIGTERM never lets a child exit 0 override exit 143, guards repeated signals, and maps direct child signal to 128+signum', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vitest-stall-sig-race-'));
+  const readyFile = join(dir, 'ready');
+  const guardScript = join(ROOT, 'scripts/ops/vitest-stall-guard.mjs');
+  let guardProc;
+  try {
+    // Spawn the CLI wrapper around a child that traps SIGTERM and exits 0 immediately.
+    const childCode = `
+      const fs = require('node:fs');
+      process.on('SIGTERM', () => process.exit(0));
+      fs.writeFileSync(${JSON.stringify(readyFile)}, String(process.pid));
+      setInterval(() => {}, 10000);
+    `;
+    guardProc = spawn(
+      process.execPath,
+      [guardScript, '--idle-ms', '30000', '--max-ms', '30000', '--kill-grace-ms', '500', '--', process.execPath, '-e', childCode],
+      { stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline && !existsSync(readyFile)) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(existsSync(readyFile), true, 'wrapped child should start');
+
+    // Send repeated SIGTERMs to exercise re-entry guard and verify exit code is 143, never 0.
+    guardProc.kill('SIGTERM');
+    guardProc.kill('SIGTERM');
+    const exitCode = await new Promise((r) => guardProc.on('close', (c) => r(c)));
+    assert.equal(exitCode, 143, `expected exit 143 on forwarded SIGTERM, got ${exitCode}`);
+
+    // Direct signal termination of the child (SIGKILL) must map to 128 + SIGKILL (137), not 128.
+    const out = bufferStream();
+    const err = bufferStream();
+    const sigkillResult = await runWithStallGuard({
+      command: process.execPath,
+      args: ['-e', 'process.kill(process.pid, "SIGKILL")'],
+      idleTimeoutMs: 5_000,
+      maxDurationMs: 5_000,
+      stdout: out.stream,
+      stderr: err.stream,
+    });
+    assert.equal(sigkillResult.signal, 'SIGKILL');
+    assert.equal(
+      sigkillResult.code,
+      128 + osConstants.signals.SIGKILL,
+      'direct child signal must map to 128 + os.constants.signals[signal]'
+    );
+  } finally {
+    if (guardProc && guardProc.exitCode === null) {
+      try {
+        guardProc.kill('SIGKILL');
+      } catch {
+        // Ignore
+      }
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('F3: AGENT_PUSH_ACTIVE=1 keeps child in caller PGID while still terminating full descendant tree on stall', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vitest-stall-pgid-'));
+  const pgidFile = join(dir, 'child.pgid');
+  const forkPidFile = join(dir, 'fork.pid');
+  let forkPid = null;
+  try {
+    const myPgid = Number(
+      spawnSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).stdout.trim()
+    );
+    const out = bufferStream();
+    const err = bufferStream();
+    const script = `
+      const { spawn, spawnSync } = require('node:child_process');
+      const fs = require('node:fs');
+      const pgid = spawnSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).stdout.trim();
+      fs.writeFileSync(${JSON.stringify(pgidFile)}, pgid);
+      const fork = spawn(
+        process.execPath,
+        ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 10000);'],
+        { stdio: 'ignore' }
+      );
+      fs.writeFileSync(${JSON.stringify(forkPidFile)}, String(fork.pid));
+      setInterval(() => {}, 10000);
+    `;
+    const result = await runWithStallGuard({
+      command: process.execPath,
+      args: ['-e', script],
+      env: { ...process.env, AGENT_PUSH_ACTIVE: '1' },
+      idleTimeoutMs: 350,
+      maxDurationMs: 5_000,
+      killGraceMs: 400,
+      stdout: out.stream,
+      stderr: err.stream,
+    });
+
+    assert.equal(result.code, STALL_EXIT_CODE);
+    assert.equal(result.stalled, true);
+    const childPgid = Number(readFileSync(pgidFile, 'utf8').trim());
+    assert.equal(
+      childPgid,
+      myPgid,
+      'child spawned with AGENT_PUSH_ACTIVE=1 must share caller PGID (detached: false)'
+    );
+    forkPid = Number(readFileSync(forkPidFile, 'utf8').trim());
+    assert.ok(Number.isInteger(forkPid) && forkPid > 1);
+    assert.equal(
+      pidExists(forkPid),
+      false,
+      'descendant tree must still be terminated by PID list when detached is false'
+    );
+  } finally {
+    if (forkPid && pidExists(forkPid)) {
+      try {
+        process.kill(forkPid, 'SIGKILL');
+      } catch {
+        // Ignore
+      }
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('F4: push-lock serializes stale/empty reclamation with .reclaim, re-checks under lock, clears stale .reclaim >30s, and tolerates ENOENT in removeLock', () => {
+  const BOOT = 1;
+  const CLONE_GIT = '/bootdisk/club-arena/.git';
+  const LOCK = `${CLONE_GIT}/ca-push-lock`;
+  const RECLAIM = `${LOCK}.reclaim`;
+
+  // 1) TOCTOU race: dead PID 100 is replaced by live PID 300 just before lane B enters `.reclaim`.
+  {
+    let clock = Date.parse('2026-12-03T06:00:00Z');
+    const paths = new Set(['/', '/Volumes', CLONE_GIT, LOCK]);
+    const files = new Map([
+      [`${LOCK}/owner`, 'lane-dead push pid=100 2026-12-03T05:00:00Z via scripts/ops/push-lock.mjs\n'],
+    ]);
+    const mtimes = new Map([[LOCK, clock - 60_000]]);
+    const alive = new Set([200, 300]);
+    let raceInjected = false;
+    const removedDirs = [];
+    const out = [];
+
+    const deps = {
+      gitCommonDir: () => CLONE_GIT,
+      probe: { exists: (p) => paths.has(p), dev: () => BOOT, bootDev: BOOT },
+      mkdir: (d) => {
+        if (paths.has(d)) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
+        paths.add(d);
+        mtimes.set(d, clock);
+        if (d === RECLAIM && !raceInjected) {
+          // Simulate live lane C (pid 300) taking LOCK right before B acquired RECLAIM.
+          raceInjected = true;
+          files.set(
+            `${LOCK}/owner`,
+            'lane-live push pid=300 2026-12-03T06:00:00Z via scripts/ops/push-lock.mjs\n'
+          );
+          mtimes.set(LOCK, clock);
+        }
+      },
+      writeFile: (f, s) => void files.set(f, s),
+      readFile: (f) => {
+        if (!files.has(f)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        return files.get(f);
+      },
+      removeLock: (d) => {
+        removedDirs.push(d);
+        files.delete(`${d}/owner`);
+        paths.delete(d);
+        mtimes.delete(d);
+      },
+      statMtimeMs: (d) => mtimes.get(d) ?? null,
+      pidAlive: (pid) => alive.has(pid),
+      now: () => new Date(clock),
+      stdout: (s) => out.push(s),
+    };
+
+    assert.equal(
+      runPushLock(['acquire', '--owner', 'lane-b push', '--pid', '200'], deps),
+      1,
+      'lane B must NOT steal live lane C lock after re-checking under .reclaim'
+    );
+    assert.ok(!removedDirs.includes(LOCK), 'live LOCK must never be removed');
+    assert.ok(!paths.has(RECLAIM), '.reclaim sidecar must always be released');
+    assert.match(files.get(`${LOCK}/owner`) ?? '', /pid=300/);
+  }
+
+  // 2) Active fresh `.reclaim` blocks concurrent reclaimer; stale `.reclaim` >= 30s is cleared.
+  {
+    let clock = Date.parse('2026-12-03T06:00:00Z');
+    const paths = new Set(['/', '/Volumes', CLONE_GIT, LOCK, RECLAIM]);
+    const files = new Map([
+      [`${LOCK}/owner`, 'lane-dead push pid=100 2026-12-03T05:00:00Z via scripts/ops/push-lock.mjs\n'],
+    ]);
+    const mtimes = new Map([
+      [LOCK, clock - 60_000],
+      [RECLAIM, clock - 5_000], // fresh reclaim in progress
+    ]);
+    const deps = {
+      gitCommonDir: () => CLONE_GIT,
+      probe: { exists: (p) => paths.has(p), dev: () => BOOT, bootDev: BOOT },
+      mkdir: (d) => {
+        if (paths.has(d)) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
+        paths.add(d);
+        mtimes.set(d, clock);
+      },
+      writeFile: (f, s) => void files.set(f, s),
+      readFile: (f) => {
+        if (!files.has(f)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        return files.get(f);
+      },
+      removeLock: (d) => {
+        files.delete(`${d}/owner`);
+        paths.delete(d);
+        mtimes.delete(d);
+      },
+      statMtimeMs: (d) => mtimes.get(d) ?? null,
+      pidAlive: (pid) => pid === 200,
+      now: () => new Date(clock),
+      stdout: () => {},
+    };
+
+    assert.equal(
+      runPushLock(['acquire', '--owner', 'lane-b push', '--pid', '200'], deps),
+      1,
+      'fresh .reclaim held by another reclaimer must prevent concurrent removal'
+    );
+    assert.ok(paths.has(LOCK), 'LOCK must remain untouched while fresh .reclaim is held');
+
+    // Advance past RECLAIM_LOCK_STALE_MS: abandoned .reclaim is cleared and stale LOCK reclaimed.
+    clock += RECLAIM_LOCK_STALE_MS + 1_000;
+    assert.equal(
+      runPushLock(['acquire', '--owner', 'lane-b push', '--pid', '200'], deps),
+      0,
+      'stale .reclaim (>30s) must fall back and allow reclamation'
+    );
+    assert.match(files.get(`${LOCK}/owner`) ?? '', /lane-b push pid=200/);
+    assert.ok(!paths.has(RECLAIM), '.reclaim must be cleaned up after fallback reclaim');
+  }
+
+  // 3) ENOENT inside removeLock is treated as retryable rather than throwing exit 2.
+  {
+    const clock = Date.parse('2026-12-03T06:00:00Z');
+    const paths = new Set(['/', '/Volumes', CLONE_GIT, LOCK]);
+    const files = new Map([
+      [`${LOCK}/owner`, 'lane-dead push pid=100 2026-12-03T05:00:00Z via scripts/ops/push-lock.mjs\n'],
+    ]);
+    const deps = {
+      gitCommonDir: () => CLONE_GIT,
+      probe: { exists: (p) => paths.has(p), dev: () => BOOT, bootDev: BOOT },
+      mkdir: (d) => {
+        if (paths.has(d)) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
+        paths.add(d);
+      },
+      writeFile: (f, s) => void files.set(f, s),
+      readFile: (f) => {
+        if (!files.has(f)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        return files.get(f);
+      },
+      removeLock: (d) => {
+        files.delete(`${d}/owner`);
+        paths.delete(d);
+        if (d === LOCK) {
+          throw Object.assign(new Error('ENOENT: already removed'), { code: 'ENOENT' });
+        }
+      },
+      statMtimeMs: () => clock - 60_000,
+      pidAlive: (pid) => pid === 200,
+      now: () => new Date(clock),
+      stdout: () => {},
+    };
+
+    assert.equal(
+      runPushLock(['acquire', '--owner', 'lane-b push', '--pid', '200'], deps),
+      0,
+      'ENOENT from removeLock must be retryable and acquire cleanly instead of throwing exit 2'
+    );
+    assert.match(files.get(`${LOCK}/owner`) ?? '', /lane-b push pid=200/);
+  }
+});
+
+test('F5: agent-push.sh skips boot-disk /Volumes scaffolds via df -P mountpoint check and never clobbers TMPDIR to empty', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-push-tmpdir-'));
+  try {
+    const agentPushSrc = readFileSync(join(ROOT, 'scripts/agent-push.sh'), 'utf8');
+    const blockStart = agentPushSrc.indexOf('if [ "$(uname -s)" = Darwin ]; then\n  ca_is_external_mount()');
+    const blockEnd = agentPushSrc.indexOf('\n# The watcher outlives this shell.', blockStart);
+    assert.ok(blockStart > 0 && blockEnd > blockStart, 'Darwin TMPDIR selection block must exist in scripts/agent-push.sh');
+    const tmpdirBlock = agentPushSrc.slice(blockStart, blockEnd);
+
+    const fakeVolumes = join(dir, 'Volumes');
+    const bootScaffold = join(fakeVolumes, 'SmarterWork', 'agent-work');
+    const ssd2Mount = join(fakeVolumes, 'SmarterWork', 'agent-work', 'extreme-capacity');
+    mkdirSync(bootScaffold, { recursive: true });
+    mkdirSync(ssd2Mount, { recursive: true });
+
+    const binDir = join(dir, 'bin');
+    mkdirSync(binDir, { recursive: true });
+    // Shim uname -> Darwin, and df -> report ssd2Mount as mounted at ssd2Mount and everything else at '/'.
+    writeFileSync(join(binDir, 'uname'), '#!/usr/bin/env bash\necho Darwin\n');
+    chmodSync(join(binDir, 'uname'), 0o755);
+    writeFileSync(
+      join(binDir, 'df'),
+      `#!/usr/bin/env bash
+target="\${@: -1}"
+echo "Filesystem 512-blocks Used Available Capacity Mounted on"
+case "$target" in
+  ${ssd2Mount}|${ssd2Mount}/*)
+    echo "/dev/disk4s1 1000 100 900 10% ${ssd2Mount}"
+    ;;
+  *)
+    echo "/dev/disk1s1 1000 100 900 10% /"
+    ;;
+esac
+`
+    );
+    chmodSync(join(binDir, 'df'), 0o755);
+
+    const runBlock = (env) =>
+      spawnSync('bash', ['-c', `${tmpdirBlock}\nprintf 'TMPDIR=<%s>\\n' "\${TMPDIR-__UNSET__}"`], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${binDir}:${process.env.PATH}`,
+          CA_VOLUMES: fakeVolumes,
+          ...env,
+        },
+      });
+
+    // Case 1: boot-disk scaffold first, SSD2 second -> skips boot-disk scaffold and picks SSD2 .t!
+    const case1 = runBlock({
+      TMPDIR: '/var/folders/caller-boot-tmp',
+      CA_PUSH_TMP_ROOT: `${bootScaffold}/.t ${ssd2Mount}/.t`,
+    });
+    assert.equal(case1.status, 0, case1.stderr);
+    const expectedSsd2Tmp = join(ssd2Mount, '.t');
+    assert.ok(
+      case1.stdout.includes(`TMPDIR=<${expectedSsd2Tmp}>`) ||
+        case1.stdout.includes(expectedSsd2Tmp),
+      `expected SSD2 TMPDIR (${expectedSsd2Tmp}), got: ${case1.stdout}`
+    );
+    assert.equal(
+      existsSync(join(bootScaffold, '.t')),
+      false,
+      'must NOT create .t inside boot-disk scaffold'
+    );
+
+    // Case 2: caller TMPDIR is on boot-disk scaffold under /Volumes -> rejected in favor of SSD2!
+    const scaffoldCallerTmp = join(bootScaffold, 'caller-on-scaffold');
+    mkdirSync(scaffoldCallerTmp, { recursive: true });
+    const case2 = runBlock({
+      TMPDIR: scaffoldCallerTmp,
+      CA_PUSH_TMP_ROOT: `${bootScaffold}/.t ${ssd2Mount}/.t`,
+    });
+    assert.equal(case2.status, 0, case2.stderr);
+    assert.ok(
+      case2.stdout.includes(expectedSsd2Tmp),
+      `expected boot-scaffold caller TMPDIR to be replaced by SSD2, got: ${case2.stdout}`
+    );
+
+    // Case 3: NO external candidate matches -> NEVER clobber caller's exported TMPDIR to ""!
+    const case3 = runBlock({
+      TMPDIR: '/var/folders/original-caller-tmp',
+      CA_PUSH_TMP_ROOT: `${bootScaffold}/.t`,
+    });
+    assert.equal(case3.status, 0, case3.stderr);
+    assert.equal(
+      case3.stdout.trim(),
+      'TMPDIR=</var/folders/original-caller-tmp>',
+      `TMPDIR must never be clobbered to empty when no external candidate matches; got: ${case3.stdout}`
+    );
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -54,6 +54,7 @@ describe('a duplicate run for the same commit is not a verdict', () => {
 
   const verified = {
     eventName: 'pull_request',
+    credentialResult: 'success',
     compileResult: 'success',
     chipJournalResult: 'success',
     fleetThroughputResult: 'success',
@@ -65,8 +66,10 @@ describe('a duplicate run for the same commit is not a verdict', () => {
     nativeSourceSha: 'a'.repeat(40),
   };
 
-  it('names a cancelled compilation, runtime probe, or native job as no verdict, and never passes it', () => {
+  it('names a cancelled credential scan, compilation, runtime probe, or native job as no verdict, and never passes it', () => {
     for (const change of [
+      { credentialResult: 'cancelled' },
+      { credentialResult: 'cancelled', compileResult: 'cancelled' },
       { compileResult: 'cancelled' },
       { chipJournalResult: 'cancelled' },
       { fleetThroughputResult: 'cancelled' },
@@ -82,6 +85,8 @@ describe('a duplicate run for the same commit is not a verdict', () => {
 
   it('reports a real failure as the failure, however much was cancelled beside it', () => {
     for (const change of [
+      { credentialResult: 'failure', compileResult: 'cancelled' },
+      { credentialResult: 'cancelled', compileResult: 'failure' },
       { compileResult: 'failure', nativeResult: 'cancelled' },
       { chipJournalResult: 'failure', nativeResult: 'cancelled' },
       { fleetThroughputResult: 'failure', nativeResult: 'cancelled' },
@@ -107,6 +112,7 @@ describe('a duplicate run for the same commit is not a verdict', () => {
         env: {
           PATH: process.env.PATH ?? '',
           CI_EVENT_NAME: 'pull_request',
+          CREDENTIAL_RESULT: 'success',
           COMPILE_RESULT: 'success',
           CHIP_JOURNAL_RESULT: 'success',
           FLEET_THROUGHPUT_RESULT: 'success',
@@ -122,18 +128,26 @@ describe('a duplicate run for the same commit is not a verdict', () => {
     expect(NO_VERDICT_EXIT_CODE).toBe(3);
     expect(cancelled.status).toBe(3);
     expect(cancelled.stdout).toContain('NO VERDICT (CANCELLED)');
+    const cancelledCred = run({ CREDENTIAL_RESULT: 'cancelled' });
+    expect(cancelledCred.status).toBe(3);
+    expect(cancelledCred.stdout).toContain('NO VERDICT (CANCELLED)');
+    expect(run({ CREDENTIAL_RESULT: 'failure' }).status).toBe(1);
+    expect(run({ CREDENTIAL_RESULT: 'skipped' }).status).toBe(1);
     expect(run({ COMPILE_RESULT: 'failure' }).status).toBe(1);
     expect(run({ CHIP_JOURNAL_RESULT: 'failure' }).status).toBe(1);
     expect(run({ FLEET_THROUGHPUT_RESULT: 'failure' }).status).toBe(1);
   });
 
-  it('keeps the gate behind the required TypeScript Check on always()', () => {
+  it('keeps the gate behind the required TypeScript Check on always() and passes CREDENTIAL_RESULT into it', () => {
     expect(ci.jobs.typecheck.name).toBe('TypeScript Check');
     expect(ci.jobs.typecheck.if).toMatch(/^always\(\)/);
+    expect(ci.jobs.typecheck.needs).toContain('credential_gate');
     expect(ci.jobs.typecheck.needs).toContain('typecheck_compile');
     expect(ci.jobs.typecheck.needs).toContain('typecheck_chip_journal');
     expect(ci.jobs.typecheck.needs).toContain('typecheck_fleet_throughput');
-    expect(ci.jobs.typecheck.steps.at(-1).run).toBe('node scripts/ci/fixture-native-gate.mjs');
+    const gateStep = ci.jobs.typecheck.steps.at(-1);
+    expect(gateStep.run).toBe('node scripts/ci/fixture-native-gate.mjs');
+    expect(gateStep.env.CREDENTIAL_RESULT).toBe('${{ needs.credential_gate.result }}');
   });
 });
 

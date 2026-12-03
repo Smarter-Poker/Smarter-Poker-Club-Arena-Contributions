@@ -24,6 +24,7 @@
  * Zero tests or assertions are weakened or skipped.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { constants as osConstants } from 'node:os';
 import { basename, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -155,13 +156,14 @@ export function createOutputTracker(maxRecent = 12) {
 }
 
 /**
- * Discover all descendant PIDs of `rootPid` (including `rootPid` itself) from a
- * single `ps` snapshot. Safe on macOS and Linux.
+ * Discover all descendant PIDs of `seedPids` (including `seedPids` themselves)
+ * from a single `ps` snapshot. Safe on macOS and Linux.
  */
-export function collectDescendantPids(rootPid) {
-  if (!Number.isInteger(rootPid) || rootPid <= 1) return [];
+export function collectDescendantsOfPids(seedPids) {
+  const seeds = [...new Set(seedPids)].filter((p) => Number.isInteger(p) && p > 1);
+  if (seeds.length === 0) return [];
   const res = spawnSync('ps', ['-A', '-o', 'pid=', '-o', 'ppid='], { encoding: 'utf8' });
-  if (res.status !== 0) return [rootPid];
+  if (res.status !== 0) return seeds;
 
   const childrenOf = new Map();
   for (const raw of String(res.stdout ?? '').split('\n')) {
@@ -175,8 +177,8 @@ export function collectDescendantPids(rootPid) {
   }
 
   const found = [];
-  const seen = new Set([rootPid]);
-  const queue = [rootPid];
+  const seen = new Set(seeds);
+  const queue = [...seeds];
   while (queue.length > 0) {
     const cur = queue.shift();
     found.push(cur);
@@ -188,6 +190,15 @@ export function collectDescendantPids(rootPid) {
     }
   }
   return found;
+}
+
+/**
+ * Discover all descendant PIDs of `rootPid` (including `rootPid` itself) from a
+ * single `ps` snapshot. Safe on macOS and Linux.
+ */
+export function collectDescendantPids(rootPid) {
+  if (!Number.isInteger(rootPid) || rootPid <= 1) return [];
+  return collectDescendantsOfPids([rootPid]);
 }
 
 export function snapshotProcesses(pids) {
@@ -210,18 +221,55 @@ function pidExists(pid) {
   }
 }
 
-export async function terminateProcessTree(rootPid, graceMs = DEFAULT_KILL_GRACE_MS) {
-  if (!Number.isInteger(rootPid) || rootPid <= 1) return;
-  const pids = collectDescendantPids(rootPid);
-
-  // Signal the detached process group first, then individual descendants in case
-  // any worker created its own process group.
-  try {
-    process.kill(-rootPid, 'SIGTERM');
-  } catch {
-    // Ignore ESRCH/EPERM
+/**
+ * Return the subset of `pids` that are currently alive AND not zombies (`stat`
+ * containing `Z`). Checking `ps -o stat=` avoids both premature exit on
+ * reparented forks and false-alive loops on unreaped child zombies.
+ */
+export function filterLiveNonZombiePids(pids) {
+  const valid = [...new Set(pids)].filter((p) => Number.isInteger(p) && p > 1);
+  if (valid.length === 0) return [];
+  const res = spawnSync('ps', ['-o', 'pid=,stat=', '-p', valid.join(',')], { encoding: 'utf8' });
+  if (res.error) return valid.filter(pidExists);
+  if (res.status !== 0) {
+    const stdout = String(res.stdout ?? '').trim();
+    const stderr = String(res.stderr ?? '').trim();
+    if (!stdout && !stderr) return [];
+    return valid.filter(pidExists);
   }
-  for (const pid of pids) {
+  const live = [];
+  for (const raw of String(res.stdout ?? '').split('\n')) {
+    const parts = raw.trim().split(/\s+/);
+    if (parts.length < 2) continue;
+    const pid = Number(parts[0]);
+    const stat = parts[1];
+    if (!Number.isInteger(pid) || pid <= 1) continue;
+    if (stat.includes('Z')) continue;
+    live.push(pid);
+  }
+  return live;
+}
+
+export async function terminateProcessTree(
+  rootPid,
+  graceMs = DEFAULT_KILL_GRACE_MS,
+  options = {}
+) {
+  if (!Number.isInteger(rootPid) || rootPid <= 1) return;
+  const useProcessGroup = options.useProcessGroup !== false;
+  const tracked = new Set(collectDescendantPids(rootPid));
+
+  // Signal the detached process group first (only when child leads its own
+  // process group), then individual tracked descendants in case any worker
+  // created its own process group or shares our group under agent-push.sh.
+  if (useProcessGroup) {
+    try {
+      process.kill(-rootPid, 'SIGTERM');
+    } catch {
+      // Ignore ESRCH/EPERM
+    }
+  }
+  for (const pid of tracked) {
     try {
       process.kill(pid, 'SIGTERM');
     } catch {
@@ -231,16 +279,33 @@ export async function terminateProcessTree(rootPid, graceMs = DEFAULT_KILL_GRACE
 
   const deadline = Date.now() + Math.max(0, graceMs);
   while (Date.now() < deadline) {
-    const alive = collectDescendantPids(rootPid).filter(pidExists);
+    // Poll the union of initially captured PIDs and any newly discovered
+    // descendants (including forks reparented to PID 1 after rootPid exits).
+    for (const pid of collectDescendantsOfPids([...tracked])) {
+      if (!tracked.has(pid)) {
+        tracked.add(pid);
+        try {
+          process.kill(pid, 'SIGTERM');
+        } catch {
+          // Ignore already exited
+        }
+      }
+    }
+    const alive = filterLiveNonZombiePids([...tracked]);
     if (alive.length === 0) return;
     await new Promise((r) => setTimeout(r, 100));
   }
 
-  const survivors = new Set([...pids, ...collectDescendantPids(rootPid)]);
-  try {
-    process.kill(-rootPid, 'SIGKILL');
-  } catch {
-    // Ignore
+  for (const pid of collectDescendantsOfPids([...tracked])) {
+    tracked.add(pid);
+  }
+  const survivors = filterLiveNonZombiePids([...tracked]);
+  if (useProcessGroup) {
+    try {
+      process.kill(-rootPid, 'SIGKILL');
+    } catch {
+      // Ignore
+    }
   }
   for (const pid of survivors) {
     try {
@@ -248,6 +313,14 @@ export async function terminateProcessTree(rootPid, graceMs = DEFAULT_KILL_GRACE
     } catch {
       // Ignore
     }
+  }
+
+  // Wait briefly for the kernel to finish terminating SIGKILL'd survivors so
+  // callers never observe a still-alive reparented fork right after resolution.
+  const killDrainDeadline = Date.now() + 500;
+  while (survivors.length > 0 && Date.now() < killDrainDeadline) {
+    if (filterLiveNonZombiePids(survivors).length === 0) break;
+    await new Promise((r) => setTimeout(r, 25));
   }
 }
 
@@ -287,6 +360,7 @@ export function runWithStallGuard({
   args = [],
   cwd = process.cwd(),
   env = process.env,
+  detached,
   idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
   maxDurationMs = DEFAULT_MAX_DURATION_MS,
   killGraceMs = DEFAULT_KILL_GRACE_MS,
@@ -300,6 +374,9 @@ export function runWithStallGuard({
     teardownTimeoutMs,
     testTimeoutMs,
   });
+  // Keep child in agent-push.sh's single process group when AGENT_PUSH_ACTIVE=1
+  // so a PGID SIGKILL of agent-push.sh takes Vitest and its workers with it.
+  const useDetached = detached !== undefined ? Boolean(detached) : env?.AGENT_PUSH_ACTIVE !== '1';
 
   return new Promise((resolvePromise) => {
     const startedAt = Date.now();
@@ -307,12 +384,15 @@ export function runWithStallGuard({
     let settled = false;
     let stalling = false;
     let stallReason = null;
+    let forwardedSignal = null;
+    let forwardedExitCode = null;
+    let terminationPromise = null;
 
     const tracker = createOutputTracker();
     const child = spawn(command, effectiveArgs, {
       cwd,
       env,
-      detached: true,
+      detached: useDetached,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
@@ -330,8 +410,54 @@ export function runWithStallGuard({
       Math.min(1000, Math.floor(Math.min(idleTimeoutMs || 1000, maxDurationMs || 1000) / 4))
     );
 
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      cleanupSignals();
+      resolvePromise(result);
+    };
+
+    const startTermination = () => {
+      if (!terminationPromise) {
+        terminationPromise = child.pid
+          ? terminateProcessTree(child.pid, killGraceMs, { useProcessGroup: useDetached })
+          : Promise.resolve();
+      }
+      return terminationPromise;
+    };
+
+    const resolveAfterTermination = (fallbackCode, fallbackSignal) => {
+      if (settled) return;
+      if (forwardedExitCode !== null) {
+        finish({
+          code: forwardedExitCode,
+          stalled: false,
+          signal: forwardedSignal,
+          snapshot: tracker.snapshot(),
+        });
+        return;
+      }
+      if (stalling && stallReason) {
+        finish({
+          code: STALL_EXIT_CODE,
+          stalled: true,
+          reason: stallReason,
+          snapshot: tracker.snapshot(),
+        });
+        return;
+      }
+      const sigNum = fallbackSignal ? (osConstants.signals[fallbackSignal] ?? 0) : 0;
+      const exitCode = fallbackCode !== null ? fallbackCode : fallbackSignal ? 128 + sigNum : 1;
+      finish({
+        code: exitCode,
+        stalled: false,
+        signal: fallbackSignal,
+        snapshot: tracker.snapshot(),
+      });
+    };
+
     const triggerStall = async (reason) => {
-      if (stalling || settled) return;
+      if (stalling || forwardedSignal !== null || settled) return;
       stalling = true;
       stallReason = reason;
       clearInterval(timer);
@@ -349,23 +475,12 @@ export function runWithStallGuard({
         processList,
       });
       stderr.write(diag);
-      if (child.pid) {
-        await terminateProcessTree(child.pid, killGraceMs);
-      }
-      if (!settled) {
-        settled = true;
-        cleanupSignals();
-        resolvePromise({
-          code: STALL_EXIT_CODE,
-          stalled: true,
-          reason,
-          snapshot: tracker.snapshot(),
-        });
-      }
+      await startTermination();
+      resolveAfterTermination(STALL_EXIT_CODE, null);
     };
 
     const timer = setInterval(() => {
-      if (stalling || settled) return;
+      if (stalling || forwardedSignal !== null || settled) return;
       const now = Date.now();
       if (maxDurationMs > 0 && now - startedAt >= maxDurationMs) {
         void triggerStall('max-duration-exceeded');
@@ -378,22 +493,14 @@ export function runWithStallGuard({
     timer.unref?.();
 
     const forwardSignal = (sig, exitCode) => {
-      if (settled) return;
+      if (settled || forwardedSignal !== null) return;
+      forwardedSignal = sig;
+      forwardedExitCode = exitCode;
       stalling = true;
       clearInterval(timer);
-      const pid = child.pid;
       void (async () => {
-        if (pid) await terminateProcessTree(pid, killGraceMs);
-        if (!settled) {
-          settled = true;
-          cleanupSignals();
-          resolvePromise({
-            code: exitCode,
-            stalled: false,
-            signal: sig,
-            snapshot: tracker.snapshot(),
-          });
-        }
+        await startTermination();
+        resolveAfterTermination(exitCode, sig);
       })();
     };
 
@@ -413,10 +520,8 @@ export function runWithStallGuard({
     child.on('error', (err) => {
       clearInterval(timer);
       if (!settled) {
-        settled = true;
-        cleanupSignals();
         stderr.write(`[vitest-stall-guard] failed to spawn ${command}: ${err.message}\n`);
-        resolvePromise({
+        finish({
           code: 127,
           stalled: false,
           error: err,
@@ -429,24 +534,13 @@ export function runWithStallGuard({
       clearInterval(timer);
       tracker.flush();
       if (settled) return;
-      settled = true;
-      cleanupSignals();
-      if (stalling && stallReason) {
-        resolvePromise({
-          code: STALL_EXIT_CODE,
-          stalled: true,
-          reason: stallReason,
-          snapshot: tracker.snapshot(),
-        });
+      if (terminationPromise) {
+        // Never resolve early before terminateProcessTree finishes SIGKILLing
+        // reparented descendants or cleaning up after a forwarded signal.
+        void terminationPromise.finally(() => resolveAfterTermination(code, signal));
         return;
       }
-      const exitCode = code !== null ? code : signal ? 128 : 1;
-      resolvePromise({
-        code: exitCode,
-        stalled: false,
-        signal,
-        snapshot: tracker.snapshot(),
-      });
+      resolveAfterTermination(code, signal);
     });
   });
 }

@@ -4,6 +4,7 @@ import { requireFixtureNativeResult } from '../../scripts/ci/fixture-native-gate
 
 const verified = {
   eventName: 'pull_request',
+  credentialResult: 'success',
   compileResult: 'success',
   chipJournalResult: 'success',
   fleetThroughputResult: 'success',
@@ -56,7 +57,13 @@ test('missing or failed classification cannot turn skipped native work green', (
   }
 });
 
-test('successful native work cannot hide skipped or failed compilation or runtime probes', () => {
+test('successful native work cannot hide skipped or failed credential scan, compilation, or runtime probes', () => {
+  for (const credentialResult of ['skipped', 'failure', 'timed_out', '', undefined]) {
+    assert.throws(
+      () => requireFixtureNativeResult({ ...verified, credentialResult }),
+      /FIXTURE_GATE_CREDENTIAL_SCAN_REQUIRED/
+    );
+  }
   for (const compileResult of ['skipped', 'failure', 'timed_out', '', undefined]) {
     assert.throws(
       () => requireFixtureNativeResult({ ...verified, compileResult }),
@@ -75,7 +82,11 @@ test('successful native work cannot hide skipped or failed compilation or runtim
       /FIXTURE_GATE_FLEET_THROUGHPUT_REQUIRED/
     );
   }
-  // Cancelled compilation or either runtime probe is superseded, not failed, and never green.
+  // Cancelled credential scan, compilation, or either runtime probe is superseded, not failed, and never green.
+  assert.throws(
+    () => requireFixtureNativeResult({ ...verified, credentialResult: 'cancelled' }),
+    /FIXTURE_GATE_NO_VERDICT_CANCELLED/
+  );
   assert.throws(
     () => requireFixtureNativeResult({ ...verified, compileResult: 'cancelled' }),
     /FIXTURE_GATE_NO_VERDICT_CANCELLED/
@@ -89,6 +100,24 @@ test('successful native work cannot hide skipped or failed compilation or runtim
     /FIXTURE_GATE_NO_VERDICT_CANCELLED/
   );
   // A real failure beside a cancellation is still reported as the failure.
+  assert.throws(
+    () =>
+      requireFixtureNativeResult({
+        ...verified,
+        credentialResult: 'failure',
+        compileResult: 'cancelled',
+      }),
+    /FIXTURE_GATE_CREDENTIAL_SCAN_REQUIRED/
+  );
+  assert.throws(
+    () =>
+      requireFixtureNativeResult({
+        ...verified,
+        credentialResult: 'cancelled',
+        compileResult: 'failure',
+      }),
+    /FIXTURE_GATE_CREDENTIAL_SCAN_REQUIRED/
+  );
   assert.throws(
     () =>
       requireFixtureNativeResult({

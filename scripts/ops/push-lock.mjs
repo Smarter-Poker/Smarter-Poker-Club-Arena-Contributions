@@ -84,6 +84,12 @@ function readOwner(deps, dir) {
 export const EMPTY_LOCK_GRACE_MS = 30_000;
 
 /**
+ * If a process crashes while holding the `.reclaim` sidecar directory during
+ * stale-lock reclamation, another lane may clear `.reclaim` after this grace period.
+ */
+export const RECLAIM_LOCK_STALE_MS = 30_000;
+
+/**
  * Check whether `pid` is alive and NOT a zombie awaiting parent reap.
  * `process.kill(pid, 0)` returns success on zombies; checking `ps -o stat=`
  * ensures a crashed/killed zombie wrapper never holds `ca-push-lock`.
@@ -102,12 +108,50 @@ export function isLiveNonZombiePid(pid) {
   return true;
 }
 
+function isOlderThan(deps, dir, graceMs) {
+  if (typeof deps.statMtimeMs !== 'function') return false;
+  const mtimeMs = deps.statMtimeMs(dir);
+  return (
+    typeof mtimeMs === 'number' &&
+    Number.isFinite(mtimeMs) &&
+    deps.now().getTime() - mtimeMs >= graceMs
+  );
+}
+
+function safeRemoveLock(deps, dir) {
+  try {
+    deps.removeLock(dir);
+    return true;
+  } catch (err) {
+    if (err?.code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
+function tryAcquireReclaim(deps, reclaimDir) {
+  for (let i = 0; i < 2; i += 1) {
+    try {
+      deps.mkdir(reclaimDir);
+      return true;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+      if (i === 0 && isOlderThan(deps, reclaimDir, RECLAIM_LOCK_STALE_MS)) {
+        safeRemoveLock(deps, reclaimDir);
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
 /**
  * mkdir is the atomic test-and-set. Returns { state: 'taken' } when this call took it, { state: 'ours' }
  * when it is already held for this push (see heldForThisPush), else { state: 'held', holder }.
  */
 function takeDir(deps, dir, ownerLine, self) {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const reclaimDir = `${dir}.reclaim`;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       deps.mkdir(dir);
       deps.writeFile(join(dir, 'owner'), ownerLine);
@@ -116,20 +160,55 @@ function takeDir(deps, dir, ownerLine, self) {
       if (err.code !== 'EEXIST') throw err;
       const holder = readOwner(deps, dir);
       if (holder !== null && heldForThisPush(holder, self)) return { state: 'ours', holder };
-      if (attempt === 0 && holder !== null && lockIsReclaimable(holder, deps.pidAlive)) {
-        deps.removeLock(dir);
-        continue;
-      }
-      if (attempt === 0 && holder === null && typeof deps.statMtimeMs === 'function') {
-        const mtimeMs = deps.statMtimeMs(dir);
-        if (
-          typeof mtimeMs === 'number' &&
-          Number.isFinite(mtimeMs) &&
-          deps.now().getTime() - mtimeMs >= EMPTY_LOCK_GRACE_MS
-        ) {
-          deps.removeLock(dir);
-          continue;
+      const maybeReclaimable =
+        (holder !== null && lockIsReclaimable(holder, deps.pidAlive)) ||
+        (holder === null && isOlderThan(deps, dir, EMPTY_LOCK_GRACE_MS));
+
+      if (attempt < 2 && maybeReclaimable) {
+        if (!tryAcquireReclaim(deps, reclaimDir)) {
+          const latest = readOwner(deps, dir);
+          if (latest !== null && heldForThisPush(latest, self)) {
+            return { state: 'ours', holder: latest };
+          }
+          return { state: 'held', holder: latest ?? holder ?? '(held; reclaim in progress)' };
         }
+        let shouldRetry = false;
+        try {
+          // Re-check owner and mtime while holding `.reclaim` so two concurrent reclaimers
+          // never delete a freshly acquired live lock (TOCTOU fix).
+          const currentHolder = readOwner(deps, dir);
+          if (currentHolder !== null && heldForThisPush(currentHolder, self)) {
+            return { state: 'ours', holder: currentHolder };
+          }
+          const stillReclaimable =
+            (currentHolder !== null && lockIsReclaimable(currentHolder, deps.pidAlive)) ||
+            (currentHolder === null && isOlderThan(deps, dir, EMPTY_LOCK_GRACE_MS));
+          if (stillReclaimable) {
+            safeRemoveLock(deps, dir);
+            try {
+              deps.mkdir(dir);
+              deps.writeFile(join(dir, 'owner'), ownerLine);
+              return { state: 'taken' };
+            } catch (mkdirErr) {
+              if (mkdirErr?.code !== 'EEXIST') throw mkdirErr;
+              shouldRetry = true;
+            }
+          } else if (
+            currentHolder === null &&
+            typeof deps.probe?.exists === 'function' &&
+            !deps.probe.exists(dir)
+          ) {
+            shouldRetry = true;
+          } else {
+            return {
+              state: 'held',
+              holder: currentHolder ?? '(held; owner file not written yet)',
+            };
+          }
+        } finally {
+          safeRemoveLock(deps, reclaimDir);
+        }
+        if (shouldRetry) continue;
       }
       return { state: 'held', holder: holder ?? '(held; owner file not written yet)' };
     }
@@ -140,8 +219,7 @@ function takeDir(deps, dir, ownerLine, self) {
 function dropDir(deps, dir, pid) {
   const holder = readOwner(deps, dir);
   if (holder === null || parseLockOwner(holder).pid !== pid) return false;
-  deps.removeLock(dir);
-  return true;
+  return safeRemoveLock(deps, dir);
 }
 
 /** The line of waiters lives beside the lock, in the same git common directory. */
@@ -380,7 +458,11 @@ if (isMain) {
       readFile: (f) => readFileSync(f, 'utf8'),
       removeLock: (d) => {
         rmSync(join(d, 'owner'), { force: true });
-        rmdirSync(d);
+        try {
+          rmdirSync(d);
+        } catch (err) {
+          if (err?.code !== 'ENOENT') throw err;
+        }
       },
       statMtimeMs: (d) => {
         try {

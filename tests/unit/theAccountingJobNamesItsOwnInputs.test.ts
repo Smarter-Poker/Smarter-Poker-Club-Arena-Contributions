@@ -8,7 +8,7 @@
  * open for any scripts/ci|dev/test-* change.
  */
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -123,6 +123,46 @@ describe('the accounting job names its own inputs', () => {
       expect(classifyChangedPaths(['tests/fixtures/diamond-must-move/README.md']).server).toBe(
         false
       );
+    });
+
+    it('accountingJobInputs expands npm run <script> commands via accountingJobNamedInputs', () => {
+      // Real repo: test:data:postgres -> bash scripts/ci/test-data-console-postgres-contracts.sh
+      expect(
+        accountingJobInputs(root)?.('scripts/ci/test-data-console-postgres-contracts.sh')
+      ).toBe(true);
+
+      // Synthetic future npm run accounting harness not listed anywhere else:
+      const fixture = mkdtempSync(join(tmpdir(), 'accounting-npm-run-'));
+      try {
+        mkdirSync(join(fixture, '.github/workflows'), { recursive: true });
+        writeFileSync(
+          join(fixture, '.github/workflows/ci.yml'),
+          [
+            'jobs:',
+            '  accounting_postgres:',
+            '    steps:',
+            '      - name: Future npm-run accounting harness',
+            '        run: npm run test:future:accounting',
+            '  server:',
+            '    steps: []',
+            '',
+          ].join('\n')
+        );
+        writeFileSync(
+          join(fixture, 'package.json'),
+          JSON.stringify({
+            scripts: {
+              'test:future:accounting': 'bash scripts/ci/test-future-accounting-harness.sh',
+            },
+          })
+        );
+        const matcher = accountingJobInputs(fixture);
+        expect(matcher).not.toBeNull();
+        expect(matcher?.('scripts/ci/test-future-accounting-harness.sh')).toBe(true);
+        expect(matcher?.('docs/unrelated.md')).toBe(false);
+      } finally {
+        rmSync(fixture, { recursive: true, force: true });
+      }
     });
   });
 });
