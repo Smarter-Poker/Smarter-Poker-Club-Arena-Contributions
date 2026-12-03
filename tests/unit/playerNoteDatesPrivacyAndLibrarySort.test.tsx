@@ -45,7 +45,12 @@ vi.mock('../../src/services/PlayerNotesService', () => ({
   NOTE_COLORS: [{ name: 'Default', value: 'none', hex: '#6b7280' }],
   PLAYER_TAGS: ['Aggressive'],
   LABEL_TO_HEX: { none: '#6b7280', red: '#ef4444' },
-  playerNotesService: { clearCache: vi.fn(), notifyChanged: vi.fn(), deleteNote: vi.fn() },
+  playerNotesService: {
+    clearCache: vi.fn(),
+    notifyChanged: vi.fn(),
+    deleteNote: vi.fn(),
+    subscribe: () => () => {},
+  },
 }));
 
 vi.mock('../../src/lib/supabase', () => ({

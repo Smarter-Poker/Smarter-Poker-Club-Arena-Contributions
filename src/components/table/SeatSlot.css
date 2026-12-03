@@ -5414,7 +5414,10 @@
   .table-page .seat--folded:has(.seat__avatar--bust) > :not(.seat__avatar-wrap):not(.seat__bounty) {
     opacity: 0.4875;
   }
-  .table-page .seat--folded > .seat__avatar-wrap:has(.seat__avatar--bust) > :not(.seat__avatar),
+  .table-page
+    .seat--folded
+    > .seat__avatar-wrap:has(.seat__avatar--bust)
+    > :not(.seat__avatar):not(.seat__note-marker),
   .table-page .seat--folded:has(.seat__avatar--bust) > .seat__bounty {
     opacity: 0.75;
   }
@@ -5498,7 +5501,7 @@
   .table-page
     .seat:is(.seat--away, .seat--sitting_out)
     > .seat__avatar-wrap:has(.seat__avatar--bust)
-    > :not(.seat__avatar) {
+    > :not(.seat__avatar):not(.seat__note-marker) {
     opacity: 0.55;
   }
 }
@@ -5584,5 +5587,109 @@
     top: auto;
     bottom: 0;
     align-items: flex-end;
+  }
+}
+
+/* THE POST-IT IS NEVER DIMMED WITH ITS SEAT (Dan 2026-12-03): "THE POST IT NOTE
+   SHOULD ALWAYS APPEAR ON ANY VILLAIN THE HERO IS PLAYING AGAINST IF THEY ARE
+   AT THE SAME TABLE." A folded seat is dimmed to 0.75 and its avatar wrap to
+   0.65 and grey; an away or sitting-out seat to 0.55. The marker lives inside
+   both, so it was painted at about half strength and grey on every folded
+   opponent, which at a table where most seats have folded is most of them.
+   An ancestor's opacity cannot be undone by a child, so on a seat that
+   carries the marker the same dimming is applied to the leaves instead (the
+   way the phone bust rules above already do, for WebKit), with the marker
+   left out. Every other paint on the seat keeps the strength it had. The
+   fold gesture animates transform only, so nothing here touches it.
+   Measured: tests/e2e/css/the-post-it-is-never-under-the-plate.spec.ts. */
+@media (min-width: 769px), (orientation: landscape) {
+  /* Folded: the seat's 0.75 and each child's 0.65 and grey, on the leaves. */
+  .table-page .seat--folded:has(> .seat__avatar-wrap > .seat__note-marker) {
+    opacity: 1 !important;
+  }
+  .table-page
+    .seat--folded:has(> .seat__avatar-wrap > .seat__note-marker)
+    > :not(.seat__avatar-wrap):not(.seat__bounty) {
+    opacity: 0.4875;
+  }
+  .table-page .seat--folded:has(> .seat__avatar-wrap > .seat__note-marker) > .seat__bounty {
+    opacity: 0.75;
+  }
+  .table-page .seat--folded:has(> .seat__avatar-wrap > .seat__note-marker) > .seat__avatar-wrap {
+    opacity: 1;
+    filter: none;
+  }
+  .table-page
+    .seat--folded:has(> .seat__avatar-wrap > .seat__note-marker)
+    > .seat__avatar-wrap
+    > :not(.seat__note-marker) {
+    opacity: 0.4875;
+    filter: grayscale(75%);
+  }
+  /* Away and sitting out: the seat's 0.55, on the leaves. */
+  .table-page
+    .seat:is(.seat--away, .seat--sitting_out):has(> .seat__avatar-wrap > .seat__note-marker) {
+    opacity: 1;
+  }
+  .table-page
+    .seat:is(.seat--away, .seat--sitting_out):has(> .seat__avatar-wrap > .seat__note-marker)
+    > :not(.seat__avatar-wrap),
+  .table-page
+    .seat:is(.seat--away, .seat--sitting_out):has(> .seat__avatar-wrap > .seat__note-marker)
+    > .seat__avatar-wrap
+    > :not(.seat__note-marker) {
+    opacity: 0.55;
+  }
+}
+/* A phone in portrait: bust portraits already dim on their leaves (above, with
+   the marker now left out there too), so only the plain circle needs this. */
+@media (max-width: 768px) and (orientation: portrait) {
+  /* Folded: the seat's 0.75 and each child's 0.65 and grey, on the leaves. */
+  .table-page
+    .seat--folded:not(:has(.seat__avatar--bust)):has(> .seat__avatar-wrap > .seat__note-marker) {
+    opacity: 1 !important;
+  }
+  .table-page
+    .seat--folded:not(:has(.seat__avatar--bust)):has(> .seat__avatar-wrap > .seat__note-marker)
+    > :not(.seat__avatar-wrap):not(.seat__bounty) {
+    opacity: 0.4875;
+  }
+  .table-page
+    .seat--folded:not(:has(.seat__avatar--bust)):has(> .seat__avatar-wrap > .seat__note-marker)
+    > .seat__bounty {
+    opacity: 0.75;
+  }
+  .table-page
+    .seat--folded:not(:has(.seat__avatar--bust)):has(> .seat__avatar-wrap > .seat__note-marker)
+    > .seat__avatar-wrap {
+    opacity: 1;
+    filter: none;
+  }
+  .table-page
+    .seat--folded:not(:has(.seat__avatar--bust)):has(> .seat__avatar-wrap > .seat__note-marker)
+    > .seat__avatar-wrap
+    > :not(.seat__note-marker) {
+    opacity: 0.4875;
+    filter: grayscale(75%);
+  }
+  /* Away and sitting out: the seat's 0.55, on the leaves. */
+  .table-page
+    .seat:is(.seat--away, .seat--sitting_out):not(:has(.seat__avatar--bust)):has(
+      > .seat__avatar-wrap > .seat__note-marker
+    ) {
+    opacity: 1;
+  }
+  .table-page
+    .seat:is(.seat--away, .seat--sitting_out):not(:has(.seat__avatar--bust)):has(
+      > .seat__avatar-wrap > .seat__note-marker
+    )
+    > :not(.seat__avatar-wrap),
+  .table-page
+    .seat:is(.seat--away, .seat--sitting_out):not(:has(.seat__avatar--bust)):has(
+      > .seat__avatar-wrap > .seat__note-marker
+    )
+    > .seat__avatar-wrap
+    > :not(.seat__note-marker) {
+    opacity: 0.55;
   }
 }

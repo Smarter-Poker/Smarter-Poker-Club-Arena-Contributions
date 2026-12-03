@@ -77,6 +77,9 @@ import { reportError } from '../utils/errorReporter';
  */
 export const NOTE_FEED_LINGER_MS = 5 * 60_000;
 
+/** How long a realtime echo for a note deleted on this device is ignored. */
+export const NOTE_DELETE_ECHO_MS = 15_000;
+
 const EMPTY: ReadonlyMap<string, string> = new Map<string, string>();
 
 type Listener = (next: ReadonlyMap<string, string>) => void;
@@ -168,8 +171,16 @@ function openFeed(userId: string): Feed {
   };
   load();
 
+  /* A note this device just deleted. The table also stamps the row's
+     last_seen_at, and that update's realtime echo can arrive after the
+     delete: it would paint the post-it back on a note that no longer exists.
+     Echoes for a just-deleted opponent are ignored for a short while; saving
+     a note on them again from this device lifts it at once. */
+  const removedHereAt = new Map<string, number>();
   const unsubscribeService = playerNotesService.subscribe((change) => {
     if (cancelled || change.userId !== userId) return;
+    if (change.hasNote) removedHereAt.delete(change.targetUserId);
+    else removedHereAt.set(change.targetUserId, Date.now());
     apply(change.targetUserId, change.hasNote, change.colorLabel ?? 'none');
   });
 
@@ -208,7 +219,14 @@ function openFeed(userId: string): Feed {
       const row = payload?.new as Record<string, unknown> | null | undefined;
       const target = row?.target_user_id;
       if (typeof target !== 'string' || !target) return;
+      const removedAt = removedHereAt.get(target);
+      if (removedAt !== undefined) {
+        if (Date.now() - removedAt < NOTE_DELETE_ECHO_MS) return;
+        removedHereAt.delete(target);
+      }
       const color = typeof row?.color_label === 'string' ? (row.color_label as string) : 'none';
+      // The row changed somewhere: a cached copy of its text is now old.
+      playerNotesService.invalidate(userId, target);
       apply(target, true, color);
     };
     bound.on('postgres_changes', { event: 'INSERT', ...scope }, onRow);

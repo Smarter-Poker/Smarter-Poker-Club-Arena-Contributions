@@ -321,6 +321,17 @@
 
 /* Visible at rest (tests/no-hover-effects.law.test.ts pins the resting
    opacity of a delete control above 0.3). */
+/* Edit and Delete stay together at the card's trailing edge, with or
+   without tags beside them. */
+.cardActions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3cqw;
+  margin-inline-start: auto;
+}
+
+.editBtn,
 .deleteBtn {
   flex: 0 0 auto;
   opacity: 1;
@@ -349,4 +360,73 @@
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* ── #SmarterDesign (Dan 2026-12-03: "REMOVE THE LARGE BULK FRAME AND USE THE
+   #SMARTERDESIGN") ────────────────────────────────────────────────────────
+   The app wears the #SmarterDesign console skin (ConsoleSkinProvider in
+   App.tsx), so this dialog is already the thin chrome case. Three things
+   inside it were left behind by that change, and all three read as cheap:
+
+   1. THE COLOUR LABELS LOST THEIR COLOUR. The skin dresses every pressed
+      toggle on the glass as a chrome key with its own background, declared
+      !important, which painted over each swatch's colour: seven identical
+      dark keys, and no way to tell red from green. The swatch hands its
+      colour to `--note-swatch` and keeps it; the chrome rim stays, and the
+      chosen colour wears the lit rim.
+   2. Edit, Delete and Close were bare words on flat boxes (Delete a flat red
+      block from the shared popup sheet). They are chrome keys now, the same
+      rim and glass as the sort keys beside them; Delete keeps its red ink.
+   3. The swatches were 26px wide and 44px tall. They are square, 44px.
+
+   Scoped to the skin, so the painted master (still worn where a surface
+   names it) is untouched. */
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .colorBtn.colorBtn.colorBtn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0;
+  outline: 0;
+  background: var(--note-swatch, #6b7280) !important;
+}
+
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .colorBtn.colorBtn.colorBtn.selected {
+  background: var(--note-swatch, #6b7280) !important;
+  box-shadow: 0 0 10px rgb(49 168 255 / 70%) !important;
+}
+
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .colors {
+  gap: 4px;
+}
+
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .word.word:not([aria-pressed]) {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 4px 14px;
+  border: 4px solid transparent !important;
+  border-image: var(--sd-stat) 11 / 5px stretch !important;
+  border-radius: 0 !important;
+  background: linear-gradient(155deg, #12273b, #07111c 70%) !important;
+  box-shadow: none !important;
+  color: #e4edf7 !important;
+  -webkit-text-fill-color: currentcolor;
+  font-family: Rajdhani, 'Roboto Condensed', Inter, system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
+  text-shadow: none;
+  text-transform: none;
+}
+
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .word.word.deleteBtn:not([aria-pressed]) {
+  color: #ff5b6e !important;
+}
+
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .cardActions {
+  gap: 4px;
+}
+
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .actions .word.word:not([aria-pressed]) {
+  min-width: 132px;
 }

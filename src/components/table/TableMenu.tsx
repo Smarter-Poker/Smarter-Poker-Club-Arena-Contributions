@@ -19,6 +19,7 @@ import {
   SitOutIcon,
   RebuyIcon,
   HandHistoryIcon,
+  PlayerNotesIcon,
   LeaderboardIcon,
   SessionStatsIcon,
   SettingsIcon,
@@ -184,6 +185,8 @@ export function createDefaultMenuSections(
     /** Dan 2026-08-30: hamburger switch "Multi Table Profit Tracking" ON/OFF. */
     onToggleProfitTracking?: () => void;
     onHandHistory?: () => void;
+    /** Opens the viewer's private Notes Library (seated or watching). */
+    onPlayerNotes?: () => void;
     onLeaderboard?: () => void;
     onHelp?: () => void;
     onLeaveTable?: () => void;
@@ -378,6 +381,19 @@ export function createDefaultMenuSections(
           icon: <HandHistoryIcon />,
           onClick: handlers.onHandHistory || (() => {}),
         },
+        /* PLAYER NOTES (2026-12-03): the Notes Library's only door was the hero
+           hub, which opens from the player's own seat. Somebody watching a
+           table had no way to read their notes back. */
+        ...(handlers.onPlayerNotes
+          ? [
+              {
+                id: 'player-notes',
+                label: 'Player Notes',
+                icon: <PlayerNotesIcon />,
+                onClick: handlers.onPlayerNotes,
+              },
+            ]
+          : []),
         {
           id: 'leaderboard',
           label: 'Leaderboard',

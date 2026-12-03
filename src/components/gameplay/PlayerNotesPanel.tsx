@@ -6,7 +6,7 @@ import { usePlayerPreference } from '../../hooks/usePlayerPreference';
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useStaggerAnimation } from '../../hooks/useStaggerAnimation';
 import { useAuthUser } from '../../hooks/useAuthUser';
@@ -26,6 +26,7 @@ import {
   type NameableProfile,
 } from '../../utils/playerDisplayName';
 import { formatLastPlayed, formatNoteDate, formatNotedLine } from '../../utils/playerNoteDates';
+import { usePlayerNoteDialogStore } from '../../stores/usePlayerNoteDialogStore';
 
 interface PlayerNote {
   id: string;
@@ -247,10 +248,28 @@ export default function PlayerNotesPanel({
     };
   }, [activeScope, targetUserId, toast, user?.id, loadAttempt]);
 
+  /* THE LIBRARY FOLLOWS ITS NOTES (2026-12-03). A card's Edit opens that note
+     in the editor above the library; when the note is saved, cleared or
+     re-coloured there (or from the opponent menu), the list reads again
+     instead of showing the text it loaded when it opened. */
+  const viewerIdForFeed = user?.id;
+  useEffect(() => {
+    if (targetUserId || !viewerIdForFeed) return;
+    return playerNotesService.subscribe((change) => {
+      if (change.userId === viewerIdForFeed) setLoadAttempt((n) => n + 1);
+    });
+  }, [targetUserId, viewerIdForFeed]);
+
   const saveNote = async () => {
     const requestedUserId = user?.id;
     const requestedScope = activeScope;
     const note = visibleCurrentNote.trim();
+    /* Save used to do nothing at all when the session could not be read: the
+       player typed a note, pressed Save, and the dialog just sat there. */
+    if (!requestedUserId && targetUserId) {
+      toast.error('Sign In To Save Notes. Your Draft Is Still Here.');
+      return;
+    }
     if (
       !requestedUserId ||
       !targetUserId ||
@@ -474,7 +493,7 @@ export default function PlayerNotesPanel({
                 key={color.value}
                 type="button"
                 className={`${styles.colorBtn} ${visibleSelectedColor === color.value ? styles.selected : ''}`}
-                style={{ backgroundColor: color.hex }}
+                style={{ backgroundColor: color.hex, '--note-swatch': color.hex } as CSSProperties}
                 onClick={() => setSelectedColor(color.value)}
                 title={color.name}
                 aria-label={color.name}
@@ -635,14 +654,33 @@ export default function PlayerNotesPanel({
                     ))}
                   </div>
                 )}
-                <button
-                  type="button"
-                  className={`${styles.word} ${styles.deleteBtn} sc-ink--red`}
-                  onClick={() => deleteNote(note.id)}
-                  aria-label={`Delete Note On ${note.targetName}`}
-                >
-                  Delete
-                </button>
+                <div className={styles.cardActions}>
+                  {/* EDIT FROM THE LIBRARY (2026-12-03): the library could read
+                      and delete a note but not open it. The note opens in the
+                      one app-level editor, above this list. */}
+                  <button
+                    type="button"
+                    className={`${styles.word} ${styles.editBtn} sc-ink--white`}
+                    onClick={() =>
+                      usePlayerNoteDialogStore.getState().open({
+                        targetUserId: note.targetUserId,
+                        targetName: note.targetName,
+                        targetAvatar: note.targetAvatar,
+                      })
+                    }
+                    aria-label={`Edit Note On ${note.targetName}`}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.word} ${styles.deleteBtn} sc-ink--red`}
+                    onClick={() => deleteNote(note.id)}
+                    aria-label={`Delete Note On ${note.targetName}`}
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
             </div>
           ))

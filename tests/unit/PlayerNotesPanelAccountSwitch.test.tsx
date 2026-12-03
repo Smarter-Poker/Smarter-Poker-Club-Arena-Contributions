@@ -52,6 +52,7 @@ vi.mock('../../src/services/PlayerNotesService', () => ({
     clearCache: vi.fn(),
     notifyChanged: vi.fn(),
     deleteNote: (...args: unknown[]) => mocks.remove(...args),
+    subscribe: () => () => {},
   },
 }));
 

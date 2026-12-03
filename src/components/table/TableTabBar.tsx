@@ -17,6 +17,7 @@ import React, { useCallback, useMemo, useState, useEffect, useRef } from 'react'
 import TableMenu, { createDefaultMenuSections, type MenuSection } from './TableMenu';
 import { TileViewIcon } from './TableMenuIcons';
 import { masterBus } from '../../core/MasterBus';
+import { usePlayerNoteDialogStore } from '../../stores/usePlayerNoteDialogStore';
 import { HUB_SOCIAL_FEED_PATH } from '../../utils/hubTab';
 import { formatGameTitle } from '../../utils/formatGameTitle';
 import { useButtonImage } from '../../hooks/useButtonImage';
@@ -707,6 +708,7 @@ export function TableTabBar({
                   tableId: activeTabId,
                   action: 'HAND_HISTORY',
                 }),
+              onPlayerNotes: () => usePlayerNoteDialogStore.getState().openLibrary(),
               onLeaderboard: () =>
                 masterBus.emit('TABLE_MENU_ACTION', {
                   tableId: activeTabId,

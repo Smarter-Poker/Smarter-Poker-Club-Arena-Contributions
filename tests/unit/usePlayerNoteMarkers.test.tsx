@@ -86,6 +86,7 @@ vi.mock('../../src/utils/retryAsync', () => ({
 import {
   NOTE_FEED_LINGER_MS,
   __closePlayerNoteFeedsForTests,
+  NOTE_DELETE_ECHO_MS,
   usePlayerNoteMarkers,
 } from '../../src/hooks/usePlayerNoteMarkers';
 import { playerNotesService } from '../../src/services/PlayerNotesService';
@@ -219,6 +220,58 @@ describe('usePlayerNoteMarkers', () => {
       });
     });
     expect(hook.result.current.get('villain-9')).toBe('red');
+  });
+
+  /* THE ECHO OF A DELETED NOTE (2026-12-03). The table stamps last_seen_at on
+     the row; that update's realtime echo can land after the player deleted
+     the note here, and used to paint the post-it back until a reload. */
+  it('a realtime echo for a note just deleted on this device does not bring the post-it back', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    mocks.rows = [{ target_user_id: 'villain-4', color_label: 'red' }];
+    const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+    await waitFor(() => expect(hook.result.current.get('villain-4')).toBe('red'));
+
+    act(() => {
+      playerNotesService.notifyChanged({
+        userId: 'hero',
+        targetUserId: 'villain-4',
+        hasNote: false,
+      });
+    });
+    expect(hook.result.current.has('villain-4')).toBe(false);
+    act(() => {
+      realtime.handlers[1]({
+        new: { user_id: 'hero', target_user_id: 'villain-4', color_label: 'red' },
+      });
+    });
+    expect(hook.result.current.has('villain-4')).toBe(false);
+
+    // Saving a note on them again from this device is believed at once.
+    act(() => {
+      playerNotesService.notifyChanged({
+        userId: 'hero',
+        targetUserId: 'villain-4',
+        hasNote: true,
+        colorLabel: 'blue',
+      });
+    });
+    expect(hook.result.current.get('villain-4')).toBe('blue');
+
+    // And after the window, a row for a deleted note is another device writing it.
+    act(() => {
+      playerNotesService.notifyChanged({
+        userId: 'hero',
+        targetUserId: 'villain-4',
+        hasNote: false,
+      });
+    });
+    vi.setSystemTime(Date.now() + NOTE_DELETE_ECHO_MS + 1);
+    act(() => {
+      realtime.handlers[1]({
+        new: { user_id: 'hero', target_user_id: 'villain-4', color_label: 'green' },
+      });
+    });
+    expect(hook.result.current.get('villain-4')).toBe('green');
   });
 
   /* THE LIVE FEED USED TO DIE SILENTLY (2026-12-02). subscribeRealtime

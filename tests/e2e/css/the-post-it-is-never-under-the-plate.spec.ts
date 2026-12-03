@@ -278,3 +278,107 @@ for (const vp of VIEWPORTS)
           );
         }
       });
+
+/**
+ * THE POST-IT IS NEVER DIMMED WITH ITS SEAT (Dan 2026-12-03): "THE POST IT NOTE
+ * SHOULD ALWAYS APPEAR ON ANY VILLAIN THE HERO IS PLAYING AGAINST IF THEY ARE
+ * AT THE SAME TABLE."
+ *
+ * A folded seat and an away or sitting-out seat are dimmed, and the marker
+ * used to dim with them: about half strength and grey on every folded
+ * opponent. This measures what reaches the screen. For each state, on a phone
+ * and a desktop, with bust art and a plain circle:
+ *  - nothing between the marker and the page lowers its opacity or filters it;
+ *  - every other paint on the seat is exactly as strong as on the same seat
+ *    without a note, so the fix dims nothing less and nothing more.
+ */
+const DIM_STATES = [
+  { label: 'folded', seat: 'seat--folded', wrap: ' seat__avatar-wrap--fold' },
+  { label: 'away', seat: 'seat--away', wrap: '' },
+  { label: 'sitting out', seat: 'seat--sitting_out', wrap: '' },
+];
+const DIM_VIEWPORTS = [
+  { label: 'iPhone 14', width: 390, height: 844 },
+  { label: 'desktop', width: 1280, height: 800 },
+];
+
+for (const vp of DIM_VIEWPORTS)
+  for (const state of DIM_STATES)
+    for (const bust of [true, false])
+      test(`${vp.label}, ${state.label}, ${bust ? 'bust art' : 'circle'}: the post-it is full strength and the seat is dimmed as before`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        const seat = (noted: boolean) => `
+          <div class="seat-wrapper" style="left:${noted ? 30 : 70}%;top:40%">
+            <div class="seat ${state.seat}" data-noted="${noted}">
+              <div class="seat__cards seat__cards--opponent"><div class="seat__card seat__card--back"></div></div>
+              <div class="seat__avatar-wrap${bust ? ' seat__avatar-wrap--bust' : ''}${state.wrap}">
+                <div class="seat__avatar${bust ? ' seat__avatar--bust' : ''}">
+                  <div class="seat__avatar-paint"><img class="seat__avatar-img" alt="" src="${WOLF}"></div>
+                </div>
+                ${noted ? noteMarkerMarkup('red') : ''}
+                <span class="seat__status-dot seat__status-dot--away"></span>
+                <div class="seat__position-badge seat__position-badge--utgp1">UTG+1</div>
+              </div>
+              <div class="seat__info"><span class="seat__name">Player</span><span class="seat__stack">40 BB</span></div>
+              <div class="seat__bounty"><span class="seat__bounty-val">1,250</span></div>
+            </div>
+          </div>`;
+        await page.setContent(`<!doctype html><html><head>
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <style>${css}</style></head><body>
+          <div class="table-page table-page--embedded" data-hero="true" data-seats="6">
+            <div class="table-container"><div class="table-scaler">${seat(true)}${seat(false)}</div></div>
+          </div></body></html>`);
+        const read = await page.evaluate(() => {
+          /* What reaches the screen: the product of every opacity from the
+             element up to the page, and every filter met on the way. */
+          const painted = (el: Element) => {
+            let opacity = 1;
+            const filters: string[] = [];
+            for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) {
+              const style = getComputedStyle(e);
+              opacity *= parseFloat(style.opacity);
+              if (style.filter !== 'none') filters.push(style.filter);
+            }
+            return { opacity: Number(opacity.toFixed(4)), filters: filters.join(' | ') };
+          };
+          const leaves = [
+            '.seat__avatar-img',
+            '.seat__status-dot',
+            '.seat__position-badge',
+            '.seat__info',
+            '.seat__name',
+            '.seat__bounty',
+            '.seat__card',
+          ];
+          const of = (noted: boolean) => {
+            const seat = document.querySelector(`.seat[data-noted="${noted}"]`)!;
+            return Object.fromEntries(
+              leaves.map((selector) => [selector, painted(seat.querySelector(selector)!)])
+            );
+          };
+          const marker = document.querySelector('.seat[data-noted="true"] .seat__note-marker')!;
+          const self = getComputedStyle(marker);
+          return {
+            marker: painted(marker),
+            markerOwnFilter: self.filter,
+            noted: of(true),
+            plain: of(false),
+          };
+        });
+        // The marker's own drop shadow is its only filter; no ancestor adds one.
+        expect(read.marker.opacity, 'the post-it is painted at full strength').toBe(1);
+        expect(read.marker.filters, 'nothing greys or darkens the post-it').toBe(
+          read.markerOwnFilter
+        );
+        // The seat is still visibly out: every other paint is dimmed.
+        expect(read.noted['.seat__info'].opacity).toBeLessThan(1);
+        expect(read.noted['.seat__avatar-img'].opacity).toBeLessThan(1);
+        for (const [selector, plain] of Object.entries(read.plain)) {
+          expect(read.noted[selector].opacity, `${selector} is as strong as without a note`).toBe(
+            plain.opacity
+          );
+        }
+      });

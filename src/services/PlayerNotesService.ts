@@ -299,6 +299,15 @@ class PlayerNotesServiceClass {
   }
 
   /**
+   * Forget the cached note on one opponent. The live feed calls it when the
+   * row changes on another device, so the opponent menu's preview reads the
+   * new text instead of the copy this device cached earlier.
+   */
+  invalidate(userId: string, targetId: string): void {
+    this.cache.delete(`${userId}:${targetId}`);
+  }
+
+  /**
    * Clear cache
    */
   clearCache(): void {

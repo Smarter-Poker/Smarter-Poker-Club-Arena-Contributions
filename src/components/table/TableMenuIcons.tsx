@@ -94,6 +94,20 @@ export const HandHistoryIcon = () => (
 );
 
 /** 🏆 Leaderboard — trophy icon */
+/** Player Notes: a sticky note with a folded corner and three lines */
+export const PlayerNotesIcon = () => (
+  <svg style={iconStyle} viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M3 2.5h12a1 1 0 011 1V11l-4.5 4.5H3a1 1 0 01-1-1v-11a1 1 0 011-1z"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+    />
+    <path d="M16 11h-3.5a1 1 0 00-1 1v3.5" stroke="currentColor" strokeWidth="1.5" />
+    <path d="M5 6h8M5 9h8M5 12h3.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+  </svg>
+);
+
 export const LeaderboardIcon = () => (
   <svg style={iconStyle} viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path

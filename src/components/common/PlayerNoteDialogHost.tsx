@@ -23,25 +23,34 @@ const PlayerNotesDialog = lazy(() =>
 
 export function PlayerNoteDialogHost() {
   const target = usePlayerNoteDialogStore((state) => state.target);
+  const library = usePlayerNoteDialogStore((state) => state.library);
   const close = usePlayerNoteDialogStore((state) => state.close);
+  const closeLibrary = usePlayerNoteDialogStore((state) => state.closeLibrary);
   const viewerId = useUserStore((state) => state.user?.id ?? null);
 
   // A note asked for before sign-out never reopens for the next account.
   useEffect(() => {
-    if (!viewerId && target) close();
-  }, [viewerId, target, close]);
+    if (!viewerId && (target || library)) closeLibrary();
+  }, [viewerId, target, library, closeLibrary]);
 
-  if (!target || !viewerId || target.targetUserId === viewerId) return null;
+  if (!viewerId) return null;
+  const note = target && target.targetUserId !== viewerId ? target : null;
+  if (!note && !library) return null;
   return (
     <Suspense fallback={null}>
-      <PlayerNotesDialog
-        key={target.targetUserId}
-        targetUserId={target.targetUserId}
-        targetName={target.targetName ?? undefined}
-        targetAvatar={target.targetAvatar ?? undefined}
-        onClose={close}
-        aboveDialogs
-      />
+      {/* The library first, so a note opened from one of its cards is the
+          later sibling and paints above it. No target means library mode. */}
+      {library && <PlayerNotesDialog key="library" onClose={closeLibrary} aboveDialogs />}
+      {note && (
+        <PlayerNotesDialog
+          key={note.targetUserId}
+          targetUserId={note.targetUserId}
+          targetName={note.targetName ?? undefined}
+          targetAvatar={note.targetAvatar ?? undefined}
+          onClose={close}
+          aboveDialogs
+        />
+      )}
     </Suspense>
   );
 }
