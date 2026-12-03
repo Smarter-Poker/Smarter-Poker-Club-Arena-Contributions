@@ -1,7 +1,7 @@
 {
   "schema": "horse-option-switch-state/v1",
-  "asOfUtc": "2026-12-01T19:28:08.000Z",
-  "auditMax": 251,
+  "asOfUtc": "2026-12-02T22:37:06.000Z",
+  "auditMax": 261,
   "rows": {
     "cashDefenceTrimColdCalls": {
       "state": "on",
@@ -118,6 +118,11 @@
       "auditId": 133,
       "changedAt": "2026-11-20T05:13:33.964Z"
     },
+    "omahaBarrelPlanRollIsPriced": {
+      "state": "shadow",
+      "auditId": 261,
+      "changedAt": "2026-12-02T22:31:23.050Z"
+    },
     "omahaBigBetIsPotShare": {
       "state": "on",
       "auditId": 138,
@@ -189,9 +194,9 @@
       "changedAt": "2026-11-28T21:07:05.641Z"
     },
     "omahaHiddenBetsArePricedAsGiveUps": {
-      "state": "shadow",
-      "auditId": 242,
-      "changedAt": "2026-12-01T05:38:25.922Z"
+      "state": "off",
+      "auditId": 252,
+      "changedAt": "2026-12-02T21:26:21.087Z"
     },
     "omahaLimpReraiseVsIsoRaiser": {
       "state": "on",

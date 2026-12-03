@@ -1,8 +1,8 @@
 # omahaTurnCheckedFlopRecordIsLineCell: Authority For The Live Switch
 
-Built 2026-11-29 by PLO-OWNER lead-11 worker TURN (session 01BbZPDk) for the heads-up turn over-fold after a checked flop (HANDOFF-NEXT P1; Dan's order of 2026-11-27 4:48 PM: "#1 priority ... are the over folding bugs ... not just multiway, but also heads up"). Default OFF (read `=== true`), switchable `off / shadow / on_shadow / on`, scopable per game (`horse.omahaGameScope.omahaTurnCheckedFlopRecordIsLineCell`; compiled scope 0 = PLO4 and PLO5). It acts only with `omahaPeoplePriorCountsHiddenBets` on (it is ON).
-
 **State: OFF** (registered by migration 20261129201656, no switch row). **Evidence NOT MET**: the option alone does not close the checked-flop cells (memory-on real-node replay: PLO5 single-raised 0.7-1.1 pot +2.97 +/- 0.97 bb per zero-equity bet, PLO4 +3.50 +/- 0.84) and fails the fixed-harness people-calibrated responder in PLO4 (-0.54 +/- 0.31 bb/100, -1.7 SE; bar -1 SE). With `omahaHiddenBetsArePricedAsGiveUps` (corrected in the same pull request) the 0.7-1.1 pot cells close (PLO5 +1.89 +/- 0.98, PLO4 +1.63 +/- 0.90) but the pair fails the people-calibrated responder in PLO5 (-0.61 +/- 0.55, -1.1 SE) and the heads-up mirror in PLO4 (-5.95 +/- 2.34, -2.5 SE); PLO4 single-raised 0.4-0.7 pot (+3.40 +/- 1.23, n 32) and PLO5 re-raised (+15.37 +/- 4.21, n 204) stay open. Do not switch on.
+
+Built 2026-11-29 by PLO-OWNER lead-11 worker TURN (session 01BbZPDk) for the heads-up turn over-fold after a checked flop (HANDOFF-NEXT P1; Dan's order of 2026-11-27 4:48 PM: "#1 priority ... are the over folding bugs ... not just multiway, but also heads up"). Default OFF (read `=== true`), switchable `off / shadow / on_shadow / on`, scopable per game (`horse.omahaGameScope.omahaTurnCheckedFlopRecordIsLineCell`; compiled scope 0 = PLO4 and PLO5). It acts only with `omahaPeoplePriorCountsHiddenBets` on (it is ON).
 
 ## The Defect It Answers
 
