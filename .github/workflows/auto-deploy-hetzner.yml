@@ -387,11 +387,12 @@ jobs:
           E2E_CLUB_ID: a41434bb-8d0c-400a-8f0d-e8b3d65afed4
           CUTOVER_SPECTATOR_TARGET: ${{ needs.preflight.outputs.target_sha }}
         run: |
+          rm -f cutover-spectator-setup-complete.json
           set +e
           npx playwright test tests/e2e/production-live-table-realtime.spec.ts --grep 'an authenticated spectator spans' --project=webkit-live-table-realtime --workers=1 --retries=0 --reporter=line 2>&1 | tee "$RUNNER_TEMP/cutover-spectator-observe.log"
           pw_rc=${PIPESTATUS[0]}
           set -e
-          if [ "$pw_rc" -ne 0 ] && [ ! -f cutover-spectator.json ] && [ ! -f cutover-spectator-not-observed.json ]; then
+          if [ "$pw_rc" -ne 0 ] && [ ! -f cutover-spectator.json ] && [ ! -f cutover-spectator-not-observed.json ] && [ ! -f cutover-spectator-setup-complete.json ]; then
             node scripts/ci/correlate-cutover-spectator.mjs --record-setup-failure "$RUNNER_TEMP/cutover-spectator-observe.log" || true
           fi
           exit "$pw_rc"

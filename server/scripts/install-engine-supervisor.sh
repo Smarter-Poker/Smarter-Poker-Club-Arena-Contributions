@@ -305,6 +305,8 @@ NEXT_COLLECTOR=''
 NEXT_LINK=''
 NEXT_UNIT=''
 NEXT_RELEASE_UNIT=''
+NEXT_DROPIN=''
+NEXT_HYGIENE_DROPIN=''
 cleanup_stages() {
   for path in "$ARCHIVE_STAGE" "$UNIT_STAGE" "${GENERATION_STAGE:-}"; do
     [ -n "$path" ] || continue
@@ -315,13 +317,14 @@ cleanup_stages() {
       *) echo "[install-engine-supervisor] refusing unsafe stage cleanup: $path" >&2 ;;
     esac
   done
-  for path in "$NEXT_WRAPPER" "$NEXT_COLLECTOR" "$NEXT_LINK" "$NEXT_UNIT" "$NEXT_RELEASE_UNIT"; do
+  for path in "$NEXT_WRAPPER" "$NEXT_COLLECTOR" "$NEXT_LINK" "$NEXT_UNIT" "$NEXT_RELEASE_UNIT" "$NEXT_DROPIN" "$NEXT_HYGIENE_DROPIN"; do
     [ -n "$path" ] || continue
     case "$path" in
       "$CONTROL_PARENT"/.engine-release-unit-wrapper-v1.next.*|\
       "$CONTROL_PARENT"/.collect-monitoring-health.next.*|\
       "$CONTROL_PARENT"/.engine-control.next.*|\
-      /etc/systemd/system/.*.next.*)
+      /etc/systemd/system/.*.next.*|\
+      /etc/systemd/system/club-arena-engine-release-v1@.service.d/.*.next.*)
         rm -f -- "$path"
         ;;
       *) echo "[install-engine-supervisor] refusing unsafe temporary-file cleanup: $path" >&2 ;;
@@ -594,6 +597,30 @@ DROPIN
 chmod 0644 "$NEXT_DROPIN"
 fsync_paths "$NEXT_DROPIN"
 mv -T "$NEXT_DROPIN" "$RELEASE_UNIT_V1_DROPIN"
+NEXT_DROPIN=''
+
+# Ensure /etc/systemd/journald.conf.d exists and install the mutable hygiene
+# write-paths drop-in beside the frozen v1 release template. Because the frozen
+# template sets ProtectSystem=full with ReadWritePaths limited to
+# /etc/systemd/system/multi-user.target.wants, retain-engine-images.sh needs
+# this drop-in to retire completed per-run unit files/masks under
+# /etc/systemd/system and maintain the bounded journald retention drop-in.
+install -d -m 0755 /etc/systemd/journald.conf.d
+fsync_paths /etc/systemd/journald.conf.d /etc/systemd
+RELEASE_UNIT_V1_HYGIENE_DROPIN="$RELEASE_UNIT_V1_DROPIN_DIR/hygiene-write-paths.conf"
+NEXT_HYGIENE_DROPIN="$RELEASE_UNIT_V1_DROPIN_DIR/.hygiene-write-paths.conf.next.$$"
+cat > "$NEXT_HYGIENE_DROPIN" <<'DROPIN'
+# Club Arena release v1 hygiene write paths. The frozen v1 template keeps
+# ProtectSystem=full; this mutable drop-in appends write paths so
+# retain-engine-images.sh can retire stale per-run unit files/masks under
+# /etc/systemd/system and maintain /etc/systemd/journald.conf.d.
+[Service]
+ReadWritePaths=/etc/systemd/system -/etc/systemd/journald.conf.d
+DROPIN
+chmod 0644 "$NEXT_HYGIENE_DROPIN"
+fsync_paths "$NEXT_HYGIENE_DROPIN"
+mv -T "$NEXT_HYGIENE_DROPIN" "$RELEASE_UNIT_V1_HYGIENE_DROPIN"
+NEXT_HYGIENE_DROPIN=''
 fsync_paths "$RELEASE_UNIT_V1_DROPIN_DIR"
 fsync_paths /etc/systemd/system
 systemctl daemon-reload || retry 'systemd daemon-reload failed'

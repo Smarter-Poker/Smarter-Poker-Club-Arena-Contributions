@@ -64,8 +64,11 @@ class FrozenHostProtocolBoundaries(unittest.TestCase):
         self.assertIn('stable release wrapper v1 differs', supervisor)
         self.assertIn('frozen intake v1 unit differs', intake)
         self.assertIn('frozen intake v1 path unit differs', intake)
-        # The restart bound is mutable policy and lives beside the template.
+        # The restart bound and hygiene write paths are mutable policy and live beside the template.
         self.assertRegex(supervisor, re.compile(r'RELEASE_UNIT_V1_DROPIN="\$RELEASE_UNIT_V1_DROPIN_DIR/bounded-restarts\.conf"'))
+        self.assertRegex(supervisor, re.compile(r'RELEASE_UNIT_V1_HYGIENE_DROPIN="\$RELEASE_UNIT_V1_DROPIN_DIR/hygiene-write-paths\.conf"'))
+        self.assertIn('ReadWritePaths=/etc/systemd/system -/etc/systemd/journald.conf.d', supervisor)
+        self.assertIn('install -d -m 0755 /etc/systemd/journald.conf.d', supervisor)
 
 
 if __name__ == '__main__':

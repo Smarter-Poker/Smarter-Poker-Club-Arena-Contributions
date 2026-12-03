@@ -27,6 +27,7 @@ BUILD_LOCK="${ENGINE_BUILD_LOCK_FILE:-/var/lock/club-arena-engine-build.lock}"
 IMAGE_REPO="${IMAGE_REPO:-club-arena-engine}"
 PRESTAGE_REPO="${PRESTAGE_REPO:-club-arena-prestage}"
 PRESTAGE_IMAGE_MAX_AGE_SECONDS="${PRESTAGE_IMAGE_MAX_AGE_SECONDS:-86400}"
+SCALE_CONTAINER_MAX_AGE_SECONDS="${ENGINE_SCALE_CONTAINER_MAX_AGE_SECONDS:-604800}"
 CONTAINER="${CONTAINER:-club-arena-engine}"
 MAX_SECONDS="${ENGINE_IMAGE_RETENTION_MAX_SECONDS:-60}"
 
@@ -40,6 +41,8 @@ die() {
   || die 'retention deadline must be between one and 300 seconds'
 [[ "$PRESTAGE_IMAGE_MAX_AGE_SECONDS" =~ ^[1-9][0-9]*$ ]] \
   || die 'prestage image max age must be a positive integer number of seconds'
+[[ "$SCALE_CONTAINER_MAX_AGE_SECONDS" =~ ^[1-9][0-9]*$ ]] \
+  || die 'scale container max age must be a positive integer number of seconds'
 [[ "$LEASE_ORPHAN_MAX_AGE_SECONDS" =~ ^[1-9][0-9]*$ ]] \
   || die 'lease orphan max age must be a positive integer number of seconds'
 [[ "$SYSTEMD_UNIT_ORPHAN_MAX_AGE_SECONDS" =~ ^[1-9][0-9]*$ ]] \
@@ -96,6 +99,79 @@ protected["$desired_sha"]=1
 running_sha="$(bounded docker container inspect -f '{{index .Config.Labels "sp.release.sha"}}' "$CONTAINER")"
 [[ "$running_sha" =~ ^[0-9a-f]{40}$ ]] || die 'running engine has no exact release label during retention'
 protected["$running_sha"]=1
+
+# Bounded, fail-safe retirement of ancient (>7d default, status=exited)
+# `ca-native-scale-*` qualification containers BEFORE engine image retention so
+# abandoned scale-fixture images are unpinned cleanly. Never force-removes and
+# never touches running containers, `club-arena-engine*`, or any non-scale
+# container.
+removed_scale_containers=0
+if [ "$((DEADLINE - $(date +%s)))" -gt 2 ]; then
+  scale_candidates="$(bounded docker ps -a --no-trunc --filter status=exited --filter 'name=^/ca-native-scale-' --format '{{.Names}}\t{{.ID}}\t{{.Status}}' 2>/dev/null || true)"
+  scale_inspect_payload=''
+  while IFS=$'\t' read -r s_name s_id s_status; do
+    s_name="${s_name#/}"
+    [[ "$s_name" =~ ^ca-native-scale-[A-Za-z0-9._-]+$ ]] || continue
+    [[ "$s_id" =~ ^[0-9a-f]{12,64}$ ]] || continue
+    [[ "${s_status:-}" =~ ^Exited[[:space:]] ]] || continue
+    [ "$((DEADLINE - $(date +%s)))" -gt 2 ] || break
+    s_inspect="$(bounded docker container inspect -f '{{.Name}}\t{{.State.Status}}\t{{.State.Running}}\t{{.State.FinishedAt}}' "$s_id" 2>/dev/null || true)"
+    [ -n "$s_inspect" ] || continue
+    scale_inspect_payload+="${s_id}"$'\t'"${s_name}"$'\t'"${s_inspect}"$'\n'
+  done <<< "$scale_candidates"
+  if [ -n "$scale_inspect_payload" ]; then
+    scale_now_epoch="$(date +%s)"
+    scale_eligible="$(printf '%s' "$scale_inspect_payload" | python3 -B -c '
+from datetime import datetime, timezone
+import re, sys
+now = int(sys.argv[1])
+max_age = int(sys.argv[2])
+name_re = re.compile(r"^ca-native-scale-[A-Za-z0-9._-]+$")
+ts_re = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$")
+for raw in sys.stdin:
+    line = raw.rstrip("\r\n")
+    parts = line.split("\t")
+    if len(parts) != 6:
+        continue
+    cid, expected_name, inspected_name, status, running, finished = parts
+    clean_name = inspected_name.lstrip("/")
+    if clean_name != expected_name or not name_re.fullmatch(clean_name):
+        continue
+    if clean_name.startswith("club-arena-engine"):
+        continue
+    if status != "exited" or running.lower() != "false":
+        continue
+    finished = finished.strip()
+    if finished.startswith("0001-01-01"):
+        continue
+    m = ts_re.match(finished)
+    if not m:
+        continue
+    frac = (m.group(2) or "")[:6].ljust(6, "0")
+    tz = "+00:00" if m.group(3) == "Z" else m.group(3)
+    try:
+        dt = datetime.fromisoformat(f"{m.group(1)}.{frac}{tz}").astimezone(timezone.utc)
+    except ValueError:
+        continue
+    if (now - dt.timestamp()) > max_age:
+        print(f"{cid}\t{clean_name}")
+' "$scale_now_epoch" "$SCALE_CONTAINER_MAX_AGE_SECONDS" 2>/dev/null || true)"
+    while IFS=$'\t' read -r s_cid s_cname; do
+      [ -n "$s_cid" ] || continue
+      [[ "$s_cname" =~ ^ca-native-scale-[A-Za-z0-9._-]+$ ]] || continue
+      [ "$((DEADLINE - $(date +%s)))" -gt 2 ] || break
+      s_rm_err=''
+      s_rm_rc=0
+      s_rm_err="$(bounded docker container rm "$s_cid" 2>&1 >/dev/null)" || s_rm_rc=$?
+      if [ "$s_rm_rc" -eq 0 ]; then
+        removed_scale_containers=$((removed_scale_containers + 1))
+      else
+        echo "[retain-engine-images] WARN: could not retire ancient scale container $s_cname ($s_cid, exit $s_rm_rc): ${s_rm_err:-no stderr}" >&2
+      fi
+    done <<< "$scale_eligible"
+  fi
+fi
+echo "[retain-engine-images] scale container hygiene: removed ${removed_scale_containers} ancient (>${SCALE_CONTAINER_MAX_AGE_SECONDS}s exited) ca-native-scale-* container(s)"
 
 declare -A container_ref_holder=()
 declare -A container_id_holder=()
@@ -645,17 +721,21 @@ if [ "$((DEADLINE - $(date +%s)))" -gt 2 ]; then
 fi
 
 # Bounded, fail-safe retirement of completed stale per-run systemd unit files
-# under SYSTEMD_UNIT_DIR. Only touches concrete @<digits>-<digits> instance
-# files whose systemd unit is proven inactive/not-loaded (fail-closed if
-# SYSTEMD_QUERY_OK != 1) AND whose engine-release-results/<key>.json is
-# terminal OR older than SYSTEMD_UNIT_ORPHAN_MAX_AGE_SECONDS (7 days).
-# Never touches template @.service/@.path files, bounded-restarts.conf,
-# crash-restart, money-health, or verify units.
+# and explicit systemd mask symlinks (`-> /dev/null`) under SYSTEMD_UNIT_DIR.
+# Only touches concrete @<digits>-<digits> instance files/masks whose systemd
+# unit is proven inactive/not-loaded (fail-closed if SYSTEMD_QUERY_OK != 1) AND
+# whose engine-release-results/<key>.json is terminal OR older than
+# SYSTEMD_UNIT_ORPHAN_MAX_AGE_SECONDS (7 days). Refuses symlinks to any target
+# other than `/dev/null`, and never touches template @.service/@.path files,
+# bounded-restarts.conf, hygiene-write-paths.conf, crash-restart, money-health,
+# or verify units.
 retired_units=0
 daemon_reloaded=0
-if [ "${SYSTEMD_QUERY_OK:-0}" = 1 ] && [ -d "$SYSTEMD_UNIT_DIR" ] && [ ! -L "$SYSTEMD_UNIT_DIR" ] && [ -w "$SYSTEMD_UNIT_DIR" ] && [ "$((DEADLINE - $(date +%s)))" -gt 2 ]; then
-  retired_units="$(python3 -B - "$SYSTEMD_UNIT_DIR" "$RELEASE_RESULTS_ROOT" "$SYSTEMD_UNIT_ORPHAN_MAX_AGE_SECONDS" "${SYSTEMD_ACTIVE_KEYS:-}" <<'PY' 2>/dev/null || echo '0'
+if [ "${SYSTEMD_QUERY_OK:-0}" = 1 ] && [ "$((DEADLINE - $(date +%s)))" -gt 2 ]; then
+  if [ -d "$SYSTEMD_UNIT_DIR" ] && [ ! -L "$SYSTEMD_UNIT_DIR" ] && [ -w "$SYSTEMD_UNIT_DIR" ]; then
+    retired_units="$(python3 -B - "$SYSTEMD_UNIT_DIR" "$RELEASE_RESULTS_ROOT" "$SYSTEMD_UNIT_ORPHAN_MAX_AGE_SECONDS" "${SYSTEMD_ACTIVE_KEYS:-}" <<'PY' || echo '0'
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -696,11 +776,10 @@ if unit_dir.is_dir() and not unit_dir.is_symlink():
     wants_dir = unit_dir / "multi-user.target.wants"
     try:
         entries = list(unit_dir.iterdir())
-    except OSError:
+    except OSError as exc:
+        print(f"[retain-engine-images] WARN: could not read {unit_dir}: {exc}", file=sys.stderr)
         entries = []
     for entry in entries:
-        if entry.is_symlink() or not entry.is_file():
-            continue
         m = per_run_re.fullmatch(entry.name)
         if not m:
             continue
@@ -708,7 +787,13 @@ if unit_dir.is_dir() and not unit_dir.is_symlink():
         if not key or key in active_keys:
             continue
         try:
-            if entry.resolve().parent != resolved_unit_dir:
+            if entry.is_symlink():
+                if os.readlink(entry) != "/dev/null":
+                    continue
+            elif entry.is_file():
+                if entry.resolve().parent != resolved_unit_dir:
+                    continue
+            else:
                 continue
             age = max(0.0, now - entry.lstat().st_mtime)
         except OSError:
@@ -718,7 +803,11 @@ if unit_dir.is_dir() and not unit_dir.is_symlink():
         try:
             entry.unlink()
             retired += 1
-        except OSError:
+        except OSError as exc:
+            print(
+                f"[retain-engine-images] WARN: could not retire stale per-run unit {entry.name}: {exc}",
+                file=sys.stderr,
+            )
             continue
         if wants_dir.is_dir() and not wants_dir.is_symlink():
             wants_link = wants_dir / entry.name
@@ -729,20 +818,26 @@ if unit_dir.is_dir() and not unit_dir.is_symlink():
                     pass
 print(retired)
 PY
-  )"
-  [[ "$retired_units" =~ ^[0-9]+$ ]] || retired_units=0
-  if [ "$retired_units" -gt 0 ] && [ "$((DEADLINE - $(date +%s)))" -gt 2 ]; then
-    if bounded systemctl daemon-reload >/dev/null 2>&1; then
-      daemon_reloaded=1
-    else
-      echo "[retain-engine-images] WARN: systemctl daemon-reload failed after retiring $retired_units stale per-run unit file(s)" >&2
+    )"
+    [[ "$retired_units" =~ ^[0-9]+$ ]] || retired_units=0
+    if [ "$retired_units" -gt 0 ] && [ "$((DEADLINE - $(date +%s)))" -gt 2 ]; then
+      if bounded systemctl daemon-reload >/dev/null 2>&1; then
+        daemon_reloaded=1
+      else
+        echo "[retain-engine-images] WARN: systemctl daemon-reload failed after retiring $retired_units stale per-run unit file(s)" >&2
+      fi
     fi
+  elif [ -d "$SYSTEMD_UNIT_DIR" ] && [ ! -L "$SYSTEMD_UNIT_DIR" ]; then
+    echo "[retain-engine-images] WARN: skipping systemd unit hygiene: $SYSTEMD_UNIT_DIR is not writable" >&2
+  else
+    echo "[retain-engine-images] WARN: skipping systemd unit hygiene: $SYSTEMD_UNIT_DIR is missing or a symlink" >&2
   fi
 fi
 echo "[retain-engine-images] systemd unit hygiene: retired ${retired_units:-0} stale per-run unit file(s) (daemon_reload=$daemon_reloaded)"
 
 # Idempotent bounded journald disk cap (SystemMaxUse=1G, MaxRetentionSec=14day)
-# and non-fatal vacuum. Skips cleanly when running unprivileged in unit tests.
+# and non-fatal vacuum. Emits explicit non-fatal WARN when JOURNALD_CONF_DIR is
+# not writable so ProtectSystem/permission blocks never fail silently.
 journald_conf_updated=0
 journald_conf_file="$JOURNALD_CONF_DIR/90-club-arena-retention.conf"
 journald_parent="$(dirname "$JOURNALD_CONF_DIR")"
@@ -776,6 +871,8 @@ if [ "$((DEADLINE - $(date +%s)))" -gt 2 ]; then
       bounded systemctl restart systemd-journald.service >/dev/null 2>&1 \
         || echo '[retain-engine-images] WARN: systemd-journald.service restart failed after updating retention cap' >&2
     fi
+  else
+    echo "[retain-engine-images] WARN: skipping journald retention drop-in: $JOURNALD_CONF_DIR is not writable (parent $journald_parent)" >&2
   fi
   if command -v journalctl >/dev/null 2>&1 && [ "$((DEADLINE - $(date +%s)))" -gt 2 ]; then
     if [ -n "${ENGINE_JOURNALD_CONF_DIR:-}" ] || [ -w /var/log/journal ] || [ -w /run/log/journal ]; then

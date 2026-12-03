@@ -44,6 +44,12 @@ import {
   fixtureBrowserStorage,
   verifyFixtureEnrollment,
 } from './support/fixtureBrowserDevice';
+import {
+  classifySpectatorSetupFailure,
+  setupNotObservedRecord,
+  SPECTATOR_SETUP_COMPLETE_FILE,
+} from '../../scripts/ci/correlate-cutover-spectator.mjs';
+import { SPECTATOR_NOT_OBSERVED_FILE } from '../../scripts/ci/cutover-spectator-admission.mjs';
 
 export const STORAGE_STATE = 'tests/e2e/.auth/state.json';
 
@@ -76,9 +82,28 @@ async function createDirectSession(email: string, password: string): Promise<Ses
   });
   const { data, error } = await client.auth.signInWithPassword({ email, password });
   if (error || !data.session) {
-    throw new Error(`direct Supabase login failed (${error?.message || 'no session returned'})`);
+    const statusSuffix =
+      typeof error?.status === 'number' && Number.isInteger(error.status) && error.status > 0
+        ? ` [HTTP ${error.status}]`
+        : '';
+    throw new Error(
+      `direct Supabase login failed${statusSuffix} (${error?.message || 'no session returned'})`
+    );
   }
   return data.session;
+}
+
+function writeSpectatorSetupCompleteMarker() {
+  const target = process.env.CUTOVER_SPECTATOR_TARGET;
+  if (!target) return;
+  const runId =
+    process.env.GITHUB_RUN_ID && process.env.GITHUB_RUN_ATTEMPT
+      ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`
+      : null;
+  writeFileSync(
+    SPECTATOR_SETUP_COMPLETE_FILE,
+    JSON.stringify({ runId, target, completedAt: Date.now() })
+  );
 }
 
 /**
@@ -346,6 +371,7 @@ export default async function globalSetup(config: FullConfig) {
     if (!authenticated && !page.url().includes('/auth')) {
       // Nothing to do — the app let us in without a session.
       await ctx.storageState({ path: STORAGE_STATE });
+      writeSpectatorSetupCompleteMarker();
       console.log('[global-setup] app did not require sign-in; state saved as-is.');
       return;
     }
@@ -501,6 +527,7 @@ export default async function globalSetup(config: FullConfig) {
 
     if (fixtureDevice) await verifyFixtureEnrollment(page, fixtureDevice);
     await ctx.storageState({ path: STORAGE_STATE });
+    writeSpectatorSetupCompleteMarker();
     console.log('[global-setup] authenticated session saved — auth-gated specs will run.');
   } catch (err) {
     // Keep the original failure authoritative, even if writing its evidence fails.
@@ -512,59 +539,36 @@ export default async function globalSetup(config: FullConfig) {
       // Output failure must not replace the original setup error below.
     }
     // Cutover spectator runs must emit a structured NOT OBSERVED record on
-    // boot/setup failure (e.g. smarter.poker HTTP 402 or 5xx) before re-throwing
-    // so downstream correlation records an honest non-verdict instead of crashing
-    // with an uncaught missing-record assertion. Never fabricates a witness.
+    // boot/setup failure (e.g. smarter.poker HTTP 402 or Supabase/origin 5xx)
+    // before re-throwing so downstream correlation records an honest
+    // non-verdict instead of crashing with an uncaught missing-record assertion.
+    // Reuses classifySpectatorSetupFailure so failures before observeSetupFailure
+    // (e.g. Supabase 502/503/504 during createDirectSession) retain their
+    // httpStatus and classification cleanly. Never fabricates a witness.
     try {
       const target = process.env.CUTOVER_SPECTATOR_TARGET;
       const runId =
         process.env.GITHUB_RUN_ID && process.env.GITHUB_RUN_ATTEMPT
           ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`
           : '';
-      const notObservedPath = 'cutover-spectator-not-observed.json';
       if (
         target &&
         /^[1-9]\d*-[1-9]\d*$/.test(runId) &&
         !existsSync('cutover-spectator.json') &&
-        !existsSync(notObservedPath)
+        !existsSync(SPECTATOR_NOT_OBSERVED_FILE)
       ) {
-        const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
-        let httpStatus: number | null = null;
-        for (const preferredNav of [true, false]) {
-          for (const ev of events) {
-            if (ev.event !== 'response') continue;
-            if (preferredNav && ev.kind !== 'navigation') continue;
-            if (
-              typeof ev.status === 'number' &&
-              (ev.status === 402 || (ev.status >= 500 && ev.status <= 599))
-            ) {
-              httpStatus = ev.status;
-              break;
-            }
-          }
-          if (httpStatus !== null) break;
-        }
-        const reason =
-          httpStatus === 402
-            ? 'spectator_boot_http_402'
-            : httpStatus !== null && httpStatus >= 500 && httpStatus <= 599
-              ? `spectator_boot_http_${httpStatus}`
-              : 'spectator_setup_failed';
-        const expectedSha = process.env.EXPECTED_ENGINE_SHA;
-        writeFileSync(
-          notObservedPath,
-          JSON.stringify({
-            runId,
-            outcome: 'not-observed-setup',
-            target: /^[0-9a-f]{40}$/.test(target) ? target : null,
-            reason,
-            httpStatus,
-            setupStage: snapshot?.stage ?? null,
-            servingSha: expectedSha && /^[0-9a-f]{40}$/.test(expectedSha) ? expectedSha : null,
-            maintenancePhase: 'unknown',
-            at: Date.now(),
-          })
-        );
+        const errMessage = err instanceof Error ? err.message : String(err ?? '');
+        const classified = classifySpectatorSetupFailure(snapshot, errMessage);
+        const record = setupNotObservedRecord({
+          runId,
+          target,
+          reason: classified.reason,
+          httpStatus: classified.httpStatus,
+          stage: classified.stage,
+          servingSha: process.env.EXPECTED_ENGINE_SHA || null,
+          at: Date.now(),
+        });
+        writeFileSync(SPECTATOR_NOT_OBSERVED_FILE, JSON.stringify(record));
       }
     } catch {
       // Evidence emission failure must never mask the authoritative setup error below.

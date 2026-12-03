@@ -16,12 +16,14 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -64,8 +66,33 @@ def fail(msg):
 
 if args[0] == 'ps':
     fmt = args[args.index('--format') + 1].replace('\\\\t', '\\t')
+    filters = []
+    i = 1
+    while i < len(args):
+        if args[i] == '--filter' and i + 1 < len(args):
+            filters.append(args[i + 1])
+            i += 2
+            continue
+        i += 1
     for c in state['containers']:
-        print(fmt.replace('{{.Image}}', c['image']).replace('{{.ID}}', c['id']).replace('{{.Status}}', c['status']))
+        c_name = c.get('name', '')
+        c_status = c['status']
+        skip = False
+        for flt in filters:
+            if flt == 'status=exited' and not c_status.startswith('Exited'):
+                skip = True
+            elif flt.startswith('name=^/'):
+                prefix = flt[len('name=^/'):]
+                if not c_name.startswith(prefix):
+                    skip = True
+        if skip:
+            continue
+        print(
+            fmt.replace('{{.Names}}', c_name)
+               .replace('{{.Image}}', c['image'])
+               .replace('{{.ID}}', c['id'])
+               .replace('{{.Status}}', c_status)
+        )
     save()
     sys.exit(0)
 
@@ -79,8 +106,31 @@ if args[0] == 'container' and args[1] == 'inspect':
         print(m.get('release_sha', ''))
     elif fmt == '{{.Image}}':
         print(m['image_id'])
+    elif '{{.State.FinishedAt}}' in fmt:
+        out = (
+            fmt.replace('\\\\t', '\\t')
+               .replace('{{.Name}}', '/' + m.get('name', ''))
+               .replace('{{.State.Status}}', m.get('state_status', 'exited' if m['status'].startswith('Exited') else 'running'))
+               .replace('{{.State.Running}}', 'true' if m.get('running', not m['status'].startswith('Exited')) else 'false')
+               .replace('{{.State.FinishedAt}}', m.get('finished_at', '0001-01-01T00:00:00Z'))
+        )
+        print(out)
     else:
         fail(f'unexpected container inspect format: {fmt}')
+    save()
+    sys.exit(0)
+
+if args[0] == 'container' and args[1] == 'rm':
+    if '-f' in args or '--force' in args:
+        fail(f'forbidden force container removal: {args}')
+    target = args[-1]
+    m = next((c for c in state['containers'] if c['id'] == target or c.get('name') == target), None)
+    if not m:
+        fail(f'no container {target}')
+    if not m.get('name', '').startswith('ca-native-scale-'):
+        fail(f'forbidden non-scale container removal: {m}')
+    state['containers'] = [c for c in state['containers'] if c['id'] != m['id']]
+    state.setdefault('removed_containers', []).append(m.get('name', m['id']))
     save()
     sys.exit(0)
 
@@ -1299,6 +1349,416 @@ describe('retain-engine-images.sh prunes stale club-arena-prestage:* tags safely
       });
       expect(res2.status, `stdout=${res2.stdout}\nstderr=${res2.stderr}`).toBe(0);
       expect(statSync(confPath).mtimeMs).toBe(mtimeBefore);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('retires systemd /dev/null mask symlinks while refusing foreign symlinks and warns when unit/journald dirs are read-only (Bugs 1B & 1C)', () => {
+    const scriptSrc = readFileSync(SCRIPT_PATH, 'utf8');
+    const base = process.env.TMPDIR || tmpdir();
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, 'retain-masks-and-ro-'));
+    try {
+      const controlDir = join(dir, 'control');
+      const leaseRoot = join(dir, 'leases');
+      const binDir = join(dir, 'bin');
+      const stagingRoot = join(dir, 'staging');
+      const contextsRoot = join(dir, 'contexts');
+      const intakeRoot = join(dir, 'intake');
+      const releaseReqRoot = join(dir, 'release-req');
+      const resultsRoot = join(dir, 'release-results');
+      const unitDir = join(dir, 'systemd-units');
+      const roUnitDir = join(dir, 'ro-systemd-units');
+      const roJournaldDir = join(dir, 'ro-journald');
+      const foreignTarget = join(dir, 'foreign-secret.txt');
+      for (const d of [
+        controlDir,
+        leaseRoot,
+        binDir,
+        stagingRoot,
+        contextsRoot,
+        intakeRoot,
+        releaseReqRoot,
+        resultsRoot,
+        unitDir,
+        roUnitDir,
+        roJournaldDir,
+      ]) {
+        mkdirSync(d, { recursive: true });
+      }
+      writeFileSync(foreignTarget, 'do-not-delete\n');
+
+      const desiredSha = sha40('aaaa0001');
+      const runningSha = sha40('bbbb0002');
+      writeFileSync(join(controlDir, 'retain-engine-images.sh'), scriptSrc);
+      chmodSync(join(controlDir, 'retain-engine-images.sh'), 0o755);
+      writeFileSync(
+        join(controlDir, 'engine-release-seal.py'),
+        `#!/usr/bin/env bash\n[ "$1" = get ] && [ "$2" = desired-sha ] && echo "${desiredSha}"\n`
+      );
+      chmodSync(join(controlDir, 'engine-release-seal.py'), 0o755);
+
+      writeFileSync(
+        join(binDir, 'id'),
+        `#!/usr/bin/env bash\nif [ "\${1:-}" = -u ]; then echo 0; else /usr/bin/id "$@"; fi\n`
+      );
+      chmodSync(join(binDir, 'id'), 0o755);
+      writeFileSync(join(binDir, 'flock'), '#!/usr/bin/env bash\nexit 0\n');
+      chmodSync(join(binDir, 'flock'), 0o755);
+      writeFileSync(
+        join(binDir, 'timeout'),
+        '#!/usr/bin/env bash\nwhile [[ "${1:-}" == --* ]]; do shift; done\nshift\nexec "$@"\n'
+      );
+      chmodSync(join(binDir, 'timeout'), 0o755);
+      writeFileSync(join(binDir, 'docker'), FAKE_DOCKER_PY);
+      chmodSync(join(binDir, 'docker'), 0o755);
+      writeFileSync(
+        join(binDir, 'systemctl'),
+        `#!/usr/bin/env bash\nif [ "\${1:-}" = list-units ]; then\n  printf '%s\\n' 'club-arena-engine-release-v1@50004-1.service loaded active running Release 50004-1'\n  exit 0\nfi\nexit 0\n`
+      );
+      chmodSync(join(binDir, 'systemctl'), 0o755);
+
+      // Terminal mask symlinks (-> /dev/null) -> MUST be retired (Bug 1B)
+      const maskRelease = join(unitDir, 'club-arena-engine-release-v1@50001-1.service');
+      const maskIntakeSvc = join(unitDir, 'club-arena-engine-intake-v1@50001-1.service');
+      const maskIntakePath = join(unitDir, 'club-arena-engine-intake-v1@50001-1.path');
+      symlinkSync('/dev/null', maskRelease);
+      symlinkSync('/dev/null', maskIntakeSvc);
+      symlinkSync('/dev/null', maskIntakePath);
+      writeFileSync(
+        join(resultsRoot, '50001-1.json'),
+        JSON.stringify({ schema: 1, runId: '50001-1', result: 'sealed' })
+      );
+
+      // Regular stale unit file -> MUST also still be retired
+      const regularRelease = join(unitDir, 'club-arena-engine-release-v1@50002-1.service');
+      writeFileSync(regularRelease, '[Unit]\nDescription=regular\n');
+      writeFileSync(
+        join(resultsRoot, '50002-1.json'),
+        JSON.stringify({ schema: 1, runId: '50002-1', result: 'failed' })
+      );
+
+      // Foreign symlinks (NOT exact "/dev/null") -> MUST be REFUSED and left intact
+      const foreignLink = join(unitDir, 'club-arena-engine-release-v1@50003-1.service');
+      const relativeNullLink = join(unitDir, 'club-arena-engine-intake-v1@50003-1.service');
+      symlinkSync(foreignTarget, foreignLink);
+      symlinkSync('../../dev/null', relativeNullLink);
+      writeFileSync(
+        join(resultsRoot, '50003-1.json'),
+        JSON.stringify({ schema: 1, runId: '50003-1', result: 'sealed' })
+      );
+
+      // Active mask symlink -> MUST be preserved
+      const activeMask = join(unitDir, 'club-arena-engine-release-v1@50004-1.service');
+      symlinkSync('/dev/null', activeMask);
+      writeFileSync(
+        join(resultsRoot, '50004-1.json'),
+        JSON.stringify({ schema: 1, runId: '50004-1', result: 'sealed' })
+      );
+
+      const stateFile = join(dir, 'docker-state.json');
+      writeFileSync(
+        stateFile,
+        JSON.stringify({
+          containers: [
+            {
+              name: 'club-arena-engine',
+              id: '1'.repeat(64),
+              image: `club-arena-engine:${runningSha}`,
+              image_id: imgId('bbbb0002'),
+              status: 'Up 2 hours (healthy)',
+              release_sha: runningSha,
+            },
+          ],
+          tags: [
+            {
+              ref: `club-arena-engine:${desiredSha}`,
+              id: imgId('aaaa0001'),
+              created: isoHoursAgo(48),
+            },
+            {
+              ref: `club-arena-engine:${runningSha}`,
+              id: imgId('bbbb0002'),
+              created: isoHoursAgo(24),
+            },
+          ],
+          dangling: [],
+          calls: [],
+          removed: [],
+        })
+      );
+
+      const resMasks = spawnSync(BASH4, [join(controlDir, 'retain-engine-images.sh')], {
+        encoding: 'utf8',
+        env: {
+          PATH: `${binDir}:${process.env.PATH}`,
+          FAKE_DOCKER_STATE: stateFile,
+          ENGINE_RELEASE_IMAGE_LEASE_ROOT: leaseRoot,
+          ENGINE_BUILD_LOCK_FILE: join(dir, 'build.lock'),
+          CONTROL_STAGING_ROOT: stagingRoot,
+          BUILD_CONTEXTS_ROOT: contextsRoot,
+          INTAKE_REQUESTS_ROOT: intakeRoot,
+          ENGINE_RELEASE_REQUEST_ROOT: releaseReqRoot,
+          ENGINE_RELEASE_RESULT_DIR: resultsRoot,
+          ENGINE_SYSTEMD_UNIT_DIR: unitDir,
+        },
+      });
+      expect(resMasks.status, `stdout=${resMasks.stdout}\nstderr=${resMasks.stderr}`).toBe(0);
+      expect(resMasks.stdout).toContain('retired 4 stale per-run unit file(s) (daemon_reload=1)');
+      // All 3 /dev/null mask symlinks + 1 regular file retired
+      expect(() => lstatSync(maskRelease)).toThrow();
+      expect(() => lstatSync(maskIntakeSvc)).toThrow();
+      expect(() => lstatSync(maskIntakePath)).toThrow();
+      expect(() => lstatSync(regularRelease)).toThrow();
+      // Foreign/relative symlinks and active mask MUST stay untouched
+      expect(lstatSync(foreignLink).isSymbolicLink()).toBe(true);
+      expect(lstatSync(relativeNullLink).isSymbolicLink()).toBe(true);
+      expect(existsSync(foreignTarget)).toBe(true);
+      expect(lstatSync(activeMask).isSymbolicLink()).toBe(true);
+
+      // Bug 1C: read-only SYSTEMD_UNIT_DIR and JOURNALD_CONF_DIR emit explicit non-fatal WARN
+      chmodSync(roUnitDir, 0o555);
+      chmodSync(roJournaldDir, 0o555);
+      try {
+        const resRo = spawnSync(BASH4, [join(controlDir, 'retain-engine-images.sh')], {
+          encoding: 'utf8',
+          env: {
+            PATH: `${binDir}:${process.env.PATH}`,
+            FAKE_DOCKER_STATE: stateFile,
+            ENGINE_RELEASE_IMAGE_LEASE_ROOT: leaseRoot,
+            ENGINE_BUILD_LOCK_FILE: join(dir, 'build.lock'),
+            CONTROL_STAGING_ROOT: stagingRoot,
+            BUILD_CONTEXTS_ROOT: contextsRoot,
+            INTAKE_REQUESTS_ROOT: intakeRoot,
+            ENGINE_RELEASE_REQUEST_ROOT: releaseReqRoot,
+            ENGINE_RELEASE_RESULT_DIR: resultsRoot,
+            ENGINE_SYSTEMD_UNIT_DIR: roUnitDir,
+            ENGINE_JOURNALD_CONF_DIR: roJournaldDir,
+          },
+        });
+        expect(resRo.status, `stdout=${resRo.stdout}\nstderr=${resRo.stderr}`).toBe(0);
+        expect(resRo.stderr).toContain(
+          `[retain-engine-images] WARN: skipping systemd unit hygiene: ${roUnitDir} is not writable`
+        );
+        expect(resRo.stderr).toContain(
+          `[retain-engine-images] WARN: skipping journald retention drop-in: ${roJournaldDir} is not writable`
+        );
+      } finally {
+        chmodSync(roUnitDir, 0o755);
+        chmodSync(roJournaldDir, 0o755);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('retires ancient (>7d exited) ca-native-scale-* containers before engine retention to unpin ancient scale images while protecting running, fresh, engine, and non-scale containers (Bug 1D)', () => {
+    const scriptSrc = readFileSync(SCRIPT_PATH, 'utf8');
+    const base = process.env.TMPDIR || tmpdir();
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, 'retain-scale-containers-'));
+    try {
+      const controlDir = join(dir, 'control');
+      const leaseRoot = join(dir, 'leases');
+      const binDir = join(dir, 'bin');
+      for (const d of [controlDir, leaseRoot, binDir]) {
+        mkdirSync(d, { recursive: true });
+      }
+
+      const desiredSha = sha40('aaaa0001');
+      const runningSha = sha40('bbbb0002');
+      const rollbacks = [1, 2, 3, 4, 5].map((i) => sha40(`1111000${i}`));
+      const ancientScaleSha1 = sha40('586e75fe');
+      const ancientScaleSha2 = sha40('4d3d19a7');
+      const freshScaleSha = sha40('61610001');
+      const runningScaleSha = sha40('62620002');
+      const otherExitedSha = sha40('63630003');
+
+      writeFileSync(join(controlDir, 'retain-engine-images.sh'), scriptSrc);
+      chmodSync(join(controlDir, 'retain-engine-images.sh'), 0o755);
+      writeFileSync(
+        join(controlDir, 'engine-release-seal.py'),
+        `#!/usr/bin/env bash\n[ "$1" = get ] && [ "$2" = desired-sha ] && echo "${desiredSha}"\n`
+      );
+      chmodSync(join(controlDir, 'engine-release-seal.py'), 0o755);
+
+      writeFileSync(
+        join(binDir, 'id'),
+        `#!/usr/bin/env bash\nif [ "\${1:-}" = -u ]; then echo 0; else /usr/bin/id "$@"; fi\n`
+      );
+      chmodSync(join(binDir, 'id'), 0o755);
+      writeFileSync(join(binDir, 'flock'), '#!/usr/bin/env bash\nexit 0\n');
+      chmodSync(join(binDir, 'flock'), 0o755);
+      writeFileSync(
+        join(binDir, 'timeout'),
+        '#!/usr/bin/env bash\nwhile [[ "${1:-}" == --* ]]; do shift; done\nshift\nexec "$@"\n'
+      );
+      chmodSync(join(binDir, 'timeout'), 0o755);
+      writeFileSync(join(binDir, 'docker'), FAKE_DOCKER_PY);
+      chmodSync(join(binDir, 'docker'), 0o755);
+
+      const stateFile = join(dir, 'docker-state.json');
+      writeFileSync(
+        stateFile,
+        JSON.stringify({
+          containers: [
+            {
+              name: 'club-arena-engine',
+              id: '1'.repeat(64),
+              image: `club-arena-engine:${runningSha}`,
+              image_id: imgId('bbbb0002'),
+              status: 'Up 3 hours (healthy)',
+              state_status: 'running',
+              running: true,
+              release_sha: runningSha,
+            },
+            {
+              name: 'ca-native-scale-586e75fe000000000000000000000001',
+              id: '2'.repeat(64),
+              image: `club-arena-engine:${ancientScaleSha1}`,
+              image_id: imgId('586e75fe'),
+              status: 'Exited (0) 20 days ago',
+              state_status: 'exited',
+              running: false,
+              finished_at: isoHoursAgo(20 * 24),
+            },
+            {
+              name: 'ca-native-scale-4d3d19a7000000000000000000000002-2',
+              id: '3'.repeat(64),
+              image: `club-arena-engine:${ancientScaleSha2}`,
+              image_id: imgId('4d3d19a7'),
+              status: 'Exited (137) 12 days ago',
+              state_status: 'exited',
+              running: false,
+              finished_at: isoHoursAgo(12 * 24),
+            },
+            {
+              name: 'ca-native-scale-fresh000000000000000000000000003',
+              id: '4'.repeat(64),
+              image: `club-arena-engine:${freshScaleSha}`,
+              image_id: imgId('61610001'),
+              status: 'Exited (0) 2 days ago',
+              state_status: 'exited',
+              running: false,
+              finished_at: isoHoursAgo(48),
+            },
+            {
+              name: 'ca-native-scale-running0000000000000000000000004',
+              id: '5'.repeat(64),
+              image: `club-arena-engine:${runningScaleSha}`,
+              image_id: imgId('62620002'),
+              status: 'Up 20 minutes',
+              state_status: 'running',
+              running: true,
+              finished_at: '0001-01-01T00:00:00Z',
+            },
+            {
+              name: 'club-arena-engine-previous',
+              id: '6'.repeat(64),
+              image: `club-arena-engine:${otherExitedSha}`,
+              image_id: imgId('63630003'),
+              status: 'Exited (0) 30 days ago',
+              state_status: 'exited',
+              running: false,
+              finished_at: isoHoursAgo(30 * 24),
+            },
+          ],
+          tags: [
+            {
+              ref: `club-arena-engine:${desiredSha}`,
+              id: imgId('aaaa0001'),
+              created: isoHoursAgo(48),
+            },
+            {
+              ref: `club-arena-engine:${runningSha}`,
+              id: imgId('bbbb0002'),
+              created: isoHoursAgo(24),
+            },
+            ...rollbacks.map((r, i) => ({
+              ref: `club-arena-engine:${r}`,
+              id: imgId(`1111000${i + 1}`),
+              created: isoHoursAgo(72 + i),
+            })),
+            {
+              ref: `club-arena-engine:${ancientScaleSha1}`,
+              id: imgId('586e75fe'),
+              created: isoHoursAgo(20 * 24),
+            },
+            {
+              ref: `club-arena-engine:${ancientScaleSha2}`,
+              id: imgId('4d3d19a7'),
+              created: isoHoursAgo(12 * 24),
+            },
+            {
+              ref: `club-arena-engine:${freshScaleSha}`,
+              id: imgId('61610001'),
+              created: isoHoursAgo(48),
+            },
+            {
+              ref: `club-arena-engine:${runningScaleSha}`,
+              id: imgId('62620002'),
+              created: isoHoursAgo(1),
+            },
+            {
+              ref: `club-arena-engine:${otherExitedSha}`,
+              id: imgId('63630003'),
+              created: isoHoursAgo(30 * 24),
+            },
+          ],
+          dangling: [],
+          calls: [],
+          removed: [],
+          removed_containers: [],
+        })
+      );
+
+      const res = spawnSync(BASH4, [join(controlDir, 'retain-engine-images.sh')], {
+        encoding: 'utf8',
+        env: {
+          PATH: `${binDir}:${process.env.PATH}`,
+          FAKE_DOCKER_STATE: stateFile,
+          ENGINE_RELEASE_IMAGE_LEASE_ROOT: leaseRoot,
+          ENGINE_BUILD_LOCK_FILE: join(dir, 'build.lock'),
+          CONTROL_STAGING_ROOT: join(dir, 'staging'),
+          BUILD_CONTEXTS_ROOT: join(dir, 'contexts'),
+          INTAKE_REQUESTS_ROOT: join(dir, 'intake'),
+          ENGINE_RELEASE_REQUEST_ROOT: join(dir, 'release-req'),
+        },
+      });
+      expect(res.status, `stdout=${res.stdout}\nstderr=${res.stderr}`).toBe(0);
+      expect(res.stdout).toContain(
+        '[retain-engine-images] scale container hygiene: removed 2 ancient (>604800s exited) ca-native-scale-* container(s)'
+      );
+
+      const finalState = JSON.parse(readFileSync(stateFile, 'utf8'));
+      // Only the two >7d exited ca-native-scale-* containers were removed
+      expect(new Set(finalState.removed_containers)).toEqual(
+        new Set([
+          'ca-native-scale-586e75fe000000000000000000000001',
+          'ca-native-scale-4d3d19a7000000000000000000000002-2',
+        ])
+      );
+      // Their previously pinned ancient scale-fixture images were unpinned & removed cleanly!
+      expect(new Set(finalState.removed)).toEqual(
+        new Set([`club-arena-engine:${ancientScaleSha1}`, `club-arena-engine:${ancientScaleSha2}`])
+      );
+      // Running, fresh (<7d) exited scale, live engine, and club-arena-engine-previous containers & images stayed intact!
+      const remainingContainers = new Set(
+        (finalState.containers as Array<{ name: string }>).map((c) => c.name)
+      );
+      expect(remainingContainers).toEqual(
+        new Set([
+          'club-arena-engine',
+          'ca-native-scale-fresh000000000000000000000000003',
+          'ca-native-scale-running0000000000000000000000004',
+          'club-arena-engine-previous',
+        ])
+      );
+      const remainingRefs = new Set((finalState.tags as Array<{ ref: string }>).map((t) => t.ref));
+      expect(remainingRefs.has(`club-arena-engine:${freshScaleSha}`)).toBe(true);
+      expect(remainingRefs.has(`club-arena-engine:${runningScaleSha}`)).toBe(true);
+      expect(remainingRefs.has(`club-arena-engine:${otherExitedSha}`)).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

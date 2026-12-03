@@ -2320,13 +2320,19 @@ describe('every host mutation path obeys the durable release authority', () => {
     }
   });
 
-  it('skips container-referenced engine images without force-removing images or deleting containers', () => {
+  it('skips container-referenced engine images without force-removing images or deleting non-scale containers', () => {
     expect(retention).toContain(
       "docker ps -a --no-trunc --format '{{.Image}}\\t{{.ID}}\\t{{.Status}}'"
     );
     expect(retention).toContain("docker container inspect -f '{{.Image}}'");
     expect(retention).not.toMatch(/docker\s+image\s+rm\s+[^\n]*(-f|--force)\b/);
-    expect(retention).not.toMatch(/docker\s+(container\s+)?rm\b/);
+    expect(retention).not.toMatch(/docker\s+(?:container\s+)?rm\s+[^\n]*(-f|--force)\b/);
+    // Only ancient (>7d, status=exited) ca-native-scale-* qualification containers may be retired.
+    const containerRmCalls = retention.match(/docker\s+(?:container\s+)?rm\b[^\n]*/g) ?? [];
+    expect(containerRmCalls).toHaveLength(1);
+    expect(containerRmCalls[0]).toContain('docker container rm "$s_cid"');
+    expect(retention).toContain("--filter status=exited --filter 'name=^/ca-native-scale-'");
+    expect(retention).toContain('if status != "exited" or running.lower() != "false":');
 
     const result = spawnSync(
       'python3',

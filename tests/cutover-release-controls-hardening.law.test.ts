@@ -2103,12 +2103,15 @@ describe('Wave H release-control hygiene & spectator hardening', () => {
     }
   });
 
-  it('wires global-setup.ts and auto-deploy-hetzner.yml spectator job to emit structured NOT OBSERVED records on boot/setup failures', () => {
+  it('wires global-setup.ts and auto-deploy-hetzner.yml spectator job to emit structured NOT OBSERVED records on boot/setup failures without masking post-setup spec failures (F12 & F13)', () => {
     const globalSetup = read('tests/e2e/global-setup.ts');
-    expect(globalSetup).toContain('cutover-spectator-not-observed.json');
-    expect(globalSetup).toContain('spectator_boot_http_402');
-    expect(globalSetup).toContain('spectator_setup_failed');
+    expect(globalSetup).toContain('SPECTATOR_NOT_OBSERVED_FILE');
+    expect(globalSetup).toContain('SPECTATOR_SETUP_COMPLETE_FILE');
+    expect(globalSetup).toContain('classifySpectatorSetupFailure(snapshot, errMessage)');
+    expect(globalSetup).toContain('setupNotObservedRecord(');
+    expect(globalSetup).toContain('writeSpectatorSetupCompleteMarker()');
     expect(globalSetup).toContain('CUTOVER_SPECTATOR_TARGET');
+    expect(globalSetup).toContain('[HTTP ${error.status}]');
 
     const doc = parse(DEPLOY_WF) as {
       jobs: {
@@ -2116,8 +2119,178 @@ describe('Wave H release-control hygiene & spectator hardening', () => {
       };
     };
     const observe = doc.jobs['cutover-spectator'].steps.find((s) => s.id === 'observe');
+    expect(observe?.run).toContain('rm -f cutover-spectator-setup-complete.json');
+    expect(observe?.run).toContain('[ ! -f cutover-spectator-setup-complete.json ]');
     expect(observe?.run).toContain('correlate-cutover-spectator.mjs --record-setup-failure');
     expect(observe?.run).toContain('cutover-spectator-not-observed.json');
+  });
+
+  it('F12: --record-setup-failure refuses to mask post-setup spectator continuity failures as NOT OBSERVED (setup)', () => {
+    const runId = '46915578099-1';
+    const receipt = {
+      runId,
+      result: 'sealed',
+      sha: 'a'.repeat(40),
+      instanceId: '1-abcd1234',
+      completionRuntime: { instanceId: '1-abcd1234' },
+      startedAt: '2026-12-03T10:00:15Z',
+    };
+
+    mkdirSync(TMP_BASE, { recursive: true });
+    const dir = mkdtempSync(join(TMP_BASE, 'spectator-f12-'));
+    try {
+      const cli = join(ROOT, 'scripts/ci/correlate-cutover-spectator.mjs');
+      const baseEnv = {
+        ...process.env,
+        GITHUB_RUN_ID: '46915578099',
+        GITHUB_RUN_ATTEMPT: '1',
+        CUTOVER_SPECTATOR_TARGET: receipt.sha,
+        EXPECTED_ENGINE_SHA: 'b'.repeat(40),
+      };
+
+      // Case 1: setup-completed marker exists -> MUST NOT write not-observed file, correlator MUST fail (exit != 3)
+      const case1 = mkdtempSync(join(dir, 'marker-'));
+      writeFileSync(
+        join(case1, 'cutover-spectator-setup-complete.json'),
+        JSON.stringify({ runId, target: receipt.sha, completedAt: Date.now() })
+      );
+      const log1 = join(case1, 'observe.log');
+      writeFileSync(
+        log1,
+        '[global-setup] authenticated session saved — auth-gated specs will run.\n1 failed: Error: expect(restored).toBeTruthy()\n'
+      );
+      const rec1 = spawnSync('node', [cli, '--record-setup-failure', log1], {
+        cwd: case1,
+        encoding: 'utf8',
+        env: baseEnv,
+      });
+      expect(rec1.status, rec1.stderr).toBe(0);
+      expect(existsSync(join(case1, 'cutover-spectator-not-observed.json'))).toBe(false);
+      expect(rec1.stderr).toContain('refusing to mask post-setup spec failure');
+
+      // Case 2: marker absent, but log proves globalSetup completed -> MUST NOT write not-observed file
+      const case2 = mkdtempSync(join(dir, 'log-completed-'));
+      const log2 = join(case2, 'observe.log');
+      writeFileSync(
+        log2,
+        '[global-setup] authenticated session saved — auth-gated specs will run.\nError: websocket disconnected mid-cutover\n'
+      );
+      const rec2 = spawnSync('node', [cli, '--record-setup-failure', log2], {
+        cwd: case2,
+        encoding: 'utf8',
+        env: baseEnv,
+      });
+      expect(rec2.status, rec2.stderr).toBe(0);
+      expect(existsSync(join(case2, 'cutover-spectator-not-observed.json'))).toBe(false);
+
+      // Case 3: marker absent AND log has spec failure with zero globalSetup failure evidence -> MUST NOT write not-observed file
+      const case3 = mkdtempSync(join(dir, 'spec-only-'));
+      const log3 = join(case3, 'observe.log');
+      writeFileSync(
+        log3,
+        'Running 1 test using 1 worker\n  1) production-live-table-realtime.spec.ts:2400 › an authenticated spectator spans\n  Error: expect(received).toBeGreaterThan(0)\n'
+      );
+      const rec3 = spawnSync('node', [cli, '--record-setup-failure', log3], {
+        cwd: case3,
+        encoding: 'utf8',
+        env: baseEnv,
+      });
+      expect(rec3.status, rec3.stderr).toBe(0);
+      expect(existsSync(join(case3, 'cutover-spectator-not-observed.json'))).toBe(false);
+
+      // Downstream correlator with no witness & no not-observed MUST fail loudly (exit 1, NOT exit 3)
+      const corrFail = spawnSync('node', [cli], {
+        cwd: case1,
+        encoding: 'utf8',
+        env: {
+          ...baseEnv,
+          SEALED_RECEIPT: JSON.stringify(receipt),
+          SPECTATOR: '',
+          SPECTATOR_NOT_OBSERVED: '',
+        },
+      });
+      expect(corrFail.status).toBe(1);
+      expect(corrFail.status).not.toBe(3);
+
+      // Case 4 (F13): direct Supabase 503 during createDirectSession (no snapshot, no marker) -> writes honest HTTP 503 not-observed-setup
+      const case4 = mkdtempSync(join(dir, 'supabase-503-'));
+      const log4 = join(case4, 'observe.log');
+      writeFileSync(
+        log4,
+        'Error: direct Supabase login failed [HTTP 503] (503 Service Unavailable)\n    at createDirectSession (tests/e2e/global-setup.ts:80:11)\n'
+      );
+      const rec4 = spawnSync('node', [cli, '--record-setup-failure', log4], {
+        cwd: case4,
+        encoding: 'utf8',
+        env: baseEnv,
+      });
+      expect(rec4.status, rec4.stderr).toBe(0);
+      const written4 = JSON.parse(
+        readFileSync(join(case4, 'cutover-spectator-not-observed.json'), 'utf8')
+      );
+      expect(written4).toMatchObject({
+        runId,
+        outcome: 'not-observed-setup',
+        reason: 'spectator_boot_http_503',
+        httpStatus: 503,
+        setupStage: null,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('F13: classifySpectatorSetupFailure extracts Supabase 502/503/504 httpStatus when snapshot is undefined', () => {
+    expect(
+      spectatorCorrelator.classifySpectatorSetupFailure(
+        undefined,
+        'direct Supabase login failed [HTTP 502] (Bad Gateway)'
+      )
+    ).toEqual({ reason: 'spectator_boot_http_502', httpStatus: 502, stage: null });
+    expect(
+      spectatorCorrelator.classifySpectatorSetupFailure(
+        undefined,
+        'direct Supabase login failed (503 Service Unavailable)'
+      )
+    ).toEqual({ reason: 'spectator_boot_http_503', httpStatus: 503, stage: null });
+    expect(
+      spectatorCorrelator.classifySpectatorSetupFailure(
+        undefined,
+        'direct Supabase login failed (504 Gateway Time-out)'
+      )
+    ).toEqual({ reason: 'spectator_boot_http_504', httpStatus: 504, stage: null });
+  });
+
+  it('stage-engine-release.yml preserves TARGET_SHA server/** parity with backup-engine.yml while LATEST_REQUIRED excludes standby/sim/qualification', () => {
+    const stageSrc = read('.github/workflows/stage-engine-release.yml');
+    const stageDoc = parse(stageSrc) as {
+      jobs: { detect: { steps: Array<{ id?: string; run?: string }> } };
+    };
+    const changeStep = stageDoc.jobs.detect.steps.find((s) => s.id === 'change');
+    expect(changeStep?.run).toBeTruthy();
+    // Per tests/the-backup-day-ends-with-only-a-four-am-release.law.test.ts,
+    // TARGET_SHA must stay `server/**` so it matches backup-engine.yml's
+    // `commits?sha=main&path=server&per_page=1`, while LATEST_REQUIRED excludes
+    // standby/sim/qualification so non-engine edits never trigger an owed release.
+    expect(changeStep!.run).toContain(
+      `TARGET_SHA=$(git log "$AFTER_SHA" -1 --format=%H -- 'server/**')`
+    );
+    expect(changeStep!.run).toContain(`':(exclude)server/standby/**'`);
+  });
+
+  it('Bug 1A: install-engine-supervisor.sh installs mutable hygiene-write-paths.conf drop-in and creates /etc/systemd/journald.conf.d without mutating the frozen v1 unit', () => {
+    const installer = read('server/scripts/install-engine-supervisor.sh');
+    expect(installer).toContain('install -d -m 0755 /etc/systemd/journald.conf.d');
+    expect(installer).toContain(
+      'RELEASE_UNIT_V1_HYGIENE_DROPIN="$RELEASE_UNIT_V1_DROPIN_DIR/hygiene-write-paths.conf"'
+    );
+    expect(installer).toContain('ReadWritePaths=/etc/systemd/system -/etc/systemd/journald.conf.d');
+    const frozenRes = spawnSync(
+      'python3',
+      ['-B', join(ROOT, 'tests/operations/frozen-host-protocol-boundaries.test.py')],
+      { encoding: 'utf8' }
+    );
+    expect(frozenRes.status, frozenRes.stdout + frozenRes.stderr).toBe(0);
   });
 
   it('surfaces audit receipt backup checksum fail-open in job summary and enforces <= 14,000 char ceiling on every auto-deploy-hetzner.yml run step', () => {

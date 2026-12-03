@@ -9,6 +9,7 @@ import {
 } from './cutover-spectator-admission.mjs';
 
 export const SPECTATOR_NOT_OBSERVED_SETUP = 'not-observed-setup';
+export const SPECTATOR_SETUP_COMPLETE_FILE = 'cutover-spectator-setup-complete.json';
 const RUN_ID_RE = /^[1-9]\d*-[1-9]\d*$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
 
@@ -44,7 +45,12 @@ export function classifySpectatorSetupFailure(observation, errorMessage = '') {
   }
 
   if (detectedStatus === null && typeof errorMessage === 'string' && errorMessage.length > 0) {
-    const match = errorMessage.match(/\bHTTP\s*(402|5\d\d)\b/i);
+    const match =
+      errorMessage.match(/\bHTTP\s*(402|5\d\d)\b/i) ||
+      errorMessage.match(/\bstatus(?:\s+code)?\s*[:=]?\s*(402|5\d\d)\b/i) ||
+      errorMessage.match(
+        /\b(502|503|504)\s+(?:Bad\s+Gateway|Service\s+Unavailable|Gateway\s+Time-?out)\b/i
+      );
     if (match) detectedStatus = Number(match[1]);
   }
 
@@ -186,10 +192,46 @@ export function spectatorOutcome({ receipt, witness, notObserved, runId }) {
   return { outcome: 'not-observed', record: unverified };
 }
 
+/** True when Playwright log confirms globalSetup finished before the spec started. */
+export function hasGlobalSetupCompleted(logText) {
+  if (typeof logText !== 'string' || logText.length === 0) return false;
+  return /\[global-setup\]\s+(?:authenticated session saved|app did not require sign-in)/i.test(
+    logText
+  );
+}
+
+/**
+ * True only when the log or observation carries affirmative evidence that
+ * globalSetup failed before the spectator spec began.
+ */
+export function hasGlobalSetupFailureEvidence(observation, logText) {
+  if (observation && typeof observation === 'object') return true;
+  if (typeof logText !== 'string' || logText.length === 0) return false;
+  return /\[global-setup-observation\]|\[global-setup\]|global-setup\.ts|direct Supabase login failed|browserType\.launch/i.test(
+    logText
+  );
+}
+
+/**
+ * Guard for `--record-setup-failure` (F12): only record `not-observed-setup`
+ * when globalSetup actually failed before the spec started. Never mask a
+ * post-setup spectator continuity failure as `NOT OBSERVED (setup)`.
+ */
+export function canRecordSetupFailure({
+  setupCompleteExists = false,
+  observation = null,
+  logText = '',
+} = {}) {
+  if (setupCompleteExists) return false;
+  if (hasGlobalSetupCompleted(logText)) return false;
+  return hasGlobalSetupFailureEvidence(observation, logText);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === '--record-setup-failure') {
     const logPath = process.argv[3] || '';
     const outPath = process.argv[4] || SPECTATOR_NOT_OBSERVED_FILE;
+    const setupCompletePath = process.argv[5] || SPECTATOR_SETUP_COMPLETE_FILE;
     if (!existsSync('cutover-spectator.json') && !existsSync(outPath)) {
       let logText = '';
       if (logPath && existsSync(logPath)) {
@@ -200,18 +242,25 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         }
       }
       const observation = extractGlobalSetupObservation(logText);
-      const classified = classifySpectatorSetupFailure(observation, logText);
-      const record = setupNotObservedRecord({
-        runId: `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`,
-        target: process.env.CUTOVER_SPECTATOR_TARGET || null,
-        reason: classified.reason,
-        httpStatus: classified.httpStatus,
-        stage: classified.stage,
-        servingSha: process.env.EXPECTED_ENGINE_SHA || null,
-        at: Date.now(),
-      });
-      writeFileSync(outPath, JSON.stringify(record));
-      console.log(JSON.stringify(record));
+      const setupCompleteExists = existsSync(setupCompletePath);
+      if (!canRecordSetupFailure({ setupCompleteExists, observation, logText })) {
+        console.error(
+          '[correlate-cutover-spectator] refusing to mask post-setup spec failure as not-observed-setup'
+        );
+      } else {
+        const classified = classifySpectatorSetupFailure(observation, logText);
+        const record = setupNotObservedRecord({
+          runId: `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`,
+          target: process.env.CUTOVER_SPECTATOR_TARGET || null,
+          reason: classified.reason,
+          httpStatus: classified.httpStatus,
+          stage: classified.stage,
+          servingSha: process.env.EXPECTED_ENGINE_SHA || null,
+          at: Date.now(),
+        });
+        writeFileSync(outPath, JSON.stringify(record));
+        console.log(JSON.stringify(record));
+      }
     }
   } else {
     const result = spectatorOutcome({
