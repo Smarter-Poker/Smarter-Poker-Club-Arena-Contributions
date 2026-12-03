@@ -7,6 +7,11 @@
     <!-- Root-relative so Vite rewrites it for whichever base this bundle is
        built with (web sub-path or native root), like the manifest above. -->
     <link rel="apple-touch-icon" sizes="180x180" href="/smarter-crest-180.png" />
+    <!-- Preload the immutable November 29 leather & chrome global header atlases
+       so first paint renders with zero flash on both web and native builds. -->
+    <link rel="preload" as="image" href="/images/global-header/quilted-leather.810f7aa62d.avif" type="image/avif" fetchpriority="high" />
+    <link rel="preload" as="image" href="/images/global-header/left-controls-atlas.47901110d3.avif" type="image/avif" fetchpriority="high" />
+    <link rel="preload" as="image" href="/images/global-header/right-icons-atlas.a496f231f1.avif" type="image/avif" fetchpriority="high" />
     <!-- PINCH-ZOOM RESTORED 2026-08-23 (Dan approved). This carried
        `maximum-scale=1.0, user-scalable=no`, which disabled pinch-zoom for
        everyone — a WCAG 1.4.4 failure, and on iOS it is what was masking the

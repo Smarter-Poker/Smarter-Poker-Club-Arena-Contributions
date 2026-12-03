@@ -11,16 +11,15 @@
  *      which on iOS 26+ activates the system Liquid Glass progressive top blur
  *      (~38-40pt below the status bar) right across the global header artwork.
  *      Fixed to opaque "black".
- *   2. GlobalHeader.module.css `.frameFinish` applied
- *      `-webkit-backdrop-filter: brightness(0.45); backdrop-filter: brightness(0.45);`
- *      with `clip-path: polygon(evenodd, ...)`. On iOS Safari WebKit,
- *      backdrop-filter + evenodd clip-path can leak dimming across the interior
- *      and trips Safari 26's top-edge blur compositor. Because both header PNGs
- *      are 100% opaque (alpha 255 everywhere), plain alpha shading
- *      `background: rgba(0, 0, 0, 0.55)` produces the exact same 0.45 metal
- *      darkening with zero backdrop-filter compositor bugs.
- *   3. src/styles/globals.css left `html` without an explicit opaque background
- *      color. Fixed with `background: #0a0a1a;`.
+ *   2. GlobalHeader previously rendered a `.frameFinish` overlay with
+ *      `backdrop-filter: brightness(0.45)` + `clip-path: polygon(evenodd, ...)`.
+ *      Removed permanently; the November 29 native leather-and-chrome `.frame`
+ *      paints directly with zero dimming veil, zero `clip-path`, zero
+ *      `backdrop-filter`, zero `mask-image`, and zero resting `opacity < 1`.
+ *   3. GlobalHeader clears `isNavigatingAway` on `pageshow` so iOS Safari
+ *      bfcache can never restore the header stuck at `opacity: 0.5`.
+ *   4. src/styles/globals.css sets explicit opaque backgrounds on both `html`
+ *      and `body`.
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -48,7 +47,7 @@ describe('mobile global header is never faded or blurred on iOS', () => {
     );
   });
 
-  it('GlobalHeader never renders a .frameFinish dimming veil, clip-path, backdrop-filter, filter, mask-image, or resting opacity < 1', () => {
+  it('GlobalHeader never renders a .frameFinish dimming veil, clip-path, backdrop-filter, mask-image, or resting opacity < 1', () => {
     const tsx = read('src/components/navigation/GlobalHeader.tsx');
     expect(tsx).not.toContain('frameFinish');
     expect(tsx).not.toContain('outerFrameFinish');
@@ -61,10 +60,10 @@ describe('mobile global header is never faded or blurred on iOS', () => {
     expect(css).not.toContain('.frameFinish');
 
     const headerRule = ruleBody(css, '.header');
-    const artworkRule = ruleBody(css, '.desktopArtwork');
+    const frameRule = ruleBody(css, '.frame');
     for (const [name, body] of [
       ['.header', headerRule],
-      ['.desktopArtwork', artworkRule],
+      ['.frame', frameRule],
     ]) {
       expect(body, `${name} must not apply CSS filter`).not.toMatch(/(?:^|;|\s)filter\s*:/i);
       expect(body, `${name} must not reduce opacity at rest`).not.toMatch(

@@ -133,104 +133,95 @@ describe('GlobalHeader Component', () => {
     expect(headerPortrait()).toHaveAttribute('src', sized.replace('avatar.jpg', 'replacement.jpg'));
   });
 
-  it('keeps the approved Smarter.Poker wordmark unobstructed', () => {
+  it('keeps the approved Nov 29 leather & chrome Smarter.Poker wordmark unobstructed with no legacy header PNG', () => {
     render(
       <MemoryRouter>
         <GlobalHeader />
       </MemoryRouter>
     );
-    expect(screen.getByLabelText('Smarter.Poker Global Header')).toBeInTheDocument();
+    const headerEl = screen.getByLabelText('Smarter.Poker Global Header');
+    expect(headerEl).toBeInTheDocument();
+    expect(headerEl).toHaveAttribute('data-artwork', 'approved-global-header');
+    expect(headerEl).toHaveAttribute('data-header-skin', 'leather-chrome-20261129');
+    expect(screen.getByRole('img', { name: 'Smarter.Poker' })).toBeInTheDocument();
     expect(screen.queryByText('Club Arena')).not.toBeInTheDocument();
     expect(document.querySelector('img[src*="vault-iris-emblem"]')).not.toBeInTheDocument();
-    const approvedArtwork = document.querySelector(
-      'img[src*="global-header-desktop-black-v2.png"]'
-    );
-    expect(approvedArtwork).toHaveAttribute(
-      'src',
-      expect.stringContaining('images/global-header/global-header-desktop-black-v2.png')
-    );
+    expect(document.querySelector('img[src*="global-header-desktop"]')).not.toBeInTheDocument();
+    expect(document.querySelector('img[src*="global-header-mobile"]')).not.toBeInTheDocument();
+    // Only the live member portrait renders as an <img>; no legacy whole-header PNG or caption crops.
+    expect(headerEl.querySelectorAll('img')).toHaveLength(1);
   });
 
   /*
-   * UPDATED 2026-08-19: these tests previously asserted that Back was hidden at
-   * lobby depth and that Hub did not exist at all. Dan asked for the opposite —
-   * "the club arena needs a back button and hub button inside the global
-   * header" — so GlobalHeader now renders the hamburger, Back and Hub
-   * unconditionally and the `pageDepth` prop is gone (both real callers,
-   * AppLayout and HomePage, already render <GlobalHeader /> with no props).
-   * Depth-conditional assertions would now pin the exact behaviour that was
-   * reported as a bug, so they are replaced with unconditional ones.
+   * UPDATED 2026-08-19: GlobalHeader renders the hamburger, Back and Hub
+   * unconditionally and the `pageDepth` prop is gone. Updated 2026-11-29:
+   * left navigation controls render via the approved left-controls-atlas sprite
+   * with zero text captions.
    */
-  it('always renders the hamburger, Back and Hub in the left slot', () => {
+  it('always renders the hamburger, Back and Hub in the left slot without icon captions', () => {
     render(
       <MemoryRouter>
         <GlobalHeader />
       </MemoryRouter>
     );
 
-    expect(screen.getByRole('button', { name: /Open Menu/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Go Back/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Go To The Hub/i })).toBeInTheDocument();
+    const menuBtn = screen.getByRole('button', { name: /Open Menu/i });
+    const backBtn = screen.getByRole('button', { name: /Go Back/i });
+    const hubBtn = screen.getByRole('button', { name: /Go To The Hub/i });
 
-    expect(screen.getByAltText('Menu')).toHaveAttribute(
-      'src',
-      expect.stringContaining('images/global-header/menu.png')
-    );
-    expect(screen.getByAltText('Back')).toHaveAttribute(
-      'src',
-      expect.stringContaining('images/global-header/back.png')
-    );
-    expect(screen.getByAltText('Hub')).toHaveAttribute(
-      'src',
-      expect.stringContaining('images/global-header/hub.png')
-    );
+    expect(menuBtn).toBeInTheDocument();
+    expect(menuBtn).toHaveAttribute('data-menu-symbol', 'hamburger');
+    expect(backBtn).toBeInTheDocument();
+    expect(hubBtn).toBeInTheDocument();
+
+    expect(menuBtn.textContent).toBe('');
+    expect(backBtn.textContent).toBe('');
+    expect(hubBtn.textContent).toBe('');
   });
 
-  it('renders every approved right-side control in the supplied order', () => {
-    render(
-      <MemoryRouter>
-        <GlobalHeader />
-      </MemoryRouter>
-    );
-
-    expect(screen.getByRole('button', { name: /My Profile/i })).toBeInTheDocument();
-    // "My Wallet" since 2026-09-04: the button opens /wallet, not the diamond
-    // store tab, so it is no longer labelled as the "Diamond Wallet" store.
-    expect(screen.getByRole('button', { name: /My Wallet/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /VIP Member/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Messages/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Notifications/i })).toBeInTheDocument();
-
-    expect(document.querySelector('img[src="/avatars/test-user.png"]')).toBeInTheDocument();
-
-    expect(screen.getByAltText('Wallet')).toHaveAttribute(
-      'src',
-      expect.stringContaining('images/global-header/wallet.png')
-    );
-    expect(screen.getByAltText('VIP Member')).toHaveAttribute(
-      'src',
-      expect.stringContaining('images/global-header/vip.png')
-    );
-    expect(screen.getByAltText('Messages')).toHaveAttribute(
-      'src',
-      expect.stringContaining('images/global-header/messenger.png')
-    );
-    expect(screen.getByAltText('Notifications')).toHaveAttribute(
-      'src',
-      expect.stringContaining('images/global-header/notifications.png')
-    );
-  });
-
-  it('leaves non-member VIP artwork unchanged and marks active memberships', () => {
+  it('renders approved right-side controls in order without captions (4 standard, 5 when VIP is active)', () => {
     const { rerender } = render(
       <MemoryRouter>
         <GlobalHeader />
       </MemoryRouter>
     );
-    expect(screen.getByRole('button', { name: 'VIP Membership' })).toHaveAttribute(
-      'data-vip-active',
-      'false'
+
+    const frame = document.querySelector('[data-membership]') as HTMLElement;
+    expect(frame).toHaveAttribute('data-membership', 'standard');
+
+    expect(screen.getByRole('button', { name: /My Profile/i })).toBeInTheDocument();
+    // "My Wallet" since 2026-09-04: the button opens /wallet, not the diamond store tab.
+    expect(screen.getByRole('button', { name: /My Wallet/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /VIP Member/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Messages/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Notifications/i })).toBeInTheDocument();
+    expect(document.querySelector('img[src="/avatars/test-user.png"]')).toBeInTheDocument();
+
+    // Zero text captions inside action controls when badges are 0.
+    expect(screen.getByRole('button', { name: /My Wallet/i }).textContent).toBe('');
+    expect(screen.getByRole('button', { name: /Messages/i }).textContent).toBe('');
+    expect(screen.getByRole('link', { name: /Notifications/i }).textContent).toBe('');
+
+    headerData.isVipActive = true;
+    rerender(
+      <MemoryRouter>
+        <GlobalHeader />
+      </MemoryRouter>
     );
+
+    expect(frame).toHaveAttribute('data-membership', 'vip');
+    const vipBtn = screen.getByRole('button', { name: 'VIP Membership Active' });
+    expect(vipBtn).toHaveAttribute('data-vip-active', 'true');
+    expect(vipBtn.textContent).toBe('');
+  });
+
+  it('switches cleanly between 4-action standard and 5-action VIP presentations', () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <GlobalHeader />
+      </MemoryRouter>
+    );
+    expect(screen.queryByRole('button', { name: /VIP Membership/i })).not.toBeInTheDocument();
 
     headerData.isVipActive = true;
     rerender(

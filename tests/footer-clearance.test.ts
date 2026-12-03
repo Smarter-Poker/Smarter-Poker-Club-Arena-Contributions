@@ -162,16 +162,20 @@ describe('phone chrome keeps its larger native artwork and role-specific doors',
       'utf8'
     );
     const runtime = readFileSync(join(ROOT, 'src/styles/club-engine.css'), 'utf8');
-    expect(header).toContain('global-header-mobile-v1.png');
-    expect(header).toContain('media="(max-width: 600px)"');
+    expect(header).toContain('data-header-skin="leather-chrome-20261129"');
+    expect(header).not.toContain('global-header-mobile-v1.png');
     expect(footer).toContain('club-arena-footer-mobile-v3.webp');
     expect(footer).toContain('media="(max-width: 600px)"');
-    expect(headerCss).toMatch(/@media \(max-width: 600px\)[\s\S]*?aspect-ratio: 1435 \/ 168/);
+    expect(headerCss).toContain('--ca-header-surface-height: clamp(58px, 10.2vw, 168px)');
+    expect(headerCss).toMatch(
+      /@media \(max-width: 599px\)[\s\S]*?\.artButton\s*\{[^}]*min-height:\s*44px/
+    );
     expect(footerCss).toMatch(/@media \(max-width: 600px\)[\s\S]*?aspect-ratio: 1481 \/ 230/);
     expect(runtime).toMatch(
       /@media \(max-width: 600px\)[\s\S]*?--bottom-nav-height: clamp\(44px, 15.53vw, 132px\)/
     );
-    expect((393 * 168) / 1435).toBeGreaterThanOrEqual(46);
+    // Nov 29 native header clamps to at least 58px on phone (larger than old 46px PNG).
+    expect(Math.max(58, Math.min(168, 393 * 0.102))).toBeGreaterThanOrEqual(58);
     expect((393 * 230) / 1481).toBeGreaterThan(61);
   });
 

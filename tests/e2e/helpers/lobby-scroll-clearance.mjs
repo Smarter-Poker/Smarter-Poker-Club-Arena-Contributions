@@ -25,7 +25,7 @@ export async function createLobbyScrollFixture() {
       import './src/components/lobby/LobbyTable.css';
       import './src/components/lobby/LobbySortBar.css';
       function Fixture(){return <><header id="global-header" className={header.header}>
-        <div className={header.desktopArtwork}/></header>
+        <div className={header.frame}/></header>
         <main className="club-home club-home--unified-mobile"><section className="club-lobby-machine"><div id="deck" style={{height:240,position:'relative'}}>Selectors</div>
         <div className="club-home__games club-home__games--v2">
         <div className="arena-lobby-card-list"><table className="compact-lobby"><thead><tr><th>Game</th><th>Stakes</th><th>Players</th><th>Status</th></tr></thead><tbody>{Array.from({length:40},(_,i)=><tr key={i}><td><button className="compact-lobby__open" onClick={()=>window.clicked.push(i)}>Details {i}</button></td><td>1/2</td><td>4/6</td><td>Running</td></tr>)}</tbody></table></div>

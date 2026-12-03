@@ -337,8 +337,14 @@ describe('the header wallet button opens the wallet', () => {
   it('navigates to /wallet, not the diamond store tab', () => {
     // Dan 2026-09-04: "when you click the wallet from the global header it
     // takes you to marketplace. It's supposed to take you to the wallet."
-    // The wallet button element: from its class token to its closing tag.
-    const walletBtn = sliceBetween(HEADER, 'styles.walletBtn', '</button>');
+    // The wallet button element: from its opening <button tag around
+    // aria-label="My Wallet" to its closing </button> tag.
+    const walletLabelIdx = HEADER.indexOf('aria-label="My Wallet"');
+    expect(walletLabelIdx).toBeGreaterThan(-1);
+    const walletBtn = HEADER.slice(
+      HEADER.lastIndexOf('<button', walletLabelIdx),
+      HEADER.indexOf('</button>', walletLabelIdx) + '</button>'.length
+    );
     // It still opens the wallet; since 2026-09-07 it carries the club the
     // page is inside so the wallet opens on that club (the-menu-stays-in-the-club).
     expect(walletBtn).toContain("navigate(withClubContext('/wallet', routeClubId))");

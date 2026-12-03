@@ -4,7 +4,15 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, Suspense } from 'react';
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+  Suspense,
+  type CSSProperties,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { MEDIA_BASE } from '../../utils/mediaBase';
 import { sizedStorageUrl } from '../../utils/avatarGenerator';
@@ -34,6 +42,34 @@ const liveTablesOpen = (): boolean =>
   typeof document !== 'undefined' && Number(document.body?.dataset.caLiveTables ?? '0') > 0;
 const APPROVED_HEADER_ASSET = `${BASE}images/global-header/`;
 const DEFAULT_AVATAR = `${BASE}default-avatar.png`;
+
+// Immutable November 29, 2026 leather & chrome header assets (exact parity with
+// World Hub ApprovedHeaderSurface / approvedHeaderSkin.js). Wired through
+// MEDIA_BASE CSS custom properties so web sub-path, native root, R2 CDN
+// offload, and esbuild browser fixtures all resolve identically.
+const APPROVED_HEADER_ASSETS = {
+  leatherAvif: `${APPROVED_HEADER_ASSET}quilted-leather.810f7aa62d.avif`,
+  leatherWebp: `${APPROVED_HEADER_ASSET}quilted-leather.370c7d78b5.webp`,
+  leftAvif: `${APPROVED_HEADER_ASSET}left-controls-atlas.47901110d3.avif`,
+  leftWebp: `${APPROVED_HEADER_ASSET}left-controls-atlas.5e029390d4.webp`,
+  rightAvif: `${APPROVED_HEADER_ASSET}right-icons-atlas.a496f231f1.avif`,
+  rightWebp: `${APPROVED_HEADER_ASSET}right-icons-atlas.636628fb65.webp`,
+} as const;
+
+const APPROVED_HEADER_PRELOADS = [
+  APPROVED_HEADER_ASSETS.leatherAvif,
+  APPROVED_HEADER_ASSETS.leftAvif,
+  APPROVED_HEADER_ASSETS.rightAvif,
+] as const;
+
+const HEADER_FRAME_ASSET_VARS = {
+  '--ca-header-leather-webp': `url("${APPROVED_HEADER_ASSETS.leatherWebp}")`,
+  '--ca-header-leather-image': `image-set(url("${APPROVED_HEADER_ASSETS.leatherAvif}") type("image/avif"), url("${APPROVED_HEADER_ASSETS.leatherWebp}") type("image/webp"))`,
+  '--ca-header-left-webp': `url("${APPROVED_HEADER_ASSETS.leftWebp}")`,
+  '--ca-header-left-image': `image-set(url("${APPROVED_HEADER_ASSETS.leftAvif}") type("image/avif"), url("${APPROVED_HEADER_ASSETS.leftWebp}") type("image/webp"))`,
+  '--ca-header-right-webp': `url("${APPROVED_HEADER_ASSETS.rightWebp}")`,
+  '--ca-header-right-image': `image-set(url("${APPROVED_HEADER_ASSETS.rightAvif}") type("image/avif"), url("${APPROVED_HEADER_ASSETS.rightWebp}") type("image/webp"))`,
+} as CSSProperties;
 
 /*
  * Dan 2026-08-19: "the club arena needs a back button and hub button inside the
@@ -364,84 +400,90 @@ export default function GlobalHeader({ inTab = null }: { inTab?: InTabLobbyNav |
         </Suspense>
       )}
 
+      {!inTab &&
+        APPROVED_HEADER_PRELOADS.map((href) => (
+          <link
+            key={href}
+            rel="preload"
+            as="image"
+            href={href}
+            type="image/avif"
+            fetchPriority="high"
+          />
+        ))}
+
       <header
         ref={headerRef}
         id={inTab ? undefined : 'global-header'}
         className={`${styles.header}${inTab ? ` ${styles.inTab}` : ''}`}
         style={headerStyle}
         data-artwork="approved-global-header"
+        data-header-skin="leather-chrome-20261129"
         data-in-tab={inTab ? 'true' : undefined}
         aria-label="Smarter.Poker Global Header"
       >
-        {/* The black frame finish follows the club footer (Dan 2026-10-15).
-            Interior pixels, controls, center logo and blue shines are preserved
-            from global-header-desktop.png; only the rails and divider finish change. */}
-        {/* Dan 2026-10-17: "ON MOBILE THE HEADERS AND FOOTERS ARE TOO SMALL."
-            Phones get global-header-mobile-v1.png, cut from this same art: the
-            wordmark plate rebuilt narrower around a smaller Smarter.Poker and
-            seven measured gap trims, every control at native scale. That frees
-            213 of 1648 columns, so the row is 16% taller at the same width.
-            The hit regions move with it in the phone block of
-            GlobalHeader.module.css; same breakpoint. */}
-        <picture>
-          <source
-            media="(max-width: 600px)"
-            srcSet={`${APPROVED_HEADER_ASSET}global-header-mobile-v1.png`}
-            width={1435}
-            height={168}
-          />
-          <img
-            src={`${APPROVED_HEADER_ASSET}global-header-desktop-black-v2.png`}
-            alt=""
-            width={1648}
-            height={168}
-            className={styles.desktopArtwork}
-            aria-hidden="true"
-            fetchPriority="high"
-            decoding="sync"
-          />
-        </picture>
-
-        <div className={styles.headerControls}>
+        {/* Owner-approved November 29, 2026 quilted leather & chrome header
+            (parity with World Hub ApprovedHeaderSurface / approvedHeaderSkin,
+            PRs #3443, #3466, #3467, #3472). Native CSS Grid frame keeps all
+            controls and the wordmark on one row at every viewport width with
+            no icon captions, a single 1px chrome avatar rim, and conditional
+            VIP (5-slot) vs standard (4-slot) right actions. */}
+        <div
+          className={styles.frame}
+          style={HEADER_FRAME_ASSET_VARS}
+          data-membership={isVipActive ? 'vip' : 'standard'}
+        >
           <div className={styles.headerLeft}>
             <button
+              type="button"
               onClick={handleMenuToggle}
-              className={`${styles.artButton} ${styles.hamburgerBtn}`}
+              className={styles.artButton}
+              data-menu-symbol="hamburger"
               aria-label="Open Menu"
             >
-              <img src={`${APPROVED_HEADER_ASSET}menu.png`} alt="Menu" />
+              <span className={`${styles.navArt} ${styles.navArtMenu}`} aria-hidden="true" />
             </button>
             <button
+              type="button"
               onClick={handleBackClick}
-              className={`${styles.artButton} ${styles.backBtn}`}
+              className={styles.artButton}
               aria-label="Go Back"
               title="Back"
             >
-              <img src={`${APPROVED_HEADER_ASSET}back.png`} alt="Back" />
+              <span className={`${styles.navArt} ${styles.navArtBack}`} aria-hidden="true" />
             </button>
             <button
+              type="button"
               onClick={handleHubClick}
-              className={`${styles.artButton} ${styles.hubBtn}`}
+              className={styles.artButton}
               aria-label="Go To The Hub"
               title="Hub"
             >
-              <img src={`${APPROVED_HEADER_ASSET}hub.png`} alt="Hub" />
+              <span className={`${styles.navArt} ${styles.navArtHub}`} aria-hidden="true" />
             </button>
           </div>
 
-          {/* Functional order matches the approved right-hand group exactly. */}
+          <div className={styles.headerBrand} role="img" aria-label="Smarter.Poker">
+            <span className={styles.brandArt} aria-hidden="true" />
+          </div>
+
+          {/* Functional order matches World Hub ApprovedHeaderSurface exactly:
+              Profile, Wallet, (VIP when active), Messages, Notifications. */}
           <div className={styles.headerRight}>
             <button
-              className={`${styles.artButton} ${styles.profileBtn}`}
+              type="button"
+              className={styles.artButton}
               onClick={() => navigate('/profile')}
               aria-label="My Profile"
               title="My Profile"
             >
-              <img src={`${APPROVED_HEADER_ASSET}profile.png`} alt="Profile" />
               <span className={styles.profileAvatarSlot} aria-hidden="true">
                 <img
                   src={portraitImage}
                   alt=""
+                  width={64}
+                  height={64}
+                  decoding="async"
                   className={styles.profileAvatar}
                   onError={(event) => {
                     const image = event.currentTarget;
@@ -459,45 +501,56 @@ export default function GlobalHeader({ inTab = null }: { inTab?: InTabLobbyNav |
             {/*
              * Dan 2026-09-04: "when you click the wallet from the global header
              * it takes you to marketplace. It's supposed to take you to the
-             * wallet." The button carried the wallet artwork and the label
-             * "Diamond Wallet" and opened the diamond STORE tab. A wallet shows
-             * what you hold; a store sells you more. The store keeps its own
-             * entry points (the Buy Diamonds paths in Shell and the throwable
-             * selector); this button opens the wallet.
+             * wallet." This button opens /wallet, never the diamond store tab.
              */}
             <button
-              className={`${styles.artButton} ${styles.walletBtn}`}
+              type="button"
+              className={styles.artButton}
               onClick={() => navigate(withClubContext('/wallet', routeClubId))}
               aria-label="My Wallet"
               title="My Wallet"
             >
-              <img src={`${APPROVED_HEADER_ASSET}wallet.png`} alt="Wallet" />
+              <span
+                className={`${styles.actionIcon} ${styles.actionIconWallet}`}
+                aria-hidden="true"
+              />
             </button>
 
-            <button
-              className={`${styles.artButton} ${styles.vipBtn} ${isVipActive ? styles.vipActive : ''}`}
-              onClick={() => navigateToHub('/hub/vip-membership')}
-              aria-label={isVipActive ? 'VIP Membership Active' : 'VIP Membership'}
-              title={isVipActive ? 'VIP Membership Active' : 'VIP Membership'}
-              data-vip-active={isVipActive ? 'true' : 'false'}
-            >
-              <img src={`${APPROVED_HEADER_ASSET}vip.png`} alt="VIP Member" />
-            </button>
+            {isVipActive && (
+              <button
+                type="button"
+                className={styles.artButton}
+                onClick={() => navigateToHub('/hub/vip-membership')}
+                aria-label="VIP Membership Active"
+                title="VIP Membership Active"
+                data-vip-active="true"
+              >
+                <span
+                  className={`${styles.actionIcon} ${styles.actionIconVip}`}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
 
             <button
-              className={`${styles.artButton} ${styles.messengerBtn}`}
+              type="button"
+              className={styles.artButton}
               onClick={() => void handleMessagesClick()}
               onMouseEnter={prefetchMessenger}
               onTouchStart={prefetchMessenger}
               aria-label="Messages"
               title="Messages"
             >
-              <img src={`${APPROVED_HEADER_ASSET}messenger.png`} alt="Messages" />
+              <span
+                className={`${styles.actionIcon} ${styles.actionIconMessages}`}
+                aria-hidden="true"
+              />
               {unreadMessages > 0 && (
                 <span
-                  className={`${styles.badge} ${styles.messageBadge}`}
+                  className={styles.badge}
                   aria-label={`${unreadMessages} Unread Messages`}
                   aria-live="polite"
+                  aria-atomic="true"
                 >
                   {unreadMessages > 99 ? '99+' : unreadMessages}
                 </span>
@@ -506,7 +559,7 @@ export default function GlobalHeader({ inTab = null }: { inTab?: InTabLobbyNav |
 
             <Link
               to="/notifications"
-              className={`${styles.artButton} ${styles.notificationsBtn}`}
+              className={styles.artButton}
               onClick={(event) => {
                 event.preventDefault();
                 void handleNotificationsClick();
@@ -514,12 +567,16 @@ export default function GlobalHeader({ inTab = null }: { inTab?: InTabLobbyNav |
               title="Notifications"
               aria-label="Notifications"
             >
-              <img src={`${APPROVED_HEADER_ASSET}notifications.png`} alt="Notifications" />
+              <span
+                className={`${styles.actionIcon} ${styles.actionIconAlerts}`}
+                aria-hidden="true"
+              />
               {notificationCount > 0 && (
                 <span
-                  className={`${styles.badge} ${styles.notificationBadge}`}
+                  className={styles.badge}
                   aria-label={`${notificationCount} Unread Notifications`}
                   aria-live="polite"
+                  aria-atomic="true"
                 >
                   {notificationCount > 99 ? '99+' : notificationCount}
                 </span>

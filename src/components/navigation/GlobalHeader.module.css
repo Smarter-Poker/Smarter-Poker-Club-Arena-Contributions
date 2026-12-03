@@ -1,12 +1,27 @@
 /**
- * GLOBAL HEADER — approved 2026-08-29 artwork
+ * GLOBAL HEADER — Owner-approved November 29, 2026 leather and chrome header
+ * (parity with World Hub ApprovedHeaderSurface + approvedHeaderSkin, PRs #3443,
+ * #3466, #3467, #3472).
  *
- * Every breakpoint renders the same lossless desktop artwork at the same
- * proportions. Mobile scales the complete one-row header uniformly; it has no
- * alternate composition and no substituted graphics.
+ * Native responsive CSS Grid frame with quilted black diamond leather, metallic
+ * chrome bevel, centered blue wordmark shine, separate left navigation atlas
+ * and right action icons atlas without icon captions, conditional 5-slot (VIP)
+ * vs 4-slot (standard) right group, and one 1px chrome circular avatar rim.
+ *
+ * Supersedes the historical August/October 2026 whole-header raster PNGs
+ * (global-header-desktop-black-v2.png / global-header-mobile-v1.png), baked
+ * portrait ornament mask, and percentage hitboxes.
+ *
+ * Guarded by:
+ *   - tests/the-header-portrait-frame-is-a-hairline.law.test.ts
+ *   - tests/mobile-header-never-faded.law.test.ts
+ *   - tests/approvedHamburgerGearGuard.law.test.ts
+ *   - tests/unit/GlobalHeaderNav.test.ts
+ *   - tests/e2e/header-portrait-frame.spec.ts
  */
 
 .header {
+  --ca-header-surface-height: clamp(58px, 10.2vw, 168px);
   position: sticky;
   top: 0;
   /* The global header is the topmost navigation surface. The persistent table
@@ -16,15 +31,11 @@
   align-self: stretch;
   box-sizing: border-box;
   padding-top: env(safe-area-inset-top, 0px);
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
   overflow: clip;
   /* NO BACKGROUND (Dan, 2026-09-01: "on mobile, the global header needs the
-     background removed on all pages"). The approved artwork is opaque across
-     its entire canvas, so this fill could only ever be seen where the artwork
-     is NOT: the safe-area band this element pads by, the standalone band at the
-     bottom of this file, and the left/right insets. On a phone that is an
-     opaque black block sitting above and around the header instead of the page
-     showing through. Nothing is painted here now but the artwork's own pixels;
-     desktop, which has no insets, is byte-for-byte unchanged. */
+     background removed on all pages"). Only the safe-area top band (::before)
+     and the framed header surface paint pixels; side insets remain bare. */
   background: transparent;
   line-height: 0;
   isolation: isolate;
@@ -34,25 +45,9 @@
    THE PADDING ABOVE THE HEADER IS BLACK, AND NOTHING SCROLLS THROUGH IT
    (Dan 2026-09-02)
    ---------------------------------------------------------------------------
-   "THE HEADER MUST ALWAYS BE AT THE TOP, AND NOTHING SHOULD EVER APPEAR, OR BE
-   DISPLAYED ABOVE IT IN THE PADDING AREA ABOVE IT. THAT SHOULD BE BLACK AND
-   NEVER SHOW ANYTHING ABOVE IT."
-
-   `.header` is `position: sticky` and pads itself by the safe-area inset, so on
-   a notched phone there is a band between viewport y=0 and the artwork's top
-   edge that belongs to this element and is painted by nothing. Since the
-   element background was removed the day before (#2515), the page scrolling
-   underneath the sticky header showed THROUGH that band - in Dan's screenshot,
-   the lobby's own "FIND YOUR GAME / 280+ GAMES" rows sitting above the header,
-   behind the status bar.
-
-   This paints the padding band, and ONLY the padding band. The artwork's own
-   canvas still has nothing behind it, the left/right insets are still bare,
-   and `.header` still declares no background of its own - so the 2026-09-01
-   removal stands everywhere it was actually about. The band is stated with the
-   same expression as the padding it covers (including the standalone override
-   further down this file) so it can never be taller or shorter than the strip
-   it exists to fill; where the inset is 0 it is a zero-height no-op. */
+   Paints the safe-area top padding band and ONLY that band so scrolling page
+   content can never appear behind the iOS status bar above the sticky header.
+   Where safe-area-inset-top is 0, this is a zero-height no-op. */
 .header::before {
   content: '';
   position: absolute;
@@ -65,38 +60,168 @@
   pointer-events: none;
 }
 
-.desktopArtwork {
-  display: block;
-  width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
-  height: auto;
-  margin-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
-  aspect-ratio: 1648 / 168;
-  object-fit: contain;
-  object-position: center;
-  user-select: none;
+/* ═══════════════════════════════════════════════════════════════════════════
+   APPROVED LEATHER & CHROME FRAME (Nov 29, 2026 — parity with World Hub
+   .sp-header-frame in approvedHeaderSkin.js)
+   ---------------------------------------------------------------------------
+   Single row at every viewport width (320px through desktop), including the
+   five-action VIP presentation. Zero icon captions; zero baked portrait
+   ornament; zero dark dimming veil. */
+.frame {
+  --ca-header-action-count: 4;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 32fr) minmax(0, 28fr) minmax(0, 40fr);
+  grid-template-rows: minmax(44px, 1fr);
+  align-items: center;
+  width: 100%;
+  height: var(--ca-header-surface-height);
+  padding: 4px 1.15%;
+  box-sizing: border-box;
+  overflow: hidden;
+  isolation: isolate;
+  border: 3px solid transparent;
+  border-radius: clamp(14px, 2vw, 30px);
+  background:
+    var(--ca-header-leather-webp) center / 360px 360px padding-box,
+    linear-gradient(
+        180deg,
+        #fff 0%,
+        #8c9195 8%,
+        #202427 18%,
+        #dce0e3 32%,
+        #3b4043 52%,
+        #fff 82%,
+        #6c7479 91%,
+        #e0e4e7 100%
+      )
+      border-box;
+  box-shadow:
+    inset 0 0 0 1px #13181b,
+    inset 0 0 0 3px #6a6e70,
+    inset 0 0 0 4px #000;
+  color: #fff;
+  line-height: 1;
+}
+
+@supports (background-image: image-set(url('data:,') type('image/avif'))) {
+  .frame {
+    background-image:
+      var(--ca-header-leather-image),
+      linear-gradient(
+        180deg,
+        #fff 0%,
+        #8c9195 8%,
+        #202427 18%,
+        #dce0e3 32%,
+        #3b4043 52%,
+        #fff 82%,
+        #6c7479 91%,
+        #e0e4e7 100%
+      );
+  }
+}
+
+.frame[data-membership='vip'] {
+  --ca-header-action-count: 5;
+}
+
+/* Centered blue accent highlights bound to the wordmark track (PR #3467). */
+.frame::before,
+.frame::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  grid-column: 2 / 3;
+  left: 50%;
+  width: 40%;
+  transform: translateX(-50%);
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    #008aff 35%,
+    #d7faff 50%,
+    #008aff 65%,
+    transparent
+  );
+  filter: drop-shadow(0 0 3px #008dff);
   pointer-events: none;
 }
 
-.headerControls {
-  position: absolute;
-  top: env(safe-area-inset-top, 0px);
-  right: env(safe-area-inset-right, 0px);
-  left: env(safe-area-inset-left, 0px);
-  aspect-ratio: 1648 / 168;
+.frame::before {
+  top: 1px;
+}
+
+.frame::after {
+  bottom: 1px;
 }
 
 .headerLeft,
 .headerRight {
-  display: contents;
+  display: grid;
+  align-items: center;
+  height: 100%;
+  min-width: 0;
+}
+
+.headerLeft {
+  grid-column: 1;
+  grid-row: 1;
+  grid-template-columns: minmax(44px, 0.68fr) minmax(44px, 1.14fr) minmax(44px, 1.2fr);
+  gap: 3%;
+  padding-right: 4%;
+}
+
+.headerBrand {
+  position: relative;
+  display: grid;
+  grid-column: 2;
+  grid-row: 1;
+  place-items: center;
+  height: 94%;
+  padding: 0 10%;
+  min-width: 0;
+}
+
+.headerBrand::before,
+.headerBrand::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: clamp(4px, 0.65vw, 11px);
+  border: 1px solid #a2a7aa;
+  background: linear-gradient(90deg, #1e2326, #e6e9ea 35%, #737a7f 62%, #151a1d);
+  pointer-events: none;
+}
+
+.headerBrand::before {
+  left: 2%;
+  transform: skewX(23deg);
+}
+
+.headerBrand::after {
+  right: 2%;
+  transform: skewX(-23deg);
+}
+
+.headerRight {
+  grid-column: 3;
+  grid-row: 1;
+  grid-template-columns: repeat(var(--ca-header-action-count), minmax(0, 1fr));
+  padding-left: 2%;
+  gap: clamp(1px, 0.3vw, 6px);
 }
 
 .artButton {
-  position: absolute;
-  top: 13%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 74%;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 44px;
   margin: 0;
   padding: 0;
   overflow: visible;
@@ -111,25 +236,9 @@
   touch-action: manipulation;
 }
 
-/* The approved image already contains these exact pixels. Child crops remain
-   as accessible image fallback, but stay transparent while the click regions
-   overlay the complete one-row artwork at every breakpoint. */
-.artButton > img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  opacity: 0;
-  user-select: none;
-  pointer-events: none;
-}
-
-/* NO BOXES OVER HEADER ICONS (Dan, 2026-09-01, binding). The approved artwork
-   IS the icon and this button is a transparent hit region laid over it, so any
-   ring -- outline, box-shadow, or a bordered ::before -- is a rectangle drawn
-   on top of the picture of the icon. Safari on macOS matches :focus-visible on
-   a plain mouse click, so the ring stuck after every tap. Keyboard focus is a
-   soft radial glow instead: visible, no edges. */
+/* NO BOXES OVER HEADER ICONS (Dan, 2026-09-01, binding). Never paint an
+   outline or box-shadow rectangle over header controls. Keyboard focus uses
+   a soft radial glow with no hard edges. */
 .artButton:focus,
 .artButton:focus-visible {
   outline: none;
@@ -137,337 +246,203 @@
 }
 
 .artButton:focus-visible {
-  background: radial-gradient(closest-side, rgba(32, 169, 255, 0.3), rgba(32, 169, 255, 0) 78%);
+  background: radial-gradient(closest-side, rgba(54, 186, 255, 0.34), transparent 82%);
 }
 
 .artButton:active {
   opacity: 0.76;
 }
 
-.hamburgerBtn {
-  left: 1.7%;
-  width: 7%;
+/* Left navigation & center wordmark sprite atlas (left-controls-atlas).
+   Asset URLs arrive from GlobalHeader.tsx via MEDIA_BASE CSS custom properties
+   so web, native, R2 CDN offload, and esbuild browser fixtures all resolve
+   without hardcoded root CSS url() references. */
+.navArt,
+.brandArt {
+  display: block;
+  width: 100%;
+  height: auto;
+  background-repeat: no-repeat;
+  background-image: var(--ca-header-left-webp);
+  pointer-events: none;
+  user-select: none;
 }
 
-/* Force the hamburger artwork to be visible, overlaying and hiding whatever
-   is baked into the monolithic background sprite underneath it. */
-.hamburgerBtn > img {
-  opacity: 1;
+@supports (background-image: image-set(url('data:,') type('image/avif'))) {
+  .navArt,
+  .brandArt {
+    background-image: var(--ca-header-left-image);
+  }
 }
 
-.backBtn {
-  left: 8%;
-  width: 12%;
+.navArtMenu {
+  aspect-ratio: 204 / 177;
+  max-width: 160px;
+  background-size: 1064.705882% 409.039548%;
+  background-position: 7.876016% 52.285192%;
 }
 
-.hubBtn {
-  left: 19.1%;
-  width: 12.9%;
+.navArtBack {
+  aspect-ratio: 398 / 223;
+  max-width: 248px;
+  background-size: 545.728643% 324.663677%;
+  background-position: 31.45434% 53.892216%;
+}
+
+.navArtHub {
+  aspect-ratio: 428 / 223;
+  max-width: 267px;
+  background-size: 507.476636% 324.663677%;
+  background-position: 61.41055% 53.892216%;
+}
+
+.brandArt {
+  aspect-ratio: 605 / 115;
+  max-width: 700px;
+  background-size: 359.008264% 629.565217%;
+  background-position: 98.915124% 50.90312%;
+}
+
+/* Right action icons sprite atlas (right-icons-atlas, caption-free 192px crops
+   inside 256px cells — PR #3466). */
+.actionIcon {
+  display: block;
+  width: min(100%, calc(var(--ca-header-surface-height) - 18px));
+  max-width: 112px;
+  aspect-ratio: 1;
+  background-repeat: no-repeat;
+  background-image: var(--ca-header-right-webp);
+  background-size: 266.666667% 266.666667%;
+  pointer-events: none;
+  user-select: none;
+}
+
+@supports (background-image: image-set(url('data:,') type('image/avif'))) {
+  .actionIcon {
+    background-image: var(--ca-header-right-image);
+  }
+}
+
+.actionIconWallet {
+  background-position: 13.125% 10%;
+}
+
+.actionIconVip {
+  background-position: 88.125% 9.6875%;
+}
+
+.actionIconMessages {
+  background-position: 10.3125% 90.625%;
+}
+
+.actionIconAlerts {
+  background-position: 88.125% 90%;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   THE PROFILE FRAME IS A 1px BLACK HAIRLINE. THE BAKED ORNAMENT IS MASKED.
-   (LAW - tests/the-header-portrait-frame-is-a-hairline.law.test.ts)
-
-   Dan, 2026-09-07, with a screenshot of the chrome ring showing around his
-   photo: "the profile pic is supposed to be a .5 pixel black frame that
-   'appears invisible' instead of this thick broken frame that exists now."
-   Dan, 2026-09-03: "THE FRAME IN THE GLOBAL HEADER AROUND THE PROFILE IMAGE
-   REGRESSED AND CHANGED (INSTEAD OF HAVING THE .50 PIXEL BLACK INVISIBLE
-   CIRCLE FRAME)." Dan, 2026-08-31: remove the profile ring (#2183, #2305).
-
-   The approved artwork bakes a silver ring with a blue glow around a blue
-   placeholder silhouette. That ring is the "thick broken frame": the live
-   photo and the baked ring are two circles that never agree to the pixel, so
-   wherever the ring shows it reads as a chipped bezel. It is never shown. This
-   button paints an opaque black disc over the whole ornament - ring, glow and
-   silhouette - and the only frame the photo has is the hairline on the slot.
-
-   HOW THIS REGRESSED, SO IT IS NOT DONE AGAIN. On 2026-09-01 (#2515) the
-   sentence "the profile image needs to be fixed" was read as "show the ring":
-   the disc was removed, the photo was seated in the ring's aperture, and the
-   tests were rewritten to FORBID the disc as "a shape drawn over approved
-   artwork". The 2026-09-03 fix (#2901) then obeyed those tests and restored
-   only the hairline, not the mask, so the ring stayed. The "NO BOXES OVER
-   HEADER ICONS" rule above is about focus rings on icons; this disc is the
-   mask Dan asked for and is its one deliberate exception.
-
-   GEOMETRY, measured off images/global-header/global-header-desktop.png
-   (1648 x 168, the file this header renders; the plane every % below is on).
-   Ornament centre (1159.75, 80.5). Ring r 40-48, glow fades out by r 52. The
-   silver rails of the header begin at r 62. So the disc is centred on the
-   ornament with radius 56: 112 units wide = 6.8% of the plane, left edge at
-   (1159.75 - 56) / 1648 = 66.98%, top edge at (80.5 - 56) / 168 = 14.58%.
-   That covers the glow with 4 units to spare and stops 6 units short of the
-   rails, so it is black on black - invisible - at every width. The law test
-   checks this arithmetic, not these literals: move the disc so the ring peeks
-   out, or onto a rail, and CI fails. */
-.profileBtn {
-  top: 14.58%;
-  left: 66.98%;
-  width: 6.8%;
+   THE HEADER PORTRAIT HAS ONE 1px CHROME RIM (Dan, 2026-11-29, BINDING)
+   ---------------------------------------------------------------------------
+   The owner's November 29 instruction replaces the old masked black rim and
+   baked silver ornament. Only this live circle draws the single 1px chrome
+   border (#c6cbd0); no baked ornament, no opaque #000 mask disc, no duplicate
+   override border. Guarded by
+   tests/the-header-portrait-frame-is-a-hairline.law.test.ts. */
+.profileAvatarSlot {
+  display: block;
+  position: relative;
+  width: min(90%, calc((var(--ca-header-surface-height) - 18px) * 0.9));
+  max-width: 101px;
   height: auto;
   aspect-ratio: 1;
-  position: absolute !important;
   box-sizing: border-box;
   overflow: hidden;
-  contain: layout paint;
-  isolation: isolate;
+  border: 1px solid #c6cbd0;
+  border-radius: 50%;
+  background: #050708;
+  pointer-events: none;
+}
+
+/* The photo's height comes from its width via explicit aspect-ratio: 1, never
+   from height: 100% of a circle sized by aspect-ratio (PR #3472). Keeps the
+   portrait strictly square in Chromium and WebKit at every viewport width. */
+.profileAvatarSlot > .profileAvatar {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
   border: 0;
   border-radius: 50%;
-  background: #000;
-}
-
-/* Keyboard focus keeps the mask. `.artButton:focus-visible` swaps the button's
-   background for the soft radial glow, which on this button would let the ring
-   show through for as long as it is focused; the glow is layered over the
-   black here instead. Every `.profileBtn` background must bottom out in #000. */
-.profileBtn:focus-visible {
-  background:
-    radial-gradient(closest-side, rgba(32, 169, 255, 0.3), rgba(32, 169, 255, 0) 78%), #000;
-}
-
-/* The live photo: a circle of 72% of the disc (80.6 units, the size of the
-   well the ornament used to show), centred on it, with the 1px hairline as
-   its ONLY frame. One pixel of near-black is invisible as a border and does
-   the whole job as an anti-alias mask on the photo's edge. This is the only
-   rule in the file allowed to declare the slot's border; the desktop override
-   below resizes the slot and inherits the hairline rather than restating it,
-   so there is exactly one copy to regress. */
-.profileAvatarSlot {
-  position: absolute !important;
-  top: 50% !important;
-  left: 50% !important;
-  z-index: 1;
-  display: block;
-  width: 72%;
-  height: auto;
-  aspect-ratio: 1;
-  transform: translate(-50%, -50%) !important;
-  overflow: hidden;
-  box-sizing: border-box;
-  border: 1px solid rgba(0, 0, 0, 0.94);
-  border-radius: 50%;
-  background: transparent;
-  /* The button is `overflow: hidden`, so a slot taller than its box is not
-     merely off-centre - the portrait is SLICED, and a sliced circle reads as a
-     squashed one. Nothing may leave the disc. */
-  max-width: 100%;
-  max-height: 100%;
+  object-fit: cover;
+  object-position: center;
   pointer-events: none;
-}
-
-.profileAvatarSlot > .profileAvatar {
-  position: absolute !important;
-  inset: 0 !important;
-  display: block !important;
-  width: 100% !important;
-  height: 100% !important;
-  max-width: none !important;
-  aspect-ratio: auto !important;
-  transform: none !important;
-  border: 0 !important;
-  border-radius: 50% !important;
-  background: transparent !important;
-  object-fit: cover !important;
-  object-position: center !important;
-  opacity: 1 !important;
-  pointer-events: none;
-}
-
-.walletBtn {
-  left: 73.2%;
-  width: 7.1%;
-}
-
-.vipBtn {
-  left: 79.9%;
-  width: 6.5%;
-  overflow: hidden;
-  isolation: isolate;
-}
-
-/* The card is deliberately subdued until membership is active. The approved
-   art remains beneath this neutral veil; no replacement graphic is used. */
-.vipBtn:not(.vipActive)::after {
-  position: absolute;
-  z-index: 2;
-  inset: 5% 4%;
-  border-radius: 18%;
-  background: rgba(0, 0, 0, 0.48);
-  content: '';
-  pointer-events: none;
-}
-
-.messengerBtn {
-  left: 86%;
-  width: 6.9%;
-}
-
-.notificationsBtn {
-  left: 92.3%;
-  width: 6.2%;
 }
 
 .badge {
   position: absolute;
-  top: 3px;
-  right: 3px;
+  top: 12%;
+  right: 0;
+  z-index: 2;
   display: grid;
-  min-width: 20px;
-  min-height: 20px;
   place-items: center;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 1px 4px;
   box-sizing: border-box;
-  padding: 1px 5px;
-  border: 2px solid #050505;
+  border: 1px solid #050505;
   border-radius: 999px;
   background: #d91136;
   color: #fff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.72);
   font:
-    800 11px/1 system-ui,
+    800 11px / 1 system-ui,
     sans-serif;
+  pointer-events: none;
 }
 
-/* The approved desktop authority is 1680 x 932 and gives the shared header a
-   96px chrome band. Letting the 1648 x 168 source ratio dictate height made
-   that band 171px at the authority viewport, taking 75px from the lobby and
-   forcing the wallet stack beneath the footer. The artwork and its semantic
-   hit plane stay on the same coordinate system; desktop only compresses that
-   system to the approved height. Mobile keeps the lossless proportional row. */
-@media (min-width: 901px) {
-  .desktopArtwork {
-    height: 96px;
-    aspect-ratio: auto;
-    object-fit: fill;
+/* Mobile single-row layout (PR #3466): all 8 controls and the wordmark stay on
+   one horizontal row from 320px through 599px with 44px vertical targets. */
+@media (max-width: 599px) {
+  .frame {
+    grid-template-columns: minmax(0, 30fr) minmax(0, 26fr) minmax(0, 44fr);
+    border-radius: 14px;
+    background-size:
+      240px 240px,
+      auto;
   }
 
-  .headerControls {
-    height: 96px;
-    aspect-ratio: auto;
+  .headerLeft {
+    grid-template-columns: minmax(24px, 0.68fr) minmax(24px, 1.14fr) minmax(24px, 1.2fr);
+    padding-right: 2px;
+    gap: 1px;
   }
 
-  /* Desktop compresses the artwork into a 96px band with `object-fit: fill`,
-     so up here the ornament is an ellipse: the plane's y scales by 96/168.
-     Same law, same mask. The disc keeps its width from the base rule (it must
-     cover the ornament's full horizontal glow) and takes its height from the
-     band: ornament centre y is 80.5 * 96/168 = 46px, its glow reaches 29.7px,
-     the rails begin 35.4px out. A 69% band (66.2px, half 33.1) centred there
-     - top 46 - 33.1 = 12.9px = 13.4% - covers the glow with 3px spare and
-     stays 2px off both rails. A width-derived square would be taller than the
-     band and paint black over the lower rail; hence the explicit height. */
-  .profileBtn {
-    top: 13.4%;
-    height: 69%;
-    aspect-ratio: auto;
+  .headerBrand {
+    padding: 0 8%;
+    height: 72%;
   }
 
-  /* THE PORTRAIT IS INSIDE THE FRAME (Dan 2026-09-05: "THE PROFILE PIC IN THE
-     GLOBAL HEADER IS DISTORTED AND NOT IN ITS FRAME"). The disc above is not
-     square here, and 72% of its WIDTH was a circle taller than the disc, which
-     `overflow: hidden` then sliced top and bottom. The slot is sized from the
-     disc's HEIGHT, the axis that constrains it; `aspect-ratio: 1` from the base
-     rule keeps it round. The hairline is inherited from the base rule - do not
-     restate it here. */
-  .profileAvatarSlot {
-    top: 50% !important;
-    left: 50% !important;
-    width: auto;
-    height: 86%;
+  .headerBrand::before {
+    width: 3px;
+    left: 2%;
   }
-}
 
-/* These semantic anchors make each count belong to its own control. A generic
-   absolute badge must never fall back to the header control plane, where the
-   notification count previously appeared over Profile. */
-.messageBadge,
-.notificationBadge {
-  top: 3px;
-  right: 8%;
-}
+  .headerBrand::after {
+    width: 3px;
+    right: 2%;
+  }
 
-/* Keep unread counts readable without turning the compact mobile bell into a
-   red dot. Offset the number beyond the bell's right edge, matching desktop. */
-@media (max-width: 900px) {
+  .headerRight {
+    padding-left: 2px;
+    gap: 1px;
+  }
+
+  .artButton {
+    min-width: 24px;
+    min-height: 44px;
+  }
+
   .badge {
     top: 0;
-    right: -2px;
-    min-width: clamp(12px, 1.7vw, 18px);
-    min-height: clamp(12px, 1.7vw, 18px);
-    padding: 0 2px;
-    border-width: 1px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.72);
-    font-size: clamp(7px, 1vw, 10px);
-  }
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════
-   THE PHONE HEADER (Dan 2026-10-17: "ON MOBILE THE HEADERS AND FOOTERS ARE TOO
-   SMALL")
-   ---------------------------------------------------------------------------
-   One row on every width still, and every control is the approved art at its
-   own scale. What changes below 601px is the plane: the <picture> serves
-   global-header-mobile-v1.png (1435 x 168), derived from the 1648 x 168 black
-   master by rebuilding the wordmark plate narrower around a 0.62-scale
-   Smarter.Poker (455 interior columns become 294) and trimming seven gaps
-   that measured as straight runs on the art (menu/Back 10, inside Back 6,
-   inside Hub 6, Profile/Wallet 6, Wallet/VIP 8, VIP/Messages 8,
-   Messages/Bell 8). 213 columns come out, so at the same width the row is
-   1648/1435 = 1.148x taller: 46px at 393px instead of 40px.
-
-   Every hit region below is its desktop region carried through that same
-   column map and divided by 1435, so a button still covers exactly the art it
-   covered before. The profile mask is the portrait law on the new plane: the
-   ornament centre moves from x 1159.75 to 976.75 (y and every radius are
-   untouched, because no column within 62 units of it was cut on the left and
-   the Profile/Wallet trim starts beyond its glow), so the r 56 disc is
-   left (976.75 - 56) / 1435 = 64.164%, width 112 / 1435 = 7.805%, and its
-   top stays 14.58%. tests/the-header-portrait-frame-is-a-hairline.law.test.ts
-   resolves it on this plane. */
-@media (max-width: 600px) {
-  .desktopArtwork,
-  .headerControls {
-    aspect-ratio: 1435 / 168;
-  }
-
-  .hamburgerBtn {
-    left: 1.952%;
-    width: 7.342%;
-  }
-
-  .backBtn {
-    left: 8.641%;
-    width: 13.213%;
-  }
-
-  .hubBtn {
-    left: 20.82%;
-    width: 14.397%;
-  }
-
-  .profileBtn {
-    left: 64.164%;
-    width: 7.805%;
-  }
-
-  .walletBtn {
-    left: 71.313%;
-    width: 7.178%;
-  }
-
-  .vipBtn {
-    left: 78.328%;
-    width: 6.76%;
-  }
-
-  .messengerBtn {
-    left: 85.037%;
-    width: 6.949%;
-  }
-
-  .notificationsBtn {
-    left: 91.715%;
-    width: 6.563%;
+    right: 3px;
   }
 }
 
@@ -476,16 +451,10 @@
     padding-top: max(env(safe-area-inset-top, 0px), 24px);
   }
 
-  /* The black band tracks the padding it covers. Without this the installed
-     app padded by 24px and blacked out only the inset, leaving a sliver of
-     scrolling page above the artwork on exactly the devices where the header
-     matters most. */
+  /* The black band tracks the installed-app padding so scrolling content never
+     peeks above the header under the status bar. */
   .header::before {
     height: max(env(safe-area-inset-top, 0px), 24px);
-  }
-
-  .headerControls {
-    top: max(env(safe-area-inset-top, 0px), 24px);
   }
 }
 
@@ -498,12 +467,9 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    INSIDE A "+" TAB (Dan 2026-09-04)
    ---------------------------------------------------------------------------
-   MultiTablePage renders this header at the top of the lobby it opens with
-   "+", under the table strip, so that lobby has a Hub button. The strip above
-   already pays the notch, so in a tab the header pads by nothing and paints
-   no black band; sticky at 0 of the tab's own scroll container keeps it in
-   view while the lobby scrolls beneath it. Every other rule - the artwork,
-   the hit regions, the badges - is unchanged, so it is the same header. */
+   MultiTablePage renders this header at the top of the lobby opened with "+",
+   under the table strip. The strip above already pays the notch, so in a tab
+   the header pads by nothing and paints no black band. */
 .header.inTab,
 .header.inTab::before {
   padding-top: 0;
@@ -511,10 +477,6 @@
 
 .header.inTab::before {
   height: 0;
-}
-
-.header.inTab .headerControls {
-  top: 0;
 }
 
 @media (display-mode: standalone), (display-mode: fullscreen) {
@@ -525,15 +487,8 @@
   .header.inTab::before {
     height: 0;
   }
-
-  .header.inTab .headerControls {
-    top: 0;
-  }
 }
 
-/* No .frameFinish dark overlay / clip-path: polygon(evenodd, ...) on the global
-   header (Dan 2026-11-28: mobile global header must never appear faded). Both
-   global-header-desktop-black-v2.png and global-header-mobile-v1.png already
-   carry the approved dark-metal rails directly in the artwork, matching World
-   Hub's UniversalHeader with zero dimming veil over the top bar. Guarded by
+/* No .frameFinish dark overlay / clip-path / backdrop-filter / mask-image on
+   the global header (Dan 2026-11-28). Guarded by
    tests/mobile-header-never-faded.law.test.ts. */

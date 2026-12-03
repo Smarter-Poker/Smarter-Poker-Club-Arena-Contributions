@@ -98,33 +98,24 @@ whichever test the next agent notices first.
   violation and remove it; do not read 10.6 as a reason to give the squeeze
   to seats Dan excluded.
 
-- **Owner update October 16, 2026: a very thin 1 pixel invisible black frame.**
-  The decorative chrome ornament stays masked.
-
-- **The header portrait's frame is a 1px black hairline and the baked
-  ornament is masked (ruled 2026-09-07, Dan, fourth time):** the approved
-  artwork bakes a silver ring with a blue glow around the profile slot. That
-  ring is never shown. `.profileBtn` paints an opaque `#000` disc over the
-  whole ornament at every width - centred on it, covering the glow (r 52 on
-  the 1648x168 plane) and clear of the rails (r 62) - and the photo's only
-  frame is `border: 1px solid rgba(0, 0, 0, 0.94)` on `.profileAvatarSlot`,
-  declared once. Dan, 2026-09-07, with a screenshot of the ring: "the profile
-  pic is supposed to be a .5 pixel black frame that 'appears invisible'
-  instead of this thick broken frame that exists now. once you fix it back, i
-  need you to harden it, and make it regression proof." Earlier, the same:
-  2026-08-31 (#2183, #2305, #2366 - ring removed, thin black edge, 0.5px),
-  2026-09-03 ("INSTEAD OF HAVING THE .50 PIXEL BLACK INVISIBLE CIRCLE
-  FRAME"), 2026-09-05 ("NOT IN ITS FRAME"). The loser: the 2026-09-01
-  "aperture" treatment (#2515) that removed the disc below 901px, seated the
-  photo inside the ring and wrote tests calling the disc "a shape drawn over
-  approved artwork" - which is why the 09-03 and 09-05 fixes restored only
-  the hairline and left the ring. "NO BOXES OVER HEADER ICONS" is about focus
-  rings on icons; the disc is its one deliberate exception. Pinned by
-  arithmetic in `the-header-portrait-frame-is-a-hairline.law.test.ts` and by
-  rendered pixels in `tests/e2e/header-portrait-frame.spec.ts`. The World Hub
-  and Club Commander headers carry the identical rule
-  (`GLOBAL_HEADER_PROFILE_FRAME_LAW.md` in the World Hub repo). Do not show
-  the ring; do not read "fix the profile image" as "show the ring".
+- **Owner update 2026-11-29 (November 29, 2026; synced to Club Arena 2026-12-02): approved
+  quilted leather & chrome global header with one 1px chrome rim around the
+  live profile photo.** Supersedes the September/October 2026 whole-header PNGs
+  (`global-header-desktop-black-v2.png` / `global-header-mobile-v1.png`),
+  baked-ring masking disc, and 1px black rim. Club Arena's `GlobalHeader.tsx`
+  and `GlobalHeader.module.css` match World Hub's `ApprovedHeaderSurface` and
+  `approvedHeaderSkin.js` (PRs #3443, #3466, #3467, #3472): single-row CSS Grid
+  frame (`clamp(58px, 10.2vw, 168px)`), six immutable AVIF/WebP assets
+  SHA-256-identical to World Hub, centered wordmark blue shine, zero icon
+  captions, conditional VIP (5-slot) vs standard (4-slot) right actions, and
+  `.profileAvatarSlot` declaring `border: 1px solid #c6cbd0` once with
+  `aspect-ratio: 1` on both slot and photo. Pinned by
+  `tests/the-header-portrait-frame-is-a-hairline.law.test.ts` and
+  `tests/e2e/header-portrait-frame.spec.ts`. Historical September context:
+  the retired whole-header artwork baked a silver ring and blue glow ("thick
+  broken frame"), which previously required an opaque `#000` masking disc and
+  invisible hairline; never restore either the retired whole-header PNGs or
+  the baked ring from historical notes.
 
 - **The next hand deals two seconds after completion (ruled 2026-09-07,
   Dan):** "LOTS OF HANDS ARE NOT STARTING THE NEXT HAND 2 SECONDS AFTER THE

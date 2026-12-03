@@ -1,3 +1,3 @@
 # tests/the-header-portrait-frame-is-a-hairline.law.test.ts
 
-The header portrait's only frame is a 1px black hairline; the artwork's baked chrome ring is masked by an opaque black disc at every width (Dan 2026-08-31, 09-03, 09-05, 09-07 - see resolved conflicts)
+Club Arena's global header must match the owner-approved November 29, 2026 quilted leather and chrome header (parity with World Hub PRs #3443, #3466, #3467, #3472): native single-row CSS Grid frame, six canonical immutable AVIF/WebP assets byte-identical to World Hub, centered wordmark shine, zero icon captions, conditional VIP 5-slot vs standard 4-slot right actions, and a single 1px chrome rim (`#c6cbd0`) on `.profileAvatarSlot` with square `aspect-ratio: 1` portrait sizing (supersedes the retired September/October whole-header PNGs and `#000` ornament mask).

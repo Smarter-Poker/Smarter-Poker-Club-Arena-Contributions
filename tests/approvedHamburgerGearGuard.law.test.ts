@@ -36,12 +36,24 @@ const APPROVED_ART = {
     '37f2dd1cf6bf264c20402a1a928fa053bcdde4866b231e6d9c5f7d158d01df2a',
   'public/images/global-header/global-header-desktop.png':
     '7c5613a84a395abd6b9527785b46c99fb28b6264e2258bee366a04cac5500c7f',
+  'public/images/global-header/quilted-leather.810f7aa62d.avif':
+    '810f7aa62d9c85dc5f06c5166b47da97e02e7a61d04ab0410ec3a8fb2c0c8356',
+  'public/images/global-header/quilted-leather.370c7d78b5.webp':
+    '370c7d78b5135fa292d3662495151341a8ca1a99fbc3641aec337876dcc5b8af',
+  'public/images/global-header/left-controls-atlas.47901110d3.avif':
+    '47901110d37ee6e652c98f17db1e607ed602806ea71976bc1840998694cd16bf',
+  'public/images/global-header/left-controls-atlas.5e029390d4.webp':
+    '5e029390d402e0ccfb173d9be15d2fe15d214cc42f3f2ea97f1e00085ff73a5b',
+  'public/images/global-header/right-icons-atlas.a496f231f1.avif':
+    'a496f231f1a2dcfa04d8979827501f2edccea6993e9c6d3e320c64c064e42a00',
+  'public/images/global-header/right-icons-atlas.636628fb65.webp':
+    '636628fb650443017d01b1b18fea439801e4da53927bba7c9c8313708a7b9d19',
 } as const;
 
 const MENU_TRIGGERS = [
   {
     file: 'src/components/navigation/GlobalHeader.tsx',
-    required: ['menu.png', 'aria-label="Open Menu"'],
+    required: ['data-menu-symbol="hamburger"', 'navArtMenu', 'aria-label="Open Menu"'],
   },
   {
     file: 'src/components/navigation/FloatingHamburger.tsx',
