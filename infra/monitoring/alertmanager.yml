@@ -113,6 +113,23 @@ route:
       repeat_interval: 4h
       continue: true
 
+    # ENGINE CRASH EMAIL (2026-12-03, owner order). The three alerts that say
+    # the engine stopped or restarted with no break running also email the
+    # owner directly, then continue to the usual critical email. The cause,
+    # what was running and whether it is back reach the owner in Club Arena
+    # Messenger from the outside watcher (supabase migration 20261203042144),
+    # which also covers a host that dies with this Alertmanager on it. Every
+    # one of these rules carries the maintenance-break guard, so the planned
+    # restarts (the 4 AM Chicago reset included) never send this email.
+    - matchers:
+        - component="engine"
+        - alertname=~"EngineDown|EngineScrapeDown|EngineRestartedOutsideTheBreak"
+      receiver: email-engine-crash
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 1h
+      continue: true
+
     - matchers:
         - severity="critical"
       receiver: email-critical
@@ -181,6 +198,25 @@ receivers:
             <p style="color:#888;font-size:12px;margin-top:16px">
               Engine health: <a href="https://engine.smarter.poker/health">engine.smarter.poker/health</a><br>
               Check <code>stalledTables</code> for the affected table ids.
+            </p>
+          </div>
+
+  # The owner's own inbox for an engine crash (see the route above).
+  - name: email-engine-crash
+    email_configs:
+      - to: 'daniel@bekavactrading.com'
+        send_resolved: true
+        headers:
+          Subject: '{{ if eq .Status "firing" }}[ENGINE CRASH]{{ else }}[ENGINE BACK]{{ end }} {{ .CommonLabels.alertname }}, Club Arena engine'
+        html: |
+          <div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:640px">
+            <h2 style="color:#c0392b;margin-bottom:4px">{{ if eq .Status "firing" }}The Club Arena engine stopped{{ else }}The Club Arena engine is answering again{{ end }}</h2>
+            {{ range .Alerts }}
+              <p><strong>{{ .Annotations.summary }}</strong></p>
+            {{ end }}
+            <p>The cause (the engine's own exit record), what was running and whether it is back are in your Club Arena Messenger, in the message from the Reliability Controller.</p>
+            <p style="color:#888;font-size:12px;margin-top:16px">
+              Engine health: <a href="https://engine.smarter.poker/health">engine.smarter.poker/health</a>
             </p>
           </div>
 

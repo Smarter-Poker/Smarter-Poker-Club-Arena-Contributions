@@ -18,7 +18,13 @@ done
   alertname=MonitoringCanary component=tournament severity=canary
 # Preserve the unrelated infrastructure escalation policy.
 "$@" config routes test --config.file="$config" --verify.receivers=codex-inbox,email-critical \
-  alertname=EngineScrapeDown component=engine severity=critical
+  alertname=EngineDiscoveryStalled component=engine severity=critical
+# 2026-12-03: an engine crash also emails the owner directly (owner order),
+# then keeps the inbox and the critical email.
+for name in EngineScrapeDown EngineDown EngineRestartedOutsideTheBreak; do
+  "$@" config routes test --config.file="$config" --verify.receivers=codex-inbox,email-engine-crash,email-critical \
+    alertname="$name" component=engine severity=critical
+done
 # 2026-11-11: routine warnings send no email (owner decision). Critical keeps
 # the email emergency path; every non-canary alert still reaches the inbox
 # webhook; a warning stops at codex-inbox and cannot fall through to the
