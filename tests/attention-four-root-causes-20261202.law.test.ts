@@ -132,7 +132,9 @@ describe('Needs Your Attention (4) root-cause fixes and hardening (2026120219294
   });
 
   it('LAW 4: fn_sp_digest_attention stops false-paging optional phone skips while preserving broken-OTP and cohort-drop detection', () => {
-    const latest = newestMigrationMatching(/fn_sp_digest_attention/);
+    const latest = newestMigrationMatching(
+      /CREATE\s+OR\s+REPLACE\s+FUNCTION\s+public\.fn_sp_digest_attention\b|phone_verification_low/i
+    );
     expect(latest.sql).toContain(
       "COALESCE((p_metrics#>>'{growth,otp_codes_sent}')::numeric, 0) >= 3 AND COALESCE(v2, 0) = 0"
     );

@@ -17,7 +17,10 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const BANNED_DASH_RE = /[\u2013\u2014]/;
-const FN_REF_RE = /\b(?:public|smarter_private)\.(fn_[a-z0-9_]+|reliability_[a-z0-9_]+)\b/gi;
+const FN_REF_RE =
+  /\b(?:public|smarter_private)\.((?:fn|sp|trg|assert|reliability|hand)_[a-z0-9_]+)\b/gi;
+const CREATE_FN_RE =
+  /\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public|smarter_private)\.([a-z0-9_]+)\s*\(/gi;
 
 export function findBannedDashLines(sql) {
   const hits = [];
@@ -33,21 +36,37 @@ export function findBannedDashLines(sql) {
 
 export function extractTouchedFunctions(sql) {
   const names = new Set();
-  for (const m of String(sql || '').matchAll(FN_REF_RE)) {
+  const text = String(sql || '');
+  for (const m of text.matchAll(FN_REF_RE)) {
+    names.add(m[1].toLowerCase());
+  }
+  for (const m of text.matchAll(CREATE_FN_RE)) {
     names.add(m[1].toLowerCase());
   }
   return [...names].sort();
+}
+
+function collectLawTestFiles(dir, prefix, out) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    const rel = `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      collectLawTestFiles(full, rel, out);
+    } else if (entry.isFile() && entry.name.endsWith('.law.test.ts')) {
+      out.push({ abs: full, rel });
+    }
+  }
 }
 
 export function findReferencingLawTests(rootDir, functionNames) {
   if (!functionNames.length) return [];
   const testsDir = join(rootDir, 'tests');
   if (!existsSync(testsDir)) return [];
+  const candidates = [];
+  collectLawTestFiles(testsDir, 'tests', candidates);
   const matched = [];
-  for (const entry of readdirSync(testsDir)) {
-    if (!entry.endsWith('.law.test.ts')) continue;
-    const rel = `tests/${entry}`;
-    const body = readFileSync(join(testsDir, entry), 'utf8').toLowerCase();
+  for (const { abs, rel } of candidates) {
+    const body = readFileSync(abs, 'utf8').toLowerCase();
     if (functionNames.some((fn) => body.includes(fn))) {
       matched.push(rel);
     }
@@ -55,10 +74,27 @@ export function findReferencingLawTests(rootDir, functionNames) {
   return matched.sort();
 }
 
-function addedMigrationsAgainstMain(rootDir) {
+export function parseCliArgs(argv) {
+  const dryRun = argv.includes('--no-vitest');
+  const baseIdx = argv.indexOf('--base');
+  const base =
+    baseIdx !== -1 && argv[baseIdx + 1] && !argv[baseIdx + 1].startsWith('--')
+      ? argv[baseIdx + 1]
+      : 'origin/main';
+  const filesIdx = argv.indexOf('--files');
+  const files = [];
+  if (filesIdx !== -1) {
+    for (let i = filesIdx + 1; i < argv.length && !argv[i].startsWith('--'); i += 1) {
+      files.push(argv[i]);
+    }
+  }
+  return { dryRun, base, files: files.length ? files : null };
+}
+
+function changedMigrationsAgainstBase(rootDir, baseRef) {
   const out = execFileSync(
     'git',
-    ['diff', '--name-only', '--diff-filter=A', 'origin/main...HEAD', '--', 'supabase/migrations/*.sql'],
+    ['diff', '--name-only', '--diff-filter=AM', `${baseRef}...HEAD`, '--', 'supabase/migrations/*.sql'],
     { cwd: rootDir, encoding: 'utf8' }
   );
   return out
@@ -69,16 +105,11 @@ function addedMigrationsAgainstMain(rootDir) {
 
 function main() {
   const rootDir = process.cwd();
-  const args = process.argv.slice(2);
-  const dryRun = args.includes('--no-vitest');
-  const filesIdx = args.indexOf('--files');
-  const files =
-    filesIdx !== -1
-      ? args.slice(filesIdx + 1).filter((a) => !a.startsWith('--'))
-      : addedMigrationsAgainstMain(rootDir);
+  const { dryRun, base, files: explicitFiles } = parseCliArgs(process.argv.slice(2));
+  const files = explicitFiles ?? changedMigrationsAgainstBase(rootDir, base);
 
   if (!files.length) {
-    console.log('[new-migration-law-gate] no new migrations added against origin/main; skipping.');
+    console.log(`[new-migration-law-gate] no new/modified migrations against ${base}; skipping.`);
     return;
   }
 

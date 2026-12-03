@@ -14,6 +14,7 @@ import {
   extractTouchedFunctions,
   findBannedDashLines,
   findReferencingLawTests,
+  parseCliArgs,
 } from '../scripts/ci/check-new-migration-law-invariants.mjs';
 
 const ROOT = process.cwd();
@@ -29,13 +30,38 @@ describe('new migration pre-push law invariant gate', () => {
     ]);
   });
 
-  it('extracts modified public and smarter_private functions and finds their law tests', () => {
+  it('extracts fn_, sp_, trg_, assert_, reliability_, hand_, and CREATE FUNCTION targets and scans nested tests/ directories', () => {
     const fns = extractTouchedFunctions(
-      'CREATE OR REPLACE FUNCTION public.fn_sp_digest_attention(date,jsonb)\nPERFORM smarter_private.reliability_proved_source_resolution(id);'
+      'CREATE OR REPLACE FUNCTION public.fn_sp_digest_attention(date,jsonb)\n' +
+        'PERFORM smarter_private.reliability_proved_source_resolution(id);\n' +
+        'PERFORM public.sp_ca_resolve_settled_financial_alerts_in_pages();\n' +
+        'CREATE OR REPLACE FUNCTION smarter_private.custom_audit_helper() RETURNS void'
     );
-    expect(fns).toEqual(['fn_sp_digest_attention', 'reliability_proved_source_resolution']);
+    expect(fns).toEqual([
+      'custom_audit_helper',
+      'fn_sp_digest_attention',
+      'reliability_proved_source_resolution',
+      'sp_ca_resolve_settled_financial_alerts_in_pages',
+    ]);
     const tests = findReferencingLawTests(ROOT, ['fn_sp_digest_attention']);
     expect(tests).toContain('tests/the-horse-fleet-measures-its-stuck-horses.law.test.ts');
+    // Must also discover nested law tests under tests/law/ or tests/config/
+    const nested = findReferencingLawTests(ROOT, ['fn_award_satellite_seat']);
+    expect(nested).toContain('tests/law/SatelliteSeatIsBackedByTheSatellitePool.law.test.ts');
+  });
+
+  it('parses --base, --no-vitest, and --files flags cleanly', () => {
+    expect(parseCliArgs([])).toEqual({ dryRun: false, base: 'origin/main', files: null });
+    expect(parseCliArgs(['--base', 'HEAD~1', '--no-vitest'])).toEqual({
+      dryRun: true,
+      base: 'HEAD~1',
+      files: null,
+    });
+    expect(parseCliArgs(['--files', 'a.sql', 'b.sql', '--no-vitest'])).toEqual({
+      dryRun: true,
+      base: 'origin/main',
+      files: ['a.sql', 'b.sql'],
+    });
   });
 
   it('is wired into .husky/pre-push before CA_HEAVY_PATHS and ca_heavy_slot()', () => {
