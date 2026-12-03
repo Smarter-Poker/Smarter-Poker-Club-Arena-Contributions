@@ -46,6 +46,12 @@ const COVERED = [
   'omahaLimpReraiseVsIsoRaiser',
   'omahaAcesReraiseWhenCommitted',
   'omahaAcesFoldReraisesWhenCommitted',
+  // 2026-12-02 (hardening audit of the 2026-12-01 merges, P17): every option section is listed here
+  'omahaTurnBetPriorIsPotTypeSplit',
+  'omahaReraisedFlopFoldIsPriced',
+  'omahaRaiseFoldIsPeopleMeasured',
+  'omahaFlopTurnBluffIsLinePriced',
+  'omahaBarrelPlanRollIsPriced',
 ];
 
 /** Where a bare test file name is looked up. */
@@ -102,6 +108,9 @@ describe('LAW: the Horse option root-cause record keeps its method and names onl
       )
     );
     expect(COVERED.filter((o) => !inHeadings.has(o))).toEqual([]);
+    // 2026-12-02: a section cannot be dropped silently either: every option named in a section heading is covered
+    // (sections for #12472, #12499 and #12505 existed on 2026-12-01 while this list did not hold them).
+    expect([...inHeadings].filter((o) => !COVERED.includes(o)).sort()).toEqual([]);
     expect([...inHeadings].filter((o) => !registry.includes(`'${o}'`))).toEqual([]);
   });
 

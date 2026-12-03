@@ -1,0 +1,49 @@
+name: The pair list matches main on the merge result
+
+# docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P18 (2026-12-02): #12509 copied
+# PAIRED_OPTION_PARENTS into fn_ca_horse_option_pairs() at its base while #12505
+# added a pair on main; CI checks out the PR head, so both stayed green and main
+# went red. This job merges the CURRENT main into the head and runs the pair test
+# on that merge result. No timer: pull_request only, scoped to the paths that can
+# change either pair list. Pinned by
+# tests/the-pair-list-is-checked-on-the-merge-result.law.test.ts.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/**'
+      - scripts/ops/horse-option-switch-lib.mjs
+      - tests/unit/horseOptionPairsMatchTheDatabase.test.ts
+      - .github/workflows/the-pair-list-matches-main-on-the-merge-result.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: the-pair-list-matches-main-on-the-merge-result-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  the-pair-list-matches-main-on-the-merge-result:
+    name: The database pair list equals the repository pair list on head + current main
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Merge the current main into the head
+        run: |
+          git config user.name pair-list-check
+          git config user.email pair-list-check@users.noreply.github.com
+          git fetch --no-tags origin main
+          git merge --no-edit --no-ff origin/main
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: The pair test on the merge result
+        run: npx vitest run tests/unit/horseOptionPairsMatchTheDatabase.test.ts

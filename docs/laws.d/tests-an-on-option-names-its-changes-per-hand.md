@@ -1,0 +1,3 @@
+# tests/an-on-option-names-its-changes-per-hand.law.test.ts
+
+An option that is ON or on_shadow in the committed switch snapshot (docs/horse-option-switch-state.json) names its changes per hand (HAND_OPTION_RECEIPT_OPTIONS in server/src/engine/HorseHandOptionReceipts.ts, the per-hand receipts of #12468) or is on one of two closed lists that may only shrink: the options ON before per-hand receipts existed (audit #251) and the lane options merged on 2026-12-01 whose per-hand receipt is owed. Deterministic: it reads the snapshot and the source text, never the database. Root cause and history: docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P17.
