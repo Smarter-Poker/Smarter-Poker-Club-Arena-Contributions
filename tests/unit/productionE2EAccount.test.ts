@@ -3313,4 +3313,135 @@ describe("the stale sweep keeps a player of a retired fixture's finished game (2
     expect(proof).toBeGreaterThan(-1);
     expect(door).toBeGreaterThan(proof);
   });
+
+  it('keeps a retired fixture player whose only positive chip_balance is proved by post-retirement Monday weekly rakeback (2026-11-30, incident d394ec12)', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const RETIRED_AT = '2026-11-27T17:27:33.844416+00:00';
+    const world = terminal();
+    world.memberships[0].chip_balance = '0.01';
+    world.clubs[0].retired_at = RETIRED_AT;
+    const ledgerRows = [
+      {
+        amount: '0.01',
+        category: 'rakeback',
+        to_type: 'player_wallet',
+        status: 'posted',
+        created_at: '2026-11-30T10:29:00.175570+00:00',
+        idempotency_key: 'round3-period:v3:1a4efeac-7541-41d9-9c4b-7e49bf5556a2',
+      },
+    ];
+    const base = build(world);
+    const fetchWithLedger = vi.fn(async (input: string | URL | Request) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes('/rest/v1/chip_ledger?')) return Response.json(ledgerRows);
+      return base.fetchImpl(input);
+    });
+    await expect(
+      cleanupStaleProductionE2EAccounts({
+        environment: {
+          ...environment(mkdtempSync(join(tmpdir(), 'production-e2e-hu-rb-'))),
+          DATABASE_URL: 'postgres://synthetic',
+        },
+        fetchImpl: fetchWithLedger as typeof fetch,
+        now: NOW,
+        wait: vi.fn().mockResolvedValue(undefined),
+        databaseClientFactory: async () => ({
+          query: vi.fn(async () => ({ rows: [] })),
+          connect: vi.fn(),
+          end: vi.fn(),
+        }),
+      })
+    ).resolves.toBe(0);
+    expect(base.doors).toHaveLength(0);
+  });
+
+  it.each([
+    [
+      'post-retirement credit is not rakeback',
+      '0.01',
+      [
+        {
+          amount: '0.01',
+          category: 'club_bank_send',
+          to_type: 'player_wallet',
+          status: 'posted',
+          created_at: '2026-11-30T10:29:00.175570+00:00',
+          idempotency_key: 'round3-period:v3:1a4efeac-7541-41d9-9c4b-7e49bf5556a2',
+        },
+      ],
+    ],
+    [
+      'post-retirement rakeback sum does not equal chip_balance (unclaimed pre-retirement chips remain)',
+      '0.02',
+      [
+        {
+          amount: '0.01',
+          category: 'rakeback',
+          to_type: 'player_wallet',
+          status: 'posted',
+          created_at: '2026-11-30T10:29:00.175570+00:00',
+          idempotency_key: 'round3-period:v3:1a4efeac-7541-41d9-9c4b-7e49bf5556a2',
+        },
+      ],
+    ],
+    [
+      'post-retirement rakeback lacks the weekly round3-period idempotency key',
+      '0.01',
+      [
+        {
+          amount: '0.01',
+          category: 'rakeback',
+          to_type: 'player_wallet',
+          status: 'posted',
+          created_at: '2026-11-30T10:29:00.175570+00:00',
+          idempotency_key: 'manual-rakeback:1',
+        },
+      ],
+    ],
+    [
+      'rakeback timestamp is not strictly after retired_at',
+      '0.01',
+      [
+        {
+          amount: '0.01',
+          category: 'rakeback',
+          to_type: 'player_wallet',
+          status: 'posted',
+          created_at: '2026-11-27T17:27:33.844416+00:00',
+          idempotency_key: 'round3-period:v3:1a4efeac-7541-41d9-9c4b-7e49bf5556a2',
+        },
+      ],
+    ],
+    ['membership chip_balance is negative', '-0.01', []],
+  ])(
+    'refuses a non-zero retired fixture player balance when %s',
+    async (_reason, balance, ledgerRows) => {
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      const world = terminal();
+      world.memberships[0].chip_balance = balance;
+      world.clubs[0].retired_at = '2026-11-27T17:27:33.844416+00:00';
+      const base = build(world);
+      const fetchWithLedger = vi.fn(async (input: string | URL | Request) => {
+        const url = decodeURIComponent(String(input));
+        if (url.includes('/rest/v1/chip_ledger?')) return Response.json(ledgerRows);
+        return base.fetchImpl(input);
+      });
+      await expect(
+        cleanupStaleProductionE2EAccounts({
+          environment: {
+            ...environment(mkdtempSync(join(tmpdir(), 'production-e2e-hu-rb-refuse-'))),
+            DATABASE_URL: 'postgres://synthetic',
+          },
+          fetchImpl: fetchWithLedger as typeof fetch,
+          now: NOW,
+          wait: vi.fn().mockResolvedValue(undefined),
+          databaseClientFactory: async () => ({
+            query: vi.fn(async () => ({ rows: [] })),
+            connect: vi.fn(),
+            end: vi.fn(),
+          }),
+        })
+      ).rejects.toThrow('Stale recovery left 1 of 1 stale account(s) unrecovered');
+    }
+  );
 });

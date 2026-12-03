@@ -1109,7 +1109,8 @@ export async function provenPlayerOfRetiredFixtureHistory({
       (row) =>
         row.role === 'player' &&
         row.parent_agent_id == null &&
-        isZero(row.chip_balance) &&
+        Number.isFinite(Number(row.chip_balance ?? 0)) &&
+        Number(row.chip_balance ?? 0) >= 0 &&
         isZero(row.promo_balance) &&
         isZero(row.held_chips) &&
         isZero(row.locked_chips) &&
@@ -1120,7 +1121,9 @@ export async function provenPlayerOfRetiredFixtureHistory({
     return null;
   }
   const clubIds = new Set(memberships.map((row) => row.club_id));
-  const clubs = await read(`clubs?select=id,name,lifecycle_status&id=in.${list(clubIds)}`);
+  const clubs = await read(
+    `clubs?select=id,name,lifecycle_status,retired_at&id=in.${list(clubIds)}`
+  );
   if (
     clubs.length !== clubIds.size ||
     !clubs.every(
@@ -1133,6 +1136,51 @@ export async function provenPlayerOfRetiredFixtureHistory({
     )
   ) {
     return null;
+  }
+  // A retired Cert HU / Cert RH club that ran real tournament hands settles
+  // its weekly standalone fee recognition and Round 3 rakeback on Monday
+  // (round3-period:*), crediting pennies (e.g. 0.01) into already-zeroed
+  // retired-club player wallets days after retirement (2026-11-30, incident
+  // d394ec12). Accept a positive chip_balance ONLY when every cent is proved
+  // by posted post-retirement weekly rakeback ledger legs for that retired
+  // club and zero non-rakeback credits landed after retirement.
+  const clubsById = new Map(clubs.map((club) => [club.id, club]));
+  for (const row of memberships) {
+    if (isZero(row.chip_balance)) continue;
+    const club = clubsById.get(row.club_id);
+    const retiredAt = club?.retired_at;
+    const retiredMs = typeof retiredAt === 'string' ? Date.parse(retiredAt) : Number.NaN;
+    if (!Number.isFinite(retiredMs)) return null;
+    const expectedCents = Math.round(Number(row.chip_balance) * 100);
+    if (!(expectedCents > 0)) return null;
+    const postCredits = await read(
+      'chip_ledger?select=amount,category,to_type,status,created_at,idempotency_key' +
+        `&club_id=eq.${encodeURIComponent(row.club_id)}` +
+        `&to_entity_id=eq.${id}` +
+        '&to_type=eq.player_wallet' +
+        '&status=eq.posted' +
+        `&created_at=gt.${encodeURIComponent(retiredAt)}`
+    );
+    if (!postCredits.length) return null;
+    let rakebackCents = 0;
+    for (const leg of postCredits) {
+      const amount = Number(leg.amount);
+      const legMs = Date.parse(String(leg.created_at || ''));
+      if (
+        leg.category !== 'rakeback' ||
+        leg.to_type !== 'player_wallet' ||
+        leg.status !== 'posted' ||
+        !String(leg.idempotency_key || '').startsWith('round3-period:') ||
+        !Number.isFinite(amount) ||
+        amount <= 0 ||
+        !Number.isFinite(legMs) ||
+        legMs <= retiredMs
+      ) {
+        return null;
+      }
+      rakebackCents += Math.round(amount * 100);
+    }
+    if (rakebackCents !== expectedCents) return null;
   }
 
   const entries = await read(`tournament_players?select=tournament_id&user_id=eq.${id}`);

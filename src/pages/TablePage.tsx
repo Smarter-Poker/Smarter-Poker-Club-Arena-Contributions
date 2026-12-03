@@ -24437,14 +24437,25 @@ function LiveTablePage({
     },
   });
 
+  const resolvedTopUpAsset =
+    tableState.tableId === tableId &&
+    (tableState.arenaAsset === 'chips' || tableState.arenaAsset === 'diamonds')
+      ? tableState.arenaAsset
+      : null;
+
   useTopUpAccounting({
-    asset: tableState.arenaAsset === 'diamonds' ? 'diamonds' : 'chips',
+    asset: resolvedTopUpAsset,
     tableEvent: engineLastEvent as Record<string, unknown> | null,
     tableId,
     userId,
     seat: tableState.heroSeat,
     enabled:
-      !lightningRoom && !lightningObserver && !tableState.isTournament && tableState.heroSeat > 0,
+      !lightningRoom &&
+      !lightningObserver &&
+      !tableLoadFailure &&
+      resolvedTopUpAsset !== null &&
+      !tableState.isTournament &&
+      tableState.heroSeat > 0,
     connected: engineWsStatus === 'connected',
     revision: fundingRevision,
     event: engineLastUserEvent,

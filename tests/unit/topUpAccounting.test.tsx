@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/lib/supabase', () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }));
@@ -136,5 +138,49 @@ describe('chip canonical funding', () => {
     await waitFor(() => expect(h.onFunding).toHaveBeenCalledTimes(2));
     await act(async () => finish({ ...facts, totalBuyIn: 100 }));
     expect(h.onFunding).toHaveBeenCalledTimes(2);
+  });
+
+  it('never reads before table metadata resolves arenaAsset and table kind, and reads once resolved as cash', async () => {
+    const read = vi.fn(async () => ({ totalBuyIn: 50 }));
+    const onFunding = vi.fn();
+    const base = {
+      tableId: 'sng-or-feeder',
+      asset: null as 'chips' | 'diamonds' | null,
+      tableEvent: null as Record<string, unknown> | null,
+      userId: 'player',
+      seat: 1,
+      enabled: false,
+      connected: true,
+      revision: 0,
+      event: null as Record<string, unknown> | null,
+      read,
+      onFunding,
+    };
+    const h = renderHook((p) => useTopUpAccounting(p), { initialProps: base });
+    await act(async () => {});
+    expect(read).not.toHaveBeenCalled();
+
+    // Tournament table metadata resolves: asset becomes 'chips' but enabled stays false.
+    h.rerender({ ...base, asset: 'chips', enabled: false });
+    await act(async () => {});
+    expect(read).not.toHaveBeenCalled();
+
+    // Cash table metadata resolves: asset is 'chips' and enabled becomes true.
+    h.rerender({ ...base, asset: 'chips', enabled: true });
+    await waitFor(() => expect(onFunding).toHaveBeenCalledTimes(1));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith('sng-or-feeder', 'player', 'chips');
+  });
+
+  it('TablePage gates useTopUpAccounting on resolved table metadata and never coerces undefined arenaAsset to chips', () => {
+    const src = readFileSync(join(__dirname, '..', '..', 'src', 'pages', 'TablePage.tsx'), 'utf8');
+    const callIdx = src.indexOf('useTopUpAccounting({');
+    expect(callIdx).toBeGreaterThan(-1);
+    const windowSrc = src.slice(Math.max(0, callIdx - 320), callIdx + 480);
+    expect(windowSrc).not.toContain("tableState.arenaAsset === 'diamonds' ? 'diamonds' : 'chips'");
+    expect(windowSrc).toContain('tableState.tableId === tableId');
+    expect(windowSrc).toContain('resolvedTopUpAsset !== null');
+    expect(windowSrc).toContain('!tableLoadFailure');
+    expect(windowSrc).toContain('!tableState.isTournament');
   });
 });
