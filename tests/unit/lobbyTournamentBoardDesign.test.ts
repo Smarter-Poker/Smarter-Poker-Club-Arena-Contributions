@@ -223,11 +223,12 @@ describe('Club Arena Tournament Board lobby design', () => {
       page.indexOf('\n  return (', page.indexOf('const filterAndSortButton = ('))
     );
     expect(filterControl).toContain('className={`game-bar__filter-btn');
-    expect(filterControl).toContain("gameType === 'ALL' ? 'Sort' : 'Filters And Sort'");
+    expect(filterControl).toContain('aria-label="Filters And Sort"');
+    expect(filterControl).toContain('<LobbyFilterLabel>Filters</LobbyFilterLabel>');
     expect(filterControl).toContain('setFiltersOpen(true)');
     expect(refinements).toContain('persistAdvFilters(resolvedClubId, next)');
     expect(refinements).toContain('selectFavoritesOnly(!favoritesOnly)');
-    expect(refinements).not.toContain('<LobbyFilterLabel>Favorites</LobbyFilterLabel>');
+    expect(refinements).toContain('{favoritesButton}');
     expect(refinements).toContain('<StickyLobbyFilters');
     expect(filterControl).toContain('isFilterActive(fSpec, fVal)');
   });

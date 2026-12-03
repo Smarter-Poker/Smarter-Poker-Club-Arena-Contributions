@@ -305,7 +305,7 @@ describe('the tournament row reviews every lobby-admitted status', () => {
       ];
       await mountLobby();
       fireEvent.click(screen.getByRole('button', { name: 'Tournaments', exact: true }));
-      fireEvent.click(screen.getByRole('tab', { name: "MTT'S", exact: true }));
+      fireEvent.click(screen.getByRole('tab', { name: 'MTTs', exact: true }));
       await flush();
       const row = document.querySelector(
         '.lt-row[data-kind="mtt"][data-id="00000000-0000-4000-8000-000000000201"]'
@@ -381,16 +381,22 @@ describe('Find Your Game starts with two separate sections', () => {
       within(screen.getByRole('tablist', { name: 'Game Type' }))
         .getAllByRole('tab')
         .map((t) => t.textContent);
-    expect(names()).toEqual(['ALL', 'NLH', 'PLO', 'LIMIT']);
+    expect(names()).toEqual(['All Games', 'NLH', 'PLO', 'Limit']);
     expect(
       within(screen.getByLabelText('Game Status'))
         .getAllByRole('button')
         .map((t) => t.textContent)
-    ).toEqual(['All', 'Running', 'Include Limit', 'Show Empty Tables', 'Sort']);
+    ).toEqual(['All Tables', 'Favorites', 'Filters']);
     expect(document.querySelector('.lt-row[data-id="cash-a"]')).not.toBeNull();
-    const limitToggle = screen.getByRole('button', { name: 'Include Limit' });
-    expect(limitToggle.getAttribute('aria-pressed')).toBe('false');
     expect(document.querySelector('.lt-row[data-id="limit-a"]')).toBeNull();
+    // Cash Visibility settings live inside the Filters sheet, without exposing Hold'em-only filters on All Games.
+    fireEvent.click(screen.getByRole('button', { name: 'Filters And Sort', exact: true }));
+    await flush();
+    const allGamesDialog = screen.getByRole('dialog', { name: 'Game Filters' });
+    expect(within(allGamesDialog).queryByRole('group', { name: 'Game Type' })).toBeNull();
+    expect(within(allGamesDialog).queryByRole('heading', { name: 'Required Features' })).toBeNull();
+    const limitToggle = within(allGamesDialog).getByRole('button', { name: 'Include Limit' });
+    expect(limitToggle.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(limitToggle);
     await flush();
     expect(limitToggle.getAttribute('aria-pressed')).toBe('true');
@@ -403,10 +409,12 @@ describe('Find Your Game starts with two separate sections', () => {
     fireEvent.click(limitToggle);
     await flush();
     expect(document.querySelector('.lt-row[data-id="limit-a"]')).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: 'LIMIT', exact: true }));
+    fireEvent.click(within(allGamesDialog).getByRole('button', { name: 'Done', exact: true }));
+    await flush();
+    fireEvent.click(screen.getByRole('tab', { name: 'Limit', exact: true }));
     await flush();
     expect(document.querySelector('.lt-row[data-id="limit-a"]')).not.toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: 'ALL', exact: true }));
+    fireEvent.click(screen.getByRole('tab', { name: 'All Games', exact: true }));
     await flush();
 
     expect(
@@ -425,28 +433,28 @@ describe('Find Your Game starts with two separate sections', () => {
       within(filterTabs)
         .getAllByRole('button')
         .map((t) => t.textContent)
-    ).not.toContain("MTT'S");
+    ).not.toContain('MTTs');
     fireEvent.click(screen.getByRole('button', { name: 'Close Game Filters' }));
     await flush();
     fireEvent.click(tournaments);
     await flush();
-    expect(names()).toEqual(["MTT'S", 'SPINS', "SIT N GO'S", 'SATELLITES']);
+    expect(names()).toEqual(['MTTs', 'Spins', 'Sit & Go', 'Satellites']);
     const headingEl = document.querySelector('.lobby-controls__heading');
     const sectionsEl = document.querySelector('.lobby-game-sections');
-    const favoritesRowEl = document.querySelector('.lobby-controls__favorites-row');
+    const statusRowEl = document.querySelector('.quickprefs__row--status');
     const favoritesBtnEl = document.querySelector('.lobby-controls__favorites');
     const sectionControlsEl = document.getElementById('lobby-game-section-controls');
     expect(headingEl?.querySelector('.lobby-controls__favorites')).toBeNull();
-    expect(favoritesRowEl?.contains(favoritesBtnEl)).toBe(true);
+    expect(statusRowEl?.contains(favoritesBtnEl)).toBe(true);
     expect(
       Boolean(
         headingEl &&
         sectionsEl &&
-        favoritesRowEl &&
         sectionControlsEl &&
+        statusRowEl &&
         headingEl.compareDocumentPosition(sectionsEl) & Node.DOCUMENT_POSITION_FOLLOWING &&
-        sectionsEl.compareDocumentPosition(favoritesRowEl) & Node.DOCUMENT_POSITION_FOLLOWING &&
-        favoritesRowEl.compareDocumentPosition(sectionControlsEl) & Node.DOCUMENT_POSITION_FOLLOWING
+        sectionsEl.compareDocumentPosition(sectionControlsEl) & Node.DOCUMENT_POSITION_FOLLOWING &&
+        sectionControlsEl.contains(statusRowEl)
       )
     ).toBe(true);
     expect(
@@ -523,7 +531,7 @@ it('shows only recorded MTT and SNG satellites when Satellites is selected', asy
   ];
   await mountLobby();
   fireEvent.click(screen.getByRole('button', { name: 'Tournaments', exact: true }));
-  fireEvent.click(screen.getByRole('tab', { name: 'SATELLITES', exact: true }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Satellites', exact: true }));
   await flush();
   for (const id of ['00000000-0000-4000-8000-000000000202', '00000000-0000-4000-8000-000000000203'])
     expect(document.querySelector(`.lt-row[data-id="${id}"]`)).not.toBeNull();
@@ -584,7 +592,7 @@ describe('lobby filters stay attached to the selected game', () => {
     );
     await mountLobby();
     fireEvent.click(screen.getByRole('button', { name: 'Tournaments', exact: true }));
-    fireEvent.click(screen.getByRole('tab', { name: 'SATELLITES', exact: true }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Satellites', exact: true }));
     await flush();
     expect(
       document.querySelector('.lt-row[data-id="00000000-0000-4000-8000-000000000206"]')
@@ -605,14 +613,14 @@ describe('lobby filters stay attached to the selected game', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Favorites', exact: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Tournaments', exact: true }));
     await flush();
-    // At rest the compact rail is hidden; the one primary Favorites action owns undo.
+    // At rest the compact rail is hidden; Favorites is the middle key of the compact status row.
     const favorites = screen.getByRole('button', { name: 'Favorites', exact: true });
     expect(
-      within(screen.getByLabelText('Game Status')).queryByRole('button', {
+      within(screen.getByLabelText('Game Status')).getByRole('button', {
         name: 'Favorites',
         exact: true,
       })
-    ).toBeNull();
+    ).toBe(favorites);
     expect(
       within(screen.getByLabelText('Game Status')).getAllByRole('button').at(-1)
     ).toHaveAccessibleName('Filters And Sort');
@@ -645,7 +653,7 @@ describe('lobby filters stay attached to the selected game', () => {
     const dialog = screen.getByRole('dialog', { name: 'Game Filters' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Spins', exact: true }));
     await flush();
-    expect(screen.getByRole('tab', { name: 'SPINS', exact: true })).toHaveAttribute(
+    expect(screen.getByRole('tab', { name: 'Spins', exact: true })).toHaveAttribute(
       'aria-selected',
       'true'
     );
@@ -661,7 +669,7 @@ describe('lobby filters stay attached to the selected game', () => {
     expect(prefs.sortByTab.MTT).toBeUndefined();
     fireEvent.click(within(dialog).getByRole('button', { name: 'MTT', exact: true }));
     await flush();
-    expect(screen.getByRole('tab', { name: "MTT'S", exact: true })).toHaveAttribute(
+    expect(screen.getByRole('tab', { name: 'MTTs', exact: true })).toHaveAttribute(
       'aria-selected',
       'true'
     );
@@ -672,7 +680,7 @@ describe('lobby filters stay attached to the selected game', () => {
   });
 });
 
-it.each(['SPINS', "SIT N GO'S"])(
+it.each(['Spins', 'Sit & Go'])(
   '%s does not advertise a recycler timestamp as a scheduled start sort',
   async (label) => {
     h.setupReads = [DONE];
@@ -721,7 +729,7 @@ it('Satellite Starting Time puts scheduled MTT dates ahead of seat-first recycle
   ];
   await mountLobby();
   fireEvent.click(screen.getByRole('button', { name: 'Tournaments', exact: true }));
-  fireEvent.click(screen.getByRole('tab', { name: 'SATELLITES', exact: true }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Satellites', exact: true }));
   fireEvent.click(screen.getByRole('button', { name: 'Filters And Sort', exact: true }));
   await flush();
   fireEvent.click(
@@ -836,38 +844,136 @@ it('cash empty-table opt-in is explicit, shared across filters and reset on a fr
   fireEvent.click(screen.getByRole('button', { name: 'Cash Games', exact: true }));
   await flush();
   const present = (id: string) => document.querySelector(`.lt-row[data-id="${id}"]`) !== null;
-  const toggle = () => screen.getByRole('button', { name: 'Show Empty Tables', exact: true });
-  expect(toggle()).toHaveAttribute('aria-pressed', 'false');
+  const openFiltersAndToggleEmpty = async (expectedBefore: 'true' | 'false') => {
+    fireEvent.click(screen.getByRole('button', { name: 'Filters And Sort', exact: true }));
+    await flush();
+    const dialog = screen.getByRole('dialog', { name: 'Game Filters' });
+    const toggle = within(dialog).getByRole('button', { name: 'Show Empty Tables', exact: true });
+    expect(toggle).toHaveAttribute('aria-pressed', expectedBefore);
+    fireEvent.click(toggle);
+    await flush();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close Game Filters' }));
+    await flush();
+  };
   expect(present('low')).toBe(true);
   expect(present('high')).toBe(true);
   expect(present('empty-nlh')).toBe(false);
   expect(present('empty-plo')).toBe(false);
-  fireEvent.click(toggle());
-  await flush();
+  await openFiltersAndToggleEmpty('false');
   expect(present('empty-nlh')).toBe(true);
   expect(present('empty-plo')).toBe(true);
   expect(present('closed')).toBe(false);
   fireEvent.click(screen.getByRole('tab', { name: 'PLO', exact: true }));
   await flush();
-  expect(toggle()).toHaveAttribute('aria-pressed', 'true');
   expect(present('empty-plo')).toBe(true);
-  fireEvent.click(toggle());
+  await openFiltersAndToggleEmpty('true');
+  const statusTrigger = screen.getByRole('button', { name: 'All Tables', exact: true });
+  fireEvent.click(statusTrigger);
   await flush();
   fireEvent.click(screen.getByRole('button', { name: 'Seats Available', exact: true }));
   await flush();
   expect(present('high')).toBe(true);
   expect(present('empty-plo')).toBe(false);
-  fireEvent.click(screen.getByRole('button', { name: 'All', exact: true }));
+  fireEvent.click(
+    within(screen.getByRole('group', { name: 'Game Status Options' })).getByRole('button', {
+      name: 'All Tables',
+      exact: true,
+    })
+  );
   await flush();
   expect(present('empty-plo')).toBe(false);
-  fireEvent.click(toggle());
-  await flush();
+  await openFiltersAndToggleEmpty('false');
   expect(present('empty-plo')).toBe(true);
   cleanup();
   h.setupReads = [DONE];
   await mountLobby();
-  expect(toggle()).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(screen.getByRole('button', { name: 'Filters And Sort', exact: true }));
+  await flush();
+  expect(
+    within(screen.getByRole('dialog', { name: 'Game Filters' })).getByRole('button', {
+      name: 'Show Empty Tables',
+      exact: true,
+    })
+  ).toHaveAttribute('aria-pressed', 'false');
   expect(present('empty-nlh')).toBe(false);
   expect(present('empty-plo')).toBe(false);
   expect(h.register).not.toHaveBeenCalled();
+});
+
+it('streamlined chrome status popup dismisses on Escape and outside click, Favorites works on All Games with shared links, and visible Sort updates board order', async () => {
+  h.setupReads = [DONE];
+  h.tables = [
+    {
+      id: 'cash-low',
+      club_id: 'club-a',
+      name: 'NLH 1/2',
+      game_variant: 'nlh',
+      status: 'running',
+      max_players: 6,
+      current_players: 3,
+      small_blind: 1,
+      big_blind: 2,
+      min_buy_in: 100,
+      max_buy_in: 400,
+    },
+    {
+      id: 'cash-high',
+      club_id: 'club-a',
+      name: 'NLH 5/10',
+      game_variant: 'nlh',
+      status: 'running',
+      max_players: 6,
+      current_players: 5,
+      small_blind: 5,
+      big_blind: 10,
+      min_buy_in: 500,
+      max_buy_in: 2000,
+    },
+  ];
+  await mountLobby('?game=cash-low');
+  fireEvent.click(screen.getByRole('button', { name: 'Cash Games', exact: true }));
+  await flush();
+  fireEvent.click(screen.getByRole('tab', { name: 'All Games', exact: true }));
+  await flush();
+
+  // Status popup opens, dismisses on Escape (restoring focus) and on outside pointerdown.
+  const statusTrigger = screen.getByRole('button', { name: 'All Tables', exact: true });
+  fireEvent.click(statusTrigger);
+  await flush();
+  expect(statusTrigger).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('group', { name: 'Game Status Options' })).toBeVisible();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await flush();
+  expect(statusTrigger).toHaveAttribute('aria-expanded', 'false');
+  expect(document.activeElement).toBe(statusTrigger);
+
+  fireEvent.click(statusTrigger);
+  await flush();
+  expect(statusTrigger).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.pointerDown(document.body);
+  await flush();
+  expect(statusTrigger).toHaveAttribute('aria-expanded', 'false');
+
+  // Visible Sort dropdown above the game list updates order and persists via sort bridge.
+  const sortTrigger = screen.getByRole('button', { name: /^Sort:/ });
+  fireEvent.click(sortTrigger);
+  await flush();
+  fireEvent.click(
+    within(screen.getByRole('group', { name: 'Sort Games Options' })).getByRole('button', {
+      name: 'Stakes: Low To High',
+      exact: true,
+    })
+  );
+  await flush();
+  expect(sortTrigger).toHaveTextContent('Sort: Stakes, Low');
+  const prefs = JSON.parse(localStorage.getItem('ca_lobby_view_viewer:club-a')!);
+  expect(prefs.sortByTab.ALL).toBe('stakes_low');
+
+  // Favorites filters All Games while keeping an explicitly shared ?game= link reachable.
+  const favBtn = screen.getByRole('button', { name: 'Favorites', exact: true });
+  fireEvent.click(favBtn);
+  await flush();
+  expect(favBtn).toHaveAttribute('aria-pressed', 'true');
+  expect(document.querySelector('.lt-row[data-id="cash-low"]')).not.toBeNull();
+  expect(document.querySelector('.lt-row[data-id="cash-high"]')).toBeNull();
 });

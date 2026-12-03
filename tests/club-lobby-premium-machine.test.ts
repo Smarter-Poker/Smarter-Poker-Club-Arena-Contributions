@@ -492,15 +492,18 @@ describe('responsive premium Club Arena', () => {
 
     const headingIdx = PAGE.indexOf('className="lobby-controls__heading"');
     const sectionsIdx = PAGE.indexOf('<LobbyGameSections', headingIdx);
-    const favoritesRowIdx = PAGE.indexOf('className="lobby-controls__favorites-row"', sectionsIdx);
-    const favoritesBtnIdx = PAGE.indexOf('className="lobby-controls__favorites"', favoritesRowIdx);
-    const sectionControlsIdx = PAGE.indexOf('id="lobby-game-section-controls"', favoritesBtnIdx);
+    /* December 2, 2026 (Streamlined Chrome, approved owner design): Favorites
+       moved into the compact Status / Favorites / Filters chrome row under the
+       category strip, so it stays reachable on All Games and typed tabs alike. */
+    const sectionControlsIdx = PAGE.indexOf('id="lobby-game-section-controls"', sectionsIdx);
+    const favoritesKeyIdx = PAGE.indexOf('{favoritesButton}', sectionControlsIdx);
 
     expect(headingIdx).toBeGreaterThan(-1);
     expect(sectionsIdx).toBeGreaterThan(headingIdx);
-    expect(favoritesRowIdx).toBeGreaterThan(sectionsIdx);
-    expect(favoritesBtnIdx).toBeGreaterThan(favoritesRowIdx);
-    expect(sectionControlsIdx).toBeGreaterThan(favoritesBtnIdx);
+    expect(sectionControlsIdx).toBeGreaterThan(sectionsIdx);
+    expect(favoritesKeyIdx).toBeGreaterThan(sectionControlsIdx);
+    expect(PAGE).not.toContain('className="lobby-controls__favorites-row"');
+    expect(PAGE).toContain('className="lobby-controls__favorites"');
     expect(PAGE.slice(headingIdx, sectionsIdx)).not.toContain('lobby-controls__favorites');
 
     expect(TOP_CSS).not.toContain('.lobby-controls__heading:has(.lobby-controls__favorites)');

@@ -451,6 +451,13 @@ function fmt(n: number): string {
   return Number.isInteger(n) ? n.toLocaleString('en-US') : n.toFixed(2);
 }
 
+export interface CashVisibilityControls {
+  showEmptyTables: boolean;
+  onToggleShowEmptyTables: () => void;
+  includeFixedLimit?: boolean;
+  onToggleIncludeFixedLimit?: () => void;
+}
+
 interface AdvancedFiltersProps {
   clubId: string;
   /** Tab the sheet opens on, so it matches the lobby the player came from. */
@@ -465,13 +472,14 @@ interface AdvancedFiltersProps {
   sortOptions?: { key: string; label: string }[];
   /**
    * ALL has no filter spec of its own, and the lobby deliberately ignores the
-   * per-type filters while it is the active tab - so on ALL this sheet showed
-   * a game-type row and five filter sections that could be set, saved, and
-   * then have no effect on the list behind them. In that mode it is a Sort
-   * sheet and says so: the type tabs and every filter section are gone, and
-   * only Sort By remains. Nothing on screen does nothing.
+   * per-type filters while it is the active tab - so on ALL this sheet hides
+   * the type tabs and Hold'em-specific sections so nothing on screen silently
+   * edits ineffective filters. Sort and optional cash visibility controls stay
+   * live and apply immediately.
    */
   sortOnly?: boolean;
+  /** Cash visibility toggles housed inside the Filters sheet (owner design). */
+  cashVisibility?: CashVisibilityControls;
 }
 
 export default function AdvancedFilters({
@@ -485,6 +493,7 @@ export default function AdvancedFilters({
   onClose,
   onApply,
   sortOnly = false,
+  cashVisibility,
 }: AdvancedFiltersProps) {
   // A deployed shell must not replace a sheet while the player is editing.
   // All closing paths unmount this owner and release only its own lease.
@@ -640,8 +649,14 @@ export default function AdvancedFilters({
     [store, activeType, spec]
   );
 
+  const cashVisibilityCount =
+    (cashVisibility?.showEmptyTables ? 1 : 0) + (cashVisibility?.includeFixedLimit ? 1 : 0);
+  const pureSortSheet = sortOnly && !cashVisibility;
+
   const activeCount = useMemo(() => {
-    if (!spec) return sortKey && sortKey !== 'recommended' ? 1 : 0;
+    if (sortOnly || !spec) {
+      return (sortKey && sortKey !== 'recommended' ? 1 : 0) + cashVisibilityCount;
+    }
     const empty = emptyFilterValue(spec);
     let count = 0;
     count += value.format.length;
@@ -654,8 +669,9 @@ export default function AdvancedFilters({
     if (value.rangeMin !== empty.rangeMin || value.rangeMax !== empty.rangeMax) count += 1;
     if (value.seatMin !== empty.seatMin || value.seatMax !== empty.seatMax) count += 1;
     if (sortKey && sortKey !== 'recommended') count += 1;
+    count += cashVisibilityCount;
     return count;
-  }, [sortKey, spec, value]);
+  }, [cashVisibilityCount, sortKey, sortOnly, spec, value]);
 
   const activeTypeLabel = TABS.find((tab) => tab.key === activeType)?.label ?? 'Games';
 
@@ -731,7 +747,7 @@ export default function AdvancedFilters({
         className="afx-sheet"
         role="dialog"
         aria-modal="true"
-        aria-label={sortOnly ? 'Sort' : 'Game Filters'}
+        aria-label={pureSortSheet ? 'Sort' : 'Game Filters'}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="afx-head">
@@ -739,18 +755,18 @@ export default function AdvancedFilters({
             <span className="afx-head__eyebrow">
               {allowedTypes?.includes('HOLDEM') ? 'Cash Games' : 'Tournament Board'}
             </span>
-            <h2>{sortOnly ? 'Sort Games' : 'Game Filters'}</h2>
+            <h2>{pureSortSheet ? 'Sort Games' : 'Game Filters'}</h2>
             <p>
-              {sortOnly
+              {pureSortSheet
                 ? 'Choose How The Board Is Ordered'
-                : `${activeTypeLabel} · ${activeCount} Active ${activeCount === 1 ? 'Filter' : 'Filters'}`}
+                : `${sortOnly ? 'All Games' : activeTypeLabel} · ${activeCount} Active ${activeCount === 1 ? 'Filter' : 'Filters'}`}
             </p>
           </div>
           <button
             type="button"
             className="afx-close"
             onClick={onClose}
-            aria-label={sortOnly ? 'Close Sort' : 'Close Game Filters'}
+            aria-label={pureSortSheet ? 'Close Sort' : 'Close Game Filters'}
           >
             Close
           </button>
@@ -799,6 +815,34 @@ export default function AdvancedFilters({
                     {opt.label}
                   </button>
                 ))}
+              </div>
+            </details>
+          )}
+
+          {cashVisibility && (
+            <details className="afx-section" open>
+              <summary>
+                <h3>Cash Visibility</h3>
+              </summary>
+              <div className="afx-chips">
+                {cashVisibility.onToggleIncludeFixedLimit && (
+                  <button
+                    type="button"
+                    className={`afx-chip ${cashVisibility.includeFixedLimit ? 'is-on' : ''}`}
+                    aria-pressed={Boolean(cashVisibility.includeFixedLimit)}
+                    onClick={cashVisibility.onToggleIncludeFixedLimit}
+                  >
+                    Include Limit
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`afx-chip ${cashVisibility.showEmptyTables ? 'is-on' : ''}`}
+                  aria-pressed={cashVisibility.showEmptyTables}
+                  onClick={cashVisibility.onToggleShowEmptyTables}
+                >
+                  Show Empty Tables
+                </button>
               </div>
             </details>
           )}

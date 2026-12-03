@@ -524,11 +524,11 @@ it('keeps an explicitly opened cash section when a late preference names a tourn
     'aria-expanded',
     'true'
   );
-  expect(screen.getByRole('tab', { name: 'ALL', exact: true })).toHaveAttribute(
+  expect(screen.getByRole('tab', { name: 'All Games', exact: true })).toHaveAttribute(
     'aria-selected',
     'true'
   );
-  expect(screen.queryByRole('tab', { name: "MTT'S", exact: true })).toBeNull();
+  expect(screen.queryByRole('tab', { name: 'MTTs', exact: true })).toBeNull();
   expect(document.querySelector('.lt-row[data-id="anchor"]')).not.toBeNull();
   expect(h.pushView).not.toHaveBeenCalled();
 });
@@ -552,7 +552,7 @@ it('restores the remote tournament family over an older cached cash preference b
     'aria-expanded',
     'true'
   );
-  expect(screen.getByRole('tab', { name: "MTT'S", exact: true })).toHaveAttribute(
+  expect(screen.getByRole('tab', { name: 'MTTs', exact: true })).toHaveAttribute(
     'aria-selected',
     'true'
   );

@@ -164,6 +164,7 @@ describe('cash lobby shows open occupied games unless the player asks for emptie
       expect(FILTER_SPECS[tab].statuses.map((s) => s.key)).not.toContain('empty');
     expect(FILTER_SPECS.SPIN.statuses.map((s) => s.key)).toContain('empty');
     const source = readFileSync('src/pages/ClubHomePage.tsx', 'utf8');
+    const filtersSource = readFileSync('src/components/lobby/AdvancedFilters.tsx', 'utf8');
     expect(source).toContain('const [showEmptyTables, setShowEmptyTables] = useState(false)');
     expect(source).toContain(
       'if (!cashBoardVisible(table as unknown as LobbyTableRow, showEmptyTables)) return false'
@@ -171,8 +172,8 @@ describe('cash lobby shows open occupied games unless the player asks for emptie
     expect(source.indexOf('if (!cashBoardVisible(')).toBeLessThan(
       source.indexOf('if (advSpec && advValue && table.id !== linkedGameId)')
     );
-    expect(source.match(/\{showEmptyTablesButton\}/g)).toHaveLength(2);
-    expect(source).toContain('<LobbyFilterLabel>Show Empty Tables</LobbyFilterLabel>');
+    expect(source).toContain('onToggleShowEmptyTables');
+    expect(filtersSource).toContain('Show Empty Tables');
     expect(source).toContain('setShowEmptyTables(false)');
   });
   it.each(['ALL', 'HOLDEM', 'OMAHA', 'LIMIT'] as const)(

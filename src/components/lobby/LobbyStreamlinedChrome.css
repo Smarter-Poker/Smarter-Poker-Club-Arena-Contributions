@@ -1,0 +1,709 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   STREAMLINED CHROME LOBBY DECK (approved owner design, December 2, 2026)
+
+   Visual structure across Cash Games and Tournaments:
+     1. Joined Cash Games / Tournaments chrome selector with lit blue half.
+     2. Continuous dark metallic category row with hairline dividers and
+        glowing blue active underline.
+     3. One compact row of metallic chrome keys: Status dropdown, Favorites,
+        and Filters (with Cash Visibility settings housed inside Filters).
+     4. Visible section title and Sort dropdown immediately above the game list.
+
+   Scoped to `.lobby-controls[data-layout='streamlined']` and loaded after
+   ClubHomePage.css, ClubLobbyCommandTop.css, and ClubHomeMobilePremium.css.
+   Zero :hover rules (tests/no-hover-effects.law.test.ts).
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) {
+  --sc-blue: #4db4ff;
+  --sc-blue-soft: #9ed7ff;
+  --sc-ink: #f4f7fb;
+  --sc-chrome: linear-gradient(
+    180deg,
+    #f3f6fa 0%,
+    #8d98a6 28%,
+    #3c444e 52%,
+    #cbd3dc 78%,
+    #6a7480 100%
+  );
+  --sc-glass: linear-gradient(180deg, #13181f 0%, #05070a 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 8px 8px 6px;
+  overflow: visible;
+}
+
+/* Keep the heading in the DOM for assistive technology and StickyLobbyFilters'
+   Browse target without painting a visible banner above the chrome selector. */
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-controls__heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  #lobby-game-section-controls {
+  container-type: normal;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  #lobby-game-section-controls::before {
+  display: none;
+  content: none;
+}
+
+/* ── 1. Joined Cash Games / Tournaments chrome selector ─────────────────── */
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-game-sections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  min-height: 54px;
+  margin: 0;
+  padding: 3px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background:
+    var(--sc-glass) padding-box,
+    var(--sc-chrome) border-box;
+  box-shadow:
+    0 0 0 1px #000,
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 3px 10px rgba(0, 0, 0, 0.72);
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-game-sections__button {
+  position: relative;
+  aspect-ratio: auto;
+  width: 100%;
+  min-height: 46px;
+  height: 46px;
+  padding: 0 8px;
+  border: 1.5px solid transparent;
+  border-radius: 9px;
+  background: linear-gradient(180deg, #1b2028 0%, #0b0e13 55%, #12171f 100%);
+  color: var(--sc-ink);
+  filter: none;
+  overflow: visible;
+  cursor: pointer;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-game-sections__button[aria-expanded='true'] {
+  border-color: #82cbff;
+  background:
+    radial-gradient(ellipse at 50% 115%, rgba(77, 180, 255, 0.65), transparent 68%),
+    linear-gradient(180deg, #154577 0%, #0b2b50 52%, #0f3a69 100%);
+  box-shadow:
+    0 0 14px rgba(77, 180, 255, 0.72),
+    inset 0 0 10px rgba(130, 203, 255, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
+  color: #e4f4ff;
+  filter: none;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-game-sections__button:active {
+  filter: brightness(1.14);
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-game-sections__well {
+  position: static;
+  inset: auto;
+  transform: none;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-game-sections__well
+  > span {
+  font-family: 'Roboto Condensed', sans-serif;
+  font-size: calc(clamp(16px, 4.9vw, 22px) * var(--fit, 1));
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-game-sections__button[aria-expanded='true']
+  .lobby-game-sections__well
+  > span {
+  text-shadow: 0 0 12px rgba(77, 180, 255, 0.85);
+}
+
+/* ── 2. Continuous category tab strip ───────────────────────────────────── */
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .game-bar {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .game-bar__types {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: none;
+  gap: 0;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #3c4550;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #10141a 0%, #05070a 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 1px 0 rgba(0, 0, 0, 0.9);
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .game-bar__types
+  .game-bar__type {
+  position: relative;
+  container-type: normal;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  aspect-ratio: auto;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--sc-ink);
+  filter: none;
+  transform: none;
+  text-decoration: none;
+  text-shadow: none;
+  cursor: pointer;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .game-bar__types
+  .game-bar__type::before {
+  content: '';
+  position: absolute;
+  display: block;
+  top: 9px;
+  bottom: 9px;
+  left: 0;
+  width: 1px;
+  height: auto;
+  border: 0;
+  opacity: 1;
+  background: #343b44;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .game-bar__types
+  .game-bar__type:first-child::before {
+  content: none;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .game-bar__types
+  .game-bar__type::after {
+  content: '';
+  position: absolute;
+  display: block;
+  top: auto;
+  right: 6px;
+  bottom: 0;
+  left: 6px;
+  width: auto;
+  height: 3px;
+  border: 0;
+  opacity: 1;
+  border-radius: 2px 2px 0 0;
+  background: transparent;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .game-bar__types
+  .game-bar__type.is-active {
+  background: linear-gradient(180deg, transparent 35%, rgba(77, 180, 255, 0.2) 100%);
+  color: var(--sc-blue);
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .game-bar__types
+  .game-bar__type.is-active::after {
+  background: var(--sc-blue);
+  box-shadow: 0 0 10px 1px rgba(77, 180, 255, 0.92);
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .game-bar__types
+  .game-bar__type:active {
+  background: rgba(77, 180, 255, 0.14);
+}
+
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .game-bar__type-label {
+  font-family: Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: clamp(12px, 3.6vw, 16px);
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.1;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+/* ── 3. Compact Status / Favorites / Filters chrome row ─────────────────── */
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-refinements,
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .quickprefs {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .quickprefs__row--status {
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr) minmax(0, 0.94fr);
+  gap: 7px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+/* When signed out without Favorites, span cleanly across the two remaining keys. */
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .quickprefs__row--status:not(:has(.lobby-controls__favorites)) {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-status-menu__trigger,
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-controls__favorites,
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .quickprefs__row--status
+  > .game-bar__filter-btn {
+  position: relative;
+  container-type: normal;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  aspect-ratio: auto;
+  margin: 0;
+  padding: 0 6px;
+  border: 2px solid transparent;
+  border-radius: 9px;
+  background:
+    var(--sc-glass) padding-box,
+    var(--sc-chrome) border-box;
+  box-shadow:
+    0 0 0 1px #000,
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  color: var(--sc-ink);
+  filter: none;
+  transform: none;
+  font-family: Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: clamp(12px, 3.6vw, 16px);
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
+  text-transform: none;
+  white-space: nowrap;
+  text-decoration: none;
+  text-shadow: none;
+  cursor: pointer;
+}
+
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-filter-label__text,
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .game-bar__type-label {
+  text-decoration: none;
+  text-shadow: none;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-status-menu__trigger.is-set,
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-status-menu__trigger[aria-expanded='true'],
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-controls__favorites[aria-pressed='true'],
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .quickprefs__row--status
+  > .game-bar__filter-btn.is-set {
+  color: var(--sc-blue);
+  box-shadow:
+    0 0 0 1px #000,
+    inset 0 0 0 1px rgba(130, 203, 255, 0.55),
+    0 0 10px rgba(77, 180, 255, 0.58);
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-status-menu__trigger:active,
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-controls__favorites:active,
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .game-bar__filter-btn:active {
+  filter: brightness(1.18);
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .quickprefs__row--status
+  svg {
+  display: block;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: inherit;
+}
+
+/* Flow labels naturally inside the chrome keys rather than fixed plate zones. */
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-filter-label {
+  position: static;
+  inset: auto;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  transform: none;
+  display: block;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-filter-label__text {
+  font: inherit;
+  font-size: calc(1em * var(--fit, 1));
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Dropdown menu list */
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-menu__list {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  box-sizing: border-box;
+  min-width: max(100%, 216px);
+  padding: 4px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background:
+    linear-gradient(180deg, #151b24 0%, #07090d 100%) padding-box,
+    var(--sc-chrome) border-box;
+  box-shadow:
+    0 0 0 1px #000,
+    0 14px 28px rgba(0, 0, 0, 0.88);
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-menu__list[hidden] {
+  display: none;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-menu--end
+  .lobby-menu__list {
+  right: 0;
+  left: auto;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-menu__list
+  .quickprefs__chip {
+  position: relative;
+  container-type: normal;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  aspect-ratio: auto;
+  margin: 0;
+  padding: 0 12px 0 34px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  box-shadow: none;
+  color: var(--sc-ink);
+  filter: none;
+  transform: none;
+  font-family: Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
+  text-align: left;
+  text-transform: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-menu__list
+  .quickprefs__chip
+  + .quickprefs__chip {
+  border-top: 1px solid #262c34;
+  border-radius: 0;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-menu__list
+  .quickprefs__chip::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 13px;
+  width: 6px;
+  height: 11px;
+  border: solid transparent;
+  border-width: 0 2.5px 2.5px 0;
+  transform: translateY(-65%) rotate(45deg);
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-menu__list
+  .quickprefs__chip.is-on {
+  color: var(--sc-blue);
+  background: rgba(77, 180, 255, 0.12);
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-menu__list
+  .quickprefs__chip.is-on::before {
+  border-color: var(--sc-blue);
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-menu__list
+  .quickprefs__chip:active {
+  background: rgba(77, 180, 255, 0.2);
+}
+
+/* ── 4. Visible section title and Sort row above the game list ──────────── */
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-sortline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 4px 0 8px;
+  border-top: 1px solid #23282f;
+}
+
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-sortline__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--sc-ink);
+  font-family: Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: clamp(15px, 4.4vw, 18px);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-align: left;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-sortline__rule {
+  flex: none;
+  width: 1px;
+  height: 22px;
+  background: #3b434d;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-sortline
+  .lobby-menu {
+  flex: none;
+}
+
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-sortline__trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 4px 0 8px;
+  border: 0;
+  background: none;
+  color: var(--sc-ink);
+  font-family: Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: clamp(13.5px, 4vw, 16px);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-sortline__prefix {
+  color: var(--sc-ink);
+}
+
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-sortline__value {
+  color: var(--sc-blue);
+}
+
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-menu__item-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-sortline__trigger:active {
+  filter: brightness(1.22);
+}
+
+/* Keyboard focus rings */
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-game-sections__button:focus-visible,
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-menu__trigger:focus-visible,
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-controls__favorites:focus-visible,
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .game-bar__filter-btn:focus-visible,
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .game-bar__type:focus-visible,
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  .lobby-menu__list
+  .quickprefs__chip:focus-visible {
+  outline: 2px solid var(--sc-blue);
+  outline-offset: -3px;
+}
+
+/* On mobile the visible Sort line replaces the redundant table column strip. */
+@media (max-width: 900px) {
+  .club-home:has(.lobby-controls[data-layout='streamlined'])
+    .arena-lobby-card-list
+    .compact-lobby
+    thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* Lift clipping and raise stacking context while a status or sort menu is open
+   so the popup stays completely visible and clickable over the game cards. */
+.club-home .club-lobby-command-top:has(.lobby-menu[data-open='true']),
+.club-home
+  .club-lobby-command-top
+  .club-lobby-command-top__controls:has(.lobby-menu[data-open='true']) {
+  overflow: visible;
+  z-index: 50;
+}
+
+.club-home .club-lobby-command-top:has(.lobby-menu[data-open='true']) {
+  z-index: 50;
+}
+
+/* Keep every row in the streamlined deck aligned to the full deck width. */
+.club-home
+  .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+  #lobby-game-section-controls,
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .game-bar,
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .game-bar__types,
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-refinements,
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .quickprefs,
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .quickprefs__row--status,
+.club-home .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2) .lobby-sortline {
+  align-self: stretch;
+  justify-self: stretch;
+  width: 100%;
+  max-width: none;
+  margin-right: 0;
+  margin-left: 0;
+}

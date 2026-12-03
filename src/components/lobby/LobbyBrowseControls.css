@@ -1,0 +1,40 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   LOBBY BROWSE CONTROLS — shared menu and sortline primitives
+   No :hover rules (tests/no-hover-effects.law.test.ts); press feedback uses
+   :active and keyboard feedback uses :focus-visible.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.lobby-menu {
+  position: relative;
+  min-width: 0;
+}
+
+.lobby-menu__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lobby-menu__caret {
+  flex: none;
+  width: 0;
+  height: 0;
+  border-top: 6px solid currentColor;
+  border-right: 5px solid transparent;
+  border-left: 5px solid transparent;
+}
+
+.lobby-menu__list[hidden] {
+  display: none;
+}
+
+.lobby-menu__item-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lobby-controls__favorites-star {
+  display: block;
+  flex: none;
+}
