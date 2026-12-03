@@ -348,3 +348,6 @@ finally:
     if (w / 'd/postmaster.pid').exists():
         run([PG / 'pg_ctl', '-D', w / 'd', '-m', 'immediate', '-w', 'stop'])
     shutil.rmtree(w, ignore_errors=True)
+# 20261203195013: a horse-only Lightning pool stands down to must-move (Dan 2026-12-03 cost order). Its own disposable PostgreSQL.
+import subprocess as _subprocess, sys as _sys
+_subprocess.run([_sys.executable, '-B', str(ROOT / 'scripts/ci/test-a-horse-only-lightning-pool-stands-down-postgres.py')], check=True)
