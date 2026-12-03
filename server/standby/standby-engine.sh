@@ -3038,6 +3038,12 @@ cmd_certify() {
   fi
   fi
 
+  # Prune stale standby images and BuildKit cache BEFORE emitting the certificate
+  # JSON line: backup-engine.yml captures stdout+stderr (2>&1 | tee certificate.out)
+  # and parses `tail -n 1 certificate.out` as certificate.json. Emitting any log
+  # line after the certificate JSON heredoc breaks parsing (run 46972638893).
+  prune_standby_docker_cache "$sha" "${serving:-$reclaim_serving}" "$reclaim_fallback" || true
+
   local reasons_json="[]"
   [ ${#reasons[@]} -eq 0 ] || reasons_json=$(printf '%s\n' "${reasons[@]}" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')
   local script_sha256
@@ -3061,7 +3067,6 @@ doc = {"schema": "club-arena-standby-certificate/v1", "sha": "$sha", "verdict": 
 open(sys.argv[1], "w").write(json.dumps(doc, indent=2) + "\n")
 print(json.dumps(doc))
 PY
-  prune_standby_docker_cache "$sha" "${serving:-$reclaim_serving}" "$reclaim_fallback" >/dev/null || true
   [ "$verdict" = pass ]
 }
 

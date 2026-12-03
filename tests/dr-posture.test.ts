@@ -3346,7 +3346,22 @@ describe('prune_standby_docker_cache bounds ca-backup images and BuildKit cache 
 
     const certifyStart = script.indexOf('cmd_certify() {');
     const certifyEnd = script.indexOf('\nTRIALS_FILE=', certifyStart);
-    expect(script.slice(certifyStart, certifyEnd)).toContain('prune_standby_docker_cache "$sha"');
+    const certifyBody = script.slice(certifyStart, certifyEnd);
+    const pruneIdx = certifyBody.indexOf('prune_standby_docker_cache "$sha"');
+    const jsonPrintIdx = certifyBody.lastIndexOf('\nprint(json.dumps(doc))\n');
+    expect(pruneIdx).toBeGreaterThan(0);
+    expect(jsonPrintIdx).toBeGreaterThan(pruneIdx);
+
+    // backup-engine.yml captures stdout+stderr (2>&1 | tee certificate.out) and
+    // reads `tail -n 1 certificate.out` as certificate.json. Nothing may run or
+    // log between the certificate heredoc terminator (PY) and `[ "$verdict" = pass ]`
+    // (caught live on run 46972638893 when stderr post-prune log followed the JSON).
+    const afterJsonHeredoc = certifyBody.slice(certifyBody.indexOf('\nPY\n', jsonPrintIdx) + 4);
+    const nonCommentLinesAfterJson = afterJsonHeredoc
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !line.startsWith('#') && line !== '}');
+    expect(nonCommentLinesAfterJson).toEqual(['[ "$verdict" = pass ]']);
   });
 
   it('prunes old standby tags beyond last 2 SHAs, stale prestaged digest refs, dangling images, and BuildKit cache >4GB while preserving target, active containers, and supabase_* images', () => {
