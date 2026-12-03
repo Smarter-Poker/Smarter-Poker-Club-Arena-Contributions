@@ -171,6 +171,20 @@ NEXT_PATH=''
 fsync_paths /etc/systemd/system
 systemctl daemon-reload || retry 'systemd daemon-reload failed'
 
+# Host directories that the sandboxed units only bind are provisioned HERE.
+# This script runs as root over SSH, outside every systemd sandbox. The frozen
+# intake v1 unit above runs install-engine-supervisor.sh under
+# ProtectSystem=full, where /etc is read-only except /etc/systemd/system, and
+# the release v1 hygiene drop-in binds /etc/systemd/journald.conf.d with a "-"
+# prefix, which silently skips a directory that does not exist. On 2026-12-03
+# (run 47174687783-1, incident b5780288) the installer's own unconditional
+# `install -d /etc/systemd/journald.conf.d` inside that sandbox failed with
+# "cannot change permissions ... No such file or directory" and the release
+# died at observe. Pinned by
+# tests/a-sandboxed-release-unit-writes-only-inside-its-sandbox.law.test.ts.
+install -d -m 0755 /etc/systemd/journald.conf.d
+fsync_paths /etc/systemd/journald.conf.d /etc/systemd
+
 install -d -m 0700 "$INTAKE_ROOT"
 fsync_paths "$INTAKE_ROOT" "$(dirname "$INTAKE_ROOT")"
 exec 7>"$INTAKE_LOCK"

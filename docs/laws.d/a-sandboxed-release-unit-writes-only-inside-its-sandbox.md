@@ -1,0 +1,3 @@
+# tests/a-sandboxed-release-unit-writes-only-inside-its-sandbox.law.test.ts
+
+Incident b5780288 (run 47174687783-1, 2026-12-03): the installer that runs inside the frozen intake v1 unit (`ProtectSystem=full`) tried to create `/etc/systemd/journald.conf.d`, which that unit mounts read-only, and the 13:00 Chicago release failed at observe; every unguarded write (not an `if` condition or `||` fallback) in every script the intake and release v1 units run lands inside that unit's `ReadWritePaths` (resolved statically from the real unit text), and every `-` optional write path is provisioned by the unsandboxed `install-engine-intake.sh` before the intake unit can start.
