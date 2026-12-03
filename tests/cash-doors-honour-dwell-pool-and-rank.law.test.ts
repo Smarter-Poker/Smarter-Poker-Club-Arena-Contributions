@@ -64,9 +64,12 @@ describe('every cash door honours human wait, pool packing and first-three-table
     }
   });
 
-  it('its native proof runs in CI', () => {
+  it('its native proof runs in CI and stays deterministic during quiet overnight cap hours', () => {
     expect(read('scripts/ci/test-hourly-cash-caps-postgres.py')).toContain(
       'scripts/ci/test-cash-doors-honour-dwell-pool-and-rank-postgres.py'
     );
+    const proof = read('scripts/ci/test-cash-doors-honour-dwell-pool-and-rank-postgres.py');
+    expect(proof).toContain('if c < 11:');
+    expect(proof).toContain('check(c >= 11,');
   });
 });

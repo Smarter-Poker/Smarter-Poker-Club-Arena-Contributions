@@ -125,7 +125,22 @@ try:
         check(got == digest, f'preimage digest matches installed {sig}')
 
     c = cap()
-    check(c >= 6, f'the hour has a cap of at least six tables ({c})')
+    if c < 11:
+        # Quiet overnight Chicago hours (04:00-07:59 CT) have table_cap 7-10,
+        # while this fixture seeds 10 tables (3 Lightning + 3 DEEP_HI + 4 DEEP_LO)
+        # plus at least 1 MID game (line 262 checks feeder_ok('MID1')). Pin the
+        # disposable DB's range function to a daytime cap when running during
+        # quiet night hours so the proof is deterministic 24 hours a day.
+        q("""
+            CREATE OR REPLACE FUNCTION public.fn_cash_hourly_table_range(
+                p_at timestamptz DEFAULT clock_timestamp()
+            ) RETURNS TABLE(local_hour integer, target_min integer, table_cap integer)
+            LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $f$
+              SELECT 10, 12, 16;
+            $f$;
+        """)
+        c = cap()
+    check(c >= 11, f'the hour has a cap of at least eleven tables ({c})')
 
     horse = uid('probe-horse')
     person = uid('probe-person')
