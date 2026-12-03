@@ -12,7 +12,10 @@
  * the CSS rule. This spec checks the RENDERED result, which is what a player
  * reads: on phones and a desktop, six-max and full ring, bust art and a plain
  * circle, every opponent's marker is the topmost paint across its whole box
- * and sits wholly above its own name plate.
+ * and sits wholly above its own name plate. It also holds the marker to its
+ * approved size, its dark outline, and its own corner: it never reaches the
+ * position badge, the status dot or the bounty pill, and it changes the size
+ * of nothing else on the seat. Chromium and WebKit (playwright.config.ts).
  *
  * It needs no login and no dev server: the table's real stylesheets
  * (tests/e2e/support/feltHarness.mjs) and the real ring, viewport-fit and
@@ -24,6 +27,7 @@ import { buildSync } from 'esbuild';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { buildCss } from '../support/feltHarness.mjs';
+import { noteMarkerMarkup } from '../support/noteMarkerMarkup';
 
 const ROOT = resolve(process.cwd());
 const css = buildCss(ROOT);
@@ -72,7 +76,7 @@ for (const vp of VIEWPORTS)
           </div></body></html>`);
         await page.addScriptTag({ content: bundle });
         const marks = await page.evaluate(
-          async ({ seats, bust, WOLF, AZTEC }) => {
+          async ({ seats, bust, WOLF, AZTEC, NOTE_MARKER }) => {
             const Lab = (window as unknown as { SeatLab: any }).SeatLab;
             const heroSeat = 1;
             const pageEl = document.querySelector<HTMLElement>('.table-page')!;
@@ -109,7 +113,7 @@ for (const vp of VIEWPORTS)
               seat.dataset.player = `P${seatNumber}`;
               seat.className = `seat${hero ? ' seat--hero' : ''} seat--in-hand`;
               // Uncoloured and coloured notes alternate: both must be seen.
-              const colour = seatNumber % 2 ? '' : ' seat__note-marker--red';
+              const colour = seatNumber % 2 === 0;
               seat.innerHTML = `
                 <div class="seat__avatar-wrap${bust ? ' seat__avatar-wrap--bust' : ''}">
                   <div class="seat__avatar${bust ? ' seat__avatar--bust' : ''}">
@@ -117,14 +121,12 @@ for (const vp of VIEWPORTS)
                       <img class="seat__avatar-img" alt="" src="${seatNumber % 2 ? WOLF : AZTEC}">
                     </div>
                   </div>
-                  <span class="seat__position-badge">CO</span>
-                  ${
-                    hero
-                      ? ''
-                      : `<span class="seat__note-marker${colour}" role="img" aria-label="You Have A Note On This Player"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M2.2 1.6h11.6c.6 0 1 .4 1 1v8.1L10.7 14.8H2.2c-.6 0-1-.4-1-1V2.6c0-.6.4-1 1-1z" fill="var(--sp-note-face, #d6ad52)"/></svg></span>`
-                  }
+                  ${hero ? '' : colour ? NOTE_MARKER.red : NOTE_MARKER.plain}
+                  <span class="seat__status-dot seat__status-dot--away"></span>
+                  <div class="seat__position-badge seat__position-badge--utgp1">UTG+1</div>
                 </div>
-                <div class="seat__info"><span class="seat__name">Player_${seatNumber}</span><span class="seat__stack">40 BB</span></div>`;
+                <div class="seat__info"><span class="seat__name">Player_${seatNumber}</span><span class="seat__stack">40 BB</span></div>
+                <div class="seat__bounty" aria-label="Bounty 1,250 Chips"><span class="seat__bounty-val" aria-hidden="true">1,250</span></div>`;
               wrapper.append(seat);
               scaler.append(wrapper);
             }
@@ -175,8 +177,49 @@ for (const vp of VIEWPORTS)
                     );
                 }
                 marker.style.pointerEvents = '';
+                /* The neighbours the marker must never reach: the position
+                   badge (avatar top-right), the status dot (avatar
+                   bottom-right) and the bounty pill (seat top-left). */
+                const touches = [
+                  '.seat__position-badge',
+                  '.seat__status-dot',
+                  '.seat__bounty',
+                ].filter((selector) => {
+                  const o = seat.querySelector(selector)!.getBoundingClientRect();
+                  return (
+                    o.width > 0 &&
+                    r.left < o.right &&
+                    o.left < r.right &&
+                    r.top < o.bottom &&
+                    o.top < r.bottom
+                  );
+                });
+                /* The marker takes no room: the portrait, its wrap and the
+                   plate measure the same with it and without it. */
+                const boxes = () =>
+                  ['.seat__avatar-wrap', '.seat__avatar', '.seat__avatar-img', '.seat__info']
+                    .map((selector) => {
+                      const o = seat.querySelector(selector)!.getBoundingClientRect();
+                      return [o.left, o.top, o.width, o.height].map((n) => n.toFixed(2)).join(',');
+                    })
+                    .join(' | ');
+                const withMarker = boxes();
+                marker.style.display = 'none';
+                const withoutMarker = boxes();
+                marker.style.display = '';
+                const wrap = seat.querySelector('.seat__avatar-wrap')!.getBoundingClientRect();
+                /* The outline is the path's own stroke; `stroke` on the
+                   computed style is what the browser will paint. */
+                const face = marker.querySelector('path')!;
                 return {
                   player: seat.dataset.player!,
+                  touches,
+                  edge: getComputedStyle(face).stroke,
+                  edgeWidth: parseFloat(getComputedStyle(face).strokeWidth),
+                  pointerEvents: getComputedStyle(marker).pointerEvents,
+                  wrapWidth: wrap.width,
+                  withMarker,
+                  withoutMarker,
                   width: r.width,
                   height: r.height,
                   bottom: r.bottom,
@@ -191,7 +234,13 @@ for (const vp of VIEWPORTS)
               }
             );
           },
-          { seats, bust, WOLF, AZTEC }
+          {
+            seats,
+            bust,
+            WOLF,
+            AZTEC,
+            NOTE_MARKER: { plain: noteMarkerMarkup(), red: noteMarkerMarkup('red') },
+          }
         );
 
         expect(marks.length, 'one marker per opponent').toBe(seats - 1);
@@ -199,8 +248,30 @@ for (const vp of VIEWPORTS)
           const who = `${vp.label} ${seats}-max ${m.player}`;
           expect(m.covered, `${who}: painted over by`).toEqual([]);
           expect(m.inViewport, `${who}: on screen`).toBe(true);
-          expect(m.width, `${who}: width`).toBeGreaterThanOrEqual(14);
-          expect(m.height, `${who}: height`).toBeGreaterThanOrEqual(14);
+          /* SEEN AT A GLANCE (2026-12-02). The box is the square turned 8
+             degrees, so it measures 1.129 times the square's side: 18px on a
+             desktop (20.3), and on a phone 20px (22.6) wherever the chair is
+             48px or wider, 42% of the chair below that, never under the 16px
+             (18.1) it used to be. */
+          const side = vp.width > 480 ? 18 : Math.min(20, Math.max(16, m.wrapWidth * 0.42));
+          for (const [name, measured] of [
+            ['width', m.width],
+            ['height', m.height],
+          ] as const) {
+            expect(measured, `${who}: ${name}`).toBeGreaterThanOrEqual(side * 1.129 - 0.6);
+            expect(measured, `${who}: ${name}`).toBeLessThanOrEqual(side * 1.129 + 0.6);
+            expect(measured, `${who}: ${name} never under the old size`).toBeGreaterThanOrEqual(
+              17.5
+            );
+          }
+          if (vp.width <= 480 && m.wrapWidth >= 48)
+            expect(m.width, `${who}: full phone size`).toBeGreaterThanOrEqual(22);
+          expect(m.touches, `${who}: reaches a neighbour`).toEqual([]);
+          expect(m.withMarker, `${who}: the marker changed a size`).toBe(m.withoutMarker);
+          expect(m.pointerEvents, `${who}: never interactive`).toBe('none');
+          // A dark outline the browser will actually paint, on any portrait.
+          expect(m.edge, `${who}: outline colour`).toBe('rgb(20, 17, 10)');
+          expect(m.edgeWidth, `${who}: outline width`).toBeGreaterThan(0);
           // Rotated -8deg, so its box may dip a pixel or two; never into the plate proper.
           expect(m.bottom, `${who}: sits above its name plate`).toBeLessThanOrEqual(
             m.plateTop + 2.5

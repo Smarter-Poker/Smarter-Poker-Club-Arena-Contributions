@@ -379,3 +379,8 @@
     transition: none;
   }
 }
+
+/* The viewer's own note on this player, beside the name (2026-12-02). */
+.publicProfilePage .profileNoteMark {
+  margin: 0 0 0 0.3em;
+}

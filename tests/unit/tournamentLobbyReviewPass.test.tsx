@@ -32,6 +32,12 @@ import type {
   TournamentTable,
 } from '../../src/components/tournament/details/types';
 
+/* The viewer's private notes (2026-12-02): the post-it beside a name. */
+const notes = vi.hoisted(() => ({ map: new Map<string, string>() }));
+vi.mock('../../src/hooks/usePlayerNoteMarkers', () => ({
+  usePlayerNoteMarkers: (viewerId: string | null | undefined) =>
+    viewerId ? notes.map : new Map<string, string>(),
+}));
 vi.mock('../../src/services/GameServerAPI', () => ({ getServerStatus: vi.fn(async () => null) }));
 vi.mock('../../src/services/EngineStateClient', () => ({
   engineChannelClient: { onStatusChange: () => () => {} },
@@ -133,6 +139,7 @@ import RewardsTab from '../../src/components/tournament/details/RewardsTab';
 import TablesTab from '../../src/components/tournament/details/TablesTab';
 import { shortTableName } from '../../src/components/tournament/details/types';
 import { HandDetailModal } from '../../src/components/table/HandDetailModal';
+import { useUserStore } from '../../src/stores/useUserStore';
 
 afterEach(() => {
   cleanup();
@@ -707,5 +714,42 @@ describe('MTT table identity and current observe destination', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Watch' }));
     expect(onWatchPlayer).not.toHaveBeenCalled();
+  });
+});
+
+describe("the viewer's note post-it in the tournament lists (2026-12-02)", () => {
+  const rowOf = (container: HTMLElement, name: string) =>
+    Array.from(container.querySelectorAll('.tl-name')).find((el) => el.textContent === name);
+
+  afterEach(() => {
+    notes.map = new Map();
+    useUserStore.setState({ user: null });
+  });
+
+  it.each([
+    ['Entries', EntriesTab],
+    ['Ranking', RankingTab],
+  ])('%s marks a noted player, in the note colour, and nobody else', (_label, Tab) => {
+    useUserStore.setState({ user: { id: 'u1' } as never });
+    // u1 is the viewer: a note on your own id never draws.
+    notes.map = new Map([
+      ['u3', 'purple'],
+      ['u1', 'red'],
+    ]);
+    const { container } = render(<Tab {...props()} />);
+    const marker = rowOf(container, 'Player3')?.querySelector('[data-testid="player-note-marker"]');
+    expect(marker).not.toBeNull();
+    expect(marker?.className).toContain('player-note-marker--purple');
+    expect(container.querySelectorAll('[data-testid="player-note-marker"]')).toHaveLength(1);
+    expect(rowOf(container, 'Player1')).toBeTruthy();
+    expect(
+      rowOf(container, 'Player2')?.querySelector('[data-testid="player-note-marker"]')
+    ).toBeNull();
+  });
+
+  it('draws nothing for a signed-out reader', () => {
+    notes.map = new Map([['u3', 'purple']]);
+    const { container } = render(<EntriesTab {...props({ currentUserId: undefined })} />);
+    expect(container.querySelector('[data-testid="player-note-marker"]')).toBeNull();
   });
 });

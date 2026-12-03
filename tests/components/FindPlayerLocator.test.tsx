@@ -11,6 +11,15 @@ import {
   type PlayerSearchResult,
 } from '../../src/services/PlayerSearchService';
 
+import { useUserStore } from '../../src/stores/useUserStore';
+
+/* The viewer's private notes (2026-12-02): the post-it beside a name. */
+const notes = vi.hoisted(() => ({ map: new Map<string, string>() }));
+vi.mock('../../src/hooks/usePlayerNoteMarkers', () => ({
+  usePlayerNoteMarkers: (viewerId: string | null | undefined) =>
+    viewerId ? notes.map : new Map<string, string>(),
+}));
+
 /**
  * A player who is in two clubs the viewer can see (one joined, one gated), one
  * union, and two private clubs the viewer is not entitled to have named — and who
@@ -570,5 +579,49 @@ describe('Find A Player locator', () => {
     await search(user);
 
     expect(screen.getByRole('button', { name: /Midnight Cash/ })).toBeInTheDocument();
+  });
+});
+
+describe("the viewer's note post-it beside a found player (2026-12-02)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    useUserStore.setState({ user: { id: 'viewer-1' } as never });
+  });
+  afterEach(() => {
+    notes.map = new Map();
+    useUserStore.setState({ user: null });
+    vi.restoreAllMocks();
+  });
+
+  it('marks the result the viewer holds a note on and leaves the other alone', async () => {
+    notes.map = new Map([['player-1', 'green']]);
+    const stranger = {
+      ...locatedPlayer,
+      id: 'player-2',
+      username: 'quietfish',
+      display_name: 'quiet fish',
+      tables: [],
+    };
+    vi.spyOn(PlayerSearchService, 'search').mockResolvedValue(page([locatedPlayer, stranger]));
+    const user = userEvent.setup();
+    renderLocator();
+    await search(user);
+
+    const noted = screen.getByRole('button', { name: /Shark Player/ });
+    const marker = within(noted).getByTestId('player-note-marker');
+    expect(marker).toHaveAttribute('aria-label', 'You Have A Note On This Player');
+    expect(marker.className).toContain('player-note-marker--green');
+    const plain = screen.getByRole('button', { name: /Quiet Fish/ });
+    expect(within(plain).queryByTestId('player-note-marker')).toBeNull();
+  });
+
+  it("never marks the viewer's own result", async () => {
+    notes.map = new Map([['viewer-1', 'red']]);
+    const self = { ...locatedPlayer, id: 'viewer-1' };
+    vi.spyOn(PlayerSearchService, 'search').mockResolvedValue(page([self]));
+    const user = userEvent.setup();
+    renderLocator();
+    await search(user);
+    expect(screen.queryByTestId('player-note-marker')).toBeNull();
   });
 });

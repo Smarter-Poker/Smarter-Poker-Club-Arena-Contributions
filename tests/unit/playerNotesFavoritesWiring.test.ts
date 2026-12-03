@@ -3,12 +3,15 @@ import { expect, it } from 'vitest';
 const read = (path: string) => readFileSync(path, 'utf8');
 it('opponent taps wire Notes, including when reactions are disabled', () => {
   const page = read('src/pages/TablePage.tsx');
-  expect(page).toContain('else if (displayPlayer) setShowPlayerNotes(true)');
+  // 2026-12-02: the same wiring, except at an anonymous table, where a note
+  // opened from a seat would say who sits there (the post-it law).
+  expect(page).toContain('else if (displayPlayer && !tableIsAnonymous) setShowPlayerNotes(true)');
   expect(page).toMatch(
     /onOpenPlayerNotes=\{\(\) => \{\s*setShowThrowableSelector\(false\);\s*setShowPlayerNotes\(true\)/
   );
   const modals = read('src/components/table/TableModalsLayer.tsx');
-  expect(modals).toContain('onOpenNotes={selectedPlayerForNotes ? onOpenPlayerNotes : undefined}');
+  expect(modals).toContain('const noteTarget = seatNotesHidden ? null : selectedPlayerForNotes;');
+  expect(modals).toContain('onOpenNotes={noteTarget ? onOpenPlayerNotes : undefined}');
   expect(modals).toContain('<PlayerNotesDialog');
 });
 it('the ranking only exposes catalog IDs for the authenticated player and uses committed usage', () => {

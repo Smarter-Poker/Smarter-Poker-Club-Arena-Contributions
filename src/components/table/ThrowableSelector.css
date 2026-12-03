@@ -1211,6 +1211,127 @@
   text-overflow: ellipsis;
 }
 
+/* ═══ THE NOTE READ, THE HINT AND THE ONE-TAP COLOUR TAG (2026-12-02) ═══
+   All three print on the console's glass under the note door. Nothing here
+   draws a frame: the rows are separated by the engraved rule, the words are
+   the menu's own lit words (.throwable-selector__tab), and the six swatches
+   are the one thing the art does not paint, drawn exactly as the editor draws
+   its colour labels (PlayerNotesPanel.module.css .colorBtn): a square of the
+   note's own colour, the chosen one ringed in the master's lit blue. No
+   hover rule (tests/no-hover-effects.law.test.ts). */
+.throwable-selector__note-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  margin: 0;
+  color: #d7dee7;
+  font:
+    500 clamp(12px, 3.5cqw, 15px) / 1.4 Inter,
+    system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 1px rgb(0 0 0 / 80%);
+}
+.throwable-selector__note-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  border-top: 1px solid #000;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%);
+}
+.throwable-selector__note-hint-text {
+  min-width: 0;
+  color: #9aa5b3;
+  font:
+    500 clamp(11px, 3.2cqw, 14px) / 1.35 Inter,
+    system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.throwable-selector.sc .throwable-selector__note-hint-dismiss,
+.throwable-selector.sc .throwable-selector__quick-tag-clear {
+  flex: 0 0 auto;
+  min-width: 44px;
+  padding: 4px 6px !important;
+  white-space: nowrap;
+  color: #45adff !important;
+}
+.throwable-selector.sc .throwable-selector__quick-tag-clear:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.throwable-selector__quick-tag {
+  display: grid;
+  min-width: 0;
+  border-top: 1px solid #000;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%);
+}
+.throwable-selector__quick-tag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.throwable-selector__quick-tag-title {
+  color: #45adff;
+  font:
+    700 clamp(10px, 2.8cqw, 12px) / 1.2 'Roboto Condensed',
+    Inter,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.16em;
+  white-space: nowrap;
+}
+.throwable-selector__quick-tag-row {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  min-width: 0;
+}
+/* The tap target is the whole 44px cell; the swatch inside it is the paint. */
+.throwable-selector.sc .throwable-selector__quick-tag-btn {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.throwable-selector__quick-tag-swatch {
+  display: block;
+  width: clamp(24px, 7cqw, 30px);
+  height: clamp(24px, 7cqw, 30px);
+  outline: 2px solid #000;
+  outline-offset: 0;
+}
+.throwable-selector__quick-tag-btn--on .throwable-selector__quick-tag-swatch {
+  outline: 2px solid #45adff;
+  box-shadow: 0 0 8px rgb(49 168 255 / 60%);
+}
+.throwable-selector.sc .throwable-selector__quick-tag-btn:active {
+  filter: brightness(1.25);
+}
+.throwable-selector.sc .throwable-selector__quick-tag-btn:focus-visible {
+  outline: 2px solid #8fd4ff;
+  outline-offset: -2px;
+}
+.throwable-selector.sc .throwable-selector__quick-tag-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .throwable-selector.sc .sc__close {
   font-size: max(24px, 5.2cqw);
 }

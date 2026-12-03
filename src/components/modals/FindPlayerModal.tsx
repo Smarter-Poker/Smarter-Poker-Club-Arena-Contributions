@@ -67,6 +67,7 @@ import { WatchAtTableButton } from '../club/WatchAtTableButton';
 import { withStakes } from '../../utils/tableEyebrow';
 import { compactChips, formatWalletChips } from '../../utils/format';
 import styles from './FindPlayerModal.module.css';
+import { NotedPlayerMark } from '../common/PlayerNoteMarker';
 
 interface FindPlayerModalProps {
   isOpen: boolean;
@@ -635,6 +636,7 @@ export default function FindPlayerModal({
                         onClick={() => handleProfileClick(player.id)}
                       >
                         <span className={`${styles.rowName} sc-ink--silver`}>
+                          <NotedPlayerMark playerId={player.id} />
                           {titleCase(player.display_name || player.username)}
                         </span>
                         {showsHandle(player) && (

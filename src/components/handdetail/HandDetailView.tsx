@@ -45,10 +45,17 @@ import type { ReplayModel, ReplayRow, ReplayShowdownRow } from '../../utils/hand
 import type { HeroHandFacts } from '../../services/HandHistoryService';
 import { computeEquity, type EquityResult } from '../../utils/equity';
 import './HandDetailView.css';
+import { PlayerNoteMarker } from '../common/PlayerNoteMarker';
+import { useNoteMarkerLookup } from '../../hooks/useNoteMarkerLookup';
 import { blindLabel, money, moneyForHand, potShareLabels, stamp } from '../../utils/handFormat';
 
 export interface HandDetailViewProps {
   model: ReplayModel;
+  /**
+   * The hand was dealt at an anonymous table. The viewer's note post-its are
+   * withheld, because a marker beside a seat would say who the seat is.
+   */
+  anonymousTable?: boolean;
   /** Highlights the viewer's own rows. */
   currentUserId?: string | null;
   currentUserName?: string | null;
@@ -228,7 +235,10 @@ function ActionRow({
   muckCount,
   arenaAsset,
   privateOwnerTag = 'Yours',
+  noteColor = null,
 }: {
+  /** The viewer's note colour on this player; null when there is no note. */
+  noteColor?: string | null;
   privateOwnerTag?: string;
   arenaAsset?: ReplayModel['arenaAsset'];
   row: ReplayRow;
@@ -240,7 +250,10 @@ function ActionRow({
   return (
     <div className="hdv__row">
       <span className="hdv__pos">{row.position}</span>
-      <span className={`hdv__name${isYou ? ' is-you' : ''}`}>{row.name}</span>
+      <span className={`hdv__name${isYou ? ' is-you' : ''}`}>
+        {noteColor !== null && <PlayerNoteMarker color={noteColor} size={12} />}
+        {row.name}
+      </span>
       <span className={`hdv__act hdv__act--${row.verb}`}>{row.label}</span>
 
       <span className="hdv__cards">
@@ -291,6 +304,7 @@ function ShowdownRow({
   isBadBeat,
   arenaAsset,
   privateOwnerTag = 'Yours',
+  noteColor = null,
 }: {
   privateOwnerTag?: string;
   arenaAsset?: ReplayModel['arenaAsset'];
@@ -299,6 +313,8 @@ function ShowdownRow({
   muckCount: number;
   /** The hand the jackpot was paid for. It is the story; mark it. */
   isBadBeat: boolean;
+  /** The viewer's note colour on this player; null when there is no note. */
+  noteColor?: string | null;
 }) {
   const money = moneyForHand({ arenaAsset });
   const net = row.net;
@@ -310,6 +326,7 @@ function ShowdownRow({
     >
       <div className="hdv__sd-who">
         <span className={`hdv__name${isYou ? ' is-you' : ''}`}>
+          {noteColor !== null && <PlayerNoteMarker color={noteColor} size={12} />}
           {row.name}
           {isBadBeat && <span className="hdv__sd-tag">Bad Beat</span>}
           {/* HI-LO: the half this row is for. A PLO8 scoop is two rows. */}
@@ -450,7 +467,11 @@ export function HandDetailView({
   badBeatUserId,
   viewerFacts,
   privateOwnerTag = 'Yours',
+  anonymousTable = false,
 }: HandDetailViewProps) {
+  /* The viewer is the signed-in player, read from the store: `currentUserId`
+     is whose rows to light, which on a shared replay is the sender. */
+  const noteColorFor = useNoteMarkerLookup({ anonymous: anonymousTable });
   const money = moneyForHand(model);
   const equities = useStreetEquities(model);
   const nameOf = (uid: string) => model.players.find((p) => p.userId === uid)?.username || 'Player';
@@ -570,6 +591,7 @@ export function HandDetailView({
               key={row.key}
               row={row}
               isYou={isYou(row.userId, row.name)}
+              noteColor={noteColorFor(row.userId)}
               showStack={showStack}
               muckCount={muckCount}
               privateOwnerTag={privateOwnerTag}
@@ -614,6 +636,7 @@ export function HandDetailView({
               key={row.key}
               row={row}
               isYou={isYou(row.userId, row.name)}
+              noteColor={noteColorFor(row.userId)}
               muckCount={muckCount}
               isBadBeat={!!badBeatUserId && row.userId === badBeatUserId}
               privateOwnerTag={privateOwnerTag}

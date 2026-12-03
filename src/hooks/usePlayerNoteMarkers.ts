@@ -26,13 +26,47 @@
  * opponent that changed. Notes are private, so the map is always the
  * viewer's own: keyed on the signed-in user and emptied for anyone else.
  * Returns a map of opponent id -> colour label ('none', 'red', ...).
+ *
+ * ONE READ PER SIGN-IN (2026-12-02). Production showed a seated player's
+ * client reading the whole set about once a minute. The feed used to close
+ * when the last table using it unmounted, and MultiTablePage keys each
+ * TablePage on its table id: every table move (a Lightning seat, a tournament
+ * rebalance, a tile/tab view switch) unmounted the only reader, deleted the
+ * feed, and the replacement table opened a new one with a new read and a new
+ * channel. The feed now outlives its last reader by NOTE_FEED_LINGER_MS, so
+ * the table that replaces it finds it open. The set is read again only when
+ * the live channel was lost and has rejoined (changes may have been missed),
+ * and concurrent requests for a read share one.
+ *
+ * THE CHANNEL RECOVERS (2026-12-02). subscribeRealtime retires a binding on
+ * CHANNEL_ERROR / TIMED_OUT and leaves the replacement to its owner; this
+ * owner handled SUBSCRIBED only, so after one socket drop notes written on
+ * another device stopped arriving until the table was reopened. Recovery is
+ * the same route useMasterBusChannel takes: a factory registered with the
+ * MasterBus channel health monitor, run through the shared resubscribe
+ * backoff. No timer of its own.
  */
 
 import { useEffect, useState } from 'react';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { masterBus } from '../core/MasterBus';
+import {
+  createDegradationGate,
+  createResubscribeScheduler,
+} from '../lib/realtimeDegradationPolicy';
+import { isRealtimeTransportLoss, noteRealtimeTransportLoss } from '../lib/realtimeTransportLoss';
 import { subscribeRealtime } from '../lib/subscribeRealtime';
 import { playerNotesService } from '../services/PlayerNotesService';
 import { reportError } from '../utils/errorReporter';
+
+/**
+ * How long the feed stays open after its last reader leaves. A table move
+ * remounts TablePage (new key) and the new table resolves the signed-in user
+ * asynchronously before it asks for the feed; a player walking from one table
+ * to the next through the lobby takes longer still. One idle channel for a
+ * few minutes costs less than a full re-read per move.
+ */
+export const NOTE_FEED_LINGER_MS = 5 * 60_000;
 
 const EMPTY: ReadonlyMap<string, string> = new Map<string, string>();
 
@@ -41,6 +75,10 @@ type Listener = (next: ReadonlyMap<string, string>) => void;
 interface Feed {
   current: ReadonlyMap<string, string>;
   listeners: Set<Listener>;
+  /** A reader arrived: cancel a pending close and retry a read that failed. */
+  attach: () => void;
+  /** The last reader left: close after the linger unless one returns. */
+  release: () => void;
   stop: () => void;
 }
 
@@ -50,7 +88,13 @@ function openFeed(userId: string): Feed {
   const existing = feeds.get(userId);
   if (existing) return existing;
 
-  const feed: Feed = { current: EMPTY, listeners: new Set(), stop: () => {} };
+  const feed: Feed = {
+    current: EMPTY,
+    listeners: new Set(),
+    attach: () => {},
+    release: () => {},
+    stop: () => {},
+  };
   feeds.set(userId, feed);
   let cancelled = false;
 
@@ -58,7 +102,11 @@ function openFeed(userId: string): Feed {
     feed.current = next;
     for (const listener of feed.listeners) listener(next);
   };
+  /* Changes that arrive while a read is in flight. The read may have been
+     answered before them, so they are laid over its result rather than lost. */
+  let duringRead: Map<string, string | null> | null = null;
   const apply = (targetUserId: string, hasNote: boolean, colorLabel: string) => {
+    duringRead?.set(targetUserId, hasNote ? colorLabel : null);
     const prev = feed.current;
     const current = prev.get(targetUserId);
     if (!hasNote && current === undefined) return;
@@ -68,18 +116,48 @@ function openFeed(userId: string): Feed {
     else next.delete(targetUserId);
     publish(next);
   };
-  const load = () =>
-    playerNotesService
+
+  /* One read at a time. A request that arrives during a read is answered by
+     one more read after it, however many requests there were. */
+  let reading = false;
+  let readAgain = false;
+  let loaded = false;
+  const load = () => {
+    if (cancelled) return;
+    if (reading) {
+      readAgain = true;
+      return;
+    }
+    reading = true;
+    const overlay = new Map<string, string | null>();
+    duringRead = overlay;
+    void playerNotesService
       .getNotedTargets(userId)
       .then((targets) => {
-        if (!cancelled) publish(targets);
+        if (cancelled) return;
+        loaded = true;
+        for (const [target, color] of overlay) {
+          if (color === null) targets.delete(target);
+          else targets.set(target, color);
+        }
+        publish(targets);
       })
       .catch((error) => {
         // A marker is decoration on the felt; a failed read leaves the seats
-        // unmarked and is reported, never surfaced as a table error.
+        // as they were and is reported, never surfaced as a table error. The
+        // next reader to attach, or the next rejoin, reads again.
         if (!cancelled) reportError(error, 'usePlayerNoteMarkers.load');
+      })
+      .finally(() => {
+        reading = false;
+        if (duringRead === overlay) duringRead = null;
+        if (readAgain) {
+          readAgain = false;
+          load();
+        }
       });
-  void load();
+  };
+  load();
 
   const unsubscribeService = playerNotesService.subscribe((change) => {
     if (cancelled || change.userId !== userId) return;
@@ -91,43 +169,110 @@ function openFeed(userId: string): Feed {
   // to those two and not to DELETE, and the only way to filter deletes would
   // widen the replica identity until a deleted note's text was broadcast to
   // every subscriber. A note deleted elsewhere leaves the seat on the next
-  // table open or socket rejoin instead (the re-read below).
+  // feed open or channel rejoin instead (the re-read below).
   const channelKey = `player-notes:${userId}`;
-  const admission = new AbortController();
-  const channel = masterBus.getOrCreateChannel(channelKey);
-  const onRow = (payload: { new?: unknown }) => {
-    if (cancelled) return;
-    const row = payload?.new as Record<string, unknown> | null | undefined;
-    const target = row?.target_user_id;
-    if (typeof target !== 'string' || !target) return;
-    const color = typeof row?.color_label === 'string' ? (row.color_label as string) : 'none';
-    apply(target, true, color);
-  };
   const scope = { schema: 'public', table: 'player_notes', filter: `user_id=eq.${userId}` };
-  channel.on('postgres_changes', { event: 'INSERT', ...scope }, onRow);
-  channel.on('postgres_changes', { event: 'UPDATE', ...scope }, onRow);
-  let subscribedOnce = false;
-  void subscribeRealtime(
-    channel,
-    (status) => {
-      if (cancelled) return;
-      if (status === 'SUBSCRIBED') {
-        // A rejoin after a socket drop may have missed changes: re-read once.
-        if (subscribedOnce) void load();
-        subscribedOnce = true;
-      }
-    },
-    admission.signal
-  );
+  const backoff = createResubscribeScheduler();
+  const gate = createDegradationGate();
+  let generation = 0;
+  let admission: AbortController | null = null;
+  let channel: RealtimeChannel | null = null;
+  /* True while the live channel may have missed a change: after a failure,
+     and on every replacement binding. The first join of a fresh feed has
+     nothing to catch up on, and a SUBSCRIBED repeated on a healthy binding
+     has missed nothing, so neither reads. */
+  let mayHaveMissed = false;
 
+  const subscribeChannel = () => {
+    if (cancelled) return;
+    const attempt = ++generation;
+    if (attempt > 1) mayHaveMissed = true;
+    admission?.abort();
+    if (channel) masterBus.removeRegisteredChannel(channelKey, channel);
+    admission = new AbortController();
+    // A fresh channel after the health monitor (or the release above) evicted
+    // the dead one: a retired binding cannot be joined again.
+    const bound = masterBus.getOrCreateChannel(channelKey);
+    channel = bound;
+    const onRow = (payload: { new?: unknown }) => {
+      if (cancelled || attempt !== generation) return;
+      const row = payload?.new as Record<string, unknown> | null | undefined;
+      const target = row?.target_user_id;
+      if (typeof target !== 'string' || !target) return;
+      const color = typeof row?.color_label === 'string' ? (row.color_label as string) : 'none';
+      apply(target, true, color);
+    };
+    bound.on('postgres_changes', { event: 'INSERT', ...scope }, onRow);
+    bound.on('postgres_changes', { event: 'UPDATE', ...scope }, onRow);
+    void subscribeRealtime(
+      bound,
+      (status, error) => {
+        if (cancelled || attempt !== generation) return;
+        if (status === 'SUBSCRIBED') {
+          backoff.noteSubscribed();
+          gate.recovered();
+          // A rejoin after a loss may have missed changes: re-read once. Also
+          // the moment to repeat a first read that failed.
+          if (mayHaveMissed || !loaded) load();
+          mayHaveMissed = false;
+          return;
+        }
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          mayHaveMissed = true;
+          backoff.noteFailure(attempt);
+          // One report per episode; a dropped shared socket is one transport
+          // report for the whole page, not one per channel.
+          if (!gate.shouldNotify()) return;
+          if (isRealtimeTransportLoss(status, error)) {
+            noteRealtimeTransportLoss(channelKey, 'usePlayerNoteMarkers.player_notes', error);
+          } else {
+            reportError(
+              error ?? new Error(`Realtime ${status} on player notes`),
+              `usePlayerNoteMarkers.${status}`
+            );
+          }
+        }
+      },
+      admission.signal
+    );
+  };
+  // Registered before the first join, so a first attempt that dies is
+  // recovered too. The monitor evicts the dead channel and calls this.
+  masterBus.registerChannelFactory(channelKey, () => backoff.run(subscribeChannel));
+  subscribeChannel();
+
+  let closeTimer: ReturnType<typeof setTimeout> | null = null;
+  feed.attach = () => {
+    if (closeTimer !== null) clearTimeout(closeTimer);
+    closeTimer = null;
+    if (!loaded && !reading) load();
+  };
+  feed.release = () => {
+    if (cancelled || closeTimer !== null) return;
+    closeTimer = setTimeout(() => {
+      closeTimer = null;
+      if (feed.listeners.size === 0) feed.stop();
+    }, NOTE_FEED_LINGER_MS);
+  };
   feed.stop = () => {
+    if (cancelled) return;
     cancelled = true;
+    if (closeTimer !== null) clearTimeout(closeTimer);
+    closeTimer = null;
     unsubscribeService();
-    admission.abort();
-    masterBus.removeRegisteredChannel(channelKey, channel);
-    feeds.delete(userId);
+    backoff.cancel();
+    admission?.abort();
+    masterBus.removeChannelFactory(channelKey);
+    if (channel) masterBus.removeRegisteredChannel(channelKey, channel);
+    channel = null;
+    if (feeds.get(userId) === feed) feeds.delete(userId);
   };
   return feed;
+}
+
+/** Test seam: close every feed now, as if each linger had run out. */
+export function __closePlayerNoteFeedsForTests(): void {
+  for (const feed of [...feeds.values()]) feed.stop();
 }
 
 export function usePlayerNoteMarkers(
@@ -143,11 +288,13 @@ export function usePlayerNoteMarkers(
     const feed = openFeed(userId);
     const listener: Listener = (next) => setNoted(next);
     feed.listeners.add(listener);
+    feed.attach();
     setNoted(feed.current);
     return () => {
       feed.listeners.delete(listener);
-      // The last table off the screen closes the feed; the next one reopens it.
-      if (feed.listeners.size === 0) feed.stop();
+      // The feed outlives its last table for a while: the table that replaces
+      // it after a move must find it open, not read the set again.
+      if (feed.listeners.size === 0) feed.release();
     };
   }, [userId]);
 

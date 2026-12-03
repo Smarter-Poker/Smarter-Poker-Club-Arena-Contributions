@@ -67,6 +67,33 @@
   box-shadow: 0 1px 0 rgb(69 173 255 / 45%);
 }
 
+/* The quiet lines: the privacy line and the note's dates. Small muted copy
+   printed straight on the glass, never a frame. */
+.quiet {
+  margin: 0;
+  font:
+    500 3cqw/1.4 Inter,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+
+/* The library's sort: two lit words, the chosen one lit white. */
+.sortRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.6cqw;
+  min-width: 0;
+}
+
+.sortBtn {
+  padding-inline: 1cqw;
+  font-size: 3cqw;
+  letter-spacing: 0.08em;
+}
+
 /* ── Sections: rows on the glass ────────────────────────────────────────── */
 
 .section {

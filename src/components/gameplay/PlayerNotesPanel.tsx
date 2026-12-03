@@ -25,6 +25,7 @@ import {
   PLAYER_NAME_COLUMNS,
   type NameableProfile,
 } from '../../utils/playerDisplayName';
+import { formatNoteDate, formatNotedLine } from '../../utils/playerNoteDates';
 
 interface PlayerNote {
   id: string;
@@ -36,6 +37,8 @@ interface PlayerNote {
   color: string;
   lastUpdated: string;
 }
+
+type LibrarySort = 'updated' | 'name';
 
 interface PlayerNotesPanelProps {
   targetUserId?: string;
@@ -71,6 +74,21 @@ export default function PlayerNotesPanel({
   const existingNoteRef = useRef(false);
   const accountRequestRef = useRef(0);
   const [searchQuery, setSearchQuery] = usePlayerPreference('playerNotes.search', '', 'global');
+  const [librarySort, setLibrarySort] = usePlayerPreference<LibrarySort>(
+    'playerNotes.librarySort',
+    'updated',
+    'global'
+  );
+  /* Saving any note retires the opponent menu's first-use hint for good. */
+  const [, setNoteHintDismissed] = usePlayerPreference(
+    'playerNotes.addNoteHintDismissed',
+    false,
+    'global'
+  );
+  /** When the open note was first written and last changed, for the date line. */
+  const [noteDates, setNoteDates] = useState<{ created: string; updated: string | null } | null>(
+    null
+  );
   const toast = useToast();
   const { style: staggerStyle } = useStaggerAnimation(notes.length);
   const activeScope = `${user?.id || 'anonymous'}:${targetUserId || 'library'}`;
@@ -92,6 +110,7 @@ export default function PlayerNotesPanel({
   const visibleSelectedColor = stateBelongsToActiveScope ? selectedColor : 'none';
   const visibleLoading = !stateBelongsToActiveScope || loading;
   const visibleLoadFailed = stateBelongsToActiveScope && noteLoadFailed;
+  const visibleNoteDates = stateBelongsToActiveScope ? noteDates : null;
 
   useEffect(() => {
     let mounted = true;
@@ -109,6 +128,7 @@ export default function PlayerNotesPanel({
     setCurrentNote('');
     setSelectedTags([]);
     setSelectedColor('none');
+    setNoteDates(null);
     setSaving(false);
     savingRef.current = false;
     setNoteLoadFailed(false);
@@ -125,7 +145,7 @@ export default function PlayerNotesPanel({
     const loadSingleNote = async () => {
       const { data, error } = await supabase
         .from('player_notes')
-        .select('id, user_id, target_user_id, notes, color_label, tags')
+        .select('id, user_id, target_user_id, notes, color_label, tags, created_at, updated_at')
         .eq('user_id', requestedUserId)
         .eq('target_user_id', requestedTargetUserId)
         .maybeSingle();
@@ -143,6 +163,9 @@ export default function PlayerNotesPanel({
         setCurrentNote(data.notes || '');
         setSelectedTags(data.tags || []);
         setSelectedColor(data.color_label || 'none');
+        setNoteDates(
+          data.created_at ? { created: data.created_at, updated: data.updated_at ?? null } : null
+        );
       }
       setLoading(false);
     };
@@ -266,6 +289,7 @@ export default function PlayerNotesPanel({
         hasNote: true,
         colorLabel: visibleSelectedColor,
       });
+      setNoteHintDismissed(true);
       if (isCurrent()) {
         toast.success('Note Saved');
         onClose?.();
@@ -327,21 +351,23 @@ export default function PlayerNotesPanel({
     setNotes((prev) => prev.filter((n) => n.id !== noteId));
   };
 
-  const formatDate = (dateStr: string): string => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      year: date.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
-    });
-  };
+  const formatDate = (dateStr: string): string => formatNoteDate(dateStr);
 
-  const filteredNotes = visibleNotes.filter(
+  const matchingNotes = visibleNotes.filter(
     (n) =>
       n.targetName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      n.note.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (n.note || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       n.tags.some((t) => t.toLowerCase().includes(searchQuery.toLowerCase()))
   );
+  /* The read arrives newest first ("Recently Updated"). "Name (A To Z)" sorts
+     a copy by the opponent's current table name, newest first among equals. */
+  const filteredNotes =
+    librarySort === 'name'
+      ? [...matchingNotes].sort((a, b) =>
+          a.targetName.localeCompare(b.targetName, undefined, { sensitivity: 'base' })
+        )
+      : matchingNotes;
+  const notedLine = formatNotedLine(visibleNoteDates?.created, visibleNoteDates?.updated);
 
   // Single note editor mode
   if (targetUserId) {
@@ -350,7 +376,7 @@ export default function PlayerNotesPanel({
       saving || visibleLoading || visibleLoadFailed || !stateBelongsToActiveScope;
     const body = (
       <>
-        <p className="sc-copy sc-ink--muted">Private Notes. Only You Can See These.</p>
+        <p className={`${styles.quiet} sc-ink--muted`}>Only You Can See Your Notes</p>
         <label className={styles.srOnly} htmlFor="player-note-input">
           Notes About This Player
         </label>
@@ -363,6 +389,12 @@ export default function PlayerNotesPanel({
           rows={compact ? 3 : 5}
           disabled={visibleLoading || visibleLoadFailed || saving}
         />
+
+        {notedLine && (
+          <p className={`${styles.quiet} sc-ink--muted`} data-testid="note-dates">
+            {notedLine}
+          </p>
+        )}
 
         {visibleLoadFailed && (
           <div className={`${styles.empty} sc-ink--red`} role="alert">
@@ -470,6 +502,7 @@ export default function PlayerNotesPanel({
   // Notes library mode
   const library = (
     <>
+      <p className={`${styles.quiet} sc-ink--muted`}>Only You Can See Your Notes</p>
       <label className={styles.srOnly} htmlFor="player-notes-search">
         Search Notes
       </label>
@@ -482,6 +515,30 @@ export default function PlayerNotesPanel({
         onChange={(e) => setSearchQuery(e.target.value)}
         disabled={visibleLoading || visibleLoadFailed || saving}
       />
+
+      <div className={styles.sortRow} role="group" aria-label="Sort Notes">
+        <span className={`${styles.sectionTitle} sc-label sc-ink--blue`}>Sort</span>
+        <button
+          type="button"
+          className={`${styles.word} ${styles.sortBtn} ${
+            librarySort === 'name' ? 'sc-ink--muted' : `${styles.selected} sc-ink--white`
+          }`}
+          aria-pressed={librarySort !== 'name'}
+          onClick={() => setLibrarySort('updated')}
+        >
+          Recently Updated
+        </button>
+        <button
+          type="button"
+          className={`${styles.word} ${styles.sortBtn} ${
+            librarySort === 'name' ? `${styles.selected} sc-ink--white` : 'sc-ink--muted'
+          }`}
+          aria-pressed={librarySort === 'name'}
+          onClick={() => setLibrarySort('name')}
+        >
+          Name (A To Z)
+        </button>
+      </div>
 
       <div className={styles.notesList}>
         {visibleLoading ? (

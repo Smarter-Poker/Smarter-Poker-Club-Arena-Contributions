@@ -31,6 +31,12 @@ const backend = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 
+/* The viewer's private notes (2026-12-02): the post-it beside a name. */
+const notes = vi.hoisted(() => ({ map: new Map<string, string>() }));
+vi.mock('../../src/hooks/usePlayerNoteMarkers', () => ({
+  usePlayerNoteMarkers: (viewerId: string | null | undefined) =>
+    viewerId ? notes.map : new Map<string, string>(),
+}));
 vi.mock('../../src/hooks/useAuthUser', () => ({
   useAuthUser: () => ({ user: { id: 'viewer-1' } }),
 }));
@@ -161,6 +167,7 @@ async function settle() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  notes.map = new Map();
   backend.friendshipRows = [];
   backend.getPublicProfile.mockResolvedValue(PROFILE);
   backend.getMutualFriends.mockResolvedValue(MUTUALS);
@@ -245,5 +252,26 @@ describe('Public Profile prints the same figures, words and controls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Report RiverRat' }));
     await screen.findByTestId('report-route');
+  });
+});
+
+describe("the viewer's note post-it sits beside the profile name (2026-12-02)", () => {
+  it('shows the post-it, in the note colour, when the viewer holds a note on this player', async () => {
+    notes.map = new Map([['target-1', 'red']]);
+    mount();
+    const heading = (await screen.findByText('RiverRat')).closest('h1') as HTMLElement;
+    expect(heading).not.toBeNull();
+    const marker = heading.querySelector('[data-testid="player-note-marker"]');
+    expect(marker).not.toBeNull();
+    expect(marker).toHaveAttribute('aria-label', 'You Have A Note On This Player');
+    expect(marker?.className).toContain('player-note-marker--red');
+    expect(heading.textContent).toBe('RiverRat');
+  });
+
+  it('shows nothing for a player the viewer has no note on', async () => {
+    notes.map = new Map([['somebody-else', 'red']]);
+    mount();
+    await screen.findByText('RiverRat');
+    expect(screen.queryByTestId('player-note-marker')).toBeNull();
   });
 });

@@ -38,6 +38,9 @@ import { prepareThrowableArtwork } from '../../throwables/artwork';
 import { SpadeConsole } from '../console/SpadeConsole';
 import { getThrowableFavorites } from '../../services/ThrowableFavoritesService';
 import { NOTE_COLORS, playerNotesService } from '../../services/PlayerNotesService';
+import { QUICK_TAG_COLORS, quickTagPlayerColor } from '../../services/playerNoteQuickTag';
+import { usePlayerPreference } from '../../hooks/usePlayerPreference';
+import { useHasAnyPlayerNote } from '../../hooks/useHasAnyPlayerNote';
 
 import { PlayerCashStats } from './PlayerCashStats';
 
@@ -78,30 +81,80 @@ export function ThrowableSelector({
   cashTableId,
   throwsEnabled = true,
   targetUserId,
-  hasNote = false,
+  hasNote: hasNoteFromTable = false,
 }: ThrowableSelectorProps) {
-  /* THE NOTE READ, WITHOUT THE EDITOR (2026-11-04): the existing note's colour
-     and tags, from the notes service cache. Never the note text, which is
-     the player's private prose and belongs in the editor. */
-  const [notePreview, setNotePreview] = useState<{ color: string; tags: string[] } | null>(null);
+  /* THE NOTE READ, WITHOUT THE EDITOR (2026-11-04, text added 2026-12-02): the
+     existing note's colour, tags and the first two lines of its text, from the
+     notes service. The menu belongs to the viewer alone and the row is
+     owner-only under RLS, so the text is shown to nobody else; the full note
+     stays in the editor. A read that fails prints nothing at all. */
+  const [notePreview, setNotePreview] = useState<{
+    color: string;
+    colorLabel: string;
+    tags: string[];
+    text: string;
+  } | null>(null);
+  /* A one-tap tag changes whether a note exists before the table's own marker
+     read has re-rendered this menu. Until the prop moves, the tap's confirmed
+     result is the truth. */
+  const [noteOverride, setNoteOverride] = useState<boolean | null>(null);
+  const hasNote = noteOverride ?? hasNoteFromTable;
+  const noteKey = `${userId}:${targetUserId ?? ''}`;
+  const noteKeyRef = useRef(noteKey);
   useEffect(() => {
     let cancelled = false;
-    setNotePreview(null);
-    if (!hasNote || !targetUserId || !userId) return;
+    setNoteOverride(null);
+    if (noteKeyRef.current !== noteKey) {
+      noteKeyRef.current = noteKey;
+      setNotePreview(null);
+    }
+    if (!hasNoteFromTable || !targetUserId || !userId) {
+      setNotePreview(null);
+      return;
+    }
     playerNotesService
       .getNote(userId, targetUserId)
       .then((note) => {
         if (cancelled) return;
-        const color = NOTE_COLORS.find((c) => c.hex === note.color)?.name ?? '';
-        setNotePreview({ color: color === 'Default' ? '' : color, tags: note.tags });
+        const match = NOTE_COLORS.find((c) => c.hex === note.color);
+        const color = match?.name ?? '';
+        setNotePreview({
+          color: color === 'Default' ? '' : color,
+          colorLabel: match?.value ?? 'none',
+          tags: note.tags,
+          text: (note.note || '').trim(),
+        });
       })
       .catch(() => {
         /* a preview that cannot be read simply does not print */
+        if (!cancelled) setNotePreview(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [hasNote, targetUserId, userId]);
+  }, [hasNoteFromTable, noteKey, targetUserId, userId]);
+
+  /* ONE-TAP COLOUR TAG (2026-12-02). A ref as well as state, for the same
+     reason as the throw below: two taps inside one commit both read stale
+     state. The row is disabled for the whole round trip. */
+  const taggingRef = useRef(false);
+  const [tagging, setTagging] = useState(false);
+
+  /* FIRST-USE HINT (2026-12-02): shown only to a viewer whose notes were read
+     and found empty, until dismissed or until any note is saved. The read is
+     skipped once the hint is dismissed. */
+  const [noteHintDismissed, setNoteHintDismissed] = usePlayerPreference(
+    'playerNotes.addNoteHintDismissed',
+    false,
+    'global'
+  );
+  const hintCouldShow = !!onOpenNotes && !!targetUserId && !noteHintDismissed;
+  const hasAnyNote = useHasAnyPlayerNote(hintCouldShow ? userId : null);
+  useEffect(() => {
+    // Once the viewer holds a note the hint has done its job, for good.
+    if (hasAnyNote === true && !noteHintDismissed) setNoteHintDismissed(true);
+  }, [hasAnyNote, noteHintDismissed, setNoteHintDismissed]);
+  const showNoteHint = hintCouldShow && hasAnyNote === false && !hasNote;
 
   const [throwables, setThrowables] = useState<Record<ThrowableCategory, Throwable[]>>({
     reactions: [],
@@ -253,6 +306,42 @@ export function ThrowableSelector({
     onClose();
   };
 
+  const handleQuickTag = async (colorLabel: string) => {
+    if (taggingRef.current || sendingRef.current || !targetUserId || !userId) return;
+    const requestedUserId = userId;
+    const requestedKey = noteKey;
+    const isCurrent = () =>
+      activeUserRef.current === requestedUserId && noteKeyRef.current === requestedKey;
+    taggingRef.current = true;
+    setTagging(true);
+    haptic.light();
+    try {
+      const result = await quickTagPlayerColor(requestedUserId, targetUserId, colorLabel);
+      if (!isCurrent()) return;
+      setNoteOverride(result.hasNote);
+      if (result.hasNote) {
+        const name = NOTE_COLORS.find((c) => c.value === result.colorLabel)?.name ?? '';
+        setNotePreview({
+          color: name === 'Default' ? '' : name,
+          colorLabel: result.colorLabel,
+          tags: result.tags,
+          text: result.text.trim(),
+        });
+        setNoteHintDismissed(true);
+      } else {
+        setNotePreview(null);
+      }
+    } catch {
+      // The previous colour, preview and marker all stay exactly as they were.
+      // The player is told through the Toast layer; this file sends no
+      // telemetry (tests/throwables-play-the-measured-grammar.law.test.ts).
+      if (isCurrent()) toast.error('Could Not Tag This Player. Please Try Again.');
+    } finally {
+      taggingRef.current = false;
+      setTagging(false);
+    }
+  };
+
   const visibleItems =
     activeCategory === 'favorites'
       ? favoritesOwner === userId
@@ -288,7 +377,9 @@ export function ThrowableSelector({
         {/* THE NOTE DOOR (Dan 2026-11-04). Notes had two users in production:
             the way in was a small "Notes" word in this header. It is now the
             first thing in the menu, says what it does, carries the post-it,
-            and shows the colour and tags of a note that already exists. */}
+            and shows the colour and tags of a note that already exists. The
+            note's text, the first-use hint and the one-tap colour row print
+            under it (2026-12-02). */}
         {onOpenNotes && (
           <button
             className={`throwable-selector__tab throwable-selector__note-door${
@@ -344,6 +435,71 @@ export function ThrowableSelector({
           </span>
         )}
       </div>
+
+      {onOpenNotes && hasNote && notePreview?.text && (
+        <p className="throwable-selector__note-text" data-testid="note-text-preview">
+          {notePreview.text}
+        </p>
+      )}
+
+      {showNoteHint && (
+        <div className="throwable-selector__note-hint" role="note">
+          <span className="throwable-selector__note-hint-text">
+            Tap Add Note To Keep A Private Read On This Player
+          </span>
+          <button
+            type="button"
+            className="throwable-selector__tab throwable-selector__note-hint-dismiss"
+            onClick={() => setNoteHintDismissed(true)}
+            aria-label="Dismiss This Hint"
+          >
+            Got It
+          </button>
+        </div>
+      )}
+
+      {onOpenNotes && targetUserId && (
+        <div className="throwable-selector__quick-tag" role="group" aria-label="Color Tag">
+          <div className="throwable-selector__quick-tag-head">
+            <span className="throwable-selector__quick-tag-title">Color Tag</span>
+            <button
+              type="button"
+              className="throwable-selector__tab throwable-selector__quick-tag-clear"
+              onClick={() => handleQuickTag('none')}
+              disabled={tagging || sending || !hasNote}
+              aria-label="Clear This Player's Color Tag"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="throwable-selector__quick-tag-row">
+            {QUICK_TAG_COLORS.map((color) => {
+              const on = hasNote && notePreview?.colorLabel === color.value;
+              return (
+                <button
+                  key={color.value}
+                  type="button"
+                  className={`throwable-selector__quick-tag-btn${
+                    on ? ' throwable-selector__quick-tag-btn--on' : ''
+                  }`}
+                  onClick={() => handleQuickTag(color.value)}
+                  disabled={tagging || sending}
+                  aria-busy={tagging}
+                  aria-pressed={on}
+                  aria-label={`Tag This Player ${color.name}`}
+                  title={color.name}
+                >
+                  <span
+                    className="throwable-selector__quick-tag-swatch"
+                    style={{ backgroundColor: color.hex }}
+                    aria-hidden="true"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {throwsEnabled && (
         <>

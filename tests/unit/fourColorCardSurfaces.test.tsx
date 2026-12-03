@@ -15,6 +15,12 @@ import { STORAGE_KEYS } from '../../src/lib/storage';
 vi.mock('../../src/core/MasterBus', () => ({
   masterBus: { emit: vi.fn(), subscribe: vi.fn(() => vi.fn()) },
 }));
+/* The hand detail marks players the viewer holds a note on (2026-12-02). The
+   bus above is a stub with no channels, so the note feed is stubbed with it:
+   this viewer has no notes. */
+vi.mock('../../src/hooks/usePlayerNoteMarkers', () => ({
+  usePlayerNoteMarkers: () => new Map<string, string>(),
+}));
 const account = vi.hoisted(() => ({ user: { id: 'surface-viewer' }, reads: 0 }));
 vi.mock('../../src/stores/useUserStore', () => ({
   useUserStore: Object.assign((selector: (state: typeof account) => unknown) => selector(account), {

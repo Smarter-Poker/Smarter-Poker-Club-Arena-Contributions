@@ -622,7 +622,9 @@
 /* ═══ THE POST-IT (Dan 2026-11-04) ═══
    A note the viewer wrote on this opponent. Brass face (#d6ad52, the one
    sanctioned warm accent) with a darker folded corner and three ink lines,
-   so it reads as a sticky note at 16px without a word. Lower-left shoulder
+   so it reads as a sticky note without a word. The face carries a thin dark
+   outline (`--sp-note-edge`, the path's own stroke) so it separates from any
+   portrait behind it, brass on a gold frame included. Lower-left shoulder
    of the avatar, mirroring the status dot on the lower-right; the bounty
    pill owns the seat's top-left and the position badge the avatar's
    top-right, so nothing shares its corner. Never interactive: the avatar
@@ -639,8 +641,10 @@
      tests/e2e/css/the-post-it-is-never-under-the-plate.spec.ts measures it. */
   bottom: calc(var(--sp-wrap-overlap, 6px) + 1px);
   left: -2px;
-  width: 16px;
-  height: 16px;
+  /* SEEN AT A GLANCE (2026-12-02): 18px, and on a phone up to 20px (below).
+     Square by ratio, so the one width decides the size. */
+  width: 18px;
+  aspect-ratio: 1 / 1;
   display: block;
   line-height: 0;
   z-index: 4;
@@ -652,6 +656,16 @@
   display: block;
   width: 100%;
   height: 100%;
+}
+/* On a phone the marker is as large as its own chair allows: 20px wherever
+   the avatar wrap is 48px or wider, never under the 16px it used to be. The
+   wrap, not the viewport, is the limit: on the narrowest full-ring chair
+   (34px on an iPhone SE) the status dot stands 16px in from the right, and a
+   20px marker would reach it. Nothing else on the seat changes size. */
+@media (max-width: 480px) {
+  .seat__note-marker {
+    width: clamp(16px, 42%, 20px);
+  }
 }
 /* The colour the player chose for the note (PlayerNotesService NOTE_COLORS),
    so a red post-it is a warning before the note is opened. User-chosen data,

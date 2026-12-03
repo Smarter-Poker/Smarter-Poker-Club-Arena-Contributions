@@ -3469,10 +3469,16 @@ export const SeatSlot = memo(
                 <path
                   d="M2.2 1.6h11.6c.6 0 1 .4 1 1v8.1L10.7 14.8H2.2c-.6 0-1-.4-1-1V2.6c0-.6.4-1 1-1z"
                   fill="var(--sp-note-face, #d6ad52)"
+                  stroke="var(--sp-note-edge, #14110a)"
+                  strokeWidth="1"
+                  strokeLinejoin="round"
                 />
                 <path
                   d="M14.8 10.7l-4.1 4.1v-3.1c0-.6.4-1 1-1h3.1z"
                   fill="var(--sp-note-fold, #8a6d2a)"
+                  stroke="var(--sp-note-edge, #14110a)"
+                  strokeWidth="0.6"
+                  strokeLinejoin="round"
                 />
                 <path
                   d="M3.8 5.2h7.4M3.8 7.6h7.4M3.8 10h4.6"

@@ -15,6 +15,12 @@ const mocks = vi.hoisted(() => ({
   ),
   averagePot: vi.fn(async () => null),
 }));
+/* The viewer's private notes (2026-12-02): the post-it beside a name. */
+const notes = vi.hoisted(() => ({ map: new Map<string, string>() }));
+vi.mock('../../src/hooks/usePlayerNoteMarkers', () => ({
+  usePlayerNoteMarkers: (viewerId: string | null | undefined) =>
+    viewerId ? notes.map : new Map<string, string>(),
+}));
 vi.mock('../../src/services/cashGameLobby', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/services/cashGameLobby')>()),
   fetchCashGameLobby: mocks.gameLobby,
@@ -100,6 +106,7 @@ const waitingCount = () => screen.getByText('Waiting', { exact: true }).nextElem
 
 beforeEach(() => {
   vi.clearAllMocks();
+  notes.map = new Map();
   mocks.waitlist.mockReset().mockResolvedValue([]);
   mocks.gameLobby.mockReset();
 });
@@ -301,4 +308,74 @@ it('recovers a failed read with an unchanged board count on the next visible ref
   expect(waitingCount()).toHaveTextContent('-');
   fireEvent.focus(window);
   await waitFor(() => expect(waitingCount()).toHaveTextContent('1'));
+});
+
+describe("the viewer's note post-it in the game drawer (2026-12-02)", () => {
+  const seats = {
+    data: [
+      { seat_number: 2, user_id: 'noted' },
+      { seat_number: 4, user_id: 'stranger' },
+      { seat_number: 5, user_id: 'hero' },
+    ],
+    error: null,
+  };
+  const line = [
+    { ...queued, id: 'q1', userId: 'noted', displayName: 'Noted Member' },
+    { ...queued, id: 'q2', userId: 'stranger', displayName: 'Plain Member', position: 2 },
+  ];
+  const seatTile = (n: number) =>
+    Array.from(document.querySelectorAll('.glp__seat')).find(
+      (tile) => tile.querySelector('i')?.textContent === String(n)
+    );
+
+  it('marks the seat and the waiting-list row of a noted player, and nobody else', async () => {
+    notes.map = new Map([
+      ['noted', 'blue'],
+      ['hero', 'red'],
+    ]);
+    mocks.seats.mockResolvedValue(seats);
+    mocks.waitlist.mockResolvedValue(line);
+    render(drawer(false));
+    await screen.findByText('Noted Member');
+    await waitFor(() => expect(document.querySelectorAll('.glp__seat.is-taken')).toHaveLength(3));
+
+    const marked = seatTile(2)?.querySelector('[data-testid="player-note-marker"]');
+    expect(marked).not.toBeNull();
+    expect(marked?.className).toContain('player-note-marker--blue');
+    expect(marked?.className).toContain('player-note-marker--corner');
+    expect(seatTile(4)?.querySelector('[data-testid="player-note-marker"]')).toBeNull();
+    // The viewer's own seat is never marked, whatever the feed says.
+    expect(seatTile(5)?.querySelector('[data-testid="player-note-marker"]')).toBeNull();
+    // The tile still reads Taken: the post-it is out of the flow, not in the word.
+    expect(seatTile(2)?.querySelector('em')?.textContent).toBe('Taken');
+
+    const row = screen.getByText('Noted Member').closest('li');
+    expect(row?.querySelector('[data-testid="player-note-marker"]')).not.toBeNull();
+    const plain = screen.getByText('Plain Member').closest('li');
+    expect(plain?.querySelector('[data-testid="player-note-marker"]')).toBeNull();
+  });
+
+  it('marks nobody at an anonymous table, where a post-it would say who the seat is', async () => {
+    notes.map = new Map([['noted', 'blue']]);
+    mocks.seats.mockResolvedValue(seats);
+    mocks.waitlist.mockResolvedValue(line);
+    const anonymous = cashEntry({
+      id: 'cash-table',
+      name: 'Waitlist Test',
+      game_variant: 'nlh',
+      small_blind: 1,
+      big_blind: 2,
+      min_buy_in: 40,
+      max_buy_in: 200,
+      current_players: 6,
+      max_players: 6,
+      status: 'active',
+      is_anonymous: true,
+    });
+    expect(anonymous.rules.some((rule) => rule.key === 'anonymous')).toBe(true);
+    render(drawer(false, false, anonymous));
+    await screen.findByText('Noted Member');
+    await waitFor(() => expect(document.querySelectorAll('.glp__seat.is-taken')).toHaveLength(3));
+    expect(screen.queryByTestId('player-note-marker')).toBeNull();
+  });
 });

@@ -1,0 +1,67 @@
+/* THE POST-IT BESIDE A NAME (2026-12-02).
+   The seat's note marker (SeatSlot.css `.seat__note-marker`) drawn inline, so
+   a noted player is recognisable on every surface that prints their name. The
+   colours are the same hex values as the seat marker: brass by default, the
+   note's own colour when the player chose one. Never interactive, never a
+   layout box of its own: it rides the text line it sits in. */
+.player-note-marker {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 0.3em 0 0;
+  line-height: 0;
+  vertical-align: -0.14em;
+  pointer-events: none;
+  transform: rotate(-8deg);
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6));
+}
+.player-note-marker svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.player-note-marker--red {
+  --sp-note-face: #ef4444;
+  --sp-note-fold: #7f1d1d;
+  --sp-note-ink: #fff1f1;
+}
+.player-note-marker--orange {
+  --sp-note-face: #f97316;
+  --sp-note-fold: #7c2d12;
+  --sp-note-ink: #2a1205;
+}
+.player-note-marker--yellow {
+  --sp-note-face: #eab308;
+  --sp-note-fold: #713f12;
+  --sp-note-ink: #2a2208;
+}
+.player-note-marker--green {
+  --sp-note-face: #3fb950;
+  --sp-note-fold: #2ea043;
+  --sp-note-ink: #052e16;
+}
+.player-note-marker--blue {
+  --sp-note-face: #3b82f6;
+  --sp-note-fold: #1e3a8a;
+  --sp-note-ink: #eff6ff;
+}
+.player-note-marker--purple {
+  --sp-note-face: #a855f7;
+  --sp-note-fold: #581c87;
+  --sp-note-ink: #faf5ff;
+}
+
+/* A marker pinned to the corner of a small tile (the lobby seat map) instead
+   of riding a text line: out of the flow, so the tile keeps its size. The
+   anchor only positions a tile that is not already positioned; a tile its own
+   stylesheet places absolutely keeps that placement and still contains it. */
+.player-note-anchor {
+  position: relative;
+}
+.player-note-marker--corner {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  margin: 0;
+}

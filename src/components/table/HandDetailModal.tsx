@@ -107,6 +107,7 @@ import {
 import { SpadeConsole } from '../console/SpadeConsole';
 import { useHandReviewDetails } from '../../hooks/useHandReviewDetails';
 import { useVipIntroEligibility } from '../../hooks/useVipIntroEligibility';
+import { NotedPlayerMark } from '../common/PlayerNoteMarker';
 
 export interface HandDetailModalProps {
   isOpen: boolean;
@@ -116,6 +117,11 @@ export interface HandDetailModalProps {
   heroId: string;
   /** The viewer's display name, the fallback when `heroId` is empty. */
   currentUserName?: string | null;
+  /**
+   * These hands were dealt at an anonymous table. The viewer's note post-its
+   * are withheld, because a marker beside a seat would say who the seat is.
+   */
+  anonymousTable?: boolean;
   /** Where the list is in its fetch, so an empty modal can say why. */
   loadState?: HandHistoryLoadState;
   /**
@@ -481,8 +487,10 @@ function SummaryRow({
   muckCount,
   collected,
   arenaAsset,
+  anonymousTable = false,
 }: {
   arenaAsset?: ReplayModel['arenaAsset'];
+  anonymousTable?: boolean;
   row: ReplayShowdownRow;
   isYou: boolean;
   muckCount: number;
@@ -498,6 +506,7 @@ function SummaryRow({
     >
       <div className="hdm-sd__who">
         <span className="hdm-sd__name">
+          {!isYou && <NotedPlayerMark playerId={row.userId} anonymous={anonymousTable} />}
           {row.name}
           {row.low && <span className="hdm-tag hdm-tag--low">Low</span>}
           {row.holePrivate && <span className="hdm-tag hdm-tag--private">Yours, Not Shown</span>}
@@ -560,6 +569,7 @@ export function HandDetailModal({
   hands,
   heroId,
   currentUserName,
+  anonymousTable = false,
   loadState = 'ready',
   initialHandId = null,
   viewerSeated = true,
@@ -1218,6 +1228,7 @@ export function HandDetailModal({
                 currentUserName={currentUserName}
                 badge={variant}
                 viewerFacts={hand.heroFacts}
+                anonymousTable={anonymousTable}
               />
             ) : (
               <>
@@ -1248,6 +1259,7 @@ export function HandDetailModal({
                         key={row.key}
                         row={row}
                         isYou={isYou(row.userId, row.name)}
+                        anonymousTable={anonymousTable}
                         muckCount={muckCount}
                         collected={collectedBy.get(row.userId)}
                       />

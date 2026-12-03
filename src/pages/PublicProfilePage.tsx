@@ -34,6 +34,7 @@ import { blockService } from '../services/BlockService';
 import { playerStatusService } from '../services/PlayerStatusService';
 import type { PlayerStatus } from '../services/PlayerStatusService';
 import { useAuthUser } from '../hooks/useAuthUser';
+import { NotedPlayerMark } from '../components/common/PlayerNoteMarker';
 import PageBar from '../components/help/PageBar';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
 import '../components/ops/ArenaOps.css';
@@ -472,7 +473,15 @@ export default function PublicProfilePage() {
             level={profile.level}
             showVipRing={false}
           />
-          <h1 className={styles.profileUsername}>{arenaName}</h1>
+          <h1 className={styles.profileUsername}>
+            {arenaName}
+            <NotedPlayerMark
+              playerId={profile.id}
+              viewerId={user?.id ?? null}
+              size={18}
+              className={styles.profileNoteMark}
+            />
+          </h1>
           {profile.playerNumber && (
             <span className={styles.profileHandle}>Player #{profile.playerNumber}</span>
           )}

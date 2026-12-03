@@ -212,7 +212,9 @@ describe('no identity surface prints a page hero', () => {
       expect(src).toContain('titleAs={false}');
     }
     expect(PROFILE).toContain('<h1 id="profile-heading" className={styles.displayName}>');
-    expect(PUBLIC).toContain('<h1 className={styles.profileUsername}>{arenaName}</h1>');
+    // The name still opens the heading; the viewer's own note post-it may
+    // follow it inside the same heading (2026-12-02).
+    expect(PUBLIC).toMatch(/<h1 className=\{styles\.profileUsername\}>\s*\{arenaName\}/);
     expect(PUBLIC).toContain('{profile.bio && <p className={styles.profileBio}>{profile.bio}</p>}');
     // Settings and Notifications pass no artwork: the shared header has none.
     expect(SETTINGS).not.toContain('artwork=');

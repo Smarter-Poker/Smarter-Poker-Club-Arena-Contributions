@@ -269,7 +269,12 @@ class PlayerNotesServiceClass {
   }
 
   /**
-   * Get all notes for a user (for export)
+   * Every note the signed-in player holds, keyed by opponent (for export).
+   *
+   * A FAILED READ IS NOT "NO NOTES" (2026-12-02). This used to return an
+   * empty map on an error, so an export or a library built on it could not
+   * tell a player with no notes from a read that never happened. It throws,
+   * and the caller says the notes could not be read.
    */
   async getAllNotes(userId: string): Promise<Map<string, PlayerNote>> {
     const { data, error } = await supabase
@@ -277,21 +282,19 @@ class PlayerNotesServiceClass {
       .select('target_user_id, notes, color_label, tags')
       .eq('user_id', userId)
       .limit(2000);
+    if (error) throw error;
 
     const notes = new Map<string, PlayerNote>();
-
-    if (!error && data) {
-      for (const row of data) {
-        notes.set(row.target_user_id, {
-          note: row.notes || '',
-          color: LABEL_TO_HEX[row.color_label as string] || '#3b82f6',
-          tags: row.tags || [],
-          handsPlayed: 0,
-          lastSeen: null,
-        });
-      }
+    for (const row of data ?? []) {
+      if (!row.target_user_id) continue;
+      notes.set(row.target_user_id as string, {
+        note: row.notes || '',
+        color: LABEL_TO_HEX[row.color_label as string] || '#3b82f6',
+        tags: row.tags || [],
+        handsPlayed: 0,
+        lastSeen: null,
+      });
     }
-
     return notes;
   }
 

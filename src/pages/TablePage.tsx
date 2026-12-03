@@ -1320,6 +1320,8 @@ const BOUNTY_SETTLE_REREAD_MS = 8_000;
 const BOUNTY_HEAD_POLL_MS = 30_000;
 /** Stable empty roster for the profile sync at an anonymous table (2026-09-07). */
 const NO_SEATED_IDS: readonly (string | undefined)[] = [];
+/** What every seat reads at an anonymous table: no note on anyone. */
+const NO_NOTED_PLAYERS: ReadonlyMap<string, string> = new Map<string, string>();
 
 // Props for embedded multi-table mode
 interface TablePageProps {
@@ -5266,7 +5268,13 @@ function LiveTablePage({
   /* THE POST-IT (Dan 2026-11-04): the ids of every opponent the hero holds a
      private note on, kept current by the notes service as notes are saved and
      deleted. Each villain seat reads one bit from it. */
-  const notedPlayerIds = usePlayerNoteMarkers(userId);
+  const ownNotedPlayerIds = usePlayerNoteMarkers(userId);
+  /* ANONYMOUS TABLES (2026-12-02): the engine scrubs names and portraits but
+     the seats still carry user ids, and the notes are keyed on those ids. A
+     post-it, an Edit Note door or a note opened from a seat would each say
+     who is sitting there, so at an anonymous table no seat reads a note at
+     all. The hero hub's library door (no seat target) is unaffected. */
+  const notedPlayerIds = tableIsAnonymous ? NO_NOTED_PLAYERS : ownNotedPlayerIds;
   const [selectedPlayerForNotes, setSelectedPlayerForNotes] = useState<{
     id: string;
     name: string;
@@ -32428,7 +32436,7 @@ function LiveTablePage({
                       );
                       if (v8Settings.emoji_enabled || !tableState.tournamentId)
                         setShowThrowableSelector(true);
-                      else if (displayPlayer) setShowPlayerNotes(true);
+                      else if (displayPlayer && !tableIsAnonymous) setShowPlayerNotes(true);
                     }
                   }}
                   isDealing={isSeatDealing}
@@ -34103,6 +34111,8 @@ function LiveTablePage({
           buttons in its header, driving the existing HandReplayPlayer and
           ShareHand modals. */}
       <HandDetailModal
+        /* An anonymous table hides who a seat is; the note post-it would say. */
+        anonymousTable={tableIsAnonymous}
         currentUserName={username || null}
         isOpen={showHandDetail}
         onClose={() => {
@@ -34336,6 +34346,7 @@ function LiveTablePage({
         selectedPlayerHasNote={
           !!selectedPlayerForNotes && notedPlayerIds.has(selectedPlayerForNotes.id)
         }
+        seatNotesHidden={tableIsAnonymous}
         onClosePlayerNotes={() => setShowPlayerNotes(false)}
         onOpenPlayerNotes={() => {
           setShowThrowableSelector(false);

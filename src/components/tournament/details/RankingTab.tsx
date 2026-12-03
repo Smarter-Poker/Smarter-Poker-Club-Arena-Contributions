@@ -102,6 +102,8 @@ import BuyInMarks from './BuyInMarks';
 import '../../../styles/tournament-lobby-3d.css';
 import './HeroPin.css';
 import './RankingTab.css';
+import { PlayerNoteMarker } from '../../common/PlayerNoteMarker';
+import { useNoteMarkerLookup } from '../../../hooks/useNoteMarkerLookup';
 
 /** Above this many entries the list asks the browser to skip offscreen work. */
 const DENSE_FIELD = 300;
@@ -180,6 +182,8 @@ interface RankRowProps {
    */
   eventRunning: boolean;
   awardLabel?: string;
+  /** The viewer's note colour on this player; null when there is no note. */
+  noteColor: string | null;
   onPick: (entry: TournamentEntry) => void;
 }
 
@@ -198,6 +202,7 @@ const RankRow = React.memo(function RankRow({
   pulseAmount,
   eventRunning,
   awardLabel,
+  noteColor,
   onPick,
 }: RankRowProps) {
   const stack = safePositive(entry.chips);
@@ -278,7 +283,10 @@ const RankRow = React.memo(function RankRow({
 
       <span className="rk-main">
         <span className="rk-nameline">
-          <span className="tl-name">{entry.username}</span>
+          <span className="tl-name">
+            {noteColor !== null && <PlayerNoteMarker color={noteColor} />}
+            {entry.username}
+          </span>
           {!out && !champion && entry.table_id && tableName && (
             <span className="rk-table-number">{tableName}</span>
           )}
@@ -497,6 +505,8 @@ function RankingTabForTournament({
   satelliteAwards: providedAwards,
 }: TournamentTabProps) {
   const awardEvidence = useSatelliteAwards(tournament, entries, providedAwards, currentUserId);
+  /* The viewer's private notes: one shared feed, asked once per row. */
+  const noteColorFor = useNoteMarkerLookup();
   const isSatellite =
     Boolean(tournament.satellite_target_id || tournament.satellite_target) ||
     String(tournament.variant).toLowerCase() === 'satellite' ||
@@ -1236,6 +1246,7 @@ function RankingTabForTournament({
               qualified={qualified}
               isHero={!!currentUserId && entry.user_id === currentUserId}
               isDownline={downlineIds.has(entry.user_id)}
+              noteColor={noteColorFor(entry.user_id)}
               out={out}
               leaderChips={leaderChips}
               avgStack={avgStack}

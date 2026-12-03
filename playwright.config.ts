@@ -93,8 +93,11 @@ export default defineConfig({
       /* The table surface ink guard runs here too (2026-11-28): Safari is
          where most players read the table, and a computed colour or
          transform is the browser's own answer, so WebKit gets asked. */
+      /* The note post-it runs here too (2026-12-02): it was reported on an
+         iPhone, and stacking, clamp() and aspect-ratio are the engine's own
+         answer. The spec sets each viewport itself. */
       testMatch:
-        /(?:footer-(?:visual-regression|route)|mobile-lobby-chrome|table-surfaces-wear-smarterdesign)\.spec\.ts$/,
+        /(?:footer-(?:visual-regression|route)|mobile-lobby-chrome|table-surfaces-wear-smarterdesign|the-post-it-is-never-under-the-plate)\.spec\.ts$/,
       use: { ...devices['iPhone 13'] },
     },
     {

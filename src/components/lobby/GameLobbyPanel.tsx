@@ -72,6 +72,8 @@ import { avatarService } from '../../services/AvatarService';
 import { ArenaEventCard } from './ArenaEventCard';
 import './PremiumGameLobbyPanel.css';
 import { formatPrizeAtUnit, formatTableChips } from '../../utils/format';
+import { PlayerNoteMarker } from '../common/PlayerNoteMarker';
+import { useNoteMarkerLookup } from '../../hooks/useNoteMarkerLookup';
 
 export interface GameLobbyPanelProps {
   entry: LobbyEntry;
@@ -285,6 +287,13 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
 
   const isCash = entry.kind === 'cash';
   const isLightning = isCash && Boolean(entry.game?.lightning);
+  /* The viewer's private notes on the players at this game. Withheld at an
+     anonymous table and in a Lightning pool, where a marker on a seat would
+     say who the seat is. */
+  const noteColorFor = useNoteMarkerLookup({
+    viewerId: currentUserId,
+    anonymous: isLightning || entry.rules.some((rule) => rule.key === 'anonymous'),
+  });
   /* The drawer declared role=dialog aria-modal=true and trapped nothing:
      focus stayed on the lobby row behind it, Tab walked the page underneath,
      and a screen-reader user was never taken into the dialog they had just
@@ -1167,6 +1176,7 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
                       const mine = Boolean(
                         taken && currentUserId && taken.user_id === currentUserId
                       );
+                      const seatNote = taken && !mine ? noteColorFor(taken.user_id) : null;
                       return (
                         <span
                           key={n}
@@ -1179,7 +1189,9 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
                                 }
                               : undefined
                           }
-                          className={`glp__seat${taken ? ' is-taken' : ''}${mine ? ' is-you' : ''}`}
+                          className={`glp__seat${taken ? ' is-taken' : ''}${mine ? ' is-you' : ''}${
+                            seatNote !== null ? ' player-note-anchor' : ''
+                          }`}
                         >
                           {taken && (
                             <PlayerAvatar
@@ -1190,6 +1202,17 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
                           )}
                           <i>{n}</i>
                           <em>{mine ? 'You' : taken ? 'Taken' : 'Open'}</em>
+                          {/* The viewer's note on whoever holds this seat: a
+                              post-it on the tile's corner, out of the flow so
+                              the tile keeps its size. Never at an anonymous
+                              table, where it would say who the seat is. */}
+                          {seatNote !== null && (
+                            <PlayerNoteMarker
+                              color={seatNote}
+                              size={12}
+                              className="player-note-marker--corner"
+                            />
+                          )}
                         </span>
                       );
                     })}
@@ -1224,6 +1247,9 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
                           {w.position > 0 ? w.position : 'Seat Offered'}
                         </span>
                         <span className="glp__wl-name">
+                          {noteColorFor(w.userId) !== null && (
+                            <PlayerNoteMarker color={noteColorFor(w.userId)} size={12} />
+                          )}
                           {w.userId && currentUserId && w.userId === currentUserId ? 'You' : w.name}
                         </span>
                         {w.joinedAt && (
