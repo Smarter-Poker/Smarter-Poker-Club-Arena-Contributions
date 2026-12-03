@@ -188,6 +188,219 @@ export function omahaBetReadUseStore(store: OmahaBetReadStore): OmahaBetReadStor
 }
 const HANDS_SEEN_MAX = 50000;
 
+/**
+ * OPPONENT RECORD LONG WINDOW (2026-12-01, PLO-OWNER lead-12 lane INFRA; option omahaOwnRecordReadsLongWindow,
+ * default OFF).
+ *
+ * WHY. This store is memory only, rebuilt at boot from the last EXPLOIT_HYDRATION_WINDOW_HOURS (72) of hands a person
+ * was dealt into, plus what the worker learned since. A person who makes a rare bet a few times a month never has an
+ * own record here, so the evidence order (own record -> people -> equilibrium) stops at the people cell for him every
+ * time (lead-9 NLOF2; measured in the lane's BUILD.md).
+ *
+ * WHAT. A LONG LAYER: a separate store of the hands OLDER than the boot read, up to the configured window, each added
+ * with its AGE WEIGHT 2^(-age / half-life). A read inside omahaBetReadWithLongWindow(true, ...) (the option on) sums,
+ * cell by cell, the recent store and the long layer; every other read is the recent store's, untouched (the flag-off
+ * read is the read of before, value for value). The weighted counts are fractional: an old or thin record is a SMALL
+ * sample to every estimate that shrinks a person's cell toward the population (OMAHA_BET_READ_PRIOR_SHOWN / _SEEN,
+ * the minimum shown), so a stale read weighs by its age and its sample, with no clamp added. A read made with the long
+ * layer STATES ITS WINDOW (field `window`). It needs OMAHA_BET_READ_DECAY = OMAHA_BET_READ_POP_DECAY = 1 (counts that
+ * add); with another clock it refuses to load. The population cells grow the same way (people only, as before).
+ */
+export interface OpponentRecordWindow {
+  /** the recent store's horizon in hours: the boot read (EXPLOIT_HYDRATION_WINDOW_HOURS) plus the hands since */
+  readonly recentHours: number;
+  /** the long layer's horizon in days */
+  readonly longDays: number;
+  /** the age weight's half-life in days */
+  readonly halfLifeDays: number;
+  /** the long layer holds hands accepted up to this time (epoch ms): the recent store's boot cutoff */
+  readonly throughMs: number;
+  /** when the long layer was built (epoch ms; ages are counted from here) */
+  readonly loadedAtMs: number;
+  /** hands the long layer holds */
+  readonly hands: number;
+}
+/** The recent store's horizon in hours (HorseExploitHydrator.EXPLOIT_HYDRATION_WINDOW_HOURS; a law pins the two). */
+export const OPPONENT_RECORD_RECENT_HOURS = 72;
+/** The age weight of a hand `ageMs` old: 2^(-age / half-life); 1 at age 0, a half at one half-life. */
+export function opponentRecordAgeWeight(ageMs: number, halfLifeDays: number): number {
+  if (!(halfLifeDays > 0) || !Number.isFinite(ageMs)) return 0;
+  return Math.pow(2, -Math.max(0, ageMs) / (halfLifeDays * 86_400_000));
+}
+/** One stored hand of the long layer: its key, accept time, game, speed and the increments the learner computed. */
+export interface OmahaBetReadStoredHand {
+  readonly handKey: string;
+  readonly atMs: number;
+  readonly variant: string;
+  readonly speed: OmahaBetReadSpeed | null;
+  readonly incs: readonly OmahaBetReadIncrement[];
+}
+interface LongLayer {
+  /** the recent store's rows it belongs to (the production store) */
+  baseRows: Map<string, Row>;
+  long: StoreState;
+  window: OpponentRecordWindow;
+}
+let longLayer: LongLayer | null = null;
+/** The long layer the reads of this moment add (inside omahaBetReadWithLongWindow(true)); null otherwise. */
+let activeLong: LongLayer | null = null;
+
+function withInstalled<T>(st: StoreState, fn: () => T): T {
+  const before: StoreState = { rows, mePerson, handsSeen };
+  rows = st.rows;
+  mePerson = st.mePerson;
+  handsSeen = st.handsSeen;
+  try {
+    return fn();
+  } finally {
+    rows = before.rows;
+    mePerson = before.mePerson;
+    handsSeen = before.handsSeen;
+  }
+}
+
+/**
+ * A long-layer builder for the INSTALLED (production) store: add() the stored hands (any number of calls, so a worker
+ * can build it in slices), then commit() makes it the layer reads may add. A hand the recent store holds is skipped.
+ * Null when the clock is not 1 (counts would not add).
+ */
+export function omahaBetReadLongBuilder(window: {
+  longDays: number;
+  halfLifeDays: number;
+  throughMs: number;
+  nowMs: number;
+}): {
+  add(hands: readonly OmahaBetReadStoredHand[]): number;
+  commit(): OpponentRecordWindow;
+} | null {
+  if (decay.person !== 1 || decay.pop !== 1) return null;
+  const baseRows = rows;
+  const baseSeen = handsSeen;
+  const long: StoreState = { rows: new Map(), mePerson: new Set(), handsSeen: new Set() };
+  let hands = 0;
+  return {
+    add(list) {
+      let added = 0;
+      withInstalled(long, () => {
+        for (const h of list) {
+          if (!h || !h.handKey || baseSeen.has(h.handKey) || handsSeen.has(h.handKey)) continue;
+          const v = String(h.variant ?? '').toLowerCase();
+          if (!OMAHA_BET_READ_VARIANTS.has(v) || !Array.isArray(h.incs)) continue;
+          const w = opponentRecordAgeWeight(window.nowMs - h.atMs, window.halfLifeDays);
+          if (!(w > 0)) continue;
+          handsSeen.add(h.handKey);
+          omahaBetReadApply(h.incs, v, omahaBetReadSpeedOf(h.speed), w);
+          added++;
+        }
+      });
+      hands += added;
+      return added;
+    },
+    commit() {
+      const w: OpponentRecordWindow = Object.freeze({
+        recentHours: OPPONENT_RECORD_RECENT_HOURS,
+        longDays: window.longDays,
+        halfLifeDays: window.halfLifeDays,
+        throughMs: window.throughMs,
+        loadedAtMs: window.nowMs,
+        hands,
+      });
+      longLayer = { baseRows, long, window: w };
+      return w;
+    },
+  };
+}
+
+/** The long layer's window, or null when none is loaded. */
+export function omahaBetReadLongWindow(): OpponentRecordWindow | null {
+  return longLayer?.window ?? null;
+}
+
+/**
+ * Runs `fn` with every read adding the long layer when `on` and a long layer is loaded for the installed store;
+ * otherwise exactly `fn()`. Learning inside is unchanged (the recent store learns; the long layer never does).
+ */
+export function omahaBetReadWithLongWindow<T>(on: boolean, fn: () => T): T {
+  if (!on || !longLayer || rows !== longLayer.baseRows || activeLong) return fn();
+  activeLong = longLayer;
+  try {
+    return fn();
+  } finally {
+    activeLong = null;
+  }
+}
+
+/** How many reads have taken a long-layer row since the process started (the frame's receipt reads the change). */
+let longRowsTaken = 0;
+export function omahaBetReadLongRowsTaken(): number {
+  return longRowsTaken;
+}
+
+/** The window the current read states (inside omahaBetReadWithLongWindow(true) with a layer loaded), else null. */
+export function omahaBetReadActiveWindow(): OpponentRecordWindow | null {
+  return activeLong?.window ?? null;
+}
+
+/** TEST AND REPLAY SEAM: drop the long layer. */
+export function omahaBetReadDropLong(): void {
+  longLayer = null;
+  activeLong = null;
+}
+
+const sumCell = (a: Cell, b: Cell): Cell => ({
+  bets: a.bets + b.bets,
+  shown: a.shown + b.shown,
+  value: a.value + b.value,
+  hidden: a.hidden + b.hidden,
+});
+const sumStreets = (
+  a: Record<OmahaBetReadStreet, number>,
+  b: Record<OmahaBetReadStreet, number>
+): Record<OmahaBetReadStreet, number> => ({
+  flop: a.flop + b.flop,
+  turn: a.turn + b.turn,
+  river: a.river + b.river,
+});
+const sumCells = (
+  a: Record<OmahaBetReadStreet, Record<OmahaBetReadBucket, Cell>>,
+  b: Record<OmahaBetReadStreet, Record<OmahaBetReadBucket, Cell>>
+): Record<OmahaBetReadStreet, Record<OmahaBetReadBucket, Cell>> => {
+  const out = streetCells();
+  for (const st of OMAHA_BET_READ_STREETS)
+    for (const bk of OMAHA_BET_READ_BUCKETS) out[st][bk] = sumCell(a[st][bk], b[st][bk]);
+  return out;
+};
+/** A read's row: the recent store's, plus the long layer's when one is active (a new object; neither is touched). */
+function rowGet(k: string): Row | undefined {
+  const a = rows.get(k);
+  if (!activeLong) return a;
+  const b = activeLong.long.rows.get(k);
+  if (!b) return a;
+  longRowsTaken++;
+  if (!a) return b;
+  return {
+    seen: sumStreets(a.seen, b.seen),
+    cells: sumCells(a.cells, b.cells),
+    seen2: sumStreets(a.seen2, b.seen2),
+    cells2: sumCells(a.cells2, b.cells2),
+    seenX: sumStreets(a.seenX, b.seenX),
+    cellsX: sumCells(a.cellsX, b.cellsX),
+    seenR: sumStreets(a.seenR, b.seenR),
+    cellR: {
+      flop: sumCell(a.cellR.flop, b.cellR.flop),
+      turn: sumCell(a.cellR.turn, b.cellR.turn),
+      river: sumCell(a.cellR.river, b.cellR.river),
+    },
+  };
+}
+/** Whether a row's player is a person counted in the population (the recent store's or the active long layer's). */
+function inPopulation(k: string): boolean {
+  return mePerson.has(k) || (activeLong?.long.mePerson.has(k) ?? false);
+}
+/** The statement a read carries: the active long layer's window, or nothing (the recent store, as before). */
+const windowStatement = (): { window?: OpponentRecordWindow } =>
+  activeLong ? { window: activeLong.window } : {};
+
 const rowKey = (userId: string, variant: string): string => `${userId.toLowerCase()}|${variant}`;
 /** omahaBetReadIsModeSplit: the opponent's row of one mode (`${userId lower}|${variant}|${speed}`). */
 const modeKey = (userId: string, variant: string, speed: OmahaBetReadSpeed): string =>
@@ -482,7 +695,11 @@ export function omahaBetReadIncrementsOf(hand: OmahaBetReadHand): OmahaBetReadIn
 /**
  * Learn one completed hand (idempotent per handKey). Only PLO4 / PLO5 cash, one board, no bomb pot. Never throws.
  */
-export function omahaBetReadLearn(hand: OmahaBetReadHand): boolean {
+export function omahaBetReadLearn(
+  hand: OmahaBetReadHand,
+  /** OPPONENT RECORD LONG WINDOW: told the hand's increments once learned (the durable record's writer) */
+  sink?: (incs: readonly OmahaBetReadIncrement[], speed: OmahaBetReadSpeed | null) => void
+): boolean {
   try {
     const variant = String(hand.variant ?? '').toLowerCase();
     if (!OMAHA_BET_READ_VARIANTS.has(variant) || hand.mode !== 'cash') return false;
@@ -491,90 +708,109 @@ export function omahaBetReadLearn(hand: OmahaBetReadHand): boolean {
     handsSeen.add(hand.handKey);
     while (handsSeen.size > HANDS_SEEN_MAX) handsSeen.delete(handsSeen.values().next().value!);
     const incs = omahaBetReadIncrementsOf(hand);
-    const pop = rowOf(`*|${variant}`);
-    // omahaBetReadIsModeSplit: the same hand is also kept in the rows of its own mode (table / Lightning), the
-    // opponent's and the persons' population's; a hand without a known speed goes to the pooled rows only
     const speed = omahaBetReadSpeedOf(hand.speed);
-    const popMode = speed ? rowOf(`*|${variant}|${speed}`) : null;
-    for (const inc of incs) {
-      const me = rowOf(rowKey(inc.userId, variant));
-      if (!inc.horse) mePerson.add(rowKey(inc.userId, variant));
-      const meMode = speed ? rowOf(modeKey(inc.userId, variant, speed)) : null;
-      if (meMode && !inc.horse && speed) mePerson.add(modeKey(inc.userId, variant, speed));
-      const targets: Array<readonly [Row, number]> = [[me, decay.person]];
-      if (!inc.horse) targets.push([pop, decay.pop]);
-      if (meMode) targets.push([meMode, decay.person]);
-      if (popMode && !inc.horse) targets.push([popMode, decay.pop]);
-      for (const [r, d] of targets) {
-        // one clock per row and street: every cell of the street ages with the street's opportunity count, so
-        // bets / seen stays a frequency and shown / value stay on the same clock
-        r.seen[inc.street] = r.seen[inc.street] * d + 1;
+    omahaBetReadApply(incs, variant, speed, 1);
+    if (sink)
+      try {
+        sink(incs, speed);
+      } catch {
+        /* the durable record's writer never unlearns the hand */
+      }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One hand's increments into the INSTALLED store with weight `w`: 1 for a hand the learner learns (exactly the
+ * arithmetic of before: x * d + 1, c += 1), the hand's age weight for the long layer (OPPONENT RECORD LONG WINDOW).
+ * omahaBetReadIsModeSplit: the same hand is also kept in the rows of its own mode (table / Lightning), the opponent's
+ * and the persons' population's; a hand without a known speed goes to the pooled rows only.
+ */
+function omahaBetReadApply(
+  incs: readonly OmahaBetReadIncrement[],
+  variant: string,
+  speed: OmahaBetReadSpeed | null,
+  w: number
+): void {
+  const pop = rowOf(`*|${variant}`);
+  const popMode = speed ? rowOf(`*|${variant}|${speed}`) : null;
+  for (const inc of incs) {
+    const me = rowOf(rowKey(inc.userId, variant));
+    if (!inc.horse) mePerson.add(rowKey(inc.userId, variant));
+    const meMode = speed ? rowOf(modeKey(inc.userId, variant, speed)) : null;
+    if (meMode && !inc.horse && speed) mePerson.add(modeKey(inc.userId, variant, speed));
+    const targets: Array<readonly [Row, number]> = [[me, decay.person]];
+    if (!inc.horse) targets.push([pop, decay.pop]);
+    if (meMode) targets.push([meMode, decay.person]);
+    if (popMode && !inc.horse) targets.push([popMode, decay.pop]);
+    for (const [r, d] of targets) {
+      // one clock per row and street: every cell of the street ages with the street's opportunity count, so
+      // bets / seen stays a frequency and shown / value stay on the same clock
+      r.seen[inc.street] = r.seen[inc.street] * d + w;
+      for (const b of OMAHA_BET_READ_BUCKETS) {
+        const c = r.cells[inc.street][b];
+        c.bets *= d;
+        c.shown *= d;
+        c.value *= d;
+        c.hidden *= d;
+      }
+      if (inc.bet) {
+        const c = r.cells[inc.street][inc.bet.bucket];
+        c.bets += w;
+        if (inc.bet.shown) c.shown += w;
+        if (inc.bet.value) c.value += w;
+        if (inc.bet.hidden === true) c.hidden += w;
+      }
+      if (inc.checkedThrough === true) {
+        r.seenX[inc.street] = r.seenX[inc.street] * d + w;
         for (const b of OMAHA_BET_READ_BUCKETS) {
-          const c = r.cells[inc.street][b];
+          const c = r.cellsX[inc.street][b];
           c.bets *= d;
           c.shown *= d;
           c.value *= d;
           c.hidden *= d;
         }
         if (inc.bet) {
-          const c = r.cells[inc.street][inc.bet.bucket];
-          c.bets += 1;
-          if (inc.bet.shown) c.shown += 1;
-          if (inc.bet.value) c.value += 1;
-          if (inc.bet.hidden === true) c.hidden += 1;
+          const c = r.cellsX[inc.street][inc.bet.bucket];
+          c.bets += w;
+          if (inc.bet.shown) c.shown += w;
+          if (inc.bet.value) c.value += w;
+          if (inc.bet.hidden === true) c.hidden += w;
         }
-        if (inc.checkedThrough === true) {
-          r.seenX[inc.street] = r.seenX[inc.street] * d + 1;
-          for (const b of OMAHA_BET_READ_BUCKETS) {
-            const c = r.cellsX[inc.street][b];
-            c.bets *= d;
-            c.shown *= d;
-            c.value *= d;
-            c.hidden *= d;
-          }
-          if (inc.bet) {
-            const c = r.cellsX[inc.street][inc.bet.bucket];
-            c.bets += 1;
-            if (inc.bet.shown) c.shown += 1;
-            if (inc.bet.value) c.value += 1;
-            if (inc.bet.hidden === true) c.hidden += 1;
-          }
+      }
+      if (inc.facedWager === true) {
+        r.seenR[inc.street] = r.seenR[inc.street] * d + w;
+        const c = r.cellR[inc.street];
+        c.bets *= d;
+        c.shown *= d;
+        c.value *= d;
+        c.hidden *= d;
+        if (inc.raise) {
+          c.bets += w;
+          if (inc.raise.shown) c.shown += w;
+          if (inc.raise.value) c.value += w;
         }
-        if (inc.facedWager === true) {
-          r.seenR[inc.street] = r.seenR[inc.street] * d + 1;
-          const c = r.cellR[inc.street];
+      }
+      if (inc.barrelOpp) {
+        r.seen2[inc.street] = r.seen2[inc.street] * d + w;
+        for (const b of OMAHA_BET_READ_BUCKETS) {
+          const c = r.cells2[inc.street][b];
           c.bets *= d;
           c.shown *= d;
           c.value *= d;
           c.hidden *= d;
-          if (inc.raise) {
-            c.bets += 1;
-            if (inc.raise.shown) c.shown += 1;
-            if (inc.raise.value) c.value += 1;
-          }
         }
-        if (inc.barrelOpp) {
-          r.seen2[inc.street] = r.seen2[inc.street] * d + 1;
-          for (const b of OMAHA_BET_READ_BUCKETS) {
-            const c = r.cells2[inc.street][b];
-            c.bets *= d;
-            c.shown *= d;
-            c.value *= d;
-            c.hidden *= d;
-          }
-          if (inc.bet) {
-            const c = r.cells2[inc.street][inc.bet.bucket];
-            c.bets += 1;
-            if (inc.bet.shown) c.shown += 1;
-            if (inc.bet.value) c.value += 1;
-            if (inc.bet.hidden === true) c.hidden += 1;
-          }
+        if (inc.bet) {
+          const c = r.cells2[inc.street][inc.bet.bucket];
+          c.bets += w;
+          if (inc.bet.shown) c.shown += w;
+          if (inc.bet.value) c.value += w;
+          if (inc.bet.hidden === true) c.hidden += w;
         }
       }
     }
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -602,6 +838,8 @@ export interface OmahaBetRead {
   speed?: OmahaBetReadSpeed | null;
   /** omahaBetReadIsModeSplit: the frequency-to-composition slope of the cell (OMAHA_BET_READ_FREQ_SLOPE) */
   beta?: number;
+  /** OPPONENT RECORD LONG WINDOW: the window this read came from (absent: the recent store, as before) */
+  window?: OpponentRecordWindow;
 }
 
 /** The read of one bettor's first bet of a street at this size. Null outside PLO4 / PLO5 or for a raise. */
@@ -623,15 +861,15 @@ export function omahaBetReadOf(
   const st = street as OmahaBetReadStreet;
   const bucket = omahaBetReadBucketOf(potFrac);
   const barrel: 1 | 2 = laterBarrel ? 2 : 1;
-  const me = rows.get(rowKey(userId, v));
-  const pop = rows.get(`*|${v}`);
+  const me = rowGet(rowKey(userId, v));
+  const pop = rowGet(`*|${v}`);
   const mine = barrel === 2 ? me?.cells2 : me?.cells;
   const all = barrel === 2 ? pop?.cells2 : pop?.cells;
   const c = mine?.[st][bucket] ?? cell0();
   const pAll = all?.[st][bucket] ?? cell0();
   // LEAVE ONE OUT: he is compared with every OTHER person (one regular can be most of the population's bets in a
   // cell, and a comparison with himself would erase his own signal). A Horse is never in the population.
-  const inPop = mePerson.has(rowKey(userId, v));
+  const inPop = inPopulation(rowKey(userId, v));
   const p = inPop
     ? {
         bets: Math.max(0, pAll.bets - c.bets),
@@ -655,6 +893,7 @@ export function omahaBetReadOf(
     popValue: p.value,
     popBets: p.bets,
     popSeen,
+    ...windowStatement(),
   };
 }
 
@@ -809,9 +1048,9 @@ export function omahaBetReadModeOf(
           : useLine === 'b'
             ? r.seen2[st]
             : r.seen[st];
-  const mineM = rows.get(modeKey(userId, v, sp));
-  const mineP = rows.get(rowKey(userId, v));
-  const popM = rows.get(`*|${v}|${sp}`);
+  const mineM = rowGet(modeKey(userId, v, sp));
+  const mineP = rowGet(rowKey(userId, v));
+  const popM = rowGet(`*|${v}|${sp}`);
   const cM = cellOf(mineM);
   const cP = cellOf(mineP);
   const sM = seenOf(mineM);
@@ -824,7 +1063,7 @@ export function omahaBetReadModeOf(
   const shown = cM.shown + kShown;
   const value = cM.value + (kShown > 0 ? (kShown * cP.value) / cP.shown : 0);
   // the persons of the same mode, leave one out
-  const inPop = mePerson.has(modeKey(userId, v, sp));
+  const inPop = inPopulation(modeKey(userId, v, sp));
   const pAll = cellOf(popM);
   const popSeenAll = seenOf(popM);
   const p = inPop
@@ -854,6 +1093,7 @@ export function omahaBetReadModeOf(
     line: useLine,
     speed: sp,
     beta: OMAHA_BET_READ_FREQ_SLOPE[st][useLine],
+    ...windowStatement(),
   };
 }
 
@@ -895,6 +1135,8 @@ export function omahaBetReadRatio(q0: number, read: OmahaBetRead | null | undefi
 
 /** TEST AND REPLAY SEAM: forget everything (a replay rebuilds from the hands before each decision). */
 export function omahaBetReadReset(): void {
+  longLayer = null;
+  activeLong = null;
   rows.clear();
   handsSeen.clear();
   mePerson.clear();
@@ -942,14 +1184,14 @@ export function omahaBetReadOwnCellOf(
   laterBarrel: boolean,
   /** omahaPeoplePriorCountsHiddenBets: his hidden bets count as shown not-value bets (in the record's unit) */
   countHidden = false
-): { shown: number; value: number } | null {
+): { shown: number; value: number; window?: OpponentRecordWindow } | null {
   const v = String(variant ?? '').toLowerCase();
   if (!userId || !OMAHA_BET_READ_VARIANTS.has(v) || !Number.isFinite(potFrac)) return null;
   if (street !== 'flop' && street !== 'turn' && street !== 'river') return null;
-  const me = rows.get(rowKey(userId, v));
+  const me = rowGet(rowKey(userId, v));
   if (!me) return null;
   const c = (laterBarrel ? me.cells2 : me.cells)[street][omahaBetReadBucketOf(potFrac)];
-  return { shown: c.shown + (countHidden ? c.hidden : 0), value: c.value };
+  return { shown: c.shown + (countHidden ? c.hidden : 0), value: c.value, ...windowStatement() };
 }
 
 /**
@@ -965,12 +1207,12 @@ export function omahaBetReadOwnCheckedCellOf(
   potFrac: number,
   /** omahaPeoplePriorCountsHiddenBets: his hidden bets count as shown not-value bets (in the record's unit) */
   countHidden = false
-): { shown: number; value: number } | null {
+): { shown: number; value: number; window?: OpponentRecordWindow } | null {
   const v = String(variant ?? '').toLowerCase();
   if (!userId || !OMAHA_BET_READ_VARIANTS.has(v) || !Number.isFinite(potFrac)) return null;
   if (street !== 'flop' && street !== 'turn' && street !== 'river') return null;
-  const me = rows.get(rowKey(userId, v));
+  const me = rowGet(rowKey(userId, v));
   if (!me) return null;
   const c = me.cellsX[street][omahaBetReadBucketOf(potFrac)];
-  return { shown: c.shown + (countHidden ? c.hidden : 0), value: c.value };
+  return { shown: c.shown + (countHidden ? c.hidden : 0), value: c.value, ...windowStatement() };
 }

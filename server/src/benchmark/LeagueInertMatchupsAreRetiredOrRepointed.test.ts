@@ -133,6 +133,11 @@ describe('UNMEASURABLE_MATCHUPS', () => {
         // 2026-11-21 (OPPONENT-HUD-9): the consumer reads the same absent history (omahaOpponentLifetimeHudDecides).
         'plo4_opponent_lifetime_hud_decides',
         'plo5_opponent_lifetime_hud_decides',
+        // 2026-12-01 (lead-12 INFRA): league opponents have no stored own record older than the boot window
+        // (omahaOwnRecordReadsLongWindow, holdemOwnRecordReadsLongWindow).
+        'plo4_omaha_own_record_reads_long_window',
+        'plo5_omaha_own_record_reads_long_window',
+        'nlh_holdem_own_record_reads_long_window',
         // 2026-11-21 (B4): priced 6-max preflop HUD reads the same absent history (omahaPreflopReadIsPricedFromLifetime).
         'plo4_omaha_preflop_read_is_priced_from_lifetime',
         'plo5_omaha_preflop_read_is_priced_from_lifetime',

@@ -536,6 +536,10 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
   ),
   omahaBetReadIsModeSplit: exempt('input', 'an input of a priced comparison, not a rule site'),
   omahaBetReadIsPerOpponent: exempt('input', 'an input of a priced comparison, not a rule site'),
+  omahaOwnRecordReadsLongWindow: exempt(
+    'input',
+    "the window of the opponent's own bet record (older hands at their age weight): an input of the bet record's priced comparisons, not a rule site"
+  ),
   omahaBlanketRowsOffInPlo45Cash: exempt(
     'scope',
     'passes the listed blanket rows off in PLO4/PLO5 cash only; it decides where a rule applies, never the action'

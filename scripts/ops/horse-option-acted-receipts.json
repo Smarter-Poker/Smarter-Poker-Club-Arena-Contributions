@@ -1560,6 +1560,20 @@
       "prefixes": ["omaha_bluff_roll_priced_"],
       "unlessOn": []
     },
+    "omahaOwnRecordReadsLongWindow": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": ["own_record_long_window_read_omaha_seen"],
+      "prefixes": [],
+      "unlessOn": []
+    },
+    "holdemOwnRecordReadsLongWindow": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": ["own_record_long_window_read_holdem_seen"],
+      "prefixes": [],
+      "unlessOn": []
+    },
     "omahaFourWayPlusRiverBluffIsPricedOnBlockers": {
       "releaseDefault": "off",
       "source": "ledger",

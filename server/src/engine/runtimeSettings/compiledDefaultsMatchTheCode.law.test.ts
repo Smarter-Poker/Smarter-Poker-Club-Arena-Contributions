@@ -50,6 +50,10 @@ import {
 } from '../HorseVpipFloorTenHandWindowGames.js';
 import { OMAHA_RERAISED_FLOP_FOLD_FIELD_DEFAULT } from '../HorseOmahaReraisedFlopFoldPriced.js';
 import { RUNTIME_SETTINGS_REGISTRY } from './registry.js';
+import {
+  OPPONENT_RECORD_HALF_LIFE_DAYS_DEFAULT,
+  OPPONENT_RECORD_WINDOW_DAYS_DEFAULT,
+} from '../HorseOwnRecordLongWindow.js';
 import { COMPILED_RUNTIME_SETTINGS, parseRuntimeSettings } from './snapshot.js';
 
 const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -88,6 +92,8 @@ const CODE_VALUE: Readonly<Record<string, number>> = {
   'horse.cashStackCeilingBB': HORSE_CASH_STACK_CEILING_COMPILED_BB,
   'horse.reraiseFoldShareCap': RERAISE_FOLD_SHARE_CAP_DEFAULT,
   'horse.openerAnswersPriorVersion': OPENER_ANSWERS_PRIOR_VERSION_DEFAULT,
+  'horse.opponentRecordWindowDays': OPPONENT_RECORD_WINDOW_DAYS_DEFAULT,
+  'horse.opponentRecordHalfLifeDays': OPPONENT_RECORD_HALF_LIFE_DAYS_DEFAULT,
   'horse.reraisedFlopFoldField': OMAHA_RERAISED_FLOP_FOLD_FIELD_DEFAULT,
   // HorseOmahaOptionGameScope: 0 is "no scope" (only 4 or 5 confines an option to a game)
   ...Object.fromEntries(GAME_SCOPE_KEYS.map((key) => [key, 0])),
@@ -106,6 +112,8 @@ const ADDED_AFTER_THE_SEED: readonly string[] = [
   'horse.cashStackCeilingBB',
   'horse.reraiseFoldShareCap',
   'horse.openerAnswersPriorVersion',
+  'horse.opponentRecordWindowDays',
+  'horse.opponentRecordHalfLifeDays',
   'horse.reraisedFlopFoldField',
   ...GAME_SCOPE_KEYS,
   ...BLANKET_ROW_OFF_KEYS,

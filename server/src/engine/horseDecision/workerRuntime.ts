@@ -2,8 +2,20 @@ import { verifiedSavedPresence } from './savedProfilePresence.js';
 import { installDecisionHud } from '../opponentHud/OpponentHud.js';
 import { installOmahaTurn4bHudProviders } from '../opponentHud/OmahaTurn4bHudProviders.js';
 import { warmOmahaMathCore } from '../omahaMathCore/OmahaMathCoreWarmUp.js';
-import { omahaBetReadLearn } from '../HorseOmahaBetRead.js';
-import { holdemBetReadLearn } from '../HorseHoldemBetRead.js';
+import { omahaBetReadLearn, omahaBetReadLongBuilder } from '../HorseOmahaBetRead.js';
+import { holdemBetReadLearn, holdemBetReadLongBuilder } from '../HorseHoldemBetRead.js';
+import {
+  opponentRecordWindowOf,
+  ownRecordRowOf,
+  ownRecordStoredHandsOf,
+  type OwnRecordRow,
+} from '../HorseOwnRecordLongWindow.js';
+import {
+  appendOwnRecordRows,
+  OWN_RECORD_APPEND_MAX,
+  OWN_RECORD_PAGE_ROWS,
+  readOwnRecordPage,
+} from '../../services/HorseOwnRecordStore.js';
 import { HorseDeepDiveCapture } from '../HorseDeepDiveReceipt.js';
 import { HORSE_REQUEST_MAX_PLANS } from './requestRetentionBudget.js';
 import { horseHybridDecisionMatches } from '../HorseHybridProfile.js';
@@ -229,6 +241,7 @@ import { gtoPostflopCount, gtoPostflopStoreIdentity, textureClass } from '../Gto
 import { gtoPostflopV31Count, gtoPostflopV31Dataset } from '../GtoPostflopV31.js';
 import { hydrateHorseMind } from '../../services/HorseMindHydrator.js';
 import {
+  exploitHydrationSinceMs,
   hydrateHorseExploitReads,
   type ExploitHydrationResult,
 } from '../../services/HorseExploitHydrator.js';
@@ -464,6 +477,17 @@ export interface HorseDecisionWorkerDependencies {
    * exactly as before 2026-10-16 (one worker, or an injected test runtime).
    */
   ownsCompletedHand?(request: ObserveCompletedHandRequest): boolean;
+  /** OPPONENT RECORD LONG WINDOW test seams (production: the durable store, services/HorseOwnRecordStore.ts). */
+  appendOwnRecordRows?(rows: readonly OwnRecordRow[]): Promise<number | null>;
+  readOwnRecordPage?(
+    fromMs: number,
+    throughMs: number,
+    after: { atMs: number; key: string } | null
+  ): Promise<OwnRecordRow[] | null>;
+  /** The boot read's start (epoch ms); production: HorseExploitHydrator.exploitHydrationSinceMs. */
+  ownRecordThroughMs?(): number | null;
+  /** Wall clock for the long layer's ages (epoch ms); production: Date.now. */
+  wallClockMs?(): number;
   /** Legacy diagnostic injection, retained for caller compatibility. Live
    * independent observations never invoke a pooled mirror learner. */
   learnMirroredHand?(request: ObserveCompletedHandRequest): HorseMindMirrorOutcome;
@@ -762,33 +786,69 @@ function observeCompletedHandInMind(request: ObserveCompletedHandRequest): void 
   );
   // omahaBetReadIsPerOpponent's learner (HorseOmahaBetRead): PLO4/PLO5 cash one-board hands only; memory only,
   // idempotent per hand; it never throws and changes no decision while the option is off.
-  omahaBetReadLearn({
-    handKey: request.handKey,
-    variant: request.riverCallContext?.variant ?? '',
-    mode: styleMemoryModeOf(request) ?? 'tournament',
-    actions: (request.actions ?? []) as never,
-    board: request.betReadBoard ?? null,
-    shown: new Map(Object.entries(request.betReadShown ?? {})),
-    showdown: request.showdown ?? null,
-    boardCount: request.riverCallContext?.boardCount ?? 1,
-    // omahaBetReadIsModeSplit: the hand's public memory domain speed (table / Lightning) files it into that mode's
-    // rows too; absent, the pooled rows only
-    speed: styleSpeedOf(request) ?? null,
-  });
+  const capture = ownRecordCapture;
+  const atMs = capture ? Date.now() : 0;
+  omahaBetReadLearn(
+    {
+      handKey: request.handKey,
+      variant: request.riverCallContext?.variant ?? '',
+      mode: styleMemoryModeOf(request) ?? 'tournament',
+      actions: (request.actions ?? []) as never,
+      board: request.betReadBoard ?? null,
+      shown: new Map(Object.entries(request.betReadShown ?? {})),
+      showdown: request.showdown ?? null,
+      boardCount: request.riverCallContext?.boardCount ?? 1,
+      // omahaBetReadIsModeSplit: the hand's public memory domain speed (table / Lightning) files it into that mode's
+      // rows too; absent, the pooled rows only
+      speed: styleSpeedOf(request) ?? null,
+    },
+    capture
+      ? (incs, speed) => {
+          // OPPONENT RECORD LONG WINDOW (2026-12-01): the durable record's row of this hand (the writer stores it)
+          const v = String(request.riverCallContext?.variant ?? '').toLowerCase();
+          const row =
+            v === 'plo4' || v === 'plo5'
+              ? ownRecordRowOf(request.handKey, v, atMs, speed, incs)
+              : null;
+          if (row) capture.push(row);
+        }
+      : undefined
+  );
   // holdemRiverFacingBetPriorIsPeopleMeasured's learner (HorseHoldemBetRead): NLH cash one-board hands only, what a
   // heads-up river first bet was shown to be; memory only, idempotent per hand; it never throws and changes no
   // decision while the option is off.
-  holdemBetReadLearn({
-    handKey: request.handKey,
-    variant: request.riverCallContext?.variant ?? '',
-    mode: styleMemoryModeOf(request) ?? 'tournament',
-    actions: (request.actions ?? []) as never,
-    board: request.betReadBoard ?? null,
-    shown: new Map(Object.entries(request.betReadShown ?? {})),
-    showdown: request.showdown ?? null,
-    boardCount: request.riverCallContext?.boardCount ?? 1,
-  });
+  holdemBetReadLearn(
+    {
+      handKey: request.handKey,
+      variant: request.riverCallContext?.variant ?? '',
+      mode: styleMemoryModeOf(request) ?? 'tournament',
+      actions: (request.actions ?? []) as never,
+      board: request.betReadBoard ?? null,
+      shown: new Map(Object.entries(request.betReadShown ?? {})),
+      showdown: request.showdown ?? null,
+      boardCount: request.riverCallContext?.boardCount ?? 1,
+    },
+    capture
+      ? (incs) => {
+          const row = ownRecordRowOf(
+            request.handKey,
+            'nlh',
+            atMs,
+            styleSpeedOf(request) ?? null,
+            incs
+          );
+          if (row) capture.push(row);
+        }
+      : undefined
+  );
 }
+
+/**
+ * OPPONENT RECORD LONG WINDOW (2026-12-01, lane INFRA): while set, the bet-record learners hand each learned hand's
+ * increments here as durable rows (executeObservation sets it around one observation of a hand this worker owns,
+ * when the window setting is above its default; null otherwise: nothing is captured).
+ */
+let ownRecordCapture: OwnRecordRow[] | null = null;
 
 /**
  * L-016 (2026-11-15): the hand's public memory domain speed for the style learner, from the accepted hand's own
@@ -923,6 +983,10 @@ export const defaultHorseDecisionWorkerDependencies: HorseDecisionWorkerDependen
 
 /** SHADOW STAGE (2026-11-20): staged receipts held for the next journaled decision record, at most this many. */
 const STAGED_RECEIPTS_HELD = 8;
+/** OPPONENT RECORD LONG WINDOW: the writer's queue bound, the load's page bound and the build slice. */
+const OWN_RECORD_QUEUE_MAX = 5000;
+const OWN_RECORD_MAX_PAGES = 200;
+const OWN_RECORD_BUILD_SLICE = 1000;
 /** One staged receipt as it rides in a later decision record: it names the decision it re-decided. */
 interface StagedOptionShadowReceipt {
   decisionKey: string;
@@ -1207,6 +1271,12 @@ export class HorseDecisionWorkerRuntime {
   private readonly optionShadowStageGuard = new OptionShadowStageGuard();
   /** The one staged re-decision waiting for its answered decision's job to end (scheduleOptionShadowStage). */
   private optionShadowStageDeferred: OptionShadowStageDeferred | null = null;
+  /** OPPONENT RECORD LONG WINDOW: the window the runtime settings named (null: the default, nothing written or loaded). */
+  private ownRecordWindow: { longDays: number; halfLifeDays: number } | null = null;
+  private ownRecordLoad: 'idle' | 'loading' | 'loaded' | 'failed' = 'idle';
+  private ownRecordQueue: OwnRecordRow[] = [];
+  private ownRecordFlushing = false;
+  private ownRecordLastFlushMs = 0;
   /** Jobs this worker has started: a staged re-decision runs only if no job started since its decision's. */
   private laneJobs = 0;
   /**
@@ -3802,6 +3872,18 @@ export class HorseDecisionWorkerRuntime {
       throw error;
     }
     this.deps.noteFeature(`phase15_plan_issue_${planIssueDisposition}`);
+    // OPPONENT RECORD LONG WINDOW (2026-12-01): the window this hand's runtime settings name (absent at the default:
+    // nothing). The first time a long window is named the worker starts writing and loads the long layer, after the
+    // answer and off the decision path (loadOwnRecordLongLayer).
+    try {
+      const w = opponentRecordWindowOf(request.opts ?? {});
+      if (w) {
+        this.ownRecordWindow = w;
+        if (this.ownRecordLoad === 'idle') void this.loadOwnRecordLongLayer(w);
+      }
+    } catch {
+      this.deps.noteFeature('own_record_window_read_failed_seen');
+    }
     // SHADOW STAGE (2026-11-20): the answer is sent. A staged pick is handed over here, in constant time and without
     // reading the table's seats; execute() schedules it once this job has ended (scheduleOptionShadowStage).
     if (stagedPick && fastOpts && captured.value.policyFallback !== 'brain_exception')
@@ -4122,6 +4204,127 @@ export class HorseDecisionWorkerRuntime {
     if (person) this.deps.noteFeature('option_shadow_skipped_backlog_person_seen');
     for (const key of optionShadowStageOptionSkipKeys(task.option, 'backlog', person))
       this.deps.noteFeature(key);
+  }
+
+  /**
+   * OPPONENT RECORD LONG WINDOW (2026-12-01, lane INFRA): the durable record's writer. Rows wait in a bounded queue
+   * (OWN_RECORD_QUEUE_MAX, oldest dropped and counted) and leave in batches of up to OWN_RECORD_APPEND_MAX when 50 are
+   * waiting or a minute has passed, one batch in flight at a time, off the decision path. A failed batch is dropped
+   * and counted (a hand lost here only shortens the long layer by that hand).
+   */
+  private enqueueOwnRecordRows(rows: readonly OwnRecordRow[]): void {
+    this.ownRecordQueue.push(...rows);
+    while (this.ownRecordQueue.length > OWN_RECORD_QUEUE_MAX) {
+      this.ownRecordQueue.shift();
+      this.deps.noteFeature('own_record_write_dropped_seen');
+    }
+    const now = Date.now();
+    if (this.ownRecordQueue.length >= 50 || now - this.ownRecordLastFlushMs >= 60_000)
+      this.flushOwnRecordRows();
+  }
+
+  private flushOwnRecordRows(): void {
+    if (this.ownRecordFlushing || this.ownRecordQueue.length === 0) return;
+    this.ownRecordFlushing = true;
+    this.ownRecordLastFlushMs = Date.now();
+    const batch = this.ownRecordQueue.splice(0, OWN_RECORD_APPEND_MAX);
+    const append = this.deps.appendOwnRecordRows ?? appendOwnRecordRows;
+    void Promise.resolve()
+      .then(() => append(batch))
+      .then(
+        (stored) => {
+          if (stored === null) this.deps.noteFeature('own_record_write_failed_seen');
+          else this.deps.noteFeature('own_record_write_batch_seen');
+        },
+        () => this.deps.noteFeature('own_record_write_failed_seen')
+      )
+      .finally(() => {
+        this.ownRecordFlushing = false;
+        if (this.ownRecordQueue.length >= OWN_RECORD_APPEND_MAX) this.flushOwnRecordRows();
+      })
+      .catch(() => this.deps.noteFeature('own_record_write_failed_seen'));
+  }
+
+  /**
+   * OPPONENT RECORD LONG WINDOW (2026-12-01, lane INFRA): loads the long layer once per worker: every stored hand
+   * accepted after (now - window) and up to the boot read's start, read in pages off the decision path, then applied
+   * on the worker's lane in slices of OWN_RECORD_BUILD_SLICE hands (a request waits behind at most one slice) and
+   * committed in one step. Until then, and on any failure, the records read as before (no layer).
+   */
+  private async loadOwnRecordLongLayer(w: {
+    longDays: number;
+    halfLifeDays: number;
+  }): Promise<void> {
+    this.ownRecordLoad = 'loading';
+    try {
+      const now = (this.deps.wallClockMs ?? Date.now)();
+      const throughMs =
+        (this.deps.ownRecordThroughMs ?? exploitHydrationSinceMs)() ?? now - 72 * 3600_000;
+      const fromMs = now - w.longDays * 86_400_000;
+      const read = this.deps.readOwnRecordPage ?? readOwnRecordPage;
+      const rows: OwnRecordRow[] = [];
+      let after: { atMs: number; key: string } | null = null;
+      for (let page = 0; page < OWN_RECORD_MAX_PAGES; page++) {
+        const got = await read(fromMs, throughMs, after);
+        if (got === null) {
+          this.ownRecordLoad = 'failed';
+          this.deps.noteFeature('own_record_long_layer_failed_seen');
+          return;
+        }
+        rows.push(...got);
+        if (got.length < OWN_RECORD_PAGE_ROWS) break;
+        const last = got[got.length - 1]!;
+        after = { atMs: last.at_ms, key: last.hand_key };
+      }
+      const { omaha, holdem, refused } = ownRecordStoredHandsOf(rows);
+      for (let i = 0; i < refused; i++) this.deps.noteFeature('own_record_row_refused_seen');
+      const window = { longDays: w.longDays, halfLifeDays: w.halfLifeDays, throughMs, nowMs: now };
+      let ob: ReturnType<typeof omahaBetReadLongBuilder> = null;
+      let hb: ReturnType<typeof holdemBetReadLongBuilder> | null = null;
+      const step = (fn: () => void): void => {
+        this.operation = this.operation
+          .then(async () => {
+            try {
+              await this.turnEventLoop();
+            } catch {
+              /* a failed yield must never stall or reject the only lane */
+            }
+          })
+          .then(() => {
+            try {
+              fn();
+            } catch {
+              this.ownRecordLoad = 'failed';
+              this.deps.noteFeature('own_record_long_layer_failed_seen');
+            }
+          });
+      };
+      const t0 = { ms: 0 };
+      step(() => {
+        ob = omahaBetReadLongBuilder(window);
+        hb = holdemBetReadLongBuilder(window);
+      });
+      for (let i = 0; i < Math.max(omaha.length, holdem.length); i += OWN_RECORD_BUILD_SLICE)
+        step(() => {
+          const s0 = performance.now();
+          ob?.add(omaha.slice(i, i + OWN_RECORD_BUILD_SLICE));
+          hb?.add(holdem.slice(i, i + OWN_RECORD_BUILD_SLICE));
+          const ms = performance.now() - s0;
+          t0.ms += ms;
+          this.deps.noteDecision('own_record_long_layer_slice', ms);
+        });
+      step(() => {
+        if (this.ownRecordLoad !== 'loading') return;
+        ob?.commit();
+        hb?.commit();
+        this.ownRecordLoad = 'loaded';
+        this.deps.noteFeature('own_record_long_layer_loaded_seen');
+        this.deps.noteDecision('own_record_long_layer_build', t0.ms);
+      });
+    } catch {
+      this.ownRecordLoad = 'failed';
+      this.deps.noteFeature('own_record_long_layer_failed_seen');
+    }
   }
 
   /**
@@ -4705,22 +4908,36 @@ export class HorseDecisionWorkerRuntime {
       });
       return;
     }
-    const learned = this.observerReads.complete(request, (hand) =>
-      this.deps.observeCompletedHand(hand)
-    );
-    this.deps.noteFeature(
-      learned ? 'horse_observer_completion_learned' : 'horse_observer_completion_unavailable'
-    );
-    const owned = !this.deps.ownsCompletedHand || this.deps.ownsCompletedHand(request);
-    if (this.deps.learnPersistedMemory) {
-      try {
-        // After the private observers, outside every sandbox: the long-term
-        // memory HorseMindPersistence flushes (learnPersistedMemory).
-        this.deps.learnPersistedMemory(request, owned);
-      } catch {
-        this.deps.noteFeature('horse_observer_persisted_memory_unavailable');
+    // OPPONENT RECORD LONG WINDOW (2026-12-01): with a long window configured, the learners hand this hand's
+    // increments to the durable record's writer (only a hand this worker owns, with a person dealt in, is written)
+    const capture: OwnRecordRow[] | null = this.ownRecordWindow ? [] : null;
+    ownRecordCapture = capture;
+    let learned: number;
+    let owned: boolean;
+    // the bet-record learners run in whichever of the two learning paths meets the hand first (the private observers'
+    // completion, or the long-term memory below); each learns a hand once, so the capture spans both
+    try {
+      learned = this.observerReads.complete(request, (hand) =>
+        this.deps.observeCompletedHand(hand)
+      );
+      this.deps.noteFeature(
+        learned ? 'horse_observer_completion_learned' : 'horse_observer_completion_unavailable'
+      );
+      owned = !this.deps.ownsCompletedHand || this.deps.ownsCompletedHand(request);
+      if (this.deps.learnPersistedMemory) {
+        try {
+          // After the private observers, outside every sandbox: the long-term
+          // memory HorseMindPersistence flushes (learnPersistedMemory).
+          this.deps.learnPersistedMemory(request, owned);
+        } catch {
+          this.deps.noteFeature('horse_observer_persisted_memory_unavailable');
+        }
       }
+    } finally {
+      ownRecordCapture = null;
     }
+    if (capture && capture.length > 0 && owned && request.styleHasHuman === true)
+      this.enqueueOwnRecordRows(capture);
     if (!owned) {
       this.send({
         type: 'ACK',

@@ -8267,6 +8267,30 @@ export const UNMEASURABLE_MATCHUPS: readonly UnmeasurableMatchup[] = Object.free
         'this: league stacks above 250 bb, or different stacks per seat.',
     }))
   ),
+  // 2026-12-01 (PLO-OWNER lead-12 lane INFRA): omahaOwnRecordReadsLongWindow and holdemOwnRecordReadsLongWindow,
+  // default off. Refused, not dealt: league opponents have no stored own record older than the boot window.
+  ...(
+    [
+      ['plo4', 'omahaOwnRecordReadsLongWindow', 'omaha'],
+      ['plo5', 'omahaOwnRecordReadsLongWindow', 'omaha'],
+      ['nlh', 'holdemOwnRecordReadsLongWindow', 'holdem'],
+    ] as const
+  ).map(([variant, option, family]) => ({
+    name: `${variant}_${family}_own_record_reads_long_window`,
+    variant,
+    seats: 6,
+    a: { [option]: true },
+    b: {},
+    reason:
+      "Unanswerable by this league: the option only adds an opponent's older stored hands (the durable own record " +
+      'horse_own_record_hands, loaded once per worker when horse.opponentRecordWindowDays is above 3) to the bet ' +
+      'record the existing priced options read (HorseOwnRecordLongWindow.ts); league opponents have no stored ' +
+      'record and no layer is loaded, so both arms read the same cells and play the same hands. Measured instead by ' +
+      'the memory-ON replay of WooWoo turn and river decisions with a 30-day layer (lead-12 INFRA BUILD.md); in this ' +
+      'league 0 of 0 pairs were dealt for it (not run: no seat has an older record). The option is DEFAULT OFF (read ' +
+      'as === true). What would change this: a league that seeds each opponent with a stored record older than the ' +
+      'boot window.',
+  })),
   // 2026-11-21 (PLO-OWNER lane RELEASE-13, list train): omahaOpponentLifetimeHud,
   // default off. Refused, not dealt: league opponents have no stored lifetime history.
   ...(['plo4', 'plo5'] as const).map((variant) => ({

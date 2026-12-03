@@ -1703,6 +1703,28 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'PLO-OWNER lead-12 lane random 2026-12-01 (plo-lead7-01TLQer8/l12-random/BUILD.md). PLO4/PLO5 cash (table and Lightning), high only, one board, no bomb pot, heads-up flop and turn, nothing to call; default off (read === true). The persona and plan rolls alone (the V86 persona probes, the V86 nut combo-draw pump, the V7 turn barrel-plan continuation and give-up rolls) do not roll; the V38 EV engine prices the bet against the check, and its turn scare-card blocker read does not depend on the randomly drawn plan. The flop/turn frequency table is not this option (HorseOmahaBluffRollIsPriced.ts OMAHA_BARREL_PLAN_ROLL_SITES).',
     'V94'
   ),
+  flag(
+    'omahaOwnRecordReadsLongWindow',
+    "PLO-OWNER lead-12 lane INFRA 2026-12-01 (plo-lead7-01TLQer8/l12-infra/BUILD.md). PLO4/PLO5 cash (table and Lightning); default off (read === true), game-scopable. The per-opponent bet record (HorseOmahaBetRead) is memory only, rebuilt at boot from the last 72 hours of hands a person was dealt into: a person who makes a given bet a few times a month has no own record, so the evidence order stops at the people cell (measured Nov 24-Dec 1: 134 Horse decisions a day facing a person's first bet read an empty own cell; a 30-day window fills 44 a day). On: every read of that record in the decision adds the LONG LAYER (HorseOwnRecordLongWindow.ts: hands older than the boot read up to horse.opponentRecordWindowDays, each at its age weight 2^(-age / horse.opponentRecordHalfLifeDays), from the durable increments table horse_own_record_hands) cell by cell and states its window; the weighted counts are fractional, so a stale or thin record weighs by its age and sample in the shrink each consumer already applies (no clamp added). With the window at its default (3 days) no layer exists and the option changes nothing. Receipt own_record_long_window_read_omaha_seen when a read in the decision took long-layer counts.",
+    '2026-12-01'
+  ),
+  receipt(
+    'own_record_long_window_read_omaha_seen',
+    'HorseLogic.decide (omahaOwnRecordReadsLongWindow frame, HorseOwnRecordLongWindow)',
+    'a decision with omahaOwnRecordReadsLongWindow on read at least one per-opponent bet record row that the long layer added to (the read states its window); occurrence counter',
+    '2026-12-01'
+  ),
+  flag(
+    'holdemOwnRecordReadsLongWindow',
+    "PLO-OWNER lead-12 lane INFRA 2026-12-01 (plo-lead7-01TLQer8/l12-infra/BUILD.md). NLH cash (table and Lightning); default off (read === true). The hold'em per-opponent bet record (HorseHoldemBetRead: heads-up river first bets by line, size and shown region; turn stabs; river after a called stab) read WITH its long layer, exactly as omahaOwnRecordReadsLongWindow does for PLO. Measured Nov 24-Dec 1: people's NLH cells fill rarely even at 30 days (about 5 a day of 52 empty), so this option is expected to act seldom. Receipt own_record_long_window_read_holdem_seen.",
+    '2026-12-01'
+  ),
+  receipt(
+    'own_record_long_window_read_holdem_seen',
+    'HorseLogic.decide (holdemOwnRecordReadsLongWindow frame, HorseOwnRecordLongWindow)',
+    "a decision with holdemOwnRecordReadsLongWindow on read at least one hold'em bet record row that the long layer added to (the read states its window); occurrence counter",
+    '2026-12-01'
+  ),
   receipt(
     'omaha_bluff_roll_priced_scare_blocker_plan',
     'HorseLogic.decidePostflop (nothing to call, V38, HorseOmahaBluffRollIsPriced)',
@@ -2684,6 +2706,12 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'HorseOptionSwitch (every decision upgrade has a live switch)',
     'option_switch_<option>_<on|off|shadow|on_shadow|default>_seen: a registered non-style decision option changed its switched value at a configuration read in this worker (on and on_shadow: passed true; off: passed false; shadow: passed nothing; default: its row went away or the configuration failed, so the code default decides), the option and the new value in the name; option_switch_config_invalid_seen / option_switch_config_unreadable_seen / option_switch_config_stale_seen: the configuration was not the documented shape, could not be read, or was delivered more than two poll intervals ago, and every non-style option went back to its RELEASE DEFAULT (not to off; the seven style options keep their own rule, style_switch_*: off); option_switch_config_invalid_seen also fires at every read that delivers a row for a name this build does not know at all: that row alone is skipped and every other row stands (2026-11-20); occurrence counters; named *_seen',
     '2026-11-14'
+  ),
+  receipt(
+    'own_record_*',
+    'horseDecision workerRuntime (OPPONENT RECORD LONG WINDOW, HorseOwnRecordLongWindow)',
+    'the long layer of the per-opponent bet records (lane INFRA 2026-12-01): own_record_long_layer_loaded_seen / _failed_seen (the worker loaded its long layer once / a page read failed and no layer was made), own_record_row_refused_seen (a stored row did not validate and was not applied), own_record_write_batch_seen / _failed_seen / _dropped_seen (the durable writer stored a batch / a batch failed / the bounded queue dropped its oldest row), own_record_window_read_failed_seen (the window setting could not be read from the decision options); latency scopes own_record_long_layer_slice and own_record_long_layer_build; occurrence counters; telemetry only',
+    '2026-12-01'
   ),
   receipt(
     'option_shadow_*',

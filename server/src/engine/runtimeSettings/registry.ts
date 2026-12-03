@@ -179,6 +179,30 @@ export const RUNTIME_SETTINGS_REGISTRY: readonly RuntimeSettingSpec[] = Object.f
         'PLO4/PLO5 And NLH Cash: The Most Of The Out-Of-Position 3-Bet Range That May Fold To A 4-Bet (Never Above The Bluff Break-Even)',
     },
     {
+      key: 'horse.opponentRecordWindowDays',
+      kind: 'integer',
+      min: 3,
+      max: 120,
+      compiledDefault: 3,
+      consumer: 'horse_decision',
+      source:
+        'HorseOwnRecordLongWindow.ts OPPONENT_RECORD_WINDOW_DAYS_DEFAULT (opts.opponentRecordWindowDays): 3 = the 72-hour boot read, no long layer; above 3 the workers write and load the long layer the two default-off own-record long-window options read',
+      description:
+        "PLO4/PLO5 And NLH Cash: How Many Days Of An Opponent's Own Bet Record The Horses May Keep (3 Is The 72-Hour Boot Read)",
+    },
+    {
+      key: 'horse.opponentRecordHalfLifeDays',
+      kind: 'integer',
+      min: 1,
+      max: 365,
+      compiledDefault: 30,
+      consumer: 'horse_decision',
+      source:
+        'HorseOwnRecordLongWindow.ts OPPONENT_RECORD_HALF_LIFE_DAYS_DEFAULT (opts.opponentRecordHalfLifeDays): the age weight 2^(-age / half-life) of a hand in the long layer; read only with the window above 3 days',
+      description:
+        "PLO4/PLO5 And NLH Cash: The Half-Life In Days Of An Old Hand In An Opponent's Long Record",
+    },
+    {
       key: 'horse.openerAnswersPriorVersion',
       kind: 'integer',
       min: 1,

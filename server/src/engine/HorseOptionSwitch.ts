@@ -523,6 +523,9 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   'omahaRaiseFoldIsPeopleMeasured',
   // 2026-12-01 PLO-OWNER lead-12 lane random: the persona and plan rolls alone yield to the priced decision (ships dark)
   'omahaBarrelPlanRollIsPriced',
+  // 2026-12-01 PLO-OWNER lead-12 lane INFRA: the per-opponent bet records read with their long layer (ship dark)
+  'omahaOwnRecordReadsLongWindow',
+  'holdemOwnRecordReadsLongWindow',
   // 2026-11-26 PLO-OWNER lead-7 (lead decision on job 5): a river full house on a trips board that quads or a
   // straight flush can beat may call, never raise (ships dark)
   'omahaRiverTripsBoardBoatIsNotNutClass',

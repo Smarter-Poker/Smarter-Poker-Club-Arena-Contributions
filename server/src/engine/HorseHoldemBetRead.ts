@@ -47,7 +47,13 @@
  */
 import type { Card } from '../types.js';
 import { holdemCardId, packHoldemBoardBits, scoreHoldemPlus2Ids } from './HorseEval.js';
-import { omahaBetReadCard, type OmahaBetReadHand } from './HorseOmahaBetRead.js';
+import {
+  OPPONENT_RECORD_RECENT_HOURS,
+  omahaBetReadCard,
+  opponentRecordAgeWeight,
+  type OmahaBetReadHand,
+  type OpponentRecordWindow,
+} from './HorseOmahaBetRead.js';
 import tables from './HorseHoldemFacingBetPeoplePriorTables.json' with { type: 'json' };
 
 const T = tables as unknown as { regions: { from: readonly number[]; mucked: number } };
@@ -117,6 +123,8 @@ export function holdemBetReadUseStore(store: HoldemBetReadStore): HoldemBetReadS
   return before as unknown as HoldemBetReadStore;
 }
 export function holdemBetReadReset(): void {
+  longLayer = null;
+  activeLong = null;
   rows = new Map();
   handsSeen = new Set();
 }
@@ -440,68 +448,204 @@ export function holdemBetReadNote(
   userId: string,
   line: HoldemBetReadLine,
   size: number,
-  region: number
+  region: number,
+  /** OPPONENT RECORD LONG WINDOW: the hand's age weight (1 for a learned hand: the arithmetic of before) */
+  w = 1
 ): void {
   const l = HOLDEM_BET_READ_LINES.indexOf(line);
   if (l < 0 || !(size >= 0 && size < HOLDEM_BET_READ_SIZES.length)) return;
   if (!(region >= 0 && region < HOLDEM_BET_READ_REGIONS)) return;
   const r = rowOf(userId.toLowerCase());
   const i = slot(l, size, region);
-  r[i] = (r[i] as number) + 1;
+  r[i] = (r[i] as number) + w;
 }
 
 /** Add one turn stab of `userId` (the first bet of a heads-up turn after a checked flop) to his record. */
-export function holdemBetReadNoteTurn(userId: string, size: number, region: number): void {
+export function holdemBetReadNoteTurn(userId: string, size: number, region: number, w = 1): void {
   if (!(size >= 0 && size < HOLDEM_BET_READ_SIZES.length)) return;
   if (!(region >= 0 && region < HOLDEM_BET_READ_REGIONS)) return;
   const r = rowOf(userId.toLowerCase());
   const i = turnSlot(size, region);
-  r[i] = (r[i] as number) + 1;
+  r[i] = (r[i] as number) + w;
 }
 
 /** Add a turn stab of `userId` spread over regions (`spread` sums to 1). */
 export function holdemBetReadNoteTurnSpread(
   userId: string,
   size: number,
-  spread: readonly number[]
+  spread: readonly number[],
+  w = 1
 ): void {
   if (!(size >= 0 && size < HOLDEM_BET_READ_SIZES.length)) return;
   if (spread.length !== HOLDEM_BET_READ_REGIONS) return;
   const r = rowOf(userId.toLowerCase());
   for (let g = 0; g < HOLDEM_BET_READ_REGIONS; g++) {
     const v = spread[g] as number;
-    if (Number.isFinite(v) && v > 0) r[turnSlot(size, g)] = (r[turnSlot(size, g)] as number) + v;
+    if (Number.isFinite(v) && v > 0)
+      r[turnSlot(size, g)] = (r[turnSlot(size, g)] as number) + (w === 1 ? v : v * w);
   }
 }
 
 /** Add his river after a called turn stab: a barrel or a check. */
-export function holdemBetReadNoteBarrel(userId: string, barrel: boolean): void {
+export function holdemBetReadNoteBarrel(userId: string, barrel: boolean, w = 1): void {
   const r = rowOf(userId.toLowerCase());
-  r[BARREL_SLOT] = (r[BARREL_SLOT] as number) + 1;
-  if (barrel) r[BARREL_SLOT + 1] = (r[BARREL_SLOT + 1] as number) + 1;
+  r[BARREL_SLOT] = (r[BARREL_SLOT] as number) + w;
+  if (barrel) r[BARREL_SLOT + 1] = (r[BARREL_SLOT + 1] as number) + w;
+}
+
+/** What one completed hand adds to the record (each part null when the hand has none). */
+export interface HoldemBetReadHandIncrements {
+  readonly river: HoldemBetReadIncrement | null;
+  readonly turn: HoldemBetReadTurnIncrement | null;
+  readonly barrel: HoldemBetReadBarrelIncrement | null;
+}
+/** One hand's increments into the INSTALLED store with weight `w` (1: the learner's arithmetic of before). */
+function holdemBetReadApply(incs: HoldemBetReadHandIncrements, w: number): void {
+  const { river, turn, barrel } = incs;
+  if (river) holdemBetReadNote(river.userId, river.line, river.size, river.region, w);
+  if (turn) {
+    if (turn.spread) holdemBetReadNoteTurnSpread(turn.userId, turn.size, turn.spread, w);
+    else holdemBetReadNoteTurn(turn.userId, turn.size, turn.region, w);
+  }
+  if (barrel) holdemBetReadNoteBarrel(barrel.userId, barrel.barrel, w);
+}
+
+/**
+ * OPPONENT RECORD LONG WINDOW (2026-12-01, lane INFRA; option holdemOwnRecordReadsLongWindow, default OFF): this
+ * record's long layer, HorseOmahaBetRead's rule exactly (a separate store of older hands at their age weight, added
+ * cell by cell to the recent store's only inside holdemBetReadWithLongWindow(true, ...); such a read states its window).
+ */
+interface LongLayer {
+  baseRows: Map<string, Row>;
+  long: StoreState;
+  window: OpponentRecordWindow;
+}
+let longLayer: LongLayer | null = null;
+let activeLong: LongLayer | null = null;
+/** One stored hand of the long layer. */
+export interface HoldemBetReadStoredHand {
+  readonly handKey: string;
+  readonly atMs: number;
+  readonly incs: HoldemBetReadHandIncrements;
+}
+/** A long-layer builder for the INSTALLED store (HorseOmahaBetRead.omahaBetReadLongBuilder's rule). */
+export function holdemBetReadLongBuilder(window: {
+  longDays: number;
+  halfLifeDays: number;
+  throughMs: number;
+  nowMs: number;
+}): { add(hands: readonly HoldemBetReadStoredHand[]): number; commit(): OpponentRecordWindow } {
+  const baseRows = rows;
+  const baseSeen = handsSeen;
+  const long: StoreState = { rows: new Map(), handsSeen: new Set() };
+  let hands = 0;
+  return {
+    add(list) {
+      let added = 0;
+      const before: StoreState = { rows, handsSeen };
+      rows = long.rows;
+      handsSeen = long.handsSeen;
+      try {
+        for (const h of list) {
+          if (!h || !h.handKey || baseSeen.has(h.handKey) || handsSeen.has(h.handKey) || !h.incs)
+            continue;
+          const w = opponentRecordAgeWeight(window.nowMs - h.atMs, window.halfLifeDays);
+          if (!(w > 0)) continue;
+          handsSeen.add(h.handKey);
+          holdemBetReadApply(h.incs, w);
+          added++;
+        }
+      } finally {
+        rows = before.rows;
+        handsSeen = before.handsSeen;
+      }
+      hands += added;
+      return added;
+    },
+    commit() {
+      const w: OpponentRecordWindow = Object.freeze({
+        recentHours: OPPONENT_RECORD_RECENT_HOURS,
+        longDays: window.longDays,
+        halfLifeDays: window.halfLifeDays,
+        throughMs: window.throughMs,
+        loadedAtMs: window.nowMs,
+        hands,
+      });
+      longLayer = { baseRows, long, window: w };
+      return w;
+    },
+  };
+}
+export function holdemBetReadLongWindow(): OpponentRecordWindow | null {
+  return longLayer?.window ?? null;
+}
+/** Runs `fn` with every read adding the long layer when `on` and one is loaded for the installed store; else `fn()`. */
+export function holdemBetReadWithLongWindow<T>(on: boolean, fn: () => T): T {
+  if (!on || !longLayer || rows !== longLayer.baseRows || activeLong) return fn();
+  activeLong = longLayer;
+  try {
+    return fn();
+  } finally {
+    activeLong = null;
+  }
+}
+let longRowsTaken = 0;
+/** How many reads have taken a long-layer row since the process started (the frame's receipt reads the change). */
+export function holdemBetReadLongRowsTaken(): number {
+  return longRowsTaken;
+}
+export function holdemBetReadActiveWindow(): OpponentRecordWindow | null {
+  return activeLong?.window ?? null;
+}
+export function holdemBetReadDropLong(): void {
+  longLayer = null;
+  activeLong = null;
+}
+/** A read's row: the recent store's, plus the active long layer's (a new array; neither is touched). */
+function rowGet(k: string): Row | undefined {
+  const a = rows.get(k);
+  if (!activeLong) return a;
+  const b = activeLong.long.rows.get(k);
+  if (!b) return a;
+  longRowsTaken++;
+  if (!a) return b;
+  return a.map((x, i) => x + (b[i] as number));
 }
 
 /** Learn one completed hand (idempotent per handKey). Only NLH cash, one board, no bomb pot. Never throws. */
-export function holdemBetReadLearn(hand: OmahaBetReadHand): boolean {
+export function holdemBetReadLearn(
+  hand: OmahaBetReadHand,
+  /** OPPONENT RECORD LONG WINDOW: told the hand's increments once learned (the durable record's writer) */
+  sink?: (incs: HoldemBetReadHandIncrements) => void
+): boolean {
   try {
     if (String(hand.variant ?? '').toLowerCase() !== 'nlh' || hand.mode !== 'cash') return false;
     if (hand.bombPot === true || (hand.boardCount ?? 1) !== 1) return false;
     if (!hand.handKey || handsSeen.has(hand.handKey)) return false;
     handsSeen.add(hand.handKey);
     while (handsSeen.size > HANDS_SEEN_MAX) handsSeen.delete(handsSeen.values().next().value!);
-    const inc = holdemBetReadIncrementOf(hand);
-    if (inc) holdemBetReadNote(inc.userId, inc.line, inc.size, inc.region);
-    const turn = holdemBetReadTurnIncrementOf(hand);
-    if (turn) {
-      if (turn.spread) holdemBetReadNoteTurnSpread(turn.userId, turn.size, turn.spread);
-      else holdemBetReadNoteTurn(turn.userId, turn.size, turn.region);
-    }
-    const barrel = holdemBetReadBarrelIncrementOf(hand);
-    if (barrel) holdemBetReadNoteBarrel(barrel.userId, barrel.barrel);
+    const incs: HoldemBetReadHandIncrements = {
+      river: holdemBetReadIncrementOf(hand),
+      turn: holdemBetReadTurnIncrementOf(hand),
+      barrel: holdemBetReadBarrelIncrementOf(hand),
+    };
+    holdemBetReadApply(incs, 1);
+    if (sink)
+      try {
+        sink(incs);
+      } catch {
+        /* the durable record's writer never unlearns the hand */
+      }
     return true;
   } catch {
     return false;
   }
+}
+
+/** A record cell: counts by region; read with the long layer it also STATES ITS WINDOW (a property JSON does not carry). */
+export type HoldemBetReadCell = number[] & { window?: OpponentRecordWindow };
+function stated(cell: number[]): HoldemBetReadCell {
+  return activeLong ? Object.assign(cell, { window: activeLong.window }) : cell;
 }
 
 /**
@@ -512,16 +656,16 @@ export function holdemBetReadOf(
   userId: string | null | undefined,
   line: HoldemBetReadLine,
   ratio: number
-): number[] | null {
+): HoldemBetReadCell | null {
   if (!userId) return null;
-  const r = rows.get(userId.toLowerCase());
+  const r = rowGet(userId.toLowerCase());
   if (!r) return null;
   const l = HOLDEM_BET_READ_LINES.indexOf(line);
   if (l < 0) return null;
   const s = holdemBetReadSizeIndex(ratio);
   const cell = new Array<number>(HOLDEM_BET_READ_REGIONS).fill(0);
   for (let g = 0; g < HOLDEM_BET_READ_REGIONS; g++) cell[g] = r[slot(l, s, g)] as number;
-  return cell;
+  return stated(cell);
 }
 
 /**
@@ -531,22 +675,26 @@ export function holdemBetReadOf(
 export function holdemBetReadTurnOf(
   userId: string | null | undefined,
   ratio: number
-): number[] | null {
+): HoldemBetReadCell | null {
   if (!userId) return null;
-  const r = rows.get(userId.toLowerCase());
+  const r = rowGet(userId.toLowerCase());
   if (!r) return null;
   const s = holdemBetReadSizeIndex(ratio);
   const cell = new Array<number>(HOLDEM_BET_READ_REGIONS).fill(0);
   for (let g = 0; g < HOLDEM_BET_READ_REGIONS; g++) cell[g] = r[turnSlot(s, g)] as number;
-  return cell;
+  return stated(cell);
 }
 
 /** His river after his called turn stabs on a checked flop: spots and barrels; null when he has no row. */
 export function holdemBetReadBarrelOf(
   userId: string | null | undefined
-): { spots: number; barrels: number } | null {
+): { spots: number; barrels: number; window?: OpponentRecordWindow } | null {
   if (!userId) return null;
-  const r = rows.get(userId.toLowerCase());
+  const r = rowGet(userId.toLowerCase());
   if (!r) return null;
-  return { spots: r[BARREL_SLOT] as number, barrels: r[BARREL_SLOT + 1] as number };
+  return {
+    spots: r[BARREL_SLOT] as number,
+    barrels: r[BARREL_SLOT + 1] as number,
+    ...(activeLong ? { window: activeLong.window } : {}),
+  };
 }

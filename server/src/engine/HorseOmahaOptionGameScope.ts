@@ -179,6 +179,8 @@ export const OMAHA_OPTION_GAME_SCOPE_OPTIONS: readonly string[] = Object.freeze(
   'omahaRaiseFoldIsPeopleMeasured',
   // PLO-OWNER lead-12 lane random 2026-12-01: PLO4/PLO5 cash, default OFF, judged per game
   'omahaBarrelPlanRollIsPriced',
+  // PLO-OWNER lead-12 lane INFRA 2026-12-01: the bet record's long layer, judged per game
+  'omahaOwnRecordReadsLongWindow',
   'omahaFourWayPlusRiverBluffIsPricedOnBlockers',
   'omahaRiverTripsBoardBoatIsNotNutClass',
   'omahaFlopRaiseIsPriced',

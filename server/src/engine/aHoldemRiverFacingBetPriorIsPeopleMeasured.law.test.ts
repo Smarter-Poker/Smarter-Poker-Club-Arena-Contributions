@@ -592,7 +592,9 @@ describe('the record: what his called river bets were shown to be, public only',
 
   it('the live learner, the boot rebuild and the grading harness feed it; nothing reads how often he bets', () => {
     const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
-    expect(read('./horseDecision/workerRuntime.ts')).toMatch(/holdemBetReadLearn\(\{/);
+    // the live learner's call (since 2026-12-01 it also hands a sink for the own-record writer: the hand object may sit
+    // on its own line)
+    expect(read('./horseDecision/workerRuntime.ts')).toMatch(/holdemBetReadLearn\(\s*\{/);
     expect(read('../services/HorseExploitHydrator.ts')).toMatch(/holdemBetReadLearn\(hand\)/);
     expect(read('../benchmark/HorseGradeHarness.ts')).toMatch(
       /holdemBetReadUseStore\(this\.holdemStore\)/

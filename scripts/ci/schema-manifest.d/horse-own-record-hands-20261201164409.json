@@ -1,0 +1,5 @@
+{
+  "_owner": "PLO-OWNER lead-12 worker INFRA (2026-12-01): the long layer of the Horses' per-opponent bet records, migration 20261201164409. Declared before the nightly refresh absorbs it.",
+  "tables": ["horse_own_record_hands"],
+  "functions": ["fn_horse_own_record_append", "fn_horse_own_record_page"]
+}
