@@ -40,6 +40,13 @@ on:
       - 'server/scripts/collect-monitoring-health.sh'
       - 'scripts/ci/check-alert-rules-match.mjs'
       - 'scripts/ci/rule-metric-producers.mjs'
+      # Every script this workflow runs re-runs it when it changes, and so does
+      # every local module those scripts import (2026-12-03, incident 83b9f2a0:
+      # the runbook checker's fix merged and the check it governs never ran).
+      # Pinned by tests/a-monitoring-check-reruns-when-its-own-code-changes.law.test.ts.
+      - 'scripts/ci/check-runbook-links.mjs'
+      - 'scripts/ci/record-post-deploy-verdict.mjs'
+      - 'scripts/ci/production-e2e-provenance.mjs'
       - '.github/workflows/deploy-monitoring.yml'
   # read-club-arena-monitoring is READ-ONLY: it runs only the
   # read-controller-heartbeat job below, never deploys, never reloads and
