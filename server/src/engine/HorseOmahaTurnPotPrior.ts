@@ -15,7 +15,8 @@
  * PRICE's size bucket: a barreller's value-heavy barrel record is read against people's whole-turn share (big: .393
  * against .434), so it cuts the share of exactly the re-raised-pot barrellers (the #12345 family, class K4).
  *
- * WHAT. A re-raised pot's turn BET (never a raise), heads-up and multiway, priced on people's shown turn bets of
+ * WHAT. A re-raised pot's turn BET (never a raise) after a CHECKED flop (OMAHA_TURN_POT_PRIOR_LINES; the bet-flop lines keep
+ * the served price: there the option over-called in PLO5), heads-up and multiway, priced on people's shown turn bets of
  * re-raised pots of this flop line and size (shrunk toward the same pot type pooled over the lines,
  * OMAHA_TURN_POT_PRIOR_POOL_BETS pseudo-bets, still people data); the caller blends toward the equilibrium anchor by
  * the evidence behind it and moves it by the bettor's own record, which is read against people's share IN THE
@@ -41,6 +42,9 @@ import { omahaBetReadBucketOf, omahaBetReadIsLaterBarrel } from './HorseOmahaBet
  *  paired-turn river cell). */
 export const OMAHA_TURN_POT_PRIOR_POOL_BETS = 30;
 
+/** The flop lines the option prices (x: the flop checked through). The other lines keep the served price. */
+export const OMAHA_TURN_POT_PRIOR_LINES: ReadonlyArray<OmahaPeoplePriorTurnLine> = ['x'];
+
 type Hist = Parameters<typeof omahaPeoplePriorFlopPotOf>[0];
 export interface OmahaTurnPotKey {
   /** the bettor's flop line: x the flop checked through, b he made a flop wager, c another player did */
@@ -60,8 +64,14 @@ export function omahaTurnPotKeyOf(
   const game = String(variant ?? '').toLowerCase();
   if ((game !== 'plo4' && game !== 'plo5') || street !== 'turn' || isRaise) return null;
   if (omahaPeoplePriorFlopPotOf(history) !== 'reraised') return null;
+  const line = omahaPeoplePriorTurnLineOf(history, bettorSeat);
+  // the CHECKED-FLOP line only (PLO-OWNER lead-12 ruling 2026-12-01 3:16 PM CST): it is the one line where the leak is
+  // measured (PLO5 heads-up 0.7-1.1 pot, zero-equity bluff +15.99 +/- 3.56 bb per bet, n 390) and the added calls win
+  // (+30.31 +/- 21.01 bb, n 20); after a flop wager (his or another player's) the option pushed PLO5 below the pure-bluff
+  // break-even by more than 2 SE, so those lines keep the served price
+  if (!OMAHA_TURN_POT_PRIOR_LINES.includes(line)) return null;
   return {
-    line: omahaPeoplePriorTurnLineOf(history, bettorSeat),
+    line,
     barrel: omahaBetReadIsLaterBarrel(
       history as Parameters<typeof omahaBetReadIsLaterBarrel>[0],
       'turn',

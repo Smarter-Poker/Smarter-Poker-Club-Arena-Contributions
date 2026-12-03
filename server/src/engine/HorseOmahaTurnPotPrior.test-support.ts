@@ -22,8 +22,9 @@ import { FLOP_RAISE_FIXTURE } from './HorseOmahaFlopRaisePriced.test-support.js'
 
 export interface TurnPotNode {
   k: string;
-  /** call: the option turns the served fold into a call here; same: it changes nothing; sr: a single-raised control */
-  tag: 'call' | 'same' | 'sr';
+  /** call: the option turns the served fold into a call here; same: it changes nothing; sr: a single-raised control;
+   *  bline: a re-raised turn bet after a flop wager (the served price stands there) */
+  tag: 'call' | 'same' | 'sr' | 'bline';
   lightning: boolean;
   multiway: boolean;
   gv: string;

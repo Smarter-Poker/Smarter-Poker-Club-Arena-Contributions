@@ -13,7 +13,8 @@
  * the paired realization are the stated reads of the fitted people data; an average person's record leaves the cell
  * where it is (the unit law); off and false decide exactly as absent; on real audited Horse decisions (the deciding
  * Horse's own cards only), fast look and second look, tables and Lightning, it turns the served fold into a call where
- * the fixture says so and changes nothing else in any direction but fold -> call; single-raised pots never change;
+ * the fixture says so and changes nothing else in any direction but fold -> call; single-raised pots and re-raised turn
+ * bets after a flop wager (his or another player's) never change;
  * without its parent omahaFacingBetPriorIsPeopleMeasured it decides exactly as off. Replacing the option's gate with
  * false makes the real-node test fail.
  */
@@ -25,6 +26,7 @@ import {
   OMAHA_TURN_POT_PRIOR_DATA,
 } from './HorseOmahaTurnPotPrior.data.js';
 import {
+  OMAHA_TURN_POT_PRIOR_LINES,
   OMAHA_TURN_POT_PRIOR_POOL_BETS,
   omahaTurnPotCell,
   omahaTurnPotKeyOf,
@@ -78,19 +80,23 @@ describe("LAW: a re-raised pot's turn bet is priced on people's re-raised-pot tu
     expect(OPTION_SWITCH_RELEASE_DEFAULT_OFF).toContain(OPTION);
   });
 
-  it('keys only a PLO4 / PLO5 turn bet in a re-raised pot, with the flop line and the learner barrel key', () => {
+  it('keys only a PLO4 / PLO5 turn bet in a re-raised pot after a CHECKED flop; a bet after a flop wager keeps the served price', () => {
+    expect(OMAHA_TURN_POT_PRIOR_LINES).toEqual(['x']);
     expect(omahaTurnPotKeyOf('plo5', 'turn', false, RERAISED, 2)).toEqual({
       line: 'x',
       barrel: false,
     });
-    expect(omahaTurnPotKeyOf('plo4', 'turn', false, [...RERAISED, flop(2, 'bet', 20)], 2)).toEqual({
-      line: 'b',
-      barrel: true,
-    });
-    expect(omahaTurnPotKeyOf('plo5', 'turn', false, [...RERAISED, flop(1, 'bet', 20)], 2)).toEqual({
-      line: 'c',
+    expect(omahaTurnPotKeyOf('plo4', 'turn', false, RERAISED, 2)).toEqual({
+      line: 'x',
       barrel: false,
     });
+    // after his own flop wager (b) or another player's (c): the served price (the option over-called there in PLO5)
+    expect(
+      omahaTurnPotKeyOf('plo4', 'turn', false, [...RERAISED, flop(2, 'bet', 20)], 2)
+    ).toBeNull();
+    expect(
+      omahaTurnPotKeyOf('plo5', 'turn', false, [...RERAISED, flop(1, 'bet', 20)], 2)
+    ).toBeNull();
     expect(omahaTurnPotKeyOf('plo5', 'turn', true, RERAISED, 2)).toBeNull();
     expect(omahaTurnPotKeyOf('plo5', 'river', false, RERAISED, 2)).toBeNull();
     expect(omahaTurnPotKeyOf('plo5', 'flop', false, RERAISED, 2)).toBeNull();
@@ -191,6 +197,7 @@ describe("LAW: a re-raised pot's turn bet is priced on people's re-raised-pot tu
     expect(new Set(nodes.map((n) => n.gv))).toEqual(new Set(['plo4', 'plo5']));
     expect(nodes.filter((n) => n.tag === 'same').length).toBeGreaterThanOrEqual(8);
     expect(nodes.filter((n) => n.tag === 'sr').length).toBeGreaterThanOrEqual(4);
+    expect(nodes.filter((n) => n.tag === 'bline').length).toBeGreaterThanOrEqual(8);
     for (const n of nodes)
       for (const p of n.gs.players ?? [])
         if (p.seat !== n.player.seat) expect(p.cards ?? []).toEqual([]);
@@ -218,11 +225,11 @@ describe("LAW: a re-raised pot's turn bet is priced on people's re-raised-pot tu
       }
     }, 600_000);
 
-    it(`on (${look}): every change is a fold that becomes a call; single-raised pots never change`, () => {
+    it(`on (${look}): every change is a fold that becomes a call; single-raised pots and bets after a flop wager never change`, () => {
       for (const n of nodes) {
         const off = turnPotDecide(n, TURN_POT_BASE, second);
         const on = turnPotDecide(n, TURN_POT_ON, second);
-        if (n.tag === 'sr') {
+        if (n.tag === 'sr' || n.tag === 'bline') {
           expect(on.decision.action).toBe(off.decision.action);
           expect(on.decision.amount).toBe(off.decision.amount);
           expect([...on.fired].some((k) => k.startsWith('omaha_turn_pot_'))).toBe(false);
