@@ -80,7 +80,9 @@ describe('Needs Your Attention (4) root-cause fixes and hardening (2026120219294
   });
 
   it('LAW 1: fn_sp_original_alert_proof proves local.%-runtime alerts strictly from matching :resolved twins', () => {
-    const latest = newestMigrationMatching(/fn_sp_original_alert_proof/);
+    const latest = newestMigrationMatching(
+      /(?:CREATE OR REPLACE FUNCTION public\.fn_sp_original_alert_proof\(|'public\.fn_sp_original_alert_proof\(bigint\)'::regprocedure)/
+    );
     expect(latest.sql).toContain(
       "original.source LIKE 'local.%-runtime' AND original.status='firing'"
     );
@@ -93,7 +95,9 @@ describe('Needs Your Attention (4) root-cause fixes and hardening (2026120219294
   });
 
   it('LAW 2: fn_ca_resolve_landed_unreachable_hand_alerts resolves disposed unretained hands only with strict proof', () => {
-    const latest = newestMigrationMatching(/fn_ca_resolve_landed_unreachable_hand_alerts/);
+    const latest = newestMigrationMatching(
+      /(?:CREATE OR REPLACE FUNCTION public\.fn_ca_resolve_landed_unreachable_hand_alerts\(|'public\.fn_ca_resolve_landed_unreachable_hand_alerts\(\)'::regprocedure)/
+    );
     expect(latest.sql).toContain("d.disposition = 'disposed'");
     expect(latest.sql).toContain('d.submission_id IS NULL');
     expect(latest.sql).toContain('NOT EXISTS (SELECT 1 FROM smarter_private.hand_submissions s');

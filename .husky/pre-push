@@ -1082,6 +1082,16 @@ if [ "$CASH_INPUT_CHANGED" = yes ]; then
   fi
 fi
 
+# FAST NEW-MIGRATION LAW INVARIANT CHECK (2026-12-02): catch banned dashes and
+# referencing migration-corpus law tests in ~2s BEFORE waiting in heavy-queue
+# (placed above CA_HEAVY_PATHS so prePushRunsOnlyRelatedTests selection slices stay pure).
+if [ -f "$CA_TREE_TOP/scripts/ci/check-new-migration-law-invariants.mjs" ]; then
+  if ! node "$CA_TREE_TOP/scripts/ci/check-new-migration-law-invariants.mjs"; then
+    echo "[club-arena pre-push] BLOCKED: new migration failed fast law-invariant gate."
+    exit 1
+  fi
+fi
+
 # LOCAL TEST SCOPE (Dan, 2026-11-19 12:54 Chicago). The owner order, verbatim:
 # "WHAT CAN WE DO TO CHANGE THE 7 LAYER VERIFICATIONS BEFORE EVERYTHING IS
 # PUSHED AND PUBLISHED?! THAT SEEMS HIGHLY EXCESSIVE AND CAN BE OPTIMIZED AND
@@ -1155,15 +1165,6 @@ if [ -n "$FILES" ] && [ -f "$CA_TREE_TOP/scripts/ci/prepush-fast-selector.mjs" ]
         FAIL=1
       fi
     fi
-  fi
-fi
-
-# FAST NEW-MIGRATION LAW INVARIANT CHECK (2026-12-02): catch banned dashes and
-# referencing migration-corpus law tests in ~2s BEFORE waiting in heavy-queue.
-if [ -f "$CA_TREE_TOP/scripts/ci/check-new-migration-law-invariants.mjs" ]; then
-  if ! node "$CA_TREE_TOP/scripts/ci/check-new-migration-law-invariants.mjs"; then
-    echo "[club-arena pre-push] BLOCKED: new migration failed fast law-invariant gate."
-    exit 1
   fi
 fi
 

@@ -38,12 +38,15 @@ describe('new migration pre-push law invariant gate', () => {
     expect(tests).toContain('tests/the-horse-fleet-measures-its-stuck-horses.law.test.ts');
   });
 
-  it('is wired into .husky/pre-push before ca_heavy_slot()', () => {
+  it('is wired into .husky/pre-push before CA_HEAVY_PATHS and ca_heavy_slot()', () => {
     const hook = readFileSync(join(ROOT, '.husky/pre-push'), 'utf8');
     const gatePos = hook.indexOf('scripts/ci/check-new-migration-law-invariants.mjs');
+    const heavyPathsPos = hook.indexOf('\nCA_HEAVY_PATHS=');
     const slotPos = hook.indexOf('ca_heavy_slot()');
     expect(gatePos).toBeGreaterThan(-1);
+    expect(heavyPathsPos).toBeGreaterThan(-1);
     expect(slotPos).toBeGreaterThan(-1);
+    expect(gatePos).toBeLessThan(heavyPathsPos);
     expect(gatePos).toBeLessThan(slotPos);
   });
 });

@@ -22,7 +22,8 @@ const INFRASTRUCTURE_OR_BURN_TRIGGERS = new Set([
 ]);
 
 const BUSINESS_GUARD_ASSERTIONS: Record<string, RegExp> = {
-  trg_deep_stack_members_are_protected: /Deep Stack Society/,
+  trg_deep_stack_members_are_protected:
+    /pg_trigger\s+t[\s\S]*club_members[\s\S]*pg_get_functiondef/i,
   ca_promo_profit_source_membership: /ca_promo_profit_custody/,
   trg_union_owner_membership_is_kept: /unions\s+u\s+ON\s+u\.id\s*=\s*uc\.union_id/i,
 };
