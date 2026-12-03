@@ -579,8 +579,8 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         'a counting callback (one noteFire) handed to withIcmBustPaysPlace, called once after the decision returns; the decision is the same either way',
       ],
       'telemetry: telemetryOn(opts),': [
-        9,
-        'passes the gate to a module that counts with it (2026-11-24: also omahaMultiwayValueBetRule and omahaFlopCallTreeRule, which only noteFire with it; and the re-raised pot price rule; 2026-12-01: omahaReraisedFlopFoldRule, which only noteFire with it)',
+        10,
+        'passes the gate to a module that counts with it (2026-11-24: also omahaMultiwayValueBetRule and omahaFlopCallTreeRule, which only noteFire with it; and the re-raised pot price rule; 2026-12-01: omahaReraisedFlopFoldRule and omahaRaisedOwnBetRule, which only noteFire with it)',
       ],
       'telemetryOn(opts) &&': [1, 'the head of a gated counting expression'],
       'equilibriumAnchored !== null && verdict !== null && telemetryOn(opts)': [

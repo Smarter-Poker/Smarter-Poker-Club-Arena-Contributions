@@ -6,7 +6,9 @@
  *        people (plo4 | plo5: people-calibrated PLO answers; nlh: the people opponent, PeopleHoldemOpponent.ts, every
  *        decision at people's measured Hold'em cash frequencies), nobluff | balanced | overbluff | folder | riverbluff (turn/river opener;
  *        riverbluff: value only on the turn, every hand on a river after a checked turn) | barrel3 (every hand flop, turn, river),
- *        flop-nobluff | flop-balanced | flop-overbluff | flop-folder (flop opener)
+ *        flop-nobluff | flop-balanced | flop-overbluff | flop-folder (flop opener),
+ *        raisesmall | raisesmalllow | raisevalue (pot-raises a first flop/turn wager under 0.4 pot: always / on low boards /
+ *        with value only; HorseGradeHarness.gradeRaiserPolicy; HUD=1 installs his own record as the decision HUD packet)
  * env: OPTS_FILE = JSON {"opts": {...}} the base options (the live switch rows; default none), FORK=0 (probe: two
  *      persistent worlds instead of the fork), NOOP=0 (no same-seed no-op arm), MEMORY=off, FRAC, VALUE, PLAYERS=hu|mw|any.
  * Prints one line: RESULT {json}. Every grade is read as onMinusNoop.
@@ -64,14 +66,21 @@ if (mode === 'mirror') {
           ? variant === 'nlh'
             ? (await import('../src/benchmark/PeopleHoldemOpponent.js')).gradePeopleHoldemPolicy()
             : G.gradePeoplePloPolicy(base, variant as 'plo4' | 'plo5')
-          : G.gradeOpenerPolicy({
-              base,
-              kind: k as never,
-              streets: flop ? 'flop' : 'turn_river',
-              frac: num('FRAC'),
-              value: num('VALUE'),
-              players: (process.env.PLAYERS as never) ?? undefined,
-            });
+          : k === 'raisesmall' || k === 'raisesmalllow' || k === 'raisevalue'
+            ? G.gradeRaiserPolicy({
+                base,
+                kind: k,
+                value: num('VALUE'),
+                hud: process.env.HUD === '1',
+              })
+            : G.gradeOpenerPolicy({
+                base,
+                kind: k as never,
+                streets: flop ? 'flop' : 'turn_river',
+                frac: num('FRAC'),
+                value: num('VALUE'),
+                players: (process.env.PLAYERS as never) ?? undefined,
+              });
   const r = await G.gradeProbe({
     variant: variant!,
     seats: +seats!,

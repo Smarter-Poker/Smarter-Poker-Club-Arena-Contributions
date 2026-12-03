@@ -1247,7 +1247,7 @@ export interface OmahaFlopFacingBetEvContext {
   bettor?: OmahaFlopBettorAdjustment;
   /** omahaCbetRaiseIsPriced only: the spot's value share IS his measured raising range; no bluff share is added */
   measuredRaiseRange?: boolean;
-  /** omahaReraisedFlopFoldIsPriced only: rivers sampled per turn card (omahaFlopEvCounts riversPerTurn). Absent: the full count. */
+  /** omahaReraisedFlopFoldIsPriced and omahaRaisedOwnBetReadsRaiserRecord only: rivers sampled per turn card (omahaFlopEvCounts riversPerTurn). Absent: the full count. */
   riversPerTurn?: number;
 }
 

@@ -1565,6 +1565,13 @@
       "prefixes": ["omaha_bluff_roll_priced_"],
       "unlessOn": []
     },
+    "omahaRaisedOwnBetReadsRaiserRecord": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_raised_own_bet_record_"],
+      "unlessOn": []
+    },
     "omahaBarrelPlanRollIsPriced": {
       "releaseDefault": "off",
       "source": "declared",

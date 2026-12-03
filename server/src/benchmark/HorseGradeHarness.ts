@@ -24,6 +24,8 @@
  * bet-read store and clears the provider when it returns.
  */
 import type { Card, HandStage } from '../types.js';
+import { HUD_PACKET_VERSION, installDecisionHud } from '../engine/opponentHud/OpponentHud.js';
+import { HUD_PROFILE_VERSION } from '../engine/opponentHud/OpponentHudProfile.js';
 import type { HorseDecideOpts } from '../engine/HorseLogic.js';
 import { HORSE_HYBRID_PROFILES } from '../engine/HorseHybridProfile.js';
 import { HorseMind, type HorseMindSandbox } from '../engine/HorseMind.js';
@@ -815,5 +817,68 @@ export const gradeOpenerPolicy =
       if (weak && ((!flop && nutFlushBlocker(s)) || hasDraw(s, flop) || unitOf(s, 99) < 0.4))
         return out();
       return { action: 'check' };
+    };
+  };
+
+export interface GradeRaiserSpec {
+  base: HorseDecideOpts;
+  /** raisesmall: pot-raises every first flop/turn wager under 0.4 pot it faces; raisesmalllow: the same on boards whose
+   *  high card is nine or lower only; raisevalue: pot-raises a first flop/turn wager under 0.4 pot only with value
+   *  (beaten by under VALUE of holdings, default 0.12) */
+  kind: 'raisesmall' | 'raisesmalllow' | 'raisevalue';
+  value?: number;
+  /** install the raiser's own public record (his answers to first flop/turn wagers in this world so far) as the
+   *  decision HUD packet, as production attaches it to every PLO4/PLO5 cash decision */
+  hud?: boolean;
+}
+/**
+ * THE SMALL-BET RAISER (PLO-OWNER lead-12 FACERAISE 2026-12-01): the exploit of a Horse that folds too often when its
+ * own small bet is raised. Facing the street's FIRST wager on the flop or the turn, under 0.4 pot, it raises the pot by
+ * its kind; facing anything else, and after its raise, it is the production Horse. Same decisions in every world.
+ */
+export const gradeRaiserPolicy =
+  (o: GradeRaiserSpec): GradeSeatPolicyFactory =>
+  (world) => {
+    const VALUE = o.value ?? 0.12;
+    const decide = (s: LeagueSeatSpot): { action: string; amount?: number } => {
+      if (
+        (s.stage !== 'flop' && s.stage !== 'turn') ||
+        !(s.toCall > 0) ||
+        H.streetRaises(s) !== 1 ||
+        !s.legalActions.some((a) => a === 'raise' || a === 'all_in')
+      )
+        return horse(s, o.base);
+      const before = Math.max(1e-9, s.pot - s.toCall);
+      if (!(s.toCall / before < 0.4)) return horse(s, o.base);
+      if (o.kind === 'raisesmalllow') {
+        const hi = Math.max(...s.board.map((c) => '23456789TJQKA'.indexOf(String(c.rank))));
+        if (hi > 7) return horse(s, o.base);
+      }
+      if (o.kind === 'raisevalue' && !(omahaBeaten(s) < VALUE)) return horse(s, o.base);
+      return H.potWager(s, 1);
+    };
+    return (s) => {
+      if (!o.hud) return decide(s);
+      // his record AS OF this decision is what the Horse reads at its next one: counted after he acts
+      const d = decide(s);
+      if ((s.stage === 'flop' || s.stage === 'turn') && s.toCall > 0 && H.streetRaises(s) === 1) {
+        const before = Math.max(1e-9, s.pot - s.toCall);
+        const r = s.toCall / before;
+        const band = r < 0.4 ? 's' : r < 0.75 ? 'm' : r <= 1.1 ? 'l' : 'o';
+        const eff = (world.state.raiserHud ??= {}) as Record<string, [number, number]>;
+        const key = `${s.stage === 'flop' ? 'f' : 't'}.rBet.${band}`;
+        const c = (eff[key] ??= [0, 0]);
+        c[0]++;
+        if (d.action === 'raise' || d.action === 'all_in' || d.action === 'bet') c[1]++;
+      }
+      const eff = (world.state.raiserHud ?? {}) as Record<string, [number, number]>;
+      installDecisionHud({
+        v: HUD_PACKET_VERSION,
+        family: s.variant,
+        pv: HUD_PROFILE_VERSION,
+        pri: {},
+        opp: { [s.userId]: { hands: 1, eff: structuredClone(eff), rc: {} } },
+      });
+      return d;
     };
   };

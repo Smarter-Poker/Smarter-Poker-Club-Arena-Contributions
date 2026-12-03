@@ -155,6 +155,8 @@ const RECEIPT_ONLY_FILES = [
   // Omaha flop facing-bet EV (2026-11-17, default off): the rule fires its verdict and change
   // receipts where it answers (HorseLogic only hands it the flop decision).
   'engine/HorseOmahaFlopFacingBetEvRule.ts',
+  // PLO-OWNER lead-12 FACERAISE 2026-12-01 (default off): the raised-own-bet record price fires its call / fold receipts
+  'engine/HorseOmahaRaisedOwnBetRecord.ts',
   // Omaha priced preflop re-raise defence (2026-11-17, default off): the rule fires its verdict and
   // change receipts where it answers (HorseLogic only hands it the preflop decision).
   'engine/HorseOmahaPreflopReraiseDefenceRule.ts',

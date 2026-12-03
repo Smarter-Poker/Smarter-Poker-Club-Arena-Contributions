@@ -263,6 +263,7 @@ import { omahaPairedRiverPricedOver } from './HorseOmahaPairedRiverPriced.js';
 import { omahaTurnStabSpot } from './HorseOmahaTurnStabDefence.js';
 import { omahaFlopFacingBetEvRule } from './HorseOmahaFlopFacingBetEvRule.js';
 import { omahaReraisedFlopFoldRule } from './HorseOmahaReraisedFlopFoldPriced.js';
+import { omahaRaisedOwnBetRule } from './HorseOmahaRaisedOwnBetRecord.js';
 import {
   omahaPricedFacingAnyOn,
   omahaPricedFacingVerdict,
@@ -861,7 +862,7 @@ import {
   omahaHudPricedBetOverCheck,
   omahaHudPricedRaiseOverCall,
 } from './HorseOmahaPricedWiring.js';
-import { hudStat } from './opponentHud/OpponentHud.js';
+import { hudStat, hudStatIn } from './opponentHud/OpponentHud.js';
 import {
   hudAnchorMode,
   hudAnchorOptionsOn,
@@ -4096,6 +4097,15 @@ export interface HorseDecideOpts {
    * (HorseOmahaReraisedFlopFoldPriced.ts).
    */
   omahaReraisedFlopFoldIsPriced?: boolean;
+  /**
+   * PLO-OWNER lead-12 worker FACERAISE 2026-12-01 (default OFF, read === true). PLO4/PLO5 cash, heads-up, the flop or the
+   * turn: the Horse made the street's first wager and faces exactly one raise (a call short of its whole stack). A fold
+   * the rules arrive at is priced once more by the street's facing-bet verdict with the raiser's non-value share q from
+   * his own public raise rate at that size (HUD `${f|t}.rBet.${band}`, narrow side, shrunk toward people's cell): his
+   * raises beyond people's value-raise rate are non-value; q bounded by his own shown raise record and by the call's
+   * bluff-catcher indifference share. Fold -> call only; never a raise (HorseOmahaRaisedOwnBetRecord.ts).
+   */
+  omahaRaisedOwnBetReadsRaiserRecord?: boolean;
   /**
    * Runtime setting horse.reraisedFlopFoldField (compiled default 0; lead-12 ruling 2026-12-01): the field
    * omahaReraisedFlopFoldIsPriced may act in, 0 heads-up and multiway, 1 heads-up only (its evidence scope, like the
@@ -15212,6 +15222,46 @@ function omahaReraisedFlopFoldAfterRules(
   });
 }
 
+function omahaRaisedOwnBetAfterRules(
+  ruled: HorseDecision,
+  player: SeatPlayer,
+  gs: HorseGameStateV2,
+  opts: HorseDecideOpts
+): HorseDecision {
+  // omahaRaisedOwnBetReadsRaiserRecord (default off): heads-up on the flop or the turn, a fold facing a raise of the
+  // Horse's own first wager is priced once more against the raiser's own raise record of that size (his public HUD
+  // rate over people's cell); where the street's verdict calls at the record's narrow side, the Horse calls
+  // (HorseOmahaRaisedOwnBetRecord.ts). Fold -> call only; never a raise.
+  if (
+    opts.omahaRaisedOwnBetReadsRaiserRecord !== true ||
+    ruled.action !== 'fold' ||
+    (gs.stage !== 'flop' && gs.stage !== 'turn')
+  )
+    return ruled;
+  const inPosition = actsLastPostflop(player.seat, gs.dealerSeat, gs.players ?? []);
+  return omahaRaisedOwnBetRule(ruled, player, gs, {
+    telemetry: telemetryOn(opts),
+    // the decision HUD packet the worker installed (HorseLogic is one of its readers)
+    hud: { stat: hudStat, statIn: hudStatIn },
+    rake: isTournamentMode(gs)
+      ? 0
+      : rakeDrag(gs.pot, gs.bigBlind, gs.rakeConfig, dealtHorseTableSize(gs, player.seat)),
+    inPosition,
+    turnVerdict: (spot, read) =>
+      omahaFacingBetEvVerdict(
+        spot,
+        player.cards ?? [],
+        gs.communityCards ?? [],
+        player.knownDeadCards ?? [],
+        read,
+        {
+          rake: isTournamentMode(gs) ? 0 : omahaFacingBetDeduction(player, gs, opts),
+          realization: realizationFactor({ street: 'turn', inPosition }),
+        }
+      ),
+  });
+}
+
 function omahaFacingBetEvRule(
   decision: HorseDecision,
   player: SeatPlayer,
@@ -18017,31 +18067,36 @@ function pairedBoardFoldOutsideGraph(
         omahaSlowplayOutside(
           omahaStrongHandValueOutside(
             omahaReraisedFlopFoldAfterRules(
-              omahaFacingBetEvRule(
-                omahaRiverMediumBetStrongHandCalls(
-                  omahaReraisedPotRulesThenCallVsRaise(
-                    omahaOutermostCallDiscipline(
-                      omahaReraisedPotFold(
-                        omahaBigBetCallFold(
-                          omahaOwnBetRules(
-                            pairedBoardRiverCheck(
-                              pairedBoardFold(
-                                omahaMadeHandDefenseRules(
-                                  omahaRiverNutRaiseOnly(
-                                    decision,
+              omahaRaisedOwnBetAfterRules(
+                omahaFacingBetEvRule(
+                  omahaRiverMediumBetStrongHandCalls(
+                    omahaReraisedPotRulesThenCallVsRaise(
+                      omahaOutermostCallDiscipline(
+                        omahaReraisedPotFold(
+                          omahaBigBetCallFold(
+                            omahaOwnBetRules(
+                              pairedBoardRiverCheck(
+                                pairedBoardFold(
+                                  omahaMadeHandDefenseRules(
+                                    omahaRiverNutRaiseOnly(
+                                      decision,
+                                      player,
+                                      gs,
+                                      // The default-off near-nut value candidate keeps its own raise
+                                      // when a league arm switches it on; production never does.
+                                      opts.omahaRiverNutRaiseOnly !== false &&
+                                        !nearNutChosenRaises.has(decision) &&
+                                        !omahaPricedOwnsTurnRiverRaise(player, gs, opts)
+                                    ).decision,
                                     player,
                                     gs,
-                                    // The default-off near-nut value candidate keeps its own raise
-                                    // when a league arm switches it on; production never does.
-                                    opts.omahaRiverNutRaiseOnly !== false &&
-                                      !nearNutChosenRaises.has(decision) &&
-                                      !omahaPricedOwnsTurnRiverRaise(player, gs, opts)
-                                  ).decision,
+                                    opts,
+                                    null,
+                                    nearNutChosenRaises.has(decision)
+                                  ),
                                   player,
                                   gs,
-                                  opts,
-                                  null,
-                                  nearNutChosenRaises.has(decision)
+                                  opts
                                 ),
                                 player,
                                 gs,
@@ -21417,7 +21472,12 @@ export class HorseLogic {
       );
       const facingBetRuled = wagerStage('omaha_facing_bet_ev', riverMediumRuled, () =>
         omahaReraisedFlopFoldAfterRules(
-          omahaFacingBetEvRule(riverMediumRuled, player, gs, opts),
+          omahaRaisedOwnBetAfterRules(
+            omahaFacingBetEvRule(riverMediumRuled, player, gs, opts),
+            player,
+            gs,
+            opts
+          ),
           player,
           gs,
           opts

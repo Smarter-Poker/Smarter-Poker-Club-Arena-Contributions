@@ -432,6 +432,17 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
     price:
       'no heads-up flop or turn bluff is drawn by a fixed frequency or a persona dial: the bet is made only where its EV beats the check (mixed only inside the EV indifference window)',
   },
+  omahaRaisedOwnBetReadsRaiserRecord: {
+    kind: 'priced',
+    range:
+      "the raiser's range: the verdict's own value region and a non-value share q = 1 - min(rho, (1 - q_people) x rho_people) / rho, rho = his own public raise rate facing a first wager of this size band on this street (narrow side) shrunk toward PEOPLE's measured cell (street x size band x board high card), q_people = people's shown non-value share of such raises; q bounded by his own shown raises and by the call's bluff-catcher indifference share",
+    equity:
+      "the street's facing-bet verdict: the hand's sampled share against that range (flop: its measured raise range; turn: the value region)",
+    realization:
+      "the street verdict's own realization (flop: the measured flop-call realization; turn: the engine's turn factor)",
+    price:
+      'a fold becomes a call only where the verdict calls with q read at the narrow side of his record; never a raise and never a whole-stack call',
+  },
   omahaBarrelPlanRollIsPriced: {
     kind: 'priced',
     range:
@@ -1164,6 +1175,42 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
     'input',
     'receipt that the re-raised-pot price threw; the standing decision is returned unchanged'
   ),
+  omaha_raised_own_bet_record_fold: {
+    kind: 'priced',
+    range:
+      "the raiser's non-value share from his own raise record of this size over people's cells, bounded by his shown raises and the indifference share",
+    equity: "the street's facing-bet verdict against the value region and the non-value part",
+    realization: "the street verdict's own realization",
+    price:
+      'the fold stands where the verdict does not call with q read at the narrow side of his record (omahaRaisedOwnBetReadsRaiserRecord)',
+  },
+  omaha_raised_own_bet_record_own_read: {
+    kind: 'priced',
+    range:
+      "the raiser's non-value share from his own raise record of this size over people's cells, bounded by his shown raises and the indifference share",
+    equity: "the street's facing-bet verdict against the value region and the non-value part",
+    realization: "the street verdict's own realization",
+    price:
+      "the call read the raiser's own lifetime raise record (n > 0) over people's cell (omahaRaisedOwnBetReadsRaiserRecord)",
+  },
+  omaha_raised_own_bet_record_indifference_bound: {
+    kind: 'priced',
+    range:
+      "the raiser's non-value share from his own raise record of this size over people's cells, bounded by his shown raises and the indifference share",
+    equity: "the street's facing-bet verdict against the value region and the non-value part",
+    realization: "the street verdict's own realization",
+    price:
+      "q priced at the call's bluff-catcher indifference share paid / (paid + winnable), below his record's q (omahaRaisedOwnBetReadsRaiserRecord)",
+  },
+  omaha_raised_own_bet_record_call: {
+    kind: 'priced',
+    range:
+      "the raiser's non-value share from his own raise record of this size over people's cells, bounded by his shown raises and the indifference share",
+    equity: "the street's facing-bet verdict against that range",
+    realization: "the street verdict's own realization",
+    price:
+      'the call where the verdict calls at the narrow side of the measurement (omahaRaisedOwnBetReadsRaiserRecord)',
+  },
   omaha_raise_fold_people_measured_flop: {
     kind: 'priced',
     range: "no new range: the heads-up flop raise price keeps the bettor's range it reads",
