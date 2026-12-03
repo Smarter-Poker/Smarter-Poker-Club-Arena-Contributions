@@ -13,6 +13,7 @@
  * "Invited" state without ever faking success on DB failure.
  */
 
+import { NotedPlayerMark } from '../common/PlayerNoteMarker';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthUser } from '../../hooks/useAuthUser';
 import { useIsMounted } from '../../hooks/useIsMounted';
@@ -447,7 +448,10 @@ export function OnlineFriendInvitePicker({
                 </div>
 
                 <div className="friend-invite-picker__meta">
-                  <span className="friend-invite-picker__name">{contact.displayName}</span>
+                  <span className="friend-invite-picker__name">
+                    <NotedPlayerMark playerId={contact.userId} />
+                    {contact.displayName}
+                  </span>
                   <span className="friend-invite-picker__sub">
                     <span
                       className={`friend-invite-picker__dot ${

@@ -16,6 +16,9 @@ export function registerLeaderboardLoadingLayoutCases() {
         Toast: `const toast={error(){},success(){},info(){},warning(){}};export const useToast=()=>toast;`,
         MasterBus: `export const masterBus={subscribeDebounced:()=>()=>{}};`,
         errorReporter: `export const reportError=()=>{};`,
+        /* The page marks noted players; the note feed needs a live bus, which this
+           fixture does not have, and the marker is not what this case measures. */
+        useNoteMarkerLookup: `export const useNoteMarkerLookup=()=>()=>null;`,
         LeaderboardPrizeWizard: `export const LeaderboardPrizeWizard=()=>null;`,
         LeaderboardSettlementCard: `export const LeaderboardSettlementCard=()=>null;`,
         PlayerAvatar: `export const PlayerAvatar=()=>null;`,
@@ -44,7 +47,7 @@ export function registerLeaderboardLoadingLayoutCases() {
               builder.onResolve(
                 {
                   filter:
-                    /(?:usePlayerPreference|useAuthUser|useVisibilityRefresh|ClubsService|LeaderboardService|Toast|MasterBus|errorReporter|LeaderboardPrizeWizard|LeaderboardSettlementCard|PlayerAvatar)$/,
+                    /(?:usePlayerPreference|useAuthUser|useVisibilityRefresh|ClubsService|LeaderboardService|Toast|MasterBus|errorReporter|useNoteMarkerLookup|LeaderboardPrizeWizard|LeaderboardSettlementCard|PlayerAvatar)$/,
                 },
                 (args) => {
                   const name = args.path.split('/').pop()!;

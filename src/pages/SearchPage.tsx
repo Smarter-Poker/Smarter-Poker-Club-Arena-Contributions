@@ -1,4 +1,5 @@
 import { SHARK_CLUB_ID } from '../lib/constants';
+import { NotedPlayerMark } from '../components/common/PlayerNoteMarker';
 import { useKingsClubDisplayTotals } from '../hooks/useKingsClubDisplayTotals';
 import { formatTournamentTitle } from '../utils/formatGameTitle';
 import { usePlayerPreference } from '../hooks/usePlayerPreference';
@@ -1129,7 +1130,10 @@ export default function SearchPage() {
                             </span>
                             <span className={styles.copy}>
                               <span className={styles.titleRow}>
-                                <strong>{name}</strong>
+                                <strong>
+                                  {!isSelf && <NotedPlayerMark playerId={player.id} />}
+                                  {name}
+                                </strong>
                                 {player.relationship !== 'public' && (
                                   <span className={styles.kindPill} data-kind={player.relationship}>
                                     {isSelf ? 'You' : player.relationship}

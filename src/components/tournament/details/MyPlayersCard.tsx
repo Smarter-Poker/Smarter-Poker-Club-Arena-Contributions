@@ -14,6 +14,8 @@ import WatchAtTableButton from '../../club/WatchAtTableButton';
 import { myPlayerStatusText, type MyPlayersSummary } from './myPlayersSummary';
 import '../../../styles/tournament-lobby-3d.css';
 import './MyPlayersCard.css';
+import { PlayerNoteMarker } from '../../common/PlayerNoteMarker';
+import { useNoteMarkerLookup } from '../../../hooks/useNoteMarkerLookup';
 
 export interface MyPlayersCardProps {
   summary: MyPlayersSummary;
@@ -59,6 +61,7 @@ export default function MyPlayersCard({
   className,
 }: MyPlayersCardProps) {
   const listId = useId();
+  const noteColorFor = useNoteMarkerLookup();
   const hasList = summary.players.length > 0;
   // Open by default once nobody is left, because then the list IS the answer.
   const defaultOpen = summary.mode === 'finished';
@@ -98,7 +101,12 @@ export default function MyPlayersCard({
             <li key={p.userId} className={`mp-card__row mp-card__row--${p.state}`}>
               <span className="mp-card__player">
                 <PlayerAvatar src={p.avatarUrl ?? undefined} name={p.username} size="xs" />
-                <span className="mp-card__name">{p.username}</span>
+                <span className="mp-card__name">
+                  {noteColorFor(p.userId) !== null && (
+                    <PlayerNoteMarker color={noteColorFor(p.userId)} size={12} />
+                  )}
+                  {p.username}
+                </span>
                 <span className="mp-card__status">
                   {myPlayerStatusText(p, ordinal, chipsCompact)}
                 </span>

@@ -566,6 +566,7 @@ export default function FindPlayerModal({
                         index === highlightedIndex ? 'sc-ink--white' : 'sc-ink--silver'
                       }`}
                     >
+                      <NotedPlayerMark playerId={player.id} />
                       {titleCase(player.display_name || player.username)}
                     </span>
                     {showsHandle(player) && (

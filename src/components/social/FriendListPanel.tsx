@@ -6,6 +6,7 @@ import { usePlayerPreference } from '../../hooks/usePlayerPreference';
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
+import { NotedPlayerMark } from '../common/PlayerNoteMarker';
 import { useState, useEffect, useRef, memo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useIsMounted } from '../../hooks/useIsMounted';
@@ -450,7 +451,10 @@ function FriendListPanelInner({
               />
 
               <div className={styles.info}>
-                <span className={styles.name}>{friend.displayName}</span>
+                <span className={styles.name}>
+                  <NotedPlayerMark playerId={friend.friendId} />
+                  {friend.displayName}
+                </span>
                 {friend.status === 'playing' && friend.tableName && (
                   <span className={styles.playing}>{friend.tableName}</span>
                 )}

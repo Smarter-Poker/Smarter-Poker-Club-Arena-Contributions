@@ -102,7 +102,7 @@ import BuyInMarks from './BuyInMarks';
 import '../../../styles/tournament-lobby-3d.css';
 import './HeroPin.css';
 import './RankingTab.css';
-import { PlayerNoteMarker } from '../../common/PlayerNoteMarker';
+import { NotedPlayerMark, PlayerNoteMarker } from '../../common/PlayerNoteMarker';
 import { useNoteMarkerLookup } from '../../../hooks/useNoteMarkerLookup';
 
 /** Above this many entries the list asks the browser to skip offscreen work. */
@@ -458,7 +458,10 @@ function WatchModal({ entry, tableName, bigBlind, onCancel, onConfirm }: WatchMo
             </span>
           )}
           <span className="rk-modal__who">
-            <span className="tl-name">{entry.username}</span>
+            <span className="tl-name">
+              <NotedPlayerMark playerId={entry.user_id} />
+              {entry.username}
+            </span>
             <span className="tl-sub">{tableName || 'In Play'}</span>
           </span>
           <span className="rk-modal__stack">

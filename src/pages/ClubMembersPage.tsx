@@ -1,4 +1,5 @@
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
+import { NotedPlayerMark } from '../components/common/PlayerNoteMarker';
 import { usePlayerPreference } from '../hooks/usePlayerPreference';
 import {
   memo,
@@ -2108,7 +2109,10 @@ export const MemberRow = memo(function MemberRow({
         <span className="member-main">
           <span className="member-identity">
             {!simpleMode && <RoleBadge role={member.role} size="sm" />}
-            <span className="member-alias">{highlight(member.alias, query)}</span>
+            <span className="member-alias">
+              <NotedPlayerMark playerId={member.user_id} size={12} />
+              {highlight(member.alias, query)}
+            </span>
             {member.username && member.username.toLowerCase() !== member.alias.toLowerCase() && (
               <span className="member-username">{highlight(member.username, query)}</span>
             )}

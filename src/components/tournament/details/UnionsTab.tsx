@@ -65,6 +65,8 @@ import { chips, initials, ordinal, type TournamentTabProps } from './types';
 import type { TournamentEntry } from './types';
 import '../../../styles/tournament-lobby-3d.css';
 import './UnionsTab.css';
+import { PlayerNoteMarker } from '../../common/PlayerNoteMarker';
+import { useNoteMarkerLookup } from '../../../hooks/useNoteMarkerLookup';
 
 /**
  * How many ids go into one `.in()`. Supabase encodes these into the URL, and a
@@ -283,6 +285,8 @@ interface ClubCardProps {
   group: ClubGroup;
   isHost: boolean;
   currentUserId?: string;
+  /** The viewer's note colour for a player id, or null (useNoteMarkerLookup). */
+  noteColorFor: (playerId: string | null | undefined) => string | null;
   open: boolean;
   onToggle: (key: string) => void;
 }
@@ -291,6 +295,7 @@ const ClubCard = React.memo(function ClubCard({
   group,
   isHost,
   currentUserId,
+  noteColorFor,
   open,
   onToggle,
 }: ClubCardProps) {
@@ -353,12 +358,16 @@ const ClubCard = React.memo(function ClubCard({
           {players.map((player) => {
             const state = statusOf(player);
             const isHero = !!currentUserId && player.user_id === currentUserId;
+            const noteColor = isHero ? null : noteColorFor(player.user_id);
             return (
               <li key={player.id || player.user_id} className="un-roster__item">
                 <div className={`tl-row un-player${isHero ? ' tl-row--hero' : ''}`}>
                   <PlayerAvatar entry={player} />
                   <span className="un-player__id">
-                    <span className="tl-name">{player.username}</span>
+                    <span className="tl-name">
+                      {noteColor !== null && <PlayerNoteMarker color={noteColor} />}
+                      {player.username}
+                    </span>
                     <span className="tl-sub">{state.text}</span>
                   </span>
                   {isHero && <span className="tl-badge tl-badge--action">You</span>}
@@ -402,6 +411,7 @@ function EventUnionsTab({ tournament, entries, currentUserId }: TournamentTabPro
   const [data, setData] = useState<LoadedData | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [openKeys, setOpenKeys] = useState<Set<string>>(() => new Set());
+  const noteColorFor = useNoteMarkerLookup();
 
   // `is_xmtt` / `union_id` are on the row in production but not yet on the
   // generated Tournament type, so they are read through one narrow cast rather
@@ -858,6 +868,7 @@ function EventUnionsTab({ tournament, entries, currentUserId }: TournamentTabPro
               group={group}
               isHost={!isUnionEvent && !!hostClubId && group.club?.id === hostClubId}
               currentUserId={currentUserId}
+              noteColorFor={noteColorFor}
               open={openKeys.has(group.key)}
               onToggle={toggle}
             />

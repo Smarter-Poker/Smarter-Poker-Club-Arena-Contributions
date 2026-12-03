@@ -26,6 +26,7 @@ import { usePlayerPreference } from '../../hooks/usePlayerPreference';
  * true and engaging statement regardless. They are never called bots.
  */
 
+import { NotedPlayerMark } from '../common/PlayerNoteMarker';
 import { useCallback, useMemo } from 'react';
 import { useStatsFactRead } from '../../hooks/useStatsFactRead';
 import { useNavigate } from 'react-router-dom';
@@ -93,7 +94,10 @@ function FlowCard({
       <span className="nemesis-kind">{isNemesis ? 'Your Nemesis' : 'Your Target'}</span>
       <span className="nemesis-identity">
         <Avatar flow={flow} />
-        <span className="nemesis-name">{flow.username ?? 'Unknown Player'}</span>
+        <span className="nemesis-name">
+          <NotedPlayerMark playerId={flow.opponent_id} />
+          {flow.username ?? 'Unknown Player'}
+        </span>
       </span>
       {/* Sign and colour come from the VALUE, never from which card this is:
           the two must agree with the expanded table below, which derives both

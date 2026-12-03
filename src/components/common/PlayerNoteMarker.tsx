@@ -21,6 +21,7 @@
  * who Player 4 is.
  */
 
+import type { CSSProperties } from 'react';
 import { useNoteMarkerLookup, type NoteMarkerLookupOptions } from '../../hooks/useNoteMarkerLookup';
 import './PlayerNoteMarker.css';
 
@@ -42,7 +43,11 @@ export function PlayerNoteMarker({ color, size = 14, className }: PlayerNoteMark
   return (
     <span
       className={`player-note-marker${tint}${className ? ` ${className}` : ''}`}
-      style={size === 14 ? undefined : { width: size, height: size }}
+      style={
+        size === 14
+          ? undefined
+          : ({ width: size, height: size, '--player-note-size': `${size}px` } as CSSProperties)
+      }
       role="img"
       aria-label={PLAYER_NOTE_MARKER_LABEL}
       title={PLAYER_NOTE_MARKER_LABEL}

@@ -1,4 +1,5 @@
 import { usePlayerPreference } from '../hooks/usePlayerPreference';
+import { NotedPlayerMark } from '../components/common/PlayerNoteMarker';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import PageBar from '../components/help/PageBar';
@@ -889,7 +890,10 @@ export default function FriendsPage() {
                     >
                       <FriendAvatar friend={request} />
                       <span>
-                        <strong>{request.username}</strong>
+                        <strong>
+                          <NotedPlayerMark playerId={request.user_id} />
+                          {request.username}
+                        </strong>
                         <small>Wants To Connect</small>
                       </span>
                     </button>
@@ -1024,7 +1028,10 @@ function FriendGroup({
             >
               <FriendAvatar friend={friend} />
               <span className="friend-copy">
-                <strong>{friend.username}</strong>
+                <strong>
+                  <NotedPlayerMark playerId={friend.user_id} />
+                  {friend.username}
+                </strong>
                 <small>
                   {!friend.profile_available
                     ? 'Connection Record Only'

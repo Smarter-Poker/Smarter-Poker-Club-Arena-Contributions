@@ -63,6 +63,8 @@ import {
   type TournamentArenaEmbed,
 } from './details/types';
 import './TournamentInfoPanel.css';
+import { PlayerNoteMarker } from '../common/PlayerNoteMarker';
+import { useNoteMarkerLookup } from '../../hooks/useNoteMarkerLookup';
 
 type TabId = 'ranking' | 'prizes' | 'tables' | 'blinds';
 
@@ -144,6 +146,8 @@ const TAB_LABELS: Record<TabId, string> = {
 
 export default function TournamentInfoPanel({ tournamentId, heroUserId, onClose }: Props) {
   const [tab, setTab] = useState<TabId>('ranking');
+  // The signed-in viewer's own notes; the lookup refuses the viewer's own id.
+  const noteColorFor = useNoteMarkerLookup();
   const [t, setT] = useState<TournamentRow | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [fieldSize, setFieldSize] = useState<number | null>(null);
@@ -463,7 +467,12 @@ export default function TournamentInfoPanel({ tournamentId, heroUserId, onClose 
                       className={heroUserId && r.user_id === heroUserId ? 'is-me' : ''}
                     >
                       <td>{stats.ranks.get(r.user_id)}</td>
-                      <td className="tip__name">{r.username || 'Player'}</td>
+                      <td className="tip__name">
+                        {noteColorFor(r.user_id) !== null && (
+                          <PlayerNoteMarker color={noteColorFor(r.user_id)} size={12} />
+                        )}
+                        {r.username || 'Player'}
+                      </td>
                       <td className="tip__num">{compactChips(num(r.chips))}</td>
                       {t?.is_bounty && <td className="tip__num">{num(r.bounties_collected)}</td>}
                     </tr>

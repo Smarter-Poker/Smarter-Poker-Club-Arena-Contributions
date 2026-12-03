@@ -127,6 +127,8 @@ import { exactChips as sharedExactChips } from '../../../utils/format';
 import './HeroPin.css';
 import './RewardsTab.css';
 import { chipCents } from '../../../utils/cashierAmount';
+import { PlayerNoteMarker } from '../../common/PlayerNoteMarker';
+import { useNoteMarkerLookup } from '../../../hooks/useNoteMarkerLookup';
 
 /** A source line keeps its cents when it has any: a 31.50 net entry rounded to
  *  32 prints lines that no longer add up to the figure beside them. */
@@ -322,6 +324,13 @@ export default function RewardsTab({
   /* An agent's own players (Dan 2026-11-08: "IT SHOULD SHOW UP ON THE DETAILS
      PAGE AND REWARDS"). Same derivation as Ranking, so the two agree. */
   const myPlayers = useMyPlayers(tournament, entries, tables || [], currentUserId, viewerLinkClub);
+  /* The viewer's private note post-it beside a noted player's name; never
+     beside the viewer's own (the lookup refuses its own id). */
+  const noteColorFor = useNoteMarkerLookup();
+  const noteMark = (userId: string | null | undefined) => {
+    const color = noteColorFor(userId);
+    return color === null ? null : <PlayerNoteMarker color={color} />;
+  };
 
   /* One read of fn_ca_tournament_prize_funding, shared with every other
      surface that projects a place (2026-11-07): the lobby panel, the
@@ -1319,7 +1328,10 @@ export default function RewardsTab({
                       {wonSeat ? (awardKind === 'ticket' ? 'Seat' : 'Win') : ordinal(e.position)}
                     </span>
                     <span className="rw-row__mid">
-                      <span className="tl-name">{e.username}</span>
+                      <span className="tl-name">
+                        {noteMark(e.user_id)}
+                        {e.username}
+                      </span>
                       {(wonSeat || awardKind === 'ticket') && (
                         <span className="tl-badge rw-tag">
                           {awardKind === 'ticket'
@@ -1414,7 +1426,10 @@ export default function RewardsTab({
                   <span className="rw-row__mid">
                     {finisher ? (
                       <span className="rw-who">
-                        <span className="tl-name rw-who__name">{finisher.username}</span>
+                        <span className="tl-name rw-who__name">
+                          {noteMark(finisher.user_id)}
+                          {finisher.username}
+                        </span>
                         <span className="rw-pct">
                           {pct(payoutSharePercent(band.percentage, parsedPlaces ?? []))}
                         </span>
@@ -1467,7 +1482,10 @@ export default function RewardsTab({
                     {e.position ? ordinal(e.position) : 'In Play'}
                   </span>
                   <span className="rw-row__mid">
-                    <span className="tl-name rw-who__name">{e.username}</span>
+                    <span className="tl-name rw-who__name">
+                      {noteMark(e.user_id)}
+                      {e.username}
+                    </span>
                   </span>
                   <span className="rw-award" aria-label="Winnings Breakdown">
                     <span className="rw-pct">Bounties {unitMoney(e.bounty_winnings)}</span>

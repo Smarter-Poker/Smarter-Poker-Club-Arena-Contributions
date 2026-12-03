@@ -10,6 +10,8 @@ import { usePlayerPreference } from '../hooks/usePlayerPreference';
  * - No emoji in source (SWC/build rule): Unicode symbols only.
  */
 
+import { PlayerNoteMarker } from '../components/common/PlayerNoteMarker';
+import { useNoteMarkerLookup } from '../hooks/useNoteMarkerLookup';
 import { Virtuoso } from 'react-virtuoso';
 
 import { useState, useEffect, useMemo, useRef } from 'react';
@@ -208,6 +210,7 @@ export default function LeaderboardPage() {
 
   const navigate = useNavigate();
   const location = useLocation();
+  const noteColorFor = useNoteMarkerLookup();
   const { user } = useAuthUser();
   const toast = useToast();
   const [scope, setScope] = usePlayerPreference<LeaderboardScope>(
@@ -1181,6 +1184,11 @@ export default function LeaderboardPage() {
   // Rate metrics are meaningless without volume, so every row carries the hand
   // count for the selected period, and rows that fail the ROI qualifier say so
   // rather than silently sorting last.
+  const noteMark = (playerId: string | null | undefined) => {
+    const color = noteColorFor(playerId);
+    return color === null ? null : <PlayerNoteMarker color={color} size={12} />;
+  };
+
   const renderRowContext = (entry: LeaderboardEntry) => {
     const bits: string[] = [];
     if (entry.hands != null && entry.hands > 0) {
@@ -1262,7 +1270,10 @@ export default function LeaderboardPage() {
           showVipRing={false}
         />
         <div className="entry-info">
-          <span className="entry-name">{displayName}</span>
+          <span className="entry-name">
+            {noteMark(entry.userId)}
+            {displayName}
+          </span>
           {entry.isVIP && <span className="entry-vip-tag">VIP</span>}
           {renderRowContext(entry)}
         </div>
@@ -1752,6 +1763,7 @@ export default function LeaderboardPage() {
                     </div>
                     <div className="entry-info">
                       <span className="entry-name">
+                        {noteMark(entry.userId)}
                         {leaderboardDisplayName(entry.username)}
                         {entry.isVIP && <span className="entry-vip-tag">VIP</span>}
                       </span>
@@ -1796,6 +1808,7 @@ export default function LeaderboardPage() {
                     </div>
                     <div className="entry-info">
                       <span className="entry-name">
+                        {noteMark(entry.userId)}
                         {leaderboardDisplayName(entry.username)}
                         {entry.isVIP && <span className="entry-vip-tag">VIP</span>}
                         {entry.change != null && entry.change >= 3 && (
@@ -1901,7 +1914,10 @@ export default function LeaderboardPage() {
                           </span>
                         )}
                       </div>
-                      <span className="player-name">{leaderboardDisplayName(stat.username)}</span>
+                      <span className="player-name">
+                        {noteMark(stat.userId)}
+                        {leaderboardDisplayName(stat.username)}
+                      </span>
                     </div>
                     <div className="stats-cell" data-label="Tournaments">
                       {compactChips(stat.tournamentsPlayed)}
