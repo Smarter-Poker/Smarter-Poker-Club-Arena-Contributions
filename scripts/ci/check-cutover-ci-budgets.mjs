@@ -75,7 +75,22 @@ const LOCAL_SKIP_PREFIXES = [
   '.git/',
   'native/build/',
   'native/legacy-census/',
+  // npm's cache when `npm ci` runs inside server/ on a workstation (the
+  // pre-push dependency remedy creates it). Untracked, so never in an image.
+  '.npm-cache/',
 ];
+
+// Untracked local artifact directories skipped at ANY depth. Python writes a
+// __pycache__ beside every script it imports (server/scripts/__pycache__ on a
+// workstation that ran a release tool); git never tracks one.
+const LOCAL_SKIP_DIR_NAMES = ['__pycache__'];
+
+/** True for a path (relative to server/) that only an untracked local artifact can have. */
+export function isLocalArtifactPath(rel) {
+  if (LOCAL_SKIP_PREFIXES.some((p) => rel.startsWith(p))) return true;
+  const segments = rel.split('/').filter(Boolean);
+  return segments.some((segment) => LOCAL_SKIP_DIR_NAMES.includes(segment));
+}
 
 export function parseDockerignore(text) {
   const rules = [];
@@ -129,10 +144,10 @@ function walkFiles(baseDir, currentDir = baseDir, out = []) {
     const full = join(currentDir, entry.name);
     const rel = relative(baseDir, full).replace(/\\/g, '/');
     if (entry.isDirectory()) {
-      if (LOCAL_SKIP_PREFIXES.some((p) => `${rel}/`.startsWith(p))) continue;
+      if (isLocalArtifactPath(`${rel}/`)) continue;
       walkFiles(baseDir, full, out);
     } else if (entry.isFile()) {
-      if (LOCAL_SKIP_PREFIXES.some((p) => rel.startsWith(p))) continue;
+      if (isLocalArtifactPath(rel)) continue;
       out.push({ rel, full });
     }
   }

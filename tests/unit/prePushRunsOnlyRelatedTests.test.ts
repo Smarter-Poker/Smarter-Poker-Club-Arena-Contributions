@@ -39,6 +39,29 @@ function select(files: string) {
   return run.stdout;
 }
 
+// Only the scope decision of the real hook: everything from the heavy-path
+// expression through the line that announces the scope. The full selection
+// above also greps the whole test tree for every changed basename, which is
+// the hook's real work but took 193 s inside a loaded pre-push on the Ops Mac
+// (2026-12-02) for a case that asserts only the scope. CA_LOCAL_SCOPE is
+// assigned nowhere after this line (pinned below), so the answer is the same.
+const SCOPE_ANNOUNCE = 'echo "[club-arena pre-push] local test scope: $CA_LOCAL_SCOPE"';
+function scopeOf(files: string) {
+  const start = hook.indexOf('\nCA_HEAVY_PATHS=');
+  const end = hook.indexOf(SCOPE_ANNOUNCE);
+  expect(start).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(start);
+  const script = [
+    'set -e',
+    `FILES="${files}"`,
+    hook.slice(start, end),
+    'echo "SCOPE=$CA_LOCAL_SCOPE HOSTED_SERVER=$CA_HOSTED_SERVER"',
+  ].join('\n');
+  const run = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
+  expect(run.status, run.stderr).toBe(0);
+  return run.stdout;
+}
+
 describe('the local pre-push gate runs only directly related tests', () => {
   it('uses one heavy-path expression in the hook and in the push helper', () => {
     expect(hook).toContain(HEAVY);
@@ -68,13 +91,22 @@ describe('the local pre-push gate runs only directly related tests', () => {
   });
 
   it('an engine or database path keeps the full local selection', () => {
-    expect(select('server/src/engine/HorseLogic.ts src/App.tsx')).toContain('SCOPE=full');
-    expect(select('supabase/migrations/20260101000000_x.sql')).toContain('SCOPE=full');
-    expect(select('package-lock.json')).toContain('SCOPE=full');
+    expect(scopeOf('server/src/engine/HorseLogic.ts src/App.tsx')).toContain('SCOPE=full');
+    expect(scopeOf('supabase/migrations/20260101000000_x.sql')).toContain('SCOPE=full');
+    expect(scopeOf('package-lock.json')).toContain('SCOPE=full');
+    // The same helper still says "related" for a client-only push, so it is
+    // not answering "full" by default.
+    expect(scopeOf('src/App.tsx')).toContain('SCOPE=related');
+  });
+
+  it('the local scope is decided once, before it is announced, and never reassigned', () => {
+    const announced = hook.indexOf(SCOPE_ANNOUNCE);
+    expect(announced).toBeGreaterThan(0);
+    expect(hook.slice(announced)).not.toMatch(/\bCA_LOCAL_SCOPE=/);
   });
 
   it('a push whose client suite hosted CI would not run keeps the full local selection', () => {
-    expect(select('docs/some-note.md')).toContain('SCOPE=full');
+    expect(scopeOf('docs/some-note.md')).toContain('SCOPE=full');
   });
 
   it('the helper waits on machine load only for a heavy local stage', () => {
