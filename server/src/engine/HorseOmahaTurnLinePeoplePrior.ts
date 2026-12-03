@@ -21,6 +21,7 @@
  *  3. The balanced share for the price, as weight behind a thin cell: (n x people + K x balanced) / (n + K).
  * Identity never enters: the same arithmetic for every bettor; only the data is people-only.
  */
+import { potFraction, priceBandOf, recordKeyOf } from './HorseRecordKey.js';
 import { OMAHA_TURN_LINE_PEOPLE_PRIOR_DATA } from './HorseOmahaTurnLinePeoplePrior.data.js';
 import { omahaBetSizeBucket } from './HorseOmahaFacingBetEv.js';
 import { omahaEquilibriumAnchor } from './HorseOmahaEquilibriumAnchor.js';
@@ -28,7 +29,7 @@ import {
   OMAHA_PEOPLE_PRIOR_ANCHOR_BETS,
   OMAHA_PEOPLE_PRIOR_MAX,
   OMAHA_PEOPLE_PRIOR_MIN,
-  OMAHA_PEOPLE_PRIOR_RECORD_BETS,
+  omahaPeoplePriorRecordRatio,
   type OmahaPeoplePriorInput,
   type OmahaPeoplePriorShare,
 } from './HorseOmahaFacingBetPeoplePrior.js';
@@ -111,18 +112,28 @@ export function omahaTurnLinePeoplePriorShare(
           (cell.n * cell.share + OMAHA_PEOPLE_PRIOR_ANCHOR_BETS * balanced) /
             (cell.n + OMAHA_PEOPLE_PRIOR_ANCHOR_BETS)
         );
-  const rec = input.record;
-  const pNT = cell.nonTop20;
-  let ratio = 1;
-  let shown = 0;
-  if (rec && pNT !== null && Number.isFinite(rec.shown) && rec.shown > 0) {
-    shown = rec.shown;
-    const value = Math.max(0, Math.min(shown, Number.isFinite(rec.value) ? rec.value : 0));
-    ratio =
-      (OMAHA_PEOPLE_PRIOR_RECORD_BETS * pNT + (shown - value)) /
-      (OMAHA_PEOPLE_PRIOR_RECORD_BETS + shown) /
-      pNT;
-  }
+  // his record against this line cell's people share, through the one ratio (the cell's key: the flop line, the
+  // price's size band, the field, hidden bets counted or not)
+  const { ratio, shown } = omahaPeoplePriorRecordRatio(
+    input.record,
+    {
+      value: cell.nonTop20,
+      key: recordKeyOf({
+        store: 'people',
+        game: 'any',
+        street: 'turn',
+        line: input.line === 'checked' ? 'checked' : 'led',
+        bands: 'price',
+        band: priceBandOf(potFraction(input.potFrac)),
+        pot: 'any',
+        field: input.multiway ? 'mw' : 'hu',
+        counts: input.countsHidden ? 'shownAndHidden' : 'shown',
+        value: 'beats80',
+      }),
+    },
+    undefined,
+    'turnLinePrior'
+  );
   return {
     share: clamp(prior * ratio),
     people: cell.share,

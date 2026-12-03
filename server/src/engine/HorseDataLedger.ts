@@ -6864,13 +6864,13 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   ),
   receipt(
     'omaha_turn_checked_flop_record_read',
-    'HorseLogic omahaFacingBetEvRule (HorseOmahaBetRead.omahaBetReadOwnCheckedCellOf)',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaBetRead.omahaOwnRecordOf, checked line)',
     "the heads-up turn bet after a checked-through flop read the bettor's own checked-through record against people's checked-flop cell (omahaTurnCheckedFlopRecordIsLineCell)",
     'V94'
   ),
   receipt(
     'omaha_turn_checked_flop_record_call',
-    'HorseLogic omahaFacingBetEvRule (HorseOmahaBetRead.omahaBetReadOwnCheckedCellOf)',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaBetRead.omahaOwnRecordOf, checked line)',
     "the turn verdict priced on the bettor's checked-through record called (omahaTurnCheckedFlopRecordIsLineCell)",
     'V94'
   ),

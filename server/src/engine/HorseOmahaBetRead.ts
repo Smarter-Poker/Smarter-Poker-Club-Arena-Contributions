@@ -59,6 +59,17 @@
  * no player above 20% of a cell, never keyed by player). Still public only: no card argument, no unshown card.
  */
 import type { Card } from '../types.js';
+import {
+  keyedRecord,
+  noteRecordRead,
+  noteRecordWrite,
+  recordCensusOn,
+  recordKeyOf,
+  type KeyedRecord,
+  type PotFraction,
+  type RecordCounts,
+  type RecordKey,
+} from './HorseRecordKey.js';
 import { scoreOmahaHiPartial } from './HorseEval.js';
 
 export const OMAHA_BET_READ_VARIANTS: ReadonlySet<string> = new Set(['plo4', 'plo5']);
@@ -137,6 +148,51 @@ const emptyRow = (): Row => ({
   seenR: { flop: 0, turn: 0, river: 0 },
   cellR: { flop: cell0(), turn: cell0(), river: cell0() },
 });
+
+/** The learner line a bet cell family records (HorseRecordKey.RecordLine): every first bet of the street (`any`), the
+ *  first bets after his own first bet of the street before (`barrel`), after a checked-through street (`checked`). */
+export type OmahaRecordLine = 'any' | 'barrel' | 'checked';
+/** THE CELL ACCESSOR (with seenAt and raiseCellOf): every write and every read of a row's cells goes through it, so a
+ *  reader and the writer name a cell by one key (law aRecordReadOrWriteUsesTheSharedKey). */
+function familyOf(
+  r: Row,
+  line: OmahaRecordLine
+): Record<OmahaBetReadStreet, Record<OmahaBetReadBucket, Cell>> {
+  return line === 'barrel' ? r.cells2 : line === 'checked' ? r.cellsX : r.cells;
+}
+function seenAt(r: Row, line: OmahaRecordLine | 'raise'): Record<OmahaBetReadStreet, number> {
+  return line === 'raise'
+    ? r.seenR
+    : line === 'barrel'
+      ? r.seen2
+      : line === 'checked'
+        ? r.seenX
+        : r.seen;
+}
+function raiseCellOf(r: Row, st: OmahaBetReadStreet): Cell {
+  return r.cellR[st];
+}
+/** The key of one learner cell (HorseRecordKey.recordKeyOf; the store's fixed dimensions filled in). */
+function cellKeyOf(
+  game: string,
+  street: OmahaBetReadStreet,
+  line: OmahaRecordLine,
+  bucket: OmahaBetReadBucket,
+  counts: RecordCounts
+): RecordKey {
+  return recordKeyOf({
+    store: 'omahaBetRead',
+    game: game as 'plo4' | 'plo5',
+    street,
+    line,
+    bands: 'learner',
+    band: bucket,
+    pot: 'any',
+    field: 'any',
+    counts,
+    value: 'beats80',
+  });
+}
 
 /** The clocks in use: the exported constants; omahaBetReadFitDecay changes them for an offline fit only. */
 const decay = { person: OMAHA_BET_READ_DECAY, pop: OMAHA_BET_READ_POP_DECAY };
@@ -728,6 +784,14 @@ export function omahaBetReadLearn(
  * omahaBetReadIsModeSplit: the same hand is also kept in the rows of its own mode (table / Lightning), the opponent's
  * and the persons' population's; a hand without a known speed goes to the pooled rows only.
  */
+/** The cell families one increment belongs to: every first bet's (`any`), after a checked-through street, and his barrel. */
+function linesOf(inc: OmahaBetReadIncrement): OmahaRecordLine[] {
+  const out: OmahaRecordLine[] = ['any'];
+  if (inc.checkedThrough === true) out.push('checked');
+  if (inc.barrelOpp) out.push('barrel');
+  return out;
+}
+
 function omahaBetReadApply(
   incs: readonly OmahaBetReadIncrement[],
   variant: string,
@@ -747,42 +811,38 @@ function omahaBetReadApply(
     if (popMode && !inc.horse) targets.push([popMode, decay.pop]);
     for (const [r, d] of targets) {
       // one clock per row and street: every cell of the street ages with the street's opportunity count, so
-      // bets / seen stays a frequency and shown / value stay on the same clock
-      r.seen[inc.street] = r.seen[inc.street] * d + w;
-      for (const b of OMAHA_BET_READ_BUCKETS) {
-        const c = r.cells[inc.street][b];
-        c.bets *= d;
-        c.shown *= d;
-        c.value *= d;
-        c.hidden *= d;
-      }
-      if (inc.bet) {
-        const c = r.cells[inc.street][inc.bet.bucket];
-        c.bets += w;
-        if (inc.bet.shown) c.shown += w;
-        if (inc.bet.value) c.value += w;
-        if (inc.bet.hidden === true) c.hidden += w;
-      }
-      if (inc.checkedThrough === true) {
-        r.seenX[inc.street] = r.seenX[inc.street] * d + w;
+      // bets / seen stays a frequency and shown / value stay on the same clock. Each line the increment belongs to is
+      // one cell family, written through the one accessor (familyOf / seenAt)
+      for (const line of linesOf(inc)) {
+        const seen = seenAt(r, line);
+        seen[inc.street] = seen[inc.street] * d + w;
+        const fam = familyOf(r, line)[inc.street];
         for (const b of OMAHA_BET_READ_BUCKETS) {
-          const c = r.cellsX[inc.street][b];
+          const c = fam[b];
           c.bets *= d;
           c.shown *= d;
           c.value *= d;
           c.hidden *= d;
         }
         if (inc.bet) {
-          const c = r.cellsX[inc.street][inc.bet.bucket];
+          const c = fam[inc.bet.bucket];
           c.bets += w;
           if (inc.bet.shown) c.shown += w;
           if (inc.bet.value) c.value += w;
           if (inc.bet.hidden === true) c.hidden += w;
+          if (recordCensusOn()) {
+            noteRecordWrite(cellKeyOf(variant, inc.street, line, inc.bet.bucket, 'shown'));
+            if (inc.bet.hidden === true)
+              noteRecordWrite(
+                cellKeyOf(variant, inc.street, line, inc.bet.bucket, 'shownAndHidden')
+              );
+          }
         }
       }
       if (inc.facedWager === true) {
-        r.seenR[inc.street] = r.seenR[inc.street] * d + w;
-        const c = r.cellR[inc.street];
+        const seenR = seenAt(r, 'raise');
+        seenR[inc.street] = seenR[inc.street] * d + w;
+        const c = raiseCellOf(r, inc.street);
         c.bets *= d;
         c.shown *= d;
         c.value *= d;
@@ -791,23 +851,6 @@ function omahaBetReadApply(
           c.bets += w;
           if (inc.raise.shown) c.shown += w;
           if (inc.raise.value) c.value += w;
-        }
-      }
-      if (inc.barrelOpp) {
-        r.seen2[inc.street] = r.seen2[inc.street] * d + w;
-        for (const b of OMAHA_BET_READ_BUCKETS) {
-          const c = r.cells2[inc.street][b];
-          c.bets *= d;
-          c.shown *= d;
-          c.value *= d;
-          c.hidden *= d;
-        }
-        if (inc.bet) {
-          const c = r.cells2[inc.street][inc.bet.bucket];
-          c.bets += w;
-          if (inc.bet.shown) c.shown += w;
-          if (inc.bet.value) c.value += w;
-          if (inc.bet.hidden === true) c.hidden += w;
         }
       }
     }
@@ -863,8 +906,10 @@ export function omahaBetReadOf(
   const barrel: 1 | 2 = laterBarrel ? 2 : 1;
   const me = rowGet(rowKey(userId, v));
   const pop = rowGet(`*|${v}`);
-  const mine = barrel === 2 ? me?.cells2 : me?.cells;
-  const all = barrel === 2 ? pop?.cells2 : pop?.cells;
+  const line: OmahaRecordLine = barrel === 2 ? 'barrel' : 'any';
+  if (recordCensusOn()) noteRecordRead(cellKeyOf(v, st, line, bucket, 'shown'));
+  const mine = me ? familyOf(me, line) : undefined;
+  const all = pop ? familyOf(pop, line) : undefined;
   const c = mine?.[st][bucket] ?? cell0();
   const pAll = all?.[st][bucket] ?? cell0();
   // LEAVE ONE OUT: he is compared with every OTHER person (one regular can be most of the population's bets in a
@@ -877,8 +922,8 @@ export function omahaBetReadOf(
         value: Math.max(0, pAll.value - c.value),
       }
     : pAll;
-  const mySeen = (barrel === 2 ? me?.seen2[st] : me?.seen[st]) ?? 0;
-  const popSeenAll = (barrel === 2 ? pop?.seen2[st] : pop?.seen[st]) ?? 0;
+  const mySeen = (me ? seenAt(me, line)[st] : undefined) ?? 0;
+  const popSeenAll = (pop ? seenAt(pop, line)[st] : undefined) ?? 0;
   const popSeen = inPop ? Math.max(0, popSeenAll - mySeen) : popSeenAll;
   return {
     source: c.shown >= OMAHA_BET_READ_MIN_SHOWN - 1e-9 ? 'person' : 'population',
@@ -1028,26 +1073,13 @@ export function omahaBetReadModeOf(
   const st: 'turn' | 'river' = street;
   const bucket = omahaBetReadBucketOf(potFrac);
   const useLine: OmahaBetReadLine = isRaise ? 'r' : line;
+  const recLine: OmahaRecordLine | 'raise' =
+    useLine === 'r' ? 'raise' : useLine === 'x' ? 'checked' : useLine === 'b' ? 'barrel' : 'any';
+  if (recordCensusOn() && recLine !== 'raise')
+    noteRecordRead(cellKeyOf(v, st, recLine, bucket, 'shown'));
   const cellOf = (r: Row | undefined): Cell =>
-    !r
-      ? cell0()
-      : useLine === 'r'
-        ? r.cellR[st]
-        : useLine === 'x'
-          ? r.cellsX[st][bucket]
-          : useLine === 'b'
-            ? r.cells2[st][bucket]
-            : r.cells[st][bucket];
-  const seenOf = (r: Row | undefined): number =>
-    !r
-      ? 0
-      : useLine === 'r'
-        ? r.seenR[st]
-        : useLine === 'x'
-          ? r.seenX[st]
-          : useLine === 'b'
-            ? r.seen2[st]
-            : r.seen[st];
+    !r ? cell0() : recLine === 'raise' ? raiseCellOf(r, st) : familyOf(r, recLine)[st][bucket];
+  const seenOf = (r: Row | undefined): number => (!r ? 0 : seenAt(r, recLine)[st]);
   const mineM = rowGet(modeKey(userId, v, sp));
   const mineP = rowGet(rowKey(userId, v));
   const popM = rowGet(`*|${v}|${sp}`);
@@ -1172,9 +1204,59 @@ export function omahaBetReadIsLaterBarrel(
 }
 
 /**
+ * THE KEY OF HIS OWN RECORD (HorseRecordKey): the learner cell of this game, street, line and size (the learner's size
+ * band), pot-blind and field-pooled as the learner keeps it, his hidden bets counted or not. Null outside PLO4 / PLO5,
+ * off the flop / turn / river, or for a size that is not a number. Every reader of his record builds its key here.
+ */
+export function omahaOwnRecordKeyOf(p: {
+  game: string;
+  street: string;
+  size: PotFraction;
+  line: OmahaRecordLine;
+  /** omahaPeoplePriorCountsHiddenBets: his hidden bets count as shown not-value bets (in the record's unit) */
+  countsHidden: boolean;
+}): RecordKey | null {
+  const v = String(p.game ?? '').toLowerCase();
+  if (!OMAHA_BET_READ_VARIANTS.has(v) || !Number.isFinite(p.size)) return null;
+  if (p.street !== 'flop' && p.street !== 'turn' && p.street !== 'river') return null;
+  return cellKeyOf(
+    v,
+    p.street,
+    p.line,
+    omahaBetReadBucketOf(p.size),
+    p.countsHidden ? 'shownAndHidden' : 'shown'
+  );
+}
+
+/**
+ * HIS OWN RECORD by its key (omahaOwnRecordKeyOf): his shown bets of the cell and how many were value (his hidden bets
+ * added to the shown when the key counts them), carrying the key. Null with no key, no user or no row. Pure read.
+ */
+export function omahaOwnRecordOf(
+  userId: string | null | undefined,
+  key: RecordKey | null
+): KeyedRecord<{ shown: number; value: number; window?: OpponentRecordWindow }> | null {
+  if (!userId || !key || key.store !== 'omahaBetRead') return null;
+  const line = key.line;
+  if (line !== 'any' && line !== 'barrel' && line !== 'checked') return null;
+  noteRecordRead(key);
+  const me = rowGet(rowKey(userId, key.game));
+  if (!me) return null;
+  const c = familyOf(me, line)[key.street][key.band as OmahaBetReadBucket];
+  return keyedRecord(
+    {
+      shown: c.shown + (key.counts === 'shownAndHidden' ? c.hidden : 0),
+      value: c.value,
+      ...windowStatement(),
+    },
+    key
+  );
+}
+
+/**
  * omahaFacingBetRangeIsMeasuredByLine (PLO-OWNER lead-6 2026-11-24): his OWN shown record of the first bet of this
- * street and size (no population, no comparison with anyone): the shown bets and how many were value. `laterBarrel`
- * reads the cells of a bet made after his own wager of the street before. Null with no row. Pure read.
+ * street and size. A test seam kept for the laws: engine source reads through omahaOwnRecordKeyOf + omahaOwnRecordOf
+ * (aRecordReadOrWriteUsesTheSharedKey). `laterBarrel` reads the barrel cells.
  */
 export function omahaBetReadOwnCellOf(
   userId: string | null | undefined,
@@ -1182,37 +1264,41 @@ export function omahaBetReadOwnCellOf(
   street: string,
   potFrac: number,
   laterBarrel: boolean,
-  /** omahaPeoplePriorCountsHiddenBets: his hidden bets count as shown not-value bets (in the record's unit) */
   countHidden = false
 ): { shown: number; value: number; window?: OpponentRecordWindow } | null {
-  const v = String(variant ?? '').toLowerCase();
-  if (!userId || !OMAHA_BET_READ_VARIANTS.has(v) || !Number.isFinite(potFrac)) return null;
-  if (street !== 'flop' && street !== 'turn' && street !== 'river') return null;
-  const me = rowGet(rowKey(userId, v));
-  if (!me) return null;
-  const c = (laterBarrel ? me.cells2 : me.cells)[street][omahaBetReadBucketOf(potFrac)];
-  return { shown: c.shown + (countHidden ? c.hidden : 0), value: c.value, ...windowStatement() };
+  if (!userId) return null;
+  return omahaOwnRecordOf(
+    userId,
+    omahaOwnRecordKeyOf({
+      game: variant,
+      street,
+      size: potFrac as PotFraction,
+      line: laterBarrel ? 'barrel' : 'any',
+      countsHidden: countHidden,
+    })
+  );
 }
 
 /**
- * omahaTurnCheckedFlopRecordIsLineCell (PLO-OWNER lead-11 lane TURN 2026-11-29): his OWN first bets of this street
- * and size made after a street that checked through (the cell omahaBetReadModeOf reads for the line 'x'), in the same
- * unit as omahaBetReadOwnCellOf. It is the record of the line the people checked-flop cell measures, so the two are
- * compared in one unit. Null with no row. Pure read.
+ * omahaTurnCheckedFlopRecordIsLineCell (PLO-OWNER lead-11 lane TURN 2026-11-29): his OWN first bets made after a street
+ * that checked through, in the same unit as omahaBetReadOwnCellOf. A test seam kept for the laws (as above).
  */
 export function omahaBetReadOwnCheckedCellOf(
   userId: string | null | undefined,
   variant: string,
   street: string,
   potFrac: number,
-  /** omahaPeoplePriorCountsHiddenBets: his hidden bets count as shown not-value bets (in the record's unit) */
   countHidden = false
 ): { shown: number; value: number; window?: OpponentRecordWindow } | null {
-  const v = String(variant ?? '').toLowerCase();
-  if (!userId || !OMAHA_BET_READ_VARIANTS.has(v) || !Number.isFinite(potFrac)) return null;
-  if (street !== 'flop' && street !== 'turn' && street !== 'river') return null;
-  const me = rowGet(rowKey(userId, v));
-  if (!me) return null;
-  const c = me.cellsX[street][omahaBetReadBucketOf(potFrac)];
-  return { shown: c.shown + (countHidden ? c.hidden : 0), value: c.value, ...windowStatement() };
+  if (!userId) return null;
+  return omahaOwnRecordOf(
+    userId,
+    omahaOwnRecordKeyOf({
+      game: variant,
+      street,
+      size: potFrac as PotFraction,
+      line: 'checked',
+      countsHidden: countHidden,
+    })
+  );
 }

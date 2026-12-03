@@ -27,6 +27,7 @@
  * share of people's called heads-up turn bets on a paired turn after which the bettor made no river wager (re-raised
  * pots, shrunk toward every pot type by the same pseudo-bets). People-only bettors, shown cards only; no identity input.
  */
+import { recordKeyOf, type KeyedReference } from './HorseRecordKey.js';
 import {
   OMAHA_TURN_POT_PAIRED_RIVER_DATA,
   OMAHA_TURN_POT_PRIOR_DATA,
@@ -109,6 +110,25 @@ export function omahaTurnPotRecordReference(potFrac: number, barrel: boolean): n
   if (!c || !(c.n > 0) || c.nonTop20 === null || !(c.nonTop20 > 0) || !(c.nonTop20 < 1))
     return null;
   return c.nonTop20;
+}
+
+/** omahaTurnPotRecordReference with the key it was measured in (HorseRecordKey): the learner's cell and band. */
+export function omahaTurnPotRecordReferenceKeyed(potFrac: number, barrel: boolean): KeyedReference {
+  return {
+    value: omahaTurnPotRecordReference(potFrac, barrel),
+    key: recordKeyOf({
+      store: 'people',
+      game: 'any',
+      street: 'turn',
+      line: barrel ? 'barrel' : 'any',
+      bands: 'learner',
+      band: omahaBetReadBucketOf(potFrac),
+      pot: 'any',
+      field: 'any',
+      counts: 'shown',
+      value: 'beats80',
+    }),
+  };
 }
 
 /** The measured check-down share after a called heads-up turn bet on a paired turn in a re-raised pot, shrunk toward

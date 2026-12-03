@@ -31,6 +31,7 @@
  * record may justify folding more; the bound is never applied to a record. Identity never enters: the same
  * arithmetic for every opponent.
  */
+import { noteRecordComparison, recordCensusOn, recordKeyOf } from './HorseRecordKey.js';
 import tables from './HorseOmahaFacingBetRangeTables.json' with { type: 'json' };
 
 export type OmahaMeasuredStreet = 'flop' | 'turn' | 'river';
@@ -226,6 +227,26 @@ export function omahaMeasuredBettorRange(
   const rec = input.record;
   if (rec && line !== 'raise' && rec.shown >= OMAHA_MEASURED_RECORD_MIN_SHOWN - 1e-9) {
     const sPop = omahaMeasuredPopulationShownWeak(variant, street, potFrac);
+    // his record against the measured population's shown weak share: the comparison's keys, for the record-key census
+    if (sPop !== null && recordCensusOn())
+      noteRecordComparison(
+        'measuredRange',
+        rec,
+        recordKeyOf({
+          store: 'people',
+          game: ((g: string) => (g === 'plo4' || g === 'plo5' ? g : 'any'))(
+            String(variant).toLowerCase()
+          ),
+          street,
+          line: 'any',
+          bands: 'measured',
+          band: omahaMeasuredBucketOf(potFrac),
+          pot: 'any',
+          field: 'any',
+          counts: 'shown',
+          value: 'beats80',
+        })
+      );
     if (sPop !== null) {
       const weakShown = Math.max(0, rec.shown - Math.min(rec.shown, Math.max(0, rec.value)));
       const sHim =

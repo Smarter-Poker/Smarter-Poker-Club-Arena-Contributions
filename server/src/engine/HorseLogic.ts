@@ -1,4 +1,5 @@
 import { omahaRiverPotKeyOf } from './HorseOmahaRiverPotPrior.js';
+import { potFraction } from './HorseRecordKey.js';
 import { omahaTurnPotKeyOf, omahaTurnPotPairedRealization } from './HorseOmahaTurnPotPrior.js';
 import { omahaRiverFrequencySpotOf } from './HorseOmahaRiverFrequencyPrior.js';
 import { omahaRiverLineSpotOf } from './HorseOmahaRiverLineFrequencyPrior.js';
@@ -326,8 +327,8 @@ import {
   omahaBetReadModeOf,
   omahaBetReadSpeedOf,
   omahaBetReadOf,
-  omahaBetReadOwnCellOf,
-  omahaBetReadOwnCheckedCellOf,
+  omahaOwnRecordKeyOf,
+  omahaOwnRecordOf,
   OMAHA_BET_READ_TURN_REALIZATION,
   type OmahaBetRead,
 } from './HorseOmahaBetRead.js';
@@ -13893,13 +13894,15 @@ function omahaBareOverpairPeopleEquity(
       player.knownDeadCards ?? [],
       omahaFacingBetDeduction(player, gs, opts),
       opts.mind !== false && bettorP
-        ? omahaBetReadOwnCellOf(
+        ? omahaOwnRecordOf(
             bettorP.user_id,
-            String(gs.gameVariant ?? '').toLowerCase(),
-            'flop',
-            spotP.potFrac,
-            false,
-            omahaPeoplePriorRecordCountsHidden(hiddenKeyP)
+            omahaOwnRecordKeyOf({
+              game: String(gs.gameVariant ?? '').toLowerCase(),
+              street: 'flop',
+              size: potFraction(spotP.potFrac),
+              line: 'any',
+              countsHidden: omahaPeoplePriorRecordCountsHidden(hiddenKeyP),
+            })
           )
         : null,
       hiddenKeyP
@@ -16048,12 +16051,15 @@ function omahaFacingBetEvCount(
           // his record in the learner's own key: his barrels when he made the first bet of the flop
           record:
             mind && bettor
-              ? omahaBetReadOwnCellOf(
+              ? omahaOwnRecordOf(
                   bettor.user_id,
-                  variant,
-                  'turn',
-                  spot.potFrac,
-                  turnPotKey.barrel
+                  omahaOwnRecordKeyOf({
+                    game: variant,
+                    street: 'turn',
+                    size: potFraction(spot.potFrac),
+                    line: turnPotKey.barrel ? 'barrel' : 'any',
+                    countsHidden: false,
+                  })
                 )
               : null,
           turnPot: turnPotKey,
@@ -16124,21 +16130,33 @@ function omahaFacingBetEvCount(
           record:
             mind && bettor && spot.isRaise !== true
               ? checkedLine
-                ? omahaBetReadOwnCheckedCellOf(
+                ? omahaOwnRecordOf(
                     bettor.user_id,
-                    variant,
-                    spot.street,
-                    spot.potFrac,
-                    omahaPeoplePriorRecordCountsHidden(hiddenKey)
+                    omahaOwnRecordKeyOf({
+                      game: variant,
+                      street: spot.street,
+                      size: potFraction(spot.potFrac),
+                      line: 'checked',
+                      countsHidden: omahaPeoplePriorRecordCountsHidden(hiddenKey),
+                    })
                   )
-                : omahaBetReadOwnCellOf(
+                : omahaOwnRecordOf(
                     bettor.user_id,
-                    variant,
-                    spot.street,
-                    spot.potFrac,
-                    omahaMeasuredLineOf(gs.actionHistory, spot.street, spot.bettorSeat, false) ===
-                      'agg',
-                    omahaPeoplePriorRecordCountsHidden(hiddenKey)
+                    omahaOwnRecordKeyOf({
+                      game: variant,
+                      street: spot.street,
+                      size: potFraction(spot.potFrac),
+                      line:
+                        omahaMeasuredLineOf(
+                          gs.actionHistory,
+                          spot.street,
+                          spot.bettorSeat,
+                          false
+                        ) === 'agg'
+                          ? 'barrel'
+                          : 'any',
+                      countsHidden: omahaPeoplePriorRecordCountsHidden(hiddenKey),
+                    })
                   )
               : null,
         };
@@ -16238,12 +16256,19 @@ function omahaFacingBetEvCount(
           twoStreet: !spot.final && spot.bettorCanBarrelRiver !== false,
           record:
             mind && bettor
-              ? omahaBetReadOwnCellOf(
+              ? omahaOwnRecordOf(
                   bettor.user_id,
-                  variant,
-                  'turn',
-                  spot.potFrac,
-                  omahaMeasuredLineOf(gs.actionHistory, 'turn', spot.bettorSeat, false) === 'agg'
+                  omahaOwnRecordKeyOf({
+                    game: variant,
+                    street: 'turn',
+                    size: potFraction(spot.potFrac),
+                    line:
+                      omahaMeasuredLineOf(gs.actionHistory, 'turn', spot.bettorSeat, false) ===
+                      'agg'
+                        ? 'barrel'
+                        : 'any',
+                    countsHidden: false,
+                  })
                 )
               : null,
           line,
@@ -16295,12 +16320,19 @@ function omahaFacingBetEvCount(
             twoStreet: false,
             record:
               mind && bettor
-                ? omahaBetReadOwnCellOf(
+                ? omahaOwnRecordOf(
                     bettor.user_id,
-                    variant,
-                    'river',
-                    spot.potFrac,
-                    omahaMeasuredLineOf(gs.actionHistory, 'river', spot.bettorSeat, false) === 'agg'
+                    omahaOwnRecordKeyOf({
+                      game: variant,
+                      street: 'river',
+                      size: potFraction(spot.potFrac),
+                      line:
+                        omahaMeasuredLineOf(gs.actionHistory, 'river', spot.bettorSeat, false) ===
+                        'agg'
+                          ? 'barrel'
+                          : 'any',
+                      countsHidden: false,
+                    })
                   )
                 : null,
           });
@@ -16575,12 +16607,15 @@ function omahaFacingBetEvCount(
             line,
             record:
               mind && bettor && !spot.isRaise
-                ? omahaBetReadOwnCellOf(
+                ? omahaOwnRecordOf(
                     bettor.user_id,
-                    variant,
-                    spot.street,
-                    spot.potFrac,
-                    line === 'agg'
+                    omahaOwnRecordKeyOf({
+                      game: variant,
+                      street: spot.street,
+                      size: potFraction(spot.potFrac),
+                      line: line === 'agg' ? 'barrel' : 'any',
+                      countsHidden: false,
+                    })
                   )
                 : null,
             readFactor: spot.priorBluff > 0 ? verdict.bluffShare / spot.priorBluff : 1,
@@ -22211,12 +22246,15 @@ export class HorseLogic {
               const his = bettor && Number.isFinite(bettor.bet) ? bettor.bet : 0;
               const mine = Number.isFinite(player.bet) ? player.bet : 0;
               return bettor && mine <= 0
-                ? omahaBetReadOwnCellOf(
+                ? omahaOwnRecordOf(
                     bettor.user_id,
-                    String(gs.gameVariant ?? ''),
-                    'flop',
-                    his / Math.max(pot - his, 1e-9),
-                    false
+                    omahaOwnRecordKeyOf({
+                      game: String(gs.gameVariant ?? ''),
+                      street: 'flop',
+                      size: potFraction(his / Math.max(pot - his, 1e-9)),
+                      line: 'any',
+                      countsHidden: false,
+                    })
                   )
                 : null;
             })()
@@ -33538,13 +33576,15 @@ export class HorseLogic {
             player.knownDeadCards ?? [],
             omahaFacingBetDeduction(player, gs, opts),
             useMind && bettorP
-              ? omahaBetReadOwnCellOf(
+              ? omahaOwnRecordOf(
                   bettorP.user_id,
-                  String(gs.gameVariant ?? '').toLowerCase(),
-                  'flop',
-                  spotP.potFrac,
-                  false,
-                  omahaPeoplePriorRecordCountsHidden(hiddenKeyP)
+                  omahaOwnRecordKeyOf({
+                    game: String(gs.gameVariant ?? '').toLowerCase(),
+                    street: 'flop',
+                    size: potFraction(spotP.potFrac),
+                    line: 'any',
+                    countsHidden: omahaPeoplePriorRecordCountsHidden(hiddenKeyP),
+                  })
                 )
               : null,
             hiddenKeyP

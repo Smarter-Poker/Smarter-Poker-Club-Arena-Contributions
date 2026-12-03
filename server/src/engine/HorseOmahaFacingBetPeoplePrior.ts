@@ -35,8 +35,18 @@
  */
 import { omahaRiverPotCell, type OmahaRiverPotKey } from './HorseOmahaRiverPotPrior.js';
 import {
+  noteRecordComparison,
+  potFraction,
+  priceBandOf,
+  recordKeyOf,
+  type KeyedReference,
+  type RecordComparisonSite,
+  type RecordKey,
+  type RecordStreet,
+} from './HorseRecordKey.js';
+import {
   omahaTurnPotCell,
-  omahaTurnPotRecordReference,
+  omahaTurnPotRecordReferenceKeyed,
   type OmahaTurnPotKey,
 } from './HorseOmahaTurnPotPrior.js';
 import { OMAHA_FACING_BET_PEOPLE_PRIOR_DATA } from './HorseOmahaFacingBetPeoplePrior.data.js';
@@ -199,12 +209,73 @@ export function omahaPeoplePriorBlend(cell: Cell, balanced: number): number {
       );
 }
 
-/** Step 1: his not-value rate in the record's own unit over people's rate in that unit (1 with no record). */
+/**
+ * THE KEY OF A PEOPLE CELL of the facing-bet price (HorseRecordKey): street, the price's size band, heads-up or
+ * multiway; the hidden-corrected split cell of omahaPeoplePriorCountsHiddenBets (its game, the flop pot type or the
+ * turn line, hidden bets counted outside re-raised pots) when the key reads one; otherwise every game, line and pot type
+ * pooled, shown only. Not-value = the holding does not beat 80% of holdings (the learner's unit).
+ */
+export function omahaPeopleCellKeyOf(
+  street: RecordStreet,
+  potFrac: number,
+  isRaise: boolean,
+  multiway: boolean,
+  hidden?: OmahaPeoplePriorHiddenKey | null
+): RecordKey {
+  const h = hidden && (street === 'flop' || street === 'turn') ? hidden : null;
+  return recordKeyOf({
+    store: 'people',
+    game: h ? h.game : 'any',
+    street,
+    line:
+      h && street === 'turn'
+        ? h.split === 'x'
+          ? 'checked'
+          : h.split === 'b'
+            ? 'agg'
+            : 'other'
+        : 'any',
+    bands: 'price',
+    band: priceBandOf(potFraction(potFrac), isRaise),
+    pot: h
+      ? street === 'flop'
+        ? (h.split as 'limped' | 'single' | 'reraised')
+        : 'notReraised'
+      : 'any',
+    field: multiway ? 'mw' : 'hu',
+    counts: h && h.split !== 'reraised' ? 'shownAndHidden' : 'shown',
+    value: 'beats80',
+  });
+}
+
+/** People's not-value share in the record's unit for this cell, with the key it was measured in. */
+export function omahaPeopleNonTop20Reference(
+  street: 'turn' | 'river',
+  potFrac: number,
+  isRaise: boolean,
+  multiway: boolean,
+  hidden?: OmahaPeoplePriorHiddenKey | null
+): KeyedReference {
+  return {
+    value: omahaPeopleNonTop20(street, potFrac, isRaise, multiway, hidden),
+    key: omahaPeopleCellKeyOf(street, potFrac, isRaise, multiway, hidden),
+  };
+}
+
+/**
+ * Step 1, THE ONE RATIO of a bettor's record against people (every price reads his record through it; law
+ * aRecordReadOrWriteUsesTheSharedKey): his not-value rate in the record's own unit over people's rate in the
+ * reference's unit (1 with no record). The record carries the key it was read with and the reference the key it was
+ * measured with; a law's census sees both (HorseRecordKey.noteRecordComparison; production: one null check).
+ */
 export function omahaPeoplePriorRecordRatio(
   rec: { shown: number; value: number } | null,
-  pNT: number | null,
-  priorMean?: number
+  ref: KeyedReference,
+  priorMean?: number,
+  site: RecordComparisonSite = 'peoplePrior'
 ): { ratio: number; shown: number } {
+  const pNT = ref.value;
+  if (rec && pNT !== null) noteRecordComparison(site, rec, ref.key);
   const shown = rec && pNT !== null && Number.isFinite(rec.shown) && rec.shown > 0 ? rec.shown : 0;
   // omahaRiverBetPriorReadsHisFrequency: the prior mean of his record is his frequency's share, not people's
   const m = priorMean !== undefined && pNT !== null ? priorMean : pNT;
@@ -272,16 +343,17 @@ export function omahaPeoplePriorShare(input: OmahaPeoplePriorInput): OmahaPeople
   // (ratio -> pooled / re-raised = .417 / .551 on a big bet as his record grows; l10-rmem/BUILD.md).
   // omahaTurnBetPriorIsPotTypeSplit: his record (pot-blind, shown only, the learner's own cell and size bucket) is read
   // against people's share in that same unit, never against the price's line-blind heads-up cell
-  const pNT =
-    input.turnPot && input.street === 'turn' && !input.isRaise
-      ? omahaTurnPotRecordReference(input.potFrac, input.turnPot.barrel)
-      : omahaPeopleNonTop20(
-          input.street,
-          input.potFrac,
-          input.isRaise,
-          input.multiway,
-          input.hidden
-        );
+  const turnPotRef = !!input.turnPot && input.street === 'turn' && !input.isRaise;
+  const ref: KeyedReference = turnPotRef
+    ? omahaTurnPotRecordReferenceKeyed(input.potFrac, input.turnPot!.barrel)
+    : omahaPeopleNonTop20Reference(
+        input.street,
+        input.potFrac,
+        input.isRaise,
+        input.multiway,
+        input.hidden
+      );
+  const pNT = ref.value;
   const freq =
     input.frequency && input.street === 'river' && !input.isRaise
       ? omahaRiverFrequencyPrior(input.frequency, pNT)
@@ -291,7 +363,12 @@ export function omahaPeoplePriorShare(input: OmahaPeoplePriorInput): OmahaPeople
       ? omahaRiverLinePrior(input.lineFrequency, pNT)
       : null;
   const priorMean = freq ? freq.nonValue : line ? line.nonValue : undefined;
-  const { ratio, shown } = omahaPeoplePriorRecordRatio(rec, pNT, priorMean);
+  const { ratio, shown } = omahaPeoplePriorRecordRatio(
+    rec,
+    ref,
+    priorMean,
+    turnPotRef ? 'peoplePriorTurnPot' : 'peoplePrior'
+  );
   const share = clamp(prior * ratio);
   let regions: { core: number; middle: number; bottom: number } | null = null;
   if (base) {
@@ -408,7 +485,12 @@ export function omahaFlopPeoplePriorShare(
   const prior = omahaPeoplePriorBlend({ n: cell.n, share: cell.share }, balanced);
   const { ratio, shown } = omahaPeoplePriorRecordRatio(
     input.isRaise ? null : input.record,
-    cell.nonTop20
+    {
+      value: cell.nonTop20,
+      key: omahaPeopleCellKeyOf('flop', input.potFrac, input.isRaise, input.multiway, input.hidden),
+    },
+    undefined,
+    'flopPeoplePrior'
   );
   return {
     share: clamp(prior * ratio),

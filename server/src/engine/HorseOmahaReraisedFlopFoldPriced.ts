@@ -33,6 +33,7 @@
  *
  * Identity never enters: the same arithmetic for every bettor; the population data is people-only; no unshown card.
  */
+import { potFraction } from './HorseRecordKey.js';
 import type { HorseDecision, SeatPlayer } from '../types.js';
 import type { HorseGameStateV2 } from './HorseLogic.js';
 import { noteDecisionRuleReceipt, noteFire } from './BrainTelemetry.js';
@@ -48,13 +49,14 @@ import {
   omahaFlopBalancedShare,
   omahaPeopleFlopCell,
   omahaPeoplePriorBlend,
+  omahaPeopleCellKeyOf,
   omahaPeoplePriorRecordRatio,
 } from './HorseOmahaFacingBetPeoplePrior.js';
 import {
   omahaFlopFacingBetEvAnswer,
   type OmahaFlopFacingBetEvRuleContext,
 } from './HorseOmahaFlopFacingBetEvRule.js';
-import { omahaBetReadOwnCellOf } from './HorseOmahaBetRead.js';
+import { omahaOwnRecordKeyOf, omahaOwnRecordOf } from './HorseOmahaBetRead.js';
 import { omahaFlopBetWasMadeHeadsUp } from './HorseOmahaFlopFacingBetPeopleEquity.js';
 import {
   omahaPeoplePriorFlopPotOf,
@@ -216,7 +218,12 @@ export function omahaReraisedFlopPeopleShare(input: {
   const unit = omahaPeopleFlopCell(input.potFrac, input.isRaise, input.multiway, null);
   const { ratio, shown } = omahaPeoplePriorRecordRatio(
     input.isRaise ? null : input.record,
-    unit.nonTop20
+    {
+      value: unit.nonTop20,
+      key: omahaPeopleCellKeyOf('flop', input.potFrac, input.isRaise, input.multiway, null),
+    },
+    undefined,
+    'reraisedFlopFold'
   );
   const share = Math.max(OMAHA_PEOPLE_PRIOR_MIN, Math.min(OMAHA_PEOPLE_PRIOR_MAX, prior * ratio));
   if (!Number.isFinite(share)) return null;
@@ -265,7 +272,16 @@ export function omahaReraisedFlopFoldRule(
         const bettor = (gs.players ?? []).find((p) => p.seat === spot.bettorSeat);
         const record =
           ctx.mind && bettor && !spot.isRaise
-            ? omahaBetReadOwnCellOf(bettor.user_id, game, 'flop', spot.potFrac, false, false)
+            ? omahaOwnRecordOf(
+                bettor.user_id,
+                omahaOwnRecordKeyOf({
+                  game: game,
+                  street: 'flop',
+                  size: potFraction(spot.potFrac),
+                  line: 'any',
+                  countsHidden: false,
+                })
+              )
             : null;
         const priced = omahaReraisedFlopPeopleShare({
           game,

@@ -141,6 +141,8 @@ export const HORSE_REFERENCE_DECISION_SOURCE_REASONS: Readonly<Record<string, st
       "the default-off re-raised pot turn cell (PLO-OWNER lead-12 worker RR-TURN 2026-12-01, omahaTurnBetPriorIsPotTypeSplit): inside omahaFacingBetEv in PLO4/PLO5 cash, a turn bet in a re-raised pot priced on people's shown re-raised-pot turn bets of the bettor's flop line and size, his record read in its own unit, and on a paired turn the measured river check-down share as the non-boat realization; fold to call only; public actions only",
     'src/engine/HorseOmahaTurnPotPrior.data.ts':
       'the generated re-raised pot turn cells read by HorseOmahaTurnPotPrior.ts (people-only export, same fit as HorseOmahaFacingBetPeoplePrior.data.ts)',
+    'src/engine/HorseRecordKey.ts':
+      "the shared opponent record key (PLO-OWNER lead-13 worker KEYTYPE 2026-12-03): branded size units, the one key constructor for a bettor's own record cell and the people reference it is compared with, and the census the record key laws install (production: a null check); it decides nothing by itself",
     'src/engine/HorseOmahaRiverFrequencyPrior.ts':
       "the default-off river frequency prior (lead-9 lane RFQ 2026-11-27, omahaRiverBetPriorReadsHisFrequency): inside omahaFacingBetEv in PLO4/PLO5 cash, heads-up, a river bet in a single-raised or limped pot: the bettor's own public river first-bet frequency, shrunk to people's measured rate, sets the prior mean of his shown-bet record; fold to call only; public actions only",
     'src/engine/HorseOmahaRiverLineFrequencyPrior.ts':

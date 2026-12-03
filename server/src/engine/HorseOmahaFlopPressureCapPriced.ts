@@ -40,8 +40,9 @@ import {
   type OmahaFlopFacingBetEvSpot,
 } from './HorseOmahaFlopFacingBetEv.js';
 import {
-  OMAHA_PEOPLE_PRIOR_RECORD_BETS,
   omahaFlopPeoplePriorShare,
+  omahaPeopleCellKeyOf,
+  omahaPeoplePriorRecordRatio,
   omahaPeopleFlopCell,
   type OmahaPeoplePriorShare,
 } from './HorseOmahaFacingBetPeoplePrior.js';
@@ -122,9 +123,12 @@ export function omahaFlopPressureCapRegion(
   if (!(shown > 0)) return valueShare;
   const pNT = omahaPeopleFlopCell(potFrac, false, false, hidden).nonTop20;
   if (pNT === null) return valueShare;
-  const value = Math.max(0, Math.min(shown, Number.isFinite(record.value) ? record.value : 0));
-  const k = OMAHA_PEOPLE_PRIOR_RECORD_BETS;
-  const r = (k * pNT + (shown - value)) / (k + shown) / pNT;
+  const { ratio: r } = omahaPeoplePriorRecordRatio(
+    record,
+    { value: pNT, key: omahaPeopleCellKeyOf('flop', potFrac, false, false, hidden) },
+    undefined,
+    'flopPressureCapRegion'
+  );
   if (!Number.isFinite(r) || r >= 1) return valueShare;
   return floor + (valueShare - floor) * Math.max(0, r);
 }

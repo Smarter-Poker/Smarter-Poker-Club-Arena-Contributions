@@ -31,6 +31,7 @@
  * omahaFacingBetIndifferenceCalls on, when EV >= the sample's own standard error. Only a fold or a call changes;
  * a raise is never made or removed here.
  */
+import { potFraction } from './HorseRecordKey.js';
 import type { Card, HorseDecision, SeatPlayer } from '../types.js';
 import type { HorseGameStateV2 } from './HorseLogic.js';
 import { noteFire } from './BrainTelemetry.js';
@@ -52,7 +53,7 @@ import {
   omahaFastTriplesPre,
 } from './HorseOmahaFastScore.js';
 import { omahaStrategyConstant } from './HorseOmahaStrategyGame.js';
-import { omahaBetReadOwnCellOf } from './HorseOmahaBetRead.js';
+import { omahaOwnRecordKeyOf, omahaOwnRecordOf } from './HorseOmahaBetRead.js';
 import {
   OMAHA_MEASURED_BIN_EDGES,
   OMAHA_MEASURED_BINS,
@@ -944,7 +945,16 @@ export function omahaFlopCallTreeRule(
       try {
         record = spot.isRaise
           ? null
-          : omahaBetReadOwnCellOf(bettor.user_id, variant, 'flop', spot.potFrac, false);
+          : omahaOwnRecordOf(
+              bettor.user_id,
+              omahaOwnRecordKeyOf({
+                game: variant,
+                street: 'flop',
+                size: potFraction(spot.potFrac),
+                line: 'any',
+                countsHidden: false,
+              })
+            );
       } catch {
         record = null;
       }
