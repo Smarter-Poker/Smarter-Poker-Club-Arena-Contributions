@@ -31,6 +31,16 @@ and given to all players who verify there phone number." The KingFish law (Dan,
 4. **Once Per Person.** One award per player for life, one per verified phone
    number and device, and one payment id per player for both laws, so nobody is
    paid by both.
+5. **New Players Only.** The 25 chips are for new players only (Dan, 2026-12-03
+   14:02 America/Chicago: "INSURE THAT NO OLD PLAYERS GET THIS 25 CREDITED TO
+   THEM, ONLY NEW PLAYERS"). An account created before the law it claims under
+   never qualifies, and its age is read from the sign-in record as well as the
+   profile, so a profile cannot date itself into the window. A new account on a
+   phone number, or on a device, that already has an older account is an
+   existing player and is refused (`existing_player`). The promotional signup
+   door of 2026-11-23 (`fn_sp_grant_promo_signup_chips`) refuses the same
+   players and any account older than that promotion. Migration
+   `20261203201340_signup_bonus_is_for_new_players_only.sql`.
 
 The door is `public.fn_ca_signup_bonus` (`fn_ca_kingfish_signup_bonus` is a
 wrapper of it). It is asked when a phone is verified, when an invite join

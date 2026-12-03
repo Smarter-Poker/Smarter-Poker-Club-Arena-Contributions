@@ -1,0 +1,4 @@
+{
+  "_owner": "20261203201340 signup bonus is for new players only (Dan 2026-12-03 14:02), plus the 20261123231830 promotional signup door it redefines, which is live in production (prosrc md5 de98d9ab1ba383ef6ec64a1ce0b59180 read 2026-12-03 20:10 UTC) and which the base snapshot predates.",
+  "functions": ["fn_ca_signup_bonus_existing_player", "fn_sp_grant_promo_signup_chips"]
+}

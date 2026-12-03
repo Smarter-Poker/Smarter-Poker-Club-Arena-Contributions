@@ -81,6 +81,10 @@ export const KINGFISH_SIGNUP_BONUS_RULES: readonly { title: string; line: string
     title: 'Once Per Person',
     line: 'Paid Once Per Person, Phone Number And Device.',
   },
+  {
+    title: 'New Players Only',
+    line: 'For New Players Only. An Account Created Before The Promotion, Or A New Account On A Phone Number Or Device That Already Has An Older Account, Does Not Qualify.',
+  },
 ];
 
 /** Why a signup has not been paid yet, as the owner board reads it. */
@@ -92,6 +96,7 @@ export const KINGFISH_SIGNUP_BONUS_STATE: Record<string, string> = {
   waiting_for_club_join: 'Waiting For Club Join',
   not_a_member_yet: 'Not In A Union Club Yet',
   ineligible_account: 'Ineligible Account',
+  existing_player: 'Existing Player, New Players Only',
   refused: 'Refused',
   waiting: 'Waiting',
 };
