@@ -32,7 +32,7 @@ const WEEKDAY_HI = [
 ];
 
 describe('weekends run a third more cash tables', () => {
-  it('keeps the weekday schedule exactly as the owner set it on 2026-11-16', () => {
+  it('the 20261129223443 file carries the 2026-11-16 weekday schedule it was written for (superseded 2026-12-03 by 20261203194215, cash tables follow human play)', () => {
     expect(array('lo')).toEqual(WEEKDAY_LO);
     expect(array('hi')).toEqual(WEEKDAY_HI);
   });

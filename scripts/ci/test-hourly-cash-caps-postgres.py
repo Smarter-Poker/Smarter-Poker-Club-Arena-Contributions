@@ -398,3 +398,5 @@ subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-floor-lifecyc
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-floor-round2-postinstall-hardening-postgres.py')],check=True)
 # Also verify 20261129220330: a table never breaks within 30-60 minutes of its last human (Dan 2026-11-29).
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-table-keeps-its-last-human-postgres.py')],check=True)
+# 20261203194215: cash tables follow human play (Dan 2026-12-03). Its own disposable PostgreSQL.
+subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-tables-follow-human-play-postgres.py')],check=True)
