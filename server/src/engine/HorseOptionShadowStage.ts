@@ -55,10 +55,18 @@
  * aListedOptionInShadowStageNeverChangesTheActedDecision.test.ts, PLO4 cash, NLH cash, Lightning and tournament). It
  * adds no row, no state and no setting: a listed option is staged by the same `shadow` row as any option. With no
  * listed option in shadow nothing here runs past a name lookup. It reads no hole card value, no opponent identity
- * and no person/Horse fact for any decision.
+ * and no person/Horse fact for any decision. (RARE-SPOT ADMISSION, 2026-12-01: an entry's `eligible` check reads the
+ * deciding Horse's OWN hole cards and the public state after the answer, to order a measurement; never another
+ * seat's cards, and nothing decides on it.)
  */
 import { omahaOptionGameOf, type OmahaOptionGame } from './HorseOmahaOptionGameScope.js';
 import { v81StreetWager, type V81Action } from './HorseOmahaBigBetCalls.js';
+import {
+  omahaAcesCommittedReraiseRule,
+  omahaAcesFoldCommittedReraiseRule,
+} from './HorseOmahaAcesCommittedReraise.js';
+import type { SeatPlayer } from '../types.js';
+import type { HorseGameStateV2 } from './HorseLogic.js';
 
 /** A hold'em game of the stage: no-limit hold'em cash table, cash Lightning, or a tournament. */
 export type OptionShadowStageHoldemGame = 'nlh_cash' | 'nlh_lightning' | 'nlh_tournament';
@@ -79,7 +87,22 @@ export interface OptionShadowStageEntry {
   readonly streets?: readonly string[];
   /** Options passed true with it when it is flipped to true. */
   readonly companions?: readonly string[];
+  /**
+   * RARE-SPOT ADMISSION (2026-12-01, PLO-OWNER lead-12 lane INFRA): "could this option act at this node?" A cheap,
+   * pure check on the answered decision (the deciding Horse's own seat, the public table state and the acted
+   * answer), run only after the answer is sent. A pick it holds for is admitted ahead of the Horse-only cap and the
+   * shared per-minute budget and survives a backlog (optionShadowStageEligibleOf). Absent: no such admission.
+   */
+  readonly eligible?: OptionShadowStageEligible;
 }
+/** The acted answer an eligibility check reads (the decision as answered, its receipts included). */
+export type OptionShadowStageActed = { readonly action: string; readonly amount?: number | null };
+/** True when the option could act at this node on this answer. Never throws to the stage (a throw reads false). */
+export type OptionShadowStageEligible = (
+  player: unknown,
+  gameState: unknown,
+  acted: OptionShadowStageActed
+) => boolean;
 export type OptionShadowStageTable = Readonly<Record<string, OptionShadowStageEntry>>;
 
 const PLO4_PLO5: OptionShadowStageEntry = Object.freeze({ games: Object.freeze([4, 5] as const) });
@@ -108,6 +131,44 @@ export function holdemStage(
  * The other core street flags stay out. Like every listed name it re-decides only once its registry entry takes
  * shadow (a release-default classification, a separate switch-list change).
  */
+/**
+ * RARE-SPOT ADMISSION CHECKS (2026-12-01, PLO-OWNER lead-12 lane INFRA). Each asks the option's OWN rule, switched on,
+ * whether it would change the answered decision: the exact "could it act here" with no second definition to drift.
+ * The aces rules are pure (no opponent memory, no random draw, no equity sampling: HorseOmahaAcesCommittedReraise.ts)
+ * and read the deciding Horse's own cards, the public action history, chips and seats only. A rule returns the same
+ * object when it does not act.
+ */
+function acesCallEligible(
+  player: unknown,
+  gameState: unknown,
+  acted: OptionShadowStageActed
+): boolean {
+  if (acted.action !== 'call') return false;
+  return (
+    omahaAcesCommittedReraiseRule(
+      acted as { action: string; amount?: number | null },
+      player as SeatPlayer,
+      gameState as HorseGameStateV2,
+      true
+    ) !== acted
+  );
+}
+function acesFoldEligible(
+  player: unknown,
+  gameState: unknown,
+  acted: OptionShadowStageActed
+): boolean {
+  if (acted.action !== 'fold') return false;
+  return (
+    omahaAcesFoldCommittedReraiseRule(
+      acted as { action: string; amount?: number | null },
+      player as SeatPlayer,
+      gameState as HorseGameStateV2,
+      true
+    ) !== acted
+  );
+}
+
 export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   // OPPONENT-HUD-9 2026-11-21: the lifetime-HUD consumer re-decides postflop (its only scope) while the store option is
   // on and has attached the packet; with the store off no packet exists and the re-decision reads "same" (no reads).
@@ -141,6 +202,8 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   omahaAcesReraiseWhenCommitted: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['preflop']),
+    // RARE-SPOT ADMISSION (lead-12 INFRA 2026-12-01): eligible where its own rule would turn the answered call
+    eligible: acesCallEligible,
   }),
   // PLO-OWNER lead-11 lane aces-folds 2026-11-29: preflop only (a fold of aces facing a 3-bet or more, heads-up)
   omahaAcesFoldReraisesWhenCommitted: Object.freeze({
@@ -148,6 +211,9 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     streets: Object.freeze(['preflop']),
     // PAIR (lead-12 2026-12-01): it acts only with the call rule on
     companions: Object.freeze(['omahaAcesReraiseWhenCommitted']),
+    // RARE-SPOT ADMISSION (lead-12 INFRA 2026-12-01): about 1 in 2,400 preflop picks; eligible where its own rule
+    // would turn the answered fold (aces, facing a 3-bet or more, heads-up, the commit zone)
+    eligible: acesFoldEligible,
   }),
   // PLO-OWNER lead-13 worker PREFLOP 2026-12-02: preflop only, the Horse opened and faces one 3-bet
   omahaOpenerFacingThreeBetRealisedPrice: Object.freeze({
@@ -523,6 +589,68 @@ export const OPTION_SHADOW_STAGE_SLOW_STRIKES = 3;
 export const OPTION_SHADOW_STAGE_WINDOW = 20;
 /** Staged re-decisions per worker per clock minute in hands with no person dealt in. */
 export const OPTION_SHADOW_STAGE_HORSE_ONLY_PER_MINUTE = 2;
+/**
+ * RARE-SPOT ADMISSION (2026-12-01, PLO-OWNER lead-12 lane INFRA). WHY: a hand with no person dealt in got at most
+ * OPTION_SHADOW_STAGE_HORSE_ONLY_PER_MINUTE staged re-decisions per worker per minute, and a staged pick was dropped
+ * whenever a request was waiting, so about 74% of an option's in-scope picks were never re-decided (aces-fold shadow
+ * 11:06-13:40Z Dec 1: 539 re-decided, 1,754 Horse-only skips, 92 backlog skips). An option whose spot is about 1 in
+ * 2,400 preflop picks (omahaAcesFoldReraisesWhenCommitted) showed 0 changed in 3 hours: its target spots were among
+ * the skipped, and its shadow bar could not be measured. WHAT: a pick whose option declares `eligible` and holds for
+ * the answered decision is
+ *  - picked ahead of the other options of that decision (rotation among the eligible ones only);
+ *  - admitted ahead of the Horse-only cap and the shared per-minute budget (it spends neither), under its own hard
+ *    ceiling of OPTION_SHADOW_STAGE_ELIGIBLE_PER_MINUTE per worker per clock minute;
+ *  - held, not dropped, when work is waiting (at most OPTION_SHADOW_STAGE_ELIGIBLE_HELD per worker, the oldest dropped
+ *    and counted; at most OPTION_SHADOW_STAGE_ELIGIBLE_HELD_TTL_MS old) and re-decided at the worker's next idle
+ *    moment. A held pick re-decided after other jobs ran reads the decision's own frozen read frame (the second look's
+ *    original reads), never the live memory.
+ * Unchanged: nothing runs before the answer, nothing runs while a request is waiting, the acted-time budget, the
+ * governor scale check and the latency breaker (self-disable) hold for every pick.
+ */
+export const OPTION_SHADOW_STAGE_ELIGIBLE_PER_MINUTE = 6;
+export const OPTION_SHADOW_STAGE_ELIGIBLE_HELD = 2;
+/** The second look's own read TTL (HorseDecisionWorkerRuntime.SECOND_LOOK_READ_TTL_MS). */
+export const OPTION_SHADOW_STAGE_ELIGIBLE_HELD_TTL_MS = 60_000;
+
+/**
+ * The options among `options` (a decision's in-scope options in shadow) whose stage entry declares `eligible` and
+ * holds for this answered decision, in order. A check that throws reads false. Run after the answer only.
+ */
+export function optionShadowStageEligibleOf(
+  options: readonly string[],
+  player: unknown,
+  gameState: unknown,
+  acted: OptionShadowStageActed,
+  table: OptionShadowStageTable = OPTION_SHADOW_STAGE
+): string[] {
+  const out: string[] = [];
+  for (const o of options) {
+    if (!Object.hasOwn(table, o)) continue;
+    const check = table[o]!.eligible;
+    if (!check) continue;
+    try {
+      if (check(player, gameState, acted) === true) out.push(o);
+    } catch {
+      /* a check that throws is not eligible */
+    }
+  }
+  return out;
+}
+
+/**
+ * option_shadow_<option>_eligible_<what>_seen (option_shadow_<option>_eligible_seen when `what` is empty), +
+ * _person_seen when a person was dealt in.
+ */
+export function optionShadowStageEligibleKeys(
+  option: string,
+  what: string,
+  personDealt: boolean
+): string[] {
+  const key = what
+    ? `option_shadow_${option}_eligible_${what}`
+    : `option_shadow_${option}_eligible`;
+  return personDealt ? [`${key}_seen`, `${key}_person_seen`] : [`${key}_seen`];
+}
 
 /**
  * THE TIME A STAGED RE-DECISION IS CHARGED (2026-11-23, PLO-OWNER lead-5 PHASE4).
@@ -972,6 +1100,21 @@ export class OptionShadowStageGuard {
   private readonly recent = new Map<string, boolean[]>();
   private window = Number.NaN;
   private horseOnlyUsed = 0;
+  private eligibleWindow = Number.NaN;
+  private eligibleUsed = 0;
+
+  /** An eligible (rare-spot) pick: true at most OPTION_SHADOW_STAGE_ELIGIBLE_PER_MINUTE times a clock minute. */
+  admitEligible(nowMs: number): boolean {
+    if (!Number.isFinite(nowMs)) return false;
+    const w = Math.floor(nowMs / 60_000);
+    if (w !== this.eligibleWindow) {
+      this.eligibleWindow = w;
+      this.eligibleUsed = 0;
+    }
+    if (this.eligibleUsed >= OPTION_SHADOW_STAGE_ELIGIBLE_PER_MINUTE) return false;
+    this.eligibleUsed++;
+    return true;
+  }
 
   /** True once the option's breaker has tripped in this worker; it stays true. */
   disabled(option: string): boolean {

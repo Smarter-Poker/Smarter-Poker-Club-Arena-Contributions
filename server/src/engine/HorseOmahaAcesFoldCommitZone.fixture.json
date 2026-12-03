@@ -1,0 +1,1144 @@
+{
+  "source": "PLO-OWNER lead-12 lane WIRING l12-wiring/acesf (2026-12-01): the three live commit-zone aces folds (Horse-only PLO5 cash hands, no person seated; the deciding Horse's own hole cards only) and the live option-switch rows read 13:40Z Dec 1 (aces-fold row then shadow).",
+  "switchRows": [
+    {
+      "option": "cashDefenceTrimColdCalls",
+      "state": "on"
+    },
+    {
+      "option": "holdemCallDownExcludesCurrentHand",
+      "state": "on"
+    },
+    {
+      "option": "holdemCallDownNeedsStyleEvidence",
+      "state": "on"
+    },
+    {
+      "option": "holdemGearShiftReach",
+      "state": "on"
+    },
+    {
+      "option": "holdemManiacSampleGate",
+      "state": "on"
+    },
+    {
+      "option": "holdemManiacShortHandedReach",
+      "state": "on"
+    },
+    {
+      "option": "holdemPersonaPostflop",
+      "state": "on"
+    },
+    {
+      "option": "holdemProfileCompletenessCap",
+      "state": "on"
+    },
+    {
+      "option": "holdemRiverBluffIsPricedOnPeople",
+      "state": "on"
+    },
+    {
+      "option": "holdemRiverFacingBetPriorIsPeopleMeasured",
+      "state": "on"
+    },
+    {
+      "option": "holdemRiverFullHouseValue",
+      "state": "on"
+    },
+    {
+      "option": "holdemRiverFullHouseValueIsPriced",
+      "state": "on"
+    },
+    {
+      "option": "holdemTournamentAllInCallIsPriced",
+      "state": "on"
+    },
+    {
+      "option": "holdemTurnBluffIsPricedOnPeople",
+      "state": "on"
+    },
+    {
+      "option": "horseActionTimeIsPublicOnly",
+      "state": "on"
+    },
+    {
+      "option": "huBbDefendsUnreadToPrice",
+      "state": "on"
+    },
+    {
+      "option": "icmBustPaysPlace",
+      "state": "on"
+    },
+    {
+      "option": "omahaAcesReraiseWhenCommitted",
+      "state": "on"
+    },
+    {
+      "option": "omahaBareOverpairOopFlopCheck",
+      "state": "on"
+    },
+    {
+      "option": "omahaBigBetIsPotShare",
+      "state": "on"
+    },
+    {
+      "option": "omahaBigDrawAggression",
+      "state": "on"
+    },
+    {
+      "option": "omahaBlanketRowsOffInPlo45Cash",
+      "state": "on"
+    },
+    {
+      "option": "omahaCardImpact",
+      "state": "on"
+    },
+    {
+      "option": "omahaEliteContinuesVsMeasuredWideThreeBettor",
+      "state": "on"
+    },
+    {
+      "option": "omahaFacingBetEv",
+      "state": "on"
+    },
+    {
+      "option": "omahaFacingBetPriorIsPeopleMeasured",
+      "state": "on"
+    },
+    {
+      "option": "omahaFlopFacingBetEquityIsPeoplePriced",
+      "state": "on"
+    },
+    {
+      "option": "omahaFlopPressureCapIsPriced",
+      "state": "on"
+    },
+    {
+      "option": "omahaFlopRaiseIsPriced",
+      "state": "on"
+    },
+    {
+      "option": "omahaLimpReraiseVsIsoRaiser",
+      "state": "on"
+    },
+    {
+      "option": "omahaMadeHandDefenseVsValueLeader",
+      "state": "on"
+    },
+    {
+      "option": "omahaManiacReRaiseWidthMeasured",
+      "state": "on"
+    },
+    {
+      "option": "omahaMathCorePlo5Flop",
+      "state": "on"
+    },
+    {
+      "option": "omahaMultiwayRiverBetPriorIsPeopleMeasured",
+      "state": "on"
+    },
+    {
+      "option": "omahaMultiwayRiverBluffIsPricedOnBlockers",
+      "state": "on"
+    },
+    {
+      "option": "omahaNoCallColdFourBetWithoutPremium",
+      "state": "on"
+    },
+    {
+      "option": "omahaNoDrawRaiseOutOfPosition",
+      "state": "on"
+    },
+    {
+      "option": "omahaOopReraisedPotStrongRange",
+      "state": "on"
+    },
+    {
+      "option": "omahaOpponentLifetimeHud",
+      "state": "on"
+    },
+    {
+      "option": "omahaOverpairNoOopBarrelVsValueLeader",
+      "state": "on"
+    },
+    {
+      "option": "omahaPairedBoardFoldRespectsPrice",
+      "state": "on"
+    },
+    {
+      "option": "omahaPairedRiverNoThinLeadVsValueLeader",
+      "state": "on"
+    },
+    {
+      "option": "omahaPairedTurnNoBarrelWithoutBoatVsValueLeader",
+      "state": "on"
+    },
+    {
+      "option": "omahaPeoplePriorCountsHiddenBets",
+      "state": "on"
+    },
+    {
+      "option": "omahaPreflopReraiseDefencePricedInPosition",
+      "state": "on"
+    },
+    {
+      "option": "omahaPricedRaiseNeverMakesNonNutRaise",
+      "state": "on"
+    },
+    {
+      "option": "omahaReraisedPotFoldReraiseIsPriced",
+      "state": "on"
+    },
+    {
+      "option": "omahaReraiseRangeEarlyPosition",
+      "state": "on"
+    },
+    {
+      "option": "omahaRiverBetPriorIsPotTypeSplit",
+      "state": "on"
+    },
+    {
+      "option": "omahaRiverBetPriorReadsHisFrequency",
+      "state": "on"
+    },
+    {
+      "option": "omahaRiverBluffIsPricedOnBlockers",
+      "state": "on"
+    },
+    {
+      "option": "omahaRiverBluffIsPricedOnRangeAdvantage",
+      "state": "on"
+    },
+    {
+      "option": "omahaRiverCurrentNutsCallFloor",
+      "state": "on"
+    },
+    {
+      "option": "omahaRiverMediumBetStrongHandCalls",
+      "state": "on"
+    },
+    {
+      "option": "omahaStrategyInTournaments",
+      "state": "on"
+    },
+    {
+      "option": "omahaStrongHandValue",
+      "state": "on"
+    },
+    {
+      "option": "omahaTurnFacingBetPriorIsLineSplit",
+      "state": "on"
+    },
+    {
+      "option": "omahaTurnRiverRaiseIsPriced",
+      "state": "on"
+    },
+    {
+      "option": "omahaTurnRiverRaiseNeedsNuts",
+      "state": "on"
+    },
+    {
+      "option": "omahaValueSizeIsUnreadable",
+      "state": "on"
+    },
+    {
+      "option": "omahaVpipFloorByLimp",
+      "state": "on"
+    },
+    {
+      "option": "styleBigBetHonesty",
+      "state": "on"
+    },
+    {
+      "option": "styleFoldBluff",
+      "state": "on"
+    },
+    {
+      "option": "styleFoldRatePreRepair",
+      "state": "on"
+    },
+    {
+      "option": "styleLongShownMemory",
+      "state": "on"
+    },
+    {
+      "option": "styleRaiseRespect",
+      "state": "on"
+    },
+    {
+      "option": "styleTightMultiSignal",
+      "state": "on"
+    },
+    {
+      "option": "styleTightPlayerExploit",
+      "state": "on"
+    },
+    {
+      "option": "styleTightReRaiserRespect",
+      "state": "on"
+    },
+    {
+      "option": "styleValueBettorNotManiac",
+      "state": "on"
+    },
+    {
+      "option": "styleValueExtraction",
+      "state": "on"
+    },
+    {
+      "option": "tournamentUtilityStackScaledMargin",
+      "state": "on"
+    },
+    {
+      "option": "vpipFloorLimpFoldsToARaise",
+      "state": "on"
+    },
+    {
+      "option": "vpipFloorLimpOnly",
+      "state": "on"
+    },
+    {
+      "option": "vpipFloorLimpOnlyTenHandWindow",
+      "state": "on"
+    },
+    {
+      "option": "holdemPersonaReRaiseMix",
+      "state": "off"
+    },
+    {
+      "option": "holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced",
+      "state": "off"
+    },
+    {
+      "option": "lightningVpipFloorLimpOnly",
+      "state": "off"
+    },
+    {
+      "option": "omahaBluffCatcherFoldVsValueLeader",
+      "state": "off"
+    },
+    {
+      "option": "omahaBluffShareFromBetRate",
+      "state": "off"
+    },
+    {
+      "option": "omahaEvFoldModelHeadsUp",
+      "state": "off"
+    },
+    {
+      "option": "omahaFlopFacingBetEv",
+      "state": "off"
+    },
+    {
+      "option": "omahaOopReraiseRangeHoldsVsReraise",
+      "state": "off"
+    },
+    {
+      "option": "omahaOopTurnCheckAfterFlopCall",
+      "state": "off"
+    },
+    {
+      "option": "omahaPressureNeedsPostflopAggression",
+      "state": "off"
+    },
+    {
+      "option": "omahaReraisedPotFlopContinueNeedsEquityShape",
+      "state": "off"
+    },
+    {
+      "option": "omahaReraiseRangeOutOfPosition",
+      "state": "off"
+    },
+    {
+      "option": "omahaRiverNutBlockerBluffReachable",
+      "state": "off"
+    },
+    {
+      "option": "omahaSmallBetIsPriced",
+      "state": "off"
+    },
+    {
+      "option": "omahaStabDefenceIsPriced",
+      "state": "off"
+    },
+    {
+      "option": "omahaStreetPlan",
+      "state": "off"
+    },
+    {
+      "option": "omahaStrongHandSlowplayMix",
+      "state": "off"
+    },
+    {
+      "option": "omahaTurnBetNeedsRiverPlan",
+      "state": "off"
+    },
+    {
+      "option": "omahaUnderpairNoMultiwayFlopContinue",
+      "state": "off"
+    },
+    {
+      "option": "v46ShortDeck",
+      "state": "off"
+    },
+    {
+      "option": "omahaAcesFoldReraisesWhenCommitted",
+      "state": "shadow"
+    },
+    {
+      "option": "omahaHiddenBetsArePricedAsGiveUps",
+      "state": "shadow"
+    },
+    {
+      "option": "omahaRiverBluffIsPricedOnPeopleFolds",
+      "state": "shadow"
+    }
+  ],
+  "hands": [
+    {
+      "hand": {
+        "handId": "0649d322-c17e-4329-8ba8-57eb6b8f3d4c",
+        "tableId": "01814ab1-48e9-4a34-ac0f-6b41ed9fde61",
+        "variant": "plo5",
+        "hasHuman": false,
+        "bigBlind": 2,
+        "smallBlind": 1,
+        "buttonSeat": 4,
+        "board": null,
+        "bombPot": false,
+        "runItTwice": false,
+        "players": [
+          {
+            "seat": 1,
+            "userId": "631a3049-dbb7-4668-8d52-c36efdb395d5",
+            "isHorse": true
+          },
+          {
+            "seat": 2,
+            "userId": "710c13a2-68e6-4530-a9a1-9f9f1274e9d5",
+            "isHorse": true
+          },
+          {
+            "seat": 3,
+            "userId": "81230f8b-680b-4e9b-873e-6c22c46e96a5",
+            "isHorse": true
+          },
+          {
+            "seat": 4,
+            "userId": "1ede808f-e293-4b2e-9811-6425f596b2cb",
+            "isHorse": true
+          },
+          {
+            "seat": 5,
+            "userId": "1576452b-3fc4-4fb2-a3c4-4356a6a7b421",
+            "isHorse": true
+          },
+          {
+            "seat": 6,
+            "userId": "302ba66b-3b1e-4747-9458-84695c70f396",
+            "isHorse": true
+          }
+        ],
+        "horseHoleCards": {
+          "1ede808f-e293-4b2e-9811-6425f596b2cb": [
+            {
+              "rank": "7",
+              "suit": "spades"
+            },
+            {
+              "rank": "8",
+              "suit": "spades"
+            },
+            {
+              "rank": "A",
+              "suit": "clubs"
+            },
+            {
+              "rank": "Q",
+              "suit": "hearts"
+            },
+            {
+              "rank": "A",
+              "suit": "diamonds"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "ord": 1,
+            "seat": 5,
+            "stage": "preflop",
+            "action": "sb",
+            "amount": 1,
+            "origin": "forced",
+            "userId": "1576452b-3fc4-4fb2-a3c4-4356a6a7b421",
+            "timestamp": 1796119559459
+          },
+          {
+            "ord": 2,
+            "seat": 6,
+            "stage": "preflop",
+            "action": "bb",
+            "amount": 2,
+            "origin": "forced",
+            "userId": "302ba66b-3b1e-4747-9458-84695c70f396",
+            "timestamp": 1796119560459
+          },
+          {
+            "ord": 3,
+            "seat": 6,
+            "stage": "preflop",
+            "action": "ante",
+            "amount": 2,
+            "origin": "forced",
+            "userId": "302ba66b-3b1e-4747-9458-84695c70f396",
+            "timestamp": 1796119561459
+          },
+          {
+            "ord": 4,
+            "seat": 1,
+            "stage": "preflop",
+            "action": "raise",
+            "amount": 8,
+            "origin": "horse_policy",
+            "userId": "631a3049-dbb7-4668-8d52-c36efdb395d5",
+            "timestamp": 1796119562459
+          },
+          {
+            "ord": 5,
+            "seat": 2,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "710c13a2-68e6-4530-a9a1-9f9f1274e9d5",
+            "timestamp": 1796119563459
+          },
+          {
+            "ord": 6,
+            "seat": 3,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "81230f8b-680b-4e9b-873e-6c22c46e96a5",
+            "timestamp": 1796119564459
+          },
+          {
+            "ord": 7,
+            "seat": 4,
+            "stage": "preflop",
+            "action": "raise",
+            "amount": 29,
+            "origin": "horse_policy",
+            "userId": "1ede808f-e293-4b2e-9811-6425f596b2cb",
+            "timestamp": 1796119565459
+          },
+          {
+            "ord": 8,
+            "seat": 5,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "1576452b-3fc4-4fb2-a3c4-4356a6a7b421",
+            "timestamp": 1796119566459
+          },
+          {
+            "ord": 9,
+            "seat": 6,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "302ba66b-3b1e-4747-9458-84695c70f396",
+            "timestamp": 1796119567459
+          },
+          {
+            "ord": 10,
+            "seat": 1,
+            "stage": "preflop",
+            "action": "raise",
+            "amount": 92,
+            "origin": "horse_policy",
+            "userId": "631a3049-dbb7-4668-8d52-c36efdb395d5",
+            "timestamp": 1796119568459
+          },
+          {
+            "ord": 11,
+            "seat": 4,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "1ede808f-e293-4b2e-9811-6425f596b2cb",
+            "timestamp": 1796119569459,
+            "publicNode": {
+              "pot": 126,
+              "ante": 2,
+              "mode": "cash",
+              "asset": "chips",
+              "seats": [
+                [1, 444.8, 92, 92, 0, 0, 0],
+                [2, 901.96, 0, 0, 0, 0, 1],
+                [3, 524.1, 0, 0, 0, 0, 1],
+                [4, 386, 29, 29, 0, 0, 0],
+                [5, 380.9, 1, 1, 0, 0, 1],
+                [6, 641.7, 2, 4, 2, 0, 1]
+              ],
+              "boards": [""],
+              "status": "captured",
+              "street": "preflop",
+              "toCall": 63,
+              "bombPot": false,
+              "variant": "plo5",
+              "version": 1,
+              "anteType": "big_blind",
+              "bigBlind": 2,
+              "chipUnit": 0.01,
+              "actorSeat": 4,
+              "structure": "pot_limit",
+              "boardCount": 1,
+              "currentBet": 92,
+              "dealerSeat": 4,
+              "deductions": {
+                "bbj": {
+                  "feeBB": 0.25,
+                  "enabled": true,
+                  "minPotBB": 10,
+                  "minPlayersDealt": 3
+                },
+                "rake": {
+                  "cap": 5,
+                  "percent": 10,
+                  "noFlopNoDrop": true,
+                  "playerCountCaps": [
+                    [2, 2.5],
+                    [3, 5],
+                    [4, 5]
+                  ]
+                },
+                "rules": "controller-rake-bbj-v1",
+                "status": "captured",
+                "version": 1
+              },
+              "maxRaiseTo": 281,
+              "minRaiseTo": 155,
+              "smallBlind": 1,
+              "allInOrFold": false,
+              "fixedBetSize": null,
+              "legalActions": ["fold", "call", "raise", "all_in"],
+              "wagersCapped": false,
+              "tournamentStage": {
+                "status": "not_applicable",
+                "version": 1
+              },
+              "vpipFloor": 40,
+              "vpipWindowHands": 30
+            }
+          }
+        ]
+      },
+      "node": {
+        "ord": 11,
+        "seat": 4,
+        "street": "preflop",
+        "k": 0
+      }
+    },
+    {
+      "hand": {
+        "handId": "5747573f-cbd8-42ca-93ad-c2af33f8772a",
+        "tableId": "64ecfd09-7024-4961-b5e6-414b59872838",
+        "variant": "plo5",
+        "hasHuman": false,
+        "bigBlind": 2,
+        "smallBlind": 1,
+        "buttonSeat": 5,
+        "board": null,
+        "bombPot": false,
+        "runItTwice": false,
+        "players": [
+          {
+            "seat": 1,
+            "userId": "2184e5fb-6927-48a4-9ac7-c4d1fcc4b67c",
+            "isHorse": true
+          },
+          {
+            "seat": 2,
+            "userId": "25e20c49-15d7-410f-bb88-7161d758c9d5",
+            "isHorse": true
+          },
+          {
+            "seat": 3,
+            "userId": "f9a23390-1b4a-4ee3-bf08-84679cd28596",
+            "isHorse": true
+          },
+          {
+            "seat": 4,
+            "userId": "a916c222-1eb9-4e73-89ee-a92e289b80eb",
+            "isHorse": true
+          },
+          {
+            "seat": 5,
+            "userId": "2e26ae7c-0d4a-42da-b8ee-90a498eb25dd",
+            "isHorse": true
+          }
+        ],
+        "horseHoleCards": {
+          "2184e5fb-6927-48a4-9ac7-c4d1fcc4b67c": [
+            {
+              "rank": "J",
+              "suit": "spades"
+            },
+            {
+              "rank": "9",
+              "suit": "clubs"
+            },
+            {
+              "rank": "A",
+              "suit": "clubs"
+            },
+            {
+              "rank": "A",
+              "suit": "diamonds"
+            },
+            {
+              "rank": "2",
+              "suit": "clubs"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "ord": 1,
+            "seat": 1,
+            "stage": "preflop",
+            "action": "sb",
+            "amount": 1,
+            "origin": "forced",
+            "userId": "2184e5fb-6927-48a4-9ac7-c4d1fcc4b67c",
+            "timestamp": 1796107992274
+          },
+          {
+            "ord": 2,
+            "seat": 2,
+            "stage": "preflop",
+            "action": "bb",
+            "amount": 2,
+            "origin": "forced",
+            "userId": "25e20c49-15d7-410f-bb88-7161d758c9d5",
+            "timestamp": 1796107993274
+          },
+          {
+            "ord": 3,
+            "seat": 2,
+            "stage": "preflop",
+            "action": "ante",
+            "amount": 2,
+            "origin": "forced",
+            "userId": "25e20c49-15d7-410f-bb88-7161d758c9d5",
+            "timestamp": 1796107994274
+          },
+          {
+            "ord": 4,
+            "seat": 3,
+            "stage": "preflop",
+            "action": "raise",
+            "amount": 8,
+            "origin": "horse_policy",
+            "userId": "f9a23390-1b4a-4ee3-bf08-84679cd28596",
+            "timestamp": 1796107995274
+          },
+          {
+            "ord": 5,
+            "seat": 4,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "a916c222-1eb9-4e73-89ee-a92e289b80eb",
+            "timestamp": 1796107996274
+          },
+          {
+            "ord": 6,
+            "seat": 5,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "2e26ae7c-0d4a-42da-b8ee-90a498eb25dd",
+            "timestamp": 1796107997274
+          },
+          {
+            "ord": 7,
+            "seat": 1,
+            "stage": "preflop",
+            "action": "raise",
+            "amount": 28,
+            "origin": "horse_policy",
+            "userId": "2184e5fb-6927-48a4-9ac7-c4d1fcc4b67c",
+            "timestamp": 1796107998274
+          },
+          {
+            "ord": 8,
+            "seat": 2,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "25e20c49-15d7-410f-bb88-7161d758c9d5",
+            "timestamp": 1796107999274
+          },
+          {
+            "ord": 9,
+            "seat": 3,
+            "stage": "preflop",
+            "action": "raise",
+            "amount": 88,
+            "origin": "horse_policy",
+            "userId": "f9a23390-1b4a-4ee3-bf08-84679cd28596",
+            "timestamp": 1796108000274
+          },
+          {
+            "ord": 10,
+            "seat": 1,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "2184e5fb-6927-48a4-9ac7-c4d1fcc4b67c",
+            "timestamp": 1796108001274,
+            "publicNode": {
+              "pot": 120,
+              "ante": 2,
+              "mode": "cash",
+              "asset": "chips",
+              "seats": [
+                [1, 368, 28, 28, 0, 0, 0],
+                [2, 432.5, 2, 4, 2, 0, 1],
+                [3, 325.5, 88, 88, 0, 0, 0],
+                [4, 454.4, 0, 0, 0, 0, 1],
+                [5, 396, 0, 0, 0, 0, 1]
+              ],
+              "boards": [""],
+              "status": "captured",
+              "street": "preflop",
+              "toCall": 60,
+              "bombPot": false,
+              "variant": "plo5",
+              "version": 1,
+              "anteType": "big_blind",
+              "bigBlind": 2,
+              "chipUnit": 0.01,
+              "actorSeat": 1,
+              "structure": "pot_limit",
+              "boardCount": 1,
+              "currentBet": 88,
+              "dealerSeat": 5,
+              "deductions": {
+                "bbj": {
+                  "feeBB": 0.25,
+                  "enabled": true,
+                  "minPotBB": 10,
+                  "minPlayersDealt": 3
+                },
+                "rake": {
+                  "cap": 5,
+                  "percent": 10,
+                  "noFlopNoDrop": true,
+                  "playerCountCaps": [
+                    [2, 2.5],
+                    [3, 5],
+                    [4, 5]
+                  ]
+                },
+                "rules": "controller-rake-bbj-v1",
+                "status": "captured",
+                "version": 1
+              },
+              "maxRaiseTo": 268,
+              "minRaiseTo": 148,
+              "smallBlind": 1,
+              "allInOrFold": false,
+              "fixedBetSize": null,
+              "legalActions": ["fold", "call", "raise", "all_in"],
+              "wagersCapped": false,
+              "tournamentStage": {
+                "status": "not_applicable",
+                "version": 1
+              }
+            }
+          }
+        ]
+      },
+      "node": {
+        "ord": 10,
+        "seat": 1,
+        "street": "preflop",
+        "k": 0
+      }
+    },
+    {
+      "hand": {
+        "handId": "b5505f60-b382-4d0d-a197-a9e3ab1ffb63",
+        "tableId": "01814ab1-48e9-4a34-ac0f-6b41ed9fde61",
+        "variant": "plo5",
+        "hasHuman": false,
+        "bigBlind": 2,
+        "smallBlind": 1,
+        "buttonSeat": 6,
+        "board": null,
+        "bombPot": false,
+        "runItTwice": false,
+        "players": [
+          {
+            "seat": 1,
+            "userId": "5f75b48b-5715-4e29-aef2-c9f8d0567ec8",
+            "isHorse": true
+          },
+          {
+            "seat": 2,
+            "userId": "7c165d15-db68-46c9-89d1-b7f0533a3f13",
+            "isHorse": true
+          },
+          {
+            "seat": 3,
+            "userId": "99d046ab-7753-49ef-b33f-aad003f397fa",
+            "isHorse": true
+          },
+          {
+            "seat": 4,
+            "userId": "93ecbb64-e602-47f1-a314-056504d6b3be",
+            "isHorse": true
+          },
+          {
+            "seat": 5,
+            "userId": "631a3049-dbb7-4668-8d52-c36efdb395d5",
+            "isHorse": true
+          },
+          {
+            "seat": 6,
+            "userId": "710c13a2-68e6-4530-a9a1-9f9f1274e9d5",
+            "isHorse": true
+          }
+        ],
+        "horseHoleCards": {
+          "710c13a2-68e6-4530-a9a1-9f9f1274e9d5": [
+            {
+              "rank": "2",
+              "suit": "diamonds"
+            },
+            {
+              "rank": "A",
+              "suit": "spades"
+            },
+            {
+              "rank": "T",
+              "suit": "diamonds"
+            },
+            {
+              "rank": "7",
+              "suit": "diamonds"
+            },
+            {
+              "rank": "A",
+              "suit": "diamonds"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "ord": 1,
+            "seat": 1,
+            "stage": "preflop",
+            "action": "sb",
+            "amount": 1,
+            "origin": "forced",
+            "userId": "5f75b48b-5715-4e29-aef2-c9f8d0567ec8",
+            "timestamp": 1796129436221
+          },
+          {
+            "ord": 2,
+            "seat": 2,
+            "stage": "preflop",
+            "action": "bb",
+            "amount": 2,
+            "origin": "forced",
+            "userId": "7c165d15-db68-46c9-89d1-b7f0533a3f13",
+            "timestamp": 1796129437221
+          },
+          {
+            "ord": 3,
+            "seat": 2,
+            "stage": "preflop",
+            "action": "ante",
+            "amount": 2,
+            "origin": "forced",
+            "userId": "7c165d15-db68-46c9-89d1-b7f0533a3f13",
+            "timestamp": 1796129438221
+          },
+          {
+            "ord": 4,
+            "seat": 3,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "99d046ab-7753-49ef-b33f-aad003f397fa",
+            "timestamp": 1796129439221
+          },
+          {
+            "ord": 5,
+            "seat": 4,
+            "stage": "preflop",
+            "action": "call",
+            "amount": 2,
+            "origin": "horse_policy",
+            "userId": "93ecbb64-e602-47f1-a314-056504d6b3be",
+            "timestamp": 1796129440221
+          },
+          {
+            "ord": 6,
+            "seat": 5,
+            "stage": "preflop",
+            "action": "raise",
+            "amount": 10,
+            "origin": "horse_policy",
+            "userId": "631a3049-dbb7-4668-8d52-c36efdb395d5",
+            "timestamp": 1796129441221
+          },
+          {
+            "ord": 7,
+            "seat": 6,
+            "stage": "preflop",
+            "action": "raise",
+            "amount": 37,
+            "origin": "horse_policy",
+            "userId": "710c13a2-68e6-4530-a9a1-9f9f1274e9d5",
+            "timestamp": 1796129442221
+          },
+          {
+            "ord": 8,
+            "seat": 1,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "5f75b48b-5715-4e29-aef2-c9f8d0567ec8",
+            "timestamp": 1796129443221
+          },
+          {
+            "ord": 9,
+            "seat": 2,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "7c165d15-db68-46c9-89d1-b7f0533a3f13",
+            "timestamp": 1796129444221
+          },
+          {
+            "ord": 10,
+            "seat": 4,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "93ecbb64-e602-47f1-a314-056504d6b3be",
+            "timestamp": 1796129445221
+          },
+          {
+            "ord": 11,
+            "seat": 5,
+            "stage": "preflop",
+            "action": "raise",
+            "amount": 118,
+            "origin": "horse_policy",
+            "userId": "631a3049-dbb7-4668-8d52-c36efdb395d5",
+            "timestamp": 1796129446221
+          },
+          {
+            "ord": 12,
+            "seat": 6,
+            "stage": "preflop",
+            "action": "fold",
+            "amount": 0,
+            "origin": "horse_policy",
+            "userId": "710c13a2-68e6-4530-a9a1-9f9f1274e9d5",
+            "timestamp": 1796129447221,
+            "publicNode": {
+              "pot": 162,
+              "ante": 2,
+              "mode": "cash",
+              "asset": "chips",
+              "seats": [
+                [1, 406, 1, 1, 0, 0, 1],
+                [2, 903.2, 2, 4, 2, 0, 1],
+                [3, 400, 0, 0, 0, 0, 1],
+                [4, 818.93, 2, 2, 0, 0, 1],
+                [5, 320.9, 118, 118, 0, 0, 0],
+                [6, 1116.97, 37, 37, 0, 0, 0]
+              ],
+              "boards": [""],
+              "status": "captured",
+              "street": "preflop",
+              "toCall": 81,
+              "bombPot": false,
+              "variant": "plo5",
+              "version": 1,
+              "anteType": "big_blind",
+              "bigBlind": 2,
+              "chipUnit": 0.01,
+              "actorSeat": 6,
+              "structure": "pot_limit",
+              "boardCount": 1,
+              "currentBet": 118,
+              "dealerSeat": 6,
+              "deductions": {
+                "bbj": {
+                  "feeBB": 0.25,
+                  "enabled": true,
+                  "minPotBB": 10,
+                  "minPlayersDealt": 3
+                },
+                "rake": {
+                  "cap": 5,
+                  "percent": 10,
+                  "noFlopNoDrop": true,
+                  "playerCountCaps": [
+                    [2, 2.5],
+                    [3, 5],
+                    [4, 5]
+                  ]
+                },
+                "rules": "controller-rake-bbj-v1",
+                "status": "captured",
+                "version": 1
+              },
+              "maxRaiseTo": 361,
+              "minRaiseTo": 199,
+              "smallBlind": 1,
+              "allInOrFold": false,
+              "fixedBetSize": null,
+              "legalActions": ["fold", "call", "raise", "all_in"],
+              "wagersCapped": false,
+              "tournamentStage": {
+                "status": "not_applicable",
+                "version": 1
+              },
+              "vpipFloor": 40,
+              "vpipWindowHands": 30
+            }
+          }
+        ]
+      },
+      "node": {
+        "ord": 12,
+        "seat": 6,
+        "street": "preflop",
+        "k": 0
+      }
+    }
+  ]
+}

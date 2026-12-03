@@ -343,6 +343,10 @@ import {
   optionShadowStagePloDirectionKeys,
   optionShadowStageWallOnlySlow,
   OPTION_SHADOW_STAGE_SLOW_MS,
+  OPTION_SHADOW_STAGE_ELIGIBLE_HELD,
+  OPTION_SHADOW_STAGE_ELIGIBLE_HELD_TTL_MS,
+  optionShadowStageEligibleKeys,
+  optionShadowStageEligibleOf,
   type OptionShadowStageTable,
 } from '../HorseOptionShadowStage.js';
 import {
@@ -1058,6 +1062,32 @@ interface OptionShadowStageDeferred {
   actedMs: number;
   table: OptionShadowStageTable;
   lane: number;
+  /** RARE-SPOT ADMISSION (2026-12-01): the option's `eligible` check held for the answered decision. */
+  eligible?: boolean;
+  /** The decision's own frozen read frame (the second look's), for a held eligible pick re-decided after other jobs. */
+  frame?: HorseDecisionReadFrame | null;
+  planContext?: ReturnType<typeof horsePlanBatchBindingFromRequest>['planContext'];
+  /** The worker clock when the pick was handed over (the held TTL). */
+  handedAt?: number;
+  /** Already held once (counted once). */
+  held?: boolean;
+  /** The second-look link of this decision (admitted second-look count). */
+  look?: StagedLook | null;
+}
+
+/**
+ * ADMITTED SECOND LOOK (2026-12-01, PLO-OWNER lead-12 lane INFRA; extends #12456). The staged decision's link between
+ * its stage re-decision and its second look, shared by reference, so either may come first: once the pick was
+ * admitted (re-decided) AND the second look answered, option_shadow_<option>_admitted_second_look_<same|moved_...>
+ * is counted once.
+ */
+interface StagedLook {
+  option: string;
+  fast: { action: string; amount?: number };
+  admitted?: boolean;
+  person?: boolean;
+  deep?: { action: string; amount?: number | null };
+  counted?: boolean;
 }
 
 /**
@@ -1158,7 +1188,7 @@ export class HorseDecisionWorkerRuntime {
       observerReads?: HorseObserverReadReceipt | null;
       /** SHADOW STAGE (2026-12-01): the option this decision handed to the stage and the fast answer it compares
        * against, so the second look can count when its answer moved off that answer (telemetry only). */
-      staged?: { option: string; fast: { action: string; amount?: number } } | null;
+      staged?: StagedLook | null;
     }
   >();
   private static readonly MAX_SECOND_LOOK_READS = 128;
@@ -1320,6 +1350,9 @@ export class HorseDecisionWorkerRuntime {
   private readonly optionShadowStageGuard = new OptionShadowStageGuard();
   /** The one staged re-decision waiting for its answered decision's job to end (scheduleOptionShadowStage). */
   private optionShadowStageDeferred: OptionShadowStageDeferred | null = null;
+  /** RARE-SPOT ADMISSION (2026-12-01): eligible picks held across a backlog, oldest first (at most
+   *  OPTION_SHADOW_STAGE_ELIGIBLE_HELD). */
+  private optionShadowStageHeld: OptionShadowStageDeferred[] = [];
   /** The acted decide's GC profile while it runs (noteDecideGc); see startGcProfile. */
   private openDecideGc: HorseDecisionGcProfile | null = null;
   /** OPPONENT RECORD LONG WINDOW: the window the runtime settings named (null: the default, nothing written or loaded). */
@@ -3813,18 +3846,19 @@ export class HorseDecisionWorkerRuntime {
     while (this.secondLookReads.size >= HorseDecisionWorkerRuntime.MAX_SECOND_LOOK_READS) {
       this.secondLookReads.delete(this.secondLookReads.keys().next().value!);
     }
+    const stagedLook: StagedLook | null =
+      stagedPick && fastOpts && captured.value.policyFallback !== 'brain_exception'
+        ? {
+            option: shadowPick!,
+            fast: { action: captured.value.action, amount: captured.value.amount },
+          }
+        : null;
     this.secondLookReads.set(readKey, {
       at,
       frame: ambiguous ? null : readFrame,
       snapshot: request,
       observerReads: this.observerReads.receipt(request),
-      staged:
-        stagedPick && fastOpts && captured.value.policyFallback !== 'brain_exception'
-          ? {
-              option: shadowPick!,
-              fast: { action: captured.value.action, amount: captured.value.amount },
-            }
-          : null,
+      staged: stagedLook,
     });
     const computeMs = Math.max(0, this.deps.now() - startedAt);
     this.deps.noteDecision(request.gameState.gameVariant || 'nlh', computeMs);
@@ -3942,21 +3976,52 @@ export class HorseDecisionWorkerRuntime {
     }
     // SHADOW STAGE (2026-11-20): the answer is sent. A staged pick is handed over here, in constant time and without
     // reading the table's seats; execute() schedules it once this job has ended (scheduleOptionShadowStage).
-    if (stagedPick && fastOpts && captured.value.policyFallback !== 'brain_exception')
+    if (stagedPick && fastOpts && captured.value.policyFallback !== 'brain_exception') {
+      // RARE-SPOT ADMISSION (2026-12-01): after the answer, the decision's in-scope staged options that declare an
+      // `eligible` check are asked whether they could act on this answer; an eligible one takes the pick (rotation
+      // among the eligible only). Nothing of this runs before the answer, and with no such option nothing runs.
+      let option = shadowPick!;
+      let eligible = false;
+      try {
+        const able = optionShadowStageEligibleOf(
+          shadowOptions,
+          player,
+          gameState,
+          captured.value,
+          stageTable
+        );
+        if (able.length > 0) {
+          option = optionShadowPick(able, request.decisionKey) ?? option;
+          eligible = true;
+          if (stagedLook) stagedLook.option = option;
+        }
+      } catch {
+        this.deps.noteFeature('option_shadow_stage_eligible_failed_seen');
+      }
       this.optionShadowStageDeferred = {
         request,
         player,
         gameState,
         base: fastOpts,
-        option: shadowPick!,
-        state: optionStates[shadowPick!],
+        option,
+        state: optionStates[option],
         actual: { action: captured.value.action, amount: captured.value.amount },
         rngBefore,
         governorScale,
         actedMs: computeMs,
         table: stageTable,
         lane: this.laneJobs,
+        ...(eligible
+          ? {
+              eligible: true,
+              frame: ambiguous ? null : readFrame,
+              planContext,
+              handedAt: this.deps.now(),
+            }
+          : {}),
+        look: stagedLook,
       };
+    }
     // LIVE ENGAGEMENT RECEIPTS (2026-11-15): an option that is ON and applied its adjustment in this decision is
     // counted by format, once per engaged option per decision. Telemetry only: nothing re-decides because of an ON
     // option (the live counterfactual is Hold'em Strategy's R1), and the shadow below is unchanged.
@@ -4424,29 +4489,92 @@ export class HorseDecisionWorkerRuntime {
   private scheduleOptionShadowStage(): void {
     const task = this.optionShadowStageDeferred;
     this.optionShadowStageDeferred = null;
-    if (!task) return;
-    if (this.stopped || !this.accepting || this.pendingRequestIds.size > 0) {
+    // RARE-SPOT ADMISSION (2026-12-01): an eligible pick is counted once when handed over (after the answer)
+    if (task?.eligible) this.noteEligible(task, '');
+    if (!task && this.optionShadowStageHeld.length === 0) return;
+    if (this.stopped || !this.accepting) {
+      if (task) this.noteStagedBacklogSkip(task);
+      for (const held of this.optionShadowStageHeld.splice(0))
+        this.noteEligibleSkip(held, 'stopped');
+      return;
+    }
+    if (this.pendingRequestIds.size > 0) {
       // PER-OPTION STAGE COUNTERS (2026-11-27): the same skip under the option it concerns. BACKLOG PERSON SPLIT
       // (2026-12-01): the answer is already sent, so the seats are read here and a person-present skip is counted
       // as such (before, every backlog skip was counted Horse-only, so _person_ read 0 by construction).
-      this.noteStagedBacklogSkip(task);
+      // RARE-SPOT ADMISSION (2026-12-01): an eligible pick is held for the next idle moment instead.
+      if (task) {
+        if (task.eligible) this.holdEligible(task);
+        else this.noteStagedBacklogSkip(task);
+      }
       return;
     }
-    this.operation = this.operation
-      .then(async () => {
-        try {
-          await this.turnEventLoop();
-        } catch {
-          /* a failed yield must never stall or reject the only lane */
-        }
-      })
-      .then(() => {
-        try {
-          this.runOptionShadowStage(task);
-        } catch {
-          this.deps.noteFeature('option_shadow_redecide_failed_seen');
-        }
-      });
+    // idle: this job's pick first (it still reads the live view its decision read), then the held picks, oldest
+    // first (at most OPTION_SHADOW_STAGE_ELIGIBLE_HELD). Each one starts only if no request is waiting by then (a
+    // request that arrives holds the rest again), so a request waits behind at most the one re-decision running.
+    const runs: OptionShadowStageDeferred[] = task ? [task] : [];
+    runs.push(...this.optionShadowStageHeld.splice(0));
+    for (const next of runs)
+      this.operation = this.operation
+        .then(async () => {
+          try {
+            await this.turnEventLoop();
+          } catch {
+            /* a failed yield must never stall or reject the only lane */
+          }
+        })
+        .then(() => {
+          try {
+            this.runOptionShadowStage(next);
+          } catch {
+            this.deps.noteFeature('option_shadow_redecide_failed_seen');
+          }
+        });
+  }
+
+  /** RARE-SPOT ADMISSION (2026-12-01): option_shadow_<option>_eligible_<what>_seen (+ _person_seen), after the answer. */
+  private noteEligible(task: OptionShadowStageDeferred, what: string, person?: boolean): void {
+    const p = person ?? this.stagedPersonDealt(task);
+    for (const key of optionShadowStageEligibleKeys(task.option, what, p))
+      this.deps.noteFeature(key);
+  }
+
+  /** An eligible pick not re-decided: counted as an eligible skip and under the stage's own per-option skip name. */
+  private noteEligibleSkip(
+    task: OptionShadowStageDeferred,
+    reason: string,
+    person?: boolean
+  ): void {
+    const p = person ?? this.stagedPersonDealt(task);
+    this.noteEligible(task, `skipped_${reason}`, p);
+    for (const key of optionShadowStageOptionSkipKeys(task.option, reason, p))
+      this.deps.noteFeature(key);
+  }
+
+  /** Holds an eligible pick for the next idle moment; past OPTION_SHADOW_STAGE_ELIGIBLE_HELD the oldest is dropped. */
+  private holdEligible(task: OptionShadowStageDeferred): void {
+    if (!task.held) {
+      task.held = true;
+      this.noteEligible(task, 'held');
+    }
+    this.optionShadowStageHeld.push(task);
+    while (this.optionShadowStageHeld.length > OPTION_SHADOW_STAGE_ELIGIBLE_HELD)
+      this.noteEligibleSkip(this.optionShadowStageHeld.shift()!, 'held_overflow');
+  }
+
+  /** ADMITTED SECOND LOOK: counted once, when the pick was re-decided and its second look answered. */
+  private noteAdmittedSecondLook(look: StagedLook): void {
+    if (look.counted || !look.admitted || !look.deep) return;
+    look.counted = true;
+    const from = look.fast.action;
+    const to = look.deep.action;
+    const a = Number.isFinite(look.fast.amount) ? (look.fast.amount as number) : null;
+    const b = Number.isFinite(look.deep.amount) ? (look.deep.amount as number) : null;
+    const sized = from === to && (a === null || b === null ? a !== b : Math.abs(a - b) > 0.005);
+    const what = from !== to ? `moved_${from}_to_${to}` : sized ? 'moved_size' : 'same';
+    const key = `option_shadow_${look.option}_admitted_second_look_${what}`;
+    this.deps.noteFeature(`${key}_seen`);
+    if (look.person) this.deps.noteFeature(`${key}_person_seen`);
   }
 
   /**
@@ -4456,7 +4584,27 @@ export class HorseDecisionWorkerRuntime {
    * cap, the shared per-minute budget. Every skip is counted. The receipt rides in the next journaled decision record.
    */
   private runOptionShadowStage(task: OptionShadowStageDeferred): void {
-    if (
+    if (task.eligible) {
+      // RARE-SPOT ADMISSION (2026-12-01): an eligible pick that meets waiting work is held again, never run in front
+      // of it; one re-decided after other jobs ran reads its decision's frozen read frame (below)
+      if (this.stopped || !this.accepting) {
+        this.noteEligibleSkip(task, 'stopped');
+        return;
+      }
+      if (this.pendingRequestIds.size > 0) {
+        this.holdEligible(task);
+        return;
+      }
+      if (
+        !(
+          Math.max(0, this.deps.now() - (task.handedAt ?? this.deps.now())) <=
+          OPTION_SHADOW_STAGE_ELIGIBLE_HELD_TTL_MS
+        )
+      ) {
+        this.noteEligibleSkip(task, 'held_expired');
+        return;
+      }
+    } else if (
       this.stopped ||
       !this.accepting ||
       this.pendingRequestIds.size > 0 ||
@@ -4465,6 +4613,7 @@ export class HorseDecisionWorkerRuntime {
       this.noteStagedBacklogSkip(task);
       return;
     }
+    const viaFrame = this.laneJobs !== task.lane;
     // PEOPLE FIRST (2026-11-21): after the answer, so reading the seats here costs the decision nothing
     let personDealt = false;
     try {
@@ -4481,6 +4630,8 @@ export class HorseDecisionWorkerRuntime {
       // PER-OPTION STAGE COUNTERS (2026-11-27): the same skip under the option it concerns
       for (const key of optionShadowStageOptionSkipKeys(task.option, reason, personDealt))
         this.deps.noteFeature(key);
+      // RARE-SPOT ADMISSION (2026-12-01): and as an eligible skip
+      if (task.eligible) this.noteEligible(task, `skipped_${reason}`, personDealt);
     };
     // HOLD'EM SHADOW (2026-11-24): the decision's stage game, after the answer (it reads what the scope read)
     let game: ReturnType<typeof optionShadowStageGameOf> = null;
@@ -4502,19 +4653,51 @@ export class HorseDecisionWorkerRuntime {
     let admitted: 'within' | 'person_over' | null = null;
     if (scaleMoved) skipped('scale');
     else if (this.optionShadowStageGuard.disabled(task.option)) skipped('stage_disabled');
-    else if (!personDealt && !this.optionShadowStageGuard.admitHorseOnly(this.deps.now())) {
+    else if (task.eligible) {
+      // RARE-SPOT ADMISSION (2026-12-01): ahead of the Horse-only cap and the shared budget (it spends neither),
+      // under its own hard ceiling per worker per clock minute
+      if (this.optionShadowStageGuard.admitEligible(this.deps.now())) admitted = 'within';
+      else skipped('eligible_ceiling');
+    } else if (!personDealt && !this.optionShadowStageGuard.admitHorseOnly(this.deps.now())) {
       this.deps.noteFeature('option_shadow_skipped_stage_horse_only_seen');
       for (const key of optionShadowStageOptionSkipKeys(task.option, 'horse_only', false))
         this.deps.noteFeature(key);
     } else if ((admitted = this.optionShadowBudget.admit(this.deps.now(), personDealt)) === null)
       skipped('rate');
-    else {
+    if (admitted !== null) {
       if (admitted === 'person_over') this.deps.noteFeature('option_shadow_rate_person_over_seen');
       // Re-enter the exact observer read view and HUD packet used by the acted decision so
       // deferred staged re-decisions never drift against ambient HorseMind state.
       installDecisionHud(task.request.opponentHud);
       installOmahaTurn4bHudProviders();
-      const timed = this.observerReads.runReadOnly(task.request, () =>
+      // RARE-SPOT ADMISSION (2026-12-01): a held eligible pick re-decided after other jobs ran reads its decision's
+      // own frozen read frame (the second look's original reads, as executeDeep does), never the live memory
+      let frameView: ReturnType<typeof decodeHorseDecisionReads> | null = null;
+      if (viaFrame) {
+        try {
+          frameView =
+            task.frame && task.planContext !== undefined
+              ? decodeHorseDecisionReads(
+                  task.frame,
+                  task.request.gameState.players,
+                  horsePlanHandKey(task.request.gameState.actionHistory, task.planContext),
+                  task.planContext
+                )
+              : null;
+        } catch {
+          frameView = null;
+        }
+        if (!frameView) {
+          this.noteEligibleSkip(task, 'held_reads_unavailable', personDealt);
+          return;
+        }
+      }
+      const readView = frameView;
+      const within = <T>(fn: () => T): T =>
+        readView
+          ? HorseMind.runInSandbox(readView, fn)
+          : this.observerReads.runReadOnly(task.request, fn);
+      const timed = within(() =>
         this.optionShadowReceipt(
           task.request,
           task.player,
@@ -4544,6 +4727,8 @@ export class HorseDecisionWorkerRuntime {
                 for (const key of [...optionShadowCounterKeys(receipt), ...ploKeys])
                   this.deps.noteFeature(`fmt_l_${key}`);
             }
+            // RARE-SPOT ADMISSION (2026-12-01): an eligible pick's verdict, under its own name
+            if (task.eligible && receipt.changed) this.noteEligible(task, 'changed', personDealt);
             this.deps.onStagedOptionShadowReceipt?.(task.request, receipt);
             if (!(this.deps.journalEnabled?.() ?? true)) return;
             if (this.stagedOptionShadowReceipts.length >= STAGED_RECEIPTS_HELD) {
@@ -4560,6 +4745,16 @@ export class HorseDecisionWorkerRuntime {
         )
       );
       if (timed !== null) {
+        if (task.eligible) {
+          this.noteEligible(task, 'redecided', personDealt);
+          if (viaFrame) this.noteEligible(task, 'redecided_from_frame', personDealt);
+        }
+        // ADMITTED SECOND LOOK (2026-12-01): this pick was re-decided; its second look may already have answered
+        if (task.look) {
+          task.look.admitted = true;
+          task.look.person = personDealt;
+          this.noteAdmittedSecondLook(task.look);
+        }
         this.deps.noteDecision('option_shadow_stage_redecide', timed.wallMs);
         // HOLD'EM SHADOW (2026-11-24): the same wall time per stage game
         if (game !== null)
@@ -4984,7 +5179,12 @@ export class HorseDecisionWorkerRuntime {
     // the answer is sent, telemetry only: option_shadow_<option>_second_look_moved_<from>_to_<to>_seen (+ _person_).
     try {
       const staged = retained.staged;
-      if (staged) this.noteStagedSecondLookMove(staged, request, decision);
+      if (staged) {
+        this.noteStagedSecondLookMove(staged, request, decision);
+        // ADMITTED SECOND LOOK (2026-12-01): the second look's answer, counted once its pick is re-decided
+        staged.deep = { action: decision.action, amount: decision.amount };
+        this.noteAdmittedSecondLook(staged);
+      }
     } catch {
       this.deps.noteFeature('option_shadow_second_look_compare_failed_seen');
     }
