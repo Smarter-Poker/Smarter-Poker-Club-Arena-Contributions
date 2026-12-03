@@ -13,6 +13,8 @@ import {
 } from './messengerSendOperation.mjs';
 import { persistReadWithRetry, readFailureMessage } from './messengerReadRetry.mjs';
 import DockMediaViewer from './DockMediaViewer';
+import DockInvoiceCard from './DockInvoiceCard';
+import { isPayableInvoiceMessage } from './invoiceDisplay.mjs';
 
 const MESSAGE_ROUTES = {
   'get-messages': '/api/messenger/get-messages',
@@ -1072,6 +1074,10 @@ export default function MessengerChat({
           const media =
             !message.is_deleted && message.message_type !== 'invoice' && safeMedia(message.content);
           const visualMedia = Boolean(media && isVisualMediaKind(media.kind));
+          const payableInvoice =
+            !message.is_deleted &&
+            message.message_type === 'invoice' &&
+            isPayableInvoiceMessage(message.media_metadata);
           return (
             <div
               key={message.id}
@@ -1079,12 +1085,20 @@ export default function MessengerChat({
               className={`dock-message ${own ? 'dock-own' : ''}`}
             >
               <div
-                className={`dock-message-bubble ${visualMedia ? 'dock-media-bubble' : ''}`}
+                className={`dock-message-bubble ${visualMedia ? 'dock-media-bubble' : ''} ${payableInvoice ? 'dock-invoice-bubble' : ''}`}
                 data-media-frame={visualMedia ? media.kind : undefined}
                 title={new Date(message.created_at).toLocaleString()}
               >
                 {message.is_deleted ? (
                   <em>Message Removed</em>
+                ) : payableInvoice ? (
+                  <DockInvoiceCard
+                    meta={message.media_metadata}
+                    services={services}
+                    actorId={actorId}
+                    identity={identity}
+                    onOpenFull={openFull}
+                  />
                 ) : message.message_type === 'invoice' ? (
                   <button type="button" onClick={openFull}>
                     Open Invoice In Messenger

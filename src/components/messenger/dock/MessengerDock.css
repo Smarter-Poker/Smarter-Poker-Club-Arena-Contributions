@@ -922,3 +922,185 @@ dialog.dock-media-viewer::backdrop {
     color: #e4e6eb;
   }
 }
+/* Payable invoice card inside a dock chat (DockInvoiceCard.jsx). */
+.dock-message-bubble.dock-invoice-bubble,
+.dock-own .dock-message-bubble.dock-invoice-bubble {
+  padding: 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 280px;
+  background: #fff;
+  color: #050505;
+  border: 1px solid #e4e6eb;
+  border-radius: 14px;
+  overflow: hidden;
+  white-space: normal;
+}
+.dock-invoice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.dock-invoice-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.dock-invoice-eyebrow {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #65676b;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.dock-invoice-pill {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.dock-invoice-pill-open {
+  background: #e7f3ff;
+  color: #0064d1;
+}
+.dock-invoice-pill-alert {
+  background: #ffebe9;
+  color: #c4291c;
+}
+.dock-invoice-pill-settled {
+  background: #e6f4ea;
+  color: #1e7e34;
+}
+.dock-invoice-pill-muted {
+  background: #f0f2f5;
+  color: #65676b;
+}
+.dock-invoice-title {
+  color: #65676b;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.dock-invoice-headline {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.dock-invoice-amount {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.dock-invoice-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.dock-invoice-meta > span:first-child {
+  flex-shrink: 0;
+  color: #65676b;
+}
+.dock-invoice-meta > span:last-child {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.dock-invoice-details {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+  margin-top: 2px;
+  border-top: 1px solid #e4e6eb;
+}
+.dock-invoice-receipt,
+.dock-invoice-note {
+  color: #65676b;
+  overflow-wrap: anywhere;
+}
+.dock-invoice-receipt {
+  color: #1e7e34;
+}
+.dock-invoice-error {
+  color: #c4291c;
+  overflow-wrap: anywhere;
+}
+.dock-invoice-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dock-message-bubble .dock-invoice-action,
+.dock-message-bubble .dock-invoice-cancel {
+  width: 100%;
+  margin-top: 4px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: normal;
+}
+.dock-message-bubble .dock-invoice-action {
+  background: #0084ff;
+  color: #fff;
+}
+.dock-message-bubble .dock-invoice-cancel {
+  margin-top: 0;
+  background: #e4e6eb;
+  color: #050505;
+}
+.dock-message-bubble .dock-invoice-action:disabled,
+.dock-message-bubble .dock-invoice-cancel:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.dock-message-bubble .dock-invoice-link {
+  color: #0084ff;
+  font-weight: 600;
+  text-decoration: none;
+}
+.dock-invoice-footer {
+  padding-top: 4px;
+  margin-top: 2px;
+  border-top: 1px solid #e4e6eb;
+}
+@media (prefers-color-scheme: dark) {
+  .dock-message-bubble.dock-invoice-bubble,
+  .dock-own .dock-message-bubble.dock-invoice-bubble {
+    background: #242526;
+    color: #e4e6eb;
+    border-color: #3e4042;
+  }
+  .dock-invoice-eyebrow,
+  .dock-invoice-title,
+  .dock-invoice-note,
+  .dock-invoice-meta > span:first-child {
+    color: #b0b3b8;
+  }
+  .dock-invoice-details,
+  .dock-invoice-footer {
+    border-top-color: #3e4042;
+  }
+  .dock-message-bubble .dock-invoice-cancel {
+    background: #3a3b3c;
+    color: #e4e6eb;
+  }
+  .dock-invoice-pill-muted {
+    background: #3a3b3c;
+    color: #b0b3b8;
+  }
+}
