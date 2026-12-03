@@ -2,7 +2,8 @@
  * WEEKLY RAKEBACK RECEIPTS IN TRANSACTION HISTORY (owner, 2026-10-31).
  * Pins: a rakeback or commission leg opens its own receipt from
  * fn_my_weekly_rakeback_receipt (keyed by the leg's chip_ledger id, never a
- * table read); the week, club, rake, rate and amount render; an unavailable
+ * table read); the week, club and amount received render, and never the rake
+ * the player paid or its rate (owner, 2026-12-03); an unavailable
  * receipt and an RPC failure say so; nothing is fetched until it is opened.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -55,9 +56,13 @@ it('opens the rakeback receipt of exactly this leg', async () => {
     p_ledger_id: '0dc2c70f-e974-473d-9509-83ea51eac17f',
   });
   expect(backend.from).not.toHaveBeenCalled();
-  expect(screen.getByText('Rake You Generated')).toBeTruthy();
-  expect(screen.getByText('5%')).toBeTruthy();
-  expect(screen.getByText('Paid To You')).toBeTruthy();
+  expect(screen.getByText('Rakeback Received')).toBeTruthy();
+  expect(screen.getByText('15')).toBeTruthy();
+  // Owner, 2026-12-03: only what they received, never the rake they paid.
+  expect(screen.queryByText('Rake You Generated')).toBeNull();
+  expect(screen.queryByText('Rakeback Rate')).toBeNull();
+  expect(screen.queryByText('300')).toBeNull();
+  expect(screen.queryByText('5%')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Hide Weekly Receipt' }));
   fireEvent.click(screen.getByRole('button', { name: 'Weekly Receipt' }));
   expect(backend.rpc).toHaveBeenCalledTimes(1);
@@ -83,6 +88,7 @@ it('shows an agent commission receipt with its role and own commission', async (
   fireEvent.click(screen.getByRole('button', { name: 'Weekly Receipt' }));
   await waitFor(() => expect(screen.getByText('Super Agent')).toBeTruthy());
   expect(screen.getByText('Your Own Commission')).toBeTruthy();
+  expect(screen.getByText('Paid To You')).toBeTruthy();
 });
 
 it('says when a movement has no weekly receipt, and when it cannot be read', async () => {

@@ -1,10 +1,12 @@
 /**
  * WEEKLY RAKEBACK RECEIPT (owner, 2026-10-31: "weekly receipts in Transaction
  * History"). A weekly rakeback or agent commission leg of the player's own chip
- * statement opens its receipt: the club, the accounting week, the rake the
- * player generated, the recorded rate and the amount paid. The receipt is read
- * by fn_my_weekly_rakeback_receipt, which answers only for a posted leg of the
- * caller's own wallet and writes nothing.
+ * statement opens its receipt: the club, the accounting week and the amount the
+ * player received. Owner, 2026-12-03: "DO NOT ADD A LINE FOR THE RAKE THEY PAID,
+ * ONLY WHAT THEY RECEIVED IN RAKE BACK." So the receipt never shows the rake the
+ * player paid or the rate behind it (the RPC no longer returns either). The
+ * receipt is read by fn_my_weekly_rakeback_receipt, which answers only for a
+ * posted leg of the caller's own wallet and writes nothing.
  */
 import { useCallback, useState } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -21,8 +23,6 @@ export interface WeeklyReceipt {
   club_name?: string | null;
   period_start?: string | null;
   period_end?: string | null;
-  rake_generated?: number | null;
-  rate_pct?: number | null;
   own_commission?: number | null;
   role?: string | null;
   pass_through?: boolean | null;
@@ -106,14 +106,6 @@ export function WeeklyRakebackReceipt({ ledgerId }: { ledgerId: string }) {
               <dd>{receipt.club_name || 'Club'}</dd>
               <dt>Week</dt>
               <dd>{receiptWeek(receipt.period_start, receipt.period_end)}</dd>
-              {receipt.kind === 'rakeback' && (
-                <>
-                  <dt>Rake You Generated</dt>
-                  <dd>{compactChips(Number(receipt.rake_generated ?? 0))}</dd>
-                  <dt>Rakeback Rate</dt>
-                  <dd>{Number(receipt.rate_pct ?? 0)}%</dd>
-                </>
-              )}
               {receipt.kind === 'commission' && (
                 <>
                   <dt>Role</dt>
@@ -126,7 +118,13 @@ export function WeeklyRakebackReceipt({ ledgerId }: { ledgerId: string }) {
                   )}
                 </>
               )}
-              <dt>{receipt.direction === 'out' ? 'Passed On' : 'Paid To You'}</dt>
+              <dt>
+                {receipt.direction === 'out'
+                  ? 'Passed On'
+                  : receipt.kind === 'rakeback'
+                    ? 'Rakeback Received'
+                    : 'Paid To You'}
+              </dt>
               <dd>{compactChips(Number(receipt.amount ?? 0))}</dd>
             </dl>
           )}

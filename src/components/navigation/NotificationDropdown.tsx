@@ -18,6 +18,8 @@ import { leaveForHub } from '../../lib/openExternal';
 import {
   CHAT_MESSAGE_TYPE_EXCLUSION_OR,
   isChatMessageNotificationType,
+  isHistoryOnlyNotificationType,
+  isKeptOutOfTheBell,
 } from '../../lib/notificationFilters';
 import { buildTableInviteDeepLink } from '../../services/NotificationService';
 
@@ -109,7 +111,10 @@ export default function NotificationDropdown({ onNavigate }: NotificationDropdow
           const json = await res.json();
           if (json?.success && Array.isArray(json.notifications)) {
             mapped = json.notifications
-              .filter((n: any) => !isChatMessageNotificationType(n?.type))
+              .filter(
+                (n: any) =>
+                  !isChatMessageNotificationType(n?.type) && !isHistoryOnlyNotificationType(n?.type)
+              )
               .map((n: any) => ({
                 id: n.id,
                 type: n.type,
@@ -140,16 +145,18 @@ export default function NotificationDropdown({ onNavigate }: NotificationDropdow
         .limit(20);
 
       if (!error && data) {
-        mapped = data.map((n: any) => ({
-          id: n.id,
-          type: n.type,
-          title: n.title,
-          message: n.message,
-          data: n.data,
-          isRead: n.read,
-          createdAt: n.created_at,
-          link: n.link || n.action_url || null,
-        }));
+        mapped = data
+          .filter((n: any) => !isHistoryOnlyNotificationType(n?.type))
+          .map((n: any) => ({
+            id: n.id,
+            type: n.type,
+            title: n.title,
+            message: n.message,
+            data: n.data,
+            isRead: n.read,
+            createdAt: n.created_at,
+            link: n.link || n.action_url || null,
+          }));
       }
     }
 
@@ -173,7 +180,9 @@ export default function NotificationDropdown({ onNavigate }: NotificationDropdow
     event: 'INSERT',
     onPayload: (payload) => {
       const n = payload.new as any;
-      if (!n || isChatMessageNotificationType(n.type)) return;
+      // Chat rows, history-only Transfer Recorded receipts and rows written
+      // already read never enter the bell or its unread count.
+      if (isKeptOutOfTheBell(n)) return;
       setNotifications((prev) =>
         [
           {
