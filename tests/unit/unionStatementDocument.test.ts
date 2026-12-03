@@ -83,6 +83,24 @@ describe('union statement document', () => {
     expect(at('MIDWAY-2026-000045')).toBeLessThan(at('All Amounts In Chips.'));
   });
 
+  it('prints the same outstanding balance after a receipt and a credit on a new weekly statement', () => {
+    const club = {
+      ...kings(true),
+      weekly_collection: {
+        net_before_advances: 6042.96,
+        prior_advance_to_union: 0,
+        net_after_advances: 6042.96,
+      },
+      paid_total: 100,
+      remaining_unpaid: 5921.71,
+    };
+    const doc = buildUnionStatementDocument(club, 'Midway Union');
+    expect(value(doc.header, 'Amount To Settle')).toBe('5,921.71');
+    expect(value(doc.lines, 'Payments Received')).toBe('100.00');
+    expect(value(doc.lines, 'Outstanding')).toBe('5,921.71');
+    expect(doc.amountToSettleAfterAdjustments).toBe('5,921.71');
+  });
+
   it('prints a statement with no adjustments and says so', () => {
     const doc = buildUnionStatementDocument(kings(false), 'Midway Union');
     expect(value(doc.header, 'Amount To Settle')).toBe('6,042.96');

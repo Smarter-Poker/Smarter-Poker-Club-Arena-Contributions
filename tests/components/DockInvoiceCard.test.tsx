@@ -91,6 +91,32 @@ function receivablesService(initial: ReturnType<typeof makeRow>) {
 const identity = { current: ACTOR };
 
 describe('DockInvoiceCard', () => {
+  it('shows the remaining debt and original pre-rakeback calculation after a partial receipt', async () => {
+    const { request } = receivablesService(
+      makeRow({
+        kind: 'credit',
+        status: 'partial',
+        paid: 1000,
+        remaining: 1500,
+        calculation: {
+          issued_amount: 2500,
+          weekly_credit_basis: { version: 1, credit_line: 3000, agent_wallet_before_rakeback: 500 },
+        },
+      })
+    );
+    const { container } = render(
+      <DockInvoiceCard
+        meta={META}
+        services={{ request }}
+        actorId={ACTOR}
+        identity={identity}
+        onOpenFull={() => {}}
+      />
+    );
+    expect(await screen.findByText('Less Agent Wallet Before Rakeback')).toBeVisible();
+    expect(screen.getByText('Agent Top-Up At Issue')).toBeVisible();
+    expect(container.querySelector('.dock-invoice-amount')?.textContent).toBe('1,500.00 Chips');
+  });
   it('shows the payee a readable card and marks paid only on the second tap', async () => {
     const { request, calls } = receivablesService(makeRow());
     const onOpenFull = vi.fn();

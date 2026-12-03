@@ -246,6 +246,56 @@ describe('Union Statements request identity', () => {
     expect(screen.getByText(/Summary, Not An Additional Payment Request/)).toBeVisible();
   });
 
+  it('reads a post-rakeback collectible independently of ECO and keeps a payer from confirming', async () => {
+    const value: any = statementBoard('union-a', 'Midway Union', 'Prospective Club');
+    Object.assign(value.clubs[0], {
+      players_won: -330.25,
+      eco_amount: -64,
+      presettled: 30,
+      stored_outstanding: -120.25,
+      weekly_collection: {
+        version: 1,
+        basis: 'player_result_plus_rakeback',
+        player_win_loss: -330.25,
+        rakeback_credit: 180,
+        net_before_advances: 150.25,
+        prior_advance_to_union: 30,
+        net_after_advances: 120.25,
+      },
+    });
+    value.totals.eco_amount = -64;
+    testState.rpc.mockImplementation((name: string) =>
+      Promise.resolve(
+        name === 'ca_union_insurance_pnl'
+          ? insurance()
+          : {
+              data:
+                name === 'ca_union_statement_payment_actions'
+                  ? { receive: false, reopen: false }
+                  : value,
+              error: null,
+            }
+      )
+    );
+    render(<UnionStatementsPage />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Prospective Club Statement Details' })
+    );
+    expect(screen.getByText('Player Result After Rakeback (Positive Club Owes)')).toBeVisible();
+    expect(screen.getByText('Invoice At Issue After Advances (Positive Club Owes)')).toBeVisible();
+    expect(screen.queryByText(/Amount Due Is What Remains: Combined ECO/)).toBeNull();
+    await waitFor(() =>
+      expect(testState.rpc).toHaveBeenCalledWith('ca_union_statement_payment_actions', {
+        p_invoice_id: 'union-a-invoice',
+      })
+    );
+    expect(screen.queryByRole('button', { name: 'Mark Paid' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    const csv = testState.downloadCsv.mock.calls[0][1] as string;
+    expect(csv).toContain('weekly_collectible_before_advances_positive_club_owes');
+    expect(csv).toMatch(/150.25,120.25$/);
+  });
+
   it('renders explicit legacy payment uncertainty without hiding valid invoices or inventing zero', async () => {
     const value: any = statementBoard('union-a', 'Midway Union', 'Legacy Club');
     Object.assign(value.clubs[0], {
@@ -271,7 +321,7 @@ describe('Union Statements request identity', () => {
     expect(screen.getAllByText('Unavailable').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Legacy Club Statement Details' }));
     expect(screen.getByText(/Historical Payment Details Are Unavailable/)).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Reopen' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Reopen' })).toBeNull();
     expect(screen.queryByText('Could Not Load Statements.')).toBeNull();
   });
 
@@ -515,7 +565,7 @@ describe('Union Statements request identity', () => {
     render(<UnionStatementsPage />);
     const clubName = await screen.findByText('Alpha Club');
     fireEvent.click(clubName.closest('button') as HTMLButtonElement);
-    fireEvent.click(screen.getByRole('button', { name: 'Record A Payment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Record An Advance' }));
     fireEvent.change(screen.getByLabelText('Payment Received From Alpha Club'), {
       target: { value: '15.25' },
     });
@@ -545,40 +595,35 @@ describe('Union Statements request identity', () => {
     );
   });
 
-  it('keeps mark-paid amount null and refuses a receipt for another invoice', async () => {
+  it('sends the displayed remaining balance and refuses a receipt for another invoice', async () => {
     testState.rpc.mockImplementation((name: string) => {
       if (name === 'ca_union_insurance_pnl') return Promise.resolve(insurance());
-      if (name === 'ca_union_set_statement_paid') {
-        return Promise.resolve({
-          data: {
-            success: true,
-            invoice_id: 'another-invoice',
-            status: 'paid',
-            paid_total: 120.25,
-            owed: 120.25,
-            fully_settled: true,
-          },
-          error: null,
-        });
-      }
+      if (name === 'ca_union_statement_payment_actions')
+        return Promise.resolve({ data: { receive: true, reopen: false }, error: null });
       return Promise.resolve({
         data: statementBoard('union-a', 'alpha union', 'alpha club'),
         error: null,
       });
     });
-
+    testState.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: true,
+        payments: [{ success: true, invoice_id: 'another-invoice' }],
+      }),
+    });
     render(<UnionStatementsPage />);
     const clubName = await screen.findByText('Alpha Club');
     fireEvent.click(clubName.closest('button') as HTMLButtonElement);
-    fireEvent.click(screen.getByRole('button', { name: 'Mark Paid' }));
-
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark Paid' }));
     await waitFor(() =>
-      expect(testState.rpc).toHaveBeenCalledWith('ca_union_set_statement_paid', {
-        p_invoice_id: 'union-a-invoice',
-        p_paid: true,
-        p_amount: null,
-        p_note: null,
-      })
+      expect(testState.fetch).toHaveBeenCalledWith(
+        '/api/messenger/receivables',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"expected_remaining":120.25'),
+        })
+      )
     );
     await waitFor(() =>
       expect(testState.reportError).toHaveBeenCalledWith(
@@ -687,7 +732,7 @@ describe('Union Statements painted-console contract', () => {
       const openPayment = async () => {
         const club = await screen.findByText('Alpha Club');
         fireEvent.click(club.closest('button') as HTMLButtonElement);
-        fireEvent.click(screen.getByRole('button', { name: 'Record A Payment' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Record An Advance' }));
       };
       const view = render(<UnionStatementsPage />);
       await openPayment();
@@ -708,7 +753,7 @@ describe('Union Statements painted-console contract', () => {
       expect(payments[1]).toEqual(payments[0]);
       const club = await screen.findByText('Alpha Club');
       fireEvent.click(club.closest('button') as HTMLButtonElement);
-      fireEvent.click(screen.getByRole('button', { name: 'Record A Payment' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Record An Advance' }));
       expect(screen.getByLabelText('Payment Received From Alpha Club')).not.toBeDisabled();
     }
   );
@@ -724,7 +769,7 @@ describe('Union Statements painted-console contract', () => {
     render(<UnionStatementsPage />);
     const club = await screen.findByText('Alpha Club');
     fireEvent.click(club.closest('button') as HTMLButtonElement);
-    fireEvent.click(screen.getByRole('button', { name: 'Record A Payment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Record An Advance' }));
     const amount = screen.getByLabelText('Payment Received From Alpha Club');
     fireEvent.change(amount, { target: { value: '10000000000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Record' }));

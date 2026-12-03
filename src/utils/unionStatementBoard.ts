@@ -12,6 +12,7 @@ export interface WeeklyPlayerResults {
 }
 
 export interface UnionStatementClub {
+  weekly_collection?: ReturnType<typeof parseWeeklyCollection>;
   weekly_player_results?: WeeklyPlayerResults | null;
   eco_version?: number | null;
   eco_components?: UnionEcoComponent[] | null;
@@ -239,6 +240,31 @@ function weekInstants(start: unknown, end: unknown, label: string): [string | nu
 const cents = (value: number): number => Math.round(value * 100);
 const sumCents = (values: number[]): number => values.reduce((sum, value) => sum + cents(value), 0);
 
+export function parseWeeklyCollection(row: Record<string, unknown>) {
+  if (row.weekly_collection == null) return null;
+  const facts = objectValue(row.weekly_collection, 'Weekly collection');
+  if (facts.version !== 1 || facts.basis !== 'player_result_plus_rakeback')
+    throw new Error('Unrecognized weekly collection basis');
+  const before = moneyValue(facts.net_before_advances, 'Weekly amount before advances');
+  const advances = moneyValue(facts.prior_advance_to_union, 'Weekly advances');
+  const after = moneyValue(facts.net_after_advances, 'Weekly amount at issue');
+  const players = moneyValue(facts.player_win_loss, 'Weekly player win/loss');
+  const rakeback = moneyValue(facts.rakeback_credit, 'Weekly rakeback');
+  if (
+    cents(players) !== cents(moneyValue(row.players_won, 'Recorded player win/loss')) ||
+    cents(rakeback) !== cents(moneyValue(row.rakeback_due, 'Recorded rakeback')) ||
+    cents(before) !== -cents(players) - cents(rakeback) ||
+    cents(advances) !== cents(moneyValue(row.presettled, 'Recorded advances')) ||
+    cents(after) !== cents(before) - cents(advances)
+  )
+    throw new Error('Weekly collection does not reconcile');
+  return {
+    net_before_advances: before,
+    prior_advance_to_union: advances,
+    net_after_advances: after,
+  };
+}
+
 export function parseWeeklyPlayerResults(row: Record<string, unknown>): WeeklyPlayerResults | null {
   // Old immutable invoices have no original activity split. Missing stays unknown.
   if (row.weekly_player_results !== undefined && row.weekly_player_results !== null) {
@@ -351,6 +377,7 @@ function parseClub(value: unknown, unionId: string): ParsedClub {
     throw new Error('Statement house row is misidentified');
   parsed.union_house = house;
 
+  parsed.weekly_collection = parseWeeklyCollection(row);
   parsed.weekly_player_results = parseWeeklyPlayerResults(row);
 
   if (row.eco_version === 2 && !parsed.eco_components)
@@ -455,7 +482,10 @@ function parseClub(value: unknown, unionId: string): ParsedClub {
   if (parsed.stored_outstanding !== null) {
     const due = cents(parsed.stored_outstanding);
     if (
-      due !== cents(parsed.eco_amount) + cents(parsed.presettled) ||
+      due !==
+        (parsed.weekly_collection
+          ? -cents(parsed.weekly_collection.net_after_advances)
+          : cents(parsed.eco_amount) + cents(parsed.presettled)) ||
       Math.abs(due) !== Math.abs(cents(parsed.amount)) ||
       Math.sign(due) !==
         (parsed.direction === 'union owes club'
@@ -783,6 +813,8 @@ export function unionStatementAmountDue(
     | 'club_name'
     | 'credit_notes'
     | 'remaining_after_credits'
+    | 'weekly_collection'
+    | 'remaining_unpaid'
   >,
   clubName: string,
   unionName: string
@@ -790,6 +822,10 @@ export function unionStatementAmountDue(
   const payLine = unionStatementPayLine(club, clubName, unionName);
   if (club.status === 'missing' || club.direction === 'square' || cents(club.amount) === 0)
     return payLine;
+  if (club.weekly_collection && club.remaining_unpaid != null)
+    return club.remaining_unpaid === 0
+      ? 'Nothing Due'
+      : `${payLine} ${formatWalletChips(club.remaining_unpaid)}`;
   if (club.credit_notes?.length) {
     const remaining = club.remaining_after_credits ?? 0;
     return cents(remaining) <= 0

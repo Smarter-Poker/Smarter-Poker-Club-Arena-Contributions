@@ -12,6 +12,7 @@ import {
   markPaidItem,
   receiptLine,
   remainingOf,
+  weeklyInvoiceCalculation,
 } from './invoiceDisplay.mjs';
 
 const NETWORK_RETRIES = 2;
@@ -213,7 +214,8 @@ export default function DockInvoiceCard({ meta, services, actorId, identity, onO
   const paidSoFar = Number(row.paid);
   const partial = Number.isFinite(paidSoFar) && paidSoFar > 0 && (remainingOf(row) ?? 0) > 0;
   const receipt = String(row.status).toLowerCase() === 'paid' ? receiptLine(row) : null;
-  const details = Array.isArray(row.details) ? row.details.slice(0, 6) : [];
+  const details =
+    weeklyInvoiceCalculation(row) ?? (Array.isArray(row.details) ? row.details.slice(0, 6) : []);
   const showMarkPaid = canMarkPaid(row);
   const showAwaiting = awaitingPayee(row);
 
@@ -225,7 +227,13 @@ export default function DockInvoiceCard({ meta, services, actorId, identity, onO
       </div>
       {row.title && <div className="dock-invoice-title">{row.title}</div>}
       <div className="dock-invoice-headline">{headline(row)}</div>
-      <div className="dock-invoice-amount">{formatChips(row.owed)}</div>
+      <div className="dock-invoice-amount">
+        {formatChips(
+          row.calculation && row.status !== 'paid' && row.remaining != null
+            ? row.remaining
+            : row.owed
+        )}
+      </div>
       {partial && (
         <div className="dock-invoice-meta">
           <span>Remaining</span>

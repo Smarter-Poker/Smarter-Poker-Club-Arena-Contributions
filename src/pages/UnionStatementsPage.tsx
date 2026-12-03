@@ -212,6 +212,8 @@ function boardToCsv(rows: BoardClub[], unionName: string | null): string {
     'player_result_excluding_fees',
     'rakeback_paid_to_club',
     'signed_amount_due_positive_union_pays',
+    'weekly_collectible_before_advances_positive_club_owes',
+    'weekly_collectible_at_issue_positive_club_owes',
   ];
   const union = unionName ?? 'Union';
   // Member clubs first; the union's own house club statement last.
@@ -255,7 +257,7 @@ function boardToCsv(rows: BoardClub[], unionName: string | null): string {
       csvMoney(r.weekly_player_results?.total_net_loss),
       csvMoney(r.weekly_player_results?.rakeback_credit),
       csvMoney(r.weekly_player_results?.eco_charge),
-      csvMoney(r.weekly_player_results?.weekly_net_due_to_union),
+      csvMoney(r.weekly_collection ? null : r.weekly_player_results?.weekly_net_due_to_union),
       csvMoney(r.eco_amount),
       ...unionEcoRows(r).map(([, value]) => (value === null ? 'Unavailable' : csvMoney(value))),
       ...(['cash', 'tournament'] as const).flatMap((activity) => {
@@ -269,6 +271,8 @@ function boardToCsv(rows: BoardClub[], unionName: string | null): string {
       csvMoney(r.player_pnl_net),
       csvMoney(r.status === 'missing' ? null : r.rakeback_due),
       csvMoney(r.stored_outstanding),
+      csvMoney(r.weekly_collection?.net_before_advances),
+      csvMoney(r.weekly_collection?.net_after_advances),
     ]
       .map(cell)
       .join(',')
@@ -371,6 +375,46 @@ export default function UnionStatementsPage() {
   } | null>(null);
 
   const board = snapshot?.scope === scopeIdentity ? snapshot.board : null;
+  const expandedInvoice = board?.clubs.find((club) => club.club_id === expanded)?.invoice_id;
+  const [paymentActions, setPaymentActions] = useState<{
+    invoice: string;
+    scope: string;
+    receive: boolean;
+    reopen: boolean;
+  } | null>(null);
+  const operation = useRef<{
+    scope: string;
+    invoice: string;
+    remaining: number;
+    id: string;
+  } | null>(null);
+  useEffect(() => {
+    let active = true;
+    setPaymentActions(null);
+    if (expandedInvoice) {
+      void (async () => {
+        try {
+          const { data, error } = await supabase.rpc('ca_union_statement_payment_actions', {
+            p_invoice_id: expandedInvoice,
+          });
+          if (error) throw error;
+          if (active && isRecord(data)) {
+            setPaymentActions({
+              scope: scopeIdentity,
+              invoice: expandedInvoice,
+              receive: data.receive === true,
+              reopen: data.reopen === true,
+            });
+          }
+        } catch (error) {
+          if (active) reportError(error, 'UnionStatementsPage.payment_actions');
+        }
+      })();
+    }
+    return () => {
+      active = false;
+    };
+  }, [expandedInvoice, scopeIdentity, board]);
   const insurancePnl = insuranceSnapshot?.scope === routeIdentity ? insuranceSnapshot.value : null;
   const stateForScope: RequestState =
     requestState.scope === scopeIdentity
@@ -696,14 +740,74 @@ export default function UnionStatementsPage() {
   );
 
   const setPaid = useCallback(
-    async (invoiceId: string, paid: boolean) => {
-      if (!invoiceId) return;
+    async (invoiceId: string, paid: boolean, remaining: number | null | undefined) => {
+      if (
+        !invoiceId ||
+        paymentActions?.scope !== scopeIdentity ||
+        paymentActions.invoice !== invoiceId ||
+        !(paid ? paymentActions.receive : paymentActions.reopen)
+      )
+        return;
       const actionScope = scopeIdentity;
       if (settlementInFlightRef.current?.scope === actionScope) return;
       settlementInFlightRef.current = { scope: actionScope, invoiceId };
       const isCurrent = () => isMounted.current && activeScopeRef.current === actionScope;
       setSettlingAction({ scope: actionScope, invoiceId });
       try {
+        if (paid) {
+          if (remaining == null || remaining <= 0) return;
+          const { data: session, error: sessionError } = await supabase.auth.getSession();
+          if (!isCurrent()) return;
+          if (sessionError) throw sessionError;
+          const token = session?.session?.access_token;
+          if (!token) throw new Error('Session expired');
+          if (
+            operation.current?.scope !== actionScope ||
+            operation.current?.invoice !== invoiceId ||
+            operation.current?.remaining !== remaining
+          )
+            operation.current = {
+              scope: actionScope,
+              invoice: invoiceId,
+              remaining,
+              id: crypto.randomUUID(),
+            };
+          const id = operation.current.id;
+          const response = await fetch('/api/messenger/receivables', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({
+              action: 'mark_paid',
+              items: [{ invoice_id: invoiceId, operation_id: id, expected_remaining: remaining }],
+            }),
+          });
+          const data = await response.json();
+          if (!isCurrent()) return;
+          const receipt = data?.payments?.[0];
+          if (
+            !response.ok ||
+            data?.success !== true ||
+            receipt?.success !== true ||
+            receipt.invoice_id !== invoiceId ||
+            receipt.amount !== remaining ||
+            receipt.remaining !== 0 ||
+            receipt.status !== 'paid' ||
+            receipt.chips_transferred !== false ||
+            (!receipt.duplicate && receipt.operation_id !== id)
+          ) {
+            reportError(
+              new Error('Payment receipt mismatch or request rejected'),
+              'UnionStatementsPage.set_paid_receipt',
+              { invoiceId, paid }
+            );
+            toast.error('Statement Receipt Could Not Be Verified. Review The Refreshed Board.');
+          } else {
+            operation.current = null;
+            toast.success('Statement Marked Paid');
+          }
+          await load();
+          return;
+        }
         const { data, error: rpcError } = await supabase.rpc('ca_union_set_statement_paid', {
           p_invoice_id: invoiceId,
           p_paid: paid,
@@ -757,7 +861,7 @@ export default function UnionStatementsPage() {
         if (isCurrent()) setSettlingAction(null);
       }
     },
-    [isMounted, load, scopeIdentity, toast]
+    [isMounted, load, scopeIdentity, toast, paymentActions]
   );
 
   const exportCsv = useCallback(() => {
@@ -822,7 +926,9 @@ export default function UnionStatementsPage() {
               c.weekly_player_results.eco_charge,
             ],
             [
-              'Full Weekly Net (Positive Club Owes)',
+              c.weekly_collection
+                ? 'Weekly Activity Including ECO (Informational)'
+                : 'Full Weekly Net (Positive Club Owes)',
               c.weekly_player_results.weekly_net_due_to_union,
             ],
           ] as Array<[string, number]>)
@@ -833,6 +939,18 @@ export default function UnionStatementsPage() {
         eco.base,
       ]),
       ['Combined ECO Adjustment (Negative Means The Club Pays)', c.eco_amount],
+      ...(c.weekly_collection
+        ? ([
+            [
+              'Player Result After Rakeback (Positive Club Owes)',
+              c.weekly_collection.net_before_advances,
+            ],
+            [
+              'Invoice At Issue After Advances (Positive Club Owes)',
+              c.weekly_collection.net_after_advances,
+            ],
+          ] as Array<[string, number]>)
+        : []),
       ['Recorded Presettlements', c.presettled],
       ['Settled In Chips', c.settled_in_chips ?? null],
       ['Remaining Unpaid Balance', c.remaining_unpaid ?? null],
@@ -951,6 +1069,7 @@ export default function UnionStatementsPage() {
               </>
             )}
             {c.status !== 'missing' &&
+              !c.weekly_collection &&
               c.settled_in_chips !== null &&
               c.settled_in_chips !== undefined &&
               c.player_pnl_net !== null &&
@@ -958,6 +1077,7 @@ export default function UnionStatementsPage() {
                 <div className={styles.state}>{settledInChipsNote(c, unionLabel, clubLabel)}</div>
               )}
             {c.status !== 'missing' &&
+              !c.weekly_collection &&
               c.stored_outstanding !== null &&
               c.stored_outstanding !== undefined && (
                 <div className={styles.state}>
@@ -966,7 +1086,13 @@ export default function UnionStatementsPage() {
                   {square ? 'Nothing Is Owed Either Way.' : `${amountDue}.`}
                 </div>
               )}
-            {c.status !== 'missing' && (
+            {c.weekly_collection && (
+              <div className={styles.state}>
+                The Weekly Invoice Includes Player Win/Loss And Club Rakeback. Advances Apply At
+                Issue. Credit Notes And Payments Reduce The Unpaid Balance.
+              </div>
+            )}
+            {c.status !== 'missing' && !c.weekly_collection && (
               <div className={styles.state}>
                 Signs: Player Win/Loss, Player Result Excluding Fees, Settled In Chips And Combined
                 ECO Are Counted Toward The Club, So Negative Means Players Lost Or The Club Pays.
@@ -1051,24 +1177,30 @@ export default function UnionStatementsPage() {
                 className={styles.linkBtn}
                 onClick={() => openPayment(c.club_id)}
               >
-                {payingClub === c.club_id ? 'Cancel Payment' : 'Record A Payment'}
+                {payingClub === c.club_id ? 'Cancel Advance' : 'Record An Advance'}
               </button>
-              {c.invoice_id && c.status !== 'cancelled' && (
-                <button
-                  type="button"
-                  className={c.status === 'paid' ? styles.linkBtnMuted : styles.linkBtn}
-                  onClick={() => {
-                    void setPaid(c.invoice_id as string, c.status !== 'paid');
-                  }}
-                  disabled={settlingId === c.invoice_id || c.payment_details_available === false}
-                >
-                  {settlingId === c.invoice_id
-                    ? 'Saving...'
-                    : c.status === 'paid'
-                      ? 'Reopen'
-                      : 'Mark Paid'}
-                </button>
-              )}
+              {c.invoice_id &&
+                paymentActions?.scope === scopeIdentity &&
+                paymentActions.invoice === c.invoice_id &&
+                c.payment_details_available !== false &&
+                (c.status === 'paid'
+                  ? paymentActions.reopen
+                  : paymentActions.receive && (c.remaining_unpaid ?? 0) > 0) && (
+                  <button
+                    type="button"
+                    className={c.status === 'paid' ? styles.linkBtnMuted : styles.linkBtn}
+                    onClick={() => {
+                      void setPaid(c.invoice_id as string, c.status !== 'paid', c.remaining_unpaid);
+                    }}
+                    disabled={settlingId === c.invoice_id}
+                  >
+                    {settlingId === c.invoice_id
+                      ? 'Saving...'
+                      : c.status === 'paid'
+                        ? 'Reopen'
+                        : 'Mark Paid'}
+                  </button>
+                )}
             </div>
           </div>
         )}

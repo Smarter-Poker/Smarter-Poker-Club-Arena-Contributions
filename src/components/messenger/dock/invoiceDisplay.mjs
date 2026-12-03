@@ -129,6 +129,66 @@ export function invoiceStatus(row) {
   return { label, tone };
 }
 
+// Signed club figures use positive for club debt and negative for union debt.
+// Keep missing components unavailable even when the invoice itself is zero.
+export function weeklyInvoiceCalculation(row) {
+  const snapshot = row?.calculation;
+  if (!snapshot) return null;
+  const line = (label, value) => ({ label, amount: Number.isFinite(value) ? value : null });
+  const signed = (value, positive, negative, unknown) => {
+    if (!Number.isFinite(value)) return line(unknown, null);
+    return line(value < 0 ? negative : positive, Math.abs(value));
+  };
+  const credit = snapshot.weekly_credit_basis;
+  const collection = snapshot.weekly_collection;
+  let lines;
+  if (row.kind === 'credit' && credit?.version === 1) {
+    lines = [
+      line('Credit Line', credit.credit_line),
+      line('Less Agent Wallet Before Rakeback', credit.agent_wallet_before_rakeback),
+      line('Agent Top-Up At Issue', snapshot.issued_amount),
+    ];
+  } else if (row.kind === 'union' && collection?.version === 1) {
+    lines = [
+      signed(collection.player_win_loss, 'Players Won', 'Players Lost', 'Player Result'),
+      line('Club Rakeback Credit', collection.rakeback_credit),
+      signed(
+        collection.net_before_advances,
+        'Due To Union Before Advances',
+        'Due To Club Before Advances',
+        'Due Before Advances'
+      ),
+      signed(
+        collection.prior_advance_to_union,
+        'Advance Paid To Union',
+        'Advance Paid To Club',
+        'Advance Payment'
+      ),
+      signed(
+        collection.net_after_advances,
+        'Invoice At Issue To Union',
+        'Invoice At Issue To Club',
+        'Invoice At Issue'
+      ),
+    ];
+    if (collection.net_after_advances === 0)
+      lines[lines.length - 1] = line('Nothing Owed At Issue', 0);
+    if (
+      Number.isFinite(snapshot.issued_amount) &&
+      Number.isFinite(row.owed) &&
+      row.owed < snapshot.issued_amount
+    ) {
+      lines.push(
+        line(
+          'Credits Applied After Issue',
+          Math.round((snapshot.issued_amount - row.owed) * 100) / 100
+        )
+      );
+    }
+  } else return null;
+  return lines;
+}
+
 export function remainingOf(row) {
   return finite(row?.remaining) ?? 0;
 }
@@ -152,7 +212,9 @@ export function awaitingPayee(row) {
 export function headline(row) {
   const payer = row?.payer_name || 'Payer';
   const payee = row?.payee_name || 'Payee';
-  return `${payer} Owes ${payee}`;
+  return row?.calculation && row.status === 'paid'
+    ? `${payer} Paid ${payee}`
+    : `${payer} Owes ${payee}`;
 }
 
 /** Latest receipt line, for a paid invoice. */

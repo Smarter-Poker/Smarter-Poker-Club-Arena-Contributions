@@ -1,0 +1,4 @@
+{
+  "_owner": "Union Statements. World Hub migration 20261203210509_union_statements_share_messenger_receipts installed the authenticated receiving-account permission reader.",
+  "functions": ["ca_union_statement_payment_actions"]
+}

@@ -5,7 +5,7 @@ import ClubDataSourceDetails, {
 } from '../../components/club/ClubDataSourceDetails';
 import ClubDataReportGuide from '../../components/club/ClubDataReportGuide';
 import { useClubDataFilters } from '../../hooks/useClubDataFilters';
-import { parseWeeklyPlayerResults } from '../../utils/unionStatementBoard';
+import { parseWeeklyPlayerResults, parseWeeklyCollection } from '../../utils/unionStatementBoard';
 import { unionEcoRows, unionEcoComponents } from '../../utils/unionEco';
 import { usePlayerPreference } from '../../hooks/usePlayerPreference';
 import ClubDataReconciliation from '../../components/club/ClubDataReconciliation';
@@ -635,12 +635,34 @@ function isInvoiceRow(value: unknown): value is InvoiceRow {
     return false;
   }
   try {
-    if (value.breakdown) parseWeeklyPlayerResults(value.breakdown as Record<string, unknown>);
+    if (value.breakdown) {
+      const fields = value.breakdown as Record<string, unknown>;
+      parseWeeklyPlayerResults(fields);
+      const collection = parseWeeklyCollection(fields);
+      if (
+        collection &&
+        (Math.abs(Math.round(collection.net_after_advances * 100)) !==
+          Math.abs(Math.round(value.amount * 100)) ||
+          value.direction !==
+            (collection.net_after_advances > 0
+              ? 'club owes union'
+              : collection.net_after_advances < 0
+                ? 'union owes club'
+                : 'square'))
+      )
+        return false;
+    }
   } catch {
     return false;
   }
   const amountCents = Math.abs(Math.round(value.amount * 100));
-  const paidCents = Math.round(value.paid_total * 100);
+  if (
+    value.applied_credits != null &&
+    (!isExactCent(value.applied_credits) || value.applied_credits < 0)
+  )
+    return false;
+  const paidCents =
+    Math.round(value.paid_total * 100) + Math.round(Number(value.applied_credits ?? 0) * 100);
   return Math.round(value.outstanding * 100) === Math.max(amountCents - paidCents, 0);
 }
 
@@ -3350,6 +3372,14 @@ export default function ClubDataPage({
       return null;
     }
   }, [latestInvoice]);
+  const collection = useMemo(() => {
+    if (!latestInvoice?.breakdown) return null;
+    try {
+      return parseWeeklyCollection(latestInvoice.breakdown);
+    } catch {
+      return null;
+    }
+  }, [latestInvoice]);
   const unionOwesClub = latestInvoice?.direction === 'union owes club';
   const delta = snapshot?.previous_coverage?.complete === false ? undefined : snapshot?.delta;
   const prevRange = snapshot?.previous_range;
@@ -3906,7 +3936,11 @@ export default function ClubDataPage({
                    the colour and the sign; status only decides whether it is settled. */}
                   <div className={`${styles.dataRow} ${styles.figureRow}`}>
                     <span className={`sc-label sc-ink--blue ${styles.dataLabel}`}>
-                      {unionOwesClub ? 'Owed To You' : 'You Owe'}
+                      {collection && latestInvoice.outstanding === 0
+                        ? 'Remaining Balance'
+                        : unionOwesClub
+                          ? 'Owed To You'
+                          : 'You Owe'}
                     </span>
                     <span
                       className={`${styles.figure} ${styles.figureBig} ${
@@ -3919,8 +3953,18 @@ export default function ClubDataPage({
                               : 'sc-ink--silver'
                       }`}
                     >
-                      {unionOwesClub ? '+' : Number(latestInvoice.amount) > 0 ? '-' : ''}
-                      {money(Math.abs(Number(latestInvoice.amount) || 0))}
+                      {collection && latestInvoice.outstanding === 0
+                        ? ''
+                        : unionOwesClub
+                          ? '+'
+                          : Number(latestInvoice.amount) > 0
+                            ? '-'
+                            : ''}
+                      {money(
+                        collection
+                          ? latestInvoice.outstanding
+                          : Math.abs(Number(latestInvoice.amount) || 0)
+                      )}
                     </span>
                   </div>
                   <div className={styles.dataRow}>
@@ -3990,9 +4034,9 @@ export default function ClubDataPage({
                       Statement Detail
                     </span>
                     <p className="sc-copy">
-                      Negative Player Net Loss Means Players Won. Full Weekly Net Is A Summary, Not
-                      An Additional Payment Request. The Unpaid Balance Follows The Statement
-                      Direction.
+                      {collection
+                        ? 'The Weekly Invoice Includes Player Win/Loss And Club Rakeback. Advances Apply At Issue.'
+                        : 'Negative Player Net Loss Means Players Won. Full Weekly Net Is A Summary, Not An Additional Payment Request. The Unpaid Balance Follows The Statement Direction.'}
                     </p>
                     {[
                       // The figures come from the invoice; the percentages used to be
@@ -4017,9 +4061,23 @@ export default function ClubDataPage({
                       ['Less Club Rakeback Credit', weeklyPlayerResults?.rakeback_credit ?? null],
                       ['ECO Charge Or Credit', weeklyPlayerResults?.eco_charge ?? null],
                       [
-                        'Full Weekly Net (Positive Club Owes)',
+                        collection
+                          ? 'Weekly Activity Including ECO (Informational)'
+                          : 'Full Weekly Net (Positive Club Owes)',
                         weeklyPlayerResults?.weekly_net_due_to_union ?? null,
                       ],
+                      ...(collection
+                        ? [
+                            [
+                              'Player Result After Rakeback (Positive Club Owes)',
+                              collection.net_before_advances,
+                            ],
+                            [
+                              'Invoice At Issue After Advances (Positive Club Owes)',
+                              collection.net_after_advances,
+                            ],
+                          ]
+                        : []),
                       ['Remaining Unpaid Balance', latestInvoice.outstanding],
                       ['Settled In Chips', latestInvoice.breakdown.settled_in_chips],
                       ['Combined ECO Adjustment', latestInvoice.breakdown.eco_amount],
