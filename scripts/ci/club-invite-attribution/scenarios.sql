@@ -69,7 +69,8 @@ INSERT INTO r SELECT 'd_claim', fn_club_invite_claim((SELECT v->>'code' FROM r W
 SELECT pg_temp.ok((SELECT v->>'status'='signed_up' AND (v->>'fresh_signup')::boolean FROM r WHERE k='d_claim'), 'fresh signup claimed');
 SELECT pg_temp.ok(EXISTS(SELECT 1 FROM referrals WHERE referee_id='00000000-0000-0000-0000-00000000000d' AND referrer_id='00000000-0000-0000-0000-00000000000c' AND status='pending'), 'platform referral recorded');
 SELECT pg_temp.ok((SELECT referred_by FROM profiles WHERE id='00000000-0000-0000-0000-00000000000d')='00000000-0000-0000-0000-00000000000c', 'referred_by set');
-SELECT pg_temp.ok(EXISTS(SELECT 1 FROM notifications WHERE user_id='00000000-0000-0000-0000-00000000000c' AND type='club_invite_signup'), 'inviter notified of signup');
+-- Dan 2026-12-02: the inviter is told only when the player joins, never at signup.
+SELECT pg_temp.ok(NOT EXISTS(SELECT 1 FROM notifications WHERE user_id='00000000-0000-0000-0000-00000000000c'), 'a signup from an invite sends the inviter nothing');
 
 -- 4. first link wins: d opens agent b's link later
 SELECT pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
@@ -86,7 +87,7 @@ SELECT pg_temp.ok((fn_club_invite_pending())->>'pending' = 'true', 'pending invi
 UPDATE profiles SET phone='+1 773 555 0999', phone_verified=true WHERE id='00000000-0000-0000-0000-00000000000d';
 SELECT pg_temp.ok((SELECT status FROM club_invite_attributions WHERE user_id='00000000-0000-0000-0000-00000000000d')='verified', 'verified after phone');
 SELECT pg_temp.ok((SELECT status FROM referrals WHERE referee_id='00000000-0000-0000-0000-00000000000d')='completed', 'referral completed after phone');
-SELECT pg_temp.ok(EXISTS(SELECT 1 FROM notifications WHERE user_id='00000000-0000-0000-0000-00000000000c' AND type='club_invite_verified'), 'inviter notified of verification');
+SELECT pg_temp.ok(NOT EXISTS(SELECT 1 FROM notifications WHERE user_id='00000000-0000-0000-0000-00000000000c'), 'a phone verification sends the inviter nothing');
 
 -- 7. join via a different ?ref -> first inviter c, placed under c's agent b, admitted
 INSERT INTO club_members(club_id,user_id,status) VALUES ('11111111-1111-1111-1111-111111111111','00000000-0000-0000-0000-00000000000d','pending');
@@ -95,6 +96,7 @@ SELECT pg_temp.ok((SELECT v->>'inviter_id' FROM r WHERE k='d_redeem')='00000000-
 SELECT pg_temp.ok((SELECT agent_id='00000000-0000-0000-0000-00000000000b' AND invited_by='00000000-0000-0000-0000-00000000000c' AND status='active' FROM club_members WHERE user_id='00000000-0000-0000-0000-00000000000d'), 'placed in downline and admitted');
 SELECT pg_temp.ok((SELECT status FROM club_invite_attributions WHERE user_id='00000000-0000-0000-0000-00000000000d')='joined', 'attribution joined');
 SELECT pg_temp.ok(EXISTS(SELECT 1 FROM notifications WHERE user_id='00000000-0000-0000-0000-00000000000c' AND type='club_invite_joined'), 'inviter notified of join');
+SELECT pg_temp.ok((SELECT count(*) FROM notifications WHERE user_id='00000000-0000-0000-0000-00000000000c' AND data->>'referee_id'='00000000-0000-0000-0000-00000000000d') = 1, 'one invited player is exactly one notice: the join');
 SELECT pg_temp.ok((SELECT total_players FROM agents WHERE user_id='00000000-0000-0000-0000-00000000000b')=2, 'agent counts re-derived');
 SELECT pg_temp.ok((fn_club_invite_pending())->>'pending' = 'false', 'pending cleared after join');
 
@@ -219,8 +221,13 @@ SELECT pg_temp.ok((fn_club_invite_pending())->>'pending' = 'false', 'a refused m
 
 -- 17. final audit (2026-10-16)
 SELECT pg_temp.ok((SELECT bool_and(actor_id IS NOT NULL) FROM notifications WHERE type LIKE 'club_invite%' AND data ? 'referee_id'), 'invite notifications carry the invited player as actor');
-SELECT pg_temp.ok(NOT EXISTS(SELECT 1 FROM notifications WHERE type='club_invite_signup' AND data->>'_push' IS DISTINCT FROM 'suppressed_unverified')
-  AND NOT EXISTS(SELECT 1 FROM notifications WHERE type IN ('club_invite_verified','club_invite_joined') AND data ? '_push'), 'signup notices do not push; verified and joined do');
+SELECT pg_temp.ok(NOT EXISTS(SELECT 1 FROM notifications WHERE type LIKE 'club_invite%' AND type <> 'club_invite_joined')
+  AND EXISTS(SELECT 1 FROM notifications WHERE type='club_invite_joined')
+  AND NOT EXISTS(SELECT 1 FROM notifications WHERE type='club_invite_joined' AND data ? '_push'), 'the join is the only invite notice, and it pushes');
+-- the door itself refuses the retired notices, whoever calls it
+SELECT fn_club_invite_notify('00000000-0000-0000-0000-00000000000c','club_invite_signup','x','x','/x','{}'::jsonb);
+SELECT fn_club_invite_notify('00000000-0000-0000-0000-00000000000c','club_invite_verified','x','x','/x','{}'::jsonb);
+SELECT pg_temp.ok(NOT EXISTS(SELECT 1 FROM notifications WHERE type IN ('club_invite_signup','club_invite_verified')), 'fn_club_invite_notify refuses signup and verified notices');
 -- a first redemption that leaves the member pending under the owner is still recorded
 INSERT INTO auth.users SELECT '00000000-0000-0000-0000-000000000018'::uuid;
 INSERT INTO profiles(id,username,player_number,phone,phone_verified,created_at) VALUES ('00000000-0000-0000-0000-000000000018','viadeparted','1800',NULL,false, now()-interval '90 days');
