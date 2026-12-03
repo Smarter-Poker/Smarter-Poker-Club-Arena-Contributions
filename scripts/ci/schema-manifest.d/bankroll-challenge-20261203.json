@@ -1,0 +1,18 @@
+{
+  "_owner": "20261203051228 bankroll challenge and signup door (Dan 2026-12-02), plus the 20261203010144 KingFish functions it redefines, which the base snapshot predates.",
+  "functions": [
+    "fn_bankroll_challenge_board",
+    "fn_bankroll_challenge_my_status",
+    "fn_ca_bankroll_challenge_end",
+    "fn_ca_bankroll_challenge_on_diamonds",
+    "fn_ca_bankroll_challenge_on_ledger",
+    "fn_ca_kingfish_signup_bonus",
+    "fn_ca_kingfish_signup_bonus_on_event",
+    "fn_ca_promo_play_through_on_ledger",
+    "fn_ca_signup_bonus",
+    "fn_ca_signup_bonus_on_member"
+  ],
+  "tables": [
+    "ca_bankroll_challenge_entries"
+  ]
+}

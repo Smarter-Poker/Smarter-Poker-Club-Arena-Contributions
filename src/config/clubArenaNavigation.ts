@@ -234,6 +234,11 @@ export function getClubArenaNavigation({
           description: 'Active Offers, Bonuses, And Rewards',
         },
         {
+          label: 'Bankroll Challenge',
+          path: '/bankroll-challenge',
+          description: 'Turn 25 Free Chips Into 1,000 For A 2,500 Bonus',
+        },
+        {
           label: 'Achievements',
           path: '/achievements',
           description: 'Progress, Milestones, And Unlocks',

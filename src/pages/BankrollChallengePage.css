@@ -1,0 +1,42 @@
+/* THE 25 TO 1K BANKROLL CHALLENGE PAGE (Dan 2026-12-02). The case, tiles,
+   rows and state come from ArenaWorkspace.css and ArenaOps.css; this sheet
+   only lays out the rules list and the two small pieces of the page. */
+
+.arena-workspace .bankroll-challenge-page__rules {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.arena-workspace .bankroll-challenge-page__note {
+  margin: 0;
+  color: #74dfff;
+  font:
+    700 12px/1.3 'Arial Narrow',
+    Arial,
+    sans-serif;
+}
+
+.arena-workspace .bankroll-challenge-page__retry {
+  min-height: 44px;
+}
+
+.arena-workspace .bankroll-challenge-page__subhead {
+  margin: 4px 0 0;
+  color: #9fbacc;
+  font:
+    700 12px/1.2 'Arial Narrow',
+    Arial,
+    sans-serif;
+  letter-spacing: 0.04em;
+}
+
+.arena-workspace .bankroll-challenge-page__rules .arena-ops-row__signal {
+  max-width: 34%;
+  font-size: 13px;
+  line-height: 1.15;
+  text-align: right;
+}

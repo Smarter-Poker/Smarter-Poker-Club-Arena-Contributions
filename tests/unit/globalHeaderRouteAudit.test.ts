@@ -69,7 +69,7 @@ describe('the complete route manifest inherits one global header', () => {
     // +2: scoped and global Custom Welcome Message creation, both in AppLayout.
     // +2 (2026-11-28): clubs/:clubId/roster-export and clubs/:clubId/change-history
     // moved off Player Management into the Hamburger Menu under Club Operations.
-    expect(allPaths).toHaveLength(163); // Includes the public, explicitly shared bonus replay. +1: cashier statements, +1: the Lightning route, +1: the Lightning operator dashboard, +1: the Club Data full report (2026-10-15), +1: the Share & Invite short link /i/:code (2026-10-15), +1: the rabbit hunt desk (2026-11-02), +1: the short shared-hand link /h/:token (2026-11-06), +2: club roster export & change history (2026-11-28)
+    expect(allPaths).toHaveLength(164); // Includes the public, explicitly shared bonus replay. +1: cashier statements, +1: the Lightning route, +1: the Lightning operator dashboard, +1: the Club Data full report (2026-10-15), +1: the Share & Invite short link /i/:code (2026-10-15), +1: the rabbit hunt desk (2026-11-02), +1: the short shared-hand link /h/:token (2026-11-06), +2: club roster export & change history (2026-11-28), +1: the bankroll challenge rules page (2026-12-02)
     expect(allPaths).toContain('unions/:unionId/data/advanced');
     expect(allPaths).toContain('clubs/:clubId/applicants');
     expect(allPaths).toContain('clubs/:clubId/create-table/:gameType');
@@ -78,13 +78,14 @@ describe('the complete route manifest inherits one global header', () => {
   });
 
   it('puts every shell route under AppLayout', () => {
-    expect(shellPaths).toHaveLength(151); // +1: the Club Data full report at clubs/:clubId/data/advanced (2026-10-15), +1: cashier statements, +2: club and union table-management consoles, +1: union data, +1: hand review, +1: club advertise, +1: sponsor advertise, +6: diamond games, +2: club and union diamond costs, +1: commerce desk, +1: diamond staff desk, +1: the Lightning route, +1: the Lightning operator dashboard, +1: the rabbit hunt desk, +2: club roster export & change history (2026-11-28)
+    expect(shellPaths).toHaveLength(152); // +1: the bankroll challenge rules page (2026-12-02), +1: the Club Data full report at clubs/:clubId/data/advanced (2026-10-15), +1: cashier statements, +2: club and union table-management consoles, +1: union data, +1: hand review, +1: club advertise, +1: sponsor advertise, +6: diamond games, +2: club and union diamond costs, +1: commerce desk, +1: diamond staff desk, +1: the Lightning route, +1: the Lightning operator dashboard, +1: the rabbit hunt desk, +2: club roster export & change history (2026-11-28)
     // Banner Displays is an owner page in the same shared header shell.
     expect(shellPaths).toContain('unions/:unionId/data/advanced');
     expect(shellPaths).toContain('clubs/:clubId/banner-displays');
     expect(shellPaths).toContain('clubs/:clubId/roster-export');
     expect(shellPaths).toContain('clubs/:clubId/change-history');
     expect(shellPaths).toContain('welcome-messages');
+    expect(shellPaths).toContain('bankroll-challenge');
     expect(shellPaths).toContain('clubs/:clubId/welcome-message');
     expect(APP_LAYOUT).toContain('{showGlobalHeader && <GlobalHeader />}');
   });
@@ -99,7 +100,7 @@ describe('the complete route manifest inherits one global header', () => {
       (path) => !applicable.has(path) && !intentionalExceptions.has(path)
     );
 
-    expect(applicable.size).toBe(152); // +1: the Club Data full report (2026-10-15), +1: cashier statements, +2: club and union table-management consoles, +1: union data, +1: hand review, +1: club advertise, +1: sponsor advertise, +6: diamond games, +2: club and union diamond costs, +1: commerce desk, +1: diamond staff desk, +1: the Lightning route, +1: the Lightning operator dashboard, +1: the rabbit hunt desk, +2: club roster export & change history (2026-11-28)
+    expect(applicable.size).toBe(153); // +1: the bankroll challenge rules page (2026-12-02), +1: the Club Data full report (2026-10-15), +1: cashier statements, +2: club and union table-management consoles, +1: union data, +1: hand review, +1: club advertise, +1: sponsor advertise, +6: diamond games, +2: club and union diamond costs, +1: commerce desk, +1: diamond staff desk, +1: the Lightning route, +1: the Lightning operator dashboard, +1: the rabbit hunt desk, +2: club roster export & change history (2026-11-28)
     expect(unclassified).toEqual([]);
   });
 

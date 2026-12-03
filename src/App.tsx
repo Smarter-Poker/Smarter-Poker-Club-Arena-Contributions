@@ -185,6 +185,7 @@ const SettlementPage = lazyWithRetry(() => import('./pages/SettlementPage'));
 const LeaderboardPage = lazyWithRetry(() => import('./pages/LeaderboardPage'));
 const HandHistoryPage = lazyWithRetry(() => import('./pages/HandHistoryPage'));
 const PlayerWalletPage = lazyWithRetry(() => import('./pages/PlayerWalletPage'));
+const BankrollChallengePage = lazyWithRetry(() => import('./pages/BankrollChallengePage'));
 const NotificationsPage = lazyWithRetry(() => import('./pages/NotificationsPage'));
 const MessengerDockHost = lazyWithRetry(() => import('./components/messenger/MessengerDockHost'));
 const NavigateToMessenger = lazyWithRetry(() => import('./pages/NavigateToMessenger'));
@@ -474,6 +475,21 @@ function FullApp() {
   // the 'smarter-poker-auth' localStorage key on the same domain.
   // IdentityDNA handles session loading via onAuthStateChange listener.
   // ═══════════════════════════════════════════════════════════════════════════
+
+  // ── Signup bonus: a recent player who qualified while the door could not
+  // pay is asked again when Club Arena opens (src/lib/signupBonusAsk.ts).
+  useEffect(() => {
+    const ask = () => {
+      void import('./lib/signupBonusAsk')
+        .then((m) => m.askSignupBonusOnce())
+        .catch((err) => console.warn('[App] signup bonus ask failed to load', err));
+    };
+    ask();
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN') ask();
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
 
   // ── Clean up realtime subscriptions on page unload ──
   // Prevents memory leaks and orphaned connections when user navigates away
@@ -1364,6 +1380,17 @@ function FullApp() {
                         <RewardsWorkspacePage />
                       </PageErrorBoundary>
                     </AuthGuard>
+                  }
+                />
+                {/* The 25 To 1K Bankroll Challenge rules and progress (Dan
+                    2026-12-02). Open to everyone: the rules are public and the
+                    progress panel asks a signed-out visitor to sign in. */}
+                <Route
+                  path="bankroll-challenge"
+                  element={
+                    <PageErrorBoundary pageName="Bankroll Challenge">
+                      <BankrollChallengePage />
+                    </PageErrorBoundary>
                   }
                 />
                 <Route
