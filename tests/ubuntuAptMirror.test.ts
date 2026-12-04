@@ -210,7 +210,9 @@ describe('Ubuntu package installs go through one entry point and one mirror list
     expect(install['timeout-minutes']).toBeGreaterThan(0);
     expect(install['timeout-minutes']).toBeLessThanOrEqual(10);
     expect(install['continue-on-error']).not.toBe(true);
-    expect(job['timeout-minutes']).toBe(120);
+    // 150 since 2026-12-04, with the deployed-page step bounded inside it
+    // (tests/the-client-certificate-keeps-its-log.law.test.ts).
+    expect(job['timeout-minutes']).toBe(150);
     const liveIndex = job.steps.findIndex((step: { id?: string }) => step.id === 'live');
     expect(liveIndex).toBeGreaterThan(installIndex);
     expect(job.steps[liveIndex].if).toBeUndefined();

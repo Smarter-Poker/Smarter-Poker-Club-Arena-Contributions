@@ -1053,7 +1053,16 @@ jobs:
     # Run 42293553734 reached only 582/737 sweep cases before the 80-minute
     # deadline. Preserve single-account serialization and leave bounded time
     # for the remaining cases, report validators, and mandatory cleanup.
-    timeout-minutes: 120
+    # 2026-12-04: every client job from 2026-12-03 03:04 UTC on (eleven in a
+    # row) reached the 120-minute deadline still inside the deployed-page
+    # step. A job cancelled by its deadline keeps no log, runs no cleanup and
+    # gives no verdict, so not one of the eleven said what it was doing. The
+    # deployed-page step now carries its own bound below this one: when it
+    # overruns, the step fails by name and every step after it still runs.
+    # The steps before it took at most 24 minutes in those runs and the steps
+    # after it about 2, so the job has room for both around the step's bound.
+    # Pinned by tests/the-client-certificate-keeps-its-log.law.test.ts.
+    timeout-minutes: 150
     outputs:
       client_sha: ${{ steps.live.outputs.sha }}
       certified: ${{ steps.release_window.outcome == 'success' && steps.release_window.outputs.certified == 'true' }}
@@ -1729,6 +1738,9 @@ jobs:
 
       - name: Run the specs that need a deployed page
         if: always() && steps.live.outputs.ready == 'true' && steps.account.outcome == 'success' && needs.publication-gate.outputs.client_navigation != 'true' && needs.publication-gate.outputs.tournament_only != 'true'
+        # Bounded below the job (see the job's timeout-minutes): measured 68-96
+        # minutes when it finished, 2026-11-28 to 2026-12-03.
+        timeout-minutes: 115
         env:
           BASE_URL: https://smarter.poker/hub/club-arena/
           ARENA_BASE_URL: https://smarter.poker/hub/club-arena
