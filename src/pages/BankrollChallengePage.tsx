@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { hasLocalSession } from '../lib/authUtils';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
 import { ArenaReadings, ArenaRow, ArenaState, type ArenaReading } from '../components/ops/ArenaOps';
+import SignupBonusReview from '../components/ops/SignupBonusReview';
 import { exactChips } from '../utils/format';
 import { sumChips } from '../utils/cashierAmount';
 import {
@@ -10,6 +12,7 @@ import {
   BANKROLL_CHALLENGE_RULES,
   KINGFISH_SIGNUP_BONUS_RULES,
   KINGFISH_SIGNUP_BONUS_STATE,
+  SIGNUP_BONUS_HELD_SIGNAL,
 } from '../config/bankrollChallengeRules';
 import './BankrollChallengePage.css';
 
@@ -46,6 +49,10 @@ interface BoardSignup {
   bonus_amount: number | null;
   bonus_paid_at: string | null;
   bonus_error: string | null;
+  /** Owner review (2026-12-03). Absent on a board that predates it. */
+  existing_reason?: string | null;
+  same_network?: boolean | null;
+  review?: { decision: 'approved' | 'denied'; decided_at: string | null } | null;
 }
 
 interface BoardEntry {
@@ -65,6 +72,8 @@ interface BoardEntry {
 
 interface Board {
   allowed: boolean;
+  /** Only the KINGS CLUB owner and the Midway Union owner may rule on a held signup. */
+  can_review?: boolean;
   totals?: {
     signups: number;
     verified: number;
@@ -98,7 +107,7 @@ function statusLine(data: ChallengeStatus): {
     return {
       title: 'Sign In To See Your Progress',
       message:
-        'Every Player Who Signs Up And Verifies Their Phone Number Starts With 25 Free Chips.',
+        'Eligible New Players Receive 25 Free Chips After Verification And Midway Union Club Membership Are Complete. See The Signup Bonus Rules Below.',
       tone: 'empty',
     };
   }
@@ -147,31 +156,48 @@ export default function BankrollChallengePage() {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [board, setBoard] = useState<Board | null>(null);
 
-  const read = useCallback(async () => {
-    setLoad({ state: 'loading' });
-    const { data, error } = await supabase.rpc('fn_bankroll_challenge_my_status');
-    if (error || !data) {
-      setLoad({ state: 'error' });
-      return;
-    }
-    const status = data as ChallengeStatus;
-    setLoad({ state: 'ready', data: status });
-    if (status.signed_in) {
-      // The owner board answers allowed: false for everyone but the KINGS
-      // CLUB owner, co-owners and admins and the Midway Union owner.
-      const { data: owner, error: boardError } = await supabase.rpc('fn_bankroll_challenge_board');
-      if (boardError) {
-        // Monitoring is owner-only and read-only; a failed read hides it and
-        // leaves the player's own progress on screen.
-        console.warn('[BankrollChallengePage] owner board read failed', boardError.message);
-        setBoard(null);
-        return;
-      }
-      setBoard(owner && (owner as Board).allowed ? (owner as Board) : null);
-    } else {
+  // An older refresh must not restore permissions after a newer reply revoked them.
+  const latestBoardRead = useRef(0);
+  const readBoard = useCallback(async () => {
+    const request = ++latestBoardRead.current;
+    try {
+      const { data, error } = await supabase.rpc('fn_bankroll_challenge_board');
+      if (request !== latestBoardRead.current) return;
+      if (error) throw error;
+      const owner = data as Board | null;
+      setBoard(owner?.allowed === true ? owner : null);
+    } catch (error) {
+      if (request !== latestBoardRead.current) return;
       setBoard(null);
+      console.warn('[BankrollChallengePage] owner board read failed', error);
     }
   }, []);
+
+  const read = useCallback(async () => {
+    ++latestBoardRead.current;
+    setLoad({ state: 'loading' });
+    try {
+      // The rules are public. The progress and monitoring RPCs require a session.
+      if (!hasLocalSession()) {
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        if (!data.session) {
+          setBoard(null);
+          setLoad({ state: 'ready', data: { signed_in: false, enrolled: false } });
+          return;
+        }
+      }
+      const { data, error } = await supabase.rpc('fn_bankroll_challenge_my_status');
+      if (error || !data) throw error ?? new Error('Missing challenge status');
+      const status = data as ChallengeStatus;
+      setLoad({ state: 'ready', data: status });
+      if (status.signed_in) await readBoard();
+      else setBoard(null);
+    } catch {
+      setBoard(null);
+      setLoad({ state: 'error' });
+    }
+  }, [readBoard]);
 
   useEffect(() => {
     void read();
@@ -323,22 +349,34 @@ export default function BankrollChallengePage() {
           ) : (
             <ul className="arena-ops-rows bankroll-challenge-page__rules">
               {(board.signups ?? []).map((row) => (
-                <li key={row.user_id}>
+                <li key={row.user_id} data-bonus={row.bonus}>
                   <ArenaRow
                     title={row.username ?? 'Player'}
                     line={`${row.club ?? 'No Club Yet'}, ${row.signed_up_under ?? 'No Agent'}, ${row.law === 'kingfish' ? 'KingFish Law' : 'Open Signup Through Jan 1, 2027'}`}
                     signal={
                       row.bonus === 'paid' && row.bonus_amount != null
                         ? `Paid ${exactChips(row.bonus_amount)}`
-                        : (KINGFISH_SIGNUP_BONUS_STATE[row.bonus] ?? 'Waiting')
+                        : (SIGNUP_BONUS_HELD_SIGNAL[row.bonus] ??
+                          KINGFISH_SIGNUP_BONUS_STATE[row.bonus] ??
+                          'Waiting')
+                    }
+                    signalLabel={
+                      SIGNUP_BONUS_HELD_SIGNAL[row.bonus]
+                        ? KINGFISH_SIGNUP_BONUS_STATE[row.bonus]
+                        : undefined
                     }
                     signalTone={
                       row.bonus === 'paid'
                         ? 'live'
-                        : row.bonus === 'refused'
+                        : row.bonus === 'refused' || row.bonus === 'review_denied'
                           ? 'danger'
                           : 'attention'
                     }
+                  />
+                  <SignupBonusReview
+                    row={row}
+                    canReview={board.can_review === true}
+                    onDone={readBoard}
                   />
                 </li>
               ))}

@@ -16,7 +16,7 @@ export const BANKROLL_CHALLENGE = {
 export const BANKROLL_CHALLENGE_RULES: readonly { title: string; line: string }[] = [
   {
     title: 'Sign Up And Verify',
-    line: 'Sign Up For Club Arena And Verify Your Phone Number To Get Your 25 Free Signup Chips, Through January 1, 2027. After That, Sign Up Under KingFish And Verify Your Phone And Email.',
+    line: 'Eligible New Players Can Start With 25 Free Chips. Verify Your Phone And Complete Your Midway Union Club Membership. After January 1, 2027, You Must Also Sign Up Under KingFish And Verify Your Email.',
   },
   {
     title: '25 Free Chips, Added Automatically',
@@ -58,20 +58,20 @@ export const BANKROLL_CHALLENGE_RULES: readonly { title: string; line: string }[
 
 /**
  * HARD LAW, Signup Bonus (Dan, 2026-12-02 23:30, and the KingFish law of
- * 18:55 and 18:56). In words: through January 1, 2027, everyone who signs up
- * for Club Arena and verifies their phone number gets 25 free chips
+ * 18:55 and 18:56). In words: through January 1, 2027, eligible new players
+ * who verify their phone and complete club membership receive 25 free chips
  * automatically, paid from the Midway Union promo wallet, under any agent.
  * After that, players who sign up under KingFish and verify their phone and
  * email get 25 free chips.
  */
 export const KINGFISH_SIGNUP_BONUS_RULES: readonly { title: string; line: string }[] = [
   {
-    title: 'Everyone, Through January 1, 2027',
-    line: 'Through January 1, 2027, Everyone Who Signs Up For Club Arena And Verifies Their Phone Number Gets 25 Free Chips Automatically, Under Any Agent.',
+    title: 'New Players, Through January 1, 2027',
+    line: 'Through January 1, 2027, Eligible New Players Under Any Agent Or Without An Agent Receive 25 Free Chips Automatically After Phone Verification And Midway Union Club Membership Are Complete.',
   },
   {
     title: 'After That, KingFish Signups',
-    line: 'After That, Players Who Sign Up Under KingFish And Verify Their Phone And Email Get 25 Free Chips.',
+    line: 'After That, Eligible New Players Must Sign Up Under KingFish, Verify Their Phone And Email, And Complete Their Midway Union Club Membership To Receive 25 Free Chips.',
   },
   {
     title: 'Paid From The Union',
@@ -83,7 +83,7 @@ export const KINGFISH_SIGNUP_BONUS_RULES: readonly { title: string; line: string
   },
   {
     title: 'New Players Only',
-    line: 'For New Players Only. An Account Created Before The Promotion, Or A New Account On A Phone Number Or Device That Already Has An Older Account, Does Not Qualify.',
+    line: 'Accounts Created Before The Promotion Cannot Qualify. A New Signup That Shares A Verified Phone Number Or Device With An Older Account Is Held For Owner Review.',
   },
 ];
 
@@ -97,6 +97,8 @@ export const KINGFISH_SIGNUP_BONUS_STATE: Record<string, string> = {
   not_a_member_yet: 'Not In A Union Club Yet',
   ineligible_account: 'Ineligible Account',
   existing_player: 'Existing Player, New Players Only',
+  review_denied: 'Denied By Owner',
+  approved_by_owner: 'Approved By Owner',
   refused: 'Refused',
   waiting: 'Waiting',
 };
@@ -107,4 +109,50 @@ export const BANKROLL_CHALLENGE_ENDED_REASON: Record<string, string> = {
   diamond_purchase: 'Diamonds Were Purchased On Your Account',
   diamond_transfer: 'Diamonds Were Received That You Did Not Earn',
   busted: 'Your 25 Starting Chips Are Gone',
+};
+
+/**
+ * The short status a held signup shows in its row on the owner board, so it
+ * never wraps on a phone. The full reason is printed on the reason line inside
+ * the same plate; KINGFISH_SIGNUP_BONUS_STATE keeps the long label.
+ */
+export const SIGNUP_BONUS_HELD_SIGNAL: Record<string, string> = {
+  existing_player: 'Held',
+  review_denied: 'Denied',
+  approved_by_owner: 'Approved',
+};
+
+/** Why the signup bonus holds a new account as an existing player (owner board). */
+export const SIGNUP_BONUS_EXISTING_REASON: Record<string, string> = {
+  older_account_on_this_device: 'Same Device As An Older Account',
+  older_account_on_this_phone: 'Same Phone Number As An Older Account',
+  same_network_as_older_account: 'Same Network As An Older Account',
+};
+
+/**
+ * What the owner reads after ruling on a held signup: the review's own refusals,
+ * and the signup door's answer after an approval.
+ */
+export const SIGNUP_BONUS_REVIEW_ANSWER: Record<string, string> = {
+  not_allowed: 'Only The Club Owner Or The Union Owner Can Review A Signup.',
+  invalid_request: 'The Review Could Not Be Saved. Try Again.',
+  invalid_user: 'This Player Could Not Be Found.',
+  frozen: 'The Platform Is In A Maintenance Break. Try Again In A Few Minutes.',
+  outside_the_law: 'This Account Is Older Than The Promotion And Cannot Be Approved.',
+  already_paid: 'This Player Has Already Been Paid.',
+  not_held: 'This Signup Is Not Held For Review.',
+  granted: 'Approved. 25 Chips Paid.',
+  already_claimed: 'Approved. This Player Has Already Been Paid.',
+  waiting_for_club_join: 'Approved. The 25 Chips Pay When The Club Join Completes.',
+  not_a_member_yet: 'Approved. The 25 Chips Pay When The Player Joins A Union Club.',
+  phone_not_verified: 'Approved. The 25 Chips Pay When The Phone Number Is Verified.',
+  email_not_verified: 'Approved. The 25 Chips Pay When The Email Is Verified.',
+  signup_promo_device_required: 'Approved. The 25 Chips Pay When The Player Opens Club Arena.',
+  signup_promo_phone_required: 'Approved. The 25 Chips Pay When The Phone Number Is Verified.',
+  signup_promo_identity_used:
+    'Approved, But This Phone Or Device Has Already Received Signup Chips On Another Account.',
+  disburse_refused:
+    'Approved, But The Payment Was Refused. It Is Asked Again When The Player Opens Club Arena.',
+  door_failed:
+    'Approved, But The Payment Could Not Be Asked. It Is Asked Again When The Player Opens Club Arena.',
 };

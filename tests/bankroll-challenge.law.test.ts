@@ -300,14 +300,14 @@ describe('the 25 to 1K bankroll challenge', () => {
     const page = readFileSync(resolve(ROOT, 'src/pages/BankrollChallengePage.tsx'), 'utf8');
     expect(doc).toContain('## Hard Law: Signup Bonus');
     expect(doc).toContain(
-      'Through January 1, 2027, everyone who signs up for Club Arena and verifies their phone number gets 25 free chips automatically, paid from the Midway Union promo wallet, under any agent. After that, players who sign up under KingFish and verify their phone and email get 25 free chips.'
+      'Through January 1, 2027, eligible new players under any agent or without an agent receive 25 free chips from the Midway Union promo wallet after phone verification and Midway Union club membership are complete. After that, eligible new players must also sign up under KingFish and verify their email.'
     );
     expect(doc).toContain('## Hard Law: 25 To 1K Bankroll Challenge');
     expect(rules).toContain(
-      'Everyone Who Signs Up For Club Arena And Verifies Their Phone Number Gets 25 Free Chips Automatically, Under Any Agent.'
+      'Eligible New Players Under Any Agent Or Without An Agent Receive 25 Free Chips Automatically After Phone Verification And Midway Union Club Membership Are Complete.'
     );
     expect(rules).toContain(
-      'Players Who Sign Up Under KingFish And Verify Their Phone And Email Get 25 Free Chips.'
+      'Eligible New Players Must Sign Up Under KingFish, Verify Their Phone And Email, And Complete Their Midway Union Club Membership To Receive 25 Free Chips.'
     );
     expect(rules).toContain('Paid From The Midway Union Promo Wallet');
     expect(rules).toContain(
@@ -322,6 +322,10 @@ describe('the 25 to 1K bankroll challenge', () => {
       'Weekly rakeback earned from your own play counts and does not end your challenge.'
     );
     expect(rules).toContain('Paid Once Per Person, Phone Number And Device.');
+    expect(page).toContain(
+      'Eligible New Players Receive 25 Free Chips After Verification And Midway Union Club Membership Are Complete.'
+    );
+    expect(page + rules).not.toMatch(/Every(?: Player|one) Who Signs Up/i);
     expect(page).toContain('KINGFISH_SIGNUP_BONUS_RULES.map');
   });
 
