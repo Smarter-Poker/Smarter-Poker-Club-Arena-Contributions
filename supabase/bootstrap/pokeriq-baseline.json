@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "sourceProject": "kuklfnapbkmacvwxktbh",
+  "schemaFile": "pokeriq-20261203.sql",
+  "bytes": 36241719,
+  "allSchemas": true,
+  "dataIncluded": false,
+  "sameExportedSnapshot": true,
+  "captureCompletedAt": "2026-12-03T21:01:56.408242+00:00",
+  "captureTimingSource": "Private completion receipt filesystem timestamp",
+  "sourceRevisionArena": "9d15966fd1fa33ac659c46992bffc83c18b17b71",
+  "sourceRevisionHub": "f9a8fd5f75694a28ed85bbe704a12abfdec27669",
+  "auditedSourceRevision": "9d15966fd1fa33ac659c46992bffc83c18b17b71",
+  "laterMigrationsExcluded": true,
+  "qualificationScope": "observed shared schema captured read-only at fixed source cutoffs; no migration replay",
+  "extensions": [
+    {
+      "name": "dblink",
+      "owner": "supabase_admin",
+      "schema": "extensions",
+      "version": "1.2"
+    },
+    {
+      "name": "http",
+      "owner": "supabase_admin",
+      "schema": "extensions",
+      "version": "1.6"
+    },
+    {
+      "name": "pg_cron",
+      "owner": "supabase_admin",
+      "schema": "pg_catalog",
+      "version": "1.6.4"
+    },
+    {
+      "name": "pg_stat_statements",
+      "owner": "postgres",
+      "schema": "extensions",
+      "version": "1.11"
+    },
+    {
+      "name": "pg_trgm",
+      "owner": "supabase_admin",
+      "schema": "public",
+      "version": "1.6"
+    },
+    {
+      "name": "pgcrypto",
+      "owner": "postgres",
+      "schema": "extensions",
+      "version": "1.3"
+    },
+    {
+      "name": "pgstattuple",
+      "owner": "supabase_admin",
+      "schema": "extensions",
+      "version": "1.5"
+    },
+    {
+      "name": "plpgsql",
+      "owner": "supabase_admin",
+      "schema": "pg_catalog",
+      "version": "1.0"
+    },
+    {
+      "name": "plpgsql_check",
+      "owner": "supabase_admin",
+      "schema": "public",
+      "version": "2.7"
+    },
+    {
+      "name": "postgis",
+      "owner": "supabase_admin",
+      "schema": "extensions",
+      "version": "3.3.7"
+    },
+    {
+      "name": "supabase_vault",
+      "owner": "supabase_admin",
+      "schema": "vault",
+      "version": "0.3.1"
+    },
+    {
+      "name": "uuid-ossp",
+      "owner": "postgres",
+      "schema": "extensions",
+      "version": "1.1"
+    },
+    {
+      "name": "vector",
+      "owner": "supabase_admin",
+      "schema": "public",
+      "version": "0.8.0"
+    }
+  ],
+  "rawCapturedCatalogSHA256": "554edf92fe36c87fc71ceaf6aa9a9ae5346cdd05cef2d5dc4e2ef9d4b9f8eab2",
+  "catalogSemanticSHA256": "aa0d80914481c2a765b75f7892d983114081b0bfbb1a246d7574d31401573edd",
+  "catalogQuerySHA256": "6a1d73840cb2c8ebf51c61c770c3be923f0089f07b6bb7c8aa3d0c231a24dcd6",
+  "schemaSHA256": "4249b55f3e1b203febcd0252a7ef19bec75f34d0d7faa3aae958a55ef32a40d5",
+  "catalogSHA256": "b6f5be2f7db97ac6f8380668782d88ffbf9878bafb71444df0acadf1eee4a1d0",
+  "sourceHistorySHA256": "6db421b40300e17fcecd5945b5a33a262c20a71ec865b6d54b5f7668053214b3",
+  "platformContractSHA256": "5535a04a7d1eb4fe156b01c933fb0016868a7aaa770a854350eb4d6f175ff155",
+  "extensionRuntimeSHA256": "1e77ce666cdd9d2176afe1fc391eacb555d4fbcd391bf87e518ee114787c0ccd",
+  "roleContractSHA256": "98e4fa42001d8010ed6c2952e9ccec5f6ebf6823afc5ca3f185943127cf30b40",
+  "historicalLedgerReconciliationSHA256": "e9d7d18a77142f2fb0d5540527c303dd3245d057d385fc607d1cf1a768ff024b",
+  "forwardSchemaSHA256": "0db02d990e6c2d3123b5adaa4c5b2385abe4574d0de51dbf38c8f55bf6d2b1b7"
+}

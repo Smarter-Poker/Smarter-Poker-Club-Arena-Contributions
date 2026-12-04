@@ -111,6 +111,10 @@ describe("LAW: a Horse's dealt hole cards are kept and never reach a player", ()
         'scripts/ci/accounting-harness-reads.json',
         'scripts/ci/schema-manifest.d/horse-dealt-hole-cards.json',
         'scripts/ci/test-horse-dealt-hole-cards.py',
+        // Immutable schema-only declarations and independent catalog proof.
+        'supabase/bootstrap/pokeriq-20261203.sql',
+        'supabase/bootstrap/pokeriq-catalog-reference.json',
+        'supabase/bootstrap/source-history.json',
         // the offline audit CLI (Horse Decisions daily grade): read-only management route, aggregates only
         'server/scripts/horse-daily-decision-grade.ts',
         // the hand audits' one opt-in reader (PLO + Hold'em --horse-own-cards): the deciding Horse's own cards for
@@ -121,6 +125,12 @@ describe("LAW: a Horse's dealt hole cards are kept and never reach a player", ()
         'tests/horse-dealt-hole-cards-stay-private.law.test.ts',
       ].sort()
     );
+    const bootstrap = readFileSync(
+      resolve(ROOT, 'supabase/bootstrap/pokeriq-20261203.sql'),
+      'utf8'
+    );
+    expect(bootstrap).not.toMatch(/^COPY .*horse_dealt_hole_cards\b.*FROM stdin;/im);
+    expect(bootstrap).not.toMatch(/^INSERT INTO .*horse_dealt_hole_cards\b/im);
     // handFacts.ts names it only in the comment explaining where the cards go.
     const facts = readFileSync(resolve(ROOT, 'server/src/services/supabase/handFacts.ts'), 'utf8');
     expect(facts).not.toMatch(/from\(['"`][^'"`]*horse_dealt_hole_cards/);
