@@ -1944,7 +1944,10 @@ jobs:
     name: Dispatch Exact Cross-Artifact Production Certification
     needs: [preflight, deploy, record-receipt]
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    # Post-seal: the engine is already sealed, so waiting for GitHub to list
+    # the certification receiver costs runner time only (see the step below).
+    # Worst case: lost-answer lookup + receiver + Backup waits, ~36 min.
+    timeout-minutes: 40
     environment: github-app-main
     permissions:
       actions: read
@@ -2008,6 +2011,28 @@ jobs:
           jq -e --arg sha "$ENGINE_SHA" '.event_type == "run-post-deploy-e2e" and .client_payload.engine_sha == $sha' \
             "$RUNNER_TEMP/certification-dispatch.json" >/dev/null
           SENT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          # GITHUB LISTS A DISPATCHED RUN WHEN IT LISTS IT (2026-12-04,
+          # incident 838c2142 sweep). Measured over 23 releases: the receiver
+          # appears 2-7 s after the POST, but 128 s on 2026-12-02 16:04 and
+          # ~300 s on 2026-12-04 01:15 (GitHub degraded). A fixed 60 s count
+          # failed both sealed releases with a run GitHub created minutes later
+          # (47242698390). Wait to a deadline instead; the engine is sealed.
+          RECEIVER_WAIT_S=900
+          # A lost App answer is looked for this long before sending again, so
+          # a slow listing does not start a second receiver.
+          LOST_ANSWER_WAIT_S=180
+          # wait_for SECONDS CMD...: poll CMD every 10 s, a bounded count of
+          # SECONDS/10 + 1 looks, until it prints a value; prints the value
+          # (or nothing once the deadline's looks are spent).
+          wait_for() {
+            local looks=$(( $1 / 10 + 1 )) got='' i; shift
+            for (( i = 1; i <= looks; i++ )); do
+              got="$("$@" || true)"
+              [ -n "$got" ] && { printf '%s' "$got"; return 0; }
+              [ "$i" -lt "$looks" ] && sleep 10
+            done
+            return 0
+          }
           # One POST of the recorded body, with the token named by $1.
           send() {
             GH_TOKEN="$1" gh api --method POST "repos/$REPO/dispatches" --input "$RUNNER_TEMP/certification-dispatch.json"
@@ -2024,15 +2049,10 @@ jobs:
               SENDER='the estate App'
             else
               # A refused or failed App POST. GitHub may still have accepted it
-              # and list the run late, so look six times, five seconds apart,
-              # before sending again: the intent is honoured once, and a second
-              # run would go red for nothing.
-              seen=''
-              for _ in $(seq 1 6); do
-                sleep 5
-                seen=$(receiver || true)
-                [ -z "$seen" ] || break
-              done
+              # and list the run late, so look for LOST_ANSWER_WAIT_S before
+              # sending again: the intent is honoured once, and a second run
+              # would go red for nothing.
+              seen="$(wait_for "$LOST_ANSWER_WAIT_S" receiver)"
               if [ -n "$seen" ]; then
                 SENDER='the estate App'
                 echo '::warning title=ESTATE APP DISPATCH ANSWER LOST::GitHub answered the estate App dispatch with an error and started the receiver anyway; nothing is sent again.'
@@ -2047,27 +2067,21 @@ jobs:
           fi
           echo "Production E2E dispatch accepted for exact engine component $ENGINE_SHA (sent by $SENDER)."
 
-          RECEIVER_ID=''
-          for _ in $(seq 1 12); do
-            RECEIVER_ID="$(receiver || true)"
-            [ -n "$RECEIVER_ID" ] && break
-            sleep 5
-          done
+          RECEIVER_ID="$(wait_for "$RECEIVER_WAIT_S" receiver)"
           [[ "$RECEIVER_ID" =~ ^[0-9]+$ ]] \
-            || { echo '::error::GitHub accepted the exact certification event but no correlated post-deploy E2E run appeared.'; exit 1; }
+            || { echo "::error::GitHub accepted the exact certification event at $SENT_AT but listed no correlated post-deploy E2E run within ${RECEIVER_WAIT_S}s (normal: 2-7 s). The run may still appear; this job cannot tell, and that is not a pass."; exit 1; }
           echo "Post-deploy E2E receiver $RECEIVER_ID accepted exact engine component $ENGINE_SHA."
 
           if [ "$RELEASE_RESULT" = sealed ]; then
             title="Backup after seal $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-            backup_id=''
             backup_actor=unknown
-            for _ in $(seq 1 8); do
-              read -r backup_id backup_actor <<< "$(gh api "repos/$REPO/actions/workflows/backup-engine.yml/runs?event=repository_dispatch&per_page=30" |
-                jq -r --arg title "$title" '[.workflow_runs[] | select(.display_title==$title)] | sort_by(.id)[0] | if . == null then empty else "\(.id) \(.triggering_actor.login // .actor.login // "unknown")" end')" || true
-              [ -z "$backup_id" ] || break
-              sleep 5
-            done
-            [[ "$backup_id" =~ ^[1-9][0-9]*$ ]] || { echo '::error::No Backup run accepted the original sealed release event'; exit 1; }
+            backup_run() {
+              gh api "repos/$REPO/actions/workflows/backup-engine.yml/runs?event=repository_dispatch&per_page=30" |
+                jq -r --arg title "$title" '[.workflow_runs[] | select(.display_title==$title)] | sort_by(.id)[0] | if . == null then empty else "\(.id) \(.triggering_actor.login // .actor.login // "unknown")" end'
+            }
+            # Same GitHub listing latency as the receiver above.
+            read -r backup_id backup_actor <<< "$(wait_for "$RECEIVER_WAIT_S" backup_run)" || true
+            [[ "${backup_id:-}" =~ ^[1-9][0-9]*$ ]] || { echo "::error::No Backup run accepted the original sealed release event within ${RECEIVER_WAIT_S}s; this job cannot tell whether GitHub will still list it, and that is not a pass."; exit 1; }
             echo "Backup run $backup_id accepted sealed receiver $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT for $ENGINE_SHA"
             # WHO STARTED IT, READ BACK (CLAUDE.md 10.86). Only a run GitHub
             # records under the App's name raises workflow_run.

@@ -435,7 +435,10 @@ describe('the send steps, executed: every failure of the App token leaves the cy
       expect(r.out).toContain('::warning title=ESTATE APP DISPATCH ANSWER LOST::');
       expect(r.out).not.toContain('JOB TOKEN FALLBACK');
       expect(r.out).toContain("starts the next cycle's election");
-      // Bounded: six looks, five seconds apart, then the fallback.
+      // Bounded, then the fallback. Stage: six looks, five seconds apart.
+      // Receiver (2026-12-04): GitHub listed certification runs 128 s and
+      // ~300 s late, so it looks for LOST_ANSWER_WAIT_S through its bounded
+      // wait_for (tests/a-certification-waits-for-github-to-list-its-run.law.test.ts).
       const job =
         which === 'stage'
           ? stage.jobs['start-backup-as-estate-app']
@@ -443,9 +446,14 @@ describe('the send steps, executed: every failure of the App token leaves the cy
       const run = String(
         job.steps.find((s) => String(s.run ?? '').includes('send "$APP_TOKEN"'))?.run
       );
-      expect(run).toMatch(
-        /seen=''\n\s*for _ in \$\(seq 1 6\); do\n\s*sleep 5\n\s*seen=\$\((?:started|receiver) \|\| true\)\n\s*\[ -z "\$seen" \] \|\| break\n\s*done\n\s*if \[ -n "\$seen" \]; then/
-      );
+      if (which === 'stage')
+        expect(run).toMatch(
+          /seen=''\n\s*for _ in \$\(seq 1 6\); do\n\s*sleep 5\n\s*seen=\$\((?:started|receiver) \|\| true\)\n\s*\[ -z "\$seen" \] \|\| break\n\s*done\n\s*if \[ -n "\$seen" \]; then/
+        );
+      else
+        expect(run).toMatch(
+          /seen="\$\(wait_for "\$LOST_ANSWER_WAIT_S" receiver\)"\n\s*if \[ -n "\$seen" \]; then/
+        );
     });
 
     it(`${which}: when GitHub accepts neither identity the step fails, as it did before with the job token alone`, () => {
