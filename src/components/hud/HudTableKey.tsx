@@ -1,0 +1,227 @@
+/**
+ * THE SMARTER HUD TABLE KEY (2026-12-03): ONE small chrome key on the table, never one per seat.
+ *
+ *   access 'vip'     a key showing On or Off that opens a short panel: the on/off switch for the seat
+ *                    plates, "Choose Plate Stats" (HudPlatePicker) and My Stats
+ *   access 'trial'   the same, with "Trial: N Hands Left" beside the key
+ *   access 'locked'  a key that opens a short panel with two ways on: My Stats, the viewer's own numbers,
+ *                    which are free for everyone, and the existing VIP membership sheet (VIPCardsModal),
+ *                    which carries the first-month price itself from the server's answer; no price is
+ *                    written here and no opponent's number is ever printed for a locked viewer
+ *   anything else    nothing at all (the engine has not answered, or the HUD is not available)
+ *
+ * THE FIRST-TIME HINT. The first time an entitled viewer sees plates on this device, one small line
+ * stands under the key: "Tap A Player's Numbers For More". A tap dismisses it, opening any plate
+ * dismisses it, and it is never shown on this device again (PlayerHudService records it).
+ */
+import { lazy, Suspense, useEffect, useState } from 'react';
+import {
+  markPlayerHudHintShown,
+  playerHudHintIsDue,
+  playerHudRenders,
+} from '../../services/playerHud/PlayerHudService';
+import {
+  HUD_FIRST_HINT,
+  HUD_LOCKED_LINE,
+  HUD_LOCKED_MINE,
+  HUD_PANEL_LINE,
+  hudTrialLine,
+} from '../../services/playerHud/playerHudText';
+import { usePlayerHudContext } from './playerHudContextValue';
+import { HudMyStats } from './HudMyStats';
+import { HudSheetFrame } from './HudSheetFrame';
+import { HudPlatePicker } from './HudPlatePicker';
+import './PlayerHud.css';
+
+// The membership sheet is large; a table carries it only once a locked viewer asks for it.
+const VIPCardsModal = lazy(() =>
+  import('../vip/VIPCardsModal').then((module) => ({ default: module.VIPCardsModal }))
+);
+
+type LockedPanel = 'closed' | 'menu' | 'mine' | 'membership' | 'picker';
+
+export function HudTableKey() {
+  const context = usePlayerHudContext();
+  const [panel, setPanel] = useState<LockedPanel>('closed');
+  const [hintOpen, setHintOpen] = useState(false);
+  const hud = context?.hud;
+  const access = hud?.packet?.access ?? null;
+  const seatCount = hud?.packet ? Object.keys(hud.packet.seats).length : 0;
+  const platesShowing = !!hud && playerHudRenders(access) && hud.showPlates && seatCount > 0;
+  const sheetOpen = !!context?.sheet;
+
+  useEffect(() => {
+    if (!platesShowing || !playerHudHintIsDue()) return;
+    // Recorded the moment it is shown: once per device means once, whatever happens next.
+    markPlayerHudHintShown();
+    setHintOpen(true);
+  }, [platesShowing]);
+  // The hint has done its work once a plate is opened, and it goes with the plates.
+  useEffect(() => {
+    if (sheetOpen || !platesShowing) setHintOpen(false);
+  }, [sheetOpen, platesShowing]);
+  // A panel belongs to the answer it was opened under.
+  const entitledNow = access === 'vip' || access === 'trial';
+  useEffect(() => {
+    setPanel('closed');
+  }, [entitledNow]);
+
+  if (!context || !hud || !access) return null;
+
+  if (access === 'locked') {
+    return (
+      <>
+        <div className="hud-dock">
+          <button
+            type="button"
+            className="hud-key hud-key--locked"
+            aria-haspopup="dialog"
+            aria-label="Smarter HUD, A VIP Feature. Open My Stats And VIP Membership"
+            onClick={() => setPanel('menu')}
+          >
+            <span className="hud-key__face">
+              <span className="hud-key__word">HUD</span>
+              <span className="hud-key__state">VIP</span>
+            </span>
+          </button>
+        </div>
+        {panel === 'menu' && (
+          <HudSheetFrame
+            compact
+            eyebrow="VIP Feature"
+            title="Smarter HUD"
+            onClose={() => setPanel('closed')}
+            closeLabel="Close Smarter HUD"
+          >
+            <div className="hud-locked">
+              <p className="hud-locked__line">{HUD_LOCKED_LINE}</p>
+              <p className="hud-locked__line hud-locked__line--soft">{HUD_LOCKED_MINE}</p>
+              <div className="hud-keys hud-keys--stacked">
+                <button type="button" className="hud-key-button" onClick={() => setPanel('mine')}>
+                  My Stats
+                </button>
+                <button
+                  type="button"
+                  className="hud-key-button hud-key-button--primary"
+                  onClick={() => setPanel('membership')}
+                >
+                  See VIP Membership
+                </button>
+              </div>
+            </div>
+          </HudSheetFrame>
+        )}
+        {panel === 'mine' && (
+          <HudMyStats
+            viewerId={context.viewerId}
+            format={hud.packet?.format ?? 'cash'}
+            family={hud.packet?.family}
+            onClose={() => setPanel('closed')}
+            onBack={() => setPanel('menu')}
+            backLabel="Back"
+          />
+        )}
+        {panel === 'membership' && (
+          <Suspense fallback={null}>
+            <VIPCardsModal isOpen onClose={() => setPanel('closed')} vipStatus="none" />
+          </Suspense>
+        )}
+      </>
+    );
+  }
+
+  if (access !== 'vip' && access !== 'trial') return null;
+  const on = hud.switchedOn;
+  const trial = access === 'trial' && hud.trialHandsLeft !== null;
+  const switchName = trial
+    ? `Smarter HUD ${on ? 'On' : 'Off'}. ${hudTrialLine(hud.trialHandsLeft ?? 0)}`
+    : `Smarter HUD ${on ? 'On' : 'Off'}`;
+  const packet = hud.packet;
+  return (
+    <div className="hud-dock">
+      <button
+        type="button"
+        className="hud-key"
+        data-on={on ? '' : undefined}
+        aria-haspopup="dialog"
+        aria-label={`${switchName}. Open Smarter HUD`}
+        onClick={() => {
+          setHintOpen(false);
+          setPanel('menu');
+        }}
+      >
+        <span className="hud-key__face">
+          <span className="hud-key__word">HUD</span>
+          <span className="hud-key__state">{on ? 'On' : 'Off'}</span>
+        </span>
+      </button>
+      {panel === 'menu' && (
+        <HudSheetFrame
+          compact
+          eyebrow={access === 'trial' ? 'Trial' : 'VIP'}
+          title="Smarter HUD"
+          onClose={() => setPanel('closed')}
+          closeLabel="Close Smarter HUD"
+        >
+          <div className="hud-locked">
+            <p className="hud-locked__line hud-locked__line--soft">{HUD_PANEL_LINE}</p>
+            <button
+              type="button"
+              className={on ? 'hud-key-button hud-key-button--primary' : 'hud-key-button'}
+              role="switch"
+              aria-checked={on}
+              aria-label={switchName}
+              onClick={() => hud.setSwitchedOn(!on)}
+            >
+              {on ? 'Seat Numbers On' : 'Seat Numbers Off'}
+            </button>
+            <div className="hud-keys hud-keys--stacked">
+              <button type="button" className="hud-key-button" onClick={() => setPanel('picker')}>
+                Choose Plate Stats
+              </button>
+              <button type="button" className="hud-key-button" onClick={() => setPanel('mine')}>
+                My Stats
+              </button>
+            </div>
+          </div>
+        </HudSheetFrame>
+      )}
+      {panel === 'picker' && packet && (
+        <HudPlatePicker
+          family={packet.family}
+          format={packet.format}
+          onBack={() => setPanel('menu')}
+          onClose={() => setPanel('closed')}
+        />
+      )}
+      {panel === 'mine' && (
+        <HudMyStats
+          viewerId={context.viewerId}
+          format={packet?.format ?? 'cash'}
+          family={packet?.family}
+          onClose={() => setPanel('closed')}
+          onBack={() => setPanel('menu')}
+          backLabel="Back"
+        />
+      )}
+      {/* The trial count stands beside the key, in its own words; the hint takes the place first. */}
+      {trial && !hintOpen && (
+        <span className="hud-key__trial" aria-hidden="true">
+          {hudTrialLine(hud.trialHandsLeft ?? 0)}
+        </span>
+      )}
+      {hintOpen && (
+        <button
+          type="button"
+          className="hud-hint"
+          aria-label={`${HUD_FIRST_HINT}. Dismiss`}
+          onClick={() => setHintOpen(false)}
+        >
+          {HUD_FIRST_HINT}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export default HudTableKey;

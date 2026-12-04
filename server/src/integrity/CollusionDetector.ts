@@ -19,7 +19,12 @@
  * Heuristic scores feed human review via the AntiCheat seam (types.ts).
  */
 
-import { type IntegrityFlag, type NormalizedHand, severityFromScore } from './types.js';
+import {
+  type FlagReason,
+  type IntegrityFlag,
+  type NormalizedHand,
+  severityFromScore,
+} from './types.js';
 
 export interface CollusionDetectorOptions {
   /** Minimum hands a pair must share before it is scored. */
@@ -30,9 +35,26 @@ export interface CollusionDetectorOptions {
   foldBaseline?: number;
   /** Weighting of the three sub-signals (normalized internally). */
   weights?: { chipTransfer: number; foldTo: number; softPlay: number };
+  /**
+   * 2026-12-03, lane INTEGRITY-WIRE: reasons found for a pair OUTSIDE this detector (the public-count review of
+   * PublicCountReview.ts), by pairKey(a, b). A pair named here is flagged for review with those reasons appended,
+   * whether or not this detector's own score reaches the threshold and whatever its shared-hand count in the window
+   * (the review has its own sample floors). Absent or empty, this function behaves exactly as before. Every pair is
+   * treated alike: nothing here reads what an account is.
+   */
+  pairReviews?: ReadonlyMap<string, ExternalPairReview>;
 }
 
-const DEFAULTS: Required<CollusionDetectorOptions> = {
+/** Reasons for one pair found outside this detector, in the flag's own reason shape. */
+export interface ExternalPairReview {
+  /** 0..1 */
+  score: number;
+  reasons: FlagReason[];
+  /** structured evidence, placed on the pair's edge as `publicCounts` */
+  evidence?: unknown;
+}
+
+const DEFAULTS: Required<Omit<CollusionDetectorOptions, 'pairReviews'>> = {
   minSharedHands: 20,
   pairThreshold: 0.55,
   foldBaseline: 0.45,
@@ -41,7 +63,7 @@ const DEFAULTS: Required<CollusionDetectorOptions> = {
 
 const CHIP_IN_ACTIONS = new Set(['call', 'bet', 'raise', 'all_in', 'post_blind', 'post_ante']);
 
-function pairKey(a: string, b: string): string {
+export function pairKey(a: string, b: string): string {
   return a < b ? `${a} ${b}` : `${b} ${a}`;
 }
 
@@ -256,11 +278,16 @@ export function scoreCollusionPairs(
 ): IntegrityFlag[] {
   const o = { ...DEFAULTS, ...opts };
 
-  const flaggedEdges: PairScore[] = [];
+  // `own`: this detector's score reached its threshold on enough shared hands. `review`: reasons from outside.
+  const reviews = opts.pairReviews && opts.pairReviews.size > 0 ? opts.pairReviews : null;
+  type FlaggedEdge = PairScore & { own: boolean; review?: ExternalPairReview };
+  const flaggedEdges: FlaggedEdge[] = [];
   for (const p of pairs.values()) {
-    if (p.handsTogether < o.minSharedHands) continue;
+    const review = reviews?.get(pairKey(p.a, p.b));
+    if (p.handsTogether < o.minSharedHands && !review) continue;
     const s = scorePair(p, o);
-    if (s.score >= o.pairThreshold) flaggedEdges.push(s);
+    const own = p.handsTogether >= o.minSharedHands && s.score >= o.pairThreshold;
+    if (own || review) flaggedEdges.push(review ? { ...s, own, review } : { ...s, own });
   }
 
   if (flaggedEdges.length === 0) return [];
@@ -268,7 +295,7 @@ export function scoreCollusionPairs(
   const uf = new UnionFind();
   for (const e of flaggedEdges) uf.union(e.a, e.b);
 
-  const clusters = new Map<string, { users: Set<string>; edges: PairScore[] }>();
+  const clusters = new Map<string, { users: Set<string>; edges: FlaggedEdge[] }>();
   for (const e of flaggedEdges) {
     const root = uf.find(e.a);
     const c = clusters.get(root) ?? { users: new Set<string>(), edges: [] };
@@ -280,12 +307,16 @@ export function scoreCollusionPairs(
 
   const flags: IntegrityFlag[] = [];
   for (const c of clusters.values()) {
-    const maxScore = Math.max(...c.edges.map((e) => e.score));
+    // an edge flagged only by outside reasons contributes none of this detector's own scores or reasons: its
+    // sub-scores may rest on fewer shared hands than this detector asks for
+    const maxScore = Math.max(
+      ...c.edges.map((e) => Math.max(e.own ? e.score : 0, e.review ? e.review.score : 0))
+    );
     const handsAnalyzed = Math.max(...c.edges.map((e) => e.handsTogether));
-    const maxChip = Math.max(...c.edges.map((e) => e.chipTransferScore));
-    const maxFold = Math.max(...c.edges.map((e) => e.foldToScore));
-    const maxSoft = Math.max(...c.edges.map((e) => e.softPlayScore));
-    const reasons = [];
+    const maxChip = Math.max(0, ...c.edges.map((e) => (e.own ? e.chipTransferScore : 0)));
+    const maxFold = Math.max(0, ...c.edges.map((e) => (e.own ? e.foldToScore : 0)));
+    const maxSoft = Math.max(0, ...c.edges.map((e) => (e.own ? e.softPlayScore : 0)));
+    const reasons: FlagReason[] = [];
     if (maxChip > 0.1)
       reasons.push({
         code: 'chip_transfer',
@@ -304,6 +335,7 @@ export function scoreCollusionPairs(
         detail: `heads-up pots checked down (score ${maxSoft.toFixed(2)})`,
         weight: maxSoft * o.weights.softPlay,
       });
+    for (const e of c.edges) if (e.review) reasons.push(...e.review.reasons);
 
     flags.push({
       type: 'collusion',
@@ -321,6 +353,9 @@ export function scoreCollusionPairs(
           foldToScore: Number(e.foldToScore.toFixed(3)),
           softPlayScore: Number(e.softPlayScore.toFixed(3)),
           netFlow: Math.round(e.netFlow),
+          ...(e.review
+            ? { flaggedByThisDetector: e.own, publicCounts: e.review.evidence ?? null }
+            : {}),
         })),
       },
     });

@@ -87,6 +87,15 @@ const SECTIONS: LegalDocumentSection[] = [
             <strong>With Club Members:</strong> Where Your Username And Stats Are Visible In A Club
           </li>
           <li>
+            <strong>With Players At Your Table:</strong> We Record The Public Actions Taken At Our
+            Tables, Such As Bets, Calls, Raises, Folds And Hands Shown At Showdown, And Calculate
+            Table Statistics From Them. At The Table, Your Table Statistics May Be Displayed To
+            Other Players Seated In The Same Game, And Are Not Displayed To Anyone Who Is Only
+            Watching. They Are Built Only From Actions Everyone At The Table Could See. Cards You
+            Did Not Show Are Never Used. Seeing Your Own Table Statistics Is Always Free. Only You
+            Can See The Player Notes You Write About Your Opponents.
+          </li>
+          <li>
             <strong>With Service Providers:</strong> For Hosting, Analytics, And Platform Operations
           </li>
           <li>
@@ -171,7 +180,10 @@ const SECTIONS: LegalDocumentSection[] = [
             <strong>Opt-Out:</strong> Unsubscribe From Marketing Communications
           </li>
           <li>
-            <strong>Privacy Settings:</strong> Control Information Visible To Other Players
+            <strong>Privacy Settings:</strong> Choose The Username, Avatar And Bio Other Players
+            See, And Hide Your Name And Results On Stat Cards You Share. Table Statistics From
+            Public Play Are Not Among These Settings And Cannot Be Hidden From Players Seated At
+            Your Table.
           </li>
         </ul>
         <p>

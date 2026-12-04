@@ -8943,6 +8943,33 @@ export abstract class ServerTableEngineBase {
     }));
   }
 
+  /**
+   * THE SMARTER HUD (2026-12-03, lane CLUB-SWITCH): the cash game this table belongs to (`tables.cluster_id`, which
+   * is `cash_games.id`), from memory, or null for a tournament table and a table with no cluster. The club's HUD off
+   * switch is stored under it (services/playerHud/PlayerHudTableSwitch.ts). Read-only.
+   */
+  playerHudCashGameId(): string | null {
+    if (this.isTournamentTable()) return null;
+    return this.tableInfo?.cluster_id || null;
+  }
+
+  /**
+   * THE SMARTER HUD (2026-12-03, lane ENGINE-GAMES): the user ids that HOLD A SEAT at this table right now, for
+   * the HUD's seated-players-only rule (services/playerHud/PlayerHudSeated.ts). Every chair of the roster,
+   * sitting out included, EXCEPT a tournament chair with no chips that is not in the hand being dealt: that is a
+   * player who has busted and not been stood up yet. An all-in tournament player still in the hand keeps his
+   * seat. Read-only, synchronous, no I/O; ids only.
+   */
+  playerHudSeatHolderIds(): string[] {
+    if (!this.isTournamentTable()) return this.seatedPlayers.map((p) => p.user_id);
+    const inHand = new Set(
+      (this.handController?.getState().players ?? []).map((p: { user_id: string }) => p.user_id)
+    );
+    return this.seatedPlayers
+      .filter((p) => (Number.isFinite(p.stack) && p.stack > 0) || inHand.has(p.user_id))
+      .map((p) => p.user_id);
+  }
+
   /** Only an acknowledged Lightning halt may replace the physical public view. */
   lightningObserverCluster(): string | null {
     return !this.isTournamentTable() &&

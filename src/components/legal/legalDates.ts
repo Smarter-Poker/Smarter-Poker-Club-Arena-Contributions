@@ -20,4 +20,4 @@ export const TERMS_LAST_UPDATED = 'November 16, 2026';
 export const TERMS_REVISION = '2026-11-16-87a8e57589a09136';
 
 /** The Privacy Policy page. */
-export const PRIVACY_LAST_UPDATED = 'September 16, 2026';
+export const PRIVACY_LAST_UPDATED = 'December 3, 2026';

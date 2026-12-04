@@ -36,6 +36,7 @@ import { handleStableHand } from './handlers/stableHand.js';
 import { handleAction } from './handlers/action.js';
 import { handleTimebank } from './handlers/timebank.js';
 import { handleRabbitHunt } from './handlers/rabbithunt.js';
+import { routePlayerHud } from './handlers/playerHud.js';
 import { handleHeartbeat } from './handlers/heartbeat.js';
 import { handleClientEvent } from './handlers/clientEvent.js';
 import { handleAway } from './handlers/away.js';
@@ -102,6 +103,9 @@ type AnyGameServer = Parameters<typeof handleAction>[2]['gameServer'] &
     endOperatorMaintenance?: GameServer['endOperatorMaintenance'];
     /** Rolling handoff: null unless ENGINE_ROLLING_HANDOFF=on (then its routes exist). */
     getRollingHandoff?: GameServer['getRollingHandoff'];
+    /** The Smarter HUD (handlers/playerHud.ts): 404 while the runtime setting playerHud.rollout is 0 (1 beta
+     *  list, 2 every entitled seated player) or the env PLAYER_VIP_HUD=off (a hard off). */
+    playerHudTable?: GameServer['playerHudTable'];
     /** Rolling handoff client relay: null unless the flag is on and a peer port is set. */
     getHandoffRelay?: GameServer['getHandoffRelay'];
     /** Lightning Phase 6: a pool_session_id resolves to its seat proxy. */
@@ -684,6 +688,15 @@ export function createRouter(
     if (method === 'POST' && url === '/rabbit-hunt')
       return handleRabbitHunt(req, res, { gameServer });
     if (method === 'POST' && url === '/heartbeat') return handleHeartbeat(req, res, { gameServer });
+    // The Smarter HUD (2026-12-03): /hud/table, /hud/player, /hud/me. Default OFF: the runtime setting
+    // playerHud.rollout (0 off, 1 beta list, 2 every entitled seated player); the env PLAYER_VIP_HUD=off is a
+    // hard off.
+    if (
+      method === 'POST' &&
+      url.startsWith('/hud/') &&
+      (await routePlayerHud(url, req, res, gameServer))
+    )
+      return;
 
     // Realtime programme Phase 2 (2026-09-05): what the player's browser saw.
     // Authenticated, in-memory, 204. See handlers/clientEvent.ts.

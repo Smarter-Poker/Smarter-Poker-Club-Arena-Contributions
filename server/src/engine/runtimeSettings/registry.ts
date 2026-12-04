@@ -42,7 +42,8 @@ export type RuntimeSettingConsumer =
   | 'horse_blanket_rows_off'
   | 'horse_ten_hand_window_games'
   | 'lightning_fast_fold'
-  | 'horse_stack_management';
+  | 'horse_stack_management'
+  | 'player_hud_rollout';
 
 export interface RuntimeSettingSpec {
   /** Dotted key, `<area>.<name>`, as published in the settings JSON. */
@@ -238,6 +239,20 @@ export const RUNTIME_SETTINGS_REGISTRY: readonly RuntimeSettingSpec[] = Object.f
         'HorseCashStackCeiling.ts HORSE_CASH_STACK_CEILING_COMPILED_BB (0 is off: no ceiling)',
       description:
         'PLO4/PLO5 Cash: The Stack, In Big Blinds, Above Which A Horse Books Its Win And Leaves (0 = Off)',
+    },
+    // ---- The Smarter HUD's rollout (services/playerHud/PlayerHudRollout.ts): not a decision option and not pinned
+    // to a hand; read from the store's current snapshot by the HUD routes and the HUD recorder only ----
+    {
+      key: 'playerHud.rollout',
+      kind: 'integer',
+      min: 0,
+      max: 2,
+      compiledDefault: 0,
+      consumer: 'player_hud_rollout',
+      source:
+        'PlayerHudRollout.ts PLAYER_HUD_ROLLOUT_COMPILED (0 is off: every /hud route answers 404 before authentication and no hand is recorded)',
+      description:
+        'The Smarter HUD Rollout Stage (0 = Off, 1 = Beta List Only, 2 = Every Entitled Seated Player)',
     },
     // ---- The game scope of the omaha* options (HorseOmahaOptionGameScope.ts): one key per listed option ----
     ...OMAHA_OPTION_GAME_SCOPE_OPTIONS.map((option) => ({

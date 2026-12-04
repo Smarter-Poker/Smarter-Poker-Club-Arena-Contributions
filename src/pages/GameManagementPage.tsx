@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 import { withGameManagementReadDeadline } from '../lib/gameManagementReadDeadline';
 import { GAME_CREATION_DENIED } from '../lib/gameCreationAccess';
 import { fetchGameCreationAccess } from '../services/GameAccessService';
+import {
+  PLAYER_HUD_SWITCH_LABEL,
+  getPlayerHudTableSwitch,
+  setPlayerHudTableSwitch,
+} from '../services/PlayerHudTableSwitchService';
 import type { GameCreationAccess } from '../lib/gameCreationAccess';
 import {
   gameManagementService,
@@ -376,6 +381,80 @@ export function ScheduleCloseDialog({
   );
 }
 
+/**
+ * THE SMARTER HUD SWITCH of a table (lane CLUB-SWITCH, 2026-12-03). Its own row, keyed by the table's cash game
+ * (every table of that game) or by the table: read on open, saved the moment a key is pressed, separate from Save
+ * Changes. A table that is running can change it; the engine follows within a minute.
+ */
+export function PlayerHudSwitchField({ tableId }: { tableId: string }) {
+  const [allowed, setAllowed] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  // what the last answer said: a refusal (alert) or the saved state (status); said here, inside the dialog
+  const [note, setNote] = useState<{ text: string; refused: boolean } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void getPlayerHudTableSwitch(tableId).then((answer) => {
+      if (!live) return;
+      if (answer.ok) setAllowed(!answer.hudOff);
+      else setNote({ text: answer.message, refused: false });
+    });
+    return () => {
+      live = false;
+    };
+  }, [tableId]);
+
+  const choose = async (next: boolean) => {
+    if (saving || allowed === null || next === allowed) return;
+    setSaving(true);
+    const answer = await setPlayerHudTableSwitch(tableId, !next);
+    setSaving(false);
+    if (answer.ok) {
+      setAllowed(!answer.hudOff);
+      setNote({
+        text: answer.hudOff ? 'Smarter HUD Turned Off' : 'Smarter HUD Allowed',
+        refused: false,
+      });
+    } else {
+      setNote({ text: answer.message, refused: true });
+    }
+  };
+
+  return (
+    <div className={styles.dialogField} role="group" aria-label={PLAYER_HUD_SWITCH_LABEL}>
+      {PLAYER_HUD_SWITCH_LABEL}
+      <div className="arena-switch arena-ops-keys">
+        <button
+          type="button"
+          className={allowed === true ? 'active' : undefined}
+          aria-pressed={allowed === true}
+          disabled={allowed === null || saving}
+          onClick={() => void choose(true)}
+        >
+          Allowed
+        </button>
+        <button
+          type="button"
+          className={allowed === false ? 'active' : undefined}
+          aria-pressed={allowed === false}
+          disabled={allowed === null || saving}
+          onClick={() => void choose(false)}
+        >
+          Off
+        </button>
+      </div>
+      {note &&
+        (note.refused ? (
+          <p className={styles.dialogError} role="alert">
+            {note.text}
+          </p>
+        ) : (
+          <p role="status">{note.text}</p>
+        ))}
+    </div>
+  );
+}
+
 export function EditGameDialog({
   game,
   busy,
@@ -613,6 +692,7 @@ export function EditGameDialog({
             />
           </label>
         )}
+        {game.kind === 'table' && <PlayerHudSwitchField tableId={game.id} />}
         <p id="edit-game-description">
           {tableStructureLocked
             ? 'This Live Table Can Be Renamed. Its Blinds, Buy-In, And Seats Are Locked.'

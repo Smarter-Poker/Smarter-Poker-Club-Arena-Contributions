@@ -69,6 +69,9 @@ const AnalysisTab = lazy(() => import('./stats/AnalysisTab'));
 const FinancialReportingPanel = lazy(() => import('../components/stats/FinancialReportingPanel'));
 const ExactCashSessionsPanel = lazy(() => import('../components/stats/ExactCashSessionsPanel'));
 const WorkspaceTab = lazy(() => import('./stats/WorkspaceTab'));
+/* The Smarter HUD study section (2026-12-03). It renders nothing unless the engine
+   answers the player's own packet, which it does only while its option is on. */
+const LeaksSection = lazy(() => import('../components/stats/leaks/LeaksSection'));
 import { ratioOrUnmeasured } from './stats/format';
 import { RANGES, num, str, type FullStats, type HandMode, type HandRow } from './stats/types';
 import PageSkeleton from '../components/common/PageSkeleton';
@@ -1942,6 +1945,11 @@ function SeparatedPlayerStatsPage({ gameMode }: { gameMode: StatsGameMode }) {
         comparisonError={comparisonError}
         sortedComparisonRows={sortedComparisonRows}
       />
+      {isOwnProfile && !privacyPresentationMode && (
+        <Suspense fallback={null}>
+          <LeaksSection format={gameMode === 'tournament' ? 'tournament' : 'cash'} />
+        </Suspense>
+      )}
       {hasData && gameMode === 'cash' && (
         <section className="stats-intelligence-brief" aria-labelledby="stats-brief-title">
           <div className="stats-brief-head">

@@ -33,7 +33,7 @@ import {
 const RECORDED = {
   terms: { date: 'November 16, 2026', words: '87a8e57589a09136' },
   acceptanceModal: { date: 'November 16, 2026', words: 'c2881a01e3c1b5fd' },
-  privacy: { date: 'September 16, 2026', words: '9995740553602c75' },
+  privacy: { date: 'December 3, 2026', words: '9ab394f8f51a6b40' },
 };
 
 function fingerprint(ui: ReactElement, selector: string, date: string): string {

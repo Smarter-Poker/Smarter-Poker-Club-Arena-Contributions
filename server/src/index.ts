@@ -107,6 +107,7 @@ import {
   persistOpponentHudBeforeExit,
   setOpponentHudAlertSink,
 } from './services/OpponentHudStore.js';
+import { persistPlayerHudBeforeExit } from './services/playerHud/PlayerHudFormatStore.js';
 import { eventDatabaseBulkhead } from './services/supabase/eventDatabaseBulkhead.js';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -690,6 +691,10 @@ async function performShutdown(): Promise<void> {
     // save the changed profiles before exit (bounded; never throws; nothing while the option is off). At a cutover
     // the successor's sync point is already past these hands, so this save is what keeps them.
     await persistOpponentHudBeforeExit();
+    // THE SMARTER HUD (lane ENGINE-INTEGRATE): the player HUD's format and versus profiles and its batched usage and
+    // trial counts are saved the same way (bounded by its own deadline; never throws; with the runtime setting
+    // playerHud.rollout at 0, or the env PLAYER_VIP_HUD=off as a hard off, no store exists and this returns at once).
+    await persistPlayerHudBeforeExit();
     await persistEngineAlertsBeforeExit();
     await flushEngineLifecycleLogs(2_000);
     clearTimeout(hardDeadline);

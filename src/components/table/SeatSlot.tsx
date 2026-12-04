@@ -1,5 +1,6 @@
 import { SharedSeatObserver } from '../../lib/sharedSeatPresentation';
 import { TableAnimationClock } from './tableAnimationClock';
+import { HudSeatPlate } from '../hud/HudSeatPlate';
 /**
  * ♠ CLUB ARENA — Seat Slot Component
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -3713,6 +3714,12 @@ export const SeatSlot = memo(
             </span>
           )}
         </div>
+
+        {/* The Smarter HUD plate (2026-12-03): renders nothing unless the engine answered this
+            viewer 'vip' or 'trial'. Docked under the name plate; it never touches the portrait. */}
+        {!player.isHero && (
+          <HudSeatPlate playerId={player.id} playerName={player.name?.trim() ?? ''} />
+        )}
 
         {/* Hero Hole Cards — large, premium style beside avatar.
          *  After the hero folds, keep the cards visible but dim them so the

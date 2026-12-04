@@ -89,7 +89,12 @@ export interface NormalizedHand {
 // Flags
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type IntegrityFlagType = 'bot' | 'collusion' | 'multi_account';
+/**
+ * `play_pattern` (2026-12-03, lane INTEGRITY-WIRE) is the one-account public-count review of PublicCountReview.ts:
+ * an observation that an account's counts are more uniform than chance allows. It names no cause, and it is a prompt
+ * for an operator to look, never a finding.
+ */
+export type IntegrityFlagType = 'bot' | 'collusion' | 'multi_account' | 'play_pattern';
 
 export interface FlagReason {
   code: string;
@@ -144,6 +149,7 @@ export function toAntiCheatEvent(
     bot: 'bot_suspicion',
     collusion: 'collusion_suspicion',
     multi_account: 'multi_account_suspicion',
+    play_pattern: 'play_pattern_review',
   };
   return {
     event_type: eventTypeByFlag[flag.type],
@@ -173,6 +179,8 @@ export function toAntiCheatEvent(
 export function trustScoreDelta(flags: IntegrityFlag[]): number {
   let delta = 0;
   for (const f of flags) {
+    // a review prompt that names no cause suggests no adjustment
+    if (f.type === 'play_pattern') continue;
     const base = f.type === 'multi_account' ? 30 : f.type === 'collusion' ? 25 : 20;
     delta -= base * f.score;
   }

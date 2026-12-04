@@ -149,7 +149,8 @@ export type HudAlertName =
   | 'OpponentHudProfileLate'
   | 'OpponentHudPersistFailing'
   | 'OpponentHudDrift'
-  | 'OpponentHudSyncHeld';
+  | 'OpponentHudSyncHeld'
+  | 'OpponentHudPlayerHudSaveFailing';
 /** load failures (timeouts and errors) in one alert window that raise OpponentHudLoadFailing */
 export const HUD_ALERT_LOAD_FAILURES = 5;
 export const HUD_ALERT_WINDOW_MS = 5 * 60_000;
@@ -157,8 +158,15 @@ export const HUD_ALERT_WINDOW_MS = 5 * 60_000;
 export const HUD_RECONCILE_HOUR = 4;
 export const HUD_RECONCILE_MINUTE = 40;
 
-export type HudEvent = 'sit' | 'move' | 'lightning' | 'boot' | 'hand' | 'decision';
+export type HudEvent = 'sit' | 'move' | 'lightning' | 'boot' | 'hand' | 'decision' | 'hud';
 const EVENTS: readonly HudEvent[] = ['sit', 'move', 'lightning', 'boot', 'hand', 'decision'];
+/**
+ * THE SMARTER HUD's read of a cold profile (handlers/playerHud.ts). It is NOT a Horse readiness event: it has its own
+ * counter, it never enters `asked` (the 15-second readiness clock, the ready-latency histogram and the late counter
+ * are the Horse events' only), and it does nothing at all while the Horse reason is armed, because then every seat is
+ * already warmed by the seat and hand events and a HUD request must not move when a Horse's opponent becomes ready.
+ */
+export const HUD_PLAYER_HUD_EVENT = 'hud' as const;
 
 export interface HudStoredRow {
   user_id: string;
@@ -232,6 +240,31 @@ function markChanged(e: ReadyEntry, at: number): void {
 }
 const UUIDISH = /^[0-9a-f-]{8,64}$/i;
 
+/**
+ * Freezes a parsed hand's plain objects and arrays, all the way down (review 2026-12-03, named change 1). The record
+ * is kept in the ring and replayed into every later load, and the same record and deltas are handed to the player
+ * HUD's recorder (takeParsedHand): frozen, a second consumer cannot change what the lifetime store later reads, and an
+ * attempt throws (modules are strict) instead of corrupting a profile. Nothing in the lifetime store writes to them:
+ * handRecordFromRow builds them, extractHandDeltas only reads the record (positionsOf sorts a copy), applyHudHand only
+ * reads both (bump starts a new tuple, instances are spread into profile.last) and the ring only pushes references.
+ * A Map (a delta's stats and xc) cannot be frozen and is left as it is: the store never reads a hand's deltas again
+ * after onAcceptedHand returns (a ring replay re-extracts them from the frozen record), so only the record and the
+ * delta objects themselves need to hold still.
+ */
+function deepFreezeParsed<T>(v: T): T {
+  if (
+    v === null ||
+    typeof v !== 'object' ||
+    v instanceof Map ||
+    v instanceof Set ||
+    Object.isFrozen(v)
+  )
+    return v;
+  Object.freeze(v);
+  for (const x of Object.values(v as object)) deepFreezeParsed(x);
+  return v;
+}
+
 function bucket(ms: number): string {
   return ms <= 100
     ? 'le100'
@@ -246,8 +279,17 @@ function bucket(ms: number): string {
 
 export class OpponentHudStore {
   private readonly cache = new Map<string, Entry>();
-  /** first time each player was asked for (event time), cleared when ready: the 15-second clock */
+  /** first time each player was asked for (event time), cleared when ready: the 15-second clock. Horse events only:
+   *  entered only while the Horse reason is armed (review 2026-12-03, named change 2) */
   private readonly asked = new Map<string, { at: number; event: HudEvent }>();
+  /**
+   * The same first-asked time for a seat, hand, boot, move or lightning event that ran while the Horse reason was OFF
+   * (the store maintaining profiles for the player HUD alone). It feeds ONLY the load-gap catch-up check in load(),
+   * exactly as `asked` does, and its own counters (opponent_hud_maintain_event_*, opponent_hud_maintain_ready_ms_*):
+   * never the Horse readiness clock, the ready-latency histogram (readyLatencies), the late counter, or the Horse-graded
+   * opponent_hud_event_* / opponent_hud_ready_* counters. Empty for as long as the Horse reason is armed.
+   */
+  private readonly maintainAsked = new Map<string, number>();
   private ring: HudHandRecord[] = [];
   private ringHead = 0;
   /** Per-(family|user) index over live `ring` entries so load()/reloadMerge() visit only
@@ -307,7 +349,20 @@ export class OpponentHudStore {
   private gapFrom: number | null = null;
   /** load-gap catch-ups run (operator report) */
   gapCatchUps = 0;
+  /**
+   * TWO ARMING REASONS, ONE STORE (2026-12-03, lane ENGINE-FIX, review M5).
+   *   horseArmedState      the Horse option omahaOpponentLifetimeHud reads on (setArmed, fed by lane.ts). It alone
+   *                        turns on the DECISION CONSUMERS: packetFor, the snapshot field, the NLH river and turn
+   *                        consumers, armed().
+   *   playerHudArmedState  the player HUD is recording (setPlayerHudReason, fed by services/playerHud). It turns on
+   *                        NO decision consumer and changes no decision.
+   * armedState is "either": the profiles are loaded, updated by accepted hands, saved and verified exactly as before
+   * while it is true. So the paid HUD no longer depends on a Horse strategy switch, and a Horse decision's inputs
+   * are the same whatever the second reason reads (OpponentHudPlayerHudReason.test.ts).
+   */
   private armedState = false;
+  private horseArmedState = false;
+  private playerHudArmedState = false;
   /** an NLH river consumer (HUD_NLH_RIVER_CONSUMERS) has a switch row that is not off */
   private nlhRiverConsumerState = false;
   setNlhRiverConsumer(on: boolean): void {
@@ -315,7 +370,7 @@ export class OpponentHudStore {
   }
   /** True while armed and an NLH river consumer is switched: heads-up NLH cash river decisions then carry a packet. */
   nlhRiverConsumer(): boolean {
-    return this.armedState && this.nlhRiverConsumerState;
+    return this.horseArmedState && this.nlhRiverConsumerState;
   }
   /** an NLH turn consumer (HUD_NLH_TURN_CONSUMERS) has a switch row that is not off */
   private nlhTurnConsumerState = false;
@@ -324,7 +379,7 @@ export class OpponentHudStore {
   }
   /** True while armed and an NLH turn consumer is switched: heads-up NLH cash turn decisions then carry a packet. */
   nlhTurnConsumer(): boolean {
-    return this.armedState && this.nlhTurnConsumerState;
+    return this.horseArmedState && this.nlhTurnConsumerState;
   }
   /** the migration is not installed: nothing is read or written until this time (re-probed every 10 minutes) */
   private disabledUntil = 0;
@@ -349,7 +404,34 @@ export class OpponentHudStore {
    * Switching OFF saves what changed once and drops the cache.
    */
   setArmed(on: boolean): void {
+    const wasHorse = this.horseArmedState;
+    this.horseArmedState = on === true;
+    // Horse off while the HUD reason keeps the store maintaining: the players still waiting stop counting as Horse
+    // readiness (their gap check carries on from maintainAsked). With the HUD reason off, deactivate clears both.
+    if (wasHorse && !this.horseArmedState && this.asked.size) {
+      for (const [k, v] of this.asked)
+        if (!this.maintainAsked.has(k)) this.maintainAsked.set(k, v.at);
+      this.asked.clear();
+    }
+    this.applyArming();
+  }
+  /**
+   * The second arming reason: the player HUD is recording (see the two reasons above). Loads and maintains the
+   * profiles exactly as setArmed does; turns on no decision consumer. Off, with the Horse reason also off, the store
+   * saves once and drops everything, as before.
+   */
+  setPlayerHudReason(on: boolean): void {
     const next = on === true;
+    if (next === this.playerHudArmedState) return;
+    this.playerHudArmedState = next;
+    noteFire(next ? 'opponent_hud_player_hud_reason_on' : 'opponent_hud_player_hud_reason_off');
+    this.applyArming();
+  }
+  playerHudReason(): boolean {
+    return this.playerHudArmedState;
+  }
+  private applyArming(): void {
+    const next = this.horseArmedState || this.playerHudArmedState;
     if (next === this.armedState) return;
     this.armedState = next;
     if (next) {
@@ -435,6 +517,7 @@ export class OpponentHudStore {
       if (!this.armedState) {
         this.cache.clear();
         this.asked.clear();
+        this.maintainAsked.clear();
         this.clearRing();
         this.packetCache.clear();
         this.loadAttempts.clear();
@@ -581,7 +664,12 @@ export class OpponentHudStore {
     /** page reads repeated after a transient database error (statement timeout, 502/503/504, ...) */
     retries: 0,
   };
+  /** Armed FOR HORSE DECISIONS (the Horse reason): what every decision consumer asks. */
   armed(): boolean {
+    return this.horseArmedState;
+  }
+  /** Loading, updating and saving profiles (either reason). */
+  maintaining(): boolean {
     return this.armedState;
   }
 
@@ -591,7 +679,16 @@ export class OpponentHudStore {
       if (!this.armedState) return;
       if (!HUD_FAMILIES.includes(family)) return;
       if (this.deps.now() < this.disabledUntil) return;
-      noteFire(`opponent_hud_event_${EVENTS.includes(event) ? event : 'hand'}`);
+      const playerHudRead = event === HUD_PLAYER_HUD_EVENT;
+      if (playerHudRead) {
+        // while the Horse reason is armed the seat and hand events already warm every seat: a HUD request then
+        // changes nothing in this store, so it cannot move when a Horse's opponent becomes ready
+        if (this.horseArmedState) return;
+        noteFire('opponent_hud_player_hud_read');
+      } else if (this.horseArmedState)
+        noteFire(`opponent_hud_event_${EVENTS.includes(event) ? event : 'hand'}`);
+      // the Horse reason is off: the same warm is HUD-only maintenance, counted under its own name (never Horse-graded)
+      else noteFire(`opponent_hud_maintain_event_${EVENTS.includes(event) ? event : 'hand'}`);
       const now = this.deps.now();
       const want: string[] = [];
       const stale: string[] = [];
@@ -606,7 +703,11 @@ export class OpponentHudStore {
           if (!e.dirty && now - e.readAt > HUD_REFRESH_MS && !this.refreshing.has(k)) stale.push(u);
           continue;
         }
-        if (!this.asked.has(k)) this.asked.set(k, { at: now, event });
+        if (!playerHudRead) {
+          if (this.horseArmedState) {
+            if (!this.asked.has(k)) this.asked.set(k, { at: now, event });
+          } else if (!this.maintainAsked.has(k)) this.maintainAsked.set(k, now);
+        }
         if (e?.state === 'loading' && now - e.requestedAt < HUD_DB_TIMEOUT_MS * 2) continue;
         if (e?.state === 'failed' && now < e.retryAt) continue;
         want.push(u);
@@ -658,7 +759,8 @@ export class OpponentHudStore {
             ringFrom = ringFrom === null ? h.at : Math.min(ringFrom, h.at);
         // asked for before the oldest hand the ring still holds: the hands he played meanwhile are read back from
         // hand_history (each still once)
-        const askedAt = this.asked.get(key(family, u))?.at;
+        const askedAt =
+          this.asked.get(key(family, u))?.at ?? this.maintainAsked.get(key(family, u));
         if (askedAt !== undefined && askedAt <= this.ringDroppedAt)
           gapFrom = Math.min(gapFrom ?? askedAt, askedAt);
         const e = this.setReady(family, u, profile, now, got?.rev ?? 0);
@@ -775,6 +877,11 @@ export class OpponentHudStore {
       if (this.readyLatencies.length > 5000) this.readyLatencies.splice(0, 1000);
       this.asked.delete(k);
     }
+    const maintainAt = this.maintainAsked.get(k);
+    if (maintainAt !== undefined) {
+      noteFire(`opponent_hud_maintain_ready_ms_${bucket(Math.max(0, now - maintainAt))}`);
+      this.maintainAsked.delete(k);
+    }
     this.evict(family);
     return entry;
   }
@@ -809,6 +916,11 @@ export class OpponentHudStore {
     const e = this.cache.get(key(family, userId));
     return e?.state === 'ready' ? e.profile : null;
   }
+  /** THE SMARTER HUD (2026-12-03, handlers/playerHud.ts): the family's population priors, read only (the family
+   *  prior of every statistic, no stake band). Empty until the armed store has read them. */
+  familyPriors(family: HudFamily): HudPriors {
+    return priorsForStake(this.priors[family], null);
+  }
   /** The population of a family: a stored '*' row (current shape or a flat priors map). Malformed: unchanged. */
   setPriors(family: HudFamily, priors: unknown): void {
     const pop = parseHudPopulation(priors);
@@ -831,7 +943,7 @@ export class OpponentHudStore {
     bigBlind?: number | null;
   }): { opponentHud?: OpponentHudPacket } {
     try {
-      if (!this.armedState) return {};
+      if (!this.horseArmedState) return {};
       const family = isHudFamily(input.family) ? input.family : null;
       if (!family) return {};
       const ids = [...new Set(input.opponentIds)].filter((u) => u !== input.heroId).sort();
@@ -892,9 +1004,12 @@ export class OpponentHudStore {
     try {
       const rec = handRecordFromRow(row);
       if (typeof rec === 'string') return 0;
+      // frozen before the ring keeps it or a second consumer can take it (deepFreezeParsed)
+      deepFreezeParsed(rec);
       const cutoff = rec.at - HUD_RING_MS;
       this.pushRing(rec, cutoff);
-      const deltas = extractHandDeltas(rec);
+      const deltas = deepFreezeParsed(extractHandDeltas(rec));
+      this.lastParsed = { id: rec.id, rec, deltas };
       let updated = 0;
       for (const d of deltas) {
         const e = this.cache.get(key(rec.family, d.user));
@@ -917,6 +1032,26 @@ export class OpponentHudStore {
       noteFire('opponent_hud_apply_error');
       return 0;
     }
+  }
+
+  /**
+   * The public record and the per-player deltas of the hand onAcceptedHand parsed last (review M8): the player HUD's
+   * recorder runs straight after it on the same accepted hand and takes them by hand id instead of parsing the hand
+   * a second time. One slot, taken once; a different id answers null and the caller parses for itself. Both are
+   * deep-frozen (deepFreezeParsed): the ring replays the same record into later loads, so the taker may read them and
+   * never write to them.
+   */
+  private lastParsed: {
+    id: string;
+    rec: HudHandRecord;
+    deltas: ReturnType<typeof extractHandDeltas>;
+  } | null = null;
+  takeParsedHand(
+    handId: string
+  ): { rec: HudHandRecord; deltas: ReturnType<typeof extractHandDeltas> } | null {
+    const p = this.lastParsed;
+    this.lastParsed = null;
+    return p && p.id === handId ? { rec: p.rec, deltas: p.deltas } : null;
   }
 
   /** profiles being re-read from the stored row (a save leaves them to the next persistence) */
@@ -1175,7 +1310,9 @@ export class OpponentHudStore {
               continue;
             if (this.cache.get(key(family, r.user_id))?.state === 'ready') continue;
             const k = key(family, r.user_id);
-            if (!this.asked.has(k)) this.asked.set(k, { at: startedAt, event: 'boot' });
+            if (this.horseArmedState) {
+              if (!this.asked.has(k)) this.asked.set(k, { at: startedAt, event: 'boot' });
+            } else if (!this.maintainAsked.has(k)) this.maintainAsked.set(k, startedAt);
             this.setReady(family, r.user_id, r.profile, now, storedRev(r));
             n += 1;
           }
@@ -1188,7 +1325,7 @@ export class OpponentHudStore {
         }
       }
     }
-    noteFire('opponent_hud_event_boot');
+    noteFire(this.horseArmedState ? 'opponent_hud_event_boot' : 'opponent_hud_maintain_event_boot');
     return n;
   }
 
@@ -1792,6 +1929,47 @@ export function armOpponentHudFromSwitch(message: { status?: unknown; config?: u
     shared?.setArmed(false);
     shared?.setNlhRiverConsumer(false);
     shared?.setNlhTurnConsumer(false);
+  }
+}
+
+/**
+ * THE SMARTER HUD's arming reason (services/playerHud/PlayerHudFormatStore.ts follows the HUD rollout setting with it). On:
+ * the process's store exists, its timers run and the profiles are maintained whatever the Horse option reads; no
+ * decision consumer is turned on. Off: the reason is withdrawn (the Horse option alone decides again). Never throws.
+ */
+export function armOpponentHudForPlayerHud(on: boolean): void {
+  try {
+    if (on) {
+      const store = opponentHudStore();
+      store.start();
+      store.setPlayerHudReason(true);
+    } else shared?.setPlayerHudReason(false);
+  } catch {
+    /* the engine runs without the HUD */
+  }
+}
+
+/** The record the lifetime store parsed for this accepted hand, once (see OpponentHudStore.takeParsedHand). */
+export function takeOpponentHudParsedHand(
+  handId: string
+): { rec: HudHandRecord; deltas: ReturnType<typeof extractHandDeltas> } | null {
+  try {
+    return shared?.takeParsedHand(handId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The player HUD's save failures reach Production Alerts by the SAME sink the conditions of tickAlerts use
+ * (index.ts: engine_alerts, component opponent-hud, page false). The name carries the OpponentHud prefix, which the
+ * alert classes already file under `stats`. Never throws.
+ */
+export function playerHudSaveAlert(firing: boolean, summary: string): void {
+  try {
+    alertSink?.('OpponentHudPlayerHudSaveFailing', firing, summary);
+  } catch {
+    /* an alarm never breaks the thing it watches */
   }
 }
 

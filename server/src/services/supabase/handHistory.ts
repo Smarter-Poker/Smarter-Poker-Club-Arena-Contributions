@@ -1,5 +1,6 @@
 import { handRowEngineBuild, resolveReleaseIdentity } from '../../releaseIdentity.js';
 import { opponentHudOnAcceptedHand } from '../OpponentHudStore.js';
+import { playerHudOnAcceptedHand } from '../playerHud/PlayerHudFormatStore.js';
 import {
   captureAcceptedTerminal,
   readAcceptedTerminal,
@@ -1166,6 +1167,11 @@ export async function logHandHistory(params: {
   // OPPONENT HUD (2026-11-20, lane OPPONENT-HUD): the accepted hand updates the Horses' shared lifetime memory of
   // everyone dealt in (public fields only; the store never reads a card). Fire and forget; never throws.
   opponentHudOnAcceptedHand({ ...row, id: handId, created_at: endedAtIso });
+  // THE SMARTER HUD (2026-12-03, lane FORMAT-VERSUS): the same accepted hand feeds the player HUD's format and
+  // versus profiles (public fields only). Behind the runtime setting playerHud.rollout (0 off, 1 beta list, 2
+  // every entitled seated player; the env PLAYER_VIP_HUD=off is a hard off): off, the call returns at its first line
+  // and nothing is copied, parsed, read or written. It never throws and nothing here waits on it.
+  playerHudOnAcceptedHand(row, handId, endedAtIso);
 
   // Observe only after the authoritative transaction accepts the hand above.
   // ROOT-CAUSE CAPACITY FIX (2026-09-08): HorseMind now lives beside

@@ -325,6 +325,7 @@ describe('E - every switch and every slider of the rules step has help', () => {
       'VIP Only',
       'Anonymous Seats',
       'Ban Chat',
+      'Allow Smarter HUD At This Table',
       'Insurance',
       'Seven Deuce Bonus',
     ]);
@@ -358,7 +359,7 @@ describe('E - every switch and every slider of the rules step has help', () => {
     const helps = [
       ...document.querySelectorAll('[data-step="overrides"] button[aria-label^="Help: "]'),
     ] as HTMLButtonElement[];
-    expect(helps.length).toBe(8); // the minimum buy-in slider is gone (2026-11-08)
+    expect(helps.length).toBe(9); // the minimum buy-in slider is gone (2026-11-08); the Smarter HUD switch joined (2026-12-03)
     for (const help of helps) {
       fireEvent.click(help);
       const text = screen.getByRole('tooltip').textContent ?? '';

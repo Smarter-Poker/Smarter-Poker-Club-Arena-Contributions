@@ -7,6 +7,7 @@ import {
   nextRungMs,
   spinTwoOfThreeDeferMs,
 } from './config/seatFirstLadder.js';
+import type { PlayerHudTableRecord } from './services/playerHud/PlayerHudTable.js';
 import { secureRandomInt } from './engine/CryptoRandom.js';
 import type { TournamentAbortClosureMode } from './tournament/TournamentAbortBoundary.js';
 import { readDurableTerminalRequest } from './tournament/terminalDurableRequest.js';
@@ -15997,6 +15998,56 @@ export class GameServer {
    */
   getTableEngine(tableId: string): ServerTableEngine | undefined {
     return this.tableEngines.get(tableId);
+  }
+
+  /**
+   * THE SMARTER HUD (2026-12-03, handlers/playerHud.ts): what the HUD read path may know about one live table,
+   * from memory only: the ruleset in play, the tournament row's category fields, the user ids in the chairs and
+   * this engine's hand count. A Lightning pool_session_id answers the hand that room is being shown now (lane
+   * ENGINE-FIX): the ids of the players in that hand, its ruleset, and the hand's id to tell one hand from the
+   * next. Null when this engine holds no such table, and for a Lightning room with no hand being dealt at this
+   * moment.
+   */
+  playerHudTable(tableId: string): PlayerHudTableRecord | null {
+    const engine = this.tableEngines.get(tableId);
+    if (!engine) {
+      const host = this.lightningRooms.hostForRoom(tableId);
+      // the ruleset the hand is being dealt as: the host's own read-only answer (no card, stack or action is read)
+      const variant = host?.handVariant;
+      const handId = host?.currentHandId;
+      if (!host || typeof variant !== 'string' || !variant || !handId) return null;
+      return {
+        variant,
+        tournament: false,
+        tournamentRow: null,
+        seatedUserIds: host.participantIds(),
+        handCount: 0,
+        handId,
+        // the club's HUD switch: a room is governed by its cluster's game (PlayerHudTableSwitch.ts)
+        hudSwitchKey: host.clusterId || null,
+      };
+    }
+    const tournamentId = engine.getTournamentId();
+    const manager = tournamentId ? this.tournamentEngines.get(tournamentId) : undefined;
+    return {
+      variant: engine.horseLedgerVariant(),
+      tournament: engine.isTournament(),
+      tournamentRow: manager?.getPlayerHudTournamentRow() ?? null,
+      // the chairs that HOLD a seat: a busted tournament player not yet stood up is not one (ENGINE-GAMES)
+      seatedUserIds: engine.playerHudSeatHolderIds(),
+      handCount: engine.getHandCount(),
+      // the club's HUD switch: the table's cash game when it has one, else the table (PlayerHudTableSwitch.ts)
+      hudSwitchKey: engine.playerHudCashGameId() ?? tableId,
+    };
+  }
+
+  /**
+   * THE SMARTER HUD: the category fields of a tournament this engine is running, by tournament id, from the
+   * manager's loaded row (no IO). The HUD recorder classifies a tournament hand from it with the same function the
+   * read path uses. Null when this engine holds no manager for it or its row is not loaded yet.
+   */
+  playerHudTournamentRow(tournamentId: string): PlayerHudTableRecord['tournamentRow'] {
+    return this.tournamentEngines.get(tournamentId)?.getPlayerHudTournamentRow() ?? null;
   }
 
   /**

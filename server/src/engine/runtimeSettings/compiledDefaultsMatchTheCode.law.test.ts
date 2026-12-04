@@ -55,6 +55,11 @@ import {
   OPPONENT_RECORD_WINDOW_DAYS_DEFAULT,
 } from '../HorseOwnRecordLongWindow.js';
 import { COMPILED_RUNTIME_SETTINGS, parseRuntimeSettings } from './snapshot.js';
+import {
+  PLAYER_HUD_ROLLOUT_COMPILED,
+  PLAYER_HUD_ROLLOUT_SETTING,
+  playerHudRolloutFrom,
+} from '../../services/playerHud/PlayerHudRollout.js';
 
 const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
 const read = (p: string) => readFileSync(join(REPO, p), 'utf8');
@@ -95,6 +100,8 @@ const CODE_VALUE: Readonly<Record<string, number>> = {
   'horse.opponentRecordWindowDays': OPPONENT_RECORD_WINDOW_DAYS_DEFAULT,
   'horse.opponentRecordHalfLifeDays': OPPONENT_RECORD_HALF_LIFE_DAYS_DEFAULT,
   'horse.reraisedFlopFoldField': OMAHA_RERAISED_FLOP_FOLD_FIELD_DEFAULT,
+  // PlayerHudRollout: 0 is off (the HUD routes answer 404 before authentication, nothing is recorded)
+  [PLAYER_HUD_ROLLOUT_SETTING]: PLAYER_HUD_ROLLOUT_COMPILED,
   // HorseOmahaOptionGameScope: 0 is "no scope" (only 4 or 5 confines an option to a game)
   ...Object.fromEntries(GAME_SCOPE_KEYS.map((key) => [key, 0])),
   // HorseOmahaBlanketRowsOffInPlo45Cash: 0 is "not listed" (only 1 lists a blanket row)
@@ -115,6 +122,7 @@ const ADDED_AFTER_THE_SEED: readonly string[] = [
   'horse.opponentRecordWindowDays',
   'horse.opponentRecordHalfLifeDays',
   'horse.reraisedFlopFoldField',
+  PLAYER_HUD_ROLLOUT_SETTING,
   ...GAME_SCOPE_KEYS,
   ...BLANKET_ROW_OFF_KEYS,
   ...TEN_HAND_WINDOW_GAME_KEYS,
@@ -165,6 +173,8 @@ describe('every runtime-tunable setting has a published default equal to its com
       LIGHTNING_HORSE_FAST_FOLD_COMPILED_TUNING
     );
     expect(horseCashStackCeilingBBFrom(parsed.snapshot)).toBe(0);
+    // and the Smarter HUD stays off: version 1 does not name its key, so the compiled 0 serves
+    expect(playerHudRolloutFrom(parsed.snapshot)).toBe(0);
   });
 
   it('every key has a reader', () => {
@@ -188,7 +198,11 @@ describe('every runtime-tunable setting has a published default equal to its com
         expect(omahaOptionGameScopeFromSettings({ [spec.key]: 5 }), spec.key).toEqual({
           [spec.key.slice(OMAHA_OPTION_GAME_SCOPE_SETTING_PREFIX.length)]: 5,
         });
-      else expect(spec.key.startsWith('lightning.fastFold'), spec.key).toBe(true);
+      else if (spec.consumer === 'player_hud_rollout') {
+        // playerHudRolloutFrom (read from the store's current snapshot by the HUD routes and recorder)
+        expect(spec.key, spec.key).toBe(PLAYER_HUD_ROLLOUT_SETTING);
+        expect(playerHudRolloutFrom({ values: { [spec.key]: 1 } })).toBe(1);
+      } else expect(spec.key.startsWith('lightning.fastFold'), spec.key).toBe(true);
     }
     expect(
       Object.keys(horse).every((k) => RUNTIME_SETTINGS_REGISTRY.some((s) => s.key === k))

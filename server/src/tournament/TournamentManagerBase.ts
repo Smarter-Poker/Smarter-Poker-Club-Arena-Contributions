@@ -4541,6 +4541,28 @@ export abstract class TournamentManagerBase {
     );
   }
 
+  /**
+   * THE SMARTER HUD (2026-12-03, services/playerHud/PlayerHudTable.ts): the category fields of the loaded
+   * tournament row, for the HUD's format label only. Null before start() has loaded the row.
+   */
+  getPlayerHudTournamentRow(): {
+    format_contract: unknown;
+    variant: unknown;
+    tournament_type: unknown;
+    satellite_target_id: unknown;
+    satellite_target: unknown;
+  } | null {
+    const row = this.tournamentCache;
+    if (!row) return null;
+    return {
+      format_contract: row.format_contract ?? null,
+      variant: row.variant ?? null,
+      tournament_type: row.tournament_type ?? null,
+      satellite_target_id: row.satellite_target_id ?? null,
+      satellite_target: row.satellite_target ?? null,
+    };
+  }
+
   /** Public club scope paired with the format label; never an ownership id. */
   getPublicLiveTableClubId(): string | null {
     const clubId = this.tournamentCache?.club_id;

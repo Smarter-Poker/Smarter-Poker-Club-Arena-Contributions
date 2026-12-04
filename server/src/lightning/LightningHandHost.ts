@@ -745,6 +745,15 @@ export class LightningHandHost {
     return this.handId;
   }
 
+  /**
+   * THE SMARTER HUD (GameServer.playerHudTable): the ruleset this hand is being dealt as, and nothing else of the
+   * hand. Null before the hand's rules are known. Read-only; no card, stack or action is exposed by it.
+   */
+  get handVariant(): string | null {
+    const variant = this.hc?.getGameVariant?.() || this.rules?.game_variant;
+    return typeof variant === 'string' && variant ? variant : null;
+  }
+
   /** Resolves when the host has settled, abandoned or given up. */
   whenFinished(): Promise<void> {
     return this.finished;

@@ -54,6 +54,14 @@ const FEATURES = [
     vipValue: `${VIP_MONTHLY_ALLOWANCES.rabbitHunts} / Mo`,
     lifetimeValue: 'Unlimited',
   },
+  /* The Smarter HUD (2026-12-03): the engine decides who sees it (active VIP), and it is not sold per
+     use, so it has no Diamond price row. */
+  {
+    key: 'smarter_hud',
+    label: 'Smarter HUD',
+    vipFree: true,
+    lifetimeValue: 'Included',
+  },
   {
     key: 'show_stack_bb',
     label: 'Show Stack In BBs',

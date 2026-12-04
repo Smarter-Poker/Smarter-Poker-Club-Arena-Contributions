@@ -1,0 +1,23 @@
+{
+  "_owner": "wip/smarter-hud-vip lanes FORMAT-VERSUS, ENGINE-INTEGRATE and ENGINE-FIX. Migration 20261203195942_player_hud_format_and_versus_profiles creates the two tables and their seven service-role functions (profiles read and upsert, versus retention prune, HUD usage add, trial total); installed through apply-merged-migration after merge. Lane ENGINE-FIX added no table, function or column: the format table also holds the recorder's one sync point row (k nlh|cash|#sync), written through the same upsert function. Lane CLUB-SWITCH added the club's HUD off switch: table player_hud_table_switches (keyed by cash game id, else table id), fn_player_hud_set_table_switch and fn_player_hud_get_table_switch (authenticated, refused unless fn_can_create_games) and the engine's read fn_player_hud_table_switch_read (service role). Lane BETA-LIST added the beta list rollout 1 serves: table player_hud_beta_users (seeded with the owner alone) and the engine's read fn_player_hud_beta_users (service role).",
+  "tables": [
+    "player_hud_beta_users",
+    "player_hud_format_profiles",
+    "player_hud_table_switches",
+    "player_hud_versus_profiles"
+  ],
+  "functions": [
+    "fn_player_hud_beta_users",
+    "fn_player_hud_format_profiles_read",
+    "fn_player_hud_format_profiles_upsert",
+    "fn_player_hud_get_table_switch",
+    "fn_player_hud_set_table_switch",
+    "fn_player_hud_table_switch_read",
+    "fn_player_hud_trial_hands_used",
+    "fn_player_hud_usage_add",
+    "fn_player_hud_versus_profiles_prune",
+    "fn_player_hud_versus_profiles_read",
+    "fn_player_hud_versus_profiles_upsert"
+  ],
+  "columns": {}
+}

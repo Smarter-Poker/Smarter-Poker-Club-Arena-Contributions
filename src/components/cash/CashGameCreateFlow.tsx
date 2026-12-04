@@ -59,6 +59,10 @@ import { formatCurrency } from '../../lib/utils';
 import ArenaGameCard from '../lobby/game-cards/ArenaGameCard';
 import { rulesLineFor } from './CashGameCard';
 import {
+  PLAYER_HUD_SWITCH_LABEL,
+  setPlayerHudTableSwitch,
+} from '../../services/PlayerHudTableSwitchService';
+import {
   CASH_TEMPLATES,
   CASH_VARIANTS,
   CASH_VARIANT_LONG,
@@ -215,6 +219,10 @@ export default function CashGameCreateFlow({
      any other variant, beside bomb pots, and a half kill on an odd big blind. */
   const killGate = usePlatformCapability(limitGame ? 'cash.fixed_limit.kill_pots' : null);
   const [killMode, setKillMode] = useState<KillMode>('off');
+  /* THE SMARTER HUD (lane CLUB-SWITCH, 2026-12-03): allowed unless the host turns it off. Off is saved after the
+     game exists, on the switch's own row keyed by the game id (fn_player_hud_set_table_switch); nothing is sent
+     when it stays on, and fn_cash_game_create never sees it. */
+  const [hudAllowed, setHudAllowed] = useState(true);
   const [killThreshold, setKillThreshold] = useState<KillThresholdBb>(DEFAULT_KILL_THRESHOLD_BB);
 
   /* Step 1 + 2 -> the server's defaults for this template x variant. Every
@@ -454,6 +462,18 @@ export default function CashGameCreateFlow({
           }
         }
 
+        /* THE SMARTER HUD switch, on its own row keyed by the game (lane CLUB-SWITCH): only when the host
+           turned it off. The game exists either way; a refused switch is said, never blocks the create. */
+        if (!hudAllowed) {
+          const hud = res.game_id
+            ? await setPlayerHudTableSwitch(res.game_id, true)
+            : ({ ok: false, message: 'The HUD Setting Could Not Be Saved' } as const);
+          if (!hud.ok) {
+            reportError(new Error(hud.message), 'CashGameCreateFlow.hud_switch_failed');
+            toast.error(`Game Created With The HUD Allowed: ${hud.message}`);
+          }
+        }
+
         masterBus.emit('TABLE_CREATED', { tableId: res.table_id, clubId: resolvedClubId });
 
         if (mode === 'start') {
@@ -519,6 +539,7 @@ export default function CashGameCreateFlow({
       onSaved,
       killChoice,
       insuranceOffered,
+      hudAllowed,
     ]
   );
 
@@ -874,6 +895,12 @@ export default function CashGameCreateFlow({
               value={overrides.options.ban_chat}
               onChange={(v) => setOverride('options', { ...overrides.options, ban_chat: v })}
               tooltip="Players Cannot Send Chat Messages At This Table"
+            />
+            <Toggle
+              label={PLAYER_HUD_SWITCH_LABEL}
+              value={hudAllowed}
+              onChange={setHudAllowed}
+              tooltip="VIP Members Seated Here May See The Smarter HUD. Turn It Off And No One Sees HUD Stats At Any Table Of This Game."
             />
             {insuranceOffered && (
               <Toggle

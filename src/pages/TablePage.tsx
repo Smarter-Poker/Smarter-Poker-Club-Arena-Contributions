@@ -256,6 +256,8 @@ import {
   shouldRecoverMissedHandStartPresentation,
 } from '../services/EngineStateClient';
 import { SeatSlot } from '../components/table/SeatSlot';
+import { PlayerHudProvider } from '../components/hud/PlayerHudContext';
+import { PlayerHudDock } from '../components/hud/PlayerHudDock';
 import { PotDisplay } from '../components/table/PotDisplay';
 import { tableHudControl } from '../components/table/tableHudControl';
 import { ClusterWaitlistCallToAction } from '../components/table/ClusterWaitlistCallToAction';
@@ -35305,6 +35307,9 @@ function LiveTablePage({
           the entire table re-render once a second for the whole of every turn.
           Mounted unconditionally so the window can close (and the tick can stop)
           on the same cleanup path it always used; `armed` is the gate. */}
+      {/* The Smarter HUD (2026-12-03): one table key and the player sheet. Nothing renders until the
+          engine answers this viewer with HUD access; see src/components/hud. */}
+      <PlayerHudDock />
       <ActionClockWarning
         clock={actionClock}
         armed={isHeroOnTheClock}
@@ -35321,6 +35326,10 @@ function LiveTablePage({
      (faceDeckContext.ts): the board and the hands name the deck they are
      drawn with, instead of borrowing whichever ancestor carries one. */
   return (
-    <FaceDeckContext.Provider value={v8Theme.faceDeckId}>{tablePage}</FaceDeckContext.Provider>
+    <FaceDeckContext.Provider value={v8Theme.faceDeckId}>
+      <PlayerHudProvider tableId={tableId} viewerId={userId} handNumber={tableState.handNumber}>
+        {tablePage}
+      </PlayerHudProvider>
+    </FaceDeckContext.Provider>
   );
 }

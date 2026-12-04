@@ -1,0 +1,1088 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   THE SMARTER HUD (2026-12-03): seat plate, table key and player sheet.
+
+   Mobile first: every rule is the 375px phone, and the wider layouts are the
+   two blocks at the foot. The material is the arena workspace's (thin painted
+   chrome rim from src/components/lobby/console-art over ink-navy glass), the
+   same one the table's #SmarterDesign console wears. No rule here sizes,
+   moves or covers a portrait, and nothing here is conditional on who a seat
+   belongs to.
+
+   THE THREE TONES (documented in playerHudText.ts): low is ice blue with a
+   down triangle, typical is silver with a diamond, high is gold with an up
+   triangle. Shape and word carry the tone as well as colour.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.hud-plate,
+.hud-dock,
+.hud-sheet-layer {
+  --hud-rim: url('../lobby/console-art/chrome-stat.webp');
+  --hud-rim-lit: url('../lobby/console-art/chrome-active.webp');
+  --hud-glass: linear-gradient(155deg, #16304a, #07111c 72%);
+  --hud-ink: #f1f5fc;
+  --hud-ink-soft: #9fbacc;
+  --hud-low: #74dfff;
+  --hud-mid: #e4edf7;
+  --hud-high: #ffd700;
+  --hud-type: 'Roboto Condensed', 'Arial Narrow', 'Rajdhani', Arial, sans-serif;
+}
+
+/* ── The tone mark: a shape, so colour is never the only signal ─────────── */
+.hud-tone-mark {
+  display: inline-block;
+  flex: none;
+  width: 0.56em;
+  height: 0.56em;
+  background: currentcolor;
+}
+.hud-tone-mark[data-tone='low'] {
+  color: var(--hud-low);
+  clip-path: polygon(0 12%, 100% 12%, 50% 100%);
+}
+.hud-tone-mark[data-tone='mid'] {
+  color: var(--hud-mid);
+  clip-path: polygon(50% 4%, 96% 50%, 50% 96%, 4% 50%);
+}
+.hud-tone-mark[data-tone='high'] {
+  color: var(--hud-high);
+  clip-path: polygon(50% 0, 100% 88%, 0 88%);
+}
+.hud-tone-mark[data-tone='none'] {
+  visibility: hidden;
+}
+
+/* ── The sample meter: three lights ─────────────────────────────────────── */
+.hud-meter {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+}
+.hud-meter__light {
+  display: block;
+  height: 2px;
+  background: #23364a;
+}
+.hud-meter[data-confidence='1'] .hud-meter__light:nth-child(-n + 1),
+.hud-meter[data-confidence='2'] .hud-meter__light:nth-child(-n + 2),
+.hud-meter[data-confidence='3'] .hud-meter__light:nth-child(-n + 3) {
+  background: #74dfff;
+  box-shadow: 0 0 3px rgb(116 223 255 / 75%);
+}
+.hud-meter--large {
+  flex: none;
+  width: 54px;
+  gap: 3px;
+}
+.hud-meter--large .hud-meter__light {
+  height: 7px;
+}
+
+/* ═══ THE SEAT PLATE ══════════════════════════════════════════════════════
+   A child of `.seat`, clipped onto the name and stack plate: its first few
+   pixels are tucked BEHIND that plate (--hud-tuck, under its z-index), so the
+   name plate's rounded corners sit on it and the two read as one unit.
+
+   A phone prints two statistics, each with its short name, as whole numbers.
+   The strip is 16px tall below the name plate: that is the lane a full ring
+   leaves between a name plate and the next portrait on a 375x667 phone. */
+.hud-plate {
+  --hud-tuck: 4px;
+  position: absolute;
+  /* --hud-drop and --hud-side are measured by the plate: how far the name
+     plate reaches below and beside its chair's own box (0 on a phone). */
+  top: calc(100% + var(--hud-drop, 0px) - var(--hud-tuck));
+  left: 50%;
+  z-index: 2;
+  display: block;
+  box-sizing: border-box;
+  min-width: calc(100% + 2 * var(--hud-side, 0px));
+  width: max-content;
+  margin: 0;
+  padding: var(--hud-tuck) 1px 1px;
+  transform: translateX(-50%);
+  /* Set by the plate itself when a long number would push it off the screen. */
+  translate: var(--hud-nudge, 0px) 0;
+  border: 1px solid rgb(159 186 204 / 62%);
+  border-top: 0;
+  border-radius: 0 0 5px 5px;
+  background: var(--hud-glass);
+  box-shadow:
+    0 2px 4px rgb(0 0 0 / 85%),
+    inset 0 -1px 0 rgb(255 255 255 / 12%),
+    inset 1px 0 0 rgb(255 255 255 / 6%);
+  color: var(--hud-ink);
+  font-family: var(--hud-type);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+/* A 16px strip is a small target: the tap area reaches a little past it. */
+.hud-plate::after {
+  position: absolute;
+  inset: 0 -2px -6px;
+  content: '';
+}
+/* A top chair on a phone prints its action tag in this lane: hang below it,
+   as a strip of its own (there is no name plate edge to tuck behind). */
+.hud-plate[data-dock='under-tag'] {
+  top: calc(100% + var(--hud-drop, 0px) + 2px + var(--hud-dock-shift, 0px));
+  z-index: 6;
+  padding-top: 1px;
+  border-top: 1px solid rgb(159 186 204 / 62%);
+  border-radius: 5px;
+}
+/* Where the lane is taken, a narrow tab on the side of the name plate, as
+   tall as that plate: towards the felt, or away from it. */
+.hud-plate[data-dock='beside'],
+.hud-plate[data-dock='beside-left'] {
+  top: auto;
+  bottom: calc(0px - var(--hud-drop, 0px));
+  left: calc(100% + var(--hud-side, 0px) - var(--hud-tuck));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  height: var(--hud-info-h, auto);
+  padding: 1px 3px 1px calc(var(--hud-tuck) + 3px);
+  transform: none;
+  border: 1px solid rgb(159 186 204 / 62%);
+  border-left: 0;
+  border-radius: 0 5px 5px 0;
+}
+.hud-plate[data-dock='beside-left'] {
+  right: calc(100% + var(--hud-side, 0px) - var(--hud-tuck));
+  left: auto;
+  padding: 1px calc(var(--hud-tuck) + 3px) 1px 3px;
+  border: 1px solid rgb(159 186 204 / 62%);
+  border-right: 0;
+  border-radius: 5px 0 0 5px;
+}
+.hud-plate[data-dock='beside']::after,
+.hud-plate[data-dock='beside-left']::after {
+  inset: -3px;
+}
+/* One step up: the same tab beside the portrait, standing on the level of the
+   name plate's top edge (--hud-info-top is measured by the plate). */
+.hud-plate[data-dock='high'],
+.hud-plate[data-dock='high-left'] {
+  top: auto;
+  /* 7px clear of the name plate's level, so a neighbour's tab beside ITS name
+     plate and this one share the gap between two top chairs. */
+  bottom: calc(100% - var(--hud-info-top, 0px) + 7px);
+  left: calc(100% + var(--hud-side, 0px) - var(--hud-tuck));
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 2px 3px;
+  transform: none;
+  border: 1px solid rgb(159 186 204 / 62%);
+  border-radius: 5px;
+}
+.hud-plate[data-dock='high-left'] {
+  right: calc(100% + var(--hud-side, 0px) - var(--hud-tuck));
+  left: auto;
+}
+.hud-plate[data-dock='high']::after,
+.hud-plate[data-dock='high-left']::after {
+  inset: -3px;
+}
+/* Above the portrait and this chair's own tag (--hud-crown is measured by the
+   plate): where a top chair on a wide table has open floor over its head. */
+.hud-plate[data-dock='over'] {
+  top: auto;
+  bottom: calc(100% + var(--hud-crown, 0px) + 3px);
+  z-index: 6;
+  padding-top: 2px;
+  border-top: 1px solid rgb(159 186 204 / 62%);
+  border-radius: 5px;
+}
+/* Every place is taken by something in play: the plate stands down. */
+.hud-plate[data-dock='none'] {
+  visibility: hidden;
+  pointer-events: none;
+}
+.hud-plate:active {
+  filter: brightness(0.86);
+}
+.hud-plate:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 1px;
+}
+.hud-plate__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  height: 12px;
+}
+.hud-plate[data-dock='beside'] .hud-plate__row,
+.hud-plate[data-dock='beside-left'] .hud-plate__row,
+.hud-plate[data-dock='high'] .hud-plate__row,
+.hud-plate[data-dock='high-left'] .hud-plate__row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  height: auto;
+}
+.hud-plate__stat {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1px;
+  min-width: 0;
+}
+.hud-plate__label {
+  color: #b9cbd9;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 12px;
+  white-space: nowrap;
+}
+.hud-plate__value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5px;
+}
+.hud-plate__num {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 12px;
+  white-space: nowrap;
+  text-shadow: 0 1px 0 rgb(0 0 0 / 80%);
+}
+.hud-plate__value .hud-tone-mark {
+  font-size: 8px;
+}
+.hud-plate__stat[data-tone='low'] .hud-plate__num {
+  color: var(--hud-low);
+}
+.hud-plate__stat[data-tone='mid'] .hud-plate__num {
+  color: var(--hud-mid);
+}
+.hud-plate__stat[data-tone='high'] .hud-plate__num {
+  color: var(--hud-high);
+}
+/* A phone prints the first two statistics; the hand count is in the sheet. */
+.hud-plate__stat--wide,
+.hud-plate__hands {
+  display: none;
+}
+.hud-plate__foot {
+  display: block;
+}
+.hud-plate[data-dock='beside'] .hud-plate__foot,
+.hud-plate[data-dock='beside-left'] .hud-plate__foot,
+.hud-plate[data-dock='high'] .hud-plate__foot,
+.hud-plate[data-dock='high-left'] .hud-plate__foot {
+  margin-top: 2px;
+}
+
+/* The lane under the name plate belongs to the hand name at a showdown, and a
+   seat whose identity is hidden after a fold hides its plate with it. */
+.seat:has(> .seat__hand-name, > .seat__mucked-label) > .hud-plate,
+.seat--fold-hidden > .hud-plate {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* ═══ THE TABLE KEY ═══════════════════════════════════════════════════════
+   One key, on the right edge, on the bottom line the corner tiles follow
+   (--sp-hud-line), so it follows the action bar with them.
+
+   On a phone the chat tile lives in the upper right corner (TableChat.css,
+   max-width 768px), so the lower right corner of that line is free and the
+   key stands ON the line, level with the time bank tile on the left and BELOW
+   the hero's cards. It used to stand one tile higher, beside the cards, and a
+   five-card Omaha hand ran underneath it.
+
+   On a wide table the chat tile stands on the line in that corner, and the
+   key stands on the chat tile's top edge. */
+.hud-dock {
+  position: fixed;
+  right: var(--table-chat-edge, 8px);
+  bottom: var(--sp-hud-line, 104px);
+  z-index: 104;
+}
+@media (width > 768px) {
+  .hud-dock {
+    bottom: calc(var(--sp-hud-line, 104px) + var(--sp-tabbar-control, 52px) + 8px);
+  }
+}
+.hud-key {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--hud-ink);
+  font-family: var(--hud-type);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.hud-key__face {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 1px;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  border: 5px solid transparent;
+  border-image: var(--hud-rim) 11 / 6px stretch;
+  background: linear-gradient(180deg, #1d344b, #0a1726 60%, #10243a);
+  background-clip: padding-box;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 70%);
+}
+.hud-key__word {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  text-shadow: 0 1px 0 rgb(0 0 0 / 80%);
+}
+.hud-key__state {
+  color: var(--hud-ink-soft);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+.hud-key[data-on] .hud-key__face {
+  border-image-source: var(--hud-rim-lit);
+  background: linear-gradient(#1678ec, #064da9 52%, #082d60);
+  background-clip: padding-box;
+}
+.hud-key[data-on] .hud-key__state {
+  color: #dff4ff;
+}
+.hud-key--locked .hud-key__state {
+  color: var(--hud-high);
+}
+/* The trial count: one short line beside the key, level with it. */
+.hud-key__trial {
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 7px);
+  color: #ffe98a;
+  font: 700 11px/1.2 var(--hud-type);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 90%);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.hud-key:active .hud-key__face {
+  filter: brightness(0.86);
+}
+.hud-key:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 2px;
+}
+/* The corner tiles stand down while a bet is being sized; so does this key. */
+.table-page.ca-raising .hud-dock {
+  visibility: hidden;
+}
+
+/* The first-time line: one small, calm line beside the key (the action bar
+   is directly under it), shown once per device. A tap dismisses it. */
+.hud-hint {
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 7px);
+  display: block;
+  box-sizing: border-box;
+  width: max-content;
+  white-space: nowrap;
+  margin: 0;
+  padding: 4px 18px 4px 7px;
+  border: 1px solid rgb(116 223 255 / 45%);
+  border-radius: 5px;
+  background: linear-gradient(155deg, #12273b, #07111c 70%);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 70%);
+  color: #dce5ef;
+  font: 600 10.5px/1.25 var(--hud-type);
+  letter-spacing: 0.01em;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transform: translateY(-50%);
+  animation: hud-hint-in 320ms ease-out;
+}
+/* The small close mark: two strokes, drawn here because it is not an icon. */
+.hud-hint::before,
+.hud-hint::after {
+  position: absolute;
+  top: calc(50% - 0.75px);
+  right: 5px;
+  width: 8px;
+  height: 1.5px;
+  background: #9fbacc;
+  content: '';
+  transform: rotate(45deg);
+}
+.hud-hint::after {
+  transform: rotate(-45deg);
+}
+.hud-hint:active {
+  filter: brightness(0.86);
+}
+.hud-hint:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 2px;
+}
+@keyframes hud-hint-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ═══ THE PLAYER SHEET ════════════════════════════════════════════════════
+   Phone: full height, rising from the bottom edge. */
+.hud-sheet-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgb(0 4 10 / 72%);
+}
+.hud-sheet {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-height: 100dvh;
+  padding: max(6px, env(safe-area-inset-top, 0px)) 6px max(6px, env(safe-area-inset-bottom, 0px));
+  position: relative;
+  outline: none;
+  animation: hud-sheet-rise 220ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+@keyframes hud-sheet-rise {
+  from {
+    transform: translateY(28px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+/* A short panel (the locked key's): as tall as its content. */
+.hud-sheet--compact {
+  height: auto;
+}
+.hud-sheet--compact .hud-sheet__console.hud-sheet__console > .sc__body {
+  flex: none;
+}
+.hud-locked {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0 8px;
+}
+.hud-locked__line {
+  margin: 0;
+  color: #dce5ef;
+  font:
+    500 15px/1.4 Inter,
+    Arial,
+    sans-serif;
+}
+.hud-locked__line--soft {
+  color: var(--hud-ink-soft);
+}
+.hud-keys--stacked {
+  flex-direction: column;
+}
+.hud-keys--stacked > .hud-key-button {
+  flex: none;
+  min-height: 48px;
+}
+/* The plate picker: the game's statistics as chrome keys, two to a row on a
+   phone; a picked key lights blue and carries its place on the plate. */
+.hud-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 0 6px;
+}
+.hud-picker__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-height: min(52vh, 430px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.hud-picker__stat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 4px 8px;
+  text-align: left;
+}
+.hud-picker__stat[aria-pressed='true'] {
+  border-image-source: var(--hud-rim-lit);
+  background: linear-gradient(#1678ec, #064da9 52%, #082d60);
+  background-clip: padding-box;
+  color: #fff;
+}
+.hud-picker__order {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid rgb(159 186 204 / 55%);
+  border-radius: 50%;
+  background: rgb(0 0 0 / 35%);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+}
+.hud-picker__stat[aria-pressed='true'] .hud-picker__order {
+  border-color: #ffffff;
+  background: rgb(0 0 0 / 30%);
+  box-shadow: 0 0 6px rgb(154 229 255 / 70%);
+}
+.hud-picker__name {
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.15;
+}
+.hud-sheet .hud-sheet__console.hud-sheet__console {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  container-type: inline-size;
+}
+.hud-sheet .hud-sheet__console.hud-sheet__console > .sc__head {
+  flex: none;
+}
+/* Room for the chrome "?" that stands beside the close X. */
+.hud-sheet .hud-sheet__console.hud-sheet__console .sc__close {
+  margin-left: 52px;
+}
+.hud-sheet .hud-sheet__console.hud-sheet__console > .sc__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.hud-sheet .hud-sheet__console.hud-sheet__console > .sc__foot {
+  display: none;
+}
+
+/* The approved painted chrome "?": upper-right corner, beside the X. */
+.hud-help-key {
+  position: absolute;
+  top: calc(max(6px, env(safe-area-inset-top, 0px)) + 16px);
+  right: 72px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.hud-help-key__icon {
+  display: block;
+  width: 38px;
+  height: auto;
+  pointer-events: none;
+  user-select: none;
+}
+.hud-help-key[aria-pressed='true'] .hud-help-key__icon {
+  filter: drop-shadow(0 0 6px rgb(116 223 255 / 90%));
+}
+.hud-help-key:active .hud-help-key__icon {
+  transform: scale(0.94);
+}
+.hud-help-key:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 2px;
+}
+
+.hud-sheet__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+}
+.hud-sample {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+.hud-sample__words {
+  display: flex;
+  flex-direction: column;
+  color: var(--hud-ink);
+  font: 700 16px/1.15 var(--hud-type);
+  letter-spacing: 0.01em;
+}
+.hud-sample__hands {
+  color: var(--hud-ink-soft);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Chrome keys: the arena switch material. One lit primary per group. */
+.hud-keys {
+  display: flex;
+  gap: 6px;
+}
+.hud-key-button,
+.hud-tabs__tab,
+.hud-notes__colour,
+.hud-notes__tag {
+  position: relative;
+  box-sizing: border-box;
+  min-height: 44px;
+  margin: 0;
+  padding: 6px 12px;
+  border: 5px solid transparent;
+  border-image: var(--hud-rim) 11 / 6px stretch;
+  border-radius: 0;
+  background: linear-gradient(#152639, #06111e 65%);
+  background-clip: padding-box;
+  color: #dce5ef;
+  font: 700 15px/1.1 var(--hud-type);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.hud-key-button {
+  flex: none;
+}
+.hud-keys > .hud-key-button {
+  flex: 1 1 0;
+}
+.hud-key-button--primary,
+.hud-tabs__tab[aria-selected='true'],
+.hud-notes__colour[aria-checked='true'],
+.hud-notes__tag[aria-pressed='true'] {
+  border-image-source: var(--hud-rim-lit);
+  background: linear-gradient(#1678ec, #064da9 52%, #082d60);
+  background-clip: padding-box;
+  color: #fff;
+}
+.hud-key-button:active,
+.hud-tabs__tab:active,
+.hud-notes__colour:active,
+.hud-notes__tag:active {
+  filter: brightness(0.86);
+}
+.hud-key-button:focus-visible,
+.hud-tabs__tab:focus-visible,
+.hud-notes__colour:focus-visible,
+.hud-notes__tag:focus-visible,
+.hud-notes__text:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 2px;
+}
+.hud-key-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.hud-board {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.hud-tabs {
+  display: grid;
+  flex: none;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 4px;
+}
+.hud-tabs__tab {
+  padding: 6px 0;
+  font-size: 14px;
+  letter-spacing: 0;
+}
+.hud-board__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+.hud-board__empty {
+  margin: 18px 0;
+  color: var(--hud-ink-soft);
+  font: 600 15px/1.35 var(--hud-type);
+  text-align: center;
+}
+.hud-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hud-group__title {
+  margin: 0;
+  padding: 0 3px 5px;
+  border-bottom: 1px solid #253e57;
+  color: var(--hud-ink);
+  font: 800 17px/1.05 var(--hud-type);
+  letter-spacing: 0.01em;
+}
+.hud-group__tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The readout tile: label, the big number, then tone and chances. */
+.hud-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 8px 4px 7px;
+  border: 5px solid transparent;
+  border-image: var(--hud-rim) 11 / 6px stretch;
+  background: linear-gradient(155deg, #12273b, #07111c 70%);
+  background-clip: padding-box;
+  text-align: center;
+}
+.hud-tile__label {
+  color: var(--hud-ink-soft);
+  font: 700 13.5px/1.15 var(--hud-type);
+  letter-spacing: 0.02em;
+}
+.hud-tile__value {
+  color: var(--hud-ink);
+  font: 800 34px/1 var(--hud-type);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  text-shadow: 0 1px 0 rgb(0 0 0 / 70%);
+}
+.hud-tile__unit {
+  margin-left: 1px;
+  color: var(--hud-ink-soft);
+  font-size: 17px;
+  font-weight: 700;
+}
+.hud-tile[data-tone='low'] .hud-tile__value {
+  color: var(--hud-low);
+}
+.hud-tile[data-tone='mid'] .hud-tile__value {
+  color: var(--hud-mid);
+}
+.hud-tile[data-tone='high'] .hud-tile__value {
+  color: var(--hud-high);
+}
+.hud-tile__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 8px;
+  color: var(--hud-ink-soft);
+  font: 600 12.5px/1.2 var(--hud-type);
+}
+.hud-tile__tone {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #dce5ef;
+  font-weight: 700;
+}
+.hud-tile__tone .hud-tone-mark {
+  font-size: 15px;
+}
+.hud-tile__typical {
+  font-variant-numeric: tabular-nums;
+}
+.hud-tile__chances {
+  color: var(--hud-ink-soft);
+  font: 600 12.5px/1.2 var(--hud-type);
+  font-variant-numeric: tabular-nums;
+}
+.hud-tile__trend {
+  color: #74dfff;
+  font: 600 12px/1.2 var(--hud-type);
+}
+
+/* The "?" panel: one plain sentence per number. */
+.hud-help {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.hud-help__intro {
+  margin: 0;
+  color: #dce5ef;
+  font:
+    500 14.5px/1.4 Inter,
+    Arial,
+    sans-serif;
+}
+.hud-help__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+.hud-help__row {
+  padding: 8px 10px;
+  border: 4px solid transparent;
+  border-image: url('../lobby/console-art/chrome-row.webp') 13 / 6px stretch;
+  background: linear-gradient(108deg, #13253a, #060e18 72%);
+  background-clip: padding-box;
+}
+.hud-help__row dt {
+  color: #74dfff;
+  font: 700 15px/1.2 var(--hud-type);
+}
+.hud-help__row dd {
+  margin: 3px 0 0;
+  color: #dce5ef;
+  font:
+    500 14px/1.38 Inter,
+    Arial,
+    sans-serif;
+}
+
+/* Notes: the viewer's own note, with the service's colours and tags. */
+.hud-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hud-notes__label {
+  color: var(--hud-ink-soft);
+  font: 700 13.5px/1.2 var(--hud-type);
+  letter-spacing: 0.02em;
+}
+.hud-notes__text {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 96px;
+  padding: 8px;
+  border: 1px solid #476079;
+  border-radius: 0;
+  background: #040d17;
+  color: var(--hud-ink);
+  color-scheme: dark;
+  /* 16px, so iOS does not zoom the sheet on focus. */
+  font:
+    16px/1.35 Inter,
+    Arial,
+    sans-serif;
+  resize: vertical;
+}
+.hud-notes__colours,
+.hud-notes__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.hud-notes__colour,
+.hud-notes__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  font-size: 14px;
+}
+.hud-notes__swatch {
+  display: block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid rgb(255 255 255 / 55%);
+}
+.hud-notes__message {
+  min-height: 18px;
+  margin: 0;
+  color: #74dfff;
+  font: 700 14px/1.25 var(--hud-type);
+  text-align: center;
+}
+
+/* ═══ FROM 600px: THE WIDE PLATE (all four numbers) ═══════════════════════ */
+@media (min-width: 600px) {
+  /* Two rows of two, each number with its name, then the meter and the hand
+     count. The same block stands under the name plate or beside it. */
+  .hud-plate {
+    padding: calc(var(--hud-tuck) + 2px) 2px 3px;
+  }
+  .hud-plate[data-dock='under-tag'] {
+    padding-top: 3px;
+  }
+  .hud-plate[data-dock='beside'],
+  .hud-plate[data-dock='beside-left'] {
+    height: auto;
+    padding-top: 3px;
+    padding-bottom: 3px;
+  }
+  /* The wide block is about 51px tall, which can be taller than a name plate:
+     the tab beside the portrait stands clear of a neighbour's block too. */
+  .hud-plate[data-dock='high'],
+  .hud-plate[data-dock='high-left'] {
+    bottom: calc(100% - var(--hud-info-top, 0px) + max(7px, 59px - var(--hud-info-h, 59px)));
+  }
+  .hud-plate[data-dock] .hud-plate__row {
+    display: grid;
+    grid-template-columns: auto auto;
+    align-items: baseline;
+    gap: 1px 3px;
+    height: auto;
+  }
+  /* Towards the felt: one column of four, so two top chairs share the gap
+     between them. The hand count takes two lines. */
+  .hud-plate[data-column] .hud-plate__row {
+    grid-template-columns: auto;
+  }
+  .hud-plate[data-column] .hud-plate__foot {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+  .hud-plate[data-column] .hud-plate__hands {
+    max-width: 44px;
+    text-align: center;
+    white-space: normal;
+  }
+  .hud-plate__stat--wide {
+    display: inline-flex;
+  }
+  /* The last resort before standing down on a wide table: the phone's two
+     named numbers and the meter, in one row. The sheet has the rest. */
+  .hud-plate[data-compact] .hud-plate__stat--wide,
+  .hud-plate[data-compact] .hud-plate__hands {
+    display: none;
+  }
+  .hud-plate__label {
+    font-size: 8.5px;
+    line-height: 14px;
+  }
+  .hud-plate__num {
+    font-size: 13px;
+    line-height: 14px;
+  }
+  .hud-plate__value .hud-tone-mark {
+    font-size: 9px;
+  }
+  .hud-plate[data-dock] .hud-plate__foot {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+  }
+  .hud-plate__foot .hud-meter {
+    flex: 1 1 auto;
+    gap: 2px;
+  }
+  .hud-plate__foot .hud-meter__light {
+    height: 3px;
+  }
+  .hud-plate__hands {
+    display: block;
+    flex: none;
+    color: #c3d3e0;
+    font-size: 9px;
+    font-weight: 600;
+    line-height: 10px;
+    white-space: nowrap;
+  }
+  /* A wider table has open floor above the key and the hero's cards beside
+     it: the one-time line and the trial count stand above the key. */
+  .hud-hint,
+  .hud-key__trial {
+    top: auto;
+    right: 0;
+    bottom: calc(100% + 8px);
+    transform: none;
+  }
+  .hud-hint {
+    max-width: 122px;
+    font-size: 12px;
+    white-space: normal;
+  }
+  .hud-key__face {
+    width: 52px;
+    height: 52px;
+  }
+  .hud-key__word {
+    font-size: 15px;
+  }
+  .hud-key__trial {
+    font-size: 13px;
+  }
+  .hud-group__tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* ═══ FROM 900px: THE SHEET IS A SIDE SHEET ═══════════════════════════════ */
+@media (min-width: 900px) {
+  .hud-sheet-layer {
+    align-items: stretch;
+    justify-content: flex-end;
+  }
+  .hud-sheet {
+    width: min(460px, 42vw);
+    padding: 10px;
+    animation-name: hud-sheet-slide;
+  }
+  .hud-sheet--compact {
+    align-self: center;
+  }
+  .hud-group__tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@keyframes hud-sheet-slide {
+  from {
+    transform: translateX(32px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}

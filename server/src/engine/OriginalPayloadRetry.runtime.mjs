@@ -120,6 +120,9 @@ function harness(sequence, { rootB = false, onSleep, onRpc, retainSequence } = {
     // The extracted logHandHistory feeds the accepted hand to the opponent HUD store (fire and forget,
     // never throws); this VM models the commit boundary only, so the store is an inert receiver here.
     opponentHudOnAcceptedHand: () => {},
+    // ...and the same accepted hand to the player HUD's format and versus profiles (THE SMARTER HUD,
+    // 2026-12-03; off unless playerHud.rollout says otherwise, never throws).
+    playerHudOnAcceptedHand: () => {},
     // The extracted logHandHistory writes a hand's Horse option receipts after the commit (detached, never
     // throws, only for a hand with a person and a count); this VM models the commit boundary only, so the
     // gate and the writer are inert receivers here.

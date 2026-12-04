@@ -1,0 +1,253 @@
+/* THE LEAKS SECTION OF PLAYER STATS, IN #SMARTERDESIGN (2026-12-03).
+   The case, the section title, the ledger rows, the readout tiles and the
+   chrome-stat keys come from ArenaWorkspace.css. This sheet only lays them
+   out, using the workspace's own chrome art and inks. Every rule is scoped
+   under .arena-workspace, so nothing here reaches a page outside it.
+   Mobile first: the base rules are the 375px layout. */
+
+.arena-workspace .stats-leaks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.arena-workspace .stats-leaks > * {
+  position: relative;
+  z-index: 2;
+}
+
+.arena-workspace .stats-leaks > .arena-section-title {
+  gap: 8px;
+  margin: 0;
+  /* the "?" tucks into the corner; its 44px target must not push the hairline down */
+  padding-right: 0;
+}
+
+.arena-workspace .stats-leaks__name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.arena-workspace .stats-leaks > .arena-section-title small {
+  color: #9fbacc;
+  font:
+    12px/1.2 Arial,
+    sans-serif;
+  white-space: nowrap;
+}
+
+.arena-workspace .stats-leaks__help {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -8px -6px -4px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.arena-workspace .stats-leaks__helpicon {
+  display: block;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.arena-workspace .stats-leaks__help:active {
+  filter: brightness(0.86);
+}
+
+.arena-workspace .stats-leaks__help:focus-visible,
+.arena-workspace .stats-leaks__train:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 2px;
+}
+
+.arena-workspace .stats-leaks__about {
+  margin: 0;
+  padding: 8px 10px;
+  background: #040d17;
+  border: 1px solid #476079;
+  color: #dce5ef;
+  font:
+    13px/1.45 Arial,
+    sans-serif;
+}
+
+/* ── Empty and clear states: one centred chrome row ──────────────────── */
+.arena-workspace .stats-leaks__state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 96px;
+  padding: 16px 12px;
+  text-align: center;
+}
+
+.arena-workspace .stats-leaks__statetitle {
+  color: #f1f5fc;
+  font:
+    800 19px/1.15 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+}
+
+.arena-workspace .stats-leaks__statenote {
+  color: #74dfff;
+  font:
+    700 14px/1.2 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Leak rows ───────────────────────────────────────────────────────── */
+.arena-workspace .stats-leaks__rows {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.arena-workspace .stats-leaks__row {
+  display: grid;
+  gap: 10px;
+  padding: 12px 8px 8px;
+}
+
+.arena-workspace .stats-leaks__head {
+  min-width: 0;
+  text-align: center;
+}
+
+.arena-workspace .stats-leaks__title {
+  margin: 0;
+  color: #f1f5fc;
+  font:
+    800 19px/1.15 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+  letter-spacing: -0.2px;
+}
+
+.arena-workspace .stats-leaks__line {
+  margin: 5px 0 0;
+  color: #dce5ef;
+  font:
+    14px/1.4 Arial,
+    sans-serif;
+}
+
+.arena-workspace .stats-leaks__figures {
+  display: grid;
+  /* the first tile carries the statistic's name, so it gets the extra width */
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px;
+  margin: 0;
+}
+
+.arena-workspace .stats-leaks__figures > .arena-meter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 62px;
+  padding: 6px 2px;
+}
+
+.arena-workspace .stats-leaks__figures dt {
+  color: #9fbacc;
+  font:
+    700 12px/1.2 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.arena-workspace .stats-leaks__figures dd {
+  margin: 3px 0 0;
+  color: #f1f5fc;
+  font:
+    800 22px/1.05 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.arena-workspace .stats-leaks__figures [data-tone='live'] dd {
+  color: #74dfff;
+}
+
+.arena-workspace .stats-leaks__actions.arena-switch {
+  margin: 0;
+}
+
+.arena-workspace .stats-leaks__actions > .stats-leaks__train {
+  min-height: 46px;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.arena-workspace .stats-leaks__actions > .stats-leaks__train:active {
+  filter: brightness(0.86);
+}
+
+/* The one lit primary: the top-ranked leak. Every other key stays steel. */
+.arena-workspace .stats-leaks__actions > .stats-leaks__primary {
+  color: white;
+  background: linear-gradient(#1678ec, #064da9 52%, #082d60);
+}
+
+.arena-workspace .stats-leaks__actions > .stats-leaks__primary::after {
+  border-image-source: var(--arena-active);
+}
+
+/* ── Wider screens: one line per leak ────────────────────────────────── */
+@media (min-width: 900px) {
+  .arena-workspace .stats-leaks {
+    padding: 18px;
+  }
+
+  .arena-workspace .stats-leaks__row {
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 420px) 168px;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 14px;
+  }
+
+  .arena-workspace .stats-leaks__head {
+    text-align: left;
+  }
+
+  .arena-workspace .stats-leaks__title {
+    font-size: 21px;
+  }
+
+  .arena-workspace .stats-leaks__line {
+    font-size: 15px;
+  }
+
+  .arena-workspace .stats-leaks__figures dd {
+    font-size: 26px;
+  }
+
+  .arena-workspace .stats-leaks__statetitle {
+    font-size: 22px;
+  }
+}
