@@ -15,7 +15,7 @@ export const TIER_LABELS: Record<Tier, string> = {
 export const TIER_COLORS: Record<Tier, string> = {
   daily: 'var(--realism-cyan, #55e8ff)',
   weekly: 'var(--realism-chrome, #b8c4c9)',
-  monthly: 'var(--realism-gold, #ffc93c)',
+  monthly: 'var(--realism-chrome, #b8c4c9)',
 };
 
 export const TIER_CONTROL_ICONS: Record<Tier, CasinoControlIconVariant> = {

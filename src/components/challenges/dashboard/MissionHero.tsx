@@ -1,6 +1,7 @@
 import { CasinoControlIcon } from '../CasinoControlIcon';
 import type { Tier } from '../../../services/DailyChallengeService';
-import PageBar from '../../help/PageBar';
+import ArenaWorkspaceHeader from '../../lobby/ArenaWorkspaceHeader';
+import { DailyRewardsNav } from '../../daily-bonus/DailyRewardsNav';
 import type { TutorialStep } from '../../help/PageHelp';
 import styles from '../../../pages/DailyChallengesPage.module.css';
 import { TIER_LABELS, TIER_PRESENTATION } from './missionPresentation';
@@ -64,12 +65,15 @@ export function MissionHero({
 }) {
   return (
     <>
-      <PageBar
+      <ArenaWorkspaceHeader
+        area="challenges"
+        emblem={<CasinoControlIcon variant="ledger" state="active" size="lg" />}
         title={TIER_PRESENTATION[tier].title}
-        titleId="missions-title"
+        id="missions-title"
         summary={TIER_PRESENTATION[tier].description}
         steps={MISSION_TOUR}
       />
+      <DailyRewardsNav current="challenges" />
       <section className={styles.hero} aria-labelledby="missions-title" data-mission-console="">
         <span className={styles.bevelFrame} aria-hidden="true" />
         <div className={styles.heroMeters}>

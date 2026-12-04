@@ -331,6 +331,7 @@ describe('DailyBonusSheet', () => {
     const notNow = screen
       .getAllByRole('button', { name: 'Close' })
       .find((b) => b.className.includes('sc-plate'))!;
+    expect(document.activeElement).toBe(screen.getByTestId('sc-close'));
     expect(notNow.className).toContain('sc-plate');
     expect(notNow.textContent).toBe('Not Now');
     fireEvent.click(notNow);

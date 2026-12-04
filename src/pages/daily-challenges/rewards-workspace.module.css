@@ -1,0 +1,107 @@
+.container,
+.celebrateOverlay {
+  --mission-gold: #a9d9ff;
+  --mission-gold-deep: #679de6;
+  --mission-felt: #163d68;
+  --mission-green: #beddf8;
+  --gradient-gold: linear-gradient(90deg, #2158b4, #a5dfff);
+  background-color: #050d17;
+}
+
+.page[data-mission-cycle] {
+  gap: clamp(8px, 1.4vw, 16px);
+  --mission-cycle-color: #91ccff;
+}
+
+.page
+  :is(
+    .hero,
+    .streakConsole,
+    .summaryGrid,
+    .unclaimedBar,
+    .missionBoard,
+    .footer,
+    .alertConsole,
+    .emptyState,
+    .syncNotice,
+    .loadingBoard
+  ) {
+  border: 1px solid transparent;
+  border-image: var(--arena-frame) 41 / 12px stretch;
+  background: var(--arena-panel);
+  box-shadow: none;
+  clip-path: none;
+}
+
+.page
+  :is(
+    .hero,
+    .streakConsole,
+    .summaryGrid,
+    .unclaimedBar,
+    .missionBoard,
+    .footer,
+    .alertConsole,
+    .emptyState,
+    .syncNotice,
+    .loadingBoard
+  )
+  > .bevelFrame,
+.page .hero::before,
+.page .hero::after,
+.page .cardOrnament {
+  display: none;
+}
+
+.page :is(.summaryTile, .heroSeal, .heroMeters) {
+  background: var(--arena-tile);
+  border: 5px solid transparent;
+  border-image: var(--arena-stat) 11 / 6px stretch;
+}
+
+.page .milestoneFill {
+  background: linear-gradient(90deg, #2769ca, #97d6ff);
+  box-shadow: none;
+}
+
+.page .summaryTile {
+  min-height: 84px;
+}
+
+/* Mission cards retain their measured full-perimeter rail around the ledger. */
+.celebrateOverlay .celebrateCard,
+.page .challengeCard {
+  background: var(--arena-tile, linear-gradient(155deg, #12273b, #07111c 70%));
+}
+
+.page .heroActions {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 480px) {
+  .page .heroActions > button {
+    flex: 1 1 140px;
+    min-width: 0;
+    min-height: 44px;
+  }
+}
+
+.page :is(.playButton, .claimButton, .claimAllButton):not(:disabled),
+.celebrateOverlay .celebrateButton {
+  background: linear-gradient(#1678ec, #064da9 52%, #082d60) !important;
+  color: #fff !important;
+  --control-frame-color: #a8c6e1;
+}
+
+.page :is(.heroActions, .cardActions, .freezeAction, .unclaimedBar) button {
+  min-height: 44px;
+  border: 5px solid transparent;
+  border-image: var(--arena-stat) 11 / 6px stretch;
+  clip-path: none;
+}
+.page :is(.heroActions, .cardActions, .freezeAction, .unclaimedBar) button::after {
+  display: none;
+}
+.page :is(.playButton, .claimButton, .claimAllButton):not(:disabled) {
+  border-image-source: var(--arena-active);
+}

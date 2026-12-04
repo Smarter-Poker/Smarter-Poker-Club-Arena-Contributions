@@ -1,0 +1,1 @@
+Challenges and Daily Bonus share navigation and the Arena workspace design. The challenge ledger keeps reset preferences below the missions. Both bonus calendars reflow on narrow screens, and the entry sheet opens at its first control.

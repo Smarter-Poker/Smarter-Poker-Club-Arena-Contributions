@@ -3,6 +3,7 @@ import PageHelp, { type TutorialStep } from '../help/PageHelp';
 import './ArenaWorkspace.css';
 
 const scene = {
+  challenges: 'challenges/daily-missions-casino-v2.webp',
   members: 'club-members/player-instrument-felt-v1.webp',
   record: 'club-members/roster-ledger-desk-v2.webp',
   cashier: 'cashier/cashier-vault-hero-v1.webp',
@@ -22,6 +23,7 @@ const scene = {
 export type ArenaWorkspaceArea = keyof typeof scene;
 
 const helpSummary = {
+  challenges: 'Track Your Challenges And Claim Earned Diamonds.',
   members: 'Find Any Member, Read Their Live Club Status, And Open The Controls Behind Their Seat.',
   record: 'Review This Player’s Club Activity, Balances And History For The Selected Dates.',
   cashier:

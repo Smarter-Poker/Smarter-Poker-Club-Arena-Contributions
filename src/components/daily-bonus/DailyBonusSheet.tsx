@@ -451,7 +451,6 @@ export default function DailyBonusSheet({
   } = useDailyBonus(enabled);
   const [burstSlot, setBurstSlot] = useState<number | null>(null);
   const [revealSlot, setRevealSlot] = useState<number | null>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const burstTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
@@ -525,7 +524,9 @@ export default function DailyBonusSheet({
     document.body.style.overflow = 'hidden';
     const returnFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    closeRef.current?.focus();
+    sheetRef.current
+      ?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+      ?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -551,7 +552,7 @@ export default function DailyBonusSheet({
     return () => {
       document.body.style.overflow = previous;
       document.removeEventListener('keydown', onKey);
-      returnFocus?.focus();
+      returnFocus?.focus({ preventScroll: true });
     };
   }, [mode, open, onClose]);
 
@@ -892,7 +893,6 @@ export default function DailyBonusSheet({
                 secondary: {
                   label: 'Not Now',
                   ink: 'silver',
-                  buttonRef: closeRef,
                   onClick: onClose,
                   'aria-label': 'Close',
                 },

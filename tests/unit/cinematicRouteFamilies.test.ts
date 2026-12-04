@@ -113,7 +113,8 @@ describe('cinematic retained route families', () => {
     expect(hero).toContain('className={styles.hero}');
     // Dan 2026-10-17: the hero keeps its live meters on the bevel frame; the
     // eyebrows, the scene art and the description moved behind the "?".
-    expect(hero).toContain('<PageBar');
+    expect(hero).toContain('<ArenaWorkspaceHeader');
+    expect(hero).toContain('<DailyRewardsNav current="challenges"');
     expect(hero).not.toContain('MissionHeroArtwork');
     const presentation = readDailyChallengesUnit('missionPresentation.ts');
     expect(presentation).not.toContain('Club Arena / Daily Challenge Vault');

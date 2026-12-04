@@ -10,7 +10,7 @@ export function MissionLoadingState({ tier }: { tier: Tier }) {
   return (
     <StandardContentLayout className={styles.container}>
       <div
-        className={styles.page}
+        className={`arena-workspace ${styles.page}`}
         data-casino-realism="smarter-casino-realism"
         data-mission-cycle={tier}
         role="region"

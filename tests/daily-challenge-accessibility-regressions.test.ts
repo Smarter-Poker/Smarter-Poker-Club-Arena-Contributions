@@ -21,7 +21,7 @@ describe('Daily Challenges repaired accessibility contracts', () => {
       'utf8'
     );
     expect(sliceBetween(shellCss, '.srOnly {', '}')).toContain('clip: rect(0, 0, 0, 0);');
-    expect(readDailyChallengesUnit('MissionHero.tsx')).toContain('titleId="missions-title"');
+    expect(readDailyChallengesUnit('MissionHero.tsx')).toContain('id="missions-title"');
     expect(readDailyChallengesUnit('MissionLoadingState.tsx')).toContain(
       '<h1 className={styles.srOnly}>{presentation.title}</h1>'
     );

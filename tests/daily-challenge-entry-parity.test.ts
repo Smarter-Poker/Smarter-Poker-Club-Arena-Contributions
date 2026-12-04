@@ -160,7 +160,7 @@ describe('every Daily Challenges entry keeps the club and the shell paints the p
 
     expect(css).toContain('--cycle-color: var(--realism-cyan, #55e8ff);');
     expect(css).toContain('--cycle-glow: color-mix(in srgb, var(--cycle-color) 20%, transparent);');
-    expect(css).toContain('--cycle-color: var(--realism-gold, #ffc93c);');
+    expect(css).toContain('--cycle-color: var(--realism-chrome, #b8c4c9);');
     expect(css).toContain('--cycle-glow: color-mix(in srgb, var(--cycle-color) 24%, transparent);');
     expect(css).not.toContain('--cycle-color: #55e8ff');
     expect(css).not.toContain('--cycle-color: #ffc93c');
@@ -172,7 +172,7 @@ describe('every Daily Challenges entry keeps the club and the shell paints the p
     // The tokens are live: declared on :root in the schema main.tsx loads.
     expect(read('src/main.tsx')).toContain("import './styles/club-engine.css';");
     const schema = read('src/styles/club-engine.css');
-    for (const token of ['--realism-cyan:', '--realism-gold:']) {
+    for (const token of ['--realism-cyan:', '--realism-chrome:']) {
       const at = schema.indexOf(token);
       expect(at, token).toBeGreaterThan(-1);
       const opener = schema.lastIndexOf('{', at);
@@ -246,7 +246,7 @@ describe('every Daily Challenges entry keeps the club and the shell paints the p
     }
     const hero = read('src/components/challenges/dashboard/MissionHero.tsx');
     expect(hero).toContain('title={TIER_PRESENTATION[tier].title}');
-    expect(hero).toContain('titleId="missions-title"');
+    expect(hero).toContain('id="missions-title"');
     expect(hero).toContain('aria-labelledby="missions-title"');
   });
 

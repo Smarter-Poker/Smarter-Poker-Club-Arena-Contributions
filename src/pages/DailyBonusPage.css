@@ -36,7 +36,7 @@
   color: #9fbacc;
 }
 .daily-bonus-page.arena-workspace .dbs .sc-ink--gold {
-  color: #ffe98a;
+  color: #a9d9ff;
 }
 .daily-bonus-page.arena-workspace .dbs .sc-ink--green {
   color: #c8ffd2;
@@ -97,7 +97,7 @@
     sans-serif;
 }
 .daily-bonus-page.arena-workspace .dbs__readout .dbs__readout-note.sc-ink--gold {
-  color: #ffe98a;
+  color: #a9d9ff;
 }
 
 /* ── The week: seven chrome tiles, today on the lit rim ──────────────── */
@@ -319,4 +319,23 @@
   .daily-bonus-page.arena-workspace {
     padding-bottom: 32px;
   }
+}
+
+.daily-bonus-page.arena-workspace .dbs--glass[data-mode='inline'] {
+  width: 100%;
+  max-width: none;
+}
+
+@container (max-width: 420px) {
+  .daily-bonus-page.arena-workspace .dbs__week {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    row-gap: 4px;
+  }
+}
+
+.daily-bonus-page.arena-workspace .daily-bonus-page__emblem {
+  position: relative;
+  width: 62%;
+  height: 62%;
+  object-fit: contain;
 }
