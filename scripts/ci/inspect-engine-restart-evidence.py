@@ -25,6 +25,11 @@ the process-wide elimination scheduler lines, so the shape of each sweep pass
 can be read in order. Aggregate elimination scheduler and sweep-step series
 for the window are read from the local Prometheus (127.0.0.1:9090) with a
 fixed list of queries; those are counts and durations with enumerated labels.
+
+For public reachability incidents the Caddy unit journal is counted by fixed
+event types, and the local node exporter supplies TCP counters. A missing
+entry does not establish which hop failed. Access rows carry their log
+timestamps; an upgraded socket can be logged when that connection ends.
 """
 import datetime
 import json
@@ -151,6 +156,9 @@ HOST_PRESSURE_QUERIES = {
     'procsBlocked': 'node_procs_blocked',
     'procsRunning': 'node_procs_running',
     'contextSwitchesPerSecond': 'rate(node_context_switches_total[1m])',
+    'tcpListenOverflowsPerSecond': 'rate(node_netstat_TcpExt_ListenOverflows[1m])',
+    'tcpListenDropsPerSecond': 'rate(node_netstat_TcpExt_ListenDrops[1m])',
+    'tcpRetransmitsPerSecond': 'rate(node_netstat_Tcp_RetransSegs[1m])',
 }
 
 
@@ -409,6 +417,82 @@ def read_journal(argv, keep):
     return {'linesScanned': scanned, 'templates': ordered(templates)}
 
 
+CADDY_ROW_LIMIT = 5000
+
+
+def caddy_event(row):
+    message = row.get('MESSAGE')
+    if not isinstance(message, str):
+        return None
+    if row.get('SYSLOG_IDENTIFIER') == 'systemd' and row.get('UNIT') == 'caddy.service':
+        for prefix, category in [('Started ', 'unit_started'), ('Stopped ', 'unit_stopped'),
+                                 ('Reloaded ', 'unit_reloaded'), ('Failed ', 'unit_failed')]:
+            if message.startswith(prefix):
+                return category
+        return None
+    if row.get('_SYSTEMD_UNIT') != 'caddy.service':
+        return None
+    try:
+        entry = json.loads(message)
+    except ValueError:
+        return None
+    if not isinstance(entry, dict):
+        return None
+    logger, msg = entry.get('logger'), str(entry.get('msg') or '').lower()
+    if logger == 'http.stdlib' and 'tls handshake error' in msg:
+        return 'tls_handshake_timeout' if 'timeout' in msg else 'tls_handshake_error'
+    request = entry.get('request')
+    if not isinstance(request, dict) or request.get('host') not in ('engine.smarter.poker', 'engine.smarter.poker:443'):
+        return None
+    status = entry.get('status')
+    if not isinstance(status, int):
+        return None
+    if logger == 'http.log.error' and status in (502, 503, 504):
+        return 'gateway_http_' + str(status)
+    if not isinstance(logger, str) or not logger.startswith('http.log.access') or request.get('method') != 'GET':
+        return None
+    if request.get('uri') == '/health':
+        headers = request.get('headers')
+        if isinstance(headers, dict) and headers.get('User-Agent') == ['club-arena-engine-crash-watch']:
+            if 100 <= status <= 599:
+                return 'watch_health_' + str(status // 100) + 'xx'
+    if status == 101 and str(request.get('uri') or '').startswith('/ws/table/'):
+        return 'table_socket_101_logged'
+    return None
+
+
+def caddy_evidence(start, end):
+    result = {'readOk': False, 'rowsRead': 0, 'truncated': False, 'events': {}}
+    # journalctl caps JSON fields at 4096 bytes by default. The extra row
+    # distinguishes a complete window from one limited by the output budget.
+    try:
+        raw = run(['journalctl', '-u', 'caddy.service', '--since', start.strftime('%Y-%m-%d %H:%M:%S UTC'),
+                   '--until', end.strftime('%Y-%m-%d %H:%M:%S UTC'), '--no-pager', '-o', 'json',
+                   '--output-fields=MESSAGE,UNIT,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT',
+                   '-n', str(CADDY_ROW_LIMIT + 1)], timeout=8)
+    except (OSError, subprocess.TimeoutExpired):
+        return result
+    if raw.returncode:
+        return result
+    lines = raw.stdout.splitlines()
+    result.update(readOk=True, rowsRead=min(len(lines), CADDY_ROW_LIMIT), truncated=len(lines) > CADDY_ROW_LIMIT)
+    for line in lines[-CADDY_ROW_LIMIT:]:
+        try:
+            row = json.loads(line)
+            stamp = datetime.datetime.fromtimestamp(int(row['__REALTIME_TIMESTAMP']) / 1e6, datetime.timezone.utc)
+        except (ValueError, TypeError, KeyError, OverflowError, OSError):
+            continue
+        if not start <= stamp <= end:
+            continue
+        category = caddy_event(row)
+        if category:
+            when = stamp.isoformat(timespec='milliseconds')
+            event = result['events'].setdefault(category, {'count': 0, 'firstAt': when, 'lastAt': when})
+            event['count'] += 1
+            event['lastAt'] = when
+    return result
+
+
 def parse_focus(text):
     # '-' means none; otherwise one 8-character lowercase hex prefix (a
     # tournament or table id prefix, as the engine logs them).
@@ -456,6 +540,7 @@ def main(expected, start_text, minutes_text, focus_text='-'):
                                      '-o', 'short-iso', '-u', 'club-arena-engine*', '-u', 'docker.service'],
                                     lambda line: bool(UNIT.search(line))),
         'hostPressure': read_host_pressure(start, end),
+        'caddyIngress': caddy_evidence(start, end),
         'hostJournal': read_dockerd_failures(['journalctl', '--since', start.strftime('%Y-%m-%d %H:%M:%S UTC'),
                                               '--until', end.strftime('%Y-%m-%d %H:%M:%S UTC'), '--no-pager',
                                               '-o', 'short-iso']),

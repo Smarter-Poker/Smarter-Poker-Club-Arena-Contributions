@@ -166,6 +166,63 @@ describe('engine restart evidence inspector', () => {
     );
   });
 
+  it('keeps bounded ingress evidence and never exports client-supplied fields', () => {
+    const code = `
+import datetime, subprocess
+start = datetime.datetime(2026, 12, 4, 14, 10, tzinfo=datetime.timezone.utc)
+end = start + datetime.timedelta(minutes=5)
+stamp = int(start.timestamp() * 1e6)
+def record(message, **fields):
+    return json.dumps({'__REALTIME_TIMESTAMP': str(stamp), '_SYSTEMD_UNIT': 'caddy.service',
+                       'MESSAGE': json.dumps(message) if isinstance(message, dict) else message, **fields})
+req = {'host':'engine.smarter.poker', 'method':'GET', 'uri':'/health',
+       'headers':{'User-Agent':['club-arena-engine-crash-watch'], 'Authorization':['private-secret']}}
+def access(status, **values):
+    return record({'logger':'http.log.access.log0', 'status':status, 'request':{**req, **values}})
+lines = [
+    record({'logger':'http.stdlib','msg':'http: TLS handshake error from 192.0.2.7: i/o timeout'}),
+    record({'logger':'http.stdlib','msg':'http: TLS handshake error from private-address: EOF'}),
+    record('Reloaded caddy.service - Caddy.', SYSLOG_IDENTIFIER='systemd', UNIT='caddy.service'),
+    record({'logger':'http.log.error','msg':'dial failed: private-secret','status':502,'request':req}),
+    access(200), access(200), access(503),
+    access(101, uri='/ws/table/private-id?opaque=private-secret'),
+    access(200, uri='/ignored?secret=private-secret'), access(200,host='another-host'),
+    record({'logger':'http.stdlib','msg':'unrelated'}, _SYSTEMD_UNIT='unrelated.service'),
+    record('private-unstructured-log'),
+]
+raw = type('Response', (), {'returncode':0,'stdout':'\\n'.join(lines)})()
+g = m['caddy_evidence'].__globals__
+def read(argv, timeout):
+    assert argv[:3] == ['journalctl','-u','caddy.service'] and '--since' in argv and '--until' in argv
+    assert timeout == 8
+    return raw
+g['run'] = read
+recorded = m['caddy_evidence'](start,end)
+g['CADDY_ROW_LIMIT'] = 2
+limited = m['caddy_evidence'](start,end)
+raw.returncode = 1
+failed = m['caddy_evidence'](start,end)
+print(json.dumps([recorded,limited,failed]))
+`;
+    const result = spawnSync('python3', ['-B', '-c', `import json,runpy,sys; m=runpy.run_path(sys.argv[1])\n${code}`, script], { encoding: 'utf8', timeout: 5000 });
+    expect(result.status, result.stderr).toBe(0);
+    const [recorded, limited, failed] = JSON.parse(result.stdout);
+    expect(recorded.readOk).toBe(true);
+    expect(recorded.rowsRead).toBe(12);
+    expect(Object.keys(recorded.events).sort()).toEqual([
+      'gateway_http_502', 'table_socket_101_logged', 'tls_handshake_error', 'tls_handshake_timeout',
+      'unit_reloaded', 'watch_health_2xx', 'watch_health_5xx',
+    ]);
+    expect(recorded.events.watch_health_2xx).toEqual({
+      count: 2, firstAt: '2026-12-04T14:10:00.000+00:00', lastAt: '2026-12-04T14:10:00.000+00:00',
+    });
+    expect(limited).toEqual({ readOk: true, rowsRead: 2, truncated: true, events: {} });
+    expect(failed).toEqual({ readOk: false, rowsRead: 0, truncated: false, events: {} });
+    for (const value of ['192.0.2.7', 'private-', '/ws/', '/health', 'User-Agent', 'Authorization']) {
+      expect(result.stdout).not.toContain(value);
+    }
+  });
+
   it('reads host pressure only from the loopback Prometheus query_range API', () => {
     const source = readFileSync(script, 'utf8');
     const urls = source.match(/http:\/\/[^'"\s]+/g) ?? [];
