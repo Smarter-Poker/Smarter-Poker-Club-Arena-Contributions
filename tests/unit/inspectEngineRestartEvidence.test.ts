@@ -223,10 +223,69 @@ print(json.dumps([recorded,limited,failed]))
     }
   });
 
-  it('reads host pressure only from the loopback Prometheus query_range API', () => {
+  it('reports actual private health and scrape-target samples separately, including gaps', () => {
+    const result = py(`start=m['parse_instant']('2026-12-04T14:08:00Z'); end=m['parse_instant']('2026-12-04T14:13:00Z'); t=start.timestamp()
+def row(name,job,points):
+  return {'metric':{'__name__':name,'job':job,'instance':'private-target'},'values':points}
+rows=[row('poker_health_exporter_scrape_ok','engine_health_exporter',[[t-0.5,'1'],[t+10.125,'0'],[t+261.5,'1']]),
+      row('up','engine_health_exporter',[[t+i,'1'] for i in range(0,301,10)]),
+      row('up','engine_game_server',[[t+295,'0']])]
+urls=[]
+def fetch(url):
+  urls.append(url)
+  return json.dumps({'status':'success','data':{'resultType':'matrix','result':rows}})
+print(json.dumps([m['origin_health'](start,end,fetch),urls]))`);
+    expect(result.status, result.stderr).toBe(0);
+    const [report, urls] = JSON.parse(result.stdout);
+    expect(report.privateHealthJsonOk).toEqual({
+      coverage: 'gaps', intervalSeconds: 10, maxGapSeconds: 251.375, lastSampleAgeAtEndSeconds: 38.5,
+      samples: [['2026-12-04T14:08:10.125Z', 0], ['2026-12-04T14:12:21.500Z', 1]],
+    });
+    expect(report.healthExporterScrapeUp.coverage).toBe('sampled');
+    expect(report.healthExporterScrapeUp.samples).toHaveLength(31);
+    expect(report.engineMetricsScrapeUp.samples).toEqual([['2026-12-04T14:12:55.000Z', 0]]);
+    expect(result.stdout).not.toContain('private-target');
+    expect(urls).toHaveLength(1);
+    const url = new URL(urls[0]);
+    expect(url.origin + url.pathname).toBe('http://127.0.0.1:9090/api/v1/query');
+    expect(url.searchParams.get('query')).toBe('{job=~"engine_health_exporter|engine_game_server",__name__=~"poker_health_exporter_scrape_ok|up"}[301s]');
+    expect(url.searchParams.get('time')).toBe('2026-12-04T14:13:00Z');
+    expect(source).toContain("'originHealth': origin_health(start, end)");
+  });
+
+  it('keeps missing series, ambiguous targets, malformed samples and failed reads unknown', () => {
+    const result = py(`start=m['parse_instant']('2026-12-04T14:08:00Z'); end=m['parse_instant']('2026-12-04T14:13:00Z'); t=start.timestamp()
+def row(name,job,points):
+  return {'metric':{'__name__':name,'job':job},'values':points}
+health=row('poker_health_exporter_scrape_ok','engine_health_exporter',[[t,'1']])
+def get(rows):
+  return m['origin_health'](start,end,lambda _: json.dumps({'status':'success','data':{'resultType':'matrix','result':rows}}))
+outputs=[get([]),get([health,health]),get([row('up','engine_game_server',[[t,'1'],[t+10,'NaN']])]),
+         get([row('up','engine_health_exporter',[[t-0.5,'1']])]),get([row('up','engine_health_exporter',[[t+301,'1']])]),
+         m['origin_health'](start,end,lambda _: b'X'*131073)]
+def failed(_):
+  raise OSError('private failure details')
+outputs.append(m['origin_health'](start,end,failed))
+print(json.dumps(outputs))`);
+    expect(result.status, result.stderr).toBe(0);
+    const [empty, duplicate, invalid, outside, future, large, failure] = JSON.parse(result.stdout);
+    expect(empty.privateHealthJsonOk.coverage).toBe('no_samples');
+    expect(duplicate.privateHealthJsonOk.coverage).toBe('unavailable');
+    expect(invalid.engineMetricsScrapeUp).toMatchObject({ coverage: 'unavailable', samples: [] });
+    expect(outside.healthExporterScrapeUp.coverage).toBe('no_samples');
+    expect(future.healthExporterScrapeUp.coverage).toBe('unavailable');
+    for (const report of [large, failure]) {
+      for (const series of Object.values(report)) {
+        expect(series).toMatchObject({ coverage: 'unavailable', samples: [] });
+      }
+    }
+    expect(result.stdout).not.toContain('private failure details');
+  });
+
+  it('reads metrics only through the fixed loopback Prometheus query APIs', () => {
     const source = readFileSync(script, 'utf8');
     const urls = source.match(/http:\/\/[^'"\s]+/g) ?? [];
-    expect(urls).toEqual(['http://127.0.0.1:9090/api/v1/query_range']);
+    expect(urls).toEqual(['http://127.0.0.1:9090/api/v1/query_range', 'http://127.0.0.1:9090/api/v1/query?']);
     expect(source).not.toMatch(/method=|data=|urlopen\([^)]*data/);
   });
 

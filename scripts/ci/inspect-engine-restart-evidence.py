@@ -32,6 +32,7 @@ entry does not establish which hop failed. Access rows carry their log
 timestamps; an upgraded socket can be logged when that connection ends.
 """
 import datetime
+import http.client
 import json
 import re
 import selectors
@@ -185,6 +186,84 @@ def read_host_pressure(start, end):
         except Exception:
             out[name] = 'unreadable'
     return out
+
+
+# The exporter calls the private engine /health and requires 2xx + valid JSON.
+# Prometheus 'up' instead measures the two independent /metrics scrapes.
+ORIGIN_SIGNALS = {
+    ('poker_health_exporter_scrape_ok', 'engine_health_exporter'): ('privateHealthJsonOk', 10),
+    ('up', 'engine_health_exporter'): ('healthExporterScrapeUp', 10),
+    ('up', 'engine_game_server'): ('engineMetricsScrapeUp', 15),
+}
+
+
+class NoOriginRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def origin_health(start, end, fetch=None):
+    # A range vector read at one instant returns the actual scrape timestamps.
+    # A range query over an instant selector could repeat an older reading.
+    duration = int((end - start).total_seconds())
+    selector = '{job=~"engine_health_exporter|engine_game_server",__name__=~"poker_health_exporter_scrape_ok|up"}'
+    params = urllib.parse.urlencode({'query': selector + f'[{duration + 1}s]', 'time': iso(end)})
+    url = 'http://127.0.0.1:9090/api/v1/query?' + params
+    report = {name: {'coverage': 'unavailable', 'intervalSeconds': cadence, 'samples': []}
+              for name, cadence in ORIGIN_SIGNALS.values()}
+    try:
+        if fetch is None:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoOriginRedirect())
+            with opener.open(url, timeout=5) as response:
+                raw = response.read(131073)
+        else:
+            raw = fetch(url)
+        if len(raw) > 131072:
+            return report
+        body = json.loads(raw)
+        data = body['data']
+        if body['status'] != 'success' or data['resultType'] != 'matrix':
+            return report
+        rows = data['result']
+        if not isinstance(rows, list) or len(rows) > 12 or body.get('warnings'):
+            return report
+        for identity, (name, cadence) in ORIGIN_SIGNALS.items():
+            matching = [row for row in rows if (row['metric'].get('__name__'), row['metric'].get('job')) == identity]
+            if not matching:
+                report[name]['coverage'] = 'no_samples'
+                continue
+            # An ambiguous or invalid series cannot substitute for this target.
+            if len(matching) != 1:
+                continue
+            values = matching[0].get('values')
+            if not isinstance(values, list) or len(values) > duration // 5 + 2:
+                continue
+            points = []
+            for pair in values:
+                if not isinstance(pair, list) or len(pair) != 2:
+                    break
+                stamp, value = pair
+                if (type(stamp) not in (float, int) or not start.timestamp() - 1 < stamp <= end.timestamp()
+                        or value not in ('0', '1') or (points and stamp <= points[-1][0])):
+                    break
+                if stamp >= start.timestamp():
+                    points.append([stamp, int(value)])
+            else:
+                if not points:
+                    report[name]['coverage'] = 'no_samples'
+                    continue
+                times = [start.timestamp(), *(p[0] for p in points), end.timestamp()]
+                max_gap = max(right - left for left, right in zip(times, times[1:]))
+                report[name].update({
+                    'coverage': 'gaps' if max_gap > 1.5 * cadence else 'sampled',
+                    'maxGapSeconds': round(max_gap, 3),
+                    'lastSampleAgeAtEndSeconds': round(times[-1] - times[-2], 3),
+                    'samples': [[datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat(
+                        timespec='milliseconds').replace('+00:00', 'Z'), value] for t, value in points],
+                })
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, OverflowError, http.client.HTTPException):
+        pass
+    return report
 
 
 def parse_instant(text):
@@ -540,6 +619,7 @@ def main(expected, start_text, minutes_text, focus_text='-'):
                                      '-o', 'short-iso', '-u', 'club-arena-engine*', '-u', 'docker.service'],
                                     lambda line: bool(UNIT.search(line))),
         'hostPressure': read_host_pressure(start, end),
+        'originHealth': origin_health(start, end),
         'caddyIngress': caddy_evidence(start, end),
         'hostJournal': read_dockerd_failures(['journalctl', '--since', start.strftime('%Y-%m-%d %H:%M:%S UTC'),
                                               '--until', end.strftime('%Y-%m-%d %H:%M:%S UTC'), '--no-pager',
