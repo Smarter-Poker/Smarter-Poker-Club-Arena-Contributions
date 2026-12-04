@@ -1016,14 +1016,6 @@ test.describe('production Table Studio realtime contract', () => {
       await expect
         .poll(() => primaryObserved.membershipReads, { timeout: PRODUCTION_RESPONSE_TIMEOUT })
         .toBeGreaterThan(beforeReconnect.membershipReads);
-      await expect
-        .poll(() => primaryObserved.balanceReads, { timeout: PRODUCTION_RESPONSE_TIMEOUT })
-        .toBeGreaterThan(beforeReconnect.balanceReads);
-      await expect
-        .poll(async () => (await persistedWallet())._balancesAt, {
-          timeout: PRODUCTION_RESPONSE_TIMEOUT,
-        })
-        .toBeGreaterThan(walletBefore._balancesAt);
       const authorizedMembers = await primaryAccount.client
         .from('club_members')
         .select('chip_balance,promo_balance,locked_chips')
@@ -1050,14 +1042,55 @@ test.describe('production Table Studio realtime contract', () => {
         (sum, row) => sum + Number(row.agent_wallet_balance || 0),
         0
       );
-      const walletAfter = await persistedWallet();
-      expect(walletAfter.balances.PLAYER).toMatchObject({
-        total,
-        locked,
-        available: Math.max(0, total - locked),
+      /* A REJOIN RE-READS THE ROWS, NOT EVERY WALLET (2026-12-04).
+         Since 2026-11-29 (background-events-never-tear-down-club-pages) a
+         rejoin reads this account's club_members rows once (the
+         membershipReads rise above) and announces BALANCE_UPDATED only when
+         a balance moved while the channel was down; an unchanged balance is
+         not re-read (tests/unit/aRejoinComparesTheMembershipBaseline.test.ts).
+         So the proof is the outcome: the persisted wallet agrees with the
+         authorized rows. When they moved, the catch-up read must also have
+         happened. Run 47247083652 demanded a re-read of an unchanged balance
+         and failed against correct behavior. */
+      const projectWallet = (state: {
+        balances?: Record<string, { total?: number; locked?: number; available?: number }>;
+      }) => ({
+        player: {
+          total: state?.balances?.PLAYER?.total,
+          locked: state?.balances?.PLAYER?.locked,
+          available: state?.balances?.PLAYER?.available,
+        },
+        promo: {
+          total: state?.balances?.PROMO?.total,
+          available: state?.balances?.PROMO?.available,
+        },
+        business: {
+          total: state?.balances?.BUSINESS?.total,
+          available: state?.balances?.BUSINESS?.available,
+        },
       });
-      expect(walletAfter.balances.PROMO).toMatchObject({ total: promo, available: promo });
-      expect(walletAfter.balances.BUSINESS).toMatchObject({ total: business, available: business });
+      const authoritativeWallet = {
+        player: { total, locked, available: Math.max(0, total - locked) },
+        promo: { total: promo, available: promo },
+        business: { total: business, available: business },
+      };
+      const balancesMovedWhileDown =
+        JSON.stringify(projectWallet(walletBefore)) !== JSON.stringify(authoritativeWallet);
+      if (balancesMovedWhileDown) {
+        await expect
+          .poll(() => primaryObserved.balanceReads, { timeout: PRODUCTION_RESPONSE_TIMEOUT })
+          .toBeGreaterThan(beforeReconnect.balanceReads);
+        await expect
+          .poll(async () => (await persistedWallet())._balancesAt, {
+            timeout: PRODUCTION_RESPONSE_TIMEOUT,
+          })
+          .toBeGreaterThan(walletBefore._balancesAt);
+      }
+      await expect
+        .poll(async () => projectWallet(await persistedWallet()), {
+          timeout: PRODUCTION_RESPONSE_TIMEOUT,
+        })
+        .toEqual(authoritativeWallet);
       await primaryPage.goto(
         new URL('wallet', baseURL.endsWith('/') ? baseURL : `${baseURL}/`).href,
         { waitUntil: 'domcontentloaded' }
@@ -1069,7 +1102,7 @@ test.describe('production Table Studio realtime contract', () => {
         }
       );
       console.log(
-        '[member-balance] authenticated own-row subscription and initial/reconnect reads reached the persistent wallet and rendered amount; no financial mutation induced'
+        '[member-balance] authenticated own-row subscription, the rejoin row read and the persisted wallet agree with the authorized rows and the rendered amount; no financial mutation induced'
       );
     } catch (error) {
       console.log(

@@ -42,6 +42,10 @@ const FCP_BUDGET_MS = 3_500;
 const LCP_BUDGET_MS = 4_000;
 const CLS_BUDGET = 0.1;
 const INITIAL_MISSION_ART_BUDGET_BYTES = 180_000;
+// The panorama of the #SmarterDesign mast this page wears (ArenaWorkspaceHeader
+// scene `challenges`). tests/unit/missionsAndRejoinProofsMatchTheClient.test.ts
+// keeps this name equal to that scene and inside the art budget.
+const DAILY_MISSIONS_MAST_SCENE = 'daily-missions-casino-v2.webp';
 const WARM_NAVIGATION_BUDGET_MS = 3_000;
 // The Daily Missions page owns no repair timer. The missed-frame step holds a
 // healthy socket with the revision frames suppressed for longer than the
@@ -549,14 +553,18 @@ test.describe('production Daily Missions certification', () => {
         expect(vitals.lcp).toBeGreaterThan(0);
         expect(vitals.lcp).toBeLessThan(LCP_BUDGET_MS);
         expect(vitals.cls).toBeLessThanOrEqual(CLS_BUDGET);
-        // The hero's vault scene was removed (Dan 2026-10-17); the first
-        // paint loads only the diamond mark the live balance meter prints.
-        expect(vitals.missionArt.map((asset) => asset.name)).toEqual(
+        // The hero's vault scene was removed (Dan 2026-10-17). Since #12659
+        // (2026-12-03) the page wears the #SmarterDesign mast (Dan
+        // 2026-11-27), whose panorama is DAILY_MISSIONS_MAST_SCENE. The first
+        // paint may load that panorama and the diamond mark the live balance
+        // meter prints, and nothing else: the retired phone hero
+        // (casino-v2-mobile) stays out. Both together stay inside the budget.
+        const missionArtNames = vitals.missionArt.map((asset) => asset.name);
+        expect(missionArtNames).toEqual(
           expect.arrayContaining(['daily-missions-diamond-96-v1.webp'])
         );
-        expect(vitals.missionArt.map((asset) => asset.name)).not.toContain(
-          'daily-missions-casino-v2.webp'
-        );
+        for (const name of missionArtNames)
+          expect(['daily-missions-diamond-96-v1.webp', DAILY_MISSIONS_MAST_SCENE]).toContain(name);
         expect(vitals.missionArtBytes).toBeGreaterThan(0);
         // The assets are named in the message so a red run's annotation says
         // which file was over budget, not only the total (2026-10-04).
