@@ -21,6 +21,40 @@ const DEFAULT_E2E_CLUB_ID = 'a41434bb-8d0c-400a-8f0d-e8b3d65afed4';
 export const DEFAULT_E2E_LIGHTNING_CLUB_ID = '2a1132b9-5ba2-42e6-9f01-30a7fcffebe3';
 export const DEFAULT_E2E_TEMPLATE_CLUB_ID = '2a1132b9-5ba2-42e6-9f01-30a7fcffebe3';
 const PROFILE_ATTEMPTS = 24;
+
+/* EVERY PRODUCTION REQUEST HAS A DEADLINE (2026-12-04).
+   Post-Deploy E2E run 47233216590's "Prepare the isolated row-delivery
+   target" step sat from 00:37 to 02:20 UTC, until the job's 120-minute limit
+   cancelled the whole job. A cancelled job keeps no log, so the certificate
+   lost every result it had and nobody could see where it stopped. Nothing in
+   this script waits that long on purpose: its loops and freeze waits are
+   bounded, so the only unbounded wait left was a request with no deadline.
+   Each request now gives up after REQUEST_DEADLINE_MS and fails by name.
+   An abort is not a transient failure (transient-retry.mjs), so a write whose
+   outcome is unknown is reported, never replayed. Pinned by
+   tests/unit/productionE2EAccountRequestsHaveADeadline.test.ts. */
+export const REQUEST_DEADLINE_MS = 120_000;
+export function deadlineFetch(
+  fetchImpl = (url, init) => globalThis.fetch(url, init),
+  deadlineMs = REQUEST_DEADLINE_MS
+) {
+  return async (url, init = {}) => {
+    try {
+      return await fetchImpl(url, {
+        ...init,
+        signal: init.signal ?? AbortSignal.timeout(deadlineMs),
+      });
+    } catch (error) {
+      if (error?.name !== 'TimeoutError') throw error;
+      const target = String(url).replace(/^https?:\/\/[^/]+/, '');
+      throw new Error(
+        `Production request ${init.method || 'GET'} ${target} gave no answer within ` +
+          `${deadlineMs / 1000} s; its outcome is unknown and it is not repeated.`
+      );
+    }
+  };
+}
+const boundedFetch = deadlineFetch();
 // The explicit natural-multirun certificate can own its account for 148 minutes.
 // Recovery must never retire it while that job can still be running; preserve
 // the existing fourteen minutes of provider/clock headroom (148 + 14 = 162).
@@ -233,7 +267,7 @@ async function responseBody(response) {
   }
 }
 
-async function serviceRequest(configuration, path, init = {}, fetchImpl = fetch) {
+async function serviceRequest(configuration, path, init = {}, fetchImpl = boundedFetch) {
   const response = await fetchImpl(`${configuration.supabaseUrl}${path}`, {
     ...init,
     headers: {
@@ -298,7 +332,7 @@ async function normalizeProfile(configuration, userId, fetchImpl) {
 
 export async function cleanupProductionE2EAccount({
   environment = process.env,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
   wait = (milliseconds) => new Promise((done) => setTimeout(done, milliseconds)),
   record,
   // The reserved email this job's `create` step exported (SP_EMAIL /
@@ -477,7 +511,7 @@ export async function cleanupProductionE2EAccount({
  */
 export async function prepareProductionE2ESpectatorMembership({
   environment = process.env,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
 } = {}) {
   return prepareProductionE2EStaffMembership({
     environment: {
@@ -499,7 +533,7 @@ export async function prepareProductionE2ESpectatorMembership({
  */
 export async function prepareProductionE2EStaffMembership({
   environment = process.env,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
   requireStandalone = false,
   reusePreparedMembership = false,
   memberRole = 'admin',
@@ -654,7 +688,7 @@ export async function prepareProductionE2EStaffMembership({
  * of its local admin membership; never weaken that gate or mint a test club. */
 export function prepareProductionE2ETemplateMembership({
   environment = process.env,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
 } = {}) {
   return prepareProductionE2EStaffMembership({
     environment: {
@@ -680,6 +714,8 @@ async function createIsolatedTemplateClub({
   const client = databaseClientFactory
     ? await databaseClientFactory(environment.DATABASE_URL)
     : new (await import('pg')).Client({
+        connectionTimeoutMillis: 30_000,
+        query_timeout: 180_000,
         connectionString: environment.DATABASE_URL,
         application_name: commit
           ? 'postdeploy-template-create'
@@ -796,7 +832,7 @@ export async function qualifyTemplateClubCreate(options) {
  * Crest Cert through normal creation instead of adopting mutable player clubs. */
 export async function prepareProductionE2ETemplateFixture({
   environment = process.env,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
   databaseClientFactory,
   wait = (milliseconds) => new Promise((done) => setTimeout(done, milliseconds)),
 } = {}) {
@@ -987,7 +1023,7 @@ export async function prepareProductionE2ETemplateFixture({
  * club owns its own games and needs only its own membership. */
 export async function prepareProductionE2ELightningMembership({
   environment = process.env,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
 } = {}) {
   const clubId = environment.E2E_LIGHTNING_CLUB_ID || DEFAULT_E2E_LIGHTNING_CLUB_ID;
   const member = await prepareProductionE2EStaffMembership({
@@ -1051,7 +1087,7 @@ const isZero = (value) => Number(value || 0) === 0;
  */
 export async function participantOfRetiredFixtureHistory({
   environment = process.env,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
   account,
   error,
 } = {}) {
@@ -1082,7 +1118,7 @@ export async function participantOfRetiredFixtureHistory({
  */
 export async function provenPlayerOfRetiredFixtureHistory({
   environment = process.env,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
   account,
 } = {}) {
   if (!account?.id || !reserved(account.email || '')) return null;
@@ -1213,7 +1249,7 @@ export async function provenPlayerOfRetiredFixtureHistory({
 
 export async function cleanupStaleProductionE2EAccounts({
   environment = process.env,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
   now = Date.now(),
   wait = (milliseconds) => new Promise((done) => setTimeout(done, milliseconds)),
   budgetMs,
@@ -1425,7 +1461,7 @@ export async function cleanupStaleProductionE2EAccounts({
  */
 export async function cleanupStaleCertificationClubs({
   environment = process.env,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
   now = Date.now(),
   wait = (milliseconds) => new Promise((done) => setTimeout(done, milliseconds)),
   budgetMs,
@@ -1654,7 +1690,7 @@ export async function retireCertificationClubWithRetry({
   configuration,
   clubId,
   reason,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
   wait = (milliseconds) => new Promise((done) => setTimeout(done, milliseconds)),
   environment = process.env,
   databaseClientFactory,
@@ -1690,6 +1726,8 @@ export async function retireCertificationClubWithRetry({
     const client = databaseClientFactory
       ? await databaseClientFactory(databaseUrl)
       : new (await import('pg')).Client({
+          connectionTimeoutMillis: 30_000,
+          query_timeout: 180_000,
           connectionString: databaseUrl,
           application_name: 'club-create-certification-retirement',
         });
@@ -2049,7 +2087,7 @@ export const RETIREMENT_REFUSAL_CLUB_HAS_HISTORY = 'this club has played: it is 
  */
 export async function retireProductionCreateClubFixtures({
   environment = process.env,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
   wait,
   record,
   reason = 'ui-cert-cleanup',
@@ -2269,7 +2307,7 @@ export async function retireProductionCreateClubFixtures({
 
 export async function createProductionE2EAccount({
   environment = process.env,
-  fetchImpl = fetch,
+  fetchImpl = boundedFetch,
   wait = (milliseconds) => new Promise((done) => setTimeout(done, milliseconds)),
   firstRun = false,
   spectator = false,
