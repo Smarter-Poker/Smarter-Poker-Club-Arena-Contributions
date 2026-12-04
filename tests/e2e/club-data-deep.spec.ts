@@ -7,9 +7,15 @@ import { isDeepStrictEqual } from 'node:util';
 export const CLUB_DATA_PATH = 'clubs/shark-club/data?report=open&dataTab=games';
 type ClubDataAccess = 'authorized' | 'restricted';
 
+/* Player Management's tools are its Columns disclosure (2026-12-04). Metric
+   Definitions and the export controls moved to the Roster Export page, so the
+   old trigger no longer exists on the Players page and this test failed every
+   run on a missing element. Columns is offered only to a viewer with the
+   club's financial view; for any other viewer the page has no tools to open
+   and is observed once, closed. */
 function surfaceTools(page: Page, root: string) {
   if (root.includes('players'))
-    return page.locator('summary').filter({ hasText: /^Metric Definitions$/ });
+    return page.locator(`${root} summary`).filter({ hasText: /^Columns$/ });
   return page.getByRole('button', {
     name: root.includes('cashier') ? /^Requests, Tickets And Tools/ : /^Close Club Report$/,
   });
@@ -686,7 +692,17 @@ test('keeps Cashier, Players and Club Data realtime connected with tools open an
       try {
         await page.goto(new URL('clubs/shark-club/' + surface.path, base).toString());
         const isReport = surface.root === '[data-club-data-mode]';
-        if (!isReport) await closeTools(page, surface.root);
+        let hasTools = true;
+        if (surface.root.includes('players')) {
+          // The capabilities arrive with the first verified page read.
+          await expect(page.locator('[aria-label="Club Member Directory"]')).toHaveAttribute(
+            'aria-busy',
+            'false',
+            { timeout: 60_000 }
+          );
+          hasTools = (await surfaceTools(page, surface.root).count()) > 0;
+        }
+        if (!isReport && hasTools) await closeTools(page, surface.root);
         await expect(page.locator(surface.root)).toHaveAttribute(
           surface.root.slice(1, -1),
           'simple',
@@ -704,7 +720,8 @@ test('keeps Cashier, Players and Club Data realtime connected with tools open an
           .toBe(true);
         observing = true;
         const observeMode = async (mode: string) => {
-          await expectToolsOpen(page, surface.root, mode === 'tools-open');
+          if (hasTools) await expectToolsOpen(page, surface.root, mode === 'tools-open');
+          else await expect(surfaceTools(page, surface.root)).toHaveCount(0);
           const start = Date.now();
           // 35 seconds in each state spans multiple native SDK heartbeats and
           // the existing 60-second report refresh while the tools are opened.
@@ -744,9 +761,9 @@ test('keeps Cashier, Players and Club Data realtime connected with tools open an
           observing = true;
         } else {
           await observeMode('tools-closed');
-          await surfaceTools(page, surface.root).click();
+          if (hasTools) await surfaceTools(page, surface.root).click();
         }
-        await observeMode('tools-open');
+        if (hasTools) await observeMode('tools-open');
       } finally {
         observing = false;
         page.off('websocket', onSocket);

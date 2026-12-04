@@ -55,6 +55,26 @@ export async function assignmentBrowserState(account, session, clubId, baseURL =
   );
   return { device, storageState };
 }
+/* THE OPEN ROSTER RE-READS ON ITS FLOOR, NOT AT ONCE (2026-12-04).
+   Dan, 2026-10-25: Player Management re-reads automatically at most once
+   every 180 seconds, and since 2026-12-01 a scope change below the viewer is
+   one of those automatic signals (src/lib/rosterRefreshFloor.ts,
+   liveRosterRefreshPolicy). This proof gave the re-read 45 seconds, so it
+   failed whenever the transfer came less than about two minutes after the
+   page's last read. The wait is the time left on the floor when the scope
+   event arrived, plus the page's signal debounce and settle, plus the same
+   45-second allowance the proof always had. The server answer is still
+   required to drop the transferred player; only the deadline moved.
+   Pinned to the page's numbers by
+   tests/the-agent-transfer-proof-waits-for-the-roster-floor.law.test.ts. */
+export const ROSTER_REFRESH_FLOOR_MS = 180_000;
+export const ROSTER_SIGNAL_SETTLE_MS = 800 + 1_200;
+export const ROSTER_REREAD_ALLOWANCE_MS = 45_000;
+export function rosterRereadBudgetMs(lastReadStartedAt, scopeEventAt) {
+  const sinceRead = Math.max(0, scopeEventAt - lastReadStartedAt);
+  const floorLeft = Math.max(0, ROSTER_REFRESH_FLOOR_MS - sinceRead);
+  return floorLeft + ROSTER_SIGNAL_SETTLE_MS + ROSTER_REREAD_ALLOWANCE_MS;
+}
 function deferred() {
   let resolve, reject;
   const promise = new Promise((yes, no) => {
@@ -254,7 +274,9 @@ export async function startAssignmentBrowserProof({
     const scopeChanged = deferred(),
       rosterChanged = deferred();
     let scopeSeen = false,
-      armed = false;
+      armed = false,
+      lastRosterReadAt = 0,
+      scopeEventAt = 0;
     const requestsAfterScope = new WeakSet();
     const channelObservation = observeAssignmentPrivateChannel(page, account.id, (message) => {
       const payload = message.payload?.payload;
@@ -266,17 +288,19 @@ export async function startAssignmentBrowserProof({
         payload?.club_id === clubId &&
         payload?.reason === 'member_scope_changed'
       ) {
+        if (!scopeSeen) scopeEventAt = Date.now();
         scopeSeen = true;
         scopeChanged.resolve();
       }
     });
     page.on('request', (request) => {
       if (
-        scopeSeen &&
-        request.method() === 'POST' &&
-        new URL(request.url()).pathname.endsWith('/rpc/ca_club_members_page')
+        request.method() !== 'POST' ||
+        !new URL(request.url()).pathname.endsWith('/rpc/ca_club_members_page')
       )
-        requestsAfterScope.add(request);
+        return;
+      if (scopeSeen) requestsAfterScope.add(request);
+      else lastRosterReadAt = Date.now();
     });
     page.on('response', (response) => {
       if (!requestsAfterScope.has(response.request())) return;
@@ -319,7 +343,8 @@ export async function startAssignmentBrowserProof({
         );
         await bounded(
           rosterChanged.promise,
-          'The open roster did not request a new authorized page after the scope event'
+          'The open roster did not request a new authorized page within its refresh floor after the scope event',
+          rosterRereadBudgetMs(lastRosterReadAt, scopeEventAt)
         );
         await page
           .getByRole('list', { name: 'Club Member Directory' })
