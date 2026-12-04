@@ -48,20 +48,47 @@ const realtime = vi.hoisted(() => ({
   subscribed: [] as Array<(status: string, error?: Error) => void>,
   channels: 0,
   factories: new Map<string, () => void>(),
+  /* The removals leg (2026-12-03) rides its own channel, so everything above
+     still counts the notes channel alone and the cases written before it
+     read exactly as they did. */
+  removals: {
+    handlers: [] as Array<(payload: any) => void>,
+    events: [] as string[],
+    tables: [] as string[],
+    filters: [] as string[],
+    released: [] as string[],
+    subscribed: [] as Array<(status: string, error?: Error) => void>,
+    channels: 0,
+  },
 }));
 vi.mock('../../src/core/MasterBus', () => ({
   masterBus: {
-    getOrCreateChannel: () => {
-      realtime.channels += 1;
+    getOrCreateChannel: (key: string) => {
+      const removals = key.startsWith('player-note-removals:');
+      if (removals) realtime.removals.channels += 1;
+      else realtime.channels += 1;
       return {
-        on: (_type: string, filter: { event?: string }, handler: (payload: any) => void) => {
+        __removals: removals,
+        on: (
+          _type: string,
+          filter: { event?: string; table?: string; filter?: string },
+          handler: (payload: any) => void
+        ) => {
+          if (removals) {
+            realtime.removals.events.push(String(filter?.event));
+            realtime.removals.tables.push(String(filter?.table));
+            realtime.removals.filters.push(String(filter?.filter));
+            realtime.removals.handlers.push(handler);
+            return;
+          }
           realtime.events.push(String(filter?.event));
           realtime.handlers.push(handler);
         },
       };
     },
     removeRegisteredChannel: (key: string) => {
-      realtime.released.push(key);
+      if (key.startsWith('player-note-removals:')) realtime.removals.released.push(key);
+      else realtime.released.push(key);
     },
     /* The channel health monitor's side of recovery: it evicts a dead channel
        and calls the factory its owner registered. The tests call it by hand. */
@@ -74,8 +101,12 @@ vi.mock('../../src/core/MasterBus', () => ({
   },
 }));
 vi.mock('../../src/lib/subscribeRealtime', () => ({
-  subscribeRealtime: (_channel: unknown, callback: (status: string, error?: Error) => void) => {
-    realtime.subscribed.push(callback);
+  subscribeRealtime: (
+    channel: { __removals?: boolean },
+    callback: (status: string, error?: Error) => void
+  ) => {
+    if (channel?.__removals) realtime.removals.subscribed.push(callback);
+    else realtime.subscribed.push(callback);
     return Promise.resolve();
   },
 }));
@@ -113,6 +144,13 @@ afterEach(() => {
   realtime.subscribed = [];
   realtime.channels = 0;
   realtime.factories.clear();
+  realtime.removals.handlers = [];
+  realtime.removals.events = [];
+  realtime.removals.tables = [];
+  realtime.removals.filters = [];
+  realtime.removals.released = [];
+  realtime.removals.subscribed = [];
+  realtime.removals.channels = 0;
 });
 
 describe('usePlayerNoteMarkers', () => {
@@ -607,5 +645,309 @@ describe('usePlayerNoteMarkers', () => {
       vi.advanceTimersByTime(NOTE_FEED_LINGER_MS);
     });
     expect(realtime.released).toEqual(['player-notes:hero']);
+  });
+  /* A NOTE DELETED ON ANOTHER DEVICE (2026-12-03). The database writes an
+     ids-only row to player_note_removals; the feed hears it on a second
+     channel of its own and takes the post-it off the seat. */
+  describe('a note deleted on another device', () => {
+    const T0 = Date.parse('2026-12-03T12:00:00Z');
+    const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString();
+
+    it('subscribes to its own removal rows on a second channel, inserts and updates only', async () => {
+      renderHook(() => usePlayerNoteMarkers('hero'));
+      await waitFor(() => expect(mocks.reads).toBe(1));
+      expect(realtime.channels).toBe(1);
+      expect(realtime.removals.channels).toBe(1);
+      expect(realtime.removals.events).toEqual(['INSERT', 'UPDATE']);
+      expect(new Set(realtime.removals.tables)).toEqual(new Set(['player_note_removals']));
+      expect(new Set(realtime.removals.filters)).toEqual(new Set(['user_id=eq.hero']));
+      // The notes channel still carries the notes bindings and nothing else.
+      expect(realtime.events).toEqual(['INSERT', 'UPDATE']);
+    });
+
+    it('a removal takes the post-it off and forgets the cached text, without a read', async () => {
+      mocks.rows = [{ target_user_id: 'villain-1', color_label: 'red' }];
+      const invalidate = vi.spyOn(playerNotesService, 'invalidate');
+      const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+      await waitFor(() => expect(hook.result.current.get('villain-1')).toBe('red'));
+
+      act(() => {
+        realtime.removals.handlers[0]({
+          eventType: 'INSERT',
+          new: { user_id: 'hero', target_user_id: 'villain-1', removed_at: at(10) },
+        });
+      });
+      expect(hook.result.current.has('villain-1')).toBe(false);
+      expect(invalidate).toHaveBeenCalledWith('hero', 'villain-1');
+      expect(mocks.reads).toBe(1);
+    });
+
+    it('a second removal of the same opponent arrives as an update and is heard too', async () => {
+      mocks.rows = [{ target_user_id: 'villain-1', color_label: 'red' }];
+      const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+      await waitFor(() => expect(hook.result.current.has('villain-1')).toBe(true));
+      act(() => {
+        realtime.removals.handlers[1]({
+          eventType: 'UPDATE',
+          new: { user_id: 'hero', target_user_id: 'villain-1', removed_at: at(10) },
+        });
+      });
+      expect(hook.result.current.has('villain-1')).toBe(false);
+    });
+
+    it('a note written again after the removal puts the post-it back', async () => {
+      mocks.rows = [{ target_user_id: 'villain-1', color_label: 'red' }];
+      const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+      await waitFor(() => expect(hook.result.current.has('villain-1')).toBe(true));
+      act(() => {
+        realtime.removals.handlers[0]({
+          new: { user_id: 'hero', target_user_id: 'villain-1', removed_at: at(10) },
+        });
+      });
+      expect(hook.result.current.has('villain-1')).toBe(false);
+      act(() => {
+        realtime.handlers[0]({
+          new: {
+            user_id: 'hero',
+            target_user_id: 'villain-1',
+            color_label: 'green',
+            created_at: at(20),
+          },
+        });
+      });
+      expect(hook.result.current.get('villain-1')).toBe('green');
+    });
+
+    it('a removal that arrives after the note that replaced it does not take the new note off', async () => {
+      const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+      await waitFor(() => expect(mocks.reads).toBe(1));
+      // The re-created note (created at +20 s) is heard first ...
+      act(() => {
+        realtime.handlers[0]({
+          new: {
+            user_id: 'hero',
+            target_user_id: 'villain-1',
+            color_label: 'green',
+            created_at: at(20),
+          },
+        });
+      });
+      // ... and then the removal of the note it replaced (removed at +10 s).
+      act(() => {
+        realtime.removals.handlers[0]({
+          new: { user_id: 'hero', target_user_id: 'villain-1', removed_at: at(10) },
+        });
+      });
+      expect(hook.result.current.get('villain-1')).toBe('green');
+      // A removal that is newer than that note does take it off.
+      act(() => {
+        realtime.removals.handlers[1]({
+          new: { user_id: 'hero', target_user_id: 'villain-1', removed_at: at(30) },
+        });
+      });
+      expect(hook.result.current.has('villain-1')).toBe(false);
+    });
+
+    it('a late echo of the removed row (a stamp from before the removal) does not bring it back', async () => {
+      mocks.rows = [{ target_user_id: 'villain-1', color_label: 'red' }];
+      const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+      await waitFor(() => expect(hook.result.current.has('villain-1')).toBe(true));
+      act(() => {
+        realtime.removals.handlers[0]({
+          new: { user_id: 'hero', target_user_id: 'villain-1', removed_at: at(10) },
+        });
+        realtime.handlers[1]({
+          new: {
+            user_id: 'hero',
+            target_user_id: 'villain-1',
+            color_label: 'red',
+            created_at: at(-3600),
+          },
+        });
+      });
+      expect(hook.result.current.has('villain-1')).toBe(false);
+    });
+
+    it('a removal for an opponent with no post-it changes nothing and reads nothing', async () => {
+      mocks.rows = [{ target_user_id: 'villain-1', color_label: 'red' }];
+      const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+      await waitFor(() => expect(hook.result.current.has('villain-1')).toBe(true));
+      const before = hook.result.current;
+      act(() => {
+        realtime.removals.handlers[0]({
+          new: { user_id: 'hero', target_user_id: 'stranger', removed_at: at(10) },
+        });
+        realtime.removals.handlers[0]({ new: { user_id: 'hero' } });
+        realtime.removals.handlers[0]({});
+      });
+      expect(hook.result.current).toBe(before);
+      expect(mocks.reads).toBe(1);
+    });
+
+    it("the echo of this device's own delete does not undo a note saved again straight after", async () => {
+      mocks.rows = [{ target_user_id: 'villain-1', color_label: 'red' }];
+      const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+      await waitFor(() => expect(hook.result.current.has('villain-1')).toBe(true));
+      act(() => {
+        playerNotesService.notifyChanged({
+          userId: 'hero',
+          targetUserId: 'villain-1',
+          hasNote: false,
+        });
+        playerNotesService.notifyChanged({
+          userId: 'hero',
+          targetUserId: 'villain-1',
+          hasNote: true,
+          colorLabel: 'blue',
+        });
+      });
+      // The removal row written by the delete above comes back to this device.
+      act(() => {
+        realtime.removals.handlers[0]({
+          new: { user_id: 'hero', target_user_id: 'villain-1', removed_at: at(1) },
+        });
+      });
+      expect(hook.result.current.get('villain-1')).toBe('blue');
+      // Only that one echo is dropped: the next removal is another device's.
+      act(() => {
+        realtime.removals.handlers[0]({
+          new: { user_id: 'hero', target_user_id: 'villain-1', removed_at: at(60) },
+        });
+      });
+      expect(hook.result.current.has('villain-1')).toBe(false);
+    });
+
+    /* THE TABLE IS NOT THERE YET. The client ships with the migration but may
+       be served before it is installed, and a publication can lose a table.
+       Whatever the removals channel does, the notes channel is untouched:
+       no rejoin, no extra read, one quiet report, and notes still arrive. */
+    it('a removals channel that is refused leaves the notes channel alone', async () => {
+      const { reportError } = await import('../../src/utils/errorReporter');
+      const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+      await waitFor(() => expect(mocks.reads).toBe(1));
+      await act(async () => {
+        realtime.subscribed[0]('SUBSCRIBED');
+      });
+      const refusal = new Error(
+        'Unable to subscribe to changes with given parameters. Please check Realtime is enabled for the given connect parameters: [schema: public, table: player_note_removals]'
+      );
+      await act(async () => {
+        realtime.removals.subscribed[0]('CHANNEL_ERROR', refusal);
+        realtime.removals.subscribed[0]('CLOSED');
+        realtime.removals.subscribed[0]('TIMED_OUT');
+      });
+      await settle();
+      // No new notes channel, no new removals channel, no read.
+      expect(realtime.channels).toBe(1);
+      expect(realtime.subscribed).toHaveLength(1);
+      expect(realtime.removals.channels).toBe(1);
+      expect(mocks.reads).toBe(1);
+      // Let go at once (a dead channel in the registry is announced as a lost
+      // connection), and reported once however many statuses followed.
+      expect(realtime.removals.released).toEqual(['player-note-removals:hero']);
+      expect(realtime.released).toEqual([]);
+      const reports = vi
+        .mocked(reportError)
+        .mock.calls.filter(([, source]) =>
+          String(source).startsWith('usePlayerNoteMarkers.removals')
+        );
+      expect(reports).toHaveLength(1);
+      expect(reports[0][0]).toBe(refusal);
+
+      // Notes written on another device still arrive.
+      act(() => {
+        realtime.handlers[0]({
+          new: { user_id: 'hero', target_user_id: 'villain-9', color_label: 'blue' },
+        });
+      });
+      expect(hook.result.current.get('villain-9')).toBe('blue');
+    });
+
+    it('a socket loss seen on the removals channel is left to the notes channel to report and recover', async () => {
+      const { reportError } = await import('../../src/utils/errorReporter');
+      renderHook(() => usePlayerNoteMarkers('hero'));
+      await waitFor(() => expect(mocks.reads).toBe(1));
+      await act(async () => {
+        realtime.subscribed[0]('SUBSCRIBED');
+      });
+      vi.mocked(reportError).mockClear();
+      await act(async () => {
+        // A bare CHANNEL_ERROR is the shared socket dropping.
+        realtime.removals.subscribed[0]('CHANNEL_ERROR');
+      });
+      await settle();
+      expect(realtime.channels).toBe(1);
+      expect(reportError).not.toHaveBeenCalled();
+      expect(mocks.reads).toBe(1);
+
+      // The notes channel's own recovery opens BOTH channels again.
+      await act(async () => {
+        realtime.subscribed[0]('CHANNEL_ERROR');
+        realtime.factories.get('player-notes:hero')?.();
+      });
+      await settle();
+      expect(realtime.channels).toBe(2);
+      expect(realtime.removals.channels).toBe(2);
+    });
+
+    it('closing the feed lets both channels go', async () => {
+      vi.useFakeTimers();
+      const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+      await settle();
+      hook.unmount();
+      act(() => {
+        vi.advanceTimersByTime(NOTE_FEED_LINGER_MS);
+      });
+      expect(realtime.released).toEqual(['player-notes:hero']);
+      expect(realtime.removals.released).toEqual(['player-note-removals:hero']);
+    });
+  });
+
+  /* ONE READ, NOT TWO, WHEN THE CHANNEL JOINS FIRST (2026-12-03). Production
+     edge logs: about half of all reads of the set came in pairs inside two
+     seconds, because SUBSCRIBED found the first read still in flight and
+     queued it again. */
+  describe('the first join and the first read', () => {
+    it('a join that lands while the first read is in flight does not read again', async () => {
+      mocks.rows = [{ target_user_id: 'villain-1', color_label: 'red' }];
+      const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+      // Sent, not yet answered.
+      expect(mocks.reads).toBe(1);
+      act(() => {
+        realtime.subscribed[0]('SUBSCRIBED');
+      });
+      await settle();
+      expect(hook.result.current.get('villain-1')).toBe('red');
+      expect(mocks.reads).toBe(1);
+    });
+
+    it('if that first read then fails, it is repeated once, not looped', async () => {
+      mocks.error = { message: 'offline' };
+      const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+      expect(mocks.reads).toBe(1);
+      act(() => {
+        realtime.subscribed[0]('SUBSCRIBED');
+      });
+      await settle();
+      // The one repeat has been sent and has failed too: nothing loops.
+      expect(mocks.reads).toBe(2);
+      await settle();
+      expect(mocks.reads).toBe(2);
+      expect(hook.result.current.size).toBe(0);
+    });
+
+    it('a join after a first read that already failed still reads', async () => {
+      mocks.error = { message: 'offline' };
+      const hook = renderHook(() => usePlayerNoteMarkers('hero'));
+      await settle();
+      expect(mocks.reads).toBe(1);
+      mocks.error = null;
+      mocks.rows = [{ target_user_id: 'villain-1' }];
+      await act(async () => {
+        realtime.subscribed[0]('SUBSCRIBED');
+      });
+      await waitFor(() => expect(hook.result.current.has('villain-1')).toBe(true));
+      expect(mocks.reads).toBe(2);
+    });
   });
 });

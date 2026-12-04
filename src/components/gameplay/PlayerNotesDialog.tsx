@@ -8,12 +8,15 @@ export function PlayerNotesDialog({
   targetUserId,
   targetName,
   targetAvatar,
+  initialDraft,
   onClose,
   aboveDialogs = false,
 }: {
   targetUserId?: string;
   targetName?: string;
   targetAvatar?: string;
+  /** Text a new note starts with, or that is added to an existing one. */
+  initialDraft?: string;
   onClose: () => void;
   /**
    * Opened from a post-it beside a name, which can sit inside another dialog
@@ -70,6 +73,7 @@ export function PlayerNotesDialog({
           targetUserId={targetUserId}
           targetName={targetName}
           targetAvatar={targetAvatar}
+          initialDraft={initialDraft}
           onClose={onClose}
         />
       </div>

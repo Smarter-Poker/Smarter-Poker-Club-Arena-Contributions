@@ -53,6 +53,12 @@ interface PlayerNotesPanelProps {
   targetUserId?: string;
   targetName?: string;
   targetAvatar?: string;
+  /**
+   * Text a NEW note starts with, or that is added on a new line to an
+   * existing note (a note taken from a hand carries the hand). Draft only:
+   * nothing is written until Save.
+   */
+  initialDraft?: string;
   onClose?: () => void;
   compact?: boolean;
 }
@@ -64,9 +70,12 @@ export default function PlayerNotesPanel({
   targetUserId,
   targetName,
   targetAvatar,
+  initialDraft,
   onClose,
   compact = false,
 }: PlayerNotesPanelProps) {
+  /* Read once per open: a parent re-render must never re-seed the draft. */
+  const initialDraftRef = useRef((initialDraft ?? '').trim());
   const { user } = useAuthUser();
   const [notes, setNotes] = useState<PlayerNote[]>([]);
   const [currentNote, setCurrentNote] = useState('');
@@ -173,8 +182,13 @@ export default function PlayerNotesPanel({
         return;
       }
       existingNoteRef.current = !!data;
+      const seed = initialDraftRef.current;
+      if (!data && seed) setCurrentNote(seed);
       if (data) {
-        setCurrentNote(data.notes || '');
+        const stored = data.notes || '';
+        setCurrentNote(
+          seed && !stored.includes(seed) ? (stored ? `${stored}\n${seed}` : seed) : stored
+        );
         setSelectedTags(data.tags || []);
         setSelectedColor(data.color_label || 'none');
         setNoteDates(

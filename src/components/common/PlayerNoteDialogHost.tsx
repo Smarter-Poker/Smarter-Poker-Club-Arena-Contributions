@@ -47,6 +47,7 @@ export function PlayerNoteDialogHost() {
           targetUserId={note.targetUserId}
           targetName={note.targetName ?? undefined}
           targetAvatar={note.targetAvatar ?? undefined}
+          initialDraft={note.prefill ?? undefined}
           onClose={close}
           aboveDialogs
         />

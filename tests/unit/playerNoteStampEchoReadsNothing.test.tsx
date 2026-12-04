@@ -125,6 +125,11 @@ describe('the realtime echo of a last-seen stamp', () => {
     expect(mocks.reads).toBe(1);
     const before = hook.result.current;
     const rendersBefore = renders.length;
+    // The feed holds two channels since 2026-12-03 (the player's notes, and
+    // the ids-only removals of notes deleted on another device). What this
+    // pins is unchanged: a stamp's echo opens no channel.
+    const channelsBefore = realtime.channels;
+    expect(channelsBefore).toBe(2);
 
     // The UPDATE events a stamp of each opponent produces: the full new row,
     // colour as it was, last_seen_at moved.
@@ -153,6 +158,6 @@ describe('the realtime echo of a last-seen stamp', () => {
     expect(hook.result.current).toBe(before);
     expect(renders.length).toBe(rendersBefore);
     expect(mocks.reads).toBe(1);
-    expect(realtime.channels).toBe(1);
+    expect(realtime.channels).toBe(channelsBefore);
   });
 });

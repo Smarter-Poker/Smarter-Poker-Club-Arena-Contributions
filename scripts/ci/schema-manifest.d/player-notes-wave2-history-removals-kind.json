@@ -1,0 +1,19 @@
+{
+  "_owner": "agent/notesdb/notes-wave2: migration 20261203213645 (player_note_revisions, player_note_removals, player_notes.kind and their two trigger functions). Committed with the migration; true once the merge dispatcher has installed it.",
+  "tables": ["player_note_revisions", "player_note_removals"],
+  "functions": ["fn_player_notes_history_and_removals", "fn_player_notes_kind_is_derived"],
+  "columns": {
+    "player_notes": ["kind"],
+    "player_note_revisions": [
+      "id",
+      "note_id",
+      "user_id",
+      "target_user_id",
+      "notes",
+      "tags",
+      "color_label",
+      "saved_at"
+    ],
+    "player_note_removals": ["user_id", "target_user_id", "removed_at"]
+  }
+}

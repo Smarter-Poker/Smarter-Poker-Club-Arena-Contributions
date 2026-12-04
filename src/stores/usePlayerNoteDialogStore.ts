@@ -17,6 +17,13 @@ export interface PlayerNoteTarget {
   targetUserId: string;
   targetName?: string | null;
   targetAvatar?: string | null;
+  /**
+   * Text to start a NEW note with (2026-12-03), for a note taken from a hand:
+   * the editor seeds its draft with this when no note exists on the player
+   * yet, and appends it on a new line to an existing note's text. Never
+   * written until the player presses Save.
+   */
+  prefill?: string | null;
 }
 
 interface PlayerNoteDialogState {
