@@ -1,0 +1,5 @@
+{
+  "_owner": "Owner review of a refused signup (Dan 2026-12-03 16:23).",
+  "functions": ["fn_bankroll_challenge_review", "fn_ca_signup_bonus_same_network"],
+  "tables": ["ca_signup_bonus_reviews"]
+}

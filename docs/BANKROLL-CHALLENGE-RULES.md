@@ -99,3 +99,32 @@ is not paid; every challenge entry (club, wallet, table stack, progress toward
 program, union promo wallet now). Only the KINGS CLUB owner, its co-owners and
 admins, and the Midway Union owner may read it. It is read only: it pays
 nothing, ends nothing and runs on no schedule.
+
+## Owner Review
+
+Dan, 2026-12-03 16:23 America/Chicago. The signup bonus is for new players
+only, so a new account on a phone number or device that already has an older
+account is held as an existing player. Two real people can share one phone or
+tablet, so a held signup can be ruled on.
+
+- **Who rules.** Only the KINGS CLUB owner and the Midway Union owner. An
+  approval leads to a chip payment, so co-owners and admins see the reason on
+  the Monitoring board and nothing more. The database decides this in
+  `fn_bankroll_challenge_review`; the page only asks.
+- **Approve.** The existing-player check is skipped for that one player and the
+  signup door is asked at once. Every other rule still applies (verified phone,
+  real account, one award for life, one claim per phone and device, a Midway
+  Union club), and the board prints the door's own answer: paid, or what the 25
+  chips are still waiting for.
+- **Deny.** The player is refused by name (`review_denied`) at both signup
+  doors. A ruling can be reversed until the chips are paid.
+- **What cannot be approved.** An account older than the law it claims under
+  cannot be approved by anyone: the review refuses it (`outside_the_law`) and
+  both doors apply the account-age test before a ruling is read.
+- **Same network.** An account seen on a network address an older account used
+  in the 30 days before it was created is flagged on the board. It is a flag
+  only and holds nothing: on 2026-12-03 it named 7 of the 47 real signups since
+  November 20, and mobile carriers put many unrelated players on one address.
+
+Rulings are kept in `public.ca_signup_bonus_reviews` (who, when, and why the
+signup was held). Migration `20261203223337_owner_reviews_a_refused_signup.sql`.
