@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
   checkVIPStatus: vi.fn(),
   purchaseFeature: vi.fn(),
   showDiamondTopUp: vi.fn(),
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() },
   save: vi.fn().mockResolvedValue({ error: null }),
   remove: vi.fn().mockResolvedValue({ error: null }),
 }));
@@ -44,17 +44,17 @@ vi.mock('../../src/services/VIPService', () => ({
   },
 }));
 
-vi.mock('../../src/services/PlayerNotesService', () => ({
-  NOTE_COLORS: [{ name: 'None', value: 'none', hex: 'transparent' }],
-  PLAYER_TAGS: ['Aggressive'],
-  LABEL_TO_HEX: { none: '#6b7280' },
-  playerNotesService: {
-    clearCache: vi.fn(),
-    notifyChanged: vi.fn(),
-    deleteNote: (...args: unknown[]) => mocks.remove(...args),
-    subscribe: () => () => {},
-  },
-}));
+/* The real notes service (the one writer, 2026-12-03) over this file's
+   database double, with the two removals observed: a blank save is the
+   service's clear. */
+vi.mock('../../src/services/PlayerNotesService', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/PlayerNotesService')>();
+  actual.playerNotesService.clearNote = ((...args: unknown[]) =>
+    mocks.remove(...args)) as typeof actual.playerNotesService.clearNote;
+  actual.playerNotesService.deleteNote = ((...args: unknown[]) =>
+    mocks.remove(...args)) as typeof actual.playerNotesService.deleteNote;
+  return actual;
+});
 
 vi.mock('../../src/hooks/useStaggerAnimation', () => ({
   useStaggerAnimation: () => ({ style: () => ({}) }),
@@ -198,7 +198,9 @@ it('saves edited and cleared notes, blocks repeat saves and retains a failed dra
   const save = screen.getByRole('button', { name: 'Save Note' });
   fireEvent.click(save);
   fireEvent.click(save);
-  expect(mocks.save).toHaveBeenCalledTimes(1);
+  // The writer reads what is stored before it writes (so an unchanged note
+  // writes nothing), then sends one upsert however many times Save was hit.
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
   expect(mocks.save.mock.calls[0][0]).toMatchObject({
     user_id: 'account-a',
     target_user_id: 'opponent',

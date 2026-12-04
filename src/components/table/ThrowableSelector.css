@@ -1220,6 +1220,8 @@
    note's own colour, the chosen one ringed in the master's lit blue. No
    hover rule (tests/no-hover-effects.law.test.ts). */
 .throwable-selector__note-text {
+  /* A note's lines stay lines: a one-tap read is its own dated line. */
+  white-space: pre-line;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -1328,6 +1330,61 @@
   outline-offset: -2px;
 }
 .throwable-selector.sc .throwable-selector__quick-tag-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ═══ ONE-TAP READS (2026-12-03) ═══
+   The row under the colour tag, in the same dress: the row's engraved rule
+   and title are the colour tag's own (.throwable-selector__quick-tag), and
+   each read is the menu's lit word in a 44px cell, two to a line so the
+   longest read stays whole on a 375px phone. Under the #SmarterDesign skin
+   the cells are the skin's chrome keys, exactly like the six colour cells
+   above them, and a read already added today is the lit cobalt key. No
+   hover rule (tests/no-hover-effects.law.test.ts). */
+.throwable-selector__quick-read .throwable-selector__quick-tag-head {
+  min-height: 32px;
+}
+.throwable-selector__quick-read-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+}
+.throwable-selector.sc .throwable-selector__quick-read-btn {
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 4px 6px !important;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.throwable-selector.sc .throwable-selector__quick-read-btn--on {
+  color: #f1f5fc !important;
+}
+/* Lit in every document: the skin's cobalt stops come from a token sheet no
+   module imports, so the fill is stated here with the token values as its
+   fallbacks (see "A SELECTED KEY IS LIT" in PlayerNotesPanel.module.css). */
+.throwable-selector.sc.sc--sd.sc--sd > .sc__body .throwable-selector__quick-read-btn--on {
+  background: linear-gradient(
+    var(--sd-cobalt-top, #087cfa),
+    var(--sd-cobalt-mid, #0044ac) 55%,
+    var(--sd-cobalt-deep, #002b68)
+  ) !important;
+  color: #fff !important;
+}
+.throwable-selector.sc .throwable-selector__quick-read-btn:active {
+  filter: brightness(1.25);
+}
+.throwable-selector.sc .throwable-selector__quick-read-btn:focus-visible {
+  outline: 2px solid #8fd4ff;
+  outline-offset: -2px;
+}
+.throwable-selector.sc .throwable-selector__quick-read-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }

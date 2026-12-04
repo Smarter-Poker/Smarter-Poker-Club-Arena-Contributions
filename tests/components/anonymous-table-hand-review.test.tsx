@@ -115,6 +115,10 @@ const expectNobodyNamed = () => {
     }
   }
   expect(document.querySelector(MARK)).toBeNull();
+  /* Note This Player (2026-12-03): a note door beside a seat would be a way
+     to find out who the seat is. */
+  expect(document.querySelector('[data-testid="hand-note-players"]')).toBeNull();
+  expect(document.body.textContent).not.toMatch(/Note This Player|Add To Note|Take A Note/);
 };
 
 beforeEach(() => {

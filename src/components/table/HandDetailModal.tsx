@@ -108,6 +108,7 @@ import { SpadeConsole } from '../console/SpadeConsole';
 import { useHandReviewDetails } from '../../hooks/useHandReviewDetails';
 import { useVipIntroEligibility } from '../../hooks/useVipIntroEligibility';
 import { NotedPlayerMark } from '../common/PlayerNoteMarker';
+import { HandNotePlayers } from '../handdetail/HandNotePlayers';
 
 export interface HandDetailModalProps {
   isOpen: boolean;
@@ -1268,6 +1269,14 @@ export function HandDetailModal({
                     ))}
                   </section>
                 )}
+
+                {/* Note This Player (2026-12-03). The Detail tab's rundown
+                    carries the same section, so each tab has it once. */}
+                <HandNotePlayers
+                  model={model}
+                  variant="summary"
+                  anonymousTable={anonymousTable || model.anonymousTable === true}
+                />
               </>
             )}
           </div>

@@ -96,6 +96,115 @@
   letter-spacing: 0.08em;
 }
 
+/* ── Under the note field: the count and the microphone (2026-12-03) ─────
+   The count is quiet copy that appears as the draft nears the cap, lit when
+   the note is full, red when a draft handed in from elsewhere is over it.
+   The microphone is a word like the tags: lit while it listens. */
+.draftTools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2cqw;
+  min-width: 0;
+}
+
+.count {
+  min-width: 0;
+  color: #9fbacc;
+  font:
+    600 3cqw/1.4 Inter,
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.countFull {
+  color: #74dfff;
+}
+
+.countOver {
+  color: #ff5b6e;
+}
+
+.micBtn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 1.4cqw;
+}
+
+.micGlyph {
+  flex: 0 0 auto;
+}
+
+/* The microphone is live while it listens: the glyph breathes. The lit key
+   itself says "on" without it, so reduced motion loses nothing. */
+.micBtn[aria-pressed='true'] .micGlyph {
+  animation: pncListening 1.2s ease-in-out infinite;
+}
+
+@keyframes pncListening {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ── Note history: earlier versions under their own engraved rules ──────── */
+
+.historyHead,
+.moreRow,
+.transferRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.2cqw 2cqw;
+  min-width: 0;
+}
+
+.transferRow {
+  justify-content: flex-start;
+}
+
+.moreRow {
+  padding-top: 2.4cqw;
+  border-top: var(--pnc-rule);
+  box-shadow: var(--pnc-rule-lit);
+}
+
+.historyList {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.historyRow {
+  display: grid;
+  gap: 1.2cqw;
+  padding: 2cqw 0;
+  border-top: var(--pnc-rule);
+  box-shadow: var(--pnc-rule-lit);
+}
+
+.historyMeta {
+  display: flex;
+  align-items: center;
+  gap: 2cqw;
+  min-width: 0;
+}
+
+.restoreBtn {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
 /* ── Sections: rows on the glass ────────────────────────────────────────── */
 
 .section {
@@ -429,4 +538,57 @@
 
 :global(.sc.sc--sd.sc--sd) > :global(.sc__body) .actions .word.word:not([aria-pressed]) {
   min-width: 132px;
+}
+
+/* The microphone and the keys added on 2026-12-03 under the skin. A pressed
+   toggle is the skin's own lit cobalt key (SpadeConsole.css); these only lay
+   them out. */
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .micBtn.micBtn {
+  display: inline-flex;
+  gap: 6px;
+  padding-inline: 12px;
+  white-space: nowrap;
+}
+
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .tags {
+  gap: 4px;
+}
+
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .transferRow,
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .moreRow,
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .historyHead {
+  gap: 4px 8px;
+}
+
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .transferRow .word.word:not([aria-pressed]) {
+  flex: 1 1 0;
+  min-width: 120px;
+}
+
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .count {
+  font-size: 13px;
+}
+
+/* A SELECTED KEY IS LIT, WHATEVER SHEETS ARE LOADED (2026-12-03).
+   Report: a selected tag differed from an unselected one only by a thin blue
+   rim. The skin lights a pressed key with a cobalt gradient whose three stops
+   are custom properties (--sd-cobalt-top / -mid / -deep) that it does not
+   declare itself: they live in styles/design-tokens.css, which no module
+   imports (it reaches the app through a preload link in index.html). In any
+   document without that sheet the whole background declaration is invalid,
+   the fill falls away, and only the lit rim (which the skin does declare)
+   is left. The app's own bundle carries the tokens, so players saw the fill;
+   a render harness, a standalone entry or a test page did not.
+
+   The notes dialog states the lit fill itself, with the same tokens and the
+   token values as their fallbacks, so its pressed keys (a tag, a sort, the
+   microphone while it listens) are lit in every document. */
+:global(.sc.sc--sd.sc--sd) > :global(.sc__body) .word.word.selected[aria-pressed='true'] {
+  border-image-source: var(--sd-active) !important;
+  background: linear-gradient(
+    var(--sd-cobalt-top, #087cfa),
+    var(--sd-cobalt-mid, #0044ac) 55%,
+    var(--sd-cobalt-deep, #002b68)
+  ) !important;
+  color: #fff !important;
 }

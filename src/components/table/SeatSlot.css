@@ -627,8 +627,8 @@
    portrait behind it, brass on a gold frame included. Lower-left shoulder
    of the avatar, mirroring the status dot on the lower-right; the bounty
    pill owns the seat's top-left and the position badge the avatar's
-   top-right, so nothing shares its corner. Never interactive: the avatar
-   tap is the way into the note. */
+   top-right, so nothing shares its corner. The marker itself never takes a
+   tap; the button laid over it does (`.seat__note-open`, below). */
 .seat__note-marker {
   position: absolute;
   /* THE NAME PLATE NEVER COVERS THE POST-IT (2026-12-02). The plate
@@ -640,7 +640,8 @@
      floor is the plate's top edge at every seat, breakpoint and table size.
      tests/e2e/css/the-post-it-is-never-under-the-plate.spec.ts measures it. */
   bottom: calc(var(--sp-wrap-overlap, 6px) + 1px);
-  left: -2px;
+  left: var(--sp-note-left, -2px);
+  right: var(--sp-note-right, auto);
   /* SEEN AT A GLANCE (2026-12-02): 18px, and on a phone up to 20px (below).
      Square by ratio, so the one width decides the size. */
   width: 18px;
@@ -657,6 +658,121 @@
   width: 100%;
   height: 100%;
 }
+/* THE POST-IT STANDS ON THE SHOULDER THE CARDS ARE NOT ON (2026-12-03).
+   The closed hand fans over one shoulder of the portrait (`.seat--cards-left`
+   / `.seat--cards-right`, further down) and paints above the avatar wrap, so
+   on every chair whose fan is on the left the post-it was painted under the
+   card backs for as long as that opponent was in the hand: half the table,
+   at exactly the moment the note matters. Nothing measured it, because the
+   browser spec seated hand-written markup with no cards (it reads the real
+   seat's markup now). The marker takes the right shoulder on those chairs,
+   and the status dot, which lives there, takes the left one on a chair that
+   carries a marker, so the two still never share a corner. One pair of
+   tokens on the seat says which shoulder; the marker, its button and the dot
+   all read it. */
+.seat--cards-left {
+  --sp-note-left: auto;
+  --sp-note-right: -2px;
+  --sp-note-dot-left: 2px;
+  --sp-note-dot-right: auto;
+}
+.seat__note-marker ~ .seat__status-dot {
+  left: var(--sp-note-dot-left, auto);
+  right: var(--sp-note-dot-right, 2px);
+}
+/* Between 481 and 640px in portrait the six-max and full-ring fans swap
+   shoulders (the block near the end of this file), so the marker does too. */
+@media (min-width: 481px) and (max-width: 640px) and (orientation: portrait) {
+  .table-page:where([data-seats='6'], [data-seats='9']) .seat--cards-left {
+    --sp-note-left: -2px;
+    --sp-note-right: auto;
+    --sp-note-dot-left: auto;
+    --sp-note-dot-right: 2px;
+  }
+  .table-page:where([data-seats='6'], [data-seats='9']) .seat--cards-right {
+    --sp-note-left: auto;
+    --sp-note-right: -2px;
+    --sp-note-dot-left: 2px;
+    --sp-note-dot-right: auto;
+  }
+}
+
+/* TAP THE POST-IT (2026-12-03). The seat's post-it carries a real button
+   when the table gives it somewhere to go (SeatSlot `onNoteOpen`). It is laid
+   over the glyph, absolutely positioned and 44 by 44 pixels, so a thumb finds
+   it while the glyph, its corner and every box on the seat keep exactly their
+   size (tests/e2e/css/the-post-it-is-never-under-the-plate measures both).
+
+   The square is not centred on the glyph. Centred, it reached 32px into the
+   portrait, and on a full-ring phone chair (34px wide) that left the avatar,
+   the door to the opponent menu, almost nothing to tap (measured on an
+   iPhone SE, 2026-12-03). Its inner edge stops 2px past the glyph and the
+   rest of its width lies outward, over felt, so the portrait gives up only
+   the column the glyph already stands in. The button paints nothing: the
+   glyph is the picture. Every longhand the table's button chassis could set
+   is restated, so no bevel, border or press shift ever draws over the
+   post-it. The name plate (z 3) paints over the wrap's lower strip and so
+   takes the taps that land on it: the button never reaches through it. */
+.seat__note-marker--opens {
+  cursor: pointer;
+}
+.seat__note-open {
+  position: absolute;
+  /* Mirrored from the marker's own side: a marker on the left shoulder has
+     `--sp-note-right: auto`, so the button is pinned by its right edge. */
+  left: var(--sp-note-right, auto);
+  right: var(--sp-note-left, -2px);
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  min-width: 0;
+  min-height: 0;
+  margin: -22px 0 0;
+  padding: 0;
+  border: 0 !important;
+  border-radius: 8px;
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  transform: none !important;
+  color: inherit;
+  font: inherit;
+  line-height: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  cursor: pointer;
+  /* The marker itself never takes a tap; only this button does. */
+  pointer-events: auto;
+}
+/* The ring is drawn round the glyph, not round the 44px square (which is
+   mostly felt): an inset box the size of the marker, on the marker's side. */
+.seat__note-open::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: var(--sp-note-right, auto);
+  right: var(--sp-note-left, -2px);
+  box-sizing: border-box;
+  width: calc(100% - 20px);
+  aspect-ratio: 1 / 1;
+  transform: translateY(-50%);
+  border-radius: 5px;
+  pointer-events: none;
+}
+.seat__note-open:focus-visible {
+  outline: none;
+}
+.seat__note-open:focus-visible::after,
+.seat__note-open[aria-expanded='true']::after {
+  outline: 2px solid #58a6ff;
+  outline-offset: 1px;
+}
+.seat__note-open:active::after {
+  background: rgb(88 166 255 / 28%);
+}
+
 /* On a phone the marker is as large as its own chair allows: 20px wherever
    the avatar wrap is 48px or wider, never under the 16px it used to be. The
    wrap, not the viewport, is the limit: on the narrowest full-ring chair
@@ -1766,8 +1882,12 @@
      backs lie on the character's shoulder. Below the status dot / position
      badge pair and every action pill, which must stay readable over it. */
   z-index: 4;
-  /* ONE shadow on the group — per-card shadows stack into mud at 6 cards. */
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+  /* ONE shadow on the group — per-card shadows stack into mud at 6 cards.
+     `--sp-note-scene` is empty except on a seat that carries the post-it and
+     is dimmed by the acting-seat spotlight: there the seat's own filter is
+     moved onto its leaves (end of this file), and this leaf, which already
+     has a filter, takes it after its own. */
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45)) var(--sp-note-scene,);
   pointer-events: none;
 }
 
@@ -1975,10 +2095,12 @@
 /* The acting player's highlight includes the fan — the hand must sit INSIDE
    the glow, not next to it looking detached. Winner glow, same idea in gold. */
 .seat--active .seat__cards--opponent {
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45)) drop-shadow(0 0 5px rgba(0, 229, 255, 0.4));
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45)) drop-shadow(0 0 5px rgba(0, 229, 255, 0.4))
+    var(--sp-note-scene,);
 }
 .seat--winner .seat__cards--opponent {
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45)) drop-shadow(0 0 7px rgba(255, 215, 0, 0.45));
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45)) drop-shadow(0 0 7px rgba(255, 215, 0, 0.45))
+    var(--sp-note-scene,);
 }
 
 /* When opponent cards are revealed at showdown, they pop out larger.
@@ -5539,7 +5661,7 @@
     .seat-wrapper--dim
     .seat:not(.seat--empty):not(.seat--folded)
     > .seat__avatar-wrap:has(.seat__avatar--bust)
-    > :not(.seat__avatar) {
+    > :not(.seat__avatar):not(.seat__note-marker) {
     opacity: 0.78;
     filter: brightness(0.85) saturate(0.9) var(--sp-portrait-scene-filter, brightness(1));
   }
@@ -5691,5 +5813,120 @@
     > .seat__avatar-wrap
     > :not(.seat__note-marker) {
     opacity: 0.55;
+  }
+}
+
+/* FULL STRENGTH WHILE ANOTHER SEAT ACTS (2026-12-03). The block above covers
+   a seat that is out of the hand. The seats still IN the hand are dimmed too,
+   every time the action is on somebody else (`.seat-wrapper--dim`,
+   TablePage.css: the seat's opacity 0.78 and a brightness and saturation
+   filter), and the post-it dimmed with them: on the opponents the hero is
+   actually playing against, for most of every hand. Same remedy: on a seat
+   that carries the marker the seat's own dimming moves to the leaves and the
+   marker is left out. A leaf that already wears a filter of its own keeps it,
+   in front of the seat's (the order they were composed in): the grey portrait
+   of an away or sitting-out seat. Phone bust portraits already dim on their
+   leaves (the scene block further up, which now leaves the marker out), so
+   only the desktop layout and the plain phone circle need this.
+   A disconnected seat dims its portrait image only, never the seat, so its
+   marker was already at full strength; the browser spec holds it there. */
+@media (min-width: 769px), (orientation: landscape) {
+  .table-page
+    .seat-wrapper--dim
+    .seat:not(.seat--empty):not(.seat--folded):has(> .seat__avatar-wrap > .seat__note-marker) {
+    opacity: 1;
+    filter: none;
+    --sp-note-scene: brightness(0.85) saturate(0.9);
+  }
+  .table-page
+    .seat-wrapper--dim
+    .seat:not(.seat--empty):not(.seat--folded):has(> .seat__avatar-wrap > .seat__note-marker)
+    > :not(.seat__avatar-wrap),
+  .table-page
+    .seat-wrapper--dim
+    .seat:not(.seat--empty):not(.seat--folded):has(> .seat__avatar-wrap > .seat__note-marker)
+    > .seat__avatar-wrap
+    > :not(.seat__note-marker) {
+    opacity: 0.78;
+  }
+  /* The filter, on every leaf that has none of its own. The closed hand has
+     one (its shadow, and the acting and winner glows): it reads the token. */
+  .table-page
+    .seat-wrapper--dim
+    .seat:not(.seat--empty):not(.seat--folded):has(> .seat__avatar-wrap > .seat__note-marker)
+    > :not(.seat__avatar-wrap):not(.seat__cards),
+  .table-page
+    .seat-wrapper--dim
+    .seat:not(.seat--empty):not(.seat--folded):has(> .seat__avatar-wrap > .seat__note-marker)
+    > .seat__avatar-wrap
+    > :not(.seat__note-marker) {
+    filter: var(--sp-note-scene);
+  }
+  /* Dimmed and away or sitting out: the spotlight's opacity replaces the
+     away one (both are set on the seat, and the spotlight's rule wins), and
+     the grey portrait keeps its grey under the scene filter. */
+  .table-page
+    .seat-wrapper--dim
+    .seat:not(.seat--empty):not(.seat--folded):is(.seat--away, .seat--sitting_out):has(
+      > .seat__avatar-wrap > .seat__note-marker
+    )
+    > .seat__avatar-wrap
+    > .seat__avatar {
+    filter: grayscale(60%) var(--sp-note-scene);
+  }
+}
+@media (max-width: 768px) and (orientation: portrait) {
+  .table-page
+    .seat-wrapper--dim
+    .seat:not(.seat--empty):not(.seat--folded):not(:has(.seat__avatar--bust)):has(
+      > .seat__avatar-wrap > .seat__note-marker
+    ) {
+    opacity: 1;
+    filter: none;
+    --sp-note-scene: brightness(0.85) saturate(0.9);
+  }
+  .table-page
+    .seat-wrapper--dim
+    .seat:not(.seat--empty):not(.seat--folded):not(:has(.seat__avatar--bust)):has(
+      > .seat__avatar-wrap > .seat__note-marker
+    )
+    > :not(.seat__avatar-wrap),
+  .table-page
+    .seat-wrapper--dim
+    .seat:not(.seat--empty):not(.seat--folded):not(:has(.seat__avatar--bust)):has(
+      > .seat__avatar-wrap > .seat__note-marker
+    )
+    > .seat__avatar-wrap
+    > :not(.seat__note-marker) {
+    opacity: 0.78;
+  }
+  /* The filter, on every leaf that has none of its own. The closed hand has
+     one (its shadow, and the acting and winner glows): it reads the token. */
+  .table-page
+    .seat-wrapper--dim
+    .seat:not(.seat--empty):not(.seat--folded):not(:has(.seat__avatar--bust)):has(
+      > .seat__avatar-wrap > .seat__note-marker
+    )
+    > :not(.seat__avatar-wrap):not(.seat__cards),
+  .table-page
+    .seat-wrapper--dim
+    .seat:not(.seat--empty):not(.seat--folded):not(:has(.seat__avatar--bust)):has(
+      > .seat__avatar-wrap > .seat__note-marker
+    )
+    > .seat__avatar-wrap
+    > :not(.seat__note-marker) {
+    filter: var(--sp-note-scene);
+  }
+  /* Dimmed and away or sitting out: the spotlight's opacity replaces the
+     away one (both are set on the seat, and the spotlight's rule wins), and
+     the grey portrait keeps its grey under the scene filter. */
+  .table-page
+    .seat-wrapper--dim
+    .seat:not(.seat--empty):not(.seat--folded):is(.seat--away, .seat--sitting_out):not(
+      :has(.seat__avatar--bust)
+    ):has(> .seat__avatar-wrap > .seat__note-marker)
+    > .seat__avatar-wrap
+    > .seat__avatar {
+    filter: grayscale(60%) var(--sp-note-scene);
   }
 }

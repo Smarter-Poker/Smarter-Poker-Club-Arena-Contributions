@@ -178,6 +178,8 @@ import { waitlistService } from '../services/WaitlistService';
 import ConfirmModal from '../components/common/ConfirmModal';
 import { retryFetch } from '../utils/retryFetch';
 import StickyLobbyFilters from '../components/lobby/StickyLobbyFilters';
+import { useNotedPlayersLobbyFilter } from '../components/lobby/useNotedPlayersLobbyFilter';
+import type { NoteFilterValue } from '../hooks/useNoteFilter';
 import './ClubHomePage.css';
 import '../components/lobby/ClubLobbyCommandTop.css';
 import './ClubHomeMobilePremium.css';
@@ -493,7 +495,6 @@ const ALL_TAB_MTT_CAP = 10;
  * One array, both consumers. Adding a status here can no longer half-land.
  */
 const LOBBY_TOURNAMENT_STATUSES = ['REGISTERING', 'RUNNING', 'LATE_REG', 'STARTING_SOON', 'BAGGED'];
-
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════
@@ -1098,6 +1099,18 @@ function ClubHomePageContent({
   // LOBBY V2: show only starred cash tables. Declared here (not with the rest
   // of the V2 state) because `narrowing` and `clearAllNarrowing` read it.
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  /* PLAYERS I HAVE NOTED (2026-12-03): narrow the board to games where an
+     opponent the viewer holds a private note on is seated. The hook owns the
+     choice, the one seats read and the matching; `boardReadSeq` moves each
+     time loadClubData lands a fresh table read, which is the only thing
+     besides the player's own choice that reads the seats again. The choice is
+     not saved: it is for this visit to this club. */
+  const [boardReadSeq, setBoardReadSeq] = useState(0);
+  const notedFilter = useNotedPlayersLobbyFilter(boardReadSeq);
+  const setNotedFilterValue = notedFilter.setValue;
+  useEffect(() => {
+    setNotedFilterValue('all');
+  }, [clubId, setNotedFilterValue]);
   // Status defaults are 'all' on BOTH axes now. They used to be 'live' and
   // 'running', which was invisible: picking a game type silently hid every
   // empty table and every tournament still taking registrations, so a club
@@ -3596,6 +3609,8 @@ function ClubHomePageContent({
           const kept = prev.filter((r) => incoming.has(String(r.id)));
           return mergeFastRows(kept, flattenedTables);
         });
+        // The board was read again: the noted-players filter, if on, follows.
+        setBoardReadSeq((seq) => seq + 1);
       }
       const tableCapped = (tableData?.length ?? 0) >= QUERY_LIMITS.LIST;
 
@@ -3862,14 +3877,17 @@ function ClubHomePageContent({
     const fSpec = FILTER_SPECS[gameType as Exclude<FilterGameType, 'ALL'>];
     const fVal = advFilters[gameType as FilterGameType];
     const allStatusFiltered = gameType === 'ALL' && allStatusFilter !== 'ALL';
-    const filtered = allStatusFiltered || Boolean(fSpec && fVal && isFilterActive(fSpec, fVal));
+    const filtered =
+      allStatusFiltered ||
+      notedFilter.active ||
+      Boolean(fSpec && fVal && isFilterActive(fSpec, fVal));
     return {
       fSpec,
       filtered,
       tabbed: gameType !== 'ALL',
       any: filtered || gameType !== 'ALL' || favoritesOnly,
     };
-  }, [gameType, advFilters, favoritesOnly, allStatusFilter]);
+  }, [gameType, advFilters, favoritesOnly, allStatusFilter, notedFilter.active]);
 
   /**
    * Clear EVERY narrowing at once.
@@ -3887,6 +3905,7 @@ function ClubHomePageContent({
        visit, which reads as the button not having worked. */
     selectFavoritesOnly(false);
     selectGameType(gameSection === 'tournaments' ? 'MTT' : 'ALL');
+    setNotedFilterValue('all');
     setShowEmptyTables(false);
     setAllStatusFilter('ALL');
     if (narrowing.fSpec) {
@@ -3903,6 +3922,7 @@ function ClubHomePageContent({
     gameType,
     resolvedClubId,
     selectFavoritesOnly,
+    setNotedFilterValue,
     selectGameType,
     gameSection,
   ]);
@@ -4991,6 +5011,7 @@ function ClubHomePageContent({
 
   const entryCacheRef = useRef<Map<string, { sig: string; entry: LobbyEntry }>>(new Map());
 
+  const narrowToNotedPlayers = notedFilter.narrow;
   const lobbyEntries = useMemo<LobbyEntry[]>(() => {
     /* One token for "the club naming inputs changed", so the signature stays a
        string compare rather than a deep one. Both parts are stable for the
@@ -5027,6 +5048,11 @@ function ClubHomePageContent({
       cash = cash.filter((e) => favoriteGameIds.has(e.id) || e.id === linkedGameId);
       tourns = tourns.filter((e) => favoriteGameIds.has(e.id) || e.id === linkedGameId);
     }
+    /* Players I Have Noted (2026-12-03): before the ALL tab's tournament cap,
+       like Favorites, so a noted player's event is not cut by it. A no-op
+       while the filter is off or its read has not answered. */
+    cash = narrowToNotedPlayers(cash);
+    tourns = narrowToNotedPlayers(tourns);
 
     /* ── WHAT "ALL" MEANS (Dan, 2026-08-25) ────────────────────────────────
        "WE DON'T HAVE MIXED CASH GAMES, AND THE CAP IS 10 FOR MTT ONLY.
@@ -5094,6 +5120,7 @@ function ClubHomePageContent({
     filteredTables,
     favoritesOnly,
     favoriteGameIds,
+    narrowToNotedPlayers,
     gameType,
     waitlistCounts,
     waitingFor,
@@ -5229,12 +5256,14 @@ function ClubHomePageContent({
     !isAutomaticArena
   );
 
+  const notedSeatColours = notedFilter.coloursFor;
   const lobbyCtx = useMemo<LobbyRowContext>(
     () => ({
       waitlistedIds: waitlistedTableIds,
       seatedIds: seatedTableIds,
       registeredIds: registeredTournamentIds,
       favoriteIds: favoriteGameIds,
+      notedSeatColours: notedSeatColours,
       inviteCode: clubInviteCode,
       onToggleFavorite: currentUserId ? handleToggleFavorite : undefined,
       /* The card's buttons run the SAME flows the game-lobby panel
@@ -5326,6 +5355,7 @@ function ClubHomePageContent({
       seatedTableIds,
       registeredTournamentIds,
       favoriteGameIds,
+      notedSeatColours,
       clubInviteCode,
       currentUserId,
       handleToggleFavorite,
@@ -6411,6 +6441,18 @@ function ClubHomePageContent({
                   : SORT_OPTIONS
               }
               sortOnly={gameType === 'ALL'}
+              noteVisibility={
+                notedFilter.options.length > 0
+                  ? {
+                      options: notedFilter.options,
+                      value: notedFilter.value,
+                      onChange: (next) => {
+                        haptic.selection();
+                        notedFilter.setValue(next as NoteFilterValue);
+                      },
+                    }
+                  : undefined
+              }
               cashVisibility={
                 showsCash
                   ? {

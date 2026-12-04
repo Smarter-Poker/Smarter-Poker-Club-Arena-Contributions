@@ -1,0 +1,142 @@
+/*
+ * NOTE THIS PLAYER, FROM A HAND (2026-12-03).
+ *
+ * Every rule is scoped under `.hnp`, the only bare class here
+ * (tests/global-css-does-not-leak-across-pages.law.test.ts), and there is no
+ * hover rule (tests/no-hover-effects.law.test.ts). The section frame and its
+ * head are the rundown's own (.hdv__showdown / .hdv__section-head) or the
+ * Previous Hand summary's (.hdm-showdown / .hdm-section-head); this sheet
+ * dresses only the row and its key. The key is the same control as Log This
+ * Hand off a console and the chrome stat key inside a #SmarterDesign console.
+ */
+
+.hnp .hnp__private {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.hnp .hnp__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 4px 8px;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.hnp .hnp__row + .hnp__row {
+  border-top: 1px solid rgba(255, 255, 255, 0.045);
+}
+
+.hnp .hnp__who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hnp .hnp__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.hnp .hnp__key {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  /* One width for both wordings, so the keys line up down the section. */
+  width: 148px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid #45adff !important;
+  border-top-color: #9ed8ff !important;
+  border-radius: 4px !important;
+  background: linear-gradient(180deg, #13283d 0%, #071320 75%) !important;
+  background-image: linear-gradient(180deg, #13283d 0%, #071320 75%) !important;
+  box-shadow: inset 0 1px 0 rgb(179 234 255 / 22%) !important;
+  color: #dff3ff !important;
+  -webkit-text-fill-color: #dff3ff;
+  font-family: 'Rajdhani', 'Roboto Condensed', Inter, system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  text-shadow: none;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.hnp .hnp__key:active {
+  filter: brightness(1.18);
+  transform: translateY(1px);
+}
+
+.hnp .hnp__key:focus-visible {
+  outline: 2px solid #8fd4ff;
+  outline-offset: -3px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   #SMARTERDESIGN. Inside a #SmarterDesign console (Previous Hand, the table's
+   Hand History) the key is the chrome stat key and the inks are the
+   workspace's: #f1f5fc names, #9fbacc quiet meta. Off a console nothing here
+   applies.
+   ═══════════════════════════════════════════════════════════════════════════ */
+.sc--sd .hnp .hnp__private {
+  color: var(--sd-silver-dim);
+  -webkit-text-fill-color: var(--sd-silver-dim);
+  text-shadow: none;
+}
+
+.sc--sd .hnp .hnp__name {
+  color: var(--sd-ink);
+}
+
+.sc--sd .hnp .hnp__row {
+  background: transparent;
+}
+
+.sc--sd .hnp .hnp__row + .hnp__row {
+  border-top-color: #253e57;
+}
+
+.sc--sd .hnp .hnp__key.hnp__key {
+  width: 164px;
+  padding: 4px 10px;
+  border: 5px solid transparent !important;
+  border-image: var(--sd-stat) 11 / 6px stretch !important;
+  border-radius: 0 !important;
+  background: linear-gradient(155deg, #12273b, #07111c 70%) !important;
+  background-clip: padding-box !important;
+  box-shadow: none !important;
+  color: var(--sd-ink) !important;
+  -webkit-text-fill-color: var(--sd-ink);
+  font:
+    700 16px/1.1 'Rajdhani',
+    'Roboto Condensed',
+    Inter,
+    sans-serif;
+  letter-spacing: 0.02em;
+}
+
+.sc--sd .hnp .hnp__key.hnp__key:active {
+  filter: brightness(0.86);
+  transform: none;
+}
+
+.sc--sd .hnp .hnp__key.hnp__key:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: -3px;
+}

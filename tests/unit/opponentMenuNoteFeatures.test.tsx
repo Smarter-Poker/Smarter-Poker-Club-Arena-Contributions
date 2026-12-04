@@ -65,8 +65,21 @@ vi.mock('../../src/services/SoundService', () => ({
   haptic: { light: vi.fn() },
 }));
 
+/* The first-use hint answers from the shared note feed since 2026-12-03
+   (useHasAnyPlayerNote makes no read of its own), so the menu opens that
+   feed: its one read goes through the mocked getNotedTargets below, and its
+   realtime channel is a stub that never joins. */
 vi.mock('../../src/core/MasterBus', () => ({
-  masterBus: { subscribe: vi.fn(() => () => {}) },
+  masterBus: {
+    subscribe: vi.fn(() => () => {}),
+    getOrCreateChannel: () => ({ on: () => {} }),
+    removeRegisteredChannel: () => {},
+    registerChannelFactory: () => {},
+    removeChannelFactory: () => {},
+  },
+}));
+vi.mock('../../src/lib/subscribeRealtime', () => ({
+  subscribeRealtime: () => Promise.resolve(),
 }));
 
 vi.mock('../../src/utils/errorReporter', () => ({ reportError: vi.fn() }));
@@ -113,6 +126,7 @@ vi.mock('react-router-dom', async (importOriginal) => {
 });
 
 import { ThrowableSelector } from '../../src/components/table/ThrowableSelector';
+import { __closePlayerNoteFeedsForTests } from '../../src/hooks/usePlayerNoteMarkers';
 
 const HINT = 'Tap Add Note To Keep A Private Read On This Player';
 const LONG_READ =
@@ -137,6 +151,8 @@ function menu(props: Partial<React.ComponentProps<typeof ThrowableSelector>> = {
 
 afterEach(() => {
   cleanup();
+  // The shared feed outlives its last reader; a test must not inherit one.
+  __closePlayerNoteFeedsForTests();
   window.localStorage.clear();
   mocks.listeners.clear();
   vi.clearAllMocks();
@@ -356,6 +372,18 @@ describe('first-use hint', () => {
     render(menu());
     await act(async () => {});
     expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it('asks for the noted set once, however many menus open (2026-12-03)', async () => {
+    mocks.getNotedTargets.mockResolvedValue(new Map());
+    const first = render(menu());
+    expect(await screen.findByText(HINT)).toBeInTheDocument();
+    first.unmount();
+    render(menu({ targetUserId: 'another-villain' }));
+    // Already known from the shared feed: the hint is there without a wait.
+    expect(screen.getByText(HINT)).toBeInTheDocument();
+    await act(async () => {});
+    expect(mocks.getNotedTargets).toHaveBeenCalledTimes(1);
   });
 
   it('does not show when the notes could not be read', async () => {

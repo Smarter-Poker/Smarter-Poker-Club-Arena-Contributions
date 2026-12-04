@@ -458,6 +458,19 @@ export interface CashVisibilityControls {
   onToggleIncludeFixedLimit?: () => void;
 }
 
+/**
+ * My Notes (2026-12-03): narrow the board to games where a player the viewer
+ * has noted is seated. The lobby owns the choice and the one read behind it
+ * (useNotedPlayersLobbyFilter); the sheet only shows the chips. `options` is
+ * the note filter's own list (Any Player first); with none the section is
+ * not rendered.
+ */
+export interface NoteVisibilityControls {
+  options: ReadonlyArray<{ value: string; label: string }>;
+  value: string;
+  onChange: (next: string) => void;
+}
+
 interface AdvancedFiltersProps {
   clubId: string;
   /** Tab the sheet opens on, so it matches the lobby the player came from. */
@@ -480,6 +493,8 @@ interface AdvancedFiltersProps {
   sortOnly?: boolean;
   /** Cash visibility toggles housed inside the Filters sheet (owner design). */
   cashVisibility?: CashVisibilityControls;
+  /** The My Notes chips; absent for a signed-out viewer or one with no notes. */
+  noteVisibility?: NoteVisibilityControls;
 }
 
 export default function AdvancedFilters({
@@ -494,6 +509,7 @@ export default function AdvancedFilters({
   onApply,
   sortOnly = false,
   cashVisibility,
+  noteVisibility,
 }: AdvancedFiltersProps) {
   // A deployed shell must not replace a sheet while the player is editing.
   // All closing paths unmount this owner and release only its own lease.
@@ -651,11 +667,17 @@ export default function AdvancedFilters({
 
   const cashVisibilityCount =
     (cashVisibility?.showEmptyTables ? 1 : 0) + (cashVisibility?.includeFixedLimit ? 1 : 0);
-  const pureSortSheet = sortOnly && !cashVisibility;
+  /* The chips after Any Player; that first option is "off" and is what a
+     second tap on the lit chip returns to. */
+  const noteChips = noteVisibility && noteVisibility.options.length > 1 ? noteVisibility : null;
+  const noteVisibilityCount = noteChips && noteChips.value !== 'all' ? 1 : 0;
+  const pureSortSheet = sortOnly && !cashVisibility && !noteChips;
 
   const activeCount = useMemo(() => {
     if (sortOnly || !spec) {
-      return (sortKey && sortKey !== 'recommended' ? 1 : 0) + cashVisibilityCount;
+      return (
+        (sortKey && sortKey !== 'recommended' ? 1 : 0) + cashVisibilityCount + noteVisibilityCount
+      );
     }
     const empty = emptyFilterValue(spec);
     let count = 0;
@@ -670,8 +692,9 @@ export default function AdvancedFilters({
     if (value.seatMin !== empty.seatMin || value.seatMax !== empty.seatMax) count += 1;
     if (sortKey && sortKey !== 'recommended') count += 1;
     count += cashVisibilityCount;
+    count += noteVisibilityCount;
     return count;
-  }, [cashVisibilityCount, sortKey, sortOnly, spec, value]);
+  }, [cashVisibilityCount, noteVisibilityCount, sortKey, sortOnly, spec, value]);
 
   const activeTypeLabel = TABS.find((tab) => tab.key === activeType)?.label ?? 'Games';
 
@@ -843,6 +866,32 @@ export default function AdvancedFilters({
                 >
                   Show Empty Tables
                 </button>
+              </div>
+            </details>
+          )}
+
+          {noteChips && (
+            <details className="afx-section" open>
+              <summary>
+                <h3>My Notes</h3>
+              </summary>
+              <div className="afx-chips" role="group" aria-label="My Notes">
+                {noteChips.options
+                  .filter((option) => option.value !== 'all')
+                  .map((option) => {
+                    const on = noteChips.value === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        className={`afx-chip ${on ? 'is-on' : ''}`}
+                        aria-pressed={on}
+                        onClick={() => noteChips.onChange(on ? 'all' : option.value)}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
               </div>
             </details>
           )}

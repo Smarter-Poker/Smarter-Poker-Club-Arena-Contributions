@@ -18,6 +18,7 @@ import { masterBus } from '../../core/MasterBus';
 import { useMasterBusSubscription } from '../../hooks/useMasterBusSubscription';
 import { useWalletStore } from '../../stores/useWalletStore';
 import { useHeaderDataStore } from '../../stores/useHeaderDataStore';
+import { useOpenPlayerNotesLibrary } from '../../stores/usePlayerNoteDialogStore';
 import { STORAGE_KEYS } from '../../lib/storage';
 import { persistIdentity } from '../../lib/cachedIdentity';
 import { generateDefaultAvatar } from '../../utils/avatarGenerator';
@@ -105,6 +106,7 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
   const navigate = useNavigate();
   const { user } = useAuthUser();
   const toast = useToast();
+  const openPlayerNotesLibrary = useOpenPlayerNotesLibrary();
   // Turn On Notifications (Dan 2026-10-31): re-read every time the menu opens,
   // because permission and the subscription change outside this component.
   const [pushRow, setPushRow] = useState<PushMenuState>(null);
@@ -910,6 +912,16 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
     setShowDeviceCheck(true);
     onClose();
   };
+  // Player Notes (2026-12-03): the viewer's Notes Library, from anywhere in
+  // the app. Until this date its only doors were at a table (the table menu
+  // and the player's own seat). The library is the one app-level note dialog
+  // (PlayerNoteDialogHost), so this asks the store and holds no state; it is
+  // a modal destination, so the drawer closes in the same click, as it does
+  // for Table Studio and the Device Check.
+  const handleOpenPlayerNotes = () => {
+    openPlayerNotesLibrary();
+    onClose();
+  };
   // The menu reopened over an open check (edge swipe, Ctrl/Cmd+M, the bus):
   // the check is dismissed with it, so closing the menu never brings back a
   // blank Device Check the player did not ask for.
@@ -1302,6 +1314,26 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
               <span className={styles.verifyPhoneLabel}>{tc('Verify Your Phone Number')}</span>
               <span className={styles.verifyPhoneDescription}>
                 {tc('Click To Verify Phone Number')}
+              </span>
+            </span>
+            <span className={styles.navArrow} aria-hidden="true">
+              ›
+            </span>
+          </button>
+        )}
+
+        {/* Notes are private to their author: a signed-out visitor has none. */}
+        {user?.id && (
+          <button
+            type="button"
+            className={styles.navItem}
+            onClick={handleOpenPlayerNotes}
+            aria-label="Open Player Notes"
+          >
+            <span>
+              <span className={styles.navLabel}>Player Notes</span>
+              <span className={styles.navDescription}>
+                Your Private Notes On The Players You Have Met
               </span>
             </span>
             <span className={styles.navArrow} aria-hidden="true">

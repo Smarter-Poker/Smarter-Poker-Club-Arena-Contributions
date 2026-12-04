@@ -9,7 +9,7 @@
  *  - the choice is remembered with the same preference as the other two.
  */
 import React from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 type SingleRead = { data: Record<string, unknown> | null; error: { message: string } | null };
@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   profiles: [] as Array<Record<string, unknown>>,
   selects: [] as string[],
   orders: [] as unknown[][],
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() },
   save: vi.fn().mockResolvedValue({ error: null }),
 }));
 
@@ -43,39 +43,40 @@ vi.mock('../../src/utils/playerDisplayName', () => ({
   playerDisplayName: (profile?: { username?: string } | null) => profile?.username || 'Player',
 }));
 
-vi.mock('../../src/services/PlayerNotesService', () => ({
-  NOTE_COLORS: [{ name: 'Default', value: 'none', hex: '#6b7280' }],
-  PLAYER_TAGS: ['Aggressive'],
-  LABEL_TO_HEX: { none: '#6b7280', red: '#ef4444' },
-  playerNotesService: {
-    clearCache: vi.fn(),
-    notifyChanged: vi.fn(),
-    deleteNote: vi.fn(),
-    subscribe: () => () => {},
-  },
-}));
-
-vi.mock('../../src/lib/supabase', () => ({
-  supabase: {
-    from: (table: string) => {
-      const builder: Record<string, any> = {};
-      builder.select = (columns: string) => {
-        if (table === 'player_notes') mocks.selects.push(columns);
-        return builder;
-      };
-      builder.eq = () => builder;
-      builder.maybeSingle = () => Promise.resolve(mocks.single);
-      builder.order = (...args: unknown[]) => {
-        mocks.orders.push(args);
-        return Promise.resolve({ data: mocks.list, error: null });
-      };
-      builder.in = () => Promise.resolve({ data: mocks.profiles, error: null });
-      builder.upsert = (...args: unknown[]) => mocks.save(...args);
-      builder.delete = () => builder;
-      return builder;
+/* The panel now reads and writes through the notes service and the paged
+   library read (2026-12-03), so this suite answers real queries from an
+   in-memory table instead of one fixed reply per builder method. The
+   fixtures below are unchanged: `single` is the viewer's note on "villain",
+   `list` is the library, `profiles` are the names. */
+vi.mock('../../src/lib/supabase', async () => {
+  const { createFakeDb, fakeSupabase } = await import('../support/notesFakeDb');
+  const db = createFakeDb();
+  const client = fakeSupabase(db);
+  db.missing.add('player_note_revisions');
+  return {
+    supabase: {
+      from: (table: string) => {
+        db.tables.player_notes = [
+          ...mocks.list.map((row) => ({ user_id: 'me', last_seen_at: null, ...row })),
+          ...(mocks.single.data
+            ? [{ user_id: 'me', target_user_id: 'villain', ...mocks.single.data }]
+            : []),
+        ];
+        db.tables.profiles = mocks.profiles;
+        db.fail = (call) => {
+          if (call.table !== 'player_notes') return null;
+          if (call.op === 'select') {
+            mocks.selects.push(call.columns ?? '');
+            mocks.orders.push(...call.order);
+            return call.filters.includes('target_user_id=eq.villain') ? mocks.single.error : null;
+          }
+          return null;
+        };
+        return client.from(table);
+      },
     },
-  },
-}));
+  };
+});
 
 import PlayerNotesPanel from '../../src/components/gameplay/PlayerNotesPanel';
 import { formatLastPlayed } from '../../src/utils/playerNoteDates';
@@ -174,7 +175,7 @@ describe('the Notes Library: Recently Played Against', () => {
     played: screen.getByRole('button', { name: 'Recently Played Against' }),
   });
 
-  it('reads last_seen_at with the one library read, still ordered newest updated first', async () => {
+  it('reads last_seen_at with the one page read, still ordered newest updated first', async () => {
     seed();
     render(<PlayerNotesPanel />);
     await screen.findByText('Zed');
@@ -188,7 +189,26 @@ describe('the Notes Library: Recently Played Against', () => {
       'updated_at',
       'last_seen_at',
     ]);
-    expect(mocks.orders).toEqual([['updated_at', { ascending: false }]]);
+    // Newest updated first, the note id as the tie-break that keeps a page
+    // from repeating or skipping a row (2026-12-03: the database sorts).
+    expect(mocks.orders).toEqual([
+      ['updated_at', { ascending: false }],
+      ['id', { ascending: true }],
+    ]);
+  });
+
+  it('asks the database for the played order: last seen first, never-played last, then newest', async () => {
+    seed();
+    render(<PlayerNotesPanel />);
+    await screen.findByText('Zed');
+    mocks.orders.length = 0;
+    fireEvent.click(sortButtons().played);
+    await waitFor(() => expect(names()).toEqual(['Mike', 'Bo', 'amy', 'Zed', 'Cy']));
+    expect(mocks.orders).toEqual([
+      ['last_seen_at', { ascending: false, nullsFirst: false }],
+      ['updated_at', { ascending: false }],
+      ['id', { ascending: true }],
+    ]);
   });
 
   it('sorts by last played, never-played last, most recently updated first among equals', async () => {
@@ -198,7 +218,7 @@ describe('the Notes Library: Recently Played Against', () => {
     const { recent, byName, played } = sortButtons();
     expect(recent).toHaveAttribute('aria-pressed', 'true');
     expect(played).toHaveAttribute('aria-pressed', 'false');
-    expect(names()).toEqual(['Zed', 'amy', 'Mike', 'Bo', 'Cy']);
+    await waitFor(() => expect(names()).toEqual(['Zed', 'amy', 'Mike', 'Bo', 'Cy']));
 
     fireEvent.click(played);
     expect(played).toHaveAttribute('aria-pressed', 'true');
@@ -206,13 +226,13 @@ describe('the Notes Library: Recently Played Against', () => {
     expect(byName).toHaveAttribute('aria-pressed', 'false');
     // Mike and Bo were last played the same day: Mike's note is the newer.
     // Zed and Cy were never played against: Zed's note is the newer.
-    expect(names()).toEqual(['Mike', 'Bo', 'amy', 'Zed', 'Cy']);
+    await waitFor(() => expect(names()).toEqual(['Mike', 'Bo', 'amy', 'Zed', 'Cy']));
 
     // The two existing sorts are what they were.
     fireEvent.click(byName);
-    expect(names()).toEqual(['amy', 'Bo', 'Cy', 'Mike', 'Zed']);
+    await waitFor(() => expect(names()).toEqual(['amy', 'Bo', 'Cy', 'Mike', 'Zed']));
     fireEvent.click(recent);
-    expect(names()).toEqual(['Zed', 'amy', 'Mike', 'Bo', 'Cy']);
+    await waitFor(() => expect(names()).toEqual(['Zed', 'amy', 'Mike', 'Bo', 'Cy']));
   });
 
   it('prints a quiet Last Played line on a card that has the date and none on one that does not', async () => {
@@ -249,6 +269,6 @@ describe('the Notes Library: Recently Played Against', () => {
     await screen.findByText('Zed');
     expect(sortButtons().played).toHaveAttribute('aria-pressed', 'true');
     expect(sortButtons().recent).toHaveAttribute('aria-pressed', 'false');
-    expect(names()).toEqual(['Mike', 'Bo', 'amy', 'Zed', 'Cy']);
+    await waitFor(() => expect(names()).toEqual(['Mike', 'Bo', 'amy', 'Zed', 'Cy']));
   });
 });

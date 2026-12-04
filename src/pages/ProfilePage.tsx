@@ -48,6 +48,7 @@ import { formatPopupText } from '../utils/popupStyle';
 import { playerDisplayName, PLAYER_NAME_COLUMNS } from '../utils/playerDisplayName';
 import { resolveHeaderPortrait } from '../stores/useHeaderDataStore';
 import { useUserStore } from '../stores/useUserStore';
+import { useOpenPlayerNotesLibrary } from '../stores/usePlayerNoteDialogStore';
 import { resolveVipStatus, vipStatusLabel, type VipStatus } from '../utils/vipStatus';
 import { VIP_MONTHLY_ALLOWANCES } from '../services/VIPService';
 import {
@@ -286,6 +287,7 @@ export default function ProfilePage() {
   }, []);
 
   const navigate = useNavigate();
+  const openPlayerNotesLibrary = useOpenPlayerNotesLibrary();
   const [searchParams, setSearchParams] = useSearchParams();
   const isMountedRef = useIsMounted();
   const activeProfileUserId = useUserStore((state) => state.user?.id);
@@ -1248,6 +1250,18 @@ export default function ProfilePage() {
             <i aria-hidden="true">↗</i>
           </button>
         ))}
+        {/* Player Notes (2026-12-03) is a dialog, not a route: the viewer's
+            Notes Library in the one app-level note dialog. This page is only
+            ever the signed-in player's own. */}
+        <button
+          type="button"
+          className={`${styles.destination} arena-ledger-row`}
+          onClick={openPlayerNotesLibrary}
+        >
+          <span>Player Notes</span>
+          <small>Your Private Notes On Opponents</small>
+          <i aria-hidden="true">↗</i>
+        </button>
       </nav>
 
       {/* Achievement Showcase — always visible */}

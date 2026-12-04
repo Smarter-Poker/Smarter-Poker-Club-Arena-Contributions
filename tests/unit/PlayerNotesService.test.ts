@@ -128,7 +128,9 @@ describe('PlayerNotesService', () => {
     it('should return default note when no data exists', async () => {
       const note = await playerNotesService.getNote('user-1', 'target-1');
       expect(note.note).toBe('');
-      expect(note.color).toBe('#3b82f6');
+      // 2026-12-03, one default: no note is no colour (it read as blue while
+      // the editor's default was none).
+      expect(note.color).toBe('#6b7280');
       expect(note.tags).toEqual([]);
       expect(note.handsPlayed).toBe(0);
       expect(note.lastSeen).toBeNull();

@@ -47,6 +47,7 @@ import { computeEquity, type EquityResult } from '../../utils/equity';
 import './HandDetailView.css';
 import { PlayerNoteMarker } from '../common/PlayerNoteMarker';
 import { useNoteMarkerLookup } from '../../hooks/useNoteMarkerLookup';
+import { HandNotePlayers } from './HandNotePlayers';
 import { blindLabel, money, moneyForHand, potShareLabels, stamp } from '../../utils/handFormat';
 
 export interface HandDetailViewProps {
@@ -648,6 +649,14 @@ export function HandDetailView({
           ))}
         </section>
       )}
+
+      {/* Note This Player (2026-12-03): one row per opponent. It withholds
+          itself on an anonymous hand, for a signed-out reader and for the
+          viewer's own seat (see HandNotePlayers). */}
+      <HandNotePlayers
+        model={model}
+        anonymousTable={anonymousTable || model.anonymousTable === true}
+      />
 
       {footer}
     </div>

@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { playerNotesService } from '../services/PlayerNotesService';
+import { usePlayerNoteFeed } from './usePlayerNoteMarkers';
 
 /**
  * Whether the signed-in player holds a note on anybody.
@@ -9,36 +8,19 @@ import { playerNotesService } from '../services/PlayerNotesService';
  * a confirmed `false`, so a failed read never tells a player with a library of
  * notes that they have never written one.
  *
- * One narrow read per mount (ids and colour labels), then it follows the
- * service's own change announcements: the first note saved from this device
- * turns the answer to `true` without a second read.
+ * NO READ OF ITS OWN (2026-12-03). This used to read the viewer's whole set
+ * of noted players on every mount of the opponent menu while the hint was
+ * undismissed, beside the shared note feed that had already read the same
+ * rows for the seat post-its. It now answers from that feed
+ * (usePlayerNoteFeed: one feed per signed-in viewer, however many readers):
+ *   - `true` as soon as the feed holds a note, including one saved from this
+ *     device before the first read has answered;
+ *   - `false` only when the feed's read has SUCCEEDED and found none;
+ *   - `null` until then, and for as long as the read keeps failing.
  */
 export function useHasAnyPlayerNote(userId: string | null | undefined): boolean | null {
-  const [state, setState] = useState<{ userId: string; value: boolean } | null>(null);
-
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    playerNotesService
-      .getNotedTargets(userId)
-      .then((targets) => {
-        if (!cancelled) {
-          setState((prev) =>
-            prev?.userId === userId && prev.value ? prev : { userId, value: targets.size > 0 }
-          );
-        }
-      })
-      .catch(() => {
-        /* unknown stays unknown */
-      });
-    const unsubscribe = playerNotesService.subscribe((change) => {
-      if (change.userId === userId && change.hasNote) setState({ userId, value: true });
-    });
-    return () => {
-      cancelled = true;
-      unsubscribe();
-    };
-  }, [userId]);
-
-  return userId && state?.userId === userId ? state.value : null;
+  const { noted, loaded } = usePlayerNoteFeed(userId);
+  if (!userId) return null;
+  if (noted.size > 0) return true;
+  return loaded ? false : null;
 }

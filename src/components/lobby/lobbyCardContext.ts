@@ -37,6 +37,14 @@ export interface LobbyRowContext {
    * a Register that fails. Undefined for every chip club.
    */
   registrationClosedLabel?: string;
+  /**
+   * The viewer's noted opponents seated in this game, as note colours, one
+   * per player (2026-12-03). Set only while the lobby's Players I Have Noted
+   * filter is on, which is the only time the lobby knows who is seated; it
+   * answers nothing for an anonymous table or a Lightning pool
+   * (notedPlayersFilter.ts). The row prints a post-it per colour.
+   */
+  notedSeatColours?: (entry: LobbyEntry) => readonly string[];
 }
 export type LobbyPlayerState = 'seated' | 'waitlisted' | 'registered' | null;
 

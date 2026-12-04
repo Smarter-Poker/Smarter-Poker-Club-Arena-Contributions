@@ -17,6 +17,17 @@
  * position badge, the status dot or the bounty pill, and it changes the size
  * of nothing else on the seat. Chromium and WebKit (playwright.config.ts).
  *
+ * THREE WAYS OF SEATING IT (2026-12-03). The first cases below write a seat's
+ * markup by hand, which is how two defects passed them: the hand-written seat
+ * had no hole cards, so nothing saw the closed hand painted over the post-it
+ * on every chair that fans its cards to the left, and it was never dimmed by
+ * the acting-seat spotlight. So the later cases seat (a) the markup the real
+ * SeatSlot renders for every state that matters, from
+ * tests/e2e/support/seatNoteStates.fixture.json (held to the component by
+ * tests/unit/seatNoteStatesFixture.test.tsx), and (b) a live table of real
+ * components (tests/e2e/support/thePostItSeat/scene.tsx) for everything a tap
+ * does: the post-it's button, the note preview, the strip at the decision.
+ *
  * It needs no login and no dev server: the table's real stylesheets
  * (tests/e2e/support/feltHarness.mjs) and the real ring, viewport-fit and
  * opponent-spacing code, seated the way TablePage seats a table. Same harness
@@ -28,14 +39,16 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { buildCss } from '../support/feltHarness.mjs';
 import { noteMarkerMarkup } from '../support/noteMarkerMarkup';
+import { registerRealSeatCases } from '../support/thePostItSeat/realSeatCases';
+import { registerSeatNoteSceneCases } from '../support/thePostItSeat/sceneCases';
 
 const ROOT = resolve(process.cwd());
 const css = buildCss(ROOT);
 const bundle = buildSync({
   stdin: {
     contents: `
-      export { seatLayoutFor, rotateSeatsForHero } from './src/lib/tableSeatGeometry';
-      export { fitSeatToViewport, seatPodPx } from './src/components/table/tableGeometry';
+      export { seatLayoutFor, rotateSeatsForHero, seatCardSide } from './src/lib/tableSeatGeometry';
+      export { fitSeatToViewport, seatPodPx, betChipOffsetPx } from './src/components/table/tableGeometry';
       export { createOpponentAvatarLayout } from './src/components/table/opponentAvatarLayout';
     `,
     resolveDir: ROOT,
@@ -217,6 +230,12 @@ for (const vp of VIEWPORTS)
                   edge: getComputedStyle(face).stroke,
                   edgeWidth: parseFloat(getComputedStyle(face).strokeWidth),
                   pointerEvents: getComputedStyle(marker).pointerEvents,
+                  buttonPointerEvents: getComputedStyle(marker.querySelector('.seat__note-open')!)
+                    .pointerEvents,
+                  buttonSide: (() => {
+                    const b = marker.querySelector('.seat__note-open')!;
+                    return [b.clientWidth, b.clientHeight];
+                  })(),
                   wrapWidth: wrap.width,
                   withMarker,
                   withoutMarker,
@@ -268,7 +287,10 @@ for (const vp of VIEWPORTS)
             expect(m.width, `${who}: full phone size`).toBeGreaterThanOrEqual(22);
           expect(m.touches, `${who}: reaches a neighbour`).toEqual([]);
           expect(m.withMarker, `${who}: the marker changed a size`).toBe(m.withoutMarker);
-          expect(m.pointerEvents, `${who}: never interactive`).toBe('none');
+          // The marker itself never takes a tap; the 44px button over it does.
+          expect(m.pointerEvents, `${who}: the glyph takes no tap`).toBe('none');
+          expect(m.buttonPointerEvents, `${who}: the button takes the tap`).toBe('auto');
+          expect(m.buttonSide, `${who}: a 44px target`).toEqual([44, 44]);
           // A dark outline the browser will actually paint, on any portrait.
           expect(m.edge, `${who}: outline colour`).toBe('rgb(20, 17, 10)');
           expect(m.edgeWidth, `${who}: outline width`).toBeGreaterThan(0);
@@ -293,9 +315,22 @@ for (const vp of VIEWPORTS)
  *    without a note, so the fix dims nothing less and nothing more.
  */
 const DIM_STATES = [
-  { label: 'folded', seat: 'seat--folded', wrap: ' seat__avatar-wrap--fold' },
-  { label: 'away', seat: 'seat--away', wrap: '' },
-  { label: 'sitting out', seat: 'seat--sitting_out', wrap: '' },
+  { label: 'folded', seat: 'seat--folded', wrap: ' seat__avatar-wrap--fold', spot: false },
+  { label: 'away', seat: 'seat--away', wrap: '', spot: false },
+  { label: 'sitting out', seat: 'seat--sitting_out', wrap: '', spot: false },
+  /* FULL STRENGTH WHILE ANOTHER SEAT ACTS (2026-12-03): the spotlight dims
+     every other occupied seat (`.seat-wrapper--dim`), which is most of the
+     table for most of every hand. */
+  { label: 'in the hand while another seat acts', seat: 'seat--in-hand', wrap: '', spot: true },
+  { label: 'away while another seat acts', seat: 'seat--away', wrap: '', spot: true },
+  { label: 'sitting out while another seat acts', seat: 'seat--sitting_out', wrap: '', spot: true },
+  { label: 'disconnected', seat: 'seat--disconnected seat--in-hand', wrap: '', spot: false },
+  {
+    label: 'disconnected while another seat acts',
+    seat: 'seat--disconnected seat--in-hand',
+    wrap: '',
+    spot: true,
+  },
 ];
 const DIM_VIEWPORTS = [
   { label: 'iPhone 14', width: 390, height: 844 },
@@ -310,7 +345,7 @@ for (const vp of DIM_VIEWPORTS)
       }) => {
         await page.setViewportSize({ width: vp.width, height: vp.height });
         const seat = (noted: boolean) => `
-          <div class="seat-wrapper" style="left:${noted ? 30 : 70}%;top:40%">
+          <div class="seat-wrapper${state.spot ? ' seat-wrapper--dim' : ''}" style="left:${noted ? 30 : 70}%;top:40%">
             <div class="seat ${state.seat}" data-noted="${noted}">
               <div class="seat__cards seat__cards--opponent"><div class="seat__card seat__card--back"></div></div>
               <div class="seat__avatar-wrap${bust ? ' seat__avatar-wrap--bust' : ''}${state.wrap}">
@@ -331,6 +366,17 @@ for (const vp of DIM_VIEWPORTS)
           <div class="table-page table-page--embedded" data-hero="true" data-seats="6">
             <div class="table-container"><div class="table-scaler">${seat(true)}${seat(false)}</div></div>
           </div></body></html>`);
+        /* Both seats deal their cards in: measure after the entrance has
+           finished, or the two seats are read at different frames of it
+           (WebKit, 2026-12-03). */
+        await page.evaluate(() =>
+          Promise.all(
+            document
+              .getAnimations()
+              .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+              .map((a) => a.finished.catch(() => undefined))
+          )
+        );
         const read = await page.evaluate(() => {
           /* What reaches the screen: the product of every opacity from the
              element up to the page, and every filter met on the way. */
@@ -344,6 +390,17 @@ for (const vp of DIM_VIEWPORTS)
             }
             return { opacity: Number(opacity.toFixed(4)), filters: filters.join(' | ') };
           };
+          /* The filters in the order they are composed, innermost first, as
+             one list: a leaf that carries the seat's filter itself and a leaf
+             that inherits it from the seat then read the same. */
+          const chain = (el: Element) => {
+            const filters: string[] = [];
+            for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) {
+              const filter = getComputedStyle(e).filter;
+              if (filter !== 'none') filters.push(filter);
+            }
+            return filters.join(' ');
+          };
           const leaves = [
             '.seat__avatar-img',
             '.seat__status-dot',
@@ -356,7 +413,10 @@ for (const vp of DIM_VIEWPORTS)
           const of = (noted: boolean) => {
             const seat = document.querySelector(`.seat[data-noted="${noted}"]`)!;
             return Object.fromEntries(
-              leaves.map((selector) => [selector, painted(seat.querySelector(selector)!)])
+              leaves.map((selector) => {
+                const el = seat.querySelector(selector)!;
+                return [selector, { ...painted(el), chain: chain(el) }];
+              })
             );
           };
           const marker = document.querySelector('.seat[data-noted="true"] .seat__note-marker')!;
@@ -373,12 +433,24 @@ for (const vp of DIM_VIEWPORTS)
         expect(read.marker.filters, 'nothing greys or darkens the post-it').toBe(
           read.markerOwnFilter
         );
-        // The seat is still visibly out: every other paint is dimmed.
-        expect(read.noted['.seat__info'].opacity).toBeLessThan(1);
-        expect(read.noted['.seat__avatar-img'].opacity).toBeLessThan(1);
+        // The seat is still visibly out: every other paint is dimmed. (A
+        // disconnected seat dims its portrait image only, by a filter.)
+        if (!state.seat.includes('seat--disconnected') || state.spot) {
+          expect(read.noted['.seat__info'].opacity).toBeLessThan(1);
+          expect(read.noted['.seat__avatar-img'].opacity).toBeLessThan(1);
+        }
         for (const [selector, plain] of Object.entries(read.plain)) {
           expect(read.noted[selector].opacity, `${selector} is as strong as without a note`).toBe(
             plain.opacity
           );
+          /* The acting-seat spotlight is a filter as well as an opacity, so
+             for those states the composed filters must match too. */
+          if (state.spot)
+            expect(read.noted[selector].chain, `${selector} wears the same filters`).toBe(
+              plain.chain
+            );
         }
       });
+
+registerRealSeatCases(test, expect, { css, bundle, WOLF });
+registerSeatNoteSceneCases(test, expect);

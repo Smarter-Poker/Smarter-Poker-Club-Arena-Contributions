@@ -373,6 +373,11 @@ import {
 } from '../lib/preActionPanelGate';
 import { seatTapTarget } from '../lib/heroSeatTap';
 import { usePlayerNoteMarkers } from '../hooks/usePlayerNoteMarkers';
+import { DecisionNoteStrip } from '../components/table/notes/DecisionNoteStrip';
+import { SeatNotePreview } from '../components/table/notes/SeatNotePreview';
+import { facedAggressorSeat } from '../components/table/notes/seatNoteLogic';
+import { useNotedPlayerSatDown } from '../components/table/notes/useNotedPlayerSatDown';
+import { useSeatNotePreview } from '../components/table/notes/useSeatNotePreview';
 import { useStampNotedPlayersSeen } from '../hooks/useStampNotedPlayersSeen';
 import { MAX_SUPPORTED_SEATS } from '../lib/heroSeatReconcile';
 import { useEngineHeroSeatInvariant } from '../hooks/useEngineHeroSeatInvariant';
@@ -5277,6 +5282,53 @@ function LiveTablePage({
      all. The hero hub's library door (no seat target) is unaffected. */
   const notedPlayerIds = tableIsAnonymous ? NO_NOTED_PLAYERS : ownNotedPlayerIds;
   useStampNotedPlayersSeen(userId, tableState.heroSeat > 0, tableState.players, notedPlayerIds);
+  /* THE NOTE ON THE FELT (2026-12-03). Three readings of a note that never
+     open the editor, all fed by the gated map above, so none of them exists
+     at an anonymous table:
+       - a tap on a seat's post-it opens a preview card anchored to that seat
+         (one per table; the post-it toggles it, nothing closes it on a timer);
+       - a noted player who sits down mid-session is announced once per table
+         session. Never the players already seated when the table opened, and
+         not in a Lightning pool, where the hero is the one who moves and
+         every hand brings a new table of opponents;
+       - when a noted opponent has bet or raised into the hero, the first line
+         of the note is printed above the action buttons for that decision. */
+  const seatNotePreview = useSeatNotePreview(!tableIsAnonymous);
+  useNotedPlayerSatDown({
+    tableId,
+    viewerId: userId,
+    players: tableState.players,
+    noted: notedPlayerIds,
+    engineReady: engineSnapshot !== null && !lightningRoom,
+  });
+  /* The engine's state names no last aggressor: facedAggressorSeat reads it
+     from the latest actions and the chips in front (see its note). */
+  const facedNotedOpponent = useMemo(() => {
+    if (notedPlayerIds.size === 0) return null;
+    const seat = facedAggressorSeat({
+      players: tableState.players,
+      lastActions: tableState.lastActions,
+      lastBetAmounts: tableState.lastBetAmounts,
+      currentBet: tableState.currentBet || 0,
+      heroSeat: tableState.heroSeat,
+      isHeroTurn:
+        tableState.isHandInProgress &&
+        tableState.heroSeat > 0 &&
+        tableState.currentPlayerSeat === tableState.heroSeat,
+    });
+    const opponent = seat ? tableState.players[seat - 1] : null;
+    return opponent && opponent.id !== userId && notedPlayerIds.has(opponent.id) ? opponent : null;
+  }, [
+    notedPlayerIds,
+    tableState.players,
+    tableState.lastActions,
+    tableState.lastBetAmounts,
+    tableState.currentBet,
+    tableState.heroSeat,
+    tableState.currentPlayerSeat,
+    tableState.isHandInProgress,
+    userId,
+  ]);
   const [selectedPlayerForNotes, setSelectedPlayerForNotes] = useState<{
     id: string;
     name: string;
@@ -32119,6 +32171,21 @@ function LiveTablePage({
                     notedPlayerIds.has(displayPlayer.id)
                   }
                   noteColor={displayPlayer ? notedPlayerIds.get(displayPlayer.id) : undefined}
+                  /* TAP THE POST-IT (2026-12-03): the post-it is a button
+                     wherever it is painted, and opens the note preview. The
+                     map is empty at an anonymous table, so no seat there has
+                     a post-it or a handler. */
+                  onNoteOpen={
+                    displayPlayer &&
+                    !displayPlayer.isHero &&
+                    displayPlayer.id !== userId &&
+                    notedPlayerIds.has(displayPlayer.id)
+                      ? (anchor) => seatNotePreview.toggle(displayPlayer, anchor)
+                      : undefined
+                  }
+                  noteOpen={
+                    !!displayPlayer && seatNotePreview.target?.playerId === displayPlayer.id
+                  }
                   arrival={lightningRoom ? seatArrivals[seatNumber] : undefined}
                   foldCommitted={
                     lightningRoom != null &&
@@ -33573,6 +33640,19 @@ function LiveTablePage({
                           (It was in TableModalsLayer when this was written; it
                           moved on 2026-08-26 and this line was corrected on
                           2026-08-27.) */}
+                      {/* THE NOTE AT THE DECISION (2026-12-03): one line of
+                          the hero's note on the opponent whose bet is being
+                          faced. Out of the flow and not tappable; taken down
+                          while the raise panel is open, which grows up
+                          through the band it stands in. */}
+                      {facedNotedOpponent && !raisePanelOpen && (
+                        <DecisionNoteStrip
+                          viewerId={userId}
+                          opponentId={facedNotedOpponent.id}
+                          opponentName={facedNotedOpponent.name}
+                          color={notedPlayerIds.get(facedNotedOpponent.id)}
+                        />
+                      )}
                       <ActionPanel
                         controllerSettings={actionControllerSettings}
                         maxPlayers={tableState.maxPlayers}
@@ -34297,6 +34377,18 @@ function LiveTablePage({
           </div>
         );
       })()}
+      {/* THE NOTE PREVIEW (2026-12-03): the card a seat's post-it opens. A
+          child of the table's own root, so it is placed against this table
+          and leaves the screen with it. Gone when the note is (or when the
+          table turns out to be anonymous: the map is then empty). */}
+      {seatNotePreview.target && notedPlayerIds.has(seatNotePreview.target.playerId) && (
+        <SeatNotePreview
+          viewerId={userId}
+          target={seatNotePreview.target}
+          color={notedPlayerIds.get(seatNotePreview.target.playerId)}
+          onClose={seatNotePreview.close}
+        />
+      )}
       <TableModalsLayer
         cashStatsClusterId={lightningRoom?.clusterId}
         isActive={isActive}

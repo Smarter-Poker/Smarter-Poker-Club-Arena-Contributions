@@ -13,6 +13,10 @@
  * replaces; surfacePin leaves out its title and "?". The snapshots were
  * recorded against the old page on main 65a64d1f6 and are unchanged by the
  * pass.
+ *
+ * 2026-12-03: the Player Workspaces row gained one door, Player Notes, which
+ * opens the viewer's Notes Library (the one app-level note dialog). Each
+ * signed-in pin gained that one control line and nothing else moved.
  */
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -209,6 +213,7 @@ vi.mock('../../src/components/social/PlayerActivityFeed', () => ({ default: () =
 vi.mock('../../src/components/social/ReferralDashboard', () => ({ default: () => null }));
 
 import ProfilePage from '../../src/pages/ProfilePage';
+import { usePlayerNoteDialogStore } from '../../src/stores/usePlayerNoteDialogStore';
 
 async function flush() {
   await act(async () => {
@@ -310,6 +315,7 @@ describe('the Profile page prints the same surface after its frames move', () =>
           "button|button|Open Full Player Analytics →|",
           "button|button|Open VIP Ledger →|",
           "button|button|Player AnalyticsDeep Stats And Leak Analysis↗|",
+          "button|button|Player NotesYour Private Notes On Opponents↗|",
           "button|button|PromotionsLive Offers And Eligibility↗|",
           "button|button|SettingsTable, Alerts And Security↗|",
           "button|button|Snapshot|aria-selected=true",
@@ -393,6 +399,7 @@ describe('the Profile page prints the same surface after its frames move', () =>
           "button|button|Open Achievement Vault →|",
           "button|button|Open VIP Ledger →|",
           "button|button|Player AnalyticsDeep Stats And Leak Analysis↗|",
+          "button|button|Player NotesYour Private Notes On Opponents↗|",
           "button|button|PromotionsLive Offers And Eligibility↗|",
           "button|button|SettingsTable, Alerts And Security↗|",
           "button|button|Snapshot|aria-selected=false",
@@ -450,6 +457,7 @@ describe('the Profile page prints the same surface after its frames move', () =>
           "button|button|Open Complete Transaction History →|",
           "button|button|Open VIP Ledger →|",
           "button|button|Player AnalyticsDeep Stats And Leak Analysis↗|",
+          "button|button|Player NotesYour Private Notes On Opponents↗|",
           "button|button|PromotionsLive Offers And Eligibility↗|",
           "button|button|SettingsTable, Alerts And Security↗|",
           "button|button|Snapshot|aria-selected=false",
@@ -513,6 +521,7 @@ describe('the Profile page prints the same surface after its frames move', () =>
           "button|button|NotificationsSeat Calls And Signals↗|",
           "button|button|Open VIP Ledger →|",
           "button|button|Player AnalyticsDeep Stats And Leak Analysis↗|",
+          "button|button|Player NotesYour Private Notes On Opponents↗|",
           "button|button|PromotionsLive Offers And Eligibility↗|",
           "button|button|SettingsTable, Alerts And Security↗|",
           "button|button|Snapshot|aria-selected=false",
@@ -574,6 +583,7 @@ describe('the Profile page prints the same surface after its frames move', () =>
           "button|button|NotificationsSeat Calls And Signals↗|",
           "button|button|Open Full Player Analytics →|",
           "button|button|Player AnalyticsDeep Stats And Leak Analysis↗|",
+          "button|button|Player NotesYour Private Notes On Opponents↗|",
           "button|button|PromotionsLive Offers And Eligibility↗|",
           "button|button|SettingsTable, Alerts And Security↗|",
           "button|button|Snapshot|aria-selected=true",
@@ -624,6 +634,7 @@ describe('the Profile page prints the same surface after its frames move', () =>
           "button|button|Network|aria-selected=false",
           "button|button|NotificationsSeat Calls And Signals↗|",
           "button|button|Player AnalyticsDeep Stats And Leak Analysis↗|",
+          "button|button|Player NotesYour Private Notes On Opponents↗|",
           "button|button|PromotionsLive Offers And Eligibility↗|",
           "button|button|SettingsTable, Alerts And Security↗|",
           "button|button|Snapshot|aria-selected=false",
@@ -658,5 +669,28 @@ describe('the Profile page prints the same surface after its frames move', () =>
         "text": "No Hands Recorded Yet | BetaBluff | Player # | 101 | Member | <date>26 | Cash Hands | - | VPIP | - | ROI | - | Streak | 4D | Table Avatar | Not Set | Membership | Not VIP | Membership Benefits Are Open On The VIP Page | Cumulative P/L | Settled Hand Results By Day | No Recent Transactions To Display.",
       }
     `);
+  });
+});
+
+describe('Player Notes on the profile page (2026-12-03)', () => {
+  afterEach(() => {
+    usePlayerNoteDialogStore.setState({ target: null, library: false });
+  });
+
+  it('opens the Notes Library through the one store and leaves the page where it is', async () => {
+    mocks.profileReads.set('account-a', Promise.resolve(profile('account-a', 'AlphaAce', true)));
+    mocks.stats = STATS;
+    await mount();
+    expect(usePlayerNoteDialogStore.getState().library).toBe(false);
+    const workspaces = screen.getByRole('navigation', { name: 'Player Workspaces' });
+    const door = Array.from(workspaces.querySelectorAll('button')).find((button) =>
+      button.textContent?.startsWith('Player Notes')
+    )!;
+    // The same row dress as its neighbours.
+    expect(door.className).toBe(workspaces.querySelector('button')!.className);
+    fireEvent.click(door);
+    expect(usePlayerNoteDialogStore.getState().library).toBe(true);
+    expect(usePlayerNoteDialogStore.getState().target).toBeNull();
+    expect(screen.getByRole('navigation', { name: 'Player Workspaces' })).toBeTruthy();
   });
 });

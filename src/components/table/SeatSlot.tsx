@@ -497,6 +497,16 @@ export interface SeatSlotProps {
    * (or absent) keeps the brass face.
    */
   noteColor?: string;
+  /**
+   * TAP THE POST-IT (2026-12-03). Given this, the post-it carries a real
+   * button: a tap (or Enter / Space) calls it with the post-it's own element,
+   * which the table anchors its note preview to. Absent, the post-it is a
+   * picture and the avatar tap stays the only way into the note. The table
+   * never passes it at an anonymous table (it never passes `hasNote` there).
+   */
+  onNoteOpen?: (anchor: HTMLElement) => void;
+  /** The note preview for this seat is open: the button says so (aria-expanded). */
+  noteOpen?: boolean;
   /** Bible V8 §11.1: Show/hide player avatar images */
   showAvatar?: boolean;
   /** Visible felt portraits load immediately; retained hidden tables may defer them. */
@@ -972,6 +982,8 @@ export const SeatSlot = memo(
       onAvatarClick,
       hasNote = false,
       noteColor,
+      onNoteOpen,
+      noteOpen = false,
       showAvatar = true,
       avatarLoading = 'eager',
       gesturesEnabled = true,
@@ -1022,8 +1034,8 @@ export const SeatSlot = memo(
      * to be correct for a click that lands before React commits, and there is
      * nothing to clean up.
      */
-    const callbacksRef = useRef({ onSit, onAction, onAvatarClick });
-    callbacksRef.current = { onSit, onAction, onAvatarClick };
+    const callbacksRef = useRef({ onSit, onAction, onAvatarClick, onNoteOpen });
+    callbacksRef.current = { onSit, onAction, onAvatarClick, onNoteOpen };
 
     /**
      * Dan 2026-08-23: "when a player folds, their blue countdown light should
@@ -2686,6 +2698,8 @@ export const SeatSlot = memo(
     const holoEligible = isVipBust && !avatarBroken && !rigActive;
     // The hero can now be clicked to open the profile modal.
     const avatarClickable = !!onAvatarClick;
+    /* The post-it is a control only when the table gave it somewhere to go. */
+    const noteOpens = !!onNoteOpen;
 
     // COMPETITOR-PARITY 2026-08-19 (Card Squeeze): single source of truth for
     // "the hero's cards are currently face down awaiting a squeeze".
@@ -3454,16 +3468,26 @@ export const SeatSlot = memo(
           {/* THE POST-IT (Dan 2026-11-04): the viewer has a private note on
               this player. Sits on the avatar's lower-left shoulder, opposite
               the status dot, so neither the bounty pill (seat top-left) nor
-              the position badge (avatar top-right) can paint over it. It is
-              a marker, not a button: the avatar tap already opens the notes. */}
+              the position badge (avatar top-right) can paint over it.
+
+              TAP THE POST-IT (2026-12-03). Until this date it was a picture
+              and the only way into the note was the avatar's menu, two taps
+              and a sheet away. Given `onNoteOpen` it carries a real button,
+              laid over the glyph the way the inline post-it does it
+              (components/common/PlayerNoteMarker): absolutely positioned and
+              44 by 44 pixels, so it adds a tap target and no layout. The
+              glyph's box, corner and size are exactly what they were. The
+              avatar is a sibling, not an ancestor, and the tap is kept from
+              the seat's own handlers, so it never also opens the menu. */}
           {hasNote && !player.isHero && (
             <span
               className={`seat__note-marker${
                 noteColor && noteColor !== 'none' ? ` seat__note-marker--${noteColor}` : ''
-              }`}
-              role="img"
-              aria-label="You Have A Note On This Player"
-              title="You Have A Note On This Player"
+              }${noteOpens ? ' seat__note-marker--opens' : ''}`}
+              // An image has no interactive children, so the button carries the name.
+              role={noteOpens ? undefined : 'img'}
+              aria-label={noteOpens ? undefined : 'You Have A Note On This Player'}
+              title={noteOpens ? undefined : 'You Have A Note On This Player'}
             >
               <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
                 <path
@@ -3488,6 +3512,24 @@ export const SeatSlot = memo(
                   fill="none"
                 />
               </svg>
+              {noteOpens && (
+                <button
+                  type="button"
+                  className="seat__note-open"
+                  data-testid="seat-note-open"
+                  aria-label={`Open Your Note On ${player.name}`}
+                  title={`Open Your Note On ${player.name}`}
+                  aria-expanded={noteOpen}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    callbacksRef.current.onNoteOpen?.(e.currentTarget);
+                  }}
+                />
+              )}
             </span>
           )}
 
@@ -4179,6 +4221,9 @@ export const SeatSlot = memo(
     if (prev.showBadges !== next.showBadges) return false;
     if (prev.hasNote !== next.hasNote) return false;
     if (prev.noteColor !== next.noteColor) return false;
+    // The post-it becoming (or ceasing to be) a control, and its open state.
+    if (!!prev.onNoteOpen !== !!next.onNoteOpen) return false;
+    if (prev.noteOpen !== next.noteOpen) return false;
     if (prev.isDealing !== next.isDealing) return false;
     if (prev.dealPending !== next.dealPending) return false;
     // 2026-04-15 §6.1: re-render on new turn so CSS ring restarts.

@@ -118,8 +118,10 @@ import {
   NOTE_FEED_LINGER_MS,
   __closePlayerNoteFeedsForTests,
   NOTE_DELETE_ECHO_MS,
+  usePlayerNoteFeed,
   usePlayerNoteMarkers,
 } from '../../src/hooks/usePlayerNoteMarkers';
+import { useHasAnyPlayerNote } from '../../src/hooks/useHasAnyPlayerNote';
 import { playerNotesService } from '../../src/services/PlayerNotesService';
 
 /** Let the mocked read and its handlers settle without real timers. */
@@ -949,5 +951,132 @@ describe('usePlayerNoteMarkers', () => {
       await waitFor(() => expect(hook.result.current.has('villain-1')).toBe(true));
       expect(mocks.reads).toBe(2);
     });
+  });
+});
+
+/* 2026-12-03: the opponent menu's first-use hint asked the database for the
+   viewer's whole set of noted players on every mount, beside the shared feed
+   that had already read the same rows. It answers from the feed now, which
+   has to say whether it has been read: an empty set before a read is not
+   "no notes". */
+describe('usePlayerNoteFeed says whether the set has been read', () => {
+  it('is not loaded until the read answers, then loaded with the set', async () => {
+    mocks.rows = [{ target_user_id: 'villain-1', color_label: 'red' }];
+    const { result } = renderHook(() => usePlayerNoteFeed('me'));
+    expect(result.current).toEqual({ noted: new Map(), loaded: false });
+    await settle();
+    expect(result.current.loaded).toBe(true);
+    expect([...result.current.noted]).toEqual([['villain-1', 'red']]);
+  });
+
+  it('is loaded with an empty set for a viewer with no notes', async () => {
+    const { result } = renderHook(() => usePlayerNoteFeed('me'));
+    await settle();
+    expect(result.current.loaded).toBe(true);
+    expect(result.current.noted.size).toBe(0);
+  });
+
+  it('stays not loaded when the read fails', async () => {
+    mocks.error = { message: 'permission denied' };
+    const { result } = renderHook(() => usePlayerNoteFeed('me'));
+    await settle();
+    expect(result.current.loaded).toBe(false);
+    expect(result.current.noted.size).toBe(0);
+  });
+
+  it('shares the one feed with usePlayerNoteMarkers: one read, one channel', async () => {
+    mocks.rows = [{ target_user_id: 'villain-1', color_label: 'none' }];
+    const markers = renderHook(() => usePlayerNoteMarkers('me'));
+    const feed = renderHook(() => usePlayerNoteFeed('me'));
+    await settle();
+    expect(mocks.reads).toBe(1);
+    expect(realtime.channels).toBe(1);
+    expect(feed.result.current.noted).toBe(markers.result.current);
+    // A reader that arrives after the read is told at once, with no new read.
+    const late = renderHook(() => usePlayerNoteFeed('me'));
+    expect(late.result.current.loaded).toBe(true);
+    expect(mocks.reads).toBe(1);
+  });
+
+  it('answers nothing for a signed-out viewer or a guest, and reads nothing', () => {
+    expect(renderHook(() => usePlayerNoteFeed(null)).result.current.loaded).toBe(false);
+    expect(renderHook(() => usePlayerNoteFeed('guest')).result.current.loaded).toBe(false);
+    expect(mocks.reads).toBe(0);
+  });
+
+  it("never shows one account's answer to the next", async () => {
+    mocks.rows = [{ target_user_id: 'villain-1', color_label: 'red' }];
+    const { result, rerender } = renderHook(({ id }) => usePlayerNoteFeed(id), {
+      initialProps: { id: 'me' as string | null },
+    });
+    await settle();
+    expect(result.current.loaded).toBe(true);
+    mocks.rows = [];
+    rerender({ id: 'someone-else' });
+    // The very render of the switch: not the previous account's set.
+    expect(result.current.noted.size).toBe(0);
+    await settle();
+    expect(result.current).toMatchObject({ loaded: true });
+    expect(result.current.noted.size).toBe(0);
+    rerender({ id: null });
+    expect(result.current.loaded).toBe(false);
+  });
+});
+
+describe('useHasAnyPlayerNote answers from the shared feed', () => {
+  it('is null until the read answers, then true with a note', async () => {
+    mocks.rows = [{ target_user_id: 'villain-1', color_label: 'none' }];
+    const { result } = renderHook(() => useHasAnyPlayerNote('me'));
+    expect(result.current).toBeNull();
+    await settle();
+    expect(result.current).toBe(true);
+  });
+
+  it('is false only after a read that succeeded and found nothing', async () => {
+    const { result } = renderHook(() => useHasAnyPlayerNote('me'));
+    expect(result.current).toBeNull();
+    await settle();
+    expect(result.current).toBe(false);
+  });
+
+  it('stays null when the read fails: unknown is never "no notes"', async () => {
+    mocks.error = { message: 'permission denied' };
+    const { result } = renderHook(() => useHasAnyPlayerNote('me'));
+    await settle();
+    expect(result.current).toBeNull();
+  });
+
+  it('makes no read of its own beside the seat markers, on any number of mounts', async () => {
+    renderHook(() => usePlayerNoteMarkers('me'));
+    await settle();
+    expect(mocks.reads).toBe(1);
+    for (let i = 0; i < 3; i += 1) {
+      const menu = renderHook(() => useHasAnyPlayerNote('me'));
+      expect(menu.result.current).toBe(false); // already known: no wait, no read
+      menu.unmount();
+    }
+    await settle();
+    expect(mocks.reads).toBe(1);
+  });
+
+  it('turns true the moment a note is saved on this device, without a read', async () => {
+    const { result } = renderHook(() => useHasAnyPlayerNote('me'));
+    await settle();
+    expect(result.current).toBe(false);
+    act(() => {
+      playerNotesService.notifyChanged({
+        userId: 'me',
+        targetUserId: 'villain-9',
+        hasNote: true,
+        colorLabel: 'blue',
+      });
+    });
+    expect(result.current).toBe(true);
+    expect(mocks.reads).toBe(1);
+  });
+
+  it('is null for no viewer and asks for nothing', () => {
+    expect(renderHook(() => useHasAnyPlayerNote(null)).result.current).toBeNull();
+    expect(mocks.reads).toBe(0);
   });
 });

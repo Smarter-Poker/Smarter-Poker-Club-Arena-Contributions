@@ -76,6 +76,7 @@ import {
 import { variantRank, UNLISTED_VARIANT_RANK } from './variantRank';
 import { lobbyLedAttributes } from './lobbyLedSchema';
 import { headingForOrder } from './lobbySortBridge';
+import { PlayerNoteMarker } from '../common/PlayerNoteMarker';
 import './LobbyTable.css';
 import './LobbySortBar.css';
 import './CompactLobbyRows.css';
@@ -724,6 +725,36 @@ function PlayerStateChip(
   );
 }
 
+/** How many post-its a row prints before it says "and more". */
+const NOTED_SEAT_MARKS_SHOWN = 4;
+
+/**
+ * The viewer's noted opponents seated in this game (2026-12-03): one post-it
+ * per player, in that note's colour. Printed only while the lobby's Players I
+ * Have Noted filter is on (the context has no answer otherwise) and never for
+ * an anonymous table or a Lightning pool. The row is itself the control, so
+ * the post-its take no tap.
+ */
+function NotedSeatMarks({ entry, ctx }: { entry: LobbyEntry; ctx: LobbyRowContext }) {
+  const colours = ctx.notedSeatColours?.(entry);
+  if (!colours || colours.length === 0) return null;
+  const label =
+    colours.length === 1
+      ? 'One Player You Have Noted Is Seated Here'
+      : `${colours.length} Players You Have Noted Are Seated Here`;
+  return (
+    <span className="lt-noted" role="img" aria-label={label} title={label}>
+      {colours.slice(0, NOTED_SEAT_MARKS_SHOWN).map((colour, index) => (
+        <PlayerNoteMarker key={index} color={colour} size={12} />
+      ))}
+      {colours.length > NOTED_SEAT_MARKS_SHOWN && (
+        <span className="lt-noted__more">+{colours.length - NOTED_SEAT_MARKS_SHOWN}</span>
+      )}
+      <span className="lt-noted__word">Noted</span>
+    </span>
+  );
+}
+
 function StartsCell({ entry }: { entry: LobbyEntry }) {
   /* A cash table has no starting time and never will — it is running now.
      "When Full" was being printed under a Starting Time heading on every cash
@@ -1196,6 +1227,7 @@ const COL_NAME: ColumnDef = {
           <TournamentRowSignals entry={e} badgesOnly />
           <LobbyFlagChips entry={e} />
           <PlayerStateChip entry={e} ctx={ctx} />
+          <NotedSeatMarks entry={e} ctx={ctx} />
         </span>
       );
     }
@@ -1218,6 +1250,7 @@ const COL_NAME: ColumnDef = {
           <CashStyleCopy entry={e} />
           <LobbyFlagChips entry={e} />
           <PlayerStateChip entry={e} ctx={ctx} />
+          <NotedSeatMarks entry={e} ctx={ctx} />
         </span>
       );
     }
@@ -1229,6 +1262,7 @@ const COL_NAME: ColumnDef = {
         {e.kind === 'spin' && ctx.spinTopTierLive && <SpinTopTierBadge />}
         <LobbyFlagChips entry={e} />
         <PlayerStateChip entry={e} ctx={ctx} />
+        <NotedSeatMarks entry={e} ctx={ctx} />
       </span>
     );
   },

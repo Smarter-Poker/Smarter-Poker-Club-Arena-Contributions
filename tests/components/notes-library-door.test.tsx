@@ -40,7 +40,7 @@ const db = vi.hoisted(() => ({
   listReads: 0,
   feed: new Set<(change: { userId: string; targetUserId: string; hasNote: boolean }) => void>(),
   // One object for the life of the file: the panel's load effect depends on it.
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() },
 }));
 vi.mock('../../src/hooks/useAuthUser', () => ({ useAuthUser: () => ({ user: { id: 'me' } }) }));
 vi.mock('../../src/hooks/useStaggerAnimation', () => ({
@@ -54,37 +54,38 @@ vi.mock('../../src/utils/playerDisplayName', () => ({
   PLAYER_NAME_COLUMNS: 'username',
   playerDisplayName: (profile?: { username?: string } | null) => profile?.username || 'Player',
 }));
-vi.mock('../../src/services/PlayerNotesService', () => ({
-  NOTE_COLORS: [{ name: 'Default', value: 'none', hex: '#6b7280' }],
-  PLAYER_TAGS: ['Aggressive'],
-  LABEL_TO_HEX: { none: '#6b7280', red: '#ef4444' },
-  playerNotesService: {
-    clearCache: vi.fn(),
-    notifyChanged: vi.fn(),
-    deleteNote: vi.fn(),
-    subscribe: (listener: (change: never) => void) => {
-      db.feed.add(listener as never);
-      return () => db.feed.delete(listener as never);
+/* The real notes service, with its change feed observed; and an in-memory
+   table answering the library's paged read (2026-12-03). */
+vi.mock('../../src/services/PlayerNotesService', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/PlayerNotesService')>();
+  actual.playerNotesService.subscribe = ((listener: (change: never) => void) => {
+    db.feed.add(listener as never);
+    return () => db.feed.delete(listener as never);
+  }) as typeof actual.playerNotesService.subscribe;
+  return actual;
+});
+vi.mock('../../src/lib/supabase', async () => {
+  const { createFakeDb, fakeSupabase } = await import('../support/notesFakeDb');
+  const fake = createFakeDb();
+  const client = fakeSupabase(fake);
+  fake.missing.add('player_note_revisions');
+  return {
+    supabase: {
+      from: (table: string) => {
+        fake.tables.player_notes = db.list.map((row) => ({ user_id: 'me', ...row }));
+        fake.tables.profiles = [{ id: 'villain-7', username: 'the_bandit' }];
+        fake.fail = (call) => {
+          // One page read of the list is one "list read".
+          if (call.table === 'player_notes' && call.op === 'select' && call.range) {
+            db.listReads += 1;
+          }
+          return null;
+        };
+        return client.from(table);
+      },
     },
-  },
-}));
-vi.mock('../../src/lib/supabase', () => ({
-  supabase: {
-    from: () => {
-      const builder: Record<string, any> = {};
-      builder.select = () => builder;
-      builder.eq = () => builder;
-      builder.maybeSingle = () => Promise.resolve({ data: null, error: null });
-      builder.order = () => {
-        db.listReads += 1;
-        return Promise.resolve({ data: db.list, error: null });
-      };
-      builder.in = () =>
-        Promise.resolve({ data: [{ id: 'villain-7', username: 'the_bandit' }], error: null });
-      return builder;
-    },
-  },
-}));
+  };
+});
 
 import { PlayerNoteDialogHost } from '../../src/components/common/PlayerNoteDialogHost';
 import PlayerNotesPanel from '../../src/components/gameplay/PlayerNotesPanel';

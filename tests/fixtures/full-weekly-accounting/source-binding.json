@@ -387,7 +387,7 @@
     "tests/components/cashier-cashout-generations.test.tsx": "59a5713cda117104b0a95c621acb9535fceac1edeb347392c8c301a8b168b9dc",
     "tests/components/cashout-own-event-acknowledgment.test.tsx": "1755de4f15bd49984533911a5f87d028c6c6285e1488ffb208fed20b217ed98a",
     "tests/unit/FinancialAlertServiceRead.test.ts": "2e9f47a08edbc96afb48d026dbec4fdf55b12a07bcb1f8cbc924af3b13ff4934",
-    "tests/unit/discardedErrorReadRatchet.test.ts": "3f7253872b6f7e6ca81a2e8c0f30955e3d0d98f4b918745bbef10f2cc355556e",
+    "tests/unit/discardedErrorReadRatchet.test.ts": "0118a60e287e83862dbb2ec1c04816e8243c5edf9faf69a60beb53caefeb29fb",
     "tests/fixtures/correction-writer-authority/README.md": "9ac3f0c9954e25e93d357df32611e4cc08dd40d6b7a81df68537481a27c1a4b2",
     "tests/fixtures/correction-writer-authority/accepted-authority-supplement.sql": "af0366d687755efc1bd8c5b7534d7b3e0059c14f8dabcbe05e68121f3aa40fae",
     "tests/fixtures/correction-writer-authority/authority-regression.sql": "0786d373254eb6cd874577b8eb2cab16d82ec46c492d29d59288ed483a3ea939",
@@ -9044,6 +9044,19 @@
         "kind": "sha256",
         "previous": "39b7ca0515e2dfd5a5cc30094e07033c52fd265411010ba62ba74f7f7e74261d",
         "current": "e9bd2f2c7387c65be5003a57fcd14a957b0aa5dd120d8f7130cd09abc3077431"
+      }
+    ],
+    "financialRecertification": false,
+    "executionPerformed": false
+  },
+  "playerNotesPanelErrorReadRatchetTighten_20261203": {
+    "reason": "Player notes wave 2 moved the Notes Library's names read out of PlayerNotesPanel into the paged library read (src/services/notes/playerNotesLibrary), which binds and throws its error. The reviewed ratchet diff tightens PlayerNotesPanel from 1 to 0; no baseline is widened and no financial source, fixture, or assertion changed.",
+    "changes": [
+      {
+        "path": "tests/unit/discardedErrorReadRatchet.test.ts",
+        "kind": "sha256",
+        "previous": "3f7253872b6f7e6ca81a2e8c0f30955e3d0d98f4b918745bbef10f2cc355556e",
+        "current": "0118a60e287e83862dbb2ec1c04816e8243c5edf9faf69a60beb53caefeb29fb"
       }
     ],
     "financialRecertification": false,

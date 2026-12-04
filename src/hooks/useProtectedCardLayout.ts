@@ -37,6 +37,7 @@ import {
   firstWagerOnFelt,
   insideClassicGreen,
   greedyProtectedWagers,
+  slideClearOfNoteMarker,
   wagerBoxesOverlap,
 } from '../lib/protectedWagerPlacement';
 import {
@@ -266,7 +267,7 @@ export function useProtectedCardLayout(
         const box = bet.getBoundingClientRect();
         const blockers = Array.from(
           scaler.querySelectorAll(
-            '.seat__avatar-img,.seat__info,.seat__hand-name,.seat__mucked-label,.seat__action,.seat__bounty,.seat__position-badge,.seat__cards .seat__card,.seat__bet-chips,.table-brand,.community-area,.pot-display,.pot-display__pile,.dealer-button'
+            '.seat__avatar-img,.seat__info,.seat__hand-name,.seat__mucked-label,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,.seat__cards .seat__card,.seat__bet-chips,.table-brand,.community-area,.pot-display,.pot-display__pile,.dealer-button'
           )
         )
           .filter((e) => e !== bet)
@@ -325,6 +326,76 @@ export function useProtectedCardLayout(
         for (const name of ['--bet-offset-x', '--bet-offset-y', '--collect-dx', '--collect-dy'])
           bet.style.removeProperty(name);
       });
+    };
+    /* THE POST-IT IS NEVER UNDER A WAGER, OFF THE PHONE TOO (2026-12-03).
+       The solver below runs on a portrait phone only. Everywhere else a wager
+       rests where the seat geometry puts it, and on a desktop full ring the
+       mid-side chairs' rest point is the inboard shoulder the post-it stands
+       on: an all-in puck covered it. A wager whose box reaches its own
+       seat's post-it is slid clear of it, the shortest straight way that
+       touches no plate, tag, badge, board, pot or other wager
+       (slideClearOfNoteMarker). Nothing else moves: a wager that already
+       clears the post-it, and every wager on a seat without one, keeps the
+       rest point it inherits, and no portrait is touched. Recomputed from
+       that inherited rest point on every pass, so it never compounds. */
+    const noteCleared = new WeakSet<HTMLElement>();
+    const clearWagersOfNoteMarkers = () => {
+      const scale = tableRenderScale(scaler);
+      const names = ['--bet-offset-x', '--bet-offset-y', '--collect-dx', '--collect-dy'];
+      const boxOf = (element: Element) => {
+        const r = element.getBoundingClientRect();
+        return { left: r.left, top: r.top, width: r.width, height: r.height };
+      };
+      /* What the seat geometry positions: the wager itself, or the group
+         that carries the ALL IN puck beside it (wider and landscape layouts
+         assemble the two side by side and place the group; SeatSlot.css). */
+      const placed = new Set<HTMLElement>();
+      for (const bet of wagers()) {
+        const group = bet.closest<HTMLElement>('.seat__wager-group');
+        placed.add(group && getComputedStyle(group).display !== 'contents' ? group : bet);
+      }
+      const release = (wager: HTMLElement) => {
+        if (!noteCleared.has(wager)) return;
+        names.forEach((name) => wager.style.removeProperty(name));
+        noteCleared.delete(wager);
+      };
+      for (const wager of placed) {
+        const marker = wager.closest('.seat')?.querySelector('.seat__note-marker');
+        const live = boxOf(wager);
+        if (!marker || !live.width || !live.height) {
+          release(wager);
+          continue;
+        }
+        const inherited = getComputedStyle(wager.parentElement ?? wager);
+        const base = names.map((name) => parseFloat(inherited.getPropertyValue(name)) || 0);
+        const own = getComputedStyle(wager);
+        // The wager at its inherited rest point: the live box less any slide
+        // an earlier pass wrote on the element itself.
+        const rest = {
+          ...live,
+          left: live.left - ((parseFloat(own.getPropertyValue(names[0])) || 0) - base[0]) * scale,
+          top: live.top - ((parseFloat(own.getPropertyValue(names[1])) || 0) - base[1]) * scale,
+        };
+        const blockers = Array.from(
+          page.querySelectorAll(
+            '.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,.seat__cards .seat__card,.seat__bet-chips,.community-area,.pot-display,.pot-display__pile,.dealer-button,.table-brand'
+          )
+        )
+          .filter((element) => element !== marker && !wager.contains(element))
+          .map(boxOf)
+          .filter((box) => box.width > 0 && box.height > 0);
+        const slide = slideClearOfNoteMarker(rest, boxOf(marker), blockers);
+        if (!slide.dx && !slide.dy) {
+          release(wager);
+          continue;
+        }
+        const dx = slide.dx / scale;
+        const dy = slide.dy / scale;
+        // The collect target stays where it was: the sweep starts further out.
+        const next = [base[0] + dx, base[1] + dy, base[2] - dx, base[3] - dy];
+        names.forEach((name, index) => wager.style.setProperty(name, `${next[index]}px`));
+        noteCleared.add(wager);
+      }
     };
     const hasPendingCardMotion = (rows: HTMLElement[]) => {
       const entering = rows
@@ -1341,7 +1412,7 @@ export function useProtectedCardLayout(
           (!classicGreen || insideClassicGreen(box, canvas, 8 * scale));
         const obstacles = Array.from(
           page.querySelectorAll(
-            `.community-area, .table-brand, .pot-display, .pot-display__pile, .seat__avatar-img, .seat__info, .seat__action, .seat__bounty, .seat__position-badge, ${markerCards}, .bbj-widget, .bbj-mini-plate, .chat-collapsed, .mtp-lobby-btn`
+            `.community-area, .table-brand, .pot-display, .pot-display__pile, .seat__avatar-img, .seat__info, .seat__action, .seat__bounty, .seat__position-badge, .seat__note-marker, ${markerCards}, .bbj-widget, .bbj-mini-plate, .chat-collapsed, .mtp-lobby-btn`
           )
         )
           .map(visibleBox)
@@ -1485,7 +1556,7 @@ export function useProtectedCardLayout(
           ...(reservedDealer ? [reservedDealer] : []),
           ...Array.from(
             page.querySelectorAll(
-              `.community-area,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
+              `.community-area,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
             )
           )
             .map(visibleBox)
@@ -1506,7 +1577,7 @@ export function useProtectedCardLayout(
           const obstacles = trial
             ? Array.from(
                 page.querySelectorAll(
-                  `.community-area,.table-brand,.pot-display,.pot-display__pile,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,${markerCards},.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
+                  `.community-area,.table-brand,.pot-display,.pot-display__pile,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
                 )
               )
                 .map(visibleBox)
@@ -1974,7 +2045,7 @@ export function useProtectedCardLayout(
                 (seat) => {
                   const parts = Array.from(
                     seat.querySelectorAll(
-                      '.seat__avatar-img,:scope > .seat__info,:scope > .seat__action,:scope > .seat__bounty,.seat__position-badge'
+                      '.seat__avatar-img,:scope > .seat__info,:scope > .seat__action,:scope > .seat__bounty,.seat__position-badge,.seat__note-marker'
                     )
                   )
                     .map(visibleBox)
@@ -2039,7 +2110,7 @@ export function useProtectedCardLayout(
               });
               const keepouts = Array.from(
                 page.querySelectorAll(
-                  `.community-area,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed`
+                  `.community-area,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed`
                 )
               )
                 .map(visibleBox)
@@ -2167,7 +2238,7 @@ export function useProtectedCardLayout(
             }
             const ownParts = Array.from(
               seat.querySelectorAll(
-                '.seat__avatar-img,:scope > .seat__info,:scope > .seat__action,:scope > .seat__bounty,.seat__position-badge'
+                '.seat__avatar-img,:scope > .seat__info,:scope > .seat__action,:scope > .seat__bounty,.seat__position-badge,.seat__note-marker'
               )
             )
               .map(visibleBox)
@@ -2179,7 +2250,7 @@ export function useProtectedCardLayout(
               : 0;
             const contacts = Array.from(
               page.querySelectorAll(
-                '.community-area,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge'
+                '.community-area,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker'
               )
             )
               .concat(artwork.anchorCards())
@@ -2398,7 +2469,7 @@ export function useProtectedCardLayout(
                 (seat) => {
                   const parts = Array.from(
                     seat.querySelectorAll(
-                      '.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge'
+                      '.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker'
                     )
                   )
                     .map(visibleBox)
@@ -2438,7 +2509,7 @@ export function useProtectedCardLayout(
             if (!retained.length) return [];
             const fixed = Array.from(
               page.querySelectorAll(
-                `.community-area,.table-brand,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
+                `.community-area,.table-brand,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
               )
             )
               .filter((element) => !compactNine || !element.matches('.table-brand'))
@@ -2628,7 +2699,7 @@ export function useProtectedCardLayout(
               >();
               const proposalObstacles = Array.from(
                 page.querySelectorAll(
-                  `.community-area,.table-brand,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
+                  `.community-area,.table-brand,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
                 )
               )
                 .filter((element) => !compactNine || !element.matches('.table-brand'))
@@ -2740,7 +2811,7 @@ export function useProtectedCardLayout(
                     return false;
                   const keepouts = Array.from(
                     page.querySelectorAll(
-                      `.community-area,.table-brand,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
+                      `.community-area,.table-brand,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
                     )
                   )
                     .filter((element) => !compactNine || !element.matches('.table-brand'))
@@ -2880,6 +2951,7 @@ export function useProtectedCardLayout(
           );
       }
       if (!phoneMarkers) placeRows(true);
+      if (!phoneMarkers) clearWagersOfNoteMarkers();
       // Once the original finite allocation is complete, later actions place
       // their own cards/chips around the chairs instead of moving a player.
       artwork.lock();
@@ -2914,6 +2986,20 @@ export function useProtectedCardLayout(
       paintReady = false;
       placeBase(...args);
       syncCollectionTargets();
+      /* Off the phone, the post-it is cleared on EVERY pass, not only one
+         that runs the base allocation to its end: a pass that leaves early
+         (cards still in motion, an owner gap, a retried spacing pass) must
+         not leave a wager resting over the post-it until something else
+         happens to move. Measured in WebKit (CSS Beat, 2026-12-03): the
+         desktop all-in pass returned early and the puck stayed on the note.
+         Idempotent: each run starts again from the inherited rest point. */
+      if (
+        !(
+          window.innerWidth <= PORTRAIT_CARD_LANE_MAX_VIEWPORT_PX &&
+          window.innerHeight > window.innerWidth
+        )
+      )
+        clearWagersOfNoteMarkers();
       if (
         paintReady &&
         !hasPendingCardMotion(Array.from(scaler.querySelectorAll<HTMLElement>('.seat__cards')))

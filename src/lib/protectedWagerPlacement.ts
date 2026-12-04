@@ -197,3 +197,46 @@ export function greedyProtectedWagers(
   }
   return result;
 }
+
+/**
+ * THE POST-IT IS NEVER UNDER A WAGER (2026-12-03).
+ *
+ * On a portrait phone the wager solver treats the seat's post-it
+ * (`.seat__note-marker`) as one more box to keep clear. Everywhere else a
+ * wager rests where the seat geometry puts it, and no solver runs: on a
+ * desktop full ring the mid-side chairs' rest point is the inboard shoulder,
+ * which is where the post-it stands, so an all-in puck covered it.
+ *
+ * This is the smallest correction for that layout: how far to slide a wager,
+ * along one axis, so its box clears the post-it by `air`. It answers 0, 0
+ * for a wager that already clears it (so a seat with no post-it, or a wager
+ * that is nowhere near one, rests exactly where it did). Of the four straight
+ * moves it takes the shortest whose box touches none of `blockers` (the
+ * plates, tags, badges, board, pot and other wagers); when every move touches
+ * one, the shortest move, because the post-it comes first.
+ */
+export function slideClearOfNoteMarker(
+  wager: CardBox,
+  marker: CardBox,
+  blockers: readonly CardBox[],
+  air = 3
+): { dx: number; dy: number } {
+  const touches = (a: CardBox, b: CardBox, gap: number) =>
+    a.left < b.left + b.width + gap &&
+    a.left + a.width > b.left - gap &&
+    a.top < b.top + b.height + gap &&
+    a.top + a.height > b.top - gap;
+  // `air - 0.5`: a wager resting exactly `air` away is clear, not a move.
+  if (!touches(wager, marker, air - 0.5)) return { dx: 0, dy: 0 };
+  const moves = [
+    { dx: marker.left + marker.width + air - wager.left, dy: 0 },
+    { dx: marker.left - air - (wager.left + wager.width), dy: 0 },
+    { dx: 0, dy: marker.top + marker.height + air - wager.top },
+    { dx: 0, dy: marker.top - air - (wager.top + wager.height) },
+  ].sort((a, b) => Math.abs(a.dx) + Math.abs(a.dy) - (Math.abs(b.dx) + Math.abs(b.dy)));
+  const clear = moves.find((move) => {
+    const moved = { ...wager, left: wager.left + move.dx, top: wager.top + move.dy };
+    return !blockers.some((blocker) => touches(moved, blocker, 0));
+  });
+  return clear ?? moves[0];
+}

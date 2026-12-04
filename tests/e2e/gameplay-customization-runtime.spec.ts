@@ -28,6 +28,11 @@ import { ensureAcceptedTerms } from './support/ensureAcceptedTerms';
 import { ensurePlayableProfile } from './support/ensurePlayableProfile';
 import { OneShotRequestGate, runWithOneShotRequestGate } from './support/oneShotRequestGate';
 import {
+  expectNoSeatNoteMarker,
+  expectSeatNoteMarkerPainted,
+  watchNotedPlayersRead,
+} from './support/seatNoteMarkerProof';
+import {
   CLEANUP_FREEZE_ALLOWANCE_MS,
   cleanupTemporaryCustomizationAccount,
   createTemporaryCustomizationAccount,
@@ -54,6 +59,10 @@ let VILLAIN_ID = '66666666-7777-4888-8999-aaaaaaaaaaaa';
 const HERO_AVATAR = '/avatars/table/free_samurai@2x.webp';
 const VILLAIN_AVATAR = '/avatars/table/free_rival@2x.webp';
 const RESPONSE_TIMEOUT = 60_000;
+// The table reads which opponents the player has notes on once per page load,
+// after it has mounted and resolved the signed-in player. The wait ends the
+// moment that read is answered; this is only how long its absence is tolerated.
+const NOTED_PLAYERS_READ_TIMEOUT = 2 * RESPONSE_TIMEOUT;
 
 const BASELINE = {
   game_type: 'ALL',
@@ -1742,6 +1751,13 @@ test.describe('production routed gameplay customization', () => {
 
       // Only the enrolled writer receives the next approval after WebKit closes.
       await signIn(reader, baseURL, account, { approvedBy: writer });
+      // Witness the writer table's own read of the player's noted opponents, so
+      // "no post-it" below is a statement about a table that has finished asking.
+      const writerFirstNotedRead = watchNotedPlayersRead(
+        writer,
+        account.id,
+        NOTED_PLAYERS_READ_TIMEOUT
+      );
       await Promise.all([
         writer.goto(`table/${tableId}`, {
           waitUntil: 'domcontentloaded',
@@ -1865,6 +1881,19 @@ test.describe('production routed gameplay customization', () => {
       // Only the two isolated certification accounts own these rows. No throw
       // is consumed and the projected table never buys in or changes live play.
       const rivalAvatar = writerRoot.locator('[data-seat-wrapper="2"] .seat__avatar');
+      // THE SEAT IS LOOKED AT (2026-12-03). A stored row says nothing about what
+      // is painted: the post-it was once under the name plate and once dimmed
+      // with a folded seat, and this journey passed both times because it never
+      // looked. tests/e2e/support/seatNoteMarkerProof.ts measures what reaches
+      // the screen; the opponent's state (acting, folded, away) is never an
+      // excuse, so none is read here.
+      const rivalSeat = writerRoot.locator('[data-seat-wrapper="2"]');
+      const notedBeforeAnyNote = await writerFirstNotedRead.answered('Before any note exists');
+      expect(
+        notedBeforeAnyNote,
+        'Before any note exists: a fresh certification account should have no noted opponents'
+      ).toEqual([]);
+      await expectNoSeatNoteMarker({ table: writerRoot, when: 'Before any note exists' });
       await tapReady(rivalAvatar);
       const picker = writer.locator('.throwable-selector');
       await expect(picker.locator('.throwable-selector__tabs button')).toHaveText([
@@ -1909,6 +1938,82 @@ test.describe('production routed gameplay customization', () => {
         .eq('user_id', account.id);
       if (privateRead.error) throw privateRead.error;
       expect(privateRead.data).toEqual([]);
+
+      // The post-it follows the save onto the opponent's seat, and only there.
+      const savedColour = await account.client
+        .from('player_notes')
+        .select('color_label')
+        .eq('user_id', account.id)
+        .eq('target_user_id', notesOpponent.id)
+        .maybeSingle();
+      if (savedColour.error) throw savedColour.error;
+      const noteColour = (savedColour.data?.color_label as string | null | undefined) ?? 'none';
+      const postItAfterSave = await expectSeatNoteMarkerPainted({
+        table: writerRoot,
+        seat: rivalSeat,
+        colour: noteColour,
+        when: 'After Save',
+      });
+      await test.info().attach('opponent-note-post-it', {
+        body: await writer.screenshot(),
+        contentType: 'image/png',
+      });
+
+      // "I never see it again": a fresh page load of the same table must paint
+      // the post-it from the database, with nothing of this session's memory.
+      const notedReadAfterReload = watchNotedPlayersRead(
+        writer,
+        account.id,
+        NOTED_PLAYERS_READ_TIMEOUT
+      );
+      await writer.reload({ waitUntil: 'domcontentloaded', timeout: RESPONSE_TIMEOUT });
+      await expect(
+        writerRoot,
+        'After reloading the noted table: the same table should reopen'
+      ).toBeVisible({ timeout: RESPONSE_TIMEOUT });
+      expect(
+        await notedReadAfterReload.answered('After reloading the noted table'),
+        'After reloading the noted table: the database should name the noted opponent'
+      ).toContain(notesOpponent.id);
+      const postItAfterReload = await expectSeatNoteMarkerPainted({
+        table: writerRoot,
+        seat: rivalSeat,
+        colour: noteColour,
+        when: 'After reloading the noted table',
+        // A cold load paints the seats under its loading cover first; the
+        // post-it has the same budget the table itself has to become ready.
+        timeoutMs: RESPONSE_TIMEOUT,
+      });
+      await test.info().attach('opponent-note-post-it-after-reload', {
+        body: await writer.screenshot(),
+        contentType: 'image/png',
+      });
+      await test.info().attach('opponent-note-post-it.json', {
+        contentType: 'application/json',
+        body: JSON.stringify({ noteColour, postItAfterSave, postItAfterReload }),
+      });
+      // The reloaded table is brought back to the readiness this journey held
+      // before the reload, so every step after it starts where it always did.
+      await expect
+        .poll(
+          () =>
+            writerTableArt.evaluate(
+              (image) =>
+                image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0
+            ),
+          {
+            message: 'After reloading the noted table: the table art should finish loading',
+            timeout: RESPONSE_TIMEOUT,
+          }
+        )
+        .toBe(true);
+      await expect(
+        writerRoot,
+        'After reloading the noted table: the appearance channel should be live again'
+      ).toHaveAttribute('data-player-appearance-sync', 'live', { timeout: RESPONSE_TIMEOUT });
+      await expect(writerCardBack).toBeVisible({ timeout: RESPONSE_TIMEOUT });
+      await expect(writerFaceCard).toBeVisible({ timeout: RESPONSE_TIMEOUT });
+
       await tapReady(rivalAvatar);
       await tapReady(
         picker.getByRole('button', { name: /^(Add A Note|Edit Your Note) On This Player$/ })
@@ -1931,8 +2036,13 @@ test.describe('production routed gameplay customization', () => {
       // A BLANK SAVE IS A CLEAR (2026-11-04): no text, tags or colour removes
       // the row rather than leaving an empty note that still counts as one.
       expect(cleared.data).toBeNull();
+      // The post-it leaves the seat with the note.
+      await expectNoSeatNoteMarker({ table: writerRoot, when: 'After the note was cleared' });
       console.log(
         '[player-notes-favorites] opponent menu, ten popular defaults, persisted edit/clear, reopen and private RLS passed'
+      );
+      console.log(
+        '[player-notes-seat] no post-it before a note; after Save the post-it was on the opponent seat only, on screen, topmost across its box and at full strength in the saved colour; it was painted again from the database after a reload; it left the seat when the note was cleared'
       );
 
       const firstTableArt = await writerTableArt.getAttribute('src');
@@ -2176,6 +2286,17 @@ test.describe('production routed gameplay customization', () => {
       });
 
       await tapReady(gallery.getByRole('button', { name: 'Done', exact: true }));
+      // Minutes after the clear, on the page that made it: nothing late (a
+      // realtime echo, a last-seen stamp) may have painted the post-it back.
+      await expectNoSeatNoteMarker({
+        table: writerRoot,
+        when: 'Long after the note was cleared, before the cold reload',
+      });
+      const notedReadAfterClearedReload = watchNotedPlayersRead(
+        writer,
+        account.id,
+        NOTED_PLAYERS_READ_TIMEOUT
+      );
       await writer.reload({ waitUntil: 'domcontentloaded', timeout: RESPONSE_TIMEOUT });
       const reloadedRoot = writer.locator('.multi-table-page__table-slot--active .table-page');
       await expect(reloadedRoot).toHaveAttribute('data-felt-theme', 'carbon_red', {
@@ -2192,6 +2313,19 @@ test.describe('production routed gameplay customization', () => {
         reloadedRoot.locator('.seat-wrapper--hero .sp-cosmetic--aura.aura-mist')
       ).toBeVisible({ timeout: RESPONSE_TIMEOUT });
       await expect(writer.locator('.studio-game-preview')).toHaveCount(0);
+      // The cleared note stays cleared across a cold reload: the reloaded table
+      // has asked the database, the answer names nobody, and no seat is marked.
+      expect(
+        await notedReadAfterClearedReload.answered('After a cold reload once the note was cleared'),
+        'After a cold reload once the note was cleared: the database should name no noted opponent'
+      ).toEqual([]);
+      await expectNoSeatNoteMarker({
+        table: reloadedRoot,
+        when: 'After a cold reload once the note was cleared',
+      });
+      console.log(
+        '[player-notes-seat] the cleared note stayed off the seat on the same page and after a cold reload'
+      );
 
       console.log('[gameplay-customization] White D was the fresh-account default');
       console.log('[gameplay-customization] routed mobile gameplay repainted before persistence');

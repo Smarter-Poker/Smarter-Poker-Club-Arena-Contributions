@@ -108,6 +108,155 @@ function page(items: PlayerSearchResult[]): PlayerSearchPage {
   return { items, total: items.length, hasMore: false, offset: 0, limit: 20, fuzzy: true };
 }
 
+/* MY NOTES FILTER (2026-12-03): narrow the results to players the viewer has
+   noted, or to one note colour, from the viewer's one shared note feed. */
+describe('the My Notes filter narrows the results (2026-12-03)', () => {
+  const fish = {
+    ...locatedPlayer,
+    id: 'player-2',
+    username: 'quietfish',
+    display_name: 'quiet fish',
+    tables: [],
+  };
+  const whale = {
+    ...locatedPlayer,
+    id: 'player-3',
+    username: 'bigwhale',
+    display_name: 'big whale',
+    tables: [],
+  };
+  beforeEach(() => {
+    localStorage.clear();
+    useUserStore.setState({ user: { id: 'viewer-1' } as never });
+  });
+  afterEach(() => {
+    notes.map = new Map();
+    useUserStore.setState({ user: null });
+    vi.restoreAllMocks();
+  });
+  const notesGroup = () => screen.queryByRole('radiogroup', { name: 'Player Search My Notes' });
+  const names = () =>
+    screen
+      .getAllByRole('article')
+      .map((row) => within(row).getAllByRole('button')[0].textContent ?? '');
+
+  it('offers no My Notes control to a viewer with no notes at all', async () => {
+    notes.map = new Map();
+    vi.spyOn(PlayerSearchService, 'search').mockResolvedValue(page([locatedPlayer, fish]));
+    const user = userEvent.setup();
+    renderLocator();
+    await search(user);
+    expect(notesGroup()).toBeNull();
+    expect(screen.getAllByRole('article')).toHaveLength(2);
+  });
+
+  it('offers no My Notes control to a signed-out viewer', async () => {
+    notes.map = new Map([['player-1', 'red']]);
+    useUserStore.setState({ user: null });
+    vi.spyOn(PlayerSearchService, 'search').mockResolvedValue(page([locatedPlayer]));
+    const user = userEvent.setup();
+    renderLocator();
+    await search(user);
+    expect(notesGroup()).toBeNull();
+  });
+
+  it('offers Any Player, Players I Have Noted and only the colours in use', async () => {
+    notes.map = new Map([
+      ['player-1', 'red'],
+      ['player-3', 'none'],
+    ]);
+    vi.spyOn(PlayerSearchService, 'search').mockResolvedValue(page([locatedPlayer, fish, whale]));
+    const user = userEvent.setup();
+    renderLocator();
+    await search(user);
+    const group = notesGroup()!;
+    expect(
+      within(group)
+        .getAllByRole('radio')
+        .map((radio) => radio.textContent)
+    ).toEqual(['Any Player', 'Players I Have Noted', 'Red Notes']);
+    expect(within(group).getByRole('radio', { name: 'Any Player' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+  });
+
+  it('narrows to noted players, then to one colour, and back, without a new search', async () => {
+    notes.map = new Map([
+      ['player-1', 'red'],
+      ['player-3', 'none'],
+    ]);
+    const searchSpy = vi
+      .spyOn(PlayerSearchService, 'search')
+      .mockResolvedValue(page([locatedPlayer, fish, whale]));
+    const user = userEvent.setup();
+    renderLocator();
+    await search(user);
+    const calls = searchSpy.mock.calls.length;
+    const group = notesGroup()!;
+
+    await user.click(within(group).getByRole('radio', { name: 'Players I Have Noted' }));
+    expect(names().join('|')).toMatch(/Shark Player.*\|.*Big Whale/);
+    expect(screen.queryByRole('button', { name: /Quiet Fish/ })).toBeNull();
+
+    await user.click(within(group).getByRole('radio', { name: 'Red Notes' }));
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(names()[0]).toMatch(/Shark Player/);
+
+    await user.click(within(group).getByRole('radio', { name: 'Any Player' }));
+    expect(screen.getAllByRole('article')).toHaveLength(3);
+    // The filter reads the note feed; it is never a query of its own.
+    expect(searchSpy.mock.calls.length).toBe(calls);
+  });
+
+  it('says so when no loaded result passes the filter', async () => {
+    notes.map = new Map([['somebody-else', 'blue']]);
+    vi.spyOn(PlayerSearchService, 'search').mockResolvedValue(page([locatedPlayer, fish]));
+    const user = userEvent.setup();
+    renderLocator();
+    await search(user);
+    await user.click(within(notesGroup()!).getByRole('radio', { name: 'Blue Notes' }));
+    expect(screen.queryAllByRole('article')).toHaveLength(0);
+    expect(screen.getByTestId('find-player-notes-empty')).toHaveTextContent(
+      'None Of These Players Match Your Notes Filter.'
+    );
+  });
+
+  it("never counts the viewer's own result as noted", async () => {
+    notes.map = new Map([
+      ['viewer-1', 'red'],
+      ['player-2', 'red'],
+    ]);
+    const self = { ...locatedPlayer, id: 'viewer-1' };
+    vi.spyOn(PlayerSearchService, 'search').mockResolvedValue(page([self, fish]));
+    const user = userEvent.setup();
+    renderLocator();
+    await search(user);
+    await user.click(within(notesGroup()!).getByRole('radio', { name: 'Red Notes' }));
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(names()[0]).toMatch(/Quiet Fish/);
+  });
+
+  it('falls back to every player when the chosen colour is no longer in use', async () => {
+    notes.map = new Map([['player-1', 'red']]);
+    vi.spyOn(PlayerSearchService, 'search').mockResolvedValue(page([locatedPlayer, fish]));
+    const user = userEvent.setup();
+    const view = renderLocator();
+    await search(user);
+    await user.click(within(notesGroup()!).getByRole('radio', { name: 'Red Notes' }));
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    // The last note is deleted: the control goes and nothing stays hidden.
+    notes.map = new Map();
+    view.rerender(
+      <MemoryRouter>
+        <FindPlayerModal isOpen onClose={vi.fn()} onMembershipRequired={vi.fn()} />
+      </MemoryRouter>
+    );
+    expect(notesGroup()).toBeNull();
+    expect(screen.getAllByRole('article')).toHaveLength(2);
+  });
+});
+
 function renderLocator() {
   const onClose = vi.fn();
   const onMembershipRequired = vi.fn();

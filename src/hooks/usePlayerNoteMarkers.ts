@@ -111,6 +111,12 @@ type Listener = (next: ReadonlyMap<string, string>) => void;
 
 interface Feed {
   current: ReadonlyMap<string, string>;
+  /**
+   * A read of the whole set has succeeded at least once, so an empty
+   * `current` means "no notes" and not "not read yet" (2026-12-03, for
+   * usePlayerNoteFeed). Set before the listeners hear the read's result.
+   */
+  loaded: boolean;
   listeners: Set<Listener>;
   /** A reader arrived: cancel a pending close and retry a read that failed. */
   attach: () => void;
@@ -134,6 +140,7 @@ function openFeed(userId: string): Feed {
 
   const feed: Feed = {
     current: EMPTY,
+    loaded: false,
     listeners: new Set(),
     attach: () => {},
     release: () => {},
@@ -183,6 +190,7 @@ function openFeed(userId: string): Feed {
       .then((targets) => {
         if (cancelled) return;
         loaded = true;
+        feed.loaded = true;
         for (const [target, color] of overlay) {
           if (color === null) targets.delete(target);
           else targets.set(target, color);
@@ -474,6 +482,53 @@ export function usePlayerNoteMarkers(
   }, [userId]);
 
   return noted;
+}
+
+export interface PlayerNoteFeedState {
+  /** Opponent id -> colour label, exactly what usePlayerNoteMarkers returns. */
+  noted: ReadonlyMap<string, string>;
+  /**
+   * True once a read of the whole set has succeeded for this viewer. While
+   * false, an empty `noted` says nothing: the read is in flight or failed.
+   */
+  loaded: boolean;
+}
+
+const NOT_LOADED: PlayerNoteFeedState = { noted: EMPTY, loaded: false };
+
+/**
+ * The same shared feed as usePlayerNoteMarkers, with whether it has been read
+ * (2026-12-03). For a reader that must tell "this viewer has no notes" from
+ * "not known yet": the opponent menu's first-use hint, which until this date
+ * made a read of its own on every mount. It opens no second feed and makes no
+ * read: one feed per signed-in viewer serves both hooks.
+ */
+export function usePlayerNoteFeed(userId: string | null | undefined): PlayerNoteFeedState {
+  const [state, setState] = useState<{ userId: string | null; value: PlayerNoteFeedState }>({
+    userId: null,
+    value: NOT_LOADED,
+  });
+
+  useEffect(() => {
+    if (!userId || userId === 'guest') {
+      setState({ userId: null, value: NOT_LOADED });
+      return;
+    }
+    const feed = openFeed(userId);
+    const read = () => setState({ userId, value: { noted: feed.current, loaded: feed.loaded } });
+    const listener: Listener = () => read();
+    feed.listeners.add(listener);
+    feed.attach();
+    read();
+    return () => {
+      feed.listeners.delete(listener);
+      if (feed.listeners.size === 0) feed.release();
+    };
+  }, [userId]);
+
+  // Never another viewer's answer for the render between an account switch
+  // and its effect.
+  return userId && state.userId === userId ? state.value : NOT_LOADED;
 }
 
 export default usePlayerNoteMarkers;

@@ -177,7 +177,9 @@ const BASELINE = new Map<string, number>([
   // 2 -> 1 on 2026-10-01: the profiles read binds its error (ruling 25 moved it).
   ['src/components/social/OnlineFriendsPill.tsx', 1],
   ['src/components/social/FriendListPanel.tsx', 1],
-  ['src/components/gameplay/PlayerNotesPanel.tsx', 1],
+  // 1 -> 0 on 2026-12-03: the library's names read moved to the paged read
+  // (services/notes/playerNotesLibrary), which binds and throws its error.
+  ['src/components/gameplay/PlayerNotesPanel.tsx', 0],
   ['src/components/common/UnionSkinGuard.tsx', 2],
   ['src/components/agent/PlayerInviteModal.tsx', 2],
   // Visible promo observation now binds balance and profile read errors.

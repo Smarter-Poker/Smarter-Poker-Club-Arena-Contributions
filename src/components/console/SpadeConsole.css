@@ -885,9 +885,9 @@ input.sc-check__box:disabled {
 .sc.sc--sd.sc--sd .sc-sd__plate--primary {
   border-image-source: var(--sd-active) !important;
   background: linear-gradient(
-    var(--sd-cobalt-top),
-    var(--sd-cobalt-mid) 55%,
-    var(--sd-cobalt-deep)
+    var(--sd-cobalt-top, #087cfa),
+    var(--sd-cobalt-mid, #0044ac) 55%,
+    var(--sd-cobalt-deep, #002b68)
   ) !important;
   background-clip: padding-box !important;
   color: #fff !important;
@@ -979,9 +979,9 @@ input.sc-check__box:disabled {
 .sc.sc--sd.sc--sd > .sc__body .rules-modal__tab.rules-modal__tab--active {
   border-image-source: var(--sd-active) !important;
   background: linear-gradient(
-    var(--sd-cobalt-top),
-    var(--sd-cobalt-mid) 55%,
-    var(--sd-cobalt-deep)
+    var(--sd-cobalt-top, #087cfa),
+    var(--sd-cobalt-mid, #0044ac) 55%,
+    var(--sd-cobalt-deep, #002b68)
   ) !important;
   color: #fff !important;
 }

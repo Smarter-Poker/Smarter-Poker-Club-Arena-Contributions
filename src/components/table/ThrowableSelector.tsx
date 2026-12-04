@@ -39,6 +39,13 @@ import { SpadeConsole } from '../console/SpadeConsole';
 import { getThrowableFavorites } from '../../services/ThrowableFavoritesService';
 import { NOTE_COLORS, playerNotesService } from '../../services/PlayerNotesService';
 import { QUICK_TAG_COLORS, quickTagPlayerColor } from '../../services/playerNoteQuickTag';
+import {
+  QUICK_READS,
+  addQuickRead,
+  quickReadLine,
+  type QuickRead,
+} from '../../services/notes/playerNoteQuickReads';
+import { PlayerNoteRuleError } from '../../services/PlayerNotesService';
 import { usePlayerPreference } from '../../hooks/usePlayerPreference';
 import { useHasAnyPlayerNote } from '../../hooks/useHasAnyPlayerNote';
 
@@ -342,6 +349,53 @@ export function ThrowableSelector({
     }
   };
 
+  /* ONE-TAP READS (2026-12-03). While the clock runs there is no time to open
+     the editor: one tap adds a dated line to the note ("Dec 3: Folds To
+     Pressure") through the one writer, creating the note when none exists.
+     The same latch as the colour tag, so the two rows are disabled together
+     for the round trip and a second tap cannot race the first. A read that is
+     already the note's last line today is lit, and tapping it writes nothing. */
+  const handleQuickRead = async (read: QuickRead) => {
+    if (taggingRef.current || sendingRef.current || !targetUserId || !userId) return;
+    const requestedUserId = userId;
+    const requestedKey = noteKey;
+    const isCurrent = () =>
+      activeUserRef.current === requestedUserId && noteKeyRef.current === requestedKey;
+    taggingRef.current = true;
+    setTagging(true);
+    haptic.light();
+    try {
+      const result = await addQuickRead(requestedUserId, targetUserId, read);
+      if (!isCurrent()) return;
+      const name = NOTE_COLORS.find((c) => c.value === result.colorLabel)?.name ?? '';
+      setNoteOverride(true);
+      setNotePreview({
+        color: name === 'Default' ? '' : name,
+        colorLabel: result.colorLabel,
+        tags: result.tags,
+        text: result.text.trim(),
+      });
+      setNoteHintDismissed(true);
+      if (result.added) toast.success('Read Added To Your Note');
+    } catch (error) {
+      // The note, its preview and the marker all stay exactly as they were.
+      if (!isCurrent()) return;
+      toast.error(
+        error instanceof PlayerNoteRuleError && error.code === 'too_long'
+          ? 'This Note Is Full. Open It To Make Room.'
+          : 'Could Not Add This Read. Please Try Again.'
+      );
+    } finally {
+      taggingRef.current = false;
+      setTagging(false);
+    }
+  };
+  /* The note's last line, when the menu holds a confirmed read of the note. */
+  const lastNoteLine =
+    hasNote && notePreview?.text
+      ? notePreview.text.slice(notePreview.text.lastIndexOf('\n') + 1).trim()
+      : '';
+
   const visibleItems =
     activeCategory === 'favorites'
       ? favoritesOwner === userId
@@ -494,6 +548,44 @@ export function ThrowableSelector({
                     style={{ backgroundColor: color.hex }}
                     aria-hidden="true"
                   />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ONE-TAP READS (2026-12-03): behind the same gate as the colour tag, so
+          an anonymous table (which hands this menu no note door and no
+          target to note) never offers them. */}
+      {onOpenNotes && targetUserId && (
+        <div
+          className="throwable-selector__quick-tag throwable-selector__quick-read"
+          role="group"
+          aria-label="Quick Reads"
+        >
+          <div className="throwable-selector__quick-tag-head">
+            <span className="throwable-selector__quick-tag-title">Quick Reads</span>
+          </div>
+          <div className="throwable-selector__quick-read-row">
+            {QUICK_READS.map((read) => {
+              const on = lastNoteLine !== '' && lastNoteLine === quickReadLine(read);
+              return (
+                <button
+                  key={read}
+                  type="button"
+                  className={`throwable-selector__tab throwable-selector__quick-read-btn${
+                    on ? ' throwable-selector__quick-read-btn--on' : ''
+                  }`}
+                  onClick={() => handleQuickRead(read)}
+                  disabled={tagging || sending}
+                  aria-busy={tagging}
+                  aria-pressed={on}
+                  aria-label={
+                    on ? `${read}, Added To Your Note Today` : `Add The Read ${read} To Your Note`
+                  }
+                >
+                  {read}
                 </button>
               );
             })}
