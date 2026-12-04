@@ -1,0 +1,3 @@
+# tests/per-hand-retention-never-prunes-money-of-record.law.test.ts
+
+Per-hand retention (2026-12-03 Supabase cost order) prunes `public.ca_hand_fact_projection_receipts` only past the live `hand_history_retention_policy.horse_retention_days`, only once the hand has no `hand_atomic_commits` row and no `hand_projection_outbox` row, in bounded owner-only pages (`fn_ca_prune_hand_fact_projection_receipts`, cap 5000, dry-run probe, frozen/lane aware, cron `ca-hand-fact-projection-receipts-retention`); and no retention or prune migration from 20261203195114 on deletes or truncates a money-of-record, reconcile-input or immutable-receipt table.

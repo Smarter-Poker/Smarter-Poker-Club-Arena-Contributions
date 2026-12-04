@@ -26,6 +26,8 @@ on:
       - scripts/ci/test-batch-daily-cash-retention-pruners.py
       - supabase/migrations/20261120213600_engine_lifecycle_logs_bounded_retention.sql
       - scripts/ci/test-engine-lifecycle-logs-bounded-retention.py
+      - supabase/migrations/20261203195114_hand_fact_projection_receipts_are_pruned_once_their_hand_s_a.sql
+      - scripts/ci/test-hand-fact-projection-receipts-retention.py
 
 permissions:
   contents: read
@@ -102,5 +104,17 @@ jobs:
         with:
           name: engine-lifecycle-logs-bounded-retention-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/engine-lifecycle-logs-bounded-retention/RESULTS.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Hand fact projection receipts leave with their hand's atomic commit
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+        run: python3 scripts/ci/test-hand-fact-projection-receipts-retention.py
+      - name: Retain hand fact projection receipt retention evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: hand-fact-projection-receipts-retention-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/hand-fact-projection-receipts-retention/RESULTS.json
           retention-days: 7
           if-no-files-found: error

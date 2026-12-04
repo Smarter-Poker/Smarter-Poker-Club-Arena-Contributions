@@ -1,0 +1,6 @@
+{
+  "_owner": "agent/claude-cost/per-hand-table-retention",
+  "_comment": "Migration 20261203195114: owner-only bounded retention for public.ca_hand_fact_projection_receipts (a receipt leaves once its hand's atomic commit is gone) and its resume cursor.",
+  "tables": ["smarter_private.hand_fact_projection_receipt_retention_cursor"],
+  "functions": ["fn_ca_prune_hand_fact_projection_receipts"]
+}
