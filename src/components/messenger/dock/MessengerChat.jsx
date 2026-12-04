@@ -1093,6 +1093,7 @@ export default function MessengerChat({
                   <em>Message Removed</em>
                 ) : payableInvoice ? (
                   <DockInvoiceCard
+                    conversationId={message.conversation_id || id}
                     meta={message.media_metadata}
                     services={services}
                     actorId={actorId}

@@ -189,6 +189,27 @@ export function weeklyInvoiceCalculation(row) {
   return lines;
 }
 
+export function remainingAmount(row) {
+  return finite(row?.remaining);
+}
+
+export function receiptActorName(receipt) {
+  const name = typeof receipt?.by_name === 'string' ? receipt.by_name.trim() : '';
+  return name && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(name)
+    ? name
+    : 'Unnamed Member';
+}
+
+export function viewerHeadline(row) {
+  const remaining = remainingAmount(row);
+  if (remaining === null || remaining < 0 || ['disputed', 'cancelled'].includes(row.status))
+    return null;
+  if (remaining === 0) return 'Nothing Owed';
+  if (row.viewer_side === 'payer') return 'You Owe ' + formatChips(remaining);
+  if (row.viewer_side === 'payee') return "You're Owed " + formatChips(remaining);
+  return null;
+}
+
 export function remainingOf(row) {
   return finite(row?.remaining) ?? 0;
 }
@@ -212,9 +233,8 @@ export function awaitingPayee(row) {
 export function headline(row) {
   const payer = row?.payer_name || 'Payer';
   const payee = row?.payee_name || 'Payee';
-  return row?.calculation && row.status === 'paid'
-    ? `${payer} Paid ${payee}`
-    : `${payer} Owes ${payee}`;
+  if (row?.nothing_owed) return `${payer} · ${payee}`;
+  return row?.status === 'paid' ? `${payer} Paid ${payee}` : `${payer} Owes ${payee}`;
 }
 
 /** Latest receipt line, for a paid invoice. */

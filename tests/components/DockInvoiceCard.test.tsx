@@ -91,6 +91,109 @@ function receivablesService(initial: ReturnType<typeof makeRow>) {
 const identity = { current: ACTOR };
 
 describe('DockInvoiceCard', () => {
+  it('shows one zero-at-issue result and keeps both parties visible', async () => {
+    const { request } = receivablesService(
+      makeRow({ owed: 0, remaining: 0, nothing_owed: true, can_mark_paid: false })
+    );
+    render(
+      <DockInvoiceCard meta={META} services={{ request }} actorId={ACTOR} identity={identity} />
+    );
+    expect(await screen.findByText('Nothing Owed')).toBeVisible();
+    expect(screen.getByText('Kings Club · Midway Union')).toBeVisible();
+    expect(screen.queryByText('Kings Club Owes Midway Union')).toBeNull();
+  });
+
+  it('shows the payer their balance and links a question to the original conversation', async () => {
+    const invoiceId = '77777777-7777-4777-8777-777777777777';
+    const { request } = receivablesService(
+      makeRow({ id: invoiceId, viewer_side: 'payer', can_mark_paid: false })
+    );
+    render(
+      <DockInvoiceCard
+        meta={{ ...META, invoice_id: invoiceId }}
+        services={{ request }}
+        actorId={ACTOR}
+        identity={identity}
+        conversationId={CONVERSATION}
+      />
+    );
+    expect(await screen.findByText('You Owe 2,500.00 Chips')).toBeVisible();
+    const ask = screen.getByRole('link', { name: 'Ask About This Invoice' });
+    expect(ask).toHaveAttribute(
+      'href',
+      'https://smarter.poker/hub/messenger?askInvoice=' +
+        invoiceId +
+        '&conversation=' +
+        CONVERSATION
+    );
+    expect(ask).toHaveAttribute('target', '_top');
+    expect(screen.queryByRole('button', { name: 'Mark As Paid' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Correct Receipt' })).toBeNull();
+  });
+
+  it('previews the reopened balance and retains the original receipt', async () => {
+    const receiptId = '99999999-9999-4999-8999-999999999999';
+    let corrected = false;
+    const request = vi.fn(async (_path: string, options: { body: string }) => {
+      const body = JSON.parse(options.body);
+      if (body.action === 'correct_receipt') {
+        expect(body).toMatchObject({
+          invoiceId: 'inv-1',
+          receiptId,
+          expectedAmount: 2500,
+          expectedRemaining: 0,
+          correctedAmount: 0,
+          reason: 'Duplicate',
+        });
+        corrected = true;
+        return json({
+          success: true,
+          invoice_id: 'inv-1',
+          receipt_id: receiptId,
+          operation_id: body.operationId,
+          amount: 0,
+          remaining: 2500,
+        });
+      }
+      return json({
+        success: true,
+        invoice: makeRow({
+          viewer_side: 'payee',
+          paid: corrected ? 0 : 2500,
+          remaining: corrected ? 2500 : 0,
+          status: corrected ? 'unpaid' : 'paid',
+          receipts: [
+            {
+              receipt_id: receiptId,
+              by_name: 'Dan',
+              amount: corrected ? 0 : 2500,
+              original_amount: 2500,
+              can_correct: true,
+              corrections: corrected
+                ? [{ corrected_amount: 0, by_name: 'KingFish', reason: 'Duplicate' }]
+                : [],
+            },
+          ],
+        }),
+      });
+    });
+    render(
+      <DockInvoiceCard meta={META} services={{ request }} actorId={ACTOR} identity={identity} />
+    );
+    expect(await screen.findByText('Nothing Owed')).toBeVisible();
+    fireEvent.click(screen.getByText(/Dan Confirmed/));
+    fireEvent.click(screen.getByRole('button', { name: 'Correct Receipt' }));
+    fireEvent.change(screen.getByLabelText('Correct Amount Received'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('Reason For Correction'), {
+      target: { value: 'Duplicate' },
+    });
+    expect(screen.getByText('Remaining After Correction: 2,500.00 Chips')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Correction' }));
+    expect(await screen.findByText("You're Owed 2,500.00 Chips")).toBeVisible();
+    expect(screen.getByText('Duplicate')).toBeVisible();
+    expect(screen.getByText(/Dan Confirmed 2,500.00 Chips Received/)).toBeVisible();
+  });
+
   it('shows the remaining debt and original pre-rakeback calculation after a partial receipt', async () => {
     const { request } = receivablesService(
       makeRow({
@@ -151,7 +254,8 @@ describe('DockInvoiceCard', () => {
     expect(marks[0].body.items).toHaveLength(1);
     expect(marks[0].body.items[0]).toMatchObject({ invoice_id: 'inv-1', expected_remaining: 2500 });
     expect(typeof marks[0].body.items[0].operation_id).toBe('string');
-    expect(screen.getByText('Marked Paid By Dan · Wed Dec 2, 2:00 AM CST')).toBeTruthy();
+    expect(screen.getByText(/Dan Confirmed 2,500.00 Chips Received/)).toBeVisible();
+    expect(screen.getByText('Dan · Wed Dec 2, 2:00 AM CST')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mark As Paid' })).toBeNull();
     // Status was refetched after the mark.
     expect(calls[calls.length - 1].body.action).toBe('status');

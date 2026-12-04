@@ -1,3 +1,4 @@
+import InvoiceReceiptDetails from './InvoiceReceiptDetails';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   RECEIVABLES_PATH,
@@ -10,12 +11,19 @@ import {
   headline,
   invoiceStatus,
   markPaidItem,
-  receiptLine,
+  viewerHeadline,
   remainingOf,
   weeklyInvoiceCalculation,
 } from './invoiceDisplay.mjs';
 
 const NETWORK_RETRIES = 2;
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+function askInvoiceLink(invoiceId, conversationId) {
+  if (!UUID.test(invoiceId)) return null;
+  const params = new URLSearchParams({ askInvoice: invoiceId });
+  if (UUID.test(conversationId)) params.set('conversation', conversationId);
+  return 'https://smarter.poker/hub/messenger?' + params.toString();
+}
 
 function newOperationId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
@@ -34,7 +42,14 @@ function newOperationId() {
  * which week, and a two-tap Mark As Paid for the side that receives the chips.
  * Marking paid records status only; no chips move.
  */
-export default function DockInvoiceCard({ meta, services, actorId, identity, onOpenFull }) {
+export default function DockInvoiceCard({
+  meta,
+  services,
+  actorId,
+  identity,
+  onOpenFull,
+  conversationId,
+}) {
   const invoiceId = meta?.invoice_id;
   const [row, setRow] = useState(null);
   const [phase, setPhase] = useState('loading');
@@ -213,7 +228,8 @@ export default function DockInvoiceCard({ meta, services, actorId, identity, onO
   const due = formatChicago(row.due_at);
   const paidSoFar = Number(row.paid);
   const partial = Number.isFinite(paidSoFar) && paidSoFar > 0 && (remainingOf(row) ?? 0) > 0;
-  const receipt = String(row.status).toLowerCase() === 'paid' ? receiptLine(row) : null;
+  const personalBalance = viewerHeadline(row);
+  const askHref = askInvoiceLink(row.id, conversationId);
   const details =
     weeklyInvoiceCalculation(row) ?? (Array.isArray(row.details) ? row.details.slice(0, 6) : []);
   const showMarkPaid = canMarkPaid(row);
@@ -223,18 +239,23 @@ export default function DockInvoiceCard({ meta, services, actorId, identity, onO
     <div className="dock-invoice" data-invoice-state="ready">
       <div className="dock-invoice-top">
         <div className="dock-invoice-eyebrow">Invoice{row.number ? ` · ${row.number}` : ''}</div>
-        <span className={`dock-invoice-pill dock-invoice-pill-${status.tone}`}>{status.label}</span>
+        {status.label !== personalBalance && (
+          <span className={`dock-invoice-pill dock-invoice-pill-${status.tone}`}>
+            {status.label}
+          </span>
+        )}
       </div>
       {row.title && <div className="dock-invoice-title">{row.title}</div>}
       <div className="dock-invoice-headline">{headline(row)}</div>
       <div className="dock-invoice-amount">
-        {formatChips(
-          row.calculation && row.status !== 'paid' && row.remaining != null
-            ? row.remaining
-            : row.owed
-        )}
+        {personalBalance ||
+          formatChips(
+            row.calculation && row.status !== 'paid' && row.remaining != null
+              ? row.remaining
+              : row.owed
+          )}
       </div>
-      {partial && (
+      {partial && !personalBalance && (
         <div className="dock-invoice-meta">
           <span>Remaining</span>
           <span>{formatChips(remainingOf(row))}</span>
@@ -262,7 +283,12 @@ export default function DockInvoiceCard({ meta, services, actorId, identity, onO
           ))}
         </div>
       )}
-      {receipt && <div className="dock-invoice-receipt">{receipt}</div>}
+      <InvoiceReceiptDetails
+        key={row.id}
+        row={row}
+        request={post}
+        onChanged={busy ? null : loadStatus}
+      />
       {notice && <div className="dock-invoice-note">{notice}</div>}
       {showAwaiting && (
         <div className="dock-invoice-note">
@@ -304,7 +330,14 @@ export default function DockInvoiceCard({ meta, services, actorId, identity, onO
           {error}
         </div>
       )}
-      <div className="dock-invoice-footer">{openLink}</div>
+      <div className="dock-invoice-footer">
+        {askHref && (
+          <a className="dock-invoice-link" href={askHref} target="_top">
+            Ask About This Invoice
+          </a>
+        )}
+        {openLink}
+      </div>
     </div>
   );
 }
