@@ -12,7 +12,8 @@ DECLARE u uuid := 'fade0000-0000-0000-0000-000000000001';
 BEGIN
   PERFORM public.fn_union_eco_record(u,lo,hi);
   INSERT INTO ca_settlements(settlement_type,union_id,state,external_ref,totals)
-  VALUES ('union_rakeback_close',u,'final',u::text||':'||to_char(lo AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')||'..'||to_char(hi AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'{}');
+  VALUES ('union_rakeback_close',u,'final',u::text||':'||to_char(lo AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')||'..'||to_char(hi AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+      jsonb_build_object('payout_by_club',(SELECT jsonb_object_agg(club_id::text,cash_earned+tournament_earned) FROM native_eco_facts)));
 END$$;
 
 -- Reissue an actual legacy document after a new advance is posted. A newly

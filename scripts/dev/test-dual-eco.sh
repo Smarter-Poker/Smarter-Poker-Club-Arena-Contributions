@@ -63,6 +63,11 @@ python3 "$root/tests/fixtures/dual-eco/weekly-collection-dependencies.py" "$root
  -f "$root/supabase/migrations/20261203204514_new_weekly_agent_invoices_retain_the_closing_wallet_basis.sql" \
  -f "$root/supabase/migrations/20261203204845_weekly_club_invoices_apply_each_advance_once.sql" \
  -f "$root/tests/fixtures/dual-eco/weekly-collection.sql"
+"${psql[@]}" -d invoice_week_test \
+ -f "$root/tests/fixtures/dual-eco/weekly-reconciliation-bootstrap.sql" \
+ -f "$root/tests/fixtures/dual-eco/weekly-reconciliation-readers-before.sql" \
+ -f "$root/supabase/migrations/20261204015150_reconcile_new_weekly_invoices_before_delivery.sql" \
+ -f "$root/tests/fixtures/dual-eco/weekly-reconciliation.sql"
 "${psql[@]}" -d original_dual_eco_native -f "$root/tests/fixtures/dual-eco/regression.sql"
 python3 "$root/tests/fixtures/dual-eco/concurrency.py" "$pgbin/psql" "$fixture/socket"
 "${psql[@]}" -d postgres -c 'DROP DATABASE invoice_week_test' -c 'DROP DATABASE original_dual_eco_native'

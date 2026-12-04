@@ -5,7 +5,10 @@ import sys
 
 migrations = Path(sys.argv[1]) / 'supabase/migrations'
 functions_by_version = {'20260907195229': ['public.fn_union_club_statement_of_account'],
- '20261030051934': ['public.fn_accounting_credit_document_on_insert'],
+ '20261030051934': ['public.fn_accounting_credit_document_on_insert',
+                    'public.fn_generate_credit_invoice',
+                    'public.fn_generate_scope_credit_invoices',
+                    'public.fn_generate_all_credit_invoices'],
  '20261114235606': ['public.fn_ca_accounting_day',
                     'public.fn_ca_accounting_day_start',
                     'public.ca_club_data_union_weeks'],
