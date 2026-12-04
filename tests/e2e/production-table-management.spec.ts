@@ -58,6 +58,8 @@ const FRAMES = '.sc';
 /** A #SmarterDesign chrome case (Dan 2026-11-27): Table Management's own
  *  sections and its refusal wear these, never a painted frame. */
 const CASES = '.arena-case';
+/** Table Config's own chrome case, the only frame it prints. */
+const TABLE_CONFIG_CASE = '.arena-case.table-config-page__case';
 
 // Preserve bounded network evidence on failure without changing live requests.
 const diagnostics = new WeakMap<Page, ReturnType<typeof observeCashierFailure>>();
@@ -216,14 +218,17 @@ test.describe('Table Management is its own page on its own frame, in production'
     await expect(page.getByRole('button', { name: 'Back To Table Management' })).toBeVisible();
   });
 
-  test('Table Config replaces the board with its own spade creator frame', async ({ page }) => {
+  test('Table Config replaces the board with its own chrome case', async ({ page }) => {
     const path = `${BOARD}?create=table&game=nlh`;
     mustSeeBoard(await open(page, path), path);
 
     await expect(page.getByRole('heading', { name: 'NLH Setup' })).toBeVisible({
       timeout: 30_000,
     });
-    expect(await frameFamilies(page)).toEqual(['sc--family-spade']);
+    // #SmarterDesign (Dan 2026-11-27): Table Config is its own chrome case,
+    // never the painted spade frame (TableConfigPage.tsx, table-config-page__case).
+    expect(await frameFamilies(page)).toEqual([]);
+    expect(await page.locator(TABLE_CONFIG_CASE).count()).toBe(1);
     await expect(page.getByRole('button', { name: 'Back To Game Types' })).toBeVisible();
     expect(await page.getByRole('heading', { name: 'Table Management' }).count()).toBe(0);
   });
@@ -282,7 +287,8 @@ test.describe('Table Management is its own page on its own frame, in production'
     const configPath = `${BOARD}?create=table&game=nlh`;
     mustSeeBoard(await open(page, configPath), configPath);
     await expect(page.getByRole('heading', { name: 'NLH Setup' })).toBeVisible();
-    expect(await frameFamilies(page)).toEqual(['sc--family-spade']);
+    expect(await frameFamilies(page)).toEqual([]);
+    expect(await page.locator(TABLE_CONFIG_CASE).count()).toBe(1);
     await expectNoHorizontalOverflow(page, configPath);
 
     for (const [path, pill] of [

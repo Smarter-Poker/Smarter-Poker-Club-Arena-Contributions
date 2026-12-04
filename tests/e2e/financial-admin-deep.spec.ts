@@ -171,29 +171,36 @@ async function visibleRoot(page: Page, selector: string): Promise<Locator> {
   return root;
 }
 
+/* WHERE THE RIM IS PAINTED (2026-12-04). Both chrome cases paint their
+ * chrome-case border-image on the case element itself, never on ::before:
+ * iOS Safari dropped the ::before frames (SpadeConsole.css `.sc.sc--sd.sc--sd`,
+ * ArenaWorkspace.css `.arena-case`, tests/border-image-declares-solid-border
+ * .law.test.ts). The rim moved and these checks kept reading ::before, which
+ * is `content: none` and answers "none". Pinned by
+ * tests/a-chrome-case-proof-reads-where-the-rim-is-painted.law.test.ts. */
+async function chromeCaseRim(frame: Locator): Promise<string> {
+  return frame.evaluate((element) => getComputedStyle(element).borderImageSource);
+}
+
 /** A console page off the table (PR #12299, 2026-11-28): SpadeConsole renders in
  *  its #SmarterDesign skin, a thin chrome case whose rim is the smarterdesign
- *  chrome-case art on ::before. The painted head background it used to carry
- *  is gone by design; asserting it failed post-deploy run 46116364687. */
+ *  chrome-case art. The painted head background it used to carry is gone by
+ *  design; asserting it failed post-deploy run 46116364687. */
 async function expectSpadeConsoleCase(root: Locator): Promise<void> {
   const frame = root.locator('.sc:visible').first();
   await expect(frame).toBeVisible();
   await expect(frame).toHaveAttribute('data-console-skin', 'smarterdesign');
   await expect(frame.locator('.sc__head').first()).toBeVisible();
-  const rim = await frame.evaluate(
-    (element) => getComputedStyle(element, '::before').borderImageSource
+  expect(await chromeCaseRim(frame)).toContain(
+    '/assets/club-buttons/console/smarterdesign-v1/chrome-case'
   );
-  expect(rim).toContain('/assets/club-buttons/console/smarterdesign-v1/chrome-case');
 }
 
 /** The arena chrome case: its rim is the chrome-case art laid by border-image. */
 async function expectArenaCase(root: Locator): Promise<void> {
   const page = root.locator('.arena-case:visible').first();
   await expect(page).toBeVisible();
-  const rim = await page.evaluate(
-    (element) => getComputedStyle(element, '::before').borderImageSource
-  );
-  expect(rim).toContain('chrome-case');
+  expect(await chromeCaseRim(page)).toContain('chrome-case');
   await expect(root.locator('.sc__head:visible')).toHaveCount(0);
 }
 
