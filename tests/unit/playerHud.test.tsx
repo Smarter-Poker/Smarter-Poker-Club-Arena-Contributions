@@ -650,7 +650,7 @@ describe('the player sheet', () => {
   });
 
   it('the Notes tab reads and saves through PlayerNotesService', async () => {
-    const save = vi.spyOn(playerNotesService, 'saveNote').mockResolvedValue();
+    const save = vi.spyOn(playerNotesService, 'saveNote').mockResolvedValue(undefined as never);
     await openSheet();
     fireEvent.click(screen.getByRole('tab', { name: 'Notes' }));
     const text = (await screen.findByLabelText(
@@ -664,15 +664,16 @@ describe('the player sheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Station' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save Note' }));
     await waitFor(() => expect(screen.getByText('Note Saved')).toBeTruthy());
-    expect(save).toHaveBeenCalledWith(VIEWER_ID, OPPONENT_ID, 'Folds To River Bets', '#f97316', [
-      'Loose',
-      'Station',
-    ]);
+    expect(save).toHaveBeenCalledWith(VIEWER_ID, OPPONENT_ID, {
+      text: 'Folds To River Bets',
+      tags: ['Loose', 'Station'],
+      colorLabel: 'orange',
+    });
   });
 
   it('never saves over a note it could not read', async () => {
     vi.mocked(playerNotesService.getNote).mockRejectedValue(new Error('read failed'));
-    const save = vi.spyOn(playerNotesService, 'saveNote').mockResolvedValue();
+    const save = vi.spyOn(playerNotesService, 'saveNote').mockResolvedValue(undefined as never);
     await openSheet();
     fireEvent.click(screen.getByRole('tab', { name: 'Notes' }));
     expect(await screen.findByText('Your Note Could Not Be Loaded')).toBeTruthy();

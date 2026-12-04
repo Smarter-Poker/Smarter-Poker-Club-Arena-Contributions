@@ -68,7 +68,11 @@ export function HudNotesTab({ viewerId, targetId, targetName }: HudNotesTabProps
     setSaving(true);
     setMessage('');
     try {
-      await playerNotesService.saveNote(viewerId, targetId, text.trim(), color, tags);
+      await playerNotesService.saveNote(viewerId, targetId, {
+        text: text.trim(),
+        tags,
+        colorLabel: NOTE_COLORS.find((entry) => entry.hex === color)?.value ?? 'none',
+      });
       if (scopeRef.current === savingFor) setMessage('Note Saved');
     } catch (error) {
       reportError(error, 'HudNotesTab.save');
