@@ -264,6 +264,7 @@ import { omahaPairedRiverPricedOver } from './HorseOmahaPairedRiverPriced.js';
 import { omahaTurnStabSpot } from './HorseOmahaTurnStabDefence.js';
 import { omahaFlopFacingBetEvRule } from './HorseOmahaFlopFacingBetEvRule.js';
 import { omahaReraisedFlopFoldRule } from './HorseOmahaReraisedFlopFoldPriced.js';
+import { omahaReraisedFlopRealisedRule } from './HorseOmahaReraisedFlopRealisedPrice.js';
 import { omahaRaisedOwnBetRule } from './HorseOmahaRaisedOwnBetRecord.js';
 import {
   omahaPricedFacingAnyOn,
@@ -4119,6 +4120,14 @@ export interface HorseDecideOpts {
    * game scope). Read only while that option is on.
    */
   omahaReraisedFlopFoldField?: number;
+  /**
+   * PLO-OWNER lead-13 worker FLOP3B 2026-12-03 (default OFF, read === true). PLO4/PLO5 cash, the flop, a re-raised
+   * pot, facing a wager: a fold every rule arrived at becomes a call only where the hand's class (made type x draw x
+   * board texture x stack-to-pot band, from its own cards and the public board) realised above 0 by more than its SE
+   * when the Horses called a person's re-raised flop wager (a table fitted on realised chips, people-present hands;
+   * HorseOmahaReraisedFlopRealisedPrice.ts). Fold -> call only; never a raise; deterministic.
+   */
+  omahaReraisedFlopFoldIsRealisedPrice?: boolean;
   /**
    * PLO-OWNER lead-11 lane TURN 2026-11-29 (default OFF, read === true). PLO4/PLO5 cash, heads-up, a turn BET after a
    * flop that CHECKED THROUGH, only inside omahaPeoplePriorCountsHiddenBets' price (whose people cell for this bet is
@@ -15219,6 +15228,47 @@ function omahaRiverMediumBetStrongHandCalls(
  * (v38_river_fold, plo_paired_board_fold, ...): noteFire carries no payload.
  */
 function omahaReraisedFlopFoldAfterRules(
+  ruled: HorseDecision,
+  player: SeatPlayer,
+  gs: HorseGameStateV2,
+  opts: HorseDecideOpts
+): HorseDecision {
+  return omahaReraisedFlopRealisedAfterRules(
+    omahaReraisedFlopPricedAfterRules(ruled, player, gs, opts),
+    player,
+    gs,
+    opts
+  );
+}
+
+/**
+ * omahaReraisedFlopFoldIsRealisedPrice (default off; PLO-OWNER lead-13 FLOP3B 2026-12-03): the re-raised flop fold
+ * left after every rule (omahaReraisedFlopFoldIsPriced included) becomes a call only where the Horse's class (own
+ * cards and the public board) realised above 0 by more than its SE when the Horses called a person's re-raised flop
+ * wager (HorseOmahaReraisedFlopRealisedPrice.ts). Fold -> call only; the change is recorded per hand.
+ */
+function omahaReraisedFlopRealisedAfterRules(
+  ruled: HorseDecision,
+  player: SeatPlayer,
+  gs: HorseGameStateV2,
+  opts: HorseDecideOpts
+): HorseDecision {
+  if (
+    opts.omahaReraisedFlopFoldIsRealisedPrice !== true ||
+    gs.stage !== 'flop' ||
+    ruled.action !== 'fold'
+  )
+    return ruled;
+  const out = omahaReraisedFlopRealisedRule(ruled, player, gs, {
+    telemetry: telemetryOn(opts),
+    tournament: isTournamentMode(gs),
+  });
+  if (out !== ruled && out.action !== ruled.action && telemetryOn(opts))
+    noteDecisionRuleReceipt('omaha_reraised_flop_realised_call', ruled, out);
+  return out;
+}
+
+function omahaReraisedFlopPricedAfterRules(
   ruled: HorseDecision,
   player: SeatPlayer,
   gs: HorseGameStateV2,

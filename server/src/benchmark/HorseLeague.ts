@@ -5152,6 +5152,16 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
       b: { omahaRiverBluffIsPricedOnBlockers: true, omahaRiverBluffIsPricedOnRangeAdvantage: true },
     }))
   ),
+  // 2026-12-03 PLO-OWNER lead-13 FLOP3B (default OFF, PLO5 table only): a re-raised flop fold becomes a call where the
+  // hand's class realised above 0 by more than its SE (HorseOmahaReraisedFlopRealisedPrice).
+  {
+    name: 'plo5_omaha_reraised_flop_fold_is_realised_price',
+    variant: 'plo5' as const,
+    pairs: 6000,
+    productionStyles: true,
+    a: { omahaReraisedFlopFoldIsRealisedPrice: true },
+    b: {},
+  },
   // 2026-12-01 PLO-OWNER lead-12 RR-FLOP (default OFF, PLO4/PLO5 cash): a re-raised-pot flop fold priced against
   // people's re-raised flop wagers; fold -> call only (HorseOmahaReraisedFlopFoldPriced).
   ...(['plo4', 'plo5'] as const).map((variant) => ({

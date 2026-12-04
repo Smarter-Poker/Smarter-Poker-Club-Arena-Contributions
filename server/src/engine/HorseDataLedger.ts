@@ -1377,6 +1377,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaReraisedFlopFoldIsRealisedPrice',
+    "PLO-OWNER lead-13 worker FLOP3B 2026-12-03 (plo-lead7-01TLQer8/l13-flop3b/BUILD.md). PLO4/PLO5 cash (table and Lightning); default off (read === true); PLO6, tournaments and hold'em untouched. On the flop in a re-raised pot facing a wager, a fold every rule arrived at (omahaReraisedFlopFoldIsPriced included) becomes a call only where the hand's class (made type x draw x board texture x stack-to-pot band after the call, from its own cards and the public board) realised above 0 by more than its SE when the Horses called a person's re-raised flop wager: a table fitted on realised chips (people-present hands, Nov 18-26 2026), empirical-Bayes shrunk to the fold paths' level. PLO5 table only (PLO4 too few). Fold -> call only, never a raise, deterministic. HorseOmahaReraisedFlopRealisedPrice.ts",
+    'V94'
+  ),
+  flag(
     'omahaReraisedFlopFoldIsPriced',
     "PLO-OWNER lead-12 worker RR-FLOP 2026-12-01 (plo-lead7-01TLQer8/l12-rrflop/BUILD.md; l12-woo96/CAUSES.md cause 1). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. on the flop in a RE-RAISED pot (two or more preflop raises), facing a wager, heads-up or multiway: the fold the call rules arrive at (the reference call-or-fold check, the committed stack-off bar, the paired-board fold, the priced flop cap) is priced once more by the flop facing-bet verdict (measured realization, the field on the same runouts, the two-street tree heads-up facing his first bet) against the bettor's non-value share from his own flop record -> people's re-raised flop wagers of this size and field (people-only, shown hands) -> the balanced share; where that verdict calls, the Horse calls. Fold -> call only, never a raise; the bare-overpair continuation's priced spot stands aside; identity never enters. HorseOmahaReraisedFlopFoldPriced.ts",
     'V94'
@@ -6707,6 +6712,18 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   receipt(
+    'omaha_reraised_flop_realised_call',
+    'HorseLogic omahaReraisedFlopRealisedAfterRules (HorseOmahaReraisedFlopRealisedPrice)',
+    'a re-raised-pot flop fold met a class whose realised call value is above 0 by more than its SE: the Horse called (omahaReraisedFlopFoldIsRealisedPrice)',
+    'V94'
+  ),
+  receipt(
+    'omaha_reraised_flop_realised_fold',
+    'HorseLogic omahaReraisedFlopRealisedAfterRules (HorseOmahaReraisedFlopRealisedPrice)',
+    'a re-raised-pot flop fold met a class whose realised call value is not above 0 by more than its SE (or no class was measured): the fold stands (omahaReraisedFlopFoldIsRealisedPrice)',
+    'V94'
+  ),
+  receipt(
     'omaha_reraised_flop_fold_priced_call',
     'HorseLogic omahaFacingBetEvRule (HorseOmahaReraisedFlopFoldPriced)',
     "a re-raised-pot flop fold was priced against people's re-raised flop wagers and the verdict called: the Horse called (omahaReraisedFlopFoldIsPriced)",
@@ -11806,6 +11823,8 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaFlopFacingBetEquityIsPeoplePriced: { prefixes: ['omaha_flop_people_priced_equity'] },
   // the re-raised flop fold price names its own receipts in their descriptions; declared by prefix
   omahaReraisedFlopFoldIsPriced: { prefixes: ['omaha_reraised_flop_fold_priced'] },
+  // the re-raised flop fold at its realised price names its own receipts in their descriptions; declared by prefix
+  omahaReraisedFlopFoldIsRealisedPrice: { prefixes: ['omaha_reraised_flop_realised'] },
   // the bluff-roll options name their receipts per site (omaha_bluff_roll_priced_<site>); declared by prefix
   omahaRiverBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
   omahaFlopTurnBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
