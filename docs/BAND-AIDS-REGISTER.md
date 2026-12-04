@@ -40,6 +40,21 @@ only then is the day reloaded. No job looks for failures or reloads days.
 Root fix that retires this entry: a projection with no failure path, proved
 by `ca_club_acct_projection_failures` staying empty.
 
+## 2026-12-03 BBJ parked-share re-drive retired the same day
+
+`fn_bbj_redrive_unclaimed_shares` and its cron `ca-bbj-unclaimed-redrive-15m`
+(migration 20261203204625) lived 22 minutes and are retired: the cron is
+unscheduled, the function is dropped and `ca_money_rpc_registry` marks it
+retired (migration 20261203210827). It paid exactly one parked share (35.42,
+payout 2889ef5a) before the band-aid gate correctly named it compensation.
+The root fixes, incident 8839f006: `bbj_credit_one_recipient` decides the
+receiving club before it writes any ledger row, so a park never removes one;
+`fn_bbj_recipient_club` resolves Lightning pooled players through the
+canonical `fn_cash_earning_club`; and the three BBJ ledger tables refuse
+removal. The one remaining park cause, no member record in the hand club, is
+announced by a `bbj_share_parked` financial alert in the transaction that
+parks it, and the payout replay redeems it exactly once. No timer.
+
 ## 2026-10-15 duplicate-place overpay charge retired
 
 `fn_charge_place_overpays` and the engine's hourly call to it are retired. The

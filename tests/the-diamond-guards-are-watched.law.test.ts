@@ -35,6 +35,14 @@
  * Diamond door and unit rule. That is strictly stronger than a count, and it
  * cannot go stale. The "expected 41" assertion stays where it belongs - inside
  * THIS migration's own text, which is what it was always about.
+ *
+ * ONE EXIT, 2026-12-03 (incident 8839f006). A name may leave the list only in
+ * the migration that DROPS that function itself, in executable SQL. Watching a
+ * function that no longer exists is not watching: fn_ca_guard_defs_watch would
+ * raise "an alarm was deleted" every hour for it. A guard that still exists can
+ * never be dropped from the list, which is all this law protects.
+ * fn_bbj_redrive_unclaimed_shares, a re-drive retired as a band-aid 22 minutes
+ * after it was installed, is the first name to leave this way.
  */
 import { describe, expect, it } from 'vitest';
 import { migrationCorpus } from './helpers/migrationCorpus';
@@ -65,6 +73,13 @@ const newestWatchlist = (): string[] => {
   expect(definitions.length).toBeGreaterThanOrEqual(2);
   return definitions[definitions.length - 1]!.names;
 };
+
+/** True only when the migration itself drops the function, in executable SQL. */
+export const dropsFunction = (sql: string, fn: string): boolean =>
+  new RegExp(`\\bDROP\\s+FUNCTION\\s+(IF\\s+EXISTS\\s+)?(public\\.)?${fn}\\s*\\(`, "i").test(
+    sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ")
+  );
+const sqlOf = (name: string): string => migrationCorpus().find((m) => m.name === name)?.sql ?? "";
 
 const DIAMOND_DOORS = [
   'fn_poker_diamond_reserve',
@@ -126,6 +141,15 @@ describe('LAW: the Diamond guards are watched', () => {
     expect(list.length).toBeGreaterThanOrEqual(41);
   });
 
+  it('lets a name leave only with the DROP of that function itself', () => {
+    expect(dropsFunction("DROP FUNCTION IF EXISTS public.fn_x();", "fn_x")).toBe(true);
+    expect(dropsFunction("drop function fn_x(uuid);", "fn_x")).toBe(true);
+    expect(dropsFunction("-- DROP FUNCTION fn_x();\nSELECT 1;", "fn_x")).toBe(false);
+    expect(dropsFunction("/* DROP FUNCTION fn_x() */ SELECT 1;", "fn_x")).toBe(false);
+    expect(dropsFunction("DROP FUNCTION fn_x_two();", "fn_x")).toBe(false);
+    expect(dropsFunction("SELECT 1;", "fn_x")).toBe(false);
+  });
+
   it('widens the list and never narrows it, at every step', () => {
     // Every definition in order keeps every name the one before it carried, so
     // a name cannot be lost by the newest migration OR by any one between.
@@ -133,6 +157,7 @@ describe('LAW: the Diamond guards are watched', () => {
     expect(defs.length).toBeGreaterThanOrEqual(2);
     for (let i = 1; i < defs.length; i += 1) {
       for (const g of defs[i - 1]!.names) {
+        if (!defs[i]!.names.includes(g) && dropsFunction(sqlOf(defs[i]!.name), g)) continue;
         expect(defs[i]!.names, `${g} was dropped from the watchlist by ${defs[i]!.name}`).toContain(
           g
         );

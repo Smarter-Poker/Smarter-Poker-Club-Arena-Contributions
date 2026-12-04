@@ -2555,6 +2555,92 @@
       "recoveredFrom": "public.fn_ca_migration_text(20261128170942) md5 bf7d0d5ac9908704c148ed612421cc6f, equal to the committed file bytes",
       "refusedBy": [],
       "liveVerdict": "Applied through the Supabase MCP (created_by the owner's own account, so from Claude chats on it) and never committed here, so Installed and merged migrations agree failed on main and on every pull request once its 24-hour grace ran out (issue #12431). Read from production 2026-11-29 (read-only): public.fn_training_leaderboard_board_v1(text, text, text, text, integer, text, integer, uuid) exists, SECURITY DEFINER, owner postgres, search_path=public pinned; EXECUTE is held by service_role and by neither anon nor authenticated, as the statement's own assertion requires. It reads training_verified_leaderboard and profiles and writes nothing."
+    },
+    {
+      "version": "20261203204625",
+      "name": "bbj_unclaimed_shares_redrive_sweep",
+      "file": "supabase/migrations/20261203204625_bbj_unclaimed_shares_redrive_sweep.sql",
+      "md5": "b40052b000bd16b7b789697a7f5368a1",
+      "appliedToProductionAt": "2026-12-03T20:46:25Z",
+      "recoveredOn": "2026-12-03",
+      "recoveredFrom": "public.fn_ca_migration_text(20261203204625) md5 b40052b000bd16b7b789697a7f5368a1, equal to the committed file bytes",
+      "issue": "Incident 8839f006 (bbj_ledger_delete_guard). Applied through the Supabase MCP while fixing the BBJ recipient credit at its root; this sweep paid the one parked share (35.42 to 86e42f5e, payout 2889ef5a) at 20:46 UTC. The band-aid gate then correctly identified it as compensation, and it was retired in production 22 minutes later by 20261203210827_bbj_parked_share_screams_at_park_not_on_a_timer.",
+      "refusedBy": [
+        "check-no-new-band-aids: periodic work ca-bbj-unclaimed-redrive-15m without a periodic-work reason"
+      ],
+      "liveVerdict": "Read 2026-12-03 21:10 UTC: the finding is FALSE of production today. cron.job holds no ca-bbj-unclaimed-redrive-15m row (unscheduled by 20261203210827), pg_proc holds no fn_bbj_redrive_unclaimed_shares (dropped), ca_money_rpc_registry marks it retired, and ca_guard_defs no longer lists it. The only remaining park cause (no member record in the hand club) is announced at source: bbj_credit_one_recipient now inserts a financial_alerts row (warning, or info for cert/horse payees) in the same transaction that parks the share, and the payout replay path redeems it exactly once."
+    },
+    {
+      "version": "20261203210435",
+      "name": "bbj_money_doors_join_the_guard_watchlist",
+      "file": "supabase/migrations/20261203210435_bbj_money_doors_join_the_guard_watchlist.sql",
+      "md5": "bef93762a837a786be16224a71f000fb",
+      "appliedToProductionAt": "2026-12-03T21:04:35Z",
+      "recoveredOn": "2026-12-03",
+      "recoveredFrom": "public.fn_ca_migration_text(20261203210435) md5 bef93762a837a786be16224a71f000fb, equal to the committed file bytes",
+      "issue": "Incident 8839f006 (bbj_ledger_delete_guard). Applied through the Supabase MCP while hardening the BBJ ledger doors; recorded byte-exact.",
+      "refusedBy": [
+        "tests/a-declared-guard-change-is-recorded-not-raised.law.test.ts: redefines fn_ca_guard_watchlist without fn_ca_declare_guard_redefinition"
+      ],
+      "liveVerdict": "Read 2026-12-03 21:30 UTC: the finding is FALSE of production today. The migration upserted ca_guard_defs for the guards it redefined (the same baseline fn_ca_declare_guard_redefinition writes) instead of calling the canonical declaration; fn_ca_guard_defs_watch reported 0 changes and no INFO notice was opened. The canonical call was then made for fn_ca_guard_watchlist, bbj_credit_one_recipient, fn_bbj_recipient_club and fn_bbj_ledger_delete_guard: every ca_guard_defs.def_hash equals md5 of the live pg_get_functiondef, each carries declared_ref incident 8839f006, and ca_guard_def_history holds each definition text."
+    },
+    {
+      "version": "20261203210827",
+      "name": "bbj_parked_share_screams_at_park_not_on_a_timer",
+      "file": "supabase/migrations/20261203210827_bbj_parked_share_screams_at_park_not_on_a_timer.sql",
+      "md5": "954644bb7b5690c7435b4fa264663611",
+      "appliedToProductionAt": "2026-12-03T21:08:27Z",
+      "recoveredOn": "2026-12-03",
+      "recoveredFrom": "public.fn_ca_migration_text(20261203210827) md5 954644bb7b5690c7435b4fa264663611, equal to the committed file bytes",
+      "issue": "Incident 8839f006 (bbj_ledger_delete_guard). Applied through the Supabase MCP while hardening the BBJ ledger doors; recorded byte-exact.",
+      "refusedBy": [
+        "tests/a-declared-guard-change-is-recorded-not-raised.law.test.ts: redefines fn_ca_guard_watchlist without fn_ca_declare_guard_redefinition"
+      ],
+      "liveVerdict": "Read 2026-12-03 21:30 UTC: the finding is FALSE of production today. The migration upserted ca_guard_defs for the guards it redefined (the same baseline fn_ca_declare_guard_redefinition writes) instead of calling the canonical declaration; fn_ca_guard_defs_watch reported 0 changes and no INFO notice was opened. The canonical call was then made for fn_ca_guard_watchlist, bbj_credit_one_recipient, fn_bbj_recipient_club and fn_bbj_ledger_delete_guard: every ca_guard_defs.def_hash equals md5 of the live pg_get_functiondef, each carries declared_ref incident 8839f006, and ca_guard_def_history holds each definition text."
+    },
+    {
+      "version": "20261203203053",
+      "name": "bbj_recipient_club_resolver_lightning_aware",
+      "file": "supabase/migrations/20261203203053_bbj_recipient_club_resolver_lightning_aware.sql",
+      "md5": "54292a430af081f8618493dc8b4f81f5",
+      "appliedToProductionAt": "2026-12-03T20:30:53Z",
+      "recoveredOn": "2026-12-03",
+      "recoveredFrom": "public.fn_ca_migration_text(20261203203053) md5 54292a430af081f8618493dc8b4f81f5, equal to the committed file bytes",
+      "issue": "Incident 8839f006 (bbj_ledger_delete_guard). Applied through the Supabase MCP as the root-cause fix; recorded byte-exact.",
+      "refusedBy": [
+        "tests/unit/aMergedMigrationIsInstallable.test.ts: not wrapped in BEGIN; ... COMMIT; (applied through the Supabase MCP, which wraps each migration in its own transaction)",
+        "tests/a-migration-proves-its-functions-before-commit.law.test.ts: public.fn_bbj_recipient_club has no inline -- @probe-for DO block"
+      ],
+      "liveVerdict": "Read 2026-12-03 21:40 UTC: public.fn_bbj_recipient_club(uuid,uuid,uuid) exists, SECURITY DEFINER, owner postgres, search_path pinned; EXECUTE held by service_role only (not anon, not authenticated); registered approved in ca_money_rpc_registry; on fn_ca_guard_watchlist with a declared baseline. Probed live 20:31 UTC instead of inline: for payout 2889ef5a it returned the club each of the five recipients was actually paid in (2a1132b9 x4, a0000000 x1), including the Lightning pooled player 86e42f5e whom the old table-only lookup could not resolve."
+    },
+    {
+      "version": "20261203204554",
+      "name": "bbj_recipient_decides_before_it_claims",
+      "file": "supabase/migrations/20261203204554_bbj_recipient_decides_before_it_claims.sql",
+      "md5": "c7580f98f7fdcc9ed2bca8ed32c76170",
+      "appliedToProductionAt": "2026-12-03T20:45:54Z",
+      "recoveredOn": "2026-12-03",
+      "recoveredFrom": "public.fn_ca_migration_text(20261203204554) md5 c7580f98f7fdcc9ed2bca8ed32c76170, equal to the committed file bytes",
+      "issue": "Incident 8839f006 (bbj_ledger_delete_guard). Applied through the Supabase MCP as the root-cause fix; recorded byte-exact.",
+      "refusedBy": [
+        "tests/unit/aMergedMigrationIsInstallable.test.ts: not wrapped in BEGIN; ... COMMIT; (applied through the Supabase MCP, which wraps each migration in its own transaction)",
+        "tests/a-migration-proves-its-functions-before-commit.law.test.ts: public.bbj_credit_one_recipient has no inline -- @probe-for DO block"
+      ],
+      "liveVerdict": "Read 2026-12-03 21:40 UTC: superseded the same hour by 20261203210827, which redefines public.bbj_credit_one_recipient with the identical decide-before-claim body plus the park alert; EXECUTE held by service_role only; on fn_ca_guard_watchlist with a declared baseline. Probed live in rolled-back transactions instead of inline: redeem of the parked 35.42 paid 35.42 once, a replay paid 0, no bbj_ledger_deletions row; a park for an unresolvable recipient returned the share to the backup reserve, recorded the debt, wrote no recipient or credit-key row and removed nothing. The real redeem at 20:46 UTC left payout 2889ef5a at 425.00 of 425.00."
+    },
+    {
+      "version": "20261203210344",
+      "name": "bbj_ledger_tables_are_append_only",
+      "file": "supabase/migrations/20261203210344_bbj_ledger_tables_are_append_only.sql",
+      "md5": "bc558451f04d09fc22b6c2036c473d1e",
+      "appliedToProductionAt": "2026-12-03T21:03:44Z",
+      "recoveredOn": "2026-12-03",
+      "recoveredFrom": "public.fn_ca_migration_text(20261203210344) md5 bc558451f04d09fc22b6c2036c473d1e, equal to the committed file bytes",
+      "issue": "Incident 8839f006 (bbj_ledger_delete_guard). Applied through the Supabase MCP as the root-cause fix; recorded byte-exact.",
+      "refusedBy": [
+        "tests/unit/aMergedMigrationIsInstallable.test.ts: not wrapped in BEGIN; ... COMMIT; (applied through the Supabase MCP, which wraps each migration in its own transaction)"
+      ],
+      "liveVerdict": "Read 2026-12-03 21:40 UTC: public.fn_bbj_ledger_delete_guard refuses removal (42501) without an app.ledger_maintenance reason of 20+ characters, and BEFORE TRUNCATE triggers trg_bbj_recipients_truncate_guard, trg_bbj_payouts_truncate_guard and trg_bbj_winners_truncate_guard exist. Probed live in a rolled-back transaction: DELETE on bbj_payout_recipients refused, TRUNCATE bbj_winners refused, DELETE on bbj_payouts refused (cascade path), row count unchanged at 1454; with a sanctioned reason the removal proceeded and was logged to bbj_ledger_deletions. fn_undeclared_money_triggers() returns 0 rows."
     }
   ]
 }
