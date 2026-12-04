@@ -171,7 +171,7 @@ export default function ClubWelcomeMessagePage() {
         area="control"
         title="Custom Messages"
         context={selected ? titleCase(selected.club_name) : undefined}
-        summary="Your Downline Welcome Is Sent First. The Club Owner Welcome Is Scheduled Ten Minutes Later. Owners Set Up Both Messages."
+        summary="Players Receive Their Agent’s Welcome When Assigned. The Club Owner Welcome Is Due Ten Minutes After Joining."
       />
       <SpadeConsole
         arena
@@ -274,8 +274,8 @@ export default function ClubWelcomeMessagePage() {
                   )}
                   <p>
                     {messageKind === 'club_owner'
-                      ? 'Welcome Each New Club Member From Your Owner Account Ten Minutes After Their First Welcome. Set Up And Enable Both Owner Messages.'
-                      : 'Your Welcome Is Sent First When A Player Joins Your Downline. Without An Assigned Agent, The Club Owner Sends This First Welcome.'}
+                      ? 'Welcome Each New Member Ten Minutes After They Join Your Club, Even If Their Agent Has No Welcome Message.'
+                      : 'Your Welcome Is Sent When A Player Joins Your Downline.'}
                   </p>
                   <label className="club-welcome-enabled">
                     <input

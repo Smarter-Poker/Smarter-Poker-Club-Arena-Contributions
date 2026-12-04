@@ -13,9 +13,14 @@ on:
     branches: [main]
     paths:
       - supabase/migrations/20261016104521_the_club_messenger_welcome_triggers_are_declared.sql
+      - 'supabase/migrations/*welcome*.sql'
+      - tests/fixtures/independent-club-welcome/**
       - scripts/ci/fixtures/the-club-messenger-welcome-triggers-are-declared/**
       - scripts/ci/test-the-club-messenger-welcome-triggers-are-declared.py
       - .github/workflows/the-club-messenger-welcome-triggers-are-declared.yml
+      - supabase/migrations/*_sent_club_welcomes_start_in_the_inbox.sql
+      - tests/fixtures/messenger-unanswered-welcome/**
+      - scripts/ci/test-messenger-unanswered-welcome.py
 
 permissions:
   contents: read
@@ -38,6 +43,10 @@ jobs:
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/ci/test-the-club-messenger-welcome-triggers-are-declared.py --output artifacts/the-club-messenger-welcome-triggers-are-declared
+      - name: Both participants can see an unanswered welcome
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+        run: python3 scripts/ci/test-messenger-unanswered-welcome.py
       - name: Retain the regression evidence
         if: always()
         uses: actions/upload-artifact@v6

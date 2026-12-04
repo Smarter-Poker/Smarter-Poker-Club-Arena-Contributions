@@ -34,7 +34,7 @@ pg = pathlib.Path(os.environ.get('PG_BIN', '/usr/lib/postgresql/17/bin'))
 env = {k: v for k, v in os.environ.items() if not k.startswith('PG')}
 env['LC_ALL'] = 'C'
 as_owner = ['runuser', '-u', 'postgres', '--'] if os.geteuid() == 0 else []
-cluster = pathlib.Path(tempfile.mkdtemp(prefix='messenger-triggers-declared-'))
+cluster = pathlib.Path(tempfile.mkdtemp(prefix='welcome-'))
 sock = cluster / 'socket'
 sock.mkdir(mode=0o700)
 if as_owner:
@@ -127,6 +127,23 @@ try:
     code, text = attempt(MIGRATION.read_text())
     check('a trigger of that name bound to another function is refused, not declared',
           code != 0 and 'not the reviewed trigger' in text, text[-300:])
+
+    # Use a separate database in this disposable cluster for the real delivery functions.
+    run('CREATE DATABASE welcome_delivery')
+    psql[-1] = 'welcome_delivery'
+    delivery = ROOT / 'tests/fixtures/independent-club-welcome'
+    run((delivery / 'schema.sql').read_text())
+    run((delivery / 'preimage.sql').read_text())
+    cases = (delivery / 'cases.sql').read_text()
+    code, detail = attempt(cases)
+    check('old sequence loses the standalone club welcome', code != 0 and 'Missing independent owner welcomes' in detail, detail[-300:])
+    version, = (ROOT / 'supabase/migrations').glob('*_independent_club_owner_welcome.sql')
+    run(version.read_text())
+    for role in ('anon', 'authenticated'):
+        code, detail = attempt(f'SET ROLE {role}; SELECT fn_dispatch_club_owner_welcomes(1)')
+        check(f'{role} cannot dispatch', code != 0 and 'permission denied' in detail, detail[-300:])
+    run(cases)
+    check('owner welcomes follow admission and agent introductions follow assignment', True)
 finally:
     try:
         command(as_owner + [pg / 'pg_ctl', '-D', cluster / 'data', '-m', 'immediate', 'stop'])
