@@ -57,3 +57,23 @@ finally:
 assert query(book, check=True).returncode == 0
 assert query('SELECT md5(jsonb_agg(to_jsonb(c)ORDER BY id)::text)FROM smarter_private.union_eco_components c', check=True).stdout == before
 print('PASS: same-book concurrent ownership refuses, later duplicate preserves every immutable record byte')
+
+# The separate weekly document database has the same private server owner.
+args[-1] = 'invoice_week_test'
+book = "'2026-10-26 07:00Z','2026-11-02 08:00Z'"
+query(f"SELECT close_test_week({book}); INSERT INTO union_presettlements(union_id,club_id,amount,received_at) VALUES({union},md5('native club')::uuid,10,'2026-11-01');",check=True)
+first = holder(f"SELECT issue_test_week({book});")
+try:
+    # A close already owns this week's advisory lock and its captured advance.
+    conflict = query(f"SET lock_timeout='250ms';SELECT issue_test_week({book});")
+    assert conflict.returncode and 'lock timeout' in conflict.stderr, conflict.stderr
+    # An advance posted concurrently is independent and is retained for next week.
+    query(f"INSERT INTO union_presettlements(union_id,club_id,amount,received_at) VALUES({union},md5('native club')::uuid,20,'2026-11-01');",check=True)
+finally:
+    release(first)
+query(f"SELECT issue_test_week({book});",check=True)
+result = query("SELECT count(*),sum(amount) FILTER (WHERE applied_settlement_id IS NOT NULL),sum(amount) FILTER (WHERE applied_settlement_id IS NULL) FROM union_presettlements;",check=True)
+assert result.stdout.strip() == '2|10|20', result.stdout
+result = query("SELECT count(*),min(net_amount) FROM settlement_invoices WHERE invoice_type='union_weekly_squareup';",check=True)
+assert result.stdout.strip() == '1|80.00', result.stdout
+print('PASS: simultaneous close serializes; concurrent posting survives for the next weekly document')
