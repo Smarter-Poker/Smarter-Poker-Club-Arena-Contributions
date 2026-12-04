@@ -400,3 +400,5 @@ subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-floor-round2-
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-table-keeps-its-last-human-postgres.py')],check=True)
 # 20261203194215: cash tables follow human play (Dan 2026-12-03). Its own disposable PostgreSQL.
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-tables-follow-human-play-postgres.py')],check=True)
+# 20261204021701: weekends run at most 20% more cash tables (Dan 2026-12-03). Its own disposable PostgreSQL.
+subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-weekends-run-twenty-percent-more-postgres.py')],check=True)

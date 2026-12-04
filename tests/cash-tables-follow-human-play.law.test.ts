@@ -62,7 +62,7 @@ describe('cash tables follow human play', () => {
     for (let h = 0; h < 24; h++) expect(lo[h]).toBeLessThanOrEqual(array('hi')[h]);
   });
 
-  it('still runs a third more tables on Saturday and Sunday (Dan 2026-11-29)', () => {
+  it('the 20261203194215 file carried the 2026-11-29 third-more weekend (replaced 2026-12-03 by the 20% ceiling, 20261204021701)', () => {
     const lo = array('lo');
     const wlo = array('wlo');
     const whi = array('whi');
