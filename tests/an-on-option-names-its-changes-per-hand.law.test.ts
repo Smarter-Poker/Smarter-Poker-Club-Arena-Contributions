@@ -46,7 +46,6 @@ const ON_BEFORE_PER_HAND_RECEIPTS = Object.freeze([
   'omahaFlopPressureCapIsPriced',
   'omahaMadeHandDefenseVsValueLeader',
   'omahaManiacReRaiseWidthMeasured',
-  'omahaMathCorePlo5Flop',
   'omahaNoCallColdFourBetWithoutPremium',
   'omahaNoDrawRaiseOutOfPosition',
   'omahaOopReraisedPotStrongRange',

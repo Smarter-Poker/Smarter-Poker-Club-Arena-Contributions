@@ -1,5 +1,5 @@
 {
-  "_": "Every random draw in HorseLogic.ts / HorseOmaha*.ts that SELECTS an action (fastRandom() / Math.random() / v86Hash01(...) compared with <, or a raw roll handed to a table). Read by everyOmahaRandomBetDrawIsDeclared.law.test.ts. Keyed by enclosing function, nearest preceding const/let name, and the code text (with its continuation line). Generated 2026-12-01 from origin/main f055146634b8 by PLO-OWNER lead-12 worker HARDEN; classes from worker RANDOM audit (l12-random/out/aud-table.md: R1-R8). A new selecting draw fails the law until it is added here with its class; a bet/raise roll in the Omaha path must name a site of OMAHA_BLUFF_ROLL_SITES or be declared with its reason.",
+  "_": "Every random draw in HorseLogic.ts / HorseOmaha*.ts that SELECTS an action (fastRandom() / Math.random() / v86Hash01(...) compared with <, or a raw roll handed to a table). Read by everyOmahaRandomBetDrawIsDeclared.law.test.ts. Keyed by enclosing function, nearest preceding const/let name, and the code text (with its continuation line). Generated 2026-12-01 from origin/main f055146634b8 by PLO-OWNER lead-12 worker HARDEN; classes from worker RANDOM audit (l12-random/out/aud-table.md: R1-R8). A new selecting draw fails the law until it is added here with its class; a bet/raise roll in the Omaha path must name a site of OMAHA_BLUFF_ROLL_SITES or be declared with its reason. \"retired\": rolls removed with production evidence (lead-13 RETIRE, 2026-12-03); the law refuses any of them back in the code (empty: the three production-dead rolls of 2026-12-03 are waived in HorseRandomDrawProductionReach.json, each with the reason it could not be removed).",
   "draws": [
     {
       "file": "HorseLogic.ts",
@@ -353,7 +353,7 @@
       "cls": "bluff-roll-site",
       "site": "river_ladder",
       "audit": "R7",
-      "note": "V17 river probe; the river ladder yields to the price under omahaRiverBluffRollIsPriced"
+      "note": "V17 river probe; the river ladder yields to the price under omahaRiverBluffRollIsPriced. Production 2026-11-19..12-02: 0 passes (v17_river_probe = 0; gated by the off-only v17RiverProbe); waived in HorseRandomDrawProductionReach.json (lead-13 RETIRE R2)"
     },
     {
       "file": "HorseLogic.ts",
@@ -361,7 +361,7 @@
       "anchor": "cbetSize",
       "text": "fastRandom() < (oppCount === 1 ? 0.6 : 0.35) *",
       "cls": "unattributed",
-      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): generic c-bet roll: NOT REACHED in PLO4/PLO5 cash (the PLO sites above return first)"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): generic c-bet roll: NOT REACHED in PLO4/PLO5 cash (the PLO sites above return first). Production 2026-11-19..12-02: REACHED in other games (v16_reads_cbet, fired just before this roll, 4,185 times, Lightning 1,189): not dead (lead-13 RETIRE, K1)"
     },
     {
       "file": "HorseLogic.ts",
@@ -369,7 +369,7 @@
       "anchor": "cbetSize",
       "text": "fastRandom() < params.bluffFreq *",
       "cls": "unattributed",
-      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): generic semi-bluff roll: NOT REACHED in PLO4/PLO5 cash (the PLO sites above return first)"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): generic semi-bluff roll: NOT REACHED in PLO4/PLO5 cash (the PLO sites above return first). Production 2026-11-19..12-02: REACHED in other games (v16_reads_cbet, fired just before this roll, 4,185 times, Lightning 1,189): not dead (lead-13 RETIRE, K1)"
     },
     {
       "file": "HorseLogic.ts",
@@ -451,7 +451,7 @@
       "anchor": "raiseToAmt",
       "text": "fastRandom() < params.bluffFreq * params.aggression * 0.25 * Math.min(1.2, bluffScale)",
       "cls": "unattributed",
-      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V8 check-raise bluff roll: NOT REACHED in PLO4/PLO5 cash"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V8 check-raise bluff roll: NOT REACHED in PLO4/PLO5 cash. Hold'em-only by its gate (useNlhX = v8Nlh && !isOmaha); its post-roll receipts are shared, so production reach is not shown: kept (lead-13 RETIRE, K2)"
     },
     {
       "file": "HorseLogic.ts",
@@ -459,7 +459,7 @@
       "anchor": "raiseToAmt",
       "text": "fastRandom() < params.bluffFreq * 0.35 * Math.min(1.2, bluffScale)",
       "cls": "unattributed",
-      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V28 river bluff-raise roll: NOT REACHED in PLO4/PLO5 cash"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V28 river bluff-raise roll: NOT REACHED in PLO4/PLO5 cash. Hold'em-only by its gate (useNlhX = v8Nlh && !isOmaha); its post-roll receipts are shared, so production reach is not shown: kept (lead-13 RETIRE, K2)"
     },
     {
       "file": "HorseLogic.ts",
@@ -486,5 +486,6 @@
       "cls": "think-time",
       "note": "think-time jitter"
     }
-  ]
+  ],
+  "retired": []
 }

@@ -1,7 +1,7 @@
 {
   "schema": "horse-option-switch-state/v1",
-  "asOfUtc": "2026-12-02T22:37:06.000Z",
-  "auditMax": 261,
+  "asOfUtc": "2026-12-03T16:26:48.849Z",
+  "auditMax": 264,
   "rows": {
     "cashDefenceTrimColdCalls": {
       "state": "on",
@@ -214,9 +214,9 @@
       "changedAt": "2026-11-20T05:19:30.897Z"
     },
     "omahaMathCorePlo5Flop": {
-      "state": "on",
-      "auditId": 196,
-      "changedAt": "2026-11-24T14:31:17.258Z"
+      "state": "off",
+      "auditId": 264,
+      "changedAt": "2026-12-03T16:26:48.849Z"
     },
     "omahaMultiwayRiverBetPriorIsPeopleMeasured": {
       "state": "on",
@@ -344,9 +344,9 @@
       "changedAt": "2026-11-27T19:13:47.555Z"
     },
     "omahaRiverBluffRollIsPriced": {
-      "state": "shadow",
-      "auditId": 251,
-      "changedAt": "2026-12-01T16:41:53.488Z"
+      "state": "off",
+      "auditId": 262,
+      "changedAt": "2026-12-03T07:25:24.736Z"
     },
     "omahaRiverCurrentNutsCallFloor": {
       "state": "on",
@@ -397,6 +397,11 @@
       "state": "off",
       "auditId": 165,
       "changedAt": "2026-11-21T00:08:07.676Z"
+    },
+    "omahaTurnBetPriorIsPotTypeSplit": {
+      "state": "shadow",
+      "auditId": 263,
+      "changedAt": "2026-12-03T08:26:19.284Z"
     },
     "omahaTurnFacingBetPriorIsLineSplit": {
       "state": "on",

@@ -1,0 +1,84 @@
+{
+  "_": "Production reach of the census rolls that carry a receipt fired on every pass (lead-13 worker RETIRE, 2026-12-03). Source: public.horse_brain_flush_receipts, every worker, telemetry on for every production decision (workerRuntime passes telemetry: true); totals of the receipt over the window, tables + Lightning (lightning = the fmt_l_*_seen twin). Read by everyOmahaRandomBetDrawIsDeclared.law.test.ts: a roll with passes 0 over a window of at least 14 days is on the census retired list or waived here with its reason. Refresh by re-running the per-day SQL in docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md (section 'Dead branches hide stale rules').",
+  "window": {
+    "from": "2026-11-19",
+    "to": "2026-12-02",
+    "days": 14
+  },
+  "rolls": [
+    {
+      "fn": "decidePostflop",
+      "anchor": "legal36",
+      "receipt": "v36_freeroll_bet",
+      "passes": 549,
+      "lightning": 0
+    },
+    {
+      "fn": "decidePostflop",
+      "anchor": "legal86Open",
+      "receipt": "v86_multiboard_or_plo8",
+      "passes": 1100,
+      "lightning": 0
+    },
+    {
+      "fn": "decidePostflop",
+      "anchor": "p54",
+      "receipt": "v54_river_bluff",
+      "passes": 0,
+      "lightning": 0,
+      "waived": "RETIRE-LIST R1 approved by lead-13 2026-12-03 but NOT removed in this change: the V54 flag sits in the shared feature-promotion authority (HORSE_FEATURE_FLAGS, qualification source bindings, ablation workflows), the CI budget script requires at least three HorseV54RiverBluff*.test.ts files and four other lanes' laws build their river spots with HorseV54RiverBluff.test-support.ts; gated by v54RiverBluff === true, which production passes false"
+    },
+    {
+      "fn": "decidePostflop",
+      "anchor": "holdemRiverBoatLead",
+      "receipt": "holdem_river_full_house_lead_seen",
+      "passes": 655,
+      "lightning": 197
+    },
+    {
+      "fn": "decidePostflop",
+      "anchor": "donkLead",
+      "receipt": "river_lead_value_pass",
+      "passes": 4174,
+      "lightning": 861
+    },
+    {
+      "fn": "decidePostflop",
+      "anchor": "raiseFreeroll",
+      "receipt": "v36_freeroll_raise",
+      "passes": 243,
+      "lightning": 0
+    },
+    {
+      "fn": "decidePostflop",
+      "anchor": "maxBoardEq86",
+      "receipt": "v86_multiboard_or_plo8",
+      "passes": 1100,
+      "lightning": 0
+    },
+    {
+      "fn": "decidePostflop",
+      "anchor": "v86NearNutValueRaise",
+      "receipt": "v86_small_pot_near_nut_raise",
+      "passes": 0,
+      "lightning": 0,
+      "waived": "RETIRE-LIST R3 approved by lead-13 2026-12-03 but NOT removed: production cannot reach it (the worker passes smallPotNearNutRiverValue = false, so v86SmallPotNearNut is never true; v86_small_pot_near_nut_raise = 0 over 14 days), but the offline harness passes no feature flags and reaches it (flag-off 1 JSON-only difference in 28,000 on its removal), so the zero-difference proof cannot be met until the harness plays the production feature flags"
+    },
+    {
+      "fn": "decidePostflop",
+      "anchor": "raised",
+      "receipt": "v86_small_pot_near_nut_raise",
+      "passes": 0,
+      "lightning": 0,
+      "waived": "RETIRE-LIST R3 approved by lead-13 2026-12-03 but NOT removed: production cannot reach it (the worker passes smallPotNearNutRiverValue = false, so v86SmallPotNearNut is never true; v86_small_pot_near_nut_raise = 0 over 14 days), but the offline harness passes no feature flags and reaches it (flag-off 1 JSON-only difference in 28,000 on its removal), so the zero-difference proof cannot be met until the harness plays the production feature flags"
+    },
+    {
+      "fn": "decidePostflop",
+      "anchor": "probeFrac86",
+      "receipt": "v17_river_probe",
+      "passes": 0,
+      "lightning": 0,
+      "waived": "RETIRE-LIST R2 approved by lead-13 2026-12-03 but NOT removed: gated by the off-only option v17RiverProbe (production never passes it), yet the frozen opponent-exploit neutrality corpus (HorseOpponentExploitNeutrality.law.test.ts, recorded from main 8b7d96f9 with the probe on) replays its decisions in nine variants, and that corpus may not be re-recorded; removing the probe needs that law's owner to bound the corpus first"
+    }
+  ]
+}

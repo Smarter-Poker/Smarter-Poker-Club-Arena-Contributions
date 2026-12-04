@@ -101,11 +101,20 @@ const CLASSES = new Set([
   'unattributed',
 ]);
 type Entry = DrawSite & { cls: string; site?: string; audit?: string; note?: string };
-const census = (
-  JSON.parse(readFileSync(join(DIR, 'HorseRandomDrawSites.census.json'), 'utf8')) as {
-    draws: Entry[];
-  }
-).draws;
+const censusFile = JSON.parse(
+  readFileSync(join(DIR, 'HorseRandomDrawSites.census.json'), 'utf8')
+) as {
+  draws: Entry[];
+  retired?: Array<DrawSite & { retired: string; why: string }>;
+};
+const census = censusFile.draws;
+const retired = censusFile.retired ?? [];
+const reach = JSON.parse(
+  readFileSync(join(DIR, 'HorseRandomDrawProductionReach.json'), 'utf8')
+) as {
+  window: { from: string; to: string; days: number };
+  rolls: Array<{ fn: string; anchor: string; receipt: string; passes: number; waived?: string }>;
+};
 
 describe('LAW: every random draw that selects an action is declared (no unseen bet or raise roll)', () => {
   const found = SOURCES.flatMap((f) => selectingDraws(f, readFileSync(join(DIR, f), 'utf8')));
@@ -166,5 +175,61 @@ describe('LAW: every random draw that selects an action is declared (no unseen b
       ['decidePostflop', 'newBluff', 'if (newBluff && fastRandom() < 0.4) return bet;'],
       ['decidePostflop', 'newBluff', 'if (v86Hash01(k, 9001) < 0.3) return raise;'],
     ]);
+  });
+});
+
+/**
+ * LAW: a retired roll stays retired, and a roll that decides nothing in production is retired or waived by name
+ * (2026-12-03, PLO-OWNER lead-13 worker RETIRE; record: docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md, "Dead branches
+ * hide stale rules"). A dead branch keeps a stale rule in the decision surface where no grade, receipt or replay of
+ * live play ever looks at it, and any change to its gate brings the stale rule back unseen.
+ */
+describe('LAW: retired rolls stay removed; a roll with no production decision is retired or waived', () => {
+  const found = SOURCES.flatMap((f) => selectingDraws(f, readFileSync(join(DIR, f), 'utf8')));
+  const backInCode = (code: DrawSite[], gone: Array<DrawSite & { retired: string; why: string }>) =>
+    gone.flatMap((r) =>
+      code.filter((d) => d.file === r.file && d.fn === r.fn && d.text === r.text).map(keyOf)
+    );
+  it('no retired roll is back in the code (same function and code text), and each states its evidence', () => {
+    for (const r of retired) {
+      expect(r.retired, keyOf(r)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(r.why, keyOf(r)).toMatch(/0 production/);
+    }
+    expect(
+      backInCode(found, retired),
+      'a retired roll was put back: re-measure it and remove it from the retired list first'
+    ).toEqual([]);
+    // the detector itself: a roll put back under its old function and text is found
+    const gone = {
+      file: 'HorseLogic.ts',
+      fn: 'decidePostflop',
+      anchor: 'x',
+      text: 'if (fastRandom() < 0.4) return bet;',
+      retired: '2026-12-03',
+      why: '0 production passes',
+    };
+    const src = [
+      'function decidePostflop() {',
+      '  const x = 1;',
+      '  if (fastRandom() < 0.4) return bet;',
+      '}',
+    ].join('\n');
+    expect(backInCode(selectingDraws('HorseLogic.ts', src), [gone])).toHaveLength(1);
+  });
+  it('a roll whose pass receipt fired 0 times over a window of 14 days or more is retired or waived with a reason', () => {
+    expect(reach.window.days).toBeGreaterThanOrEqual(14);
+    for (const r of reach.rolls) {
+      const inCensus = census.some((e) => e.fn === r.fn && e.anchor === r.anchor);
+      const isRetired = retired.some((e) => e.fn === r.fn && e.anchor === r.anchor);
+      expect(
+        inCensus || isRetired,
+        `${r.fn} | ${r.anchor}: the reach snapshot names a roll the census does not`
+      ).toBe(true);
+      if (r.passes === 0 && !isRetired)
+        expect(
+          (r.waived ?? '').length,
+          `${r.fn} | ${r.anchor}: 0 production passes; retire it or waive it with a reason`
+        ).toBeGreaterThan(40);
+    }
   });
 });
