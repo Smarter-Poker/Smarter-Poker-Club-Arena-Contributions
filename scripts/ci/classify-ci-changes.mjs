@@ -445,7 +445,8 @@ export function instructionOnlyPaths(paths) {
 }
 
 // These are known instruction/delivery inputs, not application or fixture data.
-// This chooses worker count; immutable downstream proof still owns omissions.
+// ui-test-selection.mjs admits them to the focused tooling proof; immutable
+// downstream proof still owns omissions. It no longer chooses the shard count.
 export function nonRuntimeCandidatePaths(paths) {
   return (
     Array.isArray(paths) &&
@@ -459,10 +460,21 @@ export function nonRuntimeCandidatePaths(paths) {
     )
   );
 }
-export function clientUnitShards(classification) {
-  return classification?.complete === true && nonRuntimeCandidatePaths(classification.paths)
-    ? [1]
-    : [1, 2, 3, 4, 5, 6, 7, 8];
+// EVERY CLIENT UNIT RUN KEEPS THE FULL EIGHT-SHARD BUDGET (2026-12-05).
+// This used to return [1] for the non-runtime candidates above, on the
+// assumption that their focused proof selects a small set. It does not: the
+// focused unit route runs contractTests(), which retains every test whose
+// footprint consumedInputs() cannot close, and measured on 656ec5045 a
+// changelog-only diff retained 3,588 of the suite's test files (all of them
+// as "unknown" footprints, none by name or read). One shard then ran almost
+// the whole suite alone and hit the job's 30-minute timeout: #12697, job
+// 145749731644, cancelled twice. The selection still decides WHICH tests run;
+// the shard count only divides them, so the full budget is never wrong and
+// one shard is wrong whenever the proof cannot close the footprints.
+// Pinned by tests/operations/ui-test-selection.test.mjs.
+export const CLIENT_UNIT_SHARDS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
+export function clientUnitShards() {
+  return [...CLIENT_UNIT_SHARDS];
 }
 
 const openingBlindFixture =

@@ -661,10 +661,15 @@ export function runSelection(root, args, env = process.env) {
       `isolated_simulations_unchanged=${isolatedSimulationsUnchanged(root, env.CI_BASE_SHA, env.CI_HEAD_SHA)}\n`);
   } else if (mode === 'unit') {
     const unitProof = proof.focused ? proof : selectionInputs(root, env.CI_BASE_SHA, env.CI_HEAD_SHA, false, true);
+    // Name the proof this route actually used: the line above prints only the
+    // presentation proof, which reads "No proved source edit" for a
+    // changelog-only diff even when the tooling proof below admits it.
+    if (unitProof !== proof) console.log(`UI unit selection: ${JSON.stringify(unitProof)}`);
     if (!unitProof.focused) return invoke('vitest', ['run', 'tests/', ...args]);
     // Run the conservative source-contract set, then the actual import graph.
     // Exact exclusions prevent a contract from executing twice on this shard.
     const contracts = contractTests(root, unitProof.changed);
+    console.log(`UI unit selection: ${contracts.length} source-contract test files retained`);
     if (!contracts.length) return invoke('vitest', ['run', 'tests/', ...args]);
     invoke('vitest', ['run', ...contracts, ...args]);
     invoke('vitest', [

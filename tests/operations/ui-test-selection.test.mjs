@@ -4,7 +4,7 @@ import '../helpers/agentExecutionCases.mjs';
 import { test } from 'node:test';
 import { parse } from 'yaml';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -925,10 +925,12 @@ test('projection and lifecycle fixture inputs admit their real native consumers'
 });
 
 
-test('instruction and routing catalogs use one unit shard while unknown/runtime inputs keep the full budget', () => {
+test('instruction and routing catalogs stay focused candidates and every unit run keeps the full shard budget', () => {
   for (const path of ['README.md', 'AGENTS.md', 'docs/changelog/2026-11-06-actual-note.md', 'tests/unit/fixtureNativeCi.test.ts']) {
     assert.equal(nonRuntimeCandidatePaths([path]), true, path);
-    assert.deepEqual(clientUnitShards({ complete: true, paths: [path] }), [1]);
+    // #12697 (job 145749731644): one shard ran a changelog's retained
+    // source-contract set alone and hit the 30-minute timeout twice.
+    assert.deepEqual(clientUnitShards({ complete: true, paths: [path] }), [1,2,3,4,5,6,7,8]);
     const flags = classifyChangedPaths([path]);
     assert.equal(flags.tests, true, path);
     assert.equal(flags.server, false, path);
@@ -937,6 +939,21 @@ test('instruction and routing catalogs use one unit shard while unknown/runtime 
   for (const paths of [[], ['README.md', 'supabase/migrations/money.sql'], ['docs/evidence/qualification.md'], ['.github/workflows/ci.yml']])
     assert.deepEqual(clientUnitShards({ complete: true, paths }), [1,2,3,4,5,6,7,8]);
   assert.deepEqual(clientUnitShards({ complete: false, paths: ['README.md'] }), [1,2,3,4,5,6,7,8]);
+  assert.deepEqual(clientUnitShards(), [1,2,3,4,5,6,7,8]);
+  // A caller cannot shrink the shared budget by mutating a returned list.
+  clientUnitShards().pop();
+  assert.equal(clientUnitShards().length, 8);
+});
+
+test('a changelog-only diff in this repository retains most of the suite, so one shard could never carry it', () => {
+  // The reason the budget above is fixed, measured on the real inventory: the
+  // focused route keeps every test whose footprint cannot be closed. If this
+  // ever drops below a single shard's share, a smaller budget can be proved.
+  const root = process.cwd();
+  const changelog = readdirSync(join(root, 'docs/changelog')).find((name) => /^\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md$/.test(name));
+  assert.ok(changelog, 'a dated changelog exists');
+  const retained = contractTests(root, ['docs/changelog/' + changelog]).length;
+  assert.ok(retained > 1000, `retained ${retained}`);
 });
 
 test('a real documentation-only immutable diff omits unchanged simulations without calling it presentation', () => owned(root => {
