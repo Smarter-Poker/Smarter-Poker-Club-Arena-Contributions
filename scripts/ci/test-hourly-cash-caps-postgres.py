@@ -402,3 +402,5 @@ subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-table-keeps-its-
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-tables-follow-human-play-postgres.py')],check=True)
 # 20261204021701: weekends run at most 20% more cash tables (Dan 2026-12-03). Its own disposable PostgreSQL.
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-weekends-run-twenty-percent-more-postgres.py')],check=True)
+# 20261205145812: every played game gets a table before any game gets two (Dan 2026-12-05). Its own disposable PostgreSQL.
+subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-every-played-game-gets-a-table-first-postgres.py')],check=True)

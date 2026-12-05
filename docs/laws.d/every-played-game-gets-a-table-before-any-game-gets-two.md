@@ -1,0 +1,3 @@
+# tests/every-played-game-gets-a-table-before-any-game-gets-two.law.test.ts
+
+Dan 2026-12-05 ("THERE IS CURRENTLY ZERO HOLDEM GAMES RUNNING AND ONLY ONE PLO GAME ... FIX ANY AND ALL ISSUES"): under the hourly cash cap, every game humans played in the last 30 days gets its first horse-only table before any game gets a second (fn_cash_hourly_slot_plan and fn_cash_hourly_feeder_admissible rank by tier = ordinal, or ordinal + 1000 for a game no human played in 30 days); a game's 2nd+ table yields to another played game's first; humans, the 30-minute dwell, caps and tournaments are unchanged. Native proof: scripts/ci/test-every-played-game-gets-a-table-first-postgres.py.
