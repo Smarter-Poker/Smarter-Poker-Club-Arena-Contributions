@@ -102,6 +102,14 @@ export function getArenaSectionNavigation(
   // A tournament lobby owns its own tabs; Play Records belongs to history.
   if (current.startsWith('/tournaments/')) return null;
 
+  // THE WALLET OPENS ON THE WALLET (owner, 2026-12-05): "all of these
+  // clickable words at the top should not be there, remove them." The wallet
+  // is reached from the header's wallet button and carries its own tabs and
+  // doors (Rakeback, Challenges, Bonuses, Promotions on Earn; History on the
+  // dock), so the Rewards Circuit rail is not printed above it. Its sibling
+  // pages keep the rail, and it still lists Wallet.
+  if (isWithin(current, ['/wallet'])) return null;
+
   if (
     isWithin(current, [
       '/play',

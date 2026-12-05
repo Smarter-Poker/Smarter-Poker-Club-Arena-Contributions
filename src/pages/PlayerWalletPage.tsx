@@ -53,6 +53,7 @@ import { useIsMounted } from '../hooks/useIsMounted';
 import { holdUnsavedWork } from '../lib/navigationGuard';
 import { useToast } from '../components/common/Toast';
 import DiamondsToChipsButton from '../components/games/DiamondsToChipsButton';
+import { addChipsMessagePath, readUplineAgentId } from '../services/AddChipsRequest';
 import { confirmDialog } from '../components/common/confirmDialog';
 import { TransactionHistory } from '../components/wallet/TransactionHistory';
 import DepositWithdrawModal from '../components/wallet/DepositWithdrawModal';
@@ -1210,9 +1211,26 @@ function PlayerWalletAccount({
    * that club's cashier page, which performs the operation. Without one, the
    * sheet explains who to ask. Neither path ends in the dead FUNDING_ENDPOINT.
    */
-  const goAddChips = () => {
-    if (currentClubId) navigate(`/clubs/${currentClubId}/cashier`);
-    else setShowDepositModal(true);
+  /* ADD CHIPS ASKS YOUR AGENT (owner, 2026-12-05): with a club in context it
+     opens the conversation with the agent this player is under, the request
+     waiting as ghost text (services/AddChipsRequest.ts). A member with no
+     agent in that club still goes to the club cashier. */
+  const [askingAgent, setAskingAgent] = useState(false);
+  const goAddChips = async () => {
+    if (!currentClubId) {
+      setShowDepositModal(true);
+      return;
+    }
+    if (askingAgent) return;
+    setAskingAgent(true);
+    try {
+      const agentId = user?.id ? await readUplineAgentId(user.id, currentClubId) : null;
+      if (!ownsAccount()) return;
+      if (agentId) navigate(addChipsMessagePath(agentId));
+      else navigate(`/clubs/${currentClubId}/cashier`);
+    } finally {
+      if (ownsAccount()) setAskingAgent(false);
+    }
   };
   const goCashOut = () => {
     if (currentClubId) navigate(`/clubs/${currentClubId}/cashier`);
@@ -1318,7 +1336,12 @@ function PlayerWalletAccount({
             role="group"
             aria-label="Wallet Actions"
           >
-            <button type="button" className="wallet-dock__action is-lit" onClick={goAddChips}>
+            <button
+              type="button"
+              className="wallet-dock__action is-lit"
+              onClick={() => void goAddChips()}
+              aria-busy={askingAgent}
+            >
               Add Chips
             </button>
             <button type="button" className="wallet-dock__action" onClick={goCashOut}>
