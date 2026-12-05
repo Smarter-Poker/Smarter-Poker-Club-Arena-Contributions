@@ -17,6 +17,7 @@ import { lobbyTabLabel } from './support/lobbyGameTabs';
 import { expect, test } from '@playwright/test';
 import { CLUB_ENTRY_MESSAGE_NAME, prepareCashLobbyActions } from './support/cashLobbyOverlays';
 import { diamondEntryRead, settleDiamondSpinsOffer } from './support/diamondInvitationOffer';
+import { expectLightningLobbyRows, watchLightningLobby } from './support/lightningLobbyRows';
 
 const club = process.env.E2E_LIGHTNING_CLUB_ID || '2a1132b9-5ba2-42e6-9f01-30a7fcffebe3';
 const MONEY_RPCS = new Set([
@@ -46,6 +47,7 @@ for (const width of [393, 1440]) {
     // dismissals, wait for the lobby, settle the Diamond offer, and settle the
     // club message BEFORE a game panel can open on top of it (run
     // 40132784246: the message opened under the panel and could not be closed).
+    const lobbyRead = watchLightningLobby(page);
     const offer = diamondEntryRead(page);
     await page.goto(`clubs/${club}`, { waitUntil: 'domcontentloaded' });
     await expect(page).not.toHaveURL(/\/auth(?:\/|\?|$)/);
@@ -78,14 +80,9 @@ for (const width of [393, 1440]) {
     // games below the switch-on count - offer Join Game, and eight of them
     // filled every try. data-lightning is set only while the game is in
     // Lightning mode with Join Lightning on offer.
-    const rows = page.locator(
-      // Both layouts are in the document; only the one this width shows counts
-      // (run 40132784246 picked the hidden phone row at 1440px).
-      '[data-testid="lobby-game-row"][data-kind="cash"][data-lightning="on"]:visible, .club-home__games .lt-row[data-kind="cash"][data-lightning="on"]:visible'
-    );
-    await expect(rows.first(), 'the member lobby lists a Lightning game').toBeVisible({
-      timeout: 45_000,
-    });
+    // Lightning runs only while a person is in a pool (#12640): a proved
+    // absence is a named non-verdict, a missed row stays red.
+    const rows = await expectLightningLobbyRows(page, lobbyRead, info);
     const panel = page.getByRole('dialog').filter({ has: page.locator('.arena-game-card') });
     const tries = Math.min(await rows.count(), 8);
     let opened = false;

@@ -22,6 +22,14 @@
     {
       "file": "tournament-watch.spec.ts",
       "reason": "Requires a running tournament with a live table. Production can legitimately have none during the deployment window."
+    },
+    {
+      "file": "production-lightning-lobby-join.spec.ts",
+      "reason": "Requires a cash game in Lightning mode. Since #12640 (2026-12-03) a Lightning pool runs only while a person is in it, so production can legitimately have none; absence is proved by a cash_games read and recorded as a non-verdict."
+    },
+    {
+      "file": "production-freeze-entry-door.spec.ts",
+      "reason": "Requires a cash game in Lightning mode to show the frozen Lightning door. Since #12640 (2026-12-03) a Lightning pool runs only while a person is in it; absence is proved by a cash_games read and recorded as a non-verdict."
     }
   ]
 }

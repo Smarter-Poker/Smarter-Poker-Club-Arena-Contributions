@@ -1,3 +1,4 @@
+import { lobbyLightningMarker } from './lobbyLightningMarker';
 import { isFixedLimitVariant } from '../../lib/bettingStructure';
 import { FIXED_LIMIT_GAME_NAMES } from '../../lib/fixedLimitNames';
 import { AtlasSprite } from '../../throwables/AtlasSprite';
@@ -2059,7 +2060,7 @@ const LobbyRow = memo(function LobbyRow({
         data-kind={entry.kind}
         {...lobbyLedAttributes(entry)}
         data-lightning-format={isLightningCashRow(entry) ? 'true' : undefined}
-        data-lightning={entry.kind === 'cash' && entry.game?.lightning ? 'on' : undefined}
+        {...lobbyLightningMarker(entry)}
         data-cash-format={
           entry.kind === 'cash' && entry.game?.template
             ? cashTemplateKey(entry.game.template)
@@ -2845,7 +2846,7 @@ export default function LobbyTable({
                   data-tournament-body={entry.kind !== 'cash' ? 'true' : undefined}
                   data-kind={entry.kind}
                   data-lightning-format={isLightningCashRow(entry) ? 'true' : undefined}
-                  data-lightning={entry.kind === 'cash' && entry.game?.lightning ? 'on' : undefined}
+                  {...lobbyLightningMarker(entry)}
                   data-cash-format={
                     entry.kind === 'cash' && entry.game?.template
                       ? cashTemplateKey(entry.game.template)

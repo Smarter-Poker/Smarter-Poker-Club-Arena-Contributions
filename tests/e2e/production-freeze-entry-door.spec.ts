@@ -21,9 +21,10 @@ import { lobbyTabLabel } from './support/lobbyGameTabs';
  * Everything else is the real site. READ ONLY: the test fails if any
  * admission or buy-in RPC is sent.
  */
-import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import { CLUB_ENTRY_MESSAGE_NAME, prepareCashLobbyActions } from './support/cashLobbyOverlays';
 import { diamondEntryRead, settleDiamondSpinsOffer } from './support/diamondInvitationOffer';
+import { expectLightningLobbyRows, watchLightningLobby } from './support/lightningLobbyRows';
 
 const club = process.env.E2E_LIGHTNING_CLUB_ID || '2a1132b9-5ba2-42e6-9f01-30a7fcffebe3';
 const MONEY_RPCS = new Set([
@@ -33,8 +34,6 @@ const MONEY_RPCS = new Set([
   '/rest/v1/rpc/fn_lightning_buy_in',
 ]);
 const LIGHTNING_ROUTE = /\/lightning\/[0-9a-f-]{36}(?:[?#]|$)/;
-const LIGHTNING_ROWS =
-  '[data-testid="lobby-game-row"][data-kind="cash"][data-lightning="on"]:visible, .club-home__games .lt-row[data-kind="cash"][data-lightning="on"]:visible';
 const OPENS_IN = /^Opens In \d:\d\d$/;
 
 interface FakeFreeze {
@@ -117,7 +116,8 @@ function watchMoney(page: Page): string[] {
   return calls;
 }
 
-async function openLobby(page: Page) {
+async function openLobby(page: Page, info: TestInfo) {
+  const lobbyRead = watchLightningLobby(page);
   const offer = diamondEntryRead(page);
   await page.goto(`clubs/${club}`, { waitUntil: 'domcontentloaded' });
   await expect(page).not.toHaveURL(/\/auth(?:\/|\?|$)/);
@@ -136,11 +136,9 @@ async function openLobby(page: Page) {
   await expect(greeting).toHaveCount(0);
   const allGames = page.getByRole('tab', { name: lobbyTabLabel('ALL'), exact: true });
   if (await allGames.count()) await allGames.click();
-  const rows = page.locator(LIGHTNING_ROWS);
-  await expect(rows.first(), 'the member lobby lists a Lightning game').toBeVisible({
-    timeout: 45_000,
-  });
-  return rows;
+  // Lightning runs only while a person is in a pool (#12640); a proved
+  // absence is a named non-verdict, a missed row stays red.
+  return expectLightningLobbyRows(page, lobbyRead, info);
 }
 
 const requireAccount = () =>
@@ -158,7 +156,7 @@ test('frozen at 1440px: the board says when the door opens and the banner waits 
   const money = watchMoney(page);
   const fake = await fakeTheFreezeAnswers(page);
   fake.frozen = true;
-  const rows = await openLobby(page);
+  const rows = await openLobby(page, info);
 
   // (b) The engine reports idle; the banner still waits for the database.
   await expect(page.getByTestId('maintenance-banner-entry').first()).toContainText(
@@ -193,7 +191,7 @@ test('frozen at 393px: the game panel door counts down and cannot be tapped', as
   const money = watchMoney(page);
   const fake = await fakeTheFreezeAnswers(page);
   fake.frozen = true;
-  const rows = await openLobby(page);
+  const rows = await openLobby(page, info);
 
   const row = rows.first();
   const details = row.getByRole('button', { name: /^Details:/ });
@@ -223,7 +221,7 @@ test('open, then frozen as Join is tapped: a refusal with its time, never a fail
   const money = watchMoney(page);
   const fake = await fakeTheFreezeAnswers(page);
   fake.frozen = false;
-  const rows = await openLobby(page);
+  const rows = await openLobby(page, info);
 
   // (d) Entry open: no banner, and a Lightning panel offers an enabled Join.
   await expect(page.getByTestId('maintenance-banner-entry')).toHaveCount(0);
