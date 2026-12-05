@@ -9,11 +9,20 @@
  * in (Dan, 2026-09-01: "MUCKED HANDS SHOULDN'T BE RECORDED AND TRACKED, ONLY HANDS WHERE THE
  * HERO PUTS CHIPS IN POT.", migration 20260901200000_no_cards_for_hands_nobody_paid_into.sql).
  *
+ * 2026-12-05: the same truth now validates group G1 (postflop decisions and the preflop
+ * decisions that close the betting), which was still judged on cards shown at showdown, a
+ * sample chosen by what happened after the decision. Authorization: the owner's reply of
+ * 12:44 PM CST Dec 5 to the lane lead's list of open improvements (which named these cards
+ * and said the lane had left them alone), quoted verbatim in the grade's header and pinned
+ * below. It covers this validation use only. Nothing else changed: same source, same filter,
+ * same single reader, same bar; no decision is graded or flagged on these cards.
+ *
  * These are cards nobody at the table saw. The limits this law pins:
  *   1. The only source is ca_hand_facts, a person (never a Horse), invested > 0.
  *   2. They are read in ONE place, the offline grade (src/benchmark/HorseDailyDecisionGrade.ts),
  *      by ONE function (rangeGradeHand), for ONE number (realLossChipsInBb), which feeds only
- *      the validation aggregates. No engine, service, transport or client source names them.
+ *      the validation aggregates (of G2, and from 2026-12-05 of G1). The real-card grade
+ *      keeps its two sources. No engine, service, transport or client source names them.
  *   3. No runtime source outside src/benchmark gains a read of ca_hand_facts' cards.
  *   4. The validation bar is the declared one. It is not loosened.
  * That nothing of them reaches the markdown or the JSON is pinned by behaviour in
@@ -22,7 +31,13 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { G2_TRUTH, RANGE_GRADE, renderHandsSql } from './HorseDailyDecisionGrade.js';
+import {
+  G1_TRUTH,
+  G2_TRUTH,
+  RANGE_GRADE,
+  TRUTH_SPLIT_MIN_N,
+  renderHandsSql,
+} from './HorseDailyDecisionGrade.js';
 
 const SERVER = join(__dirname, '..', '..');
 const REPO = join(SERVER, '..');
@@ -43,7 +58,7 @@ const files = [
 ].map((p) => ({ rel: relative(REPO, p).split(sep).join('/'), text: readFileSync(p, 'utf8') }));
 
 const GRADE = 'server/src/benchmark/HorseDailyDecisionGrade.ts';
-const NEEDLES = /chipsin_cards|chipsInCards|realLossChipsInBb|chipsInReal\b/;
+const NEEDLES = /chipsin_cards|chipsInCards|realLossChipsInBb|chipsInReal\b|chipsInMiss/;
 
 describe("a person's stored chips-in cards validate the range grade and do nothing else", () => {
   it('the scan sees the engine, the grade, its script and the client (guards against an empty walk)', () => {
@@ -94,13 +109,15 @@ describe("a person's stored chips-in cards validate the range grade and do nothi
     // the parsed cards are looked up in exactly one expression
     expect(count('chipsInCards.get(')).toBe(1);
     expect(count('chipsInCards')).toBe(2);
-    // that expression sits inside rangeGradeHand, behind the G2 family test and the chips-in-before-the-decision test
+    // that expression sits inside rangeGradeHand, behind the chips-in-before-the-decision test
+    // (2026-12-05: for every family, G1 as well as G2; before, behind the G2 family test)
     const start = grade.indexOf('export function rangeGradeHand(');
     const end = grade.indexOf('export interface RangeValidationCheck');
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
     const body = grade.slice(start, end);
-    expect(body).toContain("if (family === 'preflop_r1' && chipsInRead) {");
+    expect(body).toContain('if (chipsInRead) {');
+    expect(body).not.toContain("family === 'preflop_r1' && chipsInRead");
     expect(body).toContain(
       'return hadChipsInAtDecision(s) ? (chipsInCards.get(f.uid) ?? null) : null;'
     );
@@ -115,15 +132,60 @@ describe("a person's stored chips-in cards validate the range grade and do nothi
     // the number they produce is written once and read by the validation picker alone
     expect(count('d.realLossChipsInBb')).toBe(4);
     expect(count('const chipsInReal: RealOf = (d) => d.realLossChipsInBb;')).toBe(1);
+    // every use of that picker is inside the validation (validateRangeGrade and its helpers)
+    const vStart = grade.indexOf('const chipsInReal: RealOf');
+    const vEnd = grade.indexOf('export const rangeRollupKey');
+    expect(vStart).toBeGreaterThan(end);
+    expect(vEnd).toBeGreaterThan(vStart);
+    expect(count('chipsInReal')).toBe(grade.slice(vStart, vEnd).split('chipsInReal').length - 1);
+    // why a decision is out of the sample: written once beside the lookup, counted once by the
+    // validation, as a reason and nothing else
+    expect(count('d.chipsInMiss')).toBe(2);
+    expect(body.split('d.chipsInMiss =').length - 1).toBe(1);
+    expect(grade.slice(vStart, vEnd).split('d.chipsInMiss === why').length - 1).toBe(1);
     // no renderer and no writer names it
     for (const fn of ['export function renderRangeSection(', 'export function renderMarkdown(']) {
       const at = grade.indexOf(fn);
       expect(at).toBeGreaterThan(0);
       const next = grade.indexOf('\nexport ', at + 1);
       expect(grade.slice(at, next < 0 ? undefined : next)).not.toMatch(
-        /realLossChipsInBb|chipsInCards|chipsin_cards/
+        /realLossChipsInBb|chipsInCards|chipsin_cards|chipsInMiss|chipsInReal/
       );
     }
+    // the report is built from aggregates: buildReport and the section builder never copy a
+    // range-graded decision (which carries the per-decision numbers) into what is saved
+    const section = grade.slice(
+      grade.indexOf('export function rangeSection('),
+      grade.indexOf('function byPlayersRows(')
+    );
+    expect(section.length).toBeGreaterThan(500);
+    expect(section).not.toMatch(/realLossChipsInBb|chipsInMiss|chipsInCards|chipsin_cards/);
+  });
+
+  it('the real-card grade keeps its two sources: a showdown, and chips in AND all-in heads-up', () => {
+    const gradeHandStart = grade.indexOf('export function gradeHand(');
+    const gradeHandEnd = grade.indexOf('// Statistics', gradeHandStart);
+    const realCard = grade.slice(gradeHandStart, gradeHandEnd);
+    // one reader call, on the all-in field only
+    expect(realCard.split('storedPersonCards(').length - 1).toBe(1);
+    expect(realCard).toContain('storedPersonCards(h.allin_cards, facts)');
+    // in the whole file the reader is called three times: the two all-in reads and the one validation read
+    expect(count('storedPersonCards(h.allin_cards, facts)')).toBe(2);
+    expect(count('= storedPersonCards(')).toBe(3);
+  });
+
+  it('the file header states the third source, its exact filter and its single permitted use', () => {
+    const header = grade.slice(0, grade.indexOf('import type'));
+    expect(header).toContain('A THIRD SOURCE exists for VALIDATION ONLY and grades no decision');
+    expect(header).toContain('EXACT FILTER');
+    expect(header).toContain('f.invested > 0');
+    expect(header).toContain('SINGLE PERMITTED USE');
+    expect(header).toContain('never stored or');
+    // the owner's words, verbatim (the comment wraps them; compare without the wrapping)
+    const flat = header.replace(/\n \*\s+/g, ' ');
+    expect(flat).toContain(G1_TRUTH.authorization);
+    expect(flat).toContain('12:44 PM CST Dec 5');
+    expect(flat).toContain('It covers this use only.');
   });
 
   it('the statement asks only for a person who put chips in, from the hand facts', () => {
@@ -151,5 +213,14 @@ describe("a person's stored chips-in cards validate the range grade and do nothi
       declared: '2026-12-01',
       sample: 'every live person had chips in before the Horse decided',
     });
+    // G1 (2026-12-05): the same sample rule, the owner's order verbatim, the one use
+    expect(G1_TRUTH).toEqual({
+      declared: '2026-12-05',
+      sample: G2_TRUTH.sample,
+      authorization:
+        'FINISH UP ANY AND ALL UNFINISHED WORK, AND THEN GO AHEAD AND FULLY BUILD, FIX AND ENHANCE ALL OF THESE AND MAKE SURE THEY ARE FULLY WIRED IN AND TESTED BEFORE CLAIMING SUCCESS.',
+      use: 'validation aggregates of the range grade only',
+    });
+    expect(TRUTH_SPLIT_MIN_N).toBe(10);
   });
 });
