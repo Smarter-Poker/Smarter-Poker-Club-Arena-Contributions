@@ -1,0 +1,44 @@
+name: Settlement chain stays on its page (PostgreSQL proof)
+
+# Runs scripts/ci/test-settlement-chain-stays-on-its-page-postgres.py against a
+# throwaway PostgreSQL 16 cluster (the runner image's own), never production:
+# before 20261205145717 the seven-state settlement chain is never HOT; after
+# it every transition is HOT and writes less WAL; 20261205145715's cursor
+# prune deletes every old final hand_stacks row, keeps failed rows, weekly
+# closes and the retention window, and reads the failed head once.
+# No timer (CLAUDE.md 10.85): pull_request only, scoped to the paths it proves.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - supabase/migrations/20261205145715_settlement_prune_reads_each_row_once.sql
+      - supabase/migrations/20261205145717_settlement_transitions_stay_on_their_page.sql
+      - scripts/ci/test-settlement-chain-stays-on-its-page-postgres.py
+      - .github/workflows/settlement-chain-stays-on-its-page.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: settlement-chain-stays-on-its-page-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    name: A hand's settlement transitions stay on their page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Prove the chain and the prune on PostgreSQL 16
+        env:
+          PG_BIN: /usr/lib/postgresql/16/bin
+        run: python3 scripts/ci/test-settlement-chain-stays-on-its-page-postgres.py --output artifacts/settlement-chain
+      - name: Retain the evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: settlement-chain-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/settlement-chain/*.json
+          retention-days: 7
+          if-no-files-found: warn
