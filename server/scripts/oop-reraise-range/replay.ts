@@ -19,6 +19,7 @@ import { performance as perf } from 'node:perf_hooks';
 import { HorseLogic } from '../../src/engine/HorseLogic.js';
 import { HorseMind } from '../../src/engine/HorseMind.js';
 import { seedFastRandom } from '../../src/engine/HorseEval.js';
+import { harnessStreamSeed } from '../../src/engine/harnessStreamSeed.js';
 import { seedHorseBetSizeRandom } from '../../src/engine/horsePublicBetSize.js';
 import { seedHorseTimingRandom } from '../../src/engine/horsePublicActionTime.js';
 import { enableBrainTelemetry, drainFires } from '../../src/engine/BrainTelemetry.js';
@@ -382,12 +383,6 @@ function build(D: number, hole: unknown[], threeTo: number | null) {
   return { h, heroNode, fourNode, toCall4 };
 }
 
-function mixSeed(seed: number): number {
-  let h = (seed >>> 0) ^ 0x2545f491;
-  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
-  return (h ^ (h >>> 16)) >>> 0 || 1;
-}
 function run(h: Record<string, unknown>, ord: number, seed: number) {
   const { opener } = POSITIONS[POS]!;
   const node = (h.actions as unknown[])[ord];
@@ -411,9 +406,9 @@ function run(h: Record<string, unknown>, ord: number, seed: number) {
   for (const a of g.actionHistory) if (a.userId === P) a.userId = OPENER_ID;
   HorseMind.reset();
   if (PROFILE.length) HorseMind.importDurableOpponentProfiles(PROFILE as never);
-  // the strategy stream from a mixed seed: xorshift32 started from a small integer returns a run of near-zero values,
-  // which would take the first branch of every mixed decision (the trace harness's seeds did); --raw-seed keeps it
-  seedFastRandom(process.argv.includes('--raw-seed') ? seed : mixSeed(seed));
+  // the strategy stream from the node's own mixed seed (harnessStreamSeed): xorshift32 started from a small integer
+  // returns a run of near-zero values, which would take the first branch of every mixed decision
+  seedFastRandom(harnessStreamSeed(JSON.stringify([POS, ord, st.hero]), seed));
   seedHorseBetSizeRandom(seed ^ 0x5bd1e995);
   seedHorseTimingRandom(seed ^ 0x9e3779b9);
   drainFires();

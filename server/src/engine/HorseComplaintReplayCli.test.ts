@@ -85,8 +85,11 @@ describe('complaint replay CLI', () => {
     expect(r.out).toContain('4-bet-then-fold nlh cash on 2026-11-04: 130 of 1059');
     expect(r.out).toContain('Decision 9 (seat 2, preflop)');
     const path = cli('--forbid', '9:raise,12:fold');
-    expect(path.status, path.err).toBe(0);
-    expect(path.out).toContain('taken by no profile at any seed');
+    // FINDING 2026-12-05 (docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P25): on the node-mixed stream the balanced
+    // style still takes this path; it read "no profile" only while the replay seeded the stream raw. The same
+    // finding is the shrink-only list of qq-big-blind-four-bet-then-fold-to-the-deeper-opener.law.test.ts.
+    expect(path.status).not.toBe(0);
+    expect(path.out).toContain('STILL taken by balanced');
     expect(cli('--forbid', '9:raise,12:call').status).not.toBe(0);
   }, 60_000);
 

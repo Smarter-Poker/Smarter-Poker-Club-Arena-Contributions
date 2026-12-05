@@ -2,6 +2,7 @@ import { remainingVariantSpot } from './RemainingVariantPolicyEvidence.js';
 import { evaluateRemainingVariantPolicy } from '../engine/remainingVariants/RemainingVariantLivePolicy.js';
 import { remainingVariantSeatCap } from '../engine/remainingVariants/RemainingVariantPolicyPack.js';
 import { seedFastRandom, saveFastRandom, restoreFastRandom } from '../engine/HorseEval.js';
+import { harnessStreamSeed } from '../engine/harnessStreamSeed.js';
 
 /** Measured wall-clock probe, separate from deterministic strategy evidence.
  * Includes core facts, public-range sampling and policy. Actual fleet utility
@@ -25,7 +26,9 @@ export async function runRemainingVariantPerformance(repeats = 30) {
             let fired = 0,
               eligible = 0;
             for (let i = -5; i < repeats; i++) {
-              seedFastRandom(121001 + Math.max(0, i));
+              seedFastRandom(
+                harnessStreamSeed(`${variant}:${mode}:${seats}:${street}`, 121001 + Math.max(0, i))
+              );
               const r = evaluateRemainingVariantPolicy(
                 spot.hero,
                 spot.state,

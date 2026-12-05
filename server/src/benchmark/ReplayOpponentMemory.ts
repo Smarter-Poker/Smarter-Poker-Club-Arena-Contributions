@@ -32,6 +32,7 @@ import type { Card, CardRank, CardSuit, SeatPlayer } from '../types.js';
 import { HorseLogic, type HorseGameStateV2, type HorseProfileMods } from '../engine/HorseLogic.js';
 import { HorseMind, readScopeOf, type HorseMindSandbox } from '../engine/HorseMind.js';
 import { seedFastRandom } from '../engine/HorseEval.js';
+import { harnessStreamSeedFor } from '../engine/harnessStreamSeed.js';
 import { drainFires, enableBrainTelemetry } from '../engine/BrainTelemetry.js';
 import { horseMindHandFromHistory } from '../engine/HorseMindHandIdentity.js';
 import { completedHandActionsForMind } from '../engine/horseDecision/completedHandActions.js';
@@ -52,6 +53,7 @@ import {
   type ExtractedHand,
   type ProfileReplay,
   type ReplayProfile,
+  replayNodeKey,
   type stateAt,
 } from '../engine/HorseComplaintReplay.js';
 
@@ -362,8 +364,9 @@ export function replayAtWithMemory(
     receipts: {},
     reproduced: 0,
   };
+  const nodeKey = replayNodeKey(st);
   for (const seed of seeds) {
-    seedFastRandom(seed);
+    seedFastRandom(harnessStreamSeedFor(seeds, nodeKey, seed));
     drainFires();
     const d = HorseMind.runInSandbox(memory.sandbox, () =>
       HorseMind.captureDecisionEffects(() =>

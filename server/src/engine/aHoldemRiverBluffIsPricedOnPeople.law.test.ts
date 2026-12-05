@@ -38,6 +38,7 @@ import {
   type ExtractedHand,
 } from './HorseComplaintReplay.js';
 import { restoreFastRandom, saveFastRandom } from './HorseEval.js';
+import { pinnedRawSeeds } from './harnessStreamSeed.js';
 import { HorseMind } from './HorseMind.js';
 import { measureRelativeCost } from '../testing/relativeCost.js';
 import { buildHudPacket, clearDecisionHud, installDecisionHud } from './opponentHud/OpponentHud.js';
@@ -61,7 +62,9 @@ const FIX = JSON.parse(
 ) as { nodes: FixNode[]; productionOpts: Record<string, unknown> };
 const PROD = FIX.productionOpts;
 const prof = replayProfiles('cash')[0];
-const SEEDS = [1, 7, 42];
+// Pinned raw stream (docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P25): this regression test was written against
+// these seeds reaching the strategy stream raw. It pins a code path; it is not a measurement.
+const SEEDS = pinnedRawSeeds([1, 7, 42]);
 const BET = 'holdem_river_people_bluff_bet';
 const bets = FIX.nodes.filter((n) => n.expect === BET);
 const stays = FIX.nodes.filter((n) => n.expect !== BET);

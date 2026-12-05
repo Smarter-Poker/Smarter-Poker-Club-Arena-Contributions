@@ -20,9 +20,11 @@ import {
   DEFAULT_SEEDS,
   FIXED_NOW_MS,
   GROUP_PLANS,
+  HARNESS_SEED_SCHEME,
   applyVariants,
   augmentState,
   handPlan,
+  harnessStreamSeed,
   keepsCapturedDecision,
   syntheticMemoryHands,
 } from './horse-decision-crossbuild-replay-lib.mjs';
@@ -234,9 +236,11 @@ export function replayStates(
         const mem = tags.includes('opponent_memory')
           ? seedMemory(B, st, memoryHands, memoryStatus)
           : null;
-        if (B.seedFastRandom) B.seedFastRandom(seed);
-        if (B.seedHorseBetSizeRandom) B.seedHorseBetSizeRandom(seed ^ 0x5bd1e995);
-        if (B.seedHorseTimingRandom) B.seedHorseTimingRandom(seed ^ 0x9e3779b9);
+        // the state's own seed for this seed index (HARNESS_SEED_SCHEME): both builds get the same stream
+        const streamSeed = harnessStreamSeed(line, seed);
+        if (B.seedFastRandom) B.seedFastRandom(streamSeed);
+        if (B.seedHorseBetSizeRandom) B.seedHorseBetSizeRandom(streamSeed ^ 0x5bd1e995);
+        if (B.seedHorseTimingRandom) B.seedHorseTimingRandom(streamSeed ^ 0x9e3779b9);
         if (B.drainFires) B.drainFires();
         let row;
         try {
@@ -513,6 +517,7 @@ async function runJob(job) {
       refused: mapped.refused,
       unmet: mapped.unmet,
       augmentVersion: AUGMENT_VERSION,
+      seedScheme: HARNESS_SEED_SCHEME,
     };
   }
   throw new Error(`unknown job kind "${job.kind}"`);

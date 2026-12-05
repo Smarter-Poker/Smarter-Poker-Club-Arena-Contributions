@@ -21,7 +21,8 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { HorseMind } from './HorseMind.js';
-import { replayHand, type ComplaintFixture } from './HorseComplaintReplay.js';
+import { pinnedRawSeeds } from './harnessStreamSeed.js';
+import { COMPLAINT_SEEDS, replayHand, type ComplaintFixture } from './HorseComplaintReplay.js';
 import FIXTURE from './fixtures/horse-plo6-token-priced-call-58466632.json';
 import type { Card, CardRank, CardSuit } from '../types.js';
 
@@ -51,7 +52,9 @@ function derived(
 }
 
 function actions(fx: ComplaintFixture, opts?: Record<string, unknown>) {
-  const [node] = replayHand(fx, { ords: [ORD], opts });
+  // Pinned raw stream (docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P25): this regression test was written against
+  // these seeds reaching the strategy stream raw. It pins a code path; it is not a measurement.
+  const [node] = replayHand(fx, { ords: [ORD], opts, seeds: pinnedRawSeeds(COMPLAINT_SEEDS) });
   return node.profiles.map((p) => p.actions as Record<string, number>);
 }
 

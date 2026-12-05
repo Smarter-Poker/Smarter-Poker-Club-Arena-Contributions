@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { HorseMind } from './HorseMind.js';
+import { pinnedRawSeeds } from './harnessStreamSeed.js';
 import {
   actionKind,
   classifySpot,
@@ -164,7 +165,9 @@ describe('complaint replay library', () => {
 
   it('the forbidden path is checked per profile, and a path the hand never took is refused', () => {
     expect(recordedPathMatches(FX)).toBe(true);
-    expect(complaintPathHits(FX)).toEqual([]);
+    // Pinned raw stream (docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P25): this regression test was written against
+    // these seeds reaching the strategy stream raw. It pins a code path; it is not a measurement.
+    expect(complaintPathHits({ ...FX, seeds: pinnedRawSeeds(FX.seeds) as number[] })).toEqual([]);
     const ex = asExtract(FX);
     expect(() =>
       toComplaintFixture(ex, {

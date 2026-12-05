@@ -18,6 +18,28 @@ export const DIFF_SCHEMA = 'horse-crossbuild-diff/v1';
  *  2 adds the synthetic opponent history. A replay header records it; two replays compare only on the same one. */
 export const AUGMENT_VERSION = 2;
 export const DEFAULT_SEEDS = Object.freeze([1, 20261122]);
+/**
+ * How a replayed state's seed index becomes its strategy-stream seed. A raw small seed fired every roll at every
+ * state (xorshift32 seeded with 1 first returns 0.00006), so the flag-off check only ever saw a roll's "fires"
+ * branch at seed 1. The header records the scheme; two replays seeded by different schemes are refused.
+ * Mirrors server/src/engine/harnessStreamSeed.ts (HARNESS_SEED_SCHEME, harnessStreamSeed) byte for byte; the law
+ * tests/a-measuring-harness-seeds-the-stream-through-one-mixer.law.test.ts holds the two equal.
+ */
+export const HARNESS_SEED_SCHEME = 'node-mixed-v1';
+export function harnessStreamSeed(nodeKey, seed) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < nodeKey.length; i++) {
+    h ^= nodeKey.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  h ^= Math.imul(seed >>> 0, 0x9e3779b9);
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7feb352d);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x846ca68b);
+  h ^= h >>> 16;
+  return h >>> 0 || 1;
+}
 /** The decision clock every replayed decision runs on (also the mood hour). */
 export const FIXED_NOW_MS = 1795400000000;
 export const MEMORY_MODES = Object.freeze(['some', 'off', 'all']);
@@ -803,6 +825,10 @@ export function headerWarnings(headHeader, baseHeader) {
   if (!same(headHeader.stateSet?.id, baseHeader.stateSet?.id))
     w.push(
       `REFUSE: the two replays read different state sets (${headHeader.stateSet?.id} vs ${baseHeader.stateSet?.id})`
+    );
+  if ((headHeader.seedScheme ?? 'raw') !== (baseHeader.seedScheme ?? 'raw'))
+    w.push(
+      `REFUSE: the two replays seeded the stream differently (${headHeader.seedScheme ?? 'raw'} vs ${baseHeader.seedScheme ?? 'raw'})`
     );
   if (!same(headHeader.seeds, baseHeader.seeds))
     w.push(

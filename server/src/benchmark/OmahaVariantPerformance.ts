@@ -2,6 +2,7 @@ import { omahaVariantSpot } from './OmahaVariantPolicyEvidence.js';
 import { evaluateOmahaVariantPolicy } from '../engine/omaha/OmahaVariantLivePolicy.js';
 import { omahaVariantSeatCap } from '../engine/omaha/OmahaVariantPolicyPack.js';
 import { seedFastRandom, saveFastRandom, restoreFastRandom } from '../engine/HorseEval.js';
+import { harnessStreamSeed } from '../engine/harnessStreamSeed.js';
 
 /** Measured wall-clock probe, separate from deterministic strategy evidence.
  * Includes core facts, public-range sampling and policy. Actual fleet utility
@@ -23,7 +24,9 @@ export async function runOmahaVariantPerformance(repeats = 30) {
             let fired = 0,
               eligible = 0;
             for (let i = -5; i < repeats; i++) {
-              seedFastRandom(111001 + Math.max(0, i));
+              seedFastRandom(
+                harnessStreamSeed(`${variant}:${mode}:${seats}:${street}`, 111001 + Math.max(0, i))
+              );
               const r = evaluateOmahaVariantPolicy(
                 spot.hero,
                 spot.state,

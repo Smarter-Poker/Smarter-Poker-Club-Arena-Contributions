@@ -45,6 +45,7 @@ import {
   type ExtractedHand,
 } from './HorseComplaintReplay.js';
 import { restoreFastRandom, saveFastRandom } from './HorseEval.js';
+import { pinnedRawSeeds } from './harnessStreamSeed.js';
 import { measureRelativeCost } from '../testing/relativeCost.js';
 import type { Card } from '../types.js';
 
@@ -68,7 +69,9 @@ const FIX = JSON.parse(
 ) as { nodes: FixNode[]; productionOpts: Record<string, unknown> };
 const PROD = FIX.productionOpts;
 const prof = replayProfiles('cash')[0];
-const SEEDS = [1, 7, 42];
+// Pinned raw stream (docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P25): this regression test was written against
+// these seeds reaching the strategy stream raw. It pins a code path; it is not a measurement.
+const SEEDS = pinnedRawSeeds([1, 7, 42]);
 const stateOf = (n: FixNode) =>
   stateAt(n.hand, n.hand.actions.find((a) => a.ord === n.ord) as ComplaintAction);
 const c = (s: string): Card =>

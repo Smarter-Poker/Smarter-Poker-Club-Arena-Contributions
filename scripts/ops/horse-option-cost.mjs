@@ -45,7 +45,9 @@ import { pathToFileURL } from 'node:url';
 import {
   DEFAULT_MEMORY_HANDS,
   FIXED_NOW_MS,
+  HARNESS_SEED_SCHEME,
   augmentState,
+  harnessStreamSeed,
   optionRowsFromJson,
 } from './horse-decision-crossbuild-replay-lib.mjs';
 import { decisionOptionsFor, seedMemory } from './horse-decision-crossbuild-replay-engine.mjs';
@@ -178,12 +180,15 @@ export function readCostStates(dir, groups = COST_GROUPS) {
 /** A decision's own clock readings (latencyMs, elapsedMs, ...) differ run to run; the comparison leaves them out. */
 export const untimed = (k, v) => (typeof v === 'number' && /Ms$/.test(k) ? undefined : v);
 
-function decideTimed(B, st, opts, memoryOn) {
+/** `key` names the state (its state-set line): the stream seed is the state's own (HARNESS_SEED_SCHEME), the same
+ *  for the option on and off, never one raw seed for every state (which fired every roll at every state). */
+function decideTimed(B, st, opts, memoryOn, key) {
   B.HorseMind.reset();
   if (memoryOn) seedMemory(B, st, DEFAULT_MEMORY_HANDS, { seeded: 0, error: 0, unavailable: 0 });
-  B.seedFastRandom(SEED);
-  B.seedHorseBetSizeRandom(SEED ^ 0x5bd1e995);
-  B.seedHorseTimingRandom(SEED ^ 0x9e3779b9);
+  const streamSeed = harnessStreamSeed(key, SEED);
+  B.seedFastRandom(streamSeed);
+  B.seedHorseBetSizeRandom(streamSeed ^ 0x5bd1e995);
+  B.seedHorseTimingRandom(streamSeed ^ 0x9e3779b9);
   B.drainFires();
   const t0 = process.hrtime.bigint();
   let d;
@@ -262,6 +267,7 @@ async function measure(args) {
     optionsFile,
     optionsAsOf: source.asOfUtc,
     memory: memoryMode,
+    seedScheme: HARNESS_SEED_SCHEME,
     startedUtc: new Date().toISOString(),
   };
   if (!existsSync(join(out, 'header.json')))
@@ -273,7 +279,7 @@ async function measure(args) {
   };
   // a whole-engine warm-up so the first option is not charged the JIT of the shared paths
   const base = decisionOptionsFor(B, rows).opts;
-  for (const p of prepared.slice(0, 300)) decideTimed(B, fresh(p), base, p.mem);
+  for (const p of prepared.slice(0, 300)) decideTimed(B, fresh(p), base, p.mem, p.line);
   for (const e of registry) {
     if (only && !only.includes(e.name)) continue;
     if (done.has(e.name)) continue;
@@ -300,16 +306,16 @@ async function measure(args) {
     }
     row.companions = oo.companions;
     // the option's own warm-up: its paths compiled before timing
-    for (const p of prepared.slice(0, 120)) decideTimed(B, fresh(p), oo.on, p.mem);
+    for (const p of prepared.slice(0, 120)) decideTimed(B, fresh(p), oo.on, p.mem, p.line);
     const all = { on: [], off: [] };
     const app = { on: [], off: [], add: [] };
     const byGroup = {};
     let errors = 0;
     prepared.forEach((p, i) => {
       const onFirst = i % 2 === 0;
-      const a = onFirst ? decideTimed(B, fresh(p), oo.on, p.mem) : null;
-      const b = decideTimed(B, fresh(p), oo.off, p.mem);
-      const c = onFirst ? a : decideTimed(B, fresh(p), oo.on, p.mem);
+      const a = onFirst ? decideTimed(B, fresh(p), oo.on, p.mem, p.line) : null;
+      const b = decideTimed(B, fresh(p), oo.off, p.mem, p.line);
+      const c = onFirst ? a : decideTimed(B, fresh(p), oo.on, p.mem, p.line);
       if (c.sig.startsWith('error:') || b.sig.startsWith('error:')) errors++;
       all.on.push(c.ms);
       all.off.push(b.ms);

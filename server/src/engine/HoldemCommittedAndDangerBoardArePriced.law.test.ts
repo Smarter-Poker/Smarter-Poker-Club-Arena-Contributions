@@ -25,6 +25,7 @@ import {
   type ExtractedHand,
 } from './HorseComplaintReplay.js';
 import { restoreFastRandom, saveFastRandom, seedFastRandom } from './HorseEval.js';
+import { pinnedRawSeeds } from './harnessStreamSeed.js';
 import {
   HOLDEM_DANGER_BOARD_BETTOR_SHOWN,
   HOLDEM_RAISE_FOLD_SHARE_BY_PRICE,
@@ -84,7 +85,9 @@ const LIVE: Record<string, boolean> = Object.fromEntries(
   ].map((o) => [o, true])
 );
 
-const SEEDS = Array.from({ length: 40 }, (_, i) => i + 1);
+// Pinned raw stream (docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P25): this regression test was written against
+// these seeds reaching the strategy stream raw. It pins a code path; it is not a measurement.
+const SEEDS = pinnedRawSeeds(Array.from({ length: 40 }, (_, i) => i + 1));
 const PROFILE = replayProfiles('cash')[0];
 
 /** Cash 1/2 heads-up single-raised pot: button (seat 3) raises to 6, Horse in BB (seat 2) calls; checks to

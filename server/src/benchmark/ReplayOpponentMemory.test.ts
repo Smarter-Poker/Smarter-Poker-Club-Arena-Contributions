@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HorseMind } from '../engine/HorseMind.js';
+import { pinnedRawSeeds } from '../engine/harnessStreamSeed.js';
 import {
   replayProfiles,
   stateAt,
@@ -865,7 +866,10 @@ describe('ReplayOpponentMemory: publicMemoryDomain propagates through stateAt an
     const prof = replayProfiles('cash').find((p) => p.live)!;
     const { hand: lHand, node: lNode } = turnCheckRaiseHand(lightningDomain);
     const lState = withSeatIds(stateAt(lHand, lNode), lHand);
-    const emptyReplay = replayAtWithMemory(classicMem, lState, prof, [1, 7, 42], {
+    // Pinned raw stream (docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P25): this regression test was written against
+    // seeds 1/7/42 reaching the strategy stream raw. It pins a code path; it is not a measurement.
+    const PINNED = pinnedRawSeeds([1, 7, 42]);
+    const emptyReplay = replayAtWithMemory(classicMem, lState, prof, PINNED, {
       styleRaiseRespect: true,
       lightningStyleReadSeparate: true,
     });
@@ -874,10 +878,10 @@ describe('ReplayOpponentMemory: publicMemoryDomain propagates through stateAt an
 
     // Multi-domain replay must actually diverge on the style read when pooled (13/74 turn raises)
     // vs Lightning-only (1/34 turn raises) disagree: Lightning-only respects the rare turn check-raise.
-    const multiPooled = replayAtWithMemory(mem, lState, prof, [1, 7, 42], {
+    const multiPooled = replayAtWithMemory(mem, lState, prof, PINNED, {
       styleRaiseRespect: true,
     });
-    const multiSeparate = replayAtWithMemory(mem, lState, prof, [1, 7, 42], {
+    const multiSeparate = replayAtWithMemory(mem, lState, prof, PINNED, {
       styleRaiseRespect: true,
       lightningStyleReadSeparate: true,
     });

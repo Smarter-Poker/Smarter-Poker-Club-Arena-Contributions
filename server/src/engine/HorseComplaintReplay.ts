@@ -33,6 +33,7 @@
 import { HorseLogic, type HorseGameStateV2, type HorseProfileMods } from './HorseLogic.js';
 import { HorseMind } from './HorseMind.js';
 import { seedFastRandom } from './HorseEval.js';
+import { harnessStreamSeedFor } from './harnessStreamSeed.js';
 import { drainFires, enableBrainTelemetry } from './BrainTelemetry.js';
 import { HORSE_HYBRID_PROFILES } from './HorseHybridProfile.js';
 import { omahaCallClass } from './HorseOmahaBigBetCalls.js';
@@ -474,7 +475,21 @@ export interface ProfileReplay {
 
 let telemetryArmed = false;
 
-/** Run today's brain at one node for one profile over the seeds. */
+/**
+ * The node's identity for the harness seed (harnessStreamSeed): the deciding seat, its own cards and the recorded
+ * public snapshot. Read from what stateAt returns before any decide runs (decide never receives `pn`), so every arm
+ * that replays this node gets the same key.
+ */
+export function replayNodeKey(st: Pick<ReturnType<typeof stateAt>, 'hero' | 'pn'>): string {
+  return JSON.stringify([
+    st.hero.seat,
+    (st.hero.cards ?? []).map((c) => `${c.rank}${c.suit}`),
+    st.pn,
+  ]);
+}
+
+/** Run today's brain at one node for one profile over the seeds. Each seed index is mixed with the node
+ * (harnessStreamSeed): a raw small seed would fire every roll at every node. */
 export function replayAt(
   st: ReturnType<typeof stateAt>,
   profile: ReplayProfile,
@@ -496,8 +511,9 @@ export function replayAt(
     receipts: {},
     reproduced: 0,
   };
+  const nodeKey = replayNodeKey(st);
   for (const seed of seeds) {
-    seedFastRandom(seed);
+    seedFastRandom(harnessStreamSeedFor(seeds, nodeKey, seed));
     HorseMind.reset();
     drainFires();
     const d = HorseLogic.decide(st.hero, st.gs, profile.style, profile.mods, {
