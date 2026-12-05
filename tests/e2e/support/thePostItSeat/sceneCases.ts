@@ -166,6 +166,24 @@ export async function settle(page: Page, budgetMs = 8000) {
           duration <= 3000
         );
       });
+    /* A portrait that has loaded but has not been given its size yet. The
+       table sizes every opponent's portrait from the art's own painted
+       pixels (opponentAvatarLayout `--sp-opponent-art-scale`), which it reads
+       after the image arrives, and the portrait's rise then moves the top
+       chair (`--sp-art-rise`, `--sp-top-seat-shift`). Until that read lands
+       the table is at rest in a place it will not stay: two quiet frames
+       there are not a settled scene (WebKit on a loaded runner, 2026-12-05). */
+    const unsizedPortraits = () =>
+      Array.from(
+        document.querySelectorAll<HTMLImageElement>('.seat:not(.seat--hero) .seat__avatar-img')
+      ).filter(
+        (image) =>
+          image.complete &&
+          image.naturalWidth > 0 &&
+          !image
+            .closest<HTMLElement>('.seat__avatar')
+            ?.style.getPropertyValue('--sp-opponent-art-scale')
+      ).length;
     const snapshot = () =>
       Array.from(document.querySelectorAll(MEASURED), (el) => {
         const r = el.getBoundingClientRect();
@@ -181,7 +199,7 @@ export async function settle(page: Page, budgetMs = 8000) {
       await frame();
       await frame();
       const now = snapshot();
-      quiet = now === last && !finite().length ? quiet + 1 : 0;
+      quiet = now === last && !finite().length && !unsizedPortraits() ? quiet + 1 : 0;
       last = now;
       if (quiet >= 2) return true;
     }
@@ -193,7 +211,11 @@ export async function settle(page: Page, budgetMs = 8000) {
       .map((v, i) => (v !== prev[i] ? `${els[i]?.className}: ${prev[i]} -> ${v}` : ''))
       .filter(Boolean)
       .slice(0, 6);
-    return JSON.stringify({ moving: moving.slice(0, 6), shifted });
+    return JSON.stringify({
+      moving: moving.slice(0, 6),
+      shifted,
+      unsizedPortraits: unsizedPortraits(),
+    });
   }, budgetMs);
   expect(settled, `the scene stopped moving within ${budgetMs} ms`).toBe(true);
 }
