@@ -3,6 +3,10 @@ import {
   requestObserverForegroundProbe,
 } from './support/spectatorSocketRead';
 import { openLobbyGameSection } from './support/lobbyGameSections';
+import {
+  isEngineDoorThatIsNotParticipation,
+  isEngineHudRead,
+} from './support/engineDoorsThatAreNotParticipation';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type WebSocketRoute } from '@playwright/test';
 import { formatPopupText } from '../../src/utils/popupStyle';
@@ -38,7 +42,7 @@ type RefusedWrite = { transport: 'http' | 'websocket'; operation: string; path: 
 function forbiddenParticipation(method: string, url: URL, body: string | null): boolean {
   if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return false;
   const path = url.pathname.toLowerCase().replace(/\/+$/, '');
-  if (url.hostname === ENGINE_HOST) return !path.endsWith('/heartbeat');
+  if (url.hostname === ENGINE_HOST) return !isEngineDoorThatIsNotParticipation(path);
   if (
     /\/(?:action|buyin|buy-in|cashout|cash-out|addchips|add-chips|rebuy|leave|seat-move|seat-change|request-cashout|approve-cashout|transfer-chips|mint-chips|distribute-chips|clawback-chips|settle-period|agent-credit)$/.test(
       path
@@ -122,6 +126,11 @@ test('the published table explains controlled seat moves without moving a player
     }
     if (forbiddenParticipation(req.method(), url, req.postData())) {
       writes.push({ transport: 'http', operation: req.method(), path: url.pathname });
+      await route.abort('blockedbyclient');
+      return;
+    }
+    // A HUD read is not participation, and a controlled browser still sends the engine nothing.
+    if (nonRead && url.hostname === ENGINE_HOST && isEngineHudRead(url.pathname)) {
       await route.abort('blockedbyclient');
       return;
     }

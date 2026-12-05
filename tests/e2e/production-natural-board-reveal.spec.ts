@@ -11,6 +11,10 @@ import {
 import { prepareCashLobbyActions } from './support/cashLobbyOverlays';
 import { missingFixtureError, proveClassicCashSourceAbsence } from './support/productionFixture';
 import { openLobbyGameSection } from './support/lobbyGameSections';
+import {
+  isEngineDoorThatIsNotParticipation,
+  isEngineHudRead,
+} from './support/engineDoorsThatAreNotParticipation';
 import { EngineSocketJournal } from './support/liveTableRealtime';
 import {
   installNaturalBoardReveal,
@@ -177,7 +181,8 @@ test('one natural cash hand owes the full turn and river reveal', async ({
           rpc
         );
       const forbidden =
-        (url.hostname === 'engine.smarter.poker' && !url.pathname.endsWith('/heartbeat')) ||
+        (url.hostname === 'engine.smarter.poker' &&
+          !isEngineDoorThatIsNotParticipation(url.pathname)) ||
         /\/rest\/v1\/(?:table_seats|tournament_players|wallets|wallet_transactions|chip_ledger|chip_transactions)\/?$/.test(
           url.pathname
         ) ||
@@ -193,6 +198,11 @@ test('one natural cash hand owes the full turn and river reveal', async ({
           ));
       if (forbidden) {
         writes.push('http-participation-refused');
+        await route.abort('blockedbyclient');
+        return;
+      }
+      // A HUD read is not participation, and a controlled browser still sends the engine nothing.
+      if (url.hostname === 'engine.smarter.poker' && isEngineHudRead(url.pathname)) {
         await route.abort('blockedbyclient');
         return;
       }
