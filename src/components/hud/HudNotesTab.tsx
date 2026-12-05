@@ -11,19 +11,31 @@
 import { useEffect, useRef, useState } from 'react';
 import { NOTE_COLORS, PLAYER_TAGS, playerNotesService } from '../../services/PlayerNotesService';
 import { reportError } from '../../utils/errorReporter';
+import type { PlayerHudGroup } from '../../services/playerHud/playerHudTypes';
+import { staleNoteReadLine, staleNoteReads } from '../../services/notes/staleNoteRead';
 import './PlayerHud.css';
 
 export interface HudNotesTabProps {
   viewerId: string;
   targetId: string;
   targetName: string;
+  /** the opponent's in-depth HUD groups; with them a tag the numbers now contradict is flagged */
+  groups?: readonly PlayerHudGroup[];
+  /** the sheet's sample confidence (0 to 3) */
+  confidence?: number;
 }
 
 export const HUD_NOTE_MAX_LENGTH = 2000;
 
 type Phase = 'loading' | 'ready' | 'failed';
 
-export function HudNotesTab({ viewerId, targetId, targetName }: HudNotesTabProps) {
+export function HudNotesTab({
+  viewerId,
+  targetId,
+  targetName,
+  groups,
+  confidence = 0,
+}: HudNotesTabProps) {
   const [phase, setPhase] = useState<Phase>('loading');
   const [text, setText] = useState('');
   const [color, setColor] = useState<string>(NOTE_COLORS[0].hex);
@@ -44,11 +56,10 @@ export function HudNotesTab({ viewerId, targetId, targetName }: HudNotesTabProps
         if (!alive) return;
         setText(note.note);
         setTags(note.tags);
-        setColor(
-          note.note || note.tags.length
-            ? (NOTE_COLORS.find((entry) => entry.hex === note.color)?.hex ?? NOTE_COLORS[0].hex)
-            : NOTE_COLORS[0].hex
-        );
+        // The stored colour, always (2026-12-05). A note can be a colour alone (the one-tap colour tag
+        // writes exactly that); showing it as Default made the next Save here erase the colour, or the
+        // whole note.
+        setColor(NOTE_COLORS.find((entry) => entry.hex === note.color)?.hex ?? NOTE_COLORS[0].hex);
         setPhase('ready');
       },
       (error: unknown) => {
@@ -104,8 +115,20 @@ export function HudNotesTab({ viewerId, targetId, targetName }: HudNotesTabProps
     );
   }
 
+  const staleReads = groups ? staleNoteReads(tags, groups, confidence) : [];
+
   return (
     <div className="hud-notes">
+      {staleReads.length > 0 && (
+        <div className="hud-notes__stale" role="note" data-testid="hud-note-stale-read">
+          <p className="hud-notes__stale-title">Your Read May Be Out Of Date</p>
+          <ul className="hud-notes__stale-list">
+            {staleReads.map((read) => (
+              <li key={read.tag}>{staleNoteReadLine(read)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       <label className="hud-notes__label" htmlFor={`hud-note-${targetId}`}>
         Your Private Note On {targetName}
       </label>

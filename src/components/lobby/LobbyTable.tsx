@@ -728,6 +728,8 @@ function PlayerStateChip(
 
 /** How many post-its a row prints before it says "and more". */
 const NOTED_SEAT_MARKS_SHOWN = 4;
+/** Beside the player-state pill on a phone heading there is room for three. */
+const NOTED_SEAT_MARKS_BESIDE_PILL = 3;
 
 /**
  * The viewer's noted opponents seated in this game (2026-12-03): one post-it
@@ -736,7 +738,18 @@ const NOTED_SEAT_MARKS_SHOWN = 4;
  * an anonymous table or a Lightning pool. The row is itself the control, so
  * the post-its take no tap.
  */
-function NotedSeatMarks({ entry, ctx }: { entry: LobbyEntry; ctx: LobbyRowContext }) {
+function NotedSeatMarks({
+  entry,
+  ctx,
+  heading = false,
+  shown = NOTED_SEAT_MARKS_SHOWN,
+}: {
+  entry: LobbyEntry;
+  ctx: LobbyRowContext;
+  heading?: boolean;
+  /** how many post-its print before "+N" (fewer beside a pill on the phone) */
+  shown?: number;
+}) {
   const colours = ctx.notedSeatColours?.(entry);
   if (!colours || colours.length === 0) return null;
   const label =
@@ -744,13 +757,16 @@ function NotedSeatMarks({ entry, ctx }: { entry: LobbyEntry; ctx: LobbyRowContex
       ? 'One Player You Have Noted Is Seated Here'
       : `${colours.length} Players You Have Noted Are Seated Here`;
   return (
-    <span className="lt-noted" role="img" aria-label={label} title={label}>
-      {colours.slice(0, NOTED_SEAT_MARKS_SHOWN).map((colour, index) => (
+    <span
+      className={`lt-noted${heading ? ' lt-noted--heading' : ''}`}
+      role="img"
+      aria-label={label}
+      title={label}
+    >
+      {colours.slice(0, shown).map((colour, index) => (
         <PlayerNoteMarker key={index} color={colour} size={12} />
       ))}
-      {colours.length > NOTED_SEAT_MARKS_SHOWN && (
-        <span className="lt-noted__more">+{colours.length - NOTED_SEAT_MARKS_SHOWN}</span>
-      )}
+      {colours.length > shown && <span className="lt-noted__more">+{colours.length - shown}</span>}
       <span className="lt-noted__word">Noted</span>
     </span>
   );
@@ -1016,6 +1032,7 @@ function TournamentHeadingRow({
   colSpan,
   compact = false,
   playerState = null,
+  notedCtx,
   inviteCode,
   onInviteFailed,
   onSelect,
@@ -1024,6 +1041,11 @@ function TournamentHeadingRow({
   entry: LobbyEntry;
   colSpan: number;
   compact?: boolean;
+  /* 2026-12-05: the phone list prints the noted-player post-its in the
+     heading, under the title beside the player-state pill: the body row's
+     name bay has no room, and post-its there covered the numbers. Passed
+     only by the phone list; the wide table prints them in its name cell. */
+  notedCtx?: LobbyRowContext;
   /* Dan 2026-11-04: "IF YOU ARE SEATED IN A TOURNAMENT, IT SHOULDN'T SAY IT
      UNDER THE COUNT DOWN CLOCK. PUT THAT UNDER THE TITLE CENTERED." The
      tournament heading owns the pill; the body row below prints none. */
@@ -1134,7 +1156,24 @@ function TournamentHeadingRow({
                 2026-11-08: a Lightning game prints its rules there instead
                 (lightningTitleRules). */}
             {freeBuyKind && <span className="lt-tournament-heading__format">{freeBuyKind}</span>}
-            {playerState && <PlayerStateChip state={playerState} heading />}
+            {/* One line under the title for both (2026-12-05): the glass holds two
+                lines, so a pill and the post-its stacked would push the title out. */}
+            {playerState && notedCtx?.notedSeatColours?.(entry)?.length ? (
+              <span className="lt-heading-badges">
+                <PlayerStateChip state={playerState} heading />
+                <NotedSeatMarks
+                  entry={entry}
+                  ctx={notedCtx}
+                  heading
+                  shown={NOTED_SEAT_MARKS_BESIDE_PILL}
+                />
+              </span>
+            ) : (
+              <>
+                {playerState && <PlayerStateChip state={playerState} heading />}
+                {notedCtx && <NotedSeatMarks entry={entry} ctx={notedCtx} heading />}
+              </>
+            )}
           </span>
           <strong
             className={`lt-tournament-heading__guarantee${inviteInHeading ? ' lt-tournament-heading__guarantee--invite' : ''}`}
@@ -1227,8 +1266,7 @@ const COL_NAME: ColumnDef = {
           <SatelliteRowDestination entry={e} />
           <TournamentRowSignals entry={e} badgesOnly />
           <LobbyFlagChips entry={e} />
-          <PlayerStateChip entry={e} ctx={ctx} />
-          <NotedSeatMarks entry={e} ctx={ctx} />
+          {/* The pill and the post-its print in this row's heading (2026-12-05). */}
         </span>
       );
     }
@@ -1250,8 +1288,7 @@ const COL_NAME: ColumnDef = {
           </span>
           <CashStyleCopy entry={e} />
           <LobbyFlagChips entry={e} />
-          <PlayerStateChip entry={e} ctx={ctx} />
-          <NotedSeatMarks entry={e} ctx={ctx} />
+          {/* The pill and the post-its print in this row's heading (2026-12-05). */}
         </span>
       );
     }
@@ -1262,8 +1299,7 @@ const COL_NAME: ColumnDef = {
         <SatelliteRowDestination entry={e} compact />
         {e.kind === 'spin' && ctx.spinTopTierLive && <SpinTopTierBadge />}
         <LobbyFlagChips entry={e} />
-        <PlayerStateChip entry={e} ctx={ctx} />
-        <NotedSeatMarks entry={e} ctx={ctx} />
+        {/* The pill and the post-its print in this row's heading (2026-12-05). */}
       </span>
     );
   },
@@ -2040,6 +2076,7 @@ const LobbyRow = memo(function LobbyRow({
         entry={entry}
         colSpan={visibleColumnCount}
         playerState={mine}
+        notedCtx={ctx}
         inviteCode={ctx.inviteCode}
         onInviteFailed={ctx.onInviteFailed}
         onSelect={onSelect}
@@ -2827,6 +2864,7 @@ export default function LobbyTable({
                   colSpan={4}
                   compact
                   playerState={playerStateOf(entry, rowCtx)}
+                  notedCtx={rowCtx}
                   inviteCode={rowCtx.inviteCode}
                   onInviteFailed={rowCtx.onInviteFailed}
                   onSelect={onSelect}
@@ -2902,7 +2940,10 @@ export default function LobbyTable({
                       {entry.kind !== 'cash' && (
                         <TournamentRowSignals entry={entry} badgesOnly={entry.kind === 'mtt'} />
                       )}
-                      <PlayerStateChip entry={entry} ctx={rowCtx} />
+                      {/* No player-state pill here (2026-12-05): every phone row has a
+                          heading row above it (TournamentHeadingRow, cash included), and
+                          the heading prints the pill under the title. A second copy here
+                          was painted over the Stakes and Players numbers. */}
                     </button>
                     {entry.kind === 'mtt' && <MttTitleMeta entry={entry} />}
                   </td>

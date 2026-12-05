@@ -935,6 +935,27 @@
   height: 14px;
   border: 1px solid rgb(255 255 255 / 55%);
 }
+/* A tag the numbers now contradict (2026-12-05): a thin amber case over the note, no fill that hides
+   the felt's colour scheme, readable at 375px. */
+.hud-notes__stale {
+  padding: 7px 9px;
+  border: 1px solid #c98a1a;
+  background: rgb(201 138 26 / 12%);
+}
+.hud-notes__stale-title {
+  margin: 0 0 4px;
+  color: #ffc45c;
+  font: 700 14px/1.25 var(--hud-type);
+}
+.hud-notes__stale-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--hud-ink);
+  font:
+    500 13.5px/1.35 Inter,
+    Arial,
+    sans-serif;
+}
 .hud-notes__message {
   min-height: 18px;
   margin: 0;

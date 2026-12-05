@@ -447,6 +447,35 @@
   align-content: center;
   row-gap: 0.6cqw;
 }
+/* 2026-12-05: the noted-player post-its share the title's column on the phone
+   list, centered under the title (and under the pill when there is one), in
+   the same grid the pill uses. */
+.has-premium-chassis .lt-tournament-heading__name:has(.lt-noted--heading) {
+  text-align: center;
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
+  justify-content: start;
+  justify-items: center;
+  align-content: center;
+  row-gap: 0.6cqw;
+}
+.has-premium-chassis .lt-heading-badges {
+  display: inline-flex;
+  align-items: center;
+  justify-self: center;
+  gap: 0.8cqw;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.has-premium-chassis .lt-heading-badges .lt-noted__word {
+  display: none;
+}
+.has-premium-chassis .lt-noted--heading {
+  justify-self: center;
+  gap: 0.6cqw;
+  font-size: clamp(8px, 2cqw, 13px);
+  line-height: 1.2;
+}
 .has-premium-chassis .lt-mine--heading {
   justify-self: center;
   padding: 0.3cqw 1.4cqw;

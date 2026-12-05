@@ -119,7 +119,13 @@ export function HudPlayerSheet() {
           packet={loaded.packet}
           helpOpen={helpOpen}
           notes={
-            <HudNotesTab viewerId={viewerId} targetId={target.userId} targetName={target.name} />
+            <HudNotesTab
+              viewerId={viewerId}
+              targetId={target.userId}
+              targetName={target.name}
+              groups={loaded.packet.groups}
+              confidence={loaded.packet.confidence}
+            />
           }
         />
       )}

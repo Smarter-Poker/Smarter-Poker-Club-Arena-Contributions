@@ -580,10 +580,20 @@ describe('no card claims a clock it does not have', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 describe('a game the player is already in (Dan 7)', () => {
   it('renders the chip in the title, which no breakpoint hides', () => {
+    // 2026-12-05: every row, wide or phone, cash or tournament, has a heading
+    // row (TournamentHeadingRow), and the chip lives under its title. The name
+    // cell's own copy was a duplicate painted over the table name (wide) and
+    // the Stakes and Players numbers (phone), so it is gone.
+    const heading = TSX.slice(
+      TSX.indexOf('function TournamentHeadingRow'),
+      TSX.indexOf('function CashStyleLine')
+    );
+    expect(heading).toContain('<PlayerStateChip state={playerState} heading />');
+    // ...for every kind of card: both row renderers hand the heading the state.
+    expect(TSX).toContain('playerState={mine}');
+    expect(TSX).toContain('playerState={playerStateOf(entry, rowCtx)}');
     const nameCol = TSX.slice(TSX.indexOf('const COL_NAME'), TSX.indexOf('const COL_TNAME'));
-    expect(nameCol).toContain('PlayerStateChip');
-    // ...on every kind of card, not just cash.
-    expect(nameCol.match(/PlayerStateChip/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(nameCol).not.toContain('<PlayerStateChip');
   });
 
   it('no longer hides it inside the status cell that MTT cards drop', () => {

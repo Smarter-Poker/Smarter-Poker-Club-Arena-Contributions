@@ -598,11 +598,22 @@ describe('the lobby row says who is seated, with the real row and the real entry
     act(() => hook.result.current.setValue('noted'));
     await settle();
     board(hook.result.current.coloursFor);
-    const marks = document.querySelectorAll('.lt-noted');
-    // Exactly one row: never the anonymous table, never the table nobody noted sits at.
-    expect(marks).toHaveLength(1);
-    const mark = marks[0];
-    expect(mark.closest('tr')!.textContent).toContain('Open Table');
+    const marks = Array.from(document.querySelectorAll('.lt-noted'));
+    // One per layout, in the game's heading row under its title (2026-12-05:
+    // the phone list carries them too; in the name cell they covered the name
+    // and the numbers). Never the anonymous table, never the table nobody
+    // noted sits at.
+    const phone = marks.filter((m) => m.closest('.arena-lobby-card-list'));
+    const wide = marks.filter((m) => !m.closest('.arena-lobby-card-list'));
+    expect(phone).toHaveLength(1);
+    expect(wide).toHaveLength(1);
+    for (const each of marks) {
+      const heading = each.closest('tr')!;
+      expect(heading.getAttribute('data-game-heading')).toBe('table-open');
+      expect(each.closest('.lt-tournament-heading__name')).not.toBeNull();
+    }
+    expect(phone[0].getAttribute('aria-label')).toBe(wide[0].getAttribute('aria-label'));
+    const mark = wide[0];
     expect(mark).toHaveAttribute('role', 'img');
     expect(mark).toHaveAttribute('aria-label', '2 Players You Have Noted Are Seated Here');
     const glyphs = mark.querySelectorAll('[data-testid="player-note-marker"]');
@@ -658,5 +669,53 @@ describe('the lobby page wires it', () => {
     expect(page).toMatch(
       /useEffect\(\(\) => \{\s*setNotedFilterValue\('all'\);\s*\}, \[clubId, setNotedFilterValue\]\);/
     );
+  });
+});
+
+describe('the post-its and the seated pill share the heading (2026-12-05)', () => {
+  it('prints the pill once, under the title, with at most three post-its beside it on the phone', () => {
+    render(
+      <MemoryRouter>
+        <LobbyTable
+          entries={[
+            cashEntry({
+              id: 'table-mine',
+              name: 'My Table',
+              game_variant: 'nlh',
+              small_blind: 1,
+              big_blind: 2,
+              min_buy_in: 40,
+              max_buy_in: 200,
+              max_players: 6,
+              current_players: 6,
+              status: 'running',
+              is_anonymous: false,
+            } as LobbyTableRow),
+          ]}
+          category="ALL"
+          selectedId={null}
+          onSelect={vi.fn()}
+          onActivate={vi.fn()}
+          ctx={{
+            waitlistedIds: new Set(),
+            seatedIds: new Set(['table-mine']),
+            registeredIds: new Set(),
+            favoriteIds: new Set(),
+            notedSeatColours: () => ['red', 'green', 'blue', 'none', 'purple'],
+          }}
+        />
+      </MemoryRouter>
+    );
+    const pills = Array.from(document.querySelectorAll('.lt-mine'));
+    // One per layout, each in a heading, none in a body row.
+    expect(pills).toHaveLength(2);
+    for (const pill of pills) {
+      expect(pill.closest('tr')!.hasAttribute('data-game-heading')).toBe(true);
+      expect(pill.parentElement!.className).toBe('lt-heading-badges');
+    }
+    const phoneMark = document.querySelector('.arena-lobby-card-list .lt-noted')!;
+    expect(phoneMark.querySelectorAll('[data-testid="player-note-marker"]')).toHaveLength(3);
+    expect(phoneMark.textContent).toContain('+2');
+    expect(phoneMark).toHaveAttribute('aria-label', '5 Players You Have Noted Are Seated Here');
   });
 });
