@@ -79,6 +79,10 @@
       "since": "Z2: every alert source clears on its own condition (2026-11-24)",
       "condition": "operations/ops-mac/heartbeat.sh: the queue process runs (queue-down); the failed job's migration is recorded installed or its PR closed (failed)"
     },
+    "local.pokeratlas-runtime": {
+      "kind": "twin-event",
+      "via": "World Hub scripts/local_scraper_runtime.py outbox resolve"
+    },
     "local.series-runtime": {
       "kind": "twin-event",
       "via": "World Hub scripts/local_scraper_runtime.py outbox resolve"
