@@ -122,6 +122,9 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   omahaFlopTurnBluffRollIsPriced: 'engine/anOmahaBluffRollIsPricedIsFast.law.test.ts',
   // 2026-12-01 lane random: the same scope check at the persona and plan sites
   omahaBarrelPlanRollIsPriced: 'engine/anOmahaBarrelPlanRollIsPricedIsFast.law.test.ts',
+  // 2026-12-01 lead-12 VALUE2: one pool of 160 holdings x 16 runouts per priced V7 thin-value decision
+  omahaThinValueBetIsPricedOnContinuingRange:
+    'engine/anOmahaThinValueBetIsPricedIsFast.law.test.ts',
   omahaRaisedOwnBetReadsRaiserRecord: 'engine/anOmahaRaisedOwnBetRecordIsFast.law.test.ts',
   // 2026-12-01 lane INFRA: a read adds one row of the long layer (a few dozen additions); nothing else runs
   omahaOwnRecordReadsLongWindow: 'engine/anOwnRecordLongWindowReadIsFast.law.test.ts',

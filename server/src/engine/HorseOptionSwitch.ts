@@ -529,6 +529,8 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   'omahaRaiseFoldIsPeopleMeasured',
   // 2026-12-01 PLO-OWNER lead-12 lane random: the persona and plan rolls alone yield to the priced decision (ships dark)
   'omahaBarrelPlanRollIsPriced',
+  // 2026-12-01 PLO-OWNER lead-12 VALUE2: the V7 thin-value roll is priced on people's continuing range (ships dark)
+  'omahaThinValueBetIsPricedOnContinuingRange',
   // 2026-12-01 PLO-OWNER lead-12 worker FACERAISE: a heads-up flop/turn fold facing a raise of the Horse's own first
   // wager priced on the raiser's own raise record; fold -> call only (ships dark)
   'omahaRaisedOwnBetReadsRaiserRecord',

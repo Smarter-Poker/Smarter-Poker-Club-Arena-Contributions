@@ -1777,6 +1777,23 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaThinValueBetIsPricedOnContinuingRange',
+    "PLO-OWNER lead-12 worker VALUE2 2026-12-01 (plo-lead7-01TLQer8/l12-value2/BUILD.md). PLO4/PLO5 cash in the priced scope (table and Lightning, one board, high only, no bomb pot), heads-up, the flop or the turn, nothing to call, where the V7 thin-value roll (thinFreq) and its size roll would be drawn; default off (read === true). No roll: the check and every legal size (0.33, 0.5, 0.75, the pot) are priced; his fold / call / raise share per size band is his own public record (decision HUD) shrunk toward PEOPLE's measured answers to a Horse's heads-up first wager (game x street x board high card x band) and the equilibrium anchor; the Horse's equity is taken against the holdings that continue (the strongest raise, the next call, ranked by showdown strength over runouts); each line's realization is measured on people's hands; a bet is made only on an edge over the check larger than the error of the cells it reads (HorseOmahaThinValueContinuingRange.ts). Never a raise.",
+    'V94'
+  ),
+  receipt(
+    'omaha_thin_value_priced_bet',
+    'HorseLogic.decidePostflop (V7 thin value, HorseOmahaThinValueContinuingRange)',
+    'the V7 thin-value roll did not roll: the priced bet at its best size beat the check by more than the error of the cells it reads (omahaThinValueBetIsPricedOnContinuingRange)',
+    'V94'
+  ),
+  receipt(
+    'omaha_thin_value_priced_check',
+    'HorseLogic.decidePostflop (V7 thin value, HorseOmahaThinValueContinuingRange)',
+    'the V7 thin-value roll did not roll: no size beat the check by more than the error of the cells it reads, the Horse checked (omahaThinValueBetIsPricedOnContinuingRange)',
+    'V94'
+  ),
+  flag(
     'omahaFourWayPlusRiverBluffIsPricedOnBlockers',
     "PLO-OWNER lead-9 lane underbluff 2026-11-27. PLO4/PLO5 cash (table and Lightning), high only, one board, no bomb pot, river with three or more opponents live (four-way and wider), nothing to call and no river wager; default off (read === true). A final check becomes the best-priced bet only when the bet, scored as lost whenever anybody continues, beats the check by more than the error of the opponents' fold rates (each opponent: his own lifetime public multiway river fold record -> people's multiway population -> the multiway equilibrium) AND the Horse's cards raise the share of the field that folds AND the Horse beats under half of the hands each opponent folds. Only a check into a bet (HorseOmahaMultiwayRiverBluff.ts).",
     'V94'
@@ -11864,6 +11881,8 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaRiverBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
   omahaFlopTurnBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
   omahaBarrelPlanRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
+  // the V7 thin-value price names its two answers by prefix
+  omahaThinValueBetIsPricedOnContinuingRange: { prefixes: ['omaha_thin_value_priced_'] },
   // the raised-own-bet record price names its own receipts in their descriptions; declared by prefix
   omahaRaisedOwnBetReadsRaiserRecord: { prefixes: ['omaha_raised_own_bet_record_'] },
   // the line-split turn prior names its own receipts in their descriptions; declared by prefix

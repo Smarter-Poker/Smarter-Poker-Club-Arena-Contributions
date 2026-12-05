@@ -5133,6 +5133,10 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
         ['omaha_barrel_plan_roll_is_priced', { omahaBarrelPlanRollIsPriced: true }],
         ['omaha_raised_own_bet_reads_raiser_record', { omahaRaisedOwnBetReadsRaiserRecord: true }],
         [
+          'omaha_thin_value_bet_is_priced_on_continuing_range',
+          { omahaThinValueBetIsPricedOnContinuingRange: true },
+        ],
+        [
           'omaha_river_bluff_is_priced_on_people_folds',
           { omahaRiverBluffIsPricedOnPeopleFolds: true },
         ],

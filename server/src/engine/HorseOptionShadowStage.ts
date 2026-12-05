@@ -421,6 +421,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['flop', 'turn']),
   }),
+  // PLO-OWNER lead-12 VALUE2 2026-12-01: the V7 thin-value roll (nothing to call, heads-up flop/turn)
+  omahaThinValueBetIsPricedOnContinuingRange: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['flop', 'turn']),
+  }),
   omahaRiverTripsBoardBoatIsNotNutClass: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),

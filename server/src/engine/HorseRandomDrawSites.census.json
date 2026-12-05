@@ -292,10 +292,10 @@
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "thinFreq",
+      "anchor": "thinDecision",
       "text": "if (vulnerable || fastRandom() < thinFreq) {",
       "cls": "value-class",
-      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V7 thin value (thinFreq): unpriced; PLO5 FLOP the rolled bet loses to the check vs people -33.35 +/- 14.67 bb (-0.67 +/- 0.23 pot, n 242/94, IPW): COSTS CHIPS; river bet +69.96 +/- 36.04 (n 19/30); turn no difference. Priced build: lead-12 VALUE (V38 verdict v1 FAILED, recorded; people-measured thin-value price in progress)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit). Memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V7 thin value unpriced; PLO5 FLOP the rolled bet loses to the check vs people -33.35 +/- 14.67 bb (-0.67 +/- 0.23 pot, n 242/94, IPW); river bet +69.96 +/- 36.04 (n 19/30); turn no difference. Yields under omahaThinValueBetIsPricedOnContinuingRange (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped; lead-12/13 VALUE2): the roll and its size roll give way to the price (HorseOmahaThinValueContinuingRange.ts), no draw is taken there when the option is on; multiway and the river still roll. Evidence NOT MET for PLO5 and PLO4 (bars B2, B5 turn)"
     },
     {
       "file": "HorseLogic.ts",

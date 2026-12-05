@@ -464,6 +464,17 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
     price:
       'no heads-up flop or turn bet or give-up check is drawn by a persona dial or a barrel-plan roll: the bet is made only where its EV beats the check (mixed only inside the EV indifference window)',
   },
+  omahaThinValueBetIsPricedOnContinuingRange: {
+    kind: 'priced',
+    range:
+      'the holdings that continue against each size: a card-seeded pool of holdings of the unseen cards ranked by showdown strength over runouts; his raise range the strongest share he raises, his call range the next share he calls',
+    equity:
+      "the Horse's equity against his raise range, his call range and the whole pool, over runouts",
+    realization:
+      "his fold / call / raise share per size band: his own public record (decision HUD) -> PEOPLE's measured answers to a Horse's heads-up first wager by game, street, board high card and band -> the equilibrium anchor; each line's realization measured on people's hands (check, folded, called, raised)",
+    price:
+      'the check and every legal size; a bet only on an edge over the check larger than the error of the cells it reads; never a raise',
+  },
   omahaFourWayPlusRiverBluffIsPricedOnBlockers: {
     kind: 'priced',
     range:
@@ -1189,6 +1200,25 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
     'input',
     'receipt that the re-raised-pot price threw; the standing decision is returned unchanged'
   ),
+  omaha_thin_value_priced_bet: {
+    kind: 'priced',
+    range:
+      'his raise and call ranges against the size: the strongest holdings of a card-seeded pool ranked by showdown strength over runouts',
+    equity: "the Horse's equity against those ranges and the whole pool",
+    realization:
+      "his own answer record -> PEOPLE's measured answers to a Horse's heads-up first wager -> equilibrium; each line's realization measured on people's hands (omahaThinValueBetIsPricedOnContinuingRange)",
+    price:
+      'the best size, made only on an edge over the check larger than the error of the cells it reads',
+  },
+  omaha_thin_value_priced_check: {
+    kind: 'priced',
+    range:
+      'his raise and call ranges against each size: the strongest holdings of a card-seeded pool ranked by showdown strength over runouts',
+    equity: "the Horse's equity against those ranges and the whole pool",
+    realization:
+      "his own answer record -> PEOPLE's measured answers to a Horse's heads-up first wager -> equilibrium; each line's realization measured on people's hands (omahaThinValueBetIsPricedOnContinuingRange)",
+    price: 'the check: no size beat it by more than the error of the cells it reads',
+  },
   omaha_raised_own_bet_record_fold: {
     kind: 'priced',
     range:
