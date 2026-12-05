@@ -93,3 +93,9 @@ kept, because the first log line prints only the presentation proof
 Pinned in `tests/operations/ui-test-selection.test.mjs`: every candidate path
 keeps eight shards, and a changelog-only selection over this repository's real
 inventory retains more than 1,000 test files, which is why the budget is fixed.
+
+## Delivery
+
+Merged as #12705 (squash 3a7a6911a). This changelog addition is a docs-only
+pull request made on purpose: it is the live proof that a changelog-only
+diff now runs the client unit suite across eight shards and goes green.
