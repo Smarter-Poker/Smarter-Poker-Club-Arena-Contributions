@@ -1,0 +1,44 @@
+name: A pool-certified Lightning hand ages out (native PostgreSQL proof)
+
+# Supabase cost round 2, 2026-12-05. Migration 20261205145751 teaches the
+# horse retention gate (smarter_private.horse_cash_retention_accounting_ready)
+# the second certification basis a Lightning hand has: its proven, exactly
+# linked lightning_pool resolution, re-proved live. Before it, about 3.5M
+# horse-only Lightning hands were never pruned.
+# scripts/ci/test-a-pool-certified-lightning-hand-ages-out-postgres.py installs
+# production's captured gate (md5-pinned fixtures) in a throwaway native
+# PostgreSQL 17 cluster (never production), proves it RED for a certified
+# Lightning hand, applies the migration byte for byte and proves it GREEN, and
+# that every other shape keeps its hand.
+#
+# A dedicated workflow so a change to this proof never has to rewrite ci.yml.
+# No timer (CLAUDE.md 10.85): pull_request only, scoped to what the proof reads.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - supabase/migrations/**
+      - scripts/ci/test-a-pool-certified-lightning-hand-ages-out-postgres.py
+      - scripts/ci/fixtures/lightning-horse-retention/**
+      - .github/workflows/a-pool-certified-lightning-hand-ages-out.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a-pool-certified-lightning-hand-ages-out-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lightning-retention:
+    name: A pool-certified Lightning hand ages out with the horse retention (throwaway PostgreSQL 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install PostgreSQL 17 from the signed PGDG source only
+        uses: ./.github/actions/install-postgres-17
+      - name: The retention gate admits a pool-certified Lightning hand and nothing else
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+        run: python3 scripts/ci/test-a-pool-certified-lightning-hand-ages-out-postgres.py
