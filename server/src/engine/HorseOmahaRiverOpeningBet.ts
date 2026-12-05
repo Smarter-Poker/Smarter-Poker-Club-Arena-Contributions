@@ -664,3 +664,80 @@ export function omahaRiverOpeningBetRule(
     return same;
   }
 }
+
+/**
+ * omahaValueRollIsPriced (PLO-OWNER lead-13 worker RANDVAL 2026-12-03, default off): the same heads-up river price
+ * for a value-class roll site of HorseLogic.decidePostflop (the river thin value, the block bets, the no-third-barrel
+ * checks, the dangered check, the river value leads). The check and every candidate size of the card-impact scope are
+ * priced on ONE footing: his range by line cell with exact card removal, and his fold per size read in the order his
+ * own record -> people's population for the line and size -> equilibrium (the math leg's fold above). The best size
+ * that beats the check by more than its margin is returned, whatever its kind; none: the check. The size is never
+ * filtered by a share of the pot: the price alone picks it. Null when the spot cannot be priced. Pure, no draw.
+ */
+export function omahaRiverOpeningPeopleVerdict(
+  hero: SeatPlayer,
+  gs: HorseGameStateV2,
+  rake: number,
+  recordOf: (opponent: SeatPlayer) => OmahaRiverOpeningFoldRecord | null,
+  betRecordOf: (opponent: SeatPlayer) => { bets: number; opps: number } | null = () => null
+): OmahaRiverOpeningVerdict | null {
+  try {
+    const spot = omahaRiverOpeningSpot(hero, gs);
+    if (!spot) return null;
+    const cell = T.cells[spot.cell];
+    const bins = omahaRiverOpeningBins(
+      hero.cards,
+      gs.communityCards ?? [],
+      hero.knownDeadCards ?? []
+    );
+    if (!cell || !bins) return null;
+    const amounts = omahaCardImpactAmounts(hero, spot.opponent, gs);
+    if (!amounts.length) return null;
+    let record: OmahaRiverOpeningFoldRecord | null = null;
+    try {
+      record = recordOf(spot.opponent);
+    } catch {
+      record = null;
+    }
+    const variant = String(gs.gameVariant ?? '').toLowerCase();
+    let hist: readonly number[] = cell.hist;
+    if (spot.position === 'ip') {
+      let betRecord: { bets: number; opps: number } | null = null;
+      try {
+        betRecord = betRecordOf(spot.opponent);
+      } catch {
+        betRecord = null;
+      }
+      hist =
+        omahaRiverOpeningCheckerHist(
+          variant,
+          spot.cell.endsWith('|bet') ? 'bet' : 'check',
+          betRecord
+        ) ?? cell.hist;
+    }
+    const line = omahaPeopleFoldLineOf(gs.actionHistory, 'river', hero.seat);
+    const k = OMAHA_STRONG_HAND_CHECK_FOLD_PRIOR_OPPS.river;
+    const foldAt = (B: number) =>
+      omahaFoldMultiplierOnPeople(
+        [
+          { cell: record?.foldSmall, eq: OMAHA_RIVER_OPENING_EQ_FOLD.small },
+          { cell: record?.foldBig, eq: OMAHA_RIVER_OPENING_EQ_FOLD.big },
+        ],
+        omahaPeopleFoldMultiplier(variant, 'river', line, B / gs.pot).m,
+        OMAHA_RIVER_OPENING_EQ_FOLD.mean,
+        k
+      );
+    return omahaRiverOpeningPrice(
+      hist,
+      bins,
+      gs.pot,
+      amounts,
+      rake,
+      foldAt(amounts[amounts.length - 1]),
+      spot.position,
+      foldAt
+    );
+  } catch {
+    return null;
+  }
+}

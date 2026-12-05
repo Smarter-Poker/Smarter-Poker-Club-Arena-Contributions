@@ -529,14 +529,17 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   'omahaRaiseFoldIsPeopleMeasured',
   // 2026-12-01 PLO-OWNER lead-12 lane random: the persona and plan rolls alone yield to the priced decision (ships dark)
   'omahaBarrelPlanRollIsPriced',
-  // 2026-12-01 PLO-OWNER lead-12 VALUE2: the V7 thin-value roll is priced on people's continuing range (ships dark)
-  'omahaThinValueBetIsPricedOnContinuingRange',
   // 2026-12-01 PLO-OWNER lead-12 worker FACERAISE: a heads-up flop/turn fold facing a raise of the Horse's own first
   // wager priced on the raiser's own raise record; fold -> call only (ships dark)
   'omahaRaisedOwnBetReadsRaiserRecord',
   // 2026-12-01 PLO-OWNER lead-12 lane INFRA: the per-opponent bet records read with their long layer (ship dark)
   'omahaOwnRecordReadsLongWindow',
   'holdemOwnRecordReadsLongWindow',
+  // 2026-12-01 PLO-OWNER lead-12 VALUE2: the V7 thin-value roll is priced on people's continuing range (ships dark)
+  'omahaThinValueBetIsPricedOnContinuingRange',
+  // 2026-12-03 PLO-OWNER lead-13 RANDVAL: the value-class rolls (V1, T1-T3, V2, V3, V4, V6, V7, V8) give way to the
+  // engine's prices, heads-up (ships dark)
+  'omahaValueRollIsPriced',
   // 2026-11-26 PLO-OWNER lead-7 (lead decision on job 5): a river full house on a trips board that quads or a
   // straight flush can beat may call, never raise (ships dark)
   'omahaRiverTripsBoardBoatIsNotNutClass',

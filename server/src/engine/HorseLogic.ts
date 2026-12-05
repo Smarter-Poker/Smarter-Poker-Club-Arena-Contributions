@@ -174,13 +174,17 @@ import {
 } from './HorseOmahaFourBetFoldPricedCall.js';
 import { omahaRiverFirstToActBetRule } from './HorseOmahaRiverFirstToActBet.js';
 import { omahaRiverCheckedToBetRule } from './HorseOmahaRiverCheckedToBet.js';
-import { omahaRiverOpeningBetRule } from './HorseOmahaRiverOpeningBet.js';
+import {
+  omahaRiverOpeningBetRule,
+  omahaRiverOpeningPeopleVerdict,
+} from './HorseOmahaRiverOpeningBet.js';
 import { omahaOpeningBluffRule } from './HorseOmahaOpeningBluff.js';
 import { omahaMultiwayRiverBluffRule } from './HorseOmahaMultiwayRiverBluff.js';
 import { omahaPeopleFoldLineOf, omahaPeopleRiverCurve } from './HorseOmahaPeopleFold.js';
 import { omahaTripsBoardBoatRule } from './HorseOmahaTripsBoardBoat.js';
 import { omahaFlopRaisePricedRule } from './HorseOmahaFlopRaisePriced.js';
 import { omahaThinValueVerdictOf } from './HorseOmahaThinValueContinuingRange.js';
+import type { OmahaValueRollSite } from './HorseOmahaValueRollIsPriced.js';
 import {
   omahaRiverBetFoldRecordCurve,
   type OmahaRiverBetAnswerPoint,
@@ -4321,15 +4325,6 @@ export interface HorseDecideOpts {
    */
   omahaBarrelPlanRollIsPriced?: boolean;
   /**
-   * PLO-OWNER lead-12 worker VALUE2 2026-12-01 (default off, read `=== true`): PLO4/PLO5 cash in the priced scope,
-   * heads-up, the flop or the turn, nothing to call, where the V7 thin-value roll (thinFreq) and its size roll would be
-   * drawn: no roll; the check and every legal size are priced on people's measured answer to a Horse's first wager
-   * (his own record -> people -> equilibrium) and the Horse's equity against the holdings that continue, and a bet is
-   * made only on an edge over the check larger than the error of the cells it reads
-   * (HorseOmahaThinValueContinuingRange.ts).
-   */
-  omahaThinValueBetIsPricedOnContinuingRange?: boolean;
-  /**
    * OPPONENT RECORD LONG WINDOW (PLO-OWNER lead-12 lane INFRA 2026-12-01; HorseOwnRecordLongWindow.ts), default OFF
    * (read === true): this decision reads the per-opponent bet record (HorseOmahaBetRead) WITH its long layer (older
    * hands than the 72-hour boot read, age-weighted) when the worker has loaded one; such a read states its window.
@@ -4342,6 +4337,24 @@ export interface HorseDecideOpts {
   opponentRecordWindowDays?: number;
   /** horse.opponentRecordHalfLifeDays (runtime setting, default 30): set only when it differs. */
   opponentRecordHalfLifeDays?: number;
+  /**
+   * PLO-OWNER lead-12 worker VALUE2 2026-12-01 (default off, read `=== true`): PLO4/PLO5 cash in the priced scope,
+   * heads-up, the flop or the turn, nothing to call, where the V7 thin-value roll (thinFreq) and its size roll would be
+   * drawn: no roll; the check and every legal size are priced on people's measured answer to a Horse's first wager
+   * (his own record -> people -> equilibrium) and the Horse's equity against the holdings that continue, and a bet is
+   * made only on an edge over the check larger than the error of the cells it reads
+   * (HorseOmahaThinValueContinuingRange.ts).
+   */
+  omahaThinValueBetIsPricedOnContinuingRange?: boolean;
+  /**
+   * PLO-OWNER lead-13 worker RANDVAL 2026-12-03 (default off, read `=== true`): PLO4/PLO5 cash in the priced scope,
+   * heads-up, where a value-class roll would decide the action (V1 leads, T1/T2/T3 persona trap hashes, V2 slowplay,
+   * V3 no third barrel, V4 dangered check, V6 river block bet, V7 thin value, V8 value raise facing a wager): no roll;
+   * the flop and turn read the continuing-range price, the river the heads-up river opening price on people's folds,
+   * the V8 raise the flop raise price (people's fold to a raise) or the turn/river priced raise rule with the nut rule
+   * (HorseOmahaValueRollIsPriced.ts). The price picks the size. Unpriceable: the roll stands.
+   */
+  omahaValueRollIsPriced?: boolean;
   /**
    * EMERG lane STAB-DEFENCE-5 2026-11-21 (default off, read `=== true`): the two river bet rules above price the
    * opponent's answer with the population curve moved by his own lifetime PUBLIC fold record at a river's first
@@ -31860,6 +31873,106 @@ export class HorseLogic {
             )
           : fastRandom() < HOLDEM_RIVER_BOAT_LEAD_FREQUENCY);
       if (holdemRiverBoatLead && tele15) noteFire('holdem_river_full_house_lead_seen');
+      // omahaValueRollIsPriced (PLO-OWNER lead-13 worker RANDVAL 2026-12-03, default off; HorseOmahaValueRollIsPriced.ts):
+      // PLO4/PLO5 cash in the priced scope, heads-up, nothing to call. Where a value-class roll below would decide bet
+      // or check (V1 leads, T1/T2 trap hashes, V2 slowplay, T3 block trap, V3 no third barrel, V4 dangered check, V6
+      // block bet, V7 thin value), no roll: the flop and turn read the continuing-range price
+      // (HorseOmahaThinValueContinuingRange), the river the heads-up river opening price on people's folds
+      // (omahaRiverOpeningPeopleVerdict); the price picks the size. Null: out of scope or unpriceable (the roll stands).
+      let valueRollMemo: HorseDecision | null | undefined;
+      const valueRollNoted = new Set<string>();
+      const valueRollPriced = (site: OmahaValueRollSite): HorseDecision | null => {
+        if (!opts.omahaValueRollIsPriced === true || oppCount !== 1 || opponents.length !== 1)
+          return null;
+        if (!vi.isOmaha || !omahaPricedInScope(player, gs, opts)) return null;
+        if (valueRollMemo === undefined) {
+          let d: HorseDecision | null = null;
+          if (isRiver) {
+            const v = omahaRiverOpeningPeopleVerdict(
+              player,
+              gs,
+              omahaPricedDeps(player, gs).rake,
+              (opponent) =>
+                HorseMind.omahaStrongHandCheckRecordsOf(
+                  opponent.user_id,
+                  String(gs.gameVariant ?? ''),
+                  'river',
+                  1
+                ),
+              (opponent) =>
+                HorseMind.omahaStabDefenceRecordOf(
+                  opponent.user_id,
+                  String(gs.gameVariant ?? ''),
+                  'river',
+                  1
+                )
+            );
+            if (v) {
+              if (v.best) {
+                const legal = this.legalize(
+                  { action: 'bet', amount: v.best.amount, thinkTime: 0 },
+                  player,
+                  gs,
+                  vi
+                );
+                d =
+                  (legal.action === 'bet' || legal.action === 'all_in') &&
+                  Number.isFinite(legal.amount)
+                    ? legal
+                    : { action: 'check', thinkTime: 0 };
+              } else d = { action: 'check', thinkTime: 0 };
+            }
+          } else if (street === 'flop' || street === 'turn') {
+            const v = omahaThinValueVerdictOf(player, gs, {
+              street: street === 'turn' ? 'turn' : 'flop',
+              pot,
+              stack: Math.min(
+                stack,
+                Math.max(
+                  0,
+                  (isFinite(opponents[0].stack) ? opponents[0].stack : 0) +
+                    (isFinite(opponents[0].bet) ? opponents[0].bet : 0)
+                )
+              ),
+              maxFrac: vi.isPotLimit ? 1 : Infinity,
+              opponentId: opponents[0].user_id,
+              inPosition: ip,
+              readHud: useMind
+                ? (g: 'plo4' | 'plo5', key: string, prior: number) =>
+                    hudStat(opponents[0].user_id, g, key, prior, false)
+                : null,
+            });
+            if (v)
+              d =
+                v.pick.frac > 0
+                  ? this.betSize(
+                      planHandKey,
+                      pot,
+                      v.pick.frac,
+                      player,
+                      gs,
+                      vi,
+                      { ...params, sizingMultiplier: 1 },
+                      false
+                    )
+                  : { action: 'check', thinkTime: 0 };
+          }
+          valueRollMemo = d;
+        }
+        const out = valueRollMemo;
+        const firstAtSite = !valueRollNoted.has(site);
+        valueRollNoted.add(site);
+        if (tele15 && firstAtSite) {
+          if (out === null) noteFire(`omaha_value_roll_unpriced_${site}`);
+          else {
+            const bet = out.action === 'bet' || out.action === 'all_in' || out.action === 'raise';
+            noteFire(`omaha_value_roll_priced_${site}_${bet ? 'bet' : 'check'}`);
+            if (bet) noteDecisionRuleReceipt('omaha_value_roll_priced_bet', null, out);
+            else noteDecisionRuleReceipt('omaha_value_roll_priced_check', null, out);
+          }
+        }
+        return out ? { ...out } : null;
+      };
       // ═══ V11 INITIATIVE GATE (Dan 2026-08-22): no more donk leads ═══
       // A player WITHOUT the betting lead, acting BEFORE the prior-street
       // aggressor, checks the overwhelming majority of his range — strong
@@ -31940,6 +32053,12 @@ export class HorseLogic {
             board,
             omaha: vi.isOmaha,
           });
+        const leadRollReached =
+          (vulnerable && wetness >= 0.5) ||
+          (equity >= multiwayValueBar(0.8, oppCount) + mw && wetness >= 0.55) ||
+          (leadValueSpot && equity >= 0.7 + mw);
+        const leadPriced = leadRollReached ? valueRollPriced('lead') : null;
+        if (leadPriced) return leadPriced;
         const donkLead =
           (vulnerable && wetness >= 0.5 && fastRandom() < 0.2) ||
           (equity >= multiwayValueBar(0.8, oppCount) + mw &&
@@ -31969,22 +32088,22 @@ export class HorseLogic {
             (o) =>
               HorseMind.isLagBully(o.user_id) ||
               HorseMind.streetBullyRead(o.user_id, gs.actionHistory ?? []).highFlopStab
-          ) &&
-          v86Hash01(v86SeedKey, 8623) < (ploPersona?.trapFrequency ?? 0.42)
+          )
         ) {
-          if (tele15) noteFire('v86_lag_bully_counter');
-          return { action: 'check', thinkTime: 0 };
+          const t1 = valueRollPriced('t1');
+          if (t1) return t1;
+          if (v86Hash01(v86SeedKey, 8623) < (ploPersona?.trapFrequency ?? 0.42)) {
+            if (tele15) noteFire('v86_lag_bully_counter');
+            return { action: 'check', thinkTime: 0 };
+          }
         }
-        if (
-          ip &&
-          street === 'flop' &&
-          vi.isOmaha &&
-          nutClass15 &&
-          cat >= 4 &&
-          v86Hash01(v86SeedKey, 8624) < 0.25
-        ) {
-          if (tele15) noteFire('v86_ip_nut_checkback_trap');
-          return { action: 'check', thinkTime: 0 };
+        if (ip && street === 'flop' && vi.isOmaha && nutClass15 && cat >= 4) {
+          const t2 = valueRollPriced('t2');
+          if (t2) return t2;
+          if (v86Hash01(v86SeedKey, 8624) < 0.25) {
+            if (tele15) noteFire('v86_ip_nut_checkback_trap');
+            return { action: 'check', thinkTime: 0 };
+          }
         }
       }
       const sprValShift86 =
@@ -31998,6 +32117,10 @@ export class HorseLogic {
       // Monster: usually bet big, sometimes trap (never trap on wet or
       // freshly-dangered boards). V4: size to get stacks in by the river.
       if (equity >= multiwayValueBar(0.8, oppCount) + mw) {
+        const v2Priced =
+          !isRiver && wetness < 0.5 && !scare.any && !vulnerable && !turnSetPound && oppCount <= 2
+            ? valueRollPriced('v2')
+            : null;
         if (opts.horseSlowplayIsPriced === true && !vi.isOmaha && !vi.isFixedLimit) {
           if (
             !isRiver &&
@@ -32031,6 +32154,8 @@ export class HorseLogic {
           ) {
             return { action: 'check', thinkTime: 0 };
           }
+        } else if (v2Priced) {
+          return v2Priced;
         } else if (
           !isRiver &&
           wetness < 0.5 &&
@@ -32051,20 +32176,23 @@ export class HorseLogic {
           !ip &&
           oppCount === 1 &&
           initiative !== 'opp' &&
-          (nutClass15 || (!vi.isOmaha && cat >= 6 && !dominated21)) &&
-          v86Hash01(v86SeedKey, 8625) < 0.22
+          (nutClass15 || (!vi.isOmaha && cat >= 6 && !dominated21))
         ) {
-          if (tele15) noteFire('v86_river_block_trap');
-          return this.betSize(
-            planHandKey,
-            pot,
-            0.28 + v86Hash01(v86SeedKey, 8626) * 0.04,
-            player,
-            gs,
-            vi,
-            params,
-            useSizing
-          );
+          const t3 = valueRollPriced('t3');
+          if (t3) return t3;
+          if (v86Hash01(v86SeedKey, 8625) < 0.22) {
+            if (tele15) noteFire('v86_river_block_trap');
+            return this.betSize(
+              planHandKey,
+              pot,
+              0.28 + v86Hash01(v86SeedKey, 8626) * 0.04,
+              player,
+              gs,
+              vi,
+              params,
+              useSizing
+            );
+          }
         }
         // V12 RIVER OVERBET (G): with a nut-class hand heads-up on the river,
         // the value target is the opponent's whole continuing range — geometric
@@ -32113,6 +32241,8 @@ export class HorseLogic {
           if (tele15 && !omahaPricedSitesOwnsTurnSetSize(player, gs, opts))
             noteFire('omaha_turn_set_pound');
         } else if (useV40 && made40 != null && made40.weak) {
+          const v3aPriced = isRiver && calledBarrels40 >= 2 ? valueRollPriced('v3') : null;
+          if (v3aPriced) return v3aPriced;
           if (isRiver && calledBarrels40 >= 2 && fastRandom() < 0.8) {
             if (tele15) noteFire('v40_no_third_barrel');
             return { action: 'check', thinkTime: 0 };
@@ -32167,6 +32297,8 @@ export class HorseLogic {
             ? (omahaPricedSitesTurnSetSize(poundBet, player, gs, opts) ?? poundBet)
             : poundBet;
         }
+        const v4Priced = dangered ? valueRollPriced('v4') : null;
+        if (v4Priced) return v4Priced;
         if (dangered && fastRandom() < (stationValue ? 0.3 : 0.55)) {
           return { action: 'check', thinkTime: 0 };
         }
@@ -32190,6 +32322,8 @@ export class HorseLogic {
         // two, and sizes its turn/river value at half pot or less.
         let cap40Frac = Infinity;
         if (useV40 && made40 != null && made40.weak) {
+          const v3bPriced = isRiver && calledBarrels40 >= 2 ? valueRollPriced('v3') : null;
+          if (v3bPriced) return v3bPriced;
           if (isRiver && calledBarrels40 >= 2 && fastRandom() < 0.85) {
             if (tele15) noteFire('v40_no_third_barrel');
             return { action: 'check', thinkTime: 0 };
@@ -32225,8 +32359,10 @@ export class HorseLogic {
         equity < 0.62 + mw &&
         initiative !== 'opp' &&
         !(v86 && useMind && opponents.length === 1 && HorseMind.isLagBully(opponents[0].user_id)) &&
-        fastRandom() < 0.4
+        (valueRollPriced('v6') !== null || fastRandom() < 0.4)
       ) {
+        const v6Priced = valueRollPriced('v6');
+        if (v6Priced) return v6Priced;
         return this.betSize(
           planHandKey,
           pot,
@@ -32330,6 +32466,8 @@ export class HorseLogic {
           }
           return thinDecision;
         }
+        const v7Priced = valueRollPriced('v7');
+        if (v7Priced) return v7Priced;
         if (vulnerable || fastRandom() < thinFreq) {
           const rawThinFrac = (sizeBase + fastRandom() * 0.12) * ploDamp * exploitValueSize;
           const thinFrac =
@@ -35517,6 +35655,85 @@ export class HorseLogic {
         return { action: 'call', amount: toCall, thinkTime: 0 };
       }
       const oopBoost = useIQ && !ip ? params.checkRaiseFreq * 0.6 : 0;
+      // omahaValueRollIsPriced (PLO-OWNER lead-13 worker RANDVAL 2026-12-03, default off): PLO4/PLO5 cash in the priced
+      // scope, heads-up, facing a wager, where the V8 value-raise roll (and the V86 near-nut raise hash) would decide
+      // raise or call: no roll. A raise at the middle of the roll's size band is proposed and the engine's own raise
+      // price answers it: the flop raise price on the bettor's measured range with people's fold to a raise
+      // (omahaFlopRaisePricedRule, its sizes, the call and the fold), the turn and river priced raise rule with the
+      // nut rule behind it (omahaTurnRiverRaiseNeedsNutsRule). Unpriceable: the roll stands.
+      if (
+        opts.omahaValueRollIsPriced === true &&
+        !(dangered && cat < 6) &&
+        !flOneBetRaise93 &&
+        vi.isOmaha &&
+        opponents.length === 1 &&
+        omahaPricedInScope(player, gs, opts)
+      ) {
+        const probe8 = this.raiseTo(
+          planHandKey,
+          (currentBet + (pot + toCall) * 0.9) * params.sizingMultiplier,
+          player,
+          gs,
+          vi
+        );
+        let priced8: HorseDecision | null = null;
+        if (probe8.action === 'raise' || probe8.action === 'all_in') {
+          if (street === 'flop') {
+            const heroActsLast8 = actsLastPostflop(player.seat, gs.dealerSeat, gs.players ?? []);
+            const his8 = Number.isFinite(opponents[0].bet) ? opponents[0].bet : 0;
+            const mine8 = Number.isFinite(player.bet) ? player.bet : 0;
+            const r8 = omahaFlopRaisePricedRule(
+              probe8,
+              player,
+              gs,
+              true,
+              omahaPricedDeps(player, gs).rake,
+              realizationFactor({ street: 'flop', inPosition: heroActsLast8 }),
+              (d) => this.legalize(d, player, gs, vi),
+              opts.mind !== false && mine8 <= 0
+                ? omahaOwnRecordOf(
+                    opponents[0].user_id,
+                    omahaOwnRecordKeyOf({
+                      game: String(gs.gameVariant ?? ''),
+                      street: 'flop',
+                      size: potFraction(his8 / Math.max((gs.pot ?? 0) - his8, 1e-9)),
+                      line: 'any',
+                      countsHidden: false,
+                    })
+                  )
+                : null,
+              { heroActsLast: heroActsLast8 }
+            );
+            if (r8.verdict) priced8 = r8.decision;
+          } else {
+            priced8 = omahaTurnRiverRaiseNeedsNutsRule(probe8, player, gs, {
+              ...opts,
+              omahaTurnRiverRaiseIsPriced: true,
+            });
+          }
+        }
+        if (tele15) {
+          if (!priced8) noteFire('omaha_value_roll_unpriced_v8');
+          else {
+            const raised8 =
+              priced8.action === 'raise' ||
+              (priced8.action === 'all_in' &&
+                Number.isFinite(priced8.amount) &&
+                (priced8.amount as number) > currentBet + 0.005);
+            if (raised8) {
+              noteFire('omaha_value_roll_priced_v8_raise');
+              noteDecisionRuleReceipt('omaha_value_roll_priced_raise', null, priced8);
+            } else if (priced8.action === 'fold') {
+              noteFire('omaha_value_roll_priced_v8_fold');
+              noteDecisionRuleReceipt('omaha_value_roll_priced_fold', null, priced8);
+            } else {
+              noteFire('omaha_value_roll_priced_v8_call');
+              noteDecisionRuleReceipt('omaha_value_roll_priced_call', null, priced8);
+            }
+          }
+        }
+        if (priced8) return priced8;
+      }
       const originalValueRaise =
         !(dangered && cat < 6) &&
         (flOneBetRaise93 ||

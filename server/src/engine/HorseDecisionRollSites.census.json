@@ -1300,7 +1300,7 @@
       "street": "flop/turn/river",
       "what": "value-class donk lead roll 0.2",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -1314,7 +1314,7 @@
       "street": "flop/turn/river",
       "what": "value-class wet lead roll 0.3",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -1328,7 +1328,7 @@
       "street": "river",
       "what": "river lead value pass (monster)",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -1342,35 +1342,35 @@
       "street": "river",
       "what": "river lead value pass (strong)",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
       "file": "engine/HorseLogic.ts",
       "fn": "decidePostflop",
       "kind": "draw",
-      "text": "v86Hash01(v86SeedKey, 8623) < (ploPersona?.trapFrequency ?? 0.42)",
+      "text": "if (v86Hash01(v86SeedKey, 8623) < (ploPersona?.trapFrequency ?? 0.42)) {",
       "cls": "A-action",
       "id": "T1-trap",
       "games": "PLO4/PLO5/PLO6",
       "street": "flop/turn",
       "what": "bully trap hash 8623 (persona trapFrequency)",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
       "file": "engine/HorseLogic.ts",
       "fn": "decidePostflop",
       "kind": "draw",
-      "text": "v86Hash01(v86SeedKey, 8624) < 0.25",
+      "text": "if (v86Hash01(v86SeedKey, 8624) < 0.25) {",
       "cls": "A-action",
       "id": "T2-trap",
       "games": "PLO4/PLO5/PLO6",
       "street": "flop/turn/river",
       "what": "nut-class trap hash 8624 0.25",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -1384,21 +1384,21 @@
       "street": "flop/turn/river",
       "what": "slowplay roll params.slowplayFreq",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none; NLH slowplay: HorseSlowplayPriced (no row = OFF)",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none; NLH slowplay: HorseSlowplayPriced (no row = OFF)",
       "state": "live"
     },
     {
       "file": "engine/HorseLogic.ts",
       "fn": "decidePostflop",
       "kind": "draw",
-      "text": "v86Hash01(v86SeedKey, 8625) < 0.22",
+      "text": "if (v86Hash01(v86SeedKey, 8625) < 0.22) {",
       "cls": "A-action",
       "id": "T3-block-trap",
       "games": "PLO+NLH (all modes)",
       "street": "river",
       "what": "river block-trap hash 8625 0.22",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -1412,7 +1412,7 @@
       "street": "river",
       "what": "river block-trap size hash 8626",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -1482,7 +1482,7 @@
       "street": "river",
       "what": "weak-made river value roll 0.8 after two called barrels",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -1496,7 +1496,7 @@
       "street": "flop/turn/river",
       "what": "dangered value roll 0.3/0.55",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -1510,7 +1510,7 @@
       "street": "flop/turn/river",
       "what": "multiway non-nut flush value roll 0.6",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -1524,7 +1524,7 @@
       "street": "river",
       "what": "weak-made river roll 0.85",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -1545,14 +1545,14 @@
       "file": "engine/HorseLogic.ts",
       "fn": "decidePostflop",
       "kind": "draw",
-      "text": "fastRandom() < 0.4",
+      "text": "(valueRollPriced('v6') !== null || fastRandom() < 0.4)",
       "cls": "A-action",
       "id": "V6-block",
       "games": "PLO+NLH (all modes)",
       "street": "river",
       "what": "river block-bet roll 0.4",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -1566,7 +1566,7 @@
       "street": "river",
       "what": "block size jitter",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -1580,7 +1580,7 @@
       "street": "flop/turn/river",
       "what": "thin value roll thinFreq",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -2014,7 +2014,7 @@
       "street": "flop/turn/river",
       "what": "V8 value raise roll facing a bet",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -2028,7 +2028,7 @@
       "street": "flop/turn/river",
       "what": "V86 small-pot near-nut raise hash 8638 0.88",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "live"
     },
     {
@@ -2070,7 +2070,7 @@
       "street": "flop/turn/river",
       "what": "V86 small-pot near-nut raise hash 8639 0.85 (0 reach measured)",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "0 reach measured (retire list R3, waived)"
     },
     {
@@ -2084,7 +2084,7 @@
       "street": "flop/turn/river",
       "what": "near-nut raise size hash 8641",
       "owner": "PLO-OWNER lead-14 (Omaha lane)",
-      "replacement": "omahaValueRollIsPriced (PLO; dark PRs #12574/#12612, graded NOT MET both games, not merged; no switch row = OFF). NLH: none",
+      "replacement": "omahaValueRollIsPriced (PLO; PR #12612, default OFF, graded NOT MET both games; no switch row = OFF). NLH: none",
       "state": "0 reach measured"
     },
     {

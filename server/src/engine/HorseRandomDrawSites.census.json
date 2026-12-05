@@ -183,7 +183,7 @@
       "anchor": "donkLead",
       "text": "(vulnerable && wetness >= 0.5 && fastRandom() < 0.2) || (equity >= multiwayValueBar(0.8, oppCount) + mw &&",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V1 value leads: PLO5 13.5 / 4.0, PLO4 2.4 / 0.7, NLH 2.0 / 0.6. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
@@ -191,7 +191,7 @@
       "anchor": "donkLead",
       "text": "fastRandom() < 0.3) || (leadValueSpot &&",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V1 value leads: PLO5 13.5 / 4.0, PLO4 2.4 / 0.7, NLH 2.0 / 0.6. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
@@ -199,7 +199,7 @@
       "anchor": "donkLead",
       "text": "fastRandom() < RIVER_LEAD_VALUE_PASS.monster) || (equity >= 0.7 + mw && fastRandom() < RIVER_LEAD_VALUE_PASS.strong)));",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V1 value leads: PLO5 13.5 / 4.0, PLO4 2.4 / 0.7, NLH 2.0 / 0.6. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
@@ -207,23 +207,23 @@
       "anchor": "donkLead",
       "text": "(equity >= 0.7 + mw && fastRandom() < RIVER_LEAD_VALUE_PASS.strong)));",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V1 value leads: PLO5 13.5 / 4.0, PLO4 2.4 / 0.7, NLH 2.0 / 0.6. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "donkLead",
-      "text": "v86Hash01(v86SeedKey, 8623) < (ploPersona?.trapFrequency ?? 0.42)",
+      "anchor": "t1",
+      "text": "if (v86Hash01(v86SeedKey, 8623) < (ploPersona?.trapFrequency ?? 0.42)) {",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): T1 V86 bully trap check: PLO5 22.0 / 7.7 (PLO4 0.1); realised check - bet vs people +1.60 +/- 27.96 (19/70). Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "-",
-      "text": "v86Hash01(v86SeedKey, 8624) < 0.25",
+      "anchor": "t2",
+      "text": "if (v86Hash01(v86SeedKey, 8624) < 0.25) {",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): T2 V86 in-position flop nut check-back: PLO5 4.4 / 1.1, PLO4 1.0 / 0.1. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
@@ -231,20 +231,20 @@
       "anchor": "-",
       "text": "fastRandom() < params.slowplayFreq && oppCount <= 2",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V2 slowplay check: PLO4 12.2 / 1.3, PLO5 23.1 / 2.1, NLH 14.3 / 2.0. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "-",
-      "text": "v86Hash01(v86SeedKey, 8625) < 0.22",
+      "anchor": "t3",
+      "text": "if (v86Hash01(v86SeedKey, 8625) < 0.22) {",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): T3 V86 river block-trap bet: PLO5 6.2 / 1.0, PLO4 1.7 / 0.3, NLH 0.5 / 0.1. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "-",
+      "anchor": "t3",
       "text": "fastRandom() < 0.35",
       "cls": "not-pot-limit",
       "note": "gated !vi.isPotLimit: never reached in PLO"
@@ -252,50 +252,50 @@
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "monsterFrac",
+      "anchor": "v3aPriced",
       "text": "if (isRiver && calledBarrels40 >= 2 && fastRandom() < 0.8) {",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V3 V40 no third barrel: PLO4 1.0+1.6 / 0.9+1.4, PLO5 0.7+1.5 / 0.5+1.5. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "poundBet",
+      "anchor": "v4Priced",
       "text": "if (dangered && fastRandom() < (stationValue ? 0.3 : 0.55)) {",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V4 dangered value check: PLO4 1.7 / 0.8, PLO5 1.2 / 0.8, NLH 2.5 / 1.4. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "poundBet",
+      "anchor": "v4Priced",
       "text": "fastRandom() < 0.6",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V15 dominated flush multiway check: PLO5 2.3 / 1.2 (multiway, not priced: follow-up). Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "cap40Frac",
+      "anchor": "v3bPriced",
       "text": "if (isRiver && calledBarrels40 >= 2 && fastRandom() < 0.85) {",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V3 V40 no third barrel: PLO4 1.0+1.6 / 0.9+1.4, PLO5 0.7+1.5 / 0.5+1.5. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
       "anchor": "protection",
-      "text": "fastRandom() < 0.4",
+      "text": "(valueRollPriced('v6') !== null || fastRandom() < 0.4)",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V6 V12 river block bet: PLO4 4.7 / 1.9, NLH 1.7 / 0.6. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "thinDecision",
+      "anchor": "v7Priced",
       "text": "if (vulnerable || fastRandom() < thinFreq) {",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit). Memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V7 thin value unpriced; PLO5 FLOP the rolled bet loses to the check vs people -33.35 +/- 14.67 bb (-0.67 +/- 0.23 pot, n 242/94, IPW); river bet +69.96 +/- 36.04 (n 19/30); turn no difference. Yields under omahaThinValueBetIsPricedOnContinuingRange (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped; lead-12/13 VALUE2): the roll and its size roll give way to the price (HorseOmahaThinValueContinuingRange.ts), no draw is taken there when the option is on; multiway and the river still roll. Evidence NOT MET for PLO5 and PLO4 (bars B2, B5 turn)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit). Memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V7 thin value unpriced; PLO5 FLOP the rolled bet loses to the check vs people -33.35 +/- 14.67 bb (-0.67 +/- 0.23 pot, n 242/94, IPW); river bet +69.96 +/- 36.04 (n 19/30); turn no difference. Yields under omahaThinValueBetIsPricedOnContinuingRange (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped; lead-12/13 VALUE2): the roll and its size roll give way to the price (HorseOmahaThinValueContinuingRange.ts), no draw is taken there when the option is on; multiway and the river still roll. Evidence NOT MET for PLO5 and PLO4 (bars B2, B5 turn) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V7 thin value after VALUE2: PLO4 11.9 / 7.6, PLO5 25.8 / 16.4 (heads-up river and multiway), NLH 20.5 / 13.1. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
@@ -409,7 +409,7 @@
       "anchor": "originalValueRaise",
       "text": "fastRandom() < Math.max(",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V8 value raise facing a wager: PLO5 33.1 / 28.7, PLO4 6.0 / 4.8, NLH 3.2 / 2.3; PLO5 turn raise - call +102.6 +/- 42.2 (25/9). Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
     {
       "file": "HorseLogic.ts",
@@ -417,7 +417,7 @@
       "anchor": "v86NearNutValueRaise",
       "text": "v86Hash01(v86SeedKey, 8638) < 0.88;",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V8n V86 near-nut raise hash: 0 reach with people (PLO4 Horse-only 3/day). Heads-up: decided by the V8 price when omahaValueRollIsPriced is on (the hash is not drawn)."
     },
     {
       "file": "HorseLogic.ts",
@@ -425,7 +425,7 @@
       "anchor": "raised",
       "text": "v86Hash01(v86SeedKey, 8639) < 0.85",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit)"
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V8s V86 small-pot near-nut raise hash: never reached (retire list). Unreached: retire list."
     },
     {
       "file": "HorseLogic.ts",

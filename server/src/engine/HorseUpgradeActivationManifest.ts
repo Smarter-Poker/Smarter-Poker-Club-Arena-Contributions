@@ -433,8 +433,7 @@ export function computeHorseUpgradeActivationManifest(): HorseUpgradeActivationM
           {
             status: attachment.admission.status,
             mode: activeCandidate ? 'candidate' : 'off',
-            reason:
-              attachment.admission.status === 'refused' ? attachment.admission.reason : null,
+            reason: attachment.admission.status === 'refused' ? attachment.admission.reason : null,
           },
         ];
       })
