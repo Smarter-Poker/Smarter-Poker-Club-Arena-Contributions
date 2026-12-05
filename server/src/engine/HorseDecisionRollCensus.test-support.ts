@@ -1,0 +1,166 @@
+/**
+ * Scanner for the all-games Horse roll census (read by everyHorseDecisionRollIsDeclared.law.test.ts and by the
+ * generator that wrote HorseDecisionRollSites.census.json). Test-support only: never part of the runtime build.
+ *
+ * A DRAW is any call that produces a random or pseudo-random number in the Horse decision code:
+ *   fastRandom(), Math.random(), crypto randomInt / randomBytes / getRandomValues, an injected generator called as
+ *   rand() / rng() / random() / nextRandom() (also as x.rand() / this.random()), and every hash-to-unit draw
+ *   (any function whose name ends in Hash01 / hash01, unitHash). A HANDOFF is the generator itself passed on as a
+ *   value (fastRandom or Math.random used without being called), which lets another function draw from it.
+ * The key of a draw is: file | enclosing named functions (outer > inner) | the squashed source line. Moving code
+ * keeps the key; changing the drawing line or moving it into another function changes it.
+ */
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import ts from 'typescript';
+
+export type DrawKind = 'draw' | 'handoff';
+export interface FoundDraw {
+  file: string;
+  fn: string;
+  text: string;
+  kind: DrawKind;
+  line: number;
+}
+export const drawKey = (d: { file: string; fn: string; text: string; kind: DrawKind }): string =>
+  `${d.file} | ${d.fn} | ${d.kind} | ${d.text}`;
+
+const DRAW_NAMES = new Set([
+  'fastRandom',
+  'rand',
+  'rng',
+  'random',
+  'nextRandom',
+  'secureRandom',
+  'secureRandomInt',
+  'randomInt',
+  'randomBytes',
+  'getRandomValues',
+  'unitHash',
+]);
+/** Any other generator by name: ...Random() / ...Hash01() (not the seed / save / restore helpers of a stream). */
+const isDrawName = (nm: string): boolean =>
+  DRAW_NAMES.has(nm) ||
+  /(?:Hash01|hash01)$/.test(nm) ||
+  (/[a-z0-9]Random$/.test(nm) && !/^(?:seed|save|restore)/.test(nm));
+const HANDOFF_NAMES = new Set(['fastRandom']);
+
+const squash = (s: string) => s.split(/\s+/).filter(Boolean).join(' ');
+
+function nameOf(n: ts.Node): string | undefined {
+  if ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isGetAccessor(n)) && n.name)
+    return n.name.getText();
+  if (ts.isConstructorDeclaration(n)) return 'constructor';
+  if (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) {
+    if (ts.isFunctionExpression(n) && n.name) return n.name.text;
+    const p = n.parent;
+    if (p && ts.isVariableDeclaration(p) && ts.isIdentifier(p.name)) return p.name.text;
+    if (p && ts.isPropertyAssignment(p)) return p.name.getText();
+    if (p && ts.isPropertyDeclaration(p)) return p.name.getText();
+    return undefined;
+  }
+  return undefined;
+}
+
+function enclosing(n: ts.Node): string {
+  const names: string[] = [];
+  for (let p: ts.Node | undefined = n.parent; p; p = p.parent) {
+    const nm = nameOf(p);
+    if (nm) names.unshift(nm);
+  }
+  return names.length ? names.join(' > ') : '(top)';
+}
+
+function isDrawCall(c: ts.CallExpression): boolean {
+  const e = c.expression;
+  if (ts.isIdentifier(e)) return isDrawName(e.text);
+  if (ts.isPropertyAccessExpression(e)) {
+    const nm = e.name.text;
+    if (nm === 'random' && ts.isIdentifier(e.expression) && e.expression.text === 'Math')
+      return true;
+    return isDrawName(nm);
+  }
+  return false;
+}
+
+function isHandoff(id: ts.Identifier): boolean {
+  if (!HANDOFF_NAMES.has(id.text)) return false;
+  const p = id.parent;
+  if (!p) return false;
+  if (ts.isCallExpression(p) && p.expression === id) return false;
+  if (ts.isFunctionDeclaration(p) || ts.isImportSpecifier(p) || ts.isExportSpecifier(p))
+    return false;
+  if (ts.isVariableDeclaration(p) && p.name === id) return false;
+  if (ts.isPropertyAccessExpression(p) && p.name === id) return false;
+  if (ts.isTypeQueryNode(p) || ts.isTypeReferenceNode(p)) return false;
+  return true;
+}
+
+/** Every draw and generator handoff in one source text. */
+export function drawsIn(file: string, source: string): FoundDraw[] {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const lines = source.split('\n');
+  const out: FoundDraw[] = [];
+  const lineText = (pos: number) => {
+    const ln = sf.getLineAndCharacterOfPosition(pos).line;
+    const raw = lines[ln] ?? '';
+    return { ln, text: squash(raw.replace(/\s\/\/.*$/, '')) };
+  };
+  const visit = (n: ts.Node) => {
+    if (
+      (ts.isCallExpression(n) && isDrawCall(n)) ||
+      (ts.isNewExpression(n) &&
+        ts.isIdentifier(n.expression) &&
+        n.expression.text === 'SeededRandom')
+    ) {
+      const { ln, text } = lineText(n.getStart(sf));
+      out.push({ file, fn: enclosing(n), text, kind: 'draw', line: ln + 1 });
+    } else if (ts.isIdentifier(n) && isHandoff(n)) {
+      const { ln, text } = lineText(n.getStart(sf));
+      out.push({ file, fn: enclosing(n), text, kind: 'handoff', line: ln + 1 });
+    } else if (
+      ts.isPropertyAccessExpression(n) &&
+      n.name.text === 'random' &&
+      ts.isIdentifier(n.expression) &&
+      n.expression.text === 'Math' &&
+      !(n.parent && ts.isCallExpression(n.parent) && n.parent.expression === n)
+    ) {
+      const { ln, text } = lineText(n.getStart(sf));
+      out.push({ file, fn: enclosing(n), text, kind: 'handoff', line: ln + 1 });
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+/** The census scope: every runtime .ts under these roots of server/src (tests and test support excluded). */
+export const CENSUS_ROOTS = ['engine', 'lightning', 'tournament'] as const;
+/** Plus the Horse services (fleet, sessions, top-ups, corrective review): files and folders under services/ by name. */
+export const CENSUS_SERVICE_ENTRIES = /^(?:Horse|horse|Stable)/;
+
+const EXCLUDED = /\.test\.ts$|\.spec\.ts$|\.d\.ts$|\.test-support\.ts$|test-support|TestKit\.ts$/;
+
+export function censusFiles(srcDir: string): string[] {
+  const out: string[] = [];
+  const walk = (d: string) => {
+    for (const n of readdirSync(d).sort()) {
+      const p = join(d, n);
+      if (statSync(p).isDirectory()) {
+        if (!/^(?:__tests__|testing|fixtures)$/.test(n)) walk(p);
+      } else if (n.endsWith('.ts') && !EXCLUDED.test(n)) out.push(p);
+    }
+  };
+  for (const r of CENSUS_ROOTS) walk(join(srcDir, r));
+  for (const n of readdirSync(join(srcDir, 'services')).sort()) {
+    if (!CENSUS_SERVICE_ENTRIES.test(n)) continue;
+    const p = join(srcDir, 'services', n);
+    if (statSync(p).isDirectory()) walk(p);
+    else if (n.endsWith('.ts') && !EXCLUDED.test(n)) out.push(p);
+  }
+  return out.map((p) => relative(srcDir, p));
+}
+
+export function scanCensusScope(srcDir: string): FoundDraw[] {
+  return censusFiles(srcDir).flatMap((f) => drawsIn(f, readFileSync(join(srcDir, f), 'utf8')));
+}

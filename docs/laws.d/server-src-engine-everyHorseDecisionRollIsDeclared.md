@@ -1,0 +1,3 @@
+# server/src/engine/everyHorseDecisionRollIsDeclared.law.test.ts
+
+Every random or pseudo-random draw in the Horse decision code of every game (PLO4/5/6, NLH, tournaments, sit and go, spins, heads-up, bomb pots, Lightning; every street incl. preflop) - fastRandom(), Math.random(), crypto draws, injected rand()/rng(), \*Hash01 persona dials and handoffs of a random source - is declared in HorseDecisionRollSites.census.json with its class; class A (a coin flip that picks an action or a size) is frozen and shrink-only at or below the 2026-12-03 baseline of 156, so no new coin flip enters a Horse decision unseen (owner rule: no coin flips).
