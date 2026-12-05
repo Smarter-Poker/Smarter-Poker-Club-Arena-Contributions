@@ -13,6 +13,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import measurements from '../../scripts/data/bust-art-measurements.json';
 import { AVATAR_ART_REVISION } from '../../src/lib/avatarArtRevision';
 import { BUST_ART_GAIN, bustArtGain } from '../../src/components/table/bustArtGain';
@@ -45,6 +47,51 @@ describe('bustArtGain', () => {
         Math.abs(measured.subjectShare * BUST_ART_GAIN[slug] - measurements.referenceShare)
       ).toBeLessThan(0.001);
     }
+  });
+
+  /* THE GAIN IS MEASURED ON THE ART THE TABLE DRAWS (2026-12-05).
+   *
+   * Every library bust is served as `<name>@2x.webp`
+   * (src/lib/avatarArtRevision.ts), and the table sizes its ring to the bottom
+   * chair's PAINTED character, read from that file at alpha above 12
+   * (opponentAvatarLayout.ts `alpha`). The generator used to measure the 1x
+   * file at any alpha. A subject edge lands on a different row of each: the
+   * physicist is 141 of 170 rows at 1x and 281 of 340 at 2x, so the gain 1.071
+   * left the drawn physicist 0.68% shorter than every 1.0 character. With a
+   * physicist in the bottom chair of a watched nine-seat phone table, six
+   * opponents painted 139.0px against the approved 140 and the live proof
+   * failed (Post-Deploy E2E 47544815754, 47535342821 and five more since
+   * 2026-12-03); with an android there the same ring painted 140.0 and it
+   * passed (47534251165). The size of a ring must not depend on who sits in
+   * the bottom chair. */
+  it('measures the file the table serves, at the alpha the table reads', () => {
+    const read = (path: string) => readFileSync(resolve(__dirname, '../..', path), 'utf8');
+    expect(measurements.measuredAsset).toBe('@2x');
+    expect(read('src/lib/avatarArtRevision.ts')).toContain('@2x.webp?art=');
+    const generator = read('scripts/measure-bust-art.py');
+    expect(generator).toContain('subject_share(served_asset(path))');
+    expect(generator).toMatch(/retina = path\.with_name\(path\.stem \+ "@2x\.webp"\)/);
+    // one threshold in both places
+    expect(generator).toContain(`PAINTED_ALPHA_ABOVE = ${measurements.paintedAlphaAbove}`);
+    expect(read('src/components/table/opponentAvatarLayout.ts')).toContain(
+      `* 4 + 3] <= ${measurements.paintedAlphaAbove}) continue;`
+    );
+  });
+
+  it('draws every character level with the library to within a twentieth of a percent', () => {
+    // At 140px this is 0.07px. The 1x table was 0.68% off on the physicist: 0.95px.
+    const off = Object.entries(measurements.assets)
+      .map(
+        ([slug, measured]) =>
+          [
+            slug,
+            Math.abs(
+              (measured.subjectShare * BUST_ART_GAIN[slug]) / measurements.referenceShare - 1
+            ),
+          ] as const
+      )
+      .filter(([, error]) => error > 0.0005);
+    expect(off).toEqual([]);
   });
 
   it('resolves a table avatar url to its slug, retina variant included', () => {

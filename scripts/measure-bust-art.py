@@ -82,8 +82,32 @@ GAIN_MIN = 0.75
 GAIN_MAX = 1.40
 
 
+# The table's own allocator reads a pixel as painted above this alpha
+# (src/components/table/opponentAvatarLayout.ts `alpha`: `<= 12` is empty).
+# The two measurements must agree, or a character this table calls level with
+# the library is a row short on the table.
+PAINTED_ALPHA_ABOVE = 12
+
+
+def served_asset(path: Path) -> Path:
+    """The file a table actually draws for this character.
+
+    src/lib/avatarArtRevision.ts serves `<name>@2x.webp` for every library
+    bust. Until 2026-12-05 this script measured the 1x file beside it. The
+    two are the same drawing at different pixel counts, and a subject edge
+    lands on a different row of each: the physicist is 141 of 170 rows at 1x
+    (82.94%) and 281 of 340 at 2x (82.65%). Against the library's 151 of 170
+    and 303 of 340, the 1x gain 1.071 left the drawn physicist 0.68% short of
+    every 1.0 character. A table sizes its ring to the bottom chair's painted
+    character, so with a physicist there a nine-seat phone ring painted 139.0px
+    against an approved 140 (Post-Deploy E2E 47544815754).
+    """
+    retina = path.with_name(path.stem + "@2x.webp")
+    return retina if retina.is_file() else path
+
+
 def subject_share(path: Path) -> float | None:
-    """Fraction of canvas HEIGHT occupied by non-transparent pixels.
+    """Fraction of canvas HEIGHT occupied by painted pixels.
 
     Height, not width: the avatar slot is square and the canvas is portrait
     (125x170), so `object-fit: contain` always fits to height. Height is the
@@ -91,7 +115,8 @@ def subject_share(path: Path) -> float | None:
     """
     with Image.open(path) as im:
         rgba = im.convert("RGBA")
-        bbox = rgba.getchannel("A").getbbox()
+        painted = rgba.getchannel("A").point(lambda a: 255 if a > PAINTED_ALPHA_ABOVE else 0)
+        bbox = painted.getbbox()
         if not bbox:
             return None
         return (bbox[3] - bbox[1]) / rgba.size[1]
@@ -106,14 +131,15 @@ def main() -> int:
     measurements = {}
     for path in sorted(asset_dir.glob("*.webp")):
         name = path.stem
-        # @2x is the same character at twice the pixels - same share, and the
-        # runtime keys on the slug with @2x stripped. SAMPLE_ files are art
+        # One entry per character: the runtime keys on the slug with @2x
+        # stripped. The share is read from the served @2x file (served_asset).
+        # SAMPLE_ files are art
         # review leftovers on a non-standard canvas and are never served.
         if name.endswith("@2x") or name.startswith("SAMPLE"):
             continue
         if not (name.startswith("free_") or name.startswith("vip_")):
             continue
-        share = subject_share(path)
+        share = subject_share(served_asset(path))
         if share is None:
             print(f"  skip (fully transparent): {path.name}", file=sys.stderr)
             continue
@@ -133,7 +159,9 @@ def main() -> int:
         gain = min(max(raw, GAIN_MIN), GAIN_MAX)
         if abs(gain - raw) > 1e-9:
             clamped.append(f"{slug} ({raw:.3f} -> {gain:.3f})")
-        gains[slug] = round(gain, 3)
+        # Four places: at three, rounding alone moved a character up to 0.05%
+        # off the library, half of what this file exists to remove.
+        gains[slug] = round(gain, 4)
 
     lo = min(shares.values()) * 100
     hi = max(shares.values()) * 100
@@ -187,7 +215,7 @@ def main() -> int:
 
     OUT_PATH.write_text("\n".join(lines), encoding="utf-8")
     revision = (Path(__file__).resolve().parent.parent / "src/lib/avatarArtRevision.ts").read_text().split("AVATAR_ART_REVISION = ")[1].split(";")[0].strip("\"\' ")
-    (Path(__file__).resolve().parent / "data/bust-art-measurements.json").write_text(json.dumps({"artRevision": revision, "referenceShare": reference, "assets": measurements}, indent=2) + "\n")
+    (Path(__file__).resolve().parent / "data/bust-art-measurements.json").write_text(json.dumps({"artRevision": revision, "measuredAsset": "@2x", "paintedAlphaAbove": PAINTED_ALPHA_ABOVE, "referenceShare": reference, "assets": measurements}, indent=2) + "\n")
 
     ordered = sorted(gains.items(), key=lambda kv: kv[1])
     print(f"Measured {len(shares)} assets from {asset_dir}")
