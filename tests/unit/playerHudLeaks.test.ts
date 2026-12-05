@@ -18,6 +18,7 @@ import {
 import {
   LEAK_TRAINING,
   TRAINING_DESTINATIONS,
+  WORLD_HUB_GAME_SOURCE,
   TRAINING_HUB,
   trainingPathForLeak,
 } from '../../src/services/playerHud/leaks/leakTraining';
@@ -339,17 +340,37 @@ describe('the rule table', () => {
 
 describe('leak to training', () => {
   /** Shipped source outside this lane: the route must already be linked from there. */
-  it('every destination is a World Hub path already linked from shipped code', () => {
+  it('every destination is a World Hub path already linked from shipped code, or a named World Hub game', () => {
     for (const destination of TRAINING_DESTINATIONS) {
       expect(destination.path.startsWith('/hub/')).toBe(true);
       expect(destination.path.startsWith('/hub/club-arena')).toBe(false);
-      expect(destination.witness).not.toMatch(/playerHud|stats\/leaks/);
-      const file = join(ROOT, destination.witness);
+      // Exactly one proof: a witness here, or a World Hub game id.
+      expect(Boolean(destination.witness) !== Boolean(destination.worldHubGameId)).toBe(true);
+      if (destination.worldHubGameId) {
+        expect(destination.worldHubGameId).toMatch(/^[a-z0-9-]+$/);
+        expect(destination.path).toBe(`/hub/training/play/${destination.worldHubGameId}`);
+        continue;
+      }
+      const witness = destination.witness as string;
+      expect(witness).not.toMatch(/playerHud|stats\/leaks/);
+      const file = join(ROOT, witness);
       expect(existsSync(file)).toBe(true);
       expect(readFileSync(file, 'utf8')).toMatch(
         new RegExp(`['"\`]${destination.path.replace(/[/-]/g, '\\$&')}['"\`]`)
       );
     }
+  });
+
+  it('every World Hub game is documented in LEAKS.md with its id', () => {
+    const doc = readFileSync(join(ROOT, 'docs/player-hud/LEAKS.md'), 'utf8');
+    expect(doc).toContain(WORLD_HUB_GAME_SOURCE);
+    for (const destination of TRAINING_DESTINATIONS) {
+      if (destination.worldHubGameId) expect(doc).toContain(`\`${destination.path}\``);
+    }
+  });
+
+  it('no leak falls back to the general hub any more', () => {
+    for (const rule of LEAK_RULES) expect(LEAK_TRAINING[rule.id]).not.toBe(TRAINING_HUB);
   });
 
   it('every leak maps to a listed destination, and nothing outside the list is used', () => {
@@ -363,7 +384,9 @@ describe('leak to training', () => {
     expect(trainingPathForLeak('vpipHigh')).toBe(
       '/hub/training/preflop-charts?source=club-arena-leaks&leak=vpipHigh'
     );
-    expect(trainingPathForLeak('showdownLow').split('?')[0]).toBe(TRAINING_HUB.path);
+    expect(trainingPathForLeak('shortShoveLow')).toBe(
+      '/hub/training/play/mtt-001?source=club-arena-leaks&leak=shortShoveLow'
+    );
   });
 });
 
