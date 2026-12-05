@@ -15,19 +15,40 @@
  *    against the settlement). Every answer is therefore inside the indifference
  *    band (HORSE_INDIFFERENCE_EV_BAND_BB): no answer is ever chosen over a better
  *    one.
- * 2. Between EV-equal answers the mix is MEASURED, not assumed: p(multi) is the
+ * 2. Between EV-equal answers the price is MEASURED, not assumed: p(multi) is the
  *    rate at which people (never Horses) chose or accepted more than one run in
  *    the same public cell: role (chooser / responder), the variance a multi-run
  *    removes (the Horse's e(1-e), normalised by the fair-share value for the
  *    number of players all in), and the pot in big blinds. Kernel-smoothed and
  *    shrunk to the role's pooled rate where the cell is thin (HorseRunItTwicePeople.data.ts,
- *    compiled offline from 90 days of public action logs; the engine never queries
- *    a database). P(3 runs | multi, table allows 3) comes from the same data.
- * 3. The Horse's own style seed (runItTwicePreference, about the Horse itself,
- *    never about the opponent) tilts p on the logit scale by at most
- *    RUN_IT_TWICE_PERSONA_LOGIT_BOUND; it can never take p to 0 or 1 by itself.
- * 4. The draw is a deterministic hash of (horse, hand), so a replay answers the
- *    same way; no Math.random and no engine random stream.
+ *    compiled offline from public action logs; the engine never queries a
+ *    database). P(3 runs | multi, table allows 3) comes from the same data. No
+ *    one person carries more than one fifth of a cell's weight (version 2 of the
+ *    curve; compileRunItTwicePeopleCurve), so the rate is what people do, not
+ *    one person's habit.
+ * 3. NO DRAW (owner 2026-12-03: "there are never to be random coin flips in Horse
+ *    decisions; everything is always decided by math"). A measured rate is a
+ *    statement about a POPULATION: "34% of people accept here". The Horses are a
+ *    population too, so the rate is carried by who each Horse is, not by a roll:
+ *    every Horse has one fixed rank in [0, 1) (horseRunItTwiceRank: its existing
+ *    run-it-twice preference, a function of the Horse's id alone, uniform over
+ *    the Horses), and it runs more than once exactly when its rank is below the
+ *    cell's measured rate, and three times exactly when its rank is below
+ *    rate x P(3 | multi). So a cell people accept 34% of the time is accepted by
+ *    the 34% of Horses that like running it most, three runs come back at
+ *    people's rate, and a Horse that says three always also says more than one.
+ *    The same Horse in the same public cell gives the same answer on every
+ *    hand, forever. The hand number, the clock and the table are not read.
+ *    History: until 2026-12-05 this step rolled a hash of (horse, hand) against
+ *    p (a coin flip by another name). The first roll-free version cut at one
+ *    half with a 0.5 logit tilt: it turned a population rate into a single
+ *    answer, so every Horse in a cell answered alike (band choosers yes 77%
+ *    against people's 55%, band responders 1% to 6% against 26% to 34%, three
+ *    runs never) and failed its declared replay (RIT2). This version replaces it.
+ *    What is given up: one Horse no longer varies inside a cell. A Horse of low
+ *    rank says yes in every cell that is not lopsided, and one of high rank
+ *    never does; "sometimes, not all the time" (owner 2026-11-13) holds for the
+ *    Horses as a population and, for each Horse, through the lopsided cut.
  *
  * OWNER CUT (explicit, not a strategy constant). People's own data runs lopsided
  * spots more than once (90 days: chooser at 90%+ equity 28 of 57; answering at
@@ -56,6 +77,7 @@ export { runItTwiceVarianceShare, type RunItTwiceRole };
 
 export interface HorseRunItTwicePricedInput {
   horseId: string;
+  /** Read only by the option-off rule (horseRunItTwiceRuns); the priced answer never reads it. */
   handNumber: number;
   potBB: number;
   equity: number | null;
@@ -76,7 +98,7 @@ export type RunItTwicePricedReason =
 export interface HorseRunItTwicePricedAnswer {
   runs: 1 | 2 | 3;
   reason: RunItTwicePricedReason;
-  /** measured p(multi) after the persona tilt (null when not reached) */
+  /** people's measured p(multi) in the cell (null when not reached) */
   pMulti: number | null;
   /** measured p(3 | multi) (null when not reached) */
   pThree: number | null;
@@ -84,18 +106,23 @@ export interface HorseRunItTwicePricedAnswer {
 
 /** EV(k runs) - EV(1 run) in big blinds: zero, rake and BBJ are taken once. */
 export const RUN_IT_TWICE_EV_GAP_BB = 0;
-/** The most the Horse's own preference may move p(multi), in logits. Declared in
- *  criteria/horseRunItTwiceIsPriced.md before any replay. */
-export const RUN_IT_TWICE_PERSONA_LOGIT_BOUND = 0.5;
+/** Preference steps of HorsePersona.indifferenceStyleSeedsFor (hash % 1000 / 1000). */
+const RUN_IT_TWICE_RANK_STEPS = 1000;
 
-function bucket01(horseId: string, handNumber: number, salt: string): number {
-  const text = `${salt}|${horseId}|${handNumber}`;
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return (h >>> 0) / 4294967296;
+/**
+ * The Horse's fixed run-it-twice rank in [0, 1): its existing persona preference
+ * (runItTwicePreference, a function of the Horse's id and nothing else), turned so that a Horse
+ * that likes running it more has a LOWER rank, and centred in its step so the share of ranks below
+ * p is p. Uniform over the Horses (proved over a fixed sample of real Horse ids in the test).
+ * Never the hand number, the clock, the table or any input of the decision.
+ */
+export function horseRunItTwiceRank(horseId: string): number {
+  const pref = indifferenceStyleSeedsFor(horseId, 'cash').runItTwicePreference;
+  const step = Math.min(
+    RUN_IT_TWICE_RANK_STEPS - 1,
+    Math.max(0, Math.round((Number.isFinite(pref) ? pref : 0) * RUN_IT_TWICE_RANK_STEPS))
+  );
+  return (RUN_IT_TWICE_RANK_STEPS - 1 - step + 0.5) / RUN_IT_TWICE_RANK_STEPS;
 }
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
@@ -127,9 +154,6 @@ export function readRunItTwiceCurve(
   return clamp01(a * (1 - tv) + b * tv);
 }
 
-const logit = (p: number) => Math.log(p / (1 - p));
-const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
-
 export function horseRunItTwiceRunsPriced(
   input: HorseRunItTwicePricedInput,
   curve: RunItTwicePeopleCurve = RUN_IT_TWICE_PEOPLE_CURVE
@@ -143,18 +167,16 @@ export function horseRunItTwiceRunsPriced(
   if (e <= HORSE_RIT_LOPSIDED_LOW || e >= HORSE_RIT_LOPSIDED_HIGH)
     return { runs: 1, reason: 'owner_cut_lopsided', pMulti: null, pThree: null };
   const vs = runItTwiceVarianceShare(e, input.playersAllIn);
-  const measured = readRunItTwiceCurve(curve, input.role, vs, input.potBB, 'pMulti');
-  const pref = indifferenceStyleSeedsFor(input.horseId, 'cash').runItTwicePreference;
-  const tilt = RUN_IT_TWICE_PERSONA_LOGIT_BOUND * (2 * clamp01(pref) - 1);
-  const pm = Math.min(1 - 1e-6, Math.max(1e-6, measured));
-  const pMulti = sigmoid(logit(pm) + tilt);
-  if (bucket01(input.horseId, input.handNumber, 'rit-priced-multi') >= pMulti)
-    return { runs: 1, reason: 'measured_once', pMulti, pThree: null };
+  // The cell's measured rates (people), and the Horse's own fixed rank. No draw: see the header.
+  const pMulti = readRunItTwiceCurve(curve, input.role, vs, input.potBB, 'pMulti');
+  const rank = horseRunItTwiceRank(input.horseId);
+  if (!(rank < pMulti)) return { runs: 1, reason: 'measured_once', pMulti, pThree: null };
   const pThree =
     maxRuns === 3 && input.role === 'chooser'
       ? readRunItTwiceCurve(curve, 'chooser', vs, input.potBB, 'pThree')
       : 0;
-  if (maxRuns === 3 && bucket01(input.horseId, input.handNumber, 'rit-priced-three') < pThree)
+  // Nested: rank < pMulti x pThree implies rank < pMulti, so "three" is always also "multi".
+  if (maxRuns === 3 && rank < pMulti * pThree)
     return { runs: 3, reason: 'measured_three', pMulti, pThree };
   return { runs: 2, reason: 'measured_multi', pMulti, pThree };
 }

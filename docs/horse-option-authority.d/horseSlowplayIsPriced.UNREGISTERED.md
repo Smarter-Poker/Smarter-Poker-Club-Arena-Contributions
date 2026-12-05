@@ -106,3 +106,13 @@ The 2026-11-28 people-only replay ended at 12 changed decisions against the bar 
 - By the declared rule the reach leg and the real-card leg are met and the second look is not taken. The "fixed at least as many as newly wrong" leg cannot be evaluated on these hands (they carry no audit verdicts), so the whole bar is not declared met by this lane.
 - What this does not show: nothing live. The option is unregistered, has no switch row and has never decided a real hand. Limitations S2, S3, S4 and S6 above stand, and in practice the option is close to "bet the monster when someone can still act behind" against people.
 - Next step belongs to the switch lane: registration, a shadow stage and a rollback rule. The option stays OFF in source until then.
+
+## The Coin Flip It Removes (Owner Ruling 2026-12-03)
+
+Owner, 2026-12-03: "there are never to be random coin flips in Horse decisions; everything is always decided by math." Read against the all-games roll census (`server/src/engine/HorseDecisionRollSites.census.json`, #12660) on 2026-12-05:
+
+- The draw this option removes: census id `V2-slowplay`, class A-action, in `HorseLogic.decidePostflop`, source line `fastRandom() < params.slowplayFreq &&`. With a monster on a dry flop or turn against one or two opponents, the Horse checks when a random number falls under its persona's slowplay frequency. It is live today in every game, Hold'em cash and tournaments included; no option that is ON replaces it.
+- With this option ON, inside its scope (not Omaha, not fixed limit): the arm that holds that draw is not reached, no random number is consumed for the check-or-bet choice, and the choice is the comparison of EV(check) and EV(bet) in `priceMonsterSlowplay`. `HorseSlowplayPriced.ts` holds no draw of any kind; `HorseRunItTwicePriced.test.ts` ("the five priced modules of this lane draw nothing") pins that with the census's own scanner.
+- What still draws in the same spot with this option ON, and is not this option's: when the priced answer is a bet, the size of that bet still carries the monster size jitter (census id `MONSTER-size2`, `fastRandom() * 0.1` or `* 0.2` of pot) and the snap jitter of every snapped size (`V9-snap`, plus or minus 4% of pot). Both are class A-size and belong to the sizing lane. This option prices the check against the bet at the mean of that jitter (`+ 0.05` and `+ 0.4` in `horseSlowplayPricedDecision`), so the action is decided by math and the size is not yet.
+- Outside its scope (Omaha, fixed limit) the old draw still runs with this option ON; its replacement there belongs to the PLO owners.
+- This section records what the code does. It changes no evidence and no state: the option is OFF, unregistered and has no switch row.
