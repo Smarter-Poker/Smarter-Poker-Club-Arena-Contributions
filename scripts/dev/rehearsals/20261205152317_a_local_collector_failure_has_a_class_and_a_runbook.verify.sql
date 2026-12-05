@@ -20,8 +20,11 @@
 -- ONE self-undoing block: the checks run in an inner block that always ends
 -- in an exception, so every fixture and every write is undone, and the outer
 -- handler prints that exception as a NOTICE. psql therefore exits 0 and the
--- verdict is readable in the run summary (the manual door's step stops before
--- printing when psql exits non-zero). Read the last NOTICE:
+-- verdict is readable in the run summary. (When this was written the manual
+-- door's step stopped before printing when psql exited non-zero; since
+-- scripts/ci/run-rehearsal-verify.sh the output is always printed, and a
+-- VERIFY FAILED, COULD NOT RUN or ERROR notice fails the step.) Read the last
+-- NOTICE:
 --   NOTICE:  VERIFY PASSED ...          every check held
 --   NOTICE:  VERIFY FAILED: <check>     a check did not hold
 --   NOTICE:  VERIFY COULD NOT RUN: ...  the fixtures could not be built here

@@ -17,7 +17,9 @@
 #
 # EXIT CODES
 #   0  dispatched (without --wait), or INSTALLED (with --wait)
-#   1  REFUSED: the rehearsal or production's DDL guards rejected the draft
+#   1  REFUSED: the rehearsal or production's DDL guards rejected the draft,
+#      or the verify query's verdict was not a pass (its output is printed
+#      first, in the step log and the run summary)
 #   2  refused to dispatch: not on a pushed branch, origin differs from HEAD,
 #      verify.sql not committed, or bad arguments
 #   3  COULD NOT TELL: GitHub unreachable, the run not found, a capture failed,
@@ -27,7 +29,7 @@ set -euo pipefail
 WF=window-migrations-install-before-merge.yml
 WAIT_LIMIT_SECONDS=${REHEARSE_WAIT_LIMIT_SECONDS:-5400}
 
-usage() { sed -n '4,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,26p' "$0" | sed 's/^# \{0,1\}//'; }
 refuse() { echo "rehearse-migration: refused: $*" >&2; exit 2; }
 unknown() { echo "rehearse-migration: UNKNOWN: $*" >&2; exit 3; }
 

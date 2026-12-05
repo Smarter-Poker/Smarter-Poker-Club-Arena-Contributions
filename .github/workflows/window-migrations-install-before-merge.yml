@@ -337,34 +337,23 @@ jobs:
         run: bash scripts/ci/plpgsql-check-changed.sh
       # The manual door only: the draft's own verify query, fetched as data at
       # the branch's commit and run in the throwaway copy it just installed.
+      # scripts/ci/run-rehearsal-verify.sh (main's copy) prints everything
+      # psql wrote and writes the summary BEFORE it decides, then fails this
+      # step when the query's verdict is not a pass. It was inline here, where
+      # the step's own `bash -e` ended it at a non-zero psql before one line of
+      # output was printed (2026-12-05).
       - name: Run the draft's verify query against the schema-only copy
         if: github.event_name == 'workflow_dispatch' && needs.scope.outputs.verify != ''
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ needs.scope.outputs.head_sha }}
-          VERIFY: ${{ needs.scope.outputs.verify }}
+          VERIFY_NAME: ${{ needs.scope.outputs.verify }}
+          VERIFY_SQL: ${{ runner.temp }}/verify.sql
+          REHEARSAL_PSQL: docker exec -i window-rehearsal-db psql -U postgres -d postgres
         run: |
-          set -uo pipefail
-          gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$VERIFY?ref=$HEAD_SHA" > "$RUNNER_TEMP/verify.sql" || { echo "::error::$VERIFY could not be read at $HEAD_SHA."; exit 1; }
-          start=$(date +%s%N)
-          { printf '%s\n' '\timing on'; cat "$RUNNER_TEMP/verify.sql"; } \
-            | docker exec -i window-rehearsal-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 > "$RUNNER_TEMP/verify.out" 2>&1
-          rc=$?
-          ms=$(( ($(date +%s%N) - start) / 1000000 ))
-          cat "$RUNNER_TEMP/verify.out"
-          {
-            echo "## Verify query \`$VERIFY\`"
-            echo
-            echo "Run against a schema-only copy of production restored into a throwaway container, after the queue and this branch's migrations installed. The copy holds production's schema and **no rows**, so counts read zero and timings measure an empty database, not production."
-            echo
-            echo "psql exited $rc after ${ms} ms."
-            echo
-            echo '```'
-            head -c 60000 "$RUNNER_TEMP/verify.out"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$rc" -ne 0 ]; then echo "::warning::The verify query exited $rc; see its output above. The install verdict is unchanged."; fi
+          gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$VERIFY_NAME?ref=$HEAD_SHA" > "$VERIFY_SQL" || { echo "::error::$VERIFY_NAME could not be read at $HEAD_SHA."; exit 1; }
+          bash scripts/ci/run-rehearsal-verify.sh
       - uses: actions/upload-artifact@v6
         if: always() && needs.scope.outputs.rehearse == 'true'
         with:

@@ -1,0 +1,3 @@
+# tests/a-rehearsal-verify-query-always-shows-its-output.law.test.ts
+
+The manual rehearsal door runs a verify query through `scripts/ci/run-rehearsal-verify.sh`, never inline psql: the script prints everything psql wrote and writes the run summary before it decides, whatever psql's exit code and whatever shell flags the step passes (`bash -e` ended the old inline step before any output); the verdict is read from the query's own words (`VERIFY PASSED` raised as the final error or printed is a pass; `VERIFY FAILED`, `VERIFY COULD NOT RUN`, `VERIFY ERROR` or any other stopping error is not); a verdict that is not a pass still fails the step; and every committed `scripts/dev/rehearsals/*.verify.sql` speaks those words.

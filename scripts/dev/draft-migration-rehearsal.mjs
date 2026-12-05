@@ -30,6 +30,9 @@ export const JOBS = {
   guards: "Production's DDL guards pass before merge",
 };
 
+// The step of the rehearse job that runs the draft's verify query.
+export const VERIFY_STEP = "Run the draft's verify query against the schema-only copy";
+
 // A branch of this repository other than main: git's own refname rules,
 // narrowed to the characters agent branches use.
 export function refProblem(ref) {
@@ -97,8 +100,22 @@ export function verdict(run) {
       reason: "the draft installed against production's schema and passed its DDL guards",
     };
   const failed = ['rehearse', 'guards'].filter((k) => got[k] === 'failure');
-  if (failed.length)
-    return { code: REFUSED, reason: `refused by: ${failed.map((k) => JOBS[k]).join('; ')}` };
+  if (failed.length) {
+    // The verify query runs after the install. When it is the step that
+    // failed, the migrations installed and the query's verdict is the refusal
+    // (scripts/ci/run-rehearsal-verify.sh printed its output first).
+    const steps = find(JOBS.rehearse).steps;
+    const verifyFailed =
+      got.rehearse === 'failure' &&
+      Array.isArray(steps) &&
+      steps.some((s) => s && s.name === VERIFY_STEP && s.conclusion === 'failure');
+    const names = failed.map((k) =>
+      k === 'rehearse' && verifyFailed
+        ? 'the verify query (the migrations installed; its verdict was not a pass, and its output is in the step log and the run summary)'
+        : JOBS[k]
+    );
+    return { code: REFUSED, reason: `refused by: ${names.join('; ')}` };
+  }
   return { code: UNKNOWN, reason: `rehearse ended ${got.rehearse}, guards ended ${got.guards}` };
 }
 

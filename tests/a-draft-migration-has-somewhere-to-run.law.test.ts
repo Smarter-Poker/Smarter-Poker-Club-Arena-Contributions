@@ -86,10 +86,17 @@ describe('LAW: a draft migration has somewhere to run', () => {
     const verify = wf.jobs.rehearse.steps!.find((s) =>
       /verify query/.test(String((s as any).name))
     )!;
-    expect(String(verify.run)).toContain('docker exec -i window-rehearsal-db psql');
-    expect(String(verify.run)).toContain('GITHUB_STEP_SUMMARY');
-    expect(String(verify.run)).toContain('schema-only copy of production');
-    expect(String(verify.run)).toContain('**no rows**');
+    // The step hands the fetched file to main's runner script, which sends it
+    // to the throwaway copy only (tests/a-rehearsal-verify-query-always-shows-
+    // its-output.law.test.ts owns how it reports).
+    expect(String(verify.env!.REHEARSAL_PSQL)).toBe(
+      'docker exec -i window-rehearsal-db psql -U postgres -d postgres'
+    );
+    expect(String(verify.run)).toContain('bash scripts/ci/run-rehearsal-verify.sh');
+    const runner = read('scripts/ci/run-rehearsal-verify.sh');
+    expect(runner).toContain('GITHUB_STEP_SUMMARY');
+    expect(runner).toContain('schema-only copy of production');
+    expect(runner).toContain('**no rows**');
   });
 
   it('the caller dispatches from main with its own login and keeps its three verdicts', () => {

@@ -4,6 +4,7 @@ import {
   JOBS,
   REFUSED,
   UNKNOWN,
+  VERIFY_STEP,
   refProblem,
   verdict,
   verifyPathProblem,
@@ -63,6 +64,23 @@ describe('draft migration rehearsal verdict', () => {
     expect(verdict(run({ rehearse: 'failure' })).code).toBe(REFUSED);
     expect(verdict(run({ guards: 'failure' })).code).toBe(REFUSED);
     expect(verdict(run({ rehearse: 'failure', guards: 'failure' })).reason).toContain(JOBS.guards);
+  });
+  it('names the verify query when it is the step that failed', () => {
+    const withSteps = (conclusion: string) => {
+      const r = run({ rehearse: 'failure' });
+      const job = r.jobs.find((j) => j.name === JOBS.rehearse) as Record<string, unknown>;
+      job.steps = [
+        { name: "Install the queue in the installer's order", conclusion: 'success' },
+        { name: VERIFY_STEP, conclusion },
+      ];
+      return r;
+    };
+    const v = verdict(withSteps('failure'));
+    expect(v.code).toBe(REFUSED);
+    expect(v.reason).toContain('the verify query');
+    expect(v.reason).toContain('the migrations installed');
+    expect(verdict(withSteps('skipped')).reason).toBe(`refused by: ${JOBS.rehearse}`);
+    expect(verdict(run({ rehearse: 'failure' })).reason).toBe(`refused by: ${JOBS.rehearse}`);
   });
   it('could not tell when a capture failed, even though the rehearsal is red', () => {
     expect(verdict(run({ capture: 'failure', rehearse: 'failure' })).code).toBe(UNKNOWN);
