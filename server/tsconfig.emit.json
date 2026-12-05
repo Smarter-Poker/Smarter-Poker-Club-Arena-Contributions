@@ -6,6 +6,7 @@
     "src/engine/HorseHoldemFacingBetPeoplePriorTables.json",
     "src/engine/HorseHoldemPeopleRiverFoldTables.json",
     "src/engine/HorseHoldemPeopleTurnFoldTables.json",
+    "src/engine/HorseHoldemTournamentPeopleFoldTables.json",
     "src/engine/HorseOmahaFacingBetRangeTables.json",
     "src/engine/HorseOmahaMultiwayRiverFoldTables.json",
     "src/engine/HorseOmahaOpeningBluffRangeTables.json",

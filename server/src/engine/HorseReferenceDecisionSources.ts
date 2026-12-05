@@ -289,6 +289,10 @@ export const HORSE_REFERENCE_DECISION_SOURCE_REASONS: Readonly<Record<string, st
       "the default-off people-measured Hold'em turn fold (lead-9 2026-11-27, holdemTurnBluffIsPricedOnPeople): his fold to a heads-up NLH cash turn first bet read size by size, his own lifetime turn record of that size shrunk to people's measured fold for the Horse's line and that size, shrunk to equilibrium; off never runs it and the reference decision does not consume it",
     'src/engine/HorseHoldemPeopleTurnFoldTables.json':
       'the people-only turn fold table behind HorseHoldemPeopleTurnFold.ts (answers by people only; scripts/ops/holdem-people-turn-fold-fit.mjs)',
+    'src/engine/HorseHoldemTournamentFirstBet.ts':
+      "the default-off Hold'em tournament first bet priced on people (PLO-OWNER lead-14 MTTBET 2026-12-04, holdemTournamentFirstBetIsPricedOnPeople): his fold from his own record -> people's measured fold to a Horse's first bet in tournaments -> equilibrium, the brain's own equity, the bubble factor where a pay jump is live, the gain over the check and its error; off never runs",
+    'src/engine/HorseHoldemTournamentPeopleFoldTables.json':
+      "people's measured fold and raise to a Horse's heads-up first bet of a street in NLH tournaments by street and size band (scripts/ops/holdem-tournament-people-fold-fit.mjs), read by holdemTournamentFirstBetIsPricedOnPeople",
     'src/engine/HorseHoldemTournamentLateIsPriced.ts':
       "the default-off priced Hold'em tournament bluff after the flop (plo-lead7 tourney-postflop 2026-11-26, holdemTournamentRiverBluffIsPriced and holdemTournamentTurnBluffIsPriced): NLH tournaments heads-up in the pot, not facing a wager, a check becomes a blocker / range-advantage bluff only when it prices above the check with its losses weighted by the pay-jump bubble factor; a pay jump the context cannot price stands it down; off never runs",
     'src/engine/HorseHoldemValueAndCallsArePriced.ts':

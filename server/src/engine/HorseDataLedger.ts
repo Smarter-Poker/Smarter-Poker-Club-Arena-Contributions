@@ -3430,6 +3430,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     "Hold'em Strategy"
   ),
   flag(
+    'holdemTournamentFirstBetIsPricedOnPeople',
+    "PLO-OWNER lead-14 worker MTTBET 2026-12-04 (plo-lead7-01TLQer8/l14-mttbet/BUILD.md; NLH tournament audit l14-nlh-mtt/AUDIT.md item 1, PROVEN: tournament first bets are fastRandom rolls while people fold to a Horse's first bet above break-even in two windows). Default off (read === true). No-limit hold'em tournaments (MTT, SNG, Spin, heads-up; not All-In-Or-Fold, not satellites), one board, heads-up in the pot, flop and turn (v2 2026-12-04: the river stays the v57 coin flip; 16 held-out river answers could not price it), nothing to call, the brain's final answer a check (the option is the last owner of the wager rules node): each legal size of the opening grid is priced, his fold from his own record shrunk to people's measured tournament fold (HorseHoldemTournamentPeopleFoldTables.json, people only) shrunk to equilibrium, the brain's own equity with his folds taking the hands the Horse beats first and his raises none, losses weighted by the bubble factor where a pay jump is live; the best size whose gain over the check clears the error of his fold is bet, else the check stands. Stands down where a live pay jump cannot be priced. No draw. Off: byte-identical.",
+    "Hold'em Strategy"
+  ),
+  flag(
     'holdemTournamentTurnBluffIsPriced',
     "PLO-OWNER lead-7 tourney-postflop 2026-11-26 (real-hand audit, NLH tournaments against people: missed turn bluffs the second tournament leak after the flop). Default off (read === true). The same as holdemTournamentRiverBluffIsPriced on the turn: heads-up in the pot, not facing a wager, the check becomes a blocker or range-advantage bluff only when it prices above the check (equity realization out of position as the cash opening side's), losses weighted by the pay-jump bubble factor; stands down where a live pay jump cannot be priced. Draws no random number. Off: byte-identical.",
     "Hold'em Strategy"
@@ -10344,6 +10349,36 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'HorseLogic (holdemTournamentAllInCallIsPriced)',
     "default-off holdemTournamentAllInCallIsPriced: a postflop call facing an all-in (a jam), with the call closing the action, became a fold: the engine's own equity was more than 5 points below the price; occurrence counter, named *_seen",
     'TourneyAllInPriced'
+  ),
+  receipt(
+    'holdem_tourney_first_bet_priced_bet',
+    'HorseLogic.holdemTournamentFirstBetPriced (holdemTournamentFirstBetIsPricedOnPeople)',
+    "a heads-up NLH tournament check with nothing to call became the priced first bet of the street: his record -> people's measured tournament fold -> equilibrium, the brain's equity, losses weighted by the bubble factor where a pay jump is live; the gain over the check cleared the error of his fold",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_first_bet_check_stands',
+    'HorseLogic.holdemTournamentFirstBetPriced (holdemTournamentFirstBetIsPricedOnPeople)',
+    "the tournament first-bet price ran and no size cleared the check by the error of his fold: the brain's check stands",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_first_bet_payout_unpriced',
+    'HorseLogic.holdemTournamentFirstBetPriced (holdemTournamentFirstBetIsPricedOnPeople)',
+    'a pay jump is live and the tournament context cannot price it (a PKO, a mystery bounty, missing stacks, payouts or identity) or its field passes HOLDEM_TOURNAMENT_BLUFF_ICM_FIELD_MAX: the tournament first-bet option stood down',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_first_bet_unpriced',
+    'HorseLogic.holdemTournamentFirstBetPriced (holdemTournamentFirstBetIsPricedOnPeople)',
+    'the tournament first-bet option had no equity of this decision from the brain or threw: the check stands',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_first_bet_satellite_seen',
+    'HorseLogic.holdemTournamentFirstBetPriced (holdemTournamentFirstBetIsPricedOnPeople)',
+    'a satellite: the tournament first-bet option is out of scope there (no person has played one; it cannot be graded); occurrence counter',
+    "Hold'em Strategy"
   ),
   receipt(
     'holdem_tourney_river_bluff_bet',

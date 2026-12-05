@@ -185,6 +185,7 @@ import {
   noteHorseStreetPrewarm,
   noteHorseTelemetryOpportunity,
 } from '../BrainTelemetry.js';
+import { horseTournamentDecisionRecord } from '../HorseTournamentDecisionRecord.js';
 import { handOptionReceiptsOf } from '../HorseHandOptionReceipts.js';
 import type { HorseDecision } from '../../types.js';
 import {
@@ -371,6 +372,7 @@ import {
 import {
   type DecisionRuleReceipt,
   decisionRuleReceiptsSoFar,
+  decisionTournamentNoteSoFar,
   noteSecondLookFires,
   withBrainTelemetrySuspended,
   withDecisionFireScope,
@@ -3865,6 +3867,12 @@ export class HorseDecisionWorkerRuntime {
     this.noteDecideGc(decideGc);
     try {
       const ruleReceipts = decisionRuleReceiptsSoFar();
+      const tournamentDecision = horseTournamentDecisionRecord(
+        request.gameState,
+        request.player,
+        decisionTournamentNoteSoFar(),
+        ruleReceipts
+      );
       if (this.deps.journalEnabled?.() ?? true)
         this.deps.journalDecision?.(request, {
           snapshot: request.savedProfilePresence
@@ -3895,6 +3903,10 @@ export class HorseDecisionWorkerRuntime {
           // names the table and hand, so every such firing can be opened at the hand. Absent when no receipted
           // rule changed the decision: every other record is byte for byte what it was.
           ...(ruleReceipts ? { ruleReceipts } : {}),
+          // THE TOURNAMENT DECISION RECORD (lead-14 MTTBET 2026-12-04): on a tournament decision only, which roll, rule
+          // or option decided it, the payout state and bubble factor the engine used, and a pointer to the payout
+          // ladder (HorseTournamentDecisionRecord). A cash decision's record is byte for byte what it was.
+          ...(tournamentDecision ? { tournamentDecision } : {}),
           // SHADOW STAGE (2026-11-20): staged receipts of EARLIER decisions of this worker ride here (each names
           // its own decision by decisionKey, requestId and decisionTimeMs). No new record kind: an engine of any
           // release reads this record as the decision record it is. Absent when there is none.

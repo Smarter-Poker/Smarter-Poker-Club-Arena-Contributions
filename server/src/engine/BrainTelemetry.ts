@@ -32,6 +32,21 @@ let decisionScope: Set<string> | null = null;
 let secondLookCapture: Set<string> | null = null;
 /** The open per-decision rule receipts, or null (noteDecisionRuleReceipt below). */
 let decisionRuleReceipts: DecisionRuleReceipt[] | null = null;
+/**
+ * THE TOURNAMENT DECISION RECORD (PLO-OWNER lead-14 MTTBET 2026-12-04). What a tournament audit could not read from a
+ * Horse decision: which roll, rule or option decided it (sources, in order) and the bubble factor an engine reader
+ * used in it. Opened and closed with the rule receipts (the same scope, the same isolation for a second look),
+ * written onto the decision journal record of a tournament decision (workerRuntime). Measurement only: recording
+ * copies a name or a number; nothing reads it to decide.
+ */
+export interface DecisionTournamentNote {
+  sources: string[];
+  bubbleFactor: number | null;
+  bubbleRiskChips: number | null;
+}
+let decisionTournamentNote: DecisionTournamentNote | null = null;
+/** Bounds one decision's source list. */
+export const DECISION_SOURCES_MAX = 16;
 
 /** Armed once by the flush service at engine boot. */
 export function enableBrainTelemetry(): void {
@@ -169,18 +184,27 @@ export function withDecisionFireScope<T>(fn: () => T): {
   value: T;
   fired: ReadonlySet<string>;
   ruleReceipts: readonly DecisionRuleReceipt[];
+  tournamentNote: DecisionTournamentNote;
 } {
   const outer = decisionScope;
   const outerReceipts = decisionRuleReceipts;
+  const outerNote = decisionTournamentNote;
   const fired = new Set<string>();
   const ruleReceipts: DecisionRuleReceipt[] = [];
+  const tournamentNote: DecisionTournamentNote = {
+    sources: [],
+    bubbleFactor: null,
+    bubbleRiskChips: null,
+  };
   decisionScope = fired;
   decisionRuleReceipts = ruleReceipts;
+  decisionTournamentNote = tournamentNote;
   try {
-    return { value: fn(), fired, ruleReceipts };
+    return { value: fn(), fired, ruleReceipts, tournamentNote };
   } finally {
     decisionScope = outer;
     decisionRuleReceipts = outerReceipts;
+    decisionTournamentNote = outerNote;
     if (outer) for (const feature of fired) outer.add(feature);
     if (outerReceipts)
       for (const receipt of ruleReceipts)
@@ -214,15 +238,19 @@ export function withSecondLookFireCapture<T>(fn: () => T): {
 } {
   const outer = secondLookCapture;
   const outerReceipts = decisionRuleReceipts;
+  const outerNote = decisionTournamentNote;
   const fired = new Set<string>();
   const ruleReceipts: DecisionRuleReceipt[] = [];
   secondLookCapture = fired;
   decisionRuleReceipts = ruleReceipts;
+  // the second look's sources are its own (the FAST record names the FAST decision only)
+  decisionTournamentNote = { sources: [], bubbleFactor: null, bubbleRiskChips: null };
   try {
     return { value: fn(), fired, ruleReceipts };
   } finally {
     secondLookCapture = outer;
     decisionRuleReceipts = outerReceipts;
+    decisionTournamentNote = outerNote;
     if (outer) {
       for (const feature of fired) outer.add(feature);
       if (outerReceipts)
@@ -241,13 +269,16 @@ export function withSecondLookFireCapture<T>(fn: () => T): {
 export function outsideSecondLookCapture<T>(fn: () => T): T {
   const held = secondLookCapture;
   const heldReceipts = decisionRuleReceipts;
+  const heldNote = decisionTournamentNote;
   secondLookCapture = null;
   decisionRuleReceipts = null;
+  decisionTournamentNote = null;
   try {
     return fn();
   } finally {
     secondLookCapture = held;
     decisionRuleReceipts = heldReceipts;
+    decisionTournamentNote = heldNote;
   }
 }
 
@@ -340,6 +371,34 @@ export function noteDecisionRuleReceipt(
     before: before === null ? null : ruleAction(before),
     after: ruleAction(after),
   });
+}
+
+/** The tournament record: a roll, rule or option that decided (or kept) the open decision's action, by name, in order.
+ * Same gate as a rule receipt (armed telemetry and an open decision scope); bounded at DECISION_SOURCES_MAX. */
+export function noteDecisionSource(source: string): void {
+  if (!enabled || !decisionTournamentNote) return;
+  if (decisionTournamentNote.sources.length >= DECISION_SOURCES_MAX) return;
+  decisionTournamentNote.sources.push(source);
+}
+
+/** The tournament record: the bubble factor an engine reader computed in the open decision (the last one read) and
+ * the risk it was read at. Same gate as a rule receipt. A number copied, never computed here. */
+export function noteDecisionBubbleFactor(bubbleFactor: number, riskChips: number | null): void {
+  if (!enabled || !decisionTournamentNote) return;
+  if (!Number.isFinite(bubbleFactor)) return;
+  decisionTournamentNote.bubbleFactor = bubbleFactor;
+  decisionTournamentNote.bubbleRiskChips =
+    riskChips !== null && Number.isFinite(riskChips) ? riskChips : null;
+}
+
+/** The open decision's tournament record so far, as a copy, or undefined when no scope is open. */
+export function decisionTournamentNoteSoFar(): DecisionTournamentNote | undefined {
+  if (!decisionTournamentNote) return undefined;
+  return {
+    sources: decisionTournamentNote.sources.slice(),
+    bubbleFactor: decisionTournamentNote.bubbleFactor,
+    bubbleRiskChips: decisionTournamentNote.bubbleRiskChips,
+  };
 }
 
 /** The rule receipts the open decision has recorded so far, as a copy, or undefined when no scope is

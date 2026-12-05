@@ -73,7 +73,7 @@
       "cls": "bluff-roll-site",
       "site": "barrel_plan",
       "audit": "R6p",
-      "note": "the V7 barrel-plan intent roll (HorseMind.notePlan); still drawn with omahaBarrelPlanRollIsPriced on (it feeds the river story the river options price), but the turn continuation/give-up rolls and the V38 scare-blocker read no longer depend on it"
+      "note": "the V7 barrel-plan intent roll (HorseMind.notePlan); still drawn with omahaBarrelPlanRollIsPriced on (it feeds the river story the river options price), but the turn continuation/give-up rolls and the V38 scare-blocker read no longer depend on it | lead-14 MTTBET 2026-12-04: in NLH TOURNAMENTS (v57 tourneyAggro: 0.50 / 0.66 turn, 0.42 river / 0.65) holdemTournamentFirstBetIsPricedOnPeople (default OFF) prices the heads-up FLOP and TURN check left at the end of the wager rules; this roll still draws, and on the RIVER the tournament first bet stays a coin flip under the option (v1 graded NOT MET there: 16 held-out answers)"
     },
     {
       "file": "HorseLogic.ts",
@@ -323,7 +323,7 @@
       "cls": "bluff-roll-site",
       "site": "barrel_plan",
       "audit": "R6 continuation",
-      "note": "planned barrel continuation roll (roll39). Yields under omahaBarrelPlanRollIsPriced (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped) as under omahaFlopTurnBluffRollIsPriced; on the river (barrel_plan) under omahaRiverBluffRollIsPriced."
+      "note": "planned barrel continuation roll (roll39). Yields under omahaBarrelPlanRollIsPriced (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped) as under omahaFlopTurnBluffRollIsPriced; on the river (barrel_plan) under omahaRiverBluffRollIsPriced. | lead-14 MTTBET 2026-12-04: in NLH TOURNAMENTS (v57 tourneyAggro: 0.50 / 0.66 turn, 0.42 river / 0.65) holdemTournamentFirstBetIsPricedOnPeople (default OFF) prices the heads-up FLOP and TURN check left at the end of the wager rules; this roll still draws, and on the RIVER the tournament first bet stays a coin flip under the option (v1 graded NOT MET there: 16 held-out answers)"
     },
     {
       "file": "HorseLogic.ts",
@@ -333,7 +333,7 @@
       "cls": "bluff-roll-site",
       "site": "barrel_plan",
       "audit": "R6 give-up",
-      "note": "unplanned give-up roll. Yields under omahaBarrelPlanRollIsPriced (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped) as under omahaFlopTurnBluffRollIsPriced; on the river (barrel_plan) under omahaRiverBluffRollIsPriced."
+      "note": "unplanned give-up roll. Yields under omahaBarrelPlanRollIsPriced (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped) as under omahaFlopTurnBluffRollIsPriced; on the river (barrel_plan) under omahaRiverBluffRollIsPriced. | lead-14 MTTBET 2026-12-04: in NLH TOURNAMENTS (v57 tourneyAggro: 0.50 / 0.66 turn, 0.42 river / 0.65) holdemTournamentFirstBetIsPricedOnPeople (default OFF) prices the heads-up FLOP and TURN check left at the end of the wager rules; this roll still draws, and on the RIVER the tournament first bet stays a coin flip under the option (v1 graded NOT MET there: 16 held-out answers)"
     },
     {
       "file": "HorseLogic.ts",

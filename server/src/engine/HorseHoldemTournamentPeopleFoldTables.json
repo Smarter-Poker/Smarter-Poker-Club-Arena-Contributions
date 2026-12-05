@@ -1,0 +1,107 @@
+{
+  "version": "nlh-tourney-people-2026-10-01-2026-11-26",
+  "from": "2026-10-01T00:00:00.000Z",
+  "to": "2026-11-26T20:00:00.000Z",
+  "source": "people's answers to a Horse's first bet of a street, heads-up, NLH tournaments (not all-in-or-fold, not satellites); public actions only (scripts/ops/holdem-tournament-people-fold-fit.mjs)",
+  "hands": 35053,
+  "anchorOpps": 10,
+  "ownPriorOpps": 26.2,
+  "ownPriorPeople": 59,
+  "bands": [
+    [0, 0.4, "a"],
+    [0.4, 0.8, "b"],
+    [0.8, 1.1, "c"],
+    [1.1, 1000000000, "d"]
+  ],
+  "cells": {
+    "flop:a": {
+      "n": 629,
+      "fold": 266,
+      "raise": 76,
+      "meanBe": 0.2348
+    },
+    "flop:b": {
+      "n": 717,
+      "fold": 344,
+      "raise": 85,
+      "meanBe": 0.3652
+    },
+    "flop:c": {
+      "n": 87,
+      "fold": 49,
+      "raise": 4,
+      "meanBe": 0.4732
+    },
+    "flop:d": {
+      "n": 66,
+      "fold": 43,
+      "raise": 2,
+      "meanBe": 0.7846
+    },
+    "river:a": {
+      "n": 101,
+      "fold": 36,
+      "raise": 12,
+      "meanBe": 0.212
+    },
+    "river:b": {
+      "n": 191,
+      "fold": 98,
+      "raise": 11,
+      "meanBe": 0.3625
+    },
+    "river:c": {
+      "n": 85,
+      "fold": 53,
+      "raise": 4,
+      "meanBe": 0.4862
+    },
+    "river:d": {
+      "n": 47,
+      "fold": 29,
+      "raise": 4,
+      "meanBe": 0.6273
+    },
+    "turn:a": {
+      "n": 159,
+      "fold": 49,
+      "raise": 18,
+      "meanBe": 0.2278
+    },
+    "turn:b": {
+      "n": 502,
+      "fold": 233,
+      "raise": 54,
+      "meanBe": 0.3645
+    },
+    "turn:c": {
+      "n": 108,
+      "fold": 58,
+      "raise": 5,
+      "meanBe": 0.4774
+    },
+    "turn:d": {
+      "n": 65,
+      "fold": 34,
+      "raise": 3,
+      "meanBe": 0.6295
+    }
+  },
+  "streets": {
+    "flop": {
+      "n": 1499,
+      "fold": 702,
+      "raise": 167
+    },
+    "turn": {
+      "n": 834,
+      "fold": 374,
+      "raise": 80
+    },
+    "river": {
+      "n": 424,
+      "fold": 216,
+      "raise": 31
+    }
+  }
+}
