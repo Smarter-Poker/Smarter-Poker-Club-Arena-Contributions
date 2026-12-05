@@ -1,0 +1,3 @@
+# server/src/engine/aPayJumpReaderRecordsItsBubbleFactor.law.test.ts
+
+The real pay-jump reader (HorseLogic.payJumpBubbleFactor) records the bubble factor it used on the open decision's tournament note: at a live pay jump (an 86-entrant final table in the money) the note holds exactly the factor the reader returned (the payout-weighted one) and the risk it was read at; with no pay jump live no factor is read and none is recorded; a real decision that reads it (the call against a jam with nashPushFoldIcm on) leaves the factor on its note and on the tournament decision record built from it; outside a decision scope nothing is recorded. Mutation-checked: removing the note call, or recording the raw factor, fails it.

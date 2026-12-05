@@ -235,6 +235,9 @@ export function withSecondLookFireCapture<T>(fn: () => T): {
   value: T;
   fired: ReadonlySet<string>;
   ruleReceipts: readonly DecisionRuleReceipt[];
+  /** The second look's own tournament record (its sources and bubble factor), for its own journal record only
+   * (lead-15 HARDEN15): never merged into the FAST decision's note, never read to decide. */
+  tournamentNote: DecisionTournamentNote;
 } {
   const outer = secondLookCapture;
   const outerReceipts = decisionRuleReceipts;
@@ -244,9 +247,14 @@ export function withSecondLookFireCapture<T>(fn: () => T): {
   secondLookCapture = fired;
   decisionRuleReceipts = ruleReceipts;
   // the second look's sources are its own (the FAST record names the FAST decision only)
-  decisionTournamentNote = { sources: [], bubbleFactor: null, bubbleRiskChips: null };
+  const tournamentNote: DecisionTournamentNote = {
+    sources: [],
+    bubbleFactor: null,
+    bubbleRiskChips: null,
+  };
+  decisionTournamentNote = tournamentNote;
   try {
-    return { value: fn(), fired, ruleReceipts };
+    return { value: fn(), fired, ruleReceipts, tournamentNote };
   } finally {
     secondLookCapture = outer;
     decisionRuleReceipts = outerReceipts;

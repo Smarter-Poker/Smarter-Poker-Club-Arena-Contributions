@@ -19,6 +19,9 @@ import { readHorseJournalFleet } from '../../services/horseDecisionJournal/fleet
 import { HorseDecisionJournalStore } from '../../services/horseDecisionJournal/store.js';
 import { runtimeHorseJournalArchiveOptions } from '../../services/horseDecisionJournal/config.js';
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { enableBrainTelemetry, noteDecisionSource } from '../BrainTelemetry.js';
+import { payJumpBubbleFactor } from '../HorseLogic.js';
+import { payoutLadderDigest } from '../HorseTournamentDecisionRecord.js';
 import { generateKeyPairSync, sign, createHash, randomUUID } from 'node:crypto';
 import type { Card } from '../../types.js';
 import { captureHorseTournamentPayoutTerms } from '../HorseTournamentPayoutTerms.js';
@@ -373,7 +376,7 @@ function attachment() {
   expect(result.admission.status).toBe('admitted');
   return result;
 }
-function request(): FastHorseDecisionRequest {
+function request(tournament: Record<string, unknown> = {}): FastHorseDecisionRequest {
   const r = cashRequest(),
     f = fixture().original.snapshot;
   r.player = { ...f.player, cards: cards('Ks 3h') };
@@ -448,6 +451,7 @@ function request(): FastHorseDecisionRequest {
     satelliteSeats: 0,
     bountyByUser: {},
   });
+  Object.assign(t, tournament);
   t.m = buildTournamentMState({
     stackChips: r.player.stack,
     smallBlind: 1,
@@ -470,7 +474,7 @@ function request(): FastHorseDecisionRequest {
   r.decisionKey = buildHorseDecisionKey(r);
   return r;
 }
-function harness(selected = true) {
+function harness(selected = true, decide?: HorseDecisionWorkerDependencies['decide']) {
   const admitted = attachment(),
     messages: HorseDecisionWorkerResponse[] = [],
     records: any[] = [],
@@ -500,6 +504,7 @@ function harness(selected = true) {
     noteFeature: () => {},
     noteDecision: () => {},
     observeCompletedHand: () => {},
+    ...(decide ? { decide } : {}),
   };
   const runtime = new HorseDecisionWorkerRuntime(
     (m) => messages.push(m),
@@ -957,5 +962,81 @@ describe('real worker tournament v2 and selected Phase8 dependency, local fixtur
     expect(
       new HorseFleetPhaseInterpreter(() => {}).interpret(excluded, witness, plans).phase14.status
     ).toBe('outside-domain');
+  });
+});
+describe('the tournament decision record through the real worker (lead-15 HARDEN15; follow-up to #12663)', () => {
+  /** A four-left, three-paid event: a pay jump is live (players left within 15 percent of the paid places). */
+  const PAY_JUMP = {
+    entrants: 12,
+    playersLeft: 4,
+    spotsPaid: 3,
+    payoutPct: [50, 30, 20],
+    stacks: [100, 30, 60, 50],
+    nearBubble: true,
+  };
+  it('FAST and DEEP journal records name what decided, the pay-jump pressure the engine read and the payout ladder', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    enableBrainTelemetry();
+    const read: Array<number | null> = [];
+    // The real engine decides; around it, the same decision scope sees one named source and one real pay-jump read
+    // (the reader HorseLogic's priced rules call), exactly as a v57 roll or a priced rule would leave them.
+    const decide: HorseDecisionWorkerDependencies['decide'] = (player, gs, ...rest) => {
+      noteDecisionSource('harden15_runtime_probe');
+      read.push(payJumpBubbleFactor(gs, player.stack / gs.bigBlind, player.user_id, 20));
+      return defaultHorseDecisionWorkerDependencies.decide(player, gs, ...rest);
+    };
+    const h = harness(true, decide),
+      r = request(PAY_JUMP),
+      a = await runFast(h, r);
+    h.runtime.receive({
+      ...r,
+      type: 'DECIDE_DEEP',
+      requestId: 2,
+      rngBefore: a.rngBefore,
+      deepEquity: 2,
+    });
+    await h.runtime.drain();
+    expect(h.messages.some((m) => m.type === 'DEEP_RESULT')).toBe(true);
+    expect(h.records).toHaveLength(2);
+    expect(read).toHaveLength(2);
+    expect(read[0]).not.toBeNull();
+    for (const [i, rec] of h.records.entries()) {
+      const td = rec.tournamentDecision;
+      expect(td, `record ${i}`).toBeDefined();
+      // which rule decided: the sources noted in this decision, then its receipted rules, in order
+      expect(td.decidedBy, `record ${i}`).toEqual([
+        'harden15_runtime_probe',
+        ...((rec.ruleReceipts ?? []) as Array<{ receipt: string }>).map((x) => x.receipt),
+      ]);
+      // the prize-pool pressure: the payout state and the factor the engine's reader used, with its risk
+      expect(td.payout, `record ${i}`).toBe('pay_jump');
+      expect(td.bubbleFactor, `record ${i}`).toBe(read[i]);
+      expect(td.bubbleRiskChips, `record ${i}`).toBe(20);
+      // the payout ladder pointer
+      expect(td.ladder, `record ${i}`).toEqual({
+        tournamentId: r.gameState.tournament!.tournamentId,
+        playersLeft: 4,
+        spotsPaid: 3,
+        payoutDigest: payoutLadderDigest([50, 30, 20]),
+      });
+    }
+  });
+  it('a cash decision journals no tournament record, FAST or DEEP', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    enableBrainTelemetry();
+    const h = harness(),
+      r = cashRequest();
+    r.decisionKey = buildHorseDecisionKey(r);
+    const a = await runFast(h, r);
+    h.runtime.receive({
+      ...r,
+      type: 'DECIDE_DEEP',
+      requestId: 2,
+      rngBefore: a.rngBefore,
+      deepEquity: 2,
+    });
+    await h.runtime.drain();
+    expect(h.records.length).toBeGreaterThan(0);
+    for (const rec of h.records) expect('tournamentDecision' in rec).toBe(false);
   });
 });
