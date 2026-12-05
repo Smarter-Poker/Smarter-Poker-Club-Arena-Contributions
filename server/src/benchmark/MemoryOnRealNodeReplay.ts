@@ -191,7 +191,21 @@ export interface ReplayLine {
   learned?: number;
   betReadLearned?: number;
   recorded?: string;
-  arms?: Record<string, { kinds: Record<string, number>; receipts: string[] }>;
+  /** the pot at the decision in big blinds (the unit a size change is judged in) */
+  potBb?: number;
+  /**
+   * Per arm: the kind counts, the receipts, and per seed (in seed order) the kind and the amount of every wager in big
+   * blinds. The amounts are required: a grade that compares arms by kind only is blind to a size change
+   * (replayArmChanges; law aGradedReplayRecordsAmountsWhenBothArmsBet).
+   */
+  arms?: Record<
+    string,
+    {
+      kinds: Record<string, number>;
+      receipts: string[];
+      seeds: Array<{ k: string; bb: number | null }>;
+    }
+  >;
   error?: string;
 }
 
@@ -284,13 +298,18 @@ export function replayJob(
       const st = history ? withSeatIds(st0, hand) : st0;
       const prof = replayProfiles(st.pn.mode).find((p) => p.live)!;
       line.recorded = actionKind(node.action, node.amount, node.publicNode as never);
+      line.potBb = Math.round((st.pn.pot / st.pn.bigBlind) * 100) / 100;
       line.arms = {};
       for (const [arm, set] of Object.entries(arms)) {
         const o = brainOpts(set, node.userId ?? '');
         const r = history
           ? replayAtWithMemory(history, st, prof, opts.seeds, o)
           : replayAt(st, prof, opts.seeds, o);
-        line.arms[arm] = { kinds: r.kinds, receipts: Object.keys(r.receipts) };
+        line.arms[arm] = {
+          kinds: r.kinds,
+          receipts: Object.keys(r.receipts),
+          seeds: r.decisions.map((x) => ({ k: x.kind, bb: x.amountBb })),
+        };
       }
     } catch (e) {
       line.error = String((e as Error).message ?? e).slice(0, 300);
@@ -298,4 +317,43 @@ export function replayJob(
     opts.onLine(line);
   }
   return { meta: { ...mode, seeds: [...opts.seeds], arms: Object.keys(arms), dropped } };
+}
+
+/** A size change is a difference of more than this share of the pot between two wagers at the same seed. */
+export const REPLAY_SIZE_CHANGE_POT_SHARE = 0.005;
+const WAGER_KINDS = new Set(['raise', 'jam']);
+
+/**
+ * The changes from arm `base` to arm `arm` on one replay line, seed by seed: `kind` (the action kind differs), `size`
+ * (both wager and the amounts differ by more than REPLAY_SIZE_CHANGE_POT_SHARE of the pot), `bothBet` (both wager).
+ * Throws when both arms wager at a seed and an amount is missing: a grade must never count such a seed as unchanged.
+ */
+export function replayArmChanges(
+  line: ReplayLine,
+  base: string,
+  arm: string
+): { seeds: number; kind: number; size: number; bothBet: number } {
+  const a = line.arms?.[base];
+  const b = line.arms?.[arm];
+  const out = { seeds: 0, kind: 0, size: 0, bothBet: 0 };
+  if (!a || !b) return out;
+  const n = Math.min(a.seeds?.length ?? 0, b.seeds?.length ?? 0);
+  const pot = line.potBb !== undefined && line.potBb > 0 ? line.potBb : null;
+  for (let i = 0; i < n; i++) {
+    const x = a.seeds[i]!;
+    const y = b.seeds[i]!;
+    out.seeds++;
+    if (x.k !== y.k) {
+      out.kind++;
+      continue;
+    }
+    if (!WAGER_KINDS.has(x.k)) continue;
+    out.bothBet++;
+    if (x.bb === null || y.bb === null || pot === null)
+      throw new Error(
+        `replay line ${line.hand}#${line.ord}: arms ${base} and ${arm} both wager at seed index ${i} without an amount or a pot; a size change would be invisible`
+      );
+    if (Math.abs(x.bb - y.bb) > REPLAY_SIZE_CHANGE_POT_SHARE * pot) out.size++;
+  }
+  return out;
 }

@@ -437,6 +437,24 @@ export function actionKind(
   return 'raise';
 }
 
+/**
+ * The wager of a replayed decision in big blinds (street total), or null when it is not a wager. A jam the engine
+ * returns without an amount is the actor's whole reach (chips behind plus his street bet): a jam is a size too.
+ */
+export function replayWagerBb(
+  k: ActionKind,
+  amount: number | undefined,
+  pn: Pick<ComplaintPublicNode, 'seats' | 'actorSeat' | 'bigBlind'>
+): number | null {
+  if (k !== 'raise' && k !== 'jam') return null;
+  let a = typeof amount === 'number' && Number.isFinite(amount) ? amount : null;
+  if (a === null && k === 'jam') {
+    const row = pn.seats.find((s) => s[0] === pn.actorSeat);
+    a = row ? row[1] + row[2] : null;
+  }
+  return a === null || !(pn.bigBlind > 0) ? null : Math.round((a / pn.bigBlind) * 100) / 100;
+}
+
 export interface ProfileReplay {
   profile: string;
   live: boolean;
@@ -444,6 +462,12 @@ export interface ProfileReplay {
   actions: Record<string, number>;
   /** Raise/bet sizes chosen, in big blinds (street total). */
   sizesBb: number[];
+  /**
+   * One entry per seed, in seed order: the kind and, for a bet / raise / jam, the amount in big blinds (street total);
+   * null otherwise. A grade that compares arms needs the amount of every wager: a size-only change is a change
+   * (lead-14 BARREL2: a replay that kept kinds only could not see omahaBarrelPlanRollIsPriced change the bet size).
+   */
+  decisions: Array<{ kind: ActionKind; amountBb: number | null }>;
   receipts: Record<string, number>;
   reproduced: number;
 }
@@ -468,6 +492,7 @@ export function replayAt(
     kinds: {},
     actions: {},
     sizesBb: [],
+    decisions: [],
     receipts: {},
     reproduced: 0,
   };
@@ -485,8 +510,9 @@ export function replayAt(
     const k = actionKind(d.action, d.amount, st.pn);
     out.kinds[k] = (out.kinds[k] ?? 0) + 1;
     out.actions[d.action] = (out.actions[d.action] ?? 0) + 1;
-    if ((k === 'raise' || k === 'jam') && typeof d.amount === 'number')
-      out.sizesBb.push(Math.round((d.amount / st.pn.bigBlind) * 100) / 100);
+    const amountBb = replayWagerBb(k, d.amount, st.pn);
+    if (amountBb !== null) out.sizesBb.push(amountBb);
+    out.decisions.push({ kind: k, amountBb });
     if (recorded && k === recorded) out.reproduced++;
   }
   HorseMind.reset();

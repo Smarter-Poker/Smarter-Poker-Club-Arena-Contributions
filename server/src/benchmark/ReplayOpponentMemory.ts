@@ -47,6 +47,7 @@ import {
 } from '../engine/HorseOpponentMemory.js';
 import {
   actionKind,
+  replayWagerBb,
   type ComplaintAction,
   type ExtractedHand,
   type ProfileReplay,
@@ -357,6 +358,7 @@ export function replayAtWithMemory(
     kinds: {},
     actions: {},
     sizesBb: [],
+    decisions: [],
     receipts: {},
     reproduced: 0,
   };
@@ -384,8 +386,9 @@ export function replayAtWithMemory(
     const k = actionKind(d.action, d.amount, st.pn);
     out.kinds[k] = (out.kinds[k] ?? 0) + 1;
     out.actions[d.action] = (out.actions[d.action] ?? 0) + 1;
-    if ((k === 'raise' || k === 'jam') && typeof d.amount === 'number')
-      out.sizesBb.push(Math.round((d.amount / st.pn.bigBlind) * 100) / 100);
+    const amountBb = replayWagerBb(k, d.amount, st.pn);
+    if (amountBb !== null) out.sizesBb.push(amountBb);
+    out.decisions.push({ kind: k, amountBb });
   }
   return out;
 }
