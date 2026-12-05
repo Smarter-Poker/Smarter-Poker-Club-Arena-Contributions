@@ -17,14 +17,19 @@
 --   C. an old incident in flight and a new failure of the same collector
 --      (series) stay two incidents, and each twin resolves only its own.
 --
--- ONE self-aborting block: every fixture and every write below is undone by
--- the exception that ends it. Read the last line of its output:
---   ERROR:  VERIFY PASSED ...          every check held (the error IS the pass)
---   ERROR:  VERIFY FAILED: <check>     a check did not hold
---   ERROR:  VERIFY COULD NOT RUN: ...  the fixtures could not be built here
--- Any other error is a failure of the script itself.
+-- ONE self-undoing block: the checks run in an inner block that always ends
+-- in an exception, so every fixture and every write is undone, and the outer
+-- handler prints that exception as a NOTICE. psql therefore exits 0 and the
+-- verdict is readable in the run summary (the manual door's step stops before
+-- printing when psql exits non-zero). Read the last NOTICE:
+--   NOTICE:  VERIFY PASSED ...          every check held
+--   NOTICE:  VERIFY FAILED: <check>     a check did not hold
+--   NOTICE:  VERIFY COULD NOT RUN: ...  the fixtures could not be built here
+--   NOTICE:  VERIFY ERROR: ...          the script itself failed
 
 DO $verify$
+BEGIN
+<<checks>>
 DECLARE
   c_runbook constant text := 'Smarter-Poker-World-Hub/docs/runbooks/pnm-local-collectors.md';
   c_alert constant text := 'LocalScraperRuntimeFailure';
@@ -70,6 +75,25 @@ BEGIN
       (priority, source_pattern, alertname_pattern, severity_pattern, job_pattern, incident_class,
        default_severity, escalate_immediately, is_incident, note)
     VALUES (1000, '%', '%', '%', '%', 'unclassified', 'warning', true, true, 'fallback')
+    ON CONFLICT (source_pattern, alertname_pattern, severity_pattern, job_pattern) DO NOTHING;
+    -- The copy holds no rows, so once the migration is installed in production
+    -- (and no longer part of the draft) its two rows are absent here: they are
+    -- written exactly as the migration writes them.
+    INSERT INTO smarter_private.reliability_alert_classes
+      (priority, source_pattern, alertname_pattern, severity_pattern, job_pattern,
+       incident_class, default_severity, escalate_immediately, is_incident,
+       quiet_window_seconds, runbook_ref, triage_hint, note)
+    VALUES
+      (140, 'local.pokeratlas-runtime', 'LocalScraperRuntimeFailure', '%', '%',
+       'product_health', 'critical', false, true, 1800,
+       'Smarter-Poker-World-Hub/docs/runbooks/pnm-local-collectors.md',
+       'Use payload detected_at to find the exit in runtime.log on the Mac; terminal_observation tells stale data from a connect or fetch timeout; the inbox receipt can arrive after recovery.',
+       'World Hub scripts/local_scraper_runtime.py queue_fault, component pokeratlas: the PokerAtlas collector exited; runbook Smarter-Poker-World-Hub/docs/runbooks/pnm-local-collectors.md (20261205152317)'),
+      (150, 'local.%-runtime', 'LocalScraperRuntimeFailure', '%', '%',
+       'product_health', 'critical', false, true, 1800,
+       'Smarter-Poker-World-Hub/docs/runbooks/pnm-local-collectors.md',
+       'Use payload detected_at and failure_code to find the exit in the collector runtime.log on the Mac; the inbox receipt can arrive after recovery.',
+       'World Hub scripts/local_scraper_runtime.py queue_fault, every component (series, tournaments, tours): a local collector exited; runbook Smarter-Poker-World-Hub/docs/runbooks/pnm-local-collectors.md (20261205152317)')
     ON CONFLICT (source_pattern, alertname_pattern, severity_pattern, job_pattern) DO NOTHING;
   EXCEPTION WHEN OTHERS THEN
     RAISE EXCEPTION 'VERIFY COULD NOT RUN: fixtures: % (%)', SQLERRM, SQLSTATE;
@@ -270,5 +294,12 @@ BEGIN
   v_checks := v_checks + 2;
 
   RAISE EXCEPTION 'VERIFY PASSED: % checks held; a failure that fires before the class rows and resolves after, and one that fires and resolves after, both resolve their own incident (nothing was kept)', v_checks;
+END checks;
+EXCEPTION WHEN OTHERS THEN
+  IF SQLERRM LIKE 'VERIFY %' THEN
+    RAISE NOTICE '%', SQLERRM;
+  ELSE
+    RAISE NOTICE 'VERIFY ERROR: % (%)', SQLERRM, SQLSTATE;
+  END IF;
 END
 $verify$;

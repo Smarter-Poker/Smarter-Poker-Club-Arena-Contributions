@@ -226,6 +226,11 @@ describe('a local collector failure has a class and a runbook', () => {
     expect(verify).toContain('public.fn_record_operational_alert(');
     expect(verify).toContain("jsonb_build_object('resolves', 'verify-a-before'");
     expect(verify).toContain('VERIFY PASSED');
+    // Its verdict is a NOTICE, so psql exits 0 and the run summary shows it.
+    expect(verify).toContain("RAISE NOTICE '%', SQLERRM;");
+    expect(verify).toContain('END checks;');
+    // On a copy with no rows it writes the two rows exactly as the migration does.
+    for (const r of seededRows()) expect(verify).toContain(r.hint);
     // It never runs where real incidents live.
     expect(verify).toContain('it is not the schema-only rehearsal copy');
   });
