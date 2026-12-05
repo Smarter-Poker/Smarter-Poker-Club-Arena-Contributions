@@ -6,6 +6,7 @@ import { useActionControllerSettings } from '../hooks/useActionControllerSetting
 import { lightningJackpotAward } from '../lightning/lightningJackpotAward';
 import { lightningSeatKey } from '../lightning/lightningSeatKey';
 import { isRetiredTournamentTable } from '../lib/retiredTournamentVisibility';
+import { heroCardRecoveryReadCanApply } from '../lib/heroCardRecoveryRead';
 import { nextBustRebuyClock } from '../utils/bustRebuyDeadline';
 import { earlyHeroCardsReady, type EarlyHeroCards } from '../utils/earlyHeroCards';
 import { tournamentAddOnEntryBoundaryPassed } from '../utils/tournamentAddOnBoundary';
@@ -14535,6 +14536,9 @@ function LiveTablePage({
 
     const fetchExistingHand = async () => {
       if (cancelled || isLightningObserverSnapshot(engineSnapshotRef.current)) return;
+      /* Ask only when the answer can be painted: the updater below applies a
+         row only to a listed hero holding no cards (heroCardRecoveryRead.ts). */
+      if (!heroCardRecoveryReadCanApply(tableStateRef.current.players, userId)) return;
       const { data, error: holeCardsErr } = await supabase
         .from('table_hole_cards')
         .select('cards, hand_number')

@@ -135,6 +135,56 @@ export type HourlyCashClose =
   | { closed: false; reason: string }
   | { closed: true; departures: SeatCashoutReceipt[] };
 
+/**
+ * THE FLOOR POLICY THIS PROCESS HAS SEEN ENABLED (2026-12-05, cost programme
+ * round 2). fn_cash_hourly_table_close is the one writer that enables the
+ * hourly floor policy for the serving leader (`cash_hourly_table_pacing.
+ * enabled_instance_id`), and it does so before every answer below that names
+ * a dwell, the cap, a human or closure pacing, or reports a closure. Each of
+ * those answers therefore proves the policy is enabled for this instance.
+ * 'not_serving_leader' proves the opposite (another instance leads), so it
+ * clears the proof and the next boundary asks again; 'not_cash' and 'frozen'
+ * return before the enable step and prove nothing.
+ */
+const POLICY_ENABLED_REASONS: ReadonlySet<string> = new Set([
+  'human_departure_dwell',
+  'within_cap_or_human',
+  'closure_paced',
+]);
+let floorPolicyEnabledHere = false;
+
+/** True once an answer of fn_cash_hourly_table_close proved the policy enabled for this instance. */
+export function hourlyCashFloorPolicyEnabledHere(): boolean {
+  return floorPolicyEnabledHere;
+}
+
+/** Test seam only. */
+export function resetHourlyCashFloorPolicyProofForTests(): void {
+  floorPolicyEnabledHere = false;
+}
+
+function noteFloorPolicyAnswer(data: { closed?: unknown; reason?: unknown } | null): void {
+  if (data?.closed === true) floorPolicyEnabledHere = true;
+  else if (typeof data?.reason === 'string') {
+    if (POLICY_ENABLED_REASONS.has(data.reason)) floorPolicyEnabledHere = true;
+    else if (data.reason === 'not_serving_leader') floorPolicyEnabledHere = false;
+  }
+}
+
+/**
+ * An EMPTY cash table can never be closed by fn_cash_hourly_table_close: its
+ * fast path answers `within_cap_or_human` whenever the table holds no live
+ * seat. Once this process has seen the policy enabled, the engine's own roster
+ * (re-read from the database every wait-loop pass) answering zero seats makes
+ * the call a round trip with a known answer. Measured 2026-12-05: empty
+ * waiting cash tables sent it on every five-second pass, about 1 call/s of
+ * this function's ~31 ms mean. A seat that arrives is in the next pass's
+ * roster, and the next boundary calls as before.
+ */
+export function hourlyCashCloseCannotApply(seatedCount: number): boolean {
+  return seatedCount === 0 && floorPolicyEnabledHere;
+}
+
 /** A repeated unknown outcome always uses the original operation identity. */
 export async function closeHourlyCashTable(
   tableId: string,
@@ -149,6 +199,7 @@ export async function closeHourlyCashTable(
     p_lease_generation: leaseGeneration,
   });
   if (error) throw Object.assign(new Error(error.message), { code: error.code });
+  noteFloorPolicyAnswer(data);
   if (data?.closed === false && typeof data.reason === 'string') return data;
   if (
     data?.closed !== true ||

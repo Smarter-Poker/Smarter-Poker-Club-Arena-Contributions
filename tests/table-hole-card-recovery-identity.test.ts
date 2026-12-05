@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { isLightningObserverSnapshot } from '../src/utils/mapEngineSnapshot';
+import { heroCardRecoveryReadCanApply } from '../src/lib/heroCardRecoveryRead';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // Execute the actual recovery effect. Mounting the complete TablePage would
@@ -58,7 +59,10 @@ function start(
     lightningRoomRef: { current: null },
     heroCardsRecoveredRef: { current: false },
     heroHandRef: { current: 0 },
-    tableStateRef: { current: { players: [], communityCards: [] } },
+    // A seated hero holding no cards: the only state the read can paint
+    // (src/lib/heroCardRecoveryRead.ts asks this before every read).
+    tableStateRef: { current: { players: [{ id: userId, holeCards: [] }], communityCards: [] } },
+    heroCardRecoveryReadCanApply,
     setTableState,
   };
   const javascript = ts.transpileModule(`const effect = ${effectSource}; effect();`, {
@@ -70,6 +74,23 @@ function start(
 }
 
 afterEach(() => vi.useRealTimers());
+
+it('stops reading once the hero holds cards or leaves the roster', async () => {
+  vi.useFakeTimers();
+  const id = '22222222-2222-4222-8222-222222222222';
+  const holding = start(id);
+  // The synchronous first attempt read; then the socket delivered the cards.
+  holding.dependencies.tableStateRef.current.players = [{ id, holeCards: ['As', 'Ah'] as never[] }];
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(holding.from).toHaveBeenCalledTimes(1);
+  holding.cleanup();
+  const leaving = start(id);
+  leaving.dependencies.tableStateRef.current.players = [];
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(leaving.from).toHaveBeenCalledTimes(1);
+  leaving.cleanup();
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 describe('actual private hole-card recovery effect', () => {
   it.each(['', 'guest'])('does not query or arm retries for unresolved identity %s', async (id) => {
