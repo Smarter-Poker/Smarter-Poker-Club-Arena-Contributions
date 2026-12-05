@@ -383,3 +383,59 @@ export function proveClassicCashSourceAbsence(
     'must_move'
   );
 }
+
+/**
+ * THE LIVE CASH GAMES A LOBBY CAN SHOW (2026-12-04). A proof that opens
+ * several distinct cash games ("four spectator games") needs that many live
+ * GAMES, and the lobby shows one card per game: a must-move cluster is one
+ * card however many tables it runs, a table outside a cluster is its own.
+ * A game is live while any of its tables has a player seated and is not
+ * closed - the same `live` cashEntry prints. This counts them from the
+ * client's own cash catalogue read, never from the cards the selector read.
+ */
+export function liveCashGameIds(rows: readonly unknown[]): string[] {
+  const live = new Set<string>();
+  for (const value of rows) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const row = value as Record<string, unknown>;
+    if (typeof row.id !== 'string') continue;
+    if (['closed', 'deleted'].includes(String(row.status ?? '').toLowerCase())) continue;
+    if (!(typeof row.current_players === 'number' && row.current_players > 0)) continue;
+    live.add(typeof row.cluster_id === 'string' && row.cluster_id ? row.cluster_id : row.id);
+  }
+  return [...live];
+}
+
+/**
+ * Fewer live cash cards than a proof needs: production really runs fewer live
+ * cash games (absent, a non-verdict), or the catalogue shows enough and the
+ * lobby printed fewer (missed, stays red). An unread catalogue is unproven.
+ */
+export function proveCashGameCountAbsence(
+  needed: number,
+  shownIds: Iterable<string>,
+  lobbyRows: readonly unknown[] | null
+): FixtureProof {
+  const kind = `cash/${needed}+live-games/running`;
+  if (!lobbyRows)
+    return {
+      verdict: 'unproven',
+      kind,
+      detail: 'the client cash catalogue read was not observed',
+    };
+  const games = liveCashGameIds(lobbyRows);
+  const shown = new Set(shownIds);
+  if (games.length < needed)
+    return {
+      verdict: 'absent',
+      kind,
+      detail: `the cash catalogue lists ${games.length} live cash game(s) and the proof needs ${needed}`,
+      catalogueMatches: games,
+    };
+  return {
+    verdict: 'missed',
+    kind,
+    detail: `the cash catalogue lists ${games.length} live cash games, the lobby showed ${shown.size} and the proof needs ${needed}`,
+    missed: games,
+  };
+}

@@ -10,6 +10,7 @@ import { spinSngBoardsOpen } from '../../server/src/maintenance/dailyWindow';
 import { FAVORITE_DISPLAY_HORIZON_MS } from '../../src/components/lobby/tournamentFavoriteOrder';
 import { openLobbyGameSection } from './support/lobbyGameSections';
 import { createClient } from '@supabase/supabase-js';
+import { missingFixtureError, proveCashGameCountAbsence } from './support/productionFixture';
 import {
   acknowledgePreferenceWelcome,
   logoutAndOpenFreshPreferenceDevice,
@@ -26,7 +27,15 @@ import { ensureAcceptedTerms } from './support/ensureAcceptedTerms';
 import { observeSetupFailure } from './support/setupFailureObservation';
 import { ensurePlayableProfile } from './support/ensurePlayableProfile';
 import { ensureClubMembership } from './support/ensureClubMembership';
-import { test, expect, devices, type Page, type Frame } from '@playwright/test';
+import {
+  test,
+  expect,
+  devices,
+  type Locator,
+  type Page,
+  type Frame,
+  type TestInfo,
+} from '@playwright/test';
 import { CASH_SPECTATOR_ACTION, CASH_TABLE_CARD_SELECTOR } from './support/cashTableCandidates';
 import { prepareCashLobbyActions } from './support/cashLobbyOverlays';
 import { observeCashierFailure } from './support/cashierFailureDiagnostics';
@@ -110,6 +119,51 @@ test.use({
   timezoneId: 'America/Chicago',
   trace: 'retain-on-failure',
 });
+
+/**
+ * Press View Game on the open cash game card, and name what happened when it
+ * cannot be pressed (2026-12-04). Post-Deploy E2E 47247083652 spent its whole
+ * 120 s budget on "element was detached from the DOM, retrying": the card's
+ * View Game resolved once and was gone. GameLobbyPanel keeps the same button
+ * across live entry refreshes and busy toggles
+ * (tests/components/the-game-card-keeps-its-view-action.test.tsx), so a
+ * detach is the CARD leaving - the selected game dropping out of the board or
+ * the page remounting - and this records which, instead of a bare timeout.
+ */
+async function pressCashSpectatorAction(
+  page: Page,
+  panel: Locator,
+  gameId: string | null,
+  testInfo: TestInfo
+) {
+  try {
+    await panel.getByRole('button', { name: CASH_SPECTATOR_ACTION }).click({ timeout: 20_000 });
+  } catch (error) {
+    const evidence = await page.evaluate((id) => {
+      const row = id
+        ? document.querySelector(`[data-testid="lobby-game-row"][data-id="${CSS.escape(id)}"]`)
+        : null;
+      return {
+        url: location.href,
+        gameId: id,
+        cardsInDialogs: document.querySelectorAll('[role="dialog"] .arena-game-card').length,
+        rowListed: Boolean(row),
+        detailsExpanded:
+          row?.querySelector('.compact-lobby__open')?.getAttribute('aria-expanded') ?? null,
+        navigationEntries: performance.getEntriesByType('navigation').length,
+      };
+    }, gameId);
+    await testInfo.attach('game-card-lost-its-view-action.json', {
+      body: Buffer.from(JSON.stringify(evidence)),
+      contentType: 'application/json',
+    });
+    throw new Error(
+      `The open cash game card lost its View action before it could be pressed: ${JSON.stringify(
+        evidence
+      )}. ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
 
 async function openLobby(page: Page, openSection = true) {
   // The Diamond Spins offer opens on the answer to this read. Listen before
@@ -355,23 +409,36 @@ test.describe('the mobile lobby chrome on production', () => {
     await expect(row).toBeVisible({ timeout: 45_000 });
     await expect(page.locator('.compact-lobby')).toBeVisible();
     await expect(page.locator('.ad-rotator--lobby-strip')).toHaveCount(0);
+    // STREAMLINED CHROME (#12582, approved 2026-12-02): on a phone the Sort
+    // line above the list replaces the table's column strip, so the strip is
+    // visually hidden (kept for assistive technology) and nothing sits above
+    // the Players column to line up with. What this guarded still holds: each
+    // count is centred in its own Players cell, and every row's Players cell
+    // is the same column, so the counts read as one straight column.
     const rowLayout = await page.locator('.compact-lobby').evaluate((table) => {
-      const header = table.querySelector('thead th:nth-child(3)')!;
       const center = (el: Element) => {
         const box = el.getBoundingClientRect();
         return box.left + box.width / 2;
       };
+      const strip = table.querySelector('thead')!.getBoundingClientRect();
+      const counts = [...table.querySelectorAll('.lt-seats__num, .lt-seats__tables')];
+      const cells = counts.map((el) => el.closest('td')!);
       return {
-        players: [...table.querySelectorAll('.lt-seats__num, .lt-seats__tables')].map((el) =>
-          Math.abs(center(el) - center(header))
-        ),
+        stripHidden: strip.width <= 1 && strip.height <= 1,
+        players: counts.map((el, i) => Math.abs(center(el) - center(cells[i]))),
+        columnDrift: cells.length
+          ? Math.max(...cells.map(center)) - Math.min(...cells.map(center))
+          : Infinity,
         detailsWrap: [...table.querySelectorAll('.compact-lobby__meta')].every(
           (el) => getComputedStyle(el).whiteSpace === 'normal'
         ),
       };
     });
+    expect(rowLayout.stripHidden).toBe(true);
+    await expect(page.getByRole('button', { name: /^Sort:/ })).toBeVisible();
     expect(rowLayout.players.length).toBeGreaterThan(0);
     expect(rowLayout.players.every((offset) => offset <= 1)).toBe(true);
+    expect(rowLayout.columnDrift).toBeLessThanOrEqual(1);
     expect(rowLayout.detailsWrap).toBe(true);
     await expect(page.locator('.lobby-refinements')).toBeVisible();
     await expect(page.locator('.lobby-sortbar')).toBeHidden();
@@ -406,10 +473,9 @@ test.describe('the mobile lobby chrome on production', () => {
     const gameTypes = page.getByRole('tablist', { name: 'Game Type', exact: true });
     await expect(gameTypes.getByRole('tab')).toHaveText(lobbySectionTabLabels('tournaments'));
     await gameTypes.getByRole('tab', { name: lobbyTabLabel('MTT'), exact: true }).click();
-    await expect(gameTypes.getByRole('tab', { name: lobbyTabLabel('MTT'), exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true'
-    );
+    await expect(
+      gameTypes.getByRole('tab', { name: lobbyTabLabel('MTT'), exact: true })
+    ).toHaveAttribute('aria-selected', 'true');
     await page.evaluate(() => document.fonts.ready);
     const labels = page.locator('#lobby-game-section-controls .lobby-filter-label__text');
     expect(await labels.count()).toBeGreaterThanOrEqual(4);
@@ -468,11 +534,51 @@ test.describe('the mobile lobby chrome on production', () => {
         await route.abort('blockedbyclient');
       }
     );
+    // The client's own cash catalogue: the independent read behind a lobby
+    // that shows fewer than four live cash games (support/productionFixture).
+    const cashCatalogue = page
+      .waitForResponse(
+        (response) => {
+          const url = new URL(response.url());
+          return (
+            url.pathname.endsWith('/rest/v1/tables') &&
+            (url.searchParams.get('select') || '')
+              .replace(/\s+/g, '')
+              .startsWith('id,name,game_variant,') &&
+            url.searchParams.get('tournament_id') === 'is.null'
+          );
+        },
+        { timeout: 35_000 }
+      )
+      .then(async (response) => {
+        const rows: unknown = response.ok() ? await response.json() : null;
+        return Array.isArray(rows) ? rows : null;
+      })
+      .catch(() => null);
     await openLobby(page);
     await openLobbyGameSection(page, 'ALL');
     await page.getByRole('tab', { name: lobbyTabLabel('ALL'), exact: true }).click();
     const cards = page.locator(`${CASH_TABLE_CARD_SELECTOR}:visible`);
-    await expect.poll(() => cards.count()).toBeGreaterThanOrEqual(4);
+    // Four distinct live cash GAMES are this proof's fixture. The lobby prints
+    // one card per game, and production's live count moves with the floor, so
+    // fewer than four is a proved absence (a non-verdict) only when the cash
+    // catalogue agrees; a catalogue with four or more stays red as a miss.
+    const shownCount = await expect
+      .poll(() => cards.count(), { timeout: 20_000 })
+      .toBeGreaterThanOrEqual(4)
+      .then(
+        () => null,
+        async () => cards.count()
+      );
+    if (shownCount !== null) {
+      const shown = (
+        await cards.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-id')))
+      ).filter((id): id is string => Boolean(id));
+      throw missingFixtureError(proveCashGameCountAbsence(4, shown, await cashCatalogue), {
+        selector: 'View Game opens four distinct live cash games',
+        shown,
+      });
+    }
     const ids = await cards.evaluateAll((rows) =>
       rows.slice(0, 4).map((row) => row.getAttribute('data-id'))
     );
@@ -502,7 +608,7 @@ test.describe('the mobile lobby chrome on production', () => {
       await details.click();
       await expect(details).toHaveAttribute('aria-expanded', 'true');
       const panel = page.getByRole('dialog').filter({ has: page.locator('.arena-game-card') });
-      await panel.getByRole('button', { name: CASH_SPECTATOR_ACTION }).click();
+      await pressCashSpectatorAction(page, panel, ids[i], testInfo);
       await expect(actionBar.locator(`[data-tabid="${ids[i]}"]`)).toHaveAttribute(
         'aria-current',
         'true',
@@ -674,12 +780,13 @@ test.describe('the mobile lobby chrome on production', () => {
       await expect(cash, 'the certificate club has a live cash game to view').toBeVisible({
         timeout: 20_000,
       });
+      const cashId = await cash.getAttribute('data-id');
       await cash.getByRole('button', { name: /^Details:/ }).click();
       const panel = page.getByRole('dialog').filter({ has: page.locator('.arena-game-card') });
       await expect(panel).toHaveCount(1);
       // View is observation. Never press Join, a seat, a registration control,
       // or a quick-join game tile anywhere in this journey.
-      await panel.getByRole('button', { name: CASH_SPECTATOR_ACTION }).click();
+      await pressCashSpectatorAction(page, panel, cashId, testInfo);
       await expect(page).toHaveURL(/\/table\/[0-9a-f-]{36}(?:[?#]|$)/i, { timeout: 20_000 });
       const actionBar = page.locator('.table-tab-bar:visible').first();
       await expect(actionBar).toBeVisible({ timeout: 20_000 });
@@ -1774,10 +1881,9 @@ preferenceLifecycleTest.describe('owned preference lifecycle', () => {
       await openLobbyGameSection(page, 'HOLDEM');
       const tabs = page.getByRole('tablist', { name: 'Game Type', exact: true });
       await tabs.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true }).click();
-      await expect(tabs.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true })).toHaveAttribute(
-        'aria-selected',
-        'true'
-      );
+      await expect(
+        tabs.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true })
+      ).toHaveAttribute('aria-selected', 'true');
       const exactUrl = page.url();
       await page.getByRole('button', { name: 'Filters And Sort', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'Game Filters', exact: true });
@@ -1811,13 +1917,22 @@ preferenceLifecycleTest.describe('owned preference lifecycle', () => {
       }, chosen);
       await saved;
       await dialog.getByRole('button', { name: 'Close Game Filters', exact: true }).click();
+      // STREAMLINED CHROME (#12582): a phone sorts from the visible Sort line
+      // above the list; the column strip is visually hidden there. Most
+      // Players is the Players heading sort (lobbySortBridge), saved to the
+      // same account key, and the hidden strip still reports it as aria-sort.
+      const sortLine = page.getByRole('button', { name: /^Sort:/ });
+      await expect(sortLine).toBeVisible();
+      await sortLine.click();
+      await page
+        .getByRole('group', { name: 'Sort Games Options', exact: true })
+        .getByRole('button', { name: 'Most Players', exact: true })
+        .click();
+      await expect(sortLine).toContainText('Players');
       const players = page
-        .getByRole('columnheader', { name: /^Players/ })
-        .filter({ visible: true })
-        .first();
-      await expect(players).toBeVisible();
-      if (await players.getByRole('button').count()) await players.getByRole('button').click();
-      else await players.click();
+        .locator('.compact-lobby')
+        .getByRole('columnheader', { name: /^Players/ });
+      await expect(players).toHaveAttribute('aria-sort', 'descending');
       const direction = await players.getAttribute('aria-sort');
       expect(['ascending', 'descending']).toContain(direction);
       const fresh = await logoutAndOpenFreshPreferenceDevice(
@@ -1858,16 +1973,11 @@ preferenceLifecycleTest.describe('owned preference lifecycle', () => {
         await prepareCashLobbyActions(fresh.page);
         await expect(fresh.page).toHaveURL(exactUrl);
         await openLobbyGameSection(fresh.page, 'HOLDEM');
-        await expect(fresh.page.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true })).toHaveAttribute(
-          'aria-selected',
-          'true',
-          { timeout: 30_000 }
-        );
         await expect(
-          fresh.page
-            .getByRole('columnheader', { name: /^Players/ })
-            .filter({ visible: true })
-            .first()
+          fresh.page.getByRole('tab', { name: lobbyTabLabel('HOLDEM'), exact: true })
+        ).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
+        await expect(
+          fresh.page.locator('.compact-lobby').getByRole('columnheader', { name: /^Players/ })
         ).toHaveAttribute('aria-sort', direction!, { timeout: 30_000 });
         await fresh.page.getByRole('button', { name: 'Filters And Sort', exact: true }).click();
         await expect(
