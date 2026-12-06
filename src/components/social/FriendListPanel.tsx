@@ -19,6 +19,7 @@ import { haptic } from '../../services/HapticService';
 import type { VipTier, PresenceStatus } from '../avatars/PlayerAvatar';
 import styles from './FriendListPanel.module.css';
 import { reportError } from '../../utils/errorReporter';
+import { sanitizePostgrestFilterValue } from '../../utils/postgrestFilter';
 import { playerDisplayName, PLAYER_NAME_COLUMNS } from '../../utils/playerDisplayName';
 import { resolveVipStatus, type VipColumns } from '../../utils/vipStatus';
 import { InviteLinkIcon } from '../table/TableMenuIcons';
@@ -330,7 +331,9 @@ function FriendListPanelInner({
       .from('friendships')
       .delete()
       .eq('id', friendshipId)
-      .or(`user_id.eq.${user.id},friend_id.eq.${user.id}`);
+      .or(
+        `user_id.eq.${sanitizePostgrestFilterValue(user.id)},friend_id.eq.${sanitizePostgrestFilterValue(user.id)}`
+      );
     if (error) {
       reportError(error, 'FriendListPanel.Failed_to_remove_friend');
       return;

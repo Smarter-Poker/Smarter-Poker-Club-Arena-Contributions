@@ -109,7 +109,6 @@ export default function ClubAnnouncementBanner({
     const current = () => isMounted.current && read === announcementRead.current;
     setLoading(true);
     try {
-      const now = new Date().toISOString();
       if (!clubId) return;
       const resolvedId = await resolveClubUUID(clubId!);
       if (!current()) return;
@@ -136,7 +135,7 @@ export default function ClubAnnouncementBanner({
         )
         .eq('club_id', resolvedId)
         .eq('is_active', true)
-        .or(`expires_at.is.null,expires_at.gt.${now}`)
+        .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
         .order('created_at', { ascending: false })
         .limit(5);
 

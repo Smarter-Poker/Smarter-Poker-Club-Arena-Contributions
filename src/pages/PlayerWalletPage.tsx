@@ -1090,13 +1090,25 @@ function PlayerWalletAccount({
     return `${publicOrigin()}/hub/club-arena/profile/${user.id}`;
   }, [user?.id]);
 
+  const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (copyResetTimerRef.current) {
+        clearTimeout(copyResetTimerRef.current);
+        copyResetTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const copyText = async (text: string, which: 'id' | 'link') => {
     try {
       if (!(await copyTextShared(text, 'PlayerWalletPage.copy'))) throw new Error('no clipboard');
       if (!ownsAccount()) return;
       setCopied(which);
       toast.success(which === 'id' ? 'Player ID Copied' : 'Profile Link Copied');
-      setTimeout(() => {
+      if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
+      copyResetTimerRef.current = setTimeout(() => {
+        copyResetTimerRef.current = null;
         if (ownsAccount()) setCopied(null);
       }, 2000);
     } catch {

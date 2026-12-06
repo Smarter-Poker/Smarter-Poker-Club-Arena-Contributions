@@ -12,6 +12,7 @@ import {
 } from '../services/ownerWalletClaim';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
 import { BUY_IN_LADDER } from '../utils/buyIn';
+import { sanitizePostgrestFilterValue } from '../utils/postgrestFilter';
 import { PROMO_PLAY_THROUGH_SENDER_TERMS } from '../components/legal/promoPlayThroughTerms';
 import { usePlayerPreference } from '../hooks/usePlayerPreference';
 import {
@@ -1205,7 +1206,8 @@ function CashierTradeWorkspace() {
     // plus their own. Counting the whole club advertised work the server
     // would refuse them. Staff still see the whole queue.
     if (user?.id && ['super_agent', 'agent', 'sub_agent'].includes(myRole)) {
-      q = q.or(`approver_id.eq.${user.id},requester_id.eq.${user.id}`);
+      const safeUserId = sanitizePostgrestFilterValue(user.id);
+      q = q.or(`approver_id.eq.${safeUserId},requester_id.eq.${safeUserId}`);
     }
     const { count, error } = await q;
     if (!isMounted.current || version !== pendingCountVersion.current || requestedClub !== clubUuid)
@@ -2164,7 +2166,10 @@ function CashierTradeWorkspace() {
         .eq('club_id', clubUuid)
         .in('status', ['pending']);
       const agentTier = ['super_agent', 'agent', 'sub_agent'].includes(myRole);
-      if (agentTier) query = query.or(`requester_id.eq.${user.id},approver_id.eq.${user.id}`);
+      if (agentTier) {
+        const safeUserId = sanitizePostgrestFilterValue(user.id);
+        query = query.or(`requester_id.eq.${safeUserId},approver_id.eq.${safeUserId}`);
+      }
       const { data, error } = await query.order('created_at', { ascending: false }).limit(100);
       if (error) throw error;
       // NEVER OFFER AN APPROVE THE SERVER WILL REFUSE (audit 2026-08-26).
@@ -2238,7 +2243,9 @@ function CashierTradeWorkspace() {
         .from('tournament_tickets')
         .select('id, holder_id, issued_by, value, note, status, redemption_mode, created_at')
         .eq('club_id', clubUuid)
-        .or(`holder_id.eq.${user.id},issued_by.eq.${user.id}`)
+        .or(
+          `holder_id.eq.${sanitizePostgrestFilterValue(user.id)},issued_by.eq.${sanitizePostgrestFilterValue(user.id)}`
+        )
         .order('created_at', { ascending: false })
         .limit(100);
       if (error) throw error;

@@ -10,17 +10,24 @@
  * club's own games PLUS its union's games.
  */
 import { supabase } from '../lib/supabase';
+import { masterBus } from '../core/MasterBus';
+import { sanitizePostgrestFilterValue } from './postgrestFilter';
 
 const unionCache = new Map<string, string | null>();
+
+/** Clear the cached club->union map on sign-out or account switch. */
+export function clearUnionScopeCache(): void {
+  unionCache.clear();
+}
+
+masterBus.subscribe('AUTH_STATE_CHANGED', () => {
+  unionCache.clear();
+});
 
 /** Resolve the union_id (or null) for a club UUID, cached for the session. */
 export async function resolveClubUnionId(clubUuid: string): Promise<string | null> {
   if (unionCache.has(clubUuid)) return unionCache.get(clubUuid) ?? null;
-  const { data } = await supabase
-    .from('clubs')
-    .select('union_id')
-    .eq('id', clubUuid)
-    .maybeSingle();
+  const { data } = await supabase.from('clubs').select('union_id').eq('id', clubUuid).maybeSingle();
   const unionId = (data?.union_id as string | null) ?? null;
   unionCache.set(clubUuid, unionId);
   return unionId;
@@ -35,8 +42,9 @@ export async function resolveClubUnionId(clubUuid: string): Promise<string | nul
  *   supabase.from('tables').select('*').or(await clubGamesOrFilter(uuid));
  */
 export async function clubGamesOrFilter(clubUuid: string): Promise<string> {
+  const safeClubUuid = sanitizePostgrestFilterValue(clubUuid);
   const unionId = await resolveClubUnionId(clubUuid);
   return unionId
-    ? `club_id.eq.${clubUuid},union_id.eq.${unionId}`
-    : `club_id.eq.${clubUuid}`;
+    ? `club_id.eq.${safeClubUuid},union_id.eq.${sanitizePostgrestFilterValue(unionId)}`
+    : `club_id.eq.${safeClubUuid}`;
 }

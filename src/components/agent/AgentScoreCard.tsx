@@ -81,7 +81,9 @@ export default function AgentScoreCard({ userId, clubId }: AgentScoreCardProps) 
         .eq('from_user_id', userId)
         .eq('club_id', clubId)
         .in('transaction_type', ['agent_to_player', 'promo_agent_to_player'])
-        .gte('created_at', thirtyDaysAgo);
+        .gte('created_at', thirtyDaysAgo)
+        .order('created_at', { ascending: false })
+        .limit(2000);
       if (distributionsError) throw distributionsError;
 
       // Get unique recipients (players)
@@ -90,7 +92,9 @@ export default function AgentScoreCard({ userId, clubId }: AgentScoreCardProps) 
         .select('to_user_id')
         .eq('from_user_id', userId)
         .eq('club_id', clubId)
-        .in('transaction_type', ['agent_to_player', 'promo_agent_to_player']);
+        .in('transaction_type', ['agent_to_player', 'promo_agent_to_player'])
+        .order('created_at', { ascending: false })
+        .limit(2000);
       if (recipientsError) throw recipientsError;
 
       // Get active players: those who played a hand in THIS club in the last

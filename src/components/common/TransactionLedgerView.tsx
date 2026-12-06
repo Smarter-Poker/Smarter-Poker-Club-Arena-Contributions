@@ -12,6 +12,7 @@ import { supabase } from '../../lib/supabase';
 import { useMasterBusSubscriptions } from '../../hooks/useMasterBusSubscription';
 import { isAuthzError } from '../../utils/clubDashboard';
 import { isUUID } from '../../utils/clubIdResolver';
+import { sanitizePostgrestFilterValue } from '../../utils/postgrestFilter';
 import { reportError } from '../../utils/errorReporter';
 import { formatPopupText } from '../../utils/popupStyle';
 import { compactChips } from '../../utils/format';
@@ -336,10 +337,13 @@ export default function TransactionLedgerView({
       // Both sides. Until 2026-09-07 (phase 7, 9.5) this asked only for
       // performed_by and to_entity_id, so every chip that LEFT the player -
       // a buy-in, an entry, a rebuy - was missing from their own history.
-      if (userId)
+      const rawUserId = userId;
+      if (rawUserId) {
+        const userId = sanitizePostgrestFilterValue(rawUserId);
         query = query.or(
           `performed_by.eq.${userId},to_entity_id.eq.${userId},from_entity_id.eq.${userId}`
         );
+      }
 
       const { data, error: readError } = await query;
       // A discarded error read as "no transactions", which on a ledger is the

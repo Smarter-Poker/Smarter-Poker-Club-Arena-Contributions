@@ -50,6 +50,7 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { supabase } from '../../lib/supabase';
 import { useMasterBusSubscription } from '../../hooks/useMasterBusSubscription';
 import { sessionStatsService, type SessionStats } from '../../services/SessionStatsService';
@@ -105,6 +106,11 @@ export function ClubProfileModal({
   const [playerNumber, setPlayerNumber] = useState<string | null>(null);
   const [stats, setStats] = useState<SessionStats | null>(null);
   const [duration, setDuration] = useState('0m');
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen);
+
+  useEffect(() => {
+    setPlayerNumber(null);
+  }, [userId]);
 
   // ── Identity ──────────────────────────────────────────────────────────────
   // Fetched when the sheet OPENS rather than on mount: this modal spends most
@@ -234,6 +240,7 @@ export function ClubProfileModal({
   return (
     <div className="cpm-overlay" onClick={onClose} role="presentation">
       <div
+        ref={dialogRef}
         className="cpc"
         role="dialog"
         aria-modal="true"

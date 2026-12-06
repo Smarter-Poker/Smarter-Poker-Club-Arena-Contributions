@@ -23,6 +23,7 @@ import { WalletDesk, WalletDeskHeading, WalletDeskRow } from './WalletDesk';
 import './WalletDesk.css';
 import './DiamondWalletModal.css';
 import { reportError } from '../../utils/errorReporter';
+import { sanitizePostgrestFilterValue } from '../../utils/postgrestFilter';
 import { formatPopupText } from '../../utils/popupStyle';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -317,9 +318,16 @@ export default function DiamondWalletModal({
         // A stable tuple cursor survives newer receipts arriving between pages.
         // The user_id predicate remains outside this OR and scopes every page.
         if (append && cursor) {
-          query = query.or(
-            `created_at.lt.${cursor.createdAt},and(created_at.eq.${cursor.createdAt},id.lt.${cursor.id})`
-          );
+          const rawCursor = cursor;
+          {
+            const cursor = {
+              createdAt: sanitizePostgrestFilterValue(rawCursor.createdAt),
+              id: sanitizePostgrestFilterValue(rawCursor.id),
+            };
+            query = query.or(
+              `created_at.lt.${cursor.createdAt},and(created_at.eq.${cursor.createdAt},id.lt.${cursor.id})`
+            );
+          }
         }
         const { data: dtData, error: dtError } = await query.limit(TX_LIMIT);
 

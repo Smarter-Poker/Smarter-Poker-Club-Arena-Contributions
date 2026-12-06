@@ -84,6 +84,11 @@
 }
 
 .tbs-preset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
   margin: 0;
   padding: 1.4cqw 2.2cqw;
   border: 0;

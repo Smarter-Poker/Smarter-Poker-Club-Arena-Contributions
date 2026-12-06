@@ -44,6 +44,7 @@ import { pendingMoveNotice } from '../../services/cashGameLobby';
 import { useCashGameLobby } from './useCashGameLobby';
 import './CashClusterHUD.css';
 import { useSeatChangeVisibility } from '../../hooks/useSeatChangeVisibility';
+import { TableErrorBoundary } from '../common/TableErrorBoundary';
 
 export const CASH_CLUSTER_HUD_POLL_MS = 10_000;
 
@@ -63,7 +64,7 @@ export interface CashClusterHUDProps {
   onGoToTable?: (tableId: string) => void;
 }
 
-export function CashClusterHUD({
+function CashClusterHUDInner({
   gameId,
   refreshKey = 0,
   seatChangeEnabled = true,
@@ -163,6 +164,14 @@ export function CashClusterHUD({
         </button>
       )}
     </div>
+  );
+}
+
+export function CashClusterHUD(props: CashClusterHUDProps) {
+  return (
+    <TableErrorBoundary componentName="CashClusterHUD" subPanel>
+      <CashClusterHUDInner {...props} />
+    </TableErrorBoundary>
   );
 }
 

@@ -91,6 +91,9 @@ export function PrivateGameInviteModal({
   onNotify,
 }: PrivateGameInviteModalProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const [copied, setCopied] = useState(false);
@@ -125,6 +128,7 @@ export function PrivateGameInviteModal({
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (isOpen) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
       if (!dialog.open && dialog.isConnected && typeof dialog.showModal === 'function') {
         try {
           dialog.showModal();
@@ -132,13 +136,25 @@ export function PrivateGameInviteModal({
           /* already modal or detached mid-transition */
         }
       }
-    } else if (dialog.open && typeof dialog.close === 'function') {
-      dialog.close();
+    } else {
+      if (dialog.open && typeof dialog.close === 'function') {
+        dialog.close();
+      }
+      const trigger = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (trigger && trigger.isConnected) {
+        trigger.focus();
+      }
     }
   }, [isOpen]);
 
   const busyRef = useRef(busy);
   busyRef.current = busy;
+
+  const closeIfIdle = useCallback(() => {
+    if (busyRef.current) return;
+    onCloseRef.current();
+  }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -159,6 +175,7 @@ export function PrivateGameInviteModal({
         }
         return;
       }
+      if (!isOpenRef.current) return;
       onCloseRef.current();
     };
     dialog.addEventListener('cancel', handleCancel);
@@ -207,14 +224,15 @@ export function PrivateGameInviteModal({
     body = (
       <SpadeConsole
         as="div"
-        onClose={onClose}
+        onClose={closeIfIdle}
+        closeDisabled={busy}
         eyebrow={formatLabel}
         title="Invite Your Friends"
         titleId="private-invite-title"
         pill="Seats Held"
         pillInk="gold"
         plates={{
-          secondary: { label: 'Not Now', disabled: busy, onClick: onClose },
+          secondary: { label: 'Not Now', disabled: busy, onClick: closeIfIdle },
           primary: {
             ink: 'white',
             label: busy ? 'Holding Seats...' : `Hold ${friends} ${friendsWord}`,
@@ -267,7 +285,8 @@ export function PrivateGameInviteModal({
     body = (
       <SpadeConsole
         as="div"
-        onClose={onClose}
+        onClose={closeIfIdle}
+        closeDisabled={busy}
         eyebrow={formatLabel}
         title="Invite A Friend"
         titleId="private-invite-title"
@@ -277,7 +296,7 @@ export function PrivateGameInviteModal({
           secondary:
             maxHoldable >= 2
               ? { label: 'Hold 2 Seats', disabled: busy, onClick: () => onStart(2) }
-              : { label: 'Not Now', disabled: busy, onClick: onClose },
+              : { label: 'Not Now', disabled: busy, onClick: closeIfIdle },
           primary: {
             ink: 'white',
             label: busy ? 'Holding Seat...' : maxHoldable >= 2 ? 'Hold 1 Seat' : 'Hold The Seat',
@@ -306,7 +325,8 @@ export function PrivateGameInviteModal({
     body = (
       <SpadeConsole
         as="div"
-        onClose={onClose}
+        onClose={closeIfIdle}
+        closeDisabled={busy}
         eyebrow={formatLabel}
         title={
           permanentPrivate
@@ -327,6 +347,7 @@ export function PrivateGameInviteModal({
           primary: {
             ink: 'white',
             label: copied ? 'Link Copied' : shareButtonLabel(),
+            disabled: busy,
             onClick: () => void share(),
           },
         }}
@@ -400,14 +421,15 @@ export function PrivateGameInviteModal({
     body = (
       <SpadeConsole
         as="div"
-        onClose={onClose}
+        onClose={closeIfIdle}
+        closeDisabled={busy}
         eyebrow={formatLabel}
         title={permanentPrivate ? 'Private Match Invite' : 'Your Seat Is Held'}
         titleId="private-invite-title"
         pill={permanentPrivate ? 'Private Only' : `${left} Left`}
         pillInk="gold"
         plates={{
-          secondary: { label: 'Not Now', disabled: busy, onClick: onClose },
+          secondary: { label: 'Not Now', disabled: busy, onClick: closeIfIdle },
           primary: {
             ink: 'white',
             label: busy ? 'Opening Seat...' : 'Take Seat',

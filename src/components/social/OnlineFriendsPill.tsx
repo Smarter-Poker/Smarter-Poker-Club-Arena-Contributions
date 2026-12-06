@@ -12,6 +12,7 @@ import { readPresence } from '../../lib/ownProfile';
 import './OnlineFriendsPill.css';
 import { generateDefaultAvatar } from '../../utils/avatarGenerator';
 import { reportError } from '../../utils/errorReporter';
+import { sanitizePostgrestFilterValue } from '../../utils/postgrestFilter';
 import { playerDisplayName, PLAYER_NAME_COLUMNS } from '../../utils/playerDisplayName';
 
 interface OnlineFriend {
@@ -65,7 +66,9 @@ export default function OnlineFriendsPill({ userId, onFriendClick }: OnlineFrien
       const { data: friendships } = await supabase
         .from('friendships')
         .select('friend_id, user_id')
-        .or(`user_id.eq.${userId},friend_id.eq.${userId}`)
+        .or(
+          `user_id.eq.${sanitizePostgrestFilterValue(userId)},friend_id.eq.${sanitizePostgrestFilterValue(userId)}`
+        )
         .eq('status', 'accepted')
         .limit(20);
 

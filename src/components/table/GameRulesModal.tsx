@@ -23,6 +23,7 @@ import { isFixedLimitVariant } from '../../lib/bettingStructure';
  */
 
 import React, { useState, useEffect } from 'react';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import './GameRulesModal.css';
 import { SpadeConsole } from '../console/SpadeConsole';
 import { CardImage } from './CardImage';
@@ -364,6 +365,7 @@ export function GameRulesModal({
 }: GameRulesModalProps) {
   const [mounted, setMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<TabType>('rules');
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen);
 
   // TablePage supplies canonical codes; retain the existing display-label aliases.
   const vUpper = (variant || '').trim().toUpperCase();
@@ -411,6 +413,7 @@ export function GameRulesModal({
   return (
     <div className="rules-overlay" onClick={onClose}>
       <div
+        ref={dialogRef}
         className="rules-modal ac-popup"
         onClick={(e) => e.stopPropagation()}
         role="dialog"

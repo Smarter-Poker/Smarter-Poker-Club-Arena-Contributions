@@ -35,6 +35,7 @@ import { CardSkeleton } from '../../components/skeletons/CardSkeleton';
 import { useToast } from '../../components/common/Toast';
 
 import { resolveClubUUID } from '../../utils/clubIdResolver';
+import { sanitizePostgrestFilterValue } from '../../utils/postgrestFilter';
 import { featuredNow, hasStarted } from '../../lib/featuredOnItsDay';
 import styles from './TournamentLobbyPage.module.css';
 
@@ -506,7 +507,7 @@ function TournamentLobbyBoard() {
       const applyScope = (q: any) => {
         if (unionId && resolvedClubId) {
           return q.or(
-            `union_id.eq.${unionId},and(club_id.eq.${resolvedClubId},is_private.eq.true)`
+            `union_id.eq.${sanitizePostgrestFilterValue(unionId)},and(club_id.eq.${sanitizePostgrestFilterValue(resolvedClubId)},is_private.eq.true)`
           );
         }
         if (resolvedClubId) {

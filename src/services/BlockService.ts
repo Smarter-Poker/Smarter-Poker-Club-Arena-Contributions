@@ -9,6 +9,7 @@
 import { supabase } from '../lib/supabase';
 import { masterBus } from '../core/MasterBus';
 import { reportError } from '../utils/errorReporter';
+import { sanitizePostgrestFilterValue } from '../utils/postgrestFilter';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -54,11 +55,13 @@ class BlockServiceClass {
       this.blockedIds.add(targetUserId);
 
       // Remove friendship if exists
+      const safeUserId = sanitizePostgrestFilterValue(userId);
+      const safeTargetUserId = sanitizePostgrestFilterValue(targetUserId);
       await supabase
         .from('friendships')
         .delete()
         .or(
-          `and(user_id.eq.${userId},friend_id.eq.${targetUserId}),and(user_id.eq.${targetUserId},friend_id.eq.${userId})`
+          `and(user_id.eq.${safeUserId},friend_id.eq.${safeTargetUserId}),and(user_id.eq.${safeTargetUserId},friend_id.eq.${safeUserId})`
         );
 
       masterBus.emit('USER_BLOCKED', {

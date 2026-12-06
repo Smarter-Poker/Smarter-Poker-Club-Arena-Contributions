@@ -1,4 +1,5 @@
 import { isRetiredTournament } from '../../../lib/retiredTournamentVisibility';
+import { sanitizePostgrestFilterValue } from '../../../utils/postgrestFilter';
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
  *  SATELLITES — one loader, one mapper, one registration query
@@ -268,12 +269,15 @@ export function useSatellites(
 
     (async () => {
       try {
+        const safeTournamentId = sanitizePostgrestFilterValue(tournamentId);
         const { data, error: fetchErr } = await runWithRequestDeadline(
           (signal) =>
             supabase
               .from('tournaments')
               .select(`${SATELLITE_COLUMNS}, ${TOURNAMENT_ARENA_EMBED}`)
-              .or(`satellite_target_id.eq.${tournamentId},satellite_target.eq.${tournamentId}`)
+              .or(
+                `satellite_target_id.eq.${safeTournamentId},satellite_target.eq.${safeTournamentId}`
+              )
               .in('status', LIVE_STATUSES as unknown as string[])
               .order('start_time', { ascending: true })
               .limit(SATELLITE_LIMIT)

@@ -149,6 +149,7 @@ export function Modal({
   }, []);
 
   useEffect(() => {
+    let focusTimer: ReturnType<typeof setTimeout> | null = null;
     if (isOpen) {
       // Store the previously focused element
       previousActiveElement.current = document.activeElement as HTMLElement;
@@ -161,7 +162,8 @@ export function Modal({
       // console's painted X, which sits first in the DOM on every popup since
       // 2026-09-23 and is the last resort for initial focus, never the first
       // (see useFocusTrap for the same rule).
-      setTimeout(() => {
+      focusTimer = setTimeout(() => {
+        focusTimer = null;
         if (modalRef.current) {
           const focusable = Array.from(
             modalRef.current.querySelectorAll<HTMLElement>(
@@ -173,13 +175,16 @@ export function Modal({
       }, 0);
     }
     return () => {
+      if (focusTimer !== null) clearTimeout(focusTimer);
       document.removeEventListener('keydown', handleEscape);
       document.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = '';
 
-      // Return focus to the element that triggered the modal
-      if (!isOpen && previousActiveElement.current) {
-        previousActiveElement.current.focus();
+      // Return focus to the element that triggered the modal when closing/unmounting
+      if (isOpen && previousActiveElement.current) {
+        const trigger = previousActiveElement.current;
+        previousActiveElement.current = null;
+        if (trigger.isConnected) trigger.focus();
       }
     };
   }, [isOpen, handleEscape, handleKeyDown]);

@@ -4635,18 +4635,22 @@ export default function MultiTablePage() {
         crest="flat"
         pill="Seat Safe"
         pillInk="green"
-        foot="foot"
+        plates={{
+          secondary: {
+            label: 'Return To Lobby',
+            ink: 'silver',
+            onClick: () => navigate('/'),
+          },
+          primary: {
+            label: 'Reload',
+            ink: 'white',
+            onClick: () => window.location.reload(),
+          },
+        }}
       >
         <p className="sc-copy sc-copy--center multi-table-page__crashed-body">
           Your Seat And Your Chips Are Safe On The Server. Your Other Tables Are Still Running.
         </p>
-        <button
-          type="button"
-          className="multi-table-page__way-out sc-ink--blue"
-          onClick={() => window.location.reload()}
-        >
-          Reload
-        </button>
       </SpadeConsole>
     </div>
   );

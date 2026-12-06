@@ -23,6 +23,7 @@ import { supabase } from '../lib/supabase';
 import { readPresence } from '../lib/ownProfile';
 import { generateAvatarSvg, sizedStorageUrl } from '../utils/avatarGenerator';
 import { reportError } from '../utils/errorReporter';
+import { sanitizePostgrestFilterValue } from '../utils/postgrestFilter';
 import { fetchAllRows, type PagedResult } from '../utils/fetchAllRows';
 import { PLAYER_NAME_COLUMNS } from '../utils/playerDisplayName';
 import { retryFetch } from '../utils/retryFetch';
@@ -557,12 +558,13 @@ export default function FriendsPage() {
       const viewerId = user?.id;
       if (!viewerId) throw new Error('Not signed in');
       const otherId = removeTarget.user_id;
+      const safeViewerId = sanitizePostgrestFilterValue(viewerId);
+      const safeOtherId = sanitizePostgrestFilterValue(otherId);
       const { error } = await supabase
         .from('friendships')
         .delete()
         .or(
-          `and(user_id.eq.${viewerId},friend_id.eq.${otherId}),` +
-            `and(user_id.eq.${otherId},friend_id.eq.${viewerId})`
+          `and(user_id.eq.${safeViewerId},friend_id.eq.${safeOtherId}),and(user_id.eq.${safeOtherId},friend_id.eq.${safeViewerId})`
         );
       if (error) throw error;
       setRemoveTarget(null);

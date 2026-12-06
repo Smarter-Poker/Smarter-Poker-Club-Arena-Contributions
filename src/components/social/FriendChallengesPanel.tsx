@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useIsMounted } from '../../hooks/useIsMounted';
 import { supabase } from '../../lib/supabase';
 import { reportError } from '../../utils/errorReporter';
+import { sanitizePostgrestFilterValue } from '../../utils/postgrestFilter';
 import { useToast } from '../common/Toast';
 import './FriendChallengesPanel.css';
 import './FriendChallengesPanelArena.css';
@@ -71,7 +72,9 @@ export default function FriendChallengesPanel({
         .select(
           'id, challenger_id, challengee_id, challenge_type, challenger_progress, challengee_progress, status, expires_at, winner_id'
         )
-        .or(`challenger_id.eq.${userId},challengee_id.eq.${userId}`)
+        .or(
+          `challenger_id.eq.${sanitizePostgrestFilterValue(userId)},challengee_id.eq.${sanitizePostgrestFilterValue(userId)}`
+        )
         .order('created_at', { ascending: false })
         .limit(50);
       if (challengeError) throw challengeError;

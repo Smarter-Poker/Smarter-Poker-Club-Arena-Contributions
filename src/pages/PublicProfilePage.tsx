@@ -31,6 +31,7 @@ import { profileService } from '../services/ProfileService';
 import type { UserProfile } from '../services/ProfileService';
 import { friendSuggestionService } from '../services/FriendSuggestionService';
 import { blockService } from '../services/BlockService';
+import { sanitizePostgrestFilterValue } from '../utils/postgrestFilter';
 import { playerStatusService } from '../services/PlayerStatusService';
 import type { PlayerStatus } from '../services/PlayerStatusService';
 import { useAuthUser } from '../hooks/useAuthUser';
@@ -245,11 +246,13 @@ export default function PublicProfilePage() {
     myId: string,
     theirId: string
   ): Promise<'none' | 'pending_sent' | 'pending_received' | 'friends'> {
+    const safeMyId = sanitizePostgrestFilterValue(myId);
+    const safeTheirId = sanitizePostgrestFilterValue(theirId);
     const { data: friendshipRows, error } = await supabase
       .from('friendships')
       .select('status, user_id')
       .or(
-        `and(user_id.eq.${myId},friend_id.eq.${theirId}),and(user_id.eq.${theirId},friend_id.eq.${myId})`
+        `and(user_id.eq.${safeMyId},friend_id.eq.${safeTheirId}),and(user_id.eq.${safeTheirId},friend_id.eq.${safeMyId})`
       )
       // Accepted relationships can be stored in both directions. Asking
       // PostgREST for maybeSingle() turns that valid reciprocal pair into a

@@ -1776,8 +1776,13 @@ class MasterBusCore {
     });
 
     // When auth state changes, sync user data across stores
+    let lastAuthenticatedUserId: string | null = null;
     this.subscribe('AUTH_STATE_CHANGED', (event) => {
       const { userId, isAuthenticated } = event.payload;
+      const switchedAccount = Boolean(
+        isAuthenticated && userId && lastAuthenticatedUserId && lastAuthenticatedUserId !== userId
+      );
+      lastAuthenticatedUserId = isAuthenticated && userId ? userId : null;
       // Retire financial reads on every account event, including A→B→A before
       // React renders. Register here, after bus initialization, not in a store
       // that this module imports.
@@ -1785,6 +1790,15 @@ class MasterBusCore {
       realtimeChannelService.handleIdentityChange(isAuthenticated ? userId : null);
 
       if (isAuthenticated && userId) {
+        if (switchedAccount) {
+          // Cross-account switch without an intervening SIGNED_OUT: clear the
+          // prior account's Zustand stores synchronously before reading the new
+          // account so prior balances/memberships/table state cannot linger.
+          useClubStore.getState().reset();
+          useWalletStore.getState().reset();
+          useArenaStore.getState().reset();
+          useTableStore.getState().reset();
+        }
         // Load user-specific data
         useClubStore.getState().loadMemberships();
         useWalletStore.getState().refreshAll(userId);
@@ -1793,6 +1807,7 @@ class MasterBusCore {
         useClubStore.getState().reset();
         useWalletStore.getState().reset();
         useArenaStore.getState().reset();
+        useTableStore.getState().reset();
       }
     });
 

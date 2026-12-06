@@ -893,11 +893,13 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
     <>
       {/* Player Notes Modal */}
       {showPlayerNotes && (
-        <PlayerNotesDialog
-          targetUserId={noteTarget?.id}
-          targetName={noteTarget?.name}
-          onClose={onClosePlayerNotes}
-        />
+        <TableErrorBoundary componentName="PlayerNotesDialog" subPanel>
+          <PlayerNotesDialog
+            targetUserId={noteTarget?.id}
+            targetName={noteTarget?.name}
+            onClose={onClosePlayerNotes}
+          />
+        </TableErrorBoundary>
       )}
 
       {/* Hand Replay Modal */}
@@ -941,7 +943,9 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
               ✕
             </button>
             {lastHandId ? (
-              <HandReplay handId={lastHandId} onClose={onCloseHandReplay} />
+              <TableErrorBoundary componentName="HandReplay" subPanel>
+                <HandReplay handId={lastHandId} onClose={onCloseHandReplay} />
+              </TableErrorBoundary>
             ) : (
               <div className="no-hand-history">
                 <span className="empty-icon">♠</span>
@@ -1449,16 +1453,18 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
 
       {/* Share Hand */}
       {showShareHand && sharedHandData && (
-        <ShareHand
-          isOpen={showShareHand}
-          onClose={onCloseShareHand}
-          hand={sharedHandData}
-          handId={sharedHandId}
-          inviteCode={shareInvite}
-          shortUrl={shareShort.url}
-          shortPending={shareShort.pending}
-          onShared={shareShort.markSent}
-        />
+        <TableErrorBoundary componentName="ShareHand" subPanel>
+          <ShareHand
+            isOpen={showShareHand}
+            onClose={onCloseShareHand}
+            hand={sharedHandData}
+            handId={sharedHandId}
+            inviteCode={shareInvite}
+            shortUrl={shareShort.url}
+            shortPending={shareShort.pending}
+            onShared={shareShort.markSent}
+          />
+        </TableErrorBoundary>
       )}
 
       {/* Tournament Add-On Modal */}
@@ -1567,16 +1573,18 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
       )}
 
       {/* Hand History Panel */}
-      <HandHistoryPanel
-        isOpen={showHandHistory}
-        onClose={onCloseHandHistory}
-        hands={handHistory}
-        heroId={userId || ''}
-        loadState={handHistoryState}
-        viewerSeated={handHistoryViewerSeated}
-        onReplay={onReplay}
-        onOpenDetail={onOpenHandDetail}
-      />
+      <TableErrorBoundary componentName="HandHistoryPanel" subPanel>
+        <HandHistoryPanel
+          isOpen={showHandHistory}
+          onClose={onCloseHandHistory}
+          hands={handHistory}
+          heroId={userId || ''}
+          loadState={handHistoryState}
+          viewerSeated={handHistoryViewerSeated}
+          onReplay={onReplay}
+          onOpenDetail={onOpenHandDetail}
+        />
+      </TableErrorBoundary>
 
       {/* Session Summary modal REMOVED (Phase 2 audit 2026-08-22). It could
           never render: no code path ever set showSessionSummary true. The

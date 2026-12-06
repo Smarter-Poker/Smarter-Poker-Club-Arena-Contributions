@@ -251,6 +251,15 @@ class IdentityDNACore {
               }
               this.isHydrating = true;
               try {
+                // Account switch without an intervening SIGNED_OUT (e.g. multi-tab
+                // session swap): purge the previous account's persisted/in-memory
+                // caches before hydrating the new account so zero prior-account
+                // clubs, wallets, notifications, or hand history can bleed across.
+                const previousUserId =
+                  this.status?.userId || useUserStore.getState().user?.id || null;
+                if (previousUserId && previousUserId !== session.user.id) {
+                  clearUserCaches();
+                }
                 // CRITICAL: hydrateUserFromSession is now SYNCHRONOUS (no await needed).
                 // It only sets basic user info from the JWT. Profile loading from DB
                 // happens in background to avoid the initialization deadlock.

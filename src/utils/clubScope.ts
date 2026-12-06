@@ -1,3 +1,5 @@
+import { sanitizePostgrestFilterValue } from './postgrestFilter';
+
 /**
  * ═══════════════════════════════════════════════════════════════════════════
  *  WHAT A CLUB CAN SEE — WRITTEN ONCE
@@ -92,7 +94,7 @@ export function clubScopeOrExpression(scope: ClubScope): string {
       'clubScopeOrExpression is for union clubs; a standalone club filters by club_id'
     );
   }
-  return `union_id.eq.${scope.unionId},and(club_id.eq.${scope.clubId},is_private.eq.true)`;
+  return `union_id.eq.${sanitizePostgrestFilterValue(scope.unionId)},and(club_id.eq.${sanitizePostgrestFilterValue(scope.clubId)},is_private.eq.true)`;
 }
 
 /**

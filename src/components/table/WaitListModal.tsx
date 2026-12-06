@@ -18,6 +18,8 @@
  */
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
+import { useIsMounted } from '../../hooks/useIsMounted';
 import { haptic } from '../../services/SoundService';
 import { SpadeConsole } from '../console/SpadeConsole';
 import './WaitListModal.css';
@@ -99,16 +101,24 @@ export function WaitListModal({
   avgWaitTimeMinutes,
 }: WaitListModalProps) {
   const joiningRef = useRef(false);
+  const isMounted = useIsMounted();
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen);
   const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
   const join = async () => {
     if (!onJoinWaitList || joiningRef.current) return;
     joiningRef.current = true;
     setJoining(true);
+    setJoinError(null);
     try {
       await onJoinWaitList();
+    } catch {
+      if (isMounted.current) {
+        setJoinError('Could Not Join The Wait List. Please Try Again.');
+      }
     } finally {
       joiningRef.current = false;
-      setJoining(false);
+      if (isMounted.current) setJoining(false);
     }
   };
   const [showConfirmLeave, setShowConfirmLeave] = useState(false);
@@ -118,7 +128,10 @@ export function WaitListModal({
   // so reopening the wait list dropped the destructive "Leave" button exactly
   // where the player's thumb had last been.
   useEffect(() => {
-    if (!isOpen) setShowConfirmLeave(false);
+    if (!isOpen) {
+      setShowConfirmLeave(false);
+      setJoinError(null);
+    }
   }, [isOpen]);
   const staggerTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
@@ -220,6 +233,7 @@ export function WaitListModal({
   return (
     <div className="wl-overlay" onClick={dismiss}>
       <div
+        ref={dialogRef}
         className="wl-dialog"
         role="dialog"
         aria-modal="true"
@@ -238,6 +252,11 @@ export function WaitListModal({
           pillInk={inLine ? 'gold' : 'blue'}
           plates={{ primary: plate }}
         >
+          {joinError && (
+            <p className="sc-copy sc-copy--center sc-ink--red" role="alert" aria-live="polite">
+              {joinError}
+            </p>
+          )}
           <div className="wl-rows">
             {inLine && (
               <div className="wl-row">

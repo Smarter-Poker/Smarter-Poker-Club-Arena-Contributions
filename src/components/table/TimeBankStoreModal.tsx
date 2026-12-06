@@ -11,6 +11,7 @@
  * semantic illuminated controls instead of CSS-drawn glyphs.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { SpadeConsole } from '../console/SpadeConsole';
 import { mediaUrl } from '../../utils/mediaBase';
 import './TimeBankStoreModal.css';
@@ -60,6 +61,7 @@ export const TimeBankStoreModal: React.FC<TimeBankStoreModalProps> = ({
      all land in the same frame as the first Buy, before React re-renders. */
   const busyRef = useRef(false);
   const mounted = useRef(true);
+  const dialogRef = useFocusTrap<HTMLDivElement>(open);
 
   useEffect(() => {
     mounted.current = true;
@@ -122,9 +124,10 @@ export const TimeBankStoreModal: React.FC<TimeBankStoreModalProps> = ({
       aria-labelledby="tbs-title"
       onClick={closeIfIdle}
     >
-      <div className="tbs-dialog" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} className="tbs-dialog" onClick={(e) => e.stopPropagation()}>
         <SpadeConsole
-          onClose={busy ? undefined : closeIfIdle}
+          onClose={closeIfIdle}
+          closeDisabled={busy}
           as="section"
           family="riveted"
           eyebrow="Time Banks"
@@ -185,7 +188,11 @@ export const TimeBankStoreModal: React.FC<TimeBankStoreModalProps> = ({
           </div>
 
           {shortfall > 0 && (
-            <p className="sc-copy sc-copy--center sc-ink--red tbs-shortfall">
+            <p
+              className="sc-copy sc-copy--center sc-ink--red tbs-shortfall"
+              role="alert"
+              aria-live="polite"
+            >
               You Need {shortfall.toLocaleString()} More Diamond
               {shortfall === 1 ? '' : 's'} For This.
             </p>

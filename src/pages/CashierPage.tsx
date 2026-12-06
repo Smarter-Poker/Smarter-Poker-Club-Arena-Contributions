@@ -38,6 +38,7 @@ import { holdsPlayerWallet } from '../components/wallet/walletRows';
 import { readCashierMintScope } from '../services/cashierMintScope';
 import { useNavigate, useSearchParams, useParams, useLocation } from 'react-router-dom';
 import { withClubContext } from '../utils/clubScopedPath';
+import { sanitizePostgrestFilterValue } from '../utils/postgrestFilter';
 import { masterBus } from '../core/MasterBus';
 import { useMasterBusChannel } from '../hooks/useMasterBusChannel';
 import { useMasterBusSubscriptions } from '../hooks/useMasterBusSubscription';
@@ -1296,7 +1297,9 @@ function CashierContent({ embeddedClubId }: { embeddedClubId?: string }) {
             // club as related_entity_id. Rows with no entity (mints, global
             // adjustments) are kept rather than hidden — the alternative is
             // silently dropping records the user is entitled to see.
-            .or(`related_entity_id.eq.${historyClubId},related_entity_id.is.null`)
+            .or(
+              `related_entity_id.eq.${sanitizePostgrestFilterValue(historyClubId)},related_entity_id.is.null`
+            )
             .order('created_at', { ascending: false })
             .limit(50)
             .then((r) => r),
@@ -1314,7 +1317,7 @@ function CashierContent({ embeddedClubId }: { embeddedClubId?: string }) {
             // OUT of this user by an admin or the system were readable but
             // never requested — they simply vanished from their history.
             .or(
-              `performed_by.eq.${user.id},to_entity_id.eq.${user.id},from_entity_id.eq.${user.id}`
+              `performed_by.eq.${sanitizePostgrestFilterValue(user.id)},to_entity_id.eq.${sanitizePostgrestFilterValue(user.id)},from_entity_id.eq.${sanitizePostgrestFilterValue(user.id)}`
             )
             // Scope to THIS club. Chips are per club, but this query had no
             // club filter at all, so every club's cashier showed the same

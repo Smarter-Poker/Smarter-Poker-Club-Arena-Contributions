@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { reportError } from '../utils/errorReporter';
 import { resolveClubUUIDStrict } from '../utils/clubIdResolver';
+import { sanitizePostgrestFilterValue } from '../utils/postgrestFilter';
 
 const MAX_RECENT = 50;
 const MOVES = [
@@ -41,7 +42,7 @@ export function useRecentRecipients(
           .eq('club_id', resolvedClub)
           .in('transaction_type', MOVES)
           .or(
-            `and(from_user_id.eq.${userId},transaction_type.in.(agent_wallet_send,club_bank_send,promo_wallet_send,club_promo_wallet_send,tournament_ticket_issue)),and(to_user_id.eq.${userId},transaction_type.in.(agent_wallet_claim_back,club_bank_claim_back,club_bank_reverse))`
+            `and(from_user_id.eq.${sanitizePostgrestFilterValue(userId)},transaction_type.in.(agent_wallet_send,club_bank_send,promo_wallet_send,club_promo_wallet_send,tournament_ticket_issue)),and(to_user_id.eq.${sanitizePostgrestFilterValue(userId)},transaction_type.in.(agent_wallet_claim_back,club_bank_claim_back,club_bank_reverse))`
           )
           .order('created_at', { ascending: false })
           .order('id', { ascending: false })

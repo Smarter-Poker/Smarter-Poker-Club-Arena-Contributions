@@ -84,7 +84,8 @@
 
 .hu-waiting-dialog__copy-inline {
   flex: 0 0 auto;
-  min-height: 36px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 6px 12px;
   border-radius: 8px;
   border: 1px solid rgb(69 173 255 / 45%);
@@ -120,7 +121,7 @@
 
 .hu-waiting-dialog__friends-toggle {
   width: 100%;
-  min-height: 40px;
+  min-height: 44px;
   padding: 8px 12px;
   border-radius: 10px;
   border: 1px solid rgb(69 173 255 / 36%);

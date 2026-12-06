@@ -435,7 +435,8 @@ class HandHistoryServiceClass {
     const { data, error } = await supabase
       .from('hand_history')
       .select(HAND_HISTORY_COLUMNS)
-      .in('id', ids);
+      .in('id', ids)
+      .limit(ids.length);
     if (error || !data) {
       if (error) reportError(error, 'HandHistoryService.getHandsByIds_query');
       throw new Error(error?.message || 'Could not resolve Stats evidence hands');
@@ -665,7 +666,8 @@ class HandHistoryServiceClass {
       .from('hand_history')
       .select(HAND_HISTORY_COLUMNS)
       .contains('players', containmentJson);
-    if (floor !== null) query = query.or(`hand_number.gte.${floor},hand_number.is.null`);
+    if (floor !== null)
+      query = query.or(`hand_number.gte.${Math.trunc(floor)},hand_number.is.null`);
     if (opts.gameMode === 'cash') query = query.is('tournament_id', null);
     if (opts.gameMode === 'tournament') query = query.not('tournament_id', 'is', null);
     if (opts.tableId) query = query.eq('table_id', opts.tableId);
@@ -796,7 +798,8 @@ class HandHistoryServiceClass {
           .from('hand_history')
           .select('id, hand_number')
           .in('id', chunk)
-          .contains('players', containmentJson);
+          .contains('players', containmentJson)
+          .limit(chunk.length);
         if (gameMode === 'cash') retainedQuery = retainedQuery.is('tournament_id', null);
         if (gameMode === 'tournament')
           retainedQuery = retainedQuery.not('tournament_id', 'is', null);

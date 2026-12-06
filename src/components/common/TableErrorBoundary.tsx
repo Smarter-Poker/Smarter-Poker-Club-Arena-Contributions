@@ -12,8 +12,14 @@ import { claimChunkErrorForBoundary, reportExhaustedChunkLoad } from '../../util
 
 interface Props {
   children: ReactNode;
-  fallback?: ReactNode;
+  fallback?: ReactNode | ((context: { error?: Error; retry: () => void }) => ReactNode);
   componentName?: string;
+  /**
+   * When true and no custom fallback is supplied, renders a compact,
+   * non-blocking recovery badge with a Retry button instead of vanishing
+   * silently, while keeping the live poker table and sibling panels intact.
+   */
+  subPanel?: boolean;
 }
 
 interface State {
@@ -86,10 +92,63 @@ export class TableErrorBoundary extends Component<Props, State> {
     }
   }
 
+  handleRetry = () => {
+    this.setState({ hasError: false, error: undefined, chunkRecovering: false });
+  };
+
   render() {
     if (this.state.hasError) {
       if (this.state.chunkRecovering) return null;
-      return this.props.fallback || null;
+      if (typeof this.props.fallback === 'function') {
+        return this.props.fallback({ error: this.state.error, retry: this.handleRetry });
+      }
+      if (this.props.fallback !== undefined) {
+        return this.props.fallback;
+      }
+      if (this.props.subPanel) {
+        const label = this.props.componentName || 'Panel';
+        return (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid={`table-subpanel-fallback-${label}`}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '6px 12px',
+              borderRadius: '8px',
+              background: 'rgba(12, 18, 28, 0.88)',
+              border: '1px solid rgba(255, 255, 255, 0.16)',
+              color: '#e4e6eb',
+              fontSize: '12px',
+              pointerEvents: 'auto',
+              zIndex: 20,
+            }}
+          >
+            <span>{label} Unavailable</span>
+            <button
+              type="button"
+              onClick={this.handleRetry}
+              style={{
+                minHeight: '44px',
+                minWidth: '44px',
+                padding: '0 12px',
+                borderRadius: '6px',
+                border: '1px solid rgba(255, 255, 255, 0.24)',
+                background: 'rgba(255, 255, 255, 0.1)',
+                color: '#ffffff',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        );
+      }
+      return null;
     }
     return this.props.children;
   }

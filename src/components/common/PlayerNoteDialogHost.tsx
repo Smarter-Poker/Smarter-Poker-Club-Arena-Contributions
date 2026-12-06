@@ -11,7 +11,7 @@
  * author, so there is nobody whose note could open.
  */
 
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { usePlayerNoteDialogStore } from '../../stores/usePlayerNoteDialogStore';
 import { useUserStore } from '../../stores/useUserStore';
 
@@ -27,10 +27,15 @@ export function PlayerNoteDialogHost() {
   const close = usePlayerNoteDialogStore((state) => state.close);
   const closeLibrary = usePlayerNoteDialogStore((state) => state.closeLibrary);
   const viewerId = useUserStore((state) => state.user?.id ?? null);
+  const prevViewerIdRef = useRef<string | null>(viewerId);
 
-  // A note asked for before sign-out never reopens for the next account.
+  // A note asked for before sign-out or an account switch never stays open for
+  // the next account.
   useEffect(() => {
-    if (!viewerId && (target || library)) closeLibrary();
+    const switchedAccount =
+      prevViewerIdRef.current !== null && prevViewerIdRef.current !== viewerId;
+    prevViewerIdRef.current = viewerId;
+    if ((!viewerId || switchedAccount) && (target || library)) closeLibrary();
   }, [viewerId, target, library, closeLibrary]);
 
   if (!viewerId) return null;

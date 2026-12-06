@@ -154,6 +154,8 @@
 
 .wl-word {
   align-self: center;
+  min-height: 44px;
+  min-width: 44px;
   margin: 0;
   padding: 1.5cqw 3cqw;
   border: 0;

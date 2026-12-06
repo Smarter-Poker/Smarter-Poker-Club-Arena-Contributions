@@ -32,6 +32,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { supabase } from '../../lib/supabase';
 import { referralIdFor } from '../../lib/referralId';
 import { resolveClubUUID } from '../../utils/clubIdResolver';
+import { sanitizePostgrestFilterValue } from '../../utils/postgrestFilter';
 import { AgentService } from '../../services/AgentService';
 import styles from './PlayerInviteModal.module.css';
 import { reportError } from '../../utils/errorReporter';
@@ -146,10 +147,7 @@ export default function PlayerInviteModal({
   const handleSearch = async () => {
     // Strip PostgREST `.or()` logic/filter delimiters and wildcards so input
     // containing commas or parentheses cannot trigger HTTP 400 parse errors.
-    const sanitizedQuery = searchQuery
-      .trim()
-      .replace(/[,()*%\\'"]/g, '')
-      .trim();
+    const sanitizedQuery = sanitizePostgrestFilterValue(searchQuery);
     if (!sanitizedQuery) {
       setSearchResults([]);
       setMessage(null);

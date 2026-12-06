@@ -276,7 +276,7 @@ class TableService {
       .from('tables')
       .update({ current_players: count })
       .eq('id', tableId)
-      .or(`current_players.is.null,current_players.neq.${count}`);
+      .or(`current_players.is.null,current_players.neq.${Math.trunc(count)}`);
 
     if (error) {
       reportError(error, 'TableService.updatePlayerCount');
