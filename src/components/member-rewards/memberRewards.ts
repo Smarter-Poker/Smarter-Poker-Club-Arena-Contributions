@@ -120,7 +120,7 @@ export async function rewardsRpc(
     throw new Error(
       messages[String(data?.error)] ||
         (data?.error
-          ? String(data.error).replaceAll('_', ' ')
+          ? String(data.error).replace(/_/g, ' ')
           : 'Daily Rewards Are Temporarily Unavailable')
     );
   }
