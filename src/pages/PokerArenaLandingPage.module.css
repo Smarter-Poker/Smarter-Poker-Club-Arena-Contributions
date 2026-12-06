@@ -13,7 +13,8 @@
   padding: clamp(8px, 2vw, 24px) clamp(8px, 2.5vw, 24px) clamp(32px, 6vw, 64px);
 }
 
-.workspace.workspace {
+/* Keep the prerendered column stable if the shared workspace CSS arrives last. */
+.page > .workspace.workspace {
   display: grid;
   gap: 14px;
   width: 100%;
