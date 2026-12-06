@@ -126,7 +126,12 @@ export function useEngineTableState(
         if (s !== 'connected') setTopUpCapabilityRoom(null);
         setStatus(s);
       },
-      onError: (e) => setLastError(e),
+      // A retiring client (rapid table switch) closes after its replacement
+      // owns the ref; its close error must not paint the healthy new table.
+      onError: (e) => {
+        if (clientRef.current !== client) return;
+        setLastError(e);
+      },
       // A timer boundary does not guarantee a React commit. Discrete events
       // must reach consumers before a later event replaces their state slot.
       onEvent: (payload) => {

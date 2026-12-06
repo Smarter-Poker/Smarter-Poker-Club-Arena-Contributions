@@ -303,6 +303,69 @@ describe('DailyBonusSheet', () => {
     expect(close).not.toHaveBeenCalled();
   });
 
+  it('a claim in flight cannot be dismissed by Escape, the backdrop, the X or Not Now, and each works once it settles', async () => {
+    const close = vi.fn();
+    let settle!: (value: unknown) => void;
+    mocks.claimAll.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          settle = resolve;
+        })
+    );
+    render(<DailyBonusSheet mode="modal" open onClose={close} />);
+    await screen.findByText('+5');
+    fireEvent.click(screen.getByRole('button', { name: 'Claim All' }));
+    await waitFor(() => expect(mocks.claimAll).toHaveBeenCalledWith('2026-09-08'));
+    await screen.findAllByText('Claiming');
+    const notNow = () =>
+      screen
+        .getAllByRole('button', { name: 'Close' })
+        .find((b) => b.className.includes('sc-plate')) as HTMLButtonElement;
+    const x = () => screen.getByTestId('sc-close') as HTMLButtonElement;
+    expect(notNow().disabled).toBe(true);
+    expect(x().disabled).toBe(true);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(document.querySelector('.dbs-overlay')!);
+    fireEvent.click(x());
+    fireEvent.click(notNow());
+    expect(close).not.toHaveBeenCalled();
+
+    // A partial receipt keeps the sheet open, so the dismiss paths are
+    // observable after settlement.
+    settle({
+      success: true,
+      results: [{ success: true }, { success: false, reason: 'daily_cap' }],
+      status,
+    });
+    await waitFor(() => expect(notNow().disabled).toBe(false));
+    expect(x().disabled).toBe(false);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(close).toHaveBeenCalledTimes(1);
+    fireEvent.click(document.querySelector('.dbs-overlay')!);
+    expect(close).toHaveBeenCalledTimes(2);
+    fireEvent.click(x());
+    expect(close).toHaveBeenCalledTimes(3);
+    fireEvent.click(notNow());
+    expect(close).toHaveBeenCalledTimes(4);
+  });
+
+  it('a host passing a fresh onClose each render does not pull focus back to the first control', async () => {
+    const first = vi.fn();
+    const { rerender } = render(<DailyBonusSheet mode="modal" open onClose={() => first()} />);
+    await screen.findByText('+5');
+    const claim = screen.getByRole('button', { name: 'Claim All' });
+    claim.focus();
+    expect(document.activeElement).toBe(claim);
+    rerender(<DailyBonusSheet mode="modal" open onClose={() => first()} />);
+    expect(document.activeElement).toBe(claim);
+    // The latest handler is the one Escape calls.
+    const latest = vi.fn();
+    rerender(<DailyBonusSheet mode="modal" open onClose={latest} />);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(latest).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
+  });
+
   it('surfaces a server refusal in the server’s words and leaves the tile claimable', async () => {
     mocks.claim.mockResolvedValue({ success: false, reason: 'daily_cap' });
     render(<DailyBonusSheet mode="inline" />);

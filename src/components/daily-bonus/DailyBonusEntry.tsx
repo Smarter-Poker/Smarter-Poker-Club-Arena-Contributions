@@ -136,6 +136,16 @@ export default function DailyBonusEntry({ suspended = false }: { suspended?: boo
       )
         return;
       if (program.program === 'daily_v1') {
+        // A successful answer ends the failure ladder, exactly as the
+        // legacy branch below does; otherwise later failures inherit spent
+        // retries and give up early.
+        retries.current = 0;
+        if (program.eligible && (program.claimed || program.shownToday)) {
+          // Today is already spent for this account. Remember it locally so a
+          // remount (shell <-> hub home) on the same Chicago day asks nothing.
+          markSeenToday(userId, program.date);
+          markQuiet(userId, program.resetAt);
+        }
         const expires = Date.parse(program.resetAt);
         if (Number.isFinite(expires)) {
           asked.current = { userId, validUntil: expires };

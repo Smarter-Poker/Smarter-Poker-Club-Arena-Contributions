@@ -104,7 +104,7 @@ interface WalletState {
   _diamondsAt: number;
   /** When the balances were last successfully loaded (ms epoch). */
   _balancesAt: number;
-  loadTransactions: (userId: string, limit?: number) => Promise<void>;
+  loadTransactions: (userId: string, limit?: number, opts?: { force?: boolean }) => Promise<void>;
   refreshAll: (userId: string) => Promise<void>;
 
   // Wallet operations
@@ -213,23 +213,21 @@ const BALANCE_FRESH_MS = 30_000;
 // Balance invalidations need a trailing snapshot if an older read is already
 // running. The record also owns publication, so reset or another account can
 // retire it without letting a late response repopulate the store.
-let _balanceLoad: {
+type OwnedLoad = {
   userId: string;
   refreshAgain: boolean;
   promise: Promise<void>;
-} | null = null;
+};
 
-const _inFlight = new Map<string, Promise<void>>();
+let _balanceLoad: OwnedLoad | null = null;
 
-function coalesce(key: string, run: () => Promise<void>): Promise<void> {
-  const existing = _inFlight.get(key);
-  if (existing) return existing;
-  const started = run().finally(() => {
-    _inFlight.delete(key);
-  });
-  _inFlight.set(key, started);
-  return started;
-}
+// Diamonds and the ledger use the same ownership record (Wave K 2026-12-05).
+// A bare coalescing map keyed by user let a read started for account A land
+// after sign-out or a switch to B and repaint A's figure (and persist it to
+// localStorage), and a forced post-mutation refresh joining an older read
+// returned that older read's pre-mutation answer instead of a trailing one.
+let _diamondLoad: OwnedLoad | null = null;
+let _txLoad: (OwnedLoad & { limit: number }) | null = null;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // 🏪 STORE IMPLEMENTATION
@@ -311,75 +309,117 @@ export const useWalletStore = create<WalletState>()(
         const st = get();
         // Diamonds' OWN freshness stamp — see the _diamondsAt note on the
         // state shape for why reading the balances' stamp made this a no-op.
+        if (_diamondLoad?.userId === userId) {
+          // A forced caller knows the balance changed after the in-flight read
+          // began: queue one trailing read rather than inheriting the old one.
+          if (opts?.force) _diamondLoad.refreshAgain = true;
+          return _diamondLoad.promise;
+        }
+        // Another account's pending read loses ownership even when this
+        // account can be served from cache.
+        _diamondLoad = null;
         if (
           !opts?.force &&
           st._diamondsUserId === userId &&
           Date.now() - st._diamondsAt < BALANCE_FRESH_MS
         ) {
+          if (st.isLoadingDiamonds) set({ isLoadingDiamonds: false });
           return;
         }
 
-        return coalesce(`diamonds:${userId}`, async () => {
-          if (!(st._diamondsUserId === userId && st._diamondsAt > 0)) {
-            /* Phase 11 line 7: a figure this account does not own - another
-               account's on a shared device, or one an older build saved with
-               no owner - is never painted as this player's balance, not while
-               the read is in flight and not after it fails. */
-            set(
-              get()._diamondsUserId === userId
-                ? { isLoadingDiamonds: true }
-                : { isLoadingDiamonds: true, diamonds: 0, _diamondsUserId: null, _diamondsAt: 0 }
-            );
-          }
+        const load: OwnedLoad = { userId, refreshAgain: false, promise: Promise.resolve() };
+        _diamondLoad = load;
+        if (!(st._diamondsUserId === userId && st._diamondsAt > 0)) {
+          /* Phase 11 line 7: a figure this account does not own - another
+             account's on a shared device, or one an older build saved with
+             no owner - is never painted as this player's balance, not while
+             the read is in flight and not after it fails. */
+          set(
+            st._diamondsUserId === userId
+              ? { isLoadingDiamonds: true }
+              : { isLoadingDiamonds: true, diamonds: 0, _diamondsUserId: null, _diamondsAt: 0 }
+          );
+        }
+        load.promise = (async () => {
           try {
-            // Load diamonds via centralized DiamondService (profiles.diamonds source-of-truth)
-            const wallet = await DiamondService.getBalance(userId);
-            set({
-              diamonds: wallet.balance || 0,
-              _diamondsUserId: userId,
-              _diamondsAt: Date.now(),
-            });
-          } catch (error) {
-            if (!_diamondBreaker.isOpen()) {
-              _diamondBreaker.trip();
-              reportError(error, 'useWalletStore.Load_diamonds_failed');
-            }
-            // 2026-08-24: this used to `set({ diamonds: 0 })`. A failed fetch is
-            // not evidence the player has no diamonds - it wiped a perfectly good
-            // cached value and showed zero, which reads as "your diamonds are
-            // gone". Keep the last known value; the next successful load or a
-            // BALANCE_UPDATED will correct it.
+            do {
+              load.refreshAgain = false;
+              try {
+                // Load diamonds via centralized DiamondService (profiles.diamonds source-of-truth)
+                const wallet = await DiamondService.getBalance(userId);
+                if (_diamondLoad !== load) return;
+                if (load.refreshAgain) continue;
+                set({
+                  diamonds: wallet.balance || 0,
+                  _diamondsUserId: userId,
+                  _diamondsAt: Date.now(),
+                });
+              } catch (error) {
+                if (!_diamondBreaker.isOpen()) {
+                  _diamondBreaker.trip();
+                  reportError(error, 'useWalletStore.Load_diamonds_failed');
+                }
+                // 2026-08-24: this used to `set({ diamonds: 0 })`. A failed fetch is
+                // not evidence the player has no diamonds - it wiped a perfectly good
+                // cached value and showed zero, which reads as "your diamonds are
+                // gone". Keep the last known value; the next successful load or a
+                // BALANCE_UPDATED will correct it.
+              }
+            } while (_diamondLoad === load && load.refreshAgain);
           } finally {
-            set({ isLoadingDiamonds: false });
+            if (_diamondLoad === load) {
+              _diamondLoad = null;
+              set({ isLoadingDiamonds: false });
+            }
           }
-        });
+        })();
+        return load.promise;
       },
 
-      loadTransactions: async (userId: string, limit = 25) => {
-        return coalesce(`transactions:${userId}:${limit}`, async () => {
-          set({ isLoadingTransactions: true });
+      loadTransactions: async (userId: string, limit = 25, opts?: { force?: boolean }) => {
+        if (_txLoad?.userId === userId && _txLoad.limit === limit) {
+          if (opts?.force) _txLoad.refreshAgain = true;
+          return _txLoad.promise;
+        }
+        // The store shows one ledger; a newer request (another account or a
+        // different page size) retires the older read's right to publish.
+        const load = { userId, limit, refreshAgain: false, promise: Promise.resolve() };
+        _txLoad = load;
+        set({ isLoadingTransactions: true });
+        load.promise = (async () => {
           try {
-            const txHistory = await WalletService.getTransactionHistory(userId, { limit });
-            const transactions: WalletTransaction[] = txHistory.map((tx) => ({
-              id: tx.id,
-              walletType: tx.walletType as WalletType,
-              amount: tx.amount,
-              direction: tx.type as 'credit' | 'debit',
-              category: tx.category as WalletTransaction['category'],
-              description: tx.description,
-              timestamp: tx.createdAt,
-              reference: tx.relatedEntityId,
-            }));
-            set({ transactions });
-          } catch (error) {
-            if (!_txBreaker.isOpen()) {
-              _txBreaker.trip();
-              reportError(error, 'useWalletStore.Load_transactions_failed');
-            }
+            do {
+              load.refreshAgain = false;
+              try {
+                const txHistory = await WalletService.getTransactionHistory(userId, { limit });
+                if (_txLoad !== load) return;
+                if (load.refreshAgain) continue;
+                const transactions: WalletTransaction[] = txHistory.map((tx) => ({
+                  id: tx.id,
+                  walletType: tx.walletType as WalletType,
+                  amount: tx.amount,
+                  direction: tx.type as 'credit' | 'debit',
+                  category: tx.category as WalletTransaction['category'],
+                  description: tx.description,
+                  timestamp: tx.createdAt,
+                  reference: tx.relatedEntityId,
+                }));
+                set({ transactions });
+              } catch (error) {
+                if (!_txBreaker.isOpen()) {
+                  _txBreaker.trip();
+                  reportError(error, 'useWalletStore.Load_transactions_failed');
+                }
+              }
+            } while (_txLoad === load && load.refreshAgain);
           } finally {
-            set({ isLoadingTransactions: false });
+            if (_txLoad === load) {
+              _txLoad = null;
+              set({ isLoadingTransactions: false });
+            }
           }
-        });
+        })();
+        return load.promise;
       },
 
       refreshAll: async (userId: string) => {
@@ -412,7 +452,11 @@ export const useWalletStore = create<WalletState>()(
       },
 
       reset: () => {
+        // Retire every in-flight read so none can repaint (or persist) the
+        // signed-out account's figures after this.
         _balanceLoad = null;
+        _diamondLoad = null;
+        _txLoad = null;
         set(initialState);
       },
     }),

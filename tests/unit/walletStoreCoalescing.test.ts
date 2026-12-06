@@ -226,3 +226,106 @@ it('a failed trailing balance read preserves the display and allows the next ret
   await useWalletStore.getState().loadBalances(USER, { force: true });
   expect(useWalletStore.getState().balances.PLAYER.total).toBe(90);
 });
+
+describe('Diamond and ledger reads are owned like the balance read', () => {
+  const diamondsOf = (balance: number) => ({ balance, lifetimeEarned: 0, lifetimeSpent: 0 });
+  const tx = (id: string) => ({
+    id,
+    walletType: 'PLAYER',
+    amount: 1,
+    type: 'credit',
+    category: 'promo',
+    description: id,
+    createdAt: '2026-12-05T00:00:00Z',
+  });
+
+  beforeEach(() => {
+    useWalletStore.getState().reset();
+    localStorage.clear();
+  });
+
+  it('an in-flight loadDiamonds resolving after reset() writes nothing to the store or storage', async () => {
+    const old = deferred<ReturnType<typeof diamondsOf>>();
+    getBalance.mockReturnValueOnce(old.promise);
+    const loading = useWalletStore.getState().loadDiamonds(USER);
+    const change = useWalletStore.getState().loadDiamonds(USER, { force: true });
+    useWalletStore.getState().reset(); // sign-out
+    old.resolve(diamondsOf(900));
+    await Promise.all([loading, change]);
+    expect(getBalance).toHaveBeenCalledOnce();
+    const st = useWalletStore.getState();
+    expect(st.diamonds).toBe(0);
+    expect(st._diamondsUserId).toBeNull();
+    expect(st.isLoadingDiamonds).toBe(false);
+    expect(localStorage.getItem('wallet-store') ?? '').not.toContain('900');
+  });
+
+  it("account A's late Diamond read never overwrites account B's", async () => {
+    const old = deferred<ReturnType<typeof diamondsOf>>();
+    getBalance.mockReturnValueOnce(old.promise).mockResolvedValueOnce(diamondsOf(30));
+    const loading = useWalletStore.getState().loadDiamonds(USER);
+    await useWalletStore.getState().loadDiamonds('another-user');
+    old.resolve(diamondsOf(900));
+    await loading;
+    const st = useWalletStore.getState();
+    expect(st._diamondsUserId).toBe('another-user');
+    expect(st.diamonds).toBe(30);
+    expect(st.isLoadingDiamonds).toBe(false);
+  });
+
+  it('a forced loadDiamonds during an in-flight read runs a trailing read and publishes the post-mutation balance', async () => {
+    const before = deferred<ReturnType<typeof diamondsOf>>();
+    const after = deferred<ReturnType<typeof diamondsOf>>();
+    getBalance.mockReturnValueOnce(before.promise).mockReturnValueOnce(after.promise);
+    const loading = useWalletStore.getState().loadDiamonds(USER);
+    // A claim credited Diamonds after the first read left.
+    const forced = Array.from({ length: 3 }, () =>
+      useWalletStore.getState().loadDiamonds(USER, { force: true })
+    );
+    expect(getBalance).toHaveBeenCalledOnce();
+    before.resolve(diamondsOf(100));
+    await vi.waitFor(() => expect(getBalance).toHaveBeenCalledTimes(2));
+    // The superseded pre-mutation snapshot is never painted.
+    expect(useWalletStore.getState().diamonds).toBe(0);
+    after.resolve(diamondsOf(125));
+    await Promise.all([loading, ...forced]);
+    expect(getBalance).toHaveBeenCalledTimes(2);
+    expect(useWalletStore.getState().diamonds).toBe(125);
+    expect(useWalletStore.getState().isLoadingDiamonds).toBe(false);
+  });
+
+  it('an in-flight loadTransactions resolving after reset() writes nothing', async () => {
+    const old = deferred<unknown[]>();
+    getTransactionHistory.mockReturnValueOnce(old.promise);
+    const loading = useWalletStore.getState().loadTransactions(USER);
+    useWalletStore.getState().reset();
+    old.resolve([tx('a-1')]);
+    await loading;
+    expect(useWalletStore.getState().transactions).toEqual([]);
+    expect(useWalletStore.getState().isLoadingTransactions).toBe(false);
+  });
+
+  it("account A's late ledger read never overwrites account B's", async () => {
+    const old = deferred<unknown[]>();
+    getTransactionHistory.mockReturnValueOnce(old.promise).mockResolvedValueOnce([tx('b-1')]);
+    const loading = useWalletStore.getState().loadTransactions(USER);
+    await useWalletStore.getState().loadTransactions('another-user');
+    old.resolve([tx('a-1')]);
+    await loading;
+    expect(useWalletStore.getState().transactions.map((t) => t.id)).toEqual(['b-1']);
+    expect(useWalletStore.getState().isLoadingTransactions).toBe(false);
+  });
+
+  it('a forced loadTransactions during an in-flight read runs one trailing read', async () => {
+    const before = deferred<unknown[]>();
+    getTransactionHistory
+      .mockReturnValueOnce(before.promise)
+      .mockResolvedValueOnce([tx('after-mutation')]);
+    const loading = useWalletStore.getState().loadTransactions(USER);
+    const forced = useWalletStore.getState().loadTransactions(USER, 25, { force: true });
+    before.resolve([tx('before-mutation')]);
+    await Promise.all([loading, forced]);
+    expect(getTransactionHistory).toHaveBeenCalledTimes(2);
+    expect(useWalletStore.getState().transactions.map((t) => t.id)).toEqual(['after-mutation']);
+  });
+});
