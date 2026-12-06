@@ -47,6 +47,10 @@ import {
 import { BlindStructureBuilder } from '../tournament/BlindStructureBuilder';
 import { Toggle } from '../table-config/controls';
 import {
+  PLAYER_HUD_TOURNAMENT_SWITCH_LABEL,
+  setPlayerHudTableSwitch,
+} from '../../services/PlayerHudTableSwitchService';
+import {
   manualTournamentBlindPreset,
   mttAndSngOpeningBlinds,
   newTournamentPlayingLevels,
@@ -317,6 +321,7 @@ export default function CreateTournamentModal({
   // ── Advanced options (PokerBros parity, 2026-08-22). Collapsed by default
   // so the modal stays usable; every field maps to an fn_create_tournament
   // p_config key. ──
+  const [hudAllowed, setHudAllowed] = useState(true);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [shortDescription, setShortDescription] = useState('');
   const [isVipOnly, setIsVipOnly] = useState(false);
@@ -1212,6 +1217,13 @@ export default function CreateTournamentModal({
           active: true,
           config: rpcConfig,
         });
+        if (!hudAllowed && scheduleId) {
+          const hud = await setPlayerHudTableSwitch(scheduleId, true);
+          if (!hud.ok) {
+            reportError(new Error(hud.message), 'CreateTournamentModal.schedule_hud_switch_failed');
+            toast.error(`Schedule Saved With The HUD Allowed: ${hud.message}`);
+          }
+        }
         if (!isCurrent()) return;
         savedSchedule.current = { scope: scheduleScope, id: scheduleId };
         toast.success(
@@ -1248,15 +1260,45 @@ export default function CreateTournamentModal({
               },
             });
           }
-          await tournamentService.createTournamentWithSatellites(
+          const created = await tournamentService.createTournamentWithSatellites(
             clubId,
             tournamentConfig,
             satellites
           );
+          if (!hudAllowed) {
+            const ids = (created ?? []).map((t) => t?.id).filter((id): id is string => Boolean(id));
+            if (ids.length === 0) {
+              reportError(
+                new Error('The HUD Setting Could Not Be Saved'),
+                'CreateTournamentModal.hud_switch_failed'
+              );
+              toast.error(
+                'Tournament Created With The HUD Allowed: The HUD Setting Could Not Be Saved'
+              );
+            } else {
+              for (const id of ids) {
+                const hud = await setPlayerHudTableSwitch(id, true);
+                if (!hud.ok) {
+                  reportError(new Error(hud.message), 'CreateTournamentModal.hud_switch_failed');
+                  toast.error(`Tournament Created With The HUD Allowed: ${hud.message}`);
+                  break;
+                }
+              }
+            }
+          }
           if (!isCurrent()) return;
           toast.success(`Main Event and ${satCount} Satellite(s) Created`);
         } else {
-          await tournamentService.createTournament(clubId, tournamentConfig);
+          const created = await tournamentService.createTournament(clubId, tournamentConfig);
+          if (!hudAllowed) {
+            const hud = created?.id
+              ? await setPlayerHudTableSwitch(created.id, true)
+              : ({ ok: false, message: 'The HUD Setting Could Not Be Saved' } as const);
+            if (!hud.ok) {
+              reportError(new Error(hud.message), 'CreateTournamentModal.hud_switch_failed');
+              toast.error(`Tournament Created With The HUD Allowed: ${hud.message}`);
+            }
+          }
           if (!isCurrent()) return;
           toast.success('Tournament created');
         }
@@ -2404,6 +2446,18 @@ export default function CreateTournamentModal({
                 </div>
               </div>
             )}
+
+            {/* ── Smarter HUD Switch (per-tournament, stored on player_hud_table_switches) ── */}
+            <div className={styles.sectionDivider}>
+              <div className={styles.toggleRow}>
+                <Toggle
+                  label={PLAYER_HUD_TOURNAMENT_SWITCH_LABEL}
+                  value={hudAllowed}
+                  onChange={setHudAllowed}
+                  tooltip="VIP Members Seated Here May See The Smarter HUD. Turn It Off And No One Sees HUD Stats At Any Table Of This Tournament."
+                />
+              </div>
+            </div>
 
             {/* ── Advanced Options (PokerBros parity, 2026-08-22) ── */}
             <div className={styles.sectionDivider}>

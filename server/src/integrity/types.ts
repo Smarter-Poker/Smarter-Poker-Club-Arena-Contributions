@@ -72,6 +72,7 @@ export interface NormalizedWinner {
 export interface NormalizedHand {
   handId: string;
   tableId: string;
+  clubId?: string | null;
   gameVariant: string;
   smallBlind: number;
   bigBlind: number;

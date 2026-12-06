@@ -45,6 +45,8 @@ import { isUuid } from './LightningRpc.js';
 import { countStoredHandMemoryDomain } from '../services/supabase/handMemoryDomainSignal.js';
 import { opponentHudOnAcceptedHand } from '../services/OpponentHudStore.js';
 import { playerHudOnAcceptedHand } from '../services/playerHud/PlayerHudFormatStore.js';
+import { integrityFeed } from '../integrity/IntegrityFeed.js';
+import type { HandHistoryRow } from '../integrity/HandEventAdapter.js';
 
 /** One formed seat, as the formation barrier wrote it. */
 export interface LightningParticipant {
@@ -327,8 +329,41 @@ export async function loadLightningParticipants(
   });
 }
 
+/**
+ * Observe-only anti-cheat feed hook for accepted Lightning hands (`INTEGRITY_FEED=on`), matching
+ * `ServerTableEngineSettlement.ts`. Never throws or blocks settlement.
+ */
+export function ingestAcceptedLightningHandForIntegrity(
+  handRow: Record<string, unknown>,
+  handHistoryId: string,
+  hostTableId: string,
+  fallbackClubId: string | null = null,
+  feed: Pick<typeof integrityFeed, 'ingestRow'> = integrityFeed
+): void {
+  if (process.env.INTEGRITY_FEED !== 'on') return;
+  try {
+    const clubId =
+      typeof handRow.club_id === 'string' && handRow.club_id.trim()
+        ? handRow.club_id.trim()
+        : fallbackClubId;
+    const tableId =
+      typeof handRow.table_id === 'string' && handRow.table_id.trim()
+        ? handRow.table_id.trim()
+        : hostTableId;
+    feed.ingestRow({
+      ...(handRow as HandHistoryRow),
+      id: handHistoryId,
+      table_id: tableId,
+      club_id: clubId,
+    });
+  } catch {
+    /* observe-only: never affect settlement */
+  }
+}
+
 /** The production backend. */
 export function createSupabaseLightningHandBackend(): LightningHandBackend {
+  const hostClubIds = new Map<string, string | null>();
   return {
     async beginDealing(instanceId, dealWindowMs, now) {
       const out = await okCall('fn_lightning_instance_begin_dealing', {
@@ -376,6 +411,15 @@ export function createSupabaseLightningHandBackend(): LightningHandBackend {
       // the club rake defaults refreshRakeConfig reads beside it. Those ride
       // loadTable's own club embed (2026-10-26): one round trip, not two.
       const table = (await loadTable(hostTableId)) as unknown as LightningHostRules;
+      const clubId =
+        typeof table.club_id === 'string' && table.club_id.trim() ? table.club_id.trim() : null;
+      hostClubIds.delete(hostTableId);
+      hostClubIds.set(hostTableId, clubId);
+      while (hostClubIds.size > 1_024) {
+        const oldest = hostClubIds.keys().next().value;
+        if (oldest === undefined) break;
+        hostClubIds.delete(oldest);
+      }
       return { ...table, club_rake_defaults: table.club_id ? table.club_rake_defaults : null };
     },
 
@@ -472,6 +516,18 @@ export function createSupabaseLightningHandBackend(): LightningHandBackend {
         playerHudOnAcceptedHand(a.handRow, id);
       } catch {
         /* never into settlement */
+      }
+      if (process.env.INTEGRITY_FEED === 'on') {
+        try {
+          ingestAcceptedLightningHandForIntegrity(
+            a.handRow,
+            id,
+            a.hostTableId,
+            hostClubIds.get(a.hostTableId) ?? null
+          );
+        } catch {
+          /* observe-only: never into settlement */
+        }
       }
       return {
         ok: true,

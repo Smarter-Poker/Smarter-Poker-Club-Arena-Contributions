@@ -60,6 +60,11 @@ import {
   PLAYER_HUD_ROLLOUT_SETTING,
   playerHudRolloutFrom,
 } from '../../services/playerHud/PlayerHudRollout.js';
+import {
+  PLAYER_HUD_INTEGRITY_PUBLISH_COMPILED,
+  PLAYER_HUD_INTEGRITY_PUBLISH_SETTING,
+  playerHudIntegrityPublishFrom,
+} from '../../integrity/PublicCountEventSink.js';
 
 const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
 const read = (p: string) => readFileSync(join(REPO, p), 'utf8');
@@ -102,6 +107,8 @@ const CODE_VALUE: Readonly<Record<string, number>> = {
   'horse.reraisedFlopFoldField': OMAHA_RERAISED_FLOP_FOLD_FIELD_DEFAULT,
   // PlayerHudRollout: 0 is off (the HUD routes answer 404 before authentication, nothing is recorded)
   [PLAYER_HUD_ROLLOUT_SETTING]: PLAYER_HUD_ROLLOUT_COMPILED,
+  // PublicCountEventSink: 0 is off (public-count integrity flags log only and never write anti_cheat_events)
+  [PLAYER_HUD_INTEGRITY_PUBLISH_SETTING]: PLAYER_HUD_INTEGRITY_PUBLISH_COMPILED,
   // HorseOmahaOptionGameScope: 0 is "no scope" (only 4 or 5 confines an option to a game)
   ...Object.fromEntries(GAME_SCOPE_KEYS.map((key) => [key, 0])),
   // HorseOmahaBlanketRowsOffInPlo45Cash: 0 is "not listed" (only 1 lists a blanket row)
@@ -123,6 +130,7 @@ const ADDED_AFTER_THE_SEED: readonly string[] = [
   'horse.opponentRecordHalfLifeDays',
   'horse.reraisedFlopFoldField',
   PLAYER_HUD_ROLLOUT_SETTING,
+  PLAYER_HUD_INTEGRITY_PUBLISH_SETTING,
   ...GAME_SCOPE_KEYS,
   ...BLANKET_ROW_OFF_KEYS,
   ...TEN_HAND_WINDOW_GAME_KEYS,
@@ -175,6 +183,7 @@ describe('every runtime-tunable setting has a published default equal to its com
     expect(horseCashStackCeilingBBFrom(parsed.snapshot)).toBe(0);
     // and the Smarter HUD stays off: version 1 does not name its key, so the compiled 0 serves
     expect(playerHudRolloutFrom(parsed.snapshot)).toBe(0);
+    expect(playerHudIntegrityPublishFrom(parsed.snapshot)).toBe(0);
   });
 
   it('every key has a reader', () => {
@@ -202,6 +211,10 @@ describe('every runtime-tunable setting has a published default equal to its com
         // playerHudRolloutFrom (read from the store's current snapshot by the HUD routes and recorder)
         expect(spec.key, spec.key).toBe(PLAYER_HUD_ROLLOUT_SETTING);
         expect(playerHudRolloutFrom({ values: { [spec.key]: 1 } })).toBe(1);
+      } else if (spec.consumer === 'player_hud_integrity_publish') {
+        // playerHudIntegrityPublishFrom (read from the store's current snapshot by PublicCountEventSink)
+        expect(spec.key, spec.key).toBe(PLAYER_HUD_INTEGRITY_PUBLISH_SETTING);
+        expect(playerHudIntegrityPublishFrom({ values: { [spec.key]: 1 } })).toBe(1);
       } else expect(spec.key.startsWith('lightning.fastFold'), spec.key).toBe(true);
     }
     expect(

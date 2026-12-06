@@ -20,6 +20,8 @@ and the Smarter HUD recording switch (`playerHud.rollout`) are on.
 | Law registry              | `docs/laws.d/server-src-services-playerHud-integrity-integritySignalsTakeCountsOnly.md` |
 | Feed wiring               | `server/src/integrity/PublicCountReview.ts` (+ `PublicCountReview.test.ts`)             |
 | Engine reader             | `server/src/integrity/PublicCountSources.ts`                                            |
+| Default-OFF event sink    | `server/src/integrity/PublicCountEventSink.ts` (+ `PublicCountEventSink.test.ts`)       |
+| Operator view             | `src/pages/AntiCheatPage.tsx`, `src/utils/antiCheatFlagReason.ts`                       |
 
 ## The rules these modules are held to
 
@@ -82,13 +84,18 @@ Reason codes are `publicCounts.<family>.<signal id>[.a|.b]`, plus `publicCounts.
 `publicCounts.notJudged.<family>` (weight 0) naming the signals of a fired pair that were too thin to judge. The
 detail is the signal's plain sentence prefixed `Player A = <id>, Player B = <id>, game <family>.`
 
-**Where an operator sees it today.** Only in the engine's log: the feed's existing
-`[IntegrityFeed] N integrity flag(s) ...` warning line now also prints every `publicCounts.*` reason in full, and a
-second line, `public-count coverage this pass: ...`, says how many pairs and accounts were looked at, how many were
-NOT JUDGED (no head-to-head record in memory, or too thin), quiet, fired, and errors. That is the same channel every
-existing feed finding uses: `toAntiCheatEvent` is still unwired (no feed finding is persisted), and no page shows
-them. Persisting feed findings to `anti_cheat_events` (read by `AntiCheatPage.tsx`) would be a separate change for
-every detector at once.
+**Where an operator sees it today.** In the engine's log by default, and optionally on the club's Anti-Cheat Events tab (`src/pages/AntiCheatPage.tsx`) when the runtime setting `playerHud.integrityPublish` is switched to `1`:
+
+1. **Engine log (always when `INTEGRITY_FEED=on` and `playerHud.rollout > 0`):** the feed's existing `[IntegrityFeed] N integrity flag(s) ...` warning line prints every `publicCounts.*` reason in full, and `public-count coverage this pass: ...` reports how many pairs and accounts were looked at, NOT JUDGED, quiet, fired, and errors.
+2. **Optional `anti_cheat_events` sink (`PublicCountEventSink.ts`, default `0` OFF):** registered in `server/src/engine/runtimeSettings/registry.ts` as `playerHud.integrityPublish` (`integer`, `0..1`, compiled default `0`). It does **zero work** unless `INTEGRITY_FEED=on`, `playerHud.rollout > 0`, and `playerHud.integrityPublish === 1`. When turned on (`1`), `PublicCountEventSink` converts fired `play_pattern` (`play_pattern_review`) and `publicCounts.*` `collusion` (`collusion_suspicion`) flags via `toAntiCheatEvent` inside `IntegrityFeed.analyzeAsync` (detached background pass, never on the hand settlement path), deduplicated to **at most one insert per 24 hours per `(user_id, event_type, pair_key)`**, capped at 25 writes per pass and 50,000 remembered keys, with a 5-minute cooldown on insert errors so it never retries in a loop or throws.
+3. **Operator Anti-Cheat Page (`src/pages/AntiCheatPage.tsx` and `src/utils/antiCheatFlagReason.ts`):** formats `publicCounts.*` reason codes (`softPlay.threeBet`, `softPlay.cbet`, `foldAnomaly.foldTo3Bet`, `foldAnomaly.foldToCbet`, `showdownFlow`, `mutualSoftPlay`) and `play_pattern` / `play_pattern_review` (`Position Uniformity Review`) into clear Title Case operator summaries without ever naming simulated players or account categories.
+
+### Conservative initial calibration protocol (before setting `playerHud.integrityPublish = 1`)
+
+1. Keep `playerHud.integrityPublish = 0` (its compiled default) through rollout `1` and initial rollout `2` observation.
+2. Inspect the `[IntegrityFeed] public-count coverage this pass:` log lines over at least 7 days of real table traffic to measure empirical fire rates across `PAIR_THRESHOLDS` (`minPairOpportunities = 30`, `minRestOpportunities = 200`, `chance = 0.001`) and `SOLO_THRESHOLDS` (`minCellVariance = 100`, `chance = 0.001`).
+3. Verify that multi-table heads-up specialists and friendly cash regulars do not produce noisy single-signal alerts; adjust `PAIR_THRESHOLDS` / `SOLO_THRESHOLDS` in a reviewed engine release if needed before publishing `playerHud.integrityPublish = 1`.
+4. Remember the pre-rollback ordering rule in [`docs/player-hud/ROLLBACK.md`](./ROLLBACK.md): withdraw both `playerHud.rollout` and `playerHud.integrityPublish` from `ca_engine_runtime_settings_active` before rolling the engine back below the release that registered them.
 
 **Inputs, all existing memory reads** (`PublicCountSources.ts`): `OpponentHudStore.profile(account, family)` (`life`,
 `xc`) and `PlayerHudFormatStore`'s exported `versusStats(viewer, opponent, family)`. A profile or a record not warm
@@ -340,13 +347,8 @@ result; the exported functions' parameter lists; identical results whatever else
 no card, hole-card or hand-row token; a fixed import list with no database, network, clock, timer, random
 source, file or log; and no import of the signals from the player HUD sources or its handler.
 
-## Not done
+## Remaining future work
 
-- No persistence: feed findings (these and every other detector's) reach only the engine log;
-  `toAntiCheatEvent` remains unwired.
-- No migration, table, function, cron or publication; no database read or write.
-- No operator page or view.
-- No calibration against production counts. The thresholds come from the arithmetic above and the
-  existing scans' own floors (20 shared hands, a 0.8 direction ratio); they have not been run over real
-  profiles, so the real fire rate is unknown.
+- `playerHud.integrityPublish` ships at compiled default `0` (OFF) until empirical fire rates from the `[IntegrityFeed]` coverage log are reviewed under the calibration protocol above; non-public-count detectors (`BotDetector`, legacy `CollusionDetector` edges without `publicCounts.*` reasons) remain log-only.
+- No new database table, migration, cron or realtime publication is added by the sink; it writes bounded, 24-hour deduplicated rows to the existing `anti_cheat_events` table only when `playerHud.integrityPublish = 1`.
 - No SQL restatement of the pair arithmetic for `fn_ca_collusion_scan`.

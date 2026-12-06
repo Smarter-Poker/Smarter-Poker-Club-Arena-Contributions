@@ -2,15 +2,18 @@
  * THE SMARTER HUD: A CLUB CAN TURN THE HUD OFF AT A TABLE (2026-12-03, lanes ENGINE-GAMES and CLUB-SWITCH).
  *
  * THE SWITCH lives in its own table, `public.player_hud_table_switches` (migration
- * 20261203195942_player_hud_format_and_versus_profiles.sql, lane CLUB-SWITCH), keyed by the GAME:
+ * 20261203195942_player_hud_format_and_versus_profiles.sql, lane CLUB-SWITCH; extended to whole-club and
+ * whole-tournament switches in lane HUD-OPS, 2026-12-05), keyed by the club, tournament, cash game or table:
+ *   - a whole club (`clubs.id`) overrides every cash game, Lightning room, tournament and table in that club when off;
+ *   - a tournament (`tournaments.id`) covers every table of that MTT, SNG, Spin or Satellite;
  *   - a table of a cash game's cluster is governed by its game, under the game id (`tables.cluster_id`, which is
  *     `cash_games.id`), so one switch covers every table the cluster opens, now or later;
  *   - a Lightning room is governed by its cluster's game the same way (LightningHandHost.clusterId);
- *   - any other table (a tournament table, a hand-run table with no cluster) by its own table id.
+ *   - any other table by its own table id (`tables.id`).
  * GameServer.playerHudTable puts that key on the record (`hudSwitchKey`) from memory. The club sets the switch through
  * fn_player_hud_set_table_switch (refused unless fn_can_create_games admits the caller); the engine reads it through
- * fn_player_hud_table_switch_read: true off, false allowed, NULL no row (allowed). No table-creation path and no
- * `tables` or `tournaments` column is read or written for it (owner decision, December 3, 2026).
+ * fn_player_hud_table_switch_read: true off (including when a governing club or tournament switch is off), false
+ * allowed, NULL no row (allowed). No table-creation path and no `tables` or `tournaments` column is written for it.
  *
  * WHAT IT DOES. While the switch is on, /hud/table and /hud/player answer the refusal PLAYER_HUD_OFF_REFUSAL
  * ("HUD Is Off At This Table", status PLAYER_HUD_OFF_STATUS) to every caller seated there, before any entitlement is
@@ -69,7 +72,11 @@ export class PlayerHudTableSwitches {
   /**
    * Is the HUD off at this table: true off, false on, null could not tell. Never throws.
    */
-  async hudOff(record: { hudSwitchKey?: string | null }): Promise<boolean | null> {
+  async hudOff(record: {
+    hudSwitchKey?: string | null;
+    anonymous?: boolean;
+  }): Promise<boolean | null> {
+    if (record.anonymous === true) return true;
     try {
       if (!record.hudSwitchKey) return false;
       const answer = await this.one(record.hudSwitchKey);

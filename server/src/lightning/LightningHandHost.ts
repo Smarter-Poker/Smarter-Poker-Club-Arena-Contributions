@@ -754,6 +754,14 @@ export class LightningHandHost {
     return typeof variant === 'string' && variant ? variant : null;
   }
 
+  /**
+   * THE SMARTER HUD (GameServer.playerHudTable): whether this hand's cluster deals anonymous seats
+   * (`rules.is_anonymous === true`), so `/hud/table` and `/hud/player` never reveal seated user IDs or lifetime stats.
+   */
+  get isAnonymous(): boolean {
+    return this.rules?.is_anonymous === true;
+  }
+
   /** Resolves when the host has settled, abandoned or given up. */
   whenFinished(): Promise<void> {
     return this.finished;

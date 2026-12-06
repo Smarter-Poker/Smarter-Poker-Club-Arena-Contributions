@@ -401,6 +401,10 @@ async function switchedOff(
   deps: PlayerHudDeps,
   at: SeatedAt
 ): Promise<boolean> {
+  if (at.record.anonymous === true) {
+    refuse(res, PLAYER_HUD_OFF_STATUS, PLAYER_HUD_OFF_REFUSAL);
+    return true;
+  }
   if (!deps.tableSwitch) return false;
   const off = await deps.tableSwitch.hudOff(at.record);
   if (off === false) return false;

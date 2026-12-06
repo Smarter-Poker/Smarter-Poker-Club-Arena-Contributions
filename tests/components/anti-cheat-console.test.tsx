@@ -302,4 +302,73 @@ describe('the collusion screen shows the open queue and says what it closed', ()
     await waitFor(() => expect(toastState.error).toHaveBeenCalled());
     expect(toastState.success).not.toHaveBeenCalled();
   });
+
+  it('renders public-count review events with Title Case labels and partner summaries on the Events tab', async () => {
+    fromMock.mockImplementation((table: string) => {
+      const chain: Record<string, unknown> = {};
+      for (const method of ['select', 'eq', 'is', 'in', 'order', 'limit']) {
+        chain[method] = () => chain;
+      }
+      if (table === 'anti_cheat_events') {
+        chain.then = (resolve: (value: unknown) => unknown) =>
+          resolve({
+            data: [
+              {
+                id: 'ev-1',
+                player_id: '11111111-1111-4111-8111-111111111111',
+                event_type: 'play_pattern_review',
+                details: {
+                  flag_type: 'play_pattern',
+                  user_ids: ['11111111-1111-4111-8111-111111111111'],
+                  hands_analyzed: 2000,
+                  reasons: [
+                    {
+                      code: 'publicCounts.nlh.uniformity.vpipByPosition',
+                      detail: 'd',
+                      weight: 0.9,
+                    },
+                  ],
+                },
+                created_at: '2026-12-05T12:00:00Z',
+              },
+              {
+                id: 'ev-2',
+                player_id: '11111111-1111-4111-8111-111111111111',
+                event_type: 'collusion_suspicion',
+                details: {
+                  flag_type: 'collusion',
+                  user_ids: [
+                    '11111111-1111-4111-8111-111111111111',
+                    '22222222-2222-4222-8222-222222222222',
+                  ],
+                  hands_analyzed: 90,
+                  reasons: [
+                    { code: 'publicCounts.plo5.softPlay.threeBet.a', detail: 'd', weight: 0.8 },
+                  ],
+                },
+                created_at: '2026-12-05T12:05:00Z',
+              },
+            ],
+            error: null,
+          });
+      } else {
+        chain.then = (resolve: (value: unknown) => unknown) => resolve({ data: [], error: null });
+      }
+      return chain;
+    });
+
+    render(<AntiCheatPage />);
+    await waitFor(() => expect(screen.getByText('Open Flags')).toBeTruthy());
+    await act(async () => {
+      fireEvent.click(screen.getByText('Events'));
+    });
+
+    await waitFor(() => expect(screen.getByText('Recent Events (2)')).toBeTruthy());
+    expect(
+      screen.getByText(/Position Uniformity Review \(VPIP\) \(NLH\) · 2,000 Hands Reviewed/)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Soft Play On 3-Bet Rate \(PLO5\) · 90 Hands Reviewed With 22222222/)
+    ).toBeTruthy();
+  });
 });

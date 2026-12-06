@@ -21,6 +21,11 @@ import BBJThresholdPanel from '../components/bbj/BBJThresholdPanel';
 import BBJMiniPanel from '../components/bbj/BBJMiniPanel';
 import ClubHandCountPanel from '../components/club/ClubHandCountPanel';
 import SpinActivationPanel from '../components/club/SpinActivationPanel';
+import {
+  PLAYER_HUD_CLUB_SWITCH_LABEL,
+  getPlayerHudTableSwitch,
+  setPlayerHudTableSwitch,
+} from '../services/PlayerHudTableSwitchService';
 import { sanitizeInput } from '../utils/sanitizeInput';
 import PageSkeleton from '../components/common/PageSkeleton';
 import AuditLog from '../components/admin/AuditLog';
@@ -59,6 +64,93 @@ function roleLabelForHandover(role: string): string {
     default:
       return 'Player';
   }
+}
+
+export function ClubPlayerHudSwitchSection({ clubId }: { clubId: string }) {
+  const toast = useToast();
+  const [hudAllowed, setHudAllowed] = useState<boolean | null>(null);
+  const [savingHud, setSavingHud] = useState(false);
+  const [hudStatus, setHudStatus] = useState<{ text: string; refused: boolean } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setHudAllowed(null);
+    setHudStatus(null);
+    void getPlayerHudTableSwitch(clubId).then((answer) => {
+      if (!live) return;
+      if (answer.ok) {
+        setHudAllowed(!answer.hudOff);
+      } else if (answer.reason === 'game_not_found') {
+        setHudAllowed(true);
+      } else {
+        setHudStatus({ text: answer.message, refused: true });
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [clubId]);
+
+  const toggleClubHud = async () => {
+    if (savingHud || hudAllowed === null) return;
+    const next = !hudAllowed;
+    setSavingHud(true);
+    const answer = await setPlayerHudTableSwitch(clubId, !next);
+    setSavingHud(false);
+    if (answer.ok) {
+      const nextAllowed = !answer.hudOff;
+      setHudAllowed(nextAllowed);
+      const message = answer.hudOff
+        ? 'Smarter HUD Turned Off In This Club'
+        : 'Smarter HUD Allowed In This Club';
+      setHudStatus({ text: message, refused: false });
+      toast.success(message);
+    } else {
+      setHudStatus({ text: answer.message, refused: true });
+      toast.error(answer.message);
+    }
+  };
+
+  return (
+    <section className="settings-section arena-case arena-ops-case">
+      <h3 id="settings-player-hud" className="arena-section-title">
+        Smarter HUD
+      </h3>
+      <div className="toggle-row">
+        <div className="toggle-info">
+          <span className="toggle-label">{PLAYER_HUD_CLUB_SWITCH_LABEL}</span>
+          <span className="toggle-desc">
+            {hudAllowed === null
+              ? 'Checking Current Setting'
+              : hudAllowed === false
+                ? 'Smarter HUD Is Turned Off Across Every Table And Tournament In This Club'
+                : 'VIP Members Seated In This Club May See The Smarter HUD Unless Turned Off On A Game'}
+          </span>
+        </div>
+        <div className="arena-switch settings-toggle">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={hudAllowed === true}
+            aria-label={PLAYER_HUD_CLUB_SWITCH_LABEL}
+            className={hudAllowed === true ? 'toggle-btn active' : 'toggle-btn'}
+            onClick={() => void toggleClubHud()}
+            disabled={hudAllowed === null || savingHud}
+          >
+            {hudAllowed === null ? '...' : hudAllowed === false ? 'OFF' : 'ON'}
+          </button>
+        </div>
+      </div>
+      {hudStatus && (
+        <small
+          className={hudStatus.refused ? 'form-hint form-hint--error' : 'form-hint'}
+          role={hudStatus.refused ? 'alert' : 'status'}
+        >
+          {hudStatus.text}
+        </small>
+      )}
+    </section>
+  );
 }
 import { reportError } from '../utils/errorReporter';
 import { safeErrorMessage } from '../utils/safeErrorMessage';
@@ -269,6 +361,7 @@ export default function ClubSettingsPage() {
   // accepts role IN ('owner','co_owner','admin','manager','agent').
   const canSeeAuditLog =
     isOwner || isClubStaff(userRole) || userRole === 'agent' || userRole === 'super_agent';
+  const canManageClubHud = isOwner || userRole === 'co_owner' || userRole === 'admin';
   const retirementBlockedReason = retirementImpact
     ? blockingRetirementReason(retirementImpact)
     : null;
@@ -1828,6 +1921,11 @@ export default function ClubSettingsPage() {
         {/* HIT AND RUN (owner 2026-11-06): the club's hand count before
             leaving. The database decides who may change it. */}
         {clubUUID && <ClubHandCountPanel clubId={clubUUID} />}
+
+        {/* THE SMARTER HUD whole-club switch (lane HUD-OPS, 2026-12-05): stored
+            under clubs.id in player_hud_table_switches; overrides every cash game,
+            Lightning room, tournament and table in this club when turned off. */}
+        {canManageClubHud && clubUUID && <ClubPlayerHudSwitchSection clubId={clubUUID} />}
 
         {/* Spins - the owner's switch and the wallet behind it.
             Placed here, after Buy-In Limits, because it is the only other

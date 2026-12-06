@@ -26,6 +26,7 @@ import type {
 export interface HandHistoryRow {
   id?: string | null;
   table_id?: string | null;
+  club_id?: string | null;
   hand_number?: number | null;
   game_variant?: string | null;
   small_blind?: number | null;
@@ -116,6 +117,7 @@ function isForced(a: NormalizedActionType): boolean {
 export function fromHandHistoryRow(row: HandHistoryRow): NormalizedHand {
   const handId = toStr(row.id, `hand-${toNum(row.hand_number, 0)}`);
   const tableId = toStr(row.table_id, 'unknown-table');
+  const clubId = typeof row.club_id === 'string' && row.club_id.trim() ? row.club_id.trim() : null;
 
   const players: NormalizedPlayer[] = Array.isArray(row.players)
     ? row.players.map((p) => {
@@ -171,6 +173,7 @@ export function fromHandHistoryRow(row: HandHistoryRow): NormalizedHand {
   return {
     handId,
     tableId,
+    clubId,
     gameVariant: toStr(row.game_variant, 'unknown'),
     smallBlind: toNum(row.small_blind),
     bigBlind: toNum(row.big_blind, 1),

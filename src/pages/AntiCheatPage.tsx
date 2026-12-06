@@ -31,7 +31,11 @@ import { isAuthzError } from '../utils/clubDashboard';
 import { adminRemovePlayerFromClubTables } from '../services/IntegrityActionService';
 import { reportError } from '../utils/errorReporter';
 import { playerDisplayName, PLAYER_NAME_COLUMNS } from '../utils/playerDisplayName';
-import { describeFlagReason } from '../utils/antiCheatFlagReason';
+import {
+  describeAntiCheatEventDetails,
+  describeFlagReason,
+  formatIntegrityTypeLabel,
+} from '../utils/antiCheatFlagReason';
 
 type Severity = 'critical' | 'high' | 'medium' | 'low';
 
@@ -942,7 +946,9 @@ export default function AntiCheatPage() {
             <h2 className="arena-section-title">Review Flag</h2>
             <div className={styles.reviewHeader}>
               <SeverityBadge severity={reviewTarget.severity} />
-              <span className={styles.flagType}>{reviewTarget.flag_type}</span>
+              <span className={styles.flagType}>
+                {formatIntegrityTypeLabel(reviewTarget.flag_type)}
+              </span>
             </div>
             <p className="arena-ops-copy">
               Player:{' '}
@@ -1079,7 +1085,11 @@ export default function AntiCheatPage() {
                       .sort((a, b) => b[1] - a[1])
                       .map(([type, count]) => (
                         <li key={type}>
-                          <ArenaRow title={type} signal={fmt(count)} signalTone="attention" />
+                          <ArenaRow
+                            title={formatIntegrityTypeLabel(type)}
+                            signal={fmt(count)}
+                            signalTone="attention"
+                          />
                         </li>
                       ))}
                   </ul>
@@ -1126,7 +1136,9 @@ export default function AntiCheatPage() {
                   <div className={`arena-ledger-row ${styles.caseRow}`}>
                     <div className={styles.caseHead}>
                       <SeverityBadge severity={f.severity} />
-                      <strong className={styles.flagType}>{f.flag_type}</strong>
+                      <strong className={styles.flagType}>
+                        {formatIntegrityTypeLabel(f.flag_type)}
+                      </strong>
                       <span
                         className={styles.caseStatus}
                         data-open={f.status === 'open' || undefined}
@@ -1208,28 +1220,40 @@ export default function AntiCheatPage() {
             <>
               <h2 className="arena-section-title">Recent Events ({events.length})</h2>
               <ul className="arena-ops-rows arena-ops-rows--single">
-                {events.map((ev, i) => (
-                  <li key={ev.id || i}>
-                    <ArenaRow
-                      title={ev.player?.display_name || ev.player_id?.substring(0, 8) || 'System'}
-                      line={
-                        <>
-                          {ev.details ? JSON.stringify(ev.details).substring(0, 80) : '-'} ·{' '}
-                          {timeAgo(ev.created_at)}
-                        </>
-                      }
-                      signal={ev.event_type}
-                      signalTone={
-                        ev.event_type.includes('kicked')
-                          ? 'danger'
-                          : ev.event_type.includes('blocked')
-                            ? 'attention'
-                            : 'live'
-                      }
-                      className={styles.eventRow}
-                    />
-                  </li>
-                ))}
+                {events.map((ev, i) => {
+                  const detailView = describeAntiCheatEventDetails(
+                    ev.event_type,
+                    ev.details,
+                    ev.player_id
+                  );
+                  return (
+                    <li key={ev.id || i}>
+                      <ArenaRow
+                        title={ev.player?.display_name || ev.player_id?.substring(0, 8) || 'System'}
+                        line={
+                          <>
+                            {detailView.summary}
+                            {detailView.otherIds.length > 0
+                              ? ` With ${detailView.otherIds.map((id) => id.substring(0, 8)).join(', ')}`
+                              : ''}{' '}
+                            · {timeAgo(ev.created_at)}
+                          </>
+                        }
+                        signal={formatIntegrityTypeLabel(ev.event_type)}
+                        signalTone={
+                          ev.event_type.includes('kicked')
+                            ? 'danger'
+                            : ev.event_type.includes('blocked') ||
+                                ev.event_type === 'play_pattern_review' ||
+                                ev.event_type === 'collusion_suspicion'
+                              ? 'attention'
+                              : 'live'
+                        }
+                        className={styles.eventRow}
+                      />
+                    </li>
+                  );
+                })}
               </ul>
             </>
           )}

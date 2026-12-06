@@ -17,26 +17,44 @@ import { supabase } from '../lib/supabase';
 export const PLAYER_HUD_SET_SWITCH_RPC = 'fn_player_hud_set_table_switch' as const;
 export const PLAYER_HUD_GET_SWITCH_RPC = 'fn_player_hud_get_table_switch' as const;
 export const PLAYER_HUD_SWITCH_LABEL = 'Allow Smarter HUD At This Table' as const;
+export const PLAYER_HUD_CLUB_SWITCH_LABEL = 'Allow Smarter HUD In This Club' as const;
+export const PLAYER_HUD_TOURNAMENT_SWITCH_LABEL = 'Allow Smarter HUD In This Tournament' as const;
 
 export type PlayerHudSwitchAnswer =
-  | { ok: true; key: string; hudOff: boolean }
-  | { ok: false; message: string };
+  | { ok: true; key: string; hudOff: boolean; clubHudOff: boolean }
+  | { ok: false; message: string; reason?: string };
 
 const REFUSALS: Record<string, string> = {
   not_signed_in: 'Sign In Again To Change The HUD Setting',
   invalid_request: 'The HUD Setting Could Not Be Saved',
   game_not_found: 'This Game Was Not Found',
-  not_authorized: 'You Cannot Change The HUD Setting For This Game',
+  not_authorized: 'You Cannot Change This Smarter HUD Setting',
 };
 const FAILED = 'The HUD Setting Could Not Be Saved';
 const UNREAD = 'The HUD Setting Could Not Be Read';
 
 function answerOf(data: unknown, fallback: string): PlayerHudSwitchAnswer {
-  const row = (data ?? {}) as { ok?: unknown; key?: unknown; hud_off?: unknown; reason?: unknown };
-  if (row.ok === true && typeof row.key === 'string')
-    return { ok: true, key: row.key, hudOff: row.hud_off === true };
-  const reason = typeof row.reason === 'string' ? row.reason : '';
-  return { ok: false, message: REFUSALS[reason] ?? fallback };
+  const row = (data ?? {}) as {
+    ok?: unknown;
+    key?: unknown;
+    hud_off?: unknown;
+    club_hud_off?: unknown;
+    reason?: unknown;
+  };
+  if (row.ok === true && typeof row.key === 'string') {
+    return {
+      ok: true,
+      key: row.key,
+      hudOff: row.hud_off === true,
+      clubHudOff: row.club_hud_off === true,
+    };
+  }
+  const reason = typeof row.reason === 'string' && row.reason ? row.reason : undefined;
+  return {
+    ok: false,
+    message: (reason ? REFUSALS[reason] : undefined) ?? fallback,
+    ...(reason ? { reason } : {}),
+  };
 }
 
 /** Turn the HUD off (`hudOff` true) or allow it, for a cash game id or a table id. Never throws. */

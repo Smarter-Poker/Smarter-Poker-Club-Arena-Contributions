@@ -445,18 +445,34 @@ alert and the gap knowingly). Not run: no database was touched by this lane.
    table) from that game's own counts, a rate shows only from 20 opportunities, and the sheet has Preflop
    (and Short Stack at a tournament) only. These games start counting when recording starts; nothing is
    read back from before.
-   8b. A club can turn the HUD off for one cash game (every table it opens) or one table: the switch
-   "Allow Smarter HUD At This Table" when the cash game is created (Table Config, Regular tab), and the same
-   switch in Edit Table on the club's Game Management page for a running table. Seated players there are
-   answered `HUD Is Off At This Table` within a minute; hands are still counted. Only someone who may run that
-   club's games can set it (lane CLUB-SWITCH changelog).
+   8b. A club can turn the HUD off for the whole club, one tournament, one cash game (every table it opens) or one
+   table: "Allow Smarter HUD In This Club" on Club Settings (owner, co-owner and admin), "Allow Smarter HUD In This
+   Tournament" when a tournament is created or edited on Game Management, "Allow Smarter HUD At This Table" when a
+   cash game is created (Table Config, Regular tab), and the same switch in Edit Table on the club's Game Management
+   page for a running table. A whole-club or whole-tournament Off switch overrides every table inside it. Seated
+   players there are answered `HUD Is Off At This Table` within a minute; hands are still counted. Only someone who
+   may run that club's games can set it (lanes CLUB-SWITCH and HUD-OPS).
 9. Read every screen for anything that marks a seat as a Horse (`docs/player-hud/BRIEF.md:37-41`).
 10. Sign in as any account not on the list (a VIP one, or a staff account, if he has one), or have someone do
     it beside him, at the same table: no plates, no HUD key, nothing new. That account is being told the HUD
     does not exist.
 11. Name the next few beta players (the beta-list migration above, no switch), then say "launch" (rollout 2),
     or list the changes. Until he does, no player but those on the list has it. To stop at any point say
-    "off" (rollout 0).
+    "off" (rollout 0; full step-by-step rollback and pre-rollback key-withdrawal runbook:
+    [`docs/player-hud/ROLLBACK.md`](./ROLLBACK.md)).
+
+### Live spectator gate verification receipt (2026-12-05) and mandatory pre-rollout-2 check
+
+- **2026-12-05 live verification receipt (`2026-12-06T00:36:57.504Z` UTC):** ran read-only
+  `node scripts/ops/verify-hud-spectator-gate.mjs` against `https://engine.smarter.poker`. All 6 probes
+  (`unauthenticated` and `invalid_bearer` across `POST /hud/table`, `POST /hud/player`, and `POST /hud/me`)
+  returned HTTP `404` with `seats=0, groups=0`, exiting `0` (`verdict=PASS`).
+- **Mandatory pre-rollout-2 seated-player gate check:** after rollout `1` is enabled and BEFORE advancing
+  `playerHud.rollout` to `2`, an operator MUST run:
+  `HUD_SPECTATOR_TOKEN=<non-seated-session-jwt> node scripts/ops/verify-hud-spectator-gate.mjs --table-id <live-table-uuid>`
+  (never passing or logging raw tokens into transcripts) and confirm exit `0`: `POST /hud/table` and
+  `POST /hud/player` refuse the watching-only caller with `403` (`You Must Be Seated At This Table`) or `404`
+  and `seats=0, groups=0`.
 
 ## 5. Where documents and code disagree
 

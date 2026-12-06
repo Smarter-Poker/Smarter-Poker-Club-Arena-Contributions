@@ -1460,6 +1460,35 @@ describe('lane ENGINE-GAMES: every game, the club switch and the plate choice', 
     expect((await call(handlePlayerHudTable, w.deps, { tableId: 't1' })).status).toBe(200);
   });
 
+  it('anonymous cash and Lightning tables: 403 "HUD Is Off At This Table" with zero stats and zero trial spend', async () => {
+    for (const kind of ['cash', 'lightning'] as const) {
+      const w = world({ trialAllowance: 5 });
+      w.table.anonymous = true;
+      if (kind === 'lightning') {
+        w.table.handCount = 0;
+        w.table.handId = 'lightning-hand-1';
+      }
+      // Even if the club/table switch says ON (or is absent), anonymous tables never serve opponent stats
+      w.deps.tableSwitch = { hudOff: async () => false };
+      const refusal = { status: 403, json: { success: false, error: 'HUD Is Off At This Table' } };
+      expect(await call(handlePlayerHudTable, w.deps, { tableId: 't1' }), kind).toEqual(refusal);
+      expect(
+        await call(handlePlayerHudPlayer, w.deps, { tableId: 't1', userId: P1 }),
+        kind
+      ).toEqual(refusal);
+      expect(w.membershipReads.n, kind).toBe(0);
+      expect(w.warm, kind).not.toHaveBeenCalled();
+      expect(w.entitled, kind).not.toHaveBeenCalled();
+      expect(dealt(w), kind).toBe(0);
+      expect(w.entitlement.trialHandsUsed(ME), kind).toBe(0);
+      expect(w.meter.stats().noted, kind).toBe(0);
+      // Caller's own stats (/hud/me) never name another player and remain available
+      const me = await call(handlePlayerHudMe, w.deps, { tableId: 't1' });
+      expect(me.status, kind).toBe(200);
+      expect(me.json.userId, kind).toBe(ME);
+    }
+  });
+
   it('the plate choice: allowed ids in order, at most four; anything else is a 400; nothing is stored', async () => {
     const w = world();
     w.membership.is_vip = true;

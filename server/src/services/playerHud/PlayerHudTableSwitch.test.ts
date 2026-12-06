@@ -119,18 +119,29 @@ describe('the club table switch', () => {
     await expect(r.readSwitch(H, ac.signal)).rejects.toMatchObject({ code: '57014' });
   });
 
-  it('the engine keys a cash table by its cash game id, and a tournament or cluster-less table by nothing', async () => {
+  it('the engine keys a cash table by its cash game id, a tournament table by its tournament id, and a cluster-less table by nothing', async () => {
     const { ServerTableEngineBase } = await import('../../engine/ServerTableEngineBase.js');
-    const key = (tournament: boolean, cluster: string | null | undefined) =>
-      (
-        ServerTableEngineBase.prototype as unknown as { playerHudCashGameId(): string | null }
-      ).playerHudCashGameId.call({
+    const proto = ServerTableEngineBase.prototype as unknown as {
+      playerHudCashGameId(): string | null;
+      playerHudTournamentId(): string | null;
+    };
+    const cashKey = (tournament: boolean, cluster: string | null | undefined) =>
+      proto.playerHudCashGameId.call({
         isTournamentTable: () => tournament,
         tableInfo: { cluster_id: cluster },
       } as never);
-    expect(key(false, 'game-1')).toBe('game-1');
-    expect(key(false, null)).toBeNull();
-    expect(key(false, undefined)).toBeNull();
-    expect(key(true, 'game-1')).toBeNull();
+    const tournKey = (tournament: boolean, tourn: string | null | undefined) =>
+      proto.playerHudTournamentId.call({
+        isTournamentTable: () => tournament,
+        tableInfo: { tournament_id: tourn },
+      } as never);
+    expect(cashKey(false, 'game-1')).toBe('game-1');
+    expect(cashKey(false, null)).toBeNull();
+    expect(cashKey(false, undefined)).toBeNull();
+    expect(cashKey(true, 'game-1')).toBeNull();
+    expect(tournKey(true, 'tourn-1')).toBe('tourn-1');
+    expect(tournKey(true, null)).toBeNull();
+    expect(tournKey(true, undefined)).toBeNull();
+    expect(tournKey(false, 'tourn-1')).toBeNull();
   });
 });

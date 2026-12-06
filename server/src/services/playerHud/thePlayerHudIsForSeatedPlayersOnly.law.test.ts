@@ -174,12 +174,15 @@ describe('LAW: the Smarter HUD is for seated players only', () => {
 
   describe('the engine list (ServerTableEngineBase.playerHudSeatHolderIds)', () => {
     let holders: (self: unknown) => string[];
+    let isAnon: (self: unknown) => boolean;
     beforeAll(async () => {
       const { ServerTableEngineBase } = await import('../../engine/ServerTableEngineBase.js');
-      const fn = (
-        ServerTableEngineBase.prototype as unknown as { playerHudSeatHolderIds(): string[] }
-      ).playerHudSeatHolderIds;
-      holders = (self) => fn.call(self);
+      const proto = ServerTableEngineBase.prototype as unknown as {
+        playerHudSeatHolderIds(): string[];
+        playerHudIsAnonymous(): boolean;
+      };
+      holders = (self) => proto.playerHudSeatHolderIds.call(self);
+      isAnon = (self) => proto.playerHudIsAnonymous.call(self);
     }, 120_000);
 
     const seat = (user_id: string, stack: number, extra: object = {}) => ({
@@ -211,7 +214,84 @@ describe('LAW: the Smarter HUD is for seated players only', () => {
       };
       expect(holders(inHand)).toEqual([ME, P1, WATCHER]);
     });
+
+    it('anonymous flag: playerHudIsAnonymous reads tableInfo.is_anonymous === true strictly', () => {
+      expect(isAnon({ tableInfo: { is_anonymous: true } })).toBe(true);
+      expect(isAnon({ tableInfo: { is_anonymous: false } })).toBe(false);
+      expect(isAnon({ tableInfo: {} })).toBe(false);
+      expect(isAnon({ tableInfo: null })).toBe(false);
+    });
   });
+
+  it('anonymous cash and Lightning tables never deanonymize seats: 403 HUD Is Off At This Table before entitlement', async () => {
+    const { GameServer } = await import('../../GameServer.js');
+    const { LightningHandHost } = await import('../../lightning/LightningHandHost.js');
+    const hostProto = Object.getOwnPropertyDescriptor(LightningHandHost.prototype, 'isAnonymous');
+    expect(hostProto?.get?.call({ rules: { is_anonymous: true } })).toBe(true);
+    expect(hostProto?.get?.call({ rules: { is_anonymous: false } })).toBe(false);
+    expect(hostProto?.get?.call({ rules: null })).toBe(false);
+
+    const gs = Object.create(GameServer.prototype) as {
+      tableEngines: Map<string, unknown>;
+      tournamentEngines: Map<string, unknown>;
+      lightningRooms: { hostForRoom(id: string): unknown };
+      playerHudTable(id: string): PlayerHudTableRecord | null;
+    };
+    gs.tournamentEngines = new Map();
+    gs.tableEngines = new Map([
+      [
+        'anon-cash',
+        {
+          getTournamentId: () => null,
+          horseLedgerVariant: () => 'nlh',
+          isTournament: () => false,
+          playerHudSeatHolderIds: () => [ME, P1],
+          getHandCount: () => 4,
+          playerHudCashGameId: () => 'cg-anon',
+          playerHudTournamentId: () => null,
+          playerHudIsAnonymous: () => true,
+        },
+      ],
+    ]);
+    gs.lightningRooms = {
+      hostForRoom: (id) =>
+        id === 'anon-lightning'
+          ? {
+              handVariant: 'plo4',
+              currentHandId: 'lh-99',
+              participantIds: () => [ME, P1],
+              clusterId: 'cg-lightning-anon',
+              isAnonymous: true,
+              rules: { is_anonymous: true },
+            }
+          : undefined,
+    };
+
+    const cashRec = gs.playerHudTable('anon-cash');
+    const lightningRec = gs.playerHudTable('anon-lightning');
+    expect(cashRec?.anonymous).toBe(true);
+    expect(lightningRec?.anonymous).toBe(true);
+
+    for (const rec of [cashRec!, lightningRec!]) {
+      const { d, asked } = deps(rec, 2, false);
+      // Unseated caller still learns nothing about the table
+      expect((await ask(handlePlayerHudTable, d, { tableId: 't1' }, WATCHER)).json.error).toBe(
+        PLAYER_HUD_NOT_SEATED
+      );
+      // Seated caller is refused before entitlement or trial spend on both /hud/table and /hud/player
+      const tRes = await ask(handlePlayerHudTable, d, { tableId: 't1' }, ME);
+      const pRes = await ask(handlePlayerHudPlayer, d, { tableId: 't1', userId: P1 }, ME);
+      expect(tRes).toEqual({
+        status: 403,
+        json: { success: false, error: PLAYER_HUD_OFF_REFUSAL },
+      });
+      expect(pRes).toEqual({
+        status: 403,
+        json: { success: false, error: PLAYER_HUD_OFF_REFUSAL },
+      });
+      expect(asked).toEqual([]);
+    }
+  }, 120_000);
 
   it('the engine hands the HUD its seat-holder list, and both routes check it before anything else', () => {
     const gs = readFileSync(join(SERVER_SRC, 'GameServer.ts'), 'utf8');

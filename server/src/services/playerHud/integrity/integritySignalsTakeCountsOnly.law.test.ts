@@ -317,7 +317,7 @@ describe('LAW: the integrity signals take counts only', () => {
     for (const root of roots) if (existsSync(root)) walk(root);
     expect(files.length).toBeGreaterThan(50);
     const MODULE =
-      /(pairSignals|soloSignals|tailMath|PublicCountReview|PublicCountSources)(\.js|\.ts)?['"]/;
+      /(pairSignals|soloSignals|tailMath|PublicCountReview|PublicCountSources|PublicCountEventSink)(\.js|\.ts)?['"]/;
     const IMPORT =
       /(?:import|export)[^;]*?from\s*(['"][^'"]+['"])|import\s*\(\s*(['"][^'"]+['"])\s*\)|require\(\s*(['"][^'"]+['"])\s*\)/g;
     const hits: string[] = [];

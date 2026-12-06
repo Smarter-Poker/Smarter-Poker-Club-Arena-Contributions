@@ -30,6 +30,12 @@ import {
   type PublicCountPass,
 } from './PublicCountReview.js';
 import { enginePublicCountReview } from './PublicCountSources.js';
+import {
+  enginePublicCountEventSink,
+  type PublicCountEventSinkPort,
+  type PublicCountFlagContext,
+} from './PublicCountEventSink.js';
+import { bindToProcessRoot } from '../services/supabase/dataActorContext.js';
 
 /**
  * 2026-12-03, lane INTEGRITY-WIRE: the public-count review (PublicCountReview.ts) as the feed sees it. `active()` is
@@ -62,6 +68,11 @@ export interface IntegrityFeedOptions {
    * synchronous analyze() never runs it). The process singleton below passes the engine's.
    */
   publicCounts?: (() => PublicCountReviewPort | null) | null;
+  /**
+   * Optional bounded, deduplicated publisher (`PublicCountEventSink.ts`) run inside `analyzeAsync` only when
+   * `INTEGRITY_FEED=on`, `playerHud.rollout > 0` and `playerHud.integrityPublish === 1` (default 0 OFF).
+   */
+  publicCountSink?: (() => PublicCountEventSinkPort | null) | null;
 }
 
 function yieldEventLoopTurn(): Promise<void> {
@@ -86,6 +97,7 @@ export class IntegrityFeed {
   private readonly analyzeChunkSize: number;
   private readonly logger: Pick<Console, 'warn'>;
   private readonly publicCounts: (() => PublicCountReviewPort | null) | null;
+  private readonly publicCountSink: (() => PublicCountEventSinkPort | null) | null;
   private head = 0;
   private count = 0;
   private sinceAnalyze = 0;
@@ -104,6 +116,7 @@ export class IntegrityFeed {
     );
     this.logger = opts.logger ?? console;
     this.publicCounts = opts.publicCounts ?? null;
+    this.publicCountSink = opts.publicCountSink ?? null;
     this.ring = new Array<NormalizedHand | undefined>(this.maxHands);
   }
 
@@ -166,11 +179,13 @@ export class IntegrityFeed {
       this.analysisQueued = true;
       return;
     }
-    this.scheduledHandle = setImmediate(() => {
-      this.scheduledHandle = null;
-      if (this.disposed) return;
-      void this.drainScheduledAnalyze();
-    });
+    this.scheduledHandle = setImmediate(
+      bindToProcessRoot(() => {
+        this.scheduledHandle = null;
+        if (this.disposed) return;
+        void this.drainScheduledAnalyze();
+      })
+    );
   }
 
   private async drainScheduledAnalyze(): Promise<void> {
@@ -250,10 +265,69 @@ export class IntegrityFeed {
         ),
       ];
       this.logFlags(flags, snapshot.length);
+      if (this.publicCountSink && flags.length > 0 && !this.disposed) {
+        try {
+          const sink = this.publicCountSink();
+          if (sink && sink.active() === true) {
+            await sink.publish(flags, (flag) => this.latestContextForUsers(snapshot, flag.userIds));
+          }
+        } catch {
+          // observe-only: never surface into the runtime
+        }
+      }
       return flags;
     } catch {
       return [];
     }
+  }
+
+  private latestContextForUsers(
+    snapshot: readonly NormalizedHand[],
+    userIds: readonly string[]
+  ): PublicCountFlagContext {
+    const uniqueUsers = [...new Set(userIds.filter(Boolean))];
+    if (uniqueUsers.length === 0) return {};
+
+    const contextOf = (hand: NormalizedHand): PublicCountFlagContext => ({
+      clubId: hand.clubId ?? null,
+      tableId: hand.tableId && hand.tableId !== 'unknown-table' ? hand.tableId : null,
+    });
+
+    if (uniqueUsers.length >= 2) {
+      const wanted = new Set(uniqueUsers);
+      let sharedFallback: PublicCountFlagContext | null = null;
+      for (let i = snapshot.length - 1; i >= 0; i -= 1) {
+        const hand = snapshot[i];
+        if (!hand) continue;
+        let first: string | null = null;
+        let sharedCount = 0;
+        for (const p of hand.players) {
+          if (!wanted.has(p.userId)) continue;
+          if (first === null) {
+            first = p.userId;
+            sharedCount = 1;
+          } else if (p.userId !== first) {
+            sharedCount = 2;
+            break;
+          }
+        }
+        if (sharedCount < 2) continue;
+        if (hand.clubId) return contextOf(hand);
+        sharedFallback ??= contextOf(hand);
+      }
+      return sharedFallback ?? {};
+    }
+
+    const target = uniqueUsers[0]!;
+    let soloFallback: PublicCountFlagContext | null = null;
+    for (let i = snapshot.length - 1; i >= 0; i -= 1) {
+      const hand = snapshot[i];
+      if (!hand) continue;
+      if (!hand.players.some((p) => p.userId === target)) continue;
+      if (hand.clubId) return contextOf(hand);
+      soloFallback ??= contextOf(hand);
+    }
+    return soloFallback ?? {};
   }
 
   /** Cancel any queued observe-only background scan. */
@@ -278,4 +352,7 @@ export class IntegrityFeed {
 }
 
 /** Process-wide singleton shared by every table engine. */
-export const integrityFeed = new IntegrityFeed({ publicCounts: enginePublicCountReview });
+export const integrityFeed = new IntegrityFeed({
+  publicCounts: enginePublicCountReview,
+  publicCountSink: enginePublicCountEventSink,
+});

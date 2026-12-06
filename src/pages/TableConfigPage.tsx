@@ -68,6 +68,10 @@ import {
 import { gameCreationDeniedMessage, type GameCreationAccess } from '../lib/gameCreationAccess';
 import { fetchGameCreationAccess } from '../services/GameAccessService';
 import { tournamentScheduleService } from '../services/TournamentScheduleService';
+import {
+  PLAYER_HUD_TOURNAMENT_SWITCH_LABEL,
+  setPlayerHudTableSwitch,
+} from '../services/PlayerHudTableSwitchService';
 import WeeklyScheduleEditor, {
   validateWeeklySchedule,
 } from '../components/tournament/WeeklyScheduleEditor';
@@ -584,6 +588,7 @@ export default function TableConfigPage({
   const [templates, setTemplates] = useState<TableTemplate[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [savingTemplate, setSavingTemplate] = useState(false);
+  const [hudAllowed, setHudAllowed] = useState(true);
   /* Preserve an old template selection visibly until its creator chooses
      the current fifteen-percent MTT rule (owner October 29). */
   const [savedPayoutChoice, setSavedPayoutChoice] = useState<string | undefined>(undefined);
@@ -608,6 +613,7 @@ export default function TableConfigPage({
     setStarting(false);
     setSelectedTemplateId('');
     setSavingTemplate(false);
+    setHudAllowed(true);
     setAccess(accessPrevalidated ? PREVALIDATED_STANDALONE_ACCESS : null);
   }, [clubId, accessPrevalidated]);
 
@@ -1049,6 +1055,13 @@ export default function TableConfigPage({
       config: rpcConfig,
     });
     savedSchedule.current = { scope: scheduleScope, id: scheduleId };
+    if (!hudAllowed && scheduleId) {
+      const hud = await setPlayerHudTableSwitch(scheduleId, true);
+      if (!hud.ok) {
+        reportError(new Error(hud.message), 'TableConfigPage.schedule_hud_switch_failed');
+        toast.error(`Schedule Saved With The HUD Allowed: ${hud.message}`);
+      }
+    }
     toast.success('Recurring schedule saved.');
     return true;
   };
@@ -1265,6 +1278,13 @@ export default function TableConfigPage({
           throw new Error(
             'Tournament Creation Was Not Verified. Check The Tournament List Before Creating Another.'
           );
+        }
+        if (!hudAllowed && createdId) {
+          const hud = await setPlayerHudTableSwitch(createdId, true);
+          if (!hud.ok) {
+            reportError(new Error(hud.message), 'TableConfigPage.tournament_hud_switch_failed');
+            toast.error(`Tournament Created With The HUD Allowed: ${hud.message}`);
+          }
         }
         if (createdId && created.creationStagePlan && intentKey) {
           const intent: CreatedTournamentStageIntent = {
@@ -1797,6 +1817,12 @@ export default function TableConfigPage({
               value={config.synchronizedBreaks}
               onChange={(v) => updateConfig('synchronizedBreaks', v)}
               tooltip="Eligible Tournaments Break Together At :55 Each Hour. Turning This Off Does Not Disable Platform Maintenance Or Add-On Pauses."
+            />
+            <Toggle
+              label={PLAYER_HUD_TOURNAMENT_SWITCH_LABEL}
+              value={hudAllowed}
+              onChange={setHudAllowed}
+              tooltip="VIP Members Seated Here May See The Smarter HUD. Turn It Off And No One Sees HUD Stats At Any Table Of This Tournament."
             />
           </>
         )}

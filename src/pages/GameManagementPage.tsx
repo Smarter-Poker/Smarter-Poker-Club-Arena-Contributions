@@ -34,6 +34,7 @@ import { GAME_CREATION_DENIED } from '../lib/gameCreationAccess';
 import { fetchGameCreationAccess } from '../services/GameAccessService';
 import {
   PLAYER_HUD_SWITCH_LABEL,
+  PLAYER_HUD_TOURNAMENT_SWITCH_LABEL,
   getPlayerHudTableSwitch,
   setPlayerHudTableSwitch,
 } from '../services/PlayerHudTableSwitchService';
@@ -386,18 +387,35 @@ export function ScheduleCloseDialog({
  * (every table of that game) or by the table: read on open, saved the moment a key is pressed, separate from Save
  * Changes. A table that is running can change it; the engine follows within a minute.
  */
-export function PlayerHudSwitchField({ tableId }: { tableId: string }) {
+export function PlayerHudSwitchField({
+  tableId,
+  label = PLAYER_HUD_SWITCH_LABEL,
+}: {
+  tableId: string;
+  label?: string;
+}) {
   const [allowed, setAllowed] = useState<boolean | null>(null);
+  const [clubHudOff, setClubHudOff] = useState(false);
   const [saving, setSaving] = useState(false);
   // what the last answer said: a refusal (alert) or the saved state (status); said here, inside the dialog
   const [note, setNote] = useState<{ text: string; refused: boolean } | null>(null);
 
   useEffect(() => {
     let live = true;
+    setAllowed(null);
+    setClubHudOff(false);
+    setNote(null);
     void getPlayerHudTableSwitch(tableId).then((answer) => {
       if (!live) return;
-      if (answer.ok) setAllowed(!answer.hudOff);
-      else setNote({ text: answer.message, refused: false });
+      if (answer.ok) {
+        setAllowed(!answer.hudOff);
+        setClubHudOff(answer.clubHudOff);
+        if (answer.clubHudOff) {
+          setNote({ text: 'Turned Off Across This Club In Club Settings', refused: false });
+        }
+      } else {
+        setNote({ text: answer.message, refused: true });
+      }
     });
     return () => {
       live = false;
@@ -411,8 +429,13 @@ export function PlayerHudSwitchField({ tableId }: { tableId: string }) {
     setSaving(false);
     if (answer.ok) {
       setAllowed(!answer.hudOff);
+      const clubOffNow = answer.clubHudOff || clubHudOff;
       setNote({
-        text: answer.hudOff ? 'Smarter HUD Turned Off' : 'Smarter HUD Allowed',
+        text: answer.hudOff
+          ? 'Smarter HUD Turned Off'
+          : clubOffNow
+            ? 'Turned Off Across This Club In Club Settings'
+            : 'Smarter HUD Allowed',
         refused: false,
       });
     } else {
@@ -421,8 +444,8 @@ export function PlayerHudSwitchField({ tableId }: { tableId: string }) {
   };
 
   return (
-    <div className={styles.dialogField} role="group" aria-label={PLAYER_HUD_SWITCH_LABEL}>
-      {PLAYER_HUD_SWITCH_LABEL}
+    <div className={styles.dialogField} role="group" aria-label={label}>
+      {label}
       <div className="arena-switch arena-ops-keys">
         <button
           type="button"
@@ -449,7 +472,9 @@ export function PlayerHudSwitchField({ tableId }: { tableId: string }) {
             {note.text}
           </p>
         ) : (
-          <p role="status">{note.text}</p>
+          <p role="status" style={{ margin: 0, fontSize: '12px', color: '#dce5ef' }}>
+            {note.text}
+          </p>
         ))}
     </div>
   );
@@ -692,7 +717,16 @@ export function EditGameDialog({
             />
           </label>
         )}
-        {game.kind === 'table' && <PlayerHudSwitchField tableId={game.id} />}
+        {(game.kind === 'table' || game.kind === 'tournament') && (
+          <PlayerHudSwitchField
+            tableId={game.id}
+            label={
+              game.kind === 'tournament'
+                ? PLAYER_HUD_TOURNAMENT_SWITCH_LABEL
+                : PLAYER_HUD_SWITCH_LABEL
+            }
+          />
+        )}
         <p id="edit-game-description">
           {tableStructureLocked
             ? 'This Live Table Can Be Renamed. Its Blinds, Buy-In, And Seats Are Locked.'

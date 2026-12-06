@@ -43,7 +43,8 @@ export type RuntimeSettingConsumer =
   | 'horse_ten_hand_window_games'
   | 'lightning_fast_fold'
   | 'horse_stack_management'
-  | 'player_hud_rollout';
+  | 'player_hud_rollout'
+  | 'player_hud_integrity_publish';
 
 export interface RuntimeSettingSpec {
   /** Dotted key, `<area>.<name>`, as published in the settings JSON. */
@@ -253,6 +254,18 @@ export const RUNTIME_SETTINGS_REGISTRY: readonly RuntimeSettingSpec[] = Object.f
         'PlayerHudRollout.ts PLAYER_HUD_ROLLOUT_COMPILED (0 is off: every /hud route answers 404 before authentication and no hand is recorded)',
       description:
         'The Smarter HUD Rollout Stage (0 = Off, 1 = Beta List Only, 2 = Every Entitled Seated Player)',
+    },
+    {
+      key: 'playerHud.integrityPublish',
+      kind: 'integer',
+      min: 0,
+      max: 1,
+      compiledDefault: 0,
+      consumer: 'player_hud_integrity_publish',
+      source:
+        'PublicCountEventSink.ts PLAYER_HUD_INTEGRITY_PUBLISH_COMPILED (0 is off: public-count integrity flags log only and never write anti_cheat_events)',
+      description:
+        'The Smarter HUD Operator Integrity Event Sink (0 = Off, 1 = Publish Deduplicated Public-Count Review Prompts)',
     },
     // ---- The game scope of the omaha* options (HorseOmahaOptionGameScope.ts): one key per listed option ----
     ...OMAHA_OPTION_GAME_SCOPE_OPTIONS.map((option) => ({

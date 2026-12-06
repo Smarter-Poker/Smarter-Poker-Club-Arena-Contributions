@@ -16046,6 +16046,9 @@ export class GameServer {
         handId,
         // the club's HUD switch: a room is governed by its cluster's game (PlayerHudTableSwitch.ts)
         hudSwitchKey: host.clusterId || null,
+        anonymous:
+          host.isAnonymous === true ||
+          (host as unknown as { rules?: { is_anonymous?: boolean } }).rules?.is_anonymous === true,
       };
     }
     const tournamentId = engine.getTournamentId();
@@ -16057,8 +16060,9 @@ export class GameServer {
       // the chairs that HOLD a seat: a busted tournament player not yet stood up is not one (ENGINE-GAMES)
       seatedUserIds: engine.playerHudSeatHolderIds(),
       handCount: engine.getHandCount(),
-      // the club's HUD switch: the table's cash game when it has one, else the table (PlayerHudTableSwitch.ts)
-      hudSwitchKey: engine.playerHudCashGameId() ?? tableId,
+      // the club's HUD switch: the table's cash game or tournament when it has one, else the table (PlayerHudTableSwitch.ts)
+      hudSwitchKey: engine.playerHudCashGameId() ?? engine.playerHudTournamentId() ?? tableId,
+      anonymous: engine.playerHudIsAnonymous(),
     };
   }
 

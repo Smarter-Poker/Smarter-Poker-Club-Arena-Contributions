@@ -47,6 +47,11 @@ export interface PlayerHudTableRecord {
    * every time; there is no hand count). Used only to tell one hand from the next.
    */
   handId?: string;
+  /**
+   * true when the table or Lightning cluster deals anonymous seats (`is_anonymous === true`); `/hud/table` and
+   * `/hud/player` refuse with `HUD Is Off At This Table` before entitlement so seat masks are never deanonymized.
+   */
+  anonymous?: boolean;
 }
 
 const text = (x: unknown): string => (typeof x === 'string' ? x.trim() : '');
