@@ -1,7 +1,7 @@
 {
   "schema": "horse-option-switch-state/v1",
-  "asOfUtc": "2026-12-03T16:26:48.849Z",
-  "auditMax": 264,
+  "asOfUtc": "2026-12-06T18:21:24.940Z",
+  "auditMax": 269,
   "rows": {
     "cashDefenceTrimColdCalls": {
       "state": "on",
@@ -119,9 +119,9 @@
       "changedAt": "2026-11-20T05:13:33.964Z"
     },
     "omahaBarrelPlanRollIsPriced": {
-      "state": "shadow",
-      "auditId": 261,
-      "changedAt": "2026-12-02T22:31:23.050Z"
+      "state": "off",
+      "auditId": 267,
+      "changedAt": "2026-12-05T17:06:17.282Z"
     },
     "omahaBigBetIsPotShare": {
       "state": "on",
@@ -263,6 +263,11 @@
       "auditId": 118,
       "changedAt": "2026-11-20T05:04:58.625Z"
     },
+    "omahaOwnRecordIsRecencyWeighted": {
+      "state": "shadow",
+      "auditId": 269,
+      "changedAt": "2026-12-06T18:09:16.514Z"
+    },
     "omahaPairedBoardFoldRespectsPrice": {
       "state": "on",
       "auditId": 130,
@@ -334,9 +339,9 @@
       "changedAt": "2026-11-27T10:30:49.983Z"
     },
     "omahaRiverBluffIsPricedOnPeopleFolds": {
-      "state": "shadow",
-      "auditId": 244,
-      "changedAt": "2026-12-01T08:08:30.026Z"
+      "state": "on",
+      "auditId": 265,
+      "changedAt": "2026-12-03T22:22:37.592Z"
     },
     "omahaRiverBluffIsPricedOnRangeAdvantage": {
       "state": "on",
@@ -345,8 +350,8 @@
     },
     "omahaRiverBluffRollIsPriced": {
       "state": "off",
-      "auditId": 262,
-      "changedAt": "2026-12-03T07:25:24.736Z"
+      "auditId": 268,
+      "changedAt": "2026-12-05T20:14:14.535Z"
     },
     "omahaRiverCurrentNutsCallFloor": {
       "state": "on",
