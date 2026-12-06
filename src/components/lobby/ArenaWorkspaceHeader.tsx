@@ -45,6 +45,7 @@ const helpSummary = {
 
 interface Props {
   area: keyof typeof scene;
+  layout?: 'player-management';
   title: string;
   context?: string | null;
   subtitle?: string;
@@ -130,6 +131,7 @@ function WorkspaceEmblem({ area }: Pick<Props, 'area'>) {
 
 export default function ArenaWorkspaceHeader({
   area,
+  layout,
   title,
   context,
   subtitle,
@@ -139,21 +141,35 @@ export default function ArenaWorkspaceHeader({
   steps,
   emblem,
 }: Props) {
+  const playerManagement = layout === 'player-management';
+  const lettering = (
+    <div className="arena-mast-lettering">
+      <span>{context || '\u00a0'}</span>
+      <h1 id={id}>{title}</h1>
+      {subtitle && <small>{subtitle}</small>}
+    </div>
+  );
   return (
-    <header className="arena-workspace-mast" data-mast={area}>
-      <div
-        className="arena-mast-panorama"
-        aria-hidden="true"
-        style={{ backgroundImage: `url(${import.meta.env.BASE_URL}images/${scene[area]})` }}
-      />
+    <header className="arena-workspace-mast" data-mast={area} data-layout={layout}>
+      {!playerManagement && (
+        <div
+          className="arena-mast-panorama"
+          aria-hidden="true"
+          style={{ backgroundImage: `url(${import.meta.env.BASE_URL}images/${scene[area]})` }}
+        />
+      )}
       <div className="arena-mast-medallion" aria-hidden="true">
-        {emblem ?? <WorkspaceEmblem area={area} />}
+        {!playerManagement && (emblem ?? <WorkspaceEmblem area={area} />)}
       </div>
-      <div className="arena-mast-lettering">
-        <span>{context || '\u00a0'}</span>
-        <h1 id={id}>{title}</h1>
-        {subtitle && <small>{subtitle}</small>}
-      </div>
+      {playerManagement && (
+        /* Preserve the original grid's intrinsic height, including its wrapped
+           title on narrow phones. Only the single-line heading is accessible. */
+        <div className="arena-mast-lettering arena-mast-size-guide" aria-hidden="true">
+          <span>{'\u00a0'}</span>
+          <b className="arena-mast-size-title">{title}</b>
+        </div>
+      )}
+      {playerManagement ? <div className="arena-mast-split">{lettering}</div> : lettering}
       <PageHelp title={helpTitle ?? title} summary={summary ?? helpSummary[area]} steps={steps} />
     </header>
   );
