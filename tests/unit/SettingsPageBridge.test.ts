@@ -36,6 +36,7 @@ const TABLE_CONSUMES = [
   'soundVolume',
   'cardBack',
   'fourColorDeck',
+  'colorBlindDeck',
   'animationSpeed',
   'showPotOdds',
   'confirmAllIn',

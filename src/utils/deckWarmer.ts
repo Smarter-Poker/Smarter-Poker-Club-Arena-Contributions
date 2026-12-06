@@ -7,7 +7,7 @@ import { getDeckStyle } from '../hooks/useDeckStyle';
 
 const SUITS = ['hearts', 'diamonds', 'clubs', 'spades'] as const;
 const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'j', 'q', 'k', 'a'] as const;
-type DeckStyle = '4color' | '2color';
+type DeckStyle = '4color' | '2color' | 'colorblind';
 const decoded = new Map<string, HTMLImageElement>();
 const pending = new Map<DeckStyle, Promise<void>>();
 const ready = new Set<DeckStyle>();
@@ -21,6 +21,7 @@ export function subscribeCardImages(listener: () => void): () => void {
 }
 
 export function deckImageUrls(style: DeckStyle): string[] {
+  if (style === 'colorblind') return [];
   return SUITS.flatMap((suit) =>
     RANKS.map((rank) => `${MEDIA_BASE}cards/${style}/${suit}_${rank}.webp`)
   );
@@ -105,10 +106,15 @@ export function drawDecodedCardImage(url: string, canvas: HTMLCanvasElement): bo
 }
 
 export function isDeckReady(style: DeckStyle): boolean {
+  if (style === 'colorblind') return true;
   return ready.has(style);
 }
 
 export function prepareDeckImages(style: DeckStyle): Promise<void> {
+  if (style === 'colorblind') {
+    ready.add('colorblind');
+    return Promise.resolve();
+  }
   if (ready.has(style)) return Promise.resolve();
   const existing = pending.get(style);
   if (existing) return existing;

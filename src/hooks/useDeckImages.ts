@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { isDeckReady, prepareDeckImages } from '../utils/deckWarmer';
 
 /** A deck change starts its own load; completion of an older deck cannot release it. */
-export function useDeckImages(style: '4color' | '2color'): boolean {
+export function useDeckImages(style: '4color' | '2color' | 'colorblind'): boolean {
   const [loaded, setLoaded] = useState<string | null>(() => (isDeckReady(style) ? style : null));
   useEffect(() => {
     let active = true;

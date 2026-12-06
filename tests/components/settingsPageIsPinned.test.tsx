@@ -210,6 +210,7 @@ describe('the Settings page prints the same surface after its frames move', () =
           "input|checkbox|Achievement Unlocked|checked,value=on",
           "input|checkbox|Announcement Ticker|checked,value=on",
           "input|checkbox|Club Activity|checked,value=on",
+          "input|checkbox|Color-Blind Safe Deck|unchecked,value=on",
           "input|checkbox|Four-Color Deck|unchecked,value=on",
           "input|checkbox|Friend Alerts|checked,value=on",
           "input|checkbox|Settlement Alerts|checked,value=on",
@@ -278,6 +279,7 @@ describe('the Settings page prints the same surface after its frames move', () =
           "div||Action Controller Colors",
           "select||Theme",
           "input||Four-Color Deck",
+          "input||Color-Blind Safe Deck",
           "input||Announcement Ticker",
           "select||Animation Speed",
           "input||Show Pot Odds",
@@ -287,7 +289,7 @@ describe('the Settings page prints the same surface after its frames move', () =
           "input||Friend Alerts",
           "input||Settlement Alerts",
         ],
-        "text": "Systems Synced | All Visible Controls Are Saved. | Audio | Sound Effects | Play Sounds For Actions And Events | Sound Volume | 70 | % | Table & Display | Preflop Multipliers | Option | 1 | ( | X | ) | Option | 2 | ( | X | ) | Option | 3 | ( | X | ) | Option | 4 | ( | X | ) | Postflop Pot Percentages | Option | 1 | ( | % | ) | Option | 2 | ( | % | ) | Option | 3 | ( | % | ) | Option | 4 | ( | % | ) | Preflop Uses The Bet You Face, Or The Big Blind. Postflop Uses The Pot After Calling. Legal Minimums, Stack And Pot-Limit Caps Still Apply. | Applies To All Your Tables. Tap Outside The Open Controller To Close It. | Theme | Dark | Light | Auto (System) | Appearance Suite | Table Studio | Tables, Backgrounds, Buttons And Card Backs In One Live Studio | Four-Color Deck | Hearts ♥, Diamonds ♦ (Blue), Clubs ♣ (Green), Spades ♠ | Announcement Ticker | Show The Scrolling Tournament And Announcement Ticker | Animation Speed | Slow | Normal | Fast | Show Pot Odds | Display Pot Odds During Your Action | Notifications | Tournament Reminders | Notify Before Registered Tournaments Start | Club Activity | New Tables, Tournaments, And Announcements | Achievement Unlocked | Friend Alerts | Friend Requests, Status Changes | Settlement Alerts | Chip Settlement And Transfer Notifications | Push Notifications | Get Alerted The Moment Your Seat Opens | Identity Security | Email | Loading... | Password | Two-Factor Authentication | Add Extra Security To Your Account | Sign Out | End This Session On This Device | Account Data & Closure | Export Data | Download All Your Data And Hand Histories | Close Account | Permanently Delete Your Account. Settle Every Club Balance First",
+        "text": "Systems Synced | All Visible Controls Are Saved. | Audio | Sound Effects | Play Sounds For Actions And Events | Sound Volume | 70 | % | Table & Display | Preflop Multipliers | Option | 1 | ( | X | ) | Option | 2 | ( | X | ) | Option | 3 | ( | X | ) | Option | 4 | ( | X | ) | Postflop Pot Percentages | Option | 1 | ( | % | ) | Option | 2 | ( | % | ) | Option | 3 | ( | % | ) | Option | 4 | ( | % | ) | Preflop Uses The Bet You Face, Or The Big Blind. Postflop Uses The Pot After Calling. Legal Minimums, Stack And Pot-Limit Caps Still Apply. | Applies To All Your Tables. Tap Outside The Open Controller To Close It. | Theme | Dark | Light | Auto (System) | Appearance Suite | Table Studio | Tables, Backgrounds, Buttons And Card Backs In One Live Studio | Four-Color Deck | Hearts ♥, Diamonds ♦ (Blue), Clubs ♣ (Green), Spades ♠ | Color-Blind Safe Deck | High-Contrast Suits With Distinct Geometric Letter Badges | Announcement Ticker | Show The Scrolling Tournament And Announcement Ticker | Animation Speed | Slow | Normal | Fast | Show Pot Odds | Display Pot Odds During Your Action | Notifications | Tournament Reminders | Notify Before Registered Tournaments Start | Club Activity | New Tables, Tournaments, And Announcements | Achievement Unlocked | Friend Alerts | Friend Requests, Status Changes | Settlement Alerts | Chip Settlement And Transfer Notifications | Push Notifications | Get Alerted The Moment Your Seat Opens | Identity Security | Email | Loading... | Password | Two-Factor Authentication | Add Extra Security To Your Account | Sign Out | End This Session On This Device | Account Data & Closure | Export Data | Download All Your Data And Hand Histories | Close Account | Permanently Delete Your Account. Settle Every Club Balance First",
       }
     `);
   });
@@ -327,6 +329,7 @@ describe('the Settings page prints the same surface after its frames move', () =
           "input|checkbox|Achievement Unlocked|checked,value=on",
           "input|checkbox|Announcement Ticker|checked,value=on",
           "input|checkbox|Club Activity|checked,value=on",
+          "input|checkbox|Color-Blind Safe Deck|unchecked,value=on",
           "input|checkbox|Four-Color Deck|unchecked,value=on",
           "input|checkbox|Friend Alerts|checked,value=on",
           "input|checkbox|Settlement Alerts|checked,value=on",
@@ -395,6 +398,7 @@ describe('the Settings page prints the same surface after its frames move', () =
           "div||Action Controller Colors",
           "select||Theme",
           "input||Four-Color Deck",
+          "input||Color-Blind Safe Deck",
           "input||Announcement Ticker",
           "select||Animation Speed",
           "input||Show Pot Odds",
@@ -404,7 +408,7 @@ describe('the Settings page prints the same surface after its frames move', () =
           "input||Friend Alerts",
           "input||Settlement Alerts",
         ],
-        "text": "Systems Synced | All Visible Controls Are Saved. | Audio | Sound Effects | Play Sounds For Actions And Events | Sound Volume | 70 | % | Table & Display | Preflop Multipliers | Option | 1 | ( | X | ) | Option | 2 | ( | X | ) | Option | 3 | ( | X | ) | Option | 4 | ( | X | ) | Postflop Pot Percentages | Option | 1 | ( | % | ) | Option | 2 | ( | % | ) | Option | 3 | ( | % | ) | Option | 4 | ( | % | ) | Preflop Uses The Bet You Face, Or The Big Blind. Postflop Uses The Pot After Calling. Legal Minimums, Stack And Pot-Limit Caps Still Apply. | Applies To All Your Tables. Tap Outside The Open Controller To Close It. | Theme | Dark | Light | Auto (System) | Appearance Suite | Table Studio | Tables, Backgrounds, Buttons And Card Backs In One Live Studio | Four-Color Deck | Hearts ♥, Diamonds ♦ (Blue), Clubs ♣ (Green), Spades ♠ | Announcement Ticker | Show The Scrolling Tournament And Announcement Ticker | Animation Speed | Slow | Normal | Fast | Show Pot Odds | Display Pot Odds During Your Action | Notifications | Tournament Reminders | Notify Before Registered Tournaments Start | Club Activity | New Tables, Tournaments, And Announcements | Achievement Unlocked | Friend Alerts | Friend Requests, Status Changes | Settlement Alerts | Chip Settlement And Transfer Notifications | Push Notifications | Get Alerted The Moment Your Seat Opens | Identity Security | Email | owner@kings.club | Password | Two-Factor Authentication | Add Extra Security To Your Account | Sign Out | End This Session On This Device | Account Data & Closure | Export Data | Download All Your Data And Hand Histories | Close Account | Permanently Delete Your Account. Settle Every Club Balance First",
+        "text": "Systems Synced | All Visible Controls Are Saved. | Audio | Sound Effects | Play Sounds For Actions And Events | Sound Volume | 70 | % | Table & Display | Preflop Multipliers | Option | 1 | ( | X | ) | Option | 2 | ( | X | ) | Option | 3 | ( | X | ) | Option | 4 | ( | X | ) | Postflop Pot Percentages | Option | 1 | ( | % | ) | Option | 2 | ( | % | ) | Option | 3 | ( | % | ) | Option | 4 | ( | % | ) | Preflop Uses The Bet You Face, Or The Big Blind. Postflop Uses The Pot After Calling. Legal Minimums, Stack And Pot-Limit Caps Still Apply. | Applies To All Your Tables. Tap Outside The Open Controller To Close It. | Theme | Dark | Light | Auto (System) | Appearance Suite | Table Studio | Tables, Backgrounds, Buttons And Card Backs In One Live Studio | Four-Color Deck | Hearts ♥, Diamonds ♦ (Blue), Clubs ♣ (Green), Spades ♠ | Color-Blind Safe Deck | High-Contrast Suits With Distinct Geometric Letter Badges | Announcement Ticker | Show The Scrolling Tournament And Announcement Ticker | Animation Speed | Slow | Normal | Fast | Show Pot Odds | Display Pot Odds During Your Action | Notifications | Tournament Reminders | Notify Before Registered Tournaments Start | Club Activity | New Tables, Tournaments, And Announcements | Achievement Unlocked | Friend Alerts | Friend Requests, Status Changes | Settlement Alerts | Chip Settlement And Transfer Notifications | Push Notifications | Get Alerted The Moment Your Seat Opens | Identity Security | Email | owner@kings.club | Password | Two-Factor Authentication | Add Extra Security To Your Account | Sign Out | End This Session On This Device | Account Data & Closure | Export Data | Download All Your Data And Hand Histories | Close Account | Permanently Delete Your Account. Settle Every Club Balance First",
       }
     `);
   });
@@ -446,6 +450,7 @@ describe('the Settings page prints the same surface after its frames move', () =
           "input|checkbox|Achievement Unlocked|checked,value=on",
           "input|checkbox|Announcement Ticker|checked,value=on",
           "input|checkbox|Club Activity|checked,value=on",
+          "input|checkbox|Color-Blind Safe Deck|unchecked,value=on",
           "input|checkbox|Four-Color Deck|unchecked,value=on",
           "input|checkbox|Friend Alerts|checked,value=on",
           "input|checkbox|Settlement Alerts|checked,value=on",
@@ -514,6 +519,7 @@ describe('the Settings page prints the same surface after its frames move', () =
           "div||Action Controller Colors",
           "select||Theme",
           "input||Four-Color Deck",
+          "input||Color-Blind Safe Deck",
           "input||Announcement Ticker",
           "select||Animation Speed",
           "input||Show Pot Odds",
@@ -523,7 +529,7 @@ describe('the Settings page prints the same surface after its frames move', () =
           "input||Friend Alerts",
           "input||Settlement Alerts",
         ],
-        "text": "Systems Synced | All Visible Controls Are Saved. | Audio | Sound Effects | Play Sounds For Actions And Events | Sound Volume | 70 | % | Table & Display | Preflop Multipliers | Option | 1 | ( | X | ) | Option | 2 | ( | X | ) | Option | 3 | ( | X | ) | Option | 4 | ( | X | ) | Postflop Pot Percentages | Option | 1 | ( | % | ) | Option | 2 | ( | % | ) | Option | 3 | ( | % | ) | Option | 4 | ( | % | ) | Preflop Uses The Bet You Face, Or The Big Blind. Postflop Uses The Pot After Calling. Legal Minimums, Stack And Pot-Limit Caps Still Apply. | Applies To All Your Tables. Tap Outside The Open Controller To Close It. | Theme | Dark | Light | Auto (System) | Appearance Suite | Table Studio | Tables, Backgrounds, Buttons And Card Backs In One Live Studio | Four-Color Deck | Hearts ♥, Diamonds ♦ (Blue), Clubs ♣ (Green), Spades ♠ | Announcement Ticker | Show The Scrolling Tournament And Announcement Ticker | Animation Speed | Slow | Normal | Fast | Show Pot Odds | Display Pot Odds During Your Action | Notifications | Tournament Reminders | Notify Before Registered Tournaments Start | Club Activity | New Tables, Tournaments, And Announcements | Achievement Unlocked | Friend Alerts | Friend Requests, Status Changes | Settlement Alerts | Chip Settlement And Transfer Notifications | Push Notifications | On For This Device | Send A Test Notification | Check That Alerts Actually Reach This Device | Identity Security | Email | owner@kings.club | Password | Two-Factor Authentication | Enabled - Your Account Is Protected | Sign Out | End This Session On This Device | Account Data & Closure | Export Data | Download All Your Data And Hand Histories | Close Account | Permanently Delete Your Account. Settle Every Club Balance First",
+        "text": "Systems Synced | All Visible Controls Are Saved. | Audio | Sound Effects | Play Sounds For Actions And Events | Sound Volume | 70 | % | Table & Display | Preflop Multipliers | Option | 1 | ( | X | ) | Option | 2 | ( | X | ) | Option | 3 | ( | X | ) | Option | 4 | ( | X | ) | Postflop Pot Percentages | Option | 1 | ( | % | ) | Option | 2 | ( | % | ) | Option | 3 | ( | % | ) | Option | 4 | ( | % | ) | Preflop Uses The Bet You Face, Or The Big Blind. Postflop Uses The Pot After Calling. Legal Minimums, Stack And Pot-Limit Caps Still Apply. | Applies To All Your Tables. Tap Outside The Open Controller To Close It. | Theme | Dark | Light | Auto (System) | Appearance Suite | Table Studio | Tables, Backgrounds, Buttons And Card Backs In One Live Studio | Four-Color Deck | Hearts ♥, Diamonds ♦ (Blue), Clubs ♣ (Green), Spades ♠ | Color-Blind Safe Deck | High-Contrast Suits With Distinct Geometric Letter Badges | Announcement Ticker | Show The Scrolling Tournament And Announcement Ticker | Animation Speed | Slow | Normal | Fast | Show Pot Odds | Display Pot Odds During Your Action | Notifications | Tournament Reminders | Notify Before Registered Tournaments Start | Club Activity | New Tables, Tournaments, And Announcements | Achievement Unlocked | Friend Alerts | Friend Requests, Status Changes | Settlement Alerts | Chip Settlement And Transfer Notifications | Push Notifications | On For This Device | Send A Test Notification | Check That Alerts Actually Reach This Device | Identity Security | Email | owner@kings.club | Password | Two-Factor Authentication | Enabled - Your Account Is Protected | Sign Out | End This Session On This Device | Account Data & Closure | Export Data | Download All Your Data And Hand Histories | Close Account | Permanently Delete Your Account. Settle Every Club Balance First",
       }
     `);
   });
@@ -584,6 +590,7 @@ describe('the Settings page prints the same surface after its frames move', () =
           "input|checkbox|Achievement Unlocked|checked,value=on",
           "input|checkbox|Announcement Ticker|checked,value=on",
           "input|checkbox|Club Activity|checked,value=on",
+          "input|checkbox|Color-Blind Safe Deck|unchecked,value=on",
           "input|checkbox|Four-Color Deck|unchecked,value=on",
           "input|checkbox|Friend Alerts|checked,value=on",
           "input|checkbox|Settlement Alerts|checked,value=on",
@@ -652,6 +659,7 @@ describe('the Settings page prints the same surface after its frames move', () =
           "div||Action Controller Colors",
           "select||Theme",
           "input||Four-Color Deck",
+          "input||Color-Blind Safe Deck",
           "input||Announcement Ticker",
           "select||Animation Speed",
           "input||Show Pot Odds",
@@ -661,7 +669,7 @@ describe('the Settings page prints the same surface after its frames move', () =
           "input||Friend Alerts",
           "input||Settlement Alerts",
         ],
-        "text": "Changes Pending | Choices Are Saved On This Device. Account Sync Is Pending. | Audio | Sound Effects | Play Sounds For Actions And Events | Sound Volume | 70 | % | Table & Display | Preflop Multipliers | Option | 1 | ( | X | ) | Option | 2 | ( | X | ) | Option | 3 | ( | X | ) | Option | 4 | ( | X | ) | Postflop Pot Percentages | Option | 1 | ( | % | ) | Option | 2 | ( | % | ) | Option | 3 | ( | % | ) | Option | 4 | ( | % | ) | Preflop Uses The Bet You Face, Or The Big Blind. Postflop Uses The Pot After Calling. Legal Minimums, Stack And Pot-Limit Caps Still Apply. | Applies To All Your Tables. Tap Outside The Open Controller To Close It. | Theme | Dark | Light | Auto (System) | Appearance Suite | Table Studio | Tables, Backgrounds, Buttons And Card Backs In One Live Studio | Four-Color Deck | Hearts ♥, Diamonds ♦ (Blue), Clubs ♣ (Green), Spades ♠ | Announcement Ticker | Show The Scrolling Tournament And Announcement Ticker | Animation Speed | Slow | Normal | Fast | Show Pot Odds | Display Pot Odds During Your Action | Notifications | Tournament Reminders | Notify Before Registered Tournaments Start | Club Activity | New Tables, Tournaments, And Announcements | Achievement Unlocked | Friend Alerts | Friend Requests, Status Changes | Settlement Alerts | Chip Settlement And Transfer Notifications | Push Notifications | Get Alerted The Moment Your Seat Opens | Identity Security | Email | owner@kings.club | Password | Two-Factor Authentication | Add Extra Security To Your Account | Sign Out | End This Session On This Device | Account Data & Closure | Export Data | Download All Your Data And Hand Histories | Close Account | Permanently Delete Your Account. Settle Every Club Balance First",
+        "text": "Changes Pending | Choices Are Saved On This Device. Account Sync Is Pending. | Audio | Sound Effects | Play Sounds For Actions And Events | Sound Volume | 70 | % | Table & Display | Preflop Multipliers | Option | 1 | ( | X | ) | Option | 2 | ( | X | ) | Option | 3 | ( | X | ) | Option | 4 | ( | X | ) | Postflop Pot Percentages | Option | 1 | ( | % | ) | Option | 2 | ( | % | ) | Option | 3 | ( | % | ) | Option | 4 | ( | % | ) | Preflop Uses The Bet You Face, Or The Big Blind. Postflop Uses The Pot After Calling. Legal Minimums, Stack And Pot-Limit Caps Still Apply. | Applies To All Your Tables. Tap Outside The Open Controller To Close It. | Theme | Dark | Light | Auto (System) | Appearance Suite | Table Studio | Tables, Backgrounds, Buttons And Card Backs In One Live Studio | Four-Color Deck | Hearts ♥, Diamonds ♦ (Blue), Clubs ♣ (Green), Spades ♠ | Color-Blind Safe Deck | High-Contrast Suits With Distinct Geometric Letter Badges | Announcement Ticker | Show The Scrolling Tournament And Announcement Ticker | Animation Speed | Slow | Normal | Fast | Show Pot Odds | Display Pot Odds During Your Action | Notifications | Tournament Reminders | Notify Before Registered Tournaments Start | Club Activity | New Tables, Tournaments, And Announcements | Achievement Unlocked | Friend Alerts | Friend Requests, Status Changes | Settlement Alerts | Chip Settlement And Transfer Notifications | Push Notifications | Get Alerted The Moment Your Seat Opens | Identity Security | Email | owner@kings.club | Password | Two-Factor Authentication | Add Extra Security To Your Account | Sign Out | End This Session On This Device | Account Data & Closure | Export Data | Download All Your Data And Hand Histories | Close Account | Permanently Delete Your Account. Settle Every Club Balance First",
       }
     `);
   });

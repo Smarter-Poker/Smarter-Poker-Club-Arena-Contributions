@@ -26,7 +26,7 @@ import { useTableFaceDeck } from './faceDeckContext';
 // TYPES
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export type DeckStyle = '4color' | '2color';
+export type DeckStyle = '4color' | '2color' | 'colorblind';
 
 export interface Card {
   rank: '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'T' | 'J' | 'Q' | 'K' | 'A';
@@ -155,7 +155,8 @@ export function getCardImagePath(card: Card, deckStyle: DeckStyle = '4color'): s
   // path must attach `withPngFallback` (or equivalent) as the img onError
   // handler so environments without generated WebP degrade to the PNGs.
   const base = MEDIA_BASE;
-  return `${base}cards/${deckStyle}/${suitName}_${rankName}.webp`;
+  const assetDeck = deckStyle === 'colorblind' ? '4color' : deckStyle;
+  return `${base}cards/${assetDeck}/${suitName}_${rankName}.webp`;
 }
 
 /**
@@ -210,6 +211,32 @@ export const SUIT_COLOR: Record<string, string> = {
   diamonds: '#3b82f6',
   clubs: '#22c55e',
   spades: '#1e293b',
+};
+
+/**
+ * CVD-safe high-contrast suit palette for the Color-Blind Accessible Deck,
+ * paired with distinct geometric corner letter badges (S / H / D / C).
+ */
+export const COLORBLIND_SUIT_COLOR: Record<string, string> = {
+  s: '#0F172A',
+  h: '#DC2626',
+  d: '#1D4ED8',
+  c: '#0D9488',
+  spades: '#0F172A',
+  hearts: '#DC2626',
+  diamonds: '#1D4ED8',
+  clubs: '#0D9488',
+};
+
+export const COLORBLIND_SUIT_BADGE: Record<string, 'S' | 'H' | 'D' | 'C'> = {
+  s: 'S',
+  h: 'H',
+  d: 'D',
+  c: 'C',
+  spades: 'S',
+  hearts: 'H',
+  diamonds: 'D',
+  clubs: 'C',
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -347,6 +374,48 @@ export function CardImage({
       >
         <div className="card-image__unreadable">
           <span aria-hidden="true">?</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (effectiveDeckStyle === 'colorblind') {
+    const suitName = SUIT_MAP[card.suit] || 'spades';
+    const rankName = RANK_MAP[card.rank] || 'a';
+    const displayRank = rankName === '10' ? '10' : rankName.toUpperCase();
+    const suitColor = COLORBLIND_SUIT_COLOR[card.suit] || '#0F172A';
+    const suitBadge = COLORBLIND_SUIT_BADGE[card.suit] || 'S';
+
+    return (
+      <div
+        className={`${classes} card-image--colorblind`}
+        data-face-deck={explicitFaceDeckId}
+        data-deck-style="colorblind"
+        data-suit={suitName}
+        role="img"
+        aria-label={cardWords(card)}
+        style={{ '--cb-suit-color': suitColor } as React.CSSProperties}
+      >
+        <div
+          className="card-image__cb-face"
+          aria-hidden="true"
+          style={{ color: suitColor, borderColor: suitColor }}
+        >
+          <div className="card-image__cb-top">
+            <span
+              className={`card-image__cb-rank${displayRank === '10' ? ' card-image__cb-rank--ten' : ''}`}
+            >
+              {displayRank}
+            </span>
+            <span
+              className={`card-image__cb-badge card-image__cb-badge--${suitBadge.toLowerCase()}`}
+              data-suit-badge={suitBadge}
+              style={{ backgroundColor: suitColor }}
+            >
+              {suitBadge}
+            </span>
+          </div>
+          <div className="card-image__cb-pip">{SUIT_CHAR[card.suit] || '♠'}</div>
         </div>
       </div>
     );

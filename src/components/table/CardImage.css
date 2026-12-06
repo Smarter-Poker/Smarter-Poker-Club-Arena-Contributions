@@ -498,6 +498,114 @@
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
+   COLOR-BLIND ACCESSIBLE DECK
+   ═══════════════════════════════════════════════════════════════════════════
+   High-contrast crisp #FFFFFF card stock, suit-tinted inner border, container-
+   responsive rank + pip sizing, and distinct geometric corner letter badges
+   (S / H / D / C) so no two suits rely on hue alone. */
+
+.card-image--colorblind {
+  background: #ffffff;
+}
+
+.card-image__cb-face {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 6cqw 7cqw 8cqw;
+  background: #ffffff;
+  border: max(1.5px, 3cqw) solid var(--cb-suit-color, #0f172a);
+  border-radius: inherit;
+  user-select: none;
+}
+
+.card-image__cb-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3cqw;
+  width: 100%;
+  line-height: 1;
+}
+
+.card-image__cb-rank {
+  font-family:
+    'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  font-weight: 900;
+  font-size: clamp(9px, 34cqw, 28px);
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+}
+
+.card-image__cb-rank--ten {
+  font-size: clamp(8px, 29cqw, 24px);
+  letter-spacing: -0.07em;
+}
+
+.card-image__cb-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: clamp(9px, 28cqw, 22px);
+  height: clamp(9px, 28cqw, 22px);
+  padding: 0 2cqw;
+  box-sizing: border-box;
+  color: #ffffff;
+  font-family:
+    'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  font-weight: 900;
+  font-size: clamp(7px, 20cqw, 15px);
+  line-height: 1;
+  letter-spacing: 0;
+  flex-shrink: 0;
+}
+
+/* Distinct corner badge geometry per suit for non-color cue redundancy */
+.card-image__cb-badge--s {
+  border-radius: 3px 3px 50% 50%;
+}
+
+.card-image__cb-badge--h {
+  border-radius: 999px;
+}
+
+.card-image__cb-badge--d {
+  border-radius: 2px;
+  clip-path: polygon(16% 0%, 84% 0%, 100% 16%, 100% 84%, 84% 100%, 16% 100%, 0% 84%, 0% 16%);
+}
+
+.card-image__cb-badge--c {
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45);
+}
+
+.card-image__cb-pip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  font-size: clamp(11px, 52cqw, 42px);
+  line-height: 1;
+}
+
+@container playing-card (max-width: 48px) {
+  .card-image--back .card-back {
+    --cb-image: var(--cb-compact-image, var(--cb-full-image));
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
    UNREADABLE CARD (2026-08-26)
    ═══════════════════════════════════════════════════════════════════════════
    getCardImagePath used to substitute the ACE OF SPADES for any card it could
@@ -547,11 +655,5 @@
   }
   50% {
     opacity: 0.62;
-  }
-}
-
-@container playing-card (max-width: 48px) {
-  .card-image--back .card-back {
-    --cb-image: var(--cb-compact-image, var(--cb-full-image));
   }
 }

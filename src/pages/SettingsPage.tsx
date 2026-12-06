@@ -1411,6 +1411,20 @@ export default function SettingsPage() {
             />
           </div>
 
+          <div className={`${styles.settingRow} arena-ledger-row`}>
+            <div className={styles.settingInfo}>
+              <span className={styles.settingLabel}>Color-Blind Safe Deck</span>
+              <span className={styles.settingDesc}>
+                High-Contrast Suits With Distinct Geometric Letter Badges
+              </span>
+            </div>
+            <Toggle
+              checked={settings.colorBlindDeck}
+              onChange={(v) => updateSetting('colorBlindDeck', v)}
+              label="Color-Blind Safe Deck"
+            />
+          </div>
+
           {/* Dan 2026-08-28: "add a toggle... in the Club Arena settings to
               turn the ticker on or off." Same stored setting the in-table
               panel writes, so either surface flips the live bar. */}

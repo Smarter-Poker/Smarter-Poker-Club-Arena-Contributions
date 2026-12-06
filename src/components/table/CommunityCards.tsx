@@ -22,7 +22,14 @@ import React, {
   useId,
   memo,
 } from 'react';
-import { CardImage, CardBack, cardBackImageUrl, getCardImagePath, type Card } from './CardImage';
+import {
+  CardImage,
+  CardBack,
+  cardBackImageUrl,
+  getCardImagePath,
+  type Card,
+  type DeckStyle,
+} from './CardImage';
 import { haptic, soundService } from '../../services/SoundService';
 import { prefersReducedMotion } from '../../utils/animationSpeed';
 import {
@@ -95,7 +102,7 @@ export interface CommunityCardsProps {
    * contested single-board showdown (showdownWinnerLine); absent otherwise.
    */
   winningPlayerLabel?: string;
-  deckStyle?: '4color' | '2color';
+  deckStyle?: DeckStyle;
   /**
    * The player's chosen card-back design.
    *
@@ -244,7 +251,7 @@ interface CardFaceProps {
   isDimmed: boolean;
   isNewlyDealt: boolean;
   stage: BoardStage;
-  deckStyle?: '4color' | '2color';
+  deckStyle?: DeckStyle;
   cardBack?: string;
   /**
    * RIVER SQUEEZE 2026-09-04: the engine's decision for this board. Set when
@@ -555,7 +562,7 @@ function CardFace({
 interface RabbitCardProps {
   card: Card;
   index: number;
-  deckStyle?: '4color' | '2color';
+  deckStyle?: DeckStyle;
   cardBack?: string;
 }
 
@@ -840,8 +847,10 @@ function CommunityCardsComponent({
   // paint once before replacing it with the face-down reveal. Existing cards
   // and boards mounted after reconnect retain their static presentation.
   useLayoutEffect(() => {
-    for (let i = 0; i < visibleCount; i++) {
-      if (cards[i]) preloadImage(getCardImagePath(cards[i], deckStyle));
+    if (deckStyle !== 'colorblind') {
+      for (let i = 0; i < visibleCount; i++) {
+        if (cards[i]) preloadImage(getCardImagePath(cards[i], deckStyle));
+      }
     }
     const prevCount = prevVisibleCountRef.current;
     // 700ms used to be enough, but the two-phase flop (land face down, then
@@ -929,8 +938,10 @@ function CommunityCardsComponent({
              asset) can deliver the bitmap AFTER the surfaces swap, and the
              card turns over to an empty box. Fire and forget: nothing waits
              on it, least of all the hand. */
-          for (let i = prevCount; i < visibleCount; i++) {
-            if (cards[i]) preloadImage(getCardImagePath(cards[i], deckStyle));
+          if (deckStyle !== 'colorblind') {
+            for (let i = prevCount; i < visibleCount; i++) {
+              if (cards[i]) preloadImage(getCardImagePath(cards[i], deckStyle));
+            }
           }
           preloadImage(cardBackImageUrl(cardBack));
           windowMs = Math.max(windowMs, Math.round(result.durationMs * speed));

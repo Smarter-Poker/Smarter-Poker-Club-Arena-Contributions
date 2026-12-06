@@ -20,6 +20,7 @@ export interface SharedTableAppearance {
   faceDeck: FaceDeckId;
   showAvatars: boolean;
   fourColor: boolean;
+  colorBlind?: boolean;
   maxPlayers: number;
   positions?: (string | null)[];
   chips?: SharedChip[];
@@ -65,6 +66,7 @@ export function readSharedTableAppearance(value: unknown): SharedTableAppearance
     faceDeck: normalizeFaceDeckId(v.faceDeck),
     showAvatars: v.showAvatars !== false,
     fourColor: v.fourColor,
+    colorBlind: typeof v.colorBlind === 'boolean' ? v.colorBlind : undefined,
     maxPlayers: v.maxPlayers,
     animationSpeed:
       typeof v.animationSpeed === 'number' &&

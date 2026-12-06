@@ -38,6 +38,7 @@ export interface TableUserSettings {
   fourColorDeck: boolean;
   /** Distinguishes a deliberate local opt-out from the old persisted default. */
   fourColorDeckExplicit?: boolean;
+  colorBlindDeck: boolean;
   showHUD: boolean;
   showPotOdds: boolean;
   showBetSizePresets: boolean;
@@ -84,6 +85,7 @@ const DEFAULT_SETTINGS: TableUserSettings = {
   theme: 'black',
   fourColorDeck: true,
   fourColorDeckExplicit: false,
+  colorBlindDeck: false,
   showHUD: false,
   showPotOdds: false,
   showBetSizePresets: true,
@@ -347,6 +349,7 @@ function loadFromStorage(): TableUserSettings {
       // FELT_THEMES above records what was found live and what it did.
       merged.theme = coerceFeltTheme(merged.theme);
       if (merged.fourColorDeckExplicit !== true) merged.fourColorDeck = true;
+      merged.colorBlindDeck = merged.colorBlindDeck === true;
       merged.showHUD = false; // Opponent HUDs are prohibited, including saved legacy preferences.
       return merged;
     }
@@ -555,12 +558,14 @@ function attachBusOnce(): void {
     const stored = loadFromStorage();
     commit((prev) =>
       prev.fourColorDeck === stored.fourColorDeck &&
-      prev.fourColorDeckExplicit === stored.fourColorDeckExplicit
+      prev.fourColorDeckExplicit === stored.fourColorDeckExplicit &&
+      prev.colorBlindDeck === stored.colorBlindDeck
         ? prev
         : {
             ...prev,
             fourColorDeck: stored.fourColorDeck,
             fourColorDeckExplicit: stored.fourColorDeckExplicit,
+            colorBlindDeck: stored.colorBlindDeck,
           }
     );
   };
@@ -775,6 +780,7 @@ async function hydrateFromServer(userId: string): Promise<void> {
   if (hydratedUserId !== userId) return; // signed out or switched mid-flight
 
   const local = getSnapshot();
+  const stored = loadFromStorage();
   const merged: TableUserSettings = { ...local };
   const toPush: Array<[keyof TableUserSettings, unknown]> = [];
   let changed = false;
@@ -785,6 +791,21 @@ async function hydrateFromServer(userId: string): Promise<void> {
   const owner = localSettingsOwner();
   const mayAdoptLocal = owner === null || owner === userId;
   claimLocalSettings(userId);
+
+  /* Preserve local colorBlindDeck across account hydration (user_table_settings
+     carries no color_blind_deck column). Only clear on a shared browser owned
+     by a different user when this session has not touched the switch. */
+  if (locallyTouched.has('colorBlindDeck')) {
+    merged.colorBlindDeck = local.colorBlindDeck;
+  } else if (!mayAdoptLocal) {
+    if (merged.colorBlindDeck !== DEFAULT_SETTINGS.colorBlindDeck) {
+      merged.colorBlindDeck = DEFAULT_SETTINGS.colorBlindDeck;
+      changed = true;
+    }
+  } else if (stored.colorBlindDeck === true && merged.colorBlindDeck !== true) {
+    merged.colorBlindDeck = true;
+    changed = true;
+  }
 
   /* WHICH COLUMNS THIS ACCOUNT ACTUALLY CHOSE.
      Until 2026-08-29 this was inferred as `serverValue !== DEFAULT`, which is

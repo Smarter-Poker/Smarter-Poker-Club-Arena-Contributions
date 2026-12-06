@@ -66,7 +66,15 @@ import {
  * - Active tables/games grid
  */
 
-import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
+import {
+  Suspense,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useMemo,
+  useCallback,
+} from 'react';
 import type { ClubRole } from '../types/clubRoles';
 import { isClubStaff } from '../types/clubRoles';
 import { MEDIA_BASE } from '../utils/mediaBase';
@@ -256,6 +264,18 @@ import { prepareTableForEntry, warmTable } from '../services/tableWarmup';
 import { gameManagementService } from '../services/GameManagementService';
 import { isRetiredClubBanner } from '../utils/clubBannerDisplay';
 import { usePageTitle } from '../hooks/usePageTitle';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
+import {
+  ACADEMY_FIRST_TWENTY_CHANGED_EVENT,
+  ACADEMY_GRADUATION_HANDOFF_KEY,
+  hasActiveAcademyGraduationHandoff,
+} from '../lib/academyGraduationHandoff';
+
+const LazyAcademyFirstTwentyLobbyBanner = lazyWithRetry(() =>
+  import('../components/academy/AcademyFirstTwentyGuide').then((m) => ({
+    default: m.AcademyFirstTwentyLobbyBanner,
+  }))
+);
 
 // Shark Club fallback logo — used when DB logo_url is null
 /* Dan 2026-08-20: "replace the old logo image with the new one". v25 was a
@@ -1029,6 +1049,27 @@ function ClubHomePageContent({
          itself still applies, so an explicit tab change filters the linked
          game out and closes its card exactly as it does any other (#8072). */
   const [searchParams, setSearchParams] = useSearchParams();
+  const academySearch = searchParams.toString();
+  const [showAcademyFirstTwenty, setShowAcademyFirstTwenty] = useState(() =>
+    hasActiveAcademyGraduationHandoff(academySearch)
+  );
+  useEffect(() => {
+    setShowAcademyFirstTwenty(hasActiveAcademyGraduationHandoff(academySearch));
+  }, [academySearch]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const syncAcademy = () =>
+      setShowAcademyFirstTwenty(hasActiveAcademyGraduationHandoff(academySearch));
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === ACADEMY_GRADUATION_HANDOFF_KEY) syncAcademy();
+    };
+    window.addEventListener(ACADEMY_FIRST_TWENTY_CHANGED_EVENT, syncAcademy);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(ACADEMY_FIRST_TWENTY_CHANGED_EVENT, syncAcademy);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [academySearch]);
   const urlSyncEnabled = !clubIdOverride;
   const [linkedGameId, setLinkedGameId] = useState<string | null>(() =>
     urlSyncEnabled ? searchParams.get('game') : null
@@ -6035,6 +6076,23 @@ function ClubHomePageContent({
             counts and working Join buttons for a platform that is
             deliberately standing still. Renders nothing outside a break. */}
           <MaintenanceBreakBanner />
+          {showAcademyFirstTwenty && (
+            <Suspense fallback={null}>
+              <LazyAcademyFirstTwentyLobbyBanner
+                tables={tables}
+                search={academySearch}
+                onSitRecommendedTable={(recTableId) => {
+                  haptic.medium();
+                  navigate(withClubContext(`/table/${recTableId}`, clubId));
+                }}
+                onFallbackScroll={() => {
+                  document
+                    .getElementById('lobby-game-section-controls')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+              />
+            </Suspense>
+          )}
           <ClubLobbyCommandTop
             /* Controls stay in document flow and return only at their original
              position. Opening the sheet never changes that scroll contract. */

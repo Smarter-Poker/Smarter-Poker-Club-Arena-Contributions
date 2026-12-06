@@ -143,6 +143,7 @@ export interface TableModalsLayerProps {
     showPotOdds: boolean;
     animationSpeed: number;
     fourColorDeck: boolean;
+    colorBlindDeck?: boolean;
     confirmAllIn: boolean;
     /* Dan 2026-08-28: read back into the settings panel instead of the old
        hardcoded `true` that snapped the toggle ON every render. */
@@ -460,6 +461,7 @@ export interface TableModalsLayerProps {
       showPotOdds: boolean;
       animationSpeed: 'slow' | 'normal' | 'fast';
       fourColorDeck: boolean;
+      colorBlindDeck: boolean;
       showStackInBB: boolean;
       confirmAllIn: boolean;
       sitOutNextHand: boolean;
@@ -1428,6 +1430,7 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
                 ? 'fast'
                 : 'normal',
           fourColorDeck: userSettings.fourColorDeck,
+          colorBlindDeck: Boolean(userSettings.colorBlindDeck),
           showStackInBB: v8Settings.show_stack_in_bb,
           /* Was hardcoded `true`, so the toggle snapped back ON on every
              render even though the table honoured the stored value. */

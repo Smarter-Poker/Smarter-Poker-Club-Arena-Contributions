@@ -41,6 +41,7 @@ export interface UserSettings {
   theme: 'dark' | 'light' | 'auto';
   cardBack: string;
   fourColorDeck: boolean;
+  colorBlindDeck: boolean;
   animationSpeed: 'slow' | 'normal' | 'fast';
   showPotOdds: boolean;
   /** Dan 2026-08-28: the scrolling tournament/announcement ticker. */
@@ -74,6 +75,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   theme: PROFILE_PREFERENCE_DEFAULTS.theme,
   cardBack: 'classic_blue',
   fourColorDeck: true,
+  colorBlindDeck: false,
   animationSpeed: 'normal',
   showPotOdds: false,
   showTicker: true,
@@ -120,6 +122,7 @@ export function validateSettings(raw: unknown): UserSettings {
     // id; normalizeCardBack maps it to a real design at render time.
     cardBack: enumVal('cardBack', [...SELECTABLE_CARD_BACK_IDS]),
     fourColorDeck: bool('fourColorDeck'),
+    colorBlindDeck: bool('colorBlindDeck'),
     animationSpeed: enumVal('animationSpeed', ['slow', 'normal', 'fast']),
     showPotOdds: bool('showPotOdds'),
     showTicker: bool('showTicker'),
@@ -208,6 +211,7 @@ export function toTableSettings(
     cardBack: s.cardBack,
     // SeatSlot / CommunityCards deckStyle
     fourColorDeck: s.fourColorDeck,
+    colorBlindDeck: s.colorBlindDeck,
     // --animation-speed CSS custom property. It is a DURATION MULTIPLIER, so
     // a bigger number is a SLOWER animation. Inverting this is the easy bug.
     animationSpeed,
@@ -236,6 +240,7 @@ export function fromTableSettings(t: TableUserSettings, base: UserSettings): Use
       ? t.cardBack
       : normalizeCardBack(t.cardBack) || base.cardBack,
     fourColorDeck: t.fourColorDeck,
+    colorBlindDeck: Boolean(t.colorBlindDeck),
     /* LOSSY, and knowingly so. `TableUserSettings.animationSpeed` is documented
        as 0.5 | 1 | 1.5 | 2, and this page offers three choices, so a stored 2
        reads back as 'slow' and `toTableSettings` maps 'slow' to 1.5. Opening

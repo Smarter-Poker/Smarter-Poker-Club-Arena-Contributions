@@ -151,6 +151,7 @@ describe('3. Reset To Defaults writes only what the panel offers', () => {
       'autoPostBlinds',
       'showPotOdds',
       'fourColorDeck',
+      'colorBlindDeck',
       'showBetSizePresets',
       'showTicker',
       'animationSpeed',

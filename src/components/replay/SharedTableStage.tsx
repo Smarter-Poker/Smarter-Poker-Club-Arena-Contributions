@@ -184,7 +184,11 @@ export default function SharedTableStage({
   );
   const heroSeat = model.players.find((p) => p.userId === heroId)?.seat ?? 0;
   const seats = rotateSeatsForHero(ring, heroSeat);
-  const deckStyle = appearance?.fourColor === false ? '2color' : '4color';
+  const deckStyle = appearance?.colorBlind
+    ? 'colorblind'
+    : appearance?.fourColor === false
+      ? '2color'
+      : '4color';
   const button = seats[(model.buttonSeat ?? 0) - 1];
   const pods = ring.map((pos) =>
     seatPodPx(size.viewport, pos.y >= 100 && pos.x === 50, size.w, {

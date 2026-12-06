@@ -2,10 +2,11 @@
 import { useSyncExternalStore } from 'react';
 import { getSnapshot, subscribeToStore, useTableSettingsAccountSync } from './useTableSettings';
 
-export type DeckStyle = '4color' | '2color';
+export type DeckStyle = '4color' | '2color' | 'colorblind';
 
 export function getDeckStyle(): DeckStyle {
-  return getSnapshot().fourColorDeck ? '4color' : '2color';
+  const s = getSnapshot();
+  return s.colorBlindDeck ? 'colorblind' : s.fourColorDeck ? '4color' : '2color';
 }
 
 export function useDeckStyle(): DeckStyle {
