@@ -208,6 +208,9 @@ BEGIN
 END;
 $function$;
 
+REVOKE ALL ON FUNCTION public.fn_ca_bankroll_challenge_on_ledger() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_ca_bankroll_challenge_on_ledger() TO service_role;
+
 CREATE OR REPLACE FUNCTION public.fn_ca_bankroll_challenge_pay_bonus(p_user_id uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -313,6 +316,9 @@ BEGIN
 END;
 $function$;
 
+
+REVOKE ALL ON FUNCTION public.fn_ca_bankroll_challenge_pay_bonus(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_ca_bankroll_challenge_pay_bonus(uuid) TO service_role;
 
 -- @probe-for: public.fn_ca_bankroll_challenge_pay_bonus
 DO $probe$
