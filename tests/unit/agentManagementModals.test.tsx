@@ -596,8 +596,9 @@ describe('Bug 3: AgentManagementPage Create Agent modal re-entry lock, close gua
     expect(dialog).toHaveAttribute('aria-modal', 'true');
     expect(dialog).toHaveAttribute('aria-labelledby', 'create-agent-modal-title');
 
-    // Select an eligible member
+    // Select an eligible member once the async getEligibleMembers list renders
     const select = await screen.findByRole('combobox');
+    await screen.findByRole('option', { name: /Eligible Player/ });
     fireEvent.change(select, { target: { value: ids.candidateUserId } });
 
     const submitBtn = screen.getByRole('button', { name: 'Create Agent' });
