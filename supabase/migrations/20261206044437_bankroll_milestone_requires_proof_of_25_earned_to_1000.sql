@@ -334,15 +334,17 @@ DO $checks$
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='public.ca_bankroll_challenge_entries'::regclass AND conname='bankroll_challenge_fixed_terms') THEN
     ALTER TABLE public.ca_bankroll_challenge_entries ADD CONSTRAINT bankroll_challenge_fixed_terms
-      CHECK (start_amount = 25 AND target_amount = 1000 AND bonus_amount = 2500);
+      CHECK (start_amount = 25 AND target_amount = 1000 AND bonus_amount = 2500) NOT VALID;
   END IF;
   IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='public.ca_bankroll_challenge_entries'::regclass AND conname='bankroll_challenge_completed_evidence') THEN
     ALTER TABLE public.ca_bankroll_challenge_entries ADD CONSTRAINT bankroll_challenge_completed_evidence
       CHECK (status <> 'completed' OR
-             (qualifying_ledger_id IS NOT NULL AND completed_at IS NOT NULL AND peak_balance >= target_amount));
+             (qualifying_ledger_id IS NOT NULL AND completed_at IS NOT NULL AND peak_balance >= target_amount)) NOT VALID;
   END IF;
 END
 $checks$;
+ALTER TABLE public.ca_bankroll_challenge_entries VALIDATE CONSTRAINT bankroll_challenge_fixed_terms;
+ALTER TABLE public.ca_bankroll_challenge_entries VALIDATE CONSTRAINT bankroll_challenge_completed_evidence;
 
 
 COMMIT;
