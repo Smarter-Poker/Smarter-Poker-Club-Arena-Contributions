@@ -361,25 +361,28 @@ describe('the Stage job', () => {
 
 describe('the keep-serving Backup proves its intent and is never green for nothing (O27b)', () => {
   const ADMITTED = "(github.event_name == 'workflow_dispatch' && inputs.after_cycle != '')";
+  const WAKEUP_ADMITTED =
+    "(github.event_name == 'workflow_dispatch' && inputs.wakeup_reason != '')";
   const REFUSAL =
     "!((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]'))";
   const PROVE = 'Prove a job-token dispatch is the exact intent its trusted sender recorded';
 
   it.each(['refresh', 'certify'])(
-    '%s admits exactly the after_cycle dispatch and proves it first',
+    '%s admits exactly the after_cycle and wakeup_reason dispatches and proves them first',
     (name) => {
       const job = backup.jobs[name];
       expect(job.if).toContain(
-        `(${REFUSAL} || (github.event_name == 'repository_dispatch' && github.event.action == 'run-post-deploy-e2e') || ${ADMITTED})`
+        `(${REFUSAL} || (github.event_name == 'repository_dispatch' && github.event.action == 'run-post-deploy-e2e') || ${ADMITTED} || ${WAKEUP_ADMITTED})`
       );
       const first = job.steps[0];
       expect(first.name).toBe(PROVE);
       expect(first.if).toContain(
         "(github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch')"
       );
-      expect(first.run).toMatch(
-        /if \[ "\$\{GITHUB_EVENT_NAME:-\}" = workflow_dispatch \]; then\n\s+node "\$RUNNER_TEMP\/dispatch-intent\.mjs" prove --receiver backup-after-keep-serving\n\s*else\n\s+node "\$RUNNER_TEMP\/dispatch-intent\.mjs" prove --receiver backup-after-seal\n\s*fi/
-      );
+      expect(first.run).toContain('prove --receiver backup-after-keep-serving');
+      expect(first.run).toContain('prove --receiver backup-after-migration');
+      expect(first.run).toContain('prove --receiver backup-readiness-rescue');
+      expect(first.run).toContain('prove --receiver backup-after-seal');
       // Nothing of the job runs before the proof.
       expect(JSON.stringify(first)).not.toMatch(/secrets\./);
     }
@@ -390,6 +393,7 @@ describe('the keep-serving Backup proves its intent and is never green for nothi
     for (const key of ['intent_run_id', 'intent_run_attempt', 'intent_nonce'])
       expect(inputs[key]).toMatchObject({ required: false, type: 'string', default: '' });
     expect(inputs.sha).toMatchObject({ required: false, type: 'string', default: '' });
+    expect(inputs.wakeup_reason).toMatchObject({ required: false, type: 'string', default: '' });
     expect(Object.keys(inputs).sort()).toEqual([
       'after_cycle',
       'intent_nonce',
@@ -397,6 +401,7 @@ describe('the keep-serving Backup proves its intent and is never green for nothi
       'intent_run_id',
       'refresh',
       'sha',
+      'wakeup_reason',
     ]);
   });
 

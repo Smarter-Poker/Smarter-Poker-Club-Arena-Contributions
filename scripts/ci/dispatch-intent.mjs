@@ -54,6 +54,8 @@ const NONCE = /^[0-9a-f]{32}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const CYCLE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2})?$/;
 const MIGRATION = /^supabase\/migrations\/[A-Za-z0-9_.-]{1,200}\.sql$|^[A-Za-z0-9_.-]{1,200}\.sql$/;
+const WAKEUP_AFTER_MIGRATION = /^after-migration:[0-9]{14}$/;
+const WAKEUP_READINESS_RESCUE = /^readiness-rescue:[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2})?$/;
 const INTENT_KEYS = ['intent_run_id', 'intent_run_attempt', 'intent_nonce'];
 export const MAX_INTENT_BYTES = 65536;
 
@@ -101,6 +103,30 @@ export const OPERATIONS = Object.freeze({
       refresh: { required: true, test: (v) => v === 'true' || v === 'false' },
     },
   },
+  // Wave J (2026-12-06): event-driven wakeup of Backup immediately after
+  // Apply Merged Migration commits >= 1 migration on main, so Backup does not
+  // sit idle for 2-3 hours when main has an uncertified commit ahead of serving.
+  'backup-after-migration': {
+    sender: '.github/workflows/apply-merged-migration.yml',
+    senderEvents: ['workflow_dispatch', 'repository_dispatch'],
+    dispatch: { kind: 'workflow_dispatch', workflow: 'backup-engine.yml', ref: 'main' },
+    inputs: {
+      wakeup_reason: { required: true, test: (v) => typeof v === 'string' && WAKEUP_AFTER_MIGRATION.test(v) },
+      refresh: { required: true, test: (v) => v === 'true' || v === 'false' },
+    },
+  },
+  // Wave J (2026-12-06): bounded active self-healing at Stage's T-82m / T-45m
+  // readiness gates when AT RISK with zero selectable candidate, zero active
+  // Backup run on main, and >= 40 minutes remaining before cutoff (max 1/cycle).
+  'backup-readiness-rescue': {
+    sender: '.github/workflows/stage-engine-release.yml',
+    senderEvents: ['push', 'schedule', 'workflow_run', 'repository_dispatch'],
+    dispatch: { kind: 'workflow_dispatch', workflow: 'backup-engine.yml', ref: 'main' },
+    inputs: {
+      wakeup_reason: { required: true, test: (v) => typeof v === 'string' && WAKEUP_READINESS_RESCUE.test(v) },
+      refresh: { required: true, test: (v) => v === 'true' || v === 'false' },
+    },
+  },
 });
 
 /**
@@ -126,8 +152,19 @@ export const RECEIVERS = Object.freeze({
   },
   'backup-after-keep-serving': {
     path: '.github/workflows/backup-engine.yml', event: 'workflow_dispatch',
-    operation: 'backup-after-keep-serving', emptyInputs: ['sha'],
+    operation: 'backup-after-keep-serving', emptyInputs: ['sha', 'wakeup_reason'],
     title: (i, n) => `Backup after keep-serving ${i.after_cycle} ${n}`,
+  },
+  'backup-after-migration': {
+    path: '.github/workflows/backup-engine.yml', event: 'workflow_dispatch',
+    operation: 'backup-after-migration', emptyInputs: ['sha', 'after_cycle'],
+    title: (i, n) => `Backup wakeup ${i.wakeup_reason} ${n}`,
+  },
+  'backup-readiness-rescue': {
+    path: '.github/workflows/backup-engine.yml', event: 'workflow_dispatch',
+    operation: 'backup-readiness-rescue', emptyInputs: ['sha', 'after_cycle'],
+    artifactPrefix: 'dispatch-intents-rescue',
+    title: (i, n) => `Backup wakeup ${i.wakeup_reason} ${n}`,
   },
   'gto-recheck': {
     path: '.github/workflows/gto-v31-qualification.yml', event: 'workflow_dispatch',
@@ -136,7 +173,7 @@ export const RECEIVERS = Object.freeze({
   },
 });
 
-export const artifactName = (attempt) => `dispatch-intents-${attempt}`;
+export const artifactName = (attempt, prefix = 'dispatch-intents') => `${prefix}-${attempt}`;
 
 function fail(message) { throw new Error(message); }
 function canonical(value) {
@@ -267,8 +304,9 @@ export async function proveIntent({ receiverName, env, event, api, readIntent })
   }
 
   // 3. The artifact that run attempt uploaded.
-  const listing = await api(`actions/runs/${runId}/artifacts?name=${artifactName(attempt)}&per_page=10`);
-  const artifacts = (listing?.artifacts ?? []).filter((a) => a?.name === artifactName(attempt));
+  const expectedArtifact = artifactName(attempt, receiver.artifactPrefix);
+  const listing = await api(`actions/runs/${runId}/artifacts?name=${expectedArtifact}&per_page=10`);
+  const artifacts = (listing?.artifacts ?? []).filter((a) => a?.name === expectedArtifact);
   if (artifacts.length !== 1) fail('the cited run attempt did not record exactly one intent artifact');
   const artifact = artifacts[0];
   if (artifact.expired || String(artifact.workflow_run?.id) !== runId || artifact.workflow_run?.head_sha !== run.head_sha)

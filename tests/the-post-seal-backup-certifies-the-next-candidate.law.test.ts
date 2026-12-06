@@ -663,9 +663,9 @@ gh() {
       expect(r.out).toContain('acquired=1');
       expect(r.stdout).not.toContain('SUPERSEDED');
     });
-    it('KEEP_SERVING is set only for a workflow_dispatch with after_cycle and no sha, on both gated steps', () => {
+    it('KEEP_SERVING is set only for a workflow_dispatch with after_cycle or wakeup_reason and no sha, on both gated steps', () => {
       const expr =
-        "${{ github.event_name == 'workflow_dispatch' && inputs.after_cycle != '' && inputs.sha == '' && '1' || '' }}";
+        "${{ github.event_name == 'workflow_dispatch' && (inputs.after_cycle != '' || inputs.wakeup_reason != '') && inputs.sha == '' && '1' || '' }}";
       expect(turn.env.KEEP_SERVING).toBe(expr);
       expect(certify.env.KEEP_SERVING).toBe(expr);
     });

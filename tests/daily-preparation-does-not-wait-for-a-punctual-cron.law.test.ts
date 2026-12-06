@@ -518,6 +518,10 @@ describe('the workflow adds chances, not authority', () => {
       // O27 (2026-11-25): a cycle that did not seal starts the next one;
       // pinned by tests/a-cycle-that-did-not-seal-starts-the-next-one.law.test.ts.
       'next-candidate-after-cycle',
+      // Wave J: bounded active self-healing at T-82m / T-45m readiness gates;
+      // dispatches at most one deduplicated rescue Backup per cycle when AT RISK
+      // with zero selectable candidate and >= 40m before cutoff. Nothing needs it.
+      'readiness-rescue-backup',
       'selection',
       'signal',
       // 2026-11-27: the keep-serving Backup is sent as the estate App so its
@@ -1684,11 +1688,16 @@ describe('the owner says what the cycle will find while there is still time (O25
     // neither is needed by detect, selection or signal. Ten since 2026-11-27:
     // start-backup-as-estate-app sends the Backup O27 already sent, as the
     // estate App; it runs after the cycle, and nothing needs it.
-    expect(Object.keys(stage.jobs).length).toBe(10);
+    // Eleven since Wave J: readiness-rescue-backup runs parallel bounded
+    // self-healing at T-82m / T-45m when AT RISK with zero candidate; nothing
+    // needs it and it adds no trigger or timer.
+    expect(Object.keys(stage.jobs).length).toBe(11);
     for (const job of ['detect', 'selection', 'signal', 'window-migrations'])
       expect([stage.jobs[job].needs ?? []].flat().join(' ')).not.toContain('cycle-');
-    for (const job of Object.values(stage.jobs) as Array<{ needs?: string | string[] }>)
+    for (const job of Object.values(stage.jobs) as Array<{ needs?: string | string[] }>) {
       expect([job.needs ?? []].flat()).not.toContain('start-backup-as-estate-app');
+      expect([job.needs ?? []].flat()).not.toContain('readiness-rescue-backup');
+    }
     expect(stage.jobs.detect['timeout-minutes']).toBe(315);
   });
 });

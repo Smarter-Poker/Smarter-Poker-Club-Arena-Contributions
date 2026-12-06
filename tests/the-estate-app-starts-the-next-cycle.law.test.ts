@@ -166,11 +166,16 @@ describe('both dispatches are sent as the estate App from a github-app-main job'
       const users = steps.filter((s) => JSON.stringify(s.env ?? {}).includes('.outputs.token'));
       expect(users).toEqual([send]);
       expect(run.match(/\$APP_TOKEN/g)).toHaveLength(2);
-      // No other step of the job, and no other job of the workflow, sends it.
-      for (const [name, other] of Object.entries(sender.jobs))
+      // No other step of the job, and no other job of the workflow (except
+      // verified readiness-rescue-backup in Stage), sends it.
+      for (const [name, other] of Object.entries(sender.jobs)) {
+        if (sender.jobs === stage.jobs && name === 'readiness-rescue-backup') {
+          continue;
+        }
         for (const step of other.steps ?? [])
           if (step !== send)
             expect(String(step.run ?? ''), `${name}`).not.toContain(sender.post.slice(0, 60));
+      }
     });
 
     it(`${sender.label}: a missing App token never fails the job; the job token sends as before and says so`, () => {
@@ -253,7 +258,7 @@ describe('both dispatches are sent as the estate App from a github-app-main job'
     expect(secrets).toEqual(['AUTOPILOT_APP_PRIVATE_KEY']);
     expect(job.needs).toEqual(['preflight', 'deploy', 'record-receipt']);
     expect(job.permissions).toEqual({ actions: 'read', contents: 'write' });
-    // Only these two jobs of the three release workflows read the App key.
+    // Only these verified Estate App jobs of the three release workflows read the App key.
     for (const [file, wf] of [
       ['stage-engine-release.yml', stage],
       ['auto-deploy-hetzner.yml', receiver],
@@ -262,7 +267,8 @@ describe('both dispatches are sent as the estate App from a github-app-main job'
       for (const [name, other] of Object.entries(wf.jobs)) {
         const mints = JSON.stringify(other).includes('AUTOPILOT_APP_PRIVATE_KEY');
         const expected =
-          (file === 'stage-engine-release.yml' && name === 'start-backup-as-estate-app') ||
+          (file === 'stage-engine-release.yml' &&
+            (name === 'start-backup-as-estate-app' || name === 'readiness-rescue-backup')) ||
           (file === 'auto-deploy-hetzner.yml' && name === 'certify-production');
         expect(mints, `${file} ${name}`).toBe(expected);
       }
@@ -837,9 +843,9 @@ describe('the App is not a way round the intent proof', () => {
       expect(String(first.run)).toContain('prove --receiver backup-after-seal');
     });
 
-    it(`Backup ${name} admits nothing new: its job guard is the one main had`, () => {
+    it(`Backup ${name} admits nothing new beyond verified intents: its job guard stays sealed`, () => {
       expect(String(backup.jobs[name].if)).toContain(
-        "(!((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) || (github.event_name == 'repository_dispatch' && github.event.action == 'run-post-deploy-e2e') || (github.event_name == 'workflow_dispatch' && inputs.after_cycle != '')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')"
+        "(!((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) || (github.event_name == 'repository_dispatch' && github.event.action == 'run-post-deploy-e2e') || (github.event_name == 'workflow_dispatch' && inputs.after_cycle != '') || (github.event_name == 'workflow_dispatch' && inputs.wakeup_reason != '')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')"
       );
       expect(String(backup.jobs[name].if)).not.toContain('autopilot');
     });

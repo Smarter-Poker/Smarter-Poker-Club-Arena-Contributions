@@ -2241,7 +2241,10 @@ class CopyFreshnessTests(unittest.TestCase):
         )
         self.assertIn("    name: Apply ${{ inputs.migration || github.event.client_payload.migration }}\n", workflow)
         self.assertIn(f"    name: {mod.APPLY_REPORT_JOB}\n", workflow)
-        self.assertEqual(re.findall(r"^  ([a-z][a-z-]*):$", workflow.split("\njobs:\n", 1)[1], re.M), ["apply", "report-refusal"])
+        self.assertEqual(
+            re.findall(r"^  ([a-z][a-z-]*):$", workflow.split("\njobs:\n", 1)[1], re.M),
+            ["apply", "report-refusal", "prepare-backup-wakeup", "wakeup-backup-as-estate-app"],
+        )
         self.assertTrue(mod.APPLY_RUN_NAME_RE.match(
             "Apply Merged Migration 20261127230642_horse_option_register_holdem_turn_bluff_on_people.sql f032cf11ec76b0e0cd7c7e9e8925777e"))
 

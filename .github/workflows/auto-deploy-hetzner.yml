@@ -329,9 +329,10 @@ jobs:
       contents: read
     outputs:
       witness: ${{ steps.retired.outputs.witness }}
-      # NOT OBSERVED (late): the freeze began before the spectator attached.
-      # A named third outcome; it never carries a witness.
-      not_observed: ${{ steps.retired.outputs.not_observed || steps.predecessor.outputs.not_observed }}
+      # NOT OBSERVED (late/setup): the freeze began before the spectator attached,
+      # or setup/process aborted before producing a witness. A named third outcome;
+      # it never carries a witness.
+      not_observed: ${{ steps.retired.outputs.not_observed || steps.predecessor.outputs.not_observed || steps.not_observed_trap.outputs.not_observed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -351,9 +352,11 @@ jobs:
           ENGINE_HEALTH_URL: https://engine.smarter.poker/health
           CUTOVER_SPECTATOR_TARGET: ${{ needs.preflight.outputs.target_sha }}
         run: node scripts/ci/cutover-spectator-admission.mjs
-      - if: steps.predecessor.outputs.admitted == 'true'
+      - id: npm_ci
+        if: steps.predecessor.outputs.admitted == 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install browser dependencies from the primary mirror
+        id: playwright_deps
         if: steps.predecessor.outputs.admitted == 'true'
         run: |
           bash scripts/ci/ubuntu-apt.sh run npx playwright install --with-deps chromium webkit
@@ -365,6 +368,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/ci/production-e2e-account.mjs create-spectator
       - name: Prepare its ordinary zero-balance membership
+        id: prepare_account
         if: steps.predecessor.outputs.admitted == 'true'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -406,6 +410,114 @@ jobs:
           node scripts/ci/production-e2e-account.mjs cleanup
           if [ -f cutover-spectator.json ]; then echo "witness=$(jq -ce . cutover-spectator.json)" >> "$GITHUB_OUTPUT";
           elif [ -f cutover-spectator-not-observed.json ]; then echo "not_observed=$(jq -ce . cutover-spectator-not-observed.json)" >> "$GITHUB_OUTPUT"; fi
+      - name: Atomic not-observed trap if spectator left neither witness nor record
+        id: not_observed_trap
+        if: always()
+        env:
+          CUTOVER_SPECTATOR_TARGET: ${{ needs.preflight.outputs.target_sha }}
+          PREDECESSOR_NOT_OBSERVED: ${{ steps.predecessor.outputs.not_observed }}
+          RETIRED_NOT_OBSERVED: ${{ steps.retired.outputs.not_observed }}
+          PREDECESSOR_OUTCOME: ${{ steps.predecessor.outcome }}
+          NPM_CI_OUTCOME: ${{ steps.npm_ci.outcome }}
+          PLAYWRIGHT_DEPS_OUTCOME: ${{ steps.playwright_deps.outcome }}
+          ACCOUNT_OUTCOME: ${{ steps.account.outcome }}
+          PREPARE_OUTCOME: ${{ steps.prepare_account.outcome }}
+          OBSERVE_OUTCOME: ${{ steps.observe.outcome }}
+          RETIRED_OUTCOME: ${{ steps.retired.outcome }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          # Never emit a not-observed record beside a witness (correlate rejects contradictions).
+          if [ -f cutover-spectator.json ]; then
+            exit 0
+          fi
+          # Already emitted by predecessor or retired.
+          if [ -n "${PREDECESSOR_NOT_OBSERVED:-}" ] || [ -n "${RETIRED_NOT_OBSERVED:-}" ]; then
+            exit 0
+          fi
+          # File already exists on disk (e.g. retired failed or was skipped before writing output).
+          if [ -f cutover-spectator-not-observed.json ]; then
+            existing="$(jq -ce . cutover-spectator-not-observed.json 2>/dev/null || true)"
+            if [ -n "$existing" ]; then
+              echo "not_observed=$existing" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          # F12 GUARD: NEVER mask a real post-setup spectator continuity failure as NOT OBSERVED.
+          # Only cancelled runs or pre-setup/infrastructure aborts (before globalSetup completed)
+          # may produce an interrupted fallback record.
+          if [ "${OBSERVE_OUTCOME:-}" = "failure" ] && [ "${JOB_STATUS:-}" != "cancelled" ]; then
+            if [ -f cutover-spectator-setup-complete.json ] || { [ -f "${RUNNER_TEMP:-}/cutover-spectator-observe.log" ] && grep -Eiq '\[global-setup\]\s+(authenticated session saved|app did not require sign-in)' "${RUNNER_TEMP}/cutover-spectator-observe.log"; }; then
+              echo "::warning::F12 guard: observe failed after globalSetup completed; refusing to mask a real post-setup continuity failure as NOT OBSERVED."
+              exit 0
+            fi
+          fi
+          stage="unknown"
+          reason="spectator_exited_without_record_${JOB_STATUS:-unknown}"
+          if [ "${JOB_STATUS:-}" = "cancelled" ] || [ "${PREDECESSOR_OUTCOME:-}" = "cancelled" ] || [ "${NPM_CI_OUTCOME:-}" = "cancelled" ] || [ "${PLAYWRIGHT_DEPS_OUTCOME:-}" = "cancelled" ] || [ "${ACCOUNT_OUTCOME:-}" = "cancelled" ] || [ "${PREPARE_OUTCOME:-}" = "cancelled" ] || [ "${OBSERVE_OUTCOME:-}" = "cancelled" ] || [ "${RETIRED_OUTCOME:-}" = "cancelled" ]; then
+            if [ "${PREDECESSOR_OUTCOME:-}" = "cancelled" ]; then stage="predecessor"
+            elif [ "${NPM_CI_OUTCOME:-}" = "cancelled" ]; then stage="npm_ci"
+            elif [ "${PLAYWRIGHT_DEPS_OUTCOME:-}" = "cancelled" ]; then stage="playwright_deps"
+            elif [ "${ACCOUNT_OUTCOME:-}" = "cancelled" ]; then stage="account"
+            elif [ "${PREPARE_OUTCOME:-}" = "cancelled" ]; then stage="prepare_account"
+            elif [ "${OBSERVE_OUTCOME:-}" = "cancelled" ]; then stage="observe"
+            elif [ "${RETIRED_OUTCOME:-}" = "cancelled" ]; then stage="retired"
+            else stage="job"
+            fi
+            reason="spectator_cancelled_${stage}"
+          elif [ "${PREDECESSOR_OUTCOME:-}" = "failure" ]; then
+            stage="predecessor"; reason="spectator_predecessor_admission_failed"
+          elif [ "${NPM_CI_OUTCOME:-}" = "failure" ]; then
+            stage="npm_ci"; reason="spectator_npm_ci_failed"
+          elif [ "${PLAYWRIGHT_DEPS_OUTCOME:-}" = "failure" ]; then
+            stage="playwright_deps"; reason="spectator_playwright_install_failed"
+          elif [ "${ACCOUNT_OUTCOME:-}" = "failure" ]; then
+            stage="account"; reason="spectator_account_creation_failed"
+          elif [ "${PREPARE_OUTCOME:-}" = "failure" ]; then
+            stage="prepare_account"; reason="spectator_account_prepare_failed"
+          elif [ "${OBSERVE_OUTCOME:-}" = "failure" ]; then
+            stage="observe"; reason="spectator_observe_pre_setup_failed_without_record"
+          elif [ "${RETIRED_OUTCOME:-}" = "failure" ]; then
+            stage="retired"; reason="spectator_cleanup_failed_without_record"
+          fi
+          # Prefer the atomic exclusive writer in correlate-cutover-spectator.mjs (linkSync/wx).
+          if command -v node >/dev/null 2>&1 && [ -f scripts/ci/correlate-cutover-spectator.mjs ]; then
+            node scripts/ci/correlate-cutover-spectator.mjs \
+              --write-interrupted-fallback cutover-spectator-not-observed.json \
+              --reason "$reason" >/dev/null
+          else
+            # Fallback only when cancelled before checkout or setup-node.
+            target_val=""
+            if [[ "${CUTOVER_SPECTATOR_TARGET:-}" =~ ^[0-9a-f]{40}$ ]]; then
+              target_val="$CUTOVER_SPECTATOR_TARGET"
+            fi
+            now_ms=$(( $(date +%s) * 1000 ))
+            tmp_file="cutover-spectator-not-observed.json.tmp.$$"
+            jq -nc \
+              --arg runId "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+              --arg outcome "not-observed-interrupted" \
+              --arg target "$target_val" \
+              --arg reason "$reason" \
+              --argjson at "$now_ms" \
+              '{
+                runId: $runId,
+                outcome: $outcome,
+                target: (if $target == "" then null else $target end),
+                reason: $reason,
+                servingSha: null,
+                maintenancePhase: "unknown",
+                at: $at
+              }' > "$tmp_file"
+            if [ ! -f cutover-spectator.json ] && [ ! -f cutover-spectator-not-observed.json ]; then
+              ln "$tmp_file" cutover-spectator-not-observed.json 2>/dev/null || true
+            fi
+            rm -f "$tmp_file"
+          fi
+          if [ ! -f cutover-spectator.json ] && [ -f cutover-spectator-not-observed.json ]; then
+            record="$(jq -ce . cutover-spectator-not-observed.json)"
+            echo "not_observed=$record" >> "$GITHUB_OUTPUT"
+            echo "::warning::Atomic spectator trap wrote structured not-observed record (stage=$stage reason=$reason)."
+          fi
 
   correlate-cutover-spectator:
     name: Bind spectator evidence to the original sealed release

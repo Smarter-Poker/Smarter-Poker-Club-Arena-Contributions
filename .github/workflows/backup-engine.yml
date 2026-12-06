@@ -1,5 +1,5 @@
 name: Backup Engine (Clone, Stage, Certify)
-run-name: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.release_run_key && format('Backup after seal {0}', github.event.client_payload.release_run_key) || github.event_name == 'workflow_dispatch' && inputs.after_cycle && format('Backup after keep-serving {0}{1}', inputs.after_cycle, inputs.intent_nonce && format(' {0}', inputs.intent_nonce) || '') || '' }}
+run-name: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.release_run_key && format('Backup after seal {0}', github.event.client_payload.release_run_key) || github.event_name == 'workflow_dispatch' && inputs.after_cycle && format('Backup after keep-serving {0}{1}', inputs.after_cycle, inputs.intent_nonce && format(' {0}', inputs.intent_nonce) || '') || github.event_name == 'workflow_dispatch' && inputs.wakeup_reason && format('Backup wakeup {0}{1}', inputs.wakeup_reason, inputs.intent_nonce && format(' {0}', inputs.intent_nonce) || '') || '' }}
 
 # THE BACKUP ENGINE (owner order 2026-11-05). A 1:1 clone of the serving
 # engine runs on its own Hetzner host against an isolated copy of the
@@ -202,6 +202,11 @@ on:
         required: false
         default: ''
         type: string
+      wakeup_reason:
+        description: 'Internal: verified event-driven wakeup (after-migration:<version> or readiness-rescue:<cycle>)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -258,15 +263,34 @@ jobs:
           RECEIPT: ${{ github.event.client_payload.gameplay_receipt }}
         run: |
           set -euo pipefail
+          gh_api_retry() {
+            local idem=()
+            if [ "${1:-}" = "--idempotent" ]; then idem=(--idempotent); shift; fi
+            local helper="scripts/release/gh-retry.sh"
+            if [ -x "$helper" ] && [ "$(type -t gh 2>/dev/null)" != function ]; then "$helper" "${idem[@]}" -- gh api "$@"; return $?; fi
+            local err rc attempt
+            err=$(mktemp)
+            for attempt in 1 2 3 4; do
+              rc=0
+              gh api "$@" 2>"$err" || rc=$?
+              if [ "$rc" -eq 0 ]; then rm -f "$err"; return 0; fi
+              if [ "$attempt" -lt 4 ] && grep -Eiq 'HTTP 50[0234]|502 Bad Gateway|503 Service Unavailable|504 Gateway|EOF|connection reset|TLS handshake|timed? ?out' "$err"; then
+                cat "$err" >&2
+                sleep "${GH_RETRY_SLEEP:-$((attempt == 1 ? 1 : attempt == 2 ? 2 : 4))}"
+                continue
+              fi
+              cat "$err" >&2; rm -f "$err"; return "$rc"
+            done
+          }
           [[ "$RUN_KEY" =~ ^[1-9][0-9]*-[1-9][0-9]*$ && "$TARGET" =~ ^[0-9a-f]{40}$ ]] \
             || { echo "::error::Sealed-release event has no exact run key ($RUN_KEY) and engine SHA ($TARGET)."; exit 1; }
           api="repos/$GITHUB_REPOSITORY/actions"
           parent="$api/runs/${RUN_KEY%-*}/attempts/${RUN_KEY#*-}"
-          created=$(gh api "$parent" | jq -er --arg title "Engine Release $TARGET" --arg attempt "${RUN_KEY#*-}" '
+          created=$(gh_api_retry "$parent" | jq -er --arg title "Engine Release $TARGET" --arg attempt "${RUN_KEY#*-}" '
             select(.path==".github/workflows/auto-deploy-hetzner.yml" and .event=="repository_dispatch" and
               .head_branch=="main" and .display_title==$title and (.run_attempt|tostring)==$attempt) | .created_at') \
             || { echo "::error::Run $RUN_KEY is not the protected Engine Release receiver attempt for $TARGET."; exit 1; }
-          gh api "$parent/jobs?per_page=100" | jq -e '
+          gh_api_retry "$parent/jobs?per_page=100" | jq -e '
             any(.jobs[]; .name=="Record The Append-Only Engine Release Receipt" and .conclusion=="success") and
             any(.jobs[]; .name=="Publish Through Hetzner Club Arena" and .conclusion=="success" and
               any(.steps[]; .name=="Read original sealed runtime for the post-deploy gameplay observer" and .conclusion=="success"))' >/dev/null \
@@ -288,7 +312,7 @@ jobs:
           # delivery was created earlier and is listed; this run's own id joins the
           # set, so a lagging list can no longer disown the first delivery. An
           # unreadable list still refuses (pipefail).
-          runs=$(gh api --paginate "$api/workflows/backup-engine.yml/runs?event=repository_dispatch&created=%3E%3D$created&per_page=100" |
+          runs=$(gh_api_retry --paginate "$api/workflows/backup-engine.yml/runs?event=repository_dispatch&created=%3E%3D$created&per_page=100" |
             jq -s --arg title "Backup after seal $RUN_KEY" --argjson self "$GITHUB_RUN_ID" \
               '[.[].workflow_runs[] | select(.display_title==$title) | .id] + [$self] | min') \
             || { echo "::error::Could not read the Backup runs that answered sealed receiver $RUN_KEY (CLAUDE.md 10.86)."; exit 1; }
@@ -441,18 +465,17 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          gh_api_retry() {
+            local id=(); [ "${1:-}" = --idempotent ] && { id=(--idempotent); shift; }
+            local h="scripts/release/gh-retry.sh" e rc a; [ -x "$h" ] && [ "$(type -t gh)" != function ] && { "$h" "${id[@]}" -- gh api "$@"; return $?; }
+            e=$(mktemp); for a in 1 2 3 4; do rc=0; gh api "$@" 2>"$e" || rc=$?
+              [ "$rc" -eq 0 ] && { rm -f "$e"; return 0; }
+              [ "$a" -lt 4 ] && grep -Eiq 'HTTP 50[0234]|50[234] (Bad|Service|Gateway)|EOF|connection reset|TLS handshake|timed? ?out' "$e" && { cat "$e" >&2; sleep "${GH_RETRY_SLEEP:-$((a==1?1:a==2?2:4))}"; continue; }
+              cat "$e" >&2; rm -f "$e"; return "$rc"; done
+          }
           sha="${INPUT_SHA:-$GITHUB_SHA}"
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "not an exact sha: $sha"; exit 1; }
-          # THE 04:00 BUILD IS CERTIFIED AGAINST THE FROZEN COPY (incident
-          # 076ff467, 2026-11-19). Inside tonight's release schema freeze the
-          # one shippable build is the newest server commit merged before the
-          # freeze began, and only a certificate made on a copy restored after
-          # the freeze began can pass the 03:30 contents judge. A push run is
-          # otherwise superseded or retargeted to main's newest commit, which
-          # the freeze makes unshippable, so the 04:00 cutover kept serving.
-          # The first push or schedule run of the night certifies that build
-          # once, refresh forced, never superseded (scripts/ci/backup-freeze-baseline.py).
-          # Any answer but `due` plans exactly as before.
+          # Freeze baseline (076ff467): inside nightly freeze, certify newest pre-freeze server commit once with refresh=force (scripts/ci/backup-freeze-baseline.py).
           if [ "$EVENT" = push ] || [ "$EVENT" = schedule ]; then
             tool=$(mktemp); baseline_state=unknown; baseline=''
             if gh api -H 'Accept: application/vnd.github.raw' "repos/${GITHUB_REPOSITORY:-}/contents/scripts/ci/backup-freeze-baseline.py?ref=main" > "$tool" 2>/dev/null; then
@@ -476,7 +499,7 @@ jobs:
               { echo "### Backup Engine"; echo ""; echo "- FREEZE BASELINE \`$baseline\`: unselectable (\`CONTROL_INPUTS\` diverged from \`main\`); skipped wasted certification and planned as before."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
             fi
             if [ "$baseline_state" = due ] && [[ "$baseline" =~ ^[0-9a-f]{40}$ ]]; then
-              gh api "repos/$GITHUB_REPOSITORY/statuses/$baseline" -f state=pending -f context="$STATUS_CONTEXT" \
+              gh_api_retry --idempotent "repos/$GITHUB_REPOSITORY/statuses/$baseline" -f state=pending -f context="$STATUS_CONTEXT" \
                 -f description="Backup Engine claimed tonight's freeze baseline (run $RUN_ID)" \
                 -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" >/dev/null \
                 || echo "::warning::could not write the freeze-baseline claim; certifying anyway"
@@ -525,7 +548,7 @@ jobs:
               { echo "### Backup Engine"; echo ""; echo "- PRIORITY \`$sha\`: booking commit of owner window \`$window\`; not superseded, not retargeted."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
               newer=0
             else
-            newer=$(gh api "repos/${GITHUB_REPOSITORY:-}/actions/workflows/backup-engine.yml/runs?event=push&branch=main&per_page=100" \
+            newer=$(gh_api_retry "repos/${GITHUB_REPOSITORY:-}/actions/workflows/backup-engine.yml/runs?event=push&branch=main&per_page=100" \
               --jq "[.workflow_runs[] | select(.id > $RUN_ID and .head_sha != \"$sha\")] | length" 2>/dev/null || echo unreadable)
             fi
             if [[ "$newer" =~ ^[0-9]+$ ]] && [ "$newer" -gt 0 ]; then
@@ -536,31 +559,16 @@ jobs:
               exit 0
             fi
             [[ "$newer" =~ ^[0-9]+$ ]] || echo "could not read this workflow's newer push runs ($newer); proceeding as the newest push"
-            # THE NEWEST PUSH RUN CERTIFIES WHAT CAN STILL SHIP (2026-11-07).
-            # The release lane offers the newest main commit touching server/**
-            # (stage-engine-release.yml TARGET_SHA, which always contains the
-            # newest engine-runtime commit LATEST_REQUIRED) and admits the newest
-            # certified commit at or behind it. When main already holds a newer
-            # server commit than this push (its push run never came, or the
-            # push head was not the server commit), certify that commit instead.
-            # Only a strictly newer descendant replaces this push; anything
-            # unreadable keeps the pushed commit, as before.
+            # Newest push certifies newest main server commit descendant; unreadable keeps pushed commit.
             repo="repos/${GITHUB_REPOSITORY:-}"
             if [ "$priority" = booking ]; then head="$sha"; else
-            head=$(gh api "$repo/commits?sha=main&path=server&per_page=1" --jq '.[0].sha // ""' 2>/dev/null || echo unreadable)
+            head=$(gh_api_retry "$repo/commits?sha=main&path=server&per_page=1" --jq '.[0].sha // ""' 2>/dev/null || echo unreadable)
             fi
             if [[ "$head" =~ ^[0-9a-f]{40}$ ]] && [ "$head" != "$sha" ]; then
-              rel=$(gh api "$repo/compare/$sha...$head" --jq '.status' 2>/dev/null || echo unreadable)
+              rel=$(gh_api_retry "$repo/compare/$sha...$head" --jq '.status' 2>/dev/null || echo unreadable)
               if [ "$rel" = ahead ]; then
-                # O37b: never retarget onto a commit whose Engine release
-                # prequalification already failed (unselectable). Otherwise
-                # control_sha != GITHUB_SHA blocks O29/O37 step-down in `due`
-                # and starves the good pushed commit $sha. `plan` has not
-                # checked out the repo yet, so check via gh api + jq with exact
-                # read-engine-prequalification.py provenance parity. Unreadable,
-                # pending, absent, or passed keeps existing retarget behavior
-                # (CLAUDE.md 10.86).
-                head_pq_raw=$(gh api "$repo/actions/workflows/engine-release-prequalification.yml/runs?branch=main&head_sha=$head&per_page=1" 2>/dev/null) || head_pq_raw=''
+                # O37b: skip retarget if head already failed prequalification (unselectable); unreadable/pending/absent/passed keeps retarget (10.86).
+                head_pq_raw=$(gh_api_retry "$repo/actions/workflows/engine-release-prequalification.yml/runs?branch=main&head_sha=$head&per_page=1" 2>/dev/null) || head_pq_raw=''
                 head_pq=unknown
                 if [ -n "$head_pq_raw" ]; then
                   head_pq=$(printf '%s' "$head_pq_raw" | jq -r --arg head "$head" --arg repo_name "${GITHUB_REPOSITORY:-}" '
@@ -617,7 +625,7 @@ jobs:
             # a failure proceeds to refresh -> due where FM4 judges exact
             # (comparable_digest, live_serving, backup_projection) and either
             # steps down via O37 or releases the host cleanly.
-            state=$(gh api "$repo/commits/$sha/statuses?per_page=100" \
+            state=$(gh_api_retry "$repo/commits/$sha/statuses?per_page=100" \
               --jq '[.[] | select(.context == "backup-engine/certified")][0].state // "missing"' 2>/dev/null || echo unreadable)
             if [ "$state" = success ]; then
               echo "ALREADY CERTIFIED: $sha already carries backup-engine/certified = success. Nothing planned, no status written."
@@ -727,7 +735,7 @@ jobs:
 
   refresh:
     needs: plan
-    if: needs.plan.outputs.sha != '' && (!((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) || (github.event_name == 'repository_dispatch' && github.event.action == 'run-post-deploy-e2e') || (github.event_name == 'workflow_dispatch' && inputs.after_cycle != '')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
+    if: needs.plan.outputs.sha != '' && (!((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) || (github.event_name == 'repository_dispatch' && github.event.action == 'run-post-deploy-e2e') || (github.event_name == 'workflow_dispatch' && inputs.after_cycle != '') || (github.event_name == 'workflow_dispatch' && inputs.wakeup_reason != '')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
     runs-on: ubuntu-latest
     environment: ci-main
     # Whether this run ever held the Backup host. A run that never got its
@@ -737,6 +745,7 @@ jobs:
       deferred: ${{ (steps.dedupe.outputs.deferred == '1' || steps.turn.outputs.superseded == '1' || steps.late_inherit.outputs.inherited == '1' || steps.due.outputs.deferred == '1' || steps.late_priority.outputs.deferred == '1') && '1' || '' }}
       sha: ${{ steps.due.outputs.sha || steps.late_retarget.outputs.sha || needs.plan.outputs.sha }}
       control_sha: ${{ steps.late_retarget.outputs.control_sha || needs.plan.outputs.control_sha }}
+      stepped_down: ${{ steps.due.outputs.sha != '' && '1' || '' }}
     timeout-minutes: 180
     steps:
       - name: Prove a job-token dispatch is the exact intent its trusted sender recorded
@@ -746,6 +755,7 @@ jobs:
         if: (((endsWith(github.actor, '[bot]') && github.actor != 'smarter-poker-autopilot[bot]') || (endsWith(github.triggering_actor, '[bot]') && github.triggering_actor != 'smarter-poker-autopilot[bot]')) && (github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch')) || ((github.actor == 'smarter-poker-autopilot[bot]' || github.triggering_actor == 'smarter-poker-autopilot[bot]') && ((github.event_name == 'workflow_dispatch' && inputs.intent_nonce != '') || (github.event_name == 'repository_dispatch' && github.event.client_payload.intent_nonce != '')))
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_WAKEUP_REASON: ${{ inputs.wakeup_reason }}
         run: |
           set -euo pipefail
           # scripts/ci/dispatch-intent.mjs: sender run, artifact, exact inputs and one-time title.
@@ -760,9 +770,16 @@ jobs:
             if grep -Eq 'HTTP 4[0-9][0-9]' "$RUNNER_TEMP/dispatch-intent.err"; then break; fi
           done
           [ "$fetched" = 1 ] || { echo "::error::could not fetch scripts/ci/dispatch-intent.mjs"; exit 1; }
-          # O27b: the one job-token workflow_dispatch admitted above is Stage's
-          # keep-serving certification; the seal's repository_dispatch is the other.
-          if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+          # O27b + Wave J: workflow_dispatch proves backup-after-migration /
+          # backup-readiness-rescue (when wakeup_reason is set) or
+          # backup-after-keep-serving; repository_dispatch proves backup-after-seal.
+          if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ -n "${INPUT_WAKEUP_REASON:-}" ]; then
+            case "$INPUT_WAKEUP_REASON" in
+              after-migration:*) node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver backup-after-migration ;;
+              readiness-rescue:*) node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver backup-readiness-rescue ;;
+              *) echo "::error::Unrecognized wakeup_reason: $INPUT_WAKEUP_REASON"; exit 1 ;;
+            esac
+          elif [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
             node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver backup-after-keep-serving
           else
             node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver backup-after-seal
@@ -784,6 +801,7 @@ jobs:
             scripts/release/backup-dedupe-check.py
             scripts/release/backup-step-helpers.py
             scripts/release/copy-age.py
+            scripts/release/gh-retry.sh
             scripts/release/step-down-past-held-migration.py
             scripts/verification-harness/leaderboard-native-function-batch.mjs
             scripts/ci/test_native_supabase_export.py
@@ -829,7 +847,7 @@ jobs:
           FREEZE_BASELINE: ${{ needs.plan.outputs.freeze_baseline }}
           PLAN_PRIORITY: ${{ needs.plan.outputs.priority }}
           POST_SEAL: ${{ needs.plan.outputs.post_seal }}
-          KEEP_SERVING: ${{ github.event_name == 'workflow_dispatch' && inputs.after_cycle != '' && inputs.sha == '' && '1' || '' }}
+          KEEP_SERVING: ${{ github.event_name == 'workflow_dispatch' && (inputs.after_cycle != '' || inputs.wakeup_reason != '') && inputs.sha == '' && '1' || '' }}
         run: |
           set -euo pipefail
           install -m 700 -d ~/.ssh; printf '%s\n' "$SSH_KEY" > ~/.ssh/standby; chmod 600 ~/.ssh/standby
@@ -1230,8 +1248,16 @@ jobs:
           SEALED_SHA: ${{ needs.plan.outputs.sealed_sha }}
           INPUT_SHA: ${{ github.event.inputs.sha }}
           AFTER_CYCLE: ${{ github.event.inputs.after_cycle }}
+          WAKEUP_REASON: ${{ github.event.inputs.wakeup_reason }}
         run: |
           set -euo pipefail
+          gh_api_retry() {
+            local h="scripts/release/gh-retry.sh" e rc a; [ -x "$h" ] && [ "$(type -t gh)" != function ] && { "$h" -- gh api "$@"; return $?; }
+            e=$(mktemp); for a in 1 2 3 4; do rc=0; gh api "$@" 2>"$e" || rc=$?
+              [ "$rc" -eq 0 ] && { rm -f "$e"; return 0; }
+              [ "$a" -lt 4 ] && grep -Eiq 'HTTP 50[0234]|50[234] (Bad|Service|Gateway)|EOF|connection reset|TLS handshake|timed? ?out' "$e" && { cat "$e" >&2; sleep "${GH_RETRY_SLEEP:-$((a==1?1:a==2?2:4))}"; continue; }
+              cat "$e" >&2; rm -f "$e"; return "$rc"; done
+          }
           install -m 700 -d ~/.ssh; printf '%s\n' "$SSH_KEY" > ~/.ssh/standby; chmod 600 ~/.ssh/standby
           printf '%s\n' "$STANDBY_HOST_KEY" > ~/.ssh/known_hosts
           sb_ssh() { ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" "$@"; }
@@ -1239,15 +1265,15 @@ jobs:
           defer_exit() { echo "due=false" >> "$GITHUB_OUTPUT"; echo "deferred=1" >> "$GITHUB_OUTPUT"; exit 0; }
           release_turn() { python3 -B scripts/release/backup-step-helpers.py lease-release-script | sb_ssh "python3 - '$RUN_ID' '$RUN_ATTEMPT'" || true; }
           read_standing() {
-            gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" \
+            gh_api_retry "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" \
               --jq "[.[] | select(.context == \"$STATUS_CONTEXT\")][0] | select(. != null) | \"\(.state)|\(.target_url // \"\")|\(.description // \"\")\"" 2>/dev/null || true
           }
           read_rehearsed() {
             local run="$1" art=''
-            art=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" \
+            art=$(gh_api_retry "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" \
               --jq "[.artifacts[] | select((.name | startswith(\"backup-certificate-$SHA-\")) and (.expired | not))][0].id // \"\"" 2>/dev/null) || art=''
             if [[ "$art" =~ ^[1-9][0-9]*$ ]]; then
-              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$art/zip" 2>/dev/null \
+              gh_api_retry "repos/$GITHUB_REPOSITORY/actions/artifacts/$art/zip" 2>/dev/null \
                 | python3 -c 'import io,json,sys,zipfile; print(json.loads(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read("certificate.json")).get("rehearsedServingSha") or "")' 2>/dev/null || true
             fi
           }
@@ -1274,7 +1300,7 @@ jobs:
             today=$(TZ=America/Chicago date +%F); copy_day=$(TZ=America/Chicago date -d "$stamp" +%F)
           fi
           is_keep_serving=0
-          if [ "$EVENT" = workflow_dispatch ] && [ -n "${AFTER_CYCLE:-}" ] && [ -z "${INPUT_SHA:-}" ]; then is_keep_serving=1; fi
+          if [ "$EVENT" = workflow_dispatch ] && { [ -n "${AFTER_CYCLE:-}" ] || [ -n "${WAKEUP_REASON:-}" ]; } && [ -z "${INPUT_SHA:-}" ]; then is_keep_serving=1; fi
           held=0
           if [ -n "$pending_migrations" ] && { { [ "$EVENT" = push ] && [ "$MODE" != force ]; } || [ "${POST_SEAL:-}" = 1 ] || [ "$is_keep_serving" = 1 ]; } && [ "${FREEZE_BASELINE:-}" != 1 ] && [ "${PLAN_PRIORITY:-}" != booking ]; then held=1; fi
           step_eligible=0
@@ -1587,7 +1613,7 @@ jobs:
     needs: [plan, refresh]
     # Publish a failure for this exact SHA if refresh failed, including when a
     # previous attempt left a success status. Never certify a partial copy.
-    if: always() && needs.plan.outputs.sha != '' && needs.refresh.outputs.deferred != '1' && (!((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) || (github.event_name == 'repository_dispatch' && github.event.action == 'run-post-deploy-e2e') || (github.event_name == 'workflow_dispatch' && inputs.after_cycle != '')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
+    if: always() && needs.plan.outputs.sha != '' && needs.refresh.outputs.deferred != '1' && (!((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) || (github.event_name == 'repository_dispatch' && github.event.action == 'run-post-deploy-e2e') || (github.event_name == 'workflow_dispatch' && inputs.after_cycle != '') || (github.event_name == 'workflow_dispatch' && inputs.wakeup_reason != '')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
     permissions:
       contents: read
       statuses: write
@@ -1597,7 +1623,7 @@ jobs:
     environment: ci-main
     outputs:
       yielded: ${{ steps.certify.outputs.yielded }}
-    timeout-minutes: 75
+    timeout-minutes: 85
     env:
       CONTROL_SHA: ${{ needs.refresh.outputs.control_sha || needs.plan.outputs.control_sha }}
     steps:
@@ -1608,6 +1634,7 @@ jobs:
         if: (((endsWith(github.actor, '[bot]') && github.actor != 'smarter-poker-autopilot[bot]') || (endsWith(github.triggering_actor, '[bot]') && github.triggering_actor != 'smarter-poker-autopilot[bot]')) && (github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch')) || ((github.actor == 'smarter-poker-autopilot[bot]' || github.triggering_actor == 'smarter-poker-autopilot[bot]') && ((github.event_name == 'workflow_dispatch' && inputs.intent_nonce != '') || (github.event_name == 'repository_dispatch' && github.event.client_payload.intent_nonce != '')))
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_WAKEUP_REASON: ${{ inputs.wakeup_reason }}
         run: |
           set -euo pipefail
           # scripts/ci/dispatch-intent.mjs: sender run, artifact, exact inputs and one-time title.
@@ -1622,9 +1649,16 @@ jobs:
             if grep -Eq 'HTTP 4[0-9][0-9]' "$RUNNER_TEMP/dispatch-intent.err"; then break; fi
           done
           [ "$fetched" = 1 ] || { echo "::error::could not fetch scripts/ci/dispatch-intent.mjs"; exit 1; }
-          # O27b: the one job-token workflow_dispatch admitted above is Stage's
-          # keep-serving certification; the seal's repository_dispatch is the other.
-          if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+          # O27b + Wave J: workflow_dispatch proves backup-after-migration /
+          # backup-readiness-rescue (when wakeup_reason is set) or
+          # backup-after-keep-serving; repository_dispatch proves backup-after-seal.
+          if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ -n "${INPUT_WAKEUP_REASON:-}" ]; then
+            case "$INPUT_WAKEUP_REASON" in
+              after-migration:*) node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver backup-after-migration ;;
+              readiness-rescue:*) node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver backup-readiness-rescue ;;
+              *) echo "::error::Unrecognized wakeup_reason: $INPUT_WAKEUP_REASON"; exit 1 ;;
+            esac
+          elif [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
             node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver backup-after-keep-serving
           else
             node "$RUNNER_TEMP/dispatch-intent.mjs" prove --receiver backup-after-seal
@@ -1637,17 +1671,36 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}', SHA: '${{ needs.refresh.outputs.sha || needs.plan.outputs.sha }}' }
         run: |
           set -euo pipefail
+          gh_api_retry() {
+            local idem=()
+            if [ "${1:-}" = "--idempotent" ]; then idem=(--idempotent); shift; fi
+            local helper="scripts/release/gh-retry.sh"
+            if [ -x "$helper" ] && [ "$(type -t gh 2>/dev/null)" != function ]; then "$helper" "${idem[@]}" -- gh api "$@"; return $?; fi
+            local err rc attempt
+            err=$(mktemp)
+            for attempt in 1 2 3 4; do
+              rc=0
+              gh api "$@" 2>"$err" || rc=$?
+              if [ "$rc" -eq 0 ]; then rm -f "$err"; return 0; fi
+              if [ "$attempt" -lt 4 ] && grep -Eiq 'HTTP 50[0234]|502 Bad Gateway|503 Service Unavailable|504 Gateway|EOF|connection reset|TLS handshake|timed? ?out' "$err"; then
+                cat "$err" >&2
+                sleep "${GH_RETRY_SLEEP:-$((attempt == 1 ? 1 : attempt == 2 ? 2 : 4))}"
+                continue
+              fi
+              cat "$err" >&2; rm -f "$err"; return "$rc"
+            done
+          }
           # NEVER BLACK OUT A STANDING SUCCESS CERTIFICATE (2026-11-22, O10).
           # A re-certification must not overwrite an existing
           # backup-engine/certified = success with pending while soaking:
           # select-daily-engine.py reads the newest status, so overwriting
           # success with pending creates a 50-minute selection blackout. Only
           # write pending when current is missing|pending|failure|error.
-          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" \
+          current=$(gh_api_retry "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" \
             --jq "[.[] | select(.context == \"$STATUS_CONTEXT\")][0].state // \"missing\"" 2>/dev/null) || current=unreadable
           case "$current" in
             missing|pending|failure|error)
-              gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=pending -f context="$STATUS_CONTEXT" \
+              gh_api_retry --idempotent "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=pending -f context="$STATUS_CONTEXT" \
                 -f description='Backup Engine is building, booting and soaking this version' \
                 -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
               echo "wrote=1" >> "$GITHUB_OUTPUT"
@@ -1664,6 +1717,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/read-engine-prequalification.py
             scripts/release/backup-step-helpers.py
+            scripts/release/gh-retry.sh
             scripts/release/step-down-past-held-migration.py
             scripts/release/draft-revert-bad-commit.py
             scripts/release/resolve-prestaged-image.py
@@ -1789,7 +1843,7 @@ jobs:
           PLAN_PRIORITY: ${{ needs.plan.outputs.priority }}
           POST_SEAL: ${{ needs.plan.outputs.post_seal }}
           SEALED_SHA: ${{ needs.plan.outputs.sealed_sha }}
-          KEEP_SERVING: ${{ github.event_name == 'workflow_dispatch' && inputs.after_cycle != '' && inputs.sha == '' && '1' || '' }}
+          KEEP_SERVING: ${{ github.event_name == 'workflow_dispatch' && (inputs.after_cycle != '' || inputs.wakeup_reason != '') && inputs.sha == '' && '1' || '' }}
           RUN_ID: ${{ github.run_id }}
           GH_TOKEN: ${{ github.token }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -1969,6 +2023,7 @@ jobs:
       - name: Publish the verdict on the exact commit
         if: always()
         id: verdict
+        continue-on-error: true
         env:
           {
             GH_TOKEN: '${{ github.token }}',
@@ -1988,8 +2043,28 @@ jobs:
           }
         run: |
           set -euo pipefail
+          gh_api_retry() {
+            local idem=()
+            if [ "${1:-}" = "--idempotent" ]; then idem=(--idempotent); shift; fi
+            local helper="scripts/release/gh-retry.sh"
+            if [ -x "$helper" ] && [ "$(type -t gh 2>/dev/null)" != function ]; then "$helper" "${idem[@]}" -- gh api "$@"; return $?; fi
+            local err rc attempt
+            err=$(mktemp)
+            for attempt in 1 2 3 4; do
+              rc=0
+              gh api "$@" 2>"$err" || rc=$?
+              if [ "$rc" -eq 0 ]; then rm -f "$err"; return 0; fi
+              if [ "$attempt" -lt 4 ] && grep -Eiq 'HTTP 50[0234]|502 Bad Gateway|503 Service Unavailable|504 Gateway|EOF|connection reset|TLS handshake|timed? ?out' "$err"; then
+                cat "$err" >&2
+                sleep "${GH_RETRY_SLEEP:-$((attempt == 1 ? 1 : attempt == 2 ? 2 : 4))}"
+                continue
+              fi
+              cat "$err" >&2; rm -f "$err"; return "$rc"
+            done
+          }
           if [ "${YIELDED:-}" = 1 ]; then
             echo "YIELDED_OBSOLETE: $SHA yielded mid-soak because it became unselectable before the next scheduled cutoff; writing no failure or error status."
+            echo "terminal_written=1" >> "${GITHUB_OUTPUT:-/dev/null}"
             exit 0
           fi
           write=1; state=''; desc=''
@@ -2052,7 +2127,7 @@ jobs:
             if [ "$reason" = noturn ]; then desc='Backup Engine reached no verdict: this run never held the Backup host turn, so it tested nothing. See run.'; fi
             if [ "$reason" = rigfault ]; then desc='Backup Engine reached no verdict: the Backup rig could not sign in its test player (rig fault, not this build). See run.'; fi
             if [ "$PENDING" != success ] || [ "${WROTE_PENDING:-}" = 0 ]; then
-              current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" \
+              current=$(gh_api_retry "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" \
                 --jq "[.[] | select(.context == \"$STATUS_CONTEXT\")][0].state // \"missing\"" 2>/dev/null) || current=unreadable
               case "$current" in
                 success) write=0; echo "The existing $STATUS_CONTEXT = success on $SHA stands: this run produced no certificate and wrote no status." ;;
@@ -2062,12 +2137,343 @@ jobs:
             fi
           fi
           if [ "$write" = 1 ]; then
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" -f context="$STATUS_CONTEXT" -f description="$desc" \
+          gh_api_retry --idempotent "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" -f context="$STATUS_CONTEXT" -f description="$desc" \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
           fi
           echo "$state: $desc"
           echo "state=$state" >> "${GITHUB_OUTPUT:-/dev/null}"
+          echo "terminal_written=1" >> "${GITHUB_OUTPUT:-/dev/null}"
           [ "$state" = success ]
+      - name: Find newest clean unblocked ancestor after HEAD refusal (max 1 fallback)
+        id: fallback_plan
+        if: always() && steps.verdict.outputs.state == 'failure' && steps.certify.outputs.yielded != '1' && needs.refresh.result == 'success' && needs.refresh.outputs.stepped_down != '1' && needs.plan.outputs.freeze_baseline != '1' && needs.plan.outputs.priority != 'booking' && github.event.inputs.sha == '' && (github.event_name == 'push' || needs.plan.outputs.post_seal == '1' || (github.event_name == 'workflow_dispatch' && (inputs.after_cycle != '' || inputs.wakeup_reason != '')))
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PRIMARY_SHA: ${{ needs.refresh.outputs.sha || needs.plan.outputs.sha }}
+          POST_SEAL: ${{ needs.plan.outputs.post_seal }}
+          SEALED_SHA: ${{ needs.plan.outputs.sealed_sha }}
+        run: |
+          set -euo pipefail
+          gh_api_retry() {
+            local idem=()
+            if [ "${1:-}" = "--idempotent" ]; then idem=(--idempotent); shift; fi
+            local helper="scripts/release/gh-retry.sh"
+            if [ -x "$helper" ] && [ "$(type -t gh 2>/dev/null)" != function ]; then "$helper" "${idem[@]}" -- gh api "$@"; return $?; fi
+            local err rc attempt
+            err=$(mktemp)
+            for attempt in 1 2 3 4; do
+              rc=0
+              gh api "$@" 2>"$err" || rc=$?
+              if [ "$rc" -eq 0 ]; then rm -f "$err"; return 0; fi
+              if [ "$attempt" -lt 4 ] && grep -Eiq 'HTTP 50[0234]|502 Bad Gateway|503 Service Unavailable|504 Gateway|EOF|connection reset|TLS handshake|timed? ?out' "$err"; then
+                cat "$err" >&2
+                sleep "${GH_RETRY_SLEEP:-$((attempt == 1 ? 1 : attempt == 2 ? 2 : 4))}"
+                continue
+              fi
+              cat "$err" >&2; rm -f "$err"; return "$rc"
+            done
+          }
+          [[ "${PRIMARY_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          serving=''
+          if [ "${POST_SEAL:-}" = 1 ] && [[ "${SEALED_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            serving="$SEALED_SHA"
+          fi
+          step=$(python3 -B scripts/release/step-down-past-held-migration.py --sha "$PRIMARY_SHA" --control "$CONTROL_SHA" \
+            --producer "${GITHUB_SHA:-}" --serving "$serving" --pending "" \
+            --input-sha "" --repo "${GITHUB_REPOSITORY:-}" --skip-failed-prequal 2>/dev/null) && step_rc=0 || step_rc=$?
+          fallback=$(printf '%s\n' "$step" | sed -n 's/^fallback=//p' | head -1)
+          if [ "$step_rc" != 0 ] || ! [[ "$fallback" =~ ^[0-9a-f]{40}$ ]] || [ "$fallback" = "$PRIMARY_SHA" ]; then
+            why=$(printf '%s\n' "$step" | sed -n 's/^reason=//p' | head -1)
+            echo "CLEAN-ANCESTOR FALLBACK: no clean unblocked ancestor below $PRIMARY_SHA (${why:-rc=$step_rc})."
+            exit 0
+          fi
+          fb_state=$(gh_api_retry "repos/$GITHUB_REPOSITORY/commits/$fallback/statuses?per_page=100" \
+            --jq "[.[] | select(.context == \"$STATUS_CONTEXT\")][0].state // \"missing\"" 2>/dev/null) || fb_state=unreadable
+          case "$fb_state" in
+            success)
+              echo "CLEAN-ANCESTOR FALLBACK SKIPPED: $fallback already carries $STATUS_CONTEXT = success; never overwriting an existing success certificate."
+              exit 0
+              ;;
+            missing|pending|failure|error) ;;
+            *)
+              echo "CLEAN-ANCESTOR FALLBACK SKIPPED: could not read $STATUS_CONTEXT on $fallback ($fb_state); fail-safe skip."
+              exit 0
+              ;;
+          esac
+          git merge-base --is-ancestor "$fallback" "$CONTROL_SHA"
+          mkdir -p fallback-artifact
+          python3 -B server/scripts/engine-release-activation-floor.py daily-compatibility \
+            --repo . --target "$fallback" --control "$CONTROL_SHA" --deadline 0 > fallback-artifact/compatibility.json
+          echo "CLEAN-ANCESTOR FALLBACK SELECTED: HEAD $PRIMARY_SHA failed certification; certifying clean ancestor $fallback (max 1 fallback per run)."
+          echo "sha=$fallback" >> "$GITHUB_OUTPUT"
+      - name: Certify clean unblocked ancestor after HEAD refusal
+        id: fallback_certify
+        if: always() && steps.fallback_plan.outputs.sha != ''
+        continue-on-error: true
+        env:
+          SSH_KEY: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FALLBACK_SHA: ${{ steps.fallback_plan.outputs.sha }}
+          PRIMARY_SHA: ${{ needs.refresh.outputs.sha || needs.plan.outputs.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          gh_api_retry() {
+            local idem=()
+            if [ "${1:-}" = "--idempotent" ]; then idem=(--idempotent); shift; fi
+            local helper="scripts/release/gh-retry.sh"
+            if [ -x "$helper" ] && [ "$(type -t gh 2>/dev/null)" != function ]; then "$helper" "${idem[@]}" -- gh api "$@"; return $?; fi
+            local err rc attempt
+            err=$(mktemp)
+            for attempt in 1 2 3 4; do
+              rc=0
+              gh api "$@" 2>"$err" || rc=$?
+              if [ "$rc" -eq 0 ]; then rm -f "$err"; return 0; fi
+              if [ "$attempt" -lt 4 ] && grep -Eiq 'HTTP 50[0234]|502 Bad Gateway|503 Service Unavailable|504 Gateway|EOF|connection reset|TLS handshake|timed? ?out' "$err"; then
+                cat "$err" >&2
+                sleep "${GH_RETRY_SLEEP:-$((attempt == 1 ? 1 : attempt == 2 ? 2 : 4))}"
+                continue
+              fi
+              cat "$err" >&2; rm -f "$err"; return "$rc"
+            done
+          }
+          [[ "${FALLBACK_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          current=$(gh_api_retry "repos/$GITHUB_REPOSITORY/commits/$FALLBACK_SHA/statuses?per_page=100" \
+            --jq "[.[] | select(.context == \"$STATUS_CONTEXT\")][0].state // \"missing\"" 2>/dev/null) || current=unreadable
+          if [ "$current" = success ] || [ "$current" = unreadable ]; then
+            echo "PRESERVED: $FALLBACK_SHA holds $STATUS_CONTEXT = $current; skipping fallback certification."
+            echo "wrote_pending=0" >> "$GITHUB_OUTPUT"
+            echo "skipped=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          install -m 700 -d ~/.ssh; printf '%s\n' "$SSH_KEY" > ~/.ssh/standby; chmod 600 ~/.ssh/standby
+          printf '%s\n' "$STANDBY_HOST_KEY" > ~/.ssh/known_hosts
+          # If HEAD rehearsal failed, standby-engine marked database.json as spent (spentBy / restoreValidated=false).
+          # Reset via fast CoW restore-snapshot BEFORE writing pending or certifying $FALLBACK_SHA; if reset fails
+          # or copy state is unreadable, skip cleanly without poisoning $FALLBACK_SHA with failure.
+          db_state=$(ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" \
+            "python3 -c 'import json; d=json.load(open(\"/var/lib/club-arena-standby/database.json\")); print(\"spent\" if (\"spentBy\" in d or d.get(\"restoreValidated\") is not True or d.get(\"restoreErrors\") != 0) else \"valid\")'" 2>/dev/null) || db_state=unreadable
+          if [ "$db_state" = spent ]; then
+            echo "Fallback pre-check: Backup DB copy is spent after HEAD rehearsal; resetting via standby-engine restore-snapshot."
+            if ! ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 "root@$STANDBY_HOST" "standby-engine restore-snapshot" >/dev/null 2>&1; then
+              echo "::warning::Could not reset spent Backup DB copy via restore-snapshot; skipping fallback certification cleanly without writing failure on $FALLBACK_SHA."
+              echo "wrote_pending=0" >> "$GITHUB_OUTPUT"
+              echo "skipped=1" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif [ "$db_state" != valid ]; then
+            echo "::warning::Backup DB copy state is unreadable ($db_state); skipping fallback certification cleanly without writing failure on $FALLBACK_SHA."
+            echo "wrote_pending=0" >> "$GITHUB_OUTPUT"
+            echo "skipped=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh_api_retry --idempotent "repos/$GITHUB_REPOSITORY/statuses/$FALLBACK_SHA" -f state=pending -f context="$STATUS_CONTEXT" \
+            -f description='Backup Engine fallback certifying clean ancestor' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null || { echo "wrote_pending=0" >> "$GITHUB_OUTPUT"; echo "skipped=1" >> "$GITHUB_OUTPUT"; exit 0; }
+          echo "wrote_pending=1" >> "$GITHUB_OUTPUT"
+          fb_serving=$(curl -fsS --max-time 10 -H 'Cache-Control: no-cache' https://engine.smarter.poker/health 2>/dev/null \
+            | jq -r '.releaseSha // ""' 2>/dev/null) || fb_serving=''
+          SOAK_SECONDS=900
+          if [ -f scripts/release/soak-duration-for-commit.py ] && [[ "$fb_serving" =~ ^[0-9a-f]{40}$ ]]; then
+            soak_out=$(python3 -B scripts/release/soak-duration-for-commit.py \
+              --repo . --base "$fb_serving" --head "$FALLBACK_SHA" --format env 2>/dev/null) || soak_out=''
+            soak_cand=$(printf '%s\n' "$soak_out" | sed -n 's/^soak_seconds=//p' | head -1)
+            case "$soak_cand" in 300|900) SOAK_SECONDS="$soak_cand" ;; esac
+          fi
+          PRESTAGED_REF=''
+          if [ -f scripts/release/resolve-prestaged-image.py ]; then
+            PRESTAGED_REF=$(python3 -B scripts/release/resolve-prestaged-image.py \
+              --repo "$GITHUB_REPOSITORY" --sha "$FALLBACK_SHA" --format ref 2>/dev/null) || PRESTAGED_REF=''
+            [[ "$PRESTAGED_REF" =~ ^ghcr\.io/[a-zA-Z0-9._/-]+@sha256:[0-9a-f]{64}$ ]] || PRESTAGED_REF=''
+          fi
+          if [ -n "$PRESTAGED_REF" ]; then
+            printf '%s\n' "$GH_TOKEN" | ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" \
+              "if grep -q 'pull-prestaged)' /usr/local/sbin/standby-engine </dev/null; then standby-engine pull-prestaged '$FALLBACK_SHA' '$PRESTAGED_REF'; fi" 2>/dev/null || true
+          fi
+          mkdir -p fallback-artifact
+          : > fallback-certificate.out
+          if ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 "root@$STANDBY_HOST" \
+            "PRESTAGED_IMAGE_REF='${PRESTAGED_REF:-}' BACKUP_COW_SNAPSHOT=1 standby-engine certify $FALLBACK_SHA \"$SOAK_SECONDS\"" \
+            > fallback-certificate.out 2>&1; then
+            rc=0
+          else
+            rc=1
+          fi
+          cat fallback-certificate.out || rc=1
+          if [ "$rc" = 0 ]; then
+            scp -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST:/var/lib/club-arena-standby/schema-evidence.json" fallback-artifact/schema-evidence.json || rc=1
+          fi
+          { grep -a '^{"schema": "club-arena-standby-certificate/v1"' fallback-certificate.out || true; } | tail -1 > fallback-artifact/certificate.json || true
+          [ -s fallback-artifact/certificate.json ] || tail -1 fallback-certificate.out > fallback-artifact/certificate.json || true
+          if [ "$rc" = 0 ] && installed=$(python3 -B server/scripts/engine-release-installed-migrations.py certified-digest \
+              --evidence fallback-artifact/schema-evidence.json --certificate fallback-artifact/certificate.json --sha "$FALLBACK_SHA" \
+              --control "${CONTROL_SHA:-}"); then
+            echo "installed=$installed" >> "$GITHUB_OUTPUT"
+          fi
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Retain exact fallback Backup schema, seed, policy and trial evidence
+        id: fallback_upload
+        if: always() && steps.fallback_plan.outputs.sha != '' && steps.fallback_certify.outputs.rc == '0' && steps.fallback_certify.outputs.installed != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-certificate-${{ steps.fallback_plan.outputs.sha }}-${{ github.run_attempt }}
+          path: fallback-artifact/
+          if-no-files-found: error
+      - name: Publish fallback ancestor verdict on exact commit
+        id: fallback_verdict
+        if: always() && steps.fallback_plan.outputs.sha != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FALLBACK_SHA: ${{ steps.fallback_plan.outputs.sha }}
+          PRIMARY_SHA: ${{ needs.refresh.outputs.sha || needs.plan.outputs.sha }}
+          RC: ${{ steps.fallback_certify.outputs.rc }}
+          INSTALLED: ${{ steps.fallback_certify.outputs.installed }}
+          UPLOAD_OUTCOME: ${{ steps.fallback_upload.outcome }}
+          WROTE_PENDING: ${{ steps.fallback_certify.outputs.wrote_pending }}
+          SKIPPED: ${{ steps.fallback_certify.outputs.skipped }}
+        run: |
+          set -euo pipefail
+          gh_api_retry() {
+            local idem=()
+            if [ "${1:-}" = "--idempotent" ]; then idem=(--idempotent); shift; fi
+            local helper="scripts/release/gh-retry.sh"
+            if [ -x "$helper" ] && [ "$(type -t gh 2>/dev/null)" != function ]; then "$helper" "${idem[@]}" -- gh api "$@"; return $?; fi
+            local err rc attempt
+            err=$(mktemp)
+            for attempt in 1 2 3 4; do
+              rc=0
+              gh api "$@" 2>"$err" || rc=$?
+              if [ "$rc" -eq 0 ]; then rm -f "$err"; return 0; fi
+              if [ "$attempt" -lt 4 ] && grep -Eiq 'HTTP 50[0234]|502 Bad Gateway|503 Service Unavailable|504 Gateway|EOF|connection reset|TLS handshake|timed? ?out' "$err"; then
+                cat "$err" >&2
+                sleep "${GH_RETRY_SLEEP:-$((attempt == 1 ? 1 : attempt == 2 ? 2 : 4))}"
+                continue
+              fi
+              cat "$err" >&2; rm -f "$err"; return "$rc"
+            done
+          }
+          if [ "${SKIPPED:-}" = 1 ]; then
+            echo "FALLBACK SKIPPED: fallback_certify skipped cleanly before touching $FALLBACK_SHA; writing nothing."
+            echo "terminal_written=1" >> "${GITHUB_OUTPUT:-/dev/null}"
+            exit 0
+          fi
+          [[ "${FALLBACK_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          current=$(gh_api_retry "repos/$GITHUB_REPOSITORY/commits/$FALLBACK_SHA/statuses?per_page=100" \
+            --jq "[.[] | select(.context == \"$STATUS_CONTEXT\")][0].state // \"missing\"" 2>/dev/null) || current=unreadable
+          if [ "$current" = success ]; then
+            echo "PRESERVED: $FALLBACK_SHA already holds $STATUS_CONTEXT = success; fallback_verdict wrote nothing."
+            echo "terminal_written=1" >> "${GITHUB_OUTPUT:-/dev/null}"
+            exit 0
+          fi
+          valid_cert=$(python3 -c 'import json; d=json.load(open("fallback-artifact/certificate.json")); assert isinstance(d, dict) and d.get("schema") == "club-arena-standby-certificate/v1"; print("1")' 2>/dev/null || echo 0)
+          if [ "$RC" = 0 ] && [ "$UPLOAD_OUTCOME" = success ] && [[ "$INSTALLED" =~ ^[0-9a-f]{64}$ ]]; then
+            state=success
+            desc="Certified on the Backup Engine; installed migrations $INSTALLED"
+          elif [ -n "$RC" ] && [ "$valid_cert" = 1 ]; then
+            state=failure
+            reasons=$(python3 -c 'import json; r=",".join(json.load(open("fallback-artifact/certificate.json")).get("reasons",[])); print(r if r else "see run")' 2>/dev/null || echo 'see run')
+            [ -n "$reasons" ] || reasons='see run'
+            desc="Backup Engine refused: ${reasons:0:117}"
+          else
+            state=error
+            desc='Backup Engine fallback interrupted or missing certificate (retryable)'
+          fi
+          if [ "$current" != unreadable ] || [ "${WROTE_PENDING:-}" = 1 ]; then
+            gh_api_retry --idempotent "repos/$GITHUB_REPOSITORY/statuses/$FALLBACK_SHA" -f state="$state" -f context="$STATUS_CONTEXT" \
+              -f description="$desc" \
+              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
+          fi
+          echo "FALLBACK VERDICT ($FALLBACK_SHA): $state: $desc"
+          echo "state=$state" >> "${GITHUB_OUTPUT:-/dev/null}"
+          echo "terminal_written=1" >> "${GITHUB_OUTPUT:-/dev/null}"
+          if [ "$state" = success ]; then
+            { echo "### Backup Engine (Clean-Ancestor Fallback)"; echo ""; echo "- HEAD \`$PRIMARY_SHA\` was refused, so clean ancestor \`$FALLBACK_SHA\` was certified and is selectable (\`installed migrations $INSTALLED\`)."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+      - name: Reconcile any stranded pending status if interrupted before verdict
+        id: reconcile_pending
+        if: always() && steps.certify.outputs.yielded != '1' && ((steps.verdict.outputs.terminal_written != '1' && (steps.pending.outputs.wrote == '1' || needs.plan.outputs.freeze_baseline == '1')) || (steps.fallback_plan.outputs.sha != '' && steps.fallback_verdict.outputs.terminal_written != '1' && steps.fallback_certify.outputs.wrote_pending == '1'))
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.refresh.outputs.sha || needs.plan.outputs.sha }}
+          PRIMARY_TERMINAL: ${{ steps.verdict.outputs.terminal_written }}
+          PRIMARY_PENDING: ${{ steps.pending.outputs.wrote }}
+          FREEZE_BASELINE: ${{ needs.plan.outputs.freeze_baseline }}
+          FALLBACK_SHA: ${{ steps.fallback_plan.outputs.sha }}
+          FALLBACK_TERMINAL: ${{ steps.fallback_verdict.outputs.terminal_written }}
+          FALLBACK_PENDING: ${{ steps.fallback_certify.outputs.wrote_pending }}
+        run: |
+          set -euo pipefail
+          gh_api_retry() {
+            local idem=()
+            if [ "${1:-}" = "--idempotent" ]; then idem=(--idempotent); shift; fi
+            local helper="scripts/release/gh-retry.sh"
+            if [ -x "$helper" ] && [ "$(type -t gh 2>/dev/null)" != function ]; then "$helper" "${idem[@]}" -- gh api "$@"; return $?; fi
+            local err rc attempt
+            err=$(mktemp)
+            for attempt in 1 2 3 4; do
+              rc=0
+              gh api "$@" 2>"$err" || rc=$?
+              if [ "$rc" -eq 0 ]; then rm -f "$err"; return 0; fi
+              if [ "$attempt" -lt 4 ] && grep -Eiq 'HTTP 50[0234]|502 Bad Gateway|503 Service Unavailable|504 Gateway|EOF|connection reset|TLS handshake|timed? ?out' "$err"; then
+                cat "$err" >&2
+                sleep "${GH_RETRY_SLEEP:-$((attempt == 1 ? 1 : attempt == 2 ? 2 : 4))}"
+                continue
+              fi
+              cat "$err" >&2; rm -f "$err"; return "$rc"
+            done
+          }
+          reconcile_one() {
+            local target="$1"
+            [[ "$target" =~ ^[0-9a-f]{40}$ ]] || return 0
+            local current
+            current=$(gh_api_retry "repos/$GITHUB_REPOSITORY/commits/$target/statuses?per_page=100" \
+              --jq "[.[] | select(.context == \"$STATUS_CONTEXT\")][0].state // \"missing\"" 2>/dev/null) || current=unreadable
+            case "$current" in
+              success)
+                echo "PRESERVED: $target already holds $STATUS_CONTEXT = success; reconcile_pending wrote nothing."
+                ;;
+              pending)
+                gh_api_retry --idempotent "repos/$GITHUB_REPOSITORY/statuses/$target" -f state=error -f context="$STATUS_CONTEXT" \
+                  -f description='Backup Engine interrupted before verdict (retryable)' \
+                  -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
+                echo "RECONCILED STALE PENDING: updated $target from pending to error (retryable)."
+                echo "reconciled=1" >> "${GITHUB_OUTPUT:-/dev/null}"
+                ;;
+              failure|error)
+                echo "ALREADY TERMINAL: $target already holds $STATUS_CONTEXT = $current; reconcile_pending wrote nothing."
+                ;;
+              *)
+                echo "::warning::Could not confirm $STATUS_CONTEXT on $target ($current); writing nothing rather than risk overwriting a standing success."
+                ;;
+            esac
+          }
+          if [ "${PRIMARY_TERMINAL:-}" != 1 ] && { [ "${PRIMARY_PENDING:-}" = 1 ] || [ "${FREEZE_BASELINE:-}" = 1 ] || [ -z "${PRIMARY_PENDING+x}" ]; }; then
+            reconcile_one "${SHA:-}"
+          fi
+          if [ "${FALLBACK_TERMINAL:-}" != 1 ] && [ "${FALLBACK_PENDING:-}" = 1 ]; then
+            reconcile_one "${FALLBACK_SHA:-}"
+          fi
+      - name: Enforce certify job verdict
+        id: enforce_verdict
+        if: always()
+        env:
+          YIELDED: ${{ steps.certify.outputs.yielded }}
+          PRIMARY_STATE: ${{ steps.verdict.outputs.state }}
+          FALLBACK_STATE: ${{ steps.fallback_verdict.outputs.state }}
+        run: |
+          set -euo pipefail
+          if [ "${YIELDED:-}" = 1 ] || [ "${PRIMARY_STATE:-}" = success ] || [ "${FALLBACK_STATE:-}" = success ]; then
+            exit 0
+          fi
+          exit 1
       - name: Triage culprit commit on consecutive deterministic failure (read-only)
         id: revert_triage
         if: always() && steps.verdict.outputs.state == 'failure' && steps.certify.outputs.yielded != '1' && needs.refresh.outputs.deferred != '1'

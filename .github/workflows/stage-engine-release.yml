@@ -879,6 +879,7 @@ jobs:
           sparse-checkout: |
             scripts/ci
             scripts/release
+            scripts/release
             server/scripts
             server/standby
       - name: Freeze the exact daily candidate and report inclusion
@@ -1566,6 +1567,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci
+            scripts/release
       - name: Download this cycle's selection
         uses: actions/download-artifact@v4
         with:
@@ -1578,17 +1580,36 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          gh_api_retry() {
+            local idem=()
+            if [ "${1:-}" = "--idempotent" ]; then idem=(--idempotent); shift; fi
+            local helper="scripts/release/gh-retry.sh"
+            if [ -x "$helper" ] && [ "$(type -t gh 2>/dev/null)" != function ]; then "$helper" "${idem[@]}" -- gh api "$@"; return $?; fi
+            local err rc attempt
+            err=$(mktemp)
+            for attempt in 1 2 3 4; do
+              rc=0
+              gh api "$@" 2>"$err" || rc=$?
+              if [ "$rc" -eq 0 ]; then rm -f "$err"; return 0; fi
+              if [ "$attempt" -lt 4 ] && grep -Eiq 'HTTP 50[0234]|502 Bad Gateway|503 Service Unavailable|504 Gateway|EOF|connection reset|TLS handshake|timed? ?out' "$err"; then
+                cat "$err" >&2
+                sleep "${GH_RETRY_SLEEP:-$((attempt == 1 ? 1 : attempt == 2 ? 2 : 4))}"
+                continue
+              fi
+              cat "$err" >&2; rm -f "$err"; return "$rc"
+            done
+          }
           mkdir -p previous-ledger
           # Newest unexpired ledger from an earlier run. An API failure is
           # "could not tell" and fails this job; no ledger at all is the seed.
-          listing=$(gh api "repos/$REPO/actions/artifacts?name=cutover-outcome-ledger&per_page=30") || {
+          listing=$(gh_api_retry "repos/$REPO/actions/artifacts?name=cutover-outcome-ledger&per_page=30") || {
             echo "::error title=Cutover outcome record could not tell::the artifact listing for cutover-outcome-ledger failed"; exit 2; }
           id=$(jq -r --arg run "$GITHUB_RUN_ID" '[.artifacts[] | select(.expired | not) | select((.workflow_run.id | tostring) != $run)] | sort_by(.created_at) | reverse | .[0].id // empty' <<<"$listing")
           if [ -z "$id" ]; then
             echo "No earlier ledger artifact: seeding from scripts/ci/cutover-outcome-ledger-seed.json."
             echo "path=" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          gh api "repos/$REPO/actions/artifacts/$id/zip" > previous-ledger/ledger.zip || {
+          gh_api_retry "repos/$REPO/actions/artifacts/$id/zip" > previous-ledger/ledger.zip || {
             echo "::error title=Cutover outcome record could not tell::downloading ledger artifact $id failed"; exit 2; }
           unzip -oq previous-ledger/ledger.zip -d previous-ledger
           [ -s previous-ledger/cutover-outcome-ledger.json ] || {
@@ -1657,6 +1678,287 @@ jobs:
         if: always() && steps.record.outputs.code == '3'
         run: exit 1
 
+  # BOUNDED ACTIVE SELF-HEALING AT T-82m / T-45m READINESS GATES (Wave J, 2026-12-06).
+  # Runs in parallel with `detect` so it fires while >= 40 minutes still remain
+  # before cutoff (never waiting until T-0m), without giving `detect` any secret
+  # or dispatch authority. Only acts when THIS run's `detect` job owns the cycle
+  # (entered the cutoff wait), readiness reports AT RISK with zero selectable
+  # candidate, zero active backup-engine.yml run targets main, >= 40 minutes
+  # remain before cutoff, and no rescue has been dispatched for this cycle yet
+  # (deduplicated per cycle via intent_nonce / dispatch-intent.mjs, max 1 rescue
+  # per cycle). Uses Estate App token with job-token fallback + warning.
+  readiness-rescue-backup:
+    name: Self-Heal At-Risk Readiness Gate With One Bounded Backup Rescue
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'repository_dispatch' && github.event.action == 'prepare-daily-engine' && github.event.sender.type == 'User')) && !((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 280
+    continue-on-error: true
+    environment: github-app-main
+    permissions:
+      actions: write
+      contents: read
+      statuses: read
+    steps:
+      - name: Checkout protected readiness and intent helpers
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/dispatch-intent.mjs
+            /scripts/ci/read-engine-prequalification.py
+            /scripts/release/gh-retry.sh
+            /scripts/release/three-hourly-readiness.py
+            /server/scripts/engine-release-installed-migrations.py
+            /server/standby/schema-evidence.py
+            /server/release/owner-maintenance-windows.json
+            /server/release/activation-floor.json
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Evaluate T-82m and T-45m readiness gates and record at most one rescue intent
+        id: evaluate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          THIS_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh_api_retry() {
+            local idem=()
+            if [ "${1:-}" = "--idempotent" ]; then idem=(--idempotent); shift; fi
+            local helper="scripts/release/gh-retry.sh"
+            if [ -x "$helper" ] && [ "$(type -t gh 2>/dev/null)" != function ]; then "$helper" "${idem[@]}" -- gh api "$@"; return $?; fi
+            local err rc attempt
+            err=$(mktemp)
+            for attempt in 1 2 3 4; do
+              rc=0
+              gh api "$@" 2>"$err" || rc=$?
+              if [ "$rc" -eq 0 ]; then rm -f "$err"; return 0; fi
+              if [ "$attempt" -lt 4 ] && grep -Eiq 'HTTP 50[0234]|502 Bad Gateway|503 Service Unavailable|504 Gateway|EOF|connection reset|TLS handshake|timed? ?out' "$err"; then
+                cat "$err" >&2
+                sleep "${GH_RETRY_SLEEP:-$((attempt == 1 ? 1 : attempt == 2 ? 2 : 4))}"
+                continue
+              fi
+              cat "$err" >&2; rm -f "$err"; return "$rc"
+            done
+          }
+          # Bounded check (at most 12 looks, 5s apart = 60s) to confirm THIS run
+          # won the election and detect entered the cutoff wait. Non-owner runs
+          # finish detect in ~20-35s and exit cleanly here without waiting.
+          owner=no
+          for _ in $(seq 1 12); do
+            jobs_json=$(gh_api_retry "repos/$REPO/actions/runs/$THIS_RUN_ID/jobs?per_page=100" 2>/dev/null) || jobs_json=''
+            if [ -n "$jobs_json" ]; then
+              state=$(printf '%s' "$jobs_json" | jq -r '
+                [.jobs[]? | select(.name == "Prove Whether The Server Tree Changed")][0]
+                | if . == null then "pending"
+                  elif .status == "completed" then "completed"
+                  elif any(.steps[]?; .name == "Wait once for the reserved cutoff and bind protected source" and .status == "in_progress") then "owner"
+                  else "waiting" end' 2>/dev/null) || state=waiting
+              if [ "$state" = owner ]; then owner=yes; break; fi
+              if [ "$state" = completed ]; then owner=no; break; fi
+            fi
+            sleep 5
+          done
+          if [ "$owner" != yes ]; then
+            echo "This Stage run did not claim the cutoff wait (detect state: ${state:-unknown}); no readiness rescue needed."
+            echo "rescue=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          evaluate_gate() {
+            local gate_label="$1"
+            timeout 45 git fetch --no-tags origin main >/dev/null 2>&1 || true
+            local report cutoff_epoch now_epoch remaining cycle needs_rescue active existing_rescues
+            report=$(timeout 120 python3 -B scripts/release/three-hourly-readiness.py --repo "$REPO" --repo-dir . --json 2>/dev/null) || return 1
+            cutoff_epoch=$(printf '%s' "$report" | jq -r '.schedule.preparationCutoffEpoch // ""' 2>/dev/null) || cutoff_epoch=''
+            [[ "$cutoff_epoch" =~ ^[1-9][0-9]*$ ]] || return 1
+            now_epoch=$(date +%s)
+            remaining=$((cutoff_epoch - now_epoch))
+            echo "GATE_CUTOFF=$cutoff_epoch"
+            echo "GATE_REMAINING=$remaining"
+            # Require >= 40 minutes (2400s) before cutoff (T-30m) so Backup has runway.
+            if [ "$remaining" -lt 2400 ]; then
+              echo "Readiness gate $gate_label: only ${remaining}s (< 2400s / 40m) remain before cutoff; skipping rescue."
+              return 2
+            fi
+            needs_rescue=$(printf '%s' "$report" | jq -r '
+              if (.selectableSha // "") != "" then "no"
+              elif .verdict == "NO_CANDIDATE" and ((.git.totalCommitsSinceServing // 0) > 0) then "yes"
+              elif .verdict == "AT_RISK" then "yes"
+              else "no" end' 2>/dev/null) || needs_rescue=no
+            if [ "$needs_rescue" != yes ]; then
+              local v
+              v=$(printf '%s' "$report" | jq -r '.verdict // "UNKNOWN"' 2>/dev/null || echo UNKNOWN)
+              echo "Readiness gate $gate_label: verdict=$v (selectable=$(printf '%s' "$report" | jq -r '.selectableSha // "none"' 2>/dev/null)); no rescue needed."
+              return 1
+            fi
+            cycle=$(CUTOFF="$cutoff_epoch" python3 -B -c 'import os,runpy; m=runpy.run_path("scripts/ci/read-engine-prequalification.py"); print(m["cycle_identity"](int(os.environ["CUTOFF"])))' 2>/dev/null) || cycle=''
+            [[ "$cycle" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2})?$ ]] || return 1
+            active=$(gh_api_retry "repos/$REPO/actions/workflows/backup-engine.yml/runs?branch=main&per_page=30" \
+              --jq '[.workflow_runs[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending" or .status == "requested")] | length' 2>/dev/null) || active=unreadable
+            if ! [[ "$active" =~ ^[0-9]+$ ]] || [ "$active" -gt 0 ]; then
+              echo "Readiness gate $gate_label: active Backup runs on main = $active; skipping rescue."
+              return 1
+            fi
+            # Deduplicate per cycle: at most 1 readiness-rescue Backup run per cycle.
+            local since_iso
+            since_iso=$(date -u -d "@$((cutoff_epoch - 18000))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%dT00:00:00Z)
+            existing_rescues=$(gh_api_retry "repos/$REPO/actions/workflows/backup-engine.yml/runs?event=workflow_dispatch&created=%3E%3D${since_iso}&per_page=50" 2>/dev/null \
+              | jq -r --arg prefix "Backup wakeup readiness-rescue:${cycle} " '[.workflow_runs[] | select(.display_title | startswith($prefix))] | length' 2>/dev/null) || existing_rescues=unreadable
+            if ! [[ "$existing_rescues" =~ ^[0-9]+$ ]] || [ "$existing_rescues" -gt 0 ]; then
+              echo "Readiness gate $gate_label: cycle $cycle already has $existing_rescues rescue run(s); skipping duplicate rescue."
+              return 2
+            fi
+            echo "RESCUE_CYCLE=$cycle"
+            return 0
+          }
+
+          rescue_cycle=''
+          rescue_gate=''
+          gate_cutoff=''
+          gate_remaining=''
+          gate1_out=$(evaluate_gate "initial" || true)
+          printf '%s\n' "$gate1_out"
+          rescue_cycle=$(printf '%s\n' "$gate1_out" | sed -n 's/^RESCUE_CYCLE=//p' | head -1)
+          gate_cutoff=$(printf '%s\n' "$gate1_out" | sed -n 's/^GATE_CUTOFF=//p' | head -1)
+          gate_remaining=$(printf '%s\n' "$gate1_out" | sed -n 's/^GATE_REMAINING=//p' | head -1)
+          if [ -n "$rescue_cycle" ]; then
+            rescue_gate="T-$(( ${gate_remaining:-0} / 60 ))m"
+          elif [[ "$gate_cutoff" =~ ^[1-9][0-9]*$ ]]; then
+            now_epoch=$(date +%s)
+            wait_to_45=$((gate_cutoff - 2700 - now_epoch))
+            if [ "$wait_to_45" -gt 0 ] && [ "$wait_to_45" -le 18000 ]; then
+              echo "Waiting ${wait_to_45}s until T-45m readiness gate before cutoff."
+              sleep "$wait_to_45"
+              gate2_out=$(evaluate_gate "T-45m" || true)
+              printf '%s\n' "$gate2_out"
+              rescue_cycle=$(printf '%s\n' "$gate2_out" | sed -n 's/^RESCUE_CYCLE=//p' | head -1)
+              [ -z "$rescue_cycle" ] || rescue_gate='T-45m'
+            fi
+          fi
+
+          if [ -z "$rescue_cycle" ]; then
+            echo "rescue=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          reason="readiness-rescue:$rescue_cycle"
+          node scripts/ci/dispatch-intent.mjs write --operation backup-readiness-rescue --dir "$RUNNER_TEMP/dispatch-intents-rescue" \
+            --input "wakeup_reason=$reason" --input refresh=false > "$RUNNER_TEMP/rescue-intent.json"
+          jq -c .body "$RUNNER_TEMP/rescue-intent.json" > "$RUNNER_TEMP/rescue-dispatch.json"
+          jq -e --arg reason "$reason" \
+            '.ref == "main" and .inputs.wakeup_reason == $reason and .inputs.refresh == "false" and (.inputs.intent_nonce | test("^[0-9a-f]{32}$"))' \
+            "$RUNNER_TEMP/rescue-dispatch.json" >/dev/null
+          echo "rescue=true" >> "$GITHUB_OUTPUT"
+          echo "cycle=$rescue_cycle" >> "$GITHUB_OUTPUT"
+          echo "gate=$rescue_gate" >> "$GITHUB_OUTPUT"
+          echo "wakeup_reason=$reason" >> "$GITHUB_OUTPUT"
+          echo "nonce=$(jq -r .nonce "$RUNNER_TEMP/rescue-intent.json")" >> "$GITHUB_OUTPUT"
+          echo "dispatch_body=$(cat "$RUNNER_TEMP/rescue-dispatch.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the readiness rescue intent on this exact run attempt
+        if: steps.evaluate.outputs.rescue == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dispatch-intents-rescue-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dispatch-intents-rescue
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Mint the estate App token for this one readiness rescue dispatch
+        id: app-token
+        if: steps.evaluate.outputs.rescue == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.AUTOPILOT_APP_ID }}
+          private-key: ${{ secrets.AUTOPILOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: Smarter-Poker-Club-Arena
+          permission-actions: write
+
+      - name: Dispatch one bounded Backup rescue run for this at-risk cycle
+        if: steps.evaluate.outputs.rescue == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          CYCLE: ${{ steps.evaluate.outputs.cycle }}
+          GATE: ${{ steps.evaluate.outputs.gate }}
+          WAKEUP_REASON: ${{ steps.evaluate.outputs.wakeup_reason }}
+          INTENT_NONCE: ${{ steps.evaluate.outputs.nonce }}
+          DISPATCH_BODY: ${{ steps.evaluate.outputs.dispatch_body }}
+        run: |
+          set -euo pipefail
+          [[ "$INTENT_NONCE" =~ ^[0-9a-f]{32}$ ]] || { echo '::error::No recorded rescue Backup intent.'; exit 1; }
+          [[ "$WAKEUP_REASON" =~ ^readiness-rescue:[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2})?$ ]] || { echo "::error::Invalid rescue wakeup_reason: $WAKEUP_REASON"; exit 1; }
+          printf '%s' "$DISPATCH_BODY" > "$RUNNER_TEMP/rescue-dispatch.json"
+          jq -e --arg reason "$WAKEUP_REASON" --arg nonce "$INTENT_NONCE" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            '.ref == "main" and .inputs.wakeup_reason == $reason and .inputs.refresh == "false" and .inputs.intent_nonce == $nonce
+              and .inputs.intent_run_id == $run and .inputs.intent_run_attempt == $attempt and ((.inputs | keys | length) == 5) and ((keys | length) == 2)' \
+            "$RUNNER_TEMP/rescue-dispatch.json" >/dev/null
+          title="Backup wakeup $WAKEUP_REASON $INTENT_NONCE"
+          sent_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          send() {
+            GH_TOKEN="$1" gh api --method POST "repos/$REPO/actions/workflows/backup-engine.yml/dispatches" --input "$RUNNER_TEMP/rescue-dispatch.json" >/dev/null
+          }
+          started() {
+            gh api "repos/$REPO/actions/workflows/backup-engine.yml/runs?event=workflow_dispatch&per_page=30" |
+              jq -r --arg title "$title" --arg sent "$sent_at" \
+                '[.workflow_runs[] | select(.display_title == $title and .created_at >= $sent)][0] | if . == null then empty else "\(.id) \(.triggering_actor.login // .actor.login // "unknown")" end'
+          }
+          sender='the job token'
+          if [ -n "$APP_TOKEN" ]; then
+            if send "$APP_TOKEN"; then
+              sender='the estate App'
+            else
+              seen=''
+              for _ in $(seq 1 6); do
+                sleep 5
+                seen=$(started || true)
+                [ -z "$seen" ] || break
+              done
+              if [ -n "$seen" ]; then
+                sender='the estate App'
+                echo "::warning title=ESTATE APP DISPATCH ANSWER LOST::GitHub answered the estate App dispatch with an error and started \"$title\" anyway; nothing is sent again."
+              else
+                echo "::warning title=ESTATE APP DISPATCH FAILED, JOB TOKEN FALLBACK::GitHub did not accept the estate App dispatch. Sending \"$title\" with the job token exactly as before 2026-11-27: the Backup still certifies, but its completion starts no election. The operator fallback on the Mac is the cover for the next cycle while that Mac is on."
+                send "$GH_TOKEN"
+              fi
+            fi
+          else
+            echo "::warning title=NO ESTATE APP TOKEN, JOB TOKEN FALLBACK::No estate App token could be minted (see the step above). Sending \"$title\" with the job token exactly as before 2026-11-27: the Backup still certifies, but its completion starts no election. The operator fallback on the Mac is the cover for the next cycle while that Mac is on."
+            send "$GH_TOKEN"
+          fi
+          backup_id=''
+          actor=unknown
+          for _ in $(seq 1 12); do
+            read -r backup_id actor <<< "$(started || true)" || true
+            [ -z "$backup_id" ] || break
+            sleep 5
+          done
+          if [ "$actor" = 'smarter-poker-autopilot[bot]' ]; then
+            elects="Its completion starts the next cycle's election (started by $actor)."
+          else
+            elects="Its completion does not start the election (started by $actor: a job-token run fires no workflow_run)."
+            [ "$sender" != 'the estate App' ] || echo "::warning title=ESTATE APP RUN NOT ATTRIBUTED::The dispatch was sent as the estate App but GitHub records Backup run $backup_id as started by $actor."
+          fi
+          if [[ "$backup_id" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Readiness rescue ($GATE, cycle $CYCLE): Backup run $backup_id (\"$title\") started by $sender. $elects"
+            { echo "### Readiness Rescue"; echo ""; echo "- Cycle \`$CYCLE\` at \`$GATE\`: dispatched Backup run \`$backup_id\` (\`$title\`) via $sender. $elects"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          else
+            echo "::warning title=READINESS RESCUE RUN NOT YET LISTED::GitHub accepted the dispatch for \"$title\" via $sender, but the run was not listed within 60s."
+          fi
+
   signal:
     name: Dispatch The Exact Main SHA
     needs: [detect, selection]
@@ -1698,9 +2000,28 @@ jobs:
             exit 0
           fi
           [[ "$OFFER_INTERVAL_SECONDS" =~ ^[1-9][0-9]*$ ]]
+          gh_api_retry() {
+            local idem=()
+            if [ "${1:-}" = "--idempotent" ]; then idem=(--idempotent); shift; fi
+            local helper="scripts/release/gh-retry.sh"
+            if [ -x "$helper" ] && [ "$(type -t gh 2>/dev/null)" != function ]; then "$helper" "${idem[@]}" -- gh api "$@"; return $?; fi
+            local err rc attempt
+            err=$(mktemp)
+            for attempt in 1 2 3 4; do
+              rc=0
+              gh api "$@" 2>"$err" || rc=$?
+              if [ "$rc" -eq 0 ]; then rm -f "$err"; return 0; fi
+              if [ "$attempt" -lt 4 ] && grep -Eiq 'HTTP 50[0234]|502 Bad Gateway|503 Service Unavailable|504 Gateway|EOF|connection reset|TLS handshake|timed? ?out' "$err"; then
+                cat "$err" >&2
+                sleep "${GH_RETRY_SLEEP:-$((attempt == 1 ? 1 : attempt == 2 ? 2 : 4))}"
+                continue
+              fi
+              cat "$err" >&2; rm -f "$err"; return "$rc"
+            done
+          }
           # An unreadable run list fails this step: an offer that cannot see
           # the lane it would join must not guess that the lane is empty.
-          RUNS=$(gh api \
+          RUNS=$(gh_api_retry \
             "repos/$REPO/actions/workflows/auto-deploy-hetzner.yml/runs?event=repository_dispatch&per_page=100")
           MINE=$(printf '%s' "$RUNS" | jq -c --arg title "Engine Release $REF_SHA" \
             '[.workflow_runs[] | select(.display_title == $title) | {id, status, created_at}]')

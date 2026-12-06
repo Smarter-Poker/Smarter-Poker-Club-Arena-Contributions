@@ -52,10 +52,12 @@ const FULL =
 // every sender, whatever event started the run; a person's re-run still works.
 const RERUN = "!(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')";
 const SENDERS: Array<[string, string]> = [
+  ['apply-merged-migration.yml', 'prepare-backup-wakeup'],
   ['auto-deploy-hetzner.yml', 'certify-production'],
   ['dispatch-merged-migrations.yml', 'dispatch-merged-migrations'],
   ['gto-v31-qualification.yml', 'recheck-after-release'],
   ['stage-engine-release.yml', 'next-candidate-after-cycle'],
+  ['stage-engine-release.yml', 'readiness-rescue-backup'],
 ];
 const DISPATCH_ONLY = new Set([
   'workflow_dispatch',
@@ -84,14 +86,22 @@ const ADMITTED: Record<
       "github.event_name == 'repository_dispatch' && github.event.action == 'run-post-deploy-e2e'",
     receiver: 'post-deploy-e2e',
   },
-  // The seal's run-post-deploy-e2e dispatch also refreshes Backup, and Stage's
-  // owner run starts one certification after a cycle that did not seal (O27b).
+  // The seal's run-post-deploy-e2e dispatch also refreshes Backup; Stage's
+  // owner run starts one certification after a cycle that did not seal (O27b)
+  // or when AT RISK readiness triggers bounded rescue; and apply-merged-migration
+  // wakes Backup immediately after applying >= 1 migration cleanly (Wave J).
   'backup-engine.yml': {
     admitted: [
       "github.event_name == 'repository_dispatch' && github.event.action == 'run-post-deploy-e2e'",
       "github.event_name == 'workflow_dispatch' && inputs.after_cycle != ''",
+      "github.event_name == 'workflow_dispatch' && inputs.wakeup_reason != ''",
     ],
-    receiver: ['backup-after-seal', 'backup-after-keep-serving'],
+    receiver: [
+      'backup-after-seal',
+      'backup-after-keep-serving',
+      'backup-after-migration',
+      'backup-readiness-rescue',
+    ],
   },
   'gto-v31-qualification.yml': {
     admitted: "github.event_name == 'workflow_dispatch' && inputs.operation == 'recheck'",
@@ -261,23 +271,27 @@ describe('a job token cannot start trusted work', () => {
     }
   });
 
-  it('exactly four senders and five receivers exist, and Backup admits exactly two events', () => {
+  it('exactly six senders and seven receivers exist, and Backup admits exactly three events', () => {
     expect(Object.keys(OPERATIONS).sort()).toEqual([
       'apply-merged-migration',
       'backup-after-keep-serving',
+      'backup-after-migration',
+      'backup-readiness-rescue',
       'engine-certification',
       'gto-recheck',
     ]);
     expect(Object.keys(RECEIVERS).sort()).toEqual([
       'apply-merged-migration',
       'backup-after-keep-serving',
+      'backup-after-migration',
       'backup-after-seal',
+      'backup-readiness-rescue',
       'gto-recheck',
       'post-deploy-e2e',
     ]);
-    expect(SENDERS).toHaveLength(4);
+    expect(SENDERS).toHaveLength(6);
     expect(Object.keys(ADMITTED)).toHaveLength(5);
-    expect([ADMITTED['backup-engine.yml'].admitted].flat()).toHaveLength(2);
+    expect([ADMITTED['backup-engine.yml'].admitted].flat()).toHaveLength(3);
     // The new operation: one sender file, one receiver file, exact inputs.
     const op = OPERATIONS['backup-after-keep-serving'];
     expect(op.sender).toBe('.github/workflows/stage-engine-release.yml');
@@ -297,7 +311,7 @@ describe('a job token cannot start trusted work', () => {
     expect(op.inputs.refresh.test('maybe')).toBe(false);
     const receiver = RECEIVERS['backup-after-keep-serving'];
     expect(receiver.event).toBe('workflow_dispatch');
-    expect(receiver.emptyInputs).toEqual(['sha']);
+    expect(receiver.emptyInputs).toEqual(['sha', 'wakeup_reason']);
     expect(receiver.title({ after_cycle: '2026-11-26T01' }, 'n')).toBe(
       'Backup after keep-serving 2026-11-26T01 n'
     );
@@ -371,10 +385,11 @@ describe('a job token cannot start trusted work', () => {
     );
     // No other job of the file can dispatch a workflow.
     for (const [name, job] of Object.entries(stageJobs)) {
-      if (name === 'start-backup-as-estate-app') continue;
+      if (name === 'start-backup-as-estate-app' || name === 'readiness-rescue-backup') continue;
       expect(JSON.stringify(job.steps ?? []), name).not.toContain('backup-engine.yml/dispatches');
     }
     for (const f of [
+      'apply-merged-migration.yml',
       'dispatch-merged-migrations.yml',
       'auto-deploy-hetzner.yml',
       'gto-v31-qualification.yml',
