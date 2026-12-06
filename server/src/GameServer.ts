@@ -167,6 +167,7 @@ import {
 import { HorseFleetManager } from './services/HorseFleetManager.js';
 import { ClusterController } from './cluster/ClusterController.js';
 import { LightningOperatorEvents } from './lightning/LightningOperatorEvents.js';
+import { EngineChangeFeed, type FeedRealtimeClient } from './services/supabase/engineChangeFeed.js';
 import { LightningSupervisor } from './lightning/LightningSupervisor.js';
 import type { PresenceTableReport } from './lightning/LightningPresence.js';
 import { LightningHosting, LightningRegistry } from './lightning/LightningRegistry.js';
@@ -4268,15 +4269,31 @@ export class GameServer {
     // settled boundary; the database validates and moves every chip.
     autoRebuy: new LightningAutoRebuyExecutor(),
   });
-  private lightningOperatorEvents = new LightningOperatorEvents(undefined, undefined, (receipt) => {
-    void this.getTableEngine(receipt.table_id)
-      ?.reflectLightningTopUp(receipt)
-      .catch((error) => reportError(error, 'LightningTopUp.reflect'));
-    tableStateHub.emitEvent(receipt.pool_session_id, {
-      type: 'lightning_top_up_completed',
-      ...receipt,
-    });
+  /**
+   * ENGINE-ONLY CHANGE FEED (2026-12-05). cash_cluster_events reaches this
+   * process as a private Realtime broadcast (migration 20261205191347, topic
+   * engine:change-feed) instead of through Realtime's WAL poller, skipping
+   * retention deletes (~3,000/min) and redundant per-seat/tick sub-events.
+   * postgres_changes stays only as the fallback while the feed is down.
+   */
+  private engineChangeFeed = new EngineChangeFeed({
+    client: supabase as unknown as FeedRealtimeClient,
+    onError: (error, site) => reportError(error, `GameServer.${site}`),
   });
+  private lightningOperatorEvents = new LightningOperatorEvents(
+    undefined,
+    undefined,
+    (receipt) => {
+      void this.getTableEngine(receipt.table_id)
+        ?.reflectLightningTopUp(receipt)
+        .catch((error) => reportError(error, 'LightningTopUp.reflect'));
+      tableStateHub.emitEvent(receipt.pool_session_id, {
+        type: 'lightning_top_up_completed',
+        ...receipt,
+      });
+    },
+    this.engineChangeFeed
+  );
   private lightningSupervisor = new LightningSupervisor({
     presenceSource: () => this.lightningPresenceReports(),
     hosting: this.lightningHosting,
@@ -5858,6 +5875,9 @@ export class GameServer {
       ownershipFailures.push(externalOwnershipResult.reason);
     }
 
+    await this.engineChangeFeed
+      .stop()
+      .catch((err) => reportError(err, 'GameServer.engine_change_feed_stop_failed'));
     if (this.tournamentManagerWakeChannel) {
       const wakeChannel = this.tournamentManagerWakeChannel;
       this.tournamentManagerWakeChannel = null;
@@ -7305,6 +7325,7 @@ export class GameServer {
       // publication. See services/supabase/handOutboxListener.ts.
       ...handProjectionWakesToPrometheus(),
       ...this.handOutboxListener.toPrometheus(),
+      ...this.engineChangeFeed.toPrometheus(),
       // Which transport renews leases (2026-09-24). transport="shared" climbing
       // while ENGINE_PG_LISTEN_URL is set means the dedicated session is down.
       // See services/leaseHeartbeatSession.ts.

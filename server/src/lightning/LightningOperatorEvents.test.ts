@@ -112,3 +112,114 @@ describe('private original top-up completion delivery', () => {
     expect(topUp).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('cash_cluster_events over the engine change feed (2026-12-05)', () => {
+  class FakeFeed {
+    isConnected = false;
+    start = vi.fn();
+    rows: Array<(row: Record<string, unknown>) => void> = [];
+    states: Array<(connected: boolean) => void> = [];
+    on(_channel: string, listener: (row: Record<string, unknown>) => void) {
+      this.rows.push(listener);
+      return () => (this.rows = this.rows.filter((l) => l !== listener));
+    }
+    onState(listener: (connected: boolean) => void) {
+      this.states.push(listener);
+      return () => (this.states = this.states.filter((l) => l !== listener));
+    }
+    deliver(row: Record<string, unknown>) {
+      for (const l of this.rows) l(row);
+    }
+    set(connected: boolean) {
+      this.isConnected = connected;
+      for (const l of this.states) l(connected);
+    }
+  }
+  const receipt = {
+    success: true,
+    status: 'applied',
+    queued: false,
+    charged: true,
+    applied: 30,
+    requested: 30,
+    request_id: 'original01',
+    table_id: 'anchor',
+    user_id: 'user',
+    pool_session_id: 'own-room',
+    occupancy_id: 'occupancy',
+    stack: 50,
+  };
+
+  it('opens no Realtime channel when the feed is live, and delivers the same operator frame', async () => {
+    const f = fixture();
+    const feed = new FakeFeed();
+    feed.isConnected = true;
+    const events = new LightningOperatorEvents(f.db as any, f.send, undefined, feed as any, 10);
+    events.start();
+    expect(feed.start).toHaveBeenCalledOnce();
+    expect(f.db.channel).not.toHaveBeenCalled();
+    feed.deliver({ id: 7, game_id: 'cluster-a', kind: 'operator_pause', at: 'now' });
+    await vi.waitFor(() => expect(f.send).toHaveBeenCalledOnce());
+    expect(f.send).toHaveBeenCalledWith('club-a', {
+      type: 'lightning_operator_changed',
+      clusterId: 'cluster-a',
+      kind: 'operator_pause',
+      eventId: 7,
+      timestamp: 'now',
+    });
+    // The same event from a second transport during a hand-over is delivered once.
+    await events.publish({ id: 7, game_id: 'cluster-a', kind: 'operator_pause', at: 'now' });
+    expect(f.send).toHaveBeenCalledOnce();
+    await events.stop();
+    expect(feed.rows).toHaveLength(0);
+    expect(feed.states).toHaveLength(0);
+  });
+
+  it('falls back to Realtime only after the grace while the feed is down, and retires it on connect with a resync', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      const feed = new FakeFeed();
+      const events = new LightningOperatorEvents(f.db as any, f.send, undefined, feed as any, 10);
+      events.start();
+      expect(f.db.channel).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(f.db.channel).toHaveBeenCalledOnce();
+      // Learn one club through the fallback, then hand over.
+      f.insert({ id: 1, game_id: 'cluster-a', kind: 'operator_drain', at: 'now' });
+      await vi.waitFor(() => expect(f.send).toHaveBeenCalledOnce());
+      feed.set(true);
+      expect(f.db.removeChannel).toHaveBeenCalledOnce();
+      expect(f.send).toHaveBeenLastCalledWith('club-a', { type: 'lightning_operator_resync' });
+      // The retired channel's CLOSED is not reported as an outage.
+      const { reportError } = await import('../services/errorReporter.js');
+      vi.mocked(reportError).mockClear();
+      f.status('CLOSED');
+      expect(reportError).not.toHaveBeenCalled();
+      // Feed lost: the fallback returns after the grace.
+      feed.set(false);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(f.db.channel).toHaveBeenCalledTimes(2);
+      await events.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a top-up receipt too large for the NOTIFY is read by its event id', async () => {
+    const f = fixture();
+    const feed = new FakeFeed();
+    feed.isConnected = true;
+    const topUp = vi.fn();
+    const maybeSingle = vi.fn().mockResolvedValue({ data: { payload: receipt }, error: null });
+    const eq = vi.fn(() => ({ maybeSingle }));
+    f.db.from = vi.fn(() => ({ select: () => ({ eq }) })) as any;
+    const events = new LightningOperatorEvents(f.db as any, f.send, topUp, feed as any, 10);
+    events.start();
+    feed.deliver({ id: 42, game_id: 'cluster-a', kind: 'lightning_top_up_completed', at: 'now' });
+    await vi.waitFor(() => expect(topUp).toHaveBeenCalledWith(receipt));
+    expect(f.db.from).toHaveBeenCalledWith('cash_cluster_events');
+    expect(eq).toHaveBeenCalledWith('id', 42);
+    await events.stop();
+  });
+});
