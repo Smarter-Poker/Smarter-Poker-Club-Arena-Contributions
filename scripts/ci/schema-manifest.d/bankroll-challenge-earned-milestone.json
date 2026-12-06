@@ -1,0 +1,8 @@
+{
+  "_owner": "20261206044437 verifies the posted signup receipt and qualifying wallet movement on completion and payment.",
+  "columns": { "ca_bankroll_challenge_entries": ["qualifying_ledger_id"] },
+  "functions": [
+    "smarter_private.bankroll_challenge_earned_credit",
+    "smarter_private.bankroll_challenge_proven_balance"
+  ]
+}
