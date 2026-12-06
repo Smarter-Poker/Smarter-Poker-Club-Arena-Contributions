@@ -1,0 +1,8 @@
+{
+  "functions": [
+    "fn_owner_promo_principal_options",
+    "fn_owner_return_promo_principal",
+    "smarter_private.collect_owner_promo_principal",
+    "smarter_private.owner_promo_return_origin"
+  ]
+}

@@ -1,4 +1,5 @@
 import { useOwnerClaimMemberSearch } from '../hooks/useOwnerClaimMemberSearch';
+import OwnerPromoPrincipalReturn from '../components/wallet/OwnerPromoPrincipalReturn';
 import OwnerWalletClaims from '../components/wallet/OwnerWalletClaims';
 import {
   memberClaimRpc,
@@ -7067,6 +7068,17 @@ function CashierTradeWorkspace() {
                     clubId={clubUuid}
                     memberName={(id) => rosterById.get(id)?.name}
                     actionClassName={styles.claimAll}
+                  />
+                )}
+                {ownerQueuedClaim && managementClaimTarget && user?.id && clubUuid && (
+                  <OwnerPromoPrincipalReturn
+                    actorId={user.id}
+                    clubId={clubUuid}
+                    memberId={managementClaimTarget.userId}
+                    sourceWallet={mgmtClaimSource}
+                    disabled={!isOnline || cashierAuthorityBlocked || mgmtClaiming}
+                    actionClassName={styles.claimAll}
+                    onComplete={() => setClaimWalletReload((value) => value + 1)}
                   />
                 )}
                 {managementClaimTarget && (

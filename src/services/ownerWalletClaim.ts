@@ -11,6 +11,8 @@ export interface OwnerClaimReceipt {
   collected_amount_text?: string;
   outstanding_amount_text?: string;
   cancelled_amount_text?: string;
+  unrecoverable_amount?: number | string;
+  unrecoverable_amount_text?: string;
 }
 
 // Preserve hundredths across JSON and PostgREST for amounts above the normal cashier range.
@@ -20,7 +22,7 @@ export function ownerClaimAmount(input: string, value: number): number | string 
   return BigInt(whole).toString() + (fraction ? '.' + fraction.padEnd(2, '0') : '');
 }
 
-function cents(input: string | number | undefined): bigint {
+export function ownerClaimCents(input: string | number | undefined): bigint {
   const str = String(input ?? '');
   if (!/^\d+(?:\.\d{1,2})?$/.test(str))
     throw new Error('Claim Receipt Is Incomplete. Retry This Same Claim To Check Its Status.');
@@ -31,12 +33,20 @@ function cents(input: string | number | undefined): bigint {
 export function ownerClaimReceipt(
   receipt: OwnerClaimReceipt,
   requested: number | string,
-  destination: string
+  destination: string,
+  outstandingSource = 'Future Available Chips'
 ) {
   const collected = receipt.collected_amount_text ?? receipt.collected_amount;
   const outstanding = receipt.outstanding_amount_text ?? receipt.outstanding_amount;
   const released = receipt.cancelled_amount_text ?? receipt.cancelled_amount ?? 0;
-  if (cents(collected) + cents(outstanding) + cents(released) !== cents(requested)) {
+  const closed = receipt.unrecoverable_amount_text ?? receipt.unrecoverable_amount ?? 0;
+  if (
+    ownerClaimCents(collected) +
+      ownerClaimCents(outstanding) +
+      ownerClaimCents(released) +
+      ownerClaimCents(closed) !==
+    ownerClaimCents(requested)
+  ) {
     throw new Error(
       'Claim Totals Could Not Be Verified. Retry This Same Claim To Check Its Status.'
     );
@@ -45,13 +55,21 @@ export function ownerClaimReceipt(
   return {
     collected: Number(collected),
     message:
-      cents(released) > 0n
-        ? `${base} Released ${exactChipFigure(released)}.`
-        : cents(outstanding) > 0n
-          ? `${base} ${exactChipFigure(outstanding!)} Remains Due From Future Available Chips.`
-          : base,
+      ownerClaimCents(closed) > 0n
+        ? `${base} ${exactChipFigure(closed)} Is No Longer Recoverable From This Grant.`
+        : ownerClaimCents(released) > 0n
+          ? `${base} Released ${exactChipFigure(released)}.`
+          : ownerClaimCents(outstanding) > 0n
+            ? `${base} ${exactChipFigure(outstanding!)} Remains Due From ${outstandingSource}.`
+            : base,
   };
 }
+
+export const ORIGINAL_PROMO_WALLETS = {
+  club_promo_wallet: 'Club Promo Wallet',
+  promo_wallet: 'Agent Promo Wallet',
+  union_promo_wallet: 'Union Promo Wallet',
+} as const;
 
 export const OWNER_CLAIM_SOURCES = [
   'player_wallet',

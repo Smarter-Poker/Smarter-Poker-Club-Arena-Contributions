@@ -85,6 +85,7 @@ import {
   ownerClaimReceipt,
   type ClaimSource,
 } from '../../services/ownerWalletClaim';
+import OwnerPromoPrincipalReturn from '../wallet/OwnerPromoPrincipalReturn';
 import OwnerWalletClaims from '../wallet/OwnerWalletClaims';
 
 // Keep this union explicit at the UI boundary. Static release certification
@@ -1193,6 +1194,31 @@ export function UnionWalletModal({
                     </div>
                   )}
 
+                  {ownUnion &&
+                    memberClaimDestination &&
+                    mode === 'pull' &&
+                    target?.type === 'member' &&
+                    user?.id && (
+                      <OwnerPromoPrincipalReturn
+                        actorId={user.id}
+                        clubId={target.data.club_id}
+                        memberId={target.data.user_id}
+                        sourceWallet={claimSource}
+                        unionId={unionId}
+                        disabled={busy}
+                        actionClassName="uwm-kind"
+                        onComplete={() => {
+                          setDirectoryReload((value) => value + 1);
+                          setBalanceReload((value) => value + 1);
+                          onSent?.();
+                        }}
+                        onHistory={() => {
+                          setSheetOpen(false);
+                          setNotice(null);
+                          setMode('ledger');
+                        }}
+                      />
+                    )}
                   {mode === 'send' && (
                     <div className="uwm-field">
                       <span className="uwm-label sc-ink--blue">Send</span>
