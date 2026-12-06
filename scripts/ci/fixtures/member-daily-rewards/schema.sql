@@ -8,6 +8,7 @@ CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY,is_anonymous boo
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
 CREATE TABLE public.profiles(id uuid PRIMARY KEY,diamonds bigint default 0,diamond_balance bigint default 0,diamond_multiplier numeric default 1,is_vip boolean default false,vip_tier text,vip_expires_at timestamptz,updated_at timestamptz,is_horse bool default false);
 CREATE FUNCTION public.fn_ca_is_cert_account(uuid) RETURNS boolean LANGUAGE sql AS $$SELECT false$$;
+CREATE FUNCTION public.fn_caller_is_engine() RETURNS boolean LANGUAGE sql AS $$SELECT false$$;
 CREATE FUNCTION public.fn_ca_is_fixture_account(uuid) RETURNS boolean LANGUAGE sql AS $$SELECT false$$;
 CREATE TABLE public.club_members(user_id uuid, is_active bool, status text,departed_at timestamptz);
 CREATE TABLE public.feature_purchases(user_id uuid,feature text,cost int, usage_type text,uses_remaining int,expires_at timestamptz,source text);

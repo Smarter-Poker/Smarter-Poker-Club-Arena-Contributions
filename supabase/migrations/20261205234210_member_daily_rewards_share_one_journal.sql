@@ -630,15 +630,15 @@ BEGIN
  EXECUTE replace(def,before_marker,'        IF p_action_key=''daily_v1_mission'' THEN v_multiplier:=1; END IF;'||chr(10)||before_marker);
 
  SELECT pg_get_functiondef('public.fn_ca_daily_bonus_eligibility(uuid)'::regprocedure) INTO def;
- before_marker:='  RETURN ''ok'';';
+ before_marker:='BEGIN'||chr(10);
  IF length(def)-length(replace(def,before_marker,''))<>length(before_marker) THEN RAISE EXCEPTION 'Review Current Club Eligibility Before Publishing'; END IF;
- EXECUTE replace(def,before_marker,$m$  IF smarter_private.daily_v1_uses_program(p_user_id,(now() AT TIME ZONE 'America/Chicago')::date) THEN
+ EXECUTE replace(def,before_marker,before_marker||$m$  IF smarter_private.daily_v1_uses_program(p_user_id,(now() AT TIME ZONE 'America/Chicago')::date) THEN
     RETURN 'daily_v1';
   END IF;
-$m$||before_marker);
+$m$);
 
  SELECT pg_get_functiondef('public.claim_daily_challenges(uuid,uuid[],uuid)'::regprocedure) INTO def;
- before_marker:='  v_result := public.claim_daily_challenges_serialized_body(';
+ before_marker:='  IF p_request_id IS NULL THEN';
  IF length(def)-length(replace(def,before_marker,''))<>length(before_marker) THEN RAISE EXCEPTION 'Review Current Mission Claim Before Publishing'; END IF;
  EXECUTE replace(def,before_marker,$m$  IF smarter_private.daily_v1_uses_program(v_uid,(now() AT TIME ZONE 'America/Chicago')::date)
    AND EXISTS (SELECT 1 FROM public.user_daily_challenges dc CROSS JOIN smarter_private.daily_v1_rollout r
@@ -711,3 +711,55 @@ REVOKE ALL ON FUNCTION
   smarter_private.daily_v1_settle_missions(uuid,date,integer),
   smarter_private.daily_v1_rollout_guard()
 FROM PUBLIC, anon, authenticated, service_role;
+
+-- The Staged Journal Preserves Legacy Routing. The Probe Uses An Unregistered UUID And Unwinds Its Session Claim.
+-- @probe-for: public.sp_daily_rewards_v1
+DO $probe$
+DECLARE subject uuid := gen_random_uuid(); result jsonb;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', subject::text, true);
+  result := public.sp_daily_rewards_v1('hub', 'status');
+  IF result->>'program' IS DISTINCT FROM 'legacy' THEN RAISE EXCEPTION 'Expected Staged Legacy Routing'; END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
+
+-- @probe-for: public.award_diamonds_v2
+DO $probe$
+DECLARE result jsonb;
+BEGIN
+  result := public.award_diamonds_v2(gen_random_uuid(), 'daily_v1_mission', 'unverified', NULL, '{}'::jsonb);
+  IF result->>'reason' IS DISTINCT FROM 'verified_receipt_required' OR result->>'awarded' IS DISTINCT FROM '0'
+    THEN RAISE EXCEPTION 'Unverified Missions Must Be Refused Before A Wallet Write'; END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
+
+-- @probe-for: public.fn_ca_daily_bonus_eligibility
+DO $probe$
+BEGIN
+  IF public.fn_ca_daily_bonus_eligibility(gen_random_uuid()) IS DISTINCT FROM 'no_profile'
+    THEN RAISE EXCEPTION 'Expected Legacy Eligibility For An Unregistered Account'; END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
+
+-- @probe-for: public.claim_daily_challenges
+DO $probe$
+DECLARE subject uuid := gen_random_uuid(); refused boolean := false;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', subject::text, true);
+  BEGIN
+    PERFORM public.claim_daily_challenges(subject, ARRAY[gen_random_uuid()], NULL);
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'A claim request id is required' THEN RAISE; END IF;
+    refused := true;
+  END;
+  IF NOT refused THEN RAISE EXCEPTION 'Unregistered Claim Must Reach Its Existing Request Validation'; END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
