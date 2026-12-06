@@ -31674,6 +31674,20 @@ function LiveTablePage({
             seatPositions={seatPositions}
             isVisible={dealerVisualIndex >= 0}
             playSounds={ambientSoundsAllowed}
+            scalerSize={
+              scalerSize.w > 0 && scalerSize.h > 0
+                ? {
+                    w: scalerSize.w,
+                    h: scalerSize.h,
+                    railBets: seatViewportWidth <= 480 && scalerSize.h > scalerSize.w,
+                    portraitTags:
+                      typeof window !== 'undefined' &&
+                      window.innerWidth <= PORTRAIT_CARD_LANE_MAX_VIEWPORT_PX &&
+                      window.innerHeight > window.innerWidth,
+                    portraitTaper: tablePerspectiveTaper === 0 ? 0 : undefined,
+                  }
+                : null
+            }
           />
 
           {/* Dan 2026-08-15 (item 4) — throwables land ON the villain.
