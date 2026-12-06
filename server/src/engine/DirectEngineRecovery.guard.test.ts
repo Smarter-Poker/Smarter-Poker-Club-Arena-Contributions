@@ -293,15 +293,25 @@ describe('direct table-engine terminal recovery', () => {
     const cleanup = method('private async cleanupStaleData(');
     const schedule = method('private scheduleSynchronizedBreaks()');
 
-    expect(schedule).toContain('this.launchServerLifecycleJob(');
-    expect(schedule).toContain('this.triggerSynchronizedBreak()');
+    // 2026-12-06: the :55 timer calls the break through callSynchronizedBreak,
+    // which defers a cutover hour's call to the maintenance last hand. The
+    // launch is owned there, on both its immediate and its deferred path.
+    const call = method('private callSynchronizedBreak(');
+    expect(schedule).toContain('this.callSynchronizedBreak(');
+    expect(
+      call.match(
+        /this\.launchServerLifecycleJob\(this\.triggerSynchronizedBreak\(\), errorLabel\)/g
+      )
+    ).toHaveLength(2);
     expect(trigger).toContain('const generation = this.lifecycleGeneration;');
     // Dan 2026-10-25: each tournament runs its own last hand and its own five
     // minutes, so the trigger hands every tournament to its own break.
     const own = method('private async runTournamentBreak(');
     const schedule1 = method('private scheduleTournamentBreakResume(');
     const resumeOne = method('private async resumeTournamentBreak(');
-    expect(trigger).toContain('this.runTournamentBreak(tm, maintenanceEndsAt, generation, breakGeneration)');
+    expect(trigger).toContain(
+      'this.runTournamentBreak(tm, maintenanceEndsAt, generation, breakGeneration)'
+    );
     expect(trigger).toContain('this.directAdmissionIsCurrent(generation)');
     expect(own).toContain('await this.waitForAllTablesParked([tm])');
     expect(schedule1).toContain('this.launchServerLifecycleJob(');

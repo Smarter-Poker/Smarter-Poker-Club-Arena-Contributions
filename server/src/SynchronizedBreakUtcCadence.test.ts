@@ -28,6 +28,7 @@ function scheduler(): BreakScheduler {
     running: true,
     triggerSynchronizedBreak: vi.fn().mockResolvedValue(undefined),
     launchServerLifecycleJob: vi.fn(),
+    maintenanceBreak: { msUntilNextLastHand: vi.fn(() => Number.POSITIVE_INFINITY) },
   }) as BreakScheduler;
 }
 
@@ -62,5 +63,32 @@ describe('Synchronized Break UTC Cadence', () => {
     expect(server.triggerSynchronizedBreak).toHaveBeenCalledOnce();
     expect(server.launchServerLifecycleJob).toHaveBeenCalledOnce();
     expect(timers.mock.calls[1][1]).toBe(58 * 60 * 1000);
+  });
+
+  it('in a cutover hour calls the last hand with the maintenance last hand, once', () => {
+    vi.stubEnv('TZ', 'UTC');
+    // 2026-12-06 12:55 Chicago: the 13:00 cutover announces its last hand at 12:58.
+    vi.setSystemTime(new Date('2026-12-06T18:55:00.000Z'));
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    const server = scheduler() as BreakScheduler & {
+      maintenanceBreak: { msUntilNextLastHand: ReturnType<typeof vi.fn> };
+      callSynchronizedBreak(label: string): void;
+    };
+    server.maintenanceBreak.msUntilNextLastHand.mockReturnValue(3 * 60_000);
+    server.callSynchronizedBreak('test');
+    expect(server.triggerSynchronizedBreak).not.toHaveBeenCalled();
+    expect(timers.mock.calls.map((call) => call[1])).toEqual([3 * 60_000]);
+    vi.advanceTimersByTime(3 * 60_000 - 1);
+    expect(server.triggerSynchronizedBreak).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(server.triggerSynchronizedBreak).toHaveBeenCalledOnce();
+    expect(server.launchServerLifecycleJob).toHaveBeenCalledOnce();
+  });
+
+  it('in an ordinary hour still calls the last hand at :55', () => {
+    vi.setSystemTime(new Date('2026-12-06T19:55:00.000Z'));
+    const server = scheduler() as BreakScheduler & { callSynchronizedBreak(label: string): void };
+    server.callSynchronizedBreak('test');
+    expect(server.triggerSynchronizedBreak).toHaveBeenCalledOnce();
   });
 });

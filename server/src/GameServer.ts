@@ -79,6 +79,7 @@ import {
   type EmptyPastStartEvent,
 } from './tournament/emptyPastStartEvent.js';
 import { throughCancellationLane } from './tournament/cancellationLane.js';
+import { synchronizedBreakCallAt } from './tournament/cutoverHourBreak.js';
 import { wakeCommitsASeat } from './tournament/committedSeatShow.js';
 import { projectTournamentAdmission } from './tournament/tournamentAdmission.js';
 import {
@@ -4374,6 +4375,8 @@ export class GameServer {
 
   // Synchronized break timer — last hand announced at :55, break runs 5 min after it lands
   private breakTimer: NodeJS.Timeout | null = null;
+  /** A cutover hour's last-hand call, deferred from :55 to the maintenance last hand. */
+  private cutoverHourBreakTimer: NodeJS.Timeout | null = null;
   /**
    * The maintenance break that hides the engine restart (Dan 2026-09-01).
    *
@@ -5797,6 +5800,10 @@ export class GameServer {
     if (this.breakTimer) {
       clearTimeout(this.breakTimer);
       this.breakTimer = null;
+    }
+    if (this.cutoverHourBreakTimer) {
+      clearTimeout(this.cutoverHourBreakTimer);
+      this.cutoverHourBreakTimer = null;
     }
     /**
      * Drop the maintenance break's TIMERS but deliberately NOT its row.
@@ -7805,13 +7812,46 @@ export class GameServer {
      */
     this.breakTimer = setTimeout(() => {
       if (!this.running) return;
-      this.launchServerLifecycleJob(
-        this.triggerSynchronizedBreak(),
-        'GameServer.synchronized_break_failed'
-      );
+      this.callSynchronizedBreak('GameServer.synchronized_break_failed');
       // Re-arm from the wall clock, never from this moment.
       this.scheduleSynchronizedBreaks();
     }, msUntilNextBreak);
+  }
+
+  /**
+   * ONE PAUSE IN A CUTOVER HOUR, NOT TWO (2026-12-06).
+   *
+   * In an hour whose scheduled maintenance break starts within one tournament
+   * break of :55 (the three-hourly cutover at 01, 04, 07, 10, 13, 16, 19 and
+   * 22 Chicago), the tournament's last hand is called WITH the maintenance
+   * last hand, so its break is the maintenance window. Calling it at :55 made
+   * the tournament break run :55 to :05 (tournamentBreakEndsAt ends it with
+   * the maintenance break): measured 2026-12-06, every MTT dealt its last hand
+   * by 12:58 Chicago and dealt again at 13:05:01, ten minutes of pause. Every
+   * other hour still calls it at :55. See tournament/cutoverHourBreak.ts.
+   */
+  private callSynchronizedBreak(errorLabel: string): void {
+    const now = Date.now();
+    const callAt = synchronizedBreakCallAt(
+      now,
+      this.maintenanceBreak.msUntilNextLastHand(),
+      GameServer.BREAK_DURATION_MS
+    );
+    if (callAt <= now) {
+      this.launchServerLifecycleJob(this.triggerSynchronizedBreak(), errorLabel);
+      return;
+    }
+    console.log(
+      `[GameServer] Cutover hour: tournament last hand called with the maintenance last hand at ${new Date(
+        callAt
+      ).toISOString()} - one pause, not two`
+    );
+    if (this.cutoverHourBreakTimer) clearTimeout(this.cutoverHourBreakTimer);
+    this.cutoverHourBreakTimer = setTimeout(() => {
+      this.cutoverHourBreakTimer = null;
+      if (!this.running) return;
+      this.launchServerLifecycleJob(this.triggerSynchronizedBreak(), errorLabel);
+    }, callAt - now);
   }
 
   /**
@@ -8417,10 +8457,7 @@ export class GameServer {
     console.log(
       `[GameServer] Started inside the :${GameServer.BREAK_START_MINUTE} break window - taking this hour's break now`
     );
-    this.launchServerLifecycleJob(
-      this.triggerSynchronizedBreak(),
-      'GameServer.synchronized_break_catch_up_failed'
-    );
+    this.callSynchronizedBreak('GameServer.synchronized_break_catch_up_failed');
   }
 
   /** Nothing starting from here on is in a break, and must not be held. */

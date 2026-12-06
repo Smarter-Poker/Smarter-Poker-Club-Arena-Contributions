@@ -65,6 +65,8 @@ function server(managers: ReturnType<typeof manager>[], maintenanceEndsAt = 0) {
     maintenanceBreak: {
       endsAt: vi.fn(() => maintenanceEndsAt),
       tournamentBreakEndsAt: vi.fn(() => maintenanceEndsAt),
+      // No maintenance last hand armed inside this break unless a case says so.
+      msUntilNextLastHand: vi.fn(() => Number.POSITIVE_INFINITY),
     },
     waitForAllTablesParked: vi.fn().mockResolvedValue(true),
     launchServerLifecycleJob: vi.fn(),
