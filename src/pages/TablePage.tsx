@@ -1184,6 +1184,7 @@ import {
   getGameVariantLabel,
   heroCardsCollideWithBoard,
   heroHoleCardsAreForThisHand,
+  boardCanJudgeHolding,
 } from '../lib/tableCardDisplay';
 import {
   heroCardHoldAllowed,
@@ -14251,6 +14252,10 @@ function LiveTablePage({
           tableId,
           rowHandNumber: typeof row.hand_number === 'number' ? row.hand_number : undefined,
           currentHandNumber: heroHandRef.current,
+          /* The board below is read from committed table state, which can
+             still be the previous hand's while HAND_STARTED has already moved
+             heroHandRef on (2026-12-06, boardCanJudgeHolding). */
+          boardHandNumber: boardNow.handNumber ?? 0,
           cards: Array.isArray(probeCards)
             ? (probeCards as Array<{ rank?: unknown; suit?: unknown }>)
             : null,
@@ -14648,6 +14653,13 @@ function LiveTablePage({
           }
           if (!Array.isArray(probe)) return false;
           const board = tableStateRef.current;
+          /* A row for a hand newer than the board on screen cannot be
+             disproved by it: that board is the previous hand's, waiting for
+             the commit that empties it (2026-12-06, boardCanJudgeHolding). */
+          if (
+            !boardCanJudgeHolding((data as { hand_number?: unknown }).hand_number, board.handNumber)
+          )
+            return false;
           return heroCardsCollideWithBoard(
             probe as Array<{ rank?: unknown; suit?: unknown }>,
             board.communityCards,
@@ -14938,6 +14950,9 @@ function LiveTablePage({
       return;
     }
     if (
+      /* The same rule the doors use: a holding stamped for a hand newer than
+         the board's is not judged by it (2026-12-06, boardCanJudgeHolding). */
+      !boardCanJudgeHolding(heroCardsHandRef.current, tableState.handNumber ?? 0) ||
       !heroCardsCollideWithBoard(
         cards,
         tableState.communityCards,

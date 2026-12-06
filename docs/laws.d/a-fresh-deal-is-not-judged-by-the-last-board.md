@@ -1,0 +1,3 @@
+# tests/a-fresh-deal-is-not-judged-by-the-last-board.law.test.ts
+
+2026-12-06, Coachtim68's satellite table: the hero's new hole cards were refused as "colliding with the board" because the board on screen was still the previous hand's (HAND_STARTED moves the live-hand ref before React commits the emptied board), and the recovery poll refused them again for the same reason, leaving the hero cardless during their decision. The law pins that every door (realtime push, recovery poll) and the post-commit net judge a holding only by a board from the same hand or an unknown one, never by an older hand's board, while a real same-hand collision is still refused.

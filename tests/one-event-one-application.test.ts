@@ -213,7 +213,12 @@ describe('a frame is read against the state that belongs to it', () => {
 
   it('a fresh holding is not refused for colliding with the PREVIOUS hand board', () => {
     const src = strip(read('src/lib/tableCardDisplay.ts'));
-    expect(src).toMatch(/const boardIsOlder = rowHand > 0 && liveHand > 0 && rowHand > liveHand;/);
+    // 2026-12-06: widened, not replaced. The 2026-09-09 arm (row newer than the
+    // live hand) stays; a board whose own hand is older than the row is the
+    // same case seen from the other clock (a-fresh-deal-is-not-judged-by-the-last-board).
+    expect(src).toMatch(
+      /const boardIsOlder =\s*\(rowHand > 0 && liveHand > 0 && rowHand > liveHand\) \|\|\s*!boardCanJudgeHolding\(rowHand, boardHandNumber\);/
+    );
     expect(src).toMatch(/if \(!boardIsOlder && heroCardsCollideWithBoard\(/);
   });
 

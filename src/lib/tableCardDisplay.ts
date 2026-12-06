@@ -315,6 +315,22 @@ export function heroCardsCollideWithBoard(
    The board check is last because it is the only one that can be true of a
    row that is otherwise perfectly legitimate - and when it is true, something
    upstream is already wrong and the strongest available evidence wins. */
+/**
+ * MAY THIS BOARD JUDGE THIS HOLDING? (2026-12-06)
+ *
+ * A board can only disprove a holding dealt from the same deck, which means
+ * the same hand. When both hands are known and the holding's is NEWER, the
+ * board on screen is the previous hand's, still on the felt because the
+ * snapshot that empties it has not been committed yet, and it cannot say
+ * anything about cards dealt after it was finished. Unknown (0) on either side
+ * keeps the board as evidence: physical proof is still the best there is.
+ */
+export function boardCanJudgeHolding(holdingHand: unknown, boardHand: unknown): boolean {
+  const holding = typeof holdingHand === 'number' && Number.isFinite(holdingHand) ? holdingHand : 0;
+  const board = typeof boardHand === 'number' && Number.isFinite(boardHand) ? boardHand : 0;
+  return !(holding > 0 && board > 0 && holding > board);
+}
+
 export type HeroCardRejection = 'wrong-table' | 'no-cards' | 'stale-hand' | 'collides-with-board';
 
 export type HeroCardVerdict = { ok: true } | { ok: false; reason: HeroCardRejection };
@@ -330,12 +346,18 @@ export function heroHoleCardsAreForThisHand(args: {
   rowHandNumber?: unknown;
   /** The hand the client believes is live; 0 or undefined means "not known yet". */
   currentHandNumber?: unknown;
+  /**
+   * The hand the supplied `boards` belong to (the table state they were read
+   * from); 0 or undefined means "not known". See `boardCanJudgeHolding`.
+   */
+  boardHandNumber?: unknown;
   cards: ReadonlyArray<{ rank?: unknown; suit?: unknown } | null | undefined> | null | undefined;
   boards: ReadonlyArray<
     ReadonlyArray<{ rank?: unknown; suit?: unknown } | null | undefined> | null | undefined
   >;
 }): HeroCardVerdict {
-  const { rowTableId, tableId, rowHandNumber, currentHandNumber, cards, boards } = args;
+  const { rowTableId, tableId, rowHandNumber, currentHandNumber, boardHandNumber, cards, boards } =
+    args;
 
   /* Identity. The realtime channel is filtered server-side by table_id, so
      this can only fire if that filter is ever lost - a shared channel key, a
@@ -381,7 +403,18 @@ export function heroHoleCardsAreForThisHand(args: {
      sent round the recovery poll. A hand that has not been dealt yet cannot
      collide with a board that is already finished; the hand check above
      already fails open on exactly this comparison, so the two now agree. */
-  const boardIsOlder = rowHand > 0 && liveHand > 0 && rowHand > liveHand;
+  /* AND UNLESS THE BOARD ITSELF SAYS IT IS OLDER (2026-12-06). The check
+     above compares the row with `liveHand`, but `liveHand` is a ref that
+     HAND_STARTED advances at once, while the board is read from table state
+     that only catches up when React commits the new hand. In that gap the row
+     and liveHand agree (rowHand == liveHand) and the board is still the
+     previous hand's, so a fresh deal sharing one card with it was refused:
+     14 refusals across 5 players in the 7 days to 2026-12-06, every one with
+     rowHand equal to liveHand, and on a lagging phone the hero sat with no
+     cards through their own decision. The board's own hand number settles it. */
+  const boardIsOlder =
+    (rowHand > 0 && liveHand > 0 && rowHand > liveHand) ||
+    !boardCanJudgeHolding(rowHand, boardHandNumber);
   if (!boardIsOlder && heroCardsCollideWithBoard(cards, ...boards)) {
     return { ok: false, reason: 'collides-with-board' };
   }
