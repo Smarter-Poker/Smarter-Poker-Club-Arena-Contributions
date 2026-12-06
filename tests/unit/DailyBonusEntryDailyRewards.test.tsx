@@ -79,6 +79,21 @@ describe('DailyBonusEntry - Daily Rewards v2', () => {
     });
   };
 
+  it('leaves an unclaimed member reward for the Bonuses page across entry and remount', async () => {
+    mocks.rpc.mockResolvedValue(pilot({ canShow: true }));
+    const first = render(<DailyBonusEntry />);
+    await flush();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    first.unmount();
+
+    render(<DailyBonusEntry />);
+    await flush();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(mocks.rpc.mock.calls).toEqual([['u1', 'arena']]);
+    expect(wasSeenToday('u1', '2026-09-08')).toBe(false);
+    expect(mocks.getStatus).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['claimed', { claimed: true }],
     ['shown elsewhere', { shownToday: true }],

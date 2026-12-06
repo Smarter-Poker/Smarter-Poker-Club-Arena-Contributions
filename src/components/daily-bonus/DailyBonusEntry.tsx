@@ -1,5 +1,6 @@
 /**
- * DailyBonusEntry - opens the Daily Club Arena Bonus sheet on entry.
+ * DailyBonusEntry - opens the legacy Daily Club Arena Bonus sheet on entry.
+ * Members on the new reward program open their rewards from /bonuses.
  *
  * "Given to all players for entering the Club Arena every single day" (Dan,
  * 2026-09-07). Mounted by the two hosts a signed-in player can land on, the
@@ -45,8 +46,7 @@ import { usePromptTurn } from '../../lib/promptLane';
 import { dailyBonusService } from '../../services/DailyBonusService';
 import { reportDailyBonusStatusError } from '../../services/dailyBonusStatusError';
 import DailyBonusSheet from './DailyBonusSheet';
-import RewardGateway from '../member-rewards/RewardGateway';
-import { rewardsRpc, type Pilot } from '../member-rewards/memberRewards';
+import { rewardsRpc } from '../member-rewards/memberRewards';
 import {
   MAX_RETRIES,
   MAX_TIMER_MS,
@@ -70,7 +70,6 @@ export default function DailyBonusEntry({ suspended = false }: { suspended?: boo
   const { user } = useAuthUser();
   const location = useLocation();
   const [open, setOpen] = useState(false);
-  const [pilot, setPilot] = useState<{ member: string; state: Pilot } | null>(null);
   const [today, setToday] = useState<string | null>(null);
   const asked = useRef<Asked | null>(null);
   const active = useRef(false);
@@ -140,10 +139,10 @@ export default function DailyBonusEntry({ suspended = false }: { suspended?: boo
         // legacy branch below does; otherwise later failures inherit spent
         // retries and give up early.
         retries.current = 0;
-        if (program.eligible && (program.claimed || program.shownToday)) {
-          // Today is already spent for this account. Remember it locally so a
-          // remount (shell <-> hub home) on the same Chicago day asks nothing.
-          markSeenToday(userId, program.date);
+        if (program.eligible) {
+          // Both entry hosts stay quiet. Only remember a reward as seen if
+          // the server already recorded it as shown or claimed.
+          if (program.claimed || program.shownToday) markSeenToday(userId, program.date);
           markQuiet(userId, program.resetAt);
         }
         const expires = Date.parse(program.resetAt);
@@ -155,22 +154,6 @@ export default function DailyBonusEntry({ suspended = false }: { suspended?: boo
             Math.min(MAX_TIMER_MS, Math.max(1000, expires - Date.now() + 1000))
           );
         }
-        if (!program.eligible || program.claimed || program.shownToday) return;
-        const shown = await rewardsRpc(userId, 'arena', 'shown', { p_day: program.date });
-        if (
-          shown.program !== 'daily_v1' ||
-          !shown.canShow ||
-          !active.current ||
-          pending.current !== request ||
-          userRef.current !== userId ||
-          suspendedRef.current ||
-          isQuietPath(pathRef.current)
-        )
-          return;
-        setPilot({ member: userId, state: shown });
-        setToday(shown.date);
-        markSeenToday(userId, shown.date);
-        setOpen(true);
         return;
       }
       const status = await dailyBonusService.getStatus();
@@ -230,7 +213,6 @@ export default function DailyBonusEntry({ suspended = false }: { suspended?: boo
     clearTimers();
     setOpen(false);
     setToday(null);
-    setPilot(null);
     return () => {
       active.current = false;
       pending.current = null;
@@ -270,13 +252,6 @@ export default function DailyBonusEntry({ suspended = false }: { suspended?: boo
   }, [open, pathname]);
 
   if (!open || !userId || !turn.onScreen) return null;
-
-  if (pilot && pilot.member === userId)
-    return (
-      <RewardGateway lane="arena" initial={pilot.state} onClose={() => setOpen(false)}>
-        {null}
-      </RewardGateway>
-    );
 
   return (
     <DailyBonusSheet
