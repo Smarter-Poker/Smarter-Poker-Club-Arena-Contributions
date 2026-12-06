@@ -39,7 +39,11 @@ try {
  await first.query(fixture);
  const issuer=process.argv[2] ? await readFile(process.argv[2],'utf8') : await slurp('./fixtures/member-daily-rewards/issuers.sql');
  await first.query(issuer);
- await first.query(await slurp('../../supabase/migrations/20261205234210_member_daily_rewards_share_one_journal.sql'));
+ const migration=await slurp('../../supabase/migrations/20261205234210_member_daily_rewards_share_one_journal.sql');
+ await first.query(migration);
+ const liveProofs=[...migration.matchAll(/^-- @live-proof: (.+)$/gm)].map(match=>match[1]);
+ assert.equal(liveProofs.length,3);
+ for (const expression of liveProofs) assert.equal((await one('SELECT ('+expression+') AS passed')).passed,true);
  const day=(await one("SELECT ((now() AT TIME ZONE 'America/Chicago')::date)::text AS d")).d;
  assert.equal((await rpc(first,'hub')).program,'legacy');
  await first.query('INSERT INTO profiles(id,diamond_multiplier,is_vip,vip_tier) VALUES($1,3,true,\'lifetime\'),($2,1,false,NULL)',[id,other]);

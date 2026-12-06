@@ -1,3 +1,7 @@
+BEGIN;
+-- @live-proof: to_regprocedure('public.sp_daily_rewards_v1(text,text,date,text,integer,text)') IS NOT NULL AND to_regprocedure('public.sp_daily_public_profile_cosmetics_v1(uuid)') IS NOT NULL
+-- @live-proof: (SELECT count(*) = 28 FROM smarter_private.daily_v1_schedule) AND (SELECT count(*) = 1 FROM smarter_private.daily_v1_rollout)
+-- @live-proof: has_function_privilege('authenticated','public.sp_daily_rewards_v1(text,text,date,text,integer,text)','EXECUTE') AND NOT has_function_privilege('anon','public.sp_daily_rewards_v1(text,text,date,text,integer,text)','EXECUTE') AND NOT has_table_privilege('authenticated','smarter_private.daily_v1_days','SELECT')
 -- Three Member Journeys, One Chicago-Date Journal. Both Clients Ship Before The Coordinated Cutover.
 -- The Shared Private Schema Already Exists. Only This Program's Objects Receive Grants Or Revocations.
 CREATE TABLE smarter_private.daily_v1_rollout (
@@ -763,3 +767,5 @@ BEGIN
 EXCEPTION WHEN raise_exception THEN
   IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
 END $probe$;
+
+COMMIT;
