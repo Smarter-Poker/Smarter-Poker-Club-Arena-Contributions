@@ -2392,6 +2392,28 @@ describe('management claims from the selected member wallet', () => {
     return screen.findByRole('dialog', { name: 'Claim Back', exact: true });
   }
 
+  it('opens restricted grant recovery for the selected Trade member and exact source', async () => {
+    state.roster = [{ ...player(0, 1.13), role: 'agent' }];
+    const original = vi.mocked(supabase.rpc).getMockImplementation()!;
+    vi.mocked(supabase.rpc).mockImplementation((name: string, args?: unknown) =>
+      name === 'fn_owner_promo_principal_options'
+        ? (Promise.resolve({ data: [], error: null }) as never)
+        : original(name, args)
+    );
+    const dialog = await openClaim();
+    const select = within(dialog).getByRole('combobox', { name: 'Claim From' });
+    fireEvent.change(select, { target: { value: 'agent_wallet' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Return Restricted Promo' }));
+    await within(dialog).findByText('No Returnable Promo Grants In This Wallet.');
+    expect(supabase.rpc).toHaveBeenCalledWith('fn_owner_promo_principal_options', {
+      p_club_id: CLUB_A,
+      p_member_id: state.roster[0].user_id,
+      p_wallet: 'agent_wallet',
+      p_union_id: null,
+    });
+    fireEvent.change(select, { target: { value: 'member_promo_wallet' } });
+    expect(within(dialog).queryByRole('button', { name: 'Return Restricted Promo' })).toBeNull();
+  });
   it.each([
     ['player_wallet', 'Player Wallet', '1.13'],
     ['agent_wallet', 'Agent Wallet', '340.00'],
