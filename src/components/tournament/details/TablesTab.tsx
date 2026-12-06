@@ -68,6 +68,7 @@ import {
   type TournamentTabProps,
 } from './types';
 import { isBaggedStatus } from '../../../utils/multiDaySchedule';
+import { titleCase } from '../../../utils/titleCase';
 import {
   tournamentClosingStatus,
   tournamentStartsWhenFull,
@@ -124,7 +125,10 @@ function statusLabel(table: TournamentTable): StatusLabel {
   if (isFinalTable(table)) return { text: 'Final Table', tone: ' tl-badge--action' };
   if (status === 'running') return { text: 'Running', tone: ' tl-badge--good' };
   if (status === 'waiting') return { text: 'Waiting', tone: '' };
-  return { text: table.status ? table.status.replace(/_/g, ' ') : 'Unknown', tone: '' };
+  return {
+    text: table.status ? titleCase(table.status.replace(/_/g, ' ')) : 'Unknown',
+    tone: '',
+  };
 }
 
 /** Names shown in full before the line folds the rest into "+N More". */

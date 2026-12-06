@@ -478,11 +478,14 @@ export default function DepositWithdrawModal({
 
   if (!isOpen) return null;
 
+  const directChannelClosed = !FUNDING_ENDPOINT;
+
   /* THE FOOT PAINTS BOTH PLATES, so a step with one action uses the flat cap
      and prints that action as a lit word on the glass instead. The success
-     step has exactly one: Done. */
-  const plates =
-    step === 'amount'
+     step (and the honest closed-channel agent notice) has one: Close / Done. */
+  const plates = directChannelClosed
+    ? undefined
+    : step === 'amount'
       ? {
           secondary: {
             label: 'Close',
@@ -538,12 +541,20 @@ export default function DepositWithdrawModal({
           eyebrow={mode === 'deposit' ? 'Chips In' : 'Chips Out'}
           title={mode === 'deposit' ? 'Add Chips' : 'Cash Out Chips'}
           titleId="deposit-withdraw-modal-title"
-          pill={step === 'success' ? 'Sent' : step === 'confirm' ? 'Check It' : 'Agent'}
-          pillInk={step === 'success' ? 'green' : 'blue'}
-          foot={step === 'success' ? 'foot' : 'plates'}
-          plates={step === 'success' ? undefined : plates}
+          pill={
+            directChannelClosed
+              ? 'Agent'
+              : step === 'success'
+                ? 'Sent'
+                : step === 'confirm'
+                  ? 'Check It'
+                  : 'Agent'
+          }
+          pillInk={!directChannelClosed && step === 'success' ? 'green' : 'blue'}
+          foot={directChannelClosed || step === 'success' ? 'foot' : 'plates'}
+          plates={directChannelClosed || step === 'success' ? undefined : plates}
         >
-          <StepProgress current={step} />
+          {!directChannelClosed && <StepProgress current={step} />}
 
           <div className={styles.row}>
             <span className="sc-label sc-ink--blue">Current Balance</span>
@@ -552,221 +563,241 @@ export default function DepositWithdrawModal({
             </strong>
           </div>
 
-          {error && (
-            <p role="alert" className={`sc-copy sc-copy--center sc-ink--red ${styles.error}`}>
-              {error}
-            </p>
-          )}
+          {directChannelClosed ? (
+            <>
+              <div className={styles.block}>
+                <span className="sc-label sc-ink--blue">How Chips Move</span>
+                <p className="sc-copy">
+                  {mode === 'deposit'
+                    ? 'Deposits Are Not Open On This Channel Yet. Ask Your Agent To Send You Chips, Or Open A Club Cashier To Request Chips In That Club.'
+                    : 'Withdrawals Are Not Open On This Channel Yet. Ask Your Agent To Cash You Out, Or Open A Club Cashier To Request A Cash Out In That Club.'}
+                </p>
+              </div>
+              <button type="button" className={styles.doneBtn} onClick={handleClose}>
+                Done
+              </button>
+            </>
+          ) : (
+            <>
+              {error && (
+                <p role="alert" className={`sc-copy sc-copy--center sc-ink--red ${styles.error}`}>
+                  {error}
+                </p>
+              )}
 
-          {/* The four-card method grid stood here. One card is not a choice, so
+              {/* The four-card method grid stood here. One card is not a choice, so
               the sheet now opens on the amount and states the path instead of
               asking for it. */}
 
-          {/* Step 1: Enter Amount */}
-          {step === 'amount' && currentMethod && (
-            <>
-              <div className={styles.row}>
-                <span className="sc-label sc-ink--blue">Through</span>
-                <span className={`${styles.meta} sc-ink--silver`}>
-                  {currentMethod.label} {currentMethod.processingTime}
-                </span>
-              </div>
+              {/* Step 1: Enter Amount */}
+              {step === 'amount' && currentMethod && (
+                <>
+                  <div className={styles.row}>
+                    <span className="sc-label sc-ink--blue">Through</span>
+                    <span className={`${styles.meta} sc-ink--silver`}>
+                      {currentMethod.label} {currentMethod.processingTime}
+                    </span>
+                  </div>
 
-              <input
-                className={styles.amountInput}
-                type="number"
-                placeholder="0.00"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                aria-label={mode === 'deposit' ? 'Chips To Add' : 'Chips To Cash Out'}
-                autoFocus
-              />
+                  <input
+                    className={styles.amountInput}
+                    type="number"
+                    placeholder="0.00"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    aria-label={mode === 'deposit' ? 'Chips To Add' : 'Chips To Cash Out'}
+                    autoFocus
+                  />
 
-              {/* Lit numerals on the glass under an engraved rule, not six
+                  {/* Lit numerals on the glass under an engraved rule, not six
                   drawn pills. The 500 no longer wears a green BEST tag: it was
                   a sticker on a number Club Arena has no stake in. */}
-              <div className={styles.quickAmounts} role="group" aria-label="Quick Amounts">
-                {quickAmounts.map((qa) => (
-                  <button
-                    key={qa}
-                    type="button"
-                    onClick={() => setAmount(qa.toString())}
-                    className={`${styles.quick} ${
-                      numericAmount === qa ? 'sc-ink--white' : 'sc-ink--blue'
-                    }`}
-                    aria-pressed={numericAmount === qa}
-                  >
-                    {qa.toLocaleString()}
-                  </button>
-                ))}
-              </div>
+                  <div className={styles.quickAmounts} role="group" aria-label="Quick Amounts">
+                    {quickAmounts.map((qa) => (
+                      <button
+                        key={qa}
+                        type="button"
+                        onClick={() => setAmount(qa.toString())}
+                        className={`${styles.quick} ${
+                          numericAmount === qa ? 'sc-ink--white' : 'sc-ink--blue'
+                        }`}
+                        aria-pressed={numericAmount === qa}
+                      >
+                        {qa.toLocaleString()}
+                      </button>
+                    ))}
+                  </div>
 
-              {/* A WITHDRAWAL'S REAL CEILING IS THE BALANCE.
+                  {/* A WITHDRAWAL'S REAL CEILING IS THE BALANCE.
                   This showed the METHOD's limit for both directions, so a player
                   with 300 chips reading "Max: 100,000" typed 5,000, pressed
                   Continue, and only then learned they had 300 - the balance check
                   is in handleAmountSubmit, one screen later. Stating the binding
                   limit is not a new rule, it is the rule that was already being
                   enforced, moved to where it can be read before it bites. */}
-              <div className={styles.row}>
-                <span className="sc-label sc-ink--blue">Min</span>
-                <span className={`${styles.meta} sc-ink--silver`}>
-                  {currentMethod.minAmount.toLocaleString()}
-                </span>
-              </div>
-              <div className={styles.row}>
-                <span className="sc-label sc-ink--blue">Max</span>
-                <span className={`${styles.meta} sc-ink--silver`}>
-                  {(mode === 'withdraw'
-                    ? Math.min(currentMethod.maxAmount, Math.max(0, currentBalance))
-                    : currentMethod.maxAmount
-                  ).toLocaleString()}
-                </span>
-              </div>
+                  <div className={styles.row}>
+                    <span className="sc-label sc-ink--blue">Min</span>
+                    <span className={`${styles.meta} sc-ink--silver`}>
+                      {currentMethod.minAmount.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className={styles.row}>
+                    <span className="sc-label sc-ink--blue">Max</span>
+                    <span className={`${styles.meta} sc-ink--silver`}>
+                      {(mode === 'withdraw'
+                        ? Math.min(currentMethod.maxAmount, Math.max(0, currentBalance))
+                        : currentMethod.maxAmount
+                      ).toLocaleString()}
+                    </span>
+                  </div>
 
-              {/* A five-branch ternary picked a label per rail here - Wallet
+                  {/* A five-branch ternary picked a label per rail here - Wallet
                   Address, Venmo Username, Email/Phone, Cash App Tag, Agent ID.
                   Four of those destinations no longer exist. */}
-              {mode === 'withdraw' && (
-                <div className={styles.field}>
-                  <label className="sc-label sc-ink--blue" htmlFor="deposit-withdraw-agent">
-                    Agent ID (Optional)
-                  </label>
-                  <input
-                    id="deposit-withdraw-agent"
-                    className={styles.textInput}
-                    type="text"
-                    placeholder="Which Agent Is Cashing You Out?"
-                    value={withdrawAddress}
-                    onChange={(e) => setWithdrawAddress(e.target.value)}
-                  />
-                </div>
-              )}
-            </>
-          )}
-
-          {/* Step 2: Confirm */}
-          {step === 'confirm' && currentMethod && (
-            <>
-              <div className={styles.row}>
-                <span className="sc-label sc-ink--blue">Amount</span>
-                <strong className={`${styles.value} sc-ink--silver`}>
-                  {numericAmount.toLocaleString()}
-                </strong>
-              </div>
-              {feeAmount > 0 && (
-                <div className={styles.row}>
-                  <span className="sc-label sc-ink--blue">Fee ({currentMethod.fee}%)</span>
-                  <strong className={`${styles.value} sc-ink--red`}>
-                    -
-                    {feeAmount.toLocaleString(undefined, {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}
-                  </strong>
-                </div>
-              )}
-              <div className={styles.row}>
-                {/* "You Pay" named a payment Club Arena never takes. What this
-                    row totals is chips moving between two member accounts. */}
-                <span className="sc-label sc-ink--blue">
-                  {mode === 'deposit' ? 'Chips Requested' : 'Chips Released'}
-                </span>
-                <strong className={`${styles.total} sc-ink--white`}>
-                  {mode === 'deposit'
-                    ? numericAmount.toLocaleString()
-                    : (Math.round((numericAmount - feeAmount) * 100) / 100).toLocaleString(
-                        undefined,
-                        { minimumFractionDigits: 2, maximumFractionDigits: 2 }
-                      )}
-                </strong>
-              </div>
-              <div className={styles.row}>
-                <span className="sc-label sc-ink--blue">Through</span>
-                <span className={`${styles.meta} sc-ink--silver`}>
-                  {currentMethod.label} {currentMethod.processingTime}
-                </span>
-              </div>
-
-              {/* The old three-step list read "Send 500 To Transfer Through Your
-                  Agent", then "Include Your Reference ID In The Memo" - a bank
-                  memo line, for a transfer Club Arena is not a party to. It was
-                  written for the four rails and made no sense once they were the
-                  agent. What is true of the agent path is stated instead. */}
-              {mode === 'deposit' && (
-                <div className={styles.block}>
-                  <span className="sc-label sc-ink--blue">How This Works</span>
-                  <ol className={styles.steplist}>
-                    <li className="sc-copy">
-                      Your Agent Sends You {numericAmount.toLocaleString()} Chips From Their Own
-                      Balance
-                    </li>
-                    <li className="sc-copy">
-                      The Chips Appear In Your Wallet As Soon As They Send Them
-                    </li>
-                    <li className="sc-copy">
-                      Anything You Arrange With Your Agent Is Between The Two Of You. Club Arena Is
-                      Not A Party To It And Takes No Payment
-                    </li>
-                  </ol>
-                </div>
+                  {mode === 'withdraw' && (
+                    <div className={styles.field}>
+                      <label className="sc-label sc-ink--blue" htmlFor="deposit-withdraw-agent">
+                        Agent ID (Optional)
+                      </label>
+                      <input
+                        id="deposit-withdraw-agent"
+                        className={styles.textInput}
+                        type="text"
+                        placeholder="Which Agent Is Cashing You Out?"
+                        value={withdrawAddress}
+                        onChange={(e) => setWithdrawAddress(e.target.value)}
+                      />
+                    </div>
+                  )}
+                </>
               )}
 
-              {/* Say it BEFORE the button, not after the click. Leading someone
-                  through three steps of a money flow and only then telling them
-                  the channel does not exist is the same discourtesy as the old
-                  generic "Please try again" - it just costs them more time
-                  first. */}
-              {!FUNDING_ENDPOINT && (
-                <p className={`sc-copy sc-copy--center sc-ink--red ${styles.error}`}>
-                  {mode === 'deposit'
-                    ? 'Deposits Are Not Open On This Channel Yet. Ask Your Agent To Send You Chips'
-                    : 'Withdrawals Are Not Open On This Channel Yet. Ask Your Agent To Cash You Out'}
-                </p>
-              )}
-            </>
-          )}
-
-          {/* Step 3: Success */}
-          {step === 'success' && (
-            <>
-              <p className={`sc-copy sc-copy--center sc-ink--green ${styles.headline}`}>
-                {mode === 'deposit' ? 'Deposit Initiated!' : 'Withdrawal Submitted!'}
-              </p>
-
-              {mode === 'deposit' && (
+              {/* Step 2: Confirm */}
+              {step === 'confirm' && currentMethod && (
                 <>
                   <div className={styles.row}>
-                    <span className="sc-label sc-ink--blue">Send Exactly</span>
+                    <span className="sc-label sc-ink--blue">Amount</span>
                     <strong className={`${styles.value} sc-ink--silver`}>
                       {numericAmount.toLocaleString()}
                     </strong>
                   </div>
+                  {feeAmount > 0 && (
+                    <div className={styles.row}>
+                      <span className="sc-label sc-ink--blue">Fee ({currentMethod.fee}%)</span>
+                      <strong className={`${styles.value} sc-ink--red`}>
+                        -
+                        {feeAmount.toLocaleString(undefined, {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </strong>
+                    </div>
+                  )}
                   <div className={styles.row}>
-                    <span className="sc-label sc-ink--blue">To</span>
-                    <span className={`${styles.meta} sc-ink--silver`}>
-                      {currentMethod?.description}
+                    {/* "You Pay" named a payment Club Arena never takes. What this
+                    row totals is chips moving between two member accounts. */}
+                    <span className="sc-label sc-ink--blue">
+                      {mode === 'deposit' ? 'Chips Requested' : 'Chips Released'}
                     </span>
-                  </div>
-                  <div className={styles.row}>
-                    <span className="sc-label sc-ink--blue">Reference ID</span>
-                    <strong className={`${styles.value} sc-ink--gold`}>
-                      {referenceId?.slice(0, 8).toUpperCase()}
+                    <strong className={`${styles.total} sc-ink--white`}>
+                      {mode === 'deposit'
+                        ? numericAmount.toLocaleString()
+                        : (Math.round((numericAmount - feeAmount) * 100) / 100).toLocaleString(
+                            undefined,
+                            { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                          )}
                     </strong>
                   </div>
-                  <p className="sc-copy sc-copy--center">Include This ID In Your Payment Memo</p>
+                  <div className={styles.row}>
+                    <span className="sc-label sc-ink--blue">Through</span>
+                    <span className={`${styles.meta} sc-ink--silver`}>
+                      {currentMethod.label} {currentMethod.processingTime}
+                    </span>
+                  </div>
+
+                  {/* The old three-step list read "Send 500 To Transfer Through Your
+                  Agent", then "Include Your Reference ID In The Memo" - a bank
+                  memo line, for a transfer Club Arena is not a party to. It was
+                  written for the four rails and made no sense once they were the
+                  agent. What is true of the agent path is stated instead. */}
+                  {mode === 'deposit' && (
+                    <div className={styles.block}>
+                      <span className="sc-label sc-ink--blue">How This Works</span>
+                      <ol className={styles.steplist}>
+                        <li className="sc-copy">
+                          Your Agent Sends You {numericAmount.toLocaleString()} Chips From Their Own
+                          Balance
+                        </li>
+                        <li className="sc-copy">
+                          The Chips Appear In Your Wallet As Soon As They Send Them
+                        </li>
+                        <li className="sc-copy">
+                          Anything You Arrange With Your Agent Is Between The Two Of You. Club Arena
+                          Is Not A Party To It And Takes No Payment
+                        </li>
+                      </ol>
+                    </div>
+                  )}
+
+                  {/* Say it BEFORE the button, not after the click. Leading someone
+                  through three steps of a money flow and only then telling them
+                  the channel does not exist is the same discourtesy as the old
+                  generic "Please try again" - it just costs them more time
+                  first. */}
+                  {!FUNDING_ENDPOINT && (
+                    <p className={`sc-copy sc-copy--center sc-ink--red ${styles.error}`}>
+                      {mode === 'deposit'
+                        ? 'Deposits Are Not Open On This Channel Yet. Ask Your Agent To Send You Chips'
+                        : 'Withdrawals Are Not Open On This Channel Yet. Ask Your Agent To Cash You Out'}
+                    </p>
+                  )}
                 </>
               )}
 
-              {mode === 'withdraw' && (
-                <p className="sc-copy sc-copy--center">
-                  Your Withdrawal Is Being Processed. You'll Receive Confirmation Soon.
-                </p>
-              )}
+              {/* Step 3: Success */}
+              {step === 'success' && (
+                <>
+                  <p className={`sc-copy sc-copy--center sc-ink--green ${styles.headline}`}>
+                    {mode === 'deposit' ? 'Deposit Initiated!' : 'Withdrawal Submitted!'}
+                  </p>
 
-              <button type="button" className={styles.doneBtn} onClick={handleClose}>
-                Done
-              </button>
+                  {mode === 'deposit' && (
+                    <>
+                      <div className={styles.row}>
+                        <span className="sc-label sc-ink--blue">Send Exactly</span>
+                        <strong className={`${styles.value} sc-ink--silver`}>
+                          {numericAmount.toLocaleString()}
+                        </strong>
+                      </div>
+                      <div className={styles.row}>
+                        <span className="sc-label sc-ink--blue">To</span>
+                        <span className={`${styles.meta} sc-ink--silver`}>
+                          {currentMethod?.description}
+                        </span>
+                      </div>
+                      <div className={styles.row}>
+                        <span className="sc-label sc-ink--blue">Reference ID</span>
+                        <strong className={`${styles.value} sc-ink--gold`}>
+                          {referenceId?.slice(0, 8).toUpperCase()}
+                        </strong>
+                      </div>
+                      <p className="sc-copy sc-copy--center">
+                        Include This ID In Your Payment Memo
+                      </p>
+                    </>
+                  )}
+
+                  {mode === 'withdraw' && (
+                    <p className="sc-copy sc-copy--center">
+                      Your Withdrawal Is Being Processed. You'll Receive Confirmation Soon.
+                    </p>
+                  )}
+
+                  <button type="button" className={styles.doneBtn} onClick={handleClose}>
+                    Done
+                  </button>
+                </>
+              )}
             </>
           )}
         </SpadeConsole>

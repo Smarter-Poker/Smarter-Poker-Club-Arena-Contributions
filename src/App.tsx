@@ -487,6 +487,11 @@ function FullApp() {
     ask();
     const { data } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_IN') ask();
+      else if (event === 'SIGNED_OUT') {
+        void import('./lib/signupBonusAsk')
+          .then((m) => m.resetSignupBonusAskOnSignOut())
+          .catch(() => undefined);
+      }
     });
     return () => data.subscription.unsubscribe();
   }, []);

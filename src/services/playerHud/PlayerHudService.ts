@@ -148,6 +148,10 @@ export function playerHudIsBackedOff(tableId: string, now: number = Date.now()):
   return now < (backOff.get(tableId)?.until ?? 0);
 }
 
+export function clearPlayerHudBackoff(tableId: string | null | undefined): void {
+  if (tableId) backOff.delete(tableId);
+}
+
 function noteTableAnswer(tableId: string, found: boolean, now: number): void {
   if (found) {
     backOff.delete(tableId);
@@ -331,6 +335,10 @@ export function subscribePlayerHudTable(
   entry.listeners.add(listener);
   return () => {
     entry.listeners.delete(listener);
+    if (entry.listeners.size === 0 && entry.trailing !== null) {
+      clearTimeout(entry.trailing);
+      entry.trailing = null;
+    }
   };
 }
 
@@ -366,6 +374,7 @@ export function requestPlayerHudTable(viewerId: string | null, tableId: string |
   if (entry.state.status === 'idle') publish(entry, { status: 'loading', packet: null });
   // The plate choice needs the table's game, which the first packet names; until then, the default.
   const known = entry.state.packet;
+  const wasFirstPacket = known === null;
   const group = known ? playerHudPlateGroup(known.format) : null;
   const plate = known ? playerHudPlatePayload(known.family, known.format) : undefined;
   void fetchPlayerHudTable(tableId, storeDeps, {
@@ -382,6 +391,12 @@ export function requestPlayerHudTable(viewerId: string | null, tableId: string |
         if (cached.startsWith(`${key}:`)) players.delete(cached);
       }
       publish(entry, { status: 'ok', packet: result.packet });
+      if (
+        wasFirstPacket &&
+        (playerHudPlatePayload(result.packet.family, result.packet.format)?.length ?? 0) > 0
+      ) {
+        refreshPlayerHudTable(viewerId, tableId);
+      }
     } else if (result.status === 'unavailable') {
       publish(entry, { status: 'unavailable', packet: null });
     } else {

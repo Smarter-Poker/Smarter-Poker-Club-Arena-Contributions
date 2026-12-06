@@ -210,13 +210,19 @@ function AgeGateModal({
       try {
         // Under 18 never reaches the server: nothing to write, and a
         // minor's date of birth is not something to send anywhere.
-        const result =
+        const rpcRes =
           age < MINIMUM_AGE
-            ? { ok: false, reason: 'under_18' }
-            : ((await supabase.rpc('fn_set_my_birthday', { p_birthday: birthday })).data as {
-                ok?: boolean;
-                reason?: string;
-              } | null);
+            ? null
+            : await supabase.rpc('fn_set_my_birthday', { p_birthday: birthday });
+        if (rpcRes?.error) {
+          reportError(rpcRes.error, 'AgeGate.fn_set_my_birthday');
+          setError('Could Not Save Your Date Of Birth. Please Try Again.');
+          return;
+        }
+        const result = (age < MINIMUM_AGE ? { ok: false, reason: 'under_18' } : rpcRes?.data) as {
+          ok?: boolean;
+          reason?: string;
+        } | null;
         if (result?.ok) {
           onVerified();
           return;

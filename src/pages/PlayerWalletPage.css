@@ -437,6 +437,7 @@
    roster's muted ink; the lit plate prints in the Cashier's blue. */
 .vault-btn.primary,
 .wallet-plate__cta {
+  --wallet-plate-w: min(320px, 100%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -444,7 +445,7 @@
   max-width: 100%;
   min-height: 44px;
   aspect-ratio: 1916 / 334;
-  padding: 0 7%;
+  padding: 0 calc(var(--wallet-plate-w) * 0.07);
   border: 0;
   background: url('/images/cashier-actions/cashier-action-dock-v1.png') center / 100% 100% no-repeat;
   color: var(--ink-muted);

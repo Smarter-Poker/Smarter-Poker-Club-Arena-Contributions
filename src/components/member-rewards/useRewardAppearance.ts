@@ -44,6 +44,40 @@ export function currentRewardAppearance(equipped: Equipment, time: number) {
   }
   return out;
 }
+const APPEARANCE_FRESH_MS = 60_000;
+const appearanceCache = new Map<string, { equipped: Equipment; fetchedAt: number }>();
+const appearanceInFlight = new Map<string, Promise<Equipment>>();
+
+async function fetchMemberEquipped(member: string, force = false): Promise<Equipment> {
+  const now = Date.now();
+  if (!force) {
+    const cached = appearanceCache.get(member);
+    if (cached && now - cached.fetchedAt < APPEARANCE_FRESH_MS) {
+      return cached.equipped;
+    }
+    const existing = appearanceInFlight.get(member);
+    if (existing) return existing;
+  }
+  const pending = rewardsRpc(member, 'arena')
+    .then((state) => {
+      const equipped = state.program === 'daily_v1' ? state.equipped || NONE : NONE;
+      appearanceCache.set(member, { equipped, fetchedAt: Date.now() });
+      return equipped;
+    })
+    .finally(() => {
+      if (appearanceInFlight.get(member) === pending) {
+        appearanceInFlight.delete(member);
+      }
+    });
+  appearanceInFlight.set(member, pending);
+  return pending;
+}
+
+export function __resetRewardAppearanceCacheForTests(): void {
+  appearanceCache.clear();
+  appearanceInFlight.clear();
+}
+
 export function useRewardAppearance(member: string | null) {
   const [snapshot, setSnapshot] = useState<{
     member: string;
@@ -55,13 +89,12 @@ export function useRewardAppearance(member: string | null) {
     let active = true,
       seq = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    async function read() {
+    async function read(force = false) {
       const id = ++seq;
       try {
-        const state = await rewardsRpc(member!, 'arena');
+        const equipped = await fetchMemberEquipped(member!, force);
         if (!active || id !== seq) return;
-        const equipped = state.program === 'daily_v1' ? state.equipped || NONE : NONE,
-          now = Date.now();
+        const now = Date.now();
         setSnapshot({ member: member!, equipped, at: now });
         clearTimeout(timer);
         const ends = equipped
@@ -74,7 +107,7 @@ export function useRewardAppearance(member: string | null) {
                 setSnapshot((prev) =>
                   prev?.member === member ? { ...prev, at: Date.now() } : prev
                 );
-              void read();
+              void read(true);
             },
             Math.min(2147483647, Math.min(...ends) - now + 25)
           );
@@ -82,16 +115,20 @@ export function useRewardAppearance(member: string | null) {
         if (active && id === seq) setSnapshot(null);
       }
     }
-    const visible = () => {
-      if (!document.hidden) void read();
+    const onAppearanceChanged = () => {
+      appearanceCache.delete(member);
+      void read(true);
     };
-    void read();
-    window.addEventListener('daily-reward-appearance', read);
+    const visible = () => {
+      if (!document.hidden) void read(false);
+    };
+    void read(false);
+    window.addEventListener('daily-reward-appearance', onAppearanceChanged);
     document.addEventListener('visibilitychange', visible);
     return () => {
       active = false;
       clearTimeout(timer);
-      window.removeEventListener('daily-reward-appearance', read);
+      window.removeEventListener('daily-reward-appearance', onAppearanceChanged);
       document.removeEventListener('visibilitychange', visible);
     };
   }, [member]);

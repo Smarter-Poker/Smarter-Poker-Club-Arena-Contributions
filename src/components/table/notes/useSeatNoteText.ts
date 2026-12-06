@@ -60,9 +60,16 @@ export function useSeatNoteText(
       if (cancelled || change.userId !== viewerId || change.targetUserId !== targetId) return;
       load();
     });
+    const unsubscribeInvalidation = playerNotesService.subscribeInvalidation?.(
+      (invUserId, invTargetId) => {
+        if (cancelled || invUserId !== viewerId || invTargetId !== targetId) return;
+        load();
+      }
+    );
     return () => {
       cancelled = true;
       unsubscribe();
+      unsubscribeInvalidation?.();
     };
   }, [viewerId, targetId]);
 

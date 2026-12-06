@@ -181,9 +181,22 @@ function sameTags(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((tag, index) => tag === b[index]);
 }
 
+type NoteInvalidationListener = (userId: string, targetUserId: string) => void;
+
 class PlayerNotesServiceClass {
   private cache: Map<string, PlayerNote> = new Map();
   private listeners: Set<NoteChangeListener> = new Set();
+  private invalidationListeners: Set<NoteInvalidationListener> = new Set();
+
+  /**
+   * Subscribe to cross-device cache invalidations for one opponent's note.
+   */
+  subscribeInvalidation(listener: NoteInvalidationListener): () => void {
+    this.invalidationListeners.add(listener);
+    return () => {
+      this.invalidationListeners.delete(listener);
+    };
+  }
 
   /**
    * Subscribe to note saves and deletes made from this device. Returns the
@@ -593,6 +606,13 @@ class PlayerNotesServiceClass {
    */
   invalidate(userId: string, targetId: string): void {
     this.cache.delete(`${userId}:${targetId}`);
+    for (const listener of this.invalidationListeners) {
+      try {
+        listener(userId, targetId);
+      } catch {
+        /* listener failure must never break realtime invalidation */
+      }
+    }
   }
 
   /**

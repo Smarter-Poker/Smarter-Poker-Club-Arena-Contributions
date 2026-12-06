@@ -316,7 +316,8 @@ export function SessionSummaryHost() {
   const recapTableId =
     publishedPayload?.handStatsTarget?.tableId ??
     publishedPayload?.closeTableId ??
-    publishedPayload?.pendingCashout?.tableId;
+    publishedPayload?.pendingCashout?.tableId ??
+    publishedPayload?.diamondRecap?.tableId;
   const recapCardKey = publishedPayload
     ? `${currentUserId}:${recapTableId}:${publishedPayload.sessionStart ?? ''}:${publishedPayload.closeOccupancyId ?? ''}`
     : null;

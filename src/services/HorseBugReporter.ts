@@ -718,7 +718,12 @@ class HorseBugReporterService {
         stack_trace: report.stackTrace || null,
         resolved: false,
       };
-      await supabase.from('horse_bug_reports').insert({ ...row, created_at: report.timestamp });
+      const { error: insertErr } = await supabase
+        .from('horse_bug_reports')
+        .insert({ ...row, created_at: report.timestamp });
+      if (insertErr) {
+        this.originalConsoleError('[HorseBugReporter] Persist error:', insertErr.message);
+      }
     } catch (err) {
       /* THE ORIGINAL console.error, NOT THE PATCHED ONE. startCapturing
          replaces console.error with the hook that calls this method; a plain

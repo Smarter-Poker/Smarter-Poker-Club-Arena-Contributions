@@ -9,6 +9,7 @@ import { usePlayerPreference } from '../hooks/usePlayerPreference';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { titleCase } from '../utils/titleCase';
 import { supabase } from '../lib/supabase';
 import { useAuthUser } from '../hooks/useAuthUser';
 import { useToast } from '../components/common/Toast';
@@ -1367,7 +1368,7 @@ export default function AntiCheatPage() {
                         <div className={styles.caseHead}>
                           <SeverityBadge severity={pair.severity} />
                           <strong className={styles.flagType}>
-                            {String(pair.pattern_type).replace(/_/g, ' ')}
+                            {titleCase(String(pair.pattern_type ?? '').replace(/_/g, ' '))}
                           </strong>
                           <span className={styles.caseFigure}>{fmt(pair.score)}</span>
                         </div>
@@ -1467,7 +1468,7 @@ export default function AntiCheatPage() {
                           <p className={styles.caseLine}>
                             <span className={styles.foldedBadge}>Won The Pot</span> ·{' '}
                             <span className={styles.handRank}>
-                              {String(a.hand_rank).replace(/_/g, ' ')}
+                              {titleCase(String(a.hand_rank ?? '').replace(/_/g, ' '))}
                             </span>{' '}
                             · {timeAgo(a.completed_at)}
                           </p>

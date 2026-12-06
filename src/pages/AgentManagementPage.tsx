@@ -38,6 +38,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { titleCase } from '../utils/titleCase';
 import styles from './AgentManagementPage.module.css';
 import StandardContentLayout from '../components/layouts/StandardContentLayout';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
@@ -1748,7 +1749,7 @@ export default function AgentManagementPage() {
                 <h3 className="arena-ops-eyebrow">Agent Summary</h3>
                 <div className={styles.summaryGrid}>
                   <div>
-                    Role: <strong>{newAgentForm.role.replace('_', ' ')}</strong>
+                    Role: <strong>{titleCase(newAgentForm.role.replace(/_/g, ' '))}</strong>
                   </div>
                   <div>
                     Agent Rakeback: <strong>{newAgentForm.commissionRate}%</strong>

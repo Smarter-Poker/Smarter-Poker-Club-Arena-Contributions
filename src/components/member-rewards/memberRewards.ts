@@ -137,7 +137,9 @@ export async function rewardsRpc(
   return data;
 }
 export function titleCopy(text: string) {
-  return text.replace(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu, (word) =>
-    word.replace(/^\p{Ll}/u, (c) => c.toUpperCase())
-  );
+  return text
+    .replace(/_/g, ' ')
+    .replace(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu, (word) =>
+      word.replace(/^\p{Ll}/u, (c) => c.toUpperCase())
+    );
 }

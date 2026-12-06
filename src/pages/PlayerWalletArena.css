@@ -327,6 +327,7 @@
   width: auto;
   max-width: none;
   aspect-ratio: auto;
+  padding: 0 14px;
   color: #dce5ef;
 }
 

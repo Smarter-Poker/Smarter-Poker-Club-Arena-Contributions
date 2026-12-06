@@ -110,16 +110,18 @@
 
 .cb-action {
   --cb-state-color: var(--club-blue-core);
+  --cb-plate-w: min(100%, 520px);
   position: relative;
   isolation: isolate;
   display: grid;
   grid-template-columns: clamp(46px, 17%, 82px) minmax(0, 1fr) auto clamp(28px, 10%, 50px);
   align-items: center;
-  width: min(100%, 520px);
+  width: var(--cb-plate-w);
   min-width: 260px;
   min-height: var(--club-touch-target);
   aspect-ratio: 4.06 / 1;
-  padding: 9% 4.5% 8.5%;
+  padding: calc(var(--cb-plate-w) * 0.09) calc(var(--cb-plate-w) * 0.045)
+    calc(var(--cb-plate-w) * 0.085);
   border: 0;
   background: transparent;
   color: var(--club-text-primary);
@@ -331,13 +333,15 @@
 }
 
 .cb-jackpot {
+  --cb-jackpot-w: min(100%, 760px);
   position: relative;
   display: grid;
   grid-template-rows: 22% 21% 43% 14%;
   place-items: center;
-  width: min(100%, 760px);
+  width: var(--cb-jackpot-w);
   aspect-ratio: 1.726 / 1;
-  padding: 3.7% 7% 2.5%;
+  padding: calc(var(--cb-jackpot-w) * 0.037) calc(var(--cb-jackpot-w) * 0.07)
+    calc(var(--cb-jackpot-w) * 0.025);
   background: url('/assets/club-buttons/jackpot-hero-shell.webp') center / 100% 100% no-repeat;
   filter: drop-shadow(0 22px 18px rgba(0, 0, 0, 0.78));
 }

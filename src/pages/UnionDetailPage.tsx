@@ -19,6 +19,7 @@ import { getTournamentEntryCapacity } from '../utils/tournamentPresentation';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { titleCase } from '../utils/titleCase';
 import { useUnionRouteId } from '../hooks/useUnionRouteId';
 import { getLocalStorage, setLocalStorage } from '../lib/storage';
 import { unionService, type Union, type UnionClub } from '../services/UnionService';
@@ -1275,7 +1276,9 @@ export default function UnionDetailPage() {
                   <div key={t.id} className="arena-ledger-row union-detail-card">
                     <div className="union-detail-card__head">
                       <h4>{t.name}</h4>
-                      <span className="union-detail-badge">{t.status}</span>
+                      <span className="union-detail-badge">
+                        {titleCase(String(t.status ?? '').replace(/_/g, ' '))}
+                      </span>
                     </div>
                     <div className="union-detail-card__details">
                       {/* hide_club_name (2026-08-22): never leak the hosting

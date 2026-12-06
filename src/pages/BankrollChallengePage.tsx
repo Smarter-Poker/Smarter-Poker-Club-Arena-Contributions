@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { masterBus } from '../core/MasterBus';
 import { supabase } from '../lib/supabase';
 import { hasLocalSession } from '../lib/authUtils';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
@@ -158,6 +159,7 @@ export default function BankrollChallengePage() {
 
   // An older refresh must not restore permissions after a newer reply revoked them.
   const latestBoardRead = useRef(0);
+  const hadBonusPaidRef = useRef<boolean | null>(null);
   const readBoard = useCallback(async () => {
     const request = ++latestBoardRead.current;
     try {
@@ -173,34 +175,71 @@ export default function BankrollChallengePage() {
     }
   }, []);
 
-  const read = useCallback(async () => {
-    ++latestBoardRead.current;
-    setLoad({ state: 'loading' });
-    try {
-      // The rules are public. The progress and monitoring RPCs require a session.
-      if (!hasLocalSession()) {
-        const { data, error } = await supabase.auth.getSession();
-        if (error) throw error;
-        if (!data.session) {
-          setBoard(null);
-          setLoad({ state: 'ready', data: { signed_in: false, enrolled: false } });
-          return;
+  const read = useCallback(
+    async (silent = false) => {
+      const readId = ++latestBoardRead.current;
+      if (!silent) setLoad({ state: 'loading' });
+      try {
+        // The rules are public. The progress and monitoring RPCs require a session.
+        if (!hasLocalSession()) {
+          const { data, error } = await supabase.auth.getSession();
+          if (readId !== latestBoardRead.current) return;
+          if (error) throw error;
+          if (!data.session) {
+            hadBonusPaidRef.current = null;
+            setBoard(null);
+            setLoad({ state: 'ready', data: { signed_in: false, enrolled: false } });
+            return;
+          }
         }
+        const { data, error } = await supabase.rpc('fn_bankroll_challenge_my_status');
+        if (readId !== latestBoardRead.current) return;
+        if (error || !data) throw error ?? new Error('Missing challenge status');
+        const status = data as ChallengeStatus & { bonus_paid?: boolean };
+        const previouslyPaid = hadBonusPaidRef.current;
+        hadBonusPaidRef.current = status.bonus_paid === true;
+        if (previouslyPaid === false && status.bonus_paid === true) {
+          masterBus.emit('BALANCE_UPDATED', { source: 'bankroll_challenge_bonus' });
+        }
+        setLoad({ state: 'ready', data: status });
+        if (status.signed_in) await readBoard();
+        else setBoard(null);
+      } catch {
+        if (readId !== latestBoardRead.current) return;
+        setBoard(null);
+        setLoad({ state: 'error' });
       }
-      const { data, error } = await supabase.rpc('fn_bankroll_challenge_my_status');
-      if (error || !data) throw error ?? new Error('Missing challenge status');
-      const status = data as ChallengeStatus;
-      setLoad({ state: 'ready', data: status });
-      if (status.signed_in) await readBoard();
-      else setBoard(null);
-    } catch {
-      setBoard(null);
-      setLoad({ state: 'error' });
-    }
-  }, [readBoard]);
+    },
+    [readBoard]
+  );
 
   useEffect(() => {
     void read();
+    const authSub = supabase.auth.onAuthStateChange?.((event, session) => {
+      if (!session) {
+        ++latestBoardRead.current;
+        hadBonusPaidRef.current = null;
+        setBoard(null);
+        setLoad({ state: 'ready', data: { signed_in: false, enrolled: false } });
+        return;
+      }
+      if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
+        hadBonusPaidRef.current = null;
+        void read();
+      }
+    });
+    const unsubBalance = masterBus.subscribeDebounced(
+      'BALANCE_UPDATED',
+      (evt) => {
+        if (evt?.payload?.source === 'bankroll_challenge_bonus') return;
+        void read(true);
+      },
+      500
+    );
+    return () => {
+      authSub?.data?.subscription?.unsubscribe();
+      unsubBalance();
+    };
   }, [read]);
 
   const data = load.state === 'ready' ? load.data : null;

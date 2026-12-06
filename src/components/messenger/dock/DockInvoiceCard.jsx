@@ -18,11 +18,16 @@ import {
 
 const NETWORK_RETRIES = 2;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-function askInvoiceLink(invoiceId, conversationId) {
+function askInvoicePath(invoiceId, conversationId) {
   if (!UUID.test(invoiceId)) return null;
   const params = new URLSearchParams({ askInvoice: invoiceId });
   if (UUID.test(conversationId)) params.set('conversation', conversationId);
-  return 'https://smarter.poker/hub/messenger?' + params.toString();
+  return '/hub/messenger?' + params.toString();
+}
+
+function askInvoiceLink(invoiceId, conversationId) {
+  const path = askInvoicePath(invoiceId, conversationId);
+  return path ? 'https://smarter.poker' + path : null;
 }
 
 function newOperationId() {
@@ -332,7 +337,18 @@ export default function DockInvoiceCard({
       )}
       <div className="dock-invoice-footer">
         {askHref && (
-          <a className="dock-invoice-link" href={askHref} target="_top">
+          <a
+            className="dock-invoice-link"
+            href={askHref}
+            target="_top"
+            onClick={(e) => {
+              const path = askInvoicePath(invoiceId, conversationId);
+              if (path && typeof services?.openHubPath === 'function') {
+                e.preventDefault();
+                services.openHubPath(path);
+              }
+            }}
+          >
             Ask About This Invoice
           </a>
         )}

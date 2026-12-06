@@ -12,6 +12,7 @@ import { usePlayerPreference } from '../../hooks/usePlayerPreference';
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { titleCase } from '../../utils/titleCase';
 import { supabase } from '../../lib/supabase';
 import { readTournamentStandings } from '../../services/readTournamentStandings';
 import { runWithRequestDeadline } from '../../utils/requestDeadline';
@@ -993,7 +994,9 @@ export default function TournamentResultsPage() {
                     <span className="tr-event__name">{t.name}</span>
                     <div className="tr-event__tags">
                       <span className="tr-tag tr-tag--variant">{getVariantLabel(t)}</span>
-                      <span className="tr-tag tr-tag--game">{t.game_type}</span>
+                      <span className="tr-tag tr-tag--game">
+                        {titleCase(String(t.game_type ?? '').replace(/_/g, ' '))}
+                      </span>
                       {t.spin_multiplier && (
                         <span className="tr-tag tr-tag--mult">{t.spin_multiplier}x</span>
                       )}

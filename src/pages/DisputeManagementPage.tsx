@@ -399,7 +399,7 @@ export default function DisputeManagementPage() {
      resolved, red when escalated, muted when withdrawn. */
   const getStatusBadge = (status: DisputeStatus) => (
     <span className="dmp__status" data-status={status}>
-      {titleCase(status.replace('_', ' '))}
+      {titleCase(status.replace(/_/g, ' '))}
     </span>
   );
 
@@ -531,7 +531,7 @@ export default function DisputeManagementPage() {
               message={
                 activeTab === 'all'
                   ? 'No Disputes Have Been Filed.'
-                  : titleCase(`No ${activeTab.replace('_', ' ')} Disputes Match This View.`)
+                  : titleCase(`No ${activeTab.replace(/_/g, ' ')} Disputes Match This View.`)
               }
             />
           ) : (
@@ -560,7 +560,7 @@ export default function DisputeManagementPage() {
                     </span>
                     <span className="dmp__case-target">
                       <span className="dmp__target-type">
-                        {titleCase(dispute.targetType.replace('_', ' '))}
+                        {titleCase(dispute.targetType.replace(/_/g, ' '))}
                       </span>
                       <span className="dmp__submitter" data-player-name>
                         By {titleCase(dispute.submitterName)}

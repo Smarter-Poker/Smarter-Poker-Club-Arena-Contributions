@@ -89,7 +89,7 @@ export function HudNotesTab({
       reportError(error, 'HudNotesTab.save');
       if (scopeRef.current === savingFor) setMessage('Note Could Not Be Saved. Try Again.');
     } finally {
-      setSaving(false);
+      if (scopeRef.current === savingFor) setSaving(false);
     }
   };
 

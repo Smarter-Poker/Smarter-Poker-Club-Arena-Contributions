@@ -26,7 +26,8 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { APP_BASE_URL } from '../lib/appBase';
 import { useRewardAppearance } from '../components/member-rewards/useRewardAppearance';
 import { createPortal } from 'react-dom';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { titleCase } from '../utils/titleCase';
 import { handAssetTotals, historyAssetLabel } from '../lib/handAssetTotals';
 import { handHistoryService } from '../services/HandHistoryService';
 import type { HandRecord as ServiceHandRecord } from '../services/HandHistoryService';
@@ -1263,7 +1264,7 @@ export default function HandHistoryPage() {
             {statsDrilldown.position ? ` · ${statsDrilldown.position}` : ''}
             {statsDrilldown.bigBlind ? ` · ${statsDrilldown.bigBlind} BB` : ''}
             {statsDrilldown.statsMetric
-              ? ` · ${statsDrilldown.statsMetric.replace(/_/g, ' ')}`
+              ? ` · ${titleCase(statsDrilldown.statsMetric.replace(/_/g, ' '))}`
               : ''}
             {statsDrilldown.statsSession ? ' · Exact Cash Session' : ''}
           </span>
@@ -1432,7 +1433,9 @@ export default function HandHistoryPage() {
                         </span>
                       </div>
                       <div className="hand-tags">
-                        <span className="hand-tag">{variant}</span>
+                        <span className="hand-tag">
+                          {titleCase(String(variant ?? '').replace(/_/g, ' '))}
+                        </span>
                         {runs > 1 && (
                           <span className="hand-tag">
                             {hand.bombPot ? 'Bomb Pot' : runs >= 3 ? 'Run 3x' : 'Run 2x'}
@@ -1490,7 +1493,7 @@ export default function HandHistoryPage() {
                             Compare Your Position, The Price Of The Call, And The Available Draws
                             Before Reviewing The Result.
                           </p>
-                          <a href={APP_BASE_URL + 'bonuses'}>Open Your Private Study Notes</a>
+                          <Link to="/bonuses">Open Your Private Study Notes</Link>
                         </aside>
                       )}
                       <HandDetailView

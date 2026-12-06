@@ -36,6 +36,7 @@ import { supabase } from '../lib/supabase';
 import { publicOrigin } from '../lib/appBase';
 import { normalizeInviteCode } from '../lib/inviteCode';
 import { hasLocalSession } from '../lib/authUtils';
+import { reportError } from '../utils/errorReporter';
 import type { ShareableHand, ShareableCard } from '../components/table/ShareHand';
 
 export const SHARED_HAND_TOKEN_RE = /^[A-HJ-NP-Za-km-z2-9]{8}$/;
@@ -125,7 +126,8 @@ export async function reserveSharedHand(
 }
 
 export async function markSharedHandSent(token: string): Promise<void> {
-  await supabase.rpc('fn_ca_shared_hand_mark_sent', { p_token: token });
+  const { error } = await supabase.rpc('fn_ca_shared_hand_mark_sent', { p_token: token });
+  if (error) reportError(error, 'SharedHandLinkService.markSharedHandSent');
 }
 
 export async function revokeSharedHand(token: string): Promise<boolean> {
@@ -150,10 +152,11 @@ export const SIGNED_OUT_VIEW_PATH = '/api/club-arena/shared-hand-view';
 export async function countSharedHandView(token: string): Promise<void> {
   const valid = normalizeSharedHandToken(token);
   if (!valid) return;
+  let countRes: { error: unknown } | undefined;
   try {
     if (hasLocalSession()) {
       // Signed in: the opener's own session counts through the writer.
-      await supabase.rpc('fn_ca_shared_hand_count_view', { p_token: valid });
+      countRes = await supabase.rpc('fn_ca_shared_hand_count_view', { p_token: valid });
       return;
     }
     // Signed out: no session may reach the writer, so World Hub counts it.
@@ -167,6 +170,8 @@ export async function countSharedHandView(token: string): Promise<void> {
     });
   } catch {
     // Counting is bookkeeping, never part of opening the hand.
+  } finally {
+    if (countRes?.error) reportError(countRes.error, 'SharedHandLinkService.countSharedHandView');
   }
 }
 

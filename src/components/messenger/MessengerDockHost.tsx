@@ -29,6 +29,13 @@ const services = {
       readReceipts: localStorage.getItem('messenger-read-receipts') !== 'false',
     };
   },
+  openHubPath: (path: string) => {
+    if (Number(document.body?.dataset.caLiveTables || '0') > 0) {
+      masterBus.emit('OPEN_HUB_TAB', { path });
+      return;
+    }
+    leaveForHub(path);
+  },
   openMessenger: (id?: string) => {
     const path = `/hub/messenger${id ? `?conversation=${encodeURIComponent(id)}` : ''}`;
     if (Number(document.body?.dataset.caLiveTables || '0') > 0) {

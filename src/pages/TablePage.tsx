@@ -2309,7 +2309,11 @@ function LiveTablePage({
            or failed pick still reveals; the offer then places the prize. */
         if (typeof slot === 'number' && slot >= 1) {
           try {
-            await supabase.rpc('fn_mystery_bounty_pick', { p_award_id: awardId, p_slot: slot });
+            const { error: pickErr } = await supabase.rpc('fn_mystery_bounty_pick', {
+              p_award_id: awardId,
+              p_slot: slot,
+            });
+            if (pickErr) reportError(pickErr, 'TablePage.pickMysteryChest');
           } catch (err) {
             reportError(err, 'TablePage.pickMysteryChest');
           }
@@ -35403,7 +35407,11 @@ function LiveTablePage({
      drawn with, instead of borrowing whichever ancestor carries one. */
   return (
     <FaceDeckContext.Provider value={v8Theme.faceDeckId}>
-      <PlayerHudProvider tableId={tableId} viewerId={userId} handNumber={tableState.handNumber}>
+      <PlayerHudProvider
+        tableId={tableId}
+        viewerId={tableState.heroSeat > 0 ? userId : null}
+        handNumber={tableState.handNumber}
+      >
         {tablePage}
       </PlayerHudProvider>
     </FaceDeckContext.Provider>

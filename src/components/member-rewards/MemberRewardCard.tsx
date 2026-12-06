@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { LegacyRewardArchive } from './LegacyRewardArchive';
 import { StudyTool } from './StudyTool';
 import { publicOrigin } from '../../lib/appBase';
+import { readClubContextParam, withClubContext } from '../../utils/clubScopedPath';
 import {
   assetRoot,
   titleCopy,
@@ -52,6 +53,8 @@ export function MemberRewardCard({
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [view, setView] = useState<'today' | 'calendar' | 'history'>('today');
+  const location = useLocation();
+  const clubParam = readClubContextParam(location.search);
   const [choice, setChoice] = useState('');
   const [objective, setObjective] = useState<number | null>(null);
   const [note, setNote] = useState('');
@@ -343,8 +346,12 @@ export function MemberRewardCard({
                     </section>
                   )}
                   <div className="mr-links">
-                    <Link to="/challenges/weekly">Weekly Challenges</Link>
-                    <Link to="/challenges/monthly">Monthly Challenges</Link>
+                    <Link to={withClubContext('/challenges/weekly', clubParam)}>
+                      Weekly Challenges
+                    </Link>
+                    <Link to={withClubContext('/challenges/monthly', clubParam)}>
+                      Monthly Challenges
+                    </Link>
                   </div>
                 </>
               )}
@@ -417,7 +424,7 @@ export function MemberRewardCard({
             </section>
           )}
           <footer className="mr-links">
-            <Link to={mission ? '/bonuses' : '/challenges'}>
+            <Link to={withClubContext(mission ? '/bonuses' : '/challenges', clubParam)}>
               {mission ? 'Club Arena Check-In' : 'Daily Missions'}
             </Link>
             <a href={publicOrigin() + '/hub/daily-rewards/collection'}>Reward Collection</a>

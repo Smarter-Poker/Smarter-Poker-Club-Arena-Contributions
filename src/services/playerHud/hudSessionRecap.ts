@@ -107,6 +107,7 @@ export function noteHudSessionPacket(view: HudSessionObservation): void {
   if (
     typeof view.handNumber === 'number' &&
     Number.isFinite(view.handNumber) &&
+    view.handNumber > 0 &&
     entry.hands.size < MAX_HANDS_TRACKED
   ) {
     entry.hands.add(view.handNumber);

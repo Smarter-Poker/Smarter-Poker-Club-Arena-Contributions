@@ -43,6 +43,49 @@ export async function readUplineAgentId(userId: string, clubId: string): Promise
   }
 }
 
+/**
+ * Fallback for cold `/wallet` entry when no club is in URL/store context (or when the
+ * active context is the synthetic `diamond-arena` slug): inspect the player's active
+ * club memberships and resolve their unique upline agent (or single club cashier).
+ */
+export async function readAnyUplineAgentTarget(
+  userId: string
+): Promise<{ agentId: string | null; clubId: string | null }> {
+  if (!userId) return { agentId: null, clubId: null };
+  try {
+    const { data, error } = await supabase
+      .from('club_members')
+      .select('club_id, agent_id')
+      .eq('user_id', userId)
+      .in('status', ['active', 'approved'])
+      .order('club_id', { ascending: true })
+      .limit(25);
+    if (error) {
+      reportError(error, 'AddChipsRequest.readAnyUplineAgentTarget');
+      return { agentId: null, clubId: null };
+    }
+    const rows = (data ?? []) as Array<{ club_id?: string | null; agent_id?: string | null }>;
+    const agents = Array.from(
+      new Set(
+        rows.map((r) => r.agent_id ?? null).filter((a): a is string => Boolean(a) && a !== userId)
+      )
+    );
+    if (agents.length === 1) {
+      return { agentId: agents[0], clubId: null };
+    }
+    const clubs = Array.from(
+      new Set(rows.map((r) => r.club_id ?? null).filter((c): c is string => Boolean(c)))
+    );
+    if (clubs.length === 1) {
+      return { agentId: null, clubId: clubs[0] };
+    }
+    return { agentId: null, clubId: null };
+  } catch (error) {
+    reportError(error, 'AddChipsRequest.readAnyUplineAgentTarget');
+    return { agentId: null, clubId: null };
+  }
+}
+
 /** The in-app path that opens the conversation with the agent (see NavigateToMessenger). */
 export function addChipsMessagePath(agentId: string): string {
   const params = new URLSearchParams({ recipientId: agentId, suggest: ADD_CHIPS_SUGGESTION });

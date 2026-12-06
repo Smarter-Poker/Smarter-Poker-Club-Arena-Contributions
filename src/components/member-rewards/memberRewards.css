@@ -7,7 +7,7 @@
   border: 1px solid #7192a8;
   border-radius: 15px;
   font:
-    500 15px/1.42 system-ui,
+    500 0.9375rem/1.42 system-ui,
     sans-serif;
   max-width: 100%;
   min-width: 0;
@@ -32,7 +32,7 @@
   line-height: 1.15;
 }
 .mr-panel h2 {
-  font-size: clamp(26px, 5vw, 37px);
+  font-size: clamp(calc(8px + 1.125rem), calc(5vw + 1.25rem - 20px), calc(13px + 1.5rem));
   font-weight: 850;
   letter-spacing: -0.035em;
   text-shadow:
@@ -64,7 +64,7 @@
   background: linear-gradient(#29445c, #122537);
   padding: 9px 13px;
   cursor: pointer;
-  min-height: 42px;
+  min-height: 44px;
   text-decoration: none;
 }
 .mr-panel :focus-visible,
@@ -103,6 +103,8 @@
 }
 .mr-bar button {
   padding: 3px 12px;
+  min-width: 44px;
+  min-height: 44px;
 }
 .mr-eyebrow,
 .mr-caption,
@@ -191,7 +193,7 @@
   gap: 9px;
 }
 .mr-choice button {
-  flex: 1;
+  flex: 1 1 150px;
 }
 .mr-row {
   width: 100%;
@@ -209,6 +211,7 @@
   display: block;
   width: 100%;
   min-height: 80px;
+  font-size: 1rem;
   color: #fff;
   background: #091a2a;
   padding: 8px;
@@ -220,8 +223,11 @@
   margin: 12px 0 4px;
 }
 .mr-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   color: #b1dfff;
-  padding: 6px 2px;
+  padding: 6px 4px;
 }
 .mr-calendar {
   display: grid;
@@ -291,21 +297,11 @@
   font-style: italic;
   font-weight: 950;
   letter-spacing: -0.04em;
-  text-shadow: none;
   color: #f3f9ff;
-  background: linear-gradient(
-    #fff 9%,
-    #ecf6ff 35%,
-    #b6cddd 46%,
-    #7792a9 50%,
-    #c5d7e6 60%,
-    #f5f8ff 79%,
-    #ccdbea 94%
-  );
-  background-clip: text;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 1px 0 #374e62) drop-shadow(0 2px 0 #172737) drop-shadow(0 2px 2px #020913);
+  text-shadow:
+    0 1px 0 #374e62,
+    0 2px 0 #172737,
+    0 2px 3px #020913;
 }
 .mr-hero {
   overflow: hidden;
@@ -347,9 +343,7 @@
 }
 @media (forced-colors: active) {
   .mr-panel h2 {
-    background: none;
-    -webkit-text-fill-color: CanvasText;
-    filter: none;
+    text-shadow: none;
     color: CanvasText;
   }
 }

@@ -53,7 +53,11 @@ import { useIsMounted } from '../hooks/useIsMounted';
 import { holdUnsavedWork } from '../lib/navigationGuard';
 import { useToast } from '../components/common/Toast';
 import DiamondsToChipsButton from '../components/games/DiamondsToChipsButton';
-import { addChipsMessagePath, readUplineAgentId } from '../services/AddChipsRequest';
+import {
+  addChipsMessagePath,
+  readAnyUplineAgentTarget,
+  readUplineAgentId,
+} from '../services/AddChipsRequest';
 import { confirmDialog } from '../components/common/confirmDialog';
 import { TransactionHistory } from '../components/wallet/TransactionHistory';
 import DepositWithdrawModal from '../components/wallet/DepositWithdrawModal';
@@ -635,21 +639,27 @@ function PlayerWalletAccount({
      an unresolvable club yields null here and the store's answer stands. */
   const location = useLocation();
   const [urlClubId, setUrlClubId] = useState<string | null>(null);
+  const urlClubPromiseRef = useRef<Promise<string | null> | null>(null);
   useEffect(() => {
     const requested = readClubContextParam(location.search);
-    if (!requested) {
+    if (!requested || requested === DIAMOND_ARENA_SLUG) {
+      urlClubPromiseRef.current = null;
       setUrlClubId(null);
       return;
     }
     let cancelled = false;
-    void resolvePageClubId({ routeClubId: requested, allowFallback: false }).then((id) => {
+    const pending = resolvePageClubId({ routeClubId: requested, allowFallback: false });
+    urlClubPromiseRef.current = pending;
+    void pending.then((id) => {
+      if (urlClubPromiseRef.current === pending) urlClubPromiseRef.current = null;
       if (!cancelled) setUrlClubId(id);
     });
     return () => {
       cancelled = true;
     };
   }, [location.search]);
-  const currentClubId = urlClubId ?? lastEnteredClubId;
+  const rawClubId = urlClubId ?? lastEnteredClubId;
+  const currentClubId = rawClubId === DIAMOND_ARENA_SLUG ? null : rawClubId;
   /* The Daily Challenges door carries on the club the URL names, spelled
      exactly as the URL spelled it - the same club, and the same rule, as the
      Rewards rail on this page - so Daily Challenges opens inside that club and
@@ -1218,23 +1228,48 @@ function PlayerWalletAccount({
      agent in that club still goes to the club cashier. */
   const [askingAgent, setAskingAgent] = useState(false);
   const goAddChips = async () => {
-    if (!currentClubId) {
-      setShowDepositModal(true);
-      return;
-    }
     if (askingAgent) return;
     setAskingAgent(true);
     try {
-      const agentId = user?.id ? await readUplineAgentId(user.id, currentClubId) : null;
-      if (!ownsAccount()) return;
-      if (agentId) navigate(addChipsMessagePath(agentId));
-      else navigate(`/clubs/${currentClubId}/cashier`);
+      let resolvedClub = currentClubId;
+      if (!resolvedClub && urlClubPromiseRef.current) {
+        const awaited = await urlClubPromiseRef.current;
+        if (!ownsAccount()) return;
+        if (awaited && awaited !== DIAMOND_ARENA_SLUG) resolvedClub = awaited;
+      }
+      if (resolvedClub) {
+        const currentClubId = resolvedClub;
+        const agentId = user?.id ? await readUplineAgentId(user.id, currentClubId) : null;
+        if (!ownsAccount()) return;
+        if (agentId) navigate(addChipsMessagePath(agentId));
+        else navigate(`/clubs/${currentClubId}/cashier`);
+        return;
+      }
+      if (user?.id) {
+        const fallback = await readAnyUplineAgentTarget(user.id);
+        if (!ownsAccount()) return;
+        if (fallback.agentId) {
+          navigate(addChipsMessagePath(fallback.agentId));
+          return;
+        }
+        if (fallback.clubId) {
+          navigate(`/clubs/${fallback.clubId}/cashier`);
+          return;
+        }
+      }
+      setShowDepositModal(true);
     } finally {
       if (ownsAccount()) setAskingAgent(false);
     }
   };
-  const goCashOut = () => {
-    if (currentClubId) navigate(`/clubs/${currentClubId}/cashier`);
+  const goCashOut = async () => {
+    let resolvedClub = currentClubId;
+    if (!resolvedClub && urlClubPromiseRef.current) {
+      const awaited = await urlClubPromiseRef.current;
+      if (!ownsAccount()) return;
+      if (awaited && awaited !== DIAMOND_ARENA_SLUG) resolvedClub = awaited;
+    }
+    if (resolvedClub) navigate(`/clubs/${resolvedClub}/cashier`);
     else setShowWithdrawModal(true);
   };
   const goBuyDiamonds = () => navigate('/marketplace?tab=diamonds');

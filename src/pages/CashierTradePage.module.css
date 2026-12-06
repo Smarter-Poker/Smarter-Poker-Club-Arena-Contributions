@@ -1969,6 +1969,7 @@ arrow says the direction in force. */
 
 .console .actionBar,
 .page.simple .actionBar {
+  --dock-frame-w: min(100%, 1000px);
   display: grid;
   /* One column: the base .footer grid lays out three, which put the
      selection line and the actions side by side. */
@@ -1980,7 +1981,7 @@ arrow says the direction in force. */
   width: 100%;
   max-width: 1000px;
   margin: 0 auto;
-  padding: 10px 3.4%;
+  padding: 10px calc(var(--dock-frame-w) * 0.034);
   border: 0;
   background: url('/images/cashier-actions/cashier-action-dock-v1.png') center / 100% 100% no-repeat;
   box-shadow: none;
@@ -2182,6 +2183,7 @@ arrow says the direction in force. */
   transform: rotate(180deg);
 }
 .cashoutButton {
+  --cashout-plate-width: min(300px, 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2191,7 +2193,7 @@ arrow says the direction in force. */
   max-width: 100%;
   aspect-ratio: 1916 / 334;
   margin: 10px auto 0;
-  padding: 0 8%;
+  padding: 0 calc(var(--cashout-plate-width) * 0.08);
   border: 0;
   background: url('/images/cashier-actions/cashier-action-dock-v1.png') center / 100% 100% no-repeat;
   white-space: nowrap;
@@ -2221,6 +2223,7 @@ arrow says the direction in force. */
    the two read as one family without repeating one plate. The pending count is
    lit blue only while something is waiting. */
 .cashoutQueueButton {
+  --cashout-plate-width: min(300px, 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2230,7 +2233,7 @@ arrow says the direction in force. */
   max-width: 100%;
   aspect-ratio: 1916 / 256;
   margin: 8px auto 0;
-  padding: 0 8%;
+  padding: 0 calc(var(--cashout-plate-width) * 0.08);
   border: 0;
   background: url('/images/cashier-actions/cashier-action-bar-v1.png') center / 100% 100% no-repeat;
   white-space: nowrap;

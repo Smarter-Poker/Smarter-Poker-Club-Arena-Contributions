@@ -20,6 +20,7 @@ import { setBbjUnionMiniEnabled, setBbjUnionMiniFloor } from '../lib/bbjMiniFeed
 import { useAuthUser } from '../hooks/useAuthUser';
 import { useCashoutScope } from '../hooks/useCashoutScope';
 import { formatWeeklyChips } from '../services/ClubWeeklyAccountingReader';
+import { titleCase } from '../utils/titleCase';
 import './AdminDashboardPage.css';
 import { confirmDialog } from '../components/common/confirmDialog';
 import { useIsMounted } from '../hooks/useIsMounted';
@@ -2701,7 +2702,9 @@ export default function UnionDashboardPage() {
                             <td style={{ color: '#31A24C' }}>{fmt(p.total_rake_collected)}</td>
                             <td>{fmt(p.total_hands_dealt)}</td>
                             <td>
-                              <span className="admin-badge">{p.status}</span>
+                              <span className="admin-badge">
+                                {titleCase(String(p.status ?? '').replace(/_/g, ' '))}
+                              </span>
                             </td>
                             <td style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
                               {timeAgo(p.created_at)}
@@ -2772,7 +2775,9 @@ export default function UnionDashboardPage() {
                         }}
                       >
                         <div style={{ fontWeight: 600 }}>{app.club_name}</div>
-                        <span className="admin-badge">{app.status}</span>
+                        <span className="admin-badge">
+                          {titleCase(String(app.status ?? '').replace(/_/g, ' '))}
+                        </span>
                       </div>
                       {app.notes && (
                         <div

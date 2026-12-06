@@ -345,14 +345,15 @@
 .arena-workspace .arena-workspace-mast h1 {
   margin: 3px 0 4px;
   font:
-    italic 900 clamp(26px, 5.9cqi, 52px)/1.03 'Barlow Condensed',
+    italic 900 clamp(calc(8px + 1.125rem), calc(5.9cqi + 1.75rem - 28px), calc(16px + 2.25rem)) /
+      1.03 'Barlow Condensed',
     'Roboto Condensed',
     'Arial Narrow',
     Arial,
     sans-serif;
   letter-spacing: -0.035em;
   color: #f4f9ff;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   width: fit-content;
   max-width: 100%;
   padding-right: 0.13em;

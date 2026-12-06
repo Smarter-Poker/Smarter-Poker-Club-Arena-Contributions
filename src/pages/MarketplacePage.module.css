@@ -2107,10 +2107,11 @@
 }
 
 .itemArtUnavailableFrame {
-  width: min(76%, 240px);
+  --item-unavailable-plate-w: min(76%, 240px);
+  width: var(--item-unavailable-plate-w);
   min-height: 0;
   aspect-ratio: 1000 / 246;
-  padding: 5% 12%;
+  padding: calc(var(--item-unavailable-plate-w) * 0.05) calc(var(--item-unavailable-plate-w) * 0.12);
   border: 0;
   border-radius: 0;
   background: #03070b url('/assets/club-buttons/action-primary-shell.webp') center / 100% 100%

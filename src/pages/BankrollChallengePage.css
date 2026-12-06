@@ -36,9 +36,10 @@
 
 .arena-workspace .bankroll-challenge-page__rules .arena-ops-row__signal {
   max-width: 34%;
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.15;
   text-align: right;
+  overflow-wrap: anywhere;
 }
 
 /* Owner review of a held signup (2026-12-03). The row, its reason line, its

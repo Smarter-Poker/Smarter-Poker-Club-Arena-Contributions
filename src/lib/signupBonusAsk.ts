@@ -16,9 +16,10 @@ import { supabase } from './supabase';
 import { masterBus } from '../core/MasterBus';
 
 const LAW_FROM = Date.parse('2026-12-03T00:55:00Z');
-let asked = false;
+let askedUserId: string | null = null;
 let unsubscribeBalance: (() => void) | null = null;
 let inFlight = false;
+let pendingResync = false;
 
 interface ChallengeStatusAnswer {
   enrolled?: boolean;
@@ -33,13 +34,23 @@ function stopBalanceWatch() {
   }
 }
 
-async function syncChallengeStatus(fromBalanceEvent: boolean): Promise<void> {
-  if (inFlight) return;
+export function resetSignupBonusAskOnSignOut(): void {
+  stopBalanceWatch();
+  askedUserId = null;
+  pendingResync = false;
+}
+
+async function syncChallengeStatus(userId: string, fromBalanceEvent: boolean): Promise<void> {
+  if (inFlight) {
+    if (fromBalanceEvent && askedUserId === userId) pendingResync = true;
+    return;
+  }
   inFlight = true;
   try {
     const { data, error } = await supabase.rpc('fn_bankroll_challenge_my_status');
+    if (askedUserId !== userId) return;
     if (error) {
-      if (!fromBalanceEvent) asked = false;
+      if (!fromBalanceEvent) askedUserId = null;
       console.warn('[signupBonusAsk] signup bonus ask failed', error.message);
       return;
     }
@@ -61,25 +72,42 @@ async function syncChallengeStatus(fromBalanceEvent: boolean): Promise<void> {
         'BALANCE_UPDATED',
         (evt) => {
           if (evt?.payload?.source === 'bankroll_challenge_bonus') return;
-          void syncChallengeStatus(true);
+          if (!askedUserId) return;
+          void syncChallengeStatus(askedUserId, true);
         },
         500
       );
     }
   } finally {
     inFlight = false;
+    if (pendingResync && askedUserId === userId) {
+      pendingResync = false;
+      void syncChallengeStatus(userId, true);
+    }
   }
 }
 
 export async function askSignupBonusOnce(): Promise<void> {
-  if (asked) return;
   const { data, error } = await supabase.auth.getSession();
   if (error) {
     console.warn('[signupBonusAsk] session read failed', error.message);
     return;
   }
-  const created = Date.parse(data.session?.user?.created_at ?? '');
+  const user = data.session?.user;
+  const userId = user?.id ?? null;
+  if (!userId) {
+    resetSignupBonusAskOnSignOut();
+    return;
+  }
+  if (askedUserId === userId) return;
+  if (askedUserId && askedUserId !== userId) {
+    stopBalanceWatch();
+    pendingResync = false;
+  }
+  const email = (user?.email ?? '').toLowerCase();
+  if (email.endsWith('@example.invalid')) return;
+  const created = Date.parse(user?.created_at ?? '');
   if (!Number.isFinite(created) || created < LAW_FROM) return;
-  asked = true;
-  await syncChallengeStatus(false);
+  askedUserId = userId;
+  await syncChallengeStatus(userId, false);
 }

@@ -1,13 +1,22 @@
 import { useEffect } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { masterBus } from '../core/MasterBus';
+import { useAuthUser } from '../hooks/useAuthUser';
 import { leaveForHub } from '../lib/openExternal';
+
+const liveTablesOpen = (): boolean =>
+  typeof document !== 'undefined' && Number(document.body?.dataset.caLiveTables ?? '0') > 0;
 
 /**
  * Component that replaces the old embedded iframe messenger.
  * Native redirects to World Hub's messenger, passing context along.
+ * When live poker tables are open, opens the Hub messenger inside a MultiTable
+ * Hub tab so active table WebSockets are never torn down.
  */
 export default function NavigateToMessenger() {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { user } = useAuthUser();
   const { clubId, conversationId } = useParams<{
     clubId?: string;
     conversationId?: string;
@@ -37,9 +46,15 @@ export default function NavigateToMessenger() {
     const qs = params.toString();
     const destination = `/hub/messenger${qs ? '?' + qs : ''}`;
 
+    if (liveTablesOpen()) {
+      masterBus.emit('OPEN_HUB_TAB', { path: destination, requestedBy: user?.id });
+      navigate(-1);
+      return;
+    }
+
     // Full navigation on the web; the in-app browser in the native app.
     leaveForHub(destination, { replace: true });
-  }, [clubId, conversationId, searchParams]);
+  }, [clubId, conversationId, navigate, searchParams, user?.id]);
 
   return null;
 }

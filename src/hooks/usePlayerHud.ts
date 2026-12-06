@@ -16,6 +16,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import {
+  clearPlayerHudBackoff,
   playerHudRenders,
   readPlayerHudSwitch,
   readPlayerHudTable,
@@ -98,6 +99,7 @@ export function usePlayerHud(
     // Switched off: the first answer is enough until the viewer switches it on again.
     if (!first && !switchedOn) return undefined;
     const timer = setTimeout(() => {
+      if (first) clearPlayerHudBackoff(table);
       asked.current = scope;
       requestPlayerHudTable(viewerId, table);
     }, PLAYER_HUD_SETTLE_MS);

@@ -302,6 +302,7 @@
   z-index: 1;
 }
 .wdesk__dockFrame {
+  --wdesk-frame-w: min(100%, 1000px);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 28px 44px;
@@ -309,7 +310,7 @@
   max-width: 1000px;
   min-height: 92px;
   margin: 0 auto;
-  padding: 10px 3.4%;
+  padding: 10px calc(var(--wdesk-frame-w) * 0.034);
   background: url('/images/cashier-actions/cashier-action-dock-v1.png') center / 100% 100% no-repeat;
 }
 @media (max-width: 640px) {

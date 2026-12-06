@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { readClubContextParam, withClubContext } from '../../utils/clubScopedPath';
 import type { Award, Pilot } from './memberRewards';
 
 const HANDS = [
@@ -54,6 +55,8 @@ export function StudyTool({
   save: (s: string) => void;
   equip: () => void;
 }) {
+  const location = useLocation();
+  const clubParam = readClubContextParam(location.search);
   const [text, setText] = useState(state.notes?.[item.id] || '');
   const [index, setIndex] = useState(0),
     [cards, setCards] = useState(3),
@@ -75,7 +78,7 @@ export function StudyTool({
           Save Private Note
         </button>
         {state.notes?.[item.id] === text && text && <p role="status">Saved To Your Account</p>}
-        <Link className="mr-link" to="/hand-history">
+        <Link className="mr-link" to={withClubContext('/hand-history', clubParam)}>
           Open Hand History
         </Link>
       </section>
@@ -132,7 +135,7 @@ export function StudyTool({
         </button>
         {ent?.expiresAt && <p>Ends {new Date(ent.expiresAt).toLocaleString('en-US')}</p>}
         {(item.id === 'arena-board' || item.id === 'arena-layout') && (
-          <Link className="mr-link" to="/hand-history">
+          <Link className="mr-link" to={withClubContext('/hand-history', clubParam)}>
             Open Hand History
           </Link>
         )}
