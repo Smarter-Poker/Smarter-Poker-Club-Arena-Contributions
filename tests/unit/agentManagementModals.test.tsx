@@ -10,7 +10,7 @@
  *    while creating, disables Close/Cancel while busy, and exposes dialog semantics.
  */
 import { useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -596,15 +596,19 @@ describe('Bug 3: AgentManagementPage Create Agent modal re-entry lock, close gua
     expect(dialog).toHaveAttribute('aria-modal', 'true');
     expect(dialog).toHaveAttribute('aria-labelledby', 'create-agent-modal-title');
 
-    // Select an eligible member once the async getEligibleMembers list renders
-    const select = await screen.findByRole('combobox');
-    await screen.findByRole('option', { name: /Eligible Player/ });
+    // Select an eligible member inside the modal once the async getEligibleMembers list renders.
+    // Query within(dialog) AFTER the option mounts so we never grab an outer page combobox
+    // while `isLoadingMembers` is still true.
+    const modal = within(dialog);
+    await modal.findByRole('option', { name: /Eligible Player/ });
+    const select = modal.getByRole('combobox');
     fireEvent.change(select, { target: { value: ids.candidateUserId } });
 
-    const submitBtn = screen.getByRole('button', { name: 'Create Agent' });
+    const submitBtn = modal.getByRole('button', { name: 'Create Agent' });
+    await waitFor(() => expect(submitBtn).toBeEnabled());
     fireEvent.click(submitBtn);
     // Rapid second click must be ignored by creatingRef + disabled state
-    fireEvent.click(screen.getByRole('button', { name: 'Creating...' }));
+    fireEvent.click(await modal.findByRole('button', { name: 'Creating...' }));
     expect(mocks.createAgent).toHaveBeenCalledTimes(1);
 
     // Overlay click, Escape, × Close, and Cancel must NOT close the dialog mid-create

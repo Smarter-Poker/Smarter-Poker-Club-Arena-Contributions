@@ -130,6 +130,8 @@ export default function AgentManagementPage() {
   const navigate = useNavigate();
   const { user } = useAuthUser();
   const toast = useToast();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   const isMounted = useIsMounted();
   /* THE AGENTS ON SCREEN ARE THE AGENTS OF THE CLUB IN THE URL (2026-09-10).
      Every agents load was guarded by isMounted alone, so changing club while
@@ -456,13 +458,13 @@ export default function AgentManagementPage() {
           revokeAgentManagementAccess();
           return;
         }
-        toast.error('Failed to load eligible members');
+        toastRef.current.error('Failed to load eligible members');
         setAvailableMembers([]);
       })
       .finally(() => {
         if (scopeIsCurrent(requestScope)) setIsLoadingMembers(false);
       });
-  }, [captureScope, clubId, revokeAgentManagementAccess, scopeIsCurrent, showAddModal, toast]);
+  }, [captureScope, clubId, revokeAgentManagementAccess, scopeIsCurrent, showAddModal]);
 
   /* The background roster read: silent, one at a time, one queued. */
   const refreshRosterQuietlyRef = useRef<() => Promise<void>>(async () => {});
