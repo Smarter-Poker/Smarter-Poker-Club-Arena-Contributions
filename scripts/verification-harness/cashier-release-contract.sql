@@ -25,6 +25,7 @@ DECLARE
   v_promo_all_sources_installed boolean;
   v_promo_hardening_installed boolean;
   v_owner_claims_installed boolean;
+  v_owner_principal_installed boolean;
   v_promo_exit_source text;
   v_funded_return_source text;
 BEGIN
@@ -281,6 +282,17 @@ BEGIN
        AND md5(statements[1]) = 'b0a1a29368ef9fcc2854b3ce846dd81f'
   ) THEN
     RAISE EXCEPTION 'cashier owner claim migration history drift';
+  END IF;
+
+  SELECT EXISTS (SELECT FROM supabase_migrations.schema_migrations WHERE version = '20261206070000')
+    INTO v_owner_principal_installed;
+  IF v_owner_principal_installed AND (NOT v_owner_claims_installed OR NOT EXISTS (
+    SELECT FROM supabase_migrations.schema_migrations
+     WHERE version = '20261206070000'
+       AND name = 'owner_promo_principal_returns_to_its_original_fund'
+       AND cardinality(statements)=1 AND md5(statements[1])='1da4133c1100069727b70ea1667cf3a8'
+  )) THEN
+    RAISE EXCEPTION 'owner original promo principal migration history drift';
   END IF;
 
   v_contract := jsonb_build_array(
@@ -743,6 +755,33 @@ BEGIN
     END IF;
   END LOOP;
 
+  IF v_owner_principal_installed THEN
+    FOR v_item IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
+      jsonb_build_object('signature','public.fn_owner_return_promo_principal(uuid,uuid,text,uuid,numeric,uuid,uuid,text)','hash','47bdf30a31ec18cdefb5c2d8eff5e73f',
+        'browser',true,'definer',true),
+      jsonb_build_object('signature','public.fn_owner_promo_principal_options(uuid,uuid,text,uuid)','hash','6b188d268f7c5cd1222d03ab101441f2',
+        'browser',true,'definer',true),
+      jsonb_build_object('signature','public.fn_cashier_browser_recovery_valid(uuid,uuid,text,text,jsonb)','hash','fff4f952030310f876984848ab00a858',
+        'browser',false,'definer',false),
+      jsonb_build_object('signature','smarter_private.owner_promo_return_origin(public.ca_promo_play_through_grants,uuid,uuid)','hash','1faca22e797dfe595d32fff9e10cb7de',
+        'browser',false,'definer',false),
+      jsonb_build_object('signature','smarter_private.collect_owner_promo_principal(uuid)','hash','a9ff322653f75b67d86ade9fe1ec2e40',
+        'browser',false,'definer',false),
+      jsonb_build_object('signature','smarter_private.collect_owner_wallet_claim(uuid)','hash','4696227961868458df8813898097ea42',
+        'browser',false,'definer',false),
+      jsonb_build_object('signature','smarter_private.owner_claim_receipt(smarter_private.owner_wallet_claims)','hash','7db947dcbc332cd2889a424b6dfd4f99',
+        'browser',false,'definer',false)
+    )) LOOP
+      v_oid:=to_regprocedure(v_item->>'signature');
+      IF v_oid IS NULL OR md5(pg_get_functiondef(v_oid)) IS DISTINCT FROM v_item->>'hash'
+         OR (SELECT p.prosecdef FROM pg_proc p WHERE p.oid=v_oid) IS DISTINCT FROM (v_item->>'definer')::boolean
+         OR has_function_privilege('anon',v_oid,'EXECUTE') OR has_function_privilege('service_role',v_oid,'EXECUTE')
+         OR has_function_privilege('authenticated',v_oid,'EXECUTE') IS DISTINCT FROM (v_item->>'browser')::boolean THEN
+        RAISE EXCEPTION 'owner original promo principal body or access drift: %',v_item->>'signature';
+      END IF;
+    END LOOP;
+  END IF;
+
   IF v_owner_claims_installed THEN
     FOR v_item IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
       jsonb_build_object('signature', 'public.fn_owner_wallet_claim_back(uuid,uuid,numeric,text,text,text,uuid,uuid,uuid)',
@@ -750,7 +789,7 @@ BEGIN
       jsonb_build_object('signature', 'public.fn_owner_claim_wallet_search(uuid,text,uuid)',
         'hash', '2669dd4c6195b4bc20f9aaf2fd95935d'),
       jsonb_build_object('signature', 'public.fn_owner_wallet_claims(uuid,uuid)',
-        'hash', '62cf3cb39ba31cca96923a7280253b83'),
+        'hash', CASE WHEN v_owner_principal_installed THEN '157d700bf197cc8fbcf1bee2cd69c85d' ELSE '62cf3cb39ba31cca96923a7280253b83' END),
       jsonb_build_object('signature', 'public.fn_cancel_owner_wallet_claim(uuid)',
         'hash', '442b3f33cba65cd523de02658013be87')
     )) LOOP
