@@ -95,4 +95,18 @@ describe('every alert producer declares its resolve path', () => {
     expect(resolverProved('sp-critical-pager', 'fn_sp_critical_scan', before)).toBe(false);
     expect(resolverProved('sp-critical-pager', 'fn_sp_critical_scan', corpus)).toBe(true);
   });
+
+  it('requires every :resolved twin-event producer in migrations to be proved and excluded from digest double-counting', () => {
+    const joined = corpus.join('\n');
+    for (const [source, e] of Object.entries(registry)) {
+      if (e.kind !== 'twin-event') continue;
+      if (source === 'engine-crash-alarm' || source.startsWith('local.')) {
+        const matchExpr = source.startsWith('local.') ? 'local.%-runtime' : source;
+        expect(joined, `${source}: proved in fn_sp_original_alert_proof`).toContain(matchExpr);
+        expect(joined, `${source}: excluded from digest failure double-counting`).toMatch(
+          new RegExp(`source\\s*(?:LIKE|=)\\s*'${matchExpr.replace('.', '\\.')}'`)
+        );
+      }
+    }
+  });
 });

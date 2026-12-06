@@ -37,6 +37,7 @@ describe('the weekly refusal check reads the receipt cover', () => {
     expect(workflow.on.pull_request.branches).toEqual(['main']);
     expect(workflow.on.pull_request.paths).toBeUndefined();
     const steps = workflow.jobs['weekly-refusal-cover'].steps;
+    expect(workflow.jobs['weekly-refusal-cover']['timeout-minutes']).toBeGreaterThanOrEqual(25);
     expect(steps.length).toBeGreaterThan(2);
     const relevant = steps.find((step: { id?: string }) => step.id === 'relevant');
     expect(relevant.env.WEEKLY_COVER_PATHS.split('\n')).toContain('supabase/migrations/**');

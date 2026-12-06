@@ -1,0 +1,3 @@
+# tests/engine-crash-outcomes-reach-owner-digest-and-resolution-proof.law.test.ts
+
+Every engine-crash-alarm resolved twin is proved in fn_sp_original_alert_proof and reliability_proved_source_resolution and excluded from fn_sp_daily_metrics_compute and fn_sp_digest_attention failure double-counting, while fn_sp_daily_metrics_compute publishes engine_crashes_confirmed and engine_reachability_blips separately, fn_reliability_incident_for_owner surfaces status_change recovery follow-ups and engine_crash_outcome, and ca_engine_crash_render_event renders recorded Outcome and Player path lines (migration 20261206055414).

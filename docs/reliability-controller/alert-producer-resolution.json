@@ -51,7 +51,8 @@
       "via": "fn_operational_alert_mirror_classify"
     },
     "engine-crash-alarm": {
-      "kind": "in-function",
+      "kind": "twin-event",
+      "via": "fn_ca_engine_crash_watch_step / fn_ca_engine_crash_watch_selfcheck (:resolved twin with payload.resolves)",
       "resolvers": ["fn_ca_engine_crash_watch_step", "fn_ca_engine_crash_watch_selfcheck"],
       "condition": "the engine answers /health again (30 seconds after the page), and the 15-second watch runs again"
     },
