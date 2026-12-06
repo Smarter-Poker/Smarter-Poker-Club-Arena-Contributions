@@ -334,18 +334,34 @@ export const FinancialAlertService = {
   },
 
   /**
-   * Resolve an alert (mark as handled)
+   * Resolve an alert (mark as handled with an explicit audit note).
    */
-  async resolve(alertId: string): Promise<void> {
+  async resolve(alertId: string, resolution: string): Promise<void> {
+    const cleanId = typeof alertId === 'string' ? alertId.trim() : '';
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId) ||
+      cleanId === '00000000-0000-0000-0000-000000000000'
+    ) {
+      throw new Error('Financial alert ID is invalid');
+    }
+    const cleanResolution = typeof resolution === 'string' ? resolution.trim() : '';
+    if (!cleanResolution) {
+      throw new Error('Financial alert resolution note is required');
+    }
+
     const { error } = await retryAsync(() =>
       supabase
         .from('financial_alerts')
-        .update({ resolved: true, resolved_at: new Date().toISOString() })
-        .eq('id', alertId)
+        .update({
+          resolved: true,
+          resolved_at: new Date().toISOString(),
+          resolution: cleanResolution,
+        })
+        .eq('id', cleanId)
     );
 
     if (error) {
-      reportError(error, 'FinancialAlertService.resolve', { alertId });
+      reportError(error, 'FinancialAlertService.resolve', { alertId: cleanId });
       throw error;
     }
   },

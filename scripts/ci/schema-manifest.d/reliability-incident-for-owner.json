@@ -1,0 +1,5 @@
+{
+  "_owner": "agent/22480cbb/fix/reliability-ui-and-ci-hardening",
+  "_comment": "public.fn_reliability_incident_for_owner installed in 20261110000020_reliability_controller_stage_b.sql and updated in 20261206055414",
+  "functions": ["fn_reliability_incident_for_owner"]
+}

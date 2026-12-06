@@ -595,6 +595,11 @@ it('updates live stats, downline fees and the verified identity without replacin
   await screen.findByText('River Shark');
   fireEvent.click(screen.getByRole('button', { name: '7 Days' }));
   await waitFor(() => expect(state.getMemberDetail).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(
+      state.rpc.mock.calls.filter(([name]) => name === 'ca_club_member_win_loss').length
+    ).toBeGreaterThanOrEqual(1)
+  );
   const selectedRange = state.getMemberDetail.mock.calls.at(-1)?.[2];
   const cardReads = state.rpc.mock.calls.filter(
     ([name]) => name === 'ca_club_member_win_loss'
@@ -617,8 +622,10 @@ it('updates live stats, downline fees and the verified identity without replacin
   expect(screen.getByText('Offline')).toBeInTheDocument();
   expect(state.getMemberDetail.mock.calls.at(-1)?.[2]).toEqual(selectedRange);
   expect(screen.getByText('321')).toBeInTheDocument();
-  expect(state.rpc.mock.calls.filter(([name]) => name === 'ca_club_member_win_loss')).toHaveLength(
-    cardReads + 1
+  await waitFor(() =>
+    expect(
+      state.rpc.mock.calls.filter(([name]) => name === 'ca_club_member_win_loss')
+    ).toHaveLength(cardReads + 1)
   );
   expect(screen.getByText('-44.00')).toBeInTheDocument();
   expect(state.getDownline).toHaveBeenCalledTimes(3);

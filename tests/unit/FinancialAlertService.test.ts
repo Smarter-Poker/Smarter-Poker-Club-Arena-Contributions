@@ -21,6 +21,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mockRpc = vi.fn();
 const mockInsert = vi.fn().mockResolvedValue({ error: null });
+const mockUpdate = vi.fn();
+const mockUpdateEq = vi.fn().mockResolvedValue({ error: null });
 
 vi.mock('../../src/lib/supabase', () => ({
   supabase: {
@@ -30,9 +32,12 @@ vi.mock('../../src/lib/supabase', () => ({
         mockInsert(...args);
         return Promise.resolve({ error: null });
       },
-      update: () => ({
-        eq: () => Promise.resolve({ error: null }),
-      }),
+      update: (...args: any[]) => {
+        mockUpdate(...args);
+        return {
+          eq: (...eqArgs: any[]) => mockUpdateEq(...eqArgs),
+        };
+      },
       select: () => ({
         eq: () => ({
           order: () => ({
@@ -278,6 +283,32 @@ describe('FinancialAlertService', () => {
         'FINANCIAL_ALERT',
         expect.objectContaining({ severity: 'critical' })
       );
+    });
+  });
+
+  describe('resolve', () => {
+    it('requires a valid non-nil alert UUID and a non-empty resolution note, persisting both', async () => {
+      await expect(FinancialAlertService.resolve('not-a-uuid', 'Fixed ledger')).rejects.toThrow(
+        /alert ID is invalid/
+      );
+      await expect(
+        FinancialAlertService.resolve('00000000-0000-0000-0000-000000000000', 'Fixed ledger')
+      ).rejects.toThrow(/alert ID is invalid/);
+      await expect(FinancialAlertService.resolve(OK_ALERT_ID, '   ')).rejects.toThrow(
+        /resolution note is required/
+      );
+      expect(mockUpdate).not.toHaveBeenCalled();
+
+      mockUpdateEq.mockResolvedValueOnce({ error: null });
+      await FinancialAlertService.resolve(OK_ALERT_ID, '  Verified payout settled cleanly  ');
+      expect(mockUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resolved: true,
+          resolution: 'Verified payout settled cleanly',
+          resolved_at: expect.any(String),
+        })
+      );
+      expect(mockUpdateEq).toHaveBeenCalledWith('id', OK_ALERT_ID);
     });
   });
 });

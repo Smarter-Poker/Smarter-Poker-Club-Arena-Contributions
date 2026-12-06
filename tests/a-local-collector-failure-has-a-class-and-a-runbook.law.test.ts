@@ -253,15 +253,42 @@ describe('a local collector failure has a class and a runbook', () => {
     expect(at).toBeGreaterThanOrEqual(0);
     for (const later of names.slice(at + 1)) {
       const text = read(later);
-      if (!/'local\.(?:pokeratlas|series|tournaments|tours|%)-runtime'/.test(text)) continue;
       if (!text.includes('reliability_alert_classes')) continue;
-      expect(text, later).not.toMatch(
-        /DELETE\s+FROM\s+smarter_private\.reliability_alert_classes/i
-      );
-      expect(text, `${later} keeps the runbook`).toContain(RUNBOOK);
-      expect(text, later).not.toMatch(
-        /'local\.(?:pokeratlas|%)-runtime',\s*'LocalScraperRuntimeFailure',\s*'%',\s*'%',\s*'unclassified'/
-      );
+      if (/'local\.(?:pokeratlas|series|tournaments|tours|%)-runtime'/.test(text)) {
+        expect(text, later).not.toMatch(
+          /DELETE\s+FROM\s+smarter_private\.reliability_alert_classes/i
+        );
+        expect(text, `${later} keeps the runbook`).toContain(RUNBOOK);
+        expect(text, later).not.toMatch(
+          /'local\.(?:pokeratlas|%)-runtime',\s*'LocalScraperRuntimeFailure',\s*'%',\s*'%',\s*'unclassified'/
+        );
+      }
+      // Guard against a later broad wildcard rule at priority <= 150 shadowing
+      // any of the four local.*-runtime sources on LocalScraperRuntimeFailure.
+      const rowTupleRe =
+        /\(\s*(\d+)\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'/g;
+      for (const m of text.matchAll(rowTupleRe)) {
+        const prio = Number(m[1]);
+        const srcPat = m[2];
+        const alertPat = m[3];
+        const sevPat = m[4];
+        const clsOrNote = m[5];
+        const sixth = m[6];
+        if (prio > 150) continue;
+        const matchesLocalCollector = SOURCES.some(
+          (src) =>
+            ilike(src, srcPat) &&
+            ilike(ALERT, alertPat) &&
+            (ilike('critical', sevPat) || ilike('info', sevPat))
+        );
+        if (matchesLocalCollector) {
+          expect(
+            [clsOrNote, sixth],
+            `${later} inserts priority ${prio} rule (${srcPat}, ${alertPat}) shadowing local collectors`
+          ).toContain('product_health');
+          expect(text, `${later} shadowing rule must retain ${RUNBOOK}`).toContain(RUNBOOK);
+        }
+      }
     }
   });
 });

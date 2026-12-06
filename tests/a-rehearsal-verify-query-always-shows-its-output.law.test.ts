@@ -150,7 +150,7 @@ describe('LAW: a rehearsal verify query always shows its output', () => {
     expect(r.stdin).toBe("\\timing on\nSELECT 'the verify query';\n");
   });
 
-  it('refuses a missing file without calling psql', () => {
+  it('refuses a missing or statement-empty file without calling psql', () => {
     const r = spawnSync('bash', ['-e', resolve(ROOT, RUNNER)], {
       encoding: 'utf8',
       env: {
@@ -160,6 +160,24 @@ describe('LAW: a rehearsal verify query always shows its output', () => {
       },
     });
     expect(r.status).toBe(2);
+
+    const dir = mkdtempSync(join(tmpdir(), 'rehearsal-verify-empty-'));
+    try {
+      const commentOnly = join(dir, 'empty.verify.sql');
+      writeFileSync(commentOnly, '-- comment only\n   \n-- nothing executable\n');
+      const rEmpty = spawnSync('bash', ['-e', resolve(ROOT, RUNNER)], {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH ?? '',
+          VERIFY_SQL: commentOnly,
+          REHEARSAL_PSQL: 'false',
+        },
+      });
+      expect(rEmpty.status).toBe(2);
+      expect(rEmpty.stdout + rEmpty.stderr).toContain('contains no executable SQL statements');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('the workflow step runs the script and no longer runs psql inline', () => {

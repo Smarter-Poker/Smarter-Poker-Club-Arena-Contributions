@@ -41,6 +41,7 @@ set +e
 set -uo pipefail
 
 [ -n "${VERIFY_SQL:-}" ] && [ -r "$VERIFY_SQL" ] || { echo "::error::run-rehearsal-verify: VERIFY_SQL is not a readable file."; exit 2; }
+grep -vE '^[[:space:]]*(--|$)' "$VERIFY_SQL" | grep -q '[^[:space:]]' || { echo "::error::run-rehearsal-verify: VERIFY_SQL contains no executable SQL statements."; exit 2; }
 NAME=${VERIFY_NAME:-$VERIFY_SQL}
 PSQL=${REHEARSAL_PSQL:-docker exec -i window-rehearsal-db psql -U postgres -d postgres}
 OUT=$(mktemp "${TMPDIR:-/tmp}/rehearsal-verify.XXXXXX") || { echo "::error::run-rehearsal-verify: no temporary file."; exit 2; }

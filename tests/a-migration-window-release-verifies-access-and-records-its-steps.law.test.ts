@@ -454,4 +454,65 @@ describe('LAW: a migration-window release verifies access before the window open
     expect(verdict.state).toBe('failed_checks');
     expect(verdict.failingChecks).toEqual(['Client Unit Tests (shard 4/4) (failure)']);
   });
+
+  it('returns ready_now for non-migration PRs without a window status, paginates PR files past 100, and strips shadowed tokens on failed probe remediation', () => {
+    const nonMigrationVerdict = evaluateGateVerdict({
+      checkRuns: makeCheckRuns(40, 5),
+      statusContexts: [],
+      requiresWindowGate: false,
+    });
+    expect(nonMigrationVerdict.state).toBe('ready_now');
+
+    // PR with >100 changed files where the migration sits on page 2 (file #101).
+    const baseRunner = makeFakeRunner({
+      merged: true,
+      mergedAt: '2026-12-05T01:10:15Z',
+      mergeCommitSha: '9999888877776666555544443333222211110000',
+    });
+    const paginatedFilesRunner = {
+      ...baseRunner,
+      gh(args: string[]) {
+        if (args[0] === 'api' && args[1] === 'graphql') {
+          const parsed = JSON.parse(baseRunner.gh(args));
+          parsed.data.repository.pullRequest.files = {
+            pageInfo: { hasNextPage: true },
+            nodes: Array.from({ length: 100 }, (_, i) => ({
+              path: `src/file-${i}.ts`,
+              changeType: 'MODIFIED',
+            })),
+          };
+          return JSON.stringify(parsed);
+        }
+        if (args[0] === 'api' && args.some((a) => a.includes('/pulls/12683/files'))) {
+          return JSON.stringify([
+            Array.from({ length: 100 }, (_, i) => ({
+              filename: `src/file-${i}.ts`,
+              status: 'modified',
+            })),
+            [{ filename: MIG_PATH, status: 'added' }],
+          ]);
+        }
+        return baseRunner.gh(args);
+      },
+    };
+
+    const failedProbeReceipt = executeWindowRelease({
+      mode: 'verify',
+      repo: REPO,
+      prNumber: 12683,
+      runner: paginatedFilesRunner,
+      nowMs: Date.parse('2026-12-05T01:14:00Z'),
+      cadence: 'three-hourly',
+      probeObservation: {
+        passed: false,
+        detail: 'HTTP 502 during post-install check',
+      },
+    });
+    expect(failedProbeReceipt.pr.ordinaryMigrations).toEqual([MIG_PATH]);
+    expect(failedProbeReceipt.requiredAction.needed).toBe(true);
+    expect(failedProbeReceipt.requiredAction.failedStep).toBe('first_healthy_probe');
+    expect(failedProbeReceipt.requiredAction.exactCommand).toMatch(
+      /^env -u GH_TOKEN -u GITHUB_TOKEN gh workflow run apply-merged-migration\.yml/
+    );
+  });
 });

@@ -168,6 +168,12 @@ describe('triage-engine-release-incident — read-only triage and sanctioned cla
     expect(inspectBody).not.toMatch(
       /\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|GRANT|REVOKE|CREATE)\b/i
     );
+    expect(inspectBody).toContain('FROM smarter_private.reliability_observations');
+    expect(inspectBody).toContain('FROM smarter_private.reliability_incident_events');
+    expect(inspectBody).toContain('LIMIT 25');
+    expect(inspectBody).toContain('smarter_private.ca_engine_crash_incident_outcomes');
+    expect(inspectBody).toContain('smarter_private.ca_engine_crash_events');
+    expect(inspectBody).toContain('smarter_private.ca_engine_crash_player_path');
     const claimBody = scriptText.slice(claimStart);
     expect(claimBody).toContain('SELECT smarter_private.fn_claim_reliability_incident(');
     expect(claimBody).toContain('$1::uuid');

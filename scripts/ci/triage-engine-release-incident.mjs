@@ -187,7 +187,7 @@ async function runInspect() {
          FROM smarter_private.reliability_observations
         WHERE incident_id = $1::uuid
         ORDER BY id DESC
-        LIMIT 5`,
+        LIMIT 25`,
       [incidentId]
     );
     const { rows: evtRows } = await client.query(
@@ -195,7 +195,7 @@ async function runInspect() {
          FROM smarter_private.reliability_incident_events
         WHERE incident_id = $1::uuid
         ORDER BY id DESC
-        LIMIT 5`,
+        LIMIT 25`,
       [incidentId]
     );
     const safeSelect = async (sql, params = []) => {
@@ -216,7 +216,7 @@ async function runInspect() {
                FROM public.operational_alert_events e
               WHERE e.id = ANY($1::bigint[])
               ORDER BY e.id DESC
-              LIMIT 5`,
+              LIMIT 25`,
             [inboxIds]
           )
         : [];
@@ -351,6 +351,29 @@ async function runInspect() {
                    FROM (VALUES ('report', f.report_md5), ('straddle', f.straddle_md5), ('advance', f.advance_md5), ('psm', f.psm_md5)) m(label, h)
                    JOIN pg_catalog.pg_proc q ON strpos(q.prosrc, m.h) > 0) AS all_pinners
            FROM fns f`
+      );
+    }
+    if (inc.incident_class === 'engine_crash' || inc.source === 'engine-crash-alarm') {
+      context.engineCrashIncidentOutcome = await safeSelect(
+        `SELECT crash_event_id, crash_event_kind, counted_as, outcome, episode_outcome,
+                decided_by, decided_at, player_path, player_path_samples_inside,
+                player_path_evidence
+           FROM smarter_private.ca_engine_crash_incident_outcomes
+          WHERE incident_id = $1::uuid`,
+        [incidentId]
+      );
+      context.engineCrashEvents = await safeSelect(
+        `SELECT e.id, e.watch_key, e.kind, e.detected_at, e.stopped_at, e.back_at,
+                e.crashed_instance, e.new_instance, e.release, e.new_release,
+                e.cause, e.probe, pp.verdict AS player_path_verdict,
+                pp.evidence AS player_path_evidence
+           FROM smarter_private.reliability_alert_members m
+           JOIN smarter_private.ca_engine_crash_events e ON e.alert_event_id = m.inbox_event_id
+           LEFT JOIN smarter_private.ca_engine_crash_player_path pp ON pp.event_id = e.id
+          WHERE m.incident_id = $1::uuid
+          ORDER BY e.id DESC
+          LIMIT 25`,
+        [incidentId]
       );
     }
     const openDriftIncidents = await safeSelect(

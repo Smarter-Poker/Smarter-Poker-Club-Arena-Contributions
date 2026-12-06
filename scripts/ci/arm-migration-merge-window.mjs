@@ -331,6 +331,7 @@ export function evaluateGateVerdict({
   mergeable = 'MERGEABLE',
   checkRuns = [],
   statusContexts = [],
+  requiresWindowGate = true,
 }) {
   if (isDraft) {
     return {
@@ -424,7 +425,7 @@ export function evaluateGateVerdict({
     };
   }
 
-  if (windowGate.state === 'success') {
+  if (windowGate.state === 'success' || (!requiresWindowGate && windowGate.state === 'missing')) {
     return {
       state: 'ready_now',
       reusedChecksOnHead: passedCount > 0,
@@ -707,7 +708,7 @@ const PR_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){
       viewerCanUpdate
       autoMergeRequest { enabledAt mergeMethod }
       labels(first:30){ nodes { name } }
-      files(first:100){ nodes { path changeType } }
+      files(first:100){ pageInfo { hasNextPage } nodes { path changeType } }
       commits(last:1){
         nodes {
           commit {
@@ -750,7 +751,18 @@ export function fetchReleaseSnapshot(runner, { repo, prNumber }) {
   const checkRuns = checkRunsPages.flatMap((p) => p.check_runs ?? []);
   const statusContexts = prNode.commits?.nodes?.[0]?.commit?.status?.contexts ?? [];
 
-  const rawFiles = prNode.files?.nodes ?? [];
+  let rawFiles = prNode.files?.nodes ?? [];
+  if (prNode.files?.pageInfo?.hasNextPage) {
+    const filePages = JSON.parse(
+      runner.gh(['api', '--paginate', '--slurp', `repos/${repo}/pulls/${prNumber}/files?per_page=100`])
+    );
+    rawFiles = filePages.flatMap((page) =>
+      (Array.isArray(page) ? page : []).map((f) => ({
+        path: f.filename,
+        changeType: String(f.status ?? 'MODIFIED').toUpperCase() === 'REMOVED' ? 'DELETED' : String(f.status ?? 'MODIFIED').toUpperCase(),
+      }))
+    );
+  }
   const filesWithSql = rawFiles.map((f) => {
     if (!/^supabase\/migrations\/[^/]+\.sql$/.test(f.path) || f.changeType === 'DELETED') return f;
     try {
@@ -839,6 +851,7 @@ export function executeWindowRelease({
     mergeable: snapshot.pr.mergeable,
     checkRuns: snapshot.checkRuns,
     statusContexts: snapshot.statusContexts,
+    requiresWindowGate: snapshot.pr.ordinaryMigrations.length > 0,
   });
 
   const access = {
@@ -1027,7 +1040,7 @@ export function executeWindowRelease({
       prNumber,
       headSha: snapshot.pr.headSha,
       windowStatus,
-      customCommand: `gh workflow run apply-merged-migration.yml --repo ${repo} --ref main -f migration=${(snapshot.pr.ordinaryMigrations[0] ?? '').replace(/^supabase\/migrations\//, '')} -f dry_run=true`,
+      customCommand: `env -u GH_TOKEN -u GITHUB_TOKEN gh workflow run apply-merged-migration.yml --repo ${repo} --ref main -f migration=${(snapshot.pr.ordinaryMigrations[0] ?? '').replace(/^supabase\/migrations\//, '')} -f dry_run=true`,
     });
   }
 

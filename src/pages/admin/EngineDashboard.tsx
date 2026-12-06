@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   getCashStats,
@@ -11,10 +11,49 @@ import {
 import { supabase } from '../../lib/supabase';
 import { reportError } from '../../utils/errorReporter';
 import { masterBus } from '../../core/MasterBus';
-import { useToast } from '../../components/common/Toast';
 import { SettlementCronStatus } from '../../components/SettlementCronStatus';
 import PageBar from '../../components/help/PageBar';
 import './EngineDashboard.css';
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface OwnerIncidentCrashOutcome {
+  crash_event_id?: number;
+  crash_event_kind?: string;
+  counted_as?: string;
+  outcome?: string;
+  episode_outcome?: string;
+  player_path?: string | null;
+  player_path_samples_inside?: number | null;
+  player_path_statement?: string | null;
+}
+
+interface OwnerIncidentEventRow {
+  at?: string;
+  kind?: string;
+  from_status?: string | null;
+  to_status?: string | null;
+  reason?: string | null;
+}
+
+interface OwnerIncidentRecord {
+  incident_id: string;
+  incident_class: string;
+  title: string;
+  severity: string;
+  status: string;
+  resolution_state?: string | null;
+  closure_basis?: string | null;
+  source?: string | null;
+  alertname?: string | null;
+  escalation_state?: string | null;
+  engine_release?: string | null;
+  occurrence_count?: number;
+  recurrence_count?: number;
+  engine_crash_outcome?: OwnerIncidentCrashOutcome | null;
+  handoff?: string | null;
+  events?: OwnerIncidentEventRow[];
+}
 
 export default function EngineDashboard() {
   const [stats, setStats] = useState<CashEngineStats>(getCashStats());
@@ -26,7 +65,28 @@ export default function EngineDashboard() {
      renders as unknown. */
   const [hydraStats, setHydraStats] = useState<{ available: number; seated: number } | null>(null);
   const [hydraError, setHydraError] = useState<string | null>(null);
-  const toast = useToast();
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Owner Reliability Incident Inspector state
+  const [incidentInput, setIncidentInput] = useState('');
+  const [incidentLoading, setIncidentLoading] = useState(false);
+  const [incidentError, setIncidentError] = useState<string | null>(null);
+  const [incidentRecord, setIncidentRecord] = useState<OwnerIncidentRecord | null>(null);
+
+  const refreshAllTelemetry = async () => {
+    setRefreshing(true);
+    try {
+      const [cash, tour] = await Promise.all([
+        refreshCashStats(),
+        refreshTournamentStats(),
+        loadHydraStats(),
+      ]);
+      setStats(cash);
+      setTStats(tour);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   // Initial + polled refresh of engine stats from Supabase. (Phase U2 Stage B:
   // replaces client-side cashGameOrchestrator/tournamentOrchestrator singletons.)
@@ -53,7 +113,7 @@ export default function EngineDashboard() {
   useEffect(() => {
     const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const refreshHydra = () => {
-      if (!isHidden()) loadHydraStats();
+      if (!isHidden()) void loadHydraStats();
     };
     refreshHydra();
     const interval = setInterval(refreshHydra, 20_000);
@@ -69,7 +129,7 @@ export default function EngineDashboard() {
       'TABLE_UPDATED',
       async () => {
         setStats(await refreshCashStats());
-        loadHydraStats();
+        void loadHydraStats();
       },
       500
     );
@@ -87,14 +147,6 @@ export default function EngineDashboard() {
       },
       500
     );
-    // HORSE_SEATED / HORSE_REMOVED listeners removed 2026-10-05: their only
-    // publisher was the browser-side persona rotation in HorseOrchestrator,
-    // removed with the rest of the client horse seating (horse seating is
-    // server-authoritative). Nothing emits them, so the refresh never ran.
-    // TABLE_BREAK_COMPLETED listener removed 2026-08-28: the server emits it
-    // only on the engine channel; it is never relayed onto the client bus, so
-    // this refresh never fired. Revive via a relay if wanted.
-    // Phase 4: Refresh stats on bomb pot triggers (cash game activity)
     const unsubBombPot = masterBus.subscribeDebounced(
       'BOMB_POT_TRIGGERED',
       async () => {
@@ -118,9 +170,7 @@ export default function EngineDashboard() {
        nothing to the admins it exists for, and the same request from any
        other tab was a question a player must not be able to ask at all.
        `fn_admin_horse_fleet_counts` counts as the owner, answers admins only
-       (fn_is_horse_admin), and returns sizes, never a roster. It also used
-       to read `.length` of a `count: 'exact'` page - the first 1,000 rows,
-       not the count. */
+       (fn_is_horse_admin), and returns sizes, never a roster. */
     const { data, error } = await supabase.rpc('fn_admin_horse_fleet_counts');
     if (error) {
       reportError(error, 'EngineDashboard.loadHydraStats');
@@ -140,41 +190,89 @@ export default function EngineDashboard() {
     });
   };
 
-  // Engine lifecycle is managed by Hetzner (`club-arena-engine` container via
-  // SSH/systemd). These handlers warn the operator and no-op; a separate admin
-  // flow can call POST https://engine.smarter.poker/admin/pause|/admin/resume.
-  const handleToggleOrchestrator = async () => {
-    toast.info('Engine is managed by the Hetzner container. Use SSH or the /admin/pause endpoint.');
-  };
-
-  const handleToggleTournament = async () => {
-    toast.info('Tournament engine runs on Hetzner. Use SSH or the /admin/pause endpoint to halt.');
+  const handleInspectIncident = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = incidentInput.trim();
+    if (!UUID_PATTERN.test(trimmed)) {
+      setIncidentRecord(null);
+      setIncidentError('Enter A Valid Incident ID');
+      return;
+    }
+    setIncidentLoading(true);
+    setIncidentError(null);
+    try {
+      const { data, error } = await supabase.rpc('fn_reliability_incident_for_owner', {
+        p_incident_id: trimmed,
+      });
+      if (error) {
+        reportError(error, 'EngineDashboard.handleInspectIncident', { incidentId: trimmed });
+        setIncidentRecord(null);
+        setIncidentError(
+          error.code === '42501'
+            ? 'Incident Inspection Is Available To The Platform Alert Recipient Only'
+            : 'Incident Details Could Not Be Read'
+        );
+        return;
+      }
+      if (!data || typeof data !== 'object') {
+        setIncidentRecord(null);
+        setIncidentError('No Incident Found For That ID');
+        return;
+      }
+      setIncidentRecord(data as OwnerIncidentRecord);
+    } catch (err) {
+      reportError(err, 'EngineDashboard.handleInspectIncident', { incidentId: trimmed });
+      setIncidentRecord(null);
+      setIncidentError('Incident Details Could Not Be Read');
+    } finally {
+      setIncidentLoading(false);
+    }
   };
 
   return (
     <div className="engine-dashboard">
       <PageBar
         title="Global Matrix Orchestrator"
-        summary="Master Control Panel For The Club Arena Cash Game And Hydra Engines."
+        summary="Read-Only Telemetry Panel For The Club Arena Cash, Tournament, And Hydra Fleet."
       >
-        <Link
-          to="/analytics"
-          style={{
-            padding: '6px 16px',
-            borderRadius: 8,
-            background: 'rgba(59, 130, 246, 0.15)',
-            border: '1px solid rgba(59, 130, 246, 0.3)',
-            color: '#3b82f6',
-            fontSize: 13,
-            fontWeight: 600,
-            textDecoration: 'none',
-          }}
-        >
-          Analytics Dashboard
-        </Link>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            data-testid="refresh-telemetry-button"
+            onClick={() => void refreshAllTelemetry()}
+            disabled={refreshing}
+            style={{
+              padding: '6px 14px',
+              borderRadius: 8,
+              background: 'rgba(34, 197, 94, 0.14)',
+              border: '1px solid rgba(34, 197, 94, 0.35)',
+              color: '#4ade80',
+              fontSize: 13,
+              fontWeight: 600,
+              cursor: refreshing ? 'wait' : 'pointer',
+            }}
+          >
+            {refreshing ? 'Refreshing Telemetry' : 'Refresh Telemetry'}
+          </button>
+          <Link
+            to="/analytics"
+            style={{
+              padding: '6px 16px',
+              borderRadius: 8,
+              background: 'rgba(59, 130, 246, 0.15)',
+              border: '1px solid rgba(59, 130, 246, 0.3)',
+              color: '#3b82f6',
+              fontSize: 13,
+              fontWeight: 600,
+              textDecoration: 'none',
+            }}
+          >
+            Analytics Dashboard
+          </Link>
+        </div>
       </PageBar>
 
-      {/* ── Settlement Cron Status ─────────────────────────────────── */}
+      {/* Settlement Cron Status */}
       <div style={{ marginBottom: 16 }}>
         <SettlementCronStatus />
       </div>
@@ -183,42 +281,46 @@ export default function EngineDashboard() {
         <div className="engine-card">
           <div className="card-header">
             <h3>Cash Game Master Engine</h3>
-            <span className={`status-badge ${stats.running ? 'online' : 'offline'}`}>
-              {stats.running ? 'ONLINE' : 'OFFLINE'}
+            <span className={`status-badge ${stats.available ? 'online' : 'offline'}`}>
+              {stats.available ? 'Online' : 'Unavailable'}
             </span>
           </div>
           <p className="card-desc">
-            Controls All HeadlessTableEngine Instances Globally. When Online, Active Tables Will
-            Automatically Deal Hands.
+            Durable Cash Table And Hand Counts Read Directly From Production Records. Engine
+            Lifecycle Runs On The Dedicated Hetzner Host.
           </p>
           <div className="card-metrics">
             <div className="metric">
               <span className="label">Active Tables</span>
-              <span className="value">{stats.activeTables}</span>
+              <span className="value">{stats.available ? stats.activeTables : '--'}</span>
             </div>
             <div className="metric">
               <span className="label">Total Hands Dealt</span>
-              <span className="value">{stats.totalHandsDealt.toLocaleString()}</span>
+              <span className="value">
+                {stats.available ? stats.totalHandsDealt.toLocaleString() : '--'}
+              </span>
             </div>
           </div>
-          <button
-            className={`engine-btn ${stats.running ? 'btn-stop' : 'btn-start'}`}
-            onClick={handleToggleOrchestrator}
-          >
-            {stats.running ? 'SHUTDOWN ENGINE' : 'IGNITE ENGINE'}
+          {stats.error && (
+            <p className="card-desc" role="alert" style={{ color: '#f87171', minHeight: 0 }}>
+              {stats.error}
+            </p>
+          )}
+          <button className="engine-btn btn-secondary" type="button" disabled>
+            Managed By Hetzner Engine Host
           </button>
         </div>
 
         <div className="engine-card">
           <div className="card-header">
             <h3>Hydra Fleet Command</h3>
-            <span className={`status-badge ${stats.running ? 'online' : 'offline'}`}>
-              {stats.running ? 'ACTIVE' : 'IDLE'}
+            <span className={`status-badge ${hydraStats ? 'online' : 'offline'}`}>
+              {hydraStats ? 'Active' : 'Unavailable'}
             </span>
           </div>
           <p className="card-desc">
-            Manages The 300+ Horse Liquidity Fleet. Automatically Seeds Empty Tables And Organically
-            Recedes When Real Players Join.
+            Server-Authoritative Liquidity Fleet Counts Reported By The Platform Admin Counter
+            Without Exposing Individual Identities.
           </p>
           <div className="card-metrics">
             <div className="metric">
@@ -231,21 +333,11 @@ export default function EngineDashboard() {
             </div>
           </div>
           {hydraError && (
-            <p className="card-desc" role="alert" style={{ color: '#f87171' }}>
+            <p className="card-desc" role="alert" style={{ color: '#f87171', minHeight: 0 }}>
               {hydraError}
             </p>
           )}
-          <div className="card-metrics" style={{ marginTop: 8 }}>
-            <div className="metric">
-              <span className="label">3-Player Min</span>
-              <span className="value text-green">ENFORCING</span>
-            </div>
-            <div className="metric">
-              <span className="label">Persona Rotation</span>
-              <span className="value text-green">30M CYCLE</span>
-            </div>
-          </div>
-          <button className="engine-btn btn-secondary" disabled>
+          <button className="engine-btn btn-secondary" type="button" disabled>
             Hydra Is Linked To Master Engine
           </button>
         </div>
@@ -253,31 +345,148 @@ export default function EngineDashboard() {
         <div className="engine-card">
           <div className="card-header">
             <h3>Tournament Director</h3>
-            <span className={`status-badge ${tStats.running ? 'online' : 'offline'}`}>
-              {tStats.running ? 'ONLINE' : 'OFFLINE'}
+            <span className={`status-badge ${tStats.available ? 'online' : 'offline'}`}>
+              {tStats.available ? 'Online' : 'Unavailable'}
             </span>
           </div>
           <p className="card-desc">
-            Controls All TournamentEngine Instances Globally. When Online, Tournaments Will
-            Automatically Start, Break Tables, And Process Payouts.
+            Counts Registering, Running, And Bagged Multi-Day Tournaments Alongside Recorded
+            Tournament Entries.
           </p>
           <div className="card-metrics">
             <div className="metric">
               <span className="label">Active Tourneys</span>
-              <span className="value">{tStats.activeTournaments}</span>
+              <span className="value">{tStats.available ? tStats.activeTournaments : '--'}</span>
             </div>
             <div className="metric">
               <span className="label">Total Players</span>
-              <span className="value">{tStats.totalPlayers.toLocaleString()}</span>
+              <span className="value">
+                {tStats.available ? tStats.totalPlayers.toLocaleString() : '--'}
+              </span>
             </div>
           </div>
-          <button
-            className={`engine-btn ${tStats.running ? 'btn-stop' : 'btn-start'}`}
-            onClick={handleToggleTournament}
-          >
-            {tStats.running ? 'SHUTDOWN DIRECTOR' : 'START DIRECTOR'}
+          {tStats.error && (
+            <p className="card-desc" role="alert" style={{ color: '#f87171', minHeight: 0 }}>
+              {tStats.error}
+            </p>
+          )}
+          <button className="engine-btn btn-secondary" type="button" disabled>
+            Managed By Hetzner Tournament Host
           </button>
         </div>
+      </div>
+
+      {/* Owner Reliability Incident Inspector */}
+      <div
+        className="engine-card engine-incident-inspector"
+        data-testid="owner-incident-inspector"
+        style={{ marginTop: 24 }}
+      >
+        <div className="card-header">
+          <h3>Owner Reliability Incident Inspector</h3>
+          <span className="status-badge online">Owner Only</span>
+        </div>
+        <p className="card-desc" style={{ minHeight: 0, marginBottom: 16 }}>
+          Read Structured Reliability Incident State, Engine Crash Classification, Player Path
+          Observation, And Recovery Handoff Notes By Incident ID.
+        </p>
+        <form onSubmit={(e) => void handleInspectIncident(e)} className="inspector-form">
+          <input
+            type="text"
+            aria-label="Incident ID"
+            placeholder="Enter Reliability Incident ID"
+            value={incidentInput}
+            onChange={(e) => setIncidentInput(e.target.value)}
+            className="inspector-input"
+          />
+          <button type="submit" className="inspector-submit" disabled={incidentLoading}>
+            {incidentLoading ? 'Inspecting Incident' : 'Inspect Incident'}
+          </button>
+        </form>
+
+        {incidentError && (
+          <p
+            role="alert"
+            style={{ color: '#f87171', fontSize: 13, marginTop: 12, marginBottom: 0 }}
+          >
+            {incidentError}
+          </p>
+        )}
+
+        {incidentRecord && (
+          <div className="inspector-result" data-testid="owner-incident-result">
+            <div className="card-metrics" style={{ marginTop: 16, marginBottom: 16 }}>
+              <div className="metric">
+                <span className="label">Title</span>
+                <span className="value inspector-value-sm">{incidentRecord.title}</span>
+              </div>
+              <div className="metric">
+                <span className="label">Status And Severity</span>
+                <span className="value inspector-value-sm">
+                  {incidentRecord.status} / {incidentRecord.severity}
+                </span>
+              </div>
+              <div className="metric">
+                <span className="label">Incident Class</span>
+                <span className="value inspector-value-sm">{incidentRecord.incident_class}</span>
+              </div>
+              <div className="metric">
+                <span className="label">Escalation State</span>
+                <span className="value inspector-value-sm">
+                  {incidentRecord.escalation_state ?? 'None'}
+                </span>
+              </div>
+            </div>
+
+            {incidentRecord.engine_crash_outcome && (
+              <div
+                className="card-metrics"
+                data-testid="owner-incident-crash-outcome"
+                style={{ marginBottom: 16 }}
+              >
+                <div className="metric">
+                  <span className="label">Counted Outcome</span>
+                  <span className="value inspector-value-sm">
+                    {incidentRecord.engine_crash_outcome.counted_as ?? 'Pending'}
+                  </span>
+                </div>
+                <div className="metric">
+                  <span className="label">Player Path</span>
+                  <span className="value inspector-value-sm">
+                    {incidentRecord.engine_crash_outcome.player_path ?? 'Unrecorded'}
+                  </span>
+                </div>
+                {incidentRecord.engine_crash_outcome.player_path_statement && (
+                  <div className="metric" style={{ gridColumn: '1 / -1' }}>
+                    <span className="label">Player Path Evidence</span>
+                    <span className="value inspector-value-sm">
+                      {incidentRecord.engine_crash_outcome.player_path_statement}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {incidentRecord.handoff && (
+              <pre className="inspector-handoff">{incidentRecord.handoff}</pre>
+            )}
+
+            {Array.isArray(incidentRecord.events) && incidentRecord.events.length > 0 && (
+              <div style={{ marginTop: 12 }}>
+                <div className="inspector-section-title">Recent Incident Events</div>
+                <ul className="inspector-events">
+                  {incidentRecord.events.slice(0, 8).map((ev, idx) => (
+                    <li key={`${ev.at ?? 'ev'}-${idx}`}>
+                      <span>{ev.kind ?? 'Event'}</span>
+                      {ev.to_status ? <span> ({ev.to_status})</span> : null}
+                      {ev.at ? <span> · {ev.at}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
