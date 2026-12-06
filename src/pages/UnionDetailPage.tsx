@@ -598,7 +598,7 @@ export default function UnionDetailPage() {
 
     return () => {
       alive = false;
-      masterBus.removeRegisteredChannel(channelKey);
+      masterBus.removeRegisteredChannel(channelKey, channel);
       unsubUnion();
       unsubTable();
     };

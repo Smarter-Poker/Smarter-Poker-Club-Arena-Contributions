@@ -288,8 +288,22 @@ export default function AnalyticsDashboard() {
   }, [refreshAll]);
 
   useEffect(() => {
-    const interval = setInterval(refreshAll, 30_000);
-    return () => clearInterval(interval);
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    const interval = setInterval(() => {
+      if (!isHidden()) void refreshAll();
+    }, 30_000);
+    const onVisible = () => {
+      if (!isHidden()) void refreshAll();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisible);
+    }
+    return () => {
+      clearInterval(interval);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
+    };
   }, [refreshAll]);
 
   // Debounced refresh helper — single ref preserved across renders and cleared on unmount.

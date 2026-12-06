@@ -226,7 +226,7 @@ export const ClubFinancialDashboard = ({
         }
       });
     return () => {
-      masterBus.removeRegisteredChannel(channelKey);
+      masterBus.removeRegisteredChannel(channelKey, channel);
     };
   }, [realtimeClubId, refreshDashboard]);
 

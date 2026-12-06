@@ -125,11 +125,15 @@ describe('an election that finds nothing is reported, not silently replaced', ()
 });
 
 describe('a bought seat reads SEATED in the lobby', () => {
-  it('the seat set carries the tournament id alongside the table id', () => {
-    // A spin row is keyed by tournament id, so a set of table ids alone could
-    // never satisfy playerStateOf's first branch.
-    expect(club).toContain("select('table_id, tables!table_seats_table_id_fkey(tournament_id)')");
+  it('the seat set carries the tournament id and cash cluster id alongside the table id', () => {
+    // A spin row is keyed by tournament id and a collapsed cash game row is
+    // keyed by Main 1 (with entry.game.id = cluster_id), so a set of table ids
+    // alone could miss both seat-first tournaments and Feeder / Main 2 seats.
+    expect(club).toContain(
+      "select('table_id, tables!table_seats_table_id_fkey(tournament_id, cluster_id)')"
+    );
     expect(club).toContain('tournamentId ? [r.table_id, tournamentId] : [r.table_id]');
+    expect(club).toContain('if (clusterId) ids.push(clusterId);');
   });
 });
 

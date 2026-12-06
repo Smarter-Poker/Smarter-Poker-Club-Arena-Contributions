@@ -92,12 +92,25 @@ export function useCashGameLobby(
 
   useEffect(() => {
     if (!enabled || !gameId) return;
-    void load();
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (!isHidden()) void load();
     const timer = window.setInterval(() => {
+      if (isHidden()) return;
       // Let a slow reply finish, and let mutations perform their own confirmation read.
       if (session.pendingRead === null && session.action === null) void load();
     }, pollMs);
-    return () => window.clearInterval(timer);
+    const onVisible = () => {
+      if (!isHidden() && session.pendingRead === null && session.action === null) void load();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisible);
+    }
+    return () => {
+      window.clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
+    };
   }, [enabled, gameId, load, pollMs, refreshKey, session]);
 
   const beginAction = useCallback(() => {

@@ -1812,6 +1812,9 @@ const COL_ACTIONS: ColumnDef = {
          commits, so Join Game is shown and not offered. A seated player still
          returns to their own seat. */
       const switching = !seated && Boolean(e.game?.switching);
+      const joinsClosed = !seated && Boolean(e.game?.lightning?.joinsClosed);
+      const actionBusy = Boolean(ctx.actionBusy);
+      const joinBlocked = switching || joinsClosed || actionBusy;
       return (
         <span className="lt-actions">
           {ctx.onViewTable && (
@@ -1819,7 +1822,8 @@ const COL_ACTIONS: ColumnDef = {
               type="button"
               className="lt-act lt-act--ghost"
               data-act="view"
-              onClick={run}
+              onClick={actionBusy ? undefined : run}
+              disabled={actionBusy}
               aria-label={`${game ? 'View Game' : 'View Table'} ${e.name}`}
             >
               {game ? 'View Game' : 'View Table'}
@@ -1841,7 +1845,9 @@ const COL_ACTIONS: ColumnDef = {
               type="button"
               className={`lt-act ${waiting ? 'lt-act--done' : 'lt-act--primary'}`}
               data-act="waitlist"
-              onClick={run}
+              onClick={actionBusy ? undefined : run}
+              disabled={actionBusy}
+              aria-busy={actionBusy || undefined}
               aria-label={`${waiting ? 'Leave Waitlist For' : 'Join Waitlist For'} ${e.name}`}
             >
               {waiting ? 'Leave Waitlist' : 'Join Waitlist'}
@@ -1866,9 +1872,11 @@ const COL_ACTIONS: ColumnDef = {
               type="button"
               className="lt-act lt-act--primary"
               data-act="join"
-              onClick={switching ? undefined : run}
-              disabled={switching}
-              aria-disabled={switching ? 'true' : undefined}
+              onClick={joinBlocked ? undefined : run}
+              disabled={joinBlocked}
+              aria-disabled={switching || joinsClosed ? 'true' : undefined}
+              aria-busy={actionBusy || undefined}
+              title={joinsClosed ? 'New Joins Paused' : undefined}
               aria-label={`${seated ? 'Return To' : headsUp ? 'Sit Down At' : 'Join'} ${e.name}`}
             >
               {seated

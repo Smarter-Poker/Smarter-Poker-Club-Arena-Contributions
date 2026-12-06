@@ -55,7 +55,11 @@ import {
   type LightningOverviewCluster,
 } from '../../lightning/lightningOperatorApi';
 import { drainPhaseLabel } from '../../lightning/lightningOperatorControls';
-import { OVERVIEW_REFRESH_MS, usePolledAnswer } from '../../lightning/useLightningOperator';
+import {
+  OVERVIEW_REFRESH_MS,
+  useOperatorClock,
+  usePolledAnswer,
+} from '../../lightning/useLightningOperator';
 import LightningClusterDetail from './lightning/LightningClusterDetail';
 import {
   AnswerState,
@@ -249,10 +253,12 @@ export default function ClubLightningOperationsPage() {
   const [params, setParams] = useSearchParams();
   const clusterParam = params.get('cluster');
   const clusterId = clusterParam && UUID.test(clusterParam) ? clusterParam : null;
+  const invalidClusterParam = Boolean(clusterParam && !clusterId);
 
   /* The route carries the club's slug or its uuid; the doors take a uuid. A
      uuid typed into the URL is accepted as itself; anything else is resolved
      once, exactly as the insurance report resolves it. */
+  const [resolveNonce, setResolveNonce] = useState(0);
   const [resolution, setResolution] = useState<Resolution>({ key: clubId, status: 'resolving' });
   useEffect(() => {
     let live = true;
@@ -290,20 +296,21 @@ export default function ClubLightningOperationsPage() {
     return () => {
       live = false;
     };
-  }, [clubId]);
+  }, [clubId, resolveNonce]);
 
   const clubUUID = resolution.key === clubId && resolution.status === 'ok' ? resolution.uuid : null;
 
   /* The overview reads only while it is the view on screen: the Cluster
      detail runs its own loop, and two loops for one operator is waste. */
-  const overviewScope = clubUUID && !clusterId ? `overview:${clubUUID}` : null;
+  const overviewScope =
+    clubUUID && !clusterId && !invalidClusterParam ? `overview:${clubUUID}` : null;
   const overview = usePolledAnswer<LightningOverview>(
     overviewScope,
     () => fetchLightningOverview(clubUUID as string),
     OVERVIEW_REFRESH_MS
   );
 
-  const now = overview.refreshedAt ?? Date.now();
+  const now = useOperatorClock(OVERVIEW_REFRESH_MS, overview.answer?.status === 'ok');
 
   const openCluster = (id: string) => setParams({ cluster: id });
   const closeCluster = () => setParams({});
@@ -399,19 +406,38 @@ export default function ClubLightningOperationsPage() {
       />
       <div className="arena-switch arena-ops-keys arena-ops-primary">
         <button type="button" onClick={overview.refresh} disabled={!overviewScope}>
-          {overview.loading ? 'Reading' : 'Refresh'}
+          {overview.loading || resolution.status === 'resolving' ? 'Reading' : 'Refresh'}
         </button>
         <button type="button" onClick={() => navigate(`/clubs/${clubId}/operations`)}>
           Back
         </button>
       </div>
 
-      <section className="arena-case arena-ops-case" aria-label="Lightning Clusters">
+      <section className="arena-case arena-ops-case" aria-label="Cluster Overview">
         <h2 className="arena-section-title">
           Clusters<small>{pill}</small>
         </h2>
-        {resolution.key === clubId && resolution.status === 'error' ? (
-          <ArenaState tone="error" title="The Club Could Not Be Resolved" />
+        {invalidClusterParam ? (
+          <ArenaState
+            tone="error"
+            title="Invalid Cluster Identifier"
+            message="Select A Cluster From Lightning Operations."
+            actions={
+              <button type="button" onClick={closeCluster}>
+                All Clusters
+              </button>
+            }
+          />
+        ) : resolution.key === clubId && resolution.status === 'error' ? (
+          <ArenaState
+            tone="error"
+            title="The Club Could Not Be Resolved"
+            actions={
+              <button type="button" onClick={() => setResolveNonce((n) => n + 1)}>
+                Retry
+              </button>
+            }
+          />
         ) : !answer || answer.status !== 'ok' ? (
           <AnswerState answer={answer} onRetry={overview.refresh} />
         ) : (

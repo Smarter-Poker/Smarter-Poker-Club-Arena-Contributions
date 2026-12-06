@@ -29,11 +29,23 @@ export function useGameFloor(clubUuid: string | null, limit = 20) {
 
   useEffect(() => {
     alive.current = true;
-    void refresh();
-    const t = setInterval(() => void refresh(), REFRESH_MS);
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (!isHidden()) void refresh();
+    const t = setInterval(() => {
+      if (!isHidden()) void refresh();
+    }, REFRESH_MS);
+    const onVisible = () => {
+      if (!isHidden()) void refresh();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisible);
+    }
     return () => {
       alive.current = false;
       clearInterval(t);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
     };
   }, [refresh]);
 

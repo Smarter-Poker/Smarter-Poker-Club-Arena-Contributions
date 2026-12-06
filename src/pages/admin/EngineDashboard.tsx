@@ -31,20 +31,37 @@ export default function EngineDashboard() {
   // Initial + polled refresh of engine stats from Supabase. (Phase U2 Stage B:
   // replaces client-side cashGameOrchestrator/tournamentOrchestrator singletons.)
   useEffect(() => {
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const refresh = async () => {
+      if (isHidden()) return;
       const [cash, tour] = await Promise.all([refreshCashStats(), refreshTournamentStats()]);
       setStats(cash);
       setTStats(tour);
     };
-    refresh();
-    const interval = setInterval(refresh, 5000); // 5s — durable reads; no need for 1s
-    return () => clearInterval(interval);
+    void refresh();
+    const interval = setInterval(() => void refresh(), 15_000);
+    const onVisible = () => {
+      if (!isHidden()) void refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   useEffect(() => {
-    loadHydraStats();
-    const interval = setInterval(loadHydraStats, 10000); // 10s refresh for Hydra
-    return () => clearInterval(interval);
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    const refreshHydra = () => {
+      if (!isHidden()) loadHydraStats();
+    };
+    refreshHydra();
+    const interval = setInterval(refreshHydra, 20_000);
+    document.addEventListener('visibilitychange', refreshHydra);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshHydra);
+    };
   }, []);
 
   useEffect(() => {

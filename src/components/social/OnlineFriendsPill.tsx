@@ -31,10 +31,24 @@ export default function OnlineFriendsPill({ userId, onFriendClick }: OnlineFrien
 
   useEffect(() => {
     if (!userId) return;
-    loadOnlineFriends();
-    // Refresh every 60 seconds to keep online status current
-    const interval = setInterval(loadOnlineFriends, 60_000);
-    return () => clearInterval(interval);
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (!isHidden()) loadOnlineFriends();
+    // Refresh every 60 seconds while visible to keep online status current
+    const interval = setInterval(() => {
+      if (!isHidden()) loadOnlineFriends();
+    }, 60_000);
+    const onVisible = () => {
+      if (!isHidden()) loadOnlineFriends();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisible);
+    }
+    return () => {
+      clearInterval(interval);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
+    };
   }, [userId]);
 
   // Q3: Bus listeners — instant refresh when friends come online or status changes

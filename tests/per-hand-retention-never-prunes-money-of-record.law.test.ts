@@ -158,12 +158,11 @@ describe('per-hand retention never prunes money of record', () => {
     expect([...new Set(deleteTargets(code))]).toEqual(['ca_hand_fact_projection_receipts']);
   });
 
-  it('no retention or prune migration from this one on deletes money of record', () => {
+  it('no migration from this one on deletes money of record', () => {
     const offenders: string[] = [];
     for (const file of readdirSync(MIGRATIONS)) {
       const version = file.slice(0, 14);
       if (!/^\d{14}_/.test(file) || version < VERSION) continue;
-      if (!/(retention|prune|pruning|purge)/i.test(file)) continue;
       const text = readFileSync(resolve(MIGRATIONS, file), 'utf8').replace(/--[^\n]*/g, '');
       for (const target of deleteTargets(text)) {
         if (NEVER_PRUNED.includes(target)) offenders.push(`${file}: ${target}`);

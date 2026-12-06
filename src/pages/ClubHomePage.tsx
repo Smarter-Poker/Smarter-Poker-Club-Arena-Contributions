@@ -2069,10 +2069,12 @@ function ClubHomePageContent({
       // the one we are deliberately tearing down.
       masterBus.removeChannelFactory(`club-tables-${clubId}`);
       if (mountInstanceId > 1) masterBus.removeChannelFactory(channelKey);
-      if (mountInstanceId > 1) {
-        masterBus.removeRegisteredChannel(channelKey, activeChannel ?? undefined);
-      } else {
-        masterBus.removeRegisteredChannel(`club-tables-${clubId}`);
+      if (activeChannel) {
+        if (mountInstanceId > 1) {
+          masterBus.removeRegisteredChannel(channelKey, activeChannel);
+        } else {
+          masterBus.removeRegisteredChannel(`club-tables-${clubId}`, activeChannel);
+        }
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2641,15 +2643,6 @@ function ClubHomePageContent({
     event: '*',
     onPayload: handleMemberUpdate,
     enabled: !!resolvedClubId && !isAutomaticArena,
-  });
-
-  useMasterBusChannel({
-    channelName: clubId ? `club-agents-${clubId}` : null,
-    table: 'agents',
-    filter: resolvedClubId ? `club_id=eq.${resolvedClubId}` : null,
-    event: '*',
-    onPayload: () => setAgentSetupRevision((revision) => revision + 1),
-    enabled: !!resolvedClubId && isOwner,
   });
 
   // ── Bus Listeners: cross-page event reactivity (subscribeDebounced) ──
@@ -4397,7 +4390,7 @@ function ClubHomePageContent({
              the set makes the seated branch reachable for seat-first games
              and changes nothing for cash rows, which still key on table_id. */
           .from('table_seats')
-          .select('table_id, tables!table_seats_table_id_fkey(tournament_id)')
+          .select('table_id, tables!table_seats_table_id_fkey(tournament_id, cluster_id)')
           .eq('user_id', currentUserId)
           .is('left_at', null)
           .limit(QUERY_LIMITS.LIST),
@@ -4424,10 +4417,12 @@ function ClubHomePageContent({
         setSeatedTableIds(
           new Set(
             (seatsRes.data || []).flatMap((r: any) => {
-              const tournamentId = Array.isArray(r.tables)
-                ? r.tables[0]?.tournament_id
-                : r.tables?.tournament_id;
-              return tournamentId ? [r.table_id, tournamentId] : [r.table_id];
+              const tbl = Array.isArray(r.tables) ? r.tables[0] : r.tables;
+              const tournamentId = tbl?.tournament_id;
+              const clusterId = tbl?.cluster_id;
+              const ids = tournamentId ? [r.table_id, tournamentId] : [r.table_id];
+              if (clusterId) ids.push(clusterId);
+              return ids;
             })
           )
         );
@@ -4696,6 +4691,7 @@ function ClubHomePageContent({
 
   const handleJoinTable = useCallback(
     (tableId: string) => {
+      if (!gameEntryScope.active || gameEntryScope.busy) return;
       haptic.medium();
       /* JOIN GAME (Gate 4, 2026-09-05). A must-move game is one row on the
          board (R10) and its row is Main 1 - but JOIN must never simply open
@@ -4710,15 +4706,14 @@ function ClubHomePageContent({
          seat to choose. Its one door is the Lightning route, which opens the
          player's pool session or takes them through the Cluster's join. */
       if (row?.cluster_id && isLightningMode(row.cluster_mode)) {
-        // Leaving unmounts the panel. Closing it first also schedules the
-        // lobby's query-string sync, which can overwrite this navigation.
+        // Leaving unmounts a routed lobby; an embedded lobby closes its body portal.
+        if (clubIdOverride) setPanelOpen(false);
         navigate(lightningJoinRoute(row.cluster_id));
         return;
       }
-      setPanelOpen(false);
       if (row?.cluster_id && row.cluster_must_move !== false) {
-        if (!gameEntryScope.active || gameEntryScope.busy) return;
         gameEntryScope.busy = true;
+        setPreparingCashScope(gameEntryScope);
         const gameId = row.cluster_id;
         void (async () => {
           try {
@@ -4729,12 +4724,15 @@ function ClubHomePageContent({
               // Watch from Main 1 while the place is held; the Must Move box
               // on that table shows the list place and offers the chair when
               // one opens.
-              warmTable(tableId);
-              navigate(`/table/${tableId}`);
+              const waitDest = r.table_id || tableId;
+              warmTable(waitDest);
+              setPanelOpen(false);
+              navigate(`/table/${waitDest}`);
               return;
             }
             const dest = r.table_id || tableId;
             warmTable(dest);
+            setPanelOpen(false);
             navigate(`/table/${dest}`);
           } catch (err) {
             if (!gameEntryScope.active) return;
@@ -4742,10 +4740,12 @@ function ClubHomePageContent({
             toast.warning(await withFreezeTime(joinGameRefusalText(err)));
           } finally {
             gameEntryScope.busy = false;
+            setPreparingCashScope((scope) => (scope === gameEntryScope ? null : scope));
           }
         })();
         return;
       }
+      setPanelOpen(false);
       // Execute navigate in the next tick to ensure the panel unmounts safely
       // without interrupting React Router transition internals
       // The card is closing and TablePage is one tick away - warm the table so
@@ -6675,6 +6675,18 @@ function ClubHomePageContent({
                         <p className="empty-hint">
                           Empty Tables Are Hidden. Select Show Empty Tables To Include Them.
                         </p>
+                        <div className="empty-actions">
+                          <button
+                            type="button"
+                            className="empty-action"
+                            onClick={() => {
+                              haptic.selection();
+                              setShowEmptyTables(true);
+                            }}
+                          >
+                            Show Empty Tables
+                          </button>
+                        </div>
                       </>
                     ) : totalHere === 0 ? (
                       <>
@@ -6820,8 +6832,14 @@ function ClubHomePageContent({
           clubId={clubId}
           inviteCode={clubInviteCode}
           currentUserId={currentUserId}
-          waitlisted={waitlistedTableIds.has(selectedEntry.id)}
-          seated={seatedTableIds.has(selectedEntry.id)}
+          waitlisted={
+            waitlistedTableIds.has(selectedEntry.id) ||
+            Boolean(selectedEntry.game && waitlistedTableIds.has(selectedEntry.game.id))
+          }
+          seated={
+            seatedTableIds.has(selectedEntry.id) ||
+            Boolean(selectedEntry.game && seatedTableIds.has(selectedEntry.game.id))
+          }
           registered={registeredTournamentIds.has(selectedEntry.id)}
           /* `deletingTableId` was set in three places and read in none, so a
              table delete showed no busy state anywhere; `isRegisteringMtt`

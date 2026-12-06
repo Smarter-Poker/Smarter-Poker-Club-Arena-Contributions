@@ -208,8 +208,9 @@ export default function AgentPortalPage() {
   // RT subscription: auto-refresh when agent wallet changes in Supabase
   useEffect(() => {
     if (!user?.id || !agentPkId) return;
-    masterBus
-      .getOrCreateChannel(`agent-portal-${user.id}-${agentPkId}`)
+    const channelKey = `agent-portal-${user.id}-${agentPkId}`;
+    const channel = masterBus
+      .getOrCreateChannel(channelKey)
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'agents', filter: `user_id=eq.${user.id}` },
@@ -220,14 +221,6 @@ export default function AgentPortalPage() {
       .on(
         'postgres_changes',
         {
-          // SWEEP #3 (2026-07-23): commission_ledger never existed - the
-          // per-hand commission ledger is agent_commissions, keyed by auth
-          // user_id. That fixed the table NAME. It does not make this live:
-          // agent_commissions left the publication in the 2026-09-06 trim
-          // (1,802,610 writes, 6.7M live rows), as did `agents` above, so
-          // neither of these two subscriptions delivers anything. The page is
-          // covered by useVisibilityRefresh(loadData) instead, which re-runs
-          // both loadWallet() and loadCommissionHistory().
           event: 'INSERT',
           schema: 'public',
           table: 'agent_commissions',
@@ -246,7 +239,7 @@ export default function AgentPortalPage() {
         }
       });
     return () => {
-      masterBus.removeRegisteredChannel(`agent-portal-${user.id}-${agentPkId}`);
+      masterBus.removeRegisteredChannel(channelKey, channel);
     };
     // Realtime identity is the signed-in user, selected club, and resolved agent record.
     // eslint-disable-next-line react-hooks/exhaustive-deps

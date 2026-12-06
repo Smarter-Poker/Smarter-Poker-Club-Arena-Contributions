@@ -250,7 +250,7 @@ export default function AgentPromoPanel({
     let active = true;
     const scope = readScope;
     const channelKey = `agent-promo-${clubId}-${userId}`;
-    masterBus
+    const channel = masterBus
       .getOrCreateChannel(channelKey)
       .on(
         'postgres_changes',
@@ -311,7 +311,7 @@ export default function AgentPromoPanel({
       });
     return () => {
       active = false;
-      masterBus.removeRegisteredChannel(channelKey);
+      masterBus.removeRegisteredChannel(channelKey, channel);
     };
   }, [clubId, userId, isAgent, readScope, refreshDownline, manualOnly]);
 

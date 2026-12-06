@@ -458,11 +458,6 @@ function DashboardTab({ clubId }: { clubId: string }) {
       channel
         .on(
           'postgres_changes',
-          { event: '*', schema: 'public', table: 'tables', filter: `club_id=eq.${resolvedId}` },
-          () => loadRef.current()
-        )
-        .on(
-          'postgres_changes',
           {
             event: '*',
             schema: 'public',
@@ -477,26 +472,6 @@ function DashboardTab({ clubId }: { clubId: string }) {
             event: '*',
             schema: 'public',
             table: 'cashout_requests',
-            filter: `club_id=eq.${resolvedId}`,
-          },
-          () => loadRef.current()
-        )
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'tournaments',
-            filter: `club_id=eq.${resolvedId}`,
-          },
-          () => loadRef.current()
-        )
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'settlement_periods',
             filter: `club_id=eq.${resolvedId}`,
           },
           () => loadRef.current()

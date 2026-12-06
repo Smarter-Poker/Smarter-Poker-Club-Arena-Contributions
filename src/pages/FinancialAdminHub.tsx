@@ -540,34 +540,37 @@ export default function FinancialAdminHub() {
     const unsubBalance = subscribeBus('BALANCE_UPDATED', scheduleBackground);
     const unsubAlert = subscribeBus('FINANCIAL_ALERT', scheduleBackground);
 
+    let channel: ReturnType<typeof masterBus.getOrCreateChannel> | null = null;
     const channelKey = `financial-admin-hub-disputes:${scopePlatformWide ? 'platform' : (scopeClubId ?? 'none')}`;
-    const channel = masterBus.getOrCreateChannel(channelKey);
-    const filterConfig =
-      !scopePlatformWide && scopeClubId
-        ? {
-            event: '*' as const,
-            schema: 'public',
-            table: 'disputes',
-            filter: `club_id=eq.${scopeClubId}`,
+    if (scopePlatformWide || scopeClubId) {
+      channel = masterBus.getOrCreateChannel(channelKey);
+      const filterConfig =
+        !scopePlatformWide && scopeClubId
+          ? {
+              event: '*' as const,
+              schema: 'public',
+              table: 'disputes',
+              filter: `club_id=eq.${scopeClubId}`,
+            }
+          : { event: '*' as const, schema: 'public', table: 'disputes' };
+      channel
+        .on('postgres_changes', filterConfig, () => scheduleBackground())
+        .subscribe((status: string, err?: Error) => {
+          if (status === 'CHANNEL_ERROR') {
+            if (err) reportError(err?.message || err, 'FinancialAdminHub._Realtime_channel_error');
           }
-        : { event: '*' as const, schema: 'public', table: 'disputes' };
-    channel
-      .on('postgres_changes', filterConfig, () => scheduleBackground())
-      .subscribe((status: string, err?: Error) => {
-        if (status === 'CHANNEL_ERROR') {
-          if (err) reportError(err?.message || err, 'FinancialAdminHub._Realtime_channel_error');
-        }
-        if (status === 'TIMED_OUT') {
-          console.warn('[FinancialAdminHub] Realtime channel timed out');
-        }
-      });
+          if (status === 'TIMED_OUT') {
+            console.warn('[FinancialAdminHub] Realtime channel timed out');
+          }
+        });
+    }
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       if (timer) clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibility);
       unsubBalance();
       unsubAlert();
-      masterBus.removeRegisteredChannel(channelKey);
+      if (channel) masterBus.removeRegisteredChannel(channelKey, channel);
     };
   }, [scopeStatus, scope.userId, user?.id, scopeClubId, scopePlatformWide]);
 

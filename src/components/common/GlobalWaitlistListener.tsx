@@ -80,6 +80,7 @@ export default function GlobalWaitlistListener() {
     []
   );
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const waitlistChannelRef = useRef<ReturnType<typeof masterBus.getOrCreateChannel> | null>(null);
   const retryCountRef = useRef(0);
   const cleanedUpRef = useRef(false);
 
@@ -145,6 +146,7 @@ export default function GlobalWaitlistListener() {
     // would merely decrement, and getOrCreateChannel below would then hand
     // back the very channel this line meant to discard.
     masterBus.forceRemoveRegisteredChannel(WAITLIST_CHANNEL_KEY);
+    waitlistChannelRef.current = null;
 
     /**
      * ═══════════════════════════════════════════════════════════════════════
@@ -180,6 +182,7 @@ export default function GlobalWaitlistListener() {
     }
 
     const channel = masterBus.getOrCreateChannel(WAITLIST_CHANNEL_KEY);
+    waitlistChannelRef.current = channel;
     channel.on(
       'postgres_changes',
       {
@@ -573,8 +576,11 @@ export default function GlobalWaitlistListener() {
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibility);
       }
-      masterBus.removeRegisteredChannel(WAITLIST_CHANNEL_KEY);
       masterBus.removeChannelFactory(WAITLIST_CHANNEL_KEY);
+      if (waitlistChannelRef.current) {
+        masterBus.removeRegisteredChannel(WAITLIST_CHANNEL_KEY, waitlistChannelRef.current);
+        waitlistChannelRef.current = null;
+      }
       if (watchChannel) {
         masterBus.removeRegisteredChannel(watchKey, watchChannel);
       }

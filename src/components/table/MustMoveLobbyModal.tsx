@@ -310,7 +310,7 @@ export function MustMoveLobbyModal({
               !important - so the one action in the header wore the dismissal's
               dress and its blue never rendered. .mml-join carries its own
               geometry now and the illuminated pill face. */}
-          {lobby && !lightning && !me?.seated && (
+          {lobby && !lightning && !me?.seated && game?.enabled !== false && (
             <button
               type="button"
               className="mml-join"
@@ -468,73 +468,81 @@ export function MustMoveLobbyModal({
               {/* ─── The tables ─── */}
               <section className="mml-tables">
                 <div className="mml-section-title">Tables</div>
-                {lobby.tables.map((t) => (
-                  <div
-                    key={t.id}
-                    className={`mml-table${t.id === currentTableId ? ' mml-table--here' : ''}${t.lifecycle === 'breaking' ? ' mml-table--closing' : ''}`}
-                  >
-                    <div className="mml-table-head">
-                      <span className="mml-table-name">
-                        {lobbyTableLabel(t, lobby.front_table_id ?? null)}
-                      </span>
-                      <span className="mml-table-state">{lifecycleLabel(t)}</span>
-                      <span className="mml-table-count">
-                        {t.seated}/{t.max_players}
-                      </span>
-                      <span className="mml-table-stat" data-stat="average-stack">
-                        <span className="mml-table-stat-label">Avg Stack</span>
-                        <span className="mml-table-stat-value">
-                          {formatAverageStack(lobbyTableChips(t).average)}
-                        </span>
-                      </span>
-                      <span className="mml-table-stat" data-stat="total-chips">
-                        <span className="mml-table-stat-label">Total Chips</span>
-                        <span className="mml-table-stat-value">
-                          {formatAmount(lobbyTableChips(t).total)}
-                        </span>
-                      </span>
-                      {t.seat_change_queue > 0 && (
-                        <span className="mml-table-queue">
-                          {t.seat_change_queue} Waiting To Change Here
-                        </span>
-                      )}
-                      {canRequestTo(t) && (
-                        <button
-                          type="button"
-                          className="mml-btn mml-btn--small"
-                          disabled={busy}
-                          onClick={() => void request(t.id)}
-                        >
-                          Request
-                        </button>
-                      )}
-                    </div>
-                    <ul className="mml-seats">
-                      {Array.from({ length: t.max_players }, (_, i) => i + 1).map((n) => {
-                        const s = t.seats.find((x) => x.seat_number === n);
-                        const mine = Boolean(s?.user_id && me?.user_id === s.user_id);
-                        return (
-                          <li
-                            key={n}
-                            className={`mml-seat${!s?.user_id ? ' mml-seat--open' : ''}${mine ? ' mml-seat--me' : ''}`}
-                          >
-                            <span className="mml-seat-n">{n}</span>
-                            <span className="mml-seat-name">
-                              {s?.user_id ? (s.alias ?? 'Player') : 'Open'}
-                            </span>
-                            <span className="mml-seat-stack">
-                              {s?.user_id
-                                ? s.stack == null
-                                  ? '...'
-                                  : formatAmount(Number(s.stack))
-                                : ''}
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                {lobby.tables.length === 0 ? (
+                  <div className="mml-me-note">
+                    {game?.enabled === false
+                      ? 'This Game Is Currently Closed.'
+                      : 'No Tables Open Right Now. Join Game Opens One.'}
                   </div>
-                ))}
+                ) : (
+                  lobby.tables.map((t) => (
+                    <div
+                      key={t.id}
+                      className={`mml-table${t.id === currentTableId ? ' mml-table--here' : ''}${t.lifecycle === 'breaking' ? ' mml-table--closing' : ''}`}
+                    >
+                      <div className="mml-table-head">
+                        <span className="mml-table-name">
+                          {lobbyTableLabel(t, lobby.front_table_id ?? null)}
+                        </span>
+                        <span className="mml-table-state">{lifecycleLabel(t)}</span>
+                        <span className="mml-table-count">
+                          {t.seated}/{t.max_players}
+                        </span>
+                        <span className="mml-table-stat" data-stat="average-stack">
+                          <span className="mml-table-stat-label">Avg Stack</span>
+                          <span className="mml-table-stat-value">
+                            {formatAverageStack(lobbyTableChips(t).average)}
+                          </span>
+                        </span>
+                        <span className="mml-table-stat" data-stat="total-chips">
+                          <span className="mml-table-stat-label">Total Chips</span>
+                          <span className="mml-table-stat-value">
+                            {formatAmount(lobbyTableChips(t).total)}
+                          </span>
+                        </span>
+                        {t.seat_change_queue > 0 && (
+                          <span className="mml-table-queue">
+                            {t.seat_change_queue} Waiting To Change Here
+                          </span>
+                        )}
+                        {canRequestTo(t) && (
+                          <button
+                            type="button"
+                            className="mml-btn mml-btn--small"
+                            disabled={busy}
+                            onClick={() => void request(t.id)}
+                          >
+                            Request
+                          </button>
+                        )}
+                      </div>
+                      <ul className="mml-seats">
+                        {Array.from({ length: t.max_players }, (_, i) => i + 1).map((n) => {
+                          const s = t.seats.find((x) => x.seat_number === n);
+                          const mine = Boolean(s?.user_id && me?.user_id === s.user_id);
+                          return (
+                            <li
+                              key={n}
+                              className={`mml-seat${!s?.user_id ? ' mml-seat--open' : ''}${mine ? ' mml-seat--me' : ''}`}
+                            >
+                              <span className="mml-seat-n">{n}</span>
+                              <span className="mml-seat-name">
+                                {s?.user_id ? (s.alias ?? 'Player') : 'Open'}
+                              </span>
+                              <span className="mml-seat-stack">
+                                {s?.user_id
+                                  ? s.stack == null
+                                    ? '...'
+                                    : formatAmount(Number(s.stack))
+                                  : ''}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))
+                )}
               </section>
 
               {/* ─── The waiting list: the names behind the count (2026-11-07) ─── */}
@@ -571,7 +579,11 @@ export function MustMoveLobbyModal({
                     Game.
                   </div>
                   {lobby.must_move_list.length === 0 ? (
-                    <div className="mml-me-note">Everyone Is In The Main Game.</div>
+                    <div className="mml-me-note">
+                      {playersTotal === 0
+                        ? 'No Players Seated Yet.'
+                        : 'Everyone Is In The Main Game.'}
+                    </div>
                   ) : (
                     <ol className="mml-list-rows" aria-label="Must Move List, In Join Order">
                       {mustMoveListRows(lobby.must_move_list, me?.user_id).map((row) => (

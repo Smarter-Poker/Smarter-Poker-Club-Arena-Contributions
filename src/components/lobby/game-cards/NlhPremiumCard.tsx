@@ -249,7 +249,7 @@ export function NlhPremiumCard({
         style={premiumZoneStyle(NLH_PREMIUM_ZONES.primaryAction)}
         onClick={actions.onPrimary}
       >
-        <NlhActionLabel text={actions.primaryLabel} />
+        <NlhActionLabel text={actions.busy ? 'Working' : actions.primaryLabel} />
       </button>
     </div>
   );

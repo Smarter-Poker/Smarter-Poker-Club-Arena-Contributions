@@ -130,11 +130,23 @@ export default function DriftGatePanel() {
   useEffect(() => {
     let isCurrent = true;
     const current = () => isCurrent;
-    load(current);
-    const timer = setInterval(() => load(current), 60_000);
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (!isHidden()) load(current);
+    const timer = setInterval(() => {
+      if (!isHidden()) load(current);
+    }, 60_000);
+    const onVisible = () => {
+      if (!isHidden()) load(current);
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisible);
+    }
     return () => {
       isCurrent = false;
       clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
     };
   }, [load]);
 

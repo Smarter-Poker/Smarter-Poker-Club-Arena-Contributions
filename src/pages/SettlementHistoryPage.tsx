@@ -255,7 +255,7 @@ export default function SettlementHistoryPage() {
     return () => {
       if (timer) clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibility);
-      masterBus.removeRegisteredChannel(channelKey);
+      masterBus.removeRegisteredChannel(channelKey, channel);
     };
   }, [scopeStatus, scopeClubId, scopePlatformWide, scope.userId, user?.id]);
 

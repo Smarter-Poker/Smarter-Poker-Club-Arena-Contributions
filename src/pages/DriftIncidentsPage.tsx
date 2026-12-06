@@ -241,15 +241,25 @@ function DriftIncidentsContent({ actorId }: { actorId?: string }) {
     };
   }, [loadIncidents]);
 
-  // ── Auto-refresh every 30s ──
+  // ── Auto-refresh every 30s while visible ──
   useEffect(() => {
     let isMounted = true;
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const timer = setInterval(() => {
-      if (isMounted) loadIncidents(() => isMounted);
+      if (isMounted && !isHidden()) loadIncidents(() => isMounted);
     }, AUTO_REFRESH_MS);
+    const onVisible = () => {
+      if (isMounted && !isHidden()) loadIncidents(() => isMounted);
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisible);
+    }
     return () => {
       isMounted = false;
       clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
     };
   }, [loadIncidents]);
 

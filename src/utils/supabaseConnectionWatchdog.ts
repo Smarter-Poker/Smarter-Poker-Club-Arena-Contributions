@@ -34,6 +34,11 @@ class SupabaseConnectionWatchdog {
   private consecutiveFailures = 0;
   private isConnected = true;
   private started = false;
+  private handleVisibilityChange = (): void => {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') {
+      void this.checkHealth();
+    }
+  };
 
   /**
    * Start the watchdog. Call once from App.tsx useEffect.
@@ -45,14 +50,21 @@ class SupabaseConnectionWatchdog {
     // Listen for browser online/offline events
     window.addEventListener('online', this.handleOnline);
     window.addEventListener('offline', this.handleOffline);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
 
-    // Start periodic health checks
-    this.heartbeatTimer = setInterval(() => void this.checkHealth(), HEARTBEAT_INTERVAL);
+    // Start periodic health checks while visible (hidden tabs re-check on return)
+    this.heartbeatTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void this.checkHealth();
+    }, HEARTBEAT_INTERVAL);
 
     // Initial check: wait for connection to stabilize
     const initialDelay = 8_000;
     this.initialCheckTimer = setTimeout(() => {
       this.initialCheckTimer = null;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void this.checkHealth();
     }, initialDelay);
   }
@@ -80,6 +92,9 @@ class SupabaseConnectionWatchdog {
     }
     window.removeEventListener('online', this.handleOnline);
     window.removeEventListener('offline', this.handleOffline);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     this.started = false;
   }
 

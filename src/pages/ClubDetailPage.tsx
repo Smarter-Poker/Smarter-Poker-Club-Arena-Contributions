@@ -647,31 +647,7 @@ export default function ClubDetailPage() {
           {
             event: '*',
             schema: 'public',
-            table: 'clubs',
-            filter: `id=eq.${resolvedId}`,
-          },
-          () => {
-            loadClubData();
-          }
-        )
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
             table: 'club_members',
-            filter: `club_id=eq.${resolvedId}`,
-          },
-          () => {
-            loadClubData();
-          }
-        )
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'tables',
             filter: `club_id=eq.${resolvedId}`,
           },
           () => {

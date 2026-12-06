@@ -880,7 +880,7 @@ export default function UnionDashboardPage() {
         }
       });
     return () => {
-      masterBus.removeRegisteredChannel(channelKey);
+      masterBus.removeRegisteredChannel(channelKey, channel);
     };
   }, [authorizedUnionId, authorizedScope?.userId, loadDashboard, routeUnionId, user?.id]);
 

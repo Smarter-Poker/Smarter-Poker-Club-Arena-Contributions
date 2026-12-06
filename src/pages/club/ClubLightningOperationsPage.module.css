@@ -361,6 +361,9 @@
   padding: 6px 2px;
   border-top: var(--lops-rule);
 }
+.trailStep > :nth-child(3) {
+  grid-column: 1 / -1;
+}
 
 /* ── Phase 13: operator controls ────────────────────────────────────────── */
 
@@ -369,7 +372,7 @@
 }
 .flagRow {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 0.7fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
   padding: 2px;
@@ -379,6 +382,23 @@
 }
 .flagWord {
   justify-self: end;
+}
+
+@media (max-width: 400px) {
+  .gridRow {
+    gap: 4px;
+  }
+  .gridHead {
+    font-size: 9px;
+    letter-spacing: 0.03em;
+  }
+  .flagRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .flagWord {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
 }
 .changeRow {
   display: grid;

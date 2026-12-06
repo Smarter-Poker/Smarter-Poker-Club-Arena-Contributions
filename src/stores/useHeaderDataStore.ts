@@ -93,6 +93,7 @@ interface HeaderDataState {
   _loaded: boolean;
   _userId: string | null;
   _channelKey: string | null;
+  _channel: ReturnType<typeof masterBus.getOrCreateChannel> | null;
   _busUnsubscribers: Array<() => void>;
 
   // Actions
@@ -272,6 +273,7 @@ export const useHeaderDataStore = create<HeaderDataState>()((set, get) => ({
   _loaded: false,
   _userId: null,
   _channelKey: null,
+  _channel: null,
   _busUnsubscribers: [],
 
   refreshAppearance: async () => undefined,
@@ -386,11 +388,7 @@ export const useHeaderDataStore = create<HeaderDataState>()((set, get) => ({
     // Already loaded for this user — skip
     if (state._loaded && state._userId === userId) return;
 
-    // If switching users, teardown old channel + bus subscriptions first
-    if (state._channelKey) {
-      masterBus.removeRegisteredChannel(state._channelKey);
-    }
-    // Clean up old bus subscriptions to prevent zombie handlers
+    // If switching users, stop factories/bus listeners FIRST, then teardown old channel
     if (state._busUnsubscribers.length > 0) {
       state._busUnsubscribers.forEach((unsub) => {
         try {
@@ -400,6 +398,9 @@ export const useHeaderDataStore = create<HeaderDataState>()((set, get) => ({
           /* silent */
         }
       });
+    }
+    if (state._channelKey && state._channel) {
+      masterBus.removeRegisteredChannel(state._channelKey, state._channel);
     }
 
     // Paint the cached avatar SYNCHRONOUSLY, before the fetch is even issued,
@@ -638,6 +639,7 @@ export const useHeaderDataStore = create<HeaderDataState>()((set, get) => ({
       }
 
       const channel = masterBus.getOrCreateChannel(channelKey);
+      set({ _channel: channel });
       // JOIN ONLY AS THE SIGNED-IN PLAYER (2026-11-01). This channel used to call
       // subscribe() the moment loadOnce ran. On a cold load straight onto a table
       // (no main header, so HeaderAppearanceSync starts it from the user store
@@ -749,7 +751,7 @@ export const useHeaderDataStore = create<HeaderDataState>()((set, get) => ({
                 if (typeof masterBus.forceRemoveRegisteredChannel === 'function') {
                   masterBus.forceRemoveRegisteredChannel(channelKey);
                 } else {
-                  masterBus.removeRegisteredChannel(channelKey);
+                  masterBus.removeRegisteredChannel(channelKey, channel);
                 }
                 connectHeaderChannel();
               } catch (e) {
@@ -775,7 +777,7 @@ export const useHeaderDataStore = create<HeaderDataState>()((set, get) => ({
                 if (typeof masterBus.forceRemoveRegisteredChannel === 'function') {
                   masterBus.forceRemoveRegisteredChannel(channelKey);
                 } else {
-                  masterBus.removeRegisteredChannel(channelKey);
+                  masterBus.removeRegisteredChannel(channelKey, channel);
                 }
                 connectHeaderChannel();
               } catch (e) {
@@ -899,11 +901,7 @@ export const useHeaderDataStore = create<HeaderDataState>()((set, get) => ({
 
   teardown: () => {
     const state = get();
-    // Remove realtime channel
-    if (state._channelKey) {
-      masterBus.removeRegisteredChannel(state._channelKey);
-    }
-    // Unsubscribe bus listeners to prevent zombie handlers
+    // Unsubscribe bus listeners & channel factories FIRST so health monitor does not rebuild
     state._busUnsubscribers.forEach((unsub) => {
       try {
         unsub();
@@ -912,6 +910,9 @@ export const useHeaderDataStore = create<HeaderDataState>()((set, get) => ({
         /* silent */
       }
     });
+    if (state._channelKey && state._channel) {
+      masterBus.removeRegisteredChannel(state._channelKey, state._channel);
+    }
     // Clear localStorage counts to prevent cross-user data bleed
     try {
       localStorage.removeItem('ca-notif-count');
@@ -939,6 +940,7 @@ export const useHeaderDataStore = create<HeaderDataState>()((set, get) => ({
       _loaded: false,
       _userId: null,
       _channelKey: null,
+      _channel: null,
       refreshAppearance: async () => undefined,
       _busUnsubscribers: [],
     });

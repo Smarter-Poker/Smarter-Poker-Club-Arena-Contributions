@@ -32,6 +32,40 @@ function isHidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden';
 }
 
+/** Display-only wall clock for relative age and drain countdown labels.
+ *  Pauses while the tab is hidden and never triggers database or RPC reads. */
+export function useOperatorClock(tickMs = OVERVIEW_REFRESH_MS, enabled = true): number {
+  const [now, setNow] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (!enabled) return undefined;
+    setNow(Date.now());
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const sync = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+      if (!isHidden()) {
+        setNow(Date.now());
+        timer = setInterval(() => {
+          if (!isHidden()) setNow(Date.now());
+        }, tickMs);
+      }
+    };
+    sync();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', sync);
+    }
+    return () => {
+      if (timer !== null) clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', sync);
+      }
+    };
+  }, [tickMs, enabled]);
+  return now;
+}
+
 /**
  * `scope` names what is being read; when it changes the previous answer is
  * discarded at once (it described something else) and a fresh read starts.
@@ -40,7 +74,7 @@ function isHidden(): boolean {
 export function usePolledAnswer<T>(
   scope: string | null,
   load: () => Promise<OperatorAnswer<T>>,
-  _intervalMs: number,
+  _intervalMs?: number,
   clubId: string | null = scope?.startsWith('overview:') ? scope.split(':')[1] : null
 ): PolledAnswer<T> {
   const [state, setState] = useState<{

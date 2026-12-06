@@ -195,7 +195,7 @@ export default function FlashPoolPage() {
       });
 
     return () => {
-      masterBus.removeRegisteredChannel(channelKey);
+      masterBus.removeRegisteredChannel(channelKey, channel);
     };
   }, []);
 

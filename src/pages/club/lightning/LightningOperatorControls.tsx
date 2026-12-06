@@ -50,6 +50,7 @@ import {
   SWITCHABLE_FLAGS,
   confirmationMatches,
   confirmationPhrase,
+  deadlineLabel,
   drainPhaseLabel,
   fetchRolloutReadiness,
   flagLabel,
@@ -645,9 +646,10 @@ function DoneView({ result }: { result: ControlResult }) {
 
 // ─── The drain, live ───────────────────────────────────────────────────────
 
-export function DrainProgress({ drain }: { drain: LightningDrain }) {
-  // Deadline is stated at this event-owned read; no clock watcher changes state.
-  const now = Date.now();
+export function DrainProgress({ drain, now: nowProp }: { drain: LightningDrain; now?: number }) {
+  // Deadline is stated at this event-owned read; the display clock updates labels only.
+  const now = nowProp ?? Date.now();
+  const countdown = deadlineLabel(drain.deadlineAt, now);
   return (
     <Section id="lightning-drain" title="Drain Progress">
       <div role="status" aria-live="polite">
@@ -662,9 +664,13 @@ export function DrainProgress({ drain }: { drain: LightningDrain }) {
       <Row
         label="Deadline"
         value={
-          drain.overdue ? `Passed, ${stampLabel(drain.deadlineAt)}` : stampLabel(drain.deadlineAt)
+          drain.overdue || countdown === 'Passed'
+            ? `Passed, ${stampLabel(drain.deadlineAt)}`
+            : countdown
+              ? `${stampLabel(drain.deadlineAt)}, ${countdown}`
+              : stampLabel(drain.deadlineAt)
         }
-        ink={drain.overdue ? 'red' : 'gold'}
+        ink={drain.overdue || countdown === 'Passed' ? 'red' : 'gold'}
       />
       <Row label="Instances Remaining" value={count(drain.instancesRemaining)} />
       <Row label="Hands Remaining" value={count(drain.handsRemaining)} />

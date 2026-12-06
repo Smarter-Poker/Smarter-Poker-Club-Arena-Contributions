@@ -60,7 +60,12 @@ import {
   type OperatorAnswer,
   type SignalReviewStatus,
 } from '../../../lightning/lightningOperatorApi';
-import { CLUSTER_REFRESH_MS, usePolledAnswer } from '../../../lightning/useLightningOperator';
+import {
+  CLUSTER_ACTIVE_REFRESH_MS,
+  CLUSTER_REFRESH_MS,
+  useOperatorClock,
+  usePolledAnswer,
+} from '../../../lightning/useLightningOperator';
 import { AnswerState, LatencyGrid, MODE_INK, count } from './lightningOperatorParts';
 import { inkClass, type LightningInk } from './lightningInk';
 import { ACTION_LABELS, isOperatorAction } from '../../../lightning/lightningOperatorControls';
@@ -597,7 +602,10 @@ export default function LightningClusterDetail({
   const detail = answer?.status === 'ok' ? answer.data : null;
   const c = detail?.cluster ?? null;
   const badge = modeBadge(c?.mode ?? null);
-  const now = read.refreshedAt ?? Date.now();
+  const now = useOperatorClock(
+    isInFlight(c) ? CLUSTER_ACTIVE_REFRESH_MS : CLUSTER_REFRESH_MS,
+    answer?.status === 'ok'
+  );
 
   const title = c?.name ? titleCase(c.name) : 'Lightning Cluster';
 
@@ -647,7 +655,7 @@ export default function LightningClusterDetail({
         </button>
       </div>
 
-      <section className="arena-case arena-ops-case" aria-label="Time Window">
+      <section className="arena-case arena-ops-case">
         <div className="arena-switch" role="group" aria-label="Time Window">
           {DETAIL_WINDOWS.map((w) => (
             <button
@@ -705,7 +713,7 @@ export default function LightningClusterDetail({
             <Row label="Worker" value={c?.workerMode ? enumLabel(c.workerMode) : 'Unknown'} />
           </Section>
 
-          {c?.drain ? <DrainProgress drain={c.drain} /> : null}
+          {c?.drain ? <DrainProgress drain={c.drain} now={now} /> : null}
 
           {c ? <LightningOperatorControls cluster={c} onChanged={read.refresh} /> : null}
 
@@ -823,7 +831,14 @@ export default function LightningClusterDetail({
                           <button
                             type="button"
                             className={`${styles.word} ${styles.cellWord}`}
-                            onClick={() => setPoolSessionId(r.poolSessionId as string)}
+                            onClick={() => {
+                              setPoolSessionId(r.poolSessionId as string);
+                              if (typeof document !== 'undefined') {
+                                document
+                                  .getElementById('lightning-session-trail')
+                                  ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                              }
+                            }}
                           >
                             Trail
                           </button>

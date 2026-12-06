@@ -546,11 +546,19 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
         reading = false;
       }
     };
-    void read();
-    const id = window.setInterval(() => void read(), 10_000);
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (!isHidden()) void read();
+    const id = window.setInterval(() => {
+      if (!isHidden()) void read();
+    }, 15_000);
+    const onVisible = () => {
+      if (!isHidden()) void read();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [isCash, staff, gameId]);
 

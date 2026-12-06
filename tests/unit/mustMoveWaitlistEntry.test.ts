@@ -136,6 +136,7 @@ describe('a club game join belongs to its opening', () => {
       tableId: 'main',
       tablesRef: { current: [{ id: 'main', cluster_id: 'game' }] },
       gameEntryScope: { active: true, busy: false },
+      setPreparingCashScope: vi.fn(),
       haptic: { medium: vi.fn() },
       setPanelOpen: vi.fn(),
       joinCashGame: vi.fn().mockReturnValue(reply),
