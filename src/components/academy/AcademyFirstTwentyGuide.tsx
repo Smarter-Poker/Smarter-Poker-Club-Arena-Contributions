@@ -1,31 +1,43 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { masterBus } from '../../core/MasterBus';
 import { useDeckStyle } from '../../hooks/useDeckStyle';
+import { APP_BASE_URL } from '../../lib/appBase';
 import {
   ACADEMY_FIRST_TWENTY_CHANGED_EVENT,
+  ACADEMY_FIRST_TWENTY_UPDATED_EVENT,
   ACADEMY_GRADUATION_HANDOFF_KEY,
   ACADEMY_TARGET_HANDS,
   activateAcademyHandoffFromQuery,
-  dismissAcademyHandoff,
+  dismissAcademyGraduationHandoff,
   getFirstTwentyMilestoneCue,
+  loadAcademyGraduationHandoff,
   pickRecommendedFirstTable,
-  readAcademyHandoff,
-  recordAcademyFirstTwentyHand,
   syncAcademyHandoffDeckIfNeeded,
   type AcademyGraduationHandoff,
 } from '../../lib/academyGraduationHandoff';
 import styles from './AcademyFirstTwentyGuide.module.css';
 
-function deckCarryOverLabel(deckStyle: string): string {
-  if (deckStyle === 'colorblind') return 'Color-Blind Safe Deck Synced';
-  if (deckStyle === '2color') return 'Two-Color Classic Deck Synced';
-  return 'Four-Color Deck Synced';
+function deckCarryOverLabel(deckStyle: string, synced: boolean): string {
+  if (deckStyle === 'colorblind') {
+    return synced ? 'Color-Blind Safe Deck Synced' : 'Color-Blind Safe Deck Active';
+  }
+  if (deckStyle === '2color') {
+    return synced ? 'Two-Color Classic Deck Synced' : 'Two-Color Classic Deck Active';
+  }
+  return synced ? 'Four-Color Deck Synced' : 'Four-Color Deck Active';
 }
 
-function useAcademyHandoffState(search?: string): AcademyGraduationHandoff | null {
+function useAcademyHandoffState(search?: string): {
+  handoff: AcademyGraduationHandoff | null;
+  refreshHandoff: () => void;
+} {
   const [handoff, setHandoff] = useState<AcademyGraduationHandoff | null>(() =>
-    readAcademyHandoff()
+    loadAcademyGraduationHandoff()
   );
+
+  const refreshHandoff = useCallback(() => {
+    setHandoff(loadAcademyGraduationHandoff());
+  }, []);
 
   useEffect(() => {
     const query =
@@ -35,33 +47,34 @@ function useAcademyHandoffState(search?: string): AcademyGraduationHandoff | nul
           ? window.location.search
           : '';
     const next = query ? activateAcademyHandoffFromQuery(query) : syncAcademyHandoffDeckIfNeeded();
-    setHandoff(next ?? readAcademyHandoff());
+    setHandoff(next ?? loadAcademyGraduationHandoff());
   }, [search]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const handleChanged = () => {
-      setHandoff(readAcademyHandoff());
-    };
     const handleStorage = (event: StorageEvent) => {
       if (event.key === null || event.key === ACADEMY_GRADUATION_HANDOFF_KEY) {
-        setHandoff(readAcademyHandoff());
+        setHandoff(loadAcademyGraduationHandoff());
       }
     };
-    window.addEventListener(ACADEMY_FIRST_TWENTY_CHANGED_EVENT, handleChanged);
+    window.addEventListener(ACADEMY_FIRST_TWENTY_UPDATED_EVENT, refreshHandoff);
+    window.addEventListener(ACADEMY_FIRST_TWENTY_CHANGED_EVENT, refreshHandoff);
     window.addEventListener('storage', handleStorage);
     return () => {
-      window.removeEventListener(ACADEMY_FIRST_TWENTY_CHANGED_EVENT, handleChanged);
+      window.removeEventListener(ACADEMY_FIRST_TWENTY_UPDATED_EVENT, refreshHandoff);
+      window.removeEventListener(ACADEMY_FIRST_TWENTY_CHANGED_EVENT, refreshHandoff);
       window.removeEventListener('storage', handleStorage);
     };
-  }, []);
+  }, [refreshHandoff]);
 
-  return handoff;
+  return { handoff, refreshHandoff };
 }
 
 export interface AcademyFirstTwentyLobbyBannerProps {
   tables?: ReadonlyArray<Record<string, any>>;
   search?: string;
+  clubId?: string | null;
+  seatsClosedReason?: string | null;
   onSitRecommendedTable?: (tableId: string) => void;
   onFallbackScroll?: () => void;
 }
@@ -69,10 +82,12 @@ export interface AcademyFirstTwentyLobbyBannerProps {
 export function AcademyFirstTwentyLobbyBanner({
   tables = [],
   search,
+  clubId,
+  seatsClosedReason,
   onSitRecommendedTable,
   onFallbackScroll,
 }: AcademyFirstTwentyLobbyBannerProps) {
-  const handoff = useAcademyHandoffState(search);
+  const { handoff } = useAcademyHandoffState(search);
   const activeDeckStyle = useDeckStyle();
 
   const recommended = useMemo(
@@ -80,23 +95,40 @@ export function AcademyFirstTwentyLobbyBanner({
     [tables, handoff?.goalTrack]
   );
 
+  const closedReason =
+    typeof seatsClosedReason === 'string' && seatsClosedReason.trim().length > 0
+      ? seatsClosedReason.trim()
+      : null;
+
+  const isDiamondArena = useMemo(() => {
+    const normalizedClub = typeof clubId === 'string' ? clubId.trim().toLowerCase() : '';
+    if (normalizedClub) {
+      return normalizedClub === 'diamond-arena';
+    }
+    const pathname = typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '';
+    return pathname.includes('/clubs/diamond-arena') || pathname.endsWith('/diamond-arena');
+  }, [clubId]);
+
   const handleDismiss = useCallback(() => {
-    dismissAcademyHandoff();
+    dismissAcademyGraduationHandoff();
   }, []);
 
   const handlePrimaryAction = useCallback(() => {
+    if (closedReason) return;
     if (recommended?.id) {
       if (onSitRecommendedTable) {
         onSitRecommendedTable(String(recommended.id));
         return;
       }
       if (typeof window !== 'undefined') {
-        window.location.assign(`/table/${encodeURIComponent(String(recommended.id))}`);
+        window.location.assign(
+          `${APP_BASE_URL}table/${encodeURIComponent(String(recommended.id))}`
+        );
       }
       return;
     }
     onFallbackScroll?.();
-  }, [recommended, onSitRecommendedTable, onFallbackScroll]);
+  }, [closedReason, recommended, onSitRecommendedTable, onFallbackScroll]);
 
   if (!handoff || !handoff.active || handoff.dismissedAt) {
     return null;
@@ -107,6 +139,8 @@ export function AcademyFirstTwentyLobbyBanner({
   const progressPct = Math.min(100, Math.round((handsPlayed / ACADEMY_TARGET_HANDS) * 100));
   const cue = getFirstTwentyMilestoneCue(handsPlayed);
   const displayedDeck = activeDeckStyle || handoff.deckStyle;
+  const skinSynced = Boolean(handoff.skinApplied);
+  const deckSynced = Boolean(handoff.deckApplied);
 
   return (
     <section
@@ -120,8 +154,17 @@ export function AcademyFirstTwentyLobbyBanner({
             {`Poker Academy Graduate · First 20 Hands (${handsPlayed} / 20)`}
           </h3>
           <div className={styles.metaRow}>
-            <span className={styles.metaBadge}>Table Look Carry-Over Active</span>
-            <span className={styles.metaBadge}>{deckCarryOverLabel(displayedDeck)}</span>
+            {skinSynced ? (
+              <span className={styles.metaBadge}>Table Look Carry-Over Active</span>
+            ) : deckSynced ? (
+              <span className={styles.metaBadge}>Academy Preferences Synced</span>
+            ) : null}
+            <span className={styles.metaBadge}>
+              {deckCarryOverLabel(displayedDeck, deckSynced)}
+            </span>
+            {closedReason && (
+              <span className={styles.closedBadge}>{`Table Seats: ${closedReason}`}</span>
+            )}
             {isComplete && <span className={styles.completeBadge}>20 / 20 Complete</span>}
           </div>
         </div>
@@ -144,14 +187,24 @@ export function AcademyFirstTwentyLobbyBanner({
       <p className={styles.cueText}>{cue}</p>
 
       <div className={styles.actionRow}>
-        <button
-          type="button"
-          className={styles.primaryButton}
-          onClick={handlePrimaryAction}
-          disabled={!recommended && !onFallbackScroll}
-        >
-          Sit At Recommended First Table
-        </button>
+        <div className={styles.primaryActions}>
+          <button
+            type="button"
+            className={styles.primaryButton}
+            onClick={handlePrimaryAction}
+            disabled={Boolean(closedReason) || (!recommended && !onFallbackScroll)}
+          >
+            {isComplete ? 'Continue At Recommended Table' : 'Sit At Recommended First Table'}
+          </button>
+          {closedReason && isDiamondArena && (
+            <a
+              href={`${APP_BASE_URL}clubs/kings-club?academy=first20`}
+              className={styles.primaryLink}
+            >
+              Open Kings Club Free Tables
+            </a>
+          )}
+        </div>
         <button
           type="button"
           className={styles.dismissButton}
@@ -167,35 +220,30 @@ export function AcademyFirstTwentyLobbyBanner({
 
 export interface AcademyFirstTwentyTableStripProps {
   tableId?: string;
-  completedHandKey?: string | null;
 }
 
-export function AcademyFirstTwentyTableStrip({
-  tableId,
-  completedHandKey,
-}: AcademyFirstTwentyTableStripProps) {
-  const handoff = useAcademyHandoffState();
-
-  useEffect(() => {
-    if (!completedHandKey) return;
-    recordAcademyFirstTwentyHand(completedHandKey);
-  }, [completedHandKey]);
+/**
+ * Strictly read-only guided session strip.
+ * `TablePage.tsx` (guarded by `outcome.dealtIn && hn > 0`) is the sole writer
+ * calling `recordAcademyFirstTwentyHand`; this strip only re-reads stored
+ * handoff state when `ca-academy-first20-updated` or `HAND_COMPLETED` fires.
+ */
+export function AcademyFirstTwentyTableStrip({ tableId }: AcademyFirstTwentyTableStripProps) {
+  const { handoff, refreshHandoff } = useAcademyHandoffState();
 
   useEffect(() => {
     const unsubscribe = masterBus.subscribe('HAND_COMPLETED', (event) => {
-      const payload = event?.payload as { handId?: string | number; tableId?: string } | undefined;
-      if (!payload || payload.handId == null) return;
-      if (tableId && payload.tableId && payload.tableId !== tableId) return;
-      const scopeTable = payload.tableId || tableId || 'table';
-      recordAcademyFirstTwentyHand(`${scopeTable}:${String(payload.handId)}`);
+      const payload = event?.payload as { tableId?: string } | undefined;
+      if (tableId && payload?.tableId && payload.tableId !== tableId) return;
+      refreshHandoff();
     });
     return () => {
       unsubscribe?.();
     };
-  }, [tableId]);
+  }, [tableId, refreshHandoff]);
 
   const handleDismiss = useCallback(() => {
-    dismissAcademyHandoff();
+    dismissAcademyGraduationHandoff();
   }, []);
 
   if (!handoff || !handoff.active || handoff.dismissedAt) {
@@ -204,7 +252,9 @@ export function AcademyFirstTwentyTableStrip({
 
   const handsPlayed = handoff.handsPlayed;
   const isComplete = handsPlayed >= ACADEMY_TARGET_HANDS;
-  const cue = getFirstTwentyMilestoneCue(handsPlayed);
+  const cue = isComplete
+    ? 'You Graduated From Practice Into Live Club Arena Play.'
+    : getFirstTwentyMilestoneCue(handsPlayed);
 
   return (
     <aside
@@ -213,12 +263,11 @@ export function AcademyFirstTwentyTableStrip({
       data-testid="academy-first20-table-strip"
     >
       <div className={styles.stripContent}>
-        <strong
-          className={`${styles.stripCounter}${isComplete ? ` ${styles.stripCounterComplete}` : ''}`}
-        >
-          {isComplete ? '20 / 20 Complete' : `First 20 Hands: ${handsPlayed} / 20`}
-        </strong>
-        {isComplete && <span className={styles.completeBadge}>First 20 Hands: 20 / 20</span>}
+        {isComplete ? (
+          <span className={styles.completeBadge}>First 20 Live Hands Complete (20 / 20)</span>
+        ) : (
+          <strong className={styles.stripCounter}>{`First 20 Hands: ${handsPlayed} / 20`}</strong>
+        )}
         <span className={styles.stripCue}>{cue}</span>
       </div>
       <button

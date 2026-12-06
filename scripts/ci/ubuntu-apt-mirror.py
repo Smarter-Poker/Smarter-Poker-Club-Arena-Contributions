@@ -26,7 +26,14 @@ HOST = re.compile(r"https?://([^/\s]+)")
 # An idle connection fails over to the next mirror instead of holding the
 # install until its job bound (apt's default idle timeout is 120 s per fetch
 # and a stalled mirror can hold a whole install for tens of minutes).
-BOUNDED_FETCH = 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "3";\n'
+# DPkg::Lock::Timeout waits up to 60 s for transient lock contention instead of
+# failing immediately if an unattended background lock is releasing.
+BOUNDED_FETCH = (
+    'Acquire::http::Timeout "30";\n'
+    'Acquire::https::Timeout "30";\n'
+    'Acquire::Retries "3";\n'
+    'DPkg::Lock::Timeout "60";\n'
+)
 
 
 def bound_fetches(root: Path) -> bool:

@@ -23,6 +23,7 @@ import { resolveBackgroundLayers, resolveSkin } from '../../lib/tableTheme';
 import { publicReplayAvatar } from '../../lib/publicReplayAvatar';
 import { isAnonymousSeatName } from '../../lib/anonymousHand';
 import type { SharedTableAppearance } from '../../lib/sharedTableAppearance';
+import { useDeckStyle, type DeckStyle } from '../../hooks/useDeckStyle';
 import { fitRecordedTableLayout } from '../../lib/sharedTableGeometry';
 import SeatSlot, { type LastAction, type PositionBadge } from '../table/SeatSlot';
 import PotDisplay from '../table/PotDisplay';
@@ -60,6 +61,21 @@ function seatAction(verb?: ReplayVerb): LastAction {
     default:
       return null;
   }
+}
+
+export function resolveReplayDeckStyle(
+  viewerDeckStyle: DeckStyle,
+  appearance?: Pick<SharedTableAppearance, 'colorBlind' | 'fourColor'> | null
+): DeckStyle {
+  return viewerDeckStyle === 'colorblind'
+    ? 'colorblind'
+    : appearance?.colorBlind
+      ? 'colorblind'
+      : appearance?.fourColor === false
+        ? '2color'
+        : appearance
+          ? '4color'
+          : viewerDeckStyle;
 }
 
 export default function SharedTableStage({
@@ -184,11 +200,8 @@ export default function SharedTableStage({
   );
   const heroSeat = model.players.find((p) => p.userId === heroId)?.seat ?? 0;
   const seats = rotateSeatsForHero(ring, heroSeat);
-  const deckStyle = appearance?.colorBlind
-    ? 'colorblind'
-    : appearance?.fourColor === false
-      ? '2color'
-      : '4color';
+  const viewerDeckStyle = useDeckStyle();
+  const deckStyle = resolveReplayDeckStyle(viewerDeckStyle, appearance);
   const button = seats[(model.buttonSeat ?? 0) - 1];
   const pods = ring.map((pos) =>
     seatPodPx(size.viewport, pos.y >= 100 && pos.x === 50, size.w, {

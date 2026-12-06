@@ -267,6 +267,7 @@ import { usePageTitle } from '../hooks/usePageTitle';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import {
   ACADEMY_FIRST_TWENTY_CHANGED_EVENT,
+  ACADEMY_FIRST_TWENTY_UPDATED_EVENT,
   ACADEMY_GRADUATION_HANDOFF_KEY,
   hasActiveAcademyGraduationHandoff,
 } from '../lib/academyGraduationHandoff';
@@ -1063,9 +1064,11 @@ function ClubHomePageContent({
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key === ACADEMY_GRADUATION_HANDOFF_KEY) syncAcademy();
     };
+    window.addEventListener(ACADEMY_FIRST_TWENTY_UPDATED_EVENT, syncAcademy);
     window.addEventListener(ACADEMY_FIRST_TWENTY_CHANGED_EVENT, syncAcademy);
     window.addEventListener('storage', onStorage);
     return () => {
+      window.removeEventListener(ACADEMY_FIRST_TWENTY_UPDATED_EVENT, syncAcademy);
       window.removeEventListener(ACADEMY_FIRST_TWENTY_CHANGED_EVENT, syncAcademy);
       window.removeEventListener('storage', onStorage);
     };
@@ -6081,6 +6084,8 @@ function ClubHomePageContent({
               <LazyAcademyFirstTwentyLobbyBanner
                 tables={tables}
                 search={academySearch}
+                clubId={clubId || null}
+                seatsClosedReason={arenaSeatsClosedLabel || null}
                 onSitRecommendedTable={(recTableId) => {
                   haptic.medium();
                   navigate(withClubContext(`/table/${recTableId}`, clubId));

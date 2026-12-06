@@ -13,7 +13,8 @@
 #
 #   - a multi-host fallback mirror list, from ONE source file
 #     (scripts/ci/ubuntu-apt-mirrors.txt), also used by the native image;
-#   - bounded idle fetches with retries (an idle mirror fails over in 30 s);
+#   - bounded idle fetches with retries (an idle mirror fails over in 30 s) and
+#     DPkg::Lock::Timeout "60";
 #   - a time bound on every attempt, and a retry that starts on a different
 #     mirror (the first-tried host is rotated to the back between attempts).
 #
@@ -56,6 +57,16 @@ fi
 
 as_root() { "${sudo[@]+"${sudo[@]}"}" "$@"; }
 
+can_run_as_root() {
+  if [ "$(id -u)" = 0 ]; then
+    return 0
+  fi
+  if [ "${#sudo[@]}" -gt 0 ] && "${sudo[@]+"${sudo[@]}"}" -n true >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
 image_setup() {
   # The image has no Python: its Ubuntu sources are pointed at a mirrorlist
   # written from the shared file, weighted in file order.
@@ -73,7 +84,7 @@ image_setup() {
   done
   [ "$found" = 1 ] || { echo "::error::No Ubuntu source under $root reads the shared mirror list." >&2; exit 2; }
   mkdir -p "$root/apt.conf.d"
-  printf 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "3";\n' > "$root/apt.conf.d/80-ca-bounded-fetch"
+  printf 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "3";\nDPkg::Lock::Timeout "60";\n' > "$root/apt.conf.d/80-ca-bounded-fetch"
   echo "Ubuntu mirror list (image): $(cut -f1 "$image_list" | paste -sd ' ' -)"
 }
 
@@ -103,47 +114,134 @@ rotate() {
 }
 
 # When `timeout` cuts off an unprivileged wrapper such as
-# `npx playwright install --with-deps`, the wrapper dies while its root-owned
-# `sudo apt-get` child survives (unprivileged `timeout` gets EPERM trying to
-# signal root). Without reaping that child as root before retrying, attempts 2
-# and 3 immediately fail with `E: Could not get lock /var/lib/apt/lists/lock`.
-reap_lingering_apt() {
+# `npx playwright install --with-deps` (running as UID 1001 so browsers install
+# into ~runner/.cache/ms-playwright), the wrapper dies while its root-owned
+# `sudo apt-get` and `/usr/lib/apt/methods/http` children survive (unprivileged
+# `timeout` gets EPERM trying to signal UID 0). Reaping those children as root,
+# waiting up to 15s for dpkg/apt locks to release, and finishing interrupted
+# dpkg configuration keeps Attempts 2 and 3 from failing immediately on locks.
+cleanup_lingering_apt() {
   local exit_code="$1"
+  local repair="${2:-1}"
+  [ "$image" != 1 ] || return 0
+
   if [ -n "${UBUNTU_APT_REAP_HOOK:-}" ]; then
     "$UBUNTU_APT_REAP_HOOK" "$exit_code"
     return 0
   fi
+
+  # Non-sudo test harness support: reap recorded child PIDs and wait for custom lock sentinel.
+  if [ -n "${UBUNTU_APT_LINGERING_PIDFILE:-}" ] && [ -f "$UBUNTU_APT_LINGERING_PIDFILE" ]; then
+    local pid
+    while IFS= read -r pid; do
+      [[ "$pid" =~ ^[0-9]+$ ]] || continue
+      kill -TERM "$pid" >/dev/null 2>&1 || true
+    done < "$UBUNTU_APT_LINGERING_PIDFILE"
+    local tw=0 alive=0
+    while [ "$tw" -lt 3 ]; do
+      alive=0
+      while IFS= read -r pid; do
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        if kill -0 "$pid" >/dev/null 2>&1; then
+          alive=1
+          break
+        fi
+      done < "$UBUNTU_APT_LINGERING_PIDFILE"
+      [ "$alive" = 1 ] || break
+      sleep 1
+      tw=$((tw + 1))
+    done
+    if [ "$alive" = 1 ]; then
+      while IFS= read -r pid; do
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        kill -KILL "$pid" >/dev/null 2>&1 || true
+      done < "$UBUNTU_APT_LINGERING_PIDFILE"
+      sleep 1
+    fi
+    if [ -n "${UBUNTU_APT_TEST_LOCK_FILE:-}" ]; then
+      local tlw=0
+      while [ "$tlw" -lt 15 ] && [ -f "$UBUNTU_APT_TEST_LOCK_FILE" ]; do
+        sleep 1
+        tlw=$((tlw + 1))
+      done
+    fi
+    return 0
+  fi
+
   [ "$root" = "/etc/apt" ] || return 0
   command -v pgrep >/dev/null 2>&1 || return 0
-  if pgrep -x 'apt-get|apt|dpkg' >/dev/null 2>&1; then
-    as_root pkill -TERM -x 'apt-get|apt|dpkg' >/dev/null 2>&1 || true
+
+  local use_root=0
+  if can_run_as_root; then
+    use_root=1
+  fi
+
+  has_lingering_apt_procs() {
+    pgrep -x 'apt-get|apt|dpkg|http|https|mirror' >/dev/null 2>&1 ||
+      pgrep -f '/usr/lib/apt/methods/(http|https|mirror)' >/dev/null 2>&1
+  }
+
+  if has_lingering_apt_procs; then
+    if [ "$use_root" = 1 ]; then
+      as_root pkill -TERM -x 'apt-get|apt|dpkg' >/dev/null 2>&1 || true
+      as_root pkill -TERM -f '/usr/lib/apt/methods/(http|https|mirror)' >/dev/null 2>&1 || true
+    else
+      pkill -TERM -x 'apt-get|apt|dpkg' >/dev/null 2>&1 || true
+      pkill -TERM -f '/usr/lib/apt/methods/(http|https|mirror)' >/dev/null 2>&1 || true
+    fi
     local w=0
-    while [ "$w" -lt 10 ] && pgrep -x 'apt-get|apt|dpkg' >/dev/null 2>&1; do
+    while [ "$w" -lt 3 ] && has_lingering_apt_procs; do
       sleep 1
       w=$((w + 1))
     done
-    if pgrep -x 'apt-get|apt|dpkg' >/dev/null 2>&1; then
-      as_root pkill -KILL -x 'apt-get|apt|dpkg' >/dev/null 2>&1 || true
+    if has_lingering_apt_procs; then
+      if [ "$use_root" = 1 ]; then
+        as_root pkill -KILL -x 'apt-get|apt|dpkg' >/dev/null 2>&1 || true
+        as_root pkill -KILL -f '/usr/lib/apt/methods/(http|https|mirror)' >/dev/null 2>&1 || true
+      else
+        pkill -KILL -x 'apt-get|apt|dpkg' >/dev/null 2>&1 || true
+        pkill -KILL -f '/usr/lib/apt/methods/(http|https|mirror)' >/dev/null 2>&1 || true
+      fi
       sleep 1
     fi
   fi
+
   if command -v fuser >/dev/null 2>&1; then
     local lw=0
-    while [ "$lw" -lt 10 ] && as_root fuser /var/lib/apt/lists/lock /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; do
-      sleep 1
-      lw=$((lw + 1))
-    done
+    if [ "$use_root" = 1 ]; then
+      while [ "$lw" -lt 15 ] && as_root fuser /var/lib/apt/lists/lock /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; do
+        sleep 1
+        lw=$((lw + 1))
+      done
+    else
+      while [ "$lw" -lt 15 ] && fuser /var/lib/apt/lists/lock /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; do
+        sleep 1
+        lw=$((lw + 1))
+      done
+    fi
+  fi
+
+  if [ "$repair" = 1 ] && [ "$use_root" = 1 ]; then
+    as_root env DEBIAN_FRONTEND=noninteractive dpkg --configure -a >/dev/null 2>&1 || true
   fi
 }
 
+reap_lingering_apt() {
+  cleanup_lingering_apt "$@"
+}
+
 # One bounded attempt per mirror; a failed or timed-out attempt reaps any
-# orphaned root apt/dpkg child holding the lock, finishes any interrupted
+# orphaned root apt/dpkg/http child holding the lock, finishes any interrupted
 # package configuration, and retries starting on the next host.
 attempt() {
   local n=1 status
   while :; do
     status=0
-    timeout --kill-after=15 "$seconds" "$@" || status=$?
+    if [ "${attempt_as_root:-0}" = 1 ]; then
+      as_root timeout --kill-after=15 "$seconds" "$@" || status=$?
+    else
+      timeout --kill-after=15 "$seconds" "$@" || status=$?
+    fi
     [ "$status" != 0 ] || return 0
     if [ "$status" = 124 ] || [ "$status" = 137 ]; then
       echo "::warning::attempt $n of $attempts exceeded ${seconds}s: $*" >&2
@@ -151,13 +249,12 @@ attempt() {
       echo "::warning::attempt $n of $attempts failed ($status): $*" >&2
     fi
     if [ "$n" -ge "$attempts" ]; then
-      reap_lingering_apt "$status"
+      cleanup_lingering_apt "$status" 0
       echo "::error::Ubuntu package install failed after $n attempts on different mirrors: $*" >&2
       return 1
     fi
-    reap_lingering_apt "$status"
+    cleanup_lingering_apt "$status" 1
     rotate
-    as_root dpkg --configure -a >/dev/null 2>&1 || true
     n=$((n + 1))
   done
 }
@@ -171,7 +268,7 @@ case "$command" in
   install)
     [ $# -gt 0 ] || { echo "::error::ubuntu-apt.sh install names no package." >&2; exit 2; }
     setup
-    attempt "${sudo[@]+"${sudo[@]}"}" env DEBIAN_FRONTEND=noninteractive bash -c \
+    attempt_as_root=1 attempt env DEBIAN_FRONTEND=noninteractive bash -c \
       'apt-get update && apt-get install -y --no-install-recommends "$@"' \
       ubuntu-apt-install "$@"
     ;;

@@ -1110,6 +1110,13 @@ export default function SettingsPage() {
   };
 
   const updateSetting = <K extends keyof UserSettings>(key: K, value: UserSettings[K]) => {
+    if (key === 'fourColorDeck' && settingsRef.current.colorBlindDeck) {
+      commitPreferenceSelection(
+        { ...settingsRef.current, fourColorDeck: Boolean(value), colorBlindDeck: false },
+        ['fourColorDeck', 'colorBlindDeck']
+      );
+      return;
+    }
     commitPreferenceSelection({ ...settingsRef.current, [key]: value }, [key]);
   };
 
@@ -1473,7 +1480,7 @@ export default function SettingsPage() {
               </span>
             </div>
             <Toggle
-              checked={settings.fourColorDeck}
+              checked={settings.fourColorDeck && !settings.colorBlindDeck}
               onChange={(v) => updateSetting('fourColorDeck', v)}
               label="Four-Color Deck"
             />

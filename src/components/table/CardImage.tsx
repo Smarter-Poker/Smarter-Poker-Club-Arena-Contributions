@@ -304,7 +304,12 @@ export function CardImage({
   const sizeClass = SIZE_CLASSES[size];
   /* `null` means the card could not be read at all. See getCardImagePath:
      showing a guessed card here would be worse than showing nothing. */
-  const unreadable = imagePath === null;
+  const cbUnreadable =
+    effectiveDeckStyle === 'colorblind' &&
+    (!COLORBLIND_SUIT_COLOR[card.suit] ||
+      !COLORBLIND_SUIT_BADGE[card.suit] ||
+      !SUIT_CHAR[card.suit]);
+  const unreadable = imagePath === null || cbUnreadable;
 
   // UI-AUDIT #8: track the broken-image state in React (not via manual DOM
   // mutation) and reset it whenever the image path changes, so a slot that once
@@ -380,11 +385,11 @@ export function CardImage({
   }
 
   if (effectiveDeckStyle === 'colorblind') {
-    const suitName = SUIT_MAP[card.suit] || 'spades';
-    const rankName = RANK_MAP[card.rank] || 'a';
+    const suitName = SUIT_MAP[card.suit];
+    const rankName = RANK_MAP[card.rank];
     const displayRank = rankName === '10' ? '10' : rankName.toUpperCase();
-    const suitColor = COLORBLIND_SUIT_COLOR[card.suit] || '#0F172A';
-    const suitBadge = COLORBLIND_SUIT_BADGE[card.suit] || 'S';
+    const suitColor = COLORBLIND_SUIT_COLOR[card.suit];
+    const suitBadge = COLORBLIND_SUIT_BADGE[card.suit];
 
     return (
       <div
@@ -415,7 +420,7 @@ export function CardImage({
               {suitBadge}
             </span>
           </div>
-          <div className="card-image__cb-pip">{SUIT_CHAR[card.suit] || '♠'}</div>
+          <div className="card-image__cb-pip">{SUIT_CHAR[card.suit]}</div>
         </div>
       </div>
     );

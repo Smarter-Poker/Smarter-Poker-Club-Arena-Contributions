@@ -286,6 +286,7 @@ import { normalizeCardBack, type DeckStyle } from '../components/table/CardImage
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import {
   ACADEMY_FIRST_TWENTY_CHANGED_EVENT,
+  ACADEMY_FIRST_TWENTY_UPDATED_EVENT,
   ACADEMY_GRADUATION_HANDOFF_KEY,
   hasActiveAcademyGraduationHandoff,
   recordAcademyFirstTwentyHand,
@@ -11325,9 +11326,11 @@ function LiveTablePage({
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key === ACADEMY_GRADUATION_HANDOFF_KEY) syncAcademy();
     };
+    window.addEventListener(ACADEMY_FIRST_TWENTY_UPDATED_EVENT, syncAcademy);
     window.addEventListener(ACADEMY_FIRST_TWENTY_CHANGED_EVENT, syncAcademy);
     window.addEventListener('storage', onStorage);
     return () => {
+      window.removeEventListener(ACADEMY_FIRST_TWENTY_UPDATED_EVENT, syncAcademy);
       window.removeEventListener(ACADEMY_FIRST_TWENTY_CHANGED_EVENT, syncAcademy);
       window.removeEventListener('storage', onStorage);
     };
@@ -22380,11 +22383,11 @@ function LiveTablePage({
                   heroPfrThisHandRef.current,
                   `${tableId}:${hn}`
                 );
-              if (tableId && hasActiveAcademyGraduationHandoff()) {
+              if (tableId && outcome.dealtIn && hn > 0 && hasActiveAcademyGraduationHandoff()) {
                 recordAcademyFirstTwentyHand(`${tableId}:${hn}`);
               }
               masterBus.emit('HAND_COMPLETED', {
-                handId: String(tableStateRef.current.handNumber ?? hn),
+                handId: String(Number(tableStateRef.current.handNumber) || hn),
                 tableId: tableId || '',
                 won: outcome.won === true,
                 potWon: Number(outcome.potWon) || 0,

@@ -385,7 +385,7 @@ describe('Ubuntu package installs go through one entry point and one mirror list
           'http://us-east-2.ec2.archive.ubuntu.com/ubuntu/\tpriority:4 # ca-fallback: replaced mirror, tried last\n'
       );
       expect(readFileSync(join(root, 'apt.conf.d', '80-ca-bounded-fetch'), 'utf8')).toBe(
-        'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "3";\n'
+        'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "3";\nDPkg::Lock::Timeout "60";\n'
       );
       const again = run();
       expect(again).toContain('updated 0 source files');
@@ -492,7 +492,7 @@ describe('Ubuntu package installs go through one entry point and one mirror list
         shared.map((uri, i) => `${uri}\tpriority:${i + 1}\n`).join('')
       );
       expect(readFileSync(join(root, 'apt.conf.d', '80-ca-bounded-fetch'), 'utf8')).toBe(
-        'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "3";\n'
+        'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "3";\nDPkg::Lock::Timeout "60";\n'
       );
       entryPoint(root, ['rotate'], image);
       expect(readFileSync(list, 'utf8').split('\n')[0]).toBe(`${shared[1]}\tpriority:1`);
@@ -549,6 +549,62 @@ describe('Ubuntu package installs go through one entry point and one mirror list
       expect(script).toContain("as_root pkill -TERM -x 'apt-get|apt|dpkg'");
       expect(script).toContain("as_root pkill -KILL -x 'apt-get|apt|dpkg'");
       expect(script).toContain('/var/lib/apt/lists/lock');
+      expect(script).toContain('/var/lib/dpkg/lock-frontend');
+      expect(script).toContain('as_root timeout --kill-after=15 "$seconds" "$@"');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('kills an orphaned lock-holding background child after timeout and succeeds on Attempt 2', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ca-apt-orphan-'));
+    try {
+      mkdirSync(join(root, 'sources.list.d'));
+      writeFileSync(
+        join(root, 'sources.list.d', 'ubuntu.sources'),
+        'Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: noble\nComponents: main\n'
+      );
+      writeFileSync(
+        join(root, 'apt-mirrors.txt'),
+        'http://us-east-2.ec2.archive.ubuntu.com/ubuntu/\tpriority:1\n'
+      );
+      const pidFile = join(root, 'lingering.pid');
+      const lockFile = join(root, 'dpkg-lock-frontend');
+      const attemptsLog = join(root, 'attempts.log');
+      const wrapper = join(root, 'fake-playwright-install.sh');
+      writeFileSync(
+        wrapper,
+        `#!/usr/bin/env bash
+set -euo pipefail
+echo "attempt" >> "${attemptsLog}"
+count="$(wc -l < "${attemptsLog}" | tr -d ' ')"
+if [ "$count" -eq 1 ]; then
+  # Simulate Playwright spawning detached root apt-get holding dpkg lock-frontend
+  (
+    trap 'rm -f "${lockFile}"; exit 0' TERM
+    touch "${lockFile}"
+    sleep 30
+  ) </dev/null >/dev/null 2>&1 &
+  echo "$!" > "${pidFile}"
+  sleep 10
+fi
+if [ -f "${lockFile}" ]; then
+  echo "E: Could not get lock ${lockFile}" >&2
+  exit 100
+fi
+exit 0
+`,
+        { mode: 0o755 }
+      );
+
+      entryPoint(root, ['run', wrapper], {
+        UBUNTU_APT_ATTEMPT_SECONDS: '1',
+        UBUNTU_APT_LINGERING_PIDFILE: pidFile,
+        UBUNTU_APT_TEST_LOCK_FILE: lockFile,
+      });
+
+      expect(readFileSync(attemptsLog, 'utf8').trim().split('\n')).toEqual(['attempt', 'attempt']);
+      expect(readdirSync(root)).not.toContain('dpkg-lock-frontend');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

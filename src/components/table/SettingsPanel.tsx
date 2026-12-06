@@ -210,6 +210,10 @@ export function SettingsPanel({
   // Handle toggle change
   const handleToggle = useCallback(
     (key: keyof TableSettings) => {
+      if (key === 'fourColorDeck' && settings.colorBlindDeck) {
+        onSettingsChange({ fourColorDeck: true, colorBlindDeck: false });
+        return;
+      }
       onSettingsChange({ [key]: !settings[key] });
     },
     [settings, onSettingsChange]
@@ -372,7 +376,7 @@ export function SettingsPanel({
             <SettingToggle
               label="Four-Color Deck"
               description="Hearts (Red), Diamonds (Blue), Clubs (Green), Spades (Black)"
-              checked={settings.fourColorDeck}
+              checked={settings.fourColorDeck && !settings.colorBlindDeck}
               onChange={() => handleToggle('fourColorDeck')}
             />
 
