@@ -2,7 +2,7 @@
 -- @live-proof: to_regprocedure('smarter_private.bankroll_challenge_proven_balance(uuid,uuid,uuid)') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.ca_bankroll_challenge_entries'::regclass AND conname='bankroll_challenge_completed_evidence' AND convalidated) AND position('qualification_unverified' IN pg_get_functiondef('public.fn_ca_bankroll_challenge_pay_bonus(uuid)'::regprocedure)) > 0 AND NOT has_function_privilege('authenticated','public.fn_ca_bankroll_challenge_pay_bonus(uuid)'::regprocedure,'EXECUTE')
 BEGIN;
 SET LOCAL lock_timeout = '1s';
-SET LOCAL statement_timeout = '15s';
+SET LOCAL statement_timeout = '8s';
 
 -- Uses the existing once-per-player challenge and its existing payout operation.
 -- Preserve the approved sources of table winnings, prizes, rakeback and earned diamonds.
@@ -313,6 +313,20 @@ BEGIN
 END;
 $function$;
 
+
+-- @probe-for: public.fn_ca_bankroll_challenge_pay_bonus
+DO $probe$
+DECLARE
+  answer jsonb;
+BEGIN
+  answer := public.fn_ca_bankroll_challenge_pay_bonus(NULL::uuid);
+  IF answer ->> 'status' IS DISTINCT FROM 'missing_user' THEN
+    RAISE EXCEPTION 'Unexpected result from the bankroll payment probe: %', answer;
+  END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
 
 -- On a retry these constraints may already exist. Existing completed entries
 -- must be reconciled explicitly if any appear before the deployment window.
