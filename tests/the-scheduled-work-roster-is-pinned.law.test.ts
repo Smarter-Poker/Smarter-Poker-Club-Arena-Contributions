@@ -158,7 +158,13 @@ const ROSTER = join(ROOT, 'docs', 'attestation', 'cron-roster.tsv');
 // (20261022030326, CLAUDE.md section 2 rule 9), ca-bust-backlog-page-2m
 // (20261022172522) and ca-horse-roster-refresh (applied 20261023182203). Read
 // from cron.job on 2026-10-24 21:52 UTC; the roster file records the rows.
-const ACTIVE_JOBS = 140;
+// 2026-12-05: 140 -> 190 active (+52 scheduled by merged migrations since
+// 2026-10-24, -2 retired: hand-history-compact and hand-history-compact-vacuum),
+// retained-inactive unchanged at 2. Read live from cron.job / fn_ca_cron_health
+// on 2026-12-06T00:19:50Z (Cron Health run 47571419095: 190 active, 185 ok,
+// 0 warn, 0 critical, 5 idle); every added and retired name is listed in
+// docs/attestation/cron-roster.tsv's header and body.
+const ACTIVE_JOBS = 190;
 const RETAINED_INACTIVE = 2;
 const TOTAL_JOBS = ACTIVE_JOBS + RETAINED_INACTIVE;
 
@@ -202,8 +208,8 @@ describe('the scheduled-work roster is pinned', () => {
     expect(Number(headerValue('retained-inactive'))).toBe(RETAINED_INACTIVE);
   });
 
-  it('142 total is 140 active plus the two rows cron.job keeps inactive', () => {
-    expect(TOTAL_JOBS).toBe(142);
+  it('192 total is 190 active plus the two rows cron.job keeps inactive', () => {
+    expect(TOTAL_JOBS).toBe(192);
     // The two bust sweeps 20260910073355 restored disabled are both of them
     // again: union-weekly-rakeback-close was the third until 20261003101805
     // re-armed jobid 272, and it is now an ACTIVE row of the body instead.
