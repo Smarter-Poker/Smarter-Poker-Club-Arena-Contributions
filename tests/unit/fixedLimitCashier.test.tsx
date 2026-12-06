@@ -43,7 +43,7 @@ describe('uncapped fixed-limit add chips', () => {
         isCashTable
       />
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Table Info' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Table Info' }));
     expect(screen.getByText('No Maximum')).toBeTruthy();
   });
 });

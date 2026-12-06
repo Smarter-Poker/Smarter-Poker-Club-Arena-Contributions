@@ -19,7 +19,7 @@
  * playing Crazy Pineapple correctly and the people were not playing it at all.
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 // Use CardImage's own Card shape ('h'|'d'|'c'|'s' suits) — it is what the felt
 // renders and what mapEngineSnapshot normalises hero's hole cards into.
 import CardImage, { type Card, type DeckStyle } from './CardImage';
@@ -82,6 +82,20 @@ export function PineappleDiscard({
   /* Armed = pressed with clock still to run. Nothing spent, nothing to count
      down yet, so the button becomes the notice instead of firing a popup. */
   const [bankArmed, setBankArmed] = useState(false);
+  /* A time bank request in flight. State drives the disabled button; the ref
+     is the synchronous lock, because two taps inside one frame both read the
+     same stale `timeBankBusy` and would each spend a bank. */
+  const [timeBankBusy, setTimeBankBusy] = useState(false);
+  const timeBankLock = useRef(false);
+  const submitLock = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // Reset whenever a new discard phase opens.
   useEffect(() => {
@@ -90,6 +104,9 @@ export function PineappleDiscard({
       setBusy(false);
       setError(null);
       setBankArmed(false);
+      setTimeBankBusy(false);
+      submitLock.current = false;
+      timeBankLock.current = false;
     }
   }, [isOpen]);
 
@@ -110,21 +127,50 @@ export function PineappleDiscard({
   }, [isOpen, deadline]);
 
   const submit = useCallback(async () => {
-    if (selected === null || busy) return;
+    if (selected === null || busy || submitLock.current) return;
+    submitLock.current = true;
     setBusy(true);
     setError(null);
     haptic.medium();
-    const ok = await onDiscard(selected);
-    if (!ok) {
-      // Do not close. The engine will auto-discard when the timer runs out, and
-      // silently closing here would take the choice away exactly like the old
-      // no-UI behaviour did.
-      setError('The Server Did Not Accept That Discard - Try Again.');
-      setBusy(false);
-      return;
+    try {
+      const ok = await onDiscard(selected);
+      if (!ok && mounted.current) {
+        // Do not close. The engine will auto-discard when the timer runs out, and
+        // silently closing here would take the choice away exactly like the old
+        // no-UI behaviour did.
+        setError('The Server Did Not Accept That Discard - Try Again.');
+      }
+    } catch {
+      /* A REJECTED submit (socket dropped, request threw) used to escape the
+         handler with `busy` still true: every card and the confirm button
+         stayed disabled and the hero sat locked until the engine folded them.
+         Say so and give the choice back while the clock still runs. */
+      if (mounted.current) {
+        setError('The Discard Could Not Be Sent - Try Again.');
+      }
+    } finally {
+      submitLock.current = false;
+      if (mounted.current) setBusy(false);
     }
-    setBusy(false);
   }, [selected, busy, onDiscard]);
+
+  const spendTimeBank = useCallback(async () => {
+    if (!onTimeBank || timeBankLock.current) return;
+    timeBankLock.current = true;
+    setTimeBankBusy(true);
+    haptic.light();
+    try {
+      const r = await onTimeBank();
+      if (mounted.current && r && r.armed) setBankArmed(true);
+    } catch {
+      if (mounted.current) {
+        setError('The Time Bank Could Not Be Used - Try Again.');
+      }
+    } finally {
+      timeBankLock.current = false;
+      if (mounted.current) setTimeBankBusy(false);
+    }
+  }, [onTimeBank]);
 
   if (!isOpen || cards.length !== 3) return null;
 
@@ -200,18 +246,14 @@ export function PineappleDiscard({
           <button
             type="button"
             className="pineapple-discard__timebank"
-            disabled={busy || bankArmed}
-            onClick={() => {
-              haptic.light();
-              void Promise.resolve(onTimeBank()).then((r) => {
-                if (r && r.armed) setBankArmed(true);
-              });
-            }}
+            disabled={busy || bankArmed || timeBankBusy}
+            aria-busy={timeBankBusy || undefined}
+            onClick={() => void spendTimeBank()}
           >
             {bankArmed
               ? 'Time Bank Armed. It Starts When Your Clock Runs Out'
               : `Use Time Bank (${timeBanksRemaining})`}
-            <TapHaptic disabled={busy || bankArmed} />
+            <TapHaptic disabled={busy || bankArmed || timeBankBusy} />
           </button>
         )}
 

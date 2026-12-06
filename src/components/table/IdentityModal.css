@@ -16,7 +16,8 @@
   --idc-rule-lit: inset 0 1px 0 rgb(255 255 255 / 8%);
   position: fixed;
   inset: 0;
-  z-index: 10000;
+  /* Below the portrait lock (9950) and the global toast layer (10000). */
+  z-index: 9800;
   display: flex;
   align-items: flex-start;
   justify-content: center;

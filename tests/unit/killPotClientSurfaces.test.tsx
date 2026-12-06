@@ -471,7 +471,7 @@ describe('the rules text describes kill-v1 where it is enabled', () => {
 
   it('Table Info lists the type, trigger, killer and unchanged blinds', () => {
     open('FLH', { mode: 'full', thresholdBb: 10 });
-    fireEvent.click(screen.getByRole('button', { name: 'Table Info' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Table Info' }));
     const body = document.body.textContent ?? '';
     expect(body).toContain('Full Kill, Double Limits');
     expect(body).toContain('One Player Wins Every Pot Of A Hand Worth 10 Big Blinds Or More');
@@ -481,7 +481,7 @@ describe('the rules text describes kill-v1 where it is enabled', () => {
 
   it('Betting Limits explains the half kill in one paragraph', () => {
     open('FLO8', { mode: 'half', thresholdBb: 12 });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Betting Limits' })[0]);
+    fireEvent.click(screen.getAllByRole('tab', { name: 'Betting Limits' })[0]);
     const body = document.body.textContent ?? '';
     expect(body).toContain('This Table Plays Half Kill Pots.');
     expect(body).toMatch(/Worth 12 Big Blinds Or More/);
@@ -490,9 +490,9 @@ describe('the rules text describes kill-v1 where it is enabled', () => {
 
   it('says nothing about kills on a table that runs none', () => {
     open('FLH', null);
-    fireEvent.click(screen.getByRole('button', { name: 'Table Info' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Table Info' }));
     expect(document.body.textContent).not.toMatch(/Kill/);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Betting Limits' })[0]);
+    fireEvent.click(screen.getAllByRole('tab', { name: 'Betting Limits' })[0]);
     expect(document.body.textContent).not.toMatch(/Kill/);
   });
 

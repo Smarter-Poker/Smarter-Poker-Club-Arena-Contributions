@@ -451,11 +451,14 @@
 }
 
 /* ═══ THE PLAYER SHEET ════════════════════════════════════════════════════
-   Phone: full height, rising from the bottom edge. */
+   Phone: full height, rising from the bottom edge.
+   Stacking: above the table and its modals, but BELOW the global toast layer
+   (Toast.css, 10000) and the portrait lock (9950), so a toast that fires while
+   a player sheet is open is never buried behind it. */
 .hud-sheet-layer {
   position: fixed;
   inset: 0;
-  z-index: 12000;
+  z-index: 9600;
   display: flex;
   align-items: flex-end;
   justify-content: center;

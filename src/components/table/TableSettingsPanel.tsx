@@ -138,6 +138,19 @@ export function TableSettingsPanel({
     return () => timers.forEach(clearTimeout);
   }, []);
 
+  /* The overlay stands on its own over the table, so it is a modal dialog and
+     Escape closes it. Inline mode is a guest inside somebody else's dialog,
+     which owns its own Escape. */
+  const isOverlay = mode === 'overlay';
+  useEffect(() => {
+    if (!isOverlay || !onClose) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOverlay, onClose]);
+
   const body = (
     <>
       {/* Cached or default settings are already safe to use while the
@@ -234,7 +247,13 @@ export function TableSettingsPanel({
   }
 
   return (
-    <div className="tsp-container tsp-overlay" aria-busy={loading}>
+    <div
+      className="tsp-container tsp-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="table-settings-title"
+      aria-busy={loading}
+    >
       <SpadeConsole
         onClose={onClose}
         as="div"

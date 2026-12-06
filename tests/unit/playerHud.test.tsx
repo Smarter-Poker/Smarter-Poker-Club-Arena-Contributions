@@ -300,6 +300,32 @@ describe('the seat plate', () => {
     );
   });
 
+  it('the player sheet layer never buries a toast (stacks below Toast.css 10000 and the portrait lock)', () => {
+    const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '');
+    const hudCss = strip(
+      readFileSync(join(__dirname, '../../src/components/hud/PlayerHud.css'), 'utf8')
+    );
+    const toastCss = strip(
+      readFileSync(join(__dirname, '../../src/components/common/Toast.css'), 'utf8')
+    );
+    const lockCss = strip(
+      readFileSync(join(__dirname, '../../src/components/table/PortraitLock.css'), 'utf8')
+    );
+    const sheet = Number(hudCss.match(/\.hud-sheet-layer \{[^}]*z-index: (\d+)/)?.[1]);
+    const toast = Number(toastCss.match(/\.toast-container \{[^}]*z-index: (\d+)/)?.[1]);
+    const locks = [...lockCss.matchAll(/\.portrait-lock \{[^}]*?z-index: (\d+)/g)].map((m) =>
+      Number(m[1])
+    );
+    expect(sheet).toBe(9600);
+    expect(toast).toBe(10000);
+    expect(sheet).toBeLessThan(toast);
+    expect(locks.length).toBeGreaterThan(0);
+    for (const lock of locks) {
+      expect(lock).toBeGreaterThan(sheet);
+      expect(lock).toBeLessThan(toast);
+    }
+  });
+
   it('the phone stylesheet hides the third and fourth numbers and the hand count, and shows them from 600px', () => {
     const css = readFileSync(join(__dirname, '../../src/components/hud/PlayerHud.css'), 'utf8');
     const [phone, wide] = css.split('@media (min-width: 600px)');

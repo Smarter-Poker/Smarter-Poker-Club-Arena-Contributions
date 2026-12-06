@@ -876,6 +876,17 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
   // The one place a seat becomes a note target; null at an anonymous table.
   const noteTarget = seatNotesHidden ? null : selectedPlayerForNotes;
 
+  // The Hand Replay sheet is a full-screen dialog; Escape closes it like every
+  // other table dialog instead of trapping a keyboard player behind it.
+  React.useEffect(() => {
+    if (!showHandReplay) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseHandReplay();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showHandReplay, onCloseHandReplay]);
+
   return (
     <>
       {/* Player Notes Modal */}
@@ -904,17 +915,27 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
         >
           <div
             className="hand-replay-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Hand Replay"
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
               height: '100%',
               maxWidth: '100vw',
-              maxHeight: '100vh',
+              /* dvh, not vh: on iOS Safari 100vh is the height WITHOUT the
+                 browser chrome, so the bottom of the replay sat under it. */
+              maxHeight: '100dvh',
               overflow: 'hidden',
               position: 'relative',
             }}
           >
-            <button className="modal-close" onClick={onCloseHandReplay}>
+            <button
+              type="button"
+              className="modal-close"
+              aria-label="Close Hand Replay"
+              onClick={onCloseHandReplay}
+            >
               ✕
             </button>
             {lastHandId ? (

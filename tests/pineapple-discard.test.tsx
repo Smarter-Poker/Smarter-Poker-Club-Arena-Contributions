@@ -96,6 +96,75 @@ describe('PineappleDiscard', () => {
     expect(screen.getByLabelText('Discard Ace Of Spades')).toBeTruthy(); // still selectable
   });
 
+  it('a REJECTED submit shows an alert and gives the cards back instead of locking the hero', async () => {
+    // Before Wave K a thrown onDiscard escaped the handler with busy=true:
+    // every card and the confirm button stayed disabled until auto-fold.
+    const onDiscard = vi.fn().mockRejectedValueOnce(new Error('socket closed'));
+    render(<PineappleDiscard isOpen cards={cards} onDiscard={onDiscard} />);
+
+    fireEvent.click(screen.getByLabelText('Discard Ace Of Spades'));
+    const confirm = () =>
+      screen
+        .getAllByRole('button', { name: /discard/i })
+        .find((b) => b.classList.contains('pineapple-discard__confirm')) as HTMLButtonElement;
+    fireEvent.click(confirm());
+
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/try again/i));
+    expect((screen.getByLabelText('Discard Ace Of Spades') as HTMLButtonElement).disabled).toBe(
+      false
+    );
+    expect(confirm().disabled).toBe(false);
+
+    // And the retry actually goes out.
+    onDiscard.mockResolvedValueOnce(true);
+    fireEvent.click(confirm());
+    await waitFor(() => expect(onDiscard).toHaveBeenCalledTimes(2));
+  });
+
+  it('a rapid double-tap on Time Bank spends ONE bank', async () => {
+    let resolve!: (v: { armed?: boolean }) => void;
+    const onTimeBank = vi.fn(
+      () =>
+        new Promise<{ armed?: boolean }>((r) => {
+          resolve = r;
+        })
+    );
+    render(
+      <PineappleDiscard
+        isOpen
+        cards={cards}
+        onDiscard={vi.fn()}
+        timeBanksRemaining={2}
+        onTimeBank={onTimeBank}
+      />
+    );
+    const bank = screen.getByRole('button', { name: /use time bank/i }) as HTMLButtonElement;
+    fireEvent.click(bank);
+    fireEvent.click(bank);
+    expect(onTimeBank).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(bank.disabled).toBe(true));
+
+    resolve({ armed: true });
+    await waitFor(() => expect(screen.getByText(/time bank armed/i)).toBeTruthy());
+  });
+
+  it('a rejected Time Bank request is caught, explained and re-enabled', async () => {
+    const onTimeBank = vi.fn().mockRejectedValueOnce(new Error('offline'));
+    render(
+      <PineappleDiscard
+        isOpen
+        cards={cards}
+        onDiscard={vi.fn()}
+        timeBanksRemaining={1}
+        onTimeBank={onTimeBank}
+      />
+    );
+    const bank = screen.getByRole('button', { name: /use time bank/i }) as HTMLButtonElement;
+    fireEvent.click(bank);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/time bank/i));
+    expect(bank.disabled).toBe(false);
+  });
+
   it('shows how long is left before the table discards for you', () => {
     render(
       <PineappleDiscard isOpen cards={cards} onDiscard={vi.fn()} deadline={Date.now() + 9_000} />

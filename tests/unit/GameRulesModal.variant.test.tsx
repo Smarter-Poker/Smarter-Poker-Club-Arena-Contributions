@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { GameRulesModal } from '@/components/table/GameRulesModal';
 
 vi.mock('@/components/table/CardImage', () => ({ CardImage: () => <span /> }));
@@ -58,7 +58,7 @@ describe('the rules shown for the live engine variant codes', () => {
     const { container } = open('SHORT_DECK');
     expect(container.textContent).toContain('36-Card Deck');
     expect(container.textContent).toContain('A-6-7-8-9');
-    fireEvent.click(screen.getByRole('button', { name: 'Hand Ranking' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Hand Ranking' }));
     const headings = screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent);
     expect(headings.indexOf('Flush')).toBeLessThan(headings.indexOf('Full House'));
   });
@@ -75,7 +75,7 @@ describe('the rules shown for the live engine variant codes', () => {
     ['FLO8', 'Fixed Limit'],
   ])('%s describes %s betting', (variant, structure) => {
     const { container } = open(variant);
-    fireEvent.click(screen.getByRole('button', { name: 'Betting Limits' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Betting Limits' }));
     expect(container.textContent).toContain(`In ${structure} Games`);
     if (structure === 'Fixed Limit') {
       expect(container.textContent).toContain('One Bet And Three Raises');
@@ -104,5 +104,79 @@ describe('the rules shown for the live engine variant codes', () => {
       />
     );
     expect(container.textContent).not.toContain('Cash Button And Blinds');
+  });
+});
+
+describe('the rules sheet is a keyboard-usable dialog with real tabs', () => {
+  const props = {
+    variant: 'NLH',
+    stakes: '1/2',
+    minBuyIn: 40,
+    maxBuyIn: 200,
+  };
+
+  it('exposes a tablist of typed tabs that report which one is selected', () => {
+    open('NLH');
+    const list = screen.getByRole('tablist');
+    const tabs = screen.getAllByRole('tab');
+    expect(list.contains(tabs[0])).toBe(true);
+    expect(tabs.map((t) => t.textContent?.trim())).toEqual([
+      'Table Info',
+      'Rules',
+      'Betting Limits',
+      'Hand Ranking',
+    ]);
+    for (const t of tabs) expect(t.getAttribute('type')).toBe('button');
+    expect(screen.getByRole('tab', { name: 'Rules' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Betting Limits' }));
+    expect(screen.getByRole('tab', { name: 'Betting Limits' }).getAttribute('aria-selected')).toBe(
+      'true'
+    );
+    expect(screen.getByRole('tab', { name: 'Rules' }).getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('closes on Escape only while open', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(<GameRulesModal isOpen onClose={onClose} {...props} />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    rerender(<GameRulesModal isOpen={false} onClose={onClose} {...props} />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('a quick close and reopen keeps the tab the player picks after reopening', () => {
+    vi.useFakeTimers();
+    try {
+      const onClose = vi.fn();
+      const { rerender } = render(<GameRulesModal isOpen onClose={onClose} {...props} />);
+      rerender(<GameRulesModal isOpen={false} onClose={onClose} {...props} />);
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      rerender(<GameRulesModal isOpen onClose={onClose} {...props} />);
+      fireEvent.click(screen.getByRole('tab', { name: 'Hand Ranking' }));
+      // The stale 400ms reset from the close would have fired here.
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.getByRole('tab', { name: 'Hand Ranking' }).getAttribute('aria-selected')).toBe(
+        'true'
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears the pending tab reset on unmount', () => {
+    vi.useFakeTimers();
+    try {
+      const { rerender, unmount } = render(<GameRulesModal isOpen onClose={() => {}} {...props} />);
+      rerender(<GameRulesModal isOpen={false} onClose={() => {}} {...props} />);
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

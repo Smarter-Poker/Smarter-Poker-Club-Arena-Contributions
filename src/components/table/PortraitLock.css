@@ -40,10 +40,11 @@
     display: flex;
     position: fixed;
     inset: 0;
-    /* Above the table (--z-table..--z-header) and above its modals, but BELOW
-       the toast layer on purpose: a toast that fires while the phone is sideways
-       is still worth seeing, and it cannot be acted on anyway. */
-    z-index: 550;
+    /* Above the table (--z-table..--z-header) and above every portaled table
+       modal (player sheet 9600, identity console 9800), but BELOW the toast
+       layer (Toast.css, 10000) on purpose: a toast that fires while the phone
+       is sideways is still worth seeing, and it cannot be acted on anyway. */
+    z-index: 9950;
     align-items: center;
     justify-content: center;
     padding: 16px calc(16px + env(safe-area-inset-right, 0px)) 16px

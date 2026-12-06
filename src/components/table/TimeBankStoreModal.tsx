@@ -10,7 +10,7 @@
  * the Club Arena console money frame, the platform's painted Diamond icon, and
  * semantic illuminated controls instead of CSS-drawn glyphs.
  */
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SpadeConsole } from '../console/SpadeConsole';
 import { mediaUrl } from '../../utils/mediaBase';
 import './TimeBankStoreModal.css';
@@ -56,6 +56,40 @@ export const TimeBankStoreModal: React.FC<TimeBankStoreModalProps> = ({
 }) => {
   const [quantity, setQuantity] = useState<number>(QUANTITY_PRESETS[0]);
   const [busy, setBusy] = useState(false);
+  /* Synchronous mirror of `busy`: the overlay, Escape and a second Buy tap can
+     all land in the same frame as the first Buy, before React re-renders. */
+  const busyRef = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  /* Every opening starts at the smallest preset. Leaving the last quantity
+     (say 500) selected meant the next "Buy" quietly charged for 500 again. */
+  useEffect(() => {
+    if (open) setQuantity(QUANTITY_PRESETS[0]);
+  }, [open]);
+
+  /* Nothing may dismiss the sheet or change the order while a purchase is in
+     flight: closing mid-purchase hid the receipt of a charge that still
+     settles, and editing the quantity showed a total the server never billed. */
+  const closeIfIdle = useCallback(() => {
+    if (busyRef.current) return;
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeIfIdle();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, closeIfIdle]);
 
   if (!open) return null;
 
@@ -64,14 +98,20 @@ export const TimeBankStoreModal: React.FC<TimeBankStoreModalProps> = ({
     typeof diamondBalance === 'number' && diamondBalance < total ? total - diamondBalance : 0;
 
   const buy = async () => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
+    let ok = false;
     try {
-      const ok = await onPurchase(quantity);
-      if (ok) onClose();
+      ok = await onPurchase(quantity);
+    } catch {
+      // The parent owns the RPC and its error toast; the sheet just stays open.
+      ok = false;
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
     }
+    if (ok) onClose();
   };
 
   return (
@@ -80,11 +120,11 @@ export const TimeBankStoreModal: React.FC<TimeBankStoreModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="tbs-title"
-      onClick={onClose}
+      onClick={closeIfIdle}
     >
       <div className="tbs-dialog" onClick={(e) => e.stopPropagation()}>
         <SpadeConsole
-          onClose={busy ? undefined : onClose}
+          onClose={busy ? undefined : closeIfIdle}
           as="section"
           family="riveted"
           eyebrow="Time Banks"
@@ -93,7 +133,7 @@ export const TimeBankStoreModal: React.FC<TimeBankStoreModalProps> = ({
           pill={`${banksRemaining} Left`}
           pillInk={banksRemaining > 0 ? 'gold' : 'red'}
           plates={{
-            secondary: { label: 'Not Now', ink: 'silver', onClick: onClose },
+            secondary: { label: 'Not Now', ink: 'silver', onClick: closeIfIdle, disabled: busy },
             primary: {
               label: busy ? 'Buying…' : 'Buy',
               ink: 'white',
@@ -125,6 +165,7 @@ export const TimeBankStoreModal: React.FC<TimeBankStoreModalProps> = ({
                     type="button"
                     className={`tbs-preset ${quantity === n ? 'sc-ink--white tbs-preset--on' : 'sc-ink--muted'}`}
                     aria-pressed={quantity === n}
+                    disabled={busy}
                     onClick={() => setQuantity(n)}
                   >
                     {n}

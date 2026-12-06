@@ -128,4 +128,33 @@ describe('the portrait lock cannot reach a device that has no portrait', () => {
     // the component whose entire job is to never unmount.
     expect(TSX).toMatch(/Your Hands Are Still Live/);
   });
+
+  it('stacks above every portaled table modal and strictly below the toast layer', () => {
+    /* Wave K: the lock sat at 550, so the player sheet (then 12000) and the
+       identity console (then 10000, tied with toasts) painted OVER the rotate
+       prompt on a sideways phone. Toast.css stays at 10000 (pinned by
+       dailyMissionsProductionCertification). */
+    const z = (css: string, selector: string) => {
+      const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+      const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const values = [...clean.matchAll(new RegExp(`${esc}\\s*\\{([^}]*)\\}`, 'g'))]
+        .map((m) => m[1].match(/z-index:\s*(\d+)/)?.[1])
+        .filter((v): v is string => Boolean(v))
+        .map(Number);
+      expect(values.length, `${selector} declares no z-index`).toBeGreaterThan(0);
+      return Math.max(...values);
+    };
+    const toast = z(read('src/components/common/Toast.css'), '.toast-container');
+    const lock = z(CSS, '.portrait-lock');
+    const sheet = z(read('src/components/hud/PlayerHud.css'), '.hud-sheet-layer');
+    const identity = z(read('src/components/table/IdentityModal.css'), '.identity-modal-overlay');
+
+    expect(toast).toBe(10000);
+    expect(lock).toBeGreaterThan(9600);
+    expect(lock).toBeLessThan(toast);
+    expect(lock).toBeGreaterThan(sheet);
+    expect(lock).toBeGreaterThan(identity);
+    expect(identity).toBeLessThan(toast);
+    expect(sheet).toBeLessThan(toast);
+  });
 });
