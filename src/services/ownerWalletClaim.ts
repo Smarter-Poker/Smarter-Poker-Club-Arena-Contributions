@@ -20,7 +20,7 @@ export function ownerClaimAmount(input: string, value: number): number | string 
   return BigInt(whole).toString() + (fraction ? '.' + fraction.padEnd(2, '0') : '');
 }
 
-function cents(input: string | number | undefined): bigint {
+export function ownerClaimCents(input: string | number | undefined): bigint {
   const str = String(input ?? '');
   if (!/^\d+(?:\.\d{1,2})?$/.test(str))
     throw new Error('Claim Receipt Is Incomplete. Retry This Same Claim To Check Its Status.');
@@ -36,7 +36,10 @@ export function ownerClaimReceipt(
   const collected = receipt.collected_amount_text ?? receipt.collected_amount;
   const outstanding = receipt.outstanding_amount_text ?? receipt.outstanding_amount;
   const released = receipt.cancelled_amount_text ?? receipt.cancelled_amount ?? 0;
-  if (cents(collected) + cents(outstanding) + cents(released) !== cents(requested)) {
+  if (
+    ownerClaimCents(collected) + ownerClaimCents(outstanding) + ownerClaimCents(released) !==
+    ownerClaimCents(requested)
+  ) {
     throw new Error(
       'Claim Totals Could Not Be Verified. Retry This Same Claim To Check Its Status.'
     );
@@ -45,9 +48,9 @@ export function ownerClaimReceipt(
   return {
     collected: Number(collected),
     message:
-      cents(released) > 0n
+      ownerClaimCents(released) > 0n
         ? `${base} Released ${exactChipFigure(released)}.`
-        : cents(outstanding) > 0n
+        : ownerClaimCents(outstanding) > 0n
           ? `${base} ${exactChipFigure(outstanding!)} Remains Due From Future Available Chips.`
           : base,
   };
@@ -66,3 +69,23 @@ export const CLAIM_SOURCE_LABELS: Record<ClaimSource, string> = {
   promo_wallet: 'Agent Promo Wallet',
   member_promo_wallet: 'Member Promo Wallet',
 };
+
+/** An owner can request more than is held. Only quote a shortfall to an exact cent. */
+export function ownerClaimQueuePreview(
+  requested: string | number,
+  available: string | number
+): string {
+  // A legacy numeric response can be too large to distinguish adjacent hundredths.
+  if (
+    !/^\d+(?:\.\d{1,2})?$/.test(String(available)) ||
+    (typeof available === 'number' && available >= 2 ** 46)
+  ) {
+    return Number(requested) < available
+      ? ''
+      : 'The Receipt Will Show Any Amount Due From Future Available Chips.';
+  }
+  const due = ownerClaimCents(requested) - ownerClaimCents(available);
+  if (due <= 0n) return '';
+  const amount = (due / 100n).toString() + '.' + (due % 100n).toString().padStart(2, '0');
+  return `At Least ${exactChipFigure(amount)} Will Be Collected From Future Available Chips.`;
+}

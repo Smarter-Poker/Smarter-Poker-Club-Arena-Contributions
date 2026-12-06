@@ -5,6 +5,7 @@ import {
   memberClaimRpc,
   ownerClaimAmount,
   ownerClaimReceipt,
+  ownerClaimQueuePreview,
   type OwnerClaimReceipt,
   type ClaimSource,
   CLAIM_SOURCE_LABELS,
@@ -1251,7 +1252,9 @@ export default function WalletCashierModal({
       : bank;
   const exactRequest = canQueue && parsedAmount.ok ? ownerClaimAmount(amount, amt) : amt;
   const cap = tab === 'claim' ? holderHeld : spendBalance;
-  const overCap = cap !== null && amt > cap;
+  const queuePreview =
+    canQueue && parsedAmount.ok && cap !== null ? ownerClaimQueuePreview(exactRequest, cap) : '';
+  const overCap = canQueue ? Boolean(queuePreview) : cap !== null && amt > cap;
   // Use the same strict hundredth-chip parser as Trade. Valid cents must not
   // be blocked or rounded in confirmations; exponent/hex spellings stay refused.
   const amountIsValid = parsedAmount.ok && (canQueue || amt <= 1e9);
@@ -2499,7 +2502,7 @@ export default function WalletCashierModal({
                     {overCap && (
                       <div className="cbc-warn">
                         {canQueue
-                          ? `${fmtWallet(cap ?? 0)} In This Wallet. At Least ${fmtMovement(amt - (cap ?? 0))} Will Be Collected From Future Available Chips.`
+                          ? `${fmtWallet(cap ?? 0)} In This Wallet. ${queuePreview}`
                           : tab === 'claim'
                             ? `That Wallet Only Holds ${fmtWallet(cap ?? 0)} Chips.`
                             : `The Wallet Only Holds ${fmtWallet(cap ?? 0)} Chips.`}
