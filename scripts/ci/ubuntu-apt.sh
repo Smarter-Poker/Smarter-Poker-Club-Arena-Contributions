@@ -102,8 +102,43 @@ rotate() {
   fi
 }
 
-# One bounded attempt per mirror; a failed or timed-out attempt finishes any
-# interrupted package configuration and retries starting on the next host.
+# When `timeout` cuts off an unprivileged wrapper such as
+# `npx playwright install --with-deps`, the wrapper dies while its root-owned
+# `sudo apt-get` child survives (unprivileged `timeout` gets EPERM trying to
+# signal root). Without reaping that child as root before retrying, attempts 2
+# and 3 immediately fail with `E: Could not get lock /var/lib/apt/lists/lock`.
+reap_lingering_apt() {
+  local exit_code="$1"
+  if [ -n "${UBUNTU_APT_REAP_HOOK:-}" ]; then
+    "$UBUNTU_APT_REAP_HOOK" "$exit_code"
+    return 0
+  fi
+  [ "$root" = "/etc/apt" ] || return 0
+  command -v pgrep >/dev/null 2>&1 || return 0
+  if pgrep -x 'apt-get|apt|dpkg' >/dev/null 2>&1; then
+    as_root pkill -TERM -x 'apt-get|apt|dpkg' >/dev/null 2>&1 || true
+    local w=0
+    while [ "$w" -lt 10 ] && pgrep -x 'apt-get|apt|dpkg' >/dev/null 2>&1; do
+      sleep 1
+      w=$((w + 1))
+    done
+    if pgrep -x 'apt-get|apt|dpkg' >/dev/null 2>&1; then
+      as_root pkill -KILL -x 'apt-get|apt|dpkg' >/dev/null 2>&1 || true
+      sleep 1
+    fi
+  fi
+  if command -v fuser >/dev/null 2>&1; then
+    local lw=0
+    while [ "$lw" -lt 10 ] && as_root fuser /var/lib/apt/lists/lock /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; do
+      sleep 1
+      lw=$((lw + 1))
+    done
+  fi
+}
+
+# One bounded attempt per mirror; a failed or timed-out attempt reaps any
+# orphaned root apt/dpkg child holding the lock, finishes any interrupted
+# package configuration, and retries starting on the next host.
 attempt() {
   local n=1 status
   while :; do
@@ -116,9 +151,11 @@ attempt() {
       echo "::warning::attempt $n of $attempts failed ($status): $*" >&2
     fi
     if [ "$n" -ge "$attempts" ]; then
+      reap_lingering_apt "$status"
       echo "::error::Ubuntu package install failed after $n attempts on different mirrors: $*" >&2
       return 1
     fi
+    reap_lingering_apt "$status"
     rotate
     as_root dpkg --configure -a >/dev/null 2>&1 || true
     n=$((n + 1))

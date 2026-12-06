@@ -494,6 +494,41 @@ describe('Ubuntu package installs go through one entry point and one mirror list
     }
   });
 
+  it('reaps lingering apt/dpkg lock holders after a timed-out attempt before retrying on the next mirror', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ca-apt-reap-'));
+    try {
+      mkdirSync(join(root, 'sources.list.d'));
+      writeFileSync(
+        join(root, 'sources.list.d', 'ubuntu.sources'),
+        'Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: noble\nComponents: main\n'
+      );
+      writeFileSync(
+        join(root, 'apt-mirrors.txt'),
+        'https://archive.ubuntu.com/ubuntu/\tpriority:1\n'
+      );
+      const events = join(root, 'events.log');
+      const reapHook = join(root, 'reap.sh');
+      writeFileSync(reapHook, `#!/usr/bin/env bash\necho "reap:$1" >> "${events}"\n`, {
+        mode: 0o755,
+      });
+      const probe =
+        `echo "try" >> "${events}"; ` + `[ "$(grep -c '^try$' "${events}")" -ge 2 ] || sleep 10`;
+      entryPoint(root, ['run', 'sh', '-c', probe], {
+        UBUNTU_APT_ATTEMPT_SECONDS: '1',
+        UBUNTU_APT_REAP_HOOK: reapHook,
+      });
+      const log = readFileSync(events, 'utf8').trim().split('\n');
+      expect(log).toEqual(['try', 'reap:124', 'try']);
+
+      const script = readFileSync('scripts/ci/ubuntu-apt.sh', 'utf8');
+      expect(script).toContain("as_root pkill -TERM -x 'apt-get|apt|dpkg'");
+      expect(script).toContain("as_root pkill -KILL -x 'apt-get|apt|dpkg'");
+      expect(script).toContain('/var/lib/apt/lists/lock');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('refuses a missing source directory', () => {
     const root = mkdtempSync(join(tmpdir(), 'ca-apt-mirror-'));
     try {
