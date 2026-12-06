@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
-import { CLAIM_SOURCE_LABELS, type ClaimSource } from '../../services/ownerWalletClaim';
+import {
+  ORIGINAL_PROMO_WALLETS,
+  CLAIM_SOURCE_LABELS,
+  type ClaimSource,
+} from '../../services/ownerWalletClaim';
 import { exactChipFigure } from '../../utils/cashierAmount';
 import { CLAIM_DESTINATION_LABELS, type ClaimDestination } from './claimReturnWallets';
 
@@ -20,11 +24,16 @@ const statusLabels: Record<string, string> = {
   collected: 'Collected',
   cancelled: 'Released',
   pending_review: 'Pending Review',
+  unrecoverable: 'Grant Closed',
 };
 interface Claim {
   op_id: string;
   holder_id: string;
   holder_name?: string;
+  grant_id?: string;
+  source_wallet?: string;
+  funding_name?: string;
+  unrecoverable_amount_text?: string;
   source: ClaimSource | 'club_bank' | 'club_promo_wallet';
   destination: ClaimDestination | 'union_bank' | 'union_promo_wallet';
   requested_amount: string | number;
@@ -130,9 +139,17 @@ export default function OwnerWalletClaims({
             <section key={claim.op_id}>
               <strong>{claim.holder_name || memberName(claim.holder_id) || 'Club Member'}</strong>
               <div>
-                {sourceLabels[claim.source] ?? claim.source} To{' '}
-                {destinationLabels[claim.destination] ?? claim.destination}
+                {claim.grant_id && 'Restricted Promo In '}
+                {sourceLabels[claim.source_wallet as ClaimSource] ??
+                  sourceLabels[claim.source] ??
+                  claim.source}{' '}
+                To{' '}
+                {claim.grant_id && claim.destination in ORIGINAL_PROMO_WALLETS
+                  ? ORIGINAL_PROMO_WALLETS[claim.destination as keyof typeof ORIGINAL_PROMO_WALLETS]
+                  : (destinationLabels[claim.destination] ?? claim.destination)}
+                {claim.funding_name ? ` · ${claim.funding_name}` : ''}
               </div>
+              {claim.grant_id && <div>Grant {claim.grant_id}</div>}
               <div>
                 {new Date(claim.opened_at).toLocaleString()} ·{' '}
                 {statusLabels[claim.status] ?? claim.status}
@@ -146,6 +163,12 @@ export default function OwnerWalletClaims({
               {Number(claim.cancelled_amount) > 0 && (
                 <div>
                   Released {exactChipFigure(claim.cancelled_amount_text ?? claim.cancelled_amount!)}
+                </div>
+              )}
+              {Number(claim.unrecoverable_amount_text) > 0 && (
+                <div>
+                  Grant Closed With {exactChipFigure(claim.unrecoverable_amount_text!)}{' '}
+                  Unrecoverable
                 </div>
               )}
               {Number(claim.outstanding_amount) > 0 && (
