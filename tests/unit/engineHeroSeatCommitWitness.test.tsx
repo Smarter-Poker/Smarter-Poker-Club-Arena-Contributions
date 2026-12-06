@@ -72,6 +72,50 @@ it('does not report an old render closure while the real mapped hero is committi
   expect(reportError).not.toHaveBeenCalled();
 });
 
+it('does not report or claim heroSeat when the engine echoes hero as seat_arrival=buying_in', () => {
+  const buyingInSnapshot = {
+    ...snapshot,
+    max_seats: 6,
+    players: [{ seat: 1, user_id: 'hero', stack: 0, seat_arrival: 'buying_in' }],
+  } as unknown as Parameters<typeof mapEngineSnapshot>[0];
+
+  function BuyingInMount() {
+    const [tableState, setTableState] = useState(() => ({
+      tableId: 'table-a',
+      players: Array<{ id?: string } | null>(6).fill(null),
+      maxPlayers: 6,
+      heroSeat: 0,
+    }));
+    const [appliedSnapshot, setApplied] = useState<AppliedSeatSnapshot | null>(null);
+    const leftSeatPendingRef = useRef(false);
+    useEffect(() => {
+      const mapped = mapEngineSnapshot(buyingInSnapshot, 'hero', 6);
+      setApplied({ snapshot: buyingInSnapshot, tableId: 'table-a', userId: 'hero' });
+      setTableState((prev) => ({ ...prev, players: mapped.players }));
+    }, []);
+    useEngineHeroSeatInvariant({
+      engineSnapshot: buyingInSnapshot,
+      appliedSnapshot,
+      tableId: 'table-a',
+      userId: 'hero',
+      tableState,
+      setTableState,
+      lightningObserver: false,
+      USE_ENGINE_WS: true,
+      leftSeatPendingRef,
+    });
+    return (
+      <div data-testid="buying-in-roster">
+        {tableState.players[0]?.id || 'empty'}:{tableState.heroSeat}
+      </div>
+    );
+  }
+
+  render(<BuyingInMount />);
+  expect(screen.getByTestId('buying-in-roster').textContent).toBe('empty:0');
+  expect(reportError).not.toHaveBeenCalled();
+});
+
 it('still reports and retains the existing bounded reconcile when the committed roster loses the hero', () => {
   const view = render(<MountedTableEffects dropMappedHero />);
   expect(reportError).toHaveBeenCalledTimes(1);

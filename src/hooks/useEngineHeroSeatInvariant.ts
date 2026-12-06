@@ -9,6 +9,35 @@ export interface AppliedSeatSnapshot {
   userId: string | undefined;
 }
 
+type EngineSnapshotPlayerSeat = {
+  seat?: number;
+  user_id?: string;
+  seat_arrival?: 'buying_in' | 'seated';
+};
+
+/**
+ * Returns the engine seat number that the client is required to render for hero,
+ * or 0 when the engine has not yet seated hero in a funded chair.
+ *
+ * Parity with `mapEngineSnapshot.ts`: hero's own `seat_arrival === 'buying_in'`
+ * echo is intentionally omitted from `players[]` while the buy-in modal is open
+ * so the client does not claim `heroSeat > 0` before any chips move (which also
+ * triggered `TablePage.EngineHeroSeatNotRendered` and a premature
+ * `TablePage.top_up_accounting_read_failed` against `fn_my_cash_session_baseline`).
+ */
+export function findAuthoritativeEngineHeroSeat(
+  engineSnapshot: unknown,
+  userId: string | undefined
+): number {
+  if (!engineSnapshot || !userId || userId === 'guest') return 0;
+  const enginePlayers =
+    (engineSnapshot as unknown as { players?: EngineSnapshotPlayerSeat[] }).players ?? [];
+  const mine = enginePlayers.find((p) => p?.user_id === userId);
+  if (!mine || !mine.seat || mine.seat < 1) return 0;
+  if (mine.seat_arrival === 'buying_in') return 0;
+  return mine.seat;
+}
+
 /** The existing rendered-seat invariant, evaluated against a committed mapped roster. */
 export function useEngineHeroSeatInvariant<T extends RenderedSeatState>({
   engineSnapshot,
@@ -45,10 +74,22 @@ export function useEngineHeroSeatInvariant<T extends RenderedSeatState>({
     )
       return;
     const enginePlayers =
-      (engineSnapshot as unknown as { players?: Array<{ seat?: number; user_id?: string }> })
-        .players ?? [];
+      (
+        engineSnapshot as unknown as {
+          players?: Array<{
+            seat?: number;
+            user_id?: string;
+            seat_arrival?: 'buying_in' | 'seated';
+          }>;
+        }
+      ).players ?? [];
     const mine = enginePlayers.find((p) => p?.user_id === userId);
     if (!mine || !mine.seat || mine.seat < 1) return; // engine does not seat us — nothing to assert
+    /* Parity with mapEngineSnapshot.ts: hero's own `seat_arrival === 'buying_in'`
+       echo is intentionally omitted from players[] while the buy-in modal is open
+       so the client does not claim heroSeat > 0 before chips move (which also
+       falsely fired EngineHeroSeatNotRendered and top_up_accounting_read_failed). */
+    if (mine.seat_arrival === 'buying_in') return;
 
     const renderedHero = tableState.players.findIndex((p) => p && p.id === userId) + 1;
     if (renderedHero === mine.seat) return; // the two agree; the common case
