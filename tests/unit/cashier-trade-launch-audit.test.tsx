@@ -394,6 +394,7 @@ beforeEach(async () => {
         data: state.roster.map((row) => ({
           user_id: row.user_id,
           player_wallet: row.chip_balance,
+          member_promo_wallet: 14.5,
           agent_wallet: row.role !== 'player' ? 340 : null,
           promo_wallet: row.role !== 'player' ? 80 : null,
         })),
@@ -1321,7 +1322,8 @@ it.each(['self-send', 'bank-claim'] as const)(
     expect(
       state.rpcCalls.some(
         (call) =>
-          call.name === (action === 'self-send' ? 'fn_club_bank_send' : 'fn_club_wallet_claim_back')
+          call.name ===
+          (action === 'self-send' ? 'fn_club_bank_send' : 'fn_owner_wallet_claim_back')
       )
     ).toBe(false);
     expect(durableRows.size).toBe(1);
@@ -1982,6 +1984,7 @@ describe('Simple And Advanced Action Recovery Audit', () => {
   });
 
   it('hides the previous Claim Back rows until a same-club reread completes', async () => {
+    state.myRole = 'agent';
     state.reversible = async () => ({ data: [recentSend], error: null });
     mountCashier();
     await synchronized();
@@ -2339,6 +2342,48 @@ it.each(['agent', 'super_agent', 'sub_agent'])(
 );
 
 describe('management claims from the selected member wallet', () => {
+  it('queues the balance of a claim from the owner’s own wallet into the Club Bank', async () => {
+    state.myRole = 'owner';
+    state.roster = [{ ...player(0, 5, 'My Account'), user_id: USER_ID, role: 'owner' }];
+    const original = vi.mocked(supabase.rpc).getMockImplementation()!;
+    vi.mocked(supabase.rpc).mockImplementation((name, args) => {
+      if (name !== 'fn_owner_wallet_claim_back') return original(name, args);
+      state.rpcCalls.push({ name, args: args as Record<string, unknown> });
+      return Promise.resolve({
+        data: { success: true, collected_amount: 5, outstanding_amount: 15 },
+        error: null,
+      }) as never;
+    });
+    mountCashier();
+    await synchronized();
+    fireEvent.click(screen.getByRole('button', { name: 'Claim Back', exact: true }));
+    const dialog = await screen.findByRole('dialog', { name: 'Claim Back', exact: true });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Claim From My Wallets' }));
+    await within(dialog).findByRole('button', { name: 'Claim All 5.00' });
+    const destination = within(dialog).getByRole('combobox', { name: 'Claim Back To' });
+    expect(within(destination).queryByRole('option', { name: 'My Player Wallet' })).toBeNull();
+    fireEvent.change(destination, { target: { value: 'club_bank' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Claim Back Amount' }), {
+      target: { value: '20' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Claim Back', exact: true }));
+    await waitFor(() =>
+      expect(toastMocks.success).toHaveBeenCalledWith(
+        'Collected 5 Into Club Bank. 15 Remains Due From Future Available Chips.',
+        undefined,
+        undefined,
+        expect.any(String)
+      )
+    );
+    expect(
+      state.rpcCalls.find((call) => call.name === 'fn_owner_wallet_claim_back')?.args
+    ).toMatchObject({
+      p_from_user_id: USER_ID,
+      p_source: 'player_wallet',
+      p_destination: 'club_bank',
+      p_amount: 20,
+    });
+  });
   async function openClaim() {
     mountCashier();
     await synchronized();
@@ -2350,14 +2395,18 @@ describe('management claims from the selected member wallet', () => {
   it.each([
     ['player_wallet', 'Player Wallet', '1.13'],
     ['agent_wallet', 'Agent Wallet', '340.00'],
-    ['promo_wallet', 'Promo Wallet', '80.00'],
+    ['promo_wallet', 'Agent Promo Wallet', '80.00'],
+    ['member_promo_wallet', 'Member Promo Wallet', '14.50'],
   ])('binds %s balance, Claim All and durable claim source', async (source, label, balance) => {
     state.roster = [{ ...player(0, 1.13), role: 'agent' }];
     const original = vi.mocked(supabase.rpc).getMockImplementation()!;
     vi.mocked(supabase.rpc).mockImplementation((name: string, args?: unknown) => {
-      if (name !== 'fn_club_wallet_claim_back') return original(name, args);
+      if (name !== 'fn_owner_wallet_claim_back') return original(name, args);
       state.rpcCalls.push({ name, args: args as Record<string, unknown> });
-      return Promise.resolve({ data: { success: true }, error: null }) as never;
+      return Promise.resolve({
+        data: { success: true, collected_amount: (args as any).p_amount, outstanding_amount: 0 },
+        error: null,
+      }) as never;
     });
     const dialog = await openClaim();
     const select = within(dialog).getByRole('combobox', { name: 'Claim From' });
@@ -2368,19 +2417,24 @@ describe('management claims from the selected member wallet', () => {
     fireEvent.click(all);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Claim Back', exact: true }));
     await waitFor(() =>
-      expect(state.rpcCalls.some((call) => call.name === 'fn_club_wallet_claim_back')).toBe(true)
+      expect(state.rpcCalls.some((call) => call.name === 'fn_owner_wallet_claim_back')).toBe(true)
     );
-    const claim = state.rpcCalls.find((call) => call.name === 'fn_club_wallet_claim_back')!;
+    const claim = state.rpcCalls.find((call) => call.name === 'fn_owner_wallet_claim_back')!;
     expect(claim.args).toMatchObject({
       p_source: source,
-      p_destination: source === 'promo_wallet' ? 'promo_wallet' : 'agent_wallet',
+      p_destination:
+        source === 'member_promo_wallet'
+          ? 'club_promo_wallet'
+          : source === 'promo_wallet'
+            ? 'promo_wallet'
+            : 'agent_wallet',
       p_amount: Number(balance),
       p_from_user_id: PLAYER_IDS[0],
     });
     const reservation = state.rpcCalls.find(
       (call) =>
         call.name === 'fn_cashier_browser_recovery_reserve' &&
-        (call.args.p_envelope as any)?.action === 'fn_club_wallet_claim_back'
+        (call.args.p_envelope as any)?.action === 'fn_owner_wallet_claim_back'
     );
     const { p_op_id: operationId, ...intent } = claim.args;
     const canonical = JSON.stringify(
@@ -2397,6 +2451,7 @@ describe('management claims from the selected member wallet', () => {
   });
 
   it('clears an amount when switching wallets and checks the selected balance', async () => {
+    state.myRole = 'co_owner';
     state.roster = [{ ...player(0, 0), role: 'agent' }];
     const dialog = await openClaim();
     const select = within(dialog).getByRole('combobox', { name: 'Claim From' });
@@ -2409,8 +2464,8 @@ describe('management claims from the selected member wallet', () => {
     expect(amount).toHaveValue('');
     fireEvent.change(amount, { target: { value: '81' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Claim Back', exact: true }));
-    expect(toastMocks.error).toHaveBeenCalledWith('Promo Wallet Only Holds 80');
-    expect(state.rpcCalls.some((call) => call.name === 'fn_club_wallet_claim_back')).toBe(false);
+    expect(toastMocks.error).toHaveBeenCalledWith('Agent Promo Wallet Only Holds 80');
+    expect(state.rpcCalls.some((call) => call.name === 'fn_owner_wallet_claim_back')).toBe(false);
   });
 
   it('never treats a missing wallet as a zero balance or falls back to the player balance', async () => {
@@ -2424,7 +2479,7 @@ describe('management claims from the selected member wallet', () => {
       target: { value: '1' },
     });
     expect(within(dialog).getByRole('button', { name: 'Claim Back', exact: true })).toBeDisabled();
-    expect(state.rpcCalls.some((call) => call.name === 'fn_club_wallet_claim_back')).toBe(false);
+    expect(state.rpcCalls.some((call) => call.name === 'fn_owner_wallet_claim_back')).toBe(false);
   });
   it('blocks claims during a delayed read, reports failure and recovers through Retry', async () => {
     state.roster = [{ ...player(0, 75), role: 'agent' }];
@@ -2448,8 +2503,65 @@ describe('management claims from the selected member wallet', () => {
     await within(dialog).findByRole('button', { name: 'Claim All 75.00' });
     expect(within(dialog).queryByRole('alert')).toBeNull();
     expect(within(dialog).getByRole('button', { name: 'Claim Back', exact: true })).toBeEnabled();
-    expect(state.rpcCalls.some((call) => call.name === 'fn_club_wallet_claim_back')).toBe(false);
+    expect(state.rpcCalls.some((call) => call.name === 'fn_owner_wallet_claim_back')).toBe(false);
   });
+});
+
+it('finds a member from the owner Claim Back dialog and reports exactly what was collected', async () => {
+  state.roster = [];
+  const original = vi.mocked(supabase.rpc).getMockImplementation()!;
+  vi.mocked(supabase.rpc).mockImplementation((name, args) => {
+    if (name === 'fn_owner_claim_wallet_search')
+      return Promise.resolve({
+        data: [
+          {
+            user_id: PLAYER_IDS[0],
+            alias: 'MERK616',
+            display_name: 'Private Profile Name',
+            username: 'merk616',
+            player_number: '1022942',
+            role: 'player',
+            status: 'departed',
+            player_wallet: 25,
+          },
+        ],
+        error: null,
+      }) as never;
+    if (name === 'fn_cashier_recipient_wallet_balances')
+      return Promise.resolve({
+        data: [{ user_id: PLAYER_IDS[0], player_wallet: 25, member_promo_wallet: 0 }],
+        error: null,
+      }) as never;
+    if (name !== 'fn_owner_wallet_claim_back') return original(name, args);
+    state.rpcCalls.push({ name, args: args as Record<string, unknown> });
+    return Promise.resolve({
+      data: { success: true, collected_amount: 25, outstanding_amount: 75 },
+      error: null,
+    }) as never;
+  });
+  mountCashier();
+  await synchronized();
+  fireEvent.click(screen.getByRole('button', { name: 'Claim Back', exact: true }));
+  const dialog = await screen.findByRole('dialog', { name: 'Claim Back', exact: true });
+  expect(within(dialog).queryByText(/Nothing Is Still Inside/)).toBeNull();
+  fireEvent.change(within(dialog).getByRole('searchbox', { name: 'Find A Member To Claim From' }), {
+    target: { value: 'merk616' },
+  });
+  fireEvent.click(await within(dialog).findByRole('button', { name: /MERK616/i }));
+  await within(dialog).findByRole('button', { name: 'Claim All 25.00' });
+  fireEvent.change(within(dialog).getByRole('textbox', { name: 'Claim Back Amount' }), {
+    target: { value: '100' },
+  });
+  expect(dialog).toHaveTextContent('At Least 75 Will Be Collected From Future Available Chips');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Claim Back', exact: true }));
+  await waitFor(() =>
+    expect(toastMocks.success).toHaveBeenCalledWith(
+      'Collected 25 Into My Agent Wallet. 75 Remains Due From Future Available Chips.',
+      undefined,
+      undefined,
+      expect.any(String)
+    )
+  );
 });
 
 it.each(

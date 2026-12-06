@@ -47,6 +47,7 @@ import { supabase } from '../../lib/supabase';
 import { readUnionDirectory } from '../../services/unionDirectory';
 import { useAuthUser } from '../../hooks/useAuthUser';
 import { reportError } from '../../utils/errorReporter';
+import { playerDisplayName } from '../../utils/playerDisplayName';
 import { fmt, formatWalletChips } from '../../utils/format';
 import { unionApi } from '../../services/UnionApiService';
 import { classifyCashierRpcFailure } from '../../services/CashierResilience';
@@ -78,6 +79,13 @@ import { useCashierMintScope } from '../../hooks/useCashierMintScope';
 import './UnionWalletModal.css';
 import UnionTreasuryLog, { type TreasuryLogWallet } from './UnionTreasuryLog';
 import { chipCents } from '../../utils/cashierAmount';
+import {
+  CLAIM_SOURCE_LABELS,
+  ownerClaimAmount,
+  ownerClaimReceipt,
+  type ClaimSource,
+} from '../../services/ownerWalletClaim';
+import OwnerWalletClaims from '../wallet/OwnerWalletClaims';
 
 // Keep this union explicit at the UI boundary. Static release certification
 // verifies that the reserve wallet remains a first-class, read-only modal key.
@@ -118,6 +126,8 @@ interface RosterRow {
   club_name: string | null;
   member_role: string | null;
   member_status: string | null;
+  hasAgentWallet?: boolean;
+  claimOnly?: boolean;
 }
 
 type SendKind = UnionSendKind;
@@ -246,6 +256,9 @@ export function UnionWalletModal({
   const [balanceReload, setBalanceReload] = useState(0);
   const directoryLoadVersion = useRef(0);
   const [search, setSearch] = useState('');
+  const [claimSearchClub, setClaimSearchClub] = useState('');
+  const [claimMatches, setClaimMatches] = useState<RosterRow[]>([]);
+  const [claimSearchState, setClaimSearchState] = useState<'loading' | 'ready' | 'error'>('ready');
   const [target, setTarget] = useState<
     | { type: 'member'; data: RosterRow }
     | { type: 'club'; data: { id: string; name: string } }
@@ -253,6 +266,11 @@ export function UnionWalletModal({
   >(null);
   const [kind, setKind] = useState<SendKind>(walletKey === 'promo' ? 'promo' : 'chips');
   const [amount, setAmount] = useState('');
+  const [claimSource, setClaimSource] = useState<ClaimSource>('player_wallet');
+  const [ownedUnion, setOwnedUnion] = useState<{ id: string; owner: string } | null>(null);
+  const ownUnion = Boolean(user?.id && ownedUnion?.id === unionId && ownedUnion.owner === user.id);
+  const memberClaimDestination =
+    walletKey === 'chips' ? 'union_bank' : walletKey === 'promo' ? 'union_promo_wallet' : null;
   const [busy, setBusy] = useState(false);
   /** Synchronous guard for two taps that arrive before React paints `busy`. */
   const busyRef = useRef(false);
@@ -342,6 +360,29 @@ export function UnionWalletModal({
     };
   }, [isOpen, unionId]);
 
+  useEffect(() => {
+    let active = true;
+    setOwnedUnion(null);
+    if (!isOpen || !unionId || !user?.id || !memberClaimDestination) return;
+    void (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('unions')
+          .select('owner_id')
+          .eq('id', unionId)
+          .limit(1);
+        if (error) throw error;
+        const owner = data?.[0]?.owner_id;
+        if (active && owner === user.id) setOwnedUnion({ id: unionId, owner });
+      } catch (error) {
+        if (active) reportError(error, 'UnionWalletModal.owner_lookup_failed');
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isOpen, unionId, user?.id, memberClaimDestination]);
+
   /* Tab stays inside the sheet, focus lands on its first control and returns
      to the wallet row that opened it (launch audit D-11). */
   const panelRef = useFocusTrap<HTMLDivElement>(isOpen);
@@ -362,6 +403,7 @@ export function UnionWalletModal({
     setNotice(null);
     setDirectoryError(null);
     setTarget(null);
+    setClaimSearchClub('');
     setAmount('');
     setMode('send');
     setSheetOpen(false);
@@ -536,7 +578,50 @@ export function UnionWalletModal({
     void loadLedger(0);
   }, [isOpen, readOnly, mode, loadLedger]);
 
+  useEffect(() => {
+    if (!isOpen || !ownUnion || !claimSearchClub) return;
+    let active = true;
+    setClaimMatches([]);
+    setClaimSearchState('loading');
+    const timer = window.setTimeout(async () => {
+      try {
+        const { data, error } = await supabase.rpc('fn_owner_claim_wallet_search', {
+          p_club_id: claimSearchClub,
+          p_query: search.trim(),
+          p_union_id: unionId,
+        });
+        if (error || !Array.isArray(data)) throw error || new Error('Wallet Directory Unavailable');
+        if (!active) return;
+        const selectedClub = clubs.find((club) => club.id === claimSearchClub);
+        setClaimMatches(
+          data.map((row) => ({
+            user_id: row.user_id,
+            username: row.username,
+            display_name: playerDisplayName(row),
+            club_id: claimSearchClub,
+            club_name: selectedClub?.name || null,
+            avatar_url: null,
+            member_role: row.role,
+            member_status: row.status,
+            hasAgentWallet: row.agent_wallet != null || row.promo_wallet != null,
+            claimOnly: true,
+          }))
+        );
+        setClaimSearchState('ready');
+      } catch (error) {
+        if (!active) return;
+        setClaimSearchState('error');
+        reportError(error, 'UnionWalletModal.claim_search_failed');
+      }
+    }, 200);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, ownUnion, unionId, claimSearchClub, search, clubs, directoryReload]);
+
   const filtered = useMemo(() => {
+    if (ownUnion && claimSearchClub) return { clubs: [], roster: claimMatches };
     const q = search.trim().toLowerCase();
 
     const matchedClubs = q ? clubs.filter((c) => c.name.toLowerCase().includes(q)) : clubs;
@@ -556,7 +641,7 @@ export function UnionWalletModal({
     );
 
     return { clubs: matchedClubs, roster: sortedRoster };
-  }, [clubs, roster, search]);
+  }, [clubs, roster, search, ownUnion, claimSearchClub, claimMatches]);
 
   const route = clubSendRoute(walletKey, kind);
   const pullRoute = clubPullRoute(walletKey);
@@ -583,16 +668,16 @@ export function UnionWalletModal({
     if (text === '' || !target || mode === 'ledger') return null;
     const amt = Number(text);
     if (!Number.isFinite(amt) || amt <= 0) return 'Enter An Amount Greater Than Zero.';
-    if (kind === 'diamonds') {
+    if (mode === 'send' && kind === 'diamonds') {
       if (!WHOLE_AMOUNT.test(text)) return 'Diamonds Must Be A Whole Number.';
-    } else if (target.type === 'club') {
+    } else if (target.type === 'club' && (mode !== 'pull' || !ownUnion)) {
       if (!WHOLE_AMOUNT.test(text)) return 'Club Sends Move In Whole Chips.';
     } else if (!CENT_AMOUNT.test(text)) {
       return 'Enter An Amount In Whole Cents.';
     }
     if (mode === 'send' && amt > liveBalance)
       return `This Wallet Only Holds ${formatWalletChips(liveBalance)}.`;
-    if (mode === 'pull' && target.type === 'club') {
+    if (mode === 'pull' && target.type === 'club' && !ownUnion) {
       const held = clubBalances.get(target.data.id);
       if (held) {
         const promo = clubPullRoute(walletKey).kind === 'promo';
@@ -606,7 +691,7 @@ export function UnionWalletModal({
       }
     }
     return null;
-  }, [amount, target, mode, kind, liveBalance, clubBalances, walletKey]);
+  }, [amount, target, mode, kind, liveBalance, clubBalances, walletKey, ownUnion]);
 
   const send = useCallback(async () => {
     const text = amount.trim();
@@ -620,12 +705,16 @@ export function UnionWalletModal({
       busyRef.current
     )
       return;
+    if (mode === 'send' && target.type === 'member' && target.data.claimOnly) return;
     if (amountRefusal) {
       setNotice({ ok: false, text: amountRefusal });
       return;
     }
-    if (mode === 'pull' && target.type === 'member') {
-      setNotice({ ok: false, text: 'Member Clawbacks Must Be Performed By The Club Owner.' });
+    if (mode === 'pull' && target.type === 'member' && (!ownUnion || !memberClaimDestination)) {
+      setNotice({
+        ok: false,
+        text: 'Only The Union Owner Can Claim Into The Union Bank Or Promo Wallet.',
+      });
       return;
     }
     const selectedRoute =
@@ -639,6 +728,7 @@ export function UnionWalletModal({
       return;
     }
 
+    const exactAmount = mode === 'pull' && ownUnion ? ownerClaimAmount(text, amt) : amt;
     const intentScope: UnionWalletIntentScope = {
       userId: user.id,
       unionId,
@@ -647,9 +737,18 @@ export function UnionWalletModal({
         mode,
         targetType: target.type,
         targetId: target.type === 'member' ? target.data.user_id : target.data.id,
-        kind,
+        kind: mode === 'pull' && ownUnion ? 'chips' : kind,
         amount: amt,
-        sourceWallet: mode === 'pull' ? selectedRoute.kind : kind === 'chips' ? chipSource : kind,
+        sourceWallet:
+          mode === 'pull' && target.type === 'member'
+            ? `${target.data.club_id}:${claimSource}:${memberClaimDestination}:${exactAmount}`
+            : mode === 'pull'
+              ? ownUnion
+                ? `owner:${selectedRoute.kind}:${exactAmount}`
+                : selectedRoute.kind
+              : kind === 'chips'
+                ? chipSource
+                : kind,
       }),
     };
     /* A confirmed movement toasts and closes the wallet (Dan, 2026-10-22):
@@ -745,7 +844,7 @@ export function UnionWalletModal({
           }
         }
       } else {
-        if (target.type === 'club') {
+        if (target.type === 'club' && !ownUnion) {
           /* A PULL COMES BACK TO THE WALLET THAT IS OPEN. The promo wallet
              pulls from the club's Promo Wallet through
              fn_union_clawback_promo_from_club; the union bank pulls from the
@@ -808,6 +907,35 @@ export function UnionWalletModal({
           const after = isPromoPull ? cb.promo_after : cb.union_balance;
           if (typeof after === 'number') setLiveBalance(after);
           else setLiveBalance((prev) => prev + amt);
+        } else if (memberClaimDestination && ownUnion) {
+          const { data, error, status } = await supabase.rpc('fn_owner_wallet_claim_back', {
+            p_club_id: target.type === 'member' ? target.data.club_id : target.data.id,
+            p_union_id: unionId,
+            p_from_user_id: target.type === 'member' ? target.data.user_id : target.data.id,
+            p_amount: exactAmount,
+            p_source:
+              target.type === 'member'
+                ? claimSource
+                : walletKey === 'promo'
+                  ? 'club_promo_wallet'
+                  : 'club_bank',
+            p_destination: memberClaimDestination,
+            p_op_id: opId,
+            p_reason: 'Union Owner Wallet Claim',
+          });
+          if (error) throw rpcFailure(error, status, 'Owner Claim Failed');
+          if (data?.success === false) throw definitiveRefusal(data.error || 'Owner Claim Refused');
+          if (data?.success !== true)
+            throw new Error('Owner Claim Receipt Is Missing. Retry The Same Claim.');
+          const receipt = ownerClaimReceipt(data, exactAmount, walletLabel);
+          succeed(receipt.message);
+          // Replayed instructions may already be included in the displayed balance.
+          if (
+            data.destination_balance_after != null &&
+            Number.isFinite(Number(data.destination_balance_after))
+          ) {
+            setLiveBalance(Number(data.destination_balance_after));
+          }
         }
       }
       await acknowledge();
@@ -851,6 +979,9 @@ export function UnionWalletModal({
     walletKey,
     onSent,
     user?.id,
+    ownUnion,
+    claimSource,
+    memberClaimDestination,
     amountRefusal,
   ]);
 
@@ -902,7 +1033,7 @@ export function UnionWalletModal({
     ? `${verb} - Pick A Member Or Club`
     : mode === 'send'
       ? `Send To ${targetName}`
-      : `Pull From ${target.type === 'club' ? targetName : 'Target'}`;
+      : `Pull From ${targetName}`;
   const moreLedger = !readOnly && mode === 'ledger' && !ledgerError && ledger.length < ledgerTotal;
 
   const art = unionLogo;
@@ -910,10 +1041,21 @@ export function UnionWalletModal({
   /** A club can be picked when this wallet has a send OR a pull route to clubs. */
   const clubsBlocked = route.kind === 'refused' && pullRoute.kind === 'refused';
   const pullAvailable =
-    !readOnly && target?.type === 'club' && pullRoute.kind !== 'refused' && !directoryError;
-  const sendOutReady = !readOnly && Boolean(target) && !directoryError && !loading && !busy;
+    !readOnly &&
+    !directoryError &&
+    (target?.type === 'club'
+      ? pullRoute.kind !== 'refused'
+      : Boolean(target && ownUnion && memberClaimDestination));
+  const sendOutReady =
+    !(target?.type === 'member' && target.data.claimOnly) &&
+    !readOnly &&
+    Boolean(target) &&
+    !directoryError &&
+    !loading &&
+    !busy;
   const openSheet = (next: 'send' | 'pull') => {
     setMode(next);
+    setClaimSource('player_wallet');
     setNotice(null);
     setAmount('');
     setSheetOpen(true);
@@ -1011,6 +1153,46 @@ export function UnionWalletModal({
                       );
                     })()}
 
+                  {mode === 'pull' && target?.type === 'member' && (
+                    <div className="uwm-field">
+                      <label className="uwm-label sc-ink--blue" htmlFor="uwm-claim-source">
+                        Claim From Wallet
+                      </label>
+                      <select
+                        id="uwm-claim-source"
+                        className="uwm-input"
+                        value={claimSource}
+                        onChange={(event) => setClaimSource(event.target.value as ClaimSource)}
+                      >
+                        {(Object.keys(CLAIM_SOURCE_LABELS) as ClaimSource[])
+                          .filter((source) => {
+                            if (source === 'player_wallet') return true;
+                            if (
+                              (source === 'promo_wallet' || source === 'member_promo_wallet') &&
+                              walletKey !== 'promo'
+                            )
+                              return false;
+                            if (source === 'member_promo_wallet') return true;
+                            if (target.data.hasAgentWallet != null)
+                              return target.data.hasAgentWallet;
+                            return [
+                              'owner',
+                              'co_owner',
+                              'admin',
+                              'super_agent',
+                              'agent',
+                              'sub_agent',
+                            ].includes(target.data.member_role || '');
+                          })
+                          .map((source) => (
+                            <option value={source} key={source}>
+                              {CLAIM_SOURCE_LABELS[source]}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
+
                   {mode === 'send' && (
                     <div className="uwm-field">
                       <span className="uwm-label sc-ink--blue">Send</span>
@@ -1055,7 +1237,8 @@ export function UnionWalletModal({
                       className="uwm-input uwm-input--amount"
                       type="number"
                       inputMode="decimal"
-                      min="1"
+                      min={mode === 'pull' && ownUnion ? '0.01' : '1'}
+                      step={mode === 'pull' && ownUnion ? '0.01' : undefined}
                       placeholder="Amount"
                       value={amount}
                       onChange={(e) => setAmount(e.target.value)}
@@ -1069,7 +1252,9 @@ export function UnionWalletModal({
                     {Number(amount) > 0 && target && !amountRefusal && (
                       <div className="uwm-blurb">
                         {mode === 'pull'
-                          ? `Pulling ${money(Number(amount))} From ${targetName}. This Wallet Would Hold ${formatWalletChips(chipCents(liveBalance + Number(amount)))} Afterwards.`
+                          ? ownUnion
+                            ? `Claim ${money(Number(amount))} From ${targetName} Into ${walletLabel}. Available Chips Are Collected Now. Any Remaining Amount Stays Due.`
+                            : `Pulling ${money(Number(amount))} From ${targetName}. This Wallet Would Hold ${formatWalletChips(chipCents(liveBalance + Number(amount)))} Afterwards.`
                           : kind === 'diamonds'
                             ? `Sending ${fmt(Number(amount))} Diamonds To ${targetName}.`
                             : `Sending ${money(Number(amount))} To ${targetName}. This Wallet Would Hold ${formatWalletChips(chipCents(liveBalance - Number(amount)))} Afterwards.`}
@@ -1109,7 +1294,7 @@ export function UnionWalletModal({
                   onClick: () => openSheet('pull'),
                   disabled: !pullAvailable || busy,
                   'aria-label':
-                    target?.type === 'club'
+                    target?.type === 'club' || (target?.type === 'member' && ownUnion)
                       ? `Pull Back From ${targetName}`
                       : 'Pull Back - Pick A Club',
                 },
@@ -1198,18 +1383,51 @@ export function UnionWalletModal({
                       : `${filtered.clubs.length.toLocaleString('en-US')} Clubs · ${filtered.roster.length.toLocaleString('en-US')} Members`
                   }
                 />
+                {ownUnion && memberClaimDestination && (
+                  <label className="uwm-field">
+                    Owner Claim Directory
+                    <select
+                      className="uwm-input"
+                      value={claimSearchClub}
+                      onChange={(event) => {
+                        setClaimSearchClub(event.target.value);
+                        setTarget(null);
+                        setClaimMatches([]);
+                        setSearch('');
+                      }}
+                    >
+                      <option value="">Union Directory</option>
+                      {clubs.map((club) => (
+                        <option key={club.id} value={club.id}>
+                          {club.name} · All Retained Wallets
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label className="wdesk__search">
                   <input
                     id="uwm-search"
                     placeholder="Search Clubs Or Members"
                     value={search}
-                    onChange={(e) => setSearch(e.target.value)}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      if (claimSearchClub) {
+                        setTarget(null);
+                        setClaimMatches([]);
+                      }
+                    }}
+                    maxLength={claimSearchClub ? 80 : undefined}
                     aria-label="Search Clubs Or Members"
                   />
                 </label>
                 <div className="wdesk__list">
-                  {loading ? (
+                  {loading || (ownUnion && claimSearchClub && claimSearchState === 'loading') ? (
                     <div className="wdesk__empty">Loading Directory</div>
+                  ) : ownUnion && claimSearchClub && claimSearchState === 'error' ? (
+                    <div className="wdesk__empty" role="alert">
+                      Could Not Read Retained Wallets. Select The Club Again To Retry.
+                    </div>
                   ) : directoryError ? (
                     <div className="wdesk__empty wdesk__empty--bad" role="alert">
                       {directoryError}{' '}
@@ -1271,7 +1489,10 @@ export function UnionWalletModal({
                         );
                       })}
                       {filtered.roster.slice(0, 200).map((r) => {
-                        const on = target?.type === 'member' && target.data.user_id === r.user_id;
+                        const on =
+                          target?.type === 'member' &&
+                          target.data.user_id === r.user_id &&
+                          target.data.club_id === r.club_id;
                         return (
                           <WalletDeskRow
                             key={`${r.user_id}-${r.club_id}`}
@@ -1297,6 +1518,17 @@ export function UnionWalletModal({
 
             {mode === 'ledger' && (
               <>
+                {ownUnion && memberClaimDestination && (
+                  <OwnerWalletClaims
+                    key={`${unionId}:${user?.id}`}
+                    unionId={unionId}
+                    actionClassName="uwm-kind"
+                    memberName={(id) => {
+                      const member = roster.find((row) => row.user_id === id);
+                      return member?.display_name || member?.username || undefined;
+                    }}
+                  />
+                )}
                 <UnionTreasuryLog
                   unionId={unionId}
                   wallet={TREASURY_LOG_WALLET[walletKey]}

@@ -111,7 +111,7 @@ describe('D-03 / D-04: nothing from the previous club or the previous claim surv
     expect(src).toContain('const [holderNonce, setHolderNonce] = useState(0);');
     expect(src).toContain('setHolderNonce((n) => n + 1);');
     expect(src).toMatch(
-      /\[\s*tab,\s*shownDestination,\s*recipient,\s*clubUuid,\s*isMounted,\s*holderNonce,\s*walletType,\s*personalClaim,?\s*\]/
+      /\[\s*tab,\s*shownDestination,\s*recipient,\s*clubUuid,\s*isMounted,\s*holderNonce,\s*ownerClaim,\s*walletType,\s*personalClaim,?\s*\]/
     );
   });
 });
@@ -155,7 +155,9 @@ describe('D-07 / D-15: every amount is read from its spelling, not from Number()
 
   it('cashier cents use the strict parser while mint and diamonds stay whole units', () => {
     expect(read(WCM)).toContain('const parsedAmount = parseTradeAmount(amount);');
-    expect(read(WCM)).toContain('const amountIsValid = parsedAmount.ok && amt <= 1e9;');
+    expect(read(WCM)).toContain(
+      'const amountIsValid = parsedAmount.ok && (canQueue || amt <= 1e9);'
+    );
     expect(read(WCM)).toContain('const fmtMovement = exactChipFigure;');
     expect(read(WCM)).not.toContain('Number.isInteger(amt)');
     expect(read(MINT)).toContain('const WHOLE_DIAMONDS = /^\\d+$/;');

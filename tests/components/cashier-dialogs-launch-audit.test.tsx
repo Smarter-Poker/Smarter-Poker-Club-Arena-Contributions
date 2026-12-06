@@ -481,15 +481,20 @@ it('starts an admin personal claim on its eligible agent wallet', async () => {
   expect(screen.getByRole('button', { name: 'Claim Chips', exact: true })).toBeDisabled();
 });
 
-describe('D-04: the holder figure follows the roster after a claim', () => {
-  it('re-reads the chosen player from the refreshed members', async () => {
+describe('D-04: the holder figure follows the wallet after a claim', () => {
+  it('re-reads the chosen wallet even when the roster balance is stale', async () => {
     let claimed = false;
     fx.rpc.mockImplementation(async (name: string) => {
       if (name === 'fn_club_cashier_members')
-        return { data: [member(PLAYER, claimed ? 500 : 1000, 'player')], error: null };
-      if (name === 'fn_club_wallet_claim_back') {
+        return { data: [member(PLAYER, 1000, 'player')], error: null };
+      if (name === 'fn_cashier_recipient_wallet_balances')
+        return { data: [{ user_id: PLAYER, player_wallet: claimed ? 500 : 1000 }], error: null };
+      if (name === 'fn_owner_wallet_claim_back') {
         claimed = true;
-        return { data: { success: true }, error: null };
+        return {
+          data: { success: true, collected_amount: 500, outstanding_amount: 0 },
+          error: null,
+        };
       }
       return { data: null, error: null };
     });

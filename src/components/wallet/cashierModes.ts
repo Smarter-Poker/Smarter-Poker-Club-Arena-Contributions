@@ -101,7 +101,8 @@ export const DEFAULT_CASHIER_WALLET: CashierWalletType = 'agent_wallet';
  * TO EVERY PROMO WALLET") - fn_promo_wallet_ledger, scoped to the account the
  * viewer is standing at.
  */
-export function cashierTabs(walletType: CashierWalletType): CashierTab[] {
+export function cashierTabs(walletType: CashierWalletType, ownerView = false): CashierTab[] {
+  if (walletType === 'promo_wallet' && ownerView) return ['send', 'claim', 'ledger'];
   if (walletType === 'club_bank') return ['send', 'claim', 'ledger'];
   if (walletType === 'agent_wallet') return ['send', 'claim'];
   return ['send', 'ledger'];

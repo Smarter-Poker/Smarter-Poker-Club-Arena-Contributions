@@ -50,10 +50,11 @@ describe('the maintenance break is named, not hidden', () => {
     expect(shouldSurfaceError(PLATFORM_FROZEN_MESSAGE)).toBe(true);
   });
 
-  it('the cashier holds Confirm and Claim Back while the platform is frozen', () => {
+  it('the cashier holds chip transfers during the break while owner requests can queue', () => {
     const page = readFileSync(join(__dirname, '../../src/pages/CashierTradePage.tsx'), 'utf8');
     expect(page).toContain('useMaintenanceBreak()');
-    expect(page.match(/!isOnline \|\|\s*breakFrozen \|\|/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(page).toMatch(/!isOnline \|\|\s*breakFrozen \|\|/);
+    expect(page).toContain('(breakFrozen && !ownerQueuedClaim)');
     // A batch refused by the break toasts the break itself.
     expect(page).toContain('toast?.error?.(PLATFORM_FROZEN_MESSAGE)');
   });

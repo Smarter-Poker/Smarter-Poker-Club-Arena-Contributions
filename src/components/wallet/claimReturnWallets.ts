@@ -13,6 +13,7 @@ export const CLAIM_DESTINATION_LABELS: Record<ClaimDestination, string> = {
   promo_wallet: 'My Promo Wallet',
 };
 export function claimReturnWallets(source: string, role: string): ClaimDestination[] {
+  if (source === 'member_promo_wallet') return role === 'owner' ? ['club_promo_wallet'] : [];
   const staff = ['owner', 'co_owner', 'admin'].includes(role);
   if (source === 'promo_wallet')
     return staff ? ['promo_wallet', 'club_promo_wallet'] : ['promo_wallet'];

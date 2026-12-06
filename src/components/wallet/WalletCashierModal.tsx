@@ -1,3 +1,15 @@
+import { useOwnerClaimMemberSearch } from '../../hooks/useOwnerClaimMemberSearch';
+import OwnerWalletClaims from './OwnerWalletClaims';
+import { playerDisplayName } from '../../utils/playerDisplayName';
+import {
+  memberClaimRpc,
+  ownerClaimAmount,
+  ownerClaimReceipt,
+  ownerClaimQueuePreview,
+  type OwnerClaimReceipt,
+  type ClaimSource,
+  CLAIM_SOURCE_LABELS,
+} from '../../services/ownerWalletClaim';
 import { PROMO_PLAY_THROUGH_SENDER_TERMS } from '../legal/promoPlayThroughTerms';
 import { usePlayerPreference } from '../../hooks/usePlayerPreference';
 import { holdUnsavedWork } from '../../lib/navigationGuard';
@@ -366,6 +378,7 @@ export default function WalletCashierModal({
   // 2026-10-09). That is neither 0 nor unavailable, and the header says so.
   const [hasFloat, setHasFloat] = useState<boolean | null>(null);
   const [tab, setTab] = useState<Tab>('send');
+  const [recentOwnerSends, setRecentOwnerSends] = useState(false);
   const [personalClaim, setPersonalClaim] = useState(false);
   // Funding belongs to the draft, independently of the bank's ledger and claim tab.
   const [bankSendSource, setBankSendSource] = useState<CashierWalletType>('club_bank');
@@ -508,9 +521,16 @@ export default function WalletCashierModal({
   const busyRef = useRef(false);
 
   const viewerRole = normaliseRole(role);
+  const ownerView = viewerRole === 'owner';
+  const ownerClaim = ownerView && tab === 'claim' && (!recentOwnerSends || personalClaim);
+  const claimAction = memberClaimRpc(viewerRole);
+  const canQueue = ownerClaim;
+  const [memberPromoSource, setMemberPromoSource] = useState(false);
+  const source: ClaimSource =
+    memberPromoSource && canQueue && recipient ? 'member_promo_wallet' : destination;
   const [claimReturn, setClaimReturn] = useState<ClaimDestination>('agent_wallet');
-  const claimReturns = claimReturnWallets(destination, viewerRole).filter(
-    (wallet) => !personalClaim || wallet !== destination
+  const claimReturns = claimReturnWallets(source, viewerRole).filter(
+    (wallet) => !recipient || recipient.user_id !== user?.id || wallet !== source
   );
   const effectiveClaimReturn = claimReturns.includes(claimReturn) ? claimReturn : claimReturns[0];
   const claimReturnLabel = CLAIM_DESTINATION_LABELS[effectiveClaimReturn];
@@ -527,19 +547,25 @@ export default function WalletCashierModal({
   useEffect(() => {
     if (!mayMint) setShowMint(false);
   }, [mayMint]);
-  const tabs = cashierTabs(walletType);
+  const tabs = cashierTabs(walletType, ownerView);
   // Every send honors the selected wallet. Eligibility is explained on each
   // roster row; the transaction validates it again before moving chips.
-  const destinations = cashierDestinations(spendWallet).filter(
+  const destinations = cashierDestinations(ownerClaim ? 'club_bank' : spendWallet).filter(
     (wallet) => !personalClaim || wallet !== 'player_wallet' || holdsPlayerWallet(viewerRole)
   );
   const shownDestination =
-    spendWallet === 'promo_wallet' && destination === 'agent_wallet' ? 'promo_wallet' : destination;
+    !ownerClaim && spendWallet === 'promo_wallet' && destination === 'agent_wallet'
+      ? 'promo_wallet'
+      : source;
   const destinationLabel = (key: DestinationWallet) =>
     DESTINATION_LABELS[
-      spendWallet === 'promo_wallet' && key === 'agent_wallet' ? 'promo_wallet' : key
+      !ownerClaim && spendWallet === 'promo_wallet' && key === 'agent_wallet' ? 'promo_wallet' : key
     ];
-  const agentClaimTab = walletType === 'agent_wallet' && tab === 'claim' && !personalClaim;
+  const agentClaimTab =
+    walletType === 'agent_wallet' &&
+    tab === 'claim' &&
+    !personalClaim &&
+    (!ownerView || recentOwnerSends);
 
   const loadFunding = useVisibleRead({
     manualOnly: true,
@@ -568,7 +594,7 @@ export default function WalletCashierModal({
     if (!destinations.includes(destination)) setDestination(destinations[0]);
     // The destination list is derived only from the selected source.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spendWallet, destination]);
+  }, [spendWallet, destination, ownerClaim]);
 
   const balanceScopeRef = useRef(0);
   /* The member the cashier was opened for (initialRecipientId). Cleared on use
@@ -844,6 +870,7 @@ export default function WalletCashierModal({
   useEffect(() => {
     if (!isOpen || !user?.id) return;
     setTab('send');
+    setMemberPromoSource(false);
     setPersonalClaim(false);
     setBankSendSource('club_bank');
     setSendError(null);
@@ -956,12 +983,11 @@ export default function WalletCashierModal({
   // The agent wallet's Claim Back list, and a one-second tick so the countdown
   // on each row is the truth rather than the value it had when the tab opened.
   useEffect(() => {
-    if (!isOpen || !clubUuid || !allowed || walletType !== 'agent_wallet' || tab !== 'claim')
-      return;
+    if (!isOpen || !clubUuid || !allowed || !agentClaimTab) return;
     loadReversible(clubUuid);
     const t = setInterval(() => setNowTick((n) => n + 1), 1000);
     return () => clearInterval(t);
-  }, [isOpen, clubUuid, allowed, walletType, tab, loadReversible]);
+  }, [isOpen, clubUuid, allowed, agentClaimTab, loadReversible]);
 
   /**
    * The rows still inside their window, recomputed on every tick. Filtering
@@ -991,14 +1017,14 @@ export default function WalletCashierModal({
       setHolderHeld(null);
       return;
     }
-    if (shownDestination === 'player_wallet' && !personalClaim) {
+    if (shownDestination === 'player_wallet' && !personalClaim && !ownerClaim) {
       setHolderHeld(recipient.chip_balance ?? null);
       return;
     }
     let cancelled = false;
     setHolderHeld(null);
     (async () => {
-      if (personalClaim) {
+      if (personalClaim || ownerClaim) {
         try {
           const { data, error } = await supabase.rpc('fn_cashier_recipient_wallet_balances', {
             p_club_id: clubUuid,
@@ -1056,6 +1082,7 @@ export default function WalletCashierModal({
     clubUuid,
     isMounted,
     holderNonce,
+    ownerClaim,
     walletType,
     personalClaim,
   ]);
@@ -1115,13 +1142,13 @@ export default function WalletCashierModal({
       cashierRecipientBlock({
         isSelf: m.user_id === user?.id,
         refusesSelfSend: excludeSelf,
-        destinationNeedsAgentWallet: AGENT_ONLY.includes(destination),
+        destinationNeedsAgentWallet: !ownerClaim && AGENT_ONLY.includes(destination),
         memberHoldsAgentWallet: canHoldAgentWallet(m.role),
         // An admin holds no player wallet; every send honors this eligibility.
-        destinationIsPlayerWallet: destination === 'player_wallet',
+        destinationIsPlayerWallet: !ownerClaim && destination === 'player_wallet',
         memberHoldsPlayerWallet: holdsPlayerWallet(m.role),
       }),
-    [user?.id, excludeSelf, destination]
+    [user?.id, excludeSelf, destination, ownerClaim]
   );
 
   /* THE PRESET RECIPIENT (presetRecipientRef), applied once when the roster
@@ -1135,12 +1162,35 @@ export default function WalletCashierModal({
     if (!blockFor(row)) setRecipient(row);
   }, [members, tab, blockFor]);
 
+  const extendedClaimSearch = useOwnerClaimMemberSearch(
+    ownerClaim && !recipient ? clubUuid : null,
+    user?.id,
+    search
+  );
   const eligible = useMemo(() => {
     const q = search.trim().toLowerCase();
 
-    const destinationMembers = AGENT_ONLY.includes(destination)
-      ? members.filter((m) => canHoldAgentWallet(m.role))
-      : members;
+    const registered = new Set(members.map((member) => member.user_id));
+    const searchMembers: Member[] =
+      ownerClaim && extendedClaimSearch.rows.length
+        ? [
+            ...members,
+            ...extendedClaimSearch.rows
+              .filter((r) => !registered.has(r.user_id))
+              .map((r) => ({
+                user_id: r.user_id,
+                username: r.username || undefined,
+                role: r.role,
+                name: playerDisplayName(r),
+                short_id: r.player_number || undefined,
+                chip_balance: r.player_wallet ?? undefined,
+              })),
+          ]
+        : members;
+    const destinationMembers =
+      !ownerClaim && AGENT_ONLY.includes(destination)
+        ? members.filter((m) => canHoldAgentWallet(m.role))
+        : searchMembers;
 
     if (q.length < 2) {
       let recent = destinationMembers
@@ -1179,19 +1229,19 @@ export default function WalletCashierModal({
         )
         .slice(0, 60)
     );
-  }, [members, search, recentIds, blockFor, destination]);
+  }, [members, search, recentIds, blockFor, destination, ownerClaim, extendedClaimSearch.rows]);
 
   // Changing destination can strand a recipient who cannot hold the new wallet,
   // and a viewer who picked themselves on a cashier that then narrows to one the
   // server refuses self-sends on would keep a selection nothing on screen shows.
   useEffect(() => {
     if (!recipient) return;
-    if (AGENT_ONLY.includes(destination) && !canHoldAgentWallet(recipient.role)) {
+    if (!ownerClaim && AGENT_ONLY.includes(destination) && !canHoldAgentWallet(recipient.role)) {
       setRecipient(null);
       return;
     }
     if (excludeSelf && recipient.user_id === user?.id) setRecipient(null);
-  }, [destination, recipient, excludeSelf, user?.id]);
+  }, [destination, recipient, excludeSelf, user?.id, ownerClaim]);
 
   const parsedAmount = parseTradeAmount(amount);
   const amt = parsedAmount.ok ? parsedAmount.value : 0;
@@ -1200,16 +1250,19 @@ export default function WalletCashierModal({
     walletType === 'club_bank' && tab === 'send' && spendWallet !== 'club_bank'
       ? fundingBalance
       : bank;
+  const exactRequest = canQueue && parsedAmount.ok ? ownerClaimAmount(amount, amt) : amt;
   const cap = tab === 'claim' ? holderHeld : spendBalance;
-  const overCap = cap !== null && amt > cap;
+  const queuePreview =
+    canQueue && parsedAmount.ok && cap !== null ? ownerClaimQueuePreview(exactRequest, cap) : '';
+  const overCap = canQueue ? Boolean(queuePreview) : cap !== null && amt > cap;
   // Use the same strict hundredth-chip parser as Trade. Valid cents must not
   // be blocked or rounded in confirmations; exponent/hex spellings stay refused.
-  const amountIsValid = parsedAmount.ok && amt <= 1e9;
+  const amountIsValid = parsedAmount.ok && (canQueue || amt <= 1e9);
   const canSend =
     Boolean(recipient && !blockFor(recipient)) &&
     amountIsValid &&
     cap !== null &&
-    !overCap &&
+    (!overCap || canQueue) &&
     !sending;
   const needsConfirm =
     tab === 'claim'
@@ -1236,7 +1289,7 @@ export default function WalletCashierModal({
     opIdRef.current = newOpId();
     setConfirming(false);
     setSendError(null);
-  }, [recipient?.user_id, amount, destination, tab, reason, spendWallet, effectiveClaimReturn]);
+  }, [recipient?.user_id, amount, source, tab, reason, spendWallet, effectiveClaimReturn]);
 
   const doSend = async () => {
     if (!canSend || !clubUuid || !recipient || busyRef.current) return;
@@ -1249,7 +1302,7 @@ export default function WalletCashierModal({
     try {
       const action =
         tab === 'claim'
-          ? 'fn_club_wallet_claim_back'
+          ? claimAction
           : spendWallet === 'promo_wallet'
             ? promoSendRpc(spendPromoSource)
             : spendWallet === 'agent_wallet'
@@ -1260,28 +1313,30 @@ export default function WalletCashierModal({
         ...(tab === 'claim'
           ? {
               p_from_user_id: recipient.user_id,
-              p_source: destination,
+              p_source: source,
               p_destination: effectiveClaimReturn,
             }
           : { p_to_user_id: recipient.user_id, p_destination: destination }),
-        p_amount: amt,
+        p_amount: exactRequest,
         p_reason: reason.trim() || null,
       });
       if (!operation) throw new CashierRefusal('Cashier Safety Storage Is Unavailable. Try Again');
       if (!isMounted.current || actionView.current !== owningView) return;
       opIdRef.current = operation.operationId;
-      let res: {
-        success?: boolean;
-        error?: string;
-        replayed?: boolean;
-      } | null = null;
+      let res:
+        | ({
+            success?: boolean;
+            error?: string;
+            replayed?: boolean;
+          } & OwnerClaimReceipt)
+        | null = null;
       if (tab === 'claim') {
         // CLAIM BACK. Chips come OUT of the chosen wallet INTO the Club Bank.
-        const { data, error } = await supabase.rpc('fn_club_wallet_claim_back', {
+        const { data, error } = await supabase.rpc(claimAction, {
           p_club_id: clubUuid,
           p_from_user_id: recipient.user_id,
-          p_amount: amt,
-          p_source: destination,
+          p_amount: exactRequest,
+          p_source: source,
           p_destination: effectiveClaimReturn,
           p_reason: reason.trim() || null,
           p_op_id: opIdRef.current,
@@ -1339,24 +1394,26 @@ export default function WalletCashierModal({
         throw new CashierRefusal(res?.error || 'The Cashier Refused That Movement');
       }
 
+      const ownerReceipt = canQueue ? ownerClaimReceipt(res, exactRequest, claimReturnLabel) : null;
       await clearCashierWalletOperation(operation);
       if (!isMounted.current || actionView.current !== owningView) return;
       const destLabel = destinationLabel(destination) || 'Wallet';
       toast?.success?.(
-        tab === 'claim'
-          ? res.replayed
-            ? `That Claim Had Already Gone Through. ${fmtMovement(amt)} Chips Are Back In ${claimReturnLabel}`
-            : `Claimed ${fmtMovement(amt)} Chips Back From ${titleCase(recipient.name)} Into ${claimReturnLabel}`
-          : res.replayed
-            ? `That Send Had Already Gone Through. ${fmtMovement(amt)} Chips Are With ${titleCase(recipient.name)}`
-            : `Sent ${fmtMovement(amt)} Chips To ${titleCase(recipient.name)} ${destLabel}`,
+        ownerReceipt?.message ??
+          (tab === 'claim'
+            ? res.replayed
+              ? `That Claim Had Already Gone Through. ${fmtMovement(amt)} Chips Are Back In ${claimReturnLabel}`
+              : `Claimed ${fmtMovement(amt)} Chips Back From ${titleCase(recipient.name)} Into ${claimReturnLabel}`
+            : res.replayed
+              ? `That Send Had Already Gone Through. ${fmtMovement(amt)} Chips Are With ${titleCase(recipient.name)}`
+              : `Sent ${fmtMovement(amt)} Chips To ${titleCase(recipient.name)} ${destLabel}`),
         undefined,
         undefined,
         operation.operationId
       );
       masterBus.emit('CHIPS_DISTRIBUTED', {
         clubId: clubUuid,
-        amount: amt,
+        amount: ownerReceipt?.collected ?? amt,
         userId: recipient.user_id,
       });
       masterBus.emit('BALANCE_UPDATED', { source: 'club_bank_cashier', userId: user?.id || '' });
@@ -1364,9 +1421,10 @@ export default function WalletCashierModal({
       setAmount('');
       setReason('');
       setSendReceipt(
-        tab === 'claim'
-          ? `Claimed ${fmtMovement(amt)} Chips Into ${claimReturnLabel}`
-          : `Sent ${fmtMovement(amt)} Chips To ${titleCase(recipient.name)} ${destLabel}`
+        ownerReceipt?.message ??
+          (tab === 'claim'
+            ? `Claimed ${fmtMovement(amt)} Chips Into ${claimReturnLabel}`
+            : `Sent ${fmtMovement(amt)} Chips To ${titleCase(recipient.name)} ${destLabel}`)
       );
       setConfirming(false);
       opIdRef.current = newOpId();
@@ -1677,7 +1735,7 @@ export default function WalletCashierModal({
      one, so they close with the flat cap and print that action as a lit word
      on the glass. */
   const formTab = !agentClaimTab && (tab === 'send' || tab === 'claim');
-  const bankTransfer = walletType === 'club_bank' && formTab;
+  const bankTransfer = (walletType === 'club_bank' || ownerClaim) && formTab;
   /* TAPPING A MEMBER OPENS THE SEND TO THAT MEMBER, IN EVERY WALLET (Dan
      2026-10-19: "when i click a player ... it should open up to that user to
      send chips. currently it does nothing"). Only the Club Bank swapped the
@@ -1766,7 +1824,11 @@ export default function WalletCashierModal({
                word guard the same. */
             className={bankTransfer || personalClaim ? transferStyles.console : undefined}
             eyebrow={
-              bankTransfer ? `${clubName || 'Club Arena'} · Club Bank` : clubName || 'Club Arena'
+              ownerClaim
+                ? clubName || 'Club Arena'
+                : bankTransfer
+                  ? `${clubName || 'Club Arena'} · Club Bank`
+                  : clubName || 'Club Arena'
             }
             title={bankTransfer ? (tab === 'claim' ? 'Claim Back' : 'Send Out') : cashierTitle}
             pill={bankTransfer ? (inFlight ? 'Working' : 'Ready') : roleLabel(viewerRole)}
@@ -1915,6 +1977,15 @@ export default function WalletCashierModal({
                   className={tab === t ? 'cbc-tab cbc-tab--on' : 'cbc-tab'}
                   onClick={() => {
                     setPersonalClaim(false);
+                    setRecentOwnerSends(false);
+                    setMemberPromoSource(false);
+                    if (t === 'claim' && ownerView) {
+                      setDestination('player_wallet');
+                      setAmount('');
+                      setClaimReturn(
+                        walletType === 'promo_wallet' ? 'club_promo_wallet' : walletType
+                      );
+                    }
                     setTab(t);
                   }}
                 >
@@ -1948,6 +2019,31 @@ export default function WalletCashierModal({
                   }}
                 >
                   To My Player Wallet
+                </button>
+              )}
+              {ownerClaim && clubUuid && user?.id && (
+                <OwnerWalletClaims
+                  key={user.id + clubUuid}
+                  clubId={clubUuid}
+                  memberName={(id) => members.find((member) => member.user_id === id)?.name}
+                  actionClassName="cbc-word"
+                />
+              )}
+              {ownerView && walletType === 'agent_wallet' && tab === 'claim' && (
+                <button
+                  className="cbc-word"
+                  type="button"
+                  disabled={inFlight || Boolean(unconfirmed)}
+                  onClick={() => {
+                    setRecentOwnerSends(!recentOwnerSends);
+                    setPersonalClaim(false);
+                    setRecipient(null);
+                    setAmount('');
+                    setConfirming(false);
+                    setDestination('player_wallet');
+                  }}
+                >
+                  {recentOwnerSends ? 'Claim From A Member Wallet' : 'Reverse A Recent Agent Send'}
                 </button>
               )}
               {agentClaimTab ? (
@@ -2065,6 +2161,10 @@ export default function WalletCashierModal({
               ) : tab === 'send' || tab === 'claim' ? (
                 <>
                   {/* Destination (send) or source (claim) */}
+                  {extendedClaimSearch.loading && <p>Searching Member Wallets...</p>}
+                  {extendedClaimSearch.error && (
+                    <p role="alert">Wallet Search Is Unavailable. Edit Your Search To Retry.</p>
+                  )}
                   <div className="cbc-field" hidden={showRecipientCard}>
                     <label className="cbc-label cbc-destination-label">
                       {tab === 'claim' ? 'Claim From' : 'Send Into'}
@@ -2119,7 +2219,11 @@ export default function WalletCashierModal({
                             </span>
                           </span>
                           <span className={transferStyles.playerCardBalance}>
-                            <span>{destinationLabel(destination)}</span>
+                            <span>
+                              {ownerClaim
+                                ? CLAIM_SOURCE_LABELS[source]
+                                : destinationLabel(destination)}
+                            </span>
                             <svg
                               className={transferStyles.entityChevron}
                               viewBox="0 0 12 8"
@@ -2138,17 +2242,25 @@ export default function WalletCashierModal({
                         <select
                           className={transferStyles.walletSelect}
                           aria-label={tab === 'claim' ? 'Claim From' : 'Send Into'}
-                          value={destination}
+                          value={source}
                           disabled={inFlight}
-                          onChange={(event) =>
-                            setDestination(event.target.value as DestinationWallet)
-                          }
+                          onChange={(event) => {
+                            const wallet = event.target.value as ClaimSource;
+                            setMemberPromoSource(wallet === 'member_promo_wallet');
+                            setDestination(
+                              wallet === 'member_promo_wallet' ? 'player_wallet' : wallet
+                            );
+                            if (ownerClaim) setAmount('');
+                          }}
                         >
                           {destinations.map((key) => (
                             <option key={key} value={key}>
-                              {destinationLabel(key)}
+                              {ownerClaim ? CLAIM_SOURCE_LABELS[key] : destinationLabel(key)}
                             </option>
                           ))}
+                          {canQueue && (
+                            <option value="member_promo_wallet">Member Promo Wallet</option>
+                          )}
                         </select>
                       </section>
                     </div>
@@ -2160,6 +2272,7 @@ export default function WalletCashierModal({
                       disabled={inFlight}
                       onClick={() => {
                         setRecipient(null);
+                        setMemberPromoSource(false);
                         if (personalClaim) setPersonalClaim(false);
                       }}
                     >
@@ -2362,7 +2475,9 @@ export default function WalletCashierModal({
                       </span>
                     </label>
                     {bankTransfer && (
-                      <div className={transferStyles.modalTotal}>Total: {fmtMovement(amt)}</div>
+                      <div className={transferStyles.modalTotal}>
+                        Total: {fmtMovement(exactRequest)}
+                      </div>
                     )}
                     {tab === 'claim' && recipient && !bankTransfer && (
                       <div className="cbc-blurb">
@@ -2380,15 +2495,17 @@ export default function WalletCashierModal({
                     {amt > 0 && !overCap && spendBalance !== null && (
                       <div className="cbc-blurb">
                         {tab === 'claim'
-                          ? `Claiming ${fmtMovement(amt)}. Returning To ${claimReturnLabel}.`
+                          ? `Claiming ${fmtMovement(exactRequest)}. Returning To ${claimReturnLabel}.`
                           : `Sending ${fmtMovement(amt)}. The Wallet Would Hold ${fmtWallet(spendBalance - amt)} Afterwards.`}
                       </div>
                     )}
                     {overCap && (
                       <div className="cbc-warn">
-                        {tab === 'claim'
-                          ? `That Wallet Only Holds ${fmtWallet(cap ?? 0)} Chips.`
-                          : `The Wallet Only Holds ${fmtWallet(cap ?? 0)} Chips.`}
+                        {canQueue
+                          ? `${fmtWallet(cap ?? 0)} In This Wallet. ${queuePreview}`
+                          : tab === 'claim'
+                            ? `That Wallet Only Holds ${fmtWallet(cap ?? 0)} Chips.`
+                            : `The Wallet Only Holds ${fmtWallet(cap ?? 0)} Chips.`}
                       </div>
                     )}
                     {sendError && (
@@ -2441,7 +2558,7 @@ export default function WalletCashierModal({
                           Club Bank" on every cashier, so an agent sending 20 of
                           a 40 chip float read "50 Percent Of The Club Bank". */}
                       {tab === 'claim'
-                        ? `Claim ${fmtMovement(amt)} Chips From ${titleCase(recipient.name)} Into ${claimReturnLabel}?`
+                        ? `Claim ${fmtMovement(exactRequest)} Chips From ${titleCase(recipient.name)} Into ${claimReturnLabel}?`
                         : `That Is ${((amt / (spendBalance || 1)) * 100).toFixed(1)} Percent Of ${spentAccount}. Send ${fmtMovement(amt)} Chips To ${titleCase(recipient.name)}?`}
                     </div>
                   )}
