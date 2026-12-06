@@ -1,0 +1,17 @@
+{
+  "tables": [
+    "smarter_private.owner_wallet_claim_installments",
+    "smarter_private.owner_wallet_claims"
+  ],
+  "functions": [
+    "fn_cancel_owner_wallet_claim",
+    "fn_owner_claim_wallet_search",
+    "fn_owner_wallet_claim_back",
+    "fn_owner_wallet_claims",
+    "smarter_private.collect_owner_wallet_claim",
+    "smarter_private.collect_union_owner_claim",
+    "smarter_private.owner_claim_authorized",
+    "smarter_private.owner_claim_receipt",
+    "smarter_private.settle_due_owner_wallet_claims"
+  ]
+}

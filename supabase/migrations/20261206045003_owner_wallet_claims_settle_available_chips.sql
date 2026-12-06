@@ -524,6 +524,7 @@ $f$;
 REVOKE ALL ON FUNCTION public.fn_cancel_owner_wallet_claim(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.fn_cancel_owner_wallet_claim(uuid) TO authenticated;
 
+-- periodic-work: Owners can request future chips before they become available. Each minute, outstanding instructions collect newly available chips in order until fulfilled or released.
 SELECT cron.schedule('ca-settle-outstanding-owner-wallet-claims','* * * * *',
   'SELECT smarter_private.settle_due_owner_wallet_claims(50)');
 
