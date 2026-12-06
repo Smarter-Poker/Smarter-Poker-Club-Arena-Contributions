@@ -181,10 +181,37 @@ describe('UnionWalletModal', () => {
     }
   );
 
+  it('opens original promotional grants for a player in the selected union and club', async () => {
+    sourceState.unionOwner = '11111111-1111-4111-8111-111111111111';
+    const previous = rpc.getMockImplementation()!;
+    rpc.mockImplementation((name: string, args: unknown) =>
+      name === 'fn_owner_promo_principal_options'
+        ? Promise.resolve({ data: [], error: null })
+        : previous(name, args)
+    );
+    render(<UnionWalletModal {...base} walletKey="chips" />);
+    fireEvent.click(await screen.findByText('Fish'));
+    fireEvent.click(await screen.findByRole('button', { name: /pull back from fish/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Return Restricted Promo' }));
+    await screen.findByText('No Returnable Promo Grants In This Wallet.');
+    expect(rpc).toHaveBeenCalledWith('fn_owner_promo_principal_options', {
+      p_club_id: 'c-2',
+      p_member_id: 'u-2',
+      p_wallet: 'player_wallet',
+      p_union_id: UNION_ID,
+    });
+    expect(rpc).not.toHaveBeenCalledWith('fn_owner_return_promo_principal', expect.anything());
+    fireEvent.click(screen.getByRole('button', { name: 'View Return History' }));
+    expect(
+      await screen.findByRole('button', { name: 'Pending And Recent Claims' })
+    ).toBeInTheDocument();
+  });
+
   it('keeps a union lead without ownership on the existing club-only pull route', async () => {
     render(<UnionWalletModal {...base} walletKey="chips" />);
     fireEvent.click(await screen.findByText('Fish'));
     expect(screen.getByRole('button', { name: /pull back - pick a club/i })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Return Restricted Promo' })).toBeNull();
     expect(rpc).not.toHaveBeenCalledWith('fn_owner_wallet_claim_back', expect.anything());
   });
 

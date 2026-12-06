@@ -98,6 +98,8 @@ vi.mock('../src/lib/supabase', () => ({
         });
         return Object.assign(answer, { abortSignal: () => answer });
       }
+      if (fn === 'fn_owner_promo_principal_options')
+        return Promise.resolve({ data: [], error: null });
       if (fn === 'fn_owner_claim_wallet_search')
         return Promise.resolve({
           data:
@@ -693,6 +695,27 @@ describe('Promo downline seven day allowance', () => {
 });
 
 describe('owner claim entry points', () => {
+  it.each(['agent_wallet', 'club_bank', 'promo_wallet'] as const)(
+    'opens the selected member’s original grants in the %s cashier',
+    async (walletType) => {
+      openCashier({ walletType });
+      fireEvent.click(await screen.findByRole('tab', { name: 'Claim Back' }));
+      await pick(/kingfish/i);
+      const source = screen.getByRole('combobox', { name: 'Claim From' });
+      fireEvent.change(source, { target: { value: 'player_wallet' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Return Restricted Promo' }));
+      await screen.findByText('No Returnable Promo Grants In This Wallet.');
+      expect(sends('fn_owner_promo_principal_options')[0].args).toEqual({
+        p_club_id: CLUB,
+        p_member_id: P1,
+        p_wallet: 'player_wallet',
+        p_union_id: null,
+      });
+      expect(sends('fn_owner_return_promo_principal')).toHaveLength(0);
+      fireEvent.change(source, { target: { value: 'member_promo_wallet' } });
+      expect(screen.queryByRole('button', { name: 'Return Restricted Promo' })).toBeNull();
+    }
+  );
   it('lets an owner claim back from their own promo balance and queue the shortfall', async () => {
     fx.members = [
       { data: [{ ...kingfish, name: 'My Account', role: 'owner', user_id: OWNER }], error: null },

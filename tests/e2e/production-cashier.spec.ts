@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type TestInfo } from '@playwright/test';
 import { isEngineHealthUnavailableDiagnostic } from './support/engineCutoverConsole';
 import { BUY_IN_LADDER } from '../../src/utils/buyIn';
+import { exactChipFigure } from '../../src/utils/cashierAmount';
 import {
   batchVerdictFor,
   fundingCoverage,
@@ -433,6 +434,163 @@ test.describe('Production Cashier Certification', () => {
     await expect(page.getByRole('listbox', { name: 'Club Cashiers' })).toBeVisible();
     await expectCashierAxeClean(page, testInfo, '#cashier-club-picker', 'trade-wallet-picker');
     await attachCashierScreenshot(page, testInfo, 'trade-wallet-picker');
+  });
+
+  test('reads the private club owner’s own claim history and original-funder grant options without a posting', async ({
+    page,
+  }, testInfo) => {
+    const clubId = process.env.E2E_TEMPLATE_CLUB_ID;
+    test.skip(
+      !clubId && !process.env.E2E_CASHIER_STAFF_ROLE,
+      'The dedicated post-deploy template club owner is required.'
+    );
+    if (!clubId || !/^[0-9a-f-]{36}$/i.test(clubId)) {
+      throw new Error(
+        'The configured production cashier run must supply its private owner fixture.'
+      );
+    }
+    if (!process.env.SUPABASE_URL)
+      throw new Error('The private owner fixture requires its database URL.');
+    const api = new URL(process.env.SUPABASE_URL).origin;
+    await page.goto(`clubs/${clubId}/cashier`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await page.getByRole('button', { name: /^Requests, Tickets And Tools/ }).click();
+    await expect(page.getByLabel('Current Cashier Balances').locator('strong').last()).toHaveText(
+      'Owner',
+      { timeout: 30_000 }
+    );
+    const holder = await page.evaluate(() => {
+      const auth = JSON.parse(localStorage.getItem('smarter-poker-auth') || 'null');
+      return auth?.user?.id || auth?.currentSession?.user?.id || null;
+    });
+    expect(holder).toMatch(/^[0-9a-f-]{36}$/i);
+
+    // Enter the owner controls with only read requests available to the page.
+    // Unknown POSTs and direct table writes are refused before they reach the server.
+    const allowedReads = new Set([
+      'fn_owner_wallet_claims',
+      'fn_owner_promo_principal_options',
+      'fn_owner_claim_wallet_search',
+      'fn_cashier_recipient_wallet_balances',
+      'fn_agent_wallet_reversible',
+      'fn_cashier_recovery_receipts',
+      'fn_club_money_panel',
+      'fn_platform_frozen',
+      'fn_club_cashier_members_page_v3',
+      'fn_cashier_roster_sort_keys',
+    ]);
+    const blocked: string[] = [];
+    await page.route(`${api}/rest/v1/**`, async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      const rpc = path.match(/^\/rest\/v1\/rpc\/([^/]+)$/)?.[1];
+      if (
+        request.method() === 'OPTIONS' ||
+        (!rpc && ['GET', 'HEAD'].includes(request.method())) ||
+        (rpc && ['GET', 'HEAD', 'POST'].includes(request.method()) && allowedReads.has(rpc))
+      ) {
+        await route.continue();
+      } else {
+        blocked.push(path);
+        await route.abort('blockedbyclient');
+      }
+    });
+    const read = async (rpc: string, scope: Record<string, unknown>) => {
+      const response = await page.waitForResponse(
+        (entry) =>
+          entry.url() === `${api}/rest/v1/rpc/${rpc}` && entry.request().method() === 'POST'
+      );
+      expect(response.status()).toBe(200);
+      expect(response.fromServiceWorker()).toBe(false);
+      expect(response.request().postDataJSON()).toEqual(scope);
+      // The signed-in fixture must call the database as itself; never attach its token.
+      const authorization = await response.request().headerValue('authorization');
+      const encoded = authorization?.match(/^Bearer [^.]+\.([^.]+)\.[^.]+$/i)?.[1];
+      if (!encoded) throw new Error('The owner read did not carry an authenticated session.');
+      const identity = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+      expect(identity.sub).toBe(holder);
+      expect(identity.role).toBe('authenticated');
+      const rows = await response.json();
+      expect(Array.isArray(rows)).toBe(true);
+      return rows;
+    };
+    await page.getByRole('button', { name: 'Claim Back', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Claim Back', exact: true });
+    const historyRegion = dialog.getByRole('region', { name: 'Owner Wallet Claims' });
+    const historyRead = read('fn_owner_wallet_claims', { p_club_id: clubId });
+    await historyRegion.getByRole('button', { name: 'Pending And Recent Claims' }).click();
+    const claims = await historyRead;
+    if (claims.length === 0) {
+      await expect(historyRegion.getByText('No Claims Recorded.', { exact: true })).toBeVisible();
+    } else {
+      await expect(historyRegion.getByText('Reading Claims...')).toHaveCount(0);
+      await expect(historyRegion.getByRole('alert')).toHaveCount(0);
+      await expect(historyRegion.locator('section')).toHaveCount(claims.length);
+    }
+
+    await dialog.getByRole('button', { name: 'Claim From My Wallets' }).click();
+    await dialog
+      .getByRole('combobox', { name: 'Claim From', exact: true })
+      .selectOption('player_wallet');
+    const region = dialog.getByRole('region', { name: 'Restricted Promo Principal' });
+    const optionsRead = read('fn_owner_promo_principal_options', {
+      p_club_id: clubId,
+      p_member_id: holder,
+      p_wallet: 'player_wallet',
+      p_union_id: null,
+    });
+    await region.getByRole('button', { name: 'Return Restricted Promo' }).click();
+    const grants = await optionsRead;
+    if (grants.length === 0) {
+      await expect(
+        region.getByText('No Returnable Promo Grants In This Wallet.', { exact: true })
+      ).toBeVisible();
+      await expect(region.getByRole('button', { name: 'Return To Original Funder' })).toHaveCount(
+        0
+      );
+    } else {
+      const grant = grants[0];
+      expect(grant).toMatchObject({
+        club_id: clubId,
+        holder_id: holder,
+        source_wallet: 'player_wallet',
+      });
+      expect(grant.grant_id).toMatch(/^[0-9a-f-]{36}$/i);
+      expect(grant.destination_id).toMatch(/^[0-9a-f-]{36}$/i);
+      const chooser = region.getByRole('combobox');
+      await expect(chooser.getByRole('option')).toHaveCount(grants.length + 1);
+      await chooser.selectOption(grant.grant_id);
+      await expect(region.getByText(/^Original Funder · /)).toContainText(
+        grant.funding_name || grant.destination_id
+      );
+      await expect(region.getByText(/Available In This Wallet/)).toHaveText(
+        `Available In This Wallet ${exactChipFigure(grant.available_amount_text)} · Available To Request ${exactChipFigure(grant.requestable_amount_text)}`
+      );
+      await expect(region.getByRole('textbox', { name: 'Promo Principal To Return' })).toHaveValue(
+        ''
+      );
+      await expect(
+        region.getByRole('button', { name: 'Return To Original Funder' })
+      ).toBeDisabled();
+    }
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    expect(
+      blocked.filter((path) =>
+        /(?:claim_back|return_promo_principal|cancel_owner_wallet_claim|record_cashier_operation|transfer|wallet_send)/.test(
+          path
+        )
+      )
+    ).toEqual([]);
+    await testInfo.attach('private-owner-claim-observation', {
+      contentType: 'application/json',
+      body: JSON.stringify({
+        authority: 'owner',
+        source: 'player_wallet',
+        readHistory: true,
+        grantOptions: grants.length ? 'present' : 'empty',
+        submitted: false,
+      }),
+    });
   });
 
   test('shows the persistent request note field without submitting a cashout', async ({

@@ -1,4 +1,5 @@
 import { useOwnerClaimMemberSearch } from '../../hooks/useOwnerClaimMemberSearch';
+import OwnerPromoPrincipalReturn from './OwnerPromoPrincipalReturn';
 import OwnerWalletClaims from './OwnerWalletClaims';
 import { playerDisplayName } from '../../utils/playerDisplayName';
 import {
@@ -2264,6 +2265,20 @@ export default function WalletCashierModal({
                         </select>
                       </section>
                     </div>
+                  )}
+                  {ownerClaim && recipient && user?.id && clubUuid && (
+                    <OwnerPromoPrincipalReturn
+                      actorId={user.id}
+                      clubId={clubUuid}
+                      memberId={recipient.user_id}
+                      sourceWallet={source}
+                      disabled={inFlight || Boolean(unconfirmed)}
+                      actionClassName="cbc-word"
+                      onComplete={() => {
+                        setHolderNonce((value) => value + 1);
+                        refresh();
+                      }}
+                    />
                   )}
                   {showRecipientCard && (
                     <button
