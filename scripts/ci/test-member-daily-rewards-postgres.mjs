@@ -41,6 +41,8 @@ try {
  await first.query(issuer);
  const migration=await slurp('../../supabase/migrations/20261205234210_member_daily_rewards_share_one_journal.sql');
  await first.query(migration);
+ const popupMigration=await slurp('../../supabase/migrations/20261206064019_suppress_arena_check_in_entry_prompt.sql');
+ await first.query(popupMigration);
  const liveProofs=[...migration.matchAll(/^-- @live-proof: (.+)$/gm)].map(match=>match[1]);
  assert.equal(liveProofs.length,3);
  for (const expression of liveProofs) assert.equal((await one('SELECT ('+expression+') AS passed')).passed,true);
@@ -70,6 +72,18 @@ try {
   for (const {oid} of helpers) assert.equal((await one("SELECT has_function_privilege($1::name,$2::oid,'EXECUTE') AS allowed",[role,oid])).allowed,false);
  }
  await first.query('SET ROLE authenticated');await second.query('SET ROLE authenticated');
+ // A cached client on each device can still ask to present the automatic dialog.
+ // The read must leave a new member's first reward available for a manual claim.
+ const beforePopup=await rpc(first,'arena');
+ const requests=await Promise.all([rpc(first,'arena','shown',{day}),rpc(second,'arena','shown',{day})]);
+ for(const response of requests) {
+  assert.deepEqual(response,{...beforePopup,canShow:false,newVisit:false,accepted:false});
+ }
+ await first.query('RESET ROLE');
+ for(const table of ['daily_v1_members','daily_v1_days','daily_v1_shown','daily_v1_ownership']) {
+  assert.equal((await one('SELECT count(*)::int n FROM smarter_private.'+table)).n,0);
+ }
+ await first.query('SET ROLE authenticated');
  assert.equal((await rpc(first,'hub')).claimed,false);
  const visits=await Promise.all([rpc(first,'hub','visit'),rpc(second,'hub','visit')]);assert.equal(visits.filter(x=>x.newVisit).length,1);
  assert.deepEqual(visits[0].receipt.items,['stamp-7']);
@@ -77,7 +91,7 @@ try {
  assert.deepEqual(chosen[0].receipt,chosen[1].receipt);
  assert.equal(chosen[0].receipt.items.length,2);
  const skin=chosen[0].receipt.items[1];assert.equal((await rpc(first,'hub','equip',{item:skin})).equipped[0].item,skin);
- const shown=await Promise.all([rpc(first,'arena','shown'),rpc(second,'arena','shown')]);assert.equal(shown.filter(x=>x.canShow).length,1);
+ const shown=await rpc(first,'arena','shown');assert.equal(shown.canShow,false);
  const arena=await Promise.all([rpc(first,'arena','claim',{day,item:'arena-bank'}),rpc(second,'arena','claim',{day,item:'arena-rabbit'})]);
  assert.deepEqual(arena[0].receipt,arena[1].receipt);
  await first.query('RESET ROLE');
