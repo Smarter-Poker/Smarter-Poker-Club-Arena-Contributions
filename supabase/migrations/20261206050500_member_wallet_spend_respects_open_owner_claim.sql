@@ -94,6 +94,12 @@ CREATE TRIGGER zzzzz_owner_claim_new_member_spend BEFORE UPDATE OF chip_balance,
 CREATE TRIGGER zzzzz_owner_claim_new_agent_spend BEFORE UPDATE OF agent_wallet_balance,promo_wallet_balance ON public.agents
  FOR EACH ROW WHEN (NEW.agent_wallet_balance<OLD.agent_wallet_balance OR NEW.promo_wallet_balance<OLD.promo_wallet_balance)
  EXECUTE FUNCTION smarter_private.guard_owner_claim_voluntary_member_debit();
+INSERT INTO public.ca_declared_money_triggers(table_name,trigger_name,note) VALUES
+  ('club_members','zzzzz_owner_claim_new_member_spend',
+   'Refuses a new discretionary member-wallet debit that would spend chips owed to an open owner claim. It never moves chips.'),
+  ('agents','zzzzz_owner_claim_new_agent_spend',
+   'Refuses a new discretionary agent-wallet debit that would spend chips owed to an open owner claim. It never moves chips.');
+
 -- Some callers, including the Flash Pool, pass the debit category as an
 -- argument. The invoice payment path can carry a transfer category but is a
 -- prior obligation only if the selected player's actual invoice predates the
