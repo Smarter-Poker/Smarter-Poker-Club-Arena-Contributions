@@ -215,7 +215,9 @@ export function useTableKeyboard(options: UseTableKeyboardOptions): void {
         return;
       }
 
-      if (opts.onLightningFold && domModalOpen) return;
+      // Any open ARIA or native modal dialog owns the keyboard across ALL tables
+      // (not only Lightning).
+      if (domModalOpen) return;
 
       // ── Lightning key: Shift+F, before the single-letter row ──
       const shortcut = lightningShortcut(e, readLightningPrefs().shortcutModifier);
@@ -232,11 +234,17 @@ export function useTableKeyboard(options: UseTableKeyboardOptions): void {
         }
         return;
       }
-      // In a Lightning room a rejected modifier chord must not become a
-      // different single-letter action, including held keys and disabled shortcuts.
+      // Browser/OS modifier chords (Cmd/Ctrl+F Find, Cmd/Ctrl+C Copy, Cmd/Ctrl+R
+      // Reload, Cmd/Ctrl+A Select All, Cmd+Q/W, Alt+key), key-repeat, and IME
+      // composition must NEVER fire live fold/call/raise/all-in or toggle hotkeys
+      // on any table. In Lightning rooms rejected Shift chords are also excluded.
       if (
-        opts.onLightningFold &&
-        (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.repeat || e.isComposing)
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.repeat ||
+        e.isComposing ||
+        (opts.onLightningFold && e.shiftKey)
       )
         return;
 
@@ -244,6 +252,7 @@ export function useTableKeyboard(options: UseTableKeyboardOptions): void {
       if (!opts.isSpectator) {
         switch (key) {
           case 'm':
+            if (opts.isModalOpen) return;
             e.preventDefault();
             opts.onToggleSound?.();
             return;

@@ -34,6 +34,7 @@
   --accent-green: #31a24c;
   --accent-red: #f02849;
   --accent-purple: #8b5cf6;
+  --accent-cyan: #00d4ff;
 
   /* Poker Specific */
   --chip-gold: linear-gradient(135deg, #ffd700 0%, #b8860b 100%);

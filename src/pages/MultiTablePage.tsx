@@ -4861,6 +4861,9 @@ export default function MultiTablePage() {
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // An open modal dialog (Buy-In, Cashier, Settings, Hand Detail, etc.) owns
+      // Tab focus traversal and number keys; never switch tables behind it.
+      if (document.querySelector('[aria-modal="true"]')) return;
       // Number keys 1..MAX_TABLES to switch tables. Derived from the constant
       // rather than a hardcoded '4' so the cap has exactly one definition.
       if (e.key >= '1' && e.key <= String(MAX_TABLES)) {

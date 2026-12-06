@@ -28482,7 +28482,16 @@ function LiveTablePage({
       showSessionHUD ||
       showGameRules ||
       showIdentityModal ||
-      showHandRevealModal,
+      showHandRevealModal ||
+      showTournamentLobby ||
+      showTournamentInfo ||
+      showProfileModal ||
+      showHeroHub ||
+      showSessionStats ||
+      showSitOut ||
+      showFriendInvitePicker ||
+      showLeaderboard ||
+      addOnPeriod.active,
     /* Every action key runs the SAME function the on-screen button runs.
        2026-08-28: these pointed at `handleFold` / `handleCall`, a parallel pair
        that skipped the VPIP/PFR counting inside handleActionPanelAction — so a
@@ -28557,6 +28566,11 @@ function LiveTablePage({
       setShowProfileModal(false);
       setShowSessionStats(false);
       setShowHeroHub(false);
+      setShowTournamentLobby(false);
+      setShowShareHand(false);
+      setShowSitOut(false);
+      setShowFriendInvitePicker(false);
+      setShowLeaderboard(false);
       /* The one exception, and it is a money rule: the seat-first buy-in
          sheet is dismissible ONLY while nothing is in flight. `seatFirstPending`
          means a debit has been sent and not yet answered; wiping the sheet
@@ -30276,7 +30290,10 @@ function LiveTablePage({
         // NEVER BE BLANK." The selected artwork is layered OVER a pure-CSS
         // designed backdrop, so a 404 / decode failure / slow first paint can
         // no longer leave the page empty — see lib/tableTheme.
-        ...({ '--reward-deck-image': rewardLook.deckImage, '--reward-dealer-image': rewardLook.dealerImage } as React.CSSProperties),
+        ...({
+          '--reward-deck-image': rewardLook.deckImage,
+          '--reward-dealer-image': rewardLook.dealerImage,
+        } as React.CSSProperties),
         backgroundColor: DEFAULT_TABLE_BACKDROP_COLOR,
         backgroundImage: themeReady
           ? resolveBackgroundLayersForUrl(tableArt.backgroundSrc)

@@ -366,14 +366,16 @@ class SessionStatsServiceClass {
         trajectory: session.trajectory,
       };
 
-      supabase
-        .from('session_history')
-        .insert(insertPayload)
+      void Promise.resolve(supabase.from('session_history').insert(insertPayload))
         .then(({ error }) => {
           if (error) {
             reportError(error, 'SessionStatsService.Failed_to_persist_session');
             this.queueOfflineSession(insertPayload);
           }
+        })
+        .catch((err) => {
+          reportError(err, 'SessionStatsService.Failed_to_persist_session');
+          this.queueOfflineSession(insertPayload);
         });
     }
 
@@ -431,15 +433,17 @@ class SessionStatsServiceClass {
         // Remove tracking fields before inserting
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         const { queued_at: _queued_at, retry_count: _retry_count, ...insertData } = payload;
-        supabase
-          .from('session_history')
-          .insert(insertData)
+        void Promise.resolve(supabase.from('session_history').insert(insertData))
           .then(({ error }) => {
             if (error) {
               reportError(error, 'SessionStatsService.Offline_flush_failed');
               // Re-queue if still failing (tracks retry_count natively)
               this.queueOfflineSession(payload);
             }
+          })
+          .catch((err) => {
+            reportError(err, 'SessionStatsService.Offline_flush_failed');
+            this.queueOfflineSession(payload);
           });
       });
     } catch (err) {

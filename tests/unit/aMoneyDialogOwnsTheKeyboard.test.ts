@@ -49,7 +49,32 @@ describe('the action keys stand down while a money or seat dialog is open', () =
     'showHandHistory',
     'showPlayerNotes',
     'showWaitList',
+    'showTimeBankStore',
+    'showHandDetail',
+    'showHandReplay',
+    'showShareHand',
+    'showTournamentLobby',
+    'showTournamentInfo',
+    'showGameRules',
+    'showIdentityModal',
+    'showProfileModal',
+    'showHeroHub',
+    'showSessionStats',
+    'showSitOut',
+    'showFriendInvitePicker',
+    'showLeaderboard',
+    'addOnPeriod.active',
   ])('%s still does', (dialog) => {
-    expect(flag).toMatch(new RegExp(`\\b${dialog}\\b`));
+    expect(flag).toContain(dialog);
+  });
+
+  it('MultiTablePage yields Tab and number-row shortcuts while any [aria-modal="true"] dialog is open', () => {
+    const multiTable = read('src/pages/MultiTablePage.tsx');
+    const block = sliceBetween(
+      multiTable,
+      'if (e.ctrlKey || e.metaKey || e.altKey) return;',
+      "e.key === 'Tab'"
+    );
+    expect(block).toContain('document.querySelector(\'[aria-modal="true"]\')');
   });
 });

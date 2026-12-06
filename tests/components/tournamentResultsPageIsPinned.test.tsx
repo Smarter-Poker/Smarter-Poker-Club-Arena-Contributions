@@ -334,6 +334,8 @@ describe('Tournament Archive prints the same prizes, bounties, hands and control
         },
         "regions": [
           "button||Back",
+          "div|button|",
+          "div|button|",
         ],
         "text": "Sunday Mystery Major | Mystery Bounty | NLH | 1,656 | Prize Pool | 48 | Entries · | 3h 15m | Buy-In: | 100 | + | 10 | · Entries: | 48 | · Duration: | 3h 15m | · Ended: | <date> | Diamond Grand Classic | Freezeout | PLO4 | 500 | Prize Pool | 10 | Entries · | 1h 30m | Buy-In: | 50 | + | 5 | · Entries: | 10 | · Duration: | 1h 30m | · Ended: | <date>",
       }
@@ -404,6 +406,8 @@ describe('Tournament Archive prints the same prizes, bounties, hands and control
         },
         "regions": [
           "button||Back",
+          "div|button|",
+          "div|button|",
         ],
         "text": "Sunday Mystery Major | Mystery Bounty | NLH | 1,656 | Prize Pool | 48 | Entries · | 3h 15m | Buy-In: | 100 | + | 10 | · Entries: | 48 | · Duration: | 3h 15m | · Ended: | <date> | Payment Status | mtt-mystery | Final Standings | Biggest Total Payout: | HeroHunter | ( | 4th | ) With | 620 | , More Than The Champion | Finish And Player | Prize | KOs | Bounty | Total | 1st | ChampionOne | 400 | 2 | 100 | 500 | 4th | HeroHunter | (You) | 2 | Mystery ( | 500 | ), Largest | 350 | 120 | 3 | 500 | 620 | Diamond Grand Classic | Freezeout | PLO4 | 500 | Prize Pool | 10 | Entries · | 1h 30m | Buy-In: | 50 | + | 5 | · Entries: | 10 | · Duration: | 1h 30m | · Ended: | <date>",
       }
@@ -465,6 +469,8 @@ describe('Tournament Archive prints the same prizes, bounties, hands and control
         },
         "regions": [
           "button||Back",
+          "div|button|",
+          "div|button|",
         ],
         "text": "Sunday Mystery Major | Mystery Bounty | NLH | 1,656 | Prize Pool | 48 | Entries · | 3h 15m | Buy-In: | 100 | + | 10 | · Entries: | 48 | · Duration: | 3h 15m | · Ended: | <date> | Diamond Grand Classic | Freezeout | PLO4 | 500 | Prize Pool | 10 | Entries · | 1h 30m | Buy-In: | 50 | + | 5 | · Entries: | 10 | · Duration: | 1h 30m | · Ended: | <date> | Payment Status | mtt-diamond | Final Standings | Finish And Player | Prize | KOs | Bounty | Total | 1st | DiamondChamp | (You) | 300 | - | - | 300 | 2nd | SecondPlace | 200 | - | - | 200",
       }
@@ -523,6 +529,8 @@ describe('Tournament Archive prints the same prizes, bounties, hands and control
         },
         "regions": [
           "button||Back",
+          "div|button|",
+          "div|button|",
         ],
         "text": "Sunday Mystery Major | Mystery Bounty | NLH | 1,656 | Prize Pool | 48 | Entries · | 3h 15m | Buy-In: | 100 | + | 10 | · Entries: | 48 | · Duration: | 3h 15m | · Ended: | <date> | Hand # | 42 | <time> | NLH | · | 100 | / | 200 | · Pot: | 1,250 | Winners: | 1250 | Diamond Grand Classic | Freezeout | PLO4 | 500 | Prize Pool | 10 | Entries · | 1h 30m | Buy-In: | 50 | + | 5 | · Entries: | 10 | · Duration: | 1h 30m | · Ended: | <date>",
       }
@@ -578,6 +586,9 @@ describe('Tournament Archive prints the same prizes, bounties, hands and control
         },
         "regions": [
           "button||Back",
+          "div|button|",
+          "div|button|",
+          "div|button|",
         ],
         "text": "Biggest Hits | 50 | x | SpinAce | Won 2,500 | On A | 50 | Spin | Spin Leaders | Last 7 Days | 1 | SpinAce | 85 | Spins | + | 4,200 | Sunday Mystery Major | Mystery Bounty | NLH | 1,656 | Prize Pool | 48 | Entries · | 3h 15m | Buy-In: | 100 | + | 10 | · Entries: | 48 | · Duration: | 3h 15m | · Ended: | <date> | Diamond Grand Classic | Freezeout | PLO4 | 500 | Prize Pool | 10 | Entries · | 1h 30m | Buy-In: | 50 | + | 5 | · Entries: | 10 | · Duration: | 1h 30m | · Ended: | <date>",
       }

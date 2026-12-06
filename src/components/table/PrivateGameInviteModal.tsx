@@ -137,12 +137,36 @@ export function PrivateGameInviteModal({
     }
   }, [isOpen]);
 
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    const handleClose = () => onCloseRef.current();
+    const handleCancel = (e: Event) => {
+      if (busyRef.current) e.preventDefault();
+    };
+    const handleClose = () => {
+      if (busyRef.current) {
+        // Restore the modal if the browser dismissed it while a real-chip
+        // seat hold/buy-in RPC is still in flight so refusals stay visible.
+        if (!dialog.open && dialog.isConnected && typeof dialog.showModal === 'function') {
+          try {
+            dialog.showModal();
+          } catch {
+            /* detached mid-transition */
+          }
+        }
+        return;
+      }
+      onCloseRef.current();
+    };
+    dialog.addEventListener('cancel', handleCancel);
     dialog.addEventListener('close', handleClose);
-    return () => dialog.removeEventListener('close', handleClose);
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('close', handleClose);
+    };
   }, []);
 
   const share = useCallback(async () => {
@@ -439,7 +463,7 @@ export function PrivateGameInviteModal({
       aria-labelledby="private-invite-title"
       data-testid="private-game-invite-modal"
       data-step={step}
-      {...({ closedby: 'any' } as Record<string, string>)}
+      {...({ closedby: busy ? 'none' : 'any' } as Record<string, string>)}
     >
       {isOpen && <div className="hu-waiting-dialog__shell">{body}</div>}
     </dialog>

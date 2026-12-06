@@ -1292,7 +1292,12 @@ export default function UnionDetailPage() {
                         {t.current_players || 0}
                         {getTournamentEntryCapacity(t) !== null ? `/${t.max_players}` : ''}
                       </span>
-                      <span> {new Date(t.start_time).toLocaleDateString()}</span>
+                      <span>
+                        {' '}
+                        {t.start_time && !Number.isNaN(new Date(t.start_time).getTime())
+                          ? new Date(t.start_time).toLocaleDateString()
+                          : 'Starts When Full'}
+                      </span>
                     </div>
                     <div className="arena-switch arena-ops-keys">
                       <Link to={`/tournaments/${t.id}`}>View Details</Link>
