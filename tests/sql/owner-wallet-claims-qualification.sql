@@ -1,5 +1,5 @@
--- Run in a migrated disposable database, with one synthetic club owner and one
--- synthetic player holding exactly 50 unrestricted chips. Supply their UUIDs
+-- Run in a migrated disposable database, with one synthetic club owner whose player
+-- wallet is empty and one player holding exactly 50 unrestricted chips. Supply their UUIDs
 -- as session settings owner_wallet_test.club_id, .owner_id and .holder_id.
 -- A fresh claim queue prevents this qualification from processing other work.
 BEGIN;
@@ -12,6 +12,8 @@ DECLARE
     holder uuid := current_setting('owner_wallet_test.holder_id')::uuid;
     partial_op uuid := gen_random_uuid();
     later_op uuid := gen_random_uuid();
+    own_op uuid := gen_random_uuid();
+    own_start numeric;
     result jsonb;
     holder_balance numeric;
     old_bank numeric;
@@ -104,6 +106,21 @@ BEGIN
     IF result->>'status' IS DISTINCT FROM 'cancelled' OR (result->>'cancelled_amount')::numeric IS DISTINCT FROM 5 THEN
         RAISE EXCEPTION 'Incorrect cancellation: %',result;
     END IF;
+    SELECT chip_balance INTO STRICT own_start FROM public.club_members WHERE club_id=club AND user_id=owner_user;
+    IF own_start IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'Fixture requires an empty owner player wallet'; END IF;
+    result := public.fn_owner_wallet_claim_back(club,owner_user,20,'player_wallet','player_wallet','Same wallet test',gen_random_uuid());
+    IF result->>'success' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'Owner self-transfer accepted the same wallet'; END IF;
+    result := public.fn_club_bank_send(club,owner_user,5,'player_wallet','Owner fixture funding',gen_random_uuid());
+    IF result->>'success' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Owner fixture funding failed: %',result; END IF;
+    result := public.fn_owner_wallet_claim_back(club,owner_user,20,'player_wallet','club_bank','Owner self-claim test',own_op);
+    IF result->>'status' IS DISTINCT FROM 'partially_collected' OR (result->>'collected_amount')::numeric IS DISTINCT FROM 5
+       OR (result->>'outstanding_amount')::numeric IS DISTINCT FROM 15 OR NOT EXISTS (
+        SELECT FROM smarter_private.owner_wallet_claim_installments i
+         JOIN public.chip_ledger l ON l.idempotency_key='club_wallet_claim:'||i.installment_op::text
+         JOIN public.chip_transactions t ON t.id=i.transaction_id
+        WHERE i.claim_op=own_op AND i.amount=5 AND l.amount=5 AND t.amount=5 AND t.from_user_id=owner_user
+          AND l.from_type='player_wallet' AND l.from_entity_id=owner_user AND l.to_type='club_treasury' AND l.to_entity_id=club
+    ) THEN RAISE EXCEPTION 'Owner claim did not account for the separate source and destination: %',result; END IF;
     IF has_function_privilege('authenticated','smarter_private.settle_due_owner_wallet_claims(integer)','execute') THEN
         RAISE EXCEPTION 'Browser role can run the private worker';
     END IF;

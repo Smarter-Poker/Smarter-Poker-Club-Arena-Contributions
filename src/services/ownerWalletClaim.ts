@@ -1,7 +1,7 @@
 import { exactChipFigure } from '../utils/cashierAmount';
 
-export function memberClaimRpc(role: string, isSelf: boolean) {
-  return role === 'owner' && !isSelf ? 'fn_owner_wallet_claim_back' : 'fn_club_wallet_claim_back';
+export function memberClaimRpc(role: string) {
+  return role === 'owner' ? 'fn_owner_wallet_claim_back' : 'fn_club_wallet_claim_back';
 }
 
 export interface OwnerClaimReceipt {

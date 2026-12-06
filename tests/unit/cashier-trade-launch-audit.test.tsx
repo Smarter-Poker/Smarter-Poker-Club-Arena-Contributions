@@ -2342,6 +2342,48 @@ it.each(['agent', 'super_agent', 'sub_agent'])(
 );
 
 describe('management claims from the selected member wallet', () => {
+  it('queues the balance of a claim from the owner’s own wallet into the Club Bank', async () => {
+    state.myRole = 'owner';
+    state.roster = [{ ...player(0, 5, 'My Account'), user_id: USER_ID, role: 'owner' }];
+    const original = vi.mocked(supabase.rpc).getMockImplementation()!;
+    vi.mocked(supabase.rpc).mockImplementation((name, args) => {
+      if (name !== 'fn_owner_wallet_claim_back') return original(name, args);
+      state.rpcCalls.push({ name, args: args as Record<string, unknown> });
+      return Promise.resolve({
+        data: { success: true, collected_amount: 5, outstanding_amount: 15 },
+        error: null,
+      }) as never;
+    });
+    mountCashier();
+    await synchronized();
+    fireEvent.click(screen.getByRole('button', { name: 'Claim Back', exact: true }));
+    const dialog = await screen.findByRole('dialog', { name: 'Claim Back', exact: true });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Claim From My Wallets' }));
+    await within(dialog).findByRole('button', { name: 'Claim All 5.00' });
+    const destination = within(dialog).getByRole('combobox', { name: 'Claim Back To' });
+    expect(within(destination).queryByRole('option', { name: 'My Player Wallet' })).toBeNull();
+    fireEvent.change(destination, { target: { value: 'club_bank' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Claim Back Amount' }), {
+      target: { value: '20' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Claim Back', exact: true }));
+    await waitFor(() =>
+      expect(toastMocks.success).toHaveBeenCalledWith(
+        'Collected 5 Into Club Bank. 15 Remains Due From Future Available Chips.',
+        undefined,
+        undefined,
+        expect.any(String)
+      )
+    );
+    expect(
+      state.rpcCalls.find((call) => call.name === 'fn_owner_wallet_claim_back')?.args
+    ).toMatchObject({
+      p_from_user_id: USER_ID,
+      p_source: 'player_wallet',
+      p_destination: 'club_bank',
+      p_amount: 20,
+    });
+  });
   async function openClaim() {
     mountCashier();
     await synchronized();

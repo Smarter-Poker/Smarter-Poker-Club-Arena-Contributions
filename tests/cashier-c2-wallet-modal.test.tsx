@@ -118,7 +118,16 @@ vi.mock('../src/lib/supabase', () => ({
         });
       if (fn === 'fn_cashier_recipient_wallet_balances')
         return Promise.resolve({
-          data: [{ user_id: P1, player_wallet: 5, agent_wallet: null, promo_wallet: null }],
+          data: [
+            { user_id: P1, player_wallet: 5, agent_wallet: null, promo_wallet: null },
+            {
+              user_id: OWNER,
+              player_wallet: 5,
+              member_promo_wallet: 5,
+              agent_wallet: 0,
+              promo_wallet: 0,
+            },
+          ],
           error: null,
         });
       if (fn === 'fn_cancel_owner_wallet_claim')
@@ -176,6 +185,7 @@ vi.mock('../src/lib/supabase', () => ({
 import WalletCashierModal from '../src/components/wallet/WalletCashierModal';
 
 const CLUB = '22222222-2222-4222-8222-222222222222';
+const OWNER = '11111111-1111-4111-8111-111111111111';
 const P1 = '44444444-4444-4444-8444-444444444444';
 const kingfish = {
   user_id: P1,
@@ -682,6 +692,39 @@ describe('Promo downline seven day allowance', () => {
 });
 
 describe('owner claim entry points', () => {
+  it('lets an owner claim back from their own promo balance and queue the shortfall', async () => {
+    fx.members = [
+      { data: [{ ...kingfish, name: 'My Account', role: 'owner', user_id: OWNER }], error: null },
+    ];
+    openCashier({ walletType: 'agent_wallet' });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Claim Back' }));
+    await pick(/my account/i);
+    const source = screen.getByRole('combobox', { name: 'Claim From' });
+    const destination = screen.getByRole('combobox', { name: 'Claim Into' });
+    expect(within(destination).queryByRole('option', { name: 'My Player Wallet' })).toBeNull();
+    fireEvent.change(source, { target: { value: 'member_promo_wallet' } });
+    expect(destination).toHaveValue('club_promo_wallet');
+    fireEvent.change(screen.getByLabelText('Chips To Claim Back'), { target: { value: '20' } });
+    await waitFor(() => expect(plate('Confirm')).toBeEnabled());
+    fireEvent.click(plate('Confirm'));
+    fireEvent.click(plate('Yes, Claim It'));
+    await waitFor(() => expect(sends('fn_owner_wallet_claim_back')).toHaveLength(1));
+    expect(sends('fn_owner_wallet_claim_back')[0].args).toMatchObject({
+      p_from_user_id: OWNER,
+      p_source: 'member_promo_wallet',
+      p_destination: 'club_promo_wallet',
+      p_amount: 20,
+    });
+    expect(sends('fn_club_wallet_claim_back')).toHaveLength(0);
+    await waitFor(() =>
+      expect(fx.toast.success).toHaveBeenCalledWith(
+        expect.stringMatching(/Collected 5.+15 Remains Due/),
+        undefined,
+        undefined,
+        expect.any(String)
+      )
+    );
+  });
   it('finds a departed member outside the active cashier roster', async () => {
     openCashier({ walletType: 'agent_wallet' });
     fireEvent.click(await screen.findByRole('tab', { name: 'Claim Back' }));

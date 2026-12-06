@@ -34,10 +34,9 @@ describe('Owner wallet claim receipts', () => {
     ).toBe('Collected 25 Into Club Bank. Released 75.');
     expect(() => ownerClaimReceipt({ outstanding_amount: 0 }, 100, 'Club Bank')).toThrow();
   });
-  it('reserves deferred claims for the owner managing another holder', () => {
+  it('reserves deferred member claims for the owner', () => {
     for (const role of ['agent', 'admin', 'co_owner', 'super_agent', 'player'])
-      expect(memberClaimRpc(role, false)).toBe('fn_club_wallet_claim_back');
-    expect(memberClaimRpc('owner', true)).toBe('fn_club_wallet_claim_back');
-    expect(memberClaimRpc('owner', false)).toBe('fn_owner_wallet_claim_back');
+      expect(memberClaimRpc(role)).toBe('fn_club_wallet_claim_back');
+    expect(memberClaimRpc('owner')).toBe('fn_owner_wallet_claim_back');
   });
 });

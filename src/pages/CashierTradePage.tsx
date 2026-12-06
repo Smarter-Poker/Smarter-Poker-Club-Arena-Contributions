@@ -3890,7 +3890,7 @@ function CashierTradeWorkspace() {
       : null;
   const personalClaim = managementClaimTarget?.userId === user?.id;
 
-  const managementClaimAction = memberClaimRpc(myRole, personalClaim);
+  const managementClaimAction = memberClaimRpc(myRole);
   const ownerQueuedClaim = managementClaimAction === 'fn_owner_wallet_claim_back';
   const requestedClaim = parseTradeAmount(mgmtClaimAmount);
   const extendedClaimSearch = useOwnerClaimMemberSearch(

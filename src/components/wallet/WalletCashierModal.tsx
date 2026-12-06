@@ -520,15 +520,15 @@ export default function WalletCashierModal({
 
   const viewerRole = normaliseRole(role);
   const ownerView = viewerRole === 'owner';
-  const ownerClaim = ownerView && tab === 'claim' && !recentOwnerSends;
-  const claimAction = memberClaimRpc(viewerRole, recipient?.user_id === user?.id);
-  const canQueue = ownerClaim && claimAction === 'fn_owner_wallet_claim_back';
+  const ownerClaim = ownerView && tab === 'claim' && (!recentOwnerSends || personalClaim);
+  const claimAction = memberClaimRpc(viewerRole);
+  const canQueue = ownerClaim;
   const [memberPromoSource, setMemberPromoSource] = useState(false);
   const source: ClaimSource =
     memberPromoSource && canQueue && recipient ? 'member_promo_wallet' : destination;
   const [claimReturn, setClaimReturn] = useState<ClaimDestination>('agent_wallet');
   const claimReturns = claimReturnWallets(source, viewerRole).filter(
-    (wallet) => !personalClaim || wallet !== destination
+    (wallet) => !recipient || recipient.user_id !== user?.id || wallet !== source
   );
   const effectiveClaimReturn = claimReturns.includes(claimReturn) ? claimReturn : claimReturns[0];
   const claimReturnLabel = CLAIM_DESTINATION_LABELS[effectiveClaimReturn];
