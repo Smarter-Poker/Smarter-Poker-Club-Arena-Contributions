@@ -30,9 +30,11 @@ vi.mock('./engineAlerts.js', () => ({
 const builder = { select: vi.fn(), in: vi.fn(), gt: vi.fn() };
 const handHistory = { select: vi.fn(), in: vi.fn(), gt: vi.fn() };
 const recovery = { select: vi.fn(), eq: vi.fn(), gt: vi.fn() };
+const rpc = vi.fn();
 vi.mock('./supabase.js', () => ({
   supabase: {
     from: (table: string) => (table === 'engine_recovery_events' ? recovery : handHistory),
+    rpc: (...args: unknown[]) => rpc(...args),
   },
 }));
 
@@ -56,6 +58,8 @@ beforeEach(() => {
   for (const b of [builder, handHistory, recovery]) {
     Object.values(b).forEach((f) => (f as ReturnType<typeof vi.fn>).mockReset());
   }
+  rpc.mockReset();
+  rpc.mockResolvedValue({ data: null, error: { message: 'rpc_not_stubbed' } });
   kills(0);
 });
 
@@ -133,7 +137,37 @@ describe('the canary hole: a fleet that empties must not silence the alarm', () 
     await v.check();
     expect(raised).toEqual([]);
     expect(v.snapshot().belowFloorChecks).toBe(0);
+    expect(v.snapshot().fleetFloorTargetTables).toBe(2);
     expect(v.snapshot().handsInWindow).toBe(5);
+  });
+
+  it('tracks dynamic target_min from fn_cash_hourly_table_range and falls back to 2 on DB error', async () => {
+    rpc.mockResolvedValueOnce({
+      data: [{ local_hour: 20, target_min: 5, table_cap: 6 }],
+      error: null,
+    });
+    rpc.mockResolvedValueOnce({
+      data: [{ local_hour: 20, target_min: 5, table_cap: 6 }],
+      error: null,
+    });
+    rpc.mockResolvedValueOnce({
+      data: [{ local_hour: 20, target_min: 5, table_cap: 6 }],
+      error: null,
+    });
+    const v = new DealRateVerifier(() => tables(3));
+    pastBoot(v);
+    hands(5);
+    await v.check();
+    await v.check();
+    await v.check();
+    expect(v.snapshot().fleetFloorTargetTables).toBe(5);
+    expect(raised.map((r) => r.alertname)).toEqual(['ClubArenaFleetFloorLost']);
+
+    // When DB read fails, fail closed to 2 so 3 tables is back above floor.
+    rpc.mockResolvedValueOnce({ data: null, error: { message: 'db down' } });
+    await v.check();
+    expect(v.snapshot().fleetFloorTargetTables).toBe(2);
+    expect(resolved).toContain('ClubArenaFleetFloorLost');
   });
 
   it.each([1])(

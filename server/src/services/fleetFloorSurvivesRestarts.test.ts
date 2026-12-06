@@ -68,8 +68,10 @@ describe('the startup grace must justify itself against the database', () => {
     expect(fn).toMatch(/\(count \?\? 0\) === 0/);
   });
 
-  it('keeps the floor and its threshold - this widens the alarm, it does not weaken it', () => {
+  it('keeps the floor, dynamic target resolver, and fail-closed fallback - this widens the alarm, it does not weaken it', () => {
     expect(SRC).toMatch(/FLEET_FLOOR_TABLES = 2/);
+    expect(SRC).toMatch(/fn_cash_hourly_table_range/);
+    expect(SRC).toMatch(/resolveDesignedFleetFloorTables/);
     expect(SRC).toMatch(/CONSECUTIVE_BELOW_FLOOR = 3/);
     expect(SRC).toMatch(/belowFloorChecks\+\+/);
     expect(SRC).toMatch(/ClubArenaFleetFloorLost/);

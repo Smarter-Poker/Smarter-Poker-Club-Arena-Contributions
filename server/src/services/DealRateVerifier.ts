@@ -65,6 +65,7 @@ import { reportError } from './errorReporter.js';
 import { IN_LIST_CHUNK } from './supabase/chunkedIn.js';
 import { raiseEngineAlert, resolveEngineAlert } from './engineAlerts.js';
 import { fleetIsParkedByOwner, startFloorParkWatch, stopFloorParkWatch } from './FloorParkWatch.js';
+import { resolveDesignedFleetFloorTables } from './StableHand.js';
 
 /** How often to ask the database. */
 const CHECK_INTERVAL_MS = 60_000;
@@ -227,6 +228,8 @@ export interface DealRateSnapshot {
   lastCheckedAt: number;
   /** Consecutive checks with fewer dealable tables than the floor. */
   belowFloorChecks: number;
+  /** Active America/Chicago hour designed minimum tables (fail-closed fallback 2). */
+  fleetFloorTargetTables: number;
   /** Engine kills seen in the kill window; null when it could not be asked. */
   killsInWindow: number | null;
 }
@@ -251,6 +254,7 @@ export class DealRateVerifier {
   private handsInWindow: number | null = null;
   private lastCheckedAt = 0;
   private belowFloorChecks = 0;
+  private fleetFloorTargetTables = FLEET_FLOOR_TABLES;
   private killsInWindow: number | null = null;
 
   /**
@@ -366,6 +370,7 @@ export class DealRateVerifier {
       handsInWindow: this.handsInWindow,
       lastCheckedAt: this.lastCheckedAt,
       belowFloorChecks: this.belowFloorChecks,
+      fleetFloorTargetTables: this.fleetFloorTargetTables,
       killsInWindow: this.killsInWindow,
     };
   }
@@ -671,23 +676,43 @@ export class DealRateVerifier {
     );
   }
 
+  /**
+   * Read the active America/Chicago hour's designed `target_min` from
+   * `public.fn_cash_hourly_table_range`, failing closed to `FLEET_FLOOR_TABLES`
+   * (2) if the RPC is unavailable, returns an error, or yields an invalid value.
+   */
+  private async resolveFleetFloorTables(generation: number | null): Promise<number> {
+    try {
+      if (typeof supabase?.rpc !== 'function') return FLEET_FLOOR_TABLES;
+      const { data, error } = await supabase.rpc('fn_cash_hourly_table_range');
+      if (this.lifecycleEnded(generation) || error) return FLEET_FLOOR_TABLES;
+      const row = Array.isArray(data) ? data[0] : data;
+      const rawMin =
+        row && typeof row === 'object' ? Number((row as { target_min?: unknown }).target_min) : NaN;
+      return resolveDesignedFleetFloorTables(rawMin);
+    } catch {
+      return FLEET_FLOOR_TABLES;
+    }
+  }
+
   private async observeSmallFleetHands(
     tableIds: string[],
-    generation: number | null
+    generation: number | null,
+    floorTables: number
   ): Promise<void> {
-    // The three-table denominator controls a fleet-silence verdict, not the
+    // The floor denominator controls a fleet-silence verdict, not the
     // existence of committed hands. Backup's rehearsal and soak consume this
     // observation even when its isolated population has only one or two tables.
-    // This call is bounded by the below-floor branch to at most two ids.
+    // This call is bounded by the below-floor branch to at most floorTables - 1 ids.
     if (!tableIds.length || this.lifecycleEnded(generation)) return;
     try {
-      if (tableIds.length >= FLEET_FLOOR_TABLES) {
+      if (tableIds.length >= floorTables) {
         throw new Error('Small-fleet observation exceeded its bounded table set');
       }
       const { count, error } = await supabase
         .from('hand_history')
         .select('id', { count: 'exact', head: true })
-        .in('table_id', tableIds.slice(0, FLEET_FLOOR_TABLES - 1))
+        .in('table_id', tableIds.slice(0, Math.max(1, floorTables - 1)))
         .gt('created_at', new Date(Date.now() - LOOKBACK_MS).toISOString());
       if (this.lifecycleEnded(generation)) return;
       if (error) throw new Error(error.message);
@@ -735,12 +760,15 @@ export class DealRateVerifier {
 
       const tableIds = this.dealingTableIds();
       this.tablesExpectedDealing = tableIds.length;
+      const floorTables = await this.resolveFleetFloorTables(generation);
+      if (this.lifecycleEnded(generation)) return;
+      this.fleetFloorTargetTables = floorTables;
 
       // Guard 2: too small a fleet to conclude anything about the DEAL RATE
       // from. But standing down silently is the canary hole - a failure that also
       // empties the fleet would switch this detector off exactly when it matters.
       // So the floor is watched separately, and losing it is its own alarm.
-      if (tableIds.length < FLEET_FLOOR_TABLES) {
+      if (tableIds.length < floorTables) {
         try {
           /**
            * ── A RESTART LOOP NEVER OUTLIVES THE STARTUP GRACE (2026-08-30) ─────
@@ -814,19 +842,22 @@ export class DealRateVerifier {
                   tableIds.length +
                   ' table(s) should be dealing - the fleet has collapsed',
                 description:
-                  'The horse fleet normally keeps dozens of tables dealing around the clock. ' +
-                  'Below ' +
-                  FLEET_FLOOR_TABLES +
-                  ' the deal-rate check cannot judge anything, so ' +
+                  'The horse fleet normally keeps tables dealing around the clock per ' +
+                  'fn_cash_hourly_table_range. Below the active floor target (' +
+                  floorTables +
+                  ') the deal-rate check cannot judge anything, so ' +
                   'this is the alarm that covers it. Check HorseFleetManager and table discovery.',
-                labels: { tables: String(tableIds.length) },
+                labels: {
+                  tables: String(tableIds.length),
+                  floor_target: String(floorTables),
+                },
               }),
               'DealRateVerifier.fleet_floor_alert_failed'
             );
           }
           return;
         } finally {
-          await this.observeSmallFleetHands(tableIds, generation);
+          await this.observeSmallFleetHands(tableIds, generation, floorTables);
         }
       }
       this.belowFloorChecks = 0;

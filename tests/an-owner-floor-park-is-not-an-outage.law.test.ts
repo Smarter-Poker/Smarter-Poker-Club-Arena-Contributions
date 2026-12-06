@@ -95,7 +95,7 @@ describe('an owner floor park is not an outage', () => {
 
   it('ClubArenaFleetFloorLost stands down on the same fresh read, inside the below-floor branch only', () => {
     const src = readFileSync(join(ROOT, 'server/src/services/DealRateVerifier.ts'), 'utf8');
-    const floor = src.indexOf('if (tableIds.length < FLEET_FLOOR_TABLES)');
+    const floor = src.indexOf('if (tableIds.length < floorTables)');
     const park = src.indexOf('if (fleetIsParkedByOwner())');
     const raise = src.indexOf("alertname: 'ClubArenaFleetFloorLost'");
     expect(floor).toBeGreaterThan(0);

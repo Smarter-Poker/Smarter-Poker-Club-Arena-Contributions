@@ -28,11 +28,16 @@ import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import YAML from 'yaml';
-import { NIGHT_MIN_OPEN_TABLES, NIGHT_MIN_PLAYERS } from '../server/src/services/StableHand.js';
+import {
+  NIGHT_MIN_OPEN_TABLES,
+  NIGHT_MIN_PLAYERS,
+  resolveDesignedFleetFloorTables,
+} from '../server/src/services/StableHand.js';
 
 const ROOT = join(__dirname, '..');
 const MIGRATIONS_DIR = join(ROOT, 'supabase/migrations');
 const VERIFIER_PATH = join(ROOT, 'server/src/services/DealRateVerifier.ts');
+const GAME_SERVER_PATH = join(ROOT, 'server/src/GameServer.ts');
 const RULES_PATH = join(ROOT, 'infra/monitoring/alert-rules.yml');
 
 function newestCashHourlyRangeSql(): { file: string; sql: string } {
@@ -90,7 +95,7 @@ describe('fleet floor alarms honour the lowest designed cap in fn_cash_hourly_ta
     ).toBeLessThanOrEqual(lowestDesignedCap);
   });
 
-  it('HorseFleetNotSeated threshold does not exceed lowest designed cap * NIGHT_MIN_PLAYERS', () => {
+  it('HorseFleetNotSeated alerts dynamically against poker_fleet_floor_target_tables * 4 with < 8 rollout fallback', () => {
     const doc = YAML.parse(readFileSync(RULES_PATH, 'utf8')) as {
       groups?: { rules?: { alert?: string; expr?: string }[] }[];
     };
@@ -98,10 +103,33 @@ describe('fleet floor alarms honour the lowest designed cap in fn_cash_hourly_ta
       .flatMap((g) => g.rules ?? [])
       .find((r) => r.alert === 'HorseFleetNotSeated');
     expect(rule, 'HorseFleetNotSeated must exist in alert-rules.yml').toBeTruthy();
-    const m = (rule!.expr ?? '').match(/poker_horses_seated\s*<\s*(\d+)/);
-    expect(m, 'HorseFleetNotSeated must compare poker_horses_seated < N').toBeTruthy();
+    const expr = rule!.expr ?? '';
+    expect(expr).toMatch(/poker_horses_seated\s*<\s*\(poker_fleet_floor_target_tables\s*\*\s*4\)/);
+    expect(expr).toMatch(/\bor\b/);
+    const m = expr.match(/poker_horses_seated\s*<\s*(\d+)/);
+    expect(
+      m,
+      'HorseFleetNotSeated must carry an explicit fallback poker_horses_seated < N'
+    ).toBeTruthy();
     const threshold = Number(m![1]);
     expect(threshold).toBe(NIGHT_MIN_OPEN_TABLES * NIGHT_MIN_PLAYERS);
     expect(threshold).toBeLessThanOrEqual(lowestDesignedCap * NIGHT_MIN_PLAYERS);
+  });
+
+  it('DealRateVerifier and GameServer dynamically resolve fn_cash_hourly_table_range and export poker_fleet_floor_target_tables', () => {
+    const verifierSrc = readFileSync(VERIFIER_PATH, 'utf8');
+    expect(verifierSrc).toContain('fn_cash_hourly_table_range');
+    expect(verifierSrc).toContain('resolveDesignedFleetFloorTables');
+    expect(verifierSrc).toContain('fleetFloorTargetTables');
+
+    const gsSrc = readFileSync(GAME_SERVER_PATH, 'utf8');
+    expect(gsSrc).toContain('poker_fleet_floor_target_tables');
+    expect(gsSrc).toContain('dealRateVerifier.snapshot().fleetFloorTargetTables');
+
+    expect(resolveDesignedFleetFloorTables(1)).toBe(1);
+    expect(resolveDesignedFleetFloorTables(6)).toBe(6);
+    expect(resolveDesignedFleetFloorTables(null)).toBe(NIGHT_MIN_OPEN_TABLES);
+    expect(resolveDesignedFleetFloorTables(0)).toBe(NIGHT_MIN_OPEN_TABLES);
+    expect(resolveDesignedFleetFloorTables(NaN)).toBe(NIGHT_MIN_OPEN_TABLES);
   });
 });

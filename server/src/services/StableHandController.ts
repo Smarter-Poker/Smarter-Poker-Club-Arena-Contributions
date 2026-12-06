@@ -136,6 +136,8 @@ export interface FloorSnapshot {
   chicagoMinute: number;
   hosts: HostSnapshot[];
   killed: boolean;
+  /** Active America/Chicago hour designed minimum tables from fn_cash_hourly_table_range. */
+  designedMinTables?: number | null;
   /**
    * Hosts whose floor could not be read COMPLETELY, and which are therefore
    * absent from `hosts` rather than present with short numbers.
@@ -644,7 +646,7 @@ export function planFloor(snap: FloorSnapshot): FloorPlan {
             t.humansSeated === 0 && t.humansWaiting === 0 && !t.clusterId && t.inHumanDwell !== true
         )
         .sort((a, b) => b.occupied - a.occupied);
-      const keepOpen = nightTablesNeeded(occ.max, snap.chicagoHour);
+      const keepOpen = nightTablesNeeded(occ.max, snap.chicagoHour, snap.designedMinTables);
       const keep = new Set(parkable.slice(0, keepOpen).map((t) => t.tableId));
       let parkedHere = 0;
       for (const t of parkable) {

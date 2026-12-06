@@ -33,6 +33,7 @@ import {
   NIGHT_CAP_PCT,
   NIGHT_MIN_PLAYERS,
   NIGHT_MIN_OPEN_TABLES,
+  resolveDesignedFleetFloorTables,
   nightTablesNeeded,
   isNightWindow,
   curvePctAt,
@@ -995,6 +996,20 @@ describe('the night keeps open the tables it still needs', () => {
 
   it('four is the smallest table that is not 2-3 handed', () => {
     expect(NIGHT_MIN_PLAYERS).toBe(4);
+  });
+
+  it('resolves dynamic designed min tables with fail-closed fallback to NIGHT_MIN_OPEN_TABLES', () => {
+    expect(resolveDesignedFleetFloorTables(1)).toBe(1);
+    expect(resolveDesignedFleetFloorTables(5)).toBe(5);
+    expect(resolveDesignedFleetFloorTables(null)).toBe(NIGHT_MIN_OPEN_TABLES);
+    expect(resolveDesignedFleetFloorTables(undefined)).toBe(NIGHT_MIN_OPEN_TABLES);
+    expect(resolveDesignedFleetFloorTables(0)).toBe(NIGHT_MIN_OPEN_TABLES);
+    expect(resolveDesignedFleetFloorTables(-2)).toBe(NIGHT_MIN_OPEN_TABLES);
+    expect(resolveDesignedFleetFloorTables(2.5)).toBe(NIGHT_MIN_OPEN_TABLES);
+
+    expect(nightTablesNeeded(0, 5, 1)).toBe(1);
+    expect(nightTablesNeeded(0, 20, 6)).toBe(6);
+    expect(nightTablesNeeded(0, 5, null)).toBe(NIGHT_MIN_OPEN_TABLES);
   });
 });
 
