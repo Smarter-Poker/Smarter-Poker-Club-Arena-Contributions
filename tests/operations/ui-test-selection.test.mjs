@@ -19,6 +19,10 @@ import {
   consumedInputs,
   contractTests,
   browserSpecs,
+  parseShardArg,
+  vitestUnitFiles,
+  estimateTestWeight,
+  balanceTestShard,
 } from '../../scripts/ci/ui-test-selection.mjs';
 import {
   classifyChangedPaths,
@@ -987,3 +991,94 @@ test('the actual required unit aggregate rejects unexplained skip, empty matrix 
     { result: 'skipped', event: 'schedule' }, { result: 'cancelled' }, { result: 'failure' }])
     assert.equal(evaluate(state), false, JSON.stringify(state));
 }));
+
+test('weight-balanced client shard allocator partitions every test exactly once and removes alphabetical skew', () => {
+  assert.deepEqual(parseShardArg(['--shard=2/8', '--reporter=dot']), {
+    shard: { index: 2, total: 8 },
+    rest: ['--reporter=dot'],
+  });
+  assert.deepEqual(parseShardArg(['--shard', '3/8', '--bail=1']), {
+    shard: { index: 3, total: 8 },
+    rest: ['--bail=1'],
+  });
+  assert.deepEqual(parseShardArg(['--shard=9/8']), { shard: null, rest: ['--shard=9/8'] });
+  assert.deepEqual(parseShardArg(['--reporter=verbose']), {
+    shard: null,
+    rest: ['--reporter=verbose'],
+  });
+
+  // Synthetic skewed suite: 16 heavy .tsx files under tests/components/ and 16 light .law files at root.
+  owned((root) => {
+    for (let i = 0; i < 16; i++) {
+      const idx = String(i).padStart(2, '0');
+      write(root, `tests/a-law-${idx}.law.test.ts`, 'x'.repeat(500));
+      write(root, `tests/components/Widget${idx}.test.tsx`, 'y'.repeat(12_000));
+    }
+    write(root, 'tests/_archive/ignored.test.ts', 'x');
+    const discovered = vitestUnitFiles(root);
+    assert.equal(discovered.length, 32);
+    assert.ok(!discovered.some((p) => p.includes('_archive')));
+
+    const seen = new Set();
+    for (let s = 1; s <= 8; s++) {
+      const shard = balanceTestShard(root, discovered, s, 8);
+      const tsx = shard.filter((p) => p.endsWith('.tsx')).length;
+      const law = shard.filter((p) => p.includes('.law.test.')).length;
+      // Every shard receives an even 2 .tsx + 2 .law split instead of 4 .tsx on half the shards.
+      assert.equal(tsx, 2, `shard ${s} tsx count`);
+      assert.equal(law, 2, `shard ${s} law count`);
+      for (const p of shard) {
+        assert.ok(!seen.has(p), `duplicate assignment: ${p}`);
+        seen.add(p);
+      }
+    }
+    assert.equal(seen.size, discovered.length);
+
+    // Verify runSelection passes the balanced file subset without forwarding --shard twice.
+    write(
+      root,
+      'node_modules/.bin/vitest',
+      `#!${process.execPath}\nimport('node:fs').then(fs=>fs.appendFileSync('calls.jsonl',JSON.stringify(process.argv.slice(2))+'\\n'));\n`
+    );
+    execFileSync('chmod', ['+x', join(root, 'node_modules/.bin/vitest')]);
+    runSelection(root, ['unit', '--shard=2/8', '--reporter=dot'], {
+      ...process.env,
+      CI_BASE_SHA: '',
+      CI_HEAD_SHA: '',
+      GITHUB_STEP_SUMMARY: '',
+    });
+    const calls = readFileSync(join(root, 'calls.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], 'run');
+    assert.ok(!calls[0].some((arg) => arg.startsWith('--shard')));
+    assert.ok(calls[0].includes('--reporter=dot'));
+    assert.equal(
+      calls[0].filter((arg) => arg.endsWith('.test.ts') || arg.endsWith('.test.tsx')).length,
+      4
+    );
+  });
+
+  // Real repository inventory: exact partition across 8 shards with <5% weight spread.
+  const root = process.cwd();
+  const realFiles = vitestUnitFiles(root);
+  assert.ok(realFiles.length > 1000, `expected >1000 test files, got ${realFiles.length}`);
+  const seenReal = new Set();
+  const weights = [];
+  for (let s = 1; s <= 8; s++) {
+    const shard = balanceTestShard(root, realFiles, s, 8);
+    assert.ok(shard.length > 0, `shard ${s} must be non-empty`);
+    let totalWeight = 0;
+    for (const p of shard) {
+      assert.ok(!seenReal.has(p), `duplicate real test: ${p}`);
+      seenReal.add(p);
+      totalWeight += estimateTestWeight(root, p);
+    }
+    weights.push(totalWeight);
+  }
+  assert.equal(seenReal.size, realFiles.length);
+  const ratio = Math.max(...weights) / Math.min(...weights);
+  assert.ok(ratio < 1.05, `expected balanced shard weight ratio < 1.05, got ${ratio.toFixed(4)}`);
+});

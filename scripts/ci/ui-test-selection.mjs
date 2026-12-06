@@ -2,7 +2,7 @@ import ts from 'typescript';
 import postcss from 'postcss';
 import { gitEnvironmentForCwd, nonRuntimeCandidatePaths } from './classify-ci-changes.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, existsSync, appendFileSync, lstatSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, appendFileSync, lstatSync, statSync } from 'node:fs';
 import { resolve, dirname, relative, basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { declaredContractSelection } from './source-contract-inventory.mjs';
@@ -337,6 +337,103 @@ function files(root, dir) {
   });
 }
 
+const EXCLUDED_UNIT_DIRS = new Set(['node_modules', '_archive', 'dist', 'e2e']);
+
+/** Discover all Vitest unit test files matching vitest.config.ts include/exclude. */
+export function vitestUnitFiles(root) {
+  const testsRoot = resolve(root, 'tests');
+  if (!existsSync(testsRoot)) return [];
+  const walk = (dir) =>
+    readdirSync(resolve(root, dir), { withFileTypes: true }).flatMap((entry) => {
+      if (entry.isDirectory()) {
+        if (EXCLUDED_UNIT_DIRS.has(entry.name)) return [];
+        return walk(`${dir}/${entry.name}`);
+      }
+      return /\.test\.tsx?$/.test(entry.name) ? [`${dir}/${entry.name}`] : [];
+    });
+  return walk('tests').sort();
+}
+
+/** Parse `--shard=K/N` or `--shard K/N` out of a Vitest argv list. */
+export function parseShardArg(argv) {
+  const rest = [];
+  let shard = null;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    let spec = null;
+    if (arg.startsWith('--shard=')) {
+      spec = arg.slice('--shard='.length);
+    } else if (arg === '--shard' && i + 1 < argv.length) {
+      spec = argv[++i];
+    } else {
+      rest.push(arg);
+      continue;
+    }
+    const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(spec || '');
+    if (!match) {
+      return { shard: null, rest: [...argv] };
+    }
+    const index = Number(match[1]);
+    const total = Number(match[2]);
+    if (index > total) return { shard: null, rest: [...argv] };
+    shard = { index, total };
+  }
+  return { shard, rest };
+}
+
+/**
+ * Deterministic relative execution weight for a client Vitest file.
+ *
+ * Vitest's native `--shard=K/N` slices alphabetically, which clusters React
+ * `.tsx` component/page suites onto shards 2-3 and heavy `tests/unit/` suites
+ * onto shards 6-7 while shards 1 and 4 get mostly fast `.law.test.ts` scans.
+ * Weighting by file type and byte size lets LPT scheduling balance wall time
+ * deterministically across all N runners without timing-cache state.
+ */
+export function estimateTestWeight(root, relPath) {
+  let bytes = 0;
+  try {
+    bytes = statSync(resolve(root, relPath)).size;
+  } catch {
+    bytes = 0;
+  }
+  if (relPath.endsWith('.tsx')) return 12_000 + Math.round(bytes * 1.8);
+  if (/\.law\.test\.tsx?$/.test(relPath)) return 3_500 + Math.round(bytes * 0.7);
+  if (relPath.startsWith('tests/unit/')) return 5_500 + bytes;
+  return 4_500 + bytes;
+}
+
+/**
+ * Deterministic Longest-Processing-Time-first (LPT) shard partitioner.
+ * Guarantees an exact partition: every unique input file is assigned to
+ * exactly one shard in `1..shardTotal` with identical results on every runner.
+ */
+export function balanceTestShard(root, testFiles, shardIndex, shardTotal) {
+  if (
+    !Number.isInteger(shardIndex) ||
+    !Number.isInteger(shardTotal) ||
+    shardTotal < 1 ||
+    shardIndex < 1 ||
+    shardIndex > shardTotal
+  ) {
+    throw RangeError(`Invalid shard ${shardIndex}/${shardTotal}`);
+  }
+  const unique = [...new Set(testFiles)].sort();
+  if (shardTotal === 1) return unique;
+  const weighted = unique.map((path) => ({ path, weight: estimateTestWeight(root, path) }));
+  weighted.sort((a, b) => b.weight - a.weight || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const buckets = Array.from({ length: shardTotal }, () => ({ files: [], weight: 0 }));
+  for (const item of weighted) {
+    let target = 0;
+    for (let i = 1; i < shardTotal; i++) {
+      if (buckets[i].weight < buckets[target].weight) target = i;
+    }
+    buckets[target].files.push(item.path);
+    buckets[target].weight += item.weight;
+  }
+  return buckets[shardIndex - 1].files.sort();
+}
+
 // Resolve source reads without executing tests. A computed path, directory
 // scan or unresolved local import retains the test. Package imports are fixed
 // by the lockfile, which is excluded from the focused route.
@@ -636,6 +733,38 @@ export function browserSpecs(root, changed, specs) {
   });
 }
 
+/**
+ * Expand `vitest run <targets> --shard=K/N` into an explicit weight-balanced
+ * file list so all shards finish with near-identical wall time.
+ * Returns `null` when a non-empty target set assigns zero files to this shard.
+ */
+export function expandBalancedUnitShard(root, argv) {
+  if (!Array.isArray(argv) || argv[0] !== 'run') return argv;
+  const { shard, rest } = parseShardArg(argv.slice(1));
+  if (!shard) return argv;
+  const flags = [];
+  const targets = [];
+  for (const arg of rest) {
+    if (arg.startsWith('-')) flags.push(arg);
+    else targets.push(arg);
+  }
+  let pool;
+  if (targets.length === 1 && targets[0] === 'tests/') {
+    pool = vitestUnitFiles(root);
+    if (!pool.length) return argv;
+  } else if (targets.length > 0 && targets.every((t) => /\.test\.tsx?$/.test(t))) {
+    pool = targets;
+  } else {
+    return argv;
+  }
+  const assigned = balanceTestShard(root, pool, shard.index, shard.total);
+  console.log(
+    `UI unit shard ${shard.index}/${shard.total}: ${assigned.length}/${pool.length} test files (weight-balanced)`
+  );
+  if (!assigned.length) return null;
+  return ['run', ...assigned, ...flags];
+}
+
 export function runSelection(root, args, env = process.env) {
   const mode = args.shift();
   const proof = selectionInputs(root, env.CI_BASE_SHA, env.CI_HEAD_SHA);
@@ -643,7 +772,9 @@ export function runSelection(root, args, env = process.env) {
   if (env.GITHUB_STEP_SUMMARY)
     appendFileSync(env.GITHUB_STEP_SUMMARY, `\nUI selection: ${JSON.stringify(proof)}\n`);
   const invoke = (bin, argv) => {
-    const result = spawnSync(resolve(root, 'node_modules/.bin', bin), argv, {
+    const finalArgv = bin === 'vitest' ? expandBalancedUnitShard(root, argv) : argv;
+    if (finalArgv === null) return;
+    const result = spawnSync(resolve(root, 'node_modules/.bin', bin), finalArgv, {
       cwd: root,
       env,
       stdio: 'inherit',

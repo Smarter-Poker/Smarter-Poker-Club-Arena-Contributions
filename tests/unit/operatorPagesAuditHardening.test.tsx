@@ -376,11 +376,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const LOADED_RUNNER_WAIT = { timeout: 5_000 } as const;
+
 describe('AgentDashboardPage mount & error hardening', () => {
   it('runs a single initial dashboard load wave on mount instead of double-loading when clubId settles', async () => {
     at(`/agent-dashboard?club=${ids.clubUuid}`, '/agent-dashboard', <AgentDashboardPage />);
-    await waitFor(() =>
-      expect(svc.reads.filter((r) => r.table === 'v_agent_commissions')).toHaveLength(1)
+    await waitFor(
+      () => expect(svc.reads.filter((r) => r.table === 'v_agent_commissions')).toHaveLength(1),
+      LOADED_RUNNER_WAIT
     );
     // Wait a tick to ensure no second mount wave fires after setClubId
     await act(async () => {
@@ -392,11 +395,15 @@ describe('AgentDashboardPage mount & error hardening', () => {
 
   it('throws on downline query error instead of wiping verified players and overwriting SWR cache', async () => {
     at(`/agent-dashboard?club=${ids.clubUuid}`, '/agent-dashboard', <AgentDashboardPage />);
-    await waitFor(() =>
+    await waitFor(() => {
       expect(sessionStorage.getItem(`agent_dashboard_swr_${ids.user}_${ids.clubUuid}`)).toContain(
         'Downline One'
-      )
-    );
+      );
+      // Ensure React has committed clubId and attached the AGENT_UPDATED bus
+      // listener before triggering a reload; on loaded CI runners loadDashboard
+      // can settle its SWR write before the clubId effect subscribes.
+      expect(harness.bus.get('AGENT_UPDATED')?.size ?? 0).toBeGreaterThan(0);
+    }, LOADED_RUNNER_WAIT);
 
     // Next read fails on club_members downline query
     svc.answer.mockImplementation((table: string, query: { single: boolean }) => {
@@ -407,7 +414,10 @@ describe('AgentDashboardPage mount & error hardening', () => {
     });
 
     bus('AGENT_UPDATED', { clubId: ids.clubUuid });
-    await waitFor(() => expect(screen.getByText(/downline query timed out/i)).toBeInTheDocument());
+    await waitFor(
+      () => expect(screen.getByText(/downline query timed out/i)).toBeInTheDocument(),
+      LOADED_RUNNER_WAIT
+    );
     // SWR cache must still hold the last verified player instead of being overwritten with []
     expect(sessionStorage.getItem(`agent_dashboard_swr_${ids.user}_${ids.clubUuid}`)).toContain(
       'Downline One'
@@ -427,8 +437,9 @@ describe('AgentDashboardPage mount & error hardening', () => {
     });
 
     at(`/agent-dashboard?club=${ids.clubUuid}`, '/agent-dashboard', <AgentDashboardPage />);
-    await waitFor(() =>
-      expect(screen.getByText('You Do Not Have Access To This Club.')).toBeInTheDocument()
+    await waitFor(
+      () => expect(screen.getByText('You Do Not Have Access To This Club.')).toBeInTheDocument(),
+      LOADED_RUNNER_WAIT
     );
     expect(sessionStorage.getItem(`agent_dashboard_swr_${ids.user}_${ids.clubUuid}`)).toBeNull();
   });
@@ -437,7 +448,11 @@ describe('AgentDashboardPage mount & error hardening', () => {
 describe('AgentManagementPage & SuperAgentDashboard slug/UUID bus filtering', () => {
   it('AgentManagementPage ignores events for other clubs and accepts resolved UUID events on slug URLs', async () => {
     at(`/clubs/${ids.clubSlug}/agents`, '/clubs/:clubId/agents', <AgentManagementPage />);
-    await screen.findByText('Agent Alpha');
+    await screen.findByText('Agent Alpha', {}, LOADED_RUNNER_WAIT);
+    await waitFor(
+      () => expect(harness.bus.get('CHIPS_DISTRIBUTED')?.size ?? 0).toBeGreaterThan(0),
+      LOADED_RUNNER_WAIT
+    );
     const initial = svc.getAgents.mock.calls.length;
 
     // Event for another club must be ignored
@@ -450,7 +465,10 @@ describe('AgentManagementPage & SuperAgentDashboard slug/UUID bus filtering', ()
 
     // Event carrying this club's resolved UUID must trigger refresh even though route is a slug
     bus('CHIPS_DISTRIBUTED', { clubId: ids.clubUuid });
-    await waitFor(() => expect(svc.getAgents.mock.calls.length).toBe(initial + 1));
+    await waitFor(
+      () => expect(svc.getAgents.mock.calls.length).toBe(initial + 1),
+      LOADED_RUNNER_WAIT
+    );
   });
 
   it('SuperAgentDashboard matches resolved UUID bus events on slug routes and ignores other clubs', async () => {
@@ -459,7 +477,11 @@ describe('AgentManagementPage & SuperAgentDashboard slug/UUID bus filtering', ()
       '/clubs/:clubId/agent-dashboard',
       <SuperAgentDashboard />
     );
-    await screen.findByRole('button', { name: 'Request Credit' });
+    await screen.findByRole('button', { name: 'Request Credit' }, LOADED_RUNNER_WAIT);
+    await waitFor(
+      () => expect(harness.bus.get('CHIPS_DISTRIBUTED')?.size ?? 0).toBeGreaterThan(0),
+      LOADED_RUNNER_WAIT
+    );
     const initial = svc.getAgents.mock.calls.length;
 
     bus('CHIPS_DISTRIBUTED', { clubId: ids.otherClubUuid });
@@ -469,7 +491,10 @@ describe('AgentManagementPage & SuperAgentDashboard slug/UUID bus filtering', ()
     expect(svc.getAgents.mock.calls.length).toBe(initial);
 
     bus('CHIPS_DISTRIBUTED', { clubId: ids.clubUuid });
-    await waitFor(() => expect(svc.getAgents.mock.calls.length).toBe(initial + 1));
+    await waitFor(
+      () => expect(svc.getAgents.mock.calls.length).toBe(initial + 1),
+      LOADED_RUNNER_WAIT
+    );
   });
 });
 
@@ -503,7 +528,7 @@ describe('ClubDashboard error resilience', () => {
       <ClubDashboard />
     );
     expect(
-      await screen.findByText('Could Not Load Club Members', {}, { timeout: 3_000 })
+      await screen.findByText('Could Not Load Club Members', {}, LOADED_RUNNER_WAIT)
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try Again' })).toBeInTheDocument();
     expect(screen.queryByText('No Members Yet')).toBeNull();
@@ -550,16 +575,22 @@ describe('ClubDashboard error resilience', () => {
     });
 
     at(`/clubs/${ids.clubUuid}/dashboard`, '/clubs/:clubId/dashboard', <ClubDashboard />);
-    expect(await screen.findByText('Top Grinder')).toBeInTheDocument();
+    expect(await screen.findByText('Top Grinder', {}, LOADED_RUNNER_WAIT)).toBeInTheDocument();
     expect(screen.getAllByText('42').length).toBeGreaterThanOrEqual(1);
+    await waitFor(
+      () => expect(harness.bus.get('HAND_COMPLETED')?.size ?? 0).toBeGreaterThan(0),
+      LOADED_RUNNER_WAIT
+    );
 
     // Trigger a silent background refresh whose stats + top_players RPCs fail
     failStatsAndPlayers = true;
     bus('HAND_COMPLETED', { clubId: ids.clubUuid, tableId: 't-1' });
-    await waitFor(() =>
-      expect(
-        svc.rpc.mock.calls.filter(([fn]) => fn === 'ca_club_dashboard_stats').length
-      ).toBeGreaterThanOrEqual(2)
+    await waitFor(
+      () =>
+        expect(
+          svc.rpc.mock.calls.filter(([fn]) => fn === 'ca_club_dashboard_stats').length
+        ).toBeGreaterThanOrEqual(2),
+      LOADED_RUNNER_WAIT
     );
     // Verified stats and top player must stay on screen (never blanked to empty/null)
     expect(screen.getByText('Top Grinder')).toBeInTheDocument();
