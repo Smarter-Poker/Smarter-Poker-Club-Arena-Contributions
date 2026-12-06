@@ -37,7 +37,9 @@ import {
   BAD_CONCLUSIONS,
   classifyWorkflow,
   collectActiveWorkflowRuns,
+  isDraftBranchRehearsalRun,
   issueCarriesWorkflowAlarm,
+  isVerdict,
   MAIN_HEALTH_READER_LABEL,
   redWorkflows,
   verdictRuns,
@@ -264,5 +266,51 @@ describe('the detector no longer teaches the next reader that neutral is green',
     expect(src).toContain('collectActiveWorkflowRuns');
     expect(src).toContain('issueCarriesWorkflowAlarm');
     expect(src).not.toContain('hay.includes(needle)');
+  });
+});
+
+describe('draft-branch migration rehearsals dispatched via main do not pollute main health', () => {
+  const wfPath = '.github/workflows/window-migrations-install-before-merge.yml';
+
+  it('excludes workflow_dispatch Draft rehearsal runs while preserving real main verdicts on the same workflow', () => {
+    const draftFailure = {
+      ...run('failure', 1, 'Window Migrations Install Cleanly Before Merge'),
+      event: 'workflow_dispatch',
+      path: wfPath,
+      display_title: 'Draft rehearsal fix/test-bad-migration',
+    };
+    const realMainPass = {
+      ...run('success', 2, 'Window Migrations Install Cleanly Before Merge'),
+      event: 'push',
+      path: wfPath,
+      display_title: 'Window Migrations Install Cleanly Before Merge',
+    };
+    const realDispatchFail = {
+      ...run('failure', 3, 'Window Migrations Install Cleanly Before Merge'),
+      event: 'workflow_dispatch',
+      path: wfPath,
+      display_title: 'Window Migrations Install Cleanly Before Merge',
+    };
+
+    expect(isDraftBranchRehearsalRun(draftFailure)).toBe(true);
+    expect(isVerdict(draftFailure)).toBe(false);
+    expect(isDraftBranchRehearsalRun(realMainPass)).toBe(false);
+    expect(isDraftBranchRehearsalRun(realDispatchFail)).toBe(false);
+
+    expect(
+      classifyWorkflow(
+        'Window Migrations Install Cleanly Before Merge',
+        [draftFailure, realMainPass, realDispatchFail],
+        NOW
+      )
+    ).toBeNull();
+
+    const realRed = classifyWorkflow(
+      'Window Migrations Install Cleanly Before Merge',
+      [draftFailure, realDispatchFail, realMainPass],
+      NOW
+    );
+    expect(realRed).not.toBeNull();
+    expect(realRed!.consecutive).toBe(1);
   });
 });

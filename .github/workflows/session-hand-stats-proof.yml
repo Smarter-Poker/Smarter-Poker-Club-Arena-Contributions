@@ -47,7 +47,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: node scripts/ci/await-certification-cleanup-safety.mjs
       - name: Install Chromium only
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           bash scripts/ci/ubuntu-apt.sh run npx playwright install --with-deps chromium
       - name: Create the owned isolated account

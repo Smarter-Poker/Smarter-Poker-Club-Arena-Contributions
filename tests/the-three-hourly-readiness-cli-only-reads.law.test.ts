@@ -75,7 +75,7 @@ describe('the three-hourly readiness CLI only reads', () => {
     });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(result.stderr).toMatch(/Ran 55 tests/);
+    expect(result.stderr).toMatch(/Ran 60 tests/);
     expect(result.stderr).not.toMatch(/skipped=/);
   }, 95_000);
 

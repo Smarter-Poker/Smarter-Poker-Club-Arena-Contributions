@@ -285,8 +285,24 @@ export function classifyRedState(
   };
 }
 
+/**
+ * Unmerged draft-branch rehearsals in `window-migrations-install-before-merge.yml`
+ * (`scripts/dev/rehearse-migration.sh`) dispatch `--ref main` solely to reach the
+ * `ci-main` environment while testing an unmerged branch in `inputs.ref` (run-name
+ * `Draft rehearsal <ref>`, including intentional negative failure proofs). They
+ * never audit `main` itself and must not be counted as `main` verdicts.
+ */
+export function isDraftBranchRehearsalRun(run) {
+  return (
+    run?.event === 'workflow_dispatch' &&
+    String(run?.path || '') === '.github/workflows/window-migrations-install-before-merge.yml' &&
+    String(run?.display_title || '').startsWith('Draft rehearsal ')
+  );
+}
+
 /** Did this run actually decide anything? */
 export function isVerdict(run) {
+  if (isDraftBranchRehearsalRun(run)) return false;
   return VERDICT_CONCLUSIONS.has(run?.conclusion);
 }
 
@@ -412,9 +428,11 @@ export async function collectActiveWorkflowRuns(api, repository, branch) {
       if (!Array.isArray(payload?.workflow_runs)) {
         throw new Error(`completed runs for active workflow "${workflow.name}" were unreadable`);
       }
-      const batch = payload.workflow_runs.map((run) => ({ ...run, name: workflow.name }));
+      const batch = payload.workflow_runs
+        .filter((run) => !isDraftBranchRehearsalRun(run))
+        .map((run) => ({ ...run, name: workflow.name }));
       workflowRuns.push(...batch);
-      if (batch.length < perPage) break;
+      if (payload.workflow_runs.length < perPage) break;
     }
 
     if (workflowRuns.length === 0) {

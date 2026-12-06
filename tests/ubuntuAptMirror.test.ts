@@ -226,6 +226,31 @@ describe('Ubuntu package installs go through one entry point and one mirror list
     }
   });
 
+  it('never sets a workflow step timeout-minutes tighter than ubuntu-apt.sh default 9-minute retry budget', () => {
+    const tooTight: string[] = [];
+    for (const file of readdirSync('.github/workflows').filter((name) => /\.ya?ml$/.test(name))) {
+      const workflow = parse(readFileSync(join('.github/workflows', file), 'utf8'));
+      for (const [jobId, job] of Object.entries(
+        (workflow?.jobs ?? {}) as Record<
+          string,
+          { steps?: { name?: string; run?: string; 'timeout-minutes'?: number }[] }
+        >
+      )) {
+        for (const step of job.steps ?? []) {
+          const run = typeof step.run === 'string' ? step.run : '';
+          if (!run.includes('ubuntu-apt.sh')) continue;
+          const timeoutMin = step['timeout-minutes'];
+          if (typeof timeoutMin === 'number' && timeoutMin < 10) {
+            tooTight.push(
+              `${file} :: ${jobId} :: ${step.name ?? 'unnamed'} (${timeoutMin}m < 10m)`
+            );
+          }
+        }
+      }
+    }
+    expect(tooTight).toEqual([]);
+  });
+
   it('changes only active Azure Ubuntu URIs, preserves trust and is idempotent', () => {
     const root = mkdtempSync(join(tmpdir(), 'ca-apt-mirror-'));
     try {

@@ -51,6 +51,65 @@ export function sanitizedGhEnv(baseEnv = process.env) {
   return { env, shadowedEnvTokenCleared: shadowed };
 }
 
+/**
+ * Split `curl -D -` output (which may include HTTP/1.1 100 Continue or 302
+ * redirect header blocks when `-L` is set) into the final HTTP response's
+ * Link header and body.
+ */
+export function splitCurlHeaderAndBody(raw) {
+  let rest = String(raw ?? '');
+  let lastHeaders = '';
+  while (/^HTTP\/\d(?:\.\d)?\s+\d{3}\b/i.test(rest)) {
+    const crlf = rest.indexOf('\r\n\r\n');
+    const lf = rest.indexOf('\n\n');
+    let sep = -1;
+    let step = 0;
+    if (crlf !== -1 && (lf === -1 || crlf < lf)) {
+      sep = crlf;
+      step = 4;
+    } else if (lf !== -1) {
+      sep = lf;
+      step = 2;
+    }
+    if (sep === -1) break;
+    lastHeaders = rest.slice(0, sep);
+    rest = rest.slice(sep + step);
+  }
+  const linkLines = [];
+  for (const line of lastHeaders.split(/\r?\n/)) {
+    const m = line.match(/^link:\s*(.+)$/i);
+    if (m) linkLines.push(m[1].trim());
+  }
+  return { linkHeader: linkLines.join(', '), body: rest };
+}
+
+/**
+ * Paginate GitHub REST GET responses over `Link: <url>; rel="next"` up to a
+ * bounded page limit so `--paginate --slurp` on macOS proxy fallback never
+ * truncates commits with more than 100 check runs.
+ */
+export function paginateCurlApi(
+  fetchWithHeaders,
+  { url, accept = 'application/vnd.github+json', paginate = false, slurp = false, maxPages = 25 }
+) {
+  if (!paginate) {
+    const { body } = fetchWithHeaders('GET', url, null, accept);
+    return slurp ? `[${body}]` : body;
+  }
+  const pages = [];
+  let nextUrl = url;
+  for (let page = 0; nextUrl && page < maxPages; page += 1) {
+    const { body, linkHeader } = fetchWithHeaders('GET', nextUrl, null, accept);
+    pages.push(body);
+    const nextMatch = String(linkHeader ?? '').match(/<([^>]+)>;\s*rel="next"/i);
+    nextUrl = nextMatch ? nextMatch[1] : null;
+  }
+  if (nextUrl) {
+    throw new Error(`GitHub API pagination exceeded ${maxPages} pages starting from ${url}`);
+  }
+  return slurp ? `[${pages.join(',')}]` : pages.join('\n');
+}
+
 /** Default runner calling `gh` with stripped shell tokens and proxy-CA curl fallback; never prints secret values. */
 export function createDefaultRunner(baseEnv = process.env) {
   const { env, shadowedEnvTokenCleared } = sanitizedGhEnv(baseEnv);
@@ -66,10 +125,12 @@ export function createDefaultRunner(baseEnv = process.env) {
     }
     return cachedToken;
   };
-  const curlJson = (method, url, bodyObj = null, accept = 'application/vnd.github+json') => {
+  const curlWithHeaders = (method, url, bodyObj = null, accept = 'application/vnd.github+json') => {
     const token = getToken();
     const curlArgs = [
-      '-fsS',
+      '-fsSL',
+      '-D',
+      '-',
       '-X',
       method,
       '--config',
@@ -81,25 +142,34 @@ export function createDefaultRunner(baseEnv = process.env) {
       '-H',
       'X-GitHub-Api-Version: 2022-11-28',
     ];
+    let configStdin = `header = "Authorization: Bearer ${token}"\n`;
     let bodyTmp = null;
     if (bodyObj !== null) {
-      bodyTmp = resolve(
-        baseEnv.TMPDIR || '/tmp',
-        `arm-win-req-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
-      );
-      writeFileSync(bodyTmp, JSON.stringify(bodyObj), { encoding: 'utf8', mode: 0o600 });
-      curlArgs.push('-H', 'Content-Type: application/json', '--data-binary', `@${bodyTmp}`);
+      const externalTmp = baseEnv.TMPDIR && String(baseEnv.TMPDIR).startsWith('/Volumes/') ? baseEnv.TMPDIR : null;
+      if (externalTmp) {
+        bodyTmp = resolve(
+          externalTmp,
+          `arm-win-req-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
+        );
+        writeFileSync(bodyTmp, JSON.stringify(bodyObj), { encoding: 'utf8', mode: 0o600 });
+        curlArgs.push('-H', 'Content-Type: application/json', '--data-binary', `@${bodyTmp}`);
+      } else {
+        const escaped = JSON.stringify(bodyObj).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        configStdin += `data-binary = "${escaped}"\n`;
+        curlArgs.push('-H', 'Content-Type: application/json');
+      }
     }
     curlArgs.push(url);
     try {
-      return execFileSync('curl', curlArgs, {
+      const raw = execFileSync('curl', curlArgs, {
         env,
-        input: `header = "Authorization: Bearer ${token}"\n`,
+        input: configStdin,
         encoding: 'utf8',
         maxBuffer: 32 * 1024 * 1024,
         stdio: ['pipe', 'pipe', 'pipe'],
         timeout: 60_000,
       });
+      return splitCurlHeaderAndBody(raw);
     } finally {
       if (bodyTmp) {
         try {
@@ -110,6 +180,8 @@ export function createDefaultRunner(baseEnv = process.env) {
       }
     }
   };
+  const curlJson = (method, url, bodyObj = null, accept = 'application/vnd.github+json') =>
+    curlWithHeaders(method, url, bodyObj, accept).body;
 
   return {
     shadowedEnvTokenCleared,
@@ -154,9 +226,15 @@ export function createDefaultRunner(baseEnv = process.env) {
             ? 'application/vnd.github.raw'
             : 'application/vnd.github+json';
           const pathArg = args[args.length - 1];
-          const url = pathArg.startsWith('http') ? pathArg : `https://api.github.com/${pathArg.replace(/^\//, '')}`;
-          const out = curlJson('GET', url, null, rawAccept);
-          return args.includes('--slurp') ? `[${out}]` : out;
+          const startUrl = pathArg.startsWith('http')
+            ? pathArg
+            : `https://api.github.com/${pathArg.replace(/^\//, '')}`;
+          return paginateCurlApi(curlWithHeaders, {
+            url: startUrl,
+            accept: rawAccept,
+            paginate: args.includes('--paginate'),
+            slurp: args.includes('--slurp'),
+          });
         }
         if (args[0] === 'pr' && args[1] === 'merge') {
           const prNum = Number(args[2]);

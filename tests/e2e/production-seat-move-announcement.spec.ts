@@ -101,6 +101,7 @@ test('the published table explains controlled seat moves without moving a player
   let tableClient: WebSocketRoute | null = null;
   let latestSequence = 0;
   let syntheticPhase = false;
+  let syntheticHeroSeat = 0;
   let destinationId: string | null = null;
   let destinationSocket: WebSocketRoute | null = null;
   const refusedSynthetic = { http: 0, websocket: 0 };
@@ -150,6 +151,26 @@ test('the published table explains controlled seat moves without moving a player
       (url.searchParams.get('user_id') || '').startsWith('eq.')
     )
       observedViewerId = url.searchParams.get('user_id')!.slice(3);
+    if (syntheticPhase && route.request().method() === 'GET' && syntheticHeroSeat > 0) {
+      const tableParam = url.searchParams.get('table_id') || '';
+      const activeTableId = destinationId ?? subjectTableId;
+      if (activeTableId && tableParam === `eq.${activeTableId}`) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              table_id: activeTableId,
+              seat_number: syntheticHeroSeat,
+              user_id: fixtureUserId,
+              status: 'active',
+              leave_pending: false,
+            },
+          ]),
+        });
+        return;
+      }
+    }
     await route.fallback();
   });
   await context.routeWebSocket(
@@ -570,6 +591,7 @@ test('the published table explains controlled seat moves without moving a player
     input.state.players[index].user_id = fixtureUserId;
     input.seq = latestSequence + 1;
     // The guard is armed before any synthetic bytes reach the real parser.
+    syntheticHeroSeat = seat;
     syntheticPhase = true;
     tableClient!.send(JSON.stringify(input));
     await expect(page.locator(`.seat--hero[data-player-id="${fixtureUserId}"]`)).toHaveCount(1);

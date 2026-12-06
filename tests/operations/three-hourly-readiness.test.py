@@ -1694,7 +1694,10 @@ class CopyFreshnessTests(unittest.TestCase):
 
         return types.SimpleNamespace(inert_versions=inert_versions, bounded_inert=real.bounded_inert)
 
-    def _judge(self, gh_get, gh_text, helper=None, cert=None, archives=None, run_id=700, cache=None, attempts=None):
+    def _judge(
+        self, gh_get, gh_text, helper=None, cert=None, archives=None, run_id=700, cache=None, attempts=None,
+        serving_sha=None, git_fn=None, control_sha="c" * 40,
+    ):
         cert = cert if cert is not None else {"database": {"restoredAt": self.COPY_AT}}
         archives = archives if archives is not None else {5: self._zip(cert)}
 
@@ -1706,7 +1709,8 @@ class CopyFreshnessTests(unittest.TestCase):
 
         cand = {"sha": self.SHA, "backup": {"runId": run_id}}
         return mod.judge_copy_freshness(
-            cand, self.REPO, "/repo", "c" * 40, gh_get, gh_text, helper, gh_bytes, cache, attempts
+            cand, self.REPO, "/repo", control_sha, gh_get, gh_text, helper, gh_bytes, cache, attempts,
+            serving_sha=serving_sha, git_fn=git_fn,
         )
 
     def _apply(self, run_id, job_id, done, **run):
@@ -2264,6 +2268,157 @@ class CopyFreshnessTests(unittest.TestCase):
         after = backup.index('schema-evidence.py capture --dump "$RUNNER_TEMP/out/schema.dump" --output "$RUNNER_TEMP/out/schema-evidence.json"')
         self.assertLess(before, after)
         self.assertIn('schema-evidence.py compare "$RUNNER_TEMP/out/schema-before.json" "$RUNNER_TEMP/out/schema-evidence.json"', backup)
+
+    # --- 2026-12-05: selector certificate gates mirrored in readiness ---
+
+    def _full_cert(self, serving, **overrides):
+        base = {
+            "sha": self.SHA,
+            "verdict": "pass",
+            "rehearsedServingSha": serving,
+            "playerReconnectedBothDirections": True,
+            "rollbackAdoptionSeconds": 12,
+            "forwardAdoptionSeconds": 8,
+            "soakSeconds": 900,
+            "memoryGrowthCheck": {"status": "pass"},
+            "database": {"restoredAt": self.COPY_AT},
+        }
+        base.update(overrides)
+        return base
+
+    def test_stale_rehearsed_serving_sha_after_cutover_disqualifies_candidate(self):
+        old_serving = _sha("1")
+        new_serving = _sha("2")
+        gh_get, gh_text = self._gh([], [], {})
+        verdict, detail = self._judge(
+            gh_get, gh_text, cert=self._full_cert(old_serving), serving_sha=new_serving
+        )
+        self.assertEqual(verdict, "stale", detail)
+        self.assertIn(old_serving[:12], detail)
+        self.assertIn(new_serving[:12], detail)
+        self.assertIn("post-cutover Backup run", detail)
+        # Matching rehearsedServingSha passes:
+        ok_verdict, _ = self._judge(
+            gh_get, gh_text, cert=self._full_cert(new_serving), serving_sha=new_serving
+        )
+        self.assertEqual(ok_verdict, "fresh")
+
+    def test_missing_player_reconnected_or_rollback_adoption_out_of_bounds_disqualifies(self):
+        serving = _sha("2")
+        gh_get, gh_text = self._gh([], [], {})
+        for bad_kwargs in (
+            {"playerReconnectedBothDirections": False},
+            {"playerReconnectedBothDirections": None},
+            {"rollbackAdoptionSeconds": 136},
+            {"rollbackAdoptionSeconds": -1},
+            {"rollbackAdoptionSeconds": True},
+            {"forwardAdoptionSeconds": -1},
+            {"forwardAdoptionSeconds": False},
+        ):
+            verdict, detail = self._judge(
+                gh_get, gh_text, cert=self._full_cert(serving, **bad_kwargs), serving_sha=serving
+            )
+            self.assertEqual(verdict, "stale", f"{bad_kwargs} -> {detail}")
+            self.assertIn("serving rollback rehearsal unavailable", detail)
+
+    def test_short_300s_soak_disqualified_when_serving_drifted_or_server_runtime_changed(self):
+        serving = _sha("2")
+        gh_get, gh_text = self._gh([], [], {})
+
+        def zero_runtime_git(_root, *args):
+            if args[:2] == ("merge-base", serving):
+                return serving
+            if args[:3] == ("diff", "--no-renames", "--name-only"):
+                return "scripts/release/three-hourly-readiness.py"
+            raise AssertionError(args)
+
+        def server_runtime_git(_root, *args):
+            if args[:2] == ("merge-base", serving):
+                return serving
+            if args[:3] == ("diff", "--no-renames", "--name-only"):
+                return "server/src/engine/PokerEngine.ts"
+            raise AssertionError(args)
+
+        cert_300 = self._full_cert(serving, soakSeconds=300)
+        self.assertEqual(
+            self._judge(gh_get, gh_text, cert=cert_300, serving_sha=serving, git_fn=zero_runtime_git)[0],
+            "fresh",
+        )
+        verdict, detail = self._judge(
+            gh_get, gh_text, cert=cert_300, serving_sha=serving, git_fn=server_runtime_git
+        )
+        self.assertEqual(verdict, "stale", detail)
+        self.assertIn("control-only 300s soak not reusable", detail)
+
+    def test_standby_owners_sha_mismatch_disqualifies_certificate(self):
+        serving = _sha("2")
+        control = _sha("c")
+        owners_sql = "-- standby owners v2\n"
+        expected_hash = mod.hashlib.sha256(owners_sql.encode("utf-8")).hexdigest()
+        gh_get, gh_text = self._gh([], [], {})
+
+        def owners_git(_root, *args):
+            if args == ("show", f"{control}:server/standby/standby-owners.sql"):
+                return owners_sql
+            raise AssertionError(args)
+
+        bad_cert = self._full_cert(
+            serving, database={"restoredAt": self.COPY_AT, "ownersSha256": "0" * 64}
+        )
+        verdict, detail = self._judge(
+            gh_get, gh_text, cert=bad_cert, serving_sha=serving, control_sha=control, git_fn=owners_git
+        )
+        self.assertEqual(verdict, "stale", detail)
+        self.assertIn("different standby owners", detail)
+
+        good_cert = self._full_cert(
+            serving, database={"restoredAt": self.COPY_AT, "ownersSha256": expected_hash}
+        )
+        self.assertEqual(
+            self._judge(
+                gh_get, gh_text, cert=good_cert, serving_sha=serving, control_sha=control, git_fn=owners_git
+            )[0],
+            "fresh",
+        )
+
+    def test_candidate_added_ordinary_migration_missing_from_copy_disqualifies(self):
+        serving = _sha("2")
+        gh_get, gh_text = self._gh([], [], {})
+        helper = self._helper()
+        helper.window_versions = lambda _repo, _target: set()
+        helper.required_by = lambda _repo, _serving, _target, _skip: {
+            "20261205190000": "new_candidate_migration"
+        }
+        evidence = {
+            "capturedAt": "2026-11-27T10:04:00Z",
+            "dumpSha256": "d" * 64,
+            "migrations": [["20261127000001", "older_migration"]],
+        }
+        raw_ev = json.dumps(evidence).encode("utf-8")
+        ev_sha = mod.hashlib.sha256(raw_ev).hexdigest()
+        cert = self._full_cert(
+            serving,
+            database={
+                "restoredAt": self.COPY_AT,
+                "dumpSha256": "d" * 64,
+                "schemaEvidenceSha256": ev_sha,
+            },
+        )
+        archives = {5: self._zip(cert, raw_ev)}
+        verdict, detail = self._judge(
+            gh_get, gh_text, helper=helper, archives=archives, serving_sha=serving
+        )
+        self.assertEqual(verdict, "stale", detail)
+        self.assertIn("20261205190000", detail)
+
+        evidence["migrations"].append(["20261205190000", "new_candidate_migration"])
+        raw_ev_ok = json.dumps(evidence).encode("utf-8")
+        cert["database"]["schemaEvidenceSha256"] = mod.hashlib.sha256(raw_ev_ok).hexdigest()
+        archives_ok = {5: self._zip(cert, raw_ev_ok)}
+        self.assertEqual(
+            self._judge(gh_get, gh_text, helper=helper, archives=archives_ok, serving_sha=serving)[0],
+            "fresh",
+        )
 
 
 if __name__ == "__main__":

@@ -29,7 +29,9 @@ import {
   computeWindowStatus,
   evaluateGateVerdict,
   executeWindowRelease,
+  paginateCurlApi,
   sanitizedGhEnv,
+  splitCurlHeaderAndBody,
   summarizeInstallerRuns,
 } from '../scripts/ci/arm-migration-merge-window.mjs';
 import { MERGE_WINDOW_CONTEXT } from '../scripts/ci/migration-merge-window.mjs';
@@ -405,5 +407,51 @@ describe('LAW: a migration-window release verifies access before the window open
     const src = readFileSync(SCRIPT_PATH, 'utf8');
     expect(src).not.toMatch(/\b(setInterval|setTimeout)\b/);
     expect(src).not.toMatch(/cron\.(schedule|add)/);
+  });
+
+  it('paginates across Link rel=next pages on macOS curl fallback so check runs #101+ are never truncated', () => {
+    const rawWithRedirect =
+      'HTTP/1.1 302 Found\r\nLocation: https://api.github.com/page1\r\n\r\n' +
+      'HTTP/2 200\r\nLink: <https://api.github.com/commits/abc/check-runs?per_page=100&page=2>; rel="next"\r\nContent-Type: application/json\r\n\r\n' +
+      JSON.stringify({ check_runs: makeCheckRuns(100, 0) });
+    const first = splitCurlHeaderAndBody(rawWithRedirect);
+    expect(first.linkHeader).toContain('page=2');
+
+    const secondBody = JSON.stringify({
+      check_runs: [
+        {
+          id: 101,
+          name: 'Client Unit Tests (shard 4/4)',
+          status: 'completed',
+          conclusion: 'failure',
+        },
+      ],
+    });
+    const seenUrls: string[] = [];
+    const slurped = paginateCurlApi(
+      (_method: string, url: string) => {
+        seenUrls.push(url);
+        if (url.includes('page=2')) return { linkHeader: '', body: secondBody };
+        return first;
+      },
+      {
+        url: 'https://api.github.com/commits/abc/check-runs?per_page=100',
+        paginate: true,
+        slurp: true,
+      }
+    );
+    expect(seenUrls).toHaveLength(2);
+    const pages = JSON.parse(slurped);
+    const allRuns = pages.flatMap(
+      (p: { check_runs: Array<Record<string, unknown>> }) => p.check_runs
+    );
+    expect(allRuns).toHaveLength(101);
+
+    const verdict = evaluateGateVerdict({
+      checkRuns: allRuns,
+      statusContexts: [{ context: MERGE_WINDOW_CONTEXT, state: 'SUCCESS', description: 'open' }],
+    });
+    expect(verdict.state).toBe('failed_checks');
+    expect(verdict.failingChecks).toEqual(['Client Unit Tests (shard 4/4) (failure)']);
   });
 });

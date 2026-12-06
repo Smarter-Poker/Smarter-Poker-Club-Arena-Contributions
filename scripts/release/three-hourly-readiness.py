@@ -22,10 +22,12 @@ import io
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import types
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -312,7 +314,7 @@ def fetch_health(url=DEFAULT_HEALTH_URL, timeout=15):
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context_from_env()) as resp:
             status = getattr(resp, "status", 200)
             if status != 200:
                 raise ReadError(f"/health returned HTTP {status}")
@@ -731,6 +733,89 @@ def compute_cycle_schedule(now_utc, frequency, start_hours=None):
     }
 
 
+class _CrossHostAuthStripRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Strip Authorization header when following a cross-host redirect (e.g. Actions blob storage)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        orig_host = urllib.parse.urlsplit(req.full_url).hostname
+        new_host = urllib.parse.urlsplit(newurl).hostname
+        if orig_host != new_host:
+            for key in list(redirected.headers.keys()):
+                if key.lower() == "authorization":
+                    del redirected.headers[key]
+            for key in list(redirected.unredirected_hdrs.keys()):
+                if key.lower() == "authorization":
+                    del redirected.unredirected_hdrs[key]
+        return redirected
+
+
+def _ssl_context_from_env():
+    cafile = os.environ.get("SSL_CERT_FILE") or os.environ.get("NODE_EXTRA_CA_CERTS")
+    ctx = ssl.create_default_context()
+    if cafile and os.path.isfile(cafile):
+        ctx.load_verify_locations(cafile=cafile)
+    return ctx
+
+
+def _is_macos_gh_x509_error(stderr_text):
+    text = stderr_text or ""
+    return "x509:" in text and "certificate is not trusted" in text
+
+
+def _read_gh_token_for_tls_fallback(timeout=10):
+    for key in ("GH_TOKEN", "GITHUB_TOKEN"):
+        val = (os.environ.get(key) or "").strip()
+        if val:
+            return val
+    try:
+        proc = subprocess.run(
+            ["gh", "auth", "token"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return None
+    if proc.returncode != 0:
+        return None
+    token = (proc.stdout or "").strip()
+    return token or None
+
+
+def _github_https_get_bytes(path, timeout=30):
+    """Read-only HTTPS GET fallback used only when Go's crypto/x509 on Darwin rejects proxy CA."""
+    token = _read_gh_token_for_tls_fallback()
+    if not token:
+        return None
+    clean_path = path.lstrip("/")
+    url = f"https://api.github.com/{clean_path}"
+    req = urllib.request.Request(
+        url,
+        method="GET",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "smarter-poker-three-hourly-readiness/1",
+        },
+    )
+    opener = urllib.request.build_opener(
+        _CrossHostAuthStripRedirectHandler(),
+        urllib.request.HTTPSHandler(context=_ssl_context_from_env()),
+    )
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", 200)
+            if status != 200:
+                raise ReadError(f"GitHub GET {path} returned HTTP {status}")
+            return resp.read()
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ReadError(f"GitHub GET {path} failed: {exc}") from exc
+
+
 def gh_api_get(path, timeout=30):
     """Execute a strictly read-only GitHub REST API GET via `gh api --method GET`."""
     try:
@@ -743,14 +828,24 @@ def gh_api_get(path, timeout=30):
     except (subprocess.SubprocessError, OSError) as exc:
         raise ReadError(f"gh api GET {path} failed: {exc}") from exc
 
+    raw_text = proc.stdout
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-        msg = detail[-1] if detail else f"exit code {proc.returncode}"
-        raise ReadError(f"gh api GET {path} failed: {msg}")
+        if _is_macos_gh_x509_error(proc.stderr):
+            fallback = _github_https_get_bytes(path, timeout=timeout)
+            if fallback is not None:
+                raw_text = fallback.decode("utf-8")
+            else:
+                detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+                msg = detail[-1] if detail else f"exit code {proc.returncode}"
+                raise ReadError(f"gh api GET {path} failed: {msg}")
+        else:
+            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            msg = detail[-1] if detail else f"exit code {proc.returncode}"
+            raise ReadError(f"gh api GET {path} failed: {msg}")
 
     try:
-        return json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
+        return json.loads(raw_text)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ReadError(f"gh api GET {path} returned invalid JSON: {exc}") from exc
 
 
@@ -784,6 +879,10 @@ def gh_api_get_text(path, timeout=60, run=subprocess.run):
     except (subprocess.SubprocessError, OSError) as exc:
         raise ReadError(f"gh api GET {path} failed: {exc}") from exc
     if proc.returncode != 0:
+        if run is subprocess.run and _is_macos_gh_x509_error(proc.stderr):
+            fallback = _github_https_get_bytes(path, timeout=timeout)
+            if fallback is not None:
+                return fallback.decode("utf-8", "replace")
         detail = (proc.stderr or proc.stdout or "").strip().splitlines()
         msg = detail[-1] if detail else f"exit code {proc.returncode}"
         raise ReadError(f"gh api GET {path} failed: {msg}")
@@ -1445,7 +1544,12 @@ def gh_api_get_bytes(path, timeout=60):
     except (subprocess.SubprocessError, OSError) as exc:
         raise ReadError(f"gh api GET {path} failed: {exc}") from exc
     if proc.returncode != 0:
-        detail = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        err_text = (proc.stderr or b"").decode("utf-8", "replace")
+        if _is_macos_gh_x509_error(err_text):
+            fallback = _github_https_get_bytes(path, timeout=timeout)
+            if fallback is not None:
+                return fallback
+        detail = err_text.strip().splitlines()
         raise ReadError(f"gh api GET {path} failed: {detail[-1] if detail else proc.returncode}")
     return proc.stdout
 
@@ -1503,18 +1607,34 @@ def certificate_copy(repo, sha, backup_info, gh_get, gh_bytes, run_attempts=None
         restored = parse_iso_utc(database["restoredAt"])
     except (zipfile.BadZipFile, KeyError, TypeError, ValueError) as exc:
         raise ReadError(f"certificate of run {run_id} names no copy restore time: {exc}") from exc
-    copy = {"at": restored, "restoredAt": restored, "exportedAt": None, "versions": None}
+    copy = {
+        "at": restored,
+        "restoredAt": restored,
+        "exportedAt": None,
+        "versions": None,
+        "migrationNames": None,
+        "cert": cert,
+        "database": database,
+    }
     if raw_evidence is None:
         return copy
     try:
         evidence = _bound_schema_evidence(raw_evidence, database)
         exported = parse_iso_utc(evidence["capturedAt"])
         versions = frozenset(str(row[0]) for row in evidence["migrations"])
+        migration_names = {
+            str(row[0]): str(row[1]) for row in evidence["migrations"] if len(row) >= 2
+        }
     except ReadError as exc:
         raise ReadError(f"certificate of run {run_id}: {exc}") from exc
     except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise ReadError(f"certificate of run {run_id} carries unreadable schema evidence: {exc}") from exc
-    copy.update(at=min(restored, exported), exportedAt=exported, versions=versions)
+    copy.update(
+        at=min(restored, exported),
+        exportedAt=exported,
+        versions=versions,
+        migrationNames=migration_names,
+    )
     return copy
 
 
@@ -1553,9 +1673,194 @@ def inert_carve_out(helper, repo_root, control_sha, target_sha):
         return frozenset()
 
 
+SELECTOR_SOAK_SECONDS = 900
+SELECTOR_CONTROL_ONLY_SOAK_SECONDS = 300
+SELECTOR_UNJUDGED_SOAK_SECONDS = 1800
+SELECTOR_MAX_ROLLBACK_ADOPTION_SECONDS = 135
+
+
+def _is_runtime_build_or_migration_path(path):
+    """Fail-closed matcher aligned with scripts/ci/select-daily-engine.py."""
+    while path.startswith("./"):
+        path = path[2:]
+    return (
+        path.startswith("server/src/")
+        or path.startswith("server/native/")
+        or path.startswith("server/release-evidence/")
+        or path.startswith("server/scripts/native/")
+        or path.startswith("server/scripts/legacy-")
+        or path == "server/scripts/build-public-hist215-native.mjs"
+        or path in (
+            "server/Dockerfile",
+            "server/.dockerignore",
+            "server/package.json",
+            "server/package-lock.json",
+        )
+        or path.startswith("server/tsconfig")
+        or path.startswith("supabase/migrations/")
+    )
+
+
+def _zero_server_runtime_diff(repo_root, base, head, git_reader=None):
+    """True only when base..head is readable and touches zero runtime/build/migration paths."""
+    if not (
+        isinstance(base, str)
+        and isinstance(head, str)
+        and SHA_RE.fullmatch(base)
+        and SHA_RE.fullmatch(head)
+    ):
+        return False
+    reader = git_reader or git_read
+    try:
+        if reader(repo_root, "merge-base", base, head) != base:
+            return False
+        diff_text = reader(repo_root, "diff", "--no-renames", "--name-only", f"{base}..{head}")
+    except (ReadError, subprocess.SubprocessError, OSError, ValueError):
+        return False
+    changed = [line for line in (diff_text or "").splitlines() if line]
+    return not any(_is_runtime_build_or_migration_path(p) for p in changed)
+
+
+def _read_control_owners_sha256(repo_root, control_sha, git_reader=None):
+    """Return sha256 hex digest of control_sha:server/standby/standby-owners.sql."""
+    spec_ref = f"{control_sha}:server/standby/standby-owners.sql"
+    if git_reader is not None and git_reader is not git_read:
+        raw = git_reader(repo_root, "show", spec_ref)
+        data = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
+        return hashlib.sha256(data).hexdigest()
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_root), "--no-replace-objects", "show", spec_ref],
+            capture_output=True,
+            timeout=30,
+        )
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise ReadError(f"git show {spec_ref} failed: {exc}") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        raise ReadError(f"git show {spec_ref} failed: {detail[-1] if detail else proc.returncode}")
+    return hashlib.sha256(proc.stdout).hexdigest()
+
+
+def judge_certificate_selectability(
+    copy, candidate_sha, serving_sha, control_sha, repo_root, git_reader=None, inert_helper=None
+):
+    """Mirror scripts/ci/select-daily-engine.py certificate gates so readiness never reports READY
+    for a certificate the selector will defer after a cutover or control/migration change.
+
+    Returns (None, None) when all present selector gates pass, ("stale", reason) when the selector
+    would defer the certificate, or ("unread", reason) when a required git read fails."""
+    cert = copy.get("cert") if isinstance(copy, dict) else None
+    if not isinstance(cert, dict):
+        return (None, None)
+    database = copy.get("database") if isinstance(copy.get("database"), dict) else {}
+
+    rehearsal_fields = (
+        "rehearsedServingSha",
+        "playerReconnectedBothDirections",
+        "rollbackAdoptionSeconds",
+        "forwardAdoptionSeconds",
+        "verdict",
+        "sha",
+    )
+    if serving_sha is not None and any(k in cert for k in rehearsal_fields):
+        rehearsed = cert.get("rehearsedServingSha")
+        if rehearsed != serving_sha:
+            rehearsed_label = rehearsed[:12] if isinstance(rehearsed, str) and rehearsed else "absent"
+            return (
+                "stale",
+                f"certificate rehearsed rollback against {rehearsed_label}, not current serving "
+                f"{serving_sha[:12]}; needs a post-cutover Backup run",
+            )
+        if cert.get("playerReconnectedBothDirections") is not True:
+            return (
+                "stale",
+                "serving rollback rehearsal unavailable (playerReconnectedBothDirections is not true)",
+            )
+        rollback = cert.get("rollbackAdoptionSeconds")
+        if type(rollback) is not int or not (0 <= rollback <= SELECTOR_MAX_ROLLBACK_ADOPTION_SECONDS):
+            return (
+                "stale",
+                f"serving rollback rehearsal unavailable (rollbackAdoptionSeconds={rollback!r} outside 0..135s)",
+            )
+        forward = cert.get("forwardAdoptionSeconds")
+        if type(forward) is not int or forward < 0:
+            return (
+                "stale",
+                f"serving rollback rehearsal unavailable (forwardAdoptionSeconds={forward!r} < 0)",
+            )
+
+    if "soakSeconds" in cert or "memoryGrowthCheck" in cert:
+        soak = cert.get("soakSeconds")
+        if type(soak) is not int:
+            return ("stale", f"certificate soakSeconds={soak!r} is not an integer")
+        if "memoryGrowthCheck" not in cert:
+            if soak < SELECTOR_UNJUDGED_SOAK_SECONDS:
+                return (
+                    "stale",
+                    f"certificate soakSeconds={soak}s without memoryGrowthCheck requires >= {SELECTOR_UNJUDGED_SOAK_SECONDS}s",
+                )
+        else:
+            check = cert.get("memoryGrowthCheck")
+            if not (isinstance(check, dict) and check.get("status") == "pass"):
+                return ("stale", "certificate memoryGrowthCheck did not pass")
+            if soak < SELECTOR_CONTROL_ONLY_SOAK_SECONDS:
+                return (
+                    "stale",
+                    f"certificate soakSeconds={soak}s below {SELECTOR_CONTROL_ONLY_SOAK_SECONDS}s floor",
+                )
+            if soak < SELECTOR_SOAK_SECONDS:
+                if not (
+                    serving_sha
+                    and cert.get("rehearsedServingSha") == serving_sha
+                    and _zero_server_runtime_diff(repo_root, serving_sha, candidate_sha, git_reader=git_reader)
+                ):
+                    return (
+                        "stale",
+                        "control-only 300s soak not reusable against current serving release",
+                    )
+
+    owners_sha = database.get("ownersSha256")
+    if owners_sha and control_sha and SHA_RE.fullmatch(str(control_sha)):
+        try:
+            expected_owners = _read_control_owners_sha256(repo_root, control_sha, git_reader=git_reader)
+        except ReadError as exc:
+            return ("unread", str(exc))
+        if expected_owners != owners_sha:
+            return ("stale", "Backup restore used different standby owners")
+
+    if (
+        serving_sha is not None
+        and copy.get("versions") is not None
+        and inert_helper is not None
+        and callable(getattr(inert_helper, "required_by", None))
+        and callable(getattr(inert_helper, "window_versions", None))
+    ):
+        try:
+            window_skip = inert_helper.window_versions(str(repo_root), candidate_sha)
+            required = inert_helper.required_by(str(repo_root), serving_sha, candidate_sha, window_skip)
+        except Exception as exc:  # noqa: BLE001 - fail closed to unread on unreadable git/manifest
+            return ("unread", f"could not read candidate required migrations: {exc}")
+        held_versions = copy["versions"]
+        held_names = copy.get("migrationNames") or {}
+        missing_req = sorted(
+            v
+            for v, req_name in required.items()
+            if v not in held_versions or (v in held_names and held_names[v] != req_name)
+        )
+        if missing_req:
+            return (
+                "stale",
+                f"Backup copy lacks candidate-added ordinary migration(s): {', '.join(missing_req)}; "
+                "needs a fresh-copy Backup run",
+            )
+
+    return (None, None)
+
+
 def judge_copy_freshness(
     candidate, repo, repo_root, control_sha, gh_get, gh_text, inert_helper, gh_bytes=None, install_cache=None,
-    run_attempts=None,
+    run_attempts=None, serving_sha=None, git_fn=None,
 ):
     """O36: a certificate is selectable only while its copy holds every non-inert migration
     production committed. Returns ("fresh"|"at-risk"|"stale"|"unread", detail). "fresh" means only
@@ -1600,6 +1905,17 @@ def judge_copy_freshness(
             f"an install is in flight that the Backup copy {how} {when} lacks: {names}; "
             "if it commits before the cutoff the selector refuses this certificate and the cycle needs a fresh-copy Backup run",
         )
+    sel_verdict, sel_detail = judge_certificate_selectability(
+        copy,
+        candidate["sha"],
+        serving_sha,
+        control_sha,
+        repo_root,
+        git_reader=git_fn,
+        inert_helper=inert_helper,
+    )
+    if sel_verdict is not None:
+        return (sel_verdict, sel_detail)
     left = sorted({item["file"][:14] for item in seen if item["file"][:14] in inert})
     kept = sorted({item["file"][:14] for item in seen if item["file"][:14] in held and item["file"][:14] not in inert})
     note = f" (left out as engine-inert: {', '.join(left)})" if left else ""
@@ -1865,6 +2181,7 @@ def collect_readiness(
             verdict, detail = judge_copy_freshness(
                 cand, repo, resolved_root, control_sha, freshness_gh_reader, gh_text_reader, helper,
                 freshness_bytes_reader, install_cache, backup_attempts,
+                serving_sha=health["releaseSha"], git_fn=git_reader,
             )
             cand["copyFreshness"] = verdict
             cand["copyFreshnessDetail"] = detail

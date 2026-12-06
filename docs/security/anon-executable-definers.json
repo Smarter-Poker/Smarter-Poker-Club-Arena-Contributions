@@ -148,6 +148,16 @@
       "fn": "fn_social_profile_post_count(p_author_id uuid)",
       "reason": "public-read",
       "note": "The Posts number on a public profile. Read-only; returns one integer: how many of one author's social_posts the caller may see, decided by auth.uid() exactly as the social_posts SELECT policies decide it, computed set-wise so a heavy author no longer times out at anon's 3 s budget. A signed-out visitor learns only the count the public profile already shows. Refuses if the policy changes. Deliberately granted to anon in migration 20261126232411."
+    },
+    {
+      "fn": "fn_staking_link_is_active(p_token uuid)",
+      "reason": "public-read",
+      "note": "World Hub public staking statement share-link liveness predicate (World Hub migration 20261128120608, shared pokeriq baseline 2026-12-03). Pure STABLE SQL taking a 122-bit random bearer UUID from public.staking_share_links and returning only true/false for whether an unrevoked, unexpired share link exists. Zero writes, zero dynamic SQL, and zero identity, arrangement or financial disclosure."
+    },
+    {
+      "fn": "fn_staking_statement(p_token uuid)",
+      "reason": "public-read",
+      "note": "World Hub public staking statement share-link reader (World Hub migration 20261128101849, shared pokeriq baseline 2026-12-03). Pure STABLE SQL taking a 122-bit random bearer UUID minted by the arrangement owner in public.staking_share_links (default 30-day expiry, revocable) and returning only (entry_date, category, gross_result, player_share, backer_share, makeup_before, makeup_after) for that single active shared arrangement; missing, revoked or expired tokens return zero rows. Returns no user_id, arrangement_id, ledger_entry_id, wallet balance, contact info, enumeration or write capability."
     }
   ]
 }

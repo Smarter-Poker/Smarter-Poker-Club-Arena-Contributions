@@ -63,7 +63,7 @@ jobs:
         run: mkdir -p e2e-report/lobby-ui-proof
 
       - name: Install the project and mobile fixture browsers
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           bash scripts/ci/ubuntu-apt.sh run npx playwright install --with-deps chromium webkit
 

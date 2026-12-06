@@ -202,7 +202,7 @@ jobs:
       - name: Install locked verifier dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install Chromium only
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           bash scripts/ci/ubuntu-apt.sh run npx playwright install --with-deps chromium
       - name: Verify loss, small chop and sole win on the published client
@@ -289,7 +289,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: node scripts/ci/private-record-client-proof.mjs pin before.json
       - name: Install Chromium only
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           bash scripts/ci/ubuntu-apt.sh run npx playwright install --with-deps chromium
       - name: Create the owned isolated account
@@ -403,7 +403,7 @@ jobs:
       - name: Install locked verifier dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install Chromium only
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           bash scripts/ci/ubuntu-apt.sh run npx playwright install --with-deps chromium
       - name: Create the owned isolated account
@@ -522,7 +522,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install Chromium only
         if: toJSON(github.event.client_payload.cleanup_run_id) == 'null'
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           bash scripts/ci/ubuntu-apt.sh run npx playwright install --with-deps chromium
       - name: Observe one owned funded journey through ordinary player paths
