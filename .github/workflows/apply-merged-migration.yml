@@ -459,7 +459,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           filter: blob:none
-          persist-credentials: false
+          persist-credentials: true
           sparse-checkout: |
             scripts/ci/dispatch-intent.mjs
             scripts/ci/read-engine-prequalification.py

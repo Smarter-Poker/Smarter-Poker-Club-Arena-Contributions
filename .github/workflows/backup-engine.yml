@@ -792,6 +792,7 @@ jobs:
           sparse-checkout: |
             .github/pgdg
             .github/actions/install-postgres-17
+            scripts/ci/backup-candidate-priority.py
             scripts/ci/engine-source-identity.sh
             scripts/ci/read-engine-prequalification.py
             scripts/ci/ubuntu-apt.sh
@@ -1431,6 +1432,37 @@ jobs:
           sed -n 's/^reason=/contents: /p' due-reason.txt
           echo "diagnostic only: copy restoredAt=$stamp newest migration commit=$newest"
           echo "due=$due" >> "$GITHUB_OUTPUT"
+      - name: Check whether a prior pending status on this SHA is stale and reclaimable
+        id: check_stale_pending
+        if: steps.turn.outputs.acquired == '1' && steps.late_inherit.outputs.inherited != '1' && steps.due.outputs.deferred != '1'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ steps.due.outputs.sha || steps.late_retarget.outputs.sha || needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [ -f scripts/ci/backup-candidate-priority.py ] || exit 0
+          [[ "${SHA:-}" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          standing=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" \
+            --jq "[.[] | select(.context == \"$STATUS_CONTEXT\")][0] | select(. != null) | \"\(.state)|\(.target_url // \"\")\"" 2>/dev/null) || standing=''
+          IFS='|' read -r pending_state pending_url <<< "$standing"
+          pending_run="${pending_url##*/actions/runs/}"
+          if [ "$pending_state" = pending ] && [[ "$pending_run" =~ ^[1-9][0-9]*$ ]] && [ "$pending_run" != "${RUN_ID:-}" ]; then
+            pending_status_json=$(jq -cn --arg ctx "$STATUS_CONTEXT" --arg state "$pending_state" --arg url "$pending_url" \
+              '{context: $ctx, state: $state, target_url: $url}')
+            pending_run_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$pending_run" 2>/dev/null) || pending_run_json=''
+            if [ -n "$pending_run_json" ]; then
+              reclaim_out=$(python3 -B scripts/ci/backup-candidate-priority.py --check-stale-pending \
+                --status-json "$pending_status_json" --run-json "$pending_run_json" 2>/dev/null) || reclaim_out=''
+              if printf '%s\n' "$reclaim_out" | grep -qx 'reclaimable=true'; then
+                echo "STALE PENDING RECLAIMABLE: $SHA holds stale $STATUS_CONTEXT = pending from finished run $pending_run; reclaiming for run ${RUN_ID:-unknown}."
+                printf '### Backup Engine\n\n- STALE PENDING RECLAIMABLE `%s`: prior `pending` from finished run `%s` is reclaimed by run `%s`.\n' \
+                  "$SHA" "$pending_run" "${RUN_ID:-unknown}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              fi
+            fi
+          fi
       - name: Build the batched read-only export client
         if: steps.turn.outputs.acquired == '1' && steps.late_inherit.outputs.inherited != '1' && steps.due.outputs.deferred != '1' && steps.due.outputs.due == 'true'
         run: |
@@ -2259,8 +2291,24 @@ jobs:
             "python3 -c 'import json; d=json.load(open(\"/var/lib/club-arena-standby/database.json\")); print(\"spent\" if (\"spentBy\" in d or d.get(\"restoreValidated\") is not True or d.get(\"restoreErrors\") != 0) else \"valid\")'" 2>/dev/null) || db_state=unreadable
           if [ "$db_state" = spent ]; then
             echo "Fallback pre-check: Backup DB copy is spent after HEAD rehearsal; resetting via standby-engine restore-snapshot."
-            if ! ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 "root@$STANDBY_HOST" "standby-engine restore-snapshot" >/dev/null 2>&1; then
+            if ! ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" \
+              "test -s /var/lib/club-arena-standby/schema.dump && test -f /var/lib/club-arena-standby/seed/manifest.json" >/dev/null 2>&1; then
+              echo "::warning::Backup schema.dump or seed/manifest.json is missing on standby host; skipping fallback certification cleanly without writing failure on $FALLBACK_SHA."
+              echo "wrote_pending=0" >> "$GITHUB_OUTPUT"
+              echo "skipped=1" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if ! ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 "root@$STANDBY_HOST" \
+              "standby-engine restore-snapshot /var/lib/club-arena-standby/schema.dump /var/lib/club-arena-standby/seed" >/dev/null 2>&1; then
               echo "::warning::Could not reset spent Backup DB copy via restore-snapshot; skipping fallback certification cleanly without writing failure on $FALLBACK_SHA."
+              echo "wrote_pending=0" >> "$GITHUB_OUTPUT"
+              echo "skipped=1" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            db_state=$(ssh -i ~/.ssh/standby -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$STANDBY_HOST" \
+              "python3 -c 'import json; d=json.load(open(\"/var/lib/club-arena-standby/database.json\")); print(\"spent\" if (\"spentBy\" in d or d.get(\"restoreValidated\") is not True or d.get(\"restoreErrors\") != 0) else \"valid\")'" 2>/dev/null) || db_state=unreadable
+            if [ "$db_state" != valid ]; then
+              echo "::warning::Backup DB copy is not valid after restore-snapshot ($db_state); skipping fallback certification cleanly without writing failure on $FALLBACK_SHA."
               echo "wrote_pending=0" >> "$GITHUB_OUTPUT"
               echo "skipped=1" >> "$GITHUB_OUTPUT"
               exit 0

@@ -518,10 +518,12 @@ describe('the workflow adds chances, not authority', () => {
       // O27 (2026-11-25): a cycle that did not seal starts the next one;
       // pinned by tests/a-cycle-that-did-not-seal-starts-the-next-one.law.test.ts.
       'next-candidate-after-cycle',
-      // Wave J: bounded active self-healing at T-82m / T-45m readiness gates;
-      // dispatches at most one deduplicated rescue Backup per cycle when AT RISK
-      // with zero selectable candidate and >= 40m before cutoff. Nothing needs it.
-      'readiness-rescue-backup',
+      // Wave J/L: bounded active self-healing at T-82m / T-45m readiness gates,
+      // split into read-only evaluator (no secrets) + tiny github-app-main
+      // dispatcher; dispatches at most one deduplicated rescue Backup per cycle
+      // when AT RISK with zero selectable candidate and >= 40m before cutoff.
+      'readiness-rescue-dispatch',
+      'readiness-rescue-evaluate',
       'selection',
       'signal',
       // 2026-11-27: the keep-serving Backup is sent as the estate App so its
@@ -1688,15 +1690,21 @@ describe('the owner says what the cycle will find while there is still time (O25
     // neither is needed by detect, selection or signal. Ten since 2026-11-27:
     // start-backup-as-estate-app sends the Backup O27 already sent, as the
     // estate App; it runs after the cycle, and nothing needs it.
-    // Eleven since Wave J: readiness-rescue-backup runs parallel bounded
-    // self-healing at T-82m / T-45m when AT RISK with zero candidate; nothing
-    // needs it and it adds no trigger or timer.
-    expect(Object.keys(stage.jobs).length).toBe(11);
+    // Twelve since Wave L: readiness-rescue-evaluate (read-only) +
+    // readiness-rescue-dispatch (tiny github-app-main sender) run parallel
+    // bounded self-healing at T-82m / T-45m when AT RISK with zero candidate;
+    // nothing in the cutover path needs them and they add no trigger or timer.
+    expect(Object.keys(stage.jobs).length).toBe(12);
     for (const job of ['detect', 'selection', 'signal', 'window-migrations'])
       expect([stage.jobs[job].needs ?? []].flat().join(' ')).not.toContain('cycle-');
-    for (const job of Object.values(stage.jobs) as Array<{ needs?: string | string[] }>) {
+    for (const [name, job] of Object.entries(stage.jobs) as Array<
+      [string, { needs?: string | string[] }]
+    >) {
       expect([job.needs ?? []].flat()).not.toContain('start-backup-as-estate-app');
-      expect([job.needs ?? []].flat()).not.toContain('readiness-rescue-backup');
+      expect([job.needs ?? []].flat()).not.toContain('readiness-rescue-dispatch');
+      if (name !== 'readiness-rescue-dispatch') {
+        expect([job.needs ?? []].flat()).not.toContain('readiness-rescue-evaluate');
+      }
     }
     expect(stage.jobs.detect['timeout-minutes']).toBe(315);
   });

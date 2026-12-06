@@ -16,7 +16,7 @@
     "scripts/ci/contract-index-recovery.mjs": "f348be2a919456e08ec9293bfc0f36b6af0be254588d379bfd3cca297e55bd7c",
     "scripts/ci/contract-index-recovery.test.mjs": "d349c59e55f35a9f1f39b269664994f33df64fca4170ec209a5ae7d5b3c25fe6",
     "scripts/ci/apply-recorded-migration.mjs": "bc640a1735f6833dc735edd26e5664f2aec8787fd883263b4aee2f45325a3b51",
-    ".github/workflows/apply-merged-migration.yml": "fd512c38e087e201b4787c6ca53ed82003b88b6d31d27349670b1174f8b69ec9",
+    ".github/workflows/apply-merged-migration.yml": "eff9936a3e05750f51caaacd0cbbe30ef597d570aedfc3139ffacc773cfcc0fe",
     "docs/changelog/2026-10-28-cash-selector-bounded-build-recovery.md": "30ec99aca57f738f841167aefca2c47c8c68cda088f7b6189b3e46e532137f1e",
     "scripts/ci/fixtures/cash-link-union-proof-index/actual-function-cold-plans.py": "31974fb62fbb677047a80686903e6c96f8f11db1a64c8bc0daccb5242c17ac7d"
   },
@@ -273,5 +273,12 @@
     "after": "fd512c38e087e201b4787c6ca53ed82003b88b6d31d27349670b1174f8b69ec9",
     "review": "Reviewed exact diff (Wave J PR D). Additions only: (1) expose outputs.applied_count on jobs.apply by counting '[apply] APPLIED' lines in /tmp/apply.log after code=$code is recorded and before exit $code, leaving the queue loop, older-first pre-step, apply-recorded-migration.mjs invocation, --drain-newer post-step, recovery arguments, permissions, environment, timeout and report-refusal job byte-identical; (2) append two non-blocking (continue-on-error: true) post-apply jobs: prepare-backup-wakeup (no environment, no secrets, contents/actions/statuses read, sparse-checkout including scripts/release/gh-retry.sh) which runs only when apply succeeded on main with applied_count != 0 and records a verified backup-after-migration dispatch-intent artifact when main has an uncertified server/control commit ahead of live servingSha and zero active backup-engine.yml runs targeting main; and wakeup-backup-as-estate-app (environment: github-app-main, permissions: actions write, guarded by Prove a job-token dispatch first) which dispatches backup-engine.yml via the Estate App token with job-token fallback and warning. apply-recorded-migration.mjs is untouched. No SQL, installer behavior, financial, native or production qualification is restamped or claimed.",
     "reason": "Wave J PR D: prevent Backup from sitting idle for 2-3 hours after a merged migration finishes installing cleanly on main. Law: tests/wave-j-release-control-self-healing.law.test.ts."
+  },
+  "prepareBackupWakeupPersistCredentials20261206": {
+    "path": ".github/workflows/apply-merged-migration.yml",
+    "before": "fd512c38e087e201b4787c6ca53ed82003b88b6d31d27349670b1174f8b69ec9",
+    "after": "eff9936a3e05750f51caaacd0cbbe30ef597d570aedfc3139ffacc773cfcc0fe",
+    "review": "Reviewed exact 1-line diff (Wave L release-custody). In the read-only non-secret post-apply job prepare-backup-wakeup (no environment, no secrets, contents/actions/statuses read), change actions/checkout@v4 persist-credentials from false to true so git fetch --no-tags -q origin main and blob:none lazy reads authenticate on this private repository. The apply job (its queue, older-first pre-step, apply-recorded-migration.mjs invocation, --drain-newer post-step, recovery arguments, permissions, environment, timeout), report-refusal job, wakeup-backup-as-estate-app job, and apply-recorded-migration.mjs are byte-identical. No SQL, installer behavior, financial, native or production qualification is restamped or claimed.",
+    "reason": "Wave L: persist-credentials: false combined with filter: blob:none broke git fetch in prepare-backup-wakeup on private repository Smarter-Software-PIQ/Smarter-Poker-Club-Arena. Law: tests/wave-j-release-control-self-healing.law.test.ts."
   }
 }

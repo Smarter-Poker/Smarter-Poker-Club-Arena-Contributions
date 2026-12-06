@@ -511,3 +511,57 @@ describe('Wave J jitter-aware soak confirmation for hand_gap_unintended_delay_ex
     expect(failRun.res.stderr).toContain('confirmationHost=');
   });
 });
+
+describe('Wave L cmd_restore_snapshot requires dump + seed_dir to satisfy assert_valid_copy', () => {
+  it('0-arg cmd_restore_snapshot leaves restoreValidated=false and fails assert_valid_copy, while 2-arg runs cmd_seed and passes', () => {
+    const { res } = runStandby(`
+      log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+      printf 'owners-sql-fixture' > "$STATE_DIR/owners.sql"
+      owners_file() { printf '%s' "$STATE_DIR/owners.sql"; }
+      printf 'schema-dump-fixture' > "$STATE_DIR/schema.dump"
+      printf '{"schema":"evidence"}' > "$STATE_DIR/schema-evidence.json"
+      mkdir -p "$STATE_DIR/seed"
+      printf '{"copied":[]}' > "$STATE_DIR/seed/manifest.json"
+      verify_schema_evidence() { return 0; }
+      with_db_dependents_restarted() { "$@"; }
+      _cmd_restore_snapshot() {
+        rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json"
+        local owners_sha
+        owners_sha=$(sha256sum "$STATE_DIR/owners.sql" | cut -d' ' -f1)
+        printf '{"restoredAt":"2026-12-06T12:00:00Z","restoreErrors":0,"restoreValidated":false,"ownersSha256":"%s"}\\n' "$owners_sha" > "$STATE_DIR/database.json"
+        return 0
+      }
+      cmd_seed() {
+        echo "SEED_CALLED:$1" >> "$STATE_DIR/ops"
+        local owners_sha ev_sha
+        owners_sha=$(sha256sum "$STATE_DIR/owners.sql" | cut -d' ' -f1)
+        ev_sha=$(sha256sum "$STATE_DIR/schema-evidence.json" | cut -d' ' -f1)
+        printf '{"restoredAt":"2026-12-06T12:00:00Z","restoreErrors":0,"restoreValidated":true,"schemaEvidenceValidated":true,"schemaEvidenceSha256":"%s","ownersSha256":"%s"}\\n' "$ev_sha" "$owners_sha" > "$STATE_DIR/database.json"
+        printf '{"seededAt":"2026-12-06T12:00:05Z","authFixtureVersion":2,"cashClusterParentsValidated":true,"tablesFailed":0}\\n' > "$STATE_DIR/seed.json"
+        return 0
+      }
+
+      # 0-arg restore-snapshot skips cmd_seed and leaves copy invalid for assert_valid_copy.
+      cmd_restore_snapshot
+      rc0=0
+      assert_valid_copy >/dev/null 2>&1 || rc0=$?
+      echo "ZERO_ARG_VALID_RC=$rc0"
+      [ ! -e "$STATE_DIR/seed.json" ] && echo "ZERO_ARG_NO_SEED_JSON=1"
+      [ ! -e "$STATE_DIR/ops" ] && echo "ZERO_ARG_SEED_SKIPPED=1"
+
+      # 2-arg restore-snapshot invokes cmd_seed and satisfies assert_valid_copy.
+      cmd_restore_snapshot "$STATE_DIR/schema.dump" "$STATE_DIR/seed"
+      rc2=0
+      assert_valid_copy >/dev/null 2>&1 || rc2=$?
+      echo "TWO_ARG_VALID_RC=$rc2"
+      cat "$STATE_DIR/ops"
+    `);
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout).toContain('ZERO_ARG_VALID_RC=1');
+    expect(res.stdout).toContain('ZERO_ARG_NO_SEED_JSON=1');
+    expect(res.stdout).toContain('ZERO_ARG_SEED_SKIPPED=1');
+    expect(res.stdout).toContain('TWO_ARG_VALID_RC=0');
+    expect(res.stdout).toContain('SEED_CALLED:');
+    expect(res.stdout).toContain('/seed');
+  });
+});

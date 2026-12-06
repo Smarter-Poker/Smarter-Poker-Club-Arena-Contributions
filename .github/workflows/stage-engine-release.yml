@@ -133,6 +133,7 @@ jobs:
             /scripts/ci/read-engine-prequalification.py
             /scripts/release/three-hourly-readiness.py
             /server/scripts/engine-release-seal.py
+            /server/standby/standby-owners.sql
             /server/release/owner-maintenance-windows.json
             /server/release/activation-floor.json
 
@@ -982,6 +983,12 @@ jobs:
                 echo "- **Refused candidates:** none"
               fi
               echo "- **Newer commits with no Backup certificate:** $(jq -r '(.uncertifiedCommits // 0) | tostring' daily-selection.json)"
+              if [ -f scripts/release/next-candidate-after-cycle.py ]; then
+                blocker_detail=$(python3 -B scripts/release/next-candidate-after-cycle.py detail --selection daily-selection.json 2>/dev/null | sed -n 's/^detail=//p' | head -1) || blocker_detail=''
+                if [ -n "$blocker_detail" ]; then
+                  echo "- **Blocking detail:** \`$blocker_detail\`"
+                fi
+              fi
             else
               echo "- **Selection artifact:** \`daily-selection.json\` not produced"
             fi
@@ -1678,26 +1685,33 @@ jobs:
         if: always() && steps.record.outputs.code == '3'
         run: exit 1
 
-  # BOUNDED ACTIVE SELF-HEALING AT T-82m / T-45m READINESS GATES (Wave J, 2026-12-06).
-  # Runs in parallel with `detect` so it fires while >= 40 minutes still remain
-  # before cutoff (never waiting until T-0m), without giving `detect` any secret
-  # or dispatch authority. Only acts when THIS run's `detect` job owns the cycle
-  # (entered the cutoff wait), readiness reports AT RISK with zero selectable
-  # candidate, zero active backup-engine.yml run targets main, >= 40 minutes
-  # remain before cutoff, and no rescue has been dispatched for this cycle yet
-  # (deduplicated per cycle via intent_nonce / dispatch-intent.mjs, max 1 rescue
-  # per cycle). Uses Estate App token with job-token fallback + warning.
-  readiness-rescue-backup:
-    name: Self-Heal At-Risk Readiness Gate With One Bounded Backup Rescue
+  # BOUNDED ACTIVE SELF-HEALING AT T-82m / T-45m READINESS GATES (Wave J/L, 2026-12-06).
+  # Split into read-only `readiness-rescue-evaluate` (no secrets, runs parallel
+  # with `detect` with persist-credentials: true so git fetch + blob:none lazy
+  # reads work on this private repo) and tiny `readiness-rescue-dispatch`
+  # (github-app-main secret exposure bounded to ~1m instead of 280m). Only acts
+  # when THIS run's `detect` job owns the cycle (entered the cutoff wait),
+  # readiness reports AT RISK with zero selectable candidate, zero active
+  # backup-engine.yml run targets main, >= 40 minutes remain before cutoff, and
+  # no rescue has been dispatched for this cycle yet (deduplicated per cycle via
+  # intent_nonce / dispatch-intent.mjs, max 1 rescue per cycle).
+  readiness-rescue-evaluate:
+    name: Evaluate At-Risk Readiness Gates For Bounded Backup Rescue
     if: github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'repository_dispatch' && github.event.action == 'prepare-daily-engine' && github.event.sender.type == 'User')) && !((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 280
     continue-on-error: true
-    environment: github-app-main
     permissions:
-      actions: write
+      actions: read
       contents: read
       statuses: read
+    outputs:
+      rescue: ${{ steps.evaluate.outputs.rescue }}
+      cycle: ${{ steps.evaluate.outputs.cycle }}
+      gate: ${{ steps.evaluate.outputs.gate }}
+      wakeup_reason: ${{ steps.evaluate.outputs.wakeup_reason }}
+      nonce: ${{ steps.evaluate.outputs.nonce }}
+      dispatch_body: ${{ steps.evaluate.outputs.dispatch_body }}
     steps:
       - name: Checkout protected readiness and intent helpers
         uses: actions/checkout@v4
@@ -1705,7 +1719,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           filter: blob:none
-          persist-credentials: false
+          persist-credentials: true
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/ci/dispatch-intent.mjs
@@ -1714,6 +1728,7 @@ jobs:
             /scripts/release/three-hourly-readiness.py
             /server/scripts/engine-release-installed-migrations.py
             /server/standby/schema-evidence.py
+            /server/standby/standby-owners.sql
             /server/release/owner-maintenance-windows.json
             /server/release/activation-floor.json
 
@@ -1873,9 +1888,19 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  readiness-rescue-dispatch:
+    name: Dispatch One Bounded Backup Rescue Run
+    needs: [readiness-rescue-evaluate]
+    if: needs.readiness-rescue-evaluate.result == 'success' && needs.readiness-rescue-evaluate.outputs.rescue == 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && !((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    environment: github-app-main
+    permissions:
+      actions: write
+    steps:
       - name: Mint the estate App token for this one readiness rescue dispatch
         id: app-token
-        if: steps.evaluate.outputs.rescue == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: actions/create-github-app-token@v3
@@ -1887,20 +1912,23 @@ jobs:
           permission-actions: write
 
       - name: Dispatch one bounded Backup rescue run for this at-risk cycle
-        if: steps.evaluate.outputs.rescue == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
-          CYCLE: ${{ steps.evaluate.outputs.cycle }}
-          GATE: ${{ steps.evaluate.outputs.gate }}
-          WAKEUP_REASON: ${{ steps.evaluate.outputs.wakeup_reason }}
-          INTENT_NONCE: ${{ steps.evaluate.outputs.nonce }}
-          DISPATCH_BODY: ${{ steps.evaluate.outputs.dispatch_body }}
+          CYCLE: ${{ needs.readiness-rescue-evaluate.outputs.cycle }}
+          GATE: ${{ needs.readiness-rescue-evaluate.outputs.gate }}
+          WAKEUP_REASON: ${{ needs.readiness-rescue-evaluate.outputs.wakeup_reason }}
+          INTENT_NONCE: ${{ needs.readiness-rescue-evaluate.outputs.nonce }}
+          DISPATCH_BODY: ${{ needs.readiness-rescue-evaluate.outputs.dispatch_body }}
         run: |
           set -euo pipefail
           [[ "$INTENT_NONCE" =~ ^[0-9a-f]{32}$ ]] || { echo '::error::No recorded rescue Backup intent.'; exit 1; }
           [[ "$WAKEUP_REASON" =~ ^readiness-rescue:[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2})?$ ]] || { echo "::error::Invalid rescue wakeup_reason: $WAKEUP_REASON"; exit 1; }
+          if [ -z "$DISPATCH_BODY" ]; then
+            DISPATCH_BODY=$(jq -cn --arg reason "$WAKEUP_REASON" --arg nonce "$INTENT_NONCE" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+              '{ref: "main", inputs: {wakeup_reason: $reason, refresh: "false", intent_run_id: $run, intent_run_attempt: $attempt, intent_nonce: $nonce}}')
+          fi
           printf '%s' "$DISPATCH_BODY" > "$RUNNER_TEMP/rescue-dispatch.json"
           jq -e --arg reason "$WAKEUP_REASON" --arg nonce "$INTENT_NONCE" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
             '.ref == "main" and .inputs.wakeup_reason == $reason and .inputs.refresh == "false" and .inputs.intent_nonce == $nonce

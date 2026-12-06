@@ -324,6 +324,16 @@ class StalePendingReclaim(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(buf.getvalue().strip(), 'reclaimable=false')
 
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = mod.main([
+                '--check-stale-pending',
+                '--status-json', '{"state": "pending"}',
+                '--run-json', '{"status": "completed", "conclusion": "timed_out"}',
+            ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(buf.getvalue().strip(), 'reclaimable=true')
+
 
 class CleanFallbackAncestor(unittest.TestCase):
     def setUp(self):

@@ -41,6 +41,8 @@ describe('bounded read-only recovery checkouts', () => {
       // its early-warning comments, from inside its existing cutoff wait.
       '/scripts/release/three-hourly-readiness.py',
       '/server/scripts/engine-release-seal.py',
+      // Wave L: three-hourly-readiness.py hashes standby-owners.sql; keep it hydrated locally.
+      '/server/standby/standby-owners.sql',
       '/server/release/owner-maintenance-windows.json',
       '/server/release/activation-floor.json',
     ]);

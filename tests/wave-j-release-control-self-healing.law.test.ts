@@ -612,7 +612,7 @@ esac
       expect(certifyStep.env.KEEP_SERVING).toContain("inputs.wakeup_reason != ''");
     });
 
-    it('resets a spent DB copy via standby-engine restore-snapshot before fallback certify and skips cleanly if reset fails', () => {
+    it('verifies schema.dump + seed/manifest.json, passes both to restore-snapshot, re-checks database.json == valid, and skips cleanly without poisoning on failure', () => {
       const fbCertStep = backup.jobs.certify.steps.find(
         (s: { id?: string }) => s.id === 'fallback_certify'
       );
@@ -621,8 +621,52 @@ esac
       );
       const fallback = '3'.repeat(40);
       const primary = '1'.repeat(40);
+      const baseEnv = {
+        GH_TOKEN: 'tok',
+        SSH_KEY: 'fake-key',
+        STANDBY_HOST: '127.0.0.1',
+        STANDBY_HOST_KEY: '127.0.0.1 ssh-ed25519 AAAA',
+        FALLBACK_SHA: fallback,
+        PRIMARY_SHA: primary,
+        STATUS_CONTEXT: 'backup-engine/certified',
+        GITHUB_REPOSITORY: 'o/r',
+        GITHUB_SERVER_URL: 'https://github.com',
+        GITHUB_RUN_ID: '779',
+      };
 
-      // Case A: spent DB copy and restore-snapshot fails -> skipped=1, wrote_pending=0, ZERO status POSTs.
+      expect(String(fbCertStep.run)).toContain(
+        'standby-engine restore-snapshot /var/lib/club-arena-standby/schema.dump /var/lib/club-arena-standby/seed'
+      );
+      expect(String(fbCertStep.run)).toContain(
+        'test -s /var/lib/club-arena-standby/schema.dump && test -f /var/lib/club-arena-standby/seed/manifest.json'
+      );
+
+      // Case A0: spent DB copy and schema.dump or seed/manifest.json missing -> skipped=1, wrote_pending=0, ZERO restore-snapshot or status POSTs.
+      const resMissingArt = runBash(
+        `
+        gh() {
+          if [[ "$*" == *"/statuses?per_page=100"* ]]; then echo "missing"; return 0; fi
+          echo "UNEXPECTED_GH_WRITE:$*" >&2
+          return 99
+        }
+        ssh() {
+          if [[ "$*" == *"database.json"* ]]; then echo "spent"; return 0; fi
+          if [[ "$*" == *"schema.dump && test -f"* ]]; then return 1; fi
+          echo "UNEXPECTED_SSH:$*" >&2
+          return 99
+        }
+        ${fbCertStep.run}
+        `,
+        baseEnv
+      );
+      expect(resMissingArt.status, resMissingArt.stderr).toBe(0);
+      expect(resMissingArt.stdout).toContain('schema.dump or seed/manifest.json is missing');
+      expect(resMissingArt.output).toContain('skipped=1');
+      expect(resMissingArt.output).toContain('wrote_pending=0');
+      expect(resMissingArt.stderr).not.toContain('UNEXPECTED_GH_WRITE');
+      expect(resMissingArt.stderr).not.toContain('UNEXPECTED_SSH');
+
+      // Case A: spent DB copy and 2-arg restore-snapshot fails -> skipped=1, wrote_pending=0, ZERO status POSTs.
       const resSkip = runBash(
         `
         gh() {
@@ -632,25 +676,18 @@ esac
         }
         ssh() {
           if [[ "$*" == *"database.json"* ]]; then echo "spent"; return 0; fi
-          if [[ "$*" == *"restore-snapshot"* ]]; then echo "restore_attempted" >> "$RUNNER_TEMP/ssh_calls"; return 1; fi
+          if [[ "$*" == *"schema.dump && test -f"* ]]; then echo "preflight_checked" >> "$RUNNER_TEMP/ssh_calls"; return 0; fi
+          if [[ "$*" == *"restore-snapshot /var/lib/club-arena-standby/schema.dump /var/lib/club-arena-standby/seed"* ]]; then
+            echo "restore_2arg_attempted" >> "$RUNNER_TEMP/ssh_calls"
+            return 1
+          fi
           echo "UNEXPECTED_SSH:$*" >&2
           return 99
         }
         ${fbCertStep.run}
         cat "$RUNNER_TEMP/ssh_calls"
         `,
-        {
-          GH_TOKEN: 'tok',
-          SSH_KEY: 'fake-key',
-          STANDBY_HOST: '127.0.0.1',
-          STANDBY_HOST_KEY: '127.0.0.1 ssh-ed25519 AAAA',
-          FALLBACK_SHA: fallback,
-          PRIMARY_SHA: primary,
-          STATUS_CONTEXT: 'backup-engine/certified',
-          GITHUB_REPOSITORY: 'o/r',
-          GITHUB_SERVER_URL: 'https://github.com',
-          GITHUB_RUN_ID: '779',
-        }
+        baseEnv
       );
       expect(resSkip.status, resSkip.stderr).toBe(0);
       expect(resSkip.stdout).toContain('resetting via standby-engine restore-snapshot');
@@ -658,6 +695,76 @@ esac
       expect(resSkip.output).toContain('skipped=1');
       expect(resSkip.output).toContain('wrote_pending=0');
       expect(resSkip.stderr).not.toContain('UNEXPECTED_GH_WRITE');
+      expect(resSkip.stderr).not.toContain('UNEXPECTED_SSH');
+
+      // Case A2: 2-arg restore-snapshot exits 0 but re-read database.json is still spent -> skipped=1, wrote_pending=0, NEVER writes pending or runs certify.
+      const resStillSpent = runBash(
+        `
+        gh() {
+          if [[ "$*" == *"/statuses?per_page=100"* ]]; then echo "missing"; return 0; fi
+          echo "UNEXPECTED_GH_WRITE:$*" >&2
+          return 99
+        }
+        ssh() {
+          if [[ "$*" == *"database.json"* ]]; then echo "spent"; return 0; fi
+          if [[ "$*" == *"schema.dump && test -f"* ]]; then return 0; fi
+          if [[ "$*" == *"restore-snapshot /var/lib/club-arena-standby/schema.dump /var/lib/club-arena-standby/seed"* ]]; then return 0; fi
+          echo "UNEXPECTED_SSH:$*" >&2
+          return 99
+        }
+        ${fbCertStep.run}
+        `,
+        baseEnv
+      );
+      expect(resStillSpent.status, resStillSpent.stderr).toBe(0);
+      expect(resStillSpent.stdout).toContain('is not valid after restore-snapshot (spent)');
+      expect(resStillSpent.output).toContain('skipped=1');
+      expect(resStillSpent.output).toContain('wrote_pending=0');
+      expect(resStillSpent.stderr).not.toContain('UNEXPECTED_GH_WRITE');
+      expect(resStillSpent.stderr).not.toContain('UNEXPECTED_SSH');
+
+      // Case A3: 2-arg restore-snapshot succeeds AND re-read database.json returns valid -> writes pending and invokes certify $FALLBACK_SHA.
+      const resValid = runBash(
+        `
+        trap 'cat "$RUNNER_TEMP/calls" 2>/dev/null || true' EXIT
+        echo 0 > "$RUNNER_TEMP/db_reads"
+        gh() {
+          if [[ "$*" == *"/statuses?per_page=100"* ]]; then echo "missing"; return 0; fi
+          echo "GH:$*" >> "$RUNNER_TEMP/calls"
+          return 0
+        }
+        curl() { echo '{"releaseSha":"${'9'.repeat(40)}"}'; }
+        scp() { return 0; }
+        ssh() {
+          if [[ "$*" == *"database.json"* ]]; then
+            n=$(cat "$RUNNER_TEMP/db_reads"); n=$((n + 1)); echo "$n" > "$RUNNER_TEMP/db_reads"
+            if [ "$n" -eq 1 ]; then echo "spent"; else echo "valid"; fi
+            return 0
+          fi
+          if [[ "$*" == *"schema.dump && test -f"* ]]; then echo "SSH_PREFLIGHT" >> "$RUNNER_TEMP/calls"; return 0; fi
+          if [[ "$*" == *"restore-snapshot /var/lib/club-arena-standby/schema.dump /var/lib/club-arena-standby/seed"* ]]; then
+            echo "SSH_RESTORE_2ARG" >> "$RUNNER_TEMP/calls"
+            return 0
+          fi
+          if [[ "$*" == *"standby-engine certify ${fallback}"* ]]; then
+            echo "SSH_CERTIFY" >> "$RUNNER_TEMP/calls"
+            echo '{"schema": "club-arena-standby-certificate/v1", "ok": false, "reasons": ["test"]}'
+            return 1
+          fi
+          echo "UNEXPECTED_SSH:$*" >&2
+          return 99
+        }
+        ${fbCertStep.run}
+        `,
+        baseEnv
+      );
+      expect(resValid.status, resValid.stderr).toBe(0);
+      expect(resValid.output).toContain('wrote_pending=1');
+      expect(resValid.output).not.toContain('skipped=1');
+      expect(resValid.stdout).toContain('SSH_PREFLIGHT');
+      expect(resValid.stdout).toContain('SSH_RESTORE_2ARG');
+      expect(resValid.stdout).toContain('SSH_CERTIFY');
+      expect(resValid.stderr).not.toContain('UNEXPECTED_SSH');
 
       // Case B: fallback_verdict writes state=error (retryable) rather than failure when no valid certificate JSON exists.
       const resErr = runBash(
@@ -833,28 +940,106 @@ esac
   });
 
   describe('5. T-82m / T-45m bounded active self-healing in stage-engine-release.yml', () => {
-    const rescueJob = stage.jobs['readiness-rescue-backup'];
-    const evalStep = rescueJob.steps.find((s: { id?: string }) => s.id === 'evaluate');
+    const evalJob = stage.jobs['readiness-rescue-evaluate'];
+    const dispatchJob = stage.jobs['readiness-rescue-dispatch'];
+    const evalStep = evalJob.steps.find((s: { id?: string }) => s.id === 'evaluate');
 
-    it('runs parallel to detect with Estate App + job-token fallback, continue-on-error, and zero downstream dependency', () => {
-      expect(rescueJob).toBeDefined();
-      expect(rescueJob.environment).toBe('github-app-main');
-      expect(rescueJob['continue-on-error']).toBe(true);
-      expect(rescueJob.permissions).toEqual({
-        actions: 'write',
+    it('splits read-only evaluation (no secrets, persist-credentials: true, standby-owners.sql) from tiny github-app-main dispatch job', () => {
+      expect(stage.jobs['readiness-rescue-backup']).toBeUndefined();
+      expect(evalJob).toBeDefined();
+      expect(evalJob.environment).toBeUndefined();
+      expect(evalJob['continue-on-error']).toBe(true);
+      expect(evalJob.permissions).toEqual({
+        actions: 'read',
         contents: 'read',
         statuses: 'read',
       });
-      const mint = rescueJob.steps.find((s: { id?: string }) => s.id === 'app-token');
+      const checkout = evalJob.steps.find((s: { uses?: string }) =>
+        String(s.uses ?? '').startsWith('actions/checkout@')
+      );
+      expect(checkout.with['persist-credentials']).toBe(true);
+      expect(String(checkout.with['sparse-checkout'])).toContain(
+        '/server/standby/standby-owners.sql'
+      );
+
+      expect(dispatchJob).toBeDefined();
+      expect(dispatchJob.needs).toEqual(['readiness-rescue-evaluate']);
+      expect(String(dispatchJob.if)).toContain(
+        "needs.readiness-rescue-evaluate.outputs.rescue == 'true'"
+      );
+      expect(dispatchJob.environment).toBe('github-app-main');
+      expect(dispatchJob['timeout-minutes']).toBeLessThanOrEqual(10);
+      expect(dispatchJob['continue-on-error']).toBe(true);
+      expect(dispatchJob.permissions).toEqual({
+        actions: 'write',
+      });
+      const mint = dispatchJob.steps.find((s: { id?: string }) => s.id === 'app-token');
       expect(mint.uses).toBe('actions/create-github-app-token@v3');
       expect(mint['continue-on-error']).toBe(true);
       expect(mint.with['permission-actions']).toBe('write');
-      const send = rescueJob.steps.find((s: { run?: string }) =>
+      const send = dispatchJob.steps.find((s: { run?: string }) =>
         String(s.run ?? '').includes('backup-engine.yml/dispatches')
       );
       expect(send).toBeDefined();
       expect(String(send.run)).toContain('ESTATE APP DISPATCH FAILED, JOB TOKEN FALLBACK');
       expect(String(send.run)).toContain('NO ESTATE APP TOKEN, JOB TOKEN FALLBACK');
+    });
+
+    it('law: no release-control workflow combines persist-credentials: false with git fetch or blob:none + three-hourly-readiness.py, and every readiness job checks out standby-owners.sql', () => {
+      const releaseWorkflows = [
+        ['backup-engine.yml', backup],
+        ['stage-engine-release.yml', stage],
+        ['apply-merged-migration.yml', applyMigration],
+        ['auto-deploy-hetzner.yml', deploy],
+      ] as const;
+
+      for (const [file, wf] of releaseWorkflows) {
+        for (const [jobName, job] of Object.entries(
+          (wf.jobs ?? {}) as Record<
+            string,
+            { steps?: Array<{ uses?: string; run?: string; with?: Record<string, unknown> }> }
+          >
+        )) {
+          const steps = job.steps ?? [];
+          const checkouts = steps.filter((s) =>
+            String(s.uses ?? '').startsWith('actions/checkout@')
+          );
+          const allRuns = steps.map((s) => String(s.run ?? '')).join('\n');
+          const hasPersistFalse = checkouts.some((c) => c.with?.['persist-credentials'] === false);
+          const hasBlobNone = checkouts.some((c) => c.with?.filter === 'blob:none');
+          const runsGitFetch = /\bgit\s+fetch\b/.test(allRuns);
+          const runsReadiness = allRuns.includes('three-hourly-readiness.py');
+
+          if (runsGitFetch) {
+            expect(
+              hasPersistFalse,
+              `${file}:${jobName} runs git fetch on a private repo with persist-credentials: false`
+            ).toBe(false);
+          }
+          if (runsReadiness) {
+            expect(
+              hasPersistFalse && hasBlobNone,
+              `${file}:${jobName} combines filter: blob:none + persist-credentials: false with three-hourly-readiness.py`
+            ).toBe(false);
+            const sparseList = checkouts
+              .map((c) => String(c.with?.['sparse-checkout'] ?? ''))
+              .join('\n');
+            if (sparseList.trim().length > 0) {
+              expect(
+                sparseList.includes('server/standby/standby-owners.sql') ||
+                  /(?:^|\n)\s*\/?server\/standby\s*(?:\n|$)/.test(sparseList),
+                `${file}:${jobName} runs three-hourly-readiness.py without checking out server/standby/standby-owners.sql`
+              ).toBe(true);
+            }
+          }
+        }
+      }
+
+      // Specifically verify apply-merged-migration.yml prepare-backup-wakeup uses persist-credentials: true.
+      const wakeupCheckout = applyMigration.jobs['prepare-backup-wakeup'].steps.find(
+        (s: { uses?: string }) => String(s.uses ?? '').startsWith('actions/checkout@')
+      );
+      expect(wakeupCheckout.with['persist-credentials']).toBe(true);
     });
 
     it('dispatches ONE bounded rescue only when AT RISK with zero candidate, 0 active Backup runs, >= 40m left, and 0 prior rescue for that cycle', async () => {
@@ -1307,6 +1492,34 @@ esac
       expect(stageText).toContain('/scripts/release/gh-retry.sh');
       // Verify commit-status writes in backup-engine.yml pass --idempotent.
       expect(backupText).toContain('gh_api_retry --idempotent "repos/$GITHUB_REPOSITORY/statuses/');
+    });
+  });
+
+  describe('8. Wave J #12740 helper wiring into live workflows', () => {
+    it('wires scripts/release/next-candidate-after-cycle.py detail into stage-engine-release.yml selection summary', () => {
+      const summaryStep = stage.jobs.selection.steps.find(
+        (s: { id?: string }) => s.id === 'readiness_summary'
+      );
+      expect(summaryStep).toBeDefined();
+      expect(String(summaryStep.run)).toContain(
+        'scripts/release/next-candidate-after-cycle.py detail --selection daily-selection.json'
+      );
+    });
+
+    it('wires scripts/ci/backup-candidate-priority.py --check-stale-pending into backup-engine.yml refresh job', () => {
+      const refreshCheckout = backup.jobs.refresh.steps.find((s: { uses?: string }) =>
+        String(s.uses ?? '').startsWith('actions/checkout@')
+      );
+      expect(String(refreshCheckout.with['sparse-checkout'])).toContain(
+        'scripts/ci/backup-candidate-priority.py'
+      );
+      const staleStep = backup.jobs.refresh.steps.find(
+        (s: { id?: string }) => s.id === 'check_stale_pending'
+      );
+      expect(staleStep).toBeDefined();
+      expect(String(staleStep.run)).toContain(
+        'scripts/ci/backup-candidate-priority.py --check-stale-pending'
+      );
     });
   });
 });

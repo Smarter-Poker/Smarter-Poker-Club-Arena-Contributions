@@ -389,5 +389,179 @@ class ConservedChildFollowsItsParent(unittest.TestCase):
                 seed.conservation(folder, parent, value, child, amount, 'grant_id', 'id')
 
 
+class IntegrityCasesAndProfitSlicesConserved(unittest.TestCase):
+    """Wave L: ca_promo_integrity_cases/custody/releases and
+    ca_promo_profit_earning_sources/slices must never leak human UUIDs or
+    evidence JSONB, must export parent+child in one repeatable-read snapshot,
+    and must refuse conservation mismatches before writing manifest.json."""
+
+    def _load_seed(self, name):
+        source = Path(__file__).resolve().parents[2] / 'server/standby/seed-extract.py'
+        spec = importlib.util.spec_from_file_location(name, source)
+        seed = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(seed)
+        return seed
+
+    def test_integrity_cases_and_profit_slices_filter_humans_and_export_jointly(self):
+        seed = self._load_seed('seed_wave_l_conserved')
+        human = '00000000-0000-0000-0000-000000000001'
+        horse_a = '00000000-0000-0000-0000-000000000002'
+        horse_b = '00000000-0000-0000-0000-000000000003'
+        together = []
+        with sqlite3.connect(':memory:', check_same_thread=False) as db, tempfile.TemporaryDirectory() as folder:
+            db.executescript("""
+                attach ':memory:' as public;
+                attach ':memory:' as auth;
+                create table public.profiles(id text, is_horse boolean);
+                create table public.ca_promo_integrity_cases(id text, source_user_id text, recipient_id text, amount text, evidence text);
+                create table public.ca_promo_integrity_custody(case_id text, user_id text, amount text);
+                create table public.ca_promo_integrity_releases(case_id text, reviewed_by text, released_amount text);
+                create table public.ca_promo_profit_earning_sources(source_id text, user_id text, amount text);
+                create table public.ca_promo_profit_earning_source_slices(source_id text, earning_receipt_id text, amount text);
+                create table auth.users(id text, aud text, role text, created_at text);
+            """)
+            db.executemany('insert into public.profiles values(?,?)',
+                           [(human, False), (horse_a, True), (horse_b, True)])
+            db.executemany('insert into auth.users values(?,?,?,?)',
+                           [(horse_a, 'authenticated', 'authenticated', '2026-12-06'),
+                            (horse_b, 'authenticated', 'authenticated', '2026-12-06')])
+            # One pure-horse integrity case (partially retired: 60 held <= 100 original),
+            # one mixed human->horse case, one pure-human case.
+            db.executemany('insert into public.ca_promo_integrity_cases values(?,?,?,?,?)', [
+                ('case-horse', horse_a, horse_b, '100.00', '{"note":"horse-only"}'),
+                ('case-mixed', human, horse_b, '50.00', '{"pii":"SECRET_HUMAN_EVIDENCE_MIXED"}'),
+                ('case-human', human, human, '80.00', '{"pii":"SECRET_HUMAN_EVIDENCE_HUMAN"}'),
+            ])
+            db.executemany('insert into public.ca_promo_integrity_custody values(?,?,?)', [
+                ('case-horse', horse_b, '60.00'),
+                ('case-mixed', horse_b, '50.00'),
+                ('case-human', human, '80.00'),
+            ])
+            db.executemany('insert into public.ca_promo_integrity_releases values(?,?,?)', [
+                ('case-horse', horse_a, '40.00'),
+                ('case-human', human, '10.00'),
+            ])
+            # Profit earning sources + slices (slices intentionally exceed ROW_CAP).
+            db.executemany('insert into public.ca_promo_profit_earning_sources values(?,?,?)', [
+                ('src-horse', horse_a, '45.00'),
+                ('src-human', human, '90.00'),
+            ])
+            db.executemany('insert into public.ca_promo_profit_earning_source_slices values(?,?,?)', [
+                ('src-horse', 'rec-1', '20.00'),
+                ('src-horse', 'rec-2', '25.00'),
+                ('src-human', 'rec-3', '90.00'),
+            ])
+
+            sizes = {
+                'profiles': ('3', '20000'),
+                'ca_promo_integrity_cases': ('3', '20000'),
+                'ca_promo_integrity_custody': (str(seed.ROW_CAP + 50), '20000'),
+                'ca_promo_integrity_releases': ('2', '20000'),
+                'ca_promo_profit_earning_sources': ('2', '20000'),
+                'ca_promo_profit_earning_source_slices': (str(seed.ROW_CAP + 100), '20000'),
+            }
+
+            def query(sql):
+                if 'pg_total_relation_size' in sql:
+                    return [['public', table, *size] for table, size in sizes.items()]
+                if 'confkey' in sql:
+                    # Only profit_earning_source_slices has a declared pg_constraint FK;
+                    # ca_promo_integrity_custody has no FK in migration 20261116161707.
+                    return [['public', 'ca_promo_profit_earning_source_slices', 'source_id',
+                             'public', 'ca_promo_profit_earning_sources', 'source_id']]
+                if 'from pg_constraint' in sql:
+                    return []
+                if 'information_schema.columns' in sql:
+                    # Confirm the regex itself includes source_user_id, recipient_id, reviewed_by.
+                    self.assertIn('source_user_id', sql)
+                    self.assertIn('recipient_id', sql)
+                    self.assertIn('reviewed_by', sql)
+                    return [
+                        ['public', 'ca_promo_integrity_cases', 'source_user_id'],
+                        ['public', 'ca_promo_integrity_cases', 'recipient_id'],
+                        ['public', 'ca_promo_integrity_custody', 'user_id'],
+                        ['public', 'ca_promo_integrity_releases', 'reviewed_by'],
+                        ['public', 'ca_promo_profit_earning_sources', 'user_id'],
+                    ]
+                return [[str(value) for value in row] for row in db.execute(sql)]
+
+            def export(sql, path):
+                cursor = db.execute(sql)
+                with open(path, 'w', newline='') as output:
+                    writer = csv.writer(output)
+                    writer.writerow([column[0] for column in cursor.description])
+                    writer.writerows(cursor.fetchall())
+
+            def export_together(exports):
+                together.append([Path(path).name for _, path in exports])
+                for sql, path in exports:
+                    export(sql, path)
+
+            with patch.object(seed, 'OUT', folder), patch.object(seed, 'q', side_effect=query), \
+                 patch.object(seed, 'copy_out', side_effect=export), \
+                 patch.object(seed, 'copy_out_together', side_effect=export_together), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                seed.main()
+
+            def rows(name):
+                with Path(folder, 'public.' + name + '.csv').open(newline='') as data:
+                    return list(csv.DictReader(data))
+
+            self.assertEqual([r['id'] for r in rows('ca_promo_integrity_cases')], ['case-horse'])
+            self.assertEqual([r['case_id'] for r in rows('ca_promo_integrity_custody')], ['case-horse'])
+            self.assertEqual([r['case_id'] for r in rows('ca_promo_integrity_releases')], ['case-horse'])
+            self.assertEqual([r['source_id'] for r in rows('ca_promo_profit_earning_sources')], ['src-horse'])
+            self.assertEqual(sorted(r['earning_receipt_id'] for r in rows('ca_promo_profit_earning_source_slices')),
+                             ['rec-1', 'rec-2'])
+            self.assertIn(['public.ca_promo_integrity_cases.csv', 'public.ca_promo_integrity_custody.csv'], together)
+            self.assertIn(['public.ca_promo_profit_earning_sources.csv', 'public.ca_promo_profit_earning_source_slices.csv'], together)
+            for path in Path(folder).glob('*.csv'):
+                text = path.read_text()
+                self.assertNotIn(human, text)
+                self.assertNotIn('SECRET_HUMAN_EVIDENCE', text)
+
+    def test_conservation_refuses_integrity_overhold_and_profit_slice_mismatch(self):
+        seed = self._load_seed('seed_wave_l_conserved_refuse')
+        with tempfile.TemporaryDirectory() as folder:
+            # Integrity custody exceeding case.amount must be refused.
+            Path(folder, 'public.ca_promo_integrity_cases.csv').write_text('id,amount\nc1,100.00\n')
+            Path(folder, 'public.ca_promo_integrity_custody.csv').write_text('case_id,amount\nc1,100.01\n')
+            with self.assertRaisesRegex(seed.SeedConservationError, 'not conserved'):
+                seed.conservation(
+                    folder,
+                    ('public', 'ca_promo_integrity_cases'),
+                    'amount',
+                    ('public', 'ca_promo_integrity_custody'),
+                    'amount',
+                    'case_id',
+                    'id',
+                )
+            # Integrity custody orphan without parent case must be refused.
+            Path(folder, 'public.ca_promo_integrity_custody.csv').write_text('case_id,amount\nc-orphan,10.00\n')
+            with self.assertRaisesRegex(seed.SeedConservationError, '1 child keys have no copied parent'):
+                seed.conservation(
+                    folder,
+                    ('public', 'ca_promo_integrity_cases'),
+                    'amount',
+                    ('public', 'ca_promo_integrity_custody'),
+                    'amount',
+                    'case_id',
+                    'id',
+                )
+            # Profit earning source slices not summing to source.amount must be refused.
+            Path(folder, 'public.ca_promo_profit_earning_sources.csv').write_text('source_id,amount\ns1,45.00\n')
+            Path(folder, 'public.ca_promo_profit_earning_source_slices.csv').write_text('source_id,amount\ns1,44.99\n')
+            with self.assertRaisesRegex(seed.SeedConservationError, 'not conserved'):
+                seed.conservation(
+                    folder,
+                    ('public', 'ca_promo_profit_earning_sources'),
+                    'amount',
+                    ('public', 'ca_promo_profit_earning_source_slices'),
+                    'amount',
+                    'source_id',
+                    'source_id',
+                )
+
+
 if __name__ == '__main__':
     unittest.main()

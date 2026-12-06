@@ -167,9 +167,9 @@ describe('both dispatches are sent as the estate App from a github-app-main job'
       expect(users).toEqual([send]);
       expect(run.match(/\$APP_TOKEN/g)).toHaveLength(2);
       // No other step of the job, and no other job of the workflow (except
-      // verified readiness-rescue-backup in Stage), sends it.
+      // verified readiness-rescue-dispatch in Stage), sends it.
       for (const [name, other] of Object.entries(sender.jobs)) {
-        if (sender.jobs === stage.jobs && name === 'readiness-rescue-backup') {
+        if (sender.jobs === stage.jobs && name === 'readiness-rescue-dispatch') {
           continue;
         }
         for (const step of other.steps ?? [])
@@ -268,7 +268,7 @@ describe('both dispatches are sent as the estate App from a github-app-main job'
         const mints = JSON.stringify(other).includes('AUTOPILOT_APP_PRIVATE_KEY');
         const expected =
           (file === 'stage-engine-release.yml' &&
-            (name === 'start-backup-as-estate-app' || name === 'readiness-rescue-backup')) ||
+            (name === 'start-backup-as-estate-app' || name === 'readiness-rescue-dispatch')) ||
           (file === 'auto-deploy-hetzner.yml' && name === 'certify-production');
         expect(mints, `${file} ${name}`).toBe(expected);
       }

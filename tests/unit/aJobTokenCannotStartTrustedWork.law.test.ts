@@ -57,7 +57,7 @@ const SENDERS: Array<[string, string]> = [
   ['dispatch-merged-migrations.yml', 'dispatch-merged-migrations'],
   ['gto-v31-qualification.yml', 'recheck-after-release'],
   ['stage-engine-release.yml', 'next-candidate-after-cycle'],
-  ['stage-engine-release.yml', 'readiness-rescue-backup'],
+  ['stage-engine-release.yml', 'readiness-rescue-evaluate'],
 ];
 const DISPATCH_ONLY = new Set([
   'workflow_dispatch',
@@ -385,7 +385,7 @@ describe('a job token cannot start trusted work', () => {
     );
     // No other job of the file can dispatch a workflow.
     for (const [name, job] of Object.entries(stageJobs)) {
-      if (name === 'start-backup-as-estate-app' || name === 'readiness-rescue-backup') continue;
+      if (name === 'start-backup-as-estate-app' || name === 'readiness-rescue-dispatch') continue;
       expect(JSON.stringify(job.steps ?? []), name).not.toContain('backup-engine.yml/dispatches');
     }
     for (const f of [

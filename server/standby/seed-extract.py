@@ -50,7 +50,19 @@ PERSON_TABLES = {("public", "profiles"), ("auth", "users")}
 # The next conserved pair is one line here.
 CONSERVED = (
     (("public", "ca_promo_play_through_grants"), "remaining", ("public", "ca_promo_principal_custody"), "amount"),
+    (("public", "ca_promo_profit_earning_sources"), "amount", ("public", "ca_promo_profit_earning_source_slices"), "amount"),
+    (("public", "ca_promo_integrity_cases"), "amount", ("public", "ca_promo_integrity_custody"), "amount"),
 )
+# Trigger-enforced conserved pairs whose child links to its parent without a
+# declared single-column pg_constraint foreign key (migration 20261116161707),
+# and pairs whose trigger enforces sum(child.amount) <= parent.amount
+# (fn_ca_promo_integrity_is_conserved allows principal retirement on loss).
+CONSERVED_LINK_OVERRIDES = {
+    (("public", "ca_promo_integrity_cases"), ("public", "ca_promo_integrity_custody")): ("case_id", "id"),
+}
+CONSERVED_UPPER_BOUND = {
+    (("public", "ca_promo_integrity_cases"), ("public", "ca_promo_integrity_custody")),
+}
 
 CONN = os.environ.get("SEED_DATABASE_URL") or ("host=aws-0-us-west-2.pooler.supabase.com port=5432 user=postgres.kuklfnapbkmacvwxktbh "
         "dbname=postgres sslmode=require application_name=standby_seed_extract")
@@ -105,8 +117,10 @@ def csv_rows(path):
         return list(csv.DictReader(data))
 
 
-def conservation(out, parent, value, child, amount, child_col, parent_col):
-    """Prove parent.<value> = sum(child.<amount>) for every exported parent row."""
+def conservation(out, parent, value, child, amount, child_col, parent_col, upper_bound=None):
+    """Prove parent.<value> = sum(child.<amount>) (or <= for upper-bound pairs) for every exported parent row."""
+    if upper_bound is None:
+        upper_bound = (parent, child) in CONSERVED_UPPER_BOUND
     parent_name, child_name = ".".join(parent), ".".join(child)
     parent_path, child_path = (os.path.join(out, n + ".csv") for n in (parent_name, child_name))
     if not os.path.exists(parent_path):
@@ -119,7 +133,10 @@ def conservation(out, parent, value, child, amount, child_col, parent_col):
     parents = csv_rows(parent_path)
     owed = {row[parent_col]: Decimal(row[value]) for row in parents}
     orphans = sorted(set(held) - set(owed))
-    broken = sorted(k for k, v in owed.items() if held.get(k, Decimal(0)) != v)
+    if upper_bound:
+        broken = sorted(k for k, v in owed.items() if held.get(k, Decimal(0)) > v)
+    else:
+        broken = sorted(k for k, v in owed.items() if held.get(k, Decimal(0)) != v)
     if orphans or broken:
         raise SeedConservationError(
             f"seed refused: {parent_name}.{value} is not conserved by {child_name}.{amount}: "
@@ -206,7 +223,7 @@ def main():
     # Name-based person columns without an FK (user_id, player_id, ...).
     named = q(f"""select table_schema, table_name, column_name from information_schema.columns
                    where table_schema in ({schemas}) and data_type='uuid'
-                     and column_name ~ '^(user_id|player_id|owner_id|agent_id|profile_id|created_by|host_id|requested_by|seat_user_id)$'""")
+                     and column_name ~ '^(user_id|player_id|owner_id|agent_id|profile_id|created_by|host_id|requested_by|seat_user_id|source_user_id|recipient_id|reviewed_by)$'""")
     for s, t, col in named:
         cols = person_cols.setdefault((s, t), [])
         if col not in cols:
@@ -228,6 +245,8 @@ def main():
                          and (n.nspname, c.relname, rn.nspname, r.relname) in (values {wanted})""")
         for parent, value, child, amount in pairs:
             found = [(cc, pc) for cs, ct, cc, ps, pt, pc in links if (cs, ct) == child and (ps, pt) == parent]
+            if not found and (parent, child) in CONSERVED_LINK_OVERRIDES:
+                found = [CONSERVED_LINK_OVERRIDES[(parent, child)]]
             if len(found) != 1:
                 raise SeedConservationError(f"seed refused: {'.'.join(child)} must have exactly one single-column "
                                             f"foreign key to {'.'.join(parent)}; the catalog shows {len(found)}")
@@ -309,19 +328,23 @@ def main():
                     child_name = ".".join(child)
                     child_bytes = next(int(r[3]) for r in tables if (r[0], r[1]) == child)
                     if child_bytes > BYTE_CAP:
-                        extra.append((child_name, None, ("skipped", {"table": child_name, "why": f"large_{child_bytes//1048576}_MB"})))
+                        extra.append((child_name, None, [], ("skipped", {"table": child_name, "why": f"large_{child_bytes//1048576}_MB"})))
                         continue
                     child_col, parent_col = follows[child][3:]
                     child_out = os.path.join(OUT, child_name + ".csv")
-                    exports.append((f'select * from "{child[0]}"."{child[1]}" where "{child_col}" in '
-                                    f'(select "{parent_col}" from "{s}"."{t}" where {where})', child_out))
-                    extra.append((child_name, child_out, None))
+                    child_where = (f'"{child_col}" in '
+                                   f'(select "{parent_col}" from "{s}"."{t}" where {where})')
+                    if child in person_cols:
+                        person_pred = " and ".join(f'("{c}" is null or "{c}" in {horses})' for c in person_cols[child])
+                        child_where = f"({child_where}) and ({person_pred})"
+                    exports.append((f'select * from "{child[0]}"."{child[1]}" where {child_where}', child_out))
+                    extra.append((child_name, child_out, person_cols.get(child, []), None))
                 copy_out_together(exports)
                 copied[1]["rows"] = len(csv_rows(out))
                 return [copied] + [skipped or ("copied", {"table": child_name, "rows": len(csv_rows(child_out)),
-                                                          "excludedRows": [], "excludedRowCount": 0, "personFilter": [],
+                                                          "excludedRows": [], "excludedRowCount": 0, "personFilter": child_person_filter,
                                                           "followsParent": name})
-                                   for child_name, child_out, skipped in extra]
+                                   for child_name, child_out, child_person_filter, skipped in extra]
             if key == ("public", "club_members") or not (os.path.exists(out) and os.path.getsize(out) > 0 and os.path.exists(out + ".done")):
                 copy_out(f'select * from "{s}"."{t}" where {where}', out)
                 open(out + ".done", "w").close()

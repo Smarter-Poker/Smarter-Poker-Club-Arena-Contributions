@@ -313,7 +313,7 @@ def _split_csv(raw):
 
 def main(argv=None):
     args_list = list(sys.argv[1:] if argv is None else argv)
-    if args_list and args_list[0] == 'reclaimable':
+    if args_list and args_list[0] in ('reclaimable', '--check-stale-pending'):
         parser = argparse.ArgumentParser(prog='backup-candidate-priority.py reclaimable')
         parser.add_argument('--status-json', required=True)
         parser.add_argument('--run-json', required=True)
