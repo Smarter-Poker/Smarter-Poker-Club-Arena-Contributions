@@ -257,7 +257,12 @@ function ActionRow({
         {noteColor !== null && <PlayerNoteMarker color={noteColor} size={12} />}
         {row.name}
       </span>
-      <span className={`hdv__act hdv__act--${row.verb}`}>{row.label}</span>
+      <span className={`hdv__act hdv__act--${row.verb}`}>
+        {row.label}
+        {/* Why the table acted for this seat (2026-12-06), so a fold the
+            engine made never reads as a fold the player chose. */}
+        {row.autoNote && <span className="hdv__auto-note">{row.autoNote}</span>}
+      </span>
 
       <span className="hdv__cards">
         {/* YOUR OWN FOLD SHOWS YOUR OWN CARDS (2026-09-04). The record's

@@ -1,3 +1,4 @@
+import { whenActionLaneClear } from '../lib/actionLane';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { reportError } from '../utils/errorReporter';
 import { masterBus } from '../core/MasterBus';
@@ -114,6 +115,13 @@ export function useSeatedProfileSync(
         return;
       }
       reading = true;
+      /* THE ACTION LANE (2026-12-06): an appearance read never shares a weak
+         connection with the viewer's own decision. See lib/actionLane. */
+      await whenActionLaneClear();
+      if (!alive) {
+        reading = false;
+        return;
+      }
       controller = new AbortController();
       const request = controller;
       const startedAtRevision = mutationRevision;

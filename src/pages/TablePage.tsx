@@ -1,3 +1,12 @@
+import { setOwnTurnActive } from '../lib/actionLane';
+import {
+  INITIAL_SLOW_CONNECTION_STATE,
+  SLOW_CONNECTION_MESSAGE,
+  STILL_HERE_MESSAGE,
+  noteHeroTapped,
+  noteHeroTimeout,
+  stepSlowConnection,
+} from '../lib/tablePresenceNotices';
 import { captureChip, type SharedChip } from '../lib/sharedChipFlights';
 import { seatPaint, type SeatPaint, type SeatPaintEvent } from '../lib/sharedSeatPresentation';
 import type { SeatSlotProps } from '../components/table/SeatSlot';
@@ -846,7 +855,7 @@ import {
   tableDecisionIsReady,
 } from '../lib/tableActionDecision';
 import { safeErrorMessage, shouldSurfaceError } from '../utils/safeErrorMessage';
-import { serverNow } from '../utils/serverClock';
+import { currentFrameLagMs, serverNow } from '../utils/serverClock';
 import { breakCountdownKey, shouldResyncAtBreakCountdown } from '../lib/breakCountdownResync';
 import { visibleTimeBankAllowance } from '../utils/timeBankAllowanceView';
 // Dan 2026-08-21, item 15: hero's live hand strength under their seat box.
@@ -1840,6 +1849,11 @@ function LiveTablePage({
   const navigate = useNavigate();
   const location = useLocation();
   const toast = useToast();
+  /* Turns in a row the clock ran out with no tap in between (2026-12-06). */
+  const heroTimeoutStreakRef = useRef(0);
+  /* The slow-connection warning's memory outlives effect re-runs, so its
+     two-minute spacing holds whatever re-renders (2026-12-06). */
+  const slowConnectionStateRef = useRef(INITIAL_SLOW_CONNECTION_STATE);
 
   // ─── MULTI-TABLE SOUND GATE ───
   // In multi-table mode, only the actively-focused tab plays ambient sounds
@@ -2707,6 +2721,8 @@ function LiveTablePage({
     /* The break's end, from the database, handed to the reconnect ladder so it
        waits out a restart it may never have been told about over a socket. */
     scheduledRestartUntil: maintenanceBreak.active ? maintenanceBreak.breakEndsAtMs : null,
+    /* Its own turn is cut out of a backlog first (2026-12-06). */
+    ownUserId: userId && userId !== 'guest' ? userId : null,
   });
 
   /**
@@ -8440,6 +8456,36 @@ function LiveTablePage({
     tableState.currentPlayerSeat > 0 &&
     tableState.currentPlayerSeat === tableState.heroSeat &&
     tableState.isHandInProgress;
+
+  /* THE ACTION LANE (2026-12-06): while this table has the viewer's own
+     decision up, background reads elsewhere in the app wait (lib/actionLane),
+     so a weak connection carries the action first. Cleared on every change
+     and on unmount, so a closed table can never hold a read. */
+  useEffect(() => {
+    const laneKey = `table:${tableId || ''}`;
+    setOwnTurnActive(laneKey, isHeroTurnContext);
+    return () => setOwnTurnActive(laneKey, false);
+  }, [tableId, isHeroTurnContext]);
+
+  /* SLOW CONNECTION (2026-12-06): while the viewer holds a seat, warn once
+     per episode when the engine's frames reach this device late, naming the
+     pre-action buttons, which the engine plays on time however late the
+     screen is. See lib/tablePresenceNotices. */
+  const heroSeatedForNotices = tableState.heroSeat > 0;
+  useEffect(() => {
+    if (!heroSeatedForNotices) return;
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      const step = stepSlowConnection(slowConnectionStateRef.current, currentFrameLagMs(now), now);
+      slowConnectionStateRef.current = step.state;
+      if (step.warn) toast.warning(SLOW_CONNECTION_MESSAGE, 6000);
+    };
+    const id = window.setInterval(tick, 1000);
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [heroSeatedForNotices, toast]);
 
   /**
    * ═══ AN ARMED PRE-ACTION MUST NOT FLASH THE ACTION PANEL (Dan 2026-08-29) ═══
@@ -15654,7 +15700,13 @@ function LiveTablePage({
             !timeBankUnlimitedRef.current &&
             (handState.show_buy_more as boolean);
           const timedOutAction = handState.timed_out_action as string;
-          if (showBuyMore) {
+          /* ARE YOU STILL HERE (2026-12-06): the second turn in a row the
+             clock ran out, say so before the third sits the player out. */
+          const streak = noteHeroTimeout(heroTimeoutStreakRef.current);
+          heroTimeoutStreakRef.current = streak.streak;
+          if (streak.warn) {
+            toast.warning(STILL_HERE_MESSAGE, 8000);
+          } else if (showBuyMore) {
             // Player has ZERO time banks left — prompt to buy more
             toast.warning(
               `You Were Auto-${timedOutAction === 'check' ? 'Checked' : 'Folded'}, No Time Banks Remaining. Visit The Diamond Store To Purchase More!`,
@@ -27231,6 +27283,8 @@ function LiveTablePage({
       try {
         // Read at the tap: a retained callback must not send a token from an
         // earlier render. A missing decision is refreshed, never sent unbound.
+        // Any tap is the player at the table (2026-12-06, lib/tablePresenceNotices).
+        heroTimeoutStreakRef.current = noteHeroTapped();
         const res = await submitTableDecision({
           actionContext: tableStateRef.current.actionContext,
           allowContextless: false,

@@ -280,7 +280,7 @@ function handToText(hand: HandRecord): string {
         : r.shownCards?.length
           ? ` [${r.shownCards.map((c) => `${c.rank}${String(c.suit).charAt(0)}`).join(' ')}]`
           : '';
-      lines.push(`${r.name}: ${r.label}${amt}${extra}`);
+      lines.push(`${r.name}: ${r.label}${amt}${extra}${r.autoNote ? ` (${r.autoNote})` : ''}`);
     }
     if (s.isFinal)
       lines.push(`Pot: ${m.pots.map((p) => `${p.label}(${money(p.amount)})`).join(' ')}`);

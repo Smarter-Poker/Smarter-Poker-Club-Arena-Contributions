@@ -295,11 +295,43 @@ describe('submitAction re-sends an action nobody answered', () => {
       error: api.ACTION_NOT_DELIVERED_MESSAGE,
       code: 'ACTION_NOT_DELIVERED',
     });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    /* 2026-12-06: a send abandoned at its deadline teaches the next send
+       that this link is slow, so the second waits longer (actionCallTimeoutMs)
+       instead of three short waits that each give up on a request still in
+       flight. Two or three sends fit the budget depending on that; what is
+       pinned is one key and the budget. */
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(3);
     expect(new Set(keysOf(fetchMock)).size).toBe(1);
     // Shorter than the shortest action clock (15s), with time left to act again.
     expect(Date.now() - started).toBeLessThanOrEqual(api.ACTION_DELIVERY_BUDGET_MS + 500);
     expect(api.ACTION_DELIVERY_BUDGET_MS).toBeLessThan(15_000);
+  });
+
+  it('on a link slower than four seconds, the next send waits for it (2026-12-06)', async () => {
+    // First send: nothing back by the deadline. Second: answered at five seconds.
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(silent)
+      .mockImplementationOnce(
+        (_url: string, init: RequestInit) =>
+          new Promise((resolve, reject) => {
+            const t = setTimeout(() => resolve(ok()), 5_000);
+            init.signal?.addEventListener('abort', () => {
+              clearTimeout(t);
+              reject(new DOMException('aborted', 'AbortError'));
+            });
+          })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await settle(api.submitAction('table-1', 'u1', 'call', 20, 'ctx-1'));
+
+    expect(res.success).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(new Set(keysOf(fetchMock)).size).toBe(1);
+    expect(api.actionCallTimeoutMs()).toBeGreaterThan(api.ENGINE_CLOCKED_CALL_TIMEOUT_MS);
+    expect(api.actionCallTimeoutMs()).toBeLessThanOrEqual(api.ENGINE_ACTION_CALL_MAX_TIMEOUT_MS);
   });
 
   it('the give-up sentence is not suppressed, is Title Case and has no em dash', () => {

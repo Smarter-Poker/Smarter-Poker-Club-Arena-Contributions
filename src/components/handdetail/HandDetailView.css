@@ -734,3 +734,12 @@
   background: rgba(116, 223, 255, 0.05);
   border-color: rgba(116, 223, 255, 0.28);
 }
+
+/* Why the table acted for a seat (2026-12-06): a second, quieter line under
+   the verb, so an engine-made fold never reads as the player's choice. */
+.hdv__auto-note {
+  display: block;
+  font-weight: 500;
+  opacity: 0.85;
+  white-space: normal;
+}

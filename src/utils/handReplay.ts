@@ -114,6 +114,17 @@ export interface ReplayActionInput {
    * level, so it must not be differenced against a raise-TO level.
    */
   dead?: boolean;
+  /**
+   * WHO MADE THIS DECISION (2026-12-06). The engine writes `origin` on every
+   * action: `player`, `pre_action`, `horse_policy`, or `forced` when the
+   * engine acted for the seat (blinds, and a fold or check when the clock ran
+   * out or the seat was sitting out). `autoReason` says which of those it was
+   * and `lateByMs` how late a refused tap arrived, when the engine records
+   * them. Absent on older hands; every reader degrades to the generic note.
+   */
+  origin?: string | null;
+  autoReason?: string | null;
+  lateByMs?: number | null;
 }
 
 export interface ReplayWinnerInput {
@@ -295,6 +306,11 @@ export interface ReplayRow {
   verb: ReplayVerb;
   /** Title Cased, per the house popup rule. */
   label: string;
+  /**
+   * Why the ENGINE made this decision for the seat, in plain words, or null
+   * when the player made it. See `autoActionNote`.
+   */
+  autoNote: string | null;
   /** Incremental chips for this action. Negative on a returned uncalled bet. */
   amount: number;
   /** The player's stack the moment after this action. Null when unrecoverable. */
@@ -684,6 +700,40 @@ function ritBoardsFromActions(actions: ReplayActionInput[]): StoredCard[][] {
 const isSystemAction = (a: ReplayActionInput) =>
   String(a.userId || '') === 'system' || /^rit_board_/.test(String(a.action || ''));
 
+/**
+ * WHY THE TABLE ACTED FOR A SEAT, IN WORDS (2026-12-06).
+ *
+ * Coachtim68, 2026-12-06: his kings were checked twice and then folded on
+ * the turn by the engine, and his hand history drew three ordinary rows -
+ * "Check", "Check", "Fold" - exactly as if he had chosen them. A player who
+ * sees his kings fold with no explanation concludes the game is rigged; a
+ * player told "Your Clock Ran Out" knows what happened and what to do.
+ *
+ * Only a fold or check the engine made counts (`origin: 'forced'`); forced
+ * blinds and antes are ordinary forced money and say nothing. `autoReason`
+ * and `lateByMs` come from newer engines; without them the note is the
+ * honest generic one.
+ */
+export function autoActionNote(input: {
+  verb: ReplayVerb;
+  origin?: string | null;
+  autoReason?: string | null;
+  lateByMs?: number | null;
+}): string | null {
+  if (input.origin !== 'forced') return null;
+  if (input.verb !== 'fold' && input.verb !== 'check') return null;
+  const reason = String(input.autoReason ?? '').toLowerCase();
+  const late = Number(input.lateByMs);
+  if (Number.isFinite(late) && late > 0) {
+    const seconds = Math.max(0.1, Math.round(late / 100) / 10);
+    return `Clock Ran Out, Action Arrived ${seconds.toFixed(1)} Seconds Late`;
+  }
+  if (reason === 'sat_out' || reason === 'sitting_out') return 'Sitting Out';
+  if (reason === 'disconnected') return 'Disconnected';
+  if (reason === 'timeout' || reason === 'timebank_expired') return 'Clock Ran Out';
+  return 'Acted By The Table';
+}
+
 /** Title Case, per Dan's popup rule. Applied to every label this produces. */
 export function titleCase(text: string): string {
   return String(text || '')
@@ -813,6 +863,7 @@ export function buildReplay(input: ReplayInput): ReplayModel {
         stackAfter: null,
         showsMuck: false,
         shownCards: null,
+        autoNote: null,
         discardedCard: null,
         privateCards: null,
         // Synthesised because the log had no blinds at all: a live blind.
@@ -882,6 +933,7 @@ export function buildReplay(input: ReplayInput): ReplayModel {
       stackAfter: null,
       showsMuck: false,
       shownCards: null,
+      autoNote: null,
       discardedCard: null,
       privateCards: null,
       dead: false,
@@ -958,6 +1010,12 @@ export function buildReplay(input: ReplayInput): ReplayModel {
       // CSS has something to hang off; the LABEL is what the player reads.
       verb: verb ?? 'unknown',
       label: labelFor(a.action, verb),
+      autoNote: autoActionNote({
+        verb: verb ?? 'unknown',
+        origin: a.origin,
+        autoReason: a.autoReason,
+        lateByMs: a.lateByMs,
+      }),
       amount: increment,
       stackAfter: null,
       dead: isDead,
@@ -1099,6 +1157,7 @@ export function buildReplay(input: ReplayInput): ReplayModel {
       stackAfter: null,
       showsMuck: false,
       shownCards: hole,
+      autoNote: null,
       discardedCard: null,
       privateCards: null,
       dead: false,
@@ -1574,6 +1633,14 @@ export function replayInputFromRow(
          be the literal string `ante` hit the fallback and a bomb pot's
          `bomb_ante` was read as live money in front of the seat. */
       dead: r.dead === true,
+      origin: typeof r.origin === 'string' ? r.origin : null,
+      autoReason:
+        typeof r.autoReason === 'string'
+          ? r.autoReason
+          : typeof r.reason === 'string'
+            ? r.reason
+            : null,
+      lateByMs: typeof r.lateByMs === 'number' && Number.isFinite(r.lateByMs) ? r.lateByMs : null,
     };
   });
   const winners = arr(row.winners).map((w) => {

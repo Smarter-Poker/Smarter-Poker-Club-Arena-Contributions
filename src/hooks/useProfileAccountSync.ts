@@ -1,3 +1,4 @@
+import { whenActionLaneClear } from '../lib/actionLane';
 import { useCallback, useEffect, useRef } from 'react';
 import { clearClubPrivateReadCaches } from '../lib/clubPrivateReadCaches';
 import { ownProfile } from '../lib/ownProfile';
@@ -94,6 +95,14 @@ export function ProfileAccountSync() {
       scheduled = false;
       if (!owns() || reading || document.visibilityState === 'hidden' || !pending.size) return;
       reading = true;
+      /* THE ACTION LANE (2026-12-06): the account read waits while the
+         viewer's own decision is up, so it never competes with their action
+         on a weak connection. Domains requested meanwhile join this read. */
+      await whenActionLaneClear();
+      if (!owns()) {
+        reading = false;
+        return;
+      }
       const domains = [...pending];
       pending.clear();
       const announce = notifyMetadata;

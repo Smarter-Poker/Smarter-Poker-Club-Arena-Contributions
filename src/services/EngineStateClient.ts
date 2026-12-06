@@ -20,7 +20,7 @@
  * tested with jsdom. The React binding lives in hooks/useEngineTableState.
  */
 
-import { noteServerTime, serverNow } from '../utils/serverClock';
+import { noteServerTime, noteEngineMeasuredOneWayLag, serverNow } from '../utils/serverClock';
 import jsonPatch from 'fast-json-patch';
 import {
   engineSocketMux,
@@ -1105,6 +1105,43 @@ export class EngineStateClient {
    */
   static readonly INBOX_CATCH_UP_MS = 400;
   static readonly INBOX_STALE_MS = 3_000;
+  /**
+   * THE PLAYER'S OWN TURN DOES NOT WAIT BEHIND THE PAST (2026-12-06).
+   *
+   * Coachtim68, older Android phone, 2026-12-06: fifteen times in one
+   * satellite his table "fell behind the engine" by 3 to 7 seconds, and each
+   * time his own turn sat in this queue behind chip slides and other seats'
+   * actions while the engine's clock on that turn was already running. His
+   * kings were checked twice and folded; one tap reached the engine 7.5
+   * seconds after his clock had expired. INBOX_STALE_MS bounds the backlog
+   * for the TABLE; a backlog that is holding back a decision the viewer owns
+   * is spending the viewer's own clock, so it is cut at a third of that.
+   * Everything the bound normally guarantees still holds: state frames are
+   * applied, owed events are delivered, and only moments that have passed
+   * are dropped (and reported as the gap a reconnect raises).
+   */
+  static readonly INBOX_OWN_TURN_STALE_MS = 1_000;
+  /** The signed-in viewer, so the drain can recognise a turn that is theirs. */
+  private ownUserId: string | null = null;
+
+  setOwnUserId(userId: string | null | undefined): void {
+    this.ownUserId = typeof userId === 'string' && userId.length > 0 ? userId : null;
+  }
+
+  /** True when a turn_change for the viewer's own seat is waiting in the queue. */
+  private ownTurnQueued(): boolean {
+    const own = this.ownUserId;
+    if (!own) return false;
+    for (const msg of this.inbox) {
+      if (
+        msg.type === 'EVENT' &&
+        msg.payload?.type === 'turn_change' &&
+        msg.payload?.user_id === own
+      )
+        return true;
+    }
+    return false;
+  }
   /** Events one drain may dispatch back to back before it lets input in. */
   static readonly INBOX_CATCH_UP_BURST = 8;
 
@@ -1347,6 +1384,14 @@ export class EngineStateClient {
       // LIGHTNING PHASE 8: a decision-queue frame feeds the shared queue and
       // stops here; it is not this table's private state.
       if (noteLightningUserEvent(msg.payload)) return;
+      /* The engine's own measurement of this player's link (2026-12-06):
+         the one-way delay it took from its PING round trips. It feeds the
+         same clock correction the heartbeat does; serverNow() takes the
+         larger. Private to this player, never a game event. */
+      if (msg.payload?.type === 'seat_lag') {
+        noteEngineMeasuredOneWayLag(Number(msg.payload.one_way_lag_ms));
+        return;
+      }
       // Private, unsequenced, idempotent: straight through, never queued.
       try {
         this.opts.onUserEvent(msg.payload);
@@ -1392,8 +1437,10 @@ export class EngineStateClient {
       // Only in front of somebody. A hidden tab's timers are throttled by the
       // browser, so its queue is late by design; it is brought to the present
       // on the first drain after it is shown again.
+      const headWait = this.headWaitMs();
       if (
-        this.headWaitMs() >= EngineStateClient.INBOX_STALE_MS &&
+        (headWait >= EngineStateClient.INBOX_STALE_MS ||
+          (headWait >= EngineStateClient.INBOX_OWN_TURN_STALE_MS && this.ownTurnQueued())) &&
         !(typeof document !== 'undefined' && document.visibilityState === 'hidden')
       ) {
         this.skipToPresent();

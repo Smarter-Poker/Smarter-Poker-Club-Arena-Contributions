@@ -1,0 +1,4 @@
+{
+  "_owner": "claude/phone-action-lane-2026-12-06 - useProfileAccountSync (first paint, global header) waits on the action lane so an account read never competes with a player's own action on a weak connection (Coachtim68, 2026-12-06). The lane is ~60 lines of module state with no imports; lazy-loading it would let the first read go out before the gate exists.",
+  "modules": ["src/lib/actionLane.ts"]
+}

@@ -79,10 +79,19 @@ export function useEngineTableState(
      * reads it on mount. This is the wire from that reading into the ladder.
      */
     scheduledRestartUntil?: number | null;
+    /**
+     * The signed-in viewer (2026-12-06). The client cuts a backlog that is
+     * holding back this viewer's own turn sooner than any other backlog:
+     * see EngineStateClient.INBOX_OWN_TURN_STALE_MS.
+     */
+    ownUserId?: string | null;
   }
 ): UseEngineTableStateResult {
   const enabled = opts?.enabled ?? true;
   const scheduledRestartUntil = opts?.scheduledRestartUntil ?? null;
+  const ownUserId = opts?.ownUserId ?? null;
+  const ownUserIdRef = useRef<string | null>(ownUserId);
+  ownUserIdRef.current = ownUserId;
   const [topUpCapabilityRoom, setTopUpCapabilityRoom] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<EngineSnapshot | null>(null);
   const [seq, setSeq] = useState<number>(0);
@@ -102,6 +111,10 @@ export function useEngineTableState(
   useEffect(() => {
     clientRef.current?.noteScheduledRestart(scheduledRestartUntil);
   }, [scheduledRestartUntil]);
+
+  useEffect(() => {
+    clientRef.current?.setOwnUserId?.(ownUserId);
+  }, [ownUserId]);
 
   useEffect(() => {
     if (!tableId || !enabled) return;
@@ -149,6 +162,7 @@ export function useEngineTableState(
     // not spend its first three retries escalating before the effect below
     // gets a turn.
     client.noteScheduledRestart(scheduledRestartUntilRef.current);
+    client.setOwnUserId?.(ownUserIdRef.current);
     void client.connect();
 
     return () => {

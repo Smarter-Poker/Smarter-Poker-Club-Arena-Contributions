@@ -295,6 +295,40 @@ describe('EngineStateClient - the queue never shows the past', () => {
     c.disconnect();
   });
 
+  it("the viewer's own turn is cut out of a backlog after one second, not three (2026-12-06)", async () => {
+    const { c, observed } = await connectedClient();
+    c.setOwnUserId('hero-user');
+    event(1, { type: 'player_action' });
+    event(2, { type: 'pot_update' });
+    live()._frame({
+      type: 'SNAPSHOT',
+      tableId: TABLE,
+      seq: 50,
+      state: { hand_number: 9, action_context: 'hero-turn' },
+    });
+    event(3, { type: 'turn_change', action_context: 'hero-turn', user_id: 'hero-user' });
+    now += 1_100;
+    await flush();
+    // Well under the table's three-second bound, the hero is already looking
+    // at their own decision against current state.
+    expect(observed).toEqual(['event:engine_event_gap', 'snapshot:9', 'event:turn_change']);
+    c.disconnect();
+  });
+
+  it("another seat's turn in the same backlog still waits for the table's ordinary bound", async () => {
+    const { c, observed } = await connectedClient();
+    c.setOwnUserId('hero-user');
+    event(1, { type: 'player_action' });
+    event(2, { type: 'pot_update' });
+    event(3, { type: 'turn_change', user_id: 'villain-user' });
+    now += 1_100;
+    await flush();
+    // Behind, so the catch-up burst runs, but nothing is skipped: the
+    // decision is not the viewer's, and the animations are owed (10.6).
+    expect(observed).toEqual(['event:player_action', 'event:pot_update', 'event:turn_change']);
+    c.disconnect();
+  });
+
   it('a newest turn_change that outran its state is held, never shown against old wagers', async () => {
     const { c, observed } = await connectedClient();
     live()._frame({

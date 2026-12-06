@@ -16,6 +16,7 @@ import { supabase } from '../lib/supabase';
 import { AUTH_STORAGE_KEY, parseJwtPayload, readLocalSession } from '../lib/authUtils';
 import { captureClientError, isClientErrorSinkEnabled, reportError } from '../utils/errorReporter';
 import { HEARTBEAT_NOT_DELIVERED, HEARTBEAT_TABLE_NOT_RUNNING } from './heartbeatCodes';
+import { noteRoundTrip, typicalRoundTripMs } from '../utils/serverClock';
 import { PRE_ACTION_REFUSED, PRE_ACTION_TABLE_NOT_RUNNING } from '../lib/preActionSync';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -329,6 +330,27 @@ async function engineFetch(url: string, init: RequestInit = {}): Promise<Respons
  * idempotency key - is retried on it.
  */
 export const ENGINE_CLOCKED_CALL_TIMEOUT_MS = 4_000;
+
+/**
+ * HOW LONG ONE ACTION SEND MAY WAIT, ON THIS LINK (2026-12-06).
+ *
+ * A fixed four seconds is right on a normal connection and wrong on a slow
+ * one: Coachtim68's phone took 6 to 14 seconds there and back, so every send
+ * was abandoned while it was still in flight and he was shown "Your Action
+ * Could Not Be Confirmed" for taps the engine may well have been about to
+ * receive. The deadline now stretches to half again the typical recent round
+ * trip, never below the old four seconds and never past nine, and is still
+ * bounded by the action's own delivery budget. The re-send carries the same
+ * key, so a longer wait never risks a double action.
+ */
+export const ENGINE_ACTION_CALL_MAX_TIMEOUT_MS = 9_000;
+export function actionCallTimeoutMs(now: number = Date.now()): number {
+  const typical = typicalRoundTripMs(now);
+  return Math.min(
+    ENGINE_ACTION_CALL_MAX_TIMEOUT_MS,
+    Math.max(ENGINE_CLOCKED_CALL_TIMEOUT_MS, Math.round(typical * 1.5))
+  );
+}
 async function engineFetchWithin<T = Response>(
   url: string,
   init: RequestInit,
@@ -685,8 +707,10 @@ export async function submitAction(
       let response: Response;
       let receipt: ActionResult | undefined;
       let observedRefusal = false;
+      let attemptSentAt = Date.now();
       try {
         const budgetLeft = ACTION_DELIVERY_BUDGET_MS - (Date.now() - startedAt);
+        attemptSentAt = Date.now();
         const answered = await engineFetchWithin(
           `${GAME_SERVER_URL}/action`,
           {
@@ -694,7 +718,7 @@ export async function submitAction(
             headers,
             body: JSON.stringify({ tableId, action, amount, idempotencyKey, actionContext }),
           },
-          Math.min(ENGINE_CLOCKED_CALL_TIMEOUT_MS, Math.max(500, budgetLeft)),
+          Math.min(actionCallTimeoutMs(), Math.max(500, budgetLeft)),
           async (answer) => {
             observedRefusal = answer.status === 400;
             const payload = answer.ok || answer.status === 400 ? await answer.json() : undefined;
@@ -712,7 +736,10 @@ export async function submitAction(
         );
         response = answered.response;
         receipt = answered.receipt;
+        noteRoundTrip(Date.now() - attemptSentAt);
       } catch (err) {
+        // Abandoned at its deadline: the trip took at least this long.
+        if (isDeadlineAbort(err)) noteRoundTrip(Date.now() - attemptSentAt);
         // A changed login is a refusal by this client, never a lost request.
         if (err instanceof Error && err.message === 'Engine request login changed') throw err;
         // A complete refusal status is authoritative even if its explanatory
@@ -792,7 +819,15 @@ export async function submitAction(
  * answered for an engine it could not reach.
  */
 export const ACTION_DELIVERY_BUDGET_MS = 10_000;
-const UNDELIVERED_BACKOFFS_MS = [400, 900];
+/* The FIRST re-send goes at once (2026-12-06). A request that died has
+   already cost the player its whole wait (up to ENGINE_CLOCKED_CALL_TIMEOUT_MS
+   on a link that went quiet); a further pause before trying again spends the
+   player's own decision clock on nothing. Coachtim68's tap on 2026-12-06
+   reached the engine 7.5 seconds late. The key makes an instant repeat as
+   safe as a delayed one: the engine answers a key it has run with its first
+   answer. The second re-send still backs off, so a link that is truly down
+   is not hammered. */
+const UNDELIVERED_BACKOFFS_MS = [0, 400];
 
 /** True when the same action should be sent again; waits out the backoff. */
 async function waitToResendUndelivered(undelivered: number, startedAt: number): Promise<boolean> {
@@ -997,10 +1032,12 @@ export async function sendHeartbeat(
   if (circuitBreaker.isOpen()) {
     return { success: false, error: 'Circuit breaker open - server unreachable' };
   }
+  let beatSentAt = Date.now();
   try {
     const headers = await getAuthHeaders();
     // Shorter than the five-second cadence, so a beat that gets no answer is
     // a counted miss before the next one is due (see engineFetchWithin).
+    beatSentAt = Date.now();
     const response = await engineFetchWithin(`${GAME_SERVER_URL}/heartbeat`, {
       method: 'POST',
       headers,
@@ -1029,6 +1066,9 @@ export async function sendHeartbeat(
       return { success: false, error: `Server error (${response.status})` };
     }
     circuitBreaker.recordSuccess();
+    /* The heartbeat is the table's round trip to the engine: the one number
+       that sees a delay every frame shares (utils/serverClock, 2026-12-06). */
+    noteRoundTrip(Date.now() - beatSentAt);
     return (await response.json()) as ActionResult;
   } catch (err: unknown) {
     /* A beat that outlived its deadline is a miss, and is reported as one, but
@@ -1038,7 +1078,14 @@ export async function sendHeartbeat(
        would outlast the trouble and stop the beats exactly when the engine
        most needs to hear one. A deadline costs one request per beat and
        nothing more, so there is no storm for the breaker to prevent. */
-    if (!isDeadlineAbort(err)) circuitBreaker.recordFailure(err, 'GameServerAPI.heartbeat');
+    if (isDeadlineAbort(err)) {
+      /* A beat abandoned at its deadline still measured something: the round
+         trip is at least that long. On a link slower than the deadline it is
+         the only measurement there will be (2026-12-06, utils/serverClock). */
+      noteRoundTrip(Date.now() - beatSentAt);
+    } else {
+      circuitBreaker.recordFailure(err, 'GameServerAPI.heartbeat');
+    }
     return { success: false, error: 'Server unreachable', code: HEARTBEAT_NOT_DELIVERED };
   }
 }
