@@ -1,7 +1,7 @@
 {
   "schema": "horse-option-switch-state/v1",
-  "asOfUtc": "2026-12-06T18:21:24.940Z",
-  "auditMax": 269,
+  "asOfUtc": "2026-12-06T19:14:22.392Z",
+  "auditMax": 270,
   "rows": {
     "cashDefenceTrimColdCalls": {
       "state": "on",
@@ -357,6 +357,11 @@
       "state": "on",
       "auditId": 163,
       "changedAt": "2026-11-20T22:38:31.323Z"
+    },
+    "omahaRiverFreqIsRecencyBlended": {
+      "state": "shadow",
+      "auditId": 270,
+      "changedAt": "2026-12-06T19:12:35.559Z"
     },
     "omahaRiverMediumBetStrongHandCalls": {
       "state": "on",
