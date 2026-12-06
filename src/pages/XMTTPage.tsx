@@ -129,9 +129,17 @@ export default function XMTTPage() {
   const [detail, setDetail] = useState<TournamentDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [unregisteringId, setUnregisteringId] = useState<string | null>(null);
+  const unregisteringIdRef = useRef<string | null>(null);
 
   const mountedRef = useIsMounted();
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(errorTimerRef.current);
+    };
+  }, []);
 
   const loadTournaments = useCallback((_clubId?: string) => lobby.refresh(), [lobby.refresh]);
   const detailRead = useRef(0);
@@ -186,8 +194,10 @@ export default function XMTTPage() {
           mountedRef.current &&
           viewScopeRef.current === scope &&
           generation === detailRead.current
-        )
+        ) {
+          clearTimeout(errorTimerRef.current);
           setActionError('Tournament Details Unavailable. Please Try Again.');
+        }
       } finally {
         if (
           mountedRef.current &&
@@ -279,7 +289,10 @@ export default function XMTTPage() {
 
   const handleUnregister = async (tournamentId: string) => {
     if (!user || !clubId) return;
+    if (unregisteringIdRef.current !== null || isRegisteringMtt) return;
     const commandScope = viewScope;
+    unregisteringIdRef.current = tournamentId;
+    setUnregisteringId(tournamentId);
     try {
       // unregisterPlayer handles buy-in refund, status validation, CAS deletion, and rollback
       const result = await tournamentService.unregisterPlayer(tournamentId, user.id);
@@ -291,7 +304,16 @@ export default function XMTTPage() {
       if (!mountedRef.current || viewScopeRef.current !== commandScope) return;
       setActionError(safeErrorMessage(err));
       clearTimeout(errorTimerRef.current);
-      errorTimerRef.current = setTimeout(() => setActionError(null), 5000);
+      errorTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setActionError(null);
+      }, 5000);
+    } finally {
+      if (unregisteringIdRef.current === tournamentId) {
+        unregisteringIdRef.current = null;
+      }
+      if (mountedRef.current && viewScopeRef.current === commandScope) {
+        setUnregisteringId(null);
+      }
     }
   };
 
@@ -365,7 +387,9 @@ export default function XMTTPage() {
       if (!mountedRef.current || viewScopeRef.current !== commandScope) return;
       setActionError(safeErrorMessage(err));
       clearTimeout(errorTimerRef.current);
-      errorTimerRef.current = setTimeout(() => setActionError(null), 5000);
+      errorTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setActionError(null);
+      }, 5000);
     } finally {
       if (mountedRef.current && viewScopeRef.current === commandScope) setWaitlistProcessing(null);
     }
@@ -375,6 +399,8 @@ export default function XMTTPage() {
     clearTimeout(errorTimerRef.current);
     setActionError(null);
     setWaitlistProcessing(null);
+    unregisteringIdRef.current = null;
+    setUnregisteringId(null);
   }, [viewScope]);
 
   const filtered = tournaments;
@@ -425,6 +451,7 @@ export default function XMTTPage() {
       secondary: {
         label: 'Unregister',
         ink: 'red',
+        disabled: unregisteringId === t.id || isRegisteringMtt,
         onClick: (e) => {
           e.stopPropagation();
           handleUnregister(t.id);
@@ -437,7 +464,10 @@ export default function XMTTPage() {
             ? 'Working...'
             : 'Register',
         ink: isTournamentEntryUnavailable(t, t.registered_count ?? 0) ? 'muted' : 'white',
-        disabled: isRegisteringMtt || isTournamentEntryUnavailable(t, t.registered_count ?? 0),
+        disabled:
+          isRegisteringMtt ||
+          unregisteringId === t.id ||
+          isTournamentEntryUnavailable(t, t.registered_count ?? 0),
         onClick: (e) => {
           e.stopPropagation();
           handleRegister(t.id);

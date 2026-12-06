@@ -25,13 +25,16 @@ import { usePlayerPreference } from '../../hooks/usePlayerPreference';
  * something hits over 1,000 use 1K").
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
 import styles from './CommissionHistoryModal.module.css';
 import { reportError } from '../../utils/errorReporter';
 import { compactChips } from '../../utils/format';
 import { SpadeConsole } from '../console/SpadeConsole';
 import { chipCents } from '../../utils/cashierAmount';
+import { useIsMounted } from '../../hooks/useIsMounted';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
+import { resolveClubUUID } from '../../utils/clubIdResolver';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -58,9 +61,19 @@ interface CommissionSummary {
 interface CommissionHistoryModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** The agent's auth user_id (Agent.userId), NOT the agents-table primary key. */
   agentId: string;
   agentName: string;
+  clubId?: string;
 }
+
+const EMPTY_SUMMARY: CommissionSummary = {
+  totalEarned: 0,
+  totalPaid: 0,
+  pending: 0,
+  thisMonth: 0,
+  lastMonth: 0,
+};
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // COMPONENT
@@ -71,16 +84,15 @@ export default function CommissionHistoryModal({
   onClose,
   agentId,
   agentName,
+  clubId,
 }: CommissionHistoryModalProps) {
+  const isMountedRef = useIsMounted();
+  const requestIdRef = useRef(0);
+  const trapRef = useFocusTrap<HTMLDivElement>(isOpen);
   const [entries, setEntries] = useState<CommissionEntry[]>([]);
-  const [summary, setSummary] = useState<CommissionSummary>({
-    totalEarned: 0,
-    totalPaid: 0,
-    pending: 0,
-    thisMonth: 0,
-    lastMonth: 0,
-  });
+  const [summary, setSummary] = useState<CommissionSummary>(EMPTY_SUMMARY);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = usePlayerPreference<'all' | 'rake' | 'payout'>(
     'commissionHistory.filter',
     'all',
@@ -94,20 +106,30 @@ export default function CommissionHistoryModal({
   const [visibleEntries, setVisibleEntries] = useState<Set<number>>(new Set());
 
   useEffect(() => {
+    setVisibleEntries(new Set());
     const timers = entries.map((_, i) =>
       setTimeout(() => setVisibleEntries((prev) => new Set(prev).add(i)), i * 50)
     );
     return () => timers.forEach(clearTimeout);
-  }, [entries.length]);
+  }, [entries]);
 
   useEffect(() => {
-    if (isOpen && agentId) {
-      loadCommissions();
-    }
-  }, [isOpen, agentId, dateRange]);
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
-  const loadCommissions = async () => {
+  const loadCommissions = useCallback(async () => {
+    if (!agentId) return;
+    const requestId = ++requestIdRef.current;
     setLoading(true);
+    setError(null);
     try {
       // Build date filter
       let dateFilter = '';
@@ -120,81 +142,110 @@ export default function CommissionHistoryModal({
         dateFilter = monthAgo.toISOString();
       }
 
-      // Fetch commission entries
-      // agent_commissions schema: id, club_id, user_id, amount, commission_rate, source_type, source_id, notes, created_at
+      const resolvedClubId = clubId ? await resolveClubUUID(clubId) : '';
+      if (!isMountedRef.current || requestId !== requestIdRef.current) return;
+
+      // Fetch commission entries from v_agent_commissions (security_invoker view over
+      // agent_commissions: id, club_id, user_id, amount, commission_rate, source_type,
+      // source_id, notes, created_at, settled_at, settled_via, settlement_id).
       let query = supabase
-        .from('agent_commissions')
-        .select('id, created_at, source_type, amount, notes')
+        .from('v_agent_commissions')
+        .select('id, created_at, source_type, amount, notes, settled_at')
         .eq('user_id', agentId)
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(200);
+
+      if (resolvedClubId) {
+        query = query.eq('club_id', resolvedClubId);
+      }
 
       if (dateFilter) {
         query = query.gte('created_at', dateFilter);
       }
 
-      const { data, error } = await query;
+      const { data, error: queryError } = await query;
+      if (!isMountedRef.current || requestId !== requestIdRef.current) return;
 
-      if (!error && data) {
-        setEntries(
-          data.map((e: any) => ({
-            id: e.id,
-            date: e.created_at,
-            type: e.source_type || 'rake',
-            amount: e.amount,
-            description: e.notes || '',
-            sourcePlayer: undefined,
-            sourceTable: undefined,
-          }))
-        );
-
-        // Calculate summary
-        const totalEarned = chipCents(
-          data
-            .filter((e: any) => (e.source_type || 'rake') === 'rake')
-            .reduce((sum: number, e: any) => sum + (e.amount || 0), 0)
-        );
-        const totalPaid = chipCents(
-          data
-            .filter((e: any) => (e.source_type || 'rake') === 'payout')
-            .reduce((sum: number, e: any) => sum + Math.abs(e.amount || 0), 0)
-        );
-
-        const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-        const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-
-        const thisMonth = chipCents(
-          data
-            .filter(
-              (e: any) =>
-                new Date(e.created_at) >= thisMonthStart && (e.source_type || 'rake') === 'rake'
-            )
-            .reduce((sum: number, e: any) => sum + (e.amount || 0), 0)
-        );
-
-        const lastMonth = chipCents(
-          data
-            .filter(
-              (e: any) =>
-                new Date(e.created_at) >= lastMonthStart &&
-                new Date(e.created_at) < thisMonthStart &&
-                (e.source_type || 'rake') === 'rake'
-            )
-            .reduce((sum: number, e: any) => sum + (e.amount || 0), 0)
-        );
-
-        setSummary({
-          totalEarned,
-          totalPaid,
-          pending: totalEarned - totalPaid,
-          thisMonth,
-          lastMonth,
-        });
+      if (queryError) {
+        throw queryError;
       }
+
+      const rows = data || [];
+      setEntries(
+        rows.map((e: any) => ({
+          id: e.id,
+          date: e.created_at,
+          type: e.source_type || 'rake',
+          amount: e.amount,
+          description: e.notes || '',
+          sourcePlayer: undefined,
+          sourceTable: undefined,
+        }))
+      );
+
+      // Calculate summary
+      const totalEarned = chipCents(
+        rows
+          .filter((e: any) => (e.source_type || 'rake') === 'rake')
+          .reduce((sum: number, e: any) => sum + (e.amount || 0), 0)
+      );
+      const totalPaid = chipCents(
+        rows
+          .filter((e: any) => (e.source_type || 'rake') === 'payout')
+          .reduce((sum: number, e: any) => sum + Math.abs(e.amount || 0), 0)
+      );
+
+      const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+      const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+
+      const thisMonth = chipCents(
+        rows
+          .filter(
+            (e: any) =>
+              new Date(e.created_at) >= thisMonthStart && (e.source_type || 'rake') === 'rake'
+          )
+          .reduce((sum: number, e: any) => sum + (e.amount || 0), 0)
+      );
+
+      const lastMonth = chipCents(
+        rows
+          .filter(
+            (e: any) =>
+              new Date(e.created_at) >= lastMonthStart &&
+              new Date(e.created_at) < thisMonthStart &&
+              (e.source_type || 'rake') === 'rake'
+          )
+          .reduce((sum: number, e: any) => sum + (e.amount || 0), 0)
+      );
+
+      setSummary({
+        totalEarned,
+        totalPaid,
+        pending: totalEarned - totalPaid,
+        thisMonth,
+        lastMonth,
+      });
     } catch (err) {
+      if (!isMountedRef.current || requestId !== requestIdRef.current) return;
       reportError(err, 'CommissionHistoryModal.Failed_to_load_commissions');
+      setEntries([]);
+      setSummary(EMPTY_SUMMARY);
+      setError('Could Not Load Commission History. Please Try Again.');
+    } finally {
+      if (isMountedRef.current && requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
-    setLoading(false);
-  };
+  }, [agentId, clubId, dateRange, isMountedRef]);
+
+  useEffect(() => {
+    if (isOpen && agentId) {
+      void loadCommissions();
+    } else {
+      requestIdRef.current += 1;
+      setError(null);
+    }
+  }, [isOpen, agentId, loadCommissions]);
 
   const filteredEntries = filter === 'all' ? entries : entries.filter((e) => e.type === filter);
 
@@ -221,7 +272,14 @@ export default function CommissionHistoryModal({
 
   return (
     <div className={styles.overlay} onClick={onClose}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={trapRef}
+        className={styles.modal}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="commission-history-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <SpadeConsole
           onClose={onClose}
           as="div"
@@ -230,46 +288,49 @@ export default function CommissionHistoryModal({
           titleId="commission-history-title"
           foot="foot"
         >
-          {/* Earnings, as rows on the glass. */}
-          <div className={styles.rows}>
-            <div className={styles.row}>
-              <span className={`${styles.rowLabel} sc-label sc-ink--blue`}>Total Earned</span>
-              <span className={`${styles.rowValue} sc-ink--silver`}>
-                {compactChips(summary.totalEarned)}
-              </span>
-            </div>
-            <div className={styles.row}>
-              <span className={`${styles.rowLabel} sc-label sc-ink--blue`}>Total Paid Out</span>
-              <span className={`${styles.rowValue} sc-ink--silver`}>
-                {compactChips(summary.totalPaid)}
-              </span>
-            </div>
-            {/* Pending is money owed and not yet moved: the master's held ink. */}
-            <div className={styles.row}>
-              <span className={`${styles.rowLabel} sc-label sc-ink--blue`}>Pending</span>
-              <span className={`${styles.rowValue} sc-ink--gold`}>
-                {compactChips(summary.pending)}
-              </span>
-            </div>
-            <div className={styles.row}>
-              <span className={`${styles.rowLabel} sc-label sc-ink--blue`}>This Month</span>
-              <span className={`${styles.rowValue} sc-ink--silver`}>
-                {compactChips(summary.thisMonth)}
-              </span>
-            </div>
-            <div className={styles.row}>
-              <span className={`${styles.rowLabel} sc-label sc-ink--blue`}>Last Month</span>
-              <span className={`${styles.rowValue} sc-ink--silver`}>
-                {compactChips(summary.lastMonth)}
-              </span>
-            </div>
-            {trendPercent !== null && (
+          {/* Earnings, as rows on the glass. Hidden while an error is active so
+              a failed read never masquerades as $0. */}
+          {!error && (
+            <div className={styles.rows}>
               <div className={styles.row}>
-                <span className={`${styles.rowLabel} sc-label sc-ink--blue`}>Month On Month</span>
-                <span className={`${styles.rowValue} sc-ink--green`}>+{trendPercent}%</span>
+                <span className={`${styles.rowLabel} sc-label sc-ink--blue`}>Total Earned</span>
+                <span className={`${styles.rowValue} sc-ink--silver`}>
+                  {compactChips(summary.totalEarned)}
+                </span>
               </div>
-            )}
-          </div>
+              <div className={styles.row}>
+                <span className={`${styles.rowLabel} sc-label sc-ink--blue`}>Total Paid Out</span>
+                <span className={`${styles.rowValue} sc-ink--silver`}>
+                  {compactChips(summary.totalPaid)}
+                </span>
+              </div>
+              {/* Pending is money owed and not yet moved: the master's held ink. */}
+              <div className={styles.row}>
+                <span className={`${styles.rowLabel} sc-label sc-ink--blue`}>Pending</span>
+                <span className={`${styles.rowValue} sc-ink--gold`}>
+                  {compactChips(summary.pending)}
+                </span>
+              </div>
+              <div className={styles.row}>
+                <span className={`${styles.rowLabel} sc-label sc-ink--blue`}>This Month</span>
+                <span className={`${styles.rowValue} sc-ink--silver`}>
+                  {compactChips(summary.thisMonth)}
+                </span>
+              </div>
+              <div className={styles.row}>
+                <span className={`${styles.rowLabel} sc-label sc-ink--blue`}>Last Month</span>
+                <span className={`${styles.rowValue} sc-ink--silver`}>
+                  {compactChips(summary.lastMonth)}
+                </span>
+              </div>
+              {trendPercent !== null && (
+                <div className={styles.row}>
+                  <span className={`${styles.rowLabel} sc-label sc-ink--blue`}>Month On Month</span>
+                  <span className={`${styles.rowValue} sc-ink--green`}>+{trendPercent}%</span>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Filters: lit words, never rounded pills. */}
           <div className={styles.filters}>
@@ -331,6 +392,17 @@ export default function CommissionHistoryModal({
           <div className={styles.entriesList}>
             {loading ? (
               <div className={`${styles.state} sc-copy sc-copy--center`}>Loading...</div>
+            ) : error ? (
+              <div className={`${styles.state} sc-copy sc-copy--center sc-ink--red`} role="alert">
+                <div>{error}</div>
+                <button
+                  type="button"
+                  className={styles.closeWord}
+                  onClick={() => void loadCommissions()}
+                >
+                  Retry
+                </button>
+              </div>
             ) : filteredEntries.length === 0 ? (
               <div className={`${styles.state} sc-copy sc-copy--center`}>
                 No Commission History Found

@@ -25,9 +25,10 @@
  * open-reset effect are all exactly as they were.
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { copyText } from '../../lib/share';
 import { useIsMounted } from '../../hooks/useIsMounted';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { supabase } from '../../lib/supabase';
 import { referralIdFor } from '../../lib/referralId';
 import { resolveClubUUID } from '../../utils/clubIdResolver';
@@ -78,6 +79,11 @@ export default function PlayerInviteModal({
   onPlayerAdded,
 }: PlayerInviteModalProps) {
   const isMounted = useIsMounted();
+  const trapRef = useFocusTrap<HTMLDivElement>(isOpen);
+  const addingRef = useRef<string | null>(null);
+  const invitingRef = useRef(false);
+  const searchSeqRef = useRef(0);
+  const inviteSeqRef = useRef(0);
   const [mode, setMode] = useState<'search' | 'invite'>('search');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<ExistingPlayer[]>([]);
@@ -90,6 +96,25 @@ export default function PlayerInviteModal({
   const [adding, setAdding] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [mounted, setMounted] = useState(false);
+  const isBusy = adding !== null || inviting;
+
+  const handleSafeClose = useCallback(() => {
+    if (addingRef.current !== null || invitingRef.current) return;
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (addingRef.current !== null || invitingRef.current) return;
+        e.preventDefault();
+        handleSafeClose();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, handleSafeClose]);
 
   useEffect(() => {
     if (isOpen) {
@@ -102,6 +127,13 @@ export default function PlayerInviteModal({
   }, [isOpen]);
 
   useEffect(() => {
+    searchSeqRef.current += 1;
+    inviteSeqRef.current += 1;
+    addingRef.current = null;
+    invitingRef.current = false;
+    setAdding(null);
+    setInviting(false);
+    setSearching(false);
     if (isOpen) {
       setSearchQuery('');
       setSearchResults([]);
@@ -112,7 +144,18 @@ export default function PlayerInviteModal({
 
   // Search for existing players
   const handleSearch = async () => {
-    if (!searchQuery.trim()) return;
+    // Strip PostgREST `.or()` logic/filter delimiters and wildcards so input
+    // containing commas or parentheses cannot trigger HTTP 400 parse errors.
+    const sanitizedQuery = searchQuery
+      .trim()
+      .replace(/[,()*%\\'"]/g, '')
+      .trim();
+    if (!sanitizedQuery) {
+      setSearchResults([]);
+      setMessage(null);
+      return;
+    }
+    const seq = ++searchSeqRef.current;
     setSearching(true);
     setMessage(null);
 
@@ -128,17 +171,20 @@ export default function PlayerInviteModal({
            owner inviting someone they know by name needs it. What comes BACK
            is the arena name. */
         .or(
-          `username.ilike.%${searchQuery}%,display_name.ilike.%${searchQuery}%,alias.ilike.%${searchQuery}%`
+          `username.ilike.%${sanitizedQuery}%,display_name.ilike.%${sanitizedQuery}%,alias.ilike.%${sanitizedQuery}%`
         )
         .limit(10);
 
       if (error) throw error;
+      if (!isMounted.current || seq !== searchSeqRef.current) return;
 
       // Filter out players already in club
       const { data: existingMembers } = await supabase
         .from('club_members')
         .select('user_id')
         .eq('club_id', await resolveClubUUID(clubId));
+
+      if (!isMounted.current || seq !== searchSeqRef.current) return;
 
       const existingIds = new Set(existingMembers?.map((m) => m.user_id) || []);
 
@@ -154,13 +200,20 @@ export default function PlayerInviteModal({
       );
     } catch (err) {
       reportError(err, 'PlayerInviteModal.Search_failed');
-      if (isMounted.current) setMessage({ type: 'error', text: 'Search failed' });
+      if (isMounted.current && seq === searchSeqRef.current) {
+        setMessage({ type: 'error', text: 'Search failed' });
+      }
+    } finally {
+      if (isMounted.current && seq === searchSeqRef.current) {
+        setSearching(false);
+      }
     }
-    setSearching(false);
   };
 
   // Add existing player to agent
   const handleAddPlayer = async (player: ExistingPlayer) => {
+    if (addingRef.current !== null) return;
+    addingRef.current = player.id;
     setAdding(player.id);
     if (isMounted.current) setMessage(null);
 
@@ -186,15 +239,22 @@ export default function PlayerInviteModal({
         return;
       }
 
-      if (isMounted.current)
+      if (isMounted.current) {
         setMessage({ type: 'success', text: `${player.displayName} added successfully!` });
-      setSearchResults((prev) => prev.filter((p) => p.id !== player.id));
-      onPlayerAdded?.();
+        setSearchResults((prev) => prev.filter((p) => p.id !== player.id));
+        onPlayerAdded?.();
+      }
     } catch (err) {
       reportError(err, 'PlayerInviteModal.Failed_to_add_player');
       if (isMounted.current) setMessage({ type: 'error', text: 'Failed to add player' });
+    } finally {
+      if (addingRef.current === player.id) {
+        addingRef.current = null;
+      }
+      if (isMounted.current) {
+        setAdding(null);
+      }
     }
-    setAdding(null);
   };
 
   // Build the agent's shareable invite link.
@@ -208,11 +268,15 @@ export default function PlayerInviteModal({
   // fn_redeem_club_invite_code resolves `ref` to the agent, attaches the new
   // player to their downline, and admits them to the club.
   const generateInviteCode = async () => {
+    if (invitingRef.current) return;
+    invitingRef.current = true;
+    const seq = ++inviteSeqRef.current;
     setInviting(true);
     if (isMounted.current) setMessage(null);
 
     try {
       const resolvedClubId = await resolveClubUUID(clubId);
+      if (!isMounted.current || seq !== inviteSeqRef.current) return;
 
       // player_number is what the redemption RPC matches on; the raw user id
       // works too and is the fallback when a profile has no number yet.
@@ -221,6 +285,8 @@ export default function PlayerInviteModal({
         .select('player_number')
         .eq('id', agentUserId)
         .maybeSingle();
+
+      if (!isMounted.current || seq !== inviteSeqRef.current) return;
 
       const ref = referralIdFor(profile?.player_number) || agentUserId;
       let link = `${publicOrigin()}/hub/club-arena/invite/${resolvedClubId}?ref=${ref}`;
@@ -241,35 +307,46 @@ export default function PlayerInviteModal({
         reportError(err, 'PlayerInviteModal.shortLink');
       }
 
-      if (isMounted.current) {
+      if (isMounted.current && seq === inviteSeqRef.current) {
         setInviteCode(link);
         setMessage({ type: 'success', text: 'Invite link ready!' });
       }
     } catch (err) {
       reportError(err, 'PlayerInviteModal.Failed_to_generate_invite');
-      if (isMounted.current) setMessage({ type: 'error', text: 'Failed to generate invite link' });
+      if (isMounted.current && seq === inviteSeqRef.current) {
+        setMessage({ type: 'error', text: 'Failed to generate invite link' });
+      }
+    } finally {
+      invitingRef.current = false;
+      if (isMounted.current && seq === inviteSeqRef.current) {
+        setInviting(false);
+      }
     }
-    setInviting(false);
   };
 
   // Copy the invite link
   const copyCode = () => {
     if (!inviteCode) return;
-    void copyText(inviteCode, 'PlayerInviteModal.copy').then((ok) =>
+    void copyText(inviteCode, 'PlayerInviteModal.copy').then((ok) => {
+      if (!isMounted.current) return;
       setMessage(
         ok
           ? { type: 'success', text: 'Link Copied' }
           : { type: 'error', text: 'Could Not Copy. Select The Link To Copy It.' }
-      )
-    );
+      );
+    });
   };
 
   if (!isOpen) return null;
 
   return (
-    <div className={styles.overlay} onClick={onClose}>
+    <div className={styles.overlay} onClick={handleSafeClose}>
       <div
+        ref={trapRef}
         className={styles.modal}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="player-invite-title"
         onClick={(e) => e.stopPropagation()}
         style={{
           opacity: mounted ? 1 : 0,
@@ -278,7 +355,8 @@ export default function PlayerInviteModal({
         }}
       >
         <SpadeConsole
-          onClose={onClose}
+          onClose={handleSafeClose}
+          closeDisabled={isBusy}
           as="div"
           eyebrow="Downline"
           title="Add Player"
@@ -328,7 +406,7 @@ export default function PlayerInviteModal({
                   aria-label="Search By Username"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyPress={(e) => e.key === 'Enter' && handleSearch()}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
                 />
                 {/* This button's label used to be the empty string. */}
                 <button
@@ -374,7 +452,7 @@ export default function PlayerInviteModal({
                         type="button"
                         className={styles.addWord}
                         onClick={() => handleAddPlayer(player)}
-                        disabled={adding === player.id}
+                        disabled={adding !== null}
                       >
                         {adding === player.id ? 'Adding' : 'Add'}
                       </button>
@@ -416,7 +494,12 @@ export default function PlayerInviteModal({
 
           {/* ONE action for the whole sheet, so the foot stays the flat cap. */}
           <div className={styles.close}>
-            <button type="button" className={styles.closeWord} onClick={onClose}>
+            <button
+              type="button"
+              className={styles.closeWord}
+              onClick={handleSafeClose}
+              disabled={isBusy}
+            >
               Close
             </button>
           </div>

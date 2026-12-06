@@ -74,6 +74,7 @@ import {
   liveSeatTableIds,
 } from '../services/IntegrityActionService';
 import { useIsMounted } from '../hooks/useIsMounted';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import { reportError } from '../utils/errorReporter';
 
 import { safeErrorMessage } from '../utils/safeErrorMessage';
@@ -230,6 +231,8 @@ export default function AgentManagementPage() {
   const [availableMembers, setAvailableMembers] = useState<ClubMembership[]>([]);
   const [isLoadingMembers, setIsLoadingMembers] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const creatingRef = useRef(false);
+  const createModalTrapRef = useFocusTrap<HTMLDivElement>(showAddModal);
   const [newAgentForm, setNewAgentForm] = useState<{
     userId: string;
     role: 'super_agent' | 'agent' | 'sub_agent';
@@ -277,6 +280,7 @@ export default function AgentManagementPage() {
     setAvailableMembers([]);
     setIsLoadingMembers(false);
     setIsCreating(false);
+    creatingRef.current = false;
     setNewAgentForm({ ...EMPTY_AGENT_FORM });
     setVisibleAgents(new Set());
     setRecentDistributions([]);
@@ -308,6 +312,8 @@ export default function AgentManagementPage() {
     setBanDays('');
     setAvailableMembers([]);
     setIsLoadingMembers(false);
+    setIsCreating(false);
+    creatingRef.current = false;
     setNewAgentForm({ ...EMPTY_AGENT_FORM });
     setVisibleAgents(new Set());
     setRecentDistributions([]);
@@ -938,7 +944,7 @@ export default function AgentManagementPage() {
 
   // Create new agent (real Supabase call)
   const handleCreateAgent = async () => {
-    if (!clubId || !newAgentForm.userId) return;
+    if (!clubId || !newAgentForm.userId || creatingRef.current || isCreating) return;
     const requestScope = captureScope();
 
     // Every agent is prepaid; there is no credit line to assign (Dan, October 2026).
@@ -947,6 +953,7 @@ export default function AgentManagementPage() {
       return;
     }
 
+    creatingRef.current = true;
     setIsCreating(true);
     try {
       const newAgent = await AgentService.createAgent({
@@ -977,15 +984,30 @@ export default function AgentManagementPage() {
         `Failed to create agent: ${err instanceof Error ? err.message : 'Unknown Error'}`
       );
     } finally {
+      creatingRef.current = false;
       if (scopeIsCurrent(requestScope)) setIsCreating(false);
     }
   };
 
-  // Reset form when modal closes
-  const handleCloseModal = () => {
+  // Reset form when modal closes (blocked while a create request is in flight)
+  const handleCloseModal = useCallback(() => {
+    if (creatingRef.current || isCreating) return;
     setShowAddModal(false);
     setNewAgentForm({ ...EMPTY_AGENT_FORM });
-  };
+  }, [isCreating]);
+
+  useEffect(() => {
+    if (!showAddModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (creatingRef.current || isCreating) return;
+        e.preventDefault();
+        handleCloseModal();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [showAddModal, isCreating, handleCloseModal]);
 
   const refreshAgentsForCurrentScope = async (
     source: 'retry' | 'transfer-complete' | 'player-added',
@@ -1301,7 +1323,7 @@ export default function AgentManagementPage() {
                           <button
                             type="button"
                             onClick={() => {
-                              setCommissionAgentId(agent.id);
+                              setCommissionAgentId(agent.userId);
                               setCommissionAgentName(agent.displayName || 'Agent');
                               setShowCommissionModal(true);
                             }}
@@ -1605,13 +1627,22 @@ export default function AgentManagementPage() {
       {showAddModal && (
         <div className={styles.modalOverlay} onClick={handleCloseModal}>
           <div
+            ref={createModalTrapRef}
             className={`arena-case arena-ops-case ${styles.modal}`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-agent-modal-title"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 className="arena-section-title">
+            <h2 id="create-agent-modal-title" className="arena-section-title">
               Create New Agent
               <span className="arena-switch">
-                <button type="button" aria-label="Close" onClick={handleCloseModal}>
+                <button
+                  type="button"
+                  aria-label="Close"
+                  onClick={handleCloseModal}
+                  disabled={isCreating}
+                >
                   ×
                 </button>
               </span>
@@ -1769,7 +1800,7 @@ export default function AgentManagementPage() {
               >
                 {isCreating ? 'Creating...' : 'Create Agent'}
               </button>
-              <button type="button" onClick={handleCloseModal}>
+              <button type="button" onClick={handleCloseModal} disabled={isCreating}>
                 Cancel
               </button>
             </div>
@@ -1801,6 +1832,7 @@ export default function AgentManagementPage() {
         }}
         agentId={commissionAgentId || ''}
         agentName={commissionAgentName}
+        clubId={resolvedClubUuidRef.current || clubId || ''}
       />
 
       {/* Player Invite Modal */}

@@ -26,9 +26,10 @@ import { usePlayerPreference } from '../../hooks/usePlayerPreference';
  * read, write and guard is kept; only the paint changed.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useClubRole } from '../../hooks';
+import { useIsMounted } from '../../hooks/useIsMounted';
 import { MembershipService } from '../../services/MembershipService';
 import { readLocalSession } from '../../lib/authUtils';
 import { useToast } from '../common/Toast';
@@ -82,6 +83,12 @@ function RegistrationApprovalScope({
   const [search, setSearch] = usePlayerPreference('registrationApprovals.search', '', clubId);
   const [loading, setLoading] = useState(true);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const mountedRef = useIsMounted();
+  const busyRef = useRef<string | null>(null);
+  const activeTournamentIdRef = useRef(tournamentId);
+  activeTournamentIdRef.current = tournamentId;
+  const isCurrentScope = (targetTournamentId: string) =>
+    mountedRef.current && activeTournamentIdRef.current === targetTournamentId;
 
   const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
@@ -166,17 +173,23 @@ function RegistrationApprovalScope({
       .slice(0, 25);
   }, [members, approvedIds, search]);
 
-  const refreshApprovals = async () => {
+  const refreshApprovals = async (targetTournamentId = tournamentId) => {
     try {
-      setApprovals(await loadApprovals());
+      const nextRows = await loadApprovals();
+      if (!isCurrentScope(targetTournamentId)) return;
+      setApprovals(nextRows);
       setFailed(false);
     } catch (error) {
+      if (!isCurrentScope(targetTournamentId)) return;
       reportError(error, 'RegistrationApprovalsPanel.load_approvals');
       setFailed(true);
     }
   };
 
   const approve = async (userId: string) => {
+    if (busyRef.current !== null) return;
+    const targetTournamentId = tournamentId;
+    busyRef.current = userId;
     setBusyUserId(userId);
     try {
       // readLocalSession is the canonical client-side identity read: the
@@ -185,39 +198,54 @@ function RegistrationApprovalScope({
       // thing the pre-push hook refuses.
       const approver = readLocalSession()?.userId ?? null;
       const { error } = await supabase.from('tournament_registration_approvals').insert({
-        tournament_id: tournamentId,
+        tournament_id: targetTournamentId,
         user_id: userId,
         approved_by: approver,
       });
+      if (!isCurrentScope(targetTournamentId)) return;
       if (error && !/duplicate|unique/i.test(error.message || '')) {
         reportError(error, 'RegistrationApprovalsPanel.approve');
         toast.error('Could not approve that player.');
         return;
       }
       toast.success('Player approved to register.');
-      await refreshApprovals();
+      await refreshApprovals(targetTournamentId);
     } finally {
-      setBusyUserId(null);
+      if (busyRef.current === userId) {
+        busyRef.current = null;
+      }
+      if (isCurrentScope(targetTournamentId)) {
+        setBusyUserId(null);
+      }
     }
   };
 
   const revoke = async (userId: string) => {
+    if (busyRef.current !== null) return;
+    const targetTournamentId = tournamentId;
+    busyRef.current = userId;
     setBusyUserId(userId);
     try {
       const { error } = await supabase
         .from('tournament_registration_approvals')
         .delete()
-        .eq('tournament_id', tournamentId)
+        .eq('tournament_id', targetTournamentId)
         .eq('user_id', userId);
+      if (!isCurrentScope(targetTournamentId)) return;
       if (error) {
         reportError(error, 'RegistrationApprovalsPanel.revoke');
         toast.error('Could not revoke that approval.');
         return;
       }
       toast.success('Approval revoked.');
-      await refreshApprovals();
+      await refreshApprovals(targetTournamentId);
     } finally {
-      setBusyUserId(null);
+      if (busyRef.current === userId) {
+        busyRef.current = null;
+      }
+      if (isCurrentScope(targetTournamentId)) {
+        setBusyUserId(null);
+      }
     }
   };
 
@@ -268,7 +296,7 @@ function RegistrationApprovalScope({
                   <button
                     type="button"
                     className="regApprovals-word sc-ink--red"
-                    disabled={busyUserId === a.user_id}
+                    disabled={busyUserId !== null}
                     onClick={() => void revoke(a.user_id)}
                   >
                     Revoke
@@ -300,7 +328,7 @@ function RegistrationApprovalScope({
                   <button
                     type="button"
                     className="regApprovals-word sc-ink--green"
-                    disabled={busyUserId === m.userId}
+                    disabled={busyUserId !== null}
                     onClick={() => void approve(m.userId)}
                   >
                     Approve

@@ -249,6 +249,19 @@ export default function TournamentPage() {
   const isProcessingRebuy =
     processingRef.current?.owner === selectionOwner &&
     processingOwner === processingRef.current.token;
+  const [unregisteringOwner, setUnregisteringOwner] = useState<object | null>(null);
+  const unregisteringRef = useRef<{ owner: typeof selectionOwner; token: object } | null>(null);
+  const isUnregistering =
+    unregisteringRef.current?.owner === selectionOwner &&
+    unregisteringOwner === unregisteringRef.current.token;
+  const [startingOwner, setStartingOwner] = useState<object | null>(null);
+  const startingRef = useRef<{ owner: typeof selectionOwner; token: object } | null>(null);
+  const isStarting =
+    startingRef.current?.owner === selectionOwner && startingOwner === startingRef.current.token;
+  const [joiningOwner, setJoiningOwner] = useState<object | null>(null);
+  const joiningRef = useRef<{ owner: typeof selectionOwner; token: object } | null>(null);
+  const isJoiningTable =
+    joiningRef.current?.owner === selectionOwner && joiningOwner === joiningRef.current.token;
   /** One immutable token for one visible rebuy offer. A failed request keeps
    * this token so a retry can only replay the same purchase. */
   const rebuyPromptTokenRef = useRef<{ owner: typeof selectionOwner; token: string } | null>(null);
@@ -400,6 +413,12 @@ export default function TournamentPage() {
     setCanAddOnNow(false);
     processingRef.current = null;
     setProcessingOwner(null);
+    unregisteringRef.current = null;
+    setUnregisteringOwner(null);
+    startingRef.current = null;
+    setStartingOwner(null);
+    joiningRef.current = null;
+    setJoiningOwner(null);
     setVisibleTournaments(new Set());
     loadingRef.current = false;
   }, [clubId]);
@@ -691,18 +710,30 @@ export default function TournamentPage() {
   };
 
   const handleStart = async () => {
-    if (!selectedTournament || !clubId) return;
+    if (!selectedTournament || !clubId || startingRef.current?.owner === selectionOwner) return;
+    const operation = { owner: selectionOwner, token: {} };
+    startingRef.current = operation;
+    setStartingOwner(operation.token);
     try {
       await tournamentService.startTournament(selectedTournament.id);
       await refreshSelectedTournament(selectionOwner, selectedTournament.id);
     } catch (error) {
       if (ownsSelection(selectionOwner))
         toast.error('Failed to start: ' + (error as Error).message);
+    } finally {
+      if (startingRef.current === operation) {
+        startingRef.current = null;
+        if (ownsSelection(selectionOwner)) setStartingOwner(null);
+      }
     }
   };
 
   const handleJoinTable = async () => {
-    if (!selectedTournament || !currentUser.id) return;
+    if (!selectedTournament || !currentUser.id || joiningRef.current?.owner === selectionOwner)
+      return;
+    const operation = { owner: selectionOwner, token: {} };
+    joiningRef.current = operation;
+    setJoiningOwner(operation.token);
     try {
       const { data: tables, error: tablesErr } = await supabase
         .from('tables')
@@ -721,6 +752,7 @@ export default function TournamentPage() {
            what is deleted" is the actual intent, and it is the phrasing that
            stays correct if a future insert ever omits the column. */
         .not('is_deleted', 'is', true);
+      if (!ownsSelection(selectionOwner)) return;
       if (tablesErr) {
         toast.error('Failed to load tables');
         return;
@@ -738,6 +770,7 @@ export default function TournamentPage() {
         .in('table_id', tableIds)
         .is('left_at', null)
         .maybeSingle();
+      if (!ownsSelection(selectionOwner)) return;
       if (seatErr) {
         toast.error('Failed to check seat status');
         return;
@@ -769,17 +802,25 @@ export default function TournamentPage() {
       );
     } catch (e) {
       reportError(e, 'TournamentPage.error');
-      toast.error('Failed to join tournament table');
+      if (ownsSelection(selectionOwner)) toast.error('Failed to join tournament table');
+    } finally {
+      if (joiningRef.current === operation) {
+        joiningRef.current = null;
+        if (ownsSelection(selectionOwner)) setJoiningOwner(null);
+      }
     }
   };
 
   // Unregister
   const handleUnregister = async () => {
-    if (!selectedTournament) return;
+    if (!selectedTournament || unregisteringRef.current?.owner === selectionOwner) return;
     if (currentUser.id === 'guest') {
       toast.error('You must be logged in to unregister');
       return;
     }
+    const operation = { owner: selectionOwner, token: {} };
+    unregisteringRef.current = operation;
+    setUnregisteringOwner(operation.token);
     try {
       const result = await tournamentService.unregisterPlayer(
         selectedTournament.id,
@@ -790,12 +831,18 @@ export default function TournamentPage() {
       membershipRevision.current += 1;
       setIsRegistered(false);
       // The database owns the exact pool, bounty, fee and wallet/ticket split.
-      // Realtime refreshes the tournament row; this page must not reconstruct
+      // Refresh the authoritative tournament row instead of reconstructing
       // financial state from a mutable buy-in display value.
       toast.success(tournamentUnregisterSuccessText(result));
+      await refreshSelectedTournament(selectionOwner, selectedTournament.id);
     } catch (error) {
       if (ownsSelection(selectionOwner))
         toast.error('Unregister failed: ' + (error as Error).message);
+    } finally {
+      if (unregisteringRef.current === operation) {
+        unregisteringRef.current = null;
+        if (ownsSelection(selectionOwner)) setUnregisteringOwner(null);
+      }
     }
   };
 
@@ -1514,12 +1561,18 @@ export default function TournamentPage() {
       return {
         secondary: back,
         primary: isRegistered
-          ? { label: 'Unregister', ink: 'red' as const, onClick: handleUnregister }
+          ? {
+              label: 'Unregister',
+              ink: 'red' as const,
+              disabled: isUnregistering,
+              onClick: handleUnregister,
+            }
           : isTournamentEntryUnavailable(t, t.current_players)
             ? { label: 'Entry Unavailable', ink: 'muted' as const, disabled: true }
             : {
                 label: `Register (${moneyExact(totalBuyIn(t.buy_in_amount, t.buy_in_fee, t))})`,
                 ink: 'white' as const,
+                disabled: isRegisteringMtt,
                 onClick: handleRegister,
               },
       };
@@ -1536,6 +1589,7 @@ export default function TournamentPage() {
         primary: {
           label: isRegistered ? 'Go To Table' : 'Watch',
           ink: 'white' as const,
+          disabled: isJoiningTable,
           onClick: handleJoinTable,
         },
       };
@@ -1872,7 +1926,7 @@ export default function TournamentPage() {
                        AUTO-CANCELS at start with < 3 registered, so enabling
                        this control at 2 players cancelled the tournament the
                        moment the owner clicked Start. */
-                    disabled={selectedTournament.current_players < 3}
+                    disabled={isStarting || selectedTournament.current_players < 3}
                   >
                     Start Tournament
                   </button>
