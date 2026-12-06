@@ -1437,6 +1437,36 @@ export interface OmahaLifetimeStreetRecordProvider {
     game: 'plo4' | 'plo5',
     street: 'turn' | 'river'
   ): { bets: number; opps: number } | null;
+  /** recency-blended unopened first-wager record (OPPONENT-HUD's `eff` layer). Optional: absent = no record. */
+  recentUnopenedWagerRecord?(
+    opponentId: string,
+    game: 'plo4' | 'plo5',
+    street: 'turn' | 'river',
+    players: 'hu' | 'mw'
+  ): { bets: number; opps: number } | null;
+  /** recency-blended first-wager fold record (OPPONENT-HUD's `eff` layer). Optional: absent = no record. */
+  recentFirstWagerFoldRecord?(
+    opponentId: string,
+    game: 'plo4' | 'plo5',
+    street: 'turn' | 'river',
+    players: 'hu' | 'mw',
+    size: 'small' | 'big'
+  ): { folds: number; opps: number } | null;
+  /** live session first-wager fold record (OPPONENT-HUD's `ss.st` layer). Optional: absent = no record. */
+  sessionFirstWagerFoldRecord?(
+    opponentId: string,
+    game: 'plo4' | 'plo5',
+    street: 'turn' | 'river',
+    players: 'hu' | 'mw',
+    size: 'small' | 'big',
+    atMs: number
+  ): { folds: number; opps: number } | null;
+  /** recency-blended river raise-facing-bet record (OPPONENT-HUD's `eff['r.rBet.<hu|mw>']`). Optional. */
+  recentRiverRaiseRecord?(
+    opponentId: string,
+    game: 'plo4' | 'plo5',
+    players: 'hu' | 'mw'
+  ): { raises: number; opps: number } | null;
 }
 /** The in-memory provider (tests and benches; production gets OPPONENT-HUD's). Counts only. */
 export class OmahaLifetimeStreetRecordMemory implements OmahaLifetimeStreetRecordProvider {
@@ -3603,6 +3633,114 @@ export class HorseMind {
       stabSize = null;
     }
     return { foldSmall: fold('small'), foldBig: fold('big'), stabSize };
+  }
+  /**
+   * RECENCY-BLENDED STAB DEFENCE RECORD (omahaRiverFreqIsRecencyBlended, default off; 2026-12-06): reads the opponent's
+   * 7-day-recency-blended unopened first-wager counts (`eff`), falling back to null when the provider has no recent read.
+   */
+  static omahaRecentStabDefenceRecordOf(
+    userId: string,
+    variant: string,
+    street: string,
+    opponents: number
+  ): { bets: number; opps: number } | null {
+    const provider = this.omahaLifetimeStreetRecords;
+    if (!provider?.recentUnopenedWagerRecord) return null;
+    const game = String(variant ?? '').toLowerCase();
+    if ((game !== 'plo4' && game !== 'plo5') || (street !== 'turn' && street !== 'river'))
+      return null;
+    try {
+      const r = provider.recentUnopenedWagerRecord(
+        userId,
+        game,
+        street,
+        opponents <= 1 ? 'hu' : 'mw'
+      );
+      if (!r) return null;
+      const bets = Number(r.bets);
+      const opps = Number(r.opps);
+      if (!Number.isFinite(bets) || !Number.isFinite(opps) || !(opps > 0) || bets < 0) return null;
+      return { bets: Math.min(bets, opps), opps };
+    } catch {
+      return null;
+    }
+  }
+  /**
+   * RECENCY + SESSION RIVER OPENING RECORDS (omahaRiverOpeningIsRecencyAndRaisePriced, default off; 2026-12-06):
+   * reads 7d-recency-blended river folds (`eff`), live session river folds (`ss.st`, deterministic via `atMs`), and
+   * 7d-recency-blended river raises facing a bet (`eff['r.rBet.<hu|mw>']`). Pure; never reads wall clock.
+   */
+  static omahaRecentRiverOpeningRecordsOf(
+    userId: string,
+    variant: string,
+    opponents: number,
+    atMs: number
+  ): {
+    recentFoldSmall: { folds: number; opps: number } | null;
+    recentFoldBig: { folds: number; opps: number } | null;
+    sessionFoldSmall: { folds: number; opps: number } | null;
+    sessionFoldBig: { folds: number; opps: number } | null;
+    recentRaise: { raises: number; opps: number } | null;
+  } {
+    const none = {
+      recentFoldSmall: null,
+      recentFoldBig: null,
+      sessionFoldSmall: null,
+      sessionFoldBig: null,
+      recentRaise: null,
+    };
+    const provider = this.omahaLifetimeStreetRecords;
+    if (!provider) return none;
+    const game = String(variant ?? '').toLowerCase();
+    if (game !== 'plo4' && game !== 'plo5') return none;
+    const players = opponents <= 1 ? 'hu' : 'mw';
+    const normFold = (r: { folds: number; opps: number } | null | undefined) => {
+      if (!r) return null;
+      const folds = Number(r.folds);
+      const opps = Number(r.opps);
+      if (!Number.isFinite(folds) || !Number.isFinite(opps) || !(opps > 0) || folds < 0)
+        return null;
+      return { folds: Math.min(folds, opps), opps };
+    };
+    const rFold = (size: 'small' | 'big') => {
+      try {
+        return normFold(
+          provider.recentFirstWagerFoldRecord?.(userId, game, 'river', players, size)
+        );
+      } catch {
+        return null;
+      }
+    };
+    const sFold = (size: 'small' | 'big') => {
+      try {
+        return Number.isFinite(atMs) && atMs > 0
+          ? normFold(
+              provider.sessionFirstWagerFoldRecord?.(userId, game, 'river', players, size, atMs)
+            )
+          : null;
+      } catch {
+        return null;
+      }
+    };
+    let recentRaise: { raises: number; opps: number } | null = null;
+    try {
+      const r = provider.recentRiverRaiseRecord?.(userId, game, players);
+      if (r) {
+        const raises = Number(r.raises);
+        const opps = Number(r.opps);
+        if (Number.isFinite(raises) && Number.isFinite(opps) && opps > 0 && raises >= 0)
+          recentRaise = { raises: Math.min(raises, opps), opps };
+      }
+    } catch {
+      recentRaise = null;
+    }
+    return {
+      recentFoldSmall: rFold('small'),
+      recentFoldBig: rFold('big'),
+      sessionFoldSmall: sFold('small'),
+      sessionFoldBig: sFold('big'),
+      recentRaise,
+    };
   }
   /**
    * HOLD'EM RIVER FIRST-WAGER RECORD (holdemRiverBluffIsPricedOnPeople, default off): one opponent's lifetime public

@@ -354,6 +354,115 @@ export function omahaOpeningBinsOnBoard(
   return { mass0, mass, beat, tie };
 }
 
+/**
+ * PEOPLE-ONLY HEADS-UP RIVER RAISE-FACING-BET RATES (omahaRiverOpeningIsRecencyAndRaisePriced, default OFF; 2026-12-06).
+ * Measured on production people-only `opponent_hud_profiles.life['r.rBet.hu']` (51 PLO4 / 37 PLO5 people, zero Horses,
+ * each person capped at <=20% of game weight): PLO4 0.0889 (capped n 1,037.2), PLO5 0.0689 (capped n 1,052.6).
+ */
+export const OMAHA_RIVER_RAISE_PEOPLE_RATE: Readonly<Record<'plo4' | 'plo5', number>> =
+  Object.freeze({
+    plo4: 0.0889,
+    plo5: 0.0689,
+  });
+/** Shrinkage pseudo-opportunities behind an opponent's recency-blended river raise-facing-bet record. */
+export const OMAHA_RIVER_RAISE_PRIOR_OPPS = 40;
+/** Minimum live-session river fold responses before session/recent divergence blending activates. */
+export const OMAHA_RIVER_SESSION_FOLD_MIN_OPPS = 4;
+/** Baseline shrinkage pseudo-opportunities for session fold weight (capped at 0.5 when stationary). */
+export const OMAHA_RIVER_SESSION_FOLD_PRIOR_OPPS = 12;
+/** Divergence z^2 half-point for shifting river fold weight onto the live session. */
+export const OMAHA_RIVER_SESSION_SHIFT_Z2_HALF = 4;
+
+export interface OmahaRiverOpeningRecencyRecords {
+  recentFoldSmall?: { folds: number; opps: number } | null;
+  recentFoldBig?: { folds: number; opps: number } | null;
+  sessionFoldSmall?: { folds: number; opps: number } | null;
+  sessionFoldBig?: { folds: number; opps: number } | null;
+  recentRaise?: { raises: number; opps: number } | null;
+}
+
+export interface OmahaRiverOpeningRaiseBack {
+  readonly rate: number;
+  readonly popRate: number;
+  readonly se: number;
+  readonly n: number;
+}
+
+function blendFoldCell(
+  recent: { folds: number; opps: number } | null | undefined,
+  session: { folds: number; opps: number } | null | undefined
+): { folds: number; opps: number } | null {
+  const rOk =
+    recent && fin(recent.opps) && fin(recent.folds) && recent.opps > 0 && recent.folds >= 0;
+  const sOk =
+    session && fin(session.opps) && fin(session.folds) && session.opps > 0 && session.folds >= 0;
+  if (!rOk && !sOk) return null;
+  if (!rOk) return { folds: Math.min(session!.folds, session!.opps), opps: session!.opps };
+  const rN = recent!.opps;
+  const rF = Math.min(rN, recent!.folds);
+  if (!sOk) return { folds: rF, opps: rN };
+  const sN = Math.min(rN, session!.opps);
+  const sF = Math.min(sN, session!.folds);
+  const oldN = rN - sN;
+  if (
+    sN < OMAHA_RIVER_SESSION_FOLD_MIN_OPPS - 1e-9 ||
+    oldN < OMAHA_RIVER_SESSION_FOLD_MIN_OPPS - 1e-9
+  ) {
+    return { folds: rF, opps: rN };
+  }
+  const oldF = Math.max(0, Math.min(oldN, rF - sF));
+  const pRec = clamp(rF / rN, 0, 1);
+  const pSes = clamp(sF / sN, 0, 1);
+  const pOld = clamp(oldF / oldN, 0, 1);
+  const pPool = (rF + 1) / (rN + 2);
+  const se2 = pPool * (1 - pPool) * (1 / sN + 1 / oldN);
+  const diff = pSes - pOld;
+  const z2 = se2 > 1e-12 ? (diff * diff) / se2 : 0;
+  const wBase = Math.min(0.5, sN / (sN + OMAHA_RIVER_SESSION_FOLD_PRIOR_OPPS));
+  const wShift = z2 > 1 ? z2 / (z2 + OMAHA_RIVER_SESSION_SHIFT_Z2_HALF) : 0;
+  const alpha = clamp(Math.max(wBase, wShift), 0, 1);
+  const pEff = clamp(alpha * pSes + (1 - alpha) * pRec, 0, 1);
+  const nEff = Math.max(sN, alpha * sN + (1 - alpha) * rN);
+  return { folds: Math.max(0, Math.min(nEff, nEff * pEff)), opps: nEff };
+}
+
+/** Combine 7d-recency river fold cells with live session river fold cells (falls back to lifetime `fallback`). */
+export function omahaRiverOpeningBlendFoldRecord(
+  recency: OmahaRiverOpeningRecencyRecords | null | undefined,
+  fallback: OmahaRiverOpeningFoldRecord | null | undefined
+): OmahaRiverOpeningFoldRecord {
+  return {
+    foldSmall:
+      blendFoldCell(recency?.recentFoldSmall, recency?.sessionFoldSmall) ??
+      fallback?.foldSmall ??
+      null,
+    foldBig:
+      blendFoldCell(recency?.recentFoldBig, recency?.sessionFoldBig) ?? fallback?.foldBig ?? null,
+  };
+}
+
+/** Shrunk heads-up river raise-facing-bet rate anchored on people's measured rate; null outside PLO4/PLO5. */
+export function omahaRiverOpeningRaiseBack(
+  variant: string,
+  raiseRec: { raises: number; opps: number } | null | undefined
+): OmahaRiverOpeningRaiseBack | null {
+  const v = String(variant ?? '').toLowerCase();
+  if (v !== 'plo4' && v !== 'plo5') return null;
+  const popRate = OMAHA_RIVER_RAISE_PEOPLE_RATE[v];
+  const K = OMAHA_RIVER_RAISE_PRIOR_OPPS;
+  const ok =
+    raiseRec &&
+    fin(raiseRec.opps) &&
+    fin(raiseRec.raises) &&
+    raiseRec.opps > 0 &&
+    raiseRec.raises >= 0;
+  const n = ok ? raiseRec!.opps : 0;
+  const hits = ok ? Math.min(n, raiseRec!.raises) : 0;
+  const rate = clamp((hits + K * popRate) / (n + K), 0.005, 0.5);
+  const se = Math.sqrt((rate * (1 - rate)) / (n + K));
+  return { rate, popRate, se, n };
+}
+
 /** His fold multiplier on the equilibrium fold from his record; m = 1 and weight 0 without one. */
 export interface OmahaRiverOpeningFoldRecord {
   foldSmall?: { folds: number; opps: number } | null;
@@ -424,7 +533,9 @@ export function omahaRiverOpeningPrice(
   fold: { m: number; n: number },
   position: OmahaRiverOpeningPosition,
   /** his fold multiplier for a bet of this size, when it depends on the size (people's cell by size); else `fold` */
-  foldAt?: (amount: number) => { m: number; n: number }
+  foldAt?: (amount: number) => { m: number; n: number },
+  /** omahaRiverOpeningIsRecencyAndRaisePriced: his shrunk river raise-facing-bet rate; absent/null = unchanged */
+  raiseBack?: OmahaRiverOpeningRaiseBack | null
 ): OmahaRiverOpeningVerdict | null {
   if (!(pot > 0) || hist.length !== NB) return null;
   const r = fin(rake) ? clamp(rake, 0, 0.2) : 0;
@@ -469,16 +580,26 @@ export function omahaRiverOpeningPrice(
     }
     const foldC = clamp(1 - cont, 0, 1);
     const eqCall = cont > 0 ? clamp(win / cont, 0, 1) : 0;
-    const ev = foldC * pot * (1 - r) + (1 - foldC) * (eqCall * (pot + 2 * B) * (1 - r) - B);
+    let ev = foldC * pot * (1 - r) + (1 - foldC) * (eqCall * (pot + 2 * B) * (1 - r) - B);
     const se = Math.sqrt((f * (1 - f)) / (fm.n + k));
     const ride = Math.abs(pot * (1 - r) - (eqCall * (pot + 2 * B) * (1 - r) - B));
+    let margin = se * ride;
+    if (raiseBack && eqCall <= 0.5) {
+      // Exact 3-outcome bluff EV: fold (+pot*(1-r)), call (eqCall*(pot+2B)*(1-r) - B), raise (Horse folds: -B).
+      // Raise-rate uncertainty adds to the EV error bar without double-counting already-observed non-folds.
+      const pRaise = clamp(raiseBack.rate, 0, 1 - foldC);
+      const pCall = Math.max(0, 1 - foldC - pRaise);
+      ev = foldC * pot * (1 - r) + pCall * (eqCall * (pot + 2 * B) * (1 - r) - B) - pRaise * B;
+      const raiseRide = eqCall * (pot + 2 * B) * (1 - r) + B;
+      margin = Math.hypot(margin, raiseBack.se * raiseRide);
+    }
     rows.push({
       amount: B,
       fold0: round4(f),
       fold: round4(foldC),
       eqCall: round4(eqCall),
       ev: round4(ev),
-      margin: round4(se * ride),
+      margin: round4(margin),
     });
   }
   if (!rows.length) return null;
@@ -520,12 +641,22 @@ export interface OmahaRiverOpeningOptions {
    * fold share raised by the Horse's cards) did not hold. Card removal stays inside the price.
    */
   math?: boolean;
+  /**
+   * omahaRiverOpeningIsRecencyAndRaisePriced (default off; 2026-12-06): blends 7d-recency + live-session river fold
+   * counts in place of pure undecayed lifetime folds and prices the opponent's recency-blended river raise-facing-bet
+   * rate into river bluff EV and margin. Uses the same single bin enumeration (zero extra card enumeration).
+   */
+  recencyAndRaise?: boolean;
 }
 export interface OmahaRiverOpeningResult {
   decision: HorseDecision;
   changed: boolean;
   kind: 'value' | 'bluff' | 'bluff_math' | null;
   verdict?: OmahaRiverOpeningVerdict;
+  /** true when recencyAndRaise changed the final decision (action or amount) relative to recencyAndRaise = false */
+  recencyChanged?: boolean;
+  /** the decision recencyAndRaise = false would have returned (populated when recencyChanged is true) */
+  offDecision?: HorseDecision;
 }
 
 /** The math leg's size: the best-EV bluff row (the Horse wins under half when called) that beats the check by more
@@ -554,7 +685,9 @@ export function omahaRiverOpeningBetRule(
   legalize: (d: HorseDecision) => HorseDecision,
   recordOf: (opponent: SeatPlayer) => OmahaRiverOpeningFoldRecord | null,
   /** his lifetime public unopened river wager record (bets, opportunities), or null */
-  betRecordOf: (opponent: SeatPlayer) => { bets: number; opps: number } | null = () => null
+  betRecordOf: (opponent: SeatPlayer) => { bets: number; opps: number } | null = () => null,
+  /** omahaRiverOpeningIsRecencyAndRaisePriced: recency + session folds & recent river raise record */
+  recentRecordOf: (opponent: SeatPlayer) => OmahaRiverOpeningRecencyRecords | null = () => null
 ): OmahaRiverOpeningResult {
   const same: OmahaRiverOpeningResult = { decision, changed: false, kind: null };
   if ((!on.value && !on.bluff && on.math !== true) || decision.action !== 'check') return same;
@@ -611,55 +744,78 @@ export function omahaRiverOpeningBetRule(
         verdict,
       };
     };
-    // THE VALUE BET (in position): his fold from equilibrium moved by his own record, as before
-    let valueVerdict: OmahaRiverOpeningVerdict | null = null;
-    if (on.value && spot.position === 'ip') {
-      valueVerdict = omahaRiverOpeningPrice(
+    const evaluate = (
+      useRecord: OmahaRiverOpeningFoldRecord | null,
+      raiseBack: OmahaRiverOpeningRaiseBack | null
+    ): OmahaRiverOpeningResult => {
+      // THE VALUE BET (in position): his fold from equilibrium moved by his own record, as before
+      let valueVerdict: OmahaRiverOpeningVerdict | null = null;
+      if (on.value && spot.position === 'ip') {
+        valueVerdict = omahaRiverOpeningPrice(
+          hist,
+          bins,
+          gs.pot,
+          amounts,
+          rake,
+          omahaRiverOpeningFoldMultiplier(useRecord),
+          spot.position
+        );
+        if (valueVerdict?.best && valueVerdict.kind === 'value')
+          return place(valueVerdict.best.amount, 'value', valueVerdict);
+      }
+      if (!on.bluff && on.math !== true)
+        return valueVerdict ? { ...same, verdict: valueVerdict } : same;
+      // THE BLUFF: his fold read in the order his own record -> people's population for the line and size ->
+      // equilibrium (HorseOmahaPeopleFold.ts), size by size; the blocker leg on every size that clears
+      const line = omahaPeopleFoldLineOf(gs.actionHistory, 'river', hero.seat);
+      const k = OMAHA_STRONG_HAND_CHECK_FOLD_PRIOR_OPPS.river;
+      const foldAt = (B: number) =>
+        omahaFoldMultiplierOnPeople(
+          [
+            { cell: useRecord?.foldSmall, eq: OMAHA_RIVER_OPENING_EQ_FOLD.small },
+            { cell: useRecord?.foldBig, eq: OMAHA_RIVER_OPENING_EQ_FOLD.big },
+          ],
+          omahaPeopleFoldMultiplier(variant, 'river', line, B / gs.pot).m,
+          OMAHA_RIVER_OPENING_EQ_FOLD.mean,
+          k
+        );
+      const verdict = omahaRiverOpeningPrice(
         hist,
         bins,
         gs.pot,
         amounts,
         rake,
-        omahaRiverOpeningFoldMultiplier(record),
-        spot.position
+        foldAt(amounts[amounts.length - 1]),
+        spot.position,
+        foldAt,
+        raiseBack
       );
-      if (valueVerdict?.best && valueVerdict.kind === 'value')
-        return place(valueVerdict.best.amount, 'value', valueVerdict);
+      if (!verdict) return valueVerdict ? { ...same, verdict: valueVerdict } : same;
+      if (on.bluff && verdict.kind === 'bluff' && verdict.bluffBest)
+        return place(verdict.bluffBest.amount, 'bluff', verdict);
+      if (on.math === true) {
+        const math = omahaRiverOpeningMathBluff(verdict);
+        if (math) return place(math.amount, 'bluff_math', verdict);
+      }
+      return { ...same, verdict };
+    };
+    const baseResult = evaluate(record, null);
+    if (on.recencyAndRaise !== true) return baseResult;
+    let recencyRecs: OmahaRiverOpeningRecencyRecords | null = null;
+    try {
+      recencyRecs = recentRecordOf(spot.opponent);
+    } catch {
+      recencyRecs = null;
     }
-    if (!on.bluff && on.math !== true)
-      return valueVerdict ? { ...same, verdict: valueVerdict } : same;
-    // THE BLUFF: his fold read in the order his own record -> people's population for the line and size ->
-    // equilibrium (HorseOmahaPeopleFold.ts), size by size; the blocker leg on every size that clears
-    const line = omahaPeopleFoldLineOf(gs.actionHistory, 'river', hero.seat);
-    const k = OMAHA_STRONG_HAND_CHECK_FOLD_PRIOR_OPPS.river;
-    const foldAt = (B: number) =>
-      omahaFoldMultiplierOnPeople(
-        [
-          { cell: record?.foldSmall, eq: OMAHA_RIVER_OPENING_EQ_FOLD.small },
-          { cell: record?.foldBig, eq: OMAHA_RIVER_OPENING_EQ_FOLD.big },
-        ],
-        omahaPeopleFoldMultiplier(variant, 'river', line, B / gs.pot).m,
-        OMAHA_RIVER_OPENING_EQ_FOLD.mean,
-        k
-      );
-    const verdict = omahaRiverOpeningPrice(
-      hist,
-      bins,
-      gs.pot,
-      amounts,
-      rake,
-      foldAt(amounts[amounts.length - 1]),
-      spot.position,
-      foldAt
-    );
-    if (!verdict) return valueVerdict ? { ...same, verdict: valueVerdict } : same;
-    if (on.bluff && verdict.kind === 'bluff' && verdict.bluffBest)
-      return place(verdict.bluffBest.amount, 'bluff', verdict);
-    if (on.math === true) {
-      const math = omahaRiverOpeningMathBluff(verdict);
-      if (math) return place(math.amount, 'bluff_math', verdict);
-    }
-    return { ...same, verdict };
+    const blendedFold = omahaRiverOpeningBlendFoldRecord(recencyRecs, record);
+    const raiseBack = omahaRiverOpeningRaiseBack(variant, recencyRecs?.recentRaise);
+    const recResult = evaluate(blendedFold, raiseBack);
+    const differs =
+      recResult.decision.action !== baseResult.decision.action ||
+      (recResult.decision.amount ?? 0) !== (baseResult.decision.amount ?? 0);
+    return differs
+      ? { ...recResult, recencyChanged: true, offDecision: baseResult.decision }
+      : recResult;
   } catch {
     return same;
   }

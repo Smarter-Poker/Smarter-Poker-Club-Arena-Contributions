@@ -5300,6 +5300,54 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     },
     b: { omahaFacingBetEv: true, omahaFacingBetPriorIsPeopleMeasured: true },
   })),
+  // 2026-12-06 horse-recency (default OFF, PLO4/PLO5 cash): two-window regime-shift recency blend on HorseOmahaBetRead,
+  // 7d recency two-way river frequency prior, and recency/session fold + raise-back river opening price.
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_own_record_is_recency_weighted`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: {
+      omahaFacingBetEv: true,
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaOwnRecordIsRecencyWeighted: true,
+    },
+    b: { omahaFacingBetEv: true, omahaFacingBetPriorIsPeopleMeasured: true },
+  })),
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_river_freq_is_recency_blended`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: {
+      omahaFacingBetEv: true,
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaRiverBetPriorReadsHisFrequency: true,
+      omahaRiverFreqIsRecencyBlended: true,
+    },
+    b: {
+      omahaFacingBetEv: true,
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaRiverBetPriorReadsHisFrequency: true,
+    },
+  })),
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_river_opening_is_recency_and_raise_priced`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: {
+      omahaRiverValueBetInPositionIsPriced: true,
+      omahaRiverBluffIsPricedOnBlockers: true,
+      omahaRiverBluffIsPricedOnPeopleFolds: true,
+      omahaRiverOpeningIsRecencyAndRaisePriced: true,
+    },
+    b: {
+      omahaRiverValueBetInPositionIsPriced: true,
+      omahaRiverBluffIsPricedOnBlockers: true,
+      omahaRiverBluffIsPricedOnPeopleFolds: true,
+    },
+  })),
   // 2026-11-29 PLO-OWNER lead-11 lane LINEREC (default OFF, PLO4/PLO5 cash): the heads-up river bettor's own record on
   // the checked-turn line as the prior of his shown record, on top of the people-measured facing-bet prior.
   ...(['plo4', 'plo5'] as const).map((variant) => ({

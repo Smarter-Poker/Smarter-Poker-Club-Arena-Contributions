@@ -636,6 +636,15 @@ export const OMAHA_OPTION_CLASSES: Readonly<Record<string, OmahaOptionRuling>> =
   omahaRiverBluffIsPricedOnPeopleFolds: priced(
     "a heads-up river check with nothing to call becomes the best-priced bluff on the price alone: the size whose EV on his card-removed fold share (his record, then PEOPLE's population for the line and size, then equilibrium) beats the check by more than that share's error, where the blocker leg did not hold (default OFF; PLO-OWNER lead-11 2026-11-29)"
   ),
+  omahaOwnRecordIsRecencyWeighted: priced(
+    "inside omahaFacingBetEv on the turn and river, each opponent's 72-hour HorseOmahaBetRead shown-bet cell is blended with a parallel fast-decay layer (0.99 per street opp) weighted by sample size and two-proportion divergence z^2 so high-volume regime shifts adapt within ~1 session while thin-sample players keep 100% of their 72-hour record (default OFF; 2026-12-06)"
+  ),
+  omahaRiverFreqIsRecencyBlended: priced(
+    "inside omahaFacingBetPriorIsPeopleMeasured's heads-up river price, the bettor's 7-day recency-blended unopened river first-wager frequency (OPPONENT-HUD eff) replaces undecayed lifetime counts and moves his non-value share two-way (fold -> call for active bettors and call -> fold for tightened/value-heavy bettors; default OFF; 2026-12-06)"
+  ),
+  omahaRiverOpeningIsRecencyAndRaisePriced: priced(
+    "inside the heads-up river opening bet price (HorseOmahaRiverOpeningBet), the opponent's 7-day recency-blended river fold counts (OPPONENT-HUD eff) blend with live-session river fold counts (ss.st) on sample size and divergence z^2, and his recency-blended river raise-facing-bet rate (shrunk to people-only measured rates) enters bluff EV and error margin (default OFF; 2026-12-06)"
+  ),
   omahaFlopTurnBluffRollIsPriced: priced(
     'a heads-up PLO4/PLO5 cash flop or turn decision with nothing to call where an unpriced bluff roll (the flop/turn semi-bluff frequency table, the V86 persona probes and nut combo-draw pump, the V7 turn barrel-plan rolls) would have been drawn: no roll; the V38 EV engine prices the bet against the check (default OFF; PLO-OWNER lead-11 2026-11-29)'
   ),

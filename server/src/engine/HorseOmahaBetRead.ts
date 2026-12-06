@@ -71,6 +71,7 @@ import {
   type RecordKey,
 } from './HorseRecordKey.js';
 import { scoreOmahaHiPartial } from './HorseEval.js';
+import { OMAHA_BET_READ_FAST_DECAY, omahaBlendRecencyCell } from './HorseOmahaOwnRecordRecency.js';
 
 export const OMAHA_BET_READ_VARIANTS: ReadonlySet<string> = new Set(['plo4', 'plo5']);
 export type OmahaBetReadStreet = 'flop' | 'turn' | 'river';
@@ -206,6 +207,8 @@ export function omahaBetReadFitDecay(person: number, pop: number): void {
 
 /** Per opponent: `${userId lower}|${variant}`; population: `*|${variant}`. */
 let rows = new Map<string, Row>();
+/** Parallel fast-decay recency layer (omahaOwnRecordIsRecencyWeighted; decay = OMAHA_BET_READ_FAST_DECAY). */
+let fastRows = new Map<string, Row>();
 /** The rows whose streets were also counted in the population (a person's; a Horse's never are). */
 let mePerson = new Set<string>();
 let handsSeen = new Set<string>();
@@ -221,12 +224,18 @@ export interface OmahaBetReadStore {
 }
 interface StoreState {
   rows: Map<string, Row>;
+  fastRows: Map<string, Row>;
   mePerson: Set<string>;
   handsSeen: Set<string>;
 }
 /** A new, empty store (not installed). */
 export function omahaBetReadNewStore(): OmahaBetReadStore {
-  const st: StoreState = { rows: new Map(), mePerson: new Set(), handsSeen: new Set() };
+  const st: StoreState = {
+    rows: new Map(),
+    fastRows: new Map(),
+    mePerson: new Set(),
+    handsSeen: new Set(),
+  };
   return st as unknown as OmahaBetReadStore;
 }
 /** A deep copy of a store (not installed). */
@@ -235,9 +244,10 @@ export function omahaBetReadCloneStore(store: OmahaBetReadStore): OmahaBetReadSt
 }
 /** Install `store` as the one every learn/read uses; returns the store that was installed before. */
 export function omahaBetReadUseStore(store: OmahaBetReadStore): OmahaBetReadStore {
-  const before: StoreState = { rows, mePerson, handsSeen };
+  const before: StoreState = { rows, fastRows, mePerson, handsSeen };
   const st = store as unknown as StoreState;
   rows = st.rows;
+  fastRows = st.fastRows;
   mePerson = st.mePerson;
   handsSeen = st.handsSeen;
   return before as unknown as OmahaBetReadStore;
@@ -302,14 +312,16 @@ let longLayer: LongLayer | null = null;
 let activeLong: LongLayer | null = null;
 
 function withInstalled<T>(st: StoreState, fn: () => T): T {
-  const before: StoreState = { rows, mePerson, handsSeen };
+  const before: StoreState = { rows, fastRows, mePerson, handsSeen };
   rows = st.rows;
+  fastRows = st.fastRows;
   mePerson = st.mePerson;
   handsSeen = st.handsSeen;
   try {
     return fn();
   } finally {
     rows = before.rows;
+    fastRows = before.fastRows;
     mePerson = before.mePerson;
     handsSeen = before.handsSeen;
   }
@@ -332,7 +344,12 @@ export function omahaBetReadLongBuilder(window: {
   if (decay.person !== 1 || decay.pop !== 1) return null;
   const baseRows = rows;
   const baseSeen = handsSeen;
-  const long: StoreState = { rows: new Map(), mePerson: new Set(), handsSeen: new Set() };
+  const long: StoreState = {
+    rows: new Map(),
+    fastRows: new Map(),
+    mePerson: new Set(),
+    handsSeen: new Set(),
+  };
   let hands = 0;
   return {
     add(list) {
@@ -384,6 +401,33 @@ export function omahaBetReadWithLongWindow<T>(on: boolean, fn: () => T): T {
   } finally {
     activeLong = null;
   }
+}
+
+/** Whether omahaOwnRecordOf blends each opponent's 72h cell with his parallel fast-decay cell (default false). */
+let activeRecency = false;
+/** Count of omahaOwnRecordOf reads that blended a fast-decay cell (telemetry/receipt mark). */
+let recencyRowsBlended = 0;
+
+/** Runs `fn` with omahaOwnRecordOf applying the two-window regime-shift recency blend when `on` is true. */
+export function omahaBetReadWithRecency<T>(on: boolean, fn: () => T): T {
+  if (on === activeRecency) return fn();
+  const prev = activeRecency;
+  activeRecency = on;
+  try {
+    return fn();
+  } finally {
+    activeRecency = prev;
+  }
+}
+
+/** Current count of recency-blended omahaOwnRecordOf reads (used to check if recency acted in a decision). */
+export function omahaBetReadRecencyBlendedMark(): number {
+  return recencyRowsBlended;
+}
+
+/** Whether omahaOwnRecordOf is currently inside an active recency-blend frame. */
+export function omahaBetReadRecencyActive(): boolean {
+  return activeRecency;
 }
 
 /** How many reads have taken a long-layer row since the process started (the frame's receipt reads the change). */
@@ -472,6 +516,15 @@ function rowOf(k: string): Row {
   else r = emptyRow();
   rows.set(k, r);
   while (rows.size > OMAHA_BET_READ_MAX_ROWS) rows.delete(rows.keys().next().value!);
+  return r;
+}
+
+function fastRowOf(k: string): Row {
+  let r = fastRows.get(k);
+  if (r) fastRows.delete(k);
+  else r = emptyRow();
+  fastRows.set(k, r);
+  while (fastRows.size > OMAHA_BET_READ_MAX_ROWS) fastRows.delete(fastRows.keys().next().value!);
   return r;
 }
 
@@ -854,6 +907,45 @@ function omahaBetReadApply(
         }
       }
     }
+    // Parallel fast-decay recency layer (omahaOwnRecordIsRecencyWeighted): chronological live/boot hands only (w === 1),
+    // per-opponent pooled row only; zero census writes so record-census expectations are unchanged.
+    if (w === 1) {
+      const fr = fastRowOf(rowKey(inc.userId, variant));
+      const fd = OMAHA_BET_READ_FAST_DECAY;
+      for (const line of linesOf(inc)) {
+        const seen = seenAt(fr, line);
+        seen[inc.street] = seen[inc.street] * fd + 1;
+        const fam = familyOf(fr, line)[inc.street];
+        for (const b of OMAHA_BET_READ_BUCKETS) {
+          const c = fam[b];
+          c.bets *= fd;
+          c.shown *= fd;
+          c.value *= fd;
+          c.hidden *= fd;
+        }
+        if (inc.bet) {
+          const c = fam[inc.bet.bucket];
+          c.bets += 1;
+          if (inc.bet.shown) c.shown += 1;
+          if (inc.bet.value) c.value += 1;
+          if (inc.bet.hidden === true) c.hidden += 1;
+        }
+      }
+      if (inc.facedWager === true) {
+        const seenR = seenAt(fr, 'raise');
+        seenR[inc.street] = seenR[inc.street] * fd + 1;
+        const c = raiseCellOf(fr, inc.street);
+        c.bets *= fd;
+        c.shown *= fd;
+        c.value *= fd;
+        c.hidden *= fd;
+        if (inc.raise) {
+          c.bets += 1;
+          if (inc.raise.shown) c.shown += 1;
+          if (inc.raise.value) c.value += 1;
+        }
+      }
+    }
   }
 }
 
@@ -1169,7 +1261,10 @@ export function omahaBetReadRatio(q0: number, read: OmahaBetRead | null | undefi
 export function omahaBetReadReset(): void {
   longLayer = null;
   activeLong = null;
+  activeRecency = false;
+  recencyRowsBlended = 0;
   rows.clear();
+  fastRows.clear();
   handsSeen.clear();
   mePerson.clear();
 }
@@ -1240,13 +1335,40 @@ export function omahaOwnRecordOf(
   const line = key.line;
   if (line !== 'any' && line !== 'barrel' && line !== 'checked') return null;
   noteRecordRead(key);
-  const me = rowGet(rowKey(userId, key.game));
+  const rk = rowKey(userId, key.game);
+  const me = rowGet(rk);
   if (!me) return null;
   const c = familyOf(me, line)[key.street][key.band as OmahaBetReadBucket];
+  const fullShown = c.shown + (key.counts === 'shownAndHidden' ? c.hidden : 0);
+  const fullValue = c.value;
+  if (activeRecency) {
+    const fme = fastRows.get(rk);
+    if (fme) {
+      const fc = familyOf(fme, line)[key.street][key.band as OmahaBetReadBucket];
+      const blended = omahaBlendRecencyCell(
+        { shown: fullShown, value: fullValue },
+        {
+          shown: fc.shown + (key.counts === 'shownAndHidden' ? fc.hidden : 0),
+          value: fc.value,
+        }
+      );
+      if (blended.blended) {
+        recencyRowsBlended++;
+        return keyedRecord(
+          {
+            shown: blended.shown,
+            value: blended.value,
+            ...windowStatement(),
+          },
+          key
+        );
+      }
+    }
+  }
   return keyedRecord(
     {
-      shown: c.shown + (key.counts === 'shownAndHidden' ? c.hidden : 0),
-      value: c.value,
+      shown: fullShown,
+      value: fullValue,
       ...windowStatement(),
     },
     key

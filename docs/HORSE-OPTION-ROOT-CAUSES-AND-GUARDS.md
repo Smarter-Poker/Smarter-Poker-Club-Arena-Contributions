@@ -368,6 +368,30 @@ Revert tests: the #12345 unit fix reverted fails "an average person's record lea
 - Guard: `server/src/engine/anOpponentRecordLongWindow.law.test.ts` (flag-off identity with a loaded layer, the ON equivalence that fails when the frame is bypassed, the half-life weight, no double count, the decay-clock refusal, the row codec) and `server/src/engine/anOwnRecordLongWindowReadIsFast.law.test.ts`.
 - Gaps: the hold'em record keeps heads-up river cells only, so a three-way river own record still has no cell to fill (a new cell is a decision change, not a window); the long layer is loaded once per worker boot (a changed window or half-life takes effect at the next boot); rows are never deleted (about 1,000 a day).
 
+### omahaOwnRecordIsRecencyWeighted (horse-recency, 2026-12-06, ships dark)
+
+- Symptom: during Dec 4-5, 2026 PLO5 cash, a high-volume regular who had logged 1,000+ loose/maniac hands over Dec 1-3 shifted to calm value-heavy river betting (73.5% river-bet W$SD); `omahaFacingBetPriorIsPeopleMeasured` swung from +6,350.9 bb incremental EV (Dec 1-3) to -980.6 bb (Dec 4-5) until Dec 1-2 aged out of the 72-hour boot window.
+- Why and how it got there: `HorseOmahaBetRead` uses `OMAHA_BET_READ_DECAY = 1` over the 72-hour boot window (chosen in `CR2.md` because a uniform decay erased thin-sample opponents' records). High-volume regime shifts therefore remained weighted 100% by stale hands for up to 72 hours. Class K5 (sample-weighting window mismatch on regime change).
+- Fix: `HorseOmahaOwnRecordRecency.ts` + parallel `fastRows` (decay 0.99 per street opportunity) in `HorseOmahaBetRead.ts`, blended smoothly inside `omahaFacingBetEvCount` only when an opponent has >= 4 fast shown bets and >= 4 older shown bets, weighted by sample size and standardized two-proportion divergence `z^2`. Default OFF, Evidence NOT MET pending multi-player / live-shadow validation (offline Nov 17-Dec 5 replay: 15 PLO5 flips, 0 PLO4 flips, +655.5 bb across 4 scored call-to-fold decisions, 0 missing receipts).
+- Guard: `anOmahaRecencyAdaptationIsPriced.law.test.ts` (unit math, real `HorseLogic.decide` fast & second look in both shift directions, tournament scope, per-hand receipts, flag-off identity), `anOmahaRecencyAdaptationIsFast.law.test.ts` (ratio 1.00-1.01, limit 4), `aRecordReadOrWriteUsesTheSharedKey.law.test.ts`.
+- Gaps: offline flips concentrated on one high-volume regular; needs live shadow across the full player pool before switch-on.
+
+### omahaRiverFreqIsRecencyBlended (horse-recency, 2026-12-06, ships dark)
+
+- Symptom: `omahaRiverBetPriorReadsHisFrequency` read undecayed lifetime unopened river first-wager counts (`lc`) strictly one-way (`fold -> call` only), keeping a former high-frequency river bettor permanently priced as loose after recent aggression cooled and never tightening for value-heavy river bettors below people's 34.37% average.
+- Why and how it got there: `HorseOmahaRiverFrequencyPrior.ts` intentionally clamped `rate <= f0` to null and `HorseOmahaLifetimeHudAdapter.ts` exposed only lifetime `lc` counters, even though `OpponentHud` already ships 7-day recency-blended `eff` counters in every decision packet. Class K5.
+- Fix: additive `hudRecentFirstWagerRecord` (`OpponentHud.ts`) plumbed through `OmahaTurn4bHudProviders.ts` -> `HorseOmahaLifetimeHudAdapter.ts` -> `HorseMind.omahaRecentStabDefenceRecordOf`, plus `omahaRiverFrequencyPriorTwoWay` (`HorseOmahaRiverFrequencyPrior.ts`, clamped to `[0.08, 0.80]`) applied two-way inside `omahaFacingBetEvCount`. Default OFF, Evidence NOT MET pending live shadow against full multi-month production `opponent_hud_profiles`.
+- Guard: `anOmahaRecencyAdaptationIsPriced.law.test.ts`, `anOmahaRecencyAdaptationIsFast.law.test.ts` (ratio 1.00, limit 4), `TheLifetimeHudConsumerIsTheOnlyDecisionReader.law.test.ts`.
+- Gaps: 18-day offline HUD warm-up had tight `lc` vs `eff` alignment (1 PLO4 flip); live shadow needed on full multi-month profiles.
+
+### omahaRiverOpeningIsRecencyAndRaisePriced (horse-recency, 2026-12-06, ships dark)
+
+- Symptom: `HorseOmahaRiverOpeningBet` read undecayed lifetime river fold counts (`lc`) and omitted the opponent's river raise-facing-bet rate (`r.rBet.hu`), making river opening bluffs blind to live-session fold shifts and elevated river check-raise frequencies.
+- Why and how it got there: `HorseOmahaRiverOpeningBet.ts` read only `HorseMind.omahaStrongHandCheckRecordsOf` (lifetime `lc`) and assumed calls/raises shared one 2-outcome formula without using already-shipped `eff`, `ss.st`, or `eff['r.rBet.hu']`. Class K5.
+- Fix: additive `hudRecentFirstWagerFoldRecord`, `hudSessionFirstWagerFoldRecord` (deterministic from `actionHistory` timestamps within `HUD_SESSION_GAP_MS`), and `hudRecentRiverRaiseRecord` plumbed through `OmahaTurn4bHudProviders.ts` -> `HorseOmahaLifetimeHudAdapter.ts` -> `HorseMind.omahaRecentRiverOpeningRecordsOf`, feeding `omahaRiverOpeningBlendFoldRecord` and `omahaRiverOpeningRaiseBack` (anchored on production people-only rates PLO4 0.0889 / PLO5 0.0689, `k = 40`) in `HorseOmahaRiverOpeningBet.ts`. Default OFF, Evidence NOT MET: strictly causal Nov 17-Dec 5 replay showed `raiseBack.se * B` margin inflation + session fold tightening cancelled 18 real river bets where the opponent actually folded 15 times (83.3%) and raised 0 times, so the option remains strictly OFF pending recalibration.
+- Guard: `anOmahaRecencyAdaptationIsPriced.law.test.ts`, `anOmahaRecencyAdaptationIsFast.law.test.ts` (ratio 0.98-1.00, limit 4), `server/src/engine/opponentHud/OpponentHudContextReads.law.test.ts`.
+- Gaps: `raiseBack.se` margin term is over-conservative on real river bluffs and must be recalibrated before any live switch-on attempt.
+
 ## Coin Flips In Every Game
 
 ### Coin flips outside the Omaha census (lane ROLLCENSUS, 2026-12-03)

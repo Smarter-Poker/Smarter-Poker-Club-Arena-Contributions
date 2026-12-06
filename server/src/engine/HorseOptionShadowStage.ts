@@ -311,6 +311,19 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),
   }),
+  // 2026-12-06 horse-recency: PLO4/PLO5 cash recency & regime-shift adaptation
+  omahaOwnRecordIsRecencyWeighted: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['turn', 'river']),
+  }),
+  omahaRiverFreqIsRecencyBlended: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['river']),
+  }),
+  omahaRiverOpeningIsRecencyAndRaisePriced: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['river']),
+  }),
   omahaRiverCheckedTurnBetReadsHisLineFrequency: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),

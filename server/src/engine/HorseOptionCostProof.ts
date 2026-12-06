@@ -63,6 +63,11 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   omahaRiverBetPriorIsPotTypeSplit: 'engine/anOmahaRiverPotPriorIsFast.law.test.ts',
   // the river frequency prior (2026-11-27): one lifetime-record lookup, one preflop history scan and a second people-prior price where the people prior prices a heads-up river bet
   omahaRiverBetPriorReadsHisFrequency: 'engine/anOmahaRiverFrequencyPriorIsFast.law.test.ts',
+  // 2026-12-06 horse-recency: O(1) two-window blend on cached EvCore counts, 7d recency two-way river frequency,
+  // and single-bin-enumeration recency/session fold + raise-back pricing
+  omahaOwnRecordIsRecencyWeighted: 'engine/anOmahaRecencyAdaptationIsFast.law.test.ts',
+  omahaRiverFreqIsRecencyBlended: 'engine/anOmahaRecencyAdaptationIsFast.law.test.ts',
+  omahaRiverOpeningIsRecencyAndRaisePriced: 'engine/anOmahaRecencyAdaptationIsFast.law.test.ts',
   // the checked-turn river line prior (2026-11-29): one lifetime-record lookup, one history scan and a second people-prior price where the people prior prices a heads-up river bet after a checked turn
   omahaRiverCheckedTurnBetReadsHisLineFrequency:
     'engine/anOmahaRiverLineFrequencyPriorIsFast.law.test.ts',

@@ -78,6 +78,10 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   omaha_barrel_plan_roll_priced_decided: 'omahaBarrelPlanRollIsPriced',
   // lead-14 RECEIPTS 2026-12-03: #12514 merged ON-capable without one (refused by the registry law on the merge result)
   omaha_raised_own_bet_record_call: 'omahaRaisedOwnBetReadsRaiserRecord',
+  // 2026-12-06 horse-recency: per-hand receipts for the three recency & regime-shift adaptation options
+  omaha_own_record_recency_changed: 'omahaOwnRecordIsRecencyWeighted',
+  omaha_river_freq_recency_changed: 'omahaRiverFreqIsRecencyBlended',
+  omaha_river_opening_recency_changed: 'omahaRiverOpeningIsRecencyAndRaisePriced',
 } as const;
 
 export const HAND_OPTION_RECEIPT_OPTIONS = [
@@ -115,6 +119,9 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'omahaFlopTurnBluffRollIsPriced',
   'omahaBarrelPlanRollIsPriced',
   'omahaRaisedOwnBetReadsRaiserRecord',
+  'omahaOwnRecordIsRecencyWeighted',
+  'omahaRiverFreqIsRecencyBlended',
+  'omahaRiverOpeningIsRecencyAndRaisePriced',
 ] as const;
 export type HandOptionReceiptOption = (typeof HAND_OPTION_RECEIPT_OPTIONS)[number];
 

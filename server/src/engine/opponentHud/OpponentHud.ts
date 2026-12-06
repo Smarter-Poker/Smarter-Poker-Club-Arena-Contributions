@@ -696,6 +696,105 @@ export function hudSessionRecord(
     return null;
   }
 }
+/**
+ * RECENCY-BLENDED FIRST-WAGER RECORD (omahaRiverFreqIsRecencyBlended, default OFF; 2026-12-06): reads the opponent's
+ * already-shipped `eff` layer (75% 7-day-half-life recency + 25% lifetime floor) for his unopened first wagers
+ * (stab + lead) on this street and field size. Pure read; zero packet changes; never throws.
+ */
+export function hudRecentFirstWagerRecord(
+  opponentId: string,
+  family: HudFamily,
+  street: HudReadContext['street'],
+  players: 'hu' | 'mw'
+): { bets: number; opps: number } | null {
+  try {
+    const pk = installed && installed.family === family ? installed : null;
+    const eff = pk?.opp[opponentId]?.eff;
+    const sk = SK[street];
+    if (!eff || !sk || (players !== 'hu' && players !== 'mw')) return null;
+    const st = eff[`${sk}.stab.${players}`];
+    const ld = eff[`${sk}.lead.${players}`];
+    const opps = (st ? st[0] : 0) + (ld ? ld[0] : 0);
+    const bets = (st ? Math.min(st[0], st[1]) : 0) + (ld ? Math.min(ld[0], ld[1]) : 0);
+    if (!Number.isFinite(opps) || !Number.isFinite(bets) || !(opps > 0) || bets < 0) return null;
+    return { bets: Math.min(bets, opps), opps };
+  } catch {
+    return null;
+  }
+}
+/**
+ * RECENCY-BLENDED FIRST-WAGER FOLD RECORD (omahaRiverOpeningIsRecencyAndRaisePriced, default OFF; 2026-12-06): reads
+ * the opponent's already-shipped `eff` layer for his folds facing the street's first wager by size ('small'|'big').
+ */
+export function hudRecentFirstWagerFoldRecord(
+  opponentId: string,
+  family: HudFamily,
+  street: HudReadContext['street'],
+  players: 'hu' | 'mw',
+  size: 'small' | 'big'
+): { folds: number; opps: number } | null {
+  try {
+    const pk = installed && installed.family === family ? installed : null;
+    const eff = pk?.opp[opponentId]?.eff;
+    const sk = SK[street];
+    if (!eff || !sk || (players !== 'hu' && players !== 'mw')) return null;
+    const c = eff[`${sk}.fb.${size === 'big' ? 'bg' : 'sm'}.${players}`];
+    if (!c || !Number.isFinite(c[0]) || !Number.isFinite(c[1]) || !(c[0] > 0) || c[1] < 0)
+      return null;
+    return { folds: Math.min(c[0], c[1]), opps: c[0] };
+  } catch {
+    return null;
+  }
+}
+/**
+ * SESSION FIRST-WAGER FOLD RECORD (omahaRiverOpeningIsRecencyAndRaisePriced, default OFF; 2026-12-06): reads the
+ * opponent's already-shipped live session cell `ss.st[<s>.fb.<sm|bg>.<hu|mw>]` when `atMs` is within
+ * HUD_SESSION_GAP_MS of `ss.at` (deterministic from decision action timestamps; never reads wall clock).
+ */
+export function hudSessionFirstWagerFoldRecord(
+  opponentId: string,
+  family: HudFamily,
+  street: HudReadContext['street'],
+  players: 'hu' | 'mw',
+  size: 'small' | 'big',
+  atMs: number
+): { folds: number; opps: number } | null {
+  try {
+    if (!Number.isFinite(atMs) || !(atMs > 0)) return null;
+    const pk = installed && installed.family === family ? installed : null;
+    const ss = pk?.opp[opponentId]?.ss;
+    const sk = SK[street];
+    if (!ss || !sk || (players !== 'hu' && players !== 'mw')) return null;
+    if (atMs - ss.at > HUD_SESSION_GAP_MS) return null;
+    const c = ss.st?.[`${sk}.fb.${size === 'big' ? 'bg' : 'sm'}.${players}`];
+    if (!c || !Number.isFinite(c[0]) || !Number.isFinite(c[1]) || !(c[0] > 0) || c[1] < 0)
+      return null;
+    return { folds: Math.min(c[0], c[1]), opps: c[0] };
+  } catch {
+    return null;
+  }
+}
+/**
+ * RECENCY-BLENDED RIVER RAISE-FACING-BET RECORD (omahaRiverOpeningIsRecencyAndRaisePriced, default OFF; 2026-12-06):
+ * reads the opponent's already-shipped `eff['r.rBet.<hu|mw>']` (7-day recency blended raises facing a river bet).
+ */
+export function hudRecentRiverRaiseRecord(
+  opponentId: string,
+  family: HudFamily,
+  players: 'hu' | 'mw'
+): { raises: number; opps: number } | null {
+  try {
+    const pk = installed && installed.family === family ? installed : null;
+    const eff = pk?.opp[opponentId]?.eff;
+    if (!eff || (players !== 'hu' && players !== 'mw')) return null;
+    const c = eff[`r.rBet.${players}`] ?? eff['r.rBet'];
+    if (!c || !Number.isFinite(c[0]) || !Number.isFinite(c[1]) || !(c[0] > 0) || c[1] < 0)
+      return null;
+    return { raises: Math.min(c[0], c[1]), opps: c[0] };
+  } catch {
+    return null;
+  }
+}
 /** hudStat for a context alias; an unknown alias or context reads as no evidence (the prior). */
 export function hudStatIn(
   opponentId: string,

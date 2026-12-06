@@ -1353,6 +1353,27 @@
       "prefixes": ["omaha_river_frequency_prior_"],
       "unlessOn": []
     },
+    "omahaOwnRecordIsRecencyWeighted": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_own_record_recency_"],
+      "unlessOn": []
+    },
+    "omahaRiverFreqIsRecencyBlended": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_river_freq_recency_"],
+      "unlessOn": []
+    },
+    "omahaRiverOpeningIsRecencyAndRaisePriced": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_river_opening_recency_"],
+      "unlessOn": []
+    },
     "omahaRiverCheckedTurnBetReadsHisLineFrequency": {
       "releaseDefault": "off",
       "source": "declared",

@@ -1437,6 +1437,21 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaOwnRecordIsRecencyWeighted',
+    "2026-12-06 horse-recency (HorseOmahaOwnRecordRecency.ts). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. inside omahaFacingBetEv turn and river facing-bet pricing: blends each opponent's 72-hour HorseOmahaBetRead cell with a parallel fast-decay layer (decay 0.99 per street opportunity) weighted smoothly by sample size and standardized two-proportion divergence z^2. Thin-sample opponents (< 4 fast or < 4 older shown bets) keep 100% of their 72-hour cell; high-volume regime shifts (loose -> value-heavy or tight -> aggressive) adapt within ~1 session. Public actions and showdown reveals only; no identity input.",
+    'V94'
+  ),
+  flag(
+    'omahaRiverFreqIsRecencyBlended',
+    "2026-12-06 horse-recency (HorseOmahaRiverFrequencyPrior.ts). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. inside omahaFacingBetPriorIsPeopleMeasured's heads-up river price, a river bet (never a raise) in a single-raised or limped pot: reads the bettor's 7-day recency-blended unopened river first-wager record (OPPONENT-HUD eff) in place of undecayed lifetime counts and applies two-way relaxation (omahaRiverFrequencyPriorTwoWay: both fold -> call for active bettors and call -> fold for tightened/value-heavy bettors). Public actions of the bettor and people-only measurements; no identity input.",
+    'V94'
+  ),
+  flag(
+    'omahaRiverOpeningIsRecencyAndRaisePriced',
+    "2026-12-06 horse-recency (HorseOmahaRiverOpeningBet.ts). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. inside the heads-up river opening bet price (HorseOmahaRiverOpeningBet): blends the opponent's 7-day recency-blended river fold counts (OPPONENT-HUD eff) with live-session river fold counts (OPPONENT-HUD ss.st) on sample size and divergence z^2, and prices his recency-blended heads-up river raise-facing-bet rate (eff['r.rBet.hu'], shrunk toward people-only measured rates PLO4 0.0889 / PLO5 0.0689) into river bluff EV and error margin. Public actions only; no identity input.",
+    'V94'
+  ),
+  flag(
     'omahaRiverCheckedTurnBetReadsHisLineFrequency',
     "PLO-OWNER lead-11 lane LINEREC 2026-11-29 (plo-lead7-01TLQer8/l11-linerec/BUILD.md). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. inside omahaFacingBetPriorIsPeopleMeasured's heads-up river price, a river bet (never a raise) in a single-raised or limped pot whose turn checked through: the bettor's own public record on that line (OPPONENT-HUD r.probe: his first river wagers after a checked turn per opportunity), shrunk to people's measured rate, where its two-standard-error lower bound is above people's, mapped to the heads-up line by odds ratio, read as value first up to every value hand he can hold (people-measured), sets the prior mean of his shown-bet record (HorseOmahaRiverLineFrequencyPrior); only a fold becomes a call. Public actions of the bettor and people-only measurements; no identity input.",
     'V94'
@@ -6889,6 +6904,30 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   receipt(
+    'omaha_own_record_recency_changed',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaOwnRecordRecency)',
+    'the two-window regime-shift recency blend on the per-opponent bet record changed the facing-bet verdict (omahaOwnRecordIsRecencyWeighted)',
+    'V94'
+  ),
+  receipt(
+    'omaha_river_freq_recency_read',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaRiverFrequencyPrior)',
+    "the heads-up river bettor's 7-day recency-blended river first-wager frequency was read for two-way pricing (omahaRiverFreqIsRecencyBlended)",
+    'V94'
+  ),
+  receipt(
+    'omaha_river_freq_recency_changed',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaRiverFrequencyPrior)',
+    'the 7-day recency-blended two-way river frequency prior changed the river facing-bet verdict (omahaRiverFreqIsRecencyBlended)',
+    'V94'
+  ),
+  receipt(
+    'omaha_river_opening_recency_changed',
+    'HorseLogic decideInternal (HorseOmahaRiverOpeningBet)',
+    'recency/session river fold blending and river raise-back pricing changed the heads-up river opening decision (omahaRiverOpeningIsRecencyAndRaisePriced)',
+    'V94'
+  ),
+  receipt(
     'omaha_river_line_frequency_read',
     'HorseLogic omahaFacingBetEvRule (HorseOmahaFacingBetEv)',
     "the heads-up river bettor's own record on the checked-turn line was read for the price: a river bet after a checked-through turn in a single-raised or limped pot (omahaRiverCheckedTurnBetReadsHisLineFrequency)",
@@ -11948,6 +11987,10 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaReraisedFlopFoldIsPriced: { prefixes: ['omaha_reraised_flop_fold_priced'] },
   // the re-raised flop fold at its realised price names its own receipts in their descriptions; declared by prefix
   omahaReraisedFlopFoldIsRealisedPrice: { prefixes: ['omaha_reraised_flop_realised'] },
+  // 2026-12-06 horse-recency: each option names its own receipts in their descriptions; declared by prefix
+  omahaOwnRecordIsRecencyWeighted: { prefixes: ['omaha_own_record_recency_'] },
+  omahaRiverFreqIsRecencyBlended: { prefixes: ['omaha_river_freq_recency_'] },
+  omahaRiverOpeningIsRecencyAndRaisePriced: { prefixes: ['omaha_river_opening_recency_'] },
   // the bluff-roll options name their receipts per site (omaha_bluff_roll_priced_<site>); declared by prefix
   omahaRiverBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
   omahaFlopTurnBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },

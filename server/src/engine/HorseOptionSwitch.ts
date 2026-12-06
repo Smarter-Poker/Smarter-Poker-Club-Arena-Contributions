@@ -476,6 +476,11 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   'omahaRiverBetPriorIsPotTypeSplit',
   // 2026-11-27 lead-9 lane RFQ: the heads-up river bettor's own public river first-bet frequency sets the prior of his shown record (ships dark)
   'omahaRiverBetPriorReadsHisFrequency',
+  // 2026-12-06 horse-recency: two-window regime-shift blend on HorseOmahaBetRead, 7d recency two-way river frequency,
+  // and recency/session fold + river raise-back opening price (all three ship dark)
+  'omahaOwnRecordIsRecencyWeighted',
+  'omahaRiverFreqIsRecencyBlended',
+  'omahaRiverOpeningIsRecencyAndRaisePriced',
   // 2026-11-29 PLO-OWNER lead-11 lane LINEREC: the heads-up river bettor's own record on the checked-turn line sets the prior of his shown record (ships dark)
   'omahaRiverCheckedTurnBetReadsHisLineFrequency',
   // 2026-11-26 PLO-OWNER lead-7: heads-up flop facing one bet, the V40 class cap priced against the bettor's range

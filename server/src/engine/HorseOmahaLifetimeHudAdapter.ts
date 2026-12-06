@@ -44,6 +44,36 @@ export interface OmahaLifetimeHudReads {
     family: Game,
     street: Street
   ): { bets: number; opps: number } | null;
+  /** recency-blended first-wager record (OpponentHud.hudRecentFirstWagerRecord); optional */
+  hudRecentFirstWagerRecord?(
+    opponentId: string,
+    family: Game,
+    street: Street,
+    players: Players
+  ): { bets: number; opps: number } | null;
+  /** recency-blended first-wager fold record (OpponentHud.hudRecentFirstWagerFoldRecord); optional */
+  hudRecentFirstWagerFoldRecord?(
+    opponentId: string,
+    family: Game,
+    street: Street,
+    players: Players,
+    size: 'small' | 'big'
+  ): { folds: number; opps: number } | null;
+  /** live session first-wager fold record (OpponentHud.hudSessionFirstWagerFoldRecord); optional */
+  hudSessionFirstWagerFoldRecord?(
+    opponentId: string,
+    family: Game,
+    street: Street,
+    players: Players,
+    size: 'small' | 'big',
+    atMs: number
+  ): { folds: number; opps: number } | null;
+  /** recency-blended river raise-facing-bet record (OpponentHud.hudRecentRiverRaiseRecord); optional */
+  hudRecentRiverRaiseRecord?(
+    opponentId: string,
+    family: Game,
+    players: Players
+  ): { raises: number; opps: number } | null;
 }
 
 const ok = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0;
@@ -91,6 +121,49 @@ export function omahaLifetimeProviderFromHud(
         const sizeSum = r?.checkedTo?.sizeSum;
         if (!ok(stabs) || !ok(sizeSum) || !(stabs > 0)) return null;
         return { stabs, sizeSum: Math.min(sizeSum, 2 * stabs) };
+      } catch {
+        return null;
+      }
+    },
+    recentUnopenedWagerRecord(opponentId, game, street, players) {
+      try {
+        const r = hud.hudRecentFirstWagerRecord?.(opponentId, game, street, players);
+        if (!r || !ok(r.bets) || !ok(r.opps) || !(r.opps > 0)) return null;
+        return { bets: Math.min(r.bets, r.opps), opps: r.opps };
+      } catch {
+        return null;
+      }
+    },
+    recentFirstWagerFoldRecord(opponentId, game, street, players, size) {
+      try {
+        const r = hud.hudRecentFirstWagerFoldRecord?.(opponentId, game, street, players, size);
+        if (!r || !ok(r.folds) || !ok(r.opps) || !(r.opps > 0)) return null;
+        return { folds: Math.min(r.folds, r.opps), opps: r.opps };
+      } catch {
+        return null;
+      }
+    },
+    sessionFirstWagerFoldRecord(opponentId, game, street, players, size, atMs) {
+      try {
+        const r = hud.hudSessionFirstWagerFoldRecord?.(
+          opponentId,
+          game,
+          street,
+          players,
+          size,
+          atMs
+        );
+        if (!r || !ok(r.folds) || !ok(r.opps) || !(r.opps > 0)) return null;
+        return { folds: Math.min(r.folds, r.opps), opps: r.opps };
+      } catch {
+        return null;
+      }
+    },
+    recentRiverRaiseRecord(opponentId, game, players) {
+      try {
+        const r = hud.hudRecentRiverRaiseRecord?.(opponentId, game, players);
+        if (!r || !ok(r.raises) || !ok(r.opps) || !(r.opps > 0)) return null;
+        return { raises: Math.min(r.raises, r.opps), opps: r.opps };
       } catch {
         return null;
       }

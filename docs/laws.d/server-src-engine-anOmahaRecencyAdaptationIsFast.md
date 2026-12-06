@@ -1,0 +1,3 @@
+# server/src/engine/anOmahaRecencyAdaptationIsFast.law.test.ts
+
+Each of the three PLO4/PLO5 cash recency and regime-shift adaptation options (`omahaOwnRecordIsRecencyWeighted`, `omahaRiverFreqIsRecencyBlended`, `omahaRiverOpeningIsRecencyAndRaisePriced`) reuses cached exact-hand counts or single river bin enumerations with O(1) blend arithmetic. On real committed river facing-bet and opening spots where each option acts, `HorseLogic.decide` with the option ON costs less than 4 times OFF, telemetry off and on, measured with `src/testing/relativeCost.ts` (paired rounds, never a raw wall-clock bound).

@@ -64,6 +64,10 @@ const COVERED = [
   'omahaValueRollIsPriced',
   // 2026-12-04 lead-14 MTTBET (P24)
   'holdemTournamentFirstBetIsPricedOnPeople',
+  // 2026-12-06 horse-recency
+  'omahaOwnRecordIsRecencyWeighted',
+  'omahaRiverFreqIsRecencyBlended',
+  'omahaRiverOpeningIsRecencyAndRaisePriced',
 ];
 
 /** Where a bare test file name is looked up. */

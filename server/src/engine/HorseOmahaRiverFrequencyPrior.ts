@@ -46,6 +46,10 @@ export function omahaRiverFrequencySpotOf(
   return OMAHA_RIVER_FREQ_POTS.includes(omahaPeoplePriorFlopPotOf(history));
 }
 
+/** Bounds on the two-way implied non-value share (omahaRiverFreqIsRecencyBlended). */
+export const OMAHA_RIVER_FREQ_MIN_NON_VALUE = 0.08;
+export const OMAHA_RIVER_FREQ_MAX_NON_VALUE = 0.8;
+
 /** His shrunk frequency and the non-value share it implies in the record's unit; null with no usable record, or
  *  when his shrunk frequency is not above people's (the share it implies would only price more value). */
 export function omahaRiverFrequencyPrior(
@@ -63,5 +67,36 @@ export function omahaRiverFrequencyPrior(
   const rate = (bets + K * f0) / (opps + K);
   if (!(rate > f0)) return null;
   const nonValue = 1 - ((1 - peopleNonValue) * f0) / rate;
+  return { rate, ratio: rate / f0, nonValue };
+}
+
+/**
+ * TWO-WAY RECENCY-BLENDED RIVER FREQUENCY PRIOR (omahaRiverFreqIsRecencyBlended, default OFF; 2026-12-06).
+ *
+ * Uses the same value-density identity v = f0 (1 - q0) -> q = 1 - v / rate, without the one-way `rate > f0` floor:
+ * when a player's recent river first-bet rate cools below people's rate f0 (for example a former maniac who tightens
+ * up into value-heavy river betting), his implied non-value share moves DOWN (clamped within
+ * [OMAHA_RIVER_FREQ_MIN_NON_VALUE, OMAHA_RIVER_FREQ_MAX_NON_VALUE]) instead of permanently locking Horses into
+ * call-down mode off undecayed lifetime counts. Public actions only; one rule for every opponent.
+ */
+export function omahaRiverFrequencyPriorTwoWay(
+  record: { bets: number; opps: number } | null | undefined,
+  peopleNonValue: number | null
+): { rate: number; ratio: number; nonValue: number } | null {
+  if (!record || peopleNonValue === null) return null;
+  const opps = Number(record.opps);
+  const bets = Number(record.bets);
+  if (!Number.isFinite(opps) || !Number.isFinite(bets) || !(opps > 0) || bets < 0 || bets > opps)
+    return null;
+  if (!(peopleNonValue > 0) || !(peopleNonValue < 1)) return null;
+  const f0 = OMAHA_RIVER_FREQ_PEOPLE_RATE;
+  const K = OMAHA_RIVER_FREQ_PRIOR_OPPS;
+  const rate = (bets + K * f0) / (opps + K);
+  if (!(rate > 0)) return null;
+  const raw = 1 - ((1 - peopleNonValue) * f0) / rate;
+  const nonValue = Math.max(
+    OMAHA_RIVER_FREQ_MIN_NON_VALUE,
+    Math.min(OMAHA_RIVER_FREQ_MAX_NON_VALUE, raw)
+  );
   return { rate, ratio: rate / f0, nonValue };
 }

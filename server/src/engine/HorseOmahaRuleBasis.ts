@@ -301,6 +301,8 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
   omahaHiddenBetsArePricedAsGiveUps: FACING_BET_EV,
   omahaRiverBetPriorIsPotTypeSplit: FACING_BET_EV,
   omahaRiverBetPriorReadsHisFrequency: FACING_BET_EV,
+  omahaOwnRecordIsRecencyWeighted: FACING_BET_EV,
+  omahaRiverFreqIsRecencyBlended: FACING_BET_EV,
   omahaRiverCheckedTurnBetReadsHisLineFrequency: FACING_BET_EV,
   omahaFlopPressureCapIsPriced: FACING_BET_EV,
   omahaBareOverpairContinuationIsPeoplePriced: FACING_BET_EV,
@@ -435,6 +437,17 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
       "his card-removed fold share: his own lifetime public river fold record -> people's population for the line and size -> equilibrium B / (P + B)",
     price:
       'the bluff on the price alone: the best size whose EV beats the check by more than the error of his fold share, the Horse winning under half when called',
+  },
+  omahaRiverOpeningIsRecencyAndRaisePriced: {
+    kind: 'priced',
+    range:
+      'his measured river range for the line (after his check, or before he acts), exact card removal',
+    equity:
+      'exact share of the hand against the hands that continue; the check keeps its showdown share',
+    realization:
+      "his card-removed fold share from 7-day recency blended with live-session river folds -> people's population -> equilibrium, plus his recency-blended river raise-facing-bet rate shrunk to people's rate",
+    price:
+      '3-outcome river opening EV (fold, call, raise-back fold) against the check by more than combined fold and raise-back error',
   },
   omahaFlopTurnBluffRollIsPriced: {
     kind: 'priced',
@@ -1132,6 +1145,9 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
   omaha_river_pot_prior_read: FACING_BET_EV,
   omaha_river_frequency_prior_read: FACING_BET_EV,
   omaha_river_frequency_prior_called: FACING_BET_EV,
+  omaha_own_record_recency_changed: FACING_BET_EV,
+  omaha_river_freq_recency_read: FACING_BET_EV,
+  omaha_river_freq_recency_changed: FACING_BET_EV,
   omaha_river_line_frequency_read: FACING_BET_EV,
   omaha_river_line_frequency_called: FACING_BET_EV,
   omaha_flop_pressure_cap_priced: FACING_BET_EV,
@@ -1459,6 +1475,15 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
       "his card-removed fold share: his own lifetime public river fold record -> people's population for the line and size -> equilibrium",
     price:
       'the bluff against the check by more than his fold rate error, on the price alone (the blocker leg did not hold)',
+  },
+  omaha_river_opening_recency_changed: {
+    kind: 'priced',
+    range: 'the measured heads-up river range, exact card removal',
+    equity: 'exact share of the hand against the hands that continue',
+    realization:
+      "his card-removed fold share from 7-day recency blended with live-session river folds -> people's population -> equilibrium, plus his recency-blended river raise-facing-bet rate",
+    price:
+      '3-outcome river opening EV (fold, call, raise-back fold) against the check by more than combined fold and raise-back error',
   },
   omaha_multiway_river_bluff_priced_on_blockers: {
     kind: 'priced',
