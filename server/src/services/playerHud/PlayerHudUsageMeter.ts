@@ -111,14 +111,47 @@ export class PlayerHudUsageMeter {
         const id = userId.toLowerCase();
         this.trialUnsaved.set(id, (this.trialUnsaved.get(id) ?? 0) + amount);
       }
-      while (this.pending.size > PLAYER_HUD_USAGE_PENDING_MAX) {
-        const oldest = this.pending.keys().next().value as string;
-        this.counters.dropped += this.pending.get(oldest) ?? 0;
-        this.pending.delete(oldest);
-      }
+      this.dropOverflow();
     } catch {
       /* metering never reaches the read path */
     }
+  }
+
+  /**
+   * Past PLAYER_HUD_USAGE_PENDING_MAX the oldest count is dropped and counted as dropped (Wave K, 2026-12-06). A
+   * dropped TRIAL count also leaves `trialUnsaved`: it will never be saved, so nothing would ever take it out
+   * again. Before, it stayed there for the life of the process - a leak that grew with every overflow, and a
+   * viewer whose count was dropped read those hands as spent for ever, on top of whatever the database later held.
+   */
+  private dropOverflow(): void {
+    while (this.pending.size > PLAYER_HUD_USAGE_PENDING_MAX) {
+      const [oldest, amount] = this.pending.entries().next().value as [string, number];
+      this.pending.delete(oldest);
+      this.counters.dropped += amount;
+      const [userId, feature] = oldest.split(SEP);
+      if (feature === PLAYER_HUD_TRIAL_FEATURE) this.forgetTrial(userId, amount);
+    }
+  }
+
+  /** Take trial hands out of the unsaved count: saved, or dropped and never to be saved. */
+  private forgetTrial(userId: string, amount: number): void {
+    const left = (this.trialUnsaved.get(userId) ?? 0) - amount;
+    if (left > 0) this.trialUnsaved.set(userId, left);
+    else this.trialUnsaved.delete(userId);
+  }
+
+  /**
+   * Put counts whose save is not known to have happened back in `pending`, AHEAD of what was metered while the save
+   * ran (they are older), and hold the same bound `add` holds (Wave K, 2026-12-06): a failing database used to grow
+   * `pending` past PLAYER_HUD_USAGE_PENDING_MAX on every failed save.
+   */
+  private restore(entries: ReadonlyArray<readonly [string, number]>): void {
+    const newer = [...this.pending];
+    this.pending.clear();
+    for (const [key, amount] of entries)
+      this.pending.set(key, (this.pending.get(key) ?? 0) + amount);
+    for (const [key, amount] of newer) this.pending.set(key, (this.pending.get(key) ?? 0) + amount);
+    this.dropOverflow();
   }
 
   /**
@@ -190,23 +223,18 @@ export class PlayerHudUsageMeter {
         }
         for (const r of rows) {
           this.counters.saved += r.amount;
-          if (r.feature !== PLAYER_HUD_TRIAL_FEATURE) continue;
-          const left = (this.trialUnsaved.get(r.user_id) ?? 0) - r.amount;
-          if (left > 0) this.trialUnsaved.set(r.user_id, left);
-          else this.trialUnsaved.delete(r.user_id);
+          if (r.feature === PLAYER_HUD_TRIAL_FEATURE) this.forgetTrial(r.user_id, r.amount);
         }
       } catch (error) {
         // not known to be written: the counts go back and are sent again by the next save
         clean = false;
         this.counters.saveFailed += 1;
-        for (const [key, amount] of batch)
-          this.pending.set(key, (this.pending.get(key) ?? 0) + amount);
         if (error instanceof Error && error.message === PLAYER_HUD_USAGE_SCHEMA_MISSING) {
           this.pausedUntil = this.deps.now() + PLAYER_HUD_USAGE_SCHEMA_PAUSE_MS;
-          for (const rest of taken.slice(i + PLAYER_HUD_USAGE_BATCH))
-            this.pending.set(rest[0], (this.pending.get(rest[0]) ?? 0) + rest[1]);
+          this.restore(taken.slice(i));
           break;
         }
+        this.restore(batch);
       } finally {
         clearTimeout(t);
       }

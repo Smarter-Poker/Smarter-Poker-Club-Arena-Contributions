@@ -71,6 +71,9 @@ import {
   MIN_CLIENT_PROTOCOL,
   clientProtocolVersion,
   refuseProtocol,
+  guardUpgradeSocket,
+  handOffUpgrade,
+  refuseUpgradeWithStatus,
   REAUTH_INTERVAL_MS,
   REAUTH_MAX_PER_SWEEP,
   MAX_SOCKETS_PER_USER,
@@ -277,6 +280,12 @@ export class ChannelWebSocketServer {
       // Only handle our path — leave /ws/table/:tableId to EngineWebSocketServer
       if (url.pathname !== '/ws/channel') return;
 
+      // Ours from here: guard the socket before any write or await. Node
+      // removed the http server's 'error' listener before 'upgrade', and a
+      // peer that resets while the token is checked must not restart the
+      // engine (EngineWebSocketServer: guardUpgradeSocket).
+      const release = guardUpgradeSocket(socket);
+
       /* Protocol gate (Realtime Phase 4, 2026-09-05), the same one the table
          sockets carry and for the same reason: the origin keeps old assets, so
          a tab from yesterday is talking to today's engine. Refused with a
@@ -288,14 +297,16 @@ export class ChannelWebSocketServer {
         // inlined the same four lines, so the counter and any future change to
         // how a refusal is written would have reached one socket and not the
         // other.
-        refuseProtocol(this.wss, req, socket, head, clientProtocolVersion(url), 'channel');
+        refuseProtocol(this.wss, req, socket, head, clientProtocolVersion(url), 'channel', release);
         return;
       }
 
       const token = extractBearerToken(req.headers['sec-websocket-protocol']);
       if (!token) {
-        socket.write('HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
-        socket.destroy();
+        refuseUpgradeWithStatus(
+          socket,
+          'HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+        );
         return;
       }
 
@@ -309,31 +320,45 @@ export class ChannelWebSocketServer {
             // blip for 22 hours; an invalid token is now closed with 4401 and
             // an auth:<code> reason, an auth outage stays a retryable 503.
             if (denial?.denied === 'unavailable') {
-              socket.write(
+              refuseUpgradeWithStatus(
+                socket,
                 'HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
               );
-              socket.destroy();
               return;
             }
-            this.wss.handleUpgrade(req, socket, head, (ws) => {
-              try {
-                ws.close(CLOSE_AUTH_FAILED, authRejectionReason(denial?.code ?? 'invalid'));
-              } catch {
-                ws.terminate();
-              }
-            });
+            handOffUpgrade(
+              this.wss,
+              req,
+              socket,
+              head,
+              (ws) => {
+                try {
+                  ws.close(CLOSE_AUTH_FAILED, authRejectionReason(denial?.code ?? 'invalid'));
+                } catch {
+                  ws.terminate();
+                }
+              },
+              release
+            );
             return;
           }
           const userId = auth.userId;
-          this.wss.handleUpgrade(req, socket, head, (ws) => {
-            this.onUpgraded(ws, userId, token);
-          });
+          handOffUpgrade(
+            this.wss,
+            req,
+            socket,
+            head,
+            (ws) => {
+              this.onUpgraded(ws, userId, token);
+            },
+            release
+          );
         })
         .catch(() => {
-          socket.write(
+          refuseUpgradeWithStatus(
+            socket,
             'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
           );
-          socket.destroy();
         });
     });
 

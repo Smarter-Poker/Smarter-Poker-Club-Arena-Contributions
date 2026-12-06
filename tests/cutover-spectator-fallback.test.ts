@@ -15,7 +15,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   interruptedNotObservedRecord,
   readSpectatorNotObserved,
+  recordSetupFailure,
   SPECTATOR_NOT_OBSERVED_INTERRUPTED,
+  SPECTATOR_NOT_OBSERVED_SETUP,
+  SPECTATOR_WITNESS_FILE,
   spectatorOutcome,
   writeInterruptedFallback,
 } from '../scripts/ci/correlate-cutover-spectator.mjs';
@@ -232,5 +235,135 @@ describe('atomic spectator interrupted fallback helper', () => {
         runId: RUN_ID,
       })
     ).toThrow();
+  });
+});
+
+/**
+ * Wave K, 2026-12-06: `--record-setup-failure` looked for the witness as
+ * `cutover-spectator.json` in the WORKING DIRECTORY and wrote with a plain
+ * overwriting writeFileSync. The witness that matters is the sibling of the
+ * not-observed record, and the record is written through the same atomic
+ * exclusive writer as the interrupted fallback.
+ */
+describe('--record-setup-failure resolves the sibling witness and writes atomically', () => {
+  const SETUP_FAILED_LOG = `Running 1 test using 1 worker\n[global-setup-observation] ${JSON.stringify(
+    {
+      schemaVersion: 1,
+      stage: 'boot',
+      events: [
+        {
+          elapsedMs: 420,
+          stage: 'boot',
+          event: 'response',
+          kind: 'navigation',
+          host: 'smarter.poker',
+          path: '/[document]',
+          status: 402,
+        },
+      ],
+    }
+  )}\nError: page.goto: Timeout 60000ms exceeded.\n`;
+  const env = {
+    ...process.env,
+    GITHUB_RUN_ID: '47000123456',
+    GITHUB_RUN_ATTEMPT: '1',
+    CUTOVER_SPECTATOR_TARGET: TARGET_SHA,
+    EXPECTED_ENGINE_SHA: SERVING_SHA,
+  };
+
+  function layout() {
+    const cwd = makeDir('spectator-setup-cwd-');
+    const outDir = makeDir('spectator-setup-out-');
+    const logPath = join(outDir, 'observe.log');
+    writeFileSync(logPath, SETUP_FAILED_LOG);
+    const outPath = join(outDir, 'cutover-spectator-not-observed.json');
+    const setupCompletePath = join(outDir, 'cutover-spectator-setup-complete.json');
+    return { cwd, outDir, logPath, outPath, setupCompletePath };
+  }
+
+  function runCli(cwd: string, logPath: string, outPath: string, setupCompletePath: string) {
+    return spawnSync('node', [CLI, '--record-setup-failure', logPath, outPath, setupCompletePath], {
+      cwd,
+      encoding: 'utf8',
+      env,
+    });
+  }
+
+  it('refuses to write when a witness sits beside a non-CWD outPath (none in the CWD)', () => {
+    const { cwd, outDir, logPath, outPath, setupCompletePath } = layout();
+    const witness = { runId: RUN_ID, witnessed: true };
+    writeFileSync(join(outDir, SPECTATOR_WITNESS_FILE), JSON.stringify(witness));
+
+    const res = runCli(cwd, logPath, outPath, setupCompletePath);
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout).toBe('');
+    expect(existsSync(outPath)).toBe(false);
+    expect(JSON.parse(readFileSync(join(outDir, SPECTATOR_WITNESS_FILE), 'utf8'))).toEqual(witness);
+    expect(readdirSync(outDir).sort()).toEqual(['cutover-spectator.json', 'observe.log']);
+
+    expect(recordSetupFailure({ logPath, outPath, setupCompletePath, env, at: 1 })).toEqual({
+      written: false,
+      skippedReason: 'witness_exists',
+      record: null,
+    });
+  });
+
+  it('a witness in the CWD that is not beside outPath does not block the record', () => {
+    const { cwd, outDir, logPath, outPath, setupCompletePath } = layout();
+    writeFileSync(join(cwd, SPECTATOR_WITNESS_FILE), JSON.stringify({ runId: 'someone-else' }));
+
+    const res = runCli(cwd, logPath, outPath, setupCompletePath);
+    expect(res.status, res.stderr).toBe(0);
+    expect(existsSync(outPath)).toBe(true);
+    expect(readdirSync(outDir).sort()).toEqual([
+      'cutover-spectator-not-observed.json',
+      'observe.log',
+    ]);
+  });
+
+  it('writes a clean, complete record atomically when no witness exists, and never overwrites it', () => {
+    const { cwd, outDir, logPath, outPath, setupCompletePath } = layout();
+
+    const res = runCli(cwd, logPath, outPath, setupCompletePath);
+    expect(res.status, res.stderr).toBe(0);
+    const raw = readFileSync(outPath, 'utf8');
+    expect(raw.endsWith('\n')).toBe(true);
+    const written = JSON.parse(raw);
+    expect(written).toMatchObject({
+      runId: RUN_ID,
+      outcome: SPECTATOR_NOT_OBSERVED_SETUP,
+      target: TARGET_SHA,
+      servingSha: SERVING_SHA,
+    });
+    expect(JSON.parse(res.stdout)).toEqual(written);
+    expect(readSpectatorNotObserved(raw, RUN_ID)).toBeTruthy();
+    // no temp file left beside the record
+    expect(readdirSync(outDir).sort()).toEqual([
+      'cutover-spectator-not-observed.json',
+      'observe.log',
+    ]);
+    expect(readdirSync(cwd)).toEqual([]);
+
+    // a second run is a no-op that preserves the first record byte for byte
+    const again = runCli(cwd, logPath, outPath, setupCompletePath);
+    expect(again.status, again.stderr).toBe(0);
+    expect(again.stdout).toBe('');
+    expect(readFileSync(outPath, 'utf8')).toBe(raw);
+    expect(recordSetupFailure({ logPath, outPath, setupCompletePath, env, at: 1 })).toEqual({
+      written: false,
+      skippedReason: 'not_observed_exists',
+      record: null,
+    });
+  });
+
+  it('still refuses to mask a post-setup failure', () => {
+    const { logPath, outPath, setupCompletePath } = layout();
+    writeFileSync(setupCompletePath, '{}');
+    expect(recordSetupFailure({ logPath, outPath, setupCompletePath, env, at: 1 })).toEqual({
+      written: false,
+      skippedReason: 'post_setup_failure',
+      record: null,
+    });
+    expect(existsSync(outPath)).toBe(false);
   });
 });

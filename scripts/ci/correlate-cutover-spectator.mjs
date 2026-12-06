@@ -127,7 +127,7 @@ export function writeInterruptedFallback({
   at = Date.now(),
 }) {
   assert.ok(typeof outPath === 'string' && outPath.trim().length > 0, 'outPath is required');
-  const resolvedWitnessPath = witnessPath || join(dirname(outPath), SPECTATOR_WITNESS_FILE);
+  const resolvedWitnessPath = siblingWitnessPath(outPath, witnessPath);
   if (existsSync(resolvedWitnessPath)) {
     return { written: false, skippedReason: 'witness_exists', record: null };
   }
@@ -135,6 +135,29 @@ export function writeInterruptedFallback({
     return { written: false, skippedReason: 'not_observed_exists', record: null };
   }
   const record = interruptedNotObservedRecord({ runId, target, reason, servingSha, at });
+  return writeNotObservedExclusive({ outPath, witnessPath: resolvedWitnessPath, record });
+}
+
+/**
+ * The witness that belongs to a not-observed record is its SIBLING: the file
+ * named SPECTATOR_WITNESS_FILE in the record's own directory, never one
+ * resolved against whatever directory the process happens to run in.
+ */
+export function siblingWitnessPath(outPath, witnessPath) {
+  return witnessPath || join(dirname(outPath), SPECTATOR_WITNESS_FILE);
+}
+
+/**
+ * Write `record` to `outPath` atomically and exclusively: a temp file written
+ * with `wx`, then published with `linkSync` (or a `wx` create where links are
+ * unsupported). Never overwrites a witness or an existing not-observed record,
+ * and never leaves a half-written file at `outPath`. Shared by every writer of
+ * a not-observed record (Wave K, 2026-12-06: `--record-setup-failure` used a
+ * plain overwriting `writeFileSync`).
+ */
+export function writeNotObservedExclusive({ outPath, witnessPath, record }) {
+  assert.ok(typeof outPath === 'string' && outPath.trim().length > 0, 'outPath is required');
+  const resolvedWitnessPath = siblingWitnessPath(outPath, witnessPath);
   const payload = `${JSON.stringify(record)}\n`;
   const parentDir = dirname(outPath);
   if (parentDir && parentDir !== '.') {
@@ -320,6 +343,57 @@ export function canRecordSetupFailure({
   return hasGlobalSetupFailureEvidence(observation, logText);
 }
 
+/**
+ * `--record-setup-failure`: record `not-observed-setup` for this run when, and
+ * only when, globalSetup failed before the spec started (canRecordSetupFailure)
+ * and neither the sibling witness nor a not-observed record exists. The
+ * witness is looked up beside `outPath` and the record is written through the
+ * shared atomic exclusive writer (Wave K, 2026-12-06: the CLI used to look for
+ * `cutover-spectator.json` in the working directory, so a witness beside a
+ * non-CWD outPath was ignored, and it wrote with a plain overwriting
+ * `writeFileSync`).
+ */
+export function recordSetupFailure({
+  logPath = '',
+  outPath = SPECTATOR_NOT_OBSERVED_FILE,
+  setupCompletePath = SPECTATOR_SETUP_COMPLETE_FILE,
+  witnessPath,
+  env = process.env,
+  at = Date.now(),
+} = {}) {
+  const resolvedWitnessPath = siblingWitnessPath(outPath, witnessPath);
+  if (existsSync(resolvedWitnessPath)) {
+    return { written: false, skippedReason: 'witness_exists', record: null };
+  }
+  if (existsSync(outPath)) {
+    return { written: false, skippedReason: 'not_observed_exists', record: null };
+  }
+  let logText = '';
+  if (logPath && existsSync(logPath)) {
+    try {
+      logText = readFileSync(logPath, 'utf8');
+    } catch {
+      logText = '';
+    }
+  }
+  const observation = extractGlobalSetupObservation(logText);
+  const setupCompleteExists = existsSync(setupCompletePath);
+  if (!canRecordSetupFailure({ setupCompleteExists, observation, logText })) {
+    return { written: false, skippedReason: 'post_setup_failure', record: null };
+  }
+  const classified = classifySpectatorSetupFailure(observation, logText);
+  const record = setupNotObservedRecord({
+    runId: `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`,
+    target: env.CUTOVER_SPECTATOR_TARGET || null,
+    reason: classified.reason,
+    httpStatus: classified.httpStatus,
+    stage: classified.stage,
+    servingSha: env.EXPECTED_ENGINE_SHA || null,
+    at,
+  });
+  return writeNotObservedExclusive({ outPath, witnessPath: resolvedWitnessPath, record });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === '--write-interrupted-fallback') {
     const outPath = process.argv[3] || '';
@@ -352,38 +426,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(JSON.stringify(result.record));
     }
   } else if (process.argv[2] === '--record-setup-failure') {
-    const logPath = process.argv[3] || '';
-    const outPath = process.argv[4] || SPECTATOR_NOT_OBSERVED_FILE;
-    const setupCompletePath = process.argv[5] || SPECTATOR_SETUP_COMPLETE_FILE;
-    if (!existsSync('cutover-spectator.json') && !existsSync(outPath)) {
-      let logText = '';
-      if (logPath && existsSync(logPath)) {
-        try {
-          logText = readFileSync(logPath, 'utf8');
-        } catch {
-          logText = '';
-        }
-      }
-      const observation = extractGlobalSetupObservation(logText);
-      const setupCompleteExists = existsSync(setupCompletePath);
-      if (!canRecordSetupFailure({ setupCompleteExists, observation, logText })) {
-        console.error(
-          '[correlate-cutover-spectator] refusing to mask post-setup spec failure as not-observed-setup'
-        );
-      } else {
-        const classified = classifySpectatorSetupFailure(observation, logText);
-        const record = setupNotObservedRecord({
-          runId: `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`,
-          target: process.env.CUTOVER_SPECTATOR_TARGET || null,
-          reason: classified.reason,
-          httpStatus: classified.httpStatus,
-          stage: classified.stage,
-          servingSha: process.env.EXPECTED_ENGINE_SHA || null,
-          at: Date.now(),
-        });
-        writeFileSync(outPath, JSON.stringify(record));
-        console.log(JSON.stringify(record));
-      }
+    const result = recordSetupFailure({
+      logPath: process.argv[3] || '',
+      outPath: process.argv[4] || SPECTATOR_NOT_OBSERVED_FILE,
+      setupCompletePath: process.argv[5] || SPECTATOR_SETUP_COMPLETE_FILE,
+      at: Date.now(),
+    });
+    if (result.skippedReason === 'post_setup_failure') {
+      console.error(
+        '[correlate-cutover-spectator] refusing to mask post-setup spec failure as not-observed-setup'
+      );
+    } else if (result.written) {
+      console.log(JSON.stringify(result.record));
     }
   } else {
     const result = spectatorOutcome({
