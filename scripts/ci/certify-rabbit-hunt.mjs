@@ -64,6 +64,35 @@ export function certificationBuyIn({ minBuyIn, funded = CERT_PLAYER_FUNDING_CHIP
     );
   return Math.round(min * 100) / 100;
 }
+
+/**
+ * BOUNDED SETTLE FOR THE DETACHED REVEAL RECEIPT (2026-12-05, incident c08265db).
+ * ServerTableEngineSettlement.revealRabbitHunt deliberately detaches the
+ * metadata-only `rabbit_hunt_reveals` insert via `detachTableWork` so a slow
+ * audit write never blocks returning paid cards. In run 47578942207 the HTTP
+ * response arrived at 22:52:05.583Z while the detached insert committed 39 ms
+ * later at 22:52:05.622Z, failing an instantaneous zero-wait read. Poll up to
+ * a strict ceiling so genuine missing writes still fail closed with full facts.
+ */
+export const REVEAL_RECEIPT_SETTLE_MS = 3_000;
+export const REVEAL_RECEIPT_POLL_MS = 150;
+export async function waitForRevealReceipt(
+  readReveals,
+  {
+    timeoutMs = REVEAL_RECEIPT_SETTLE_MS,
+    intervalMs = REVEAL_RECEIPT_POLL_MS,
+    wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+    now = () => Date.now(),
+  } = {}
+) {
+  const deadline = now() + timeoutMs;
+  let rows = await readReveals();
+  while (rows.length === 0 && now() < deadline) {
+    await wait(intervalMs);
+    rows = await readReveals();
+  }
+  return rows;
+}
 export const APP_ORIGIN = 'https://smarter.poker';
 
 /** Does the serving engine carry every required commit, and is it idle? */
@@ -911,11 +940,13 @@ async function main() {
         b1.body?.success === true && (b1.body.cards || []).length === 5 - s1.board_len,
         { source: b1.body?.source, error: b1.body?.error }
       );
+      const rv = await waitForRevealReceipt(() => reveals('vip', h1.hand));
+      const vd1 = await diamonds('vip');
+      const vuAfter = await usage('vip');
       step(
         'one reveal receipt, 0 diamonds, one allowance count',
-        (await reveals('vip', h1.hand)).length === 1 &&
-          (await diamonds('vip')) === vd &&
-          (await usage('vip')) === vu + 1
+        rv.length === 1 && vd1 === vd && vuAfter === vu + 1,
+        { reveals: rv.length, diamondsBefore: vd, diamondsAfter: vd1, usageBefore: vu, usageAfter: vuAfter }
       );
       const own = async (role, h) =>
         (
