@@ -1,0 +1,16 @@
+{
+  "_owner": "feat/hud-recap-funnel-baseline. PROMISED, not yet observed: migration 20261205234135_player_hud_funnel_events is applied through apply-merged-migration.yml after the protected merge. The Smarter HUD conversion funnel table the table client inserts into (src/services/playerHud/hudFunnel.ts).",
+  "tables": ["player_hud_funnel_events"],
+  "functions": [],
+  "columns": {
+    "player_hud_funnel_events": [
+      "id",
+      "user_id",
+      "event",
+      "dedupe_key",
+      "access",
+      "table_id",
+      "occurred_at"
+    ]
+  }
+}

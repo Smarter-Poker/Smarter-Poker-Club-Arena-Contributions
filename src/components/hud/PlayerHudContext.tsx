@@ -8,8 +8,15 @@
  * Outside a provider (a harness, a simulator page, a unit test of a seat) the context is null and every
  * HUD component renders nothing.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePlayerHud } from '../../hooks/usePlayerHud';
+import { noteHudSessionPacket } from '../../services/playerHud/hudSessionRecap';
+import {
+  hudFunnelStepsForSheet,
+  hudFunnelStepsForView,
+  recordHudFunnelEvent,
+} from '../../services/playerHud/hudFunnel';
+import type { PlayerHudAccess } from '../../services/playerHud/playerHudTypes';
 import {
   PlayerHudContext,
   type HudSheetTarget,
@@ -46,8 +53,44 @@ export function PlayerHudProvider({
   const seatKey = useMemo(() => Object.keys(seated).sort().join(','), [seated]);
   const hud = usePlayerHud(tableId, { viewerId, seatKey, handNumber });
 
+  // The session recap (src/services/playerHud/hudSessionRecap.ts): count what the HUD showed this viewer.
+  useEffect(() => {
+    noteHudSessionPacket({
+      viewerId,
+      tableId,
+      access: hud.access,
+      showing: hud.showPlates,
+      seatIds: hud.packet ? Object.keys(hud.packet.seats) : [],
+      handNumber,
+      trialHandsLeft: hud.trialHandsLeft,
+    });
+  }, [viewerId, tableId, hud.access, hud.showPlates, hud.packet, handNumber, hud.trialHandsLeft]);
+
+  // The conversion funnel (src/services/playerHud/hudFunnel.ts): steps the engine's answer reaches.
+  const lastAccess = useRef<{ scope: string; access: PlayerHudAccess | null }>({
+    scope: '',
+    access: null,
+  });
+  useEffect(() => {
+    const scope = `${viewerId ?? ''}:${tableId ?? ''}`;
+    const previous = lastAccess.current.scope === scope ? lastAccess.current.access : null;
+    if (hud.access !== null) lastAccess.current = { scope, access: hud.access };
+    for (const step of hudFunnelStepsForView(previous, hud.access, hud.trialHandsLeft)) {
+      void recordHudFunnelEvent(viewerId, step, { access: hud.access, tableId });
+    }
+  }, [viewerId, tableId, hud.access, hud.trialHandsLeft]);
+
   const [sheet, setSheet] = useState<HudSheetTarget | null>(null);
-  const openSheet = useCallback((target: HudSheetTarget) => setSheet(target), []);
+  const access = hud.access;
+  const openSheet = useCallback(
+    (target: HudSheetTarget) => {
+      setSheet(target);
+      for (const step of hudFunnelStepsForSheet(access)) {
+        void recordHudFunnelEvent(viewerId, step, { access, tableId, handNumber });
+      }
+    },
+    [access, viewerId, tableId, handNumber]
+  );
   const closeSheet = useCallback(() => setSheet(null), []);
   // A sheet belongs to the table and viewer it was opened for.
   useEffect(() => setSheet(null), [tableId, viewerId]);

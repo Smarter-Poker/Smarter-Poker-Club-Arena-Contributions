@@ -1,0 +1,64 @@
+/* The Smarter HUD session recap: one thin chrome case under the session numbers. 375px first. */
+.hud-recap {
+  margin: 10px auto 0;
+  width: 100%;
+  max-width: 680px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid rgba(198, 203, 208, 0.45);
+  border-radius: 10px;
+  background: linear-gradient(180deg, #151a22, #0d1117);
+  color: #e8edf3;
+  text-align: center;
+}
+.hud-recap__title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #c6cbd0;
+}
+.hud-recap__stats {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+}
+.hud-recap__stats > div {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.hud-recap__stats dt {
+  font-size: 11px;
+  color: #9aa4b1;
+}
+.hud-recap__stats dd {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+.hud-recap__offer {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(198, 203, 208, 0.2);
+}
+.hud-recap__pitch,
+.hud-recap__price {
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+.hud-recap__price {
+  color: #9aa4b1;
+}
+.hud-recap__cta {
+  min-height: 44px;
+  min-width: 140px;
+  padding: 0 18px;
+  border: 1px solid #c6cbd0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #2f8cff, #1a5fd1);
+  color: #fff;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
