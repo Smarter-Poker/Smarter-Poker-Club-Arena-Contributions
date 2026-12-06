@@ -1,10 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const fixtures = vi.hoisted(() => ({
   account: '11111111-1111-4111-8111-111111111111',
   progress: vi.fn(),
+  rewardStatus: vi.fn(),
   claims: vi.fn(),
   confirm: vi.fn(),
   transfer: vi.fn(),
@@ -91,6 +94,18 @@ vi.mock('@/lib/supabase', () => {
   };
   return {
     supabase: {
+      auth: {
+        getSession: async () => ({
+          data: { session: { user: { id: fixtures.account }, access_token: fixtures.account } },
+        }),
+      },
+      rpc: (name: string, args: { p_lane: string; p_action: string }) => ({
+        setHeader: async (header: string, token: string) => {
+          if (name !== 'sp_daily_rewards_v1' || header !== 'Authorization')
+            throw new Error('Unexpected Wallet Rewards Request');
+          return { data: await fixtures.rewardStatus(token, args), error: null };
+        },
+      }),
       from: (table: string) => {
         const chain: any = {
           select: () => chain,
@@ -167,11 +182,21 @@ const progress = (streak: number, claimed: boolean) => ({
   isVip: false,
   partial: false,
 });
-afterEach(cleanup);
+const settled = JSON.parse(
+  readFileSync(resolve(process.cwd(), 'tests/fixtures/dailyRewards.pg17.json'), 'utf8')
+).missionSettlement;
+const catalog = JSON.parse(
+  readFileSync(resolve(process.cwd(), 'public/rewards/daily-v2/catalog.json'), 'utf8')
+);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 beforeEach(() => {
   fixtures.account = '11111111-1111-4111-8111-111111111111';
   vi.clearAllMocks();
   fixtures.claims.mockResolvedValue([]);
+  fixtures.rewardStatus.mockReset().mockResolvedValue({ program: 'legacy' });
 });
 
 describe('Rewards page account ownership', () => {
@@ -223,6 +248,55 @@ describe('Rewards page account ownership', () => {
     expect(screen.queryByText('98 Days')).toBeNull();
     expect(screen.getByText('3 Days')).toBeTruthy();
   });
+
+  it.each([true, false])(
+    'a late program response cannot expose the previous player’s wallet or claim control (new program %s)',
+    async (newProgram) => {
+      const oldAccount = fixtures.account;
+      const old = deferred<unknown>();
+      fixtures.rewardStatus
+        .mockReturnValueOnce(old.promise)
+        .mockResolvedValueOnce(newProgram ? settled : { program: 'legacy' });
+      fixtures.progress.mockResolvedValue(progress(3, false));
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => Response.json(catalog))
+      );
+      const wallet = () => (
+        <MemoryRouter>
+          <PlayerWalletPage />
+        </MemoryRouter>
+      );
+      const view = render(wallet());
+      fireEvent.click(screen.getByRole('tab', { name: 'Earn' }));
+      const status = { p_lane: 'missions', p_action: 'status' };
+      await waitFor(() =>
+        expect(fixtures.rewardStatus).toHaveBeenCalledWith('Bearer ' + oldAccount, status)
+      );
+      expect(screen.queryByRole('button', { name: 'Claim Daily Diamonds' })).toBeNull();
+      fixtures.account = accountB;
+      view.rerender(wallet());
+      fireEvent.click(screen.getByRole('tab', { name: 'Earn' }));
+      const expected = newProgram ? 'Your 4 Daily Mission Diamonds Have Been Recorded.' : '3 Days';
+      await screen.findByText(expected);
+      await act(async () => old.resolve(newProgram ? { program: 'legacy' } : settled));
+      expect(screen.getByText(expected)).toBeTruthy();
+      const claim = screen.queryByRole('button', { name: 'Claim Daily Diamonds' });
+      if (newProgram) {
+        expect(claim).toBeNull();
+        expect(
+          screen.getByRole('link', { name: 'View World Hub Passport' }).getAttribute('href')
+        ).toContain('from=wallet');
+      } else {
+        expect((claim as HTMLButtonElement).disabled).toBe(false);
+        expect(screen.queryByText('Your 4 Daily Mission Diamonds Have Been Recorded.')).toBeNull();
+      }
+      expect(fixtures.rewardStatus.mock.calls).toEqual([
+        ['Bearer ' + oldAccount, status],
+        ['Bearer ' + accountB, status],
+      ]);
+    }
+  );
 
   it('delayed claims from the old player cannot mark the new player claimed', async () => {
     const old = deferred<any[]>();
