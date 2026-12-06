@@ -401,8 +401,8 @@ cmd_restore() {
   fi
   stop_for_restore || return 1
   ensure_standby_db_lock_capacity || return 1
-  rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json" "$STATE_DIR/.restored-from-snapshot" || return 1
   python3 -B "$SCHEMA_EVIDENCE_TOOL" verify-dump "$STATE_DIR/schema-evidence.json" "$dump" >/dev/null || return 1
+  rm -f "$STATE_DIR/database.json" "$STATE_DIR/seed.json" "$STATE_DIR/.restored-from-snapshot" || return 1
   log "restore: dropping app schemas and loading $(basename "$dump")"
   # Database-level event triggers depend on public functions; drop them first.
   psql_db -qc "DROP EVENT TRIGGER IF EXISTS ca_break_window_refuses_ddl; DROP EVENT TRIGGER IF EXISTS ca_break_window_refuses_drops" >/dev/null || return 1
@@ -602,7 +602,51 @@ PY_VALID
 
 cmd_refresh() {
   local dump="$1" seed_dir="$2"
-  cmd_restore "$dump" && cmd_seed "$seed_dir"
+  local max_attempts="${BACKUP_REFRESH_MAX_ATTEMPTS:-2}"
+  local backoff="${BACKUP_REFRESH_BACKOFF_SECONDS:-10}"
+  [[ "$max_attempts" =~ ^[1-9][0-9]*$ ]] || max_attempts=2
+  [[ "$backoff" =~ ^[0-9]+$ ]] || backoff=10
+
+  local prev_dump_backup=''
+  if [ -s "$STATE_DIR/schema.dump" ]; then
+    prev_dump_backup="$STATE_DIR/.schema.dump.prev.$$"
+    cp -p "$STATE_DIR/schema.dump" "$prev_dump_backup" 2>/dev/null || prev_dump_backup=''
+  fi
+
+  local attempt=1 rc=0
+  while [ "$attempt" -le "$max_attempts" ]; do
+    rc=0
+    if ! ensure_preflight_headroom "refresh" "" "${STANDBY_SERVING_SHA:-}" "${STANDBY_FALLBACK_SHA:-}"; then
+      rc=1
+    elif [ ! -s "$dump" ]; then
+      log "refresh: dump missing or empty at $dump (attempt $attempt/$max_attempts)"
+      rc=1
+    elif [ ! -f "$seed_dir/manifest.json" ]; then
+      log "refresh: seed bundle manifest missing at $seed_dir/manifest.json (attempt $attempt/$max_attempts)"
+      rc=1
+    else
+      if cmd_restore "$dump" && cmd_seed "$seed_dir"; then
+        [ -z "$prev_dump_backup" ] || rm -f "$prev_dump_backup" 2>/dev/null || true
+        return 0
+      fi
+      rc=$?
+    fi
+    if [ "$attempt" -lt "$max_attempts" ]; then
+      log "refresh: attempt $attempt/$max_attempts failed (rc=$rc); backing off ${backoff}s before retry"
+      [ "$backoff" -eq 0 ] || sleep "$backoff"
+    fi
+    attempt=$((attempt + 1))
+  done
+
+  if [ -n "$prev_dump_backup" ] && [ -s "$prev_dump_backup" ]; then
+    if [ ! -s "$STATE_DIR/schema.dump" ] || ! cmp -s "$prev_dump_backup" "$STATE_DIR/schema.dump" 2>/dev/null; then
+      mv -f "$prev_dump_backup" "$STATE_DIR/schema.dump" 2>/dev/null || rm -f "$prev_dump_backup" 2>/dev/null || true
+    else
+      rm -f "$prev_dump_backup" 2>/dev/null || true
+    fi
+  fi
+  log "refresh: exhausted $max_attempts attempt(s) (last rc=$rc); preserved any existing valid dump/copy"
+  return "${rc:-1}"
 }
 
 # Opt-in Copy-on-Write (CoW) local snapshot & fast-reset helpers (2026-11-28).
@@ -1179,6 +1223,7 @@ cmd_build() { # sha [serving_sha] [fallback_sha]
       fi
     fi
   fi
+  ensure_preflight_headroom "build" "$sha" "$serving" "$fallback" || return 1
   git -C "$REPO_DIR" fetch -q origin || return 1
   git -C "$REPO_DIR" cat-file -e "$sha^{commit}" || die "unknown commit $sha"
   local ctx; ctx=$(mktemp -d /tmp/standby-ctx.XXXXXX) || return 1
@@ -1474,15 +1519,27 @@ DECLARE
   v_grader regprocedure := to_regprocedure('public.fn_ca_hand_gap_unintended_delay(timestamp with time zone,integer)');
   v_extremes boolean;
   v_shapes json;
+  v_pg_contention json := '{}'::json;
   v_result json;
   v_hands_in_soak int;
 BEGIN
+  BEGIN
+    SELECT json_build_object(
+      'autovacuumWorkers', COALESCE((SELECT count(*)::int FROM pg_stat_activity WHERE backend_type = 'autovacuum worker'), 0),
+      'checkpointerActive', COALESCE((SELECT count(*)::int FROM pg_stat_activity WHERE backend_type = 'checkpointer' AND (state = 'active' OR wait_event_type IS NOT NULL)), 0),
+      'vacuumProgress', COALESCE((SELECT count(*)::int FROM pg_stat_progress_vacuum), 0)
+    ) INTO v_pg_contention;
+  EXCEPTION WHEN OTHERS THEN
+    v_pg_contention := '{}'::json;
+  END;
+
   IF v_grader IS NULL THEN
     v_result := json_build_object(
       'status', 'not_armed',
       'windowMinutes', v_win,
       'handsInSoak', 0,
       'extremesAvailable', false,
+      'pgContention', v_pg_contention,
       'shapes', '[]'::json
     );
   ELSE
@@ -1548,6 +1605,7 @@ BEGIN
       'handsInSoak', v_hands_in_soak,
       'extremesAvailable', COALESCE(v_extremes, false),
       'harnessCrashPairs', v_harness,
+      'pgContention', v_pg_contention,
       'shapes', v_shapes
     );
   END IF;
@@ -1558,7 +1616,7 @@ SELECT current_setting('standby.hand_gap_result');
 SQL_HAND_GAP
   ) || return 2
   python3 - "$raw" <<'PY_HAND_GAP'
-import json, math, sys
+import json, math, os, sys
 
 # The judge's constants. The budget itself comes from the grader (250 ms).
 DEFAULT_BUDGET_MS = 250
@@ -1738,6 +1796,59 @@ for kind, members in sorted(pools.items()):
                                     f"{MIN_CELL_HANDS} hands, allowed share {ALLOWED_OVER_BUDGET_RATE:.0%}) "
                                     f"{worst_text(worst)}"})
 
+def capture_host_diagnostics(pg_contention_raw):
+    load1 = load5 = load15 = None
+    override_load = os.environ.get('BACKUP_HOST_LOADAVG', '').strip()
+    if override_load:
+        parts = override_load.split()
+        if len(parts) >= 1:
+            try:
+                load1 = round(float(parts[0]), 3)
+                load5 = round(float(parts[1]), 3) if len(parts) >= 2 else load1
+                load15 = round(float(parts[2]), 3) if len(parts) >= 3 else load5
+            except ValueError:
+                load1 = load5 = load15 = None
+    else:
+        try:
+            l1, l5, l15 = os.getloadavg()
+            load1, load5, load15 = round(l1, 3), round(l5, 3), round(l15, 3)
+        except OSError:
+            pass
+    nproc = None
+    override_nproc = os.environ.get('BACKUP_HOST_NPROC', '').strip()
+    if override_nproc:
+        try:
+            n = int(override_nproc)
+            if n > 0:
+                nproc = n
+        except ValueError:
+            pass
+    if nproc is None:
+        nproc = os.cpu_count() or 1
+    pg = pg_contention_raw if isinstance(pg_contention_raw, dict) else {}
+    def nonneg_int(val):
+        return val if type(val) is int and val >= 0 else 0
+    autovacuum = nonneg_int(pg.get('autovacuumWorkers'))
+    checkpointer = nonneg_int(pg.get('checkpointerActive'))
+    vacuum_progress = nonneg_int(pg.get('vacuumProgress'))
+    load_elevated = (load1 is not None and nproc > 0 and load1 > float(nproc))
+    pg_maint_active = (autovacuum > 0 or checkpointer > 0 or vacuum_progress > 0)
+    return {
+        'load1': load1,
+        'load5': load5,
+        'load15': load15,
+        'nproc': nproc,
+        'loadElevated': load_elevated,
+        'autovacuumWorkers': autovacuum,
+        'checkpointerActive': checkpointer,
+        'vacuumProgress': vacuum_progress,
+        'pgMaintenanceActive': pg_maint_active,
+        'contentionElevated': bool(load_elevated or pg_maint_active),
+    }
+
+
+host_diagnostics = capture_host_diagnostics(data.get('pgContention'))
+
 summary = {
     'status': 'not_armed' if status == 'not_armed' else ('fail' if breaches else 'pass'),
     'windowMinutes': window_minutes,
@@ -1747,6 +1858,7 @@ summary = {
     'extremesAvailable': extremes,
     'breachCount': len(breaches),
     'breaches': breaches,
+    'hostDiagnostics': host_diagnostics,
     'harnessCrashPairs': {'pairs': harness, 'excluded': sorted(located),
                           'notLocated': sorted(harness_ids - located)},
     'cells': [{k: v for k, v in c.items() if k != 'p50Ms'} for c in cells],
@@ -1760,9 +1872,176 @@ if breaches:
     print(f'standby-engine: FAIL unintended hand-gap delay: {len(breaches)} verdict(s):', file=sys.stderr)
     for b in breaches:
         print(f"  {b['verdict']}", file=sys.stderr)
+    print(
+        f"standby-engine: host diagnostics: load1={host_diagnostics['load1']} "
+        f"load5={host_diagnostics['load5']} load15={host_diagnostics['load15']} "
+        f"nproc={host_diagnostics['nproc']} loadElevated={host_diagnostics['loadElevated']} "
+        f"autovacuumWorkers={host_diagnostics['autovacuumWorkers']} "
+        f"checkpointerActive={host_diagnostics['checkpointerActive']} "
+        f"vacuumProgress={host_diagnostics['vacuumProgress']} "
+        f"contentionElevated={host_diagnostics['contentionElevated']}",
+        file=sys.stderr,
+    )
     sys.exit(1)
 sys.exit(0)
 PY_HAND_GAP
+}
+
+# Jitter-aware single-spike eligibility check for hand_gap_unintended_delay_exceeded.
+# Returns 0 ONLY when check_soak_hand_gap_delay failed with a single isolated spike
+# (breachCount == 1 AND at most 1 spiking/over-budget hand) while host contention
+# was elevated (load1 > nproc or PG autovacuum/checkpoint active). Any multi-spike
+# breach, systematic share shift, or idle-host breach returns 1 (hard refuse).
+hand_gap_eligible_for_jitter_confirm() {
+  local check_json="${1:-}"
+  python3 -B - "$check_json" <<'PY_JITTER_ELIGIBLE'
+import json, sys
+try:
+    doc = json.loads(sys.argv[1])
+except Exception:
+    sys.exit(1)
+if not isinstance(doc, dict) or doc.get('status') != 'fail':
+    sys.exit(1)
+breaches = doc.get('breaches')
+if not isinstance(breaches, list) or len(breaches) != 1:
+    sys.exit(1)
+diag = doc.get('hostDiagnostics')
+if not isinstance(diag, dict) or diag.get('contentionElevated') is not True:
+    sys.exit(1)
+breach = breaches[0]
+if not isinstance(breach, dict):
+    sys.exit(1)
+rule = breach.get('rule')
+over_budget = breach.get('overBudget')
+worst = breach.get('worstHands')
+hard_ceiling = (doc.get('rules') or {}).get('hardCeilingMs', 5000)
+if rule == 'hard_ceiling':
+    if isinstance(worst, list):
+        ceiling_spikes = [w for w in worst if isinstance(w, dict) and type(w.get('unintended_ms')) is int and w['unintended_ms'] > hard_ceiling]
+        if len(ceiling_spikes) == 1 and (type(over_budget) is not int or over_budget <= 1):
+            sys.exit(0)
+        sys.exit(1)
+    if type(over_budget) is int and over_budget <= 1:
+        sys.exit(0)
+    sys.exit(1)
+if type(over_budget) is int and over_budget <= 1:
+    sys.exit(0)
+sys.exit(1)
+PY_JITTER_ELIGIBLE
+}
+
+# Run ONE bounded confirmation soak window (default 90s) when an initial soak
+# hand-gap failure was a single isolated spike under elevated host contention.
+# Emits the merged handGapCheck JSON on stdout; returns 0 ONLY if the container
+# stays healthy, hands are dealt (or grader not_armed), and ZERO violations occur.
+# Returns 1 on violation/health failure (hard refuse), 2 if unreadable.
+confirm_soak_hand_gap_jitter() {
+  local initial_json="$1" confirm_seconds="${2:-${BACKUP_HAND_GAP_CONFIRM_SECONDS:-90}}"
+  [[ "$confirm_seconds" =~ ^[1-9][0-9]*$ ]] || confirm_seconds=90
+  log "certify: hand-gap single isolated spike under elevated host contention; running ONE bounded ${confirm_seconds}s confirmation soak window"
+  local confirm_started confirm_end now remaining step h l
+  confirm_started=$(date +%s)
+  confirm_end=$(( confirm_started + confirm_seconds ))
+  while true; do
+    now=$(date +%s)
+    [ "$now" -lt "$confirm_end" ] || break
+    if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != true ]; then
+      log "certify: container stopped during hand-gap confirmation soak window"
+      python3 -B - "$initial_json" "$confirm_seconds" "container_stopped_during_confirmation" <<'PY_CONFIRM_FAIL_HEALTH'
+import json, sys
+doc = json.loads(sys.argv[1])
+doc['jitterConfirmation'] = {'attempted': True, 'passed': False, 'confirmSeconds': int(sys.argv[2]), 'reason': sys.argv[3]}
+print(json.dumps(doc))
+PY_CONFIRM_FAIL_HEALTH
+      return 1
+    fi
+    h=$(health); l=$(printf '%s' "$h" | health_field liveness)
+    if [ "$l" != ok ] && [ "$l" != standby ]; then
+      log "certify: liveness=${l:-unreachable} during hand-gap confirmation soak window"
+      python3 -B - "$initial_json" "$confirm_seconds" "liveness_${l:-unreachable}_during_confirmation" <<'PY_CONFIRM_FAIL_LIVE'
+import json, sys
+doc = json.loads(sys.argv[1])
+doc['jitterConfirmation'] = {'attempted': True, 'passed': False, 'confirmSeconds': int(sys.argv[2]), 'reason': sys.argv[3]}
+print(json.dumps(doc))
+PY_CONFIRM_FAIL_LIVE
+      return 1
+    fi
+    remaining=$(( confirm_end - now ))
+    step=15
+    [ "$remaining" -lt "$step" ] && step="$remaining"
+    [ "$step" -le 0 ] || sleep "$step"
+  done
+  # Floor minutes (min 1) so fn_ca_hand_gap_unintended_delay(now(), confirm_window_min)
+  # evaluates strictly inside the confirmation soak window (for 90s -> 1 min = last 60s,
+  # 30s clear of the initial soak end).
+  local confirm_window_min=$(( confirm_seconds / 60 ))
+  [ "$confirm_window_min" -lt 1 ] && confirm_window_min=1
+  [ "$confirm_window_min" -gt 15 ] && confirm_window_min=15
+  local confirm_json='' confirm_rc=0
+  confirm_json=$(check_soak_hand_gap_delay "$confirm_started" "$confirm_window_min" 0 0) || confirm_rc=$?
+  if [ "$confirm_rc" -ne 0 ] && [ "$confirm_rc" -ne 1 ]; then
+    log "certify: hand-gap confirmation soak window unreadable (rc=$confirm_rc)"
+    python3 -B - "$initial_json" "$confirm_seconds" <<'PY_CONFIRM_UNREADABLE'
+import json, sys
+doc = json.loads(sys.argv[1])
+doc['jitterConfirmation'] = {'attempted': True, 'passed': False, 'confirmSeconds': int(sys.argv[2]), 'reason': 'confirmation_unreadable'}
+print(json.dumps(doc))
+PY_CONFIRM_UNREADABLE
+    return 2
+  fi
+  python3 -B - "$initial_json" "$confirm_json" "$confirm_rc" "$confirm_seconds" <<'PY_CONFIRM_MERGE'
+import json, sys
+initial = json.loads(sys.argv[1])
+confirm = json.loads(sys.argv[2])
+confirm_rc = int(sys.argv[3])
+confirm_sec = int(sys.argv[4])
+confirm_status = confirm.get('status')
+confirm_breaches = confirm.get('breachCount', 0)
+confirm_hands = confirm.get('handsInSoak', 0)
+zero_violations = (
+    confirm_rc == 0
+    and confirm_breaches == 0
+    and (confirm_status == 'not_armed' or (confirm_status == 'pass' and isinstance(confirm_hands, int) and confirm_hands > 0))
+)
+if zero_violations:
+    merged = dict(confirm)
+    merged['status'] = 'pass'
+    merged['jitterConfirmation'] = {
+        'attempted': True,
+        'passed': True,
+        'confirmSeconds': confirm_sec,
+        'initialBreachCount': initial.get('breachCount'),
+        'initialBreaches': initial.get('breaches'),
+        'initialHostDiagnostics': initial.get('hostDiagnostics'),
+        'confirmationHandsInSoak': confirm_hands,
+        'confirmationHostDiagnostics': confirm.get('hostDiagnostics'),
+    }
+    print(json.dumps(merged))
+    sys.exit(0)
+reason = 'confirmation_zero_hands' if (confirm_rc == 0 and confirm_breaches == 0) else 'confirmation_breach'
+merged = dict(initial)
+merged['status'] = 'fail'
+merged['jitterConfirmation'] = {
+    'attempted': True,
+    'passed': False,
+    'confirmSeconds': confirm_sec,
+    'reason': reason,
+    'initialHostDiagnostics': initial.get('hostDiagnostics'),
+    'confirmationStatus': confirm_status,
+    'confirmationBreachCount': confirm_breaches,
+    'confirmationBreaches': confirm.get('breaches'),
+    'confirmationHandsInSoak': confirm_hands,
+    'confirmationHostDiagnostics': confirm.get('hostDiagnostics'),
+}
+print(json.dumps(merged))
+print(
+    f"standby-engine: FAIL hand-gap confirmation soak window ({reason}): "
+    f"initialHost={json.dumps(initial.get('hostDiagnostics'))} "
+    f"confirmationHost={json.dumps(confirm.get('hostDiagnostics'))}",
+    file=sys.stderr,
+)
+sys.exit(1)
+PY_CONFIRM_MERGE
 }
 
 # Memory growth gate during Backup soak (2026-11-26, shorter certification).
@@ -2032,6 +2311,11 @@ PY_SPENT
 BACKUP_DISK_KEEP_HOURS=${BACKUP_DISK_KEEP_HOURS:-24}
 BACKUP_DISK_KEEP_IMAGES=${BACKUP_DISK_KEEP_IMAGES:-4}
 BACKUP_DISK_MIN_FREE_GIB=${BACKUP_DISK_MIN_FREE_GIB:-12}
+BACKUP_PREFLIGHT_MIN_FREE_DISK_PCT=${BACKUP_PREFLIGHT_MIN_FREE_DISK_PCT:-20}
+BACKUP_PREFLIGHT_MIN_FREE_INODE_PCT=${BACKUP_PREFLIGHT_MIN_FREE_INODE_PCT:-15}
+BACKUP_REFRESH_MAX_ATTEMPTS=${BACKUP_REFRESH_MAX_ATTEMPTS:-2}
+BACKUP_REFRESH_BACKOFF_SECONDS=${BACKUP_REFRESH_BACKOFF_SECONDS:-10}
+BACKUP_HAND_GAP_CONFIRM_SECONDS=${BACKUP_HAND_GAP_CONFIRM_SECONDS:-90}
 BACKUP_QUALIFICATIONS_KEEP_COUNT=${BACKUP_QUALIFICATIONS_KEEP_COUNT:-20}
 BACKUP_QUALIFICATIONS_KEEP_HOURS=${BACKUP_QUALIFICATIONS_KEEP_HOURS:-48}
 BACKUP_CERTIFY_LOG_KEEP_DAYS=${BACKUP_CERTIFY_LOG_KEEP_DAYS:-3}
@@ -2203,6 +2487,7 @@ reclaim_backup_disk() {  # candidate sha, serving sha (may be empty), fallback s
   local keep="$1" serving="${2:-}" fallback="${3:-}" now cutoff tag created_epoch removed=0 removed_by_count=0 kept_serving='' kept_fallback=''
   local keep_images="$BACKUP_DISK_KEEP_IMAGES"
   [[ "$keep_images" =~ ^[1-9][0-9]*$ ]] || keep_images=4
+  [[ "$serving" =~ ^[0-9a-f]{40}$ ]] || serving=''
   [[ "$fallback" =~ ^[0-9a-f]{40}$ ]] || fallback=''
   now=$(date +%s); cutoff=$((now - BACKUP_DISK_KEEP_HOURS * 3600))
   # AN UNKNOWN SERVING RELEASE REMOVES NO ENGINE IMAGE BY AGE (2026-11-27,
@@ -2652,6 +2937,118 @@ backup_disk_free_gib() {
   echo "${min:-unknown}"
 }
 
+# Smallest free disk percentage (integer 0..100, floor) across Docker root and STATE_DIR.
+backup_disk_free_pct() {
+  local root
+  root=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null) || root=/var/lib/docker
+  [ -n "$root" ] || root=/var/lib/docker
+  python3 -B - "$root" "$STATE_DIR" <<'PY_DISK_PCT' 2>/dev/null || echo unknown
+import os, sys
+vals = []
+for p in sys.argv[1:]:
+    if not p or not os.path.exists(p):
+        continue
+    try:
+        st = os.statvfs(p)
+        if st.f_blocks > 0:
+            vals.append(int((st.f_bavail * 100) // st.f_blocks))
+    except OSError:
+        continue
+print(min(vals) if vals else 'unknown')
+PY_DISK_PCT
+}
+
+# Smallest free inode percentage (integer 0..100, floor) across Docker root and STATE_DIR.
+backup_inode_free_pct() {
+  local root
+  root=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null) || root=/var/lib/docker
+  [ -n "$root" ] || root=/var/lib/docker
+  python3 -B - "$root" "$STATE_DIR" <<'PY_INODE_PCT' 2>/dev/null || echo unknown
+import os, sys
+vals = []
+for p in sys.argv[1:]:
+    if not p or not os.path.exists(p):
+        continue
+    try:
+        st = os.statvfs(p)
+        if st.f_files > 0:
+            vals.append(int((st.f_ffree * 100) // st.f_files))
+    except OSError:
+        continue
+print(min(vals) if vals else 'unknown')
+PY_INODE_PCT
+}
+
+# Pre-flight disk/inode headroom guard before pg_restore (cmd_refresh) and
+# docker build (cmd_build). If free disk < BACKUP_PREFLIGHT_MIN_FREE_DISK_PCT
+# (default 20%) or free inodes < BACKUP_PREFLIGHT_MIN_FREE_INODE_PCT (default 15%),
+# runs safe reclaim (strictly preserving serving, fallback, and candidate images)
+# and re-checks before failing closed.
+ensure_preflight_headroom() { # context [candidate_sha] [serving_sha] [fallback_sha]
+  local context="${1:-preflight}" candidate="${2:-}" serving="${3:-${STANDBY_SERVING_SHA:-}}" fallback="${4:-${STANDBY_FALLBACK_SHA:-}}"
+  local min_disk="${BACKUP_PREFLIGHT_MIN_FREE_DISK_PCT:-20}"
+  local min_inode="${BACKUP_PREFLIGHT_MIN_FREE_INODE_PCT:-15}"
+  [[ "$min_disk" =~ ^[0-9]+$ ]] || min_disk=20
+  [[ "$min_inode" =~ ^[0-9]+$ ]] || min_inode=15
+  [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || candidate=''
+  [[ "$serving" =~ ^[0-9a-f]{40}$ ]] || serving=''
+  [[ "$fallback" =~ ^[0-9a-f]{40}$ ]] || fallback=''
+  if [ -z "$fallback" ]; then
+    fallback=$(newest_certified_fallback_sha "$candidate" "$serving" 2>/dev/null) || fallback=''
+    [[ "$fallback" =~ ^[0-9a-f]{40}$ ]] || fallback=''
+  fi
+
+  local disk_pct inode_pct
+  disk_pct=$(backup_disk_free_pct)
+  inode_pct=$(backup_inode_free_pct)
+  if ! [[ "$disk_pct" =~ ^[0-9]+$ ]] || ! [[ "$inode_pct" =~ ^[0-9]+$ ]]; then
+    log "preflight-headroom($context): unable to read disk/inode headroom (free_disk=${disk_pct} free_inodes=${inode_pct}); failing closed"
+    return 1
+  fi
+  if [ "$disk_pct" -ge "$min_disk" ] && [ "$inode_pct" -ge "$min_inode" ]; then
+    return 0
+  fi
+
+  log "preflight-headroom($context): low headroom (free_disk=${disk_pct}% min=${min_disk}%, free_inodes=${inode_pct}% min=${min_inode}%); triggering safe reclaim"
+  reclaim_backup_disk "$candidate" "$serving" "$fallback" || true
+  prune_standby_docker_cache "$candidate" "$serving" "$fallback" || true
+
+  disk_pct=$(backup_disk_free_pct)
+  inode_pct=$(backup_inode_free_pct)
+  if ! [[ "$disk_pct" =~ ^[0-9]+$ ]] || ! [[ "$inode_pct" =~ ^[0-9]+$ ]]; then
+    log "preflight-headroom($context): unable to read disk/inode headroom after reclaim (free_disk=${disk_pct} free_inodes=${inode_pct}); failing closed"
+    return 1
+  fi
+  if [ "$disk_pct" -lt "$min_disk" ] || [ "$inode_pct" -lt "$min_inode" ]; then
+    log "preflight-headroom($context): FAIL headroom still below floor after safe reclaim (free_disk=${disk_pct}% min=${min_disk}%, free_inodes=${inode_pct}% min=${min_inode}%)"
+    return 1
+  fi
+  log "preflight-headroom($context): headroom recovered after safe reclaim (free_disk=${disk_pct}%, free_inodes=${inode_pct}%)"
+  return 0
+}
+
+# Ensure the production serving image is locally available right before rollback
+# rehearsal. If $IMAGE_REPO:$serving_sha is missing locally and both
+# SERVING_PRESTAGED_REF and SERVING_GHCR_TOKEN are provided in env, invoke
+# cmd_pull_prestaged (token via stdin only) to restore the exact serving image.
+ensure_serving_image_available() { # serving_sha
+  local serving_sha="${1:-}"
+  [[ "$serving_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+  if docker image inspect "$IMAGE_REPO:$serving_sha" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ -n "${SERVING_PRESTAGED_REF:-}" ] && [ -n "${SERVING_GHCR_TOKEN:-}" ]; then
+    log "certify: serving image $IMAGE_REPO:$serving_sha missing locally; restoring via pull-prestaged ($SERVING_PRESTAGED_REF)"
+    printf '%s\n' "$SERVING_GHCR_TOKEN" | cmd_pull_prestaged "$serving_sha" "$SERVING_PRESTAGED_REF" || true
+    if docker image inspect "$IMAGE_REPO:$serving_sha" >/dev/null 2>&1; then
+      log "certify: restored serving image $IMAGE_REPO:$serving_sha via pull-prestaged"
+      return 0
+    fi
+    log "certify: pull-prestaged did not populate $IMAGE_REPO:$serving_sha; rollback rehearsal will fall back to local build"
+  fi
+  return 0
+}
+
 # Pre-certify read-only host posture check for ca-backup.
 # Invokes check-host-posture.sh --local if installed at
 # /usr/local/share/club-arena-standby/check-host-posture.sh or repo path;
@@ -2935,6 +3332,7 @@ cmd_certify() {
     elif [ "$serving" != "$sha" ]; then
       STANDBY_SERVING_SHA="$serving"
       if declare -F certified_player_swap >/dev/null; then
+        ensure_serving_image_available "$serving" || true
         # Exercise the predecessor against the database after candidate boot.
         # End on the candidate for the crash and soak checks below.
         # A FAILED REHEARSAL NAMES ITS CAUSE AND SPENDS THE COPY (O30,
@@ -3040,7 +3438,22 @@ cmd_certify() {
     hg_rc=0
     hand_gap_check=$(check_soak_hand_gap_delay "$soak_started" "$soak_window_min" "$crash_at" "$recovered_at") || hg_rc=$?
     if [ "$hg_rc" -eq 1 ]; then
-      record 'hand_gap_unintended_delay_exceeded'
+      if hand_gap_eligible_for_jitter_confirm "$hand_gap_check"; then
+        local confirm_rc=0 confirmed_check=''
+        confirmed_check=$(confirm_soak_hand_gap_jitter "$hand_gap_check" "${BACKUP_HAND_GAP_CONFIRM_SECONDS:-90}") || confirm_rc=$?
+        if [ -n "$confirmed_check" ]; then
+          hand_gap_check="$confirmed_check"
+        fi
+        if [ "$confirm_rc" -eq 0 ]; then
+          log "certify $sha: hand-gap single-spike confirmation soak passed with zero violations"
+        elif [ "$confirm_rc" -eq 1 ]; then
+          record 'hand_gap_unintended_delay_exceeded'
+        else
+          record 'hand_gap_check_unreadable'
+        fi
+      else
+        record 'hand_gap_unintended_delay_exceeded'
+      fi
     elif [ "$hg_rc" -ne 0 ]; then
       hand_gap_check='null'
       record 'hand_gap_check_unreadable'

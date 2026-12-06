@@ -2490,6 +2490,8 @@ describe('GHCR pre-staged image reuse in cmd_build with strict revision verifica
       const actualLabel = labelValue === 'valid' ? sha : labelValue;
       const result = standbyShell(`
         log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+        backup_disk_free_pct() { echo 50; }
+        backup_inode_free_pct() { echo 50; }
         git() {
           case "$3" in
             fetch|cat-file) return 0 ;;
@@ -2814,6 +2816,8 @@ describe('ephemeral stdin-auth cmd_pull_prestaged in standby-engine.sh', () => {
       const actualLabel = labelVal === 'valid' ? testSha : labelVal;
       const result = standbyShell(`
         log() { printf '%s\\n' "$*" >> "$STATE_DIR/log"; }
+        backup_disk_free_pct() { echo 50; }
+        backup_inode_free_pct() { echo 50; }
         docker() {
           case "$1" in
             image)
@@ -3596,6 +3600,8 @@ describe('prune_standby_docker_cache bounds ca-backup images and BuildKit cache 
       assert_isolated() { return 0; }
       assert_valid_copy() { return 0; }
       write_env() { : > "$STATE_DIR/engine.env"; }
+      backup_disk_free_pct() { echo 50; }
+      backup_inode_free_pct() { echo 50; }
       git() {
         case "$3" in
           fetch|cat-file) return 0 ;;

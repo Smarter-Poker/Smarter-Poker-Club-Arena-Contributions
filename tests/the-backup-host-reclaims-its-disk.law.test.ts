@@ -199,4 +199,55 @@ describe('the Backup host reclaims its disk', () => {
     // drill and the soak (all gated on verdict = pass) do not spend 40 minutes.
     expect(STANDBY).toMatch(/record\(\) \{ reasons\+=\("\$1"\); verdict=fail;/);
   });
+
+  it('fails closed on malformed serving SHA during reclaim and triggers safe reclaim before failing when pre-flight disk/inode headroom is low', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reclaim-preflight-'));
+    mkdirSync(join(dir, 'log'), { recursive: true });
+    mkdirSync(join(dir, 'state'), { recursive: true });
+    const calls = join(dir, 'calls');
+    writeFileSync(calls, '');
+
+    // Malformed (non-40-hex) serving SHA must fail closed and delete ZERO engine images.
+    const malformed = run(`${DOCKER_STUB(calls)}\nreclaim_backup_disk ${CANDIDATE} not-a-sha`, dir);
+    expect(malformed.status, malformed.stderr).toBe(0);
+    expect(readFileSync(calls, 'utf8')).not.toContain('image rm club-arena-engine-standby:');
+
+    // Pre-flight headroom: disk < 20% triggers safe reclaim preserving candidate, serving, fallback;
+    // succeeds once headroom recovers, fails closed if still below floor.
+    const recovered = run(
+      `
+      echo 12 > ${JSON.stringify(join(dir, 'disk_pct'))}
+      backup_disk_free_pct() { cat ${JSON.stringify(join(dir, 'disk_pct'))}; }
+      backup_inode_free_pct() { echo 80; }
+      reclaim_backup_disk() {
+        echo "RECLAIM:$1:$2:$3" >> ${JSON.stringify(join(dir, 'ops'))}
+        echo 35 > ${JSON.stringify(join(dir, 'disk_pct'))}
+      }
+      prune_standby_docker_cache() {
+        echo "PRUNE:$1:$2:$3" >> ${JSON.stringify(join(dir, 'ops'))}
+      }
+      ensure_preflight_headroom build ${CANDIDATE} ${OLD} ${FRESH}
+      cat ${JSON.stringify(join(dir, 'ops'))}
+      `,
+      dir
+    );
+    expect(recovered.status, recovered.stderr).toBe(0);
+    expect(recovered.stdout).toContain(`RECLAIM:${CANDIDATE}:${OLD}:${FRESH}`);
+    expect(recovered.stdout).toContain(`PRUNE:${CANDIDATE}:${OLD}:${FRESH}`);
+
+    const stillLow = run(
+      `
+      backup_disk_free_pct() { echo 15; }
+      backup_inode_free_pct() { echo 10; }
+      reclaim_backup_disk() { echo "RECLAIM_CALLED" >&2; }
+      prune_standby_docker_cache() { echo "PRUNE_CALLED" >&2; }
+      ensure_preflight_headroom refresh ${CANDIDATE} ${OLD} ${FRESH}
+      `,
+      dir
+    );
+    expect(stillLow.status).toBe(1);
+    expect(stillLow.stderr).toContain('RECLAIM_CALLED');
+    expect(stillLow.stderr).toContain('PRUNE_CALLED');
+    expect(stillLow.stderr).toContain('FAIL headroom still below floor after safe reclaim');
+  });
 });
