@@ -129,6 +129,40 @@ def conservation(out, parent, value, child, amount, child_col, parent_col):
     return {"parent": parent_name, "child": child_name, "parentRows": len(parents), "childRows": len(children)}
 
 
+def cash_cluster_parents(out):
+    """Prove every exported cash table cluster_id has its public.cash_games parent and every horse seat has its public.tables parent."""
+    tables_path = os.path.join(out, "public.tables.csv")
+    games_path = os.path.join(out, "public.cash_games.csv")
+    seats_path = os.path.join(out, "public.table_seats.csv")
+    tables = csv_rows(tables_path) if os.path.exists(tables_path) else []
+    games = csv_rows(games_path) if os.path.exists(games_path) else []
+    seats = csv_rows(seats_path) if os.path.exists(seats_path) else []
+    table_ids = {r["id"] for r in tables if r.get("id")}
+    cluster_refs = {r["cluster_id"] for r in tables if r.get("cluster_id")}
+    game_ids = {r["id"] for r in games if r.get("id")}
+    missing_clusters = sorted(cluster_refs - game_ids)
+    if missing_clusters:
+        raise SeedConservationError(
+            f"seed refused: {len(missing_clusters)} of {len(cluster_refs)} exported cash table cluster_id(s) "
+            f"have no copied public.cash_games parent (first {missing_clusters[0]}). "
+            "The Backup Engine cannot seed orphan cash cluster parents; nothing was written to manifest.json."
+        )
+    seat_refs = {r["table_id"] for r in seats if r.get("table_id")}
+    missing_tables = sorted(seat_refs - table_ids)
+    if missing_tables:
+        raise SeedConservationError(
+            f"seed refused: {len(missing_tables)} of {len(seat_refs)} exported horse seat table_id(s) "
+            f"have no copied public.tables parent (first {missing_tables[0]}). "
+            "Nothing was written to manifest.json."
+        )
+    return {
+        "tables": len(tables),
+        "cashGames": len(games),
+        "tableSeats": len(seats),
+        "referencedClusters": len(cluster_refs),
+    }
+
+
 def playable_memberships(where):
     """Exclude only immutable, empty retired history, never playable members."""
     invalid = f"({where}) and coalesce(is_bot,false) and not public.fn_ca_house_board_allows_automation(club_id)"
@@ -304,10 +338,60 @@ def main():
                         os.remove(stale)
             return ("skipped", {"table": name, "why": "error: " + str(exc)[:160]})
 
-    # Cash tables first, then exactly their parents and seats, then the rest.
+    # Cash tables, their cluster parents, and their horse seats leave production
+    # in ONE repeatable-read snapshot (2026-12-06, run 47613776403: reading
+    # public.tables and public.cash_games in separate autocommit queries raced a
+    # concurrent cash-game deletion between the two reads, leaving an orphan
+    # cluster_id in public.tables.csv without its public.cash_games parent).
     ordered = sorted(tables)
     first = [r for k in ("tables", "cash_games", "table_seats") for r in ordered if (r[0], r[1]) == ("public", k)]
-    results = [one(r) for r in first]
+    if ("public", "tables") in present and ("public", "cash_games") in present:
+        cg_row = next(r for r in first if (r[0], r[1]) == ("public", "cash_games"))
+        cg_est, cg_bytes = int(cg_row[2]), int(cg_row[3])
+        if cg_bytes > BYTE_CAP:
+            raise SeedEligibilityError("cash_games exceeds the seed byte budget")
+        if ("public", "cash_games") not in person_cols and cg_est > ROW_CAP:
+            raise SeedEligibilityError("cash_games exceeds the seed row budget")
+        tables_where = "tournament_id is null and status in ('waiting','running','active')"
+        cash_selects = {
+            ("public", "tables"): f'select * from "public"."tables" where {tables_where}',
+            ("public", "cash_games"): (
+                f'select * from "public"."cash_games" where id in '
+                f'(select cluster_id from public.tables where {tables_where} and cluster_id is not null)'
+            ),
+            ("public", "table_seats"): (
+                f'select * from "public"."table_seats" where left_at is null and user_id in {horses} '
+                f'and table_id in (select id from public.tables where {tables_where})'
+            ),
+        }
+        joint = [((r[0], r[1]), cash_selects[(r[0], r[1])], os.path.join(OUT, f"{r[0]}.{r[1]}.csv")) for r in first]
+        try:
+            copy_out_together([(sql, out) for _, sql, out in joint])
+        except SeedEligibilityError:
+            raise
+        except Exception as exc:
+            for _, _, stale in joint:
+                if os.path.exists(stale):
+                    os.remove(stale)
+            raise SeedEligibilityError("cash_games extraction failed") from exc
+        results = []
+        for key, _, out in joint:
+            exported_rows = csv_rows(out)
+            if key == ("public", "cash_games") and len(exported_rows) > ROW_CAP * 4:
+                raise SeedEligibilityError("cash_games exceeds the filtered seed row budget")
+            if not exported_rows:
+                if os.path.exists(out):
+                    os.remove(out)
+                continue
+            results.append(("copied", {
+                "table": f"{key[0]}.{key[1]}",
+                "rows": len(exported_rows),
+                "excludedRows": [],
+                "excludedRowCount": 0,
+                "personFilter": person_cols.get(key, []),
+            }))
+    else:
+        results = [one(r) for r in first]
     with ThreadPoolExecutor(max_workers=4) as pool:
         results += list(pool.map(one, [r for r in ordered if r not in first]))
     for res in results:
@@ -320,12 +404,14 @@ def main():
     # Refuse the bundle before manifest.json exists: no loader can take it.
     manifest["conserved"] = [conservation(OUT, parent, value, child, amount, child_col, parent_col)
                              for child, (parent, value, amount, child_col, parent_col) in sorted(follows.items())]
+    manifest["cashClusterParents"] = cash_cluster_parents(OUT)
     # Horses' auth identities (no email/phone carried; ids only).
     copy_out(f"select id, aud, role, created_at from auth.users where id in {horses}", os.path.join(OUT, "auth.users.csv"))
     for f in os.listdir(OUT):
         if f.endswith(".done"):
             os.remove(os.path.join(OUT, f))
-    json.dump(manifest, open(os.path.join(OUT, "manifest.json"), "w"), indent=1)
+    with open(os.path.join(OUT, "manifest.json"), "w") as mf:
+        json.dump(manifest, mf, indent=1)
     print(json.dumps({"copied": len(manifest["copied"]), "skipped": len(manifest["skipped"]),
                       "rows": sum(c["rows"] for c in manifest["copied"])}))
 

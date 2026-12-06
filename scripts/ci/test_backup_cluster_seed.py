@@ -52,8 +52,14 @@ class CashClusterSeed(unittest.TestCase):
                     writer.writerow([column[0] for column in cursor.description])
                     writer.writerows(cursor.fetchall())
 
+            def export_together(exports):
+                for sql, path in exports:
+                    export(sql, path)
+
             with patch.object(seed, 'OUT', folder), patch.object(seed, 'q', side_effect=query), \
-                 patch.object(seed, 'copy_out', side_effect=export), contextlib.redirect_stdout(io.StringIO()):
+                 patch.object(seed, 'copy_out', side_effect=export), \
+                 patch.object(seed, 'copy_out_together', side_effect=export_together), \
+                 contextlib.redirect_stdout(io.StringIO()):
                 seed.main()
 
             def rows(name):
@@ -123,8 +129,14 @@ class CashClusterSeed(unittest.TestCase):
                     db.execute("insert into public.tables values('new-table',?,null,'waiting')", (new,))
                     parents_read.set()
 
+            def export_together(exports):
+                for sql, path in exports:
+                    export(sql, path)
+
             with patch.object(seed, 'OUT', folder), patch.object(seed, 'q', side_effect=query), \
-                 patch.object(seed, 'copy_out', side_effect=export), contextlib.redirect_stdout(io.StringIO()):
+                 patch.object(seed, 'copy_out', side_effect=export), \
+                 patch.object(seed, 'copy_out_together', side_effect=export_together), \
+                 contextlib.redirect_stdout(io.StringIO()):
                 seed.main()
 
             def rows(name):
@@ -138,6 +150,98 @@ class CashClusterSeed(unittest.TestCase):
             self.assertTrue(references <= parents,
                             'every exported cash table cluster_id must have its cash_games parent: %s'
                             % sorted(references - parents))
+
+    def test_cash_table_and_cluster_deleted_during_export_use_one_repeatable_read_snapshot(self):
+        """Run 47613776403 (2026-12-06): reading public.tables and public.cash_games
+        in separate autocommit snapshots allowed a concurrent cash-game deletion
+        between the two reads to leave an orphan cluster_id in public.tables.csv."""
+        source = Path(__file__).resolve().parents[2] / 'server/standby/seed-extract.py'
+        spec = importlib.util.spec_from_file_location('seed_cluster_delete_race', source)
+        seed = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(seed)
+        stable, ephemeral, horse = ('00000000-0000-0000-0000-%012d' % i for i in (21, 22, 23))
+        together_calls = []
+        with sqlite3.connect(':memory:', check_same_thread=False) as db, tempfile.TemporaryDirectory() as folder:
+            db.executescript("""
+                attach ':memory:' as public;
+                attach ':memory:' as auth;
+                create table public.profiles(id text, is_horse boolean);
+                create table public.cash_games(id text);
+                create table public.tables(id text, cluster_id text, tournament_id text, status text);
+                create table public.table_seats(id text, table_id text, user_id text, left_at text);
+                create table auth.users(id text, aud text, role text, created_at text);
+            """)
+            db.execute('insert into public.profiles values(?,?)', (horse, True))
+            db.executemany('insert into public.cash_games values(?)', [(stable,), (ephemeral,)])
+            db.executemany("insert into public.tables values(?,?,null,'waiting')",
+                           [('stable-table', stable), ('ephemeral-table', ephemeral)])
+            db.execute("insert into public.table_seats values('seat-1','ephemeral-table',?,null)", (horse,))
+            db.execute("insert into auth.users values(?,'authenticated','authenticated','2026-12-06')", (horse,))
+
+            def query(sql):
+                if 'pg_total_relation_size' in sql:
+                    return [['public', table, '2', '20000'] for table in ('profiles', 'cash_games', 'tables', 'table_seats')]
+                if 'from pg_constraint' in sql or 'information_schema.columns' in sql:
+                    return []
+                return [[str(value) for value in row] for row in db.execute(sql)]
+
+            def export(sql, path, conn=db):
+                cursor = conn.execute(sql)
+                with open(path, 'w', newline='') as output:
+                    writer = csv.writer(output)
+                    writer.writerow([column[0] for column in cursor.description])
+                    writer.writerows(cursor.fetchall())
+
+            def export_together(exports):
+                together_calls.append([Path(path).name for _, path in exports])
+                # Materialize a frozen snapshot before concurrent teardown mutates live tables,
+                # mirroring PostgreSQL BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY.
+                snap = sqlite3.connect(':memory:')
+                snap.executescript("""
+                    attach ':memory:' as public;
+                    create table public.profiles(id text, is_horse boolean);
+                    create table public.cash_games(id text);
+                    create table public.tables(id text, cluster_id text, tournament_id text, status text);
+                    create table public.table_seats(id text, table_id text, user_id text, left_at text);
+                """)
+                snap.execute('insert into public.profiles values(?, ?)', (horse, True))
+                snap.executemany('insert into public.cash_games values(?)', db.execute('select * from public.cash_games').fetchall())
+                snap.executemany('insert into public.tables values(?,?,?,?)', db.execute('select * from public.tables').fetchall())
+                snap.executemany('insert into public.table_seats values(?,?,?,?)', db.execute('select * from public.table_seats').fetchall())
+                for i, (sql, path) in enumerate(exports):
+                    export(sql, path, conn=snap)
+                    if i == 0:
+                        # Concurrent teardown deletes the ephemeral board in live DB right after tables copy.
+                        db.execute("delete from public.table_seats where table_id = 'ephemeral-table'")
+                        db.execute("delete from public.tables where id = 'ephemeral-table'")
+                        db.execute('delete from public.cash_games where id = ?', (ephemeral,))
+                snap.close()
+
+            with patch.object(seed, 'OUT', folder), patch.object(seed, 'q', side_effect=query), \
+                 patch.object(seed, 'copy_out', side_effect=export), \
+                 patch.object(seed, 'copy_out_together', side_effect=export_together), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                seed.main()
+
+            self.assertEqual(together_calls, [['public.tables.csv', 'public.cash_games.csv', 'public.table_seats.csv']])
+            manifest = json.loads(Path(folder, 'manifest.json').read_text())
+            self.assertEqual(manifest['cashClusterParents'],
+                             {'tables': 2, 'cashGames': 2, 'tableSeats': 1, 'referencedClusters': 2})
+
+    def test_orphan_cash_cluster_or_seat_in_exported_csv_is_refused_before_manifest(self):
+        source = Path(__file__).resolve().parents[2] / 'server/standby/seed-extract.py'
+        spec = importlib.util.spec_from_file_location('seed_cluster_proof_refusal', source)
+        seed = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(seed)
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'public.tables.csv').write_text('id,cluster_id\nt1,c-missing\n')
+            Path(folder, 'public.cash_games.csv').write_text('id\nc-present\n')
+            with self.assertRaisesRegex(seed.SeedConservationError, 'no copied public.cash_games parent'):
+                seed.cash_cluster_parents(folder)
+            Path(folder, 'public.cash_games.csv').write_text('id\nc-missing\n')
+            Path(folder, 'public.table_seats.csv').write_text('id,table_id\ns1,t-missing\n')
+            with self.assertRaisesRegex(seed.SeedConservationError, 'no copied public.tables parent'):
+                seed.cash_cluster_parents(folder)
 
 
 class ConservedChildFollowsItsParent(unittest.TestCase):
