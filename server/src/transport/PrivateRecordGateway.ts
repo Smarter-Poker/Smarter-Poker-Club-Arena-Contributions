@@ -2,6 +2,12 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type { Server, IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { PrivateRecordSubscriptions, PRIVATE_RECORD_TOPIC } from './PrivateRecordSubscriptions.js';
+import {
+  guardUpgradeSocket,
+  handOffUpgrade,
+  refuseUpgradeWithStatus,
+  upgradeSocketOpen,
+} from './upgradeSocketGuard.js';
 import { extractBearerToken, type TokenVerdict } from './wsHelpers.js';
 
 interface RecordSource {
@@ -70,9 +76,15 @@ export class PrivateRecordGateway {
     this.heartbeat.unref();
   }
   private upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
+    // First thing, before any write or await: Node removed http.Server's own
+    // `'error'` listener before emitting `'upgrade'`, so a mid-upgrade TCP
+    // reset/EPIPE would otherwise crash the gateway process.
+    const release = guardUpgradeSocket(socket);
     const refuse = (status: number) => {
-      if (!socket.destroyed)
-        socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      refuseUpgradeWithStatus(
+        socket,
+        `HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`
+      );
     };
     let path: string;
     try {
@@ -109,7 +121,10 @@ export class PrivateRecordGateway {
     void Promise.resolve()
       .then(() => this.dependencies.authenticate(token))
       .then((verdict) => {
-        if (this.closed || socket.destroyed) return;
+        if (this.closed || !upgradeSocketOpen(socket)) {
+          socket.destroy();
+          return;
+        }
         if (this.draining) {
           refuse(503);
           return;
@@ -126,14 +141,25 @@ export class PrivateRecordGateway {
           refuse(503);
           return;
         }
-        this.wss.handleUpgrade(req, socket, head, (ws) => {
-          ws.on('error', () => ws.terminate());
-          if (!verdict.userId) {
-            ws.close(4401, 'auth:invalid');
-            return;
-          }
-          this.accept(ws, token, verdict.userId);
-        });
+        handOffUpgrade(
+          this.wss,
+          req,
+          socket,
+          head,
+          (ws) => {
+            ws.on('error', () => ws.terminate());
+            if (!verdict.userId) {
+              try {
+                ws.close(4401, 'auth:invalid');
+              } catch {
+                ws.terminate();
+              }
+              return;
+            }
+            this.accept(ws, token, verdict.userId);
+          },
+          release
+        );
       })
       .catch(() => refuse(503))
       .finally(() => {

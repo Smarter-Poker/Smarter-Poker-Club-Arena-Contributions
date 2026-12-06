@@ -37,6 +37,13 @@ import { playerExperienceTelemetry } from '../observability/PlayerExperienceTele
 
 import { WebSocketServer, WebSocket, type RawData } from 'ws';
 import { parseUpgradeTarget } from './upgradeTarget.js';
+import {
+  type UpgradeSocket,
+  guardUpgradeSocket,
+  upgradeSocketOpen,
+  refuseUpgradeWithStatus,
+  handOffUpgrade,
+} from './upgradeSocketGuard.js';
 import type { IncomingMessage } from 'http';
 import type { Server as HttpServer } from 'http';
 import { randomUUID } from 'crypto';
@@ -462,76 +469,13 @@ function refuseUpgrade(
   );
 }
 
-/* ═══ AN UPGRADE SOCKET THAT RESETS IS NOT FATAL (Wave K, 2026-12-06) ══════
-
-   Node's http server removes its own `'error'` listener from a socket before
-   it emits `'upgrade'`. From that moment until `ws` attaches its listeners
-   inside `handleUpgrade`, the raw socket has NO error listener - and the table
-   and channel paths await verifyToken / authorizeConnection / ensureTable in
-   exactly that window. A client that reset its connection during the await
-   made the refusal written afterwards fail with ECONNRESET/EPIPE; the socket
-   emitted `'error'` with nobody listening; that is an uncaughtException, and
-   index.ts treats it as fatal: the engine drains and restarts and every hand
-   in flight on every table is voided. Any stranger could do it at will.
-
-   So every upgrade listener guards its socket first thing
-   (`guardUpgradeSocket`), every refusal checks the socket is still open before
-   writing (`refuseUpgradeWithStatus`), the handshake is only attempted on an
-   open socket (`handOffUpgrade`), and the guard is released once `ws` owns the
-   socket and its own `'error'` listener. Pinned by
-   upgradeSocketDisconnectIsNotFatal.law.test.ts. */
-
-export type UpgradeSocket = import('stream').Duplex;
-
-/** Attach the pre-handshake error listener. Returns its release. */
-export function guardUpgradeSocket(socket: UpgradeSocket): () => void {
-  const onError = (): void => {
-    socket.destroy();
-  };
-  socket.on('error', onError);
-  return () => {
-    socket.removeListener('error', onError);
-  };
-}
-
-/** False once the peer is gone or the socket was destroyed while we awaited. */
-export function upgradeSocketOpen(socket: UpgradeSocket): boolean {
-  return !socket.destroyed && socket.writable;
-}
-
-/** Refuse before the handshake with a raw HTTP status, if anyone is still there to read it. */
-export function refuseUpgradeWithStatus(socket: UpgradeSocket, response: string): void {
-  if (upgradeSocketOpen(socket)) {
-    try {
-      socket.write(response);
-    } catch {
-      /* the peer is gone; the destroy below is all that is left to do */
-    }
-  }
-  socket.destroy();
-}
-
-/**
- * Complete the handshake only on a socket that is still open, and release the
- * pre-handshake guard once `ws` has attached its own `'error'` listener.
- */
-export function handOffUpgrade(
-  wss: WebSocketServer,
-  req: IncomingMessage,
-  socket: UpgradeSocket,
-  head: Buffer,
-  onUpgraded: (ws: WebSocket) => void,
-  release?: () => void
-): void {
-  if (!upgradeSocketOpen(socket)) {
-    socket.destroy();
-    return;
-  }
-  wss.handleUpgrade(req, socket, head, (ws) => {
-    release?.();
-    onUpgraded(ws);
-  });
-}
+export {
+  type UpgradeSocket,
+  guardUpgradeSocket,
+  upgradeSocketOpen,
+  refuseUpgradeWithStatus,
+  handOffUpgrade,
+};
 
 /**
  * Refuse a bundle older than this engine serves (Phase 4, 2026-09-05).

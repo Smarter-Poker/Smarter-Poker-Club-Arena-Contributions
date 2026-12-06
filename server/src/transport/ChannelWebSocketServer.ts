@@ -84,6 +84,8 @@ import {
 const CLUB_MEMBERSHIP_TTL_MS = 60_000;
 const CLUB_MEMBERSHIP_CACHE_MAX = 10_000;
 const MAX_PENDING_CLUB_JOINS = 64;
+const MAX_TOURNAMENT_SUBSCRIPTIONS_PER_USER = 64;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface PendingClubJoin {
   failures: number;
@@ -525,7 +527,7 @@ export class ChannelWebSocketServer {
   private joinClubIfMember(conn: ConnectionState, clubId: string): void {
     // Invalid IDs are permanent request errors, never a reason to schedule
     // repeated membership reads during transport recovery.
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clubId)) {
+    if (!UUID_RE.test(clubId)) {
       channelHub.sendWs(conn.ws, {
         type: 'CHANNEL_ERROR',
         code: 'INVALID_CLUB_ID',
@@ -627,6 +629,45 @@ export class ChannelWebSocketServer {
         pending.presence.status,
         pending.presence.currentTableId
       );
+    }
+  }
+
+  private joinTournament(conn: ConnectionState, tournamentId: unknown): void {
+    if (typeof tournamentId !== 'string' || !UUID_RE.test(tournamentId)) {
+      channelHub.sendWs(conn.ws, {
+        type: 'CHANNEL_ERROR',
+        code: 'INVALID_TOURNAMENT_ID',
+        message: 'Invalid Tournament Identifier',
+      });
+      return;
+    }
+    const { userId } = conn;
+    if (
+      !channelHub.isInTournament(userId, tournamentId) &&
+      channelHub.userTournamentSubscriptionCount(userId) >= MAX_TOURNAMENT_SUBSCRIPTIONS_PER_USER
+    ) {
+      channelHub.sendWs(conn.ws, {
+        type: 'CHANNEL_ERROR',
+        code: 'TOURNAMENT_JOIN_LIMIT',
+        message: 'Too Many Active Tournament Subscriptions',
+      });
+      return;
+    }
+    channelHub.joinTournament(userId, tournamentId);
+    // Subscribe before reading synchronously: a transition cannot fall
+    // between the initial state and the live subscription. No database
+    // read or gameplay mutation is allowed in this presentation callback.
+    if (this.tournamentHandForHand) {
+      const active = this.tournamentHandForHand(tournamentId);
+      channelHub.sendToUser(userId, {
+        type: 'TOURNAMENT_EVENT',
+        tournamentId,
+        event: {
+          type: 'tournament_presentation',
+          payload: { handForHand: typeof active === 'boolean' ? active : null },
+          timestamp: new Date().toISOString(),
+        },
+      });
     }
   }
 
@@ -758,24 +799,7 @@ export class ChannelWebSocketServer {
         return;
 
       case 'JOIN_TOURNAMENT':
-        if (typeof msg.tournamentId === 'string' && msg.tournamentId) {
-          channelHub.joinTournament(userId, msg.tournamentId);
-          // Subscribe before reading synchronously: a transition cannot fall
-          // between the initial state and the live subscription. No database
-          // read or gameplay mutation is allowed in this presentation callback.
-          if (this.tournamentHandForHand) {
-            const active = this.tournamentHandForHand(msg.tournamentId);
-            channelHub.sendToUser(userId, {
-              type: 'TOURNAMENT_EVENT',
-              tournamentId: msg.tournamentId,
-              event: {
-                type: 'tournament_presentation',
-                payload: { handForHand: typeof active === 'boolean' ? active : null },
-                timestamp: new Date().toISOString(),
-              },
-            });
-          }
-        }
+        this.joinTournament(conn, msg.tournamentId);
         return;
 
       case 'LEAVE_TOURNAMENT':

@@ -104,10 +104,12 @@ vi.mock('../hub/ChannelHub.js', () => ({
 
 import { EngineWebSocketServer } from './EngineWebSocketServer.js';
 import { ChannelWebSocketServer } from './ChannelWebSocketServer.js';
+import { PrivateRecordGateway } from './PrivateRecordGateway.js';
 
 const TABLE = '11111111-1111-4111-8111-111111111111';
 const COLD_TABLE = '22222222-2222-4222-8222-222222222222';
 const JWT = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1MSJ9.c2ln';
+const GATEWAY_ORIGIN = 'https://smarter.poker';
 const ALLOWED = {
   allowed: true,
   reason: 'club_member',
@@ -120,6 +122,9 @@ let http: Server;
 let port: number;
 let engineWs: EngineWebSocketServer;
 let channelWs: ChannelWebSocketServer;
+let gatewayHttp: Server;
+let gatewayPort: number;
+let privateRecordGateway: PrivateRecordGateway;
 const uncaught: unknown[] = [];
 const onUncaught = (err: unknown) => uncaught.push(err);
 const unhandled: unknown[] = [];
@@ -146,28 +151,51 @@ beforeAll(async () => {
   channelWs.attach(http);
   await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
   port = (http.address() as AddressInfo).port;
+
+  privateRecordGateway = new PrivateRecordGateway({
+    origins: new Set([GATEWAY_ORIGIN]),
+    authenticate: async () => (take('gatewayAuth')?.enter() as never) ?? { userId: 'u1' },
+    authorize: async () => true,
+    source: () => ({
+      ready: true,
+      phase: 'connecting',
+      start() {},
+      probe() {},
+      async stop() {},
+    }),
+  });
+  gatewayHttp = createServer((_req, res) => {
+    res.writeHead(200);
+    res.end('ok');
+  });
+  privateRecordGateway.attach(gatewayHttp);
+  await new Promise<void>((resolve) => gatewayHttp.listen(0, '127.0.0.1', resolve));
+  gatewayPort = (gatewayHttp.address() as AddressInfo).port;
 });
 
 afterAll(async () => {
   process.off('uncaughtException', onUncaught);
   process.off('unhandledRejection', onUnhandled);
   await engineWs.close();
+  await privateRecordGateway.close();
   await new Promise<void>((resolve) => http.close(() => resolve()));
+  await new Promise<void>((resolve) => gatewayHttp.close(() => resolve()));
 });
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Open a raw TCP socket and send a WebSocket upgrade for `path` carrying a bearer token. */
-function rawUpgrade(path: string): Promise<Socket> {
+function rawUpgrade(path: string, targetPort = port, origin?: string): Promise<Socket> {
   return new Promise((resolve, reject) => {
-    const socket = connect(port, '127.0.0.1');
+    const socket = connect(targetPort, '127.0.0.1');
     socket.on('error', () => {
       /* the reset is the point of the test */
     });
     socket.once('connect', () => {
       socket.write(
         `GET ${path} HTTP/1.1\r\n` +
-          `Host: 127.0.0.1:${port}\r\n` +
+          `Host: 127.0.0.1:${targetPort}\r\n` +
+          (origin ? `Origin: ${origin}\r\n` : '') +
           'Connection: Upgrade\r\n' +
           'Upgrade: websocket\r\n' +
           'Sec-WebSocket-Version: 13\r\n' +
@@ -186,11 +214,13 @@ async function leaveMidUpgrade(
   path: string,
   gateName: string,
   leave: Leave,
-  settle: (g: Gate<unknown>) => void
+  settle: (g: Gate<unknown>) => void,
+  targetPort = port,
+  origin?: string
 ): Promise<void> {
   const g = gate<unknown>();
   held[gateName] = g;
-  const client = await rawUpgrade(path);
+  const client = await rawUpgrade(path, targetPort, origin);
   await g.reached;
   if (leave === 'reset') {
     client.resetAndDestroy();
@@ -257,9 +287,29 @@ const CASES: Array<[string, string, string, (g: Gate<unknown>) => void]> = [
   ],
 ];
 
+const GATEWAY_CASES: Array<[string, (g: Gate<unknown>) => void]> = [
+  ['private-record gateway: auth outage 503', (g) => g.resolve(unavailable)],
+  ['private-record gateway: revoked 4401 hand-off', (g) => g.resolve(invalid)],
+  ['private-record gateway: authenticate throws 503', (g) => g.reject(new Error('boom'))],
+  ['private-record gateway: hand-off', (g) => g.resolve({ userId: 'u1' })],
+];
+
 describe('LAW 1 - a peer that resets mid-upgrade throws nothing', () => {
   it.each(CASES)('%s', async (_name, path, gateName, settle) => {
     await leaveMidUpgrade(path, gateName, 'reset', settle);
+    expect(uncaught).toEqual([]);
+    expect(unhandled).toEqual([]);
+  });
+
+  it.each(GATEWAY_CASES)('%s', async (_name, settle) => {
+    await leaveMidUpgrade(
+      '/ws/channel',
+      'gatewayAuth',
+      'reset',
+      settle,
+      gatewayPort,
+      GATEWAY_ORIGIN
+    );
     expect(uncaught).toEqual([]);
     expect(unhandled).toEqual([]);
   });
@@ -268,6 +318,19 @@ describe('LAW 1 - a peer that resets mid-upgrade throws nothing', () => {
 describe('LAW 2 - a peer that closes mid-upgrade throws nothing', () => {
   it.each(CASES)('%s', async (_name, path, gateName, settle) => {
     await leaveMidUpgrade(path, gateName, 'close', settle);
+    expect(uncaught).toEqual([]);
+    expect(unhandled).toEqual([]);
+  });
+
+  it.each(GATEWAY_CASES)('%s', async (_name, settle) => {
+    await leaveMidUpgrade(
+      '/ws/channel',
+      'gatewayAuth',
+      'close',
+      settle,
+      gatewayPort,
+      GATEWAY_ORIGIN
+    );
     expect(uncaught).toEqual([]);
     expect(unhandled).toEqual([]);
   });
@@ -297,32 +360,77 @@ describe('LAW 3 - the server is still serving afterwards', () => {
       expect(uncaught).toEqual([]);
     }
   );
+
+  it('private-record gateway still completes an ordinary handshake', async () => {
+    const opened = await new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${gatewayPort}/ws/channel`, ['bearer', JWT], {
+        origin: GATEWAY_ORIGIN,
+      });
+      const timer = setTimeout(() => {
+        ws.terminate();
+        resolve(false);
+      }, 4_000);
+      ws.on('open', () => {
+        clearTimeout(timer);
+        ws.close();
+        resolve(true);
+      });
+      ws.on('error', () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
+    });
+    expect(opened).toBe(true);
+    expect(uncaught).toEqual([]);
+  });
 });
 
 describe('LAW 4 - the source keeps the guard', () => {
   const source = (file: string) => readFileSync(join(__dirname, file), 'utf8');
 
-  it('EngineWebSocketServer guards first and writes only through the guarded helper', () => {
-    const text = source('EngineWebSocketServer.ts');
-    expect(text).toContain('const release = guardUpgradeSocket(socket);');
+  it('upgradeSocketGuard owns the single guarded refusal write and guarded hand-off', () => {
+    const text = source('upgradeSocketGuard.ts');
     expect(text.match(/socket\.write\(/g)?.length).toBe(1);
     expect(text).toMatch(
       /if \(upgradeSocketOpen\(socket\)\) \{\s*try \{\s*socket\.write\(response\)/
     );
-    // handOffUpgrade (every path that awaited first) and refuseProtocol (synchronous
-    // from the listener, pinned to call handleUpgrade itself by
-    // theEngineSaysWhichProtocolItSpeaks.law.test.ts) - and nowhere else.
-    expect(text.match(/\.handleUpgrade\(/g)?.length).toBe(2);
+    expect(text.match(/\.handleUpgrade\(/g)?.length).toBe(1);
     const handOff = text.slice(text.indexOf('export function handOffUpgrade('));
     expect(handOff.slice(0, handOff.indexOf('\n}\n'))).toMatch(
       /if \(!upgradeSocketOpen\(socket\)\) \{\s*socket\.destroy\(\);\s*return;\s*\}\s*wss\.handleUpgrade\(/
     );
   });
 
+  it('EngineWebSocketServer guards first and writes only through the shared guarded helper', () => {
+    const text = source('EngineWebSocketServer.ts');
+    expect(text).toContain('const release = guardUpgradeSocket(socket);');
+    expect(text).not.toMatch(/socket\.write\(/);
+    expect(text).not.toMatch(/socket\.end\(/);
+    // Only refuseProtocol (synchronous from the listener, pinned to call
+    // handleUpgrade itself by theEngineSaysWhichProtocolItSpeaks.law.test.ts) -
+    // every path that awaited goes through handOffUpgrade.
+    expect(text.match(/\.handleUpgrade\(/g)?.length).toBe(1);
+  });
+
   it('ChannelWebSocketServer guards its socket and never writes to it directly', () => {
     const text = source('ChannelWebSocketServer.ts');
     expect(text).toContain('const release = guardUpgradeSocket(socket);');
     expect(text).not.toMatch(/socket\.write\(/);
+    expect(text).not.toMatch(/socket\.end\(/);
     expect(text).not.toMatch(/\.handleUpgrade\(/);
+  });
+
+  it('PrivateRecordGateway guards its socket first and never writes or hands off unguarded', () => {
+    const text = source('PrivateRecordGateway.ts');
+    expect(text).toContain('const release = guardUpgradeSocket(socket);');
+    expect(text).not.toMatch(/socket\.write\(/);
+    expect(text).not.toMatch(/socket\.end\(/);
+    expect(text).not.toMatch(/\.handleUpgrade\(/);
+    expect(text).toContain('refuseUpgradeWithStatus(');
+    expect(text).toContain('handOffUpgrade(');
+    const upgradeBody = text.slice(text.indexOf('private upgrade ='));
+    expect(upgradeBody.indexOf('const release = guardUpgradeSocket(socket);')).toBeLessThan(
+      upgradeBody.indexOf('authenticate(token)')
+    );
   });
 });

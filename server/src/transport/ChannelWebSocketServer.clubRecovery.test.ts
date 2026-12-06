@@ -336,6 +336,83 @@ describe('tournament presentation on the authenticated channel', () => {
     expect(replacement.sent.at(-1).event.payload).toEqual({ handForHand: null });
     expect(observe).toHaveBeenCalledTimes(3);
   });
+
+  it('rejects malformed tournament IDs with INVALID_TOURNAMENT_ID and zero map growth', () => {
+    const observe = vi.fn(() => true);
+    server = new ChannelWebSocketServer(observe);
+    const ws = socket();
+    const hubMaps = channelHub as unknown as {
+      tournamentSubs: Map<string, Set<string>>;
+      userTournamentSubs: Map<string, Set<string>>;
+    };
+    const beforeTournaments = hubMaps.tournamentSubs.size;
+    const beforeUsers = hubMaps.userTournamentSubs.size;
+
+    for (const badId of ['not-a-uuid', '', '../../etc/passwd', '12345']) {
+      ws.receive({ type: 'JOIN_TOURNAMENT', tournamentId: badId });
+      expect(ws.sent.at(-1)).toMatchObject({
+        type: 'CHANNEL_ERROR',
+        code: 'INVALID_TOURNAMENT_ID',
+      });
+    }
+    expect(observe).not.toHaveBeenCalled();
+    expect(hubMaps.tournamentSubs.size).toBe(beforeTournaments);
+    expect(hubMaps.userTournamentSubs.size).toBe(beforeUsers);
+    expect(channelHub.userTournamentSubscriptionCount(user)).toBe(0);
+  });
+
+  it('enforces per-user tournament subscription cap and releases slots on leave and close', () => {
+    const observe = vi.fn(() => false);
+    server = new ChannelWebSocketServer(observe);
+    const ws = socket();
+    const tid = (i: number) => 'dddddddd-dddd-4ddd-8ddd-' + i.toString(16).padStart(12, '0');
+    const hubMaps = channelHub as unknown as {
+      tournamentSubs: Map<string, Set<string>>;
+      userTournamentSubs: Map<string, Set<string>>;
+    };
+
+    for (let i = 0; i < 64; i++) {
+      vi.setSystemTime(Date.now() + 1001);
+      ws.receive({ type: 'JOIN_TOURNAMENT', tournamentId: tid(i) });
+    }
+    expect(channelHub.userTournamentSubscriptionCount(user)).toBe(64);
+    expect(observe).toHaveBeenCalledTimes(64);
+
+    // 65th distinct tournament is refused with zero map growth
+    vi.setSystemTime(Date.now() + 1001);
+    ws.receive({ type: 'JOIN_TOURNAMENT', tournamentId: tid(64) });
+    expect(ws.sent.at(-1)).toMatchObject({
+      type: 'CHANNEL_ERROR',
+      code: 'TOURNAMENT_JOIN_LIMIT',
+    });
+    expect(channelHub.userTournamentSubscriptionCount(user)).toBe(64);
+    expect(hubMaps.tournamentSubs.has(tid(64))).toBe(false);
+    expect(observe).toHaveBeenCalledTimes(64);
+
+    // Re-joining an already-subscribed tournament while at the cap remains idempotent
+    vi.setSystemTime(Date.now() + 1001);
+    ws.receive({ type: 'JOIN_TOURNAMENT', tournamentId: tid(0) });
+    expect(ws.sent.at(-1)).toMatchObject({ type: 'TOURNAMENT_EVENT', tournamentId: tid(0) });
+    expect(observe).toHaveBeenCalledTimes(65);
+
+    // Leaving one tournament deletes its empty Set and frees capacity for tid(64)
+    vi.setSystemTime(Date.now() + 1001);
+    ws.receive({ type: 'LEAVE_TOURNAMENT', tournamentId: tid(0) });
+    expect(hubMaps.tournamentSubs.has(tid(0))).toBe(false);
+    expect(channelHub.userTournamentSubscriptionCount(user)).toBe(63);
+
+    ws.receive({ type: 'JOIN_TOURNAMENT', tournamentId: tid(64) });
+    expect(channelHub.userTournamentSubscriptionCount(user)).toBe(64);
+    expect(hubMaps.tournamentSubs.get(tid(64))?.has(user)).toBe(true);
+
+    // Disconnecting removes all 64 subscriptions and leaves zero empty entries
+    ws.close();
+    expect(channelHub.userTournamentSubscriptionCount(user)).toBe(0);
+    expect(hubMaps.userTournamentSubs.has(user)).toBe(false);
+    for (let i = 0; i <= 64; i++) {
+      expect(hubMaps.tournamentSubs.has(tid(i))).toBe(false);
+    }
+  });
 });
 
 describe('delayed channel private authority', () => {

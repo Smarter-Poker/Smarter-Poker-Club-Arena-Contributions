@@ -112,7 +112,7 @@ describe('production observer socket boundary', () => {
       PONG: [],
       JOIN_CLUB: ['joinClubIfMember'],
       LEAVE_CLUB: ['cancelClubJoin', 'leaveClub'],
-      JOIN_TOURNAMENT: ['joinTournament', 'tournamentHandForHand', 'sendToUser', 'toISOString'],
+      JOIN_TOURNAMENT: ['joinTournament'],
       LEAVE_TOURNAMENT: ['leaveTournament'],
     };
     const actual: Record<string, string[]> = {};

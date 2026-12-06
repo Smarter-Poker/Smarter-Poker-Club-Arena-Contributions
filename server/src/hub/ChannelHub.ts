@@ -122,6 +122,9 @@ export class ChannelHub {
   // tournamentId → Set<userId>
   private tournamentSubs: Map<string, Set<string>> = new Map();
 
+  // Reverse index: userId → Set<tournamentId> so disconnect cleanup is O(user_subs)
+  private userTournamentSubs: Map<string, Set<string>> = new Map();
+
   // Set of userIds subscribed to the lobby
   private lobbySubscribers: Set<string> = new Set();
 
@@ -191,18 +194,34 @@ export class ChannelHub {
     for (const [clubId, members] of this.clubSubs) {
       if (members.has(userId)) {
         members.delete(userId);
+        if (members.size === 0) {
+          this.clubSubs.delete(clubId);
+        }
         // Clean up presence
         const presenceMap = this.presence.get(clubId);
         if (presenceMap) {
           presenceMap.delete(userId);
+          if (presenceMap.size === 0) {
+            this.presence.delete(clubId);
+          }
         }
         // Fan out leave event to remaining club members
         this._broadcastLeaveEvent(userId, clubId);
       }
     }
 
-    for (const members of this.tournamentSubs.values()) {
-      members.delete(userId);
+    const userTournaments = this.userTournamentSubs.get(userId);
+    if (userTournaments) {
+      for (const tournamentId of userTournaments) {
+        const members = this.tournamentSubs.get(tournamentId);
+        if (members) {
+          members.delete(userId);
+          if (members.size === 0) {
+            this.tournamentSubs.delete(tournamentId);
+          }
+        }
+      }
+      this.userTournamentSubs.delete(userId);
     }
 
     this.lobbySubscribers.delete(userId);
@@ -258,10 +277,20 @@ export class ChannelHub {
     if (!members) return;
 
     members.delete(userId);
+    if (members.size === 0) {
+      this.clubSubs.delete(clubId);
+    }
 
     const presenceMap = this.presence.get(clubId);
     const leavingPresence = presenceMap?.get(userId);
-    presenceMap?.delete(userId);
+    if (presenceMap) {
+      presenceMap.delete(userId);
+      if (presenceMap.size === 0) {
+        this.presence.delete(clubId);
+      }
+    }
+
+    if (members.size === 0) return;
 
     // Fan out leave event to remaining members
     const remaining = Array.from(presenceMap?.values() ?? []);
@@ -317,10 +346,32 @@ export class ChannelHub {
 
   joinTournament(userId: string, tournamentId: string): void {
     this._getOrCreateSet(this.tournamentSubs, tournamentId).add(userId);
+    this._getOrCreateSet(this.userTournamentSubs, userId).add(tournamentId);
   }
 
   leaveTournament(userId: string, tournamentId: string): void {
-    this.tournamentSubs.get(tournamentId)?.delete(userId);
+    const members = this.tournamentSubs.get(tournamentId);
+    if (members) {
+      members.delete(userId);
+      if (members.size === 0) {
+        this.tournamentSubs.delete(tournamentId);
+      }
+    }
+    const userTournaments = this.userTournamentSubs.get(userId);
+    if (userTournaments) {
+      userTournaments.delete(tournamentId);
+      if (userTournaments.size === 0) {
+        this.userTournamentSubs.delete(userId);
+      }
+    }
+  }
+
+  isInTournament(userId: string, tournamentId: string): boolean {
+    return this.userTournamentSubs.get(userId)?.has(tournamentId) ?? false;
+  }
+
+  userTournamentSubscriptionCount(userId: string): number {
+    return this.userTournamentSubs.get(userId)?.size ?? 0;
   }
 
   // ─── Lobby subscriptions ────────────────────────────────────────────────────

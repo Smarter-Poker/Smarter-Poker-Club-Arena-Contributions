@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createServer } from 'node:http';
-import { once } from 'node:events';
+import { createServer, type IncomingMessage } from 'node:http';
+import { connect as tcpConnect } from 'node:net';
+import { EventEmitter, once } from 'node:events';
+import type { Duplex } from 'node:stream';
 import { WebSocket } from 'ws';
 import { PrivateRecordGateway } from './PrivateRecordGateway.js';
 const topic = 'club-roster:11111111-1111-1111-1111-111111111111';
@@ -195,5 +197,182 @@ describe('independent private record gateway', () => {
     const closed = once(ws, 'close');
     ws.send(JSON.stringify({ type: 'JOIN_CLUB', clubId: 'anything' }));
     expect((await closed)[0]).toBe(4400);
+  });
+
+  it('survives mid-upgrade ECONNRESET during async authenticate without uncaughtException', async () => {
+    const uncaught: unknown[] = [];
+    const onUncaught = (err: unknown) => uncaught.push(err);
+    process.on('uncaughtException', onUncaught);
+    cleanups.push(async () => {
+      process.off('uncaughtException', onUncaught);
+    });
+
+    let reached!: () => void;
+    let settle!: (verdict: { userId: string } | { denied: 'unavailable'; code: string }) => void;
+    const authReached = new Promise<void>((r) => {
+      reached = r;
+    });
+    const authGate = new Promise<{ userId: string } | { denied: 'unavailable'; code: string }>(
+      (r) => {
+        settle = r;
+      }
+    );
+    let gateActive = true;
+
+    const gateway = new PrivateRecordGateway({
+      origins: new Set(['https://smarter.poker']),
+      authenticate: async () => {
+        if (gateActive) {
+          gateActive = false;
+          reached();
+          return authGate;
+        }
+        return { userId: 'viewer' };
+      },
+      authorize: async () => true,
+      source: () => ({
+        ready: true,
+        phase: 'connecting',
+        start() {},
+        probe() {},
+        async stop() {},
+      }),
+    });
+    const server = createServer();
+    gateway.attach(server);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as { port: number };
+    cleanups.push(async () => {
+      await gateway.close();
+      await new Promise<void>((r) => server.close(() => r()));
+    });
+
+    // Send raw upgrade and RST mid-authenticate
+    const raw = tcpConnect(port, '127.0.0.1');
+    raw.on('error', () => {});
+    await once(raw, 'connect');
+    raw.write(
+      `GET /ws/channel HTTP/1.1\r\n` +
+        `Host: 127.0.0.1:${port}\r\n` +
+        `Origin: https://smarter.poker\r\n` +
+        `Connection: Upgrade\r\n` +
+        `Upgrade: websocket\r\n` +
+        `Sec-WebSocket-Version: 13\r\n` +
+        `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n` +
+        `Sec-WebSocket-Protocol: bearer, test.payload.signature\r\n\r\n`
+    );
+    await within(authReached);
+    raw.resetAndDestroy();
+    await new Promise((r) => setTimeout(r, 50));
+    settle({ denied: 'unavailable', code: 'auth_unavailable' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(uncaught).toEqual([]);
+
+    // Gateway still serves ordinary handshakes afterwards
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${port}/ws/channel`,
+      ['bearer', 'test.payload.signature'],
+      { origin: 'https://smarter.poker' }
+    );
+    cleanups.push(async () => {
+      ws.terminate();
+    });
+    await within(once(ws, 'open'));
+    expect(uncaught).toEqual([]);
+  });
+
+  it('guards socket errors emitted during async authenticate and refuses non-writable sockets safely', async () => {
+    const uncaught: unknown[] = [];
+    const onUncaught = (err: unknown) => uncaught.push(err);
+    process.on('uncaughtException', onUncaught);
+    cleanups.push(async () => {
+      process.off('uncaughtException', onUncaught);
+    });
+
+    let resolveAuth!: (verdict: { denied: 'unavailable'; code: string }) => void;
+    const authPromise = new Promise<{ denied: 'unavailable'; code: string }>((r) => {
+      resolveAuth = r;
+    });
+    const gateway = new PrivateRecordGateway({
+      origins: new Set(['https://smarter.poker']),
+      authenticate: () => authPromise,
+      authorize: async () => true,
+      source: () => ({
+        ready: true,
+        phase: 'connecting',
+        start() {},
+        probe() {},
+        async stop() {},
+      }),
+    });
+    const server = createServer();
+    gateway.attach(server);
+    cleanups.push(async () => {
+      await gateway.close();
+    });
+
+    const mkFakeSocket = (opts: { destroyed?: boolean; writable?: boolean }) => {
+      const ee = new EventEmitter();
+      const fake = Object.assign(ee, {
+        destroyed: opts.destroyed ?? false,
+        writable: opts.writable ?? true,
+        writes: [] as string[],
+        destroyCalls: 0,
+        write(data: string) {
+          this.writes.push(data);
+          return true;
+        },
+        end(data?: string) {
+          if (data) this.writes.push(data);
+          return this;
+        },
+        destroy() {
+          this.destroyCalls++;
+          this.destroyed = true;
+          this.writable = false;
+          return this;
+        },
+      });
+      return fake;
+    };
+
+    // Case 1: ECONNRESET emitted directly on socket while authenticate() is in flight
+    const sockInFlight = mkFakeSocket({ destroyed: false, writable: true });
+    const validReq = {
+      url: '/ws/channel',
+      headers: {
+        origin: 'https://smarter.poker',
+        'sec-websocket-protocol': 'bearer, test.payload.signature',
+      },
+    } as unknown as IncomingMessage;
+    server.emit('upgrade', validReq, sockInFlight as unknown as Duplex, Buffer.alloc(0));
+    // Must not throw (uncaught error event) when ECONNRESET arrives pre-handshake
+    expect(() =>
+      sockInFlight.emit(
+        'error',
+        Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+      )
+    ).not.toThrow();
+    expect(sockInFlight.destroyed).toBe(true);
+    resolveAuth({ denied: 'unavailable', code: 'auth_unavailable' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sockInFlight.writes).toEqual([]);
+
+    // Case 2: synchronous refuse() on a non-writable (half-closed) or destroyed socket
+    const nonWritableSock = mkFakeSocket({ destroyed: false, writable: false });
+    const badOriginReq = {
+      url: '/ws/channel',
+      headers: { origin: 'https://stranger.invalid' },
+    } as unknown as IncomingMessage;
+    server.emit('upgrade', badOriginReq, nonWritableSock as unknown as Duplex, Buffer.alloc(0));
+    expect(nonWritableSock.writes).toEqual([]);
+    expect(nonWritableSock.destroyCalls).toBe(1);
+
+    const destroyedSock = mkFakeSocket({ destroyed: true, writable: false });
+    server.emit('upgrade', badOriginReq, destroyedSock as unknown as Duplex, Buffer.alloc(0));
+    expect(destroyedSock.writes).toEqual([]);
+    expect(destroyedSock.destroyCalls).toBe(1);
+    expect(uncaught).toEqual([]);
   });
 });
