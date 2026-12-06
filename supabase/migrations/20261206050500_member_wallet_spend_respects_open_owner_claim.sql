@@ -1,5 +1,7 @@
+-- @install-window: daily-maintenance
+-- @locks: public.agents, public.club_members
 BEGIN;
-SET LOCAL lock_timeout = '2s';
+SET LOCAL lock_timeout = '1s';
 
 -- A new expenditure from a member wallet must leave outstanding owner claims
 -- payable. No balance, receipt or journal is written by this guard.
@@ -117,4 +119,32 @@ BEGIN
     EXECUTE replace(original,anchor,check_spend||anchor);
 END
 $patch$;
+-- @probe-for: smarter_private.check_owner_claim_spend
+DO $probe$
+BEGIN
+    -- A null scope cannot match a claim. Execute the complete authorization
+    -- lookup on the installed relations without reading or writing a wallet.
+    PERFORM smarter_private.check_owner_claim_spend(NULL,NULL,'player_wallet',1,0,NULL);
+    RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END
+$probe$;
+
+-- @probe-for: public.atomic_deduct_wallet_and_log
+DO $probe$
+BEGIN
+    -- The function rejects a missing user before resolving a wallet. The
+    -- funded paths are qualified on a disposable database in the SQL tests.
+    BEGIN
+        PERFORM public.atomic_deduct_wallet_and_log(NULL,0,'buyin','',NULL,NULL,NULL);
+        RAISE EXCEPTION 'Generic debit accepted a missing user';
+    EXCEPTION WHEN invalid_parameter_value THEN
+        IF SQLERRM <> 'wallet debit requires a positive two-decimal amount' THEN RAISE; END IF;
+    END;
+    RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END
+$probe$;
 COMMIT;
