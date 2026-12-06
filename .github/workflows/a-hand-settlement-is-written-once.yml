@@ -1,0 +1,44 @@
+name: A hand settlement is written once (PostgreSQL proof)
+
+# Runs scripts/ci/test-a-hand-settlement-is-written-once.py against throwaway
+# PostgreSQL clusters (the runner image's own PostgreSQL 16), never production:
+# the production text of fn_ca_settle_hand_stacks_absolute and
+# fn_ca_settlement_transition_guard (from the bootstrap dump, md5-checked
+# against the pre-image the migration pins) beside the shipped migration, over
+# cash, absolute, legacy, departed, rebased, replay, failure, resume and
+# tournament hands: identical money and receipts, one settlement update per
+# hand instead of six. No timer (CLAUDE.md 10.85): pull_request only.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - supabase/migrations/20261205191108_a_hand_settlement_is_written_once_not_seven_times.sql
+      - scripts/ci/test-a-hand-settlement-is-written-once.py
+      - .github/workflows/a-hand-settlement-is-written-once.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a-hand-settlement-is-written-once-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    name: A hand settlement is written once and settles the same
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Prove it on PostgreSQL 16
+        env:
+          PG_BIN: /usr/lib/postgresql/16/bin
+        run: python3 scripts/ci/test-a-hand-settlement-is-written-once.py
+      - name: Retain the evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: a-hand-settlement-is-written-once-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/a-hand-settlement-is-written-once/*.json
+          retention-days: 7
+          if-no-files-found: warn
