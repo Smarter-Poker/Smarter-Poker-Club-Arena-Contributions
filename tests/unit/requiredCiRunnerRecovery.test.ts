@@ -835,6 +835,15 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       'da20329cc2efc94748c013d031a0e7f66407a72f9523da43476554c77972b69a';
     const normalized = structuredClone(ci);
     {
+      const compilerSteps = normalized.jobs.typecheck_compile.steps.filter(
+        (step: { name?: string }) => step.name === 'TypeScript Check'
+      );
+      expect(compilerSteps).toHaveLength(1);
+      // The compiler needs a 4 GiB heap. Keep its commands and every other setting pinned.
+      expect(compilerSteps[0].env).toStrictEqual({ NODE_OPTIONS: '--max-old-space-size=4096' });
+      delete compilerSteps[0].env;
+    }
+    {
       // Added 2026-12-02 (public repository, credential exposure): one fast
       // job scans what a change adds for live credentials, and TypeScript
       // Check refuses unless it succeeded. Pin that exact addition, then
