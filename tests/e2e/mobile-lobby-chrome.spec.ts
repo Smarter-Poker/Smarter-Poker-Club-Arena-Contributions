@@ -13,9 +13,11 @@ import { registerMobileAvatarPaintCases } from './support/mobileAvatarPaintCases
 registerMobileAvatarPaintCases();
 import { registerPlayerActionAudioCases } from './audio/playerActionAudioCases';
 import { registerLeaderboardLoadingLayoutCases } from './css/leaderboardLoadingLayoutCases';
+import { registerPublicLandingWorkspaceCases } from './css/publicLandingWorkspaceCases';
 
 registerPlayerActionAudioCases();
 registerLeaderboardLoadingLayoutCases();
+registerPublicLandingWorkspaceCases();
 
 import { registerCompactLobbyRowsCases } from './support/compactLobbyRowsCases';
 registerCompactLobbyRowsCases();
