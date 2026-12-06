@@ -1,5 +1,6 @@
 BEGIN;
 SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '8s';
 
 -- A claim is an owner instruction. Only settled installments move chips.
 CREATE TABLE smarter_private.owner_wallet_claims (
@@ -525,4 +526,120 @@ GRANT EXECUTE ON FUNCTION public.fn_cancel_owner_wallet_claim(uuid) TO authentic
 
 SELECT cron.schedule('ca-settle-outstanding-owner-wallet-claims','* * * * *',
   'SELECT smarter_private.settle_due_owner_wallet_claims(50)');
+
+-- The installer exercises authorization and exact request identity without locking a funded wallet.
+-- @probe-for: public.fn_owner_wallet_claim_back
+DO $probe$
+DECLARE
+  probe_club uuid; probe_owner uuid; probe_op uuid := gen_random_uuid(); result jsonb;
+BEGIN
+  result := public.fn_owner_wallet_claim_back(NULL,gen_random_uuid(),1,'player_wallet',
+    'club_bank','install probe',probe_op);
+  IF result IS DISTINCT FROM jsonb_build_object('success',false,'error',
+      'Only the owner of this club or selected union can claim these chips') THEN
+    RAISE EXCEPTION 'Owner claim accepted an unknown club';
+  END IF;
+  SELECT id,owner_id INTO probe_club,probe_owner FROM public.clubs
+    WHERE asset='chips' AND owner_id IS NOT NULL LIMIT 1;
+  IF FOUND THEN
+    PERFORM set_config('request.jwt.claim.sub',probe_owner::text,true);
+    result := public.fn_owner_wallet_claim_back(probe_club,gen_random_uuid(),1.001,
+      'player_wallet','club_bank','install probe',probe_op);
+    IF result IS DISTINCT FROM jsonb_build_object('success',false,'error',
+        'Choose a valid wallet and an exact positive chip amount') THEN
+      RAISE EXCEPTION 'Owner claim accepted fractional cents';
+    END IF;
+  END IF;
+  IF EXISTS (SELECT FROM smarter_private.owner_wallet_claims WHERE op_id=probe_op) THEN
+    RAISE EXCEPTION 'A refused owner claim created an obligation';
+  END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
+
+-- @probe-for: public.fn_cancel_owner_wallet_claim
+DO $probe$
+DECLARE result jsonb;
+BEGIN
+  result := public.fn_cancel_owner_wallet_claim(gen_random_uuid());
+  IF result IS DISTINCT FROM jsonb_build_object('success',false,'error','Owner claim not found') THEN
+    RAISE EXCEPTION 'Missing owner claim produced a cancellation receipt';
+  END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
+
+-- @probe-for: public.fn_union_clawback_promo_from_club
+DO $probe$
+DECLARE result jsonb;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub',gen_random_uuid()::text,true);
+  result := public.fn_union_clawback_promo_from_club(gen_random_uuid(),gen_random_uuid(),0,
+    'install probe',gen_random_uuid());
+  IF result IS DISTINCT FROM jsonb_build_object('success',false,'error','amount must be > 0') THEN
+    RAISE EXCEPTION 'Union promo return accepted an empty transfer';
+  END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
+
+-- @probe-for: public.fn_club_wallet_claim_back
+DO $probe$
+DECLARE result jsonb;
+BEGIN
+  result := public.fn_club_wallet_claim_back(gen_random_uuid(),gen_random_uuid(),1,'agent_wallet',
+    'club_bank','install probe',NULL,NULL);
+  IF result IS DISTINCT FROM jsonb_build_object('success',false,'error','A Retry Key Is Required') THEN
+    RAISE EXCEPTION 'Club wallet accepted a claim without an operation identity';
+  END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
+
+-- @probe-for: public.fn_cashier_browser_recovery_valid
+DO $probe$
+DECLARE
+  actor uuid := gen_random_uuid(); club uuid := gen_random_uuid(); digest text := repeat('a',64);
+  action text := 'fn_owner_wallet_claim_back'; envelope jsonb;
+BEGIN
+  envelope := jsonb_build_object('version',1,'userId',actor,'clubId',club,'createdAt',0,
+    'action',action,'digest',digest,'operationId',gen_random_uuid());
+  IF public.fn_cashier_browser_recovery_valid(actor,club,'wallet',action||':'||digest,envelope)
+      IS DISTINCT FROM true OR
+     public.fn_cashier_browser_recovery_valid(actor,club,'wallet',action||':'||repeat('b',64),envelope)
+      IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'Owner claim recovery did not bind the exact digest';
+  END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
+
+-- @probe-for: public.fn_cashier_recipient_wallet_balances
+DO $probe$
+DECLARE probe_club uuid; probe_owner uuid; result jsonb;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub',gen_random_uuid()::text,true);
+  BEGIN
+    PERFORM public.fn_cashier_recipient_wallet_balances(NULL,ARRAY[]::uuid[]);
+    RAISE EXCEPTION 'Recipient balances accepted an actor without cashier access';
+  EXCEPTION WHEN insufficient_privilege THEN
+    IF SQLERRM <> 'Cashier Access Is Required' THEN RAISE; END IF;
+  END;
+  SELECT id,owner_id INTO probe_club,probe_owner FROM public.clubs WHERE owner_id IS NOT NULL LIMIT 1;
+  IF FOUND THEN
+    PERFORM set_config('request.jwt.claim.sub',probe_owner::text,true);
+    result := public.fn_cashier_recipient_wallet_balances(probe_club,ARRAY[]::uuid[]);
+    IF result IS DISTINCT FROM '[]'::jsonb THEN
+      RAISE EXCEPTION 'Recipient balance lookup returned a wallet outside the requested set';
+    END IF;
+  END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
 COMMIT;
