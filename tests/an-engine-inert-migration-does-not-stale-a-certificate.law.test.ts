@@ -184,6 +184,9 @@ describe('an engine-inert migration does not stale a certificate', () => {
       'fn_ca_horse_option_switch_row_fits',
       'fn_ca_horse_option_switch_set',
       'fn_ca_horse_option_switch_states',
+      // 2026-12-03 (lead-14 TRIAL, migration 20261203205750): the lead-only trial admission reads an option's kind
+      // (it must take `on`); the engine never calls it (the called list below is unchanged).
+      'fn_ca_horse_option_trial_record_admission',
       'fn_ca_horse_option_unlock',
       'fn_ca_horse_option_unregister',
       'fn_ca_horse_style_switch_effective',

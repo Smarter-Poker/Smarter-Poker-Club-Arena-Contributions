@@ -604,7 +604,12 @@ export interface FastHorseDecisionResult extends HorseDecisionFence {
    * an equity or an amount. Absent when none changed it, so every other reply is byte for byte what it was.
    * Measurement only; the table counts them into the hand it saves.
    */
-  optionReceipts?: readonly import('../HorseHandOptionReceipts.js').HandOptionReceipt[];
+  optionReceipts?: readonly import('../HorseHandOptionReceipts.js').HandOptionReceipt[]; /**
+   * THE TRIAL (2026-12-03, HorseOptionTrial.ts): this decision's trial receipt (trial, arm, the option's verdict
+   * before and after, applied), action kinds only. Absent with no trial. The table keeps it with the action's ordinal
+   * and writes it to ca_horse_trial_receipts after the hand is saved (people-present hands only).
+   */
+  trialReceipt?: import('../HorseOptionTrial.js').OptionTrialReceipt;
 }
 
 /** P13.3: one worker authority receipt per Phase 13 joint variant. */

@@ -1,5 +1,7 @@
 import { createV31WorkerControl } from './v31ReloadControl.js';
 import { createStyleSwitchWorkerInbox } from './styleSwitchDelivery.js';
+import { createOptionTrialWorkerInbox } from './optionTrialDelivery.js';
+import { OptionTrialHolder } from '../HorseOptionTrial.js';
 import { StyleSwitchHolder } from '../HorseStyleSwitch.js';
 import { OptionSwitchHolder } from '../HorseOptionSwitch.js';
 import {
@@ -86,6 +88,8 @@ if (!isMainThread && parentPort) {
   // 2026-11-13 STYLE READ LIVE SWITCH: the main thread delivers the database configuration as STYLE_SWITCH_STATE
   // messages (styleSwitchDelivery.ts). Nothing delivered, unreadable, invalid or stale all read as off.
   const styleSwitchInbox = createStyleSwitchWorkerInbox();
+  // 2026-12-03 THE TRIAL'S OWN DELIVERY (HorseOptionTrial.ts): nothing delivered, unreadable, invalid or stale = no trial.
+  const optionTrialInbox = createOptionTrialWorkerInbox();
   const runtime = new HorseDecisionWorkerRuntime((message) => port.postMessage(message), {
     ...deps,
     styleSwitch: new StyleSwitchHolder(styleSwitchInbox.source, (feature) =>
@@ -94,6 +98,9 @@ if (!isMainThread && parentPort) {
     // 2026-11-14 EVERY DECISION UPGRADE HAS A LIVE SWITCH: the same inbox serves the registered non-style options.
     // Nothing delivered, unreadable, invalid or stale all leave every one of them at its release default.
     optionSwitch: new OptionSwitchHolder(styleSwitchInbox.optionSource, (feature) =>
+      deps.noteFeature(feature)
+    ),
+    optionTrial: new OptionTrialHolder(optionTrialInbox.source, (feature) =>
       deps.noteFeature(feature)
     ),
     isolateMemory: () => sampleIsolateMemory(shard?.index ?? 0),
@@ -111,6 +118,7 @@ if (!isMainThread && parentPort) {
   });
   port.on('message', (message: HorseDecisionWorkerRequest) => {
     if (styleSwitchInbox.receive(message)) return;
+    if (optionTrialInbox.receive(message)) return;
     if (!control(message)) runtime.receive(message);
   });
   void runtime.start();

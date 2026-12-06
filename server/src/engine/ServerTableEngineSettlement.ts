@@ -2003,6 +2003,11 @@ export abstract class ServerTableEngineSettlement extends ServerTableEngineDeali
       // PER-HAND OPTION RECEIPTS: this hand's count, copied (the next deal starts a new one).
       // Plain language only (no helper): a snapshot is taken wherever settlement runs, and a count that is
       // not there is simply no receipts. The hand save re-checks every text before it writes a row.
+      // THE TRIAL (2026-12-03): this hand's trial receipts, copied (the next deal starts a new list).
+      horseTrialReceipts:
+        Array.isArray(this.currentHandTrialReceipts) && this.currentHandTrialReceipts.length > 0
+          ? [...this.currentHandTrialReceipts]
+          : undefined,
       horseOptionReceipts:
         this.currentHandOptionReceipts instanceof Map && this.currentHandOptionReceipts.size > 0
           ? (Object.fromEntries(this.currentHandOptionReceipts) as Record<string, number>)
@@ -2866,6 +2871,7 @@ export abstract class ServerTableEngineSettlement extends ServerTableEngineDeali
             // cancelled a kill. The atomic insert names only real columns.
             killPot: killPotRecord,
             horseOptionReceipts: snap.horseOptionReceipts,
+            horseTrialReceipts: snap.horseTrialReceipts,
             // COMPLETENESS PASS 2026-08-26: RIT boards 2..N, first-class. The
             // rit_board_N pseudo-actions in `actions` stay for old readers.
             ritBoards: snap.ritExtraBoards,

@@ -2841,6 +2841,12 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     '2026-11-18'
   ),
   receipt(
+    'option_trial_*',
+    'horseDecision workerRuntime + HorseOptionTrial.OptionTrialHolder (THE TRIAL, 2026-12-03, PLO-OWNER lead-14 worker TRIAL)',
+    'the randomised split trial of one option (dark until the lead arms one): option_trial_capable_seen (this worker reads trials; at most once a minute; the database entry check E9 reads it), option_trial_config_invalid_seen / _stale_seen / _unreadable_seen (the delivered trial reading was not usable: no trial), option_trial_<option>_running_seen / option_trial_none_seen (the trial in force changed), option_trial_<option>_<on|off>_<changed|same|unread>_seen (one in-trial decision by arm: the verdict of the option differed from before, did not, or could not be read), option_trial_<option>_tripped_<undeclared|stackoff|slow>_seen and option_trial_tripped_<trial id>_seen (the trial stopped in this worker; the database stops it everywhere at three workers), option_trial_verdict_failed_seen / option_trial_receipt_failed_seen (a verdict or its receipt threw; the acted decision is unchanged); occurrence counters, named *_seen',
+    '2026-12-03'
+  ),
+  receipt(
     'lightning_horse_fallback_*',
     'LightningHorse.decideLightningHorse catch (noteLightningHorseFallback; TASK #8 2026-11-20)',
     'lightning_horse_fallback_<reason>_seen: a Lightning Horse turn got the liveness answer because its decision job failed, <reason> the stamped rejection path (expired, capacity_refused, shard_failed, shard_stopping, enqueue_failed, validation_failed, result_refused, post_result_failed, unknown) or snapshot_unavailable when the turn snapshot could not be built; lightning_horse_fallback_street_<preflop|flop|turn|river|unknown>_seen: the street of such an answer on the seat own turn; lightning_horse_fallback_early_look_seen: such an answer on an early look. Until 2026-11-20 these failures left only a Prometheus count and the legalizer degraded reason lightning_timeout (seven PLO4/PLO5 turn folds Nov 16-19 with no recorded cause); occurrence counters; named *_seen',

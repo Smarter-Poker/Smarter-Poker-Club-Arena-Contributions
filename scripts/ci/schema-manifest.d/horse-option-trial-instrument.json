@@ -1,0 +1,71 @@
+{
+  "_owner": "agent/plo-lead14-013U37bY/trial-instrument (migration 20261203205750)",
+  "_comment": "The randomised split trial of one Horse option, shipped dark: the admission record, the trial rows (caps as CHECKs, one running), the per-decision receipts (arm, verdict kinds, chips from the node), and the lead-only set / ungated stop / effective read functions. Service role only. Names are declarations, not production installation evidence.",
+  "tables": ["ca_horse_option_trial_admission", "ca_horse_option_trial", "ca_horse_trial_receipts"],
+  "functions": [
+    "fn_ca_horse_option_trial_actor_is_lead",
+    "fn_ca_horse_option_trial_effective",
+    "fn_ca_horse_option_trial_record_admission",
+    "fn_ca_horse_option_trial_refused",
+    "fn_ca_horse_option_trial_set",
+    "fn_ca_horse_option_trial_stop",
+    "fn_ca_horse_option_trial_stop_reason",
+    "fn_ca_horse_option_trial_terms_are_fixed"
+  ],
+  "columns": {
+    "ca_horse_option_trial_admission": [
+      "id",
+      "option",
+      "game",
+      "authority_path",
+      "authority_sha256",
+      "bars_sha256",
+      "safety",
+      "offline_reason",
+      "replaces_bars",
+      "declared_changes",
+      "checked_by",
+      "checked_at"
+    ],
+    "ca_horse_option_trial": [
+      "trial_id",
+      "option",
+      "game",
+      "share_bp",
+      "starts_at",
+      "expires_at",
+      "bars_sha256",
+      "authority_sha256",
+      "admission_id",
+      "code_version",
+      "replaces_bars",
+      "declared_changes",
+      "harm_z",
+      "min_changed",
+      "chip_cap",
+      "status",
+      "stop_reason",
+      "stopped_at",
+      "stopped_by",
+      "last_checked_at",
+      "last_check",
+      "actor",
+      "created_at"
+    ],
+    "ca_horse_trial_receipts": [
+      "hand_id",
+      "trial_id",
+      "option",
+      "arm",
+      "action_ordinal",
+      "verdict_before",
+      "verdict_after",
+      "size_changed",
+      "applied",
+      "unread",
+      "from_node_chips",
+      "big_blind",
+      "created_at"
+    ]
+  }
+}

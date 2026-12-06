@@ -93,6 +93,7 @@ import type { HandEvent, SeatedPlayer } from '../types.js';
 import { reportError } from '../services/errorReporter.js';
 import { horseOptionsOn, recordHorseError } from '../services/HorseErrorLog.js';
 import { countHandOptionReceipts } from './HorseHandOptionReceipts.js';
+import { horsesInvested, noteHandTrialReceipt } from './HorseTrialHandReceipts.js';
 import { ServerTableEngineSeating } from './ServerTableEngineSeating.js';
 // Static watchdog thresholds live on the Base class (single source of truth).
 import { ServerTableEngineBase } from './ServerTableEngineBase.js';
@@ -4224,6 +4225,8 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
     // PER-HAND OPTION RECEIPTS (2026-11-25): what the reply behind `decision` carried (action kinds only);
     // counted into the hand when that decision's action is accepted. Evidence only, never read to act.
     let pendingOptionReceipts: unknown;
+    // THE TRIAL (2026-12-03, HorseTrialHandReceipts): the fast reply's trial receipt; kept with its node on accept.
+    let pendingTrialReceipt: unknown;
 
     const retireUtility = (ledger: HorseDecision['tournamentUtility']): void => {
       if (ledger?.executionStatus === 'pending') {
@@ -4818,6 +4821,7 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
         pendingJointLedger = decision.jointPolicy;
         pendingExecutionWitness = decision.executionWitness;
         pendingOptionReceipts = fastResult.optionReceipts;
+        pendingTrialReceipt = fastResult.trialReceipt;
         if (this.weeklyHandPause.held() && !(await this.weeklyHandPause.checkpoint())) {
           markPendingUtilityNotExecuted();
           return;
@@ -5861,6 +5865,23 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
                 noteLegalizerCorrection('brain_exception');
               }
               this.lastActionAcceptedAtMs = Date.now();
+              // THE TRIAL (2026-12-03): the node a trial receipt is kept with, read before the action is applied
+              // (public numbers only: the action's ordinal and the chips the hand's Horses had put in).
+              let trialNode: { actionOrdinal: number; horseInvestedBefore: number } | null = null;
+              if (pendingTrialReceipt) {
+                try {
+                  const trialPlayers = this.handController?.getState()?.players ?? [];
+                  trialNode = {
+                    actionOrdinal: this.currentHandActions.length,
+                    horseInvestedBefore: horsesInvested(
+                      new Map(trialPlayers.map((p) => [p.user_id, Number(p.totalInvested) || 0])),
+                      this.seatedPlayers.filter((s) => s.is_horse).map((s) => s.user_id)
+                    ),
+                  };
+                } catch {
+                  trialNode = null;
+                }
+              }
               if (!promotedShoveIsIllegal) {
                 applied = attemptAction(
                   action as ActionType,
@@ -5876,6 +5897,8 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
                 executedAmount = normalizedAmount;
                 // PER-HAND OPTION RECEIPTS: this decision's action was accepted. An in-memory count, total.
                 countHandOptionReceipts(this.currentHandOptionReceipts, pendingOptionReceipts);
+                // THE TRIAL: this decision's trial receipt, with its node. An in-memory list, total.
+                noteHandTrialReceipt(this.currentHandTrialReceipts, pendingTrialReceipt, trialNode);
                 // vpipFloorLimpFoldsToARaise (default OFF): the accepted call was the floor's limp; remember it
                 // for this hand. The mark is set by the worker only with the option on.
                 if (decision.vpipFloorLimp === true && action === 'call')

@@ -86,6 +86,11 @@ const PRESUME_ROSTER =
   'humanUserIds (Dan 2026-10-25, "TAG THEM ALL FROM THE START, UNLESS OTHERWISE PROVEN DIFFERENTLY", PLO only) hands the horse brain the roster of seats a person plays, so presumedAggressorRead can read each PERSON as an aggressive raiser until their own hands prove otherwise. It is IDENTIFICATION passed as data to the brain\'s opponent read: no horse is denied, paid, timed or treated differently by it, and it is recorded as the owner exception in CLAUDE.md 10.5. See docs/changelog/2026-10-25-plo-every-person-is-an-aggressive-raiser-until-proven-otherwise.md.';
 
 const REGISTER = {
+  'server/src/engine/HorseTrialHandReceipts.ts': {
+    allowed: 1,
+    kind: 'IDENTIFICATION',
+    why: 'The randomised split trial of one Horse option (2026-12-03, PLO-OWNER lead-14 worker TRIAL) measures how PEOPLE respond to an option, so its receipts are written for hands a person was dealt into, and its outcome is the chips the Horses of the hand won or lost from the node on. The roster read decides which hands are measured and whose chips are summed; no horse is seated, paid, timed or denied anything by it, and every Horse in a hand is in the same arm and decides by the same rule.',
+  },
   'server/src/services/StableHand.ts': {
     allowed: 1,
     kind: 'IDENTIFICATION',

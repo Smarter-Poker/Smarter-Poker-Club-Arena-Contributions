@@ -1,0 +1,3 @@
+# server/src/engine/horseDecision/aTrialAppliesNothingWithoutARunningTrial.law.test.ts
+
+A Trial Applies Nothing Without A Running Trial: Through The Production Decision Worker, An Absent, Empty, Unreadable, Stale, Expired, Not Yet Started, Doubled, Over-Cap Or Out-Of-Scope Trial (Switch Row Not Off, Another Game, Lightning) Leaves The Fast Result Byte For Byte That Of A Worker Without The Trial, With The Same Brain Calls And No Receipt, Over Every Recorded Fast Decision With The Production Brain; In A Running Trial The OFF Arm Acts As Today And Only Receipts The Option's Verdict, And The ON Arm Screens The Change Before Applying It, Tripping The Trial In The Worker On An Undeclared Or Stack-Off Change (PLO-OWNER Lead-14 Worker TRIAL, 2026-12-03).

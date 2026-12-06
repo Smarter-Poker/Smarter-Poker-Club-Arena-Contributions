@@ -1,0 +1,3 @@
+# server/src/engine/aTrialArmAndShareAreFixedAndCapped.law.test.ts
+
+The Trial's Arm Is Fixed Before The Hand And Shared By Every Horse, And Its Share Cannot Exceed The Cap: The Arm Of The Randomised Split Trial Is A Pure Function Of The Trial Id And The Hand Key (The Same For Every Seat, Lease And Turn Of A Hand, No Draw In The Module); A Share Over 2000 Basis Points Is Refused By The Engine And Never Yields ON, And The Database Holds The Same Caps (Share 1..2000, 21 Days, One Running Trial); The Migration Touches No Switch Function; And The Options A Trial Can Never Take Cover Every Option The Main Thread Or The Read View Reads, Equal To The Database's List (PLO-OWNER Lead-14 Worker TRIAL, 2026-12-03).

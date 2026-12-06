@@ -41,6 +41,8 @@ import {
 } from './handFacts.js';
 import { recordHorseHandReviews, type HorseReviewInput } from '../HorseHandReview.js';
 import { handWritesOptionReceipts, writeHorseHandReceipts } from '../HorseHandReceipts.js';
+import { writeHorseTrialReceipts } from '../HorseTrialReceipts.js';
+import { trialReceiptRows, type HandTrialReceipt } from '../../engine/HorseTrialHandReceipts.js';
 import { buildHorseDailyRollupFacts } from '../HorseDailyRollupFacts.js';
 import { horseDailyRollupContract } from '../HorseDailyRollupContract.js';
 import { horseHoleCardsBasisContract } from '../HorseStatsBasisContract.js';
@@ -639,6 +641,12 @@ export async function logHandHistory(params: {
    * it is not part of the hand row or its hash and can neither fail nor delay the save. Absent on most hands.
    */
   horseOptionReceipts?: Readonly<Record<string, number>>;
+  /**
+   * THE TRIAL (2026-12-03, engine/HorseTrialHandReceipts.ts): this hand's trial receipts. Written to
+   * ca_horse_trial_receipts after the commit, only for a hand a person was dealt into, detached, like
+   * horseOptionReceipts. Absent on every hand while no trial runs.
+   */
+  horseTrialReceipts?: readonly HandTrialReceipt[];
   /**
    * COMPLETENESS PASS 2026-08-26: run-it-twice boards 2..N (engine card
    * strings, run order). Written to hand_history.rit_boards — NULL on every
@@ -1355,6 +1363,23 @@ export async function logHandHistory(params: {
     handWritesOptionReceipts(rosterHasHuman, params.horseOptionReceipts)
   )
     void writeHorseHandReceipts(handId, params.horseOptionReceipts);
+
+  // THE TRIAL (2026-12-03): one row per in-trial decision, only for a committed hand a person was dealt into. Same
+  // fire-and-forget contract as the receipts above; absent on every hand while no trial runs.
+  if (
+    handId &&
+    inserted.settlementCommitted &&
+    rosterHasHuman === true &&
+    params.horseTrialReceipts?.length
+  )
+    void writeHorseTrialReceipts(
+      trialReceiptRows(handId, params.horseTrialReceipts, {
+        paid: params.winners,
+        contributions: params.contributions,
+        roster: params.roster,
+        bigBlind: params.bigBlind,
+      })
+    );
 
   const publicFrame = inserted.settlementCommitted
     ? publicHandStatsFrame({

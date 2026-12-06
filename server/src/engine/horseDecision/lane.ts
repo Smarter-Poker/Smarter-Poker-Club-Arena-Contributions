@@ -13,6 +13,11 @@ import {
   readStyleSwitchFromDatabase,
   type StyleSwitchStateMessage,
 } from './styleSwitchDelivery.js';
+import {
+  createOptionTrialDelivery,
+  readOptionTrialFromDatabase,
+  type OptionTrialStateMessage,
+} from './optionTrialDelivery.js';
 import { receiveHorseRunItTwiceSwitchMessage } from '../HorseRunItTwiceSwitch.js';
 import { publishOptionRegistryToDatabase } from './optionRegistryPublisher.js';
 import {
@@ -354,6 +359,12 @@ export interface LiveHorseDecisionLaneOptions extends LiveHorseDecisionWorkerCli
    */
   optionRegistryPublish?: (() => Promise<unknown>) | false;
   /**
+   * THE TRIAL'S OWN READ (2026-12-03, HorseOptionTrial.ts). Absent: the production read
+   * (fn_ca_horse_option_trial_effective) when the switch read is the production one, none otherwise (a test that
+   * injects its own switch read gets no trial unless it passes one). false: never read (no trial).
+   */
+  optionTrialRead?: (() => Promise<unknown>) | false;
+  /**
    * 2026-11-19 ENGINE RUNTIME SETTINGS (runtimeSettings/index.ts): absent, the production database read starts
    * with the production switch read; false never starts it (every hand pins the compiled defaults).
    */
@@ -602,6 +613,11 @@ export class LiveHorseDecisionWorkerPool implements LiveHorseDecisionLane {
     // horseRunItTwiceIsPriced is decided on the main thread (HorseRunItTwiceSwitch.ts): it reads the same message.
     receiveHorseRunItTwiceSwitchMessage(message);
     for (const client of this.clients) client.postStyleSwitch(message);
+  }
+  /** THE TRIAL'S OWN DELIVERY (2026-12-03): one trial reading to every shard. A shard that misses it (a replacement
+   * included, until the next read within 30 s) has no trial, which is the safe side. */
+  broadcastOptionTrial(message: OptionTrialStateMessage): void {
+    for (const client of this.clients) client.postOptionTrial(message);
   }
   private shard(fence: string): LiveHorseDecisionWorkerClient {
     return this.clients[horseDecisionShard(fence, this.clients.length)]!;
@@ -899,6 +915,7 @@ export class LiveHorseDecisionWorkerPool implements LiveHorseDecisionLane {
 let singleton: LiveHorseDecisionWorkerPool | null = null;
 let stoppingPool: LiveHorseDecisionWorkerPool | null = null;
 let styleSwitchDelivery: ReturnType<typeof createStyleSwitchDelivery> | null = null;
+let optionTrialDelivery: ReturnType<typeof createOptionTrialDelivery> | null = null;
 let lifecycleGeneration = 0;
 /**
  * HA-10878-1 LIFECYCLE, THE RULE: a decision worker resolves the persisted, authorised switch state before it serves
@@ -971,6 +988,19 @@ export async function startLiveHorseDecisionWorker(
     assertCurrent();
     if (singleton !== activePool) {
       throw new Error('live horse decision worker was stopped during startup');
+    }
+    // THE TRIAL'S OWN DELIVERY (2026-12-03): started beside the switch, never awaited (no reading = no trial).
+    const trialRead =
+      options.optionTrialRead === false
+        ? null
+        : (options.optionTrialRead ??
+          (options.styleSwitchRead === undefined ? readOptionTrialFromDatabase : null));
+    if (!optionTrialDelivery && trialRead) {
+      optionTrialDelivery = createOptionTrialDelivery({
+        read: trialRead,
+        broadcast: (message) => singleton?.broadcastOptionTrial(message),
+      });
+      void optionTrialDelivery.start().catch(() => undefined);
     }
     if (!styleSwitchDelivery && options.styleSwitchRead !== false) {
       const switchRead = options.styleSwitchRead ?? readStyleSwitchFromDatabase;
@@ -1064,6 +1094,8 @@ export async function stopLiveHorseDecisionWorker(): Promise<void> {
   singleton = null;
   styleSwitchDelivery?.stop();
   styleSwitchDelivery = null;
+  optionTrialDelivery?.stop();
+  optionTrialDelivery = null;
   styleSwitchFirstDelivery = null;
   stopEngineRuntimeSettings();
   if (!owned) return;

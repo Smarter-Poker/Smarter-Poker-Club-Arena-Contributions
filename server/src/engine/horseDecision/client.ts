@@ -14,6 +14,7 @@ import {
   type V31ControlAck,
 } from './v31ReloadControl.js';
 import type { StyleSwitchStateMessage } from './styleSwitchDelivery.js';
+import type { OptionTrialStateMessage } from './optionTrialDelivery.js';
 import {
   isolateMemoryIsValid,
   type IsolateMemorySample,
@@ -156,7 +157,11 @@ import {
 
 export interface WorkerLike {
   postMessage(
-    message: HorseDecisionWorkerRequest | V31ControlRequest | StyleSwitchStateMessage
+    message:
+      | HorseDecisionWorkerRequest
+      | V31ControlRequest
+      | StyleSwitchStateMessage
+      | OptionTrialStateMessage
   ): void;
   on(event: 'message', listener: (message: HorseDecisionWorkerResponse) => void): this;
   on(event: 'error', listener: (error: Error) => void): this;
@@ -1884,6 +1889,16 @@ export class LiveHorseDecisionWorkerClient {
    * 2026-11-13 STYLE READ LIVE SWITCH: hands this worker the current configuration. Never fails the client: a
    * worker that did not get it ages its last configuration out and turns every option off (HorseStyleSwitch).
    */
+  /** THE TRIAL'S OWN DELIVERY (2026-12-03, HorseOptionTrial.ts). Never fails the client: a missed one ages to no trial. */
+  postOptionTrial(message: OptionTrialStateMessage): boolean {
+    try {
+      this.worker.postMessage(message);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   postStyleSwitch(message: StyleSwitchStateMessage): boolean {
     try {
       this.worker.postMessage(message);

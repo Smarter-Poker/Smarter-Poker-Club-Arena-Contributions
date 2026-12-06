@@ -82,3 +82,21 @@ function), not in a wrapper; the proof runs the migration on a throwaway Postgre
 function bodies and shows the old wrapper sequence refused, the tool sequence and rollback/restore admitted
 (probes in the migration, laws `aShadowOptionKeepsEveryRuleOfOn`, `horseOptionSwitchCli`,
 `horseOptionSwitchRecordsPr`).
+
+## A trial is not a switch row (2026-12-03)
+
+A randomised split trial of one option (`server/src/engine/HorseOptionTrial.ts`, migration
+`20261203205750_horse_option_trial_instrument_ships_dark.sql`) lives in `public.ca_horse_option_trial`, read through
+`fn_ca_horse_option_trial_effective()` and delivered on its own worker message. It is never written into
+`ca_horse_style_switch`: a state an older build does not support voids that build's whole option set.
+
+- Only the PLO-OWNER lead writes one, in two database calls: `fn_ca_horse_option_trial_record_admission(option, game,
+path, <whole authority file>, actor)` (the file states "TRIAL ADMITTED for <game> bars <sha256>" and a
+  "## Trial admission" section with E1..E6 PASS, E7, Replaces, Declared changes), then within 2 hours
+  `fn_ca_horse_option_trial_set(option, game, share_bp, days, bars_sha256, code_version, harm_z, min_changed,
+chip_cap, actor)`. Caps: 1..2000 bp ON, 1..21 days, one running trial, the option's switch row `off`.
+- Anyone stops one at any time: `fn_ca_horse_option_trial_stop(trial_id, reason, actor)`. The database also stops it
+  by itself (expiry, harm, broken split, chip cap, three tripped workers).
+- The result is read with `node scripts/ops/horse-trial-report.mjs`, which prints no efficacy before the horizon.
+- A trial never changes a switch row and never turns an option on. A MET result replaces only the bars its admission
+  names; the on write still needs the authority file to say "Evidence MET" and the usual records PR.

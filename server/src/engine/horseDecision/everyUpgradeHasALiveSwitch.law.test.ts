@@ -1460,7 +1460,15 @@ describe('condition 2: the switch is fleet-wide per option', () => {
     // switched set, so the observer reads carry an option's evidence when a switch row turns it on
     // (workerRuntime.readViewOpts); and (2026-11-15, F1 live switch) the process switches applied before every
     // job (applyProcessSwitches): the same holder, the same clock, the same switched set and nothing else
-    expect(calls.sort()).toEqual(['deepOptionStates', 'optionStates', 'readViewStates', 'states']);
+    // (2026-12-03, lead-14 TRIAL) optionStatesRead: the same fleet-wide switched set, read once, from which the
+    // trial's verdicts are taken before the decision's own states (HorseOptionTrial.ts); nothing else is read
+    expect(calls.sort()).toEqual([
+      'deepOptionStates',
+      'optionStates',
+      'optionStatesRead',
+      'readViewStates',
+      'states',
+    ]);
     const refreshes = [...runtime.matchAll(/this\.optionSwitch\.refresh\(([^;]*)\);/g)].map((m) =>
       m[1]!.trim()
     );

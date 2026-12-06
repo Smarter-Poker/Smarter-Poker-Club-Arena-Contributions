@@ -12622,6 +12622,12 @@ export abstract class ServerTableEngineBase {
    * Nothing reads it to decide or to act.
    */
   protected currentHandOptionReceipts: Map<string, number> = new Map();
+  /**
+   * THE TRIAL (2026-12-03, HorseTrialHandReceipts): this hand's trial receipts, each with its accepted action's
+   * ordinal and the chips the Horses had put in before it. Cleared at the deal, copied into the settlement snapshot,
+   * written after the hand's own commit (services/HorseTrialReceipts.ts). Nothing reads it to decide or to act.
+   */
+  protected currentHandTrialReceipts: import('./HorseTrialHandReceipts.js').HandTrialReceipt[] = [];
 
   /**
    * vpipFloorLimpFoldsToARaise (default OFF): the Horses whose accepted limp THIS hand was the VPIP floor's one
