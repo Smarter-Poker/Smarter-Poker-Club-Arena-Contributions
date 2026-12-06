@@ -4,7 +4,9 @@
  *   npx tsx scripts/horse-grade.ts probe <kind> <variant> <seats> <stackBB> <deals> <seed> <onJson>
  * kinds: caller (calls every postflop bet, never bets), neverfold (the production Horse that never folds postflop),
  *        people (plo4 | plo5: people-calibrated PLO answers; nlh: the people opponent, PeopleHoldemOpponent.ts, every
- *        decision at people's measured Hold'em cash frequencies), nobluff | balanced | overbluff | folder | riverbluff (turn/river opener;
+ *        decision at people's measured Hold'em cash frequencies), people-bluff-low | people-bluff-high (nlh only: the
+ *        same seat and frequencies, with people's measured LOW / HIGH share of its postflop wagers made with its weakest
+ *        holdings, PeopleHoldemBluffShares.v2.ts; read both, the truth lies between), nobluff | balanced | overbluff | folder | riverbluff (turn/river opener;
  *        riverbluff: value only on the turn, every hand on a river after a checked turn) | barrel3 (every hand flop, turn, river),
  *        flop-nobluff | flop-balanced | flop-overbluff | flop-folder (flop opener),
  *        raisesmall | raisesmalllow | raisevalue (pot-raises a first flop/turn wager under 0.4 pot: always / on low boards /
@@ -57,6 +59,12 @@ if (mode === 'mirror') {
   const num = (k: string) => (process.env[k] ? Number(process.env[k]) : undefined);
   const flop = kind!.startsWith('flop-');
   const k = kind!.replace(/^flop-/, '');
+  const peopleBluff = async (bluff: 'low' | 'high', v: string) => {
+    if (v !== 'nlh') throw new Error(`people-bluff-${bluff} is measured on Hold'em only, not ${v}`);
+    return (await import('../src/benchmark/PeopleHoldemOpponent.js')).gradePeopleHoldemPolicy({
+      bluff,
+    });
+  };
   const policy =
     k === 'caller'
       ? G.gradePassiveCallerPolicy(base)
@@ -66,21 +74,23 @@ if (mode === 'mirror') {
           ? variant === 'nlh'
             ? (await import('../src/benchmark/PeopleHoldemOpponent.js')).gradePeopleHoldemPolicy()
             : G.gradePeoplePloPolicy(base, variant as 'plo4' | 'plo5')
-          : k === 'raisesmall' || k === 'raisesmalllow' || k === 'raisevalue'
-            ? G.gradeRaiserPolicy({
-                base,
-                kind: k,
-                value: num('VALUE'),
-                hud: process.env.HUD === '1',
-              })
-            : G.gradeOpenerPolicy({
-                base,
-                kind: k as never,
-                streets: flop ? 'flop' : 'turn_river',
-                frac: num('FRAC'),
-                value: num('VALUE'),
-                players: (process.env.PLAYERS as never) ?? undefined,
-              });
+          : k === 'people-bluff-low' || k === 'people-bluff-high'
+            ? await peopleBluff(k === 'people-bluff-low' ? 'low' : 'high', variant!)
+            : k === 'raisesmall' || k === 'raisesmalllow' || k === 'raisevalue'
+              ? G.gradeRaiserPolicy({
+                  base,
+                  kind: k,
+                  value: num('VALUE'),
+                  hud: process.env.HUD === '1',
+                })
+              : G.gradeOpenerPolicy({
+                  base,
+                  kind: k as never,
+                  streets: flop ? 'flop' : 'turn_river',
+                  frac: num('FRAC'),
+                  value: num('VALUE'),
+                  players: (process.env.PLAYERS as never) ?? undefined,
+                });
   const r = await G.gradeProbe({
     variant: variant!,
     seats: +seats!,

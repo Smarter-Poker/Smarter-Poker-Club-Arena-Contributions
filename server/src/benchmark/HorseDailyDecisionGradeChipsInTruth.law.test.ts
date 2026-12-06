@@ -17,6 +17,14 @@
  * below. It covers this validation use only. Nothing else changed: same source, same filter,
  * same single reader, same bar; no decision is graded or flagged on these cards.
  *
+ * 2026-12-05, later: G1 is decided per game (G1_PARTS: Hold'em cash, Hold'em tournament, PLO
+ * cash, PLO tournament), each part alone under the same bar, because one bar for the whole of
+ * G1 let PLO cash's big pots hide another game's range error and let PLO cash's failure
+ * switch every other game off. That adds a second reader of the validation totals (one per
+ * part). It is pinned here: the same single picker, inside the validation, the declared bar
+ * unchanged for any number of parts, and a check of fewer than 10 decisions leaves the report
+ * without its real-card figures.
+ *
  * These are cards nobody at the table saw. The limits this law pins:
  *   1. The only source is ca_hand_facts, a person (never a Horse), invested > 0.
  *   2. They are read in ONE place, the offline grade (src/benchmark/HorseDailyDecisionGrade.ts),
@@ -32,11 +40,14 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  CHANCE_BEYOND_2SE,
+  G1_PARTS,
   G1_TRUTH,
   G2_TRUTH,
   RANGE_GRADE,
   TRUTH_SPLIT_MIN_N,
   renderHandsSql,
+  validationPartsNote,
 } from './HorseDailyDecisionGrade.js';
 
 const SERVER = join(__dirname, '..', '..');
@@ -222,5 +233,74 @@ describe("a person's stored chips-in cards validate the range grade and do nothi
       use: 'validation aggregates of the range grade only',
     });
     expect(TRUTH_SPLIT_MIN_N).toBe(10);
+  });
+
+  it('G1 decided per game (2026-12-05) reads the totals through the same picker, under the same bar, and floors a small check', () => {
+    expect(G1_PARTS).toEqual(["Hold'em cash", "Hold'em tournament", 'PLO cash', 'PLO tournament']);
+    const vStart = grade.indexOf('const chipsInReal: RealOf');
+    const vEnd = grade.indexOf('export const rangeRollupKey');
+    const validation = grade.slice(vStart, vEnd);
+    // each part is judged by the validation's own judge on the chips-in picker: the same
+    // call G2's groups use, and no other judge exists
+    expect(validation.split('judge(mine, chipsInReal)').length - 1).toBe(2);
+    expect(count('const judge = (')).toBe(1);
+    expect(validation).toContain('const parts = G1_PARTS.map((key) => {');
+    // ONE bar: the thresholds are read from RANGE_GRADE.validation and nowhere re-stated per
+    // part, and nothing scales them by the number of parts
+    expect(count('V.seMultiple * diffStat.se')).toBe(1);
+    expect(count('V.relTolerance * meanAbsReal')).toBe(1);
+    // the minimum n is read in four places: the two verdicts (a sample's own, the whole-group
+    // row's), the chance note's count and the sentence that prints it
+    expect(count('RANGE_GRADE.validation.minN')).toBe(4);
+    expect(grade).not.toMatch(/seMultiple\s*[*/]\s*(parts|G1_PARTS|checked)/);
+    expect(grade).not.toMatch(/(bonferroni|sidak)/i);
+    // the chance note only counts; it holds no threshold of its own beyond the 2 SE share
+    expect(CHANCE_BEYOND_2SE).toBe(0.0455);
+    const noteAt = grade.indexOf('export function validationPartsNote(');
+    const noteFn = grade.slice(noteAt, grade.indexOf('\n}\n', noteAt));
+    expect(noteFn).not.toMatch(/verdict|v1|v2|seMultiple|relTolerance|chipsIn|realLoss/);
+    expect(validationPartsNote([])).toEqual({
+      split: false,
+      checked: 0,
+      notEnough: 0,
+      perWeekLow: 0,
+      perWeekHigh: 0,
+    });
+    // both checks of a part pass the floor before they are saved, and the floor blanks every
+    // real-card figure of a check under TRUTH_SPLIT_MIN_N
+    expect(count('all: floorCheck(own.all),')).toBe(1);
+    expect(
+      count('excludingTopPerson: own.excludingTopPerson && floorCheck(own.excludingTopPerson),')
+    ).toBe(1);
+    const floorAt = grade.indexOf('function floorCheck(');
+    const floor = grade.slice(floorAt, grade.indexOf('\n}\n', floorAt));
+    expect(floor).toContain('if (c.n >= TRUTH_SPLIT_MIN_N) return c;');
+    for (const blank of [
+      'nSign: 0,',
+      'signAgreement: null,',
+      'meanRange: 0,',
+      'meanReal: 0,',
+      'diff: 0,',
+      'seDiff: null,',
+      'meanAbsReal: 0,',
+      'withheld: true,',
+    ])
+      expect(floor).toContain(blank);
+    // the part helpers never touch a card, a per-decision number or a reason
+    const partsAt = grade.indexOf('export const G1_PARTS');
+    const helpersEnd = grade.indexOf('type RealOf =');
+    const helpers = grade.slice(partsAt, helpersEnd);
+    expect(partsAt).toBeGreaterThan(0);
+    expect(helpersEnd).toBeGreaterThan(partsAt);
+    expect(vStart).toBeGreaterThan(helpersEnd);
+    expect(helpers).toContain('function floorCheck(');
+    expect(helpers).toContain('export function validationPartsNote(');
+    expect(helpers).not.toMatch(
+      /realLossChipsInBb|realLossBb|chipsInCards|chipsin_cards|chipsInMiss/
+    );
+    // which decisions a part's rows hold is decided from the public game and pool alone
+    expect(grade).toContain(
+      "`${gameFamily(d)} ${d.pool === 'tournament' ? 'tournament' : 'cash'}` as G1Part;"
+    );
   });
 });

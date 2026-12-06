@@ -90,6 +90,7 @@ import {
   aboveWatchBar,
   applyFlagRule,
   chicagoStamp,
+  rangeGroupGraded,
   selfCheckLine,
   takeCells,
   versusLines,
@@ -657,9 +658,10 @@ function sources(): Source[] {
   }
   for (const g of ['G1', 'G2'] as const) {
     const all = g === 'G1' ? G1_ALL : G2_ALL;
-    // a group is pooled only on the days it passed validation
+    // a group is pooled only on the days it passed validation (G1 from 2026-12-05: on the
+    // days at least one of its games passed alone; the day's rows hold those games only)
     const passed = (r: Report) =>
-      r.range?.validation.find((v) => v.group.startsWith(g))?.verdict === 'PASS' ? r.range : null;
+      rangeGroupGraded(r.range?.validation.find((v) => v.group.startsWith(g))) ? r.range! : null;
     out.push(
       {
         id: `range ${g} overall`,
@@ -1263,6 +1265,7 @@ export function renderPooled(p: Pooled): string[] {
     `- "${LOPSIDED}" costs power on purpose: a row of a very lopsided action (skew -3 needs ${POOL_SKEW_HANDS * 9} hands) is not tested until it has the hands, however large its loss looks.`,
     '- Person-excluded rows are exact for reports written from Nov 29, 2026. For an earlier report only its own most frequent person can be excluded, so a day with a different most frequent person is missing from the excluded tables, and a row whose person cannot be named is held to "one person" rather than flagged.',
     "- From Dec 1, 2026 the range grade's G2 is two groups (two-way, three or more in the pot), each validated alone, and a day's G2 rows hold only the groups that passed that day. So a pooled G2 row can mix whole-G2 days (reports written before that change) with days that hold one group only.",
+    "- Since the change of Dec 5, 2026 the range grade's G1 is decided per game (Hold'em cash, Hold'em tournament, PLO cash, PLO tournament), each validated alone, and a day's G1 rows hold only the games that passed that day. A G1 roll-up row belongs to one game, so it pools the days its own game passed; the ALL G1 row can mix whole-G1 days (reports written before that change) with days that hold some games only.",
     '- The bb/100 table is results, after and before the house take (rake and the jackpot drop, put on the seats that were awarded chips in proportion to chips awarded: winner pays). It is context for the graded tables, never a flag.',
     '- "Horses against people" is the transfer between the two sides: people\'s summed before-take net. With two or more people in a hand, the chips people win from each other are inside each person\'s own row but cancel in the side total. The most frequent person is the one with the most hands in the row over the pooled days; leaving that person out drops every hand that person was dealt into.',
     ''

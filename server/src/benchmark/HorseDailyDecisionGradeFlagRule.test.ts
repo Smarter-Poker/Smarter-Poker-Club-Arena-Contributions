@@ -504,6 +504,35 @@ describe('the range grade roll-up follows the same rule', () => {
     expect(mine(today.rollupG1)).toMatchObject({ flagged: true, flaggedBy: 'repeat' });
     expect(mine(today.rollupG2)).toMatchObject({ flagged: false, watch: true });
 
+    // 2026-12-05 (G1 is decided per game): G1 is tested when one of its games passed alone,
+    // whatever the whole-G1 verdict says, and is not tested when none did
+    const perGame = (
+      seedTag: [string, string],
+      whole: 'PASS' | 'FAIL',
+      partsVerdict: 'PASS' | 'FAIL' | 'INCONCLUSIVE'
+    ) => {
+      const s = range(g1(...seedTag), rows(leak(seedTag[1], 'fold')), 'PASS');
+      s.validation[0].verdict = whole;
+      s.validation[0].parts = [];
+      s.validation[0].partsVerdict = partsVerdict;
+      return s;
+    };
+    const wholeFailed = perGame(['range today', 't-'], 'FAIL', 'PASS');
+    expect(family(decideFlags([], wholeFailed, null, T0))).toMatchObject({ tested: 32 });
+    expect(mine(wholeFailed.rollupG1)).toMatchObject({ flagged: false, watch: true });
+    const noGame = perGame(['range today', 't-'], 'PASS', 'INCONCLUSIVE');
+    expect(family(decideFlags([], noGame, null, T0))).toMatchObject({ tested: 1 });
+    expect(mine(noGame.rollupG1)).toMatchObject({ flagged: false, watch: false, p: null });
+    // an earlier report confirms a G1 repeat only when a game passed alone there
+    const earlier = (whole: 'PASS' | 'FAIL', partsVerdict: 'PASS' | 'FAIL') =>
+      reportOf([], T0 - DAY, perGame(['range yesterday', 'y-'], whole, partsVerdict));
+    const confirmed = perGame(['range today', 't-'], 'FAIL', 'PASS');
+    decideFlags([], confirmed, earlier('FAIL', 'PASS'), T0);
+    expect(mine(confirmed.rollupG1)).toMatchObject({ flagged: true, flaggedBy: 'repeat' });
+    const unconfirmed = perGame(['range today', 't-'], 'PASS', 'PASS');
+    decideFlags([], unconfirmed, earlier('PASS', 'FAIL'), T0);
+    expect(mine(unconfirmed.rollupG1)).toMatchObject({ flagged: false, watch: true });
+
     // today's G2 is NOT GRADED: no flag, no watch, no p-value, and it is not in the family
     const failed = decideFlags([], failedToday, prev('PASS'), T0);
     expect(mine(failedToday.rollupG2)).toMatchObject({ flagged: false, watch: false, p: null });

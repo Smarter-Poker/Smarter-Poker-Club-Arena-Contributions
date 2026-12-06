@@ -12,10 +12,12 @@ OPTS_FILE=<live switch rows json> npx tsx scripts/horse-grade.ts probe people nl
 
 `probe people plo4` and `probe people plo5` are unchanged (the PLO responder that already existed). Read every grade as `onMinusNoop`.
 
+Two more kinds, Hold'em only, play the same seat with a share of bluffs: `probe people-bluff-low nlh ...` and `probe people-bluff-high nlh ...` (section "The Bluff Variants"). `probe people nlh` itself is unchanged.
+
 ## What Is Measured And What Is Not
 
 - Measured: how often people fold, call, raise and bet in each situation below, and how big they wager.
-- Not measured: which hands they do it with. The seat sorts its holdings by strength, folds its weakest share and wagers with its strongest. People bluff and slowplay; this seat does neither. Its betting range is stronger, hand for hand, than a person's range at the same frequency. A grade against it says "chips against an opponent with people's frequencies", not "chips against people".
+- Not measured: which hands they do it with. The seat sorts its holdings by strength, folds its weakest share and wagers with its strongest. People bluff and slowplay; this seat does neither (the bluff variants below bluff at a declared share; no variant slowplays). Its betting range is stronger, hand for hand, than a person's range at the same frequency. A grade against it says "chips against an opponent with people's frequencies", not "chips against people".
 - One seat is scripted. A 6-max cell is one people seat and five Horses.
 - Heads-up, people fold the first-in small blind 80% of the time (336 of 420 decisions, 46 people). The seat does the same.
 - A cell with fewer than 30 measured decisions is not played. The next wider level answers, down to the street's pooled figure (column "Played As").
@@ -130,6 +132,82 @@ Cell names: `unbet` is a postflop spot with nothing to call and no wager yet on 
 | raise.river      | 53    | 24     | 26.4%      | 15     | 3.258 | 2.941  | 1.1016, 1.1717, 1.2625, 1.6346, 2.0000, 2.0034, 2.0330, 2.2515, 2.7059, 2.8852, 2.9731, 3.0000, 3.0000, 3.4609, 3.5000, 3.5000, 3.5011, 3.8191, 4.0000, 10.7921  |
 | raise.turn       | 87    | 27     | 21.8%      | 29     | 3.310 | 2.835  | 1.0625, 1.5925, 2.0000, 2.0052, 2.0153, 2.1752, 2.4047, 2.5000, 2.6241, 2.7235, 2.9258, 3.0000, 3.0000, 3.1552, 3.3625, 3.5315, 4.0000, 4.6272, 5.7073, 11.3011  |
 | threebet.preflop | 426   | 51     | 11.5%      | 72     | 5.572 | 3.500  | 1.6429, 1.7382, 2.1421, 2.4286, 2.5161, 2.8562, 3.0000, 3.0000, 3.3155, 3.5000, 3.5000, 3.7911, 4.0000, 4.0000, 4.0000, 4.0000, 4.4316, 6.5152, 11.9313, 25.6619 |
+
+## The Bluff Variants
+
+Added 2026-12-05 by the HORSE DECISIONS lane. `probe people-bluff-low nlh` and `probe people-bluff-high nlh` are the people seat with one change: a declared share of its postflop wagers is made with its weakest holdings instead of its next-strongest. `probe people nlh` is unchanged, decision for decision.
+
+### Why
+
+A Horse that checks a strong hand is paid when the opponent then bets a worse hand. `people` only ever bets its strongest hands, so it under-pays that check. In the grade of 2026-12-05 the priced slowplay (`horseSlowplayIsPriced`) chose "check" 0 times in 124 heads-up priced spots against `people`, for main and for the closed rebuild alike, so the harness could neither reward nor punish multi-street slowplay pricing. People bet worse hands too. How many of their bets are bluffs can be bounded from shown cards.
+
+### What A Bluff Is
+
+Fixed in writing before any count was read: the maker's two hole cards add no pair or better to what the board shows at the time of the wager. A draw with no made hand counts as a bluff (the "No Draw" column shows how many had no draw either). Any pair made with a hole card, bottom pair and underpairs included, counts as a made hand, so the definition is narrow and leans low. A hand that only improves the kicker or the flush card of the board's own hand counts as a bluff.
+
+### Source
+
+Production `hand_history`, read-only, aggregates only. Hold'em cash, hands with at least one person, single board, no bomb pot, 2026-10-19T00:00Z to 2026-12-05T22:00Z: 16,015 hands, 100 people. Cards come only from `hand_history.hole_cards`, which holds the cards a seat showed at showdown; nobody's folded cards were read. The statement is `scripts/sql/people-holdem-bluff-shares.sql`; the pinned counts are `server/src/benchmark/PeopleHoldemBluffShares.v2.ts` (which also records the hashes of the definition, the statement and its output). Version 1 still answers every frequency and size. Never edit a version in place.
+
+### Version 2 Bluff Shares
+
+A wager is a bet, a raise, or an all-in that raised the level, made by a person. "Folded Out" is how often every other player folded at once. "Shown" is how many of the wagers had their maker's cards shown at showdown. `s` is bluffs over shown. "Floor" is the share if no unseen wager was a bluff.
+
+| Cell                 | Wagers | People | Folded Out  | Shown | People Shown | Bluffs | No Draw | s     | s Without Top Person | Floor | LOW   | HIGH  |
+| -------------------- | ------ | ------ | ----------- | ----- | ------------ | ------ | ------- | ----- | -------------------- | ----- | ----- | ----- |
+| flop.bet_checked_to  | 685    | 56     | 302 (0.441) | 149   | 35           | 31     | 19      | 0.208 | 0.198                | 0.045 | 0.198 | 0.833 |
+| flop.bet_first       | 304    | 51     | 109 (0.359) | 95    | 38           | 25     | 13      | 0.263 | 0.262                | 0.082 | 0.262 | 0.771 |
+| flop.raise           | 180    | 44     | 64 (0.356)  | 72    | 31           | 16     | 7       | 0.222 | 0.227                | 0.089 | 0.222 | 0.689 |
+| turn.bet_checked_to  | 386    | 48     | 197 (0.510) | 108   | 33           | 17     | 6       | 0.157 | 0.170                | 0.044 | 0.157 | 0.775 |
+| turn.bet_first       | 398    | 54     | 141 (0.354) | 166   | 47           | 37     | 16      | 0.223 | 0.246                | 0.093 | 0.223 | 0.704 |
+| turn.raise           | 113    | 30     | 39 (0.345)  | 53    | 23           | 11     | 6       | 0.208 | 0.200                | 0.097 | 0.200 | 0.628 |
+| river.bet_checked_to | 236    | 40     | 130 (0.551) | 102   | 36           | 26     | 26      | 0.255 | 0.306                | 0.110 | 0.255 | 0.712 |
+| river.bet_first      | 351    | 52     | 193 (0.550) | 148   | 44           | 36     | 36      | 0.243 | 0.260                | 0.103 | 0.243 | 0.703 |
+| river.raise          | 63     | 26     | 15 (0.238)  | 46    | 23           | 2      | 2       | 0.043 | 0.057                | 0.032 | 0.043 | 0.313 |
+
+A re-raise (facing a raise and raising again) was shown 14, 9 and 4 times on the three streets: not pinned, the seat does not bluff there. Preflop is not measured.
+
+### The Bias, And The Two Bounds
+
+Cards are seen only when a wager is called down and shown. A bluff that got a fold is never seen, and on the flop and turn a bluff that gave up on a later street is never seen either. So the shown share is not the true share, and the direction of the error is known:
+
+- LOW is `s`, the shown share. It would be the true share if bluffs and value wagers were shown equally often. For a called river bet that is close to true, because the caller decides without seeing the cards. It is a lower bound because people pick their bluffs on boards, lines and sizes where folds are likelier, and because on the flop and turn a bluff is abandoned before showdown more often than a made hand.
+- HIGH assumes every wager whose cards were never seen was a bluff: `1 - (shown - bluffs) / wagers`. Nothing can be higher.
+- Both are computed with everyone and again with the cell's most-shown person removed. LOW is the smaller of the two, HIGH the larger.
+
+Worked example, the flop stab: 685 wagers, 149 shown, 31 bluffs. `s` = 31 / 149 = 0.208; without the top person (105 wagers, 28 shown, 7 bluffs) 24 / 121 = 0.198, so LOW = 0.198. Ceiling = 1 - (149 - 31) / 685 = 0.828; without the top person 1 - (121 - 24) / 580 = 0.833, so HIGH = 0.833. Worked example, the river bet after a check: 236 wagers, 130 folded out at once (0.551), 102 shown, 26 bluffs: LOW = 26 / 102 = 0.255; with everyone the ceiling is 1 - 76 / 236 = 0.678, and without the top person (31 wagers, 17 shown, 0 bluffs) it is 1 - 59 / 205 = 0.712, so HIGH = 0.712.
+
+The truth lies between LOW and HIGH. HIGH is a ceiling, not an estimate: on the flop and turn it says that four stabs in five are bluffs, far above anything plausible. The gap is wide because only 22% of flop stabs and 43% of river bets are ever shown.
+
+### River Bets By Size And Pot (Description Only)
+
+The seat's bluff share does not vary by bet size or pot size; the cells are too thin to pin. First bets of the river, both node types together:
+
+| Band                          | Wagers | People | Folded Out  | Shown | People Shown | Bluffs | s     | s Without Top Person |
+| ----------------------------- | ------ | ------ | ----------- | ----- | ------------ | ------ | ----- | -------------------- |
+| up to 0.4 pot                 | 164    | 34     | 56 (0.341)  | 100   | 31           | 25     | 0.250 | 0.271                |
+| 0.4 to 0.7 pot                | 165    | 38     | 83 (0.503)  | 77    | 30           | 15     | 0.195 | 0.230                |
+| above 0.7 pot                 | 258    | 43     | 184 (0.713) | 73    | 30           | 22     | 0.301 | 0.219                |
+| pot under 10 big blinds       | 117    | 35     | 68 (0.581)  | 42    | 20           | 7      | 0.167 | 0.194                |
+| pot 10 to under 40 big blinds | 375    | 47     | 210 (0.560) | 158   | 42           | 41     | 0.259 | 0.287                |
+| pot 40 big blinds and over    | 95     | 33     | 45 (0.474)  | 50    | 25           | 14     | 0.280 | 0.273                |
+| heads-up                      | 520    | 54     | 283 (0.544) | 223   | 48           | 59     | 0.265 | 0.296                |
+| multiway                      | 67     | 26     | 40 (0.597)  | 27    | 19           | 3      | 0.111 | 0.136                |
+
+Large river bets are folded to 71% of the time against 34% for small ones, so they are the least seen. The one cell that stands out, large bets into pots of 40 big blinds and over, is 8 bluffs of 14 shown.
+
+### How The Seat Plays A Bluff Share
+
+With wager share `r` and bluff share `b` in a cell, the seat wagers with its strongest `r * (1 - b)` and its weakest `r * b` holdings of that cell. Facing a bet, the weakest `r * b` raise, the next weakest fold share folds, and the rest is as in `people`. The share of folds and the share of wagers in every cell stay exactly the measured ones; only which hands wager changes.
+
+- Which hands are "weakest" is read from the same running rank the seat already keeps for each cell. There is no new draw: same seed, same play.
+- A bluff that is raised arrives in the facing-a-raise cell as one of its weakest holdings, so that cell's measured fold share folds it first. The cell's fold, call and re-raise shares stay as measured.
+- When the only wager left is an all-in that merely calls, the weakest holdings fold instead of calling off.
+- Sizes are drawn as before. A bluff is not sized differently from a value bet.
+
+### Reading A Grade Against The Variants
+
+Run both variants and read them separately; never pool them. A result that holds against one and not the other is not a result, because the truth lies between them. `people-bluff-high` is a seat that bluffs far more than people plausibly do: against it a check with a strong hand is paid far more often than in real play.
 
 ## Reading A Grade Against It
 

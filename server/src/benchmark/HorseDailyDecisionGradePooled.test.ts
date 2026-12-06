@@ -354,6 +354,25 @@ describe('which reports are pooled', () => {
     expect(renderPooled(p).join('\n')).toContain(
       'G1 passed validation on 3 of the 3 pooled days and G2 on 2'
     );
+    // 2026-12-05 (G1 is decided per game): a day is in G1's pooled rows when one of its
+    // games passed alone, whatever the whole-G1 verdict says
+    const perGame = (tag: string, whole: 'PASS' | 'FAIL', partsVerdict: 'PASS' | 'FAIL') => {
+      const s = range(tag, 'PASS');
+      s.validation[0].verdict = whole;
+      s.validation[0].parts = [];
+      s.validation[0].partsVerdict = partsVerdict;
+      return s;
+    };
+    const q = pool([
+      reportOf(0, [], { range: range('d0', 'PASS') }),
+      reportOf(1, [], { range: perGame('d1', 'FAIL', 'PASS') }),
+      reportOf(2, [], { range: perGame('d2', 'PASS', 'FAIL') }),
+    ]);
+    expect(table(q, 'range G1 rollup')).toMatchObject({ days: 2 });
+    expect(table(q, 'range G1 rollup').rows[0]).toMatchObject({ n: 40, days: 2 });
+    expect(renderPooled(q).join('\n')).toContain(
+      "the range grade's G1 is decided per game (Hold'em cash, Hold'em tournament, PLO cash, PLO tournament)"
+    );
     // no range grade in any report: no range family and no range table
     const none = pool([reportOf(0, []), reportOf(1, [])]);
     expect(none.tables.map((t) => t.id)).toEqual([

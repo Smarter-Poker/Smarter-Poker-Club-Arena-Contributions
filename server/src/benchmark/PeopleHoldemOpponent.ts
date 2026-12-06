@@ -27,11 +27,26 @@
  *  - Every decision is this seat's own: it never asks the production Horse, so it draws nothing from a Horse's
  *    strategy randomness. Same seed, same world history: same decisions.
  *
+ * THE BLUFF VARIANTS (2026-12-05, same lane). `people` above is unchanged, decision for decision. Two more seats,
+ * `people-bluff-low` and `people-bluff-high`, wager at exactly the same measured frequency in every cell, but a
+ * declared share of the postflop wagers comes from the WEAKEST holdings of the cell instead of the next-strongest:
+ * with wager share r and bluff share b, the seat wagers its strongest r * (1 - b) and its weakest r * b. Facing a bet
+ * the weakest r * b raise, the next weakest fold share folds, and the rest is as before. b is people's measured share
+ * of wagers made with no made hand (PeopleHoldemBluffShares.v2.ts: LOW from shown cards, HIGH if every unseen wager
+ * was a bluff); the truth lies between, so a grade reads both. Why: a seat whose every bet is a strong hand never
+ * pays a Horse for checking a strong hand, so the harness could not grade a slowplay (0 "check" verdicts in 124
+ * heads-up priced spots on 2026-12-05).
+ *  - Which hands bluff is decided by the same running rank as everything else: no new draw, nothing unseeded.
+ *  - A bluff that is raised arrives in the face_raise cell as one of its weakest holdings, so the measured
+ *    fold-to-raise share of that cell folds it first; the cell's fold, call and re-raise shares stay as measured.
+ *  - Preflop, and a re-raise when facing a raise, have no measured bluff share and play as in `people`.
+ *
  * Offline only. No production caller.
  */
 import { exploiterSpotHelpers } from './ExploiterLeague.js';
 import type { GradeSeatPolicyFactory } from './HorseGradeHarness.js';
 import type { LeagueSeatSpot } from './HorseLeague.js';
+import { PEOPLE_HOLDEM_BLUFF_SHARES_V2 } from './PeopleHoldemBluffShares.v2.js';
 import { PEOPLE_HOLDEM_FREQUENCIES_V1 } from './PeopleHoldemFrequencies.v1.js';
 
 const H = exploiterSpotHelpers;
@@ -198,7 +213,71 @@ function peopleWager(s: LeagueSeatSpot, family: PeopleHoldemFamily) {
   return H.wager(s, s.myBet + sizeOf(s, `bet.${s.stage}`) * s.pot);
 }
 
+export type PeopleHoldemBluffVariant = 'low' | 'high';
+
+/** the bluff-share cell of a spot (PeopleHoldemBluffShares.v2), or null where no bluff share was measured */
+export function peopleHoldemBluffCell(spot: PeopleHoldemSpot): string | null {
+  if (spot.family === 'unbet')
+    return `${spot.street}.${spot.keys[1] === 'checked_to' ? 'bet_checked_to' : 'bet_first'}`;
+  if (spot.family === 'face_bet') return `${spot.street}.raise`;
+  return null;
+}
+
+/**
+ * The share of a spot's wagers that a variant makes with its weakest holdings: the pinned LOW or HIGH of the spot's
+ * cell; 0 for `people` (no variant) and wherever nothing was measured (preflop, a re-raise).
+ */
+export function peopleHoldemBluffShare(
+  variant: PeopleHoldemBluffVariant | undefined,
+  spot: PeopleHoldemSpot
+): number {
+  if (!variant) return 0;
+  const cell = peopleHoldemBluffCell(spot);
+  const b = cell ? PEOPLE_HOLDEM_BLUFF_SHARES_V2.bounds[cell] : undefined;
+  return b ? b[variant === 'low' ? 0 : 1] : 0;
+}
+
+export interface PeopleHoldemChoice {
+  kind: 'fold' | 'pass' | 'wager';
+  /** true when the wager comes from the weakest holdings (the bluff band) */
+  bluff: boolean;
+}
+
+/**
+ * What a holding of rank q in [0, 1] does in a cell with fold share `fold` and wager share `raise`, when a share
+ * `bluffShare` of the wagers is made with the weakest holdings. Over q uniform, wager stays `raise` and fold stays
+ * `fold` whatever the bluff share. With bluffShare 0 this is version 1's rule, comparison for comparison.
+ * `canBluff` is false when the only wager left is an all-in that merely calls: the weakest holdings then fold
+ * instead of calling off.
+ */
+export function peopleHoldemChoice(
+  q: number,
+  rate: { fold: number; raise: number },
+  bluffShare: number,
+  facing: boolean,
+  canWager: boolean,
+  canBluff: boolean = canWager
+): PeopleHoldemChoice {
+  const pass: PeopleHoldemChoice = { kind: 'pass', bluff: false };
+  if (!(bluffShare > 0)) {
+    if (!facing) return q >= 1 - rate.raise && canWager ? { kind: 'wager', bluff: false } : pass;
+    if (q < rate.fold) return { kind: 'fold', bluff: false };
+    if (q >= 1 - rate.raise && canWager) return { kind: 'wager', bluff: false };
+    return pass;
+  }
+  const weakest = canWager && canBluff ? rate.raise * bluffShare : 0;
+  if (q < weakest) return { kind: 'wager', bluff: true };
+  if (facing && q < weakest + rate.fold) return { kind: 'fold', bluff: false };
+  if (q >= 1 - rate.raise * (1 - bluffShare) && canWager) return { kind: 'wager', bluff: false };
+  return pass;
+}
+
 export interface PeopleHoldemPolicyOptions {
+  /**
+   * 'low' | 'high': the seat makes people's measured LOW or HIGH share of its postflop wagers with its weakest
+   * holdings (PeopleHoldemBluffShares.v2). Unset: `people`, which never bluffs.
+   */
+  bluff?: PeopleHoldemBluffVariant;
   /** called once per decision with the cell that answered and the action returned (tests, reports) */
   onDecision?: (e: {
     rate: PeopleHoldemRate;
@@ -206,11 +285,18 @@ export interface PeopleHoldemPolicyOptions {
     action: string;
     amount?: number;
     seat: LeagueSeatSpot;
+    /** the rank in [0, 1] the decision was taken on */
+    q: number;
+    /** the share of this spot's wagers the variant makes with its weakest holdings (0 for `people`) */
+    bluffShare: number;
+    /** true when this decision is a wager from the weakest holdings */
+    bluff: boolean;
   }) => void;
 }
 
 /**
- * The people opponent: seat 0 of gradeProbe. `probe people nlh ...` on the command line (scripts/horse-grade.ts).
+ * The people opponent: seat 0 of gradeProbe. `probe people nlh ...` on the command line (scripts/horse-grade.ts);
+ * `probe people-bluff-low nlh ...` and `probe people-bluff-high nlh ...` pass `bluff`.
  * Hold'em only: the table was measured on Hold'em cash.
  */
 export const gradePeopleHoldemPolicy =
@@ -231,12 +317,28 @@ export const gradePeopleHoldemPolicy =
       seen.push(x);
     }
     const canWager = s.legalActions.some((a) => a === 'bet' || a === 'raise' || a === 'all_in');
-    let d: { action: string; amount?: number };
-    if (s.toCall <= 0)
-      d = q >= 1 - rate.raise && canWager ? peopleWager(s, spot.family) : { action: 'check' };
-    else if (q < rate.fold) d = { action: 'fold' };
-    else if (q >= 1 - rate.raise && canWager) d = peopleWager(s, spot.family);
-    else d = H.call(s);
-    o.onDecision?.({ rate, spot, action: d.action, amount: d.amount, seat: s });
+    const bluffShare = peopleHoldemBluffShare(o.bluff, spot);
+    const canBluff = s.legalActions.some(
+      (a) => a === 'bet' || a === 'raise' || (a === 'all_in' && s.stack > s.toCall)
+    );
+    const c = peopleHoldemChoice(q, rate, bluffShare, s.toCall > 0, canWager, canBluff);
+    const d: { action: string; amount?: number } =
+      c.kind === 'wager'
+        ? peopleWager(s, spot.family)
+        : c.kind === 'fold'
+          ? { action: 'fold' }
+          : s.toCall <= 0
+            ? { action: 'check' }
+            : H.call(s);
+    o.onDecision?.({
+      rate,
+      spot,
+      action: d.action,
+      amount: d.amount,
+      seat: s,
+      q,
+      bluffShare,
+      bluff: c.bluff,
+    });
     return d;
   };
