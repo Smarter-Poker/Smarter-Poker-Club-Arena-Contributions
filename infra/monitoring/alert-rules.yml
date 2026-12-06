@@ -2497,14 +2497,17 @@ groups:
         # Classic cash dealt at 1.3 actions/s across 5 tables), poker_horses_seated
         # sat at 35 and paged critical.
         #
-        # Derived floor: NIGHT_MIN_OPEN_TABLES (3) * NIGHT_MIN_PLAYERS (4) = 12.
+        # Derived floor: NIGHT_MIN_OPEN_TABLES (2) * NIGHT_MIN_PLAYERS (4) = 8
+        # (updated 2026-12-06, incident 942f1432, after PR #12726 lowered the
+        # 05:00-08:59 Chicago horse-only cash cap from 3 tables to 2).
         # Strictly below the healthy overnight band (min 20 bodies, ceiling 44),
         # so normal overnight operation or a single-table fault never false-pages
         # a fleet-wide seating collapse, while a genuine fleet-wide failure still
         # pages critical. Pinned by
-        # tests/horse-fleet-not-seated-honours-the-night-curve.law.test.ts.
+        # tests/horse-fleet-not-seated-honours-the-night-curve.law.test.ts and
+        # tests/fleet-floor-honours-designed-cash-cap.law.test.ts.
         expr: |
-          poker_horses_seated < 12
+          poker_horses_seated < 8
           unless on() max_over_time(poker_maintenance_break_active[6m]) == 1
           # An owner floor park holding half the cash floor or more is a stop
           # somebody scheduled (2026-10-15: park 3d9c1ba1, share 1.0, paged
@@ -2520,7 +2523,7 @@ groups:
         annotations:
           summary: 'Only {{ $value }} horses are seated anywhere on the platform'
           description: |
-            Fewer than 12 horses (below the designed overnight minimum of 3
+            Fewer than 8 horses (below the designed overnight minimum of 2
             four-handed tables) hold a seat across every cash table and
             tournament for 20 minutes outside a break or owner park, against a
             stable of 1,000. The floor is empty whatever the lobby says.

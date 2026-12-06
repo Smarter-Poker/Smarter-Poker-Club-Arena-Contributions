@@ -124,7 +124,19 @@ describe('the canary hole: a fleet that empties must not silence the alarm', () 
     expect(v.snapshot().belowFloorChecks).toBe(3);
   });
 
-  it.each([1, 2])(
+  it('does not raise ClubArenaFleetFloorLost on the designed 2-table early-morning floor (incident 942f1432)', async () => {
+    const v = new DealRateVerifier(() => tables(2));
+    pastBoot(v);
+    hands(5);
+    await v.check();
+    await v.check();
+    await v.check();
+    expect(raised).toEqual([]);
+    expect(v.snapshot().belowFloorChecks).toBe(0);
+    expect(v.snapshot().handsInWindow).toBe(5);
+  });
+
+  it.each([1])(
     'publishes committed hands below the alarm denominator (%s tables)',
     async (size) => {
       const v = new DealRateVerifier(() => tables(size));

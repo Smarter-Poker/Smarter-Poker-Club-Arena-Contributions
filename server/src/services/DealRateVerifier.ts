@@ -89,19 +89,21 @@ const CONSECUTIVE_TO_DECLARE_DEAD = 3;
  * deal-rate check cannot even see.
  */
 /*
- * MEASURED 2026-09-11 (lane F of the horse audit), from `hand_history` per
- * hour over the previous 24 h, tables dealing horse-only hands: healthy hours
- * 65 (04:00 UTC, the night trough) to 1,167; the 2026-09-10 21:00-00:00 UTC
- * collapse 47, 17, 10 tables dealing while horse hands/hour fell 33,343 -> 546.
- * This floor never fired through that evening (two fires at 23:46-23:50 when
- * the count touched 2). It is deliberately NOT raised here: below it the
- * deal-rate verdict is skipped and /health's restart signal with it, so a
- * higher value would trade a restart for an alert on a 12-table fleet
- * (DealRateVerifier.test.ts "reports its evidence"). The fleet-size page
- * lives where a threshold belongs (CLAUDE.md 10.84): `HorseFleetCollapsed`
- * in `infra/monitoring/alert-rules.yml` reads `poker_dealable_tables < 20`.
+ * MEASURED 2026-09-11 (lane F of the horse audit), updated 2026-12-06
+ * (incident 942f1432): PR #12726 (migration 20261205234624) intentionally
+ * lowered the 05:00-08:59 Chicago horse-only cash table cap from 3 to 2
+ * (both weekday and weekend, since weekend is floor(2 * 1.2) = 2). On the
+ * first morning after #12726 installed (2026-12-06 05:15:00 Chicago), the
+ * floor stepped down cleanly to 2 dealing tables and FLEET_FLOOR_TABLES = 3
+ * false-paged CRITICAL ClubArenaFleetFloorLost for 2h 17m.
+ *
+ * Setting FLEET_FLOOR_TABLES = 2 aligns the engine's floor alarm with the
+ * minimum designed cash table cap in fn_cash_hourly_table_range (2) while
+ * still alerting immediately if the fleet collapses to 0 or 1 dealing table.
+ * Pinned against fn_cash_hourly_table_range by
+ * tests/fleet-floor-honours-designed-cash-cap.law.test.ts.
  */
-const FLEET_FLOOR_TABLES = 3;
+const FLEET_FLOOR_TABLES = 2;
 /**
  * How stale the horse fleet's own pulse may be before it is a page. Measured
  * 2026-09-11 over 24 h of `ca_horse_fleet_heartbeat`: gap p50 30 s, p95 51 s,

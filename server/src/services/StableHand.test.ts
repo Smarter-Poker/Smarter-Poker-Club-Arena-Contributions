@@ -984,7 +984,7 @@ describe('the night keeps open the tables it still needs', () => {
   });
 
   it('never goes below the hard floor for a small host', () => {
-    expect(nightTablesNeeded(nightCap(416), 4)).toBe(NIGHT_MIN_OPEN_TABLES);
+    expect(nightTablesNeeded(nightCap(200), 4)).toBe(NIGHT_MIN_OPEN_TABLES);
     expect(nightTablesNeeded(0, 4)).toBe(NIGHT_MIN_OPEN_TABLES);
   });
 

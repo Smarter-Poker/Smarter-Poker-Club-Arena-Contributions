@@ -85,14 +85,14 @@ describe('DealRateVerifier - when it must stay quiet', () => {
   });
 
   it('refuses to judge a fleet too small to mean anything', async () => {
-    const v = new DealRateVerifier(() => tables(2));
+    const v = new DealRateVerifier(() => tables(1));
     answers({ count: 0, error: null });
     for (let i = 0; i < 10; i++) await v.check();
     expect(v.snapshot().dbConfirmedDead).toBe(false);
     // Observe the count, but never classify a small silent sample as dead.
     expect(v.snapshot().handsInWindow).toBe(0);
     expect(v.snapshot().silentChecks).toBe(0);
-    expect(builder.in).toHaveBeenCalledWith('table_id', tables(2));
+    expect(builder.in).toHaveBeenCalledWith('table_id', tables(1));
   });
 
   it('stands down entirely when no table should be dealing', async () => {

@@ -227,8 +227,13 @@ export const NIGHT_MIN_PLAYERS = 4;
  * Without a floor the parking cascades: the wind-down thins tables as it runs,
  * every table falls under NIGHT_MIN_PLAYERS, every table is parked, and the
  * host has nowhere left to seat anybody.
+ *
+ * 2026-12-06 (incident 942f1432): lowered from 3 to 2 to match PR #12726
+ * (migration 20261205234624), which set the 05:00-08:59 Chicago horse-only
+ * cash cap to 2 tables. Pinned against fn_cash_hourly_table_range by
+ * tests/fleet-floor-honours-designed-cash-cap.law.test.ts.
  */
-export const NIGHT_MIN_OPEN_TABLES = 3;
+export const NIGHT_MIN_OPEN_TABLES = 2;
 
 /** A full ring. What one kept-open table is assumed to hold. */
 export const NIGHT_SEATS_PER_TABLE = 6;
