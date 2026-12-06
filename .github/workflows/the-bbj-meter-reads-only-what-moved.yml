@@ -1,0 +1,40 @@
+name: The BBJ meter reads only pools that moved
+
+# Migration 20261205185931. Runs scripts/ci/test-bbj-meter-reads-only-what-moved.py
+# against a throwaway PostgreSQL 17 cluster, never production: the byte-exact
+# production fn_bbj_reconcile_all (prosrc md5 captured 2026-12-05) and the new
+# meter replay one history in two databases, and every run's incidents,
+# kill-switch calls, alerts and residues must be identical while the new meter
+# reads only the pools that moved.
+# No timer (CLAUDE.md 10.85): pull_request only, scoped to the paths it proves.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - supabase/migrations/20261205185931_the_bbj_meter_reads_only_pools_that_moved.sql
+      - scripts/ci/fixtures/bbj-meter-reads-only-what-moved/**
+      - scripts/ci/fixtures/bbj-audit-reads/cumulative-function-after.sql
+      - scripts/ci/test-bbj-meter-reads-only-what-moved.py
+      - .github/workflows/the-bbj-meter-reads-only-what-moved.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: the-bbj-meter-reads-only-what-moved-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  the-bbj-meter-reads-only-what-moved:
+    name: The BBJ meter reads only pools that moved and keeps every verdict
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install PostgreSQL 17 from the signed PGDG source only
+        uses: ./.github/actions/install-postgres-17
+      # Runs as the runner user (non-root).
+      - name: The BBJ meter reads only pools that moved and keeps every verdict
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+        run: python3 -B scripts/ci/test-bbj-meter-reads-only-what-moved.py
