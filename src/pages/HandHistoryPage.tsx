@@ -233,6 +233,15 @@ export default function HandHistoryPage() {
   const [flagsKnown, setFlagsKnown] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [replayId, setReplayId] = useState<string | null>(null);
+  // The replay is a modal dialog: Escape closes it like the X and the backdrop.
+  useEffect(() => {
+    if (!replayId) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setReplayId(null);
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [replayId]);
   const [detailSelection, setDetailSelection] = useState<{
     scope: string;
     hand: HandRecord;
@@ -1454,8 +1463,36 @@ export default function HandHistoryPage() {
 
                   {expanded && (
                     <div className="hand-card__detail" data-reward-layout={rewardLook.layout}>
-                      {rewardLook.layout === 'arena-board' && <section className="hand-reward-board"><h3>Board Reader</h3>{hand.replay.boards.length ? hand.replay.boards.map((board, run) => <p key={run}>Board {run + 1} · {board.map(card => card.rank + ({s:'♠',h:'♥',d:'♦',c:'♣'}[card.suit])).join(' ') || 'No Community Cards'}</p>) : <p>No Community Cards Recorded</p>}</section>}
-                      {rewardLook.layout === 'arena-layout' && <aside className="hand-reward-review"><h3>Hand Review</h3><p>Compare Your Position, The Price Of The Call, And The Available Draws Before Reviewing The Result.</p><a href={APP_BASE_URL+'bonuses'}>Open Your Private Study Notes</a></aside>}
+                      {rewardLook.layout === 'arena-board' && (
+                        <section className="hand-reward-board">
+                          <h3>Board Reader</h3>
+                          {hand.replay.boards.length ? (
+                            hand.replay.boards.map((board, run) => (
+                              <p key={run}>
+                                Board {run + 1} ·{' '}
+                                {board
+                                  .map(
+                                    (card) =>
+                                      card.rank + { s: '♠', h: '♥', d: '♦', c: '♣' }[card.suit]
+                                  )
+                                  .join(' ') || 'No Community Cards'}
+                              </p>
+                            ))
+                          ) : (
+                            <p>No Community Cards Recorded</p>
+                          )}
+                        </section>
+                      )}
+                      {rewardLook.layout === 'arena-layout' && (
+                        <aside className="hand-reward-review">
+                          <h3>Hand Review</h3>
+                          <p>
+                            Compare Your Position, The Price Of The Call, And The Available Draws
+                            Before Reviewing The Result.
+                          </p>
+                          <a href={APP_BASE_URL + 'bonuses'}>Open Your Private Study Notes</a>
+                        </aside>
+                      )}
                       <HandDetailView
                         model={hand.replay}
                         currentUserId={heroId}

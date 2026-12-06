@@ -89,6 +89,9 @@ async function shareOnNative(blob: Blob, filename: string, title: string): Promi
   await nativeShareBlob(blob, filename, title);
 }
 
+/** The friendly name every Club Arena TOTP factor is enrolled under. */
+const TOTP_FRIENDLY_NAME = 'Club Arena Authenticator';
+
 const settingsSectionAnimationStyle = (index: number) => ({
   opacity: 0,
   transform: 'translateY(8px)',
@@ -301,18 +304,50 @@ export default function SettingsPage() {
   const emailDialogTitleId = useId();
   const passwordDialogTitleId = useId();
   const twoFactorDialogTitleId = useId();
+  /* The TOTP factor enrolled by "Enable" but not yet verified. Supabase keeps
+     an unverified factor until it is removed, and a second enroll with the
+     same friendly name is refused - so a cancelled setup used to lock the
+     player out of ever enabling 2FA again. */
+  const pending2FAFactorRef = useRef<string>('');
+
+  const closeEmailModal = () => {
+    setShowEmailModal(false);
+    setNewEmail('');
+  };
+  const closePasswordModal = () => {
+    setShowPasswordModal(false);
+    // Never leave a typed password sitting in state after the dialog closes.
+    setNewPassword('');
+    setConfirmPassword('');
+  };
+  const close2FAModal = () => {
+    setShow2FAModal(false);
+    setTotpSecret('');
+    setTotpQRCode('');
+    setVerificationCode('');
+    const pending = pending2FAFactorRef.current;
+    if (!pending) return;
+    pending2FAFactorRef.current = '';
+    setFactorId('');
+    // Best effort: Enable also clears stale unverified factors before enrolling.
+    void Promise.resolve()
+      .then(() => supabase.auth.mfa.unenroll({ factorId: pending }))
+      .catch((err) => reportError(err, 'SettingsPage.Failed_to_discard_pending_2FA'));
+  };
 
   useEffect(() => {
     if (!showEmailModal && !showPasswordModal && !show2FAModal) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      setShowEmailModal(false);
-      setShowPasswordModal(false);
-      setShow2FAModal(false);
+      // A request in flight owns the dialog until it settles.
+      if (actionLoading) return;
+      if (showEmailModal) closeEmailModal();
+      if (showPasswordModal) closePasswordModal();
+      if (show2FAModal) close2FAModal();
     };
     document.addEventListener('keydown', closeOnEscape);
     return () => document.removeEventListener('keydown', closeOnEscape);
-  }, [show2FAModal, showEmailModal, showPasswordModal]);
+  }, [show2FAModal, showEmailModal, showPasswordModal, actionLoading]);
 
   // Tab-based scroll navigation
   useEffect(() => {
@@ -534,10 +569,14 @@ export default function SettingsPage() {
 
   // Account Actions
   const handleChangeEmail = async () => {
-    if (!newEmail || !newEmail.includes('@')) return;
+    const candidate = newEmail.trim();
+    if (!candidate || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate)) {
+      toast.error('Please Enter A Valid Email Address');
+      return;
+    }
     setActionLoading(true);
     try {
-      const { error } = await supabase.auth.updateUser({ email: newEmail });
+      const { error } = await supabase.auth.updateUser({ email: candidate });
       if (error) throw error;
       setShowEmailModal(false);
       setNewEmail('');
@@ -693,11 +732,11 @@ export default function SettingsPage() {
   } | null>(null);
 
   const handleConfirmAction = async () => {
-    if (!confirmAction) return;
+    if (!confirmAction || actionLoading) return;
     const actionType = confirmAction.type;
-    setConfirmAction(null);
 
     if (actionType === 'delete-account') {
+      // The dialog stays mounted with its spinner until the request settles.
       setActionLoading(true);
       try {
         /* Until 2026-09-04 this button signed the player out, cleared two
@@ -743,8 +782,10 @@ export default function SettingsPage() {
             ? err.message
             : 'The account could not be closed. Please try again.'
         );
+      } finally {
+        setActionLoading(false);
+        setConfirmAction(null);
       }
-      setActionLoading(false);
     } else if (actionType === 'disable-2fa') {
       setActionLoading(true);
       try {
@@ -756,8 +797,10 @@ export default function SettingsPage() {
       } catch (err) {
         reportError(err, 'SettingsPage.Failed_to_disable_2FA');
         toast.error('Failed to disable 2FA. Please try again.');
+      } finally {
+        setActionLoading(false);
+        setConfirmAction(null);
       }
-      setActionLoading(false);
     } else if (actionType === 'reset-settings') {
       /* A RESET DOES NOT REACH INTO WHAT THE PLAYER BOUGHT (2026-09-05).
          This was `setSettings(DEFAULT_SETTINGS)`, and DEFAULT_SETTINGS.cardBack
@@ -770,6 +813,7 @@ export default function SettingsPage() {
          Everything else genuinely is a preference and resets. */
       const next = { ...DEFAULT_SETTINGS, cardBack: settingsRef.current.cardBack };
       commitPreferenceSelection(next, Object.keys(DEFAULT_SETTINGS) as Array<keyof UserSettings>);
+      setConfirmAction(null);
     }
   };
 
@@ -799,23 +843,43 @@ export default function SettingsPage() {
 
   // 2FA Handlers
   const handleEnable2FA = async () => {
+    if (actionLoading) return;
     setActionLoading(true);
     try {
+      /* Clear any unverified Club Arena factor left by an earlier cancelled or
+         interrupted setup first; Supabase refuses a second enroll under the
+         same friendly name, which locked the player out of 2FA for good. */
+      const { data: existing, error: listError } = await supabase.auth.mfa.listFactors();
+      if (listError) throw listError;
+      const stale = (existing?.all ?? []).filter(
+        (f) =>
+          f.factor_type === 'totp' &&
+          f.status === 'unverified' &&
+          f.friendly_name === TOTP_FRIENDLY_NAME
+      );
+      for (const factor of stale) {
+        const { error: unenrollError } = await supabase.auth.mfa.unenroll({ factorId: factor.id });
+        if (unenrollError) throw unenrollError;
+      }
+
       const { data, error } = await supabase.auth.mfa.enroll({
         factorType: 'totp',
-        friendlyName: 'Club Arena Authenticator',
+        friendlyName: TOTP_FRIENDLY_NAME,
       });
       if (error) throw error;
 
+      pending2FAFactorRef.current = data.id;
       setTotpSecret(data.totp.secret);
       setTotpQRCode(data.totp.qr_code);
       setFactorId(data.id);
+      setVerificationCode('');
       setShow2FAModal(true);
     } catch (err) {
       reportError(err, 'SettingsPage.Failed_to_enable_2FA');
       toast.error('Failed to set up 2FA. Please try again.');
+    } finally {
+      setActionLoading(false);
     }
-    setActionLoading(false);
   };
 
   const handleVerify2FA = async () => {
@@ -834,9 +898,12 @@ export default function SettingsPage() {
       });
       if (verifyError) throw verifyError;
 
+      pending2FAFactorRef.current = '';
       setTwoFactorEnabled(true);
       setShow2FAModal(false);
       setVerificationCode('');
+      setTotpSecret('');
+      setTotpQRCode('');
       toast.success('Two-factor authentication enabled!');
     } catch (err) {
       reportError(err, 'SettingsPage.Failed_to_verify_2FA');
@@ -860,6 +927,7 @@ export default function SettingsPage() {
     let active = true;
     setTwoFactorEnabled(false);
     setFactorId('');
+    pending2FAFactorRef.current = '';
     setTotpSecret('');
     setTotpQRCode('');
     setVerificationCode('');
@@ -1761,9 +1829,7 @@ export default function SettingsPage() {
       {showEmailModal && (
         <div
           className={styles.modalOverlay}
-          onClick={(e) =>
-            !actionLoading && e.target === e.currentTarget && setShowEmailModal(false)
-          }
+          onClick={(e) => !actionLoading && e.target === e.currentTarget && closeEmailModal()}
         >
           <div
             className={styles.modal}
@@ -1790,7 +1856,7 @@ export default function SettingsPage() {
               <button
                 className={styles.cancelBtn}
                 disabled={actionLoading}
-                onClick={() => setShowEmailModal(false)}
+                onClick={closeEmailModal}
               >
                 Cancel
               </button>
@@ -1810,9 +1876,7 @@ export default function SettingsPage() {
       {showPasswordModal && (
         <div
           className={styles.modalOverlay}
-          onClick={(e) =>
-            !actionLoading && e.target === e.currentTarget && setShowPasswordModal(false)
-          }
+          onClick={(e) => !actionLoading && e.target === e.currentTarget && closePasswordModal()}
         >
           <div
             className={styles.modal}
@@ -1854,7 +1918,7 @@ export default function SettingsPage() {
               <button
                 className={styles.cancelBtn}
                 disabled={actionLoading}
-                onClick={() => setShowPasswordModal(false)}
+                onClick={closePasswordModal}
               >
                 Cancel
               </button>
@@ -1879,7 +1943,7 @@ export default function SettingsPage() {
       {show2FAModal && (
         <div
           className={styles.modalOverlay}
-          onClick={(e) => !actionLoading && e.target === e.currentTarget && setShow2FAModal(false)}
+          onClick={(e) => !actionLoading && e.target === e.currentTarget && close2FAModal()}
         >
           <div
             className={styles.modal}
@@ -1903,7 +1967,12 @@ export default function SettingsPage() {
             <p style={{ fontSize: '0.85rem', color: '#9ca3af' }}>
               Or Enter This Secret Manually:{' '}
               <code
-                style={{ background: '#1f2937', padding: '0.25rem 0.5rem', borderRadius: '4px' }}
+                style={{
+                  background: '#1f2937',
+                  padding: '0.25rem 0.5rem',
+                  borderRadius: '4px',
+                  wordBreak: 'break-all',
+                }}
               >
                 {totpSecret}
               </code>
@@ -1924,11 +1993,7 @@ export default function SettingsPage() {
             />
 
             <div className={styles.modalActions}>
-              <button
-                className={styles.cancelBtn}
-                disabled={actionLoading}
-                onClick={() => setShow2FAModal(false)}
-              >
+              <button className={styles.cancelBtn} disabled={actionLoading} onClick={close2FAModal}>
                 Cancel
               </button>
               <button
@@ -1958,7 +2023,7 @@ export default function SettingsPage() {
         variant={confirmAction?.variant || 'default'}
         confirmText={confirmAction?.type === 'delete-account' ? 'Close My Account' : 'Confirm'}
         onConfirm={handleConfirmAction}
-        onCancel={() => setConfirmAction(null)}
+        onCancel={() => !actionLoading && setConfirmAction(null)}
         loading={actionLoading}
       />
     </StandardContentLayout>

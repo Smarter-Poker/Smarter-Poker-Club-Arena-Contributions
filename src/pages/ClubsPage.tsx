@@ -203,6 +203,9 @@ export default function ClubsPage() {
   });
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  /* Set when the last membership read failed; cleared by the next success.
+     Never a reason to discard rows that are already on screen. */
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [kingsMembers, setKingsMembers] = useState<number | null>(null);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -277,6 +280,7 @@ export default function ClubsPage() {
       }
       setMyClubs(displayedClubs);
       setMyUnions(visibleUnions);
+      setLoadError(null);
       // SWR cache write
       try {
         localStorage.setItem(STORAGE_KEYS.CLUBS_PAGE_CACHE, JSON.stringify(displayedClubs));
@@ -292,19 +296,10 @@ export default function ClubsPage() {
       reportError(err, 'ClubsPage.Failed_to_load_memberships');
       toast.error('Failed to load your clubs');
       if (getIsMounted && !getIsMounted()) return;
-      setMyClubs([]);
-      setMyUnions([]);
-      // Clear SWR cache on error so stale data isn't shown on next visit
-      try {
-        localStorage.removeItem(STORAGE_KEYS.CLUBS_PAGE_CACHE);
-      } catch {
-        /* ignore */
-      }
-      try {
-        localStorage.removeItem(STORAGE_KEYS.CLUBS_PAGE_UNIONS_CACHE);
-      } catch {
-        /* ignore */
-      }
+      /* A failed read is not proof of zero clubs. Keep whatever is already on
+         screen (and the last good SWR cache) and say the refresh failed, with
+         a Retry, instead of wiping the list into a false "No Clubs Yet". */
+      setLoadError('Could Not Load Your Clubs');
     } finally {
       loadingRef.current = false;
       initialLoadDone.current = true;
@@ -350,14 +345,25 @@ export default function ClubsPage() {
     };
   }, []);
 
+  const hasLoadedRows = myClubs.length > 0 || myUnions.length > 0;
+  const retryLoad = () => {
+    haptic.selection();
+    // With nothing on screen, show the skeleton while the retry runs.
+    if (!hasLoadedRows) initialLoadDone.current = false;
+    void loadMyClubs();
+  };
+
   /* The painted pill slot carries the state of the page: how many clubs the
      player is in, or that they are in none. It stays blank while the first
-     load is still running rather than printing a zero that is not yet true. */
+     load is still running rather than printing a zero that is not yet true,
+     and never prints 'Empty' when the read failed. */
   const clubsPill = isLoading
     ? undefined
-    : myClubs.length === 0
-      ? 'Empty'
-      : countPill(myClubs.length, 'Club', 'Clubs');
+    : loadError && myClubs.length === 0
+      ? 'Error'
+      : myClubs.length === 0
+        ? 'Empty'
+        : countPill(myClubs.length, 'Club', 'Clubs');
 
   return (
     <>
@@ -497,6 +503,16 @@ export default function ClubsPage() {
               aria-labelledby="clubs-tab-my-clubs"
               className={styles.panel}
             >
+              {!isLoading && loadError && hasLoadedRows && (
+                <section className="arena-case arena-ops-case" role="alert">
+                  <p className={styles.emptyCopy}>{loadError} - Showing Your Last Loaded Clubs.</p>
+                  <div className="arena-switch arena-ops-keys">
+                    <button type="button" onClick={retryLoad}>
+                      Retry
+                    </button>
+                  </div>
+                </section>
+              )}
               {isLoading ? (
                 <section className="arena-case arena-ops-case">
                   <div className="arena-section-title">
@@ -580,6 +596,20 @@ export default function ClubsPage() {
                       );
                     })}
                   </ol>
+                </section>
+              ) : loadError && myUnions.length === 0 ? (
+                <section className="arena-case arena-ops-case" role="alert">
+                  <div className="arena-section-title">
+                    <h2>My Clubs</h2>
+                  </div>
+                  <p className={styles.emptyCopy}>
+                    {loadError}. Check Your Connection And Try Again.
+                  </p>
+                  <div className="arena-switch arena-ops-keys arena-ops-primary">
+                    <button type="button" onClick={retryLoad}>
+                      Try Again
+                    </button>
+                  </div>
                 </section>
               ) : myUnions.length === 0 ? (
                 <NoClubsArenaEmpty onCreate={() => setShowCreateModal(true)} />

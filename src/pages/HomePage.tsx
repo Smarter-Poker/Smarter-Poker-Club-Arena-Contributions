@@ -230,6 +230,16 @@ function HomePageInner() {
   const [leaveConfirm, setLeaveConfirm] = useState<{ visible: boolean; club: UserClub } | null>(
     null
   );
+  /* A leave request is in flight. The ref guards against a double tap
+     firing two ClubsService.leave calls before React re-renders; the state
+     drives the disabled plates and blocks every dismiss path (backdrop, X,
+     Cancel, Escape) so the player cannot lose sight of the outcome. */
+  const [leavingClub, setLeavingClub] = useState(false);
+  const leaveInFlightRef = useRef(false);
+  const dismissLeaveConfirm = useCallback(() => {
+    if (leaveInFlightRef.current) return;
+    setLeaveConfirm(null);
+  }, []);
   /* What the member holds in the club they are about to leave: `undefined`
      while it is being read (the Leave plate waits), `null` when it could not
      be read, otherwise the balance. Leaving sends it all to the club treasury,
@@ -718,15 +728,24 @@ function HomePageInner() {
   // #1: Keyboard shortcut navigation
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Browser and OS chords (Cmd+1, Ctrl+F, Alt+C ...) belong to the browser.
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       // Don't trigger when typing in inputs or when modals are open
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      )
+        return;
       if (showJoinModal || showCreateClubModal || showFindPlayerModal) {
         // Each dialog owns Escape so Create can protect a draft and nested
         // logo/privacy dialogs can close in the right order.
         return;
       }
       if (leaveConfirm?.visible) {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && !leaveInFlightRef.current) {
           setContextMenu(null);
           setLeaveConfirm(null);
           setShowShortcutHint(false);
@@ -735,6 +754,8 @@ function HomePageInner() {
       }
       if (typeof e.key !== 'string') return;
       const key = e.key.toLowerCase();
+      // The shortcut sheet is a modal: only its own toggle and Escape act.
+      if (showShortcutHint && key !== 'escape' && key !== '?') return;
       switch (key) {
         case '1':
           haptic.light();
@@ -821,6 +842,7 @@ function HomePageInner() {
     entryFlags,
     toast,
     leaveConfirm?.visible,
+    showShortcutHint,
   ]);
 
   // #2: Pin/unpin club
@@ -836,9 +858,18 @@ function HomePageInner() {
   // #4: Leave club with confirmation
   const handleLeaveClub = useCallback(
     async (club: UserClub) => {
-      // #2: Optimistic UI — immediately remove from list
-      const previousClubs = [...userClubs];
-      setUserClubs((prev) => prev.filter((c) => c.id !== club.id));
+      // One leave request at a time: a double tap must not send two.
+      if (leaveInFlightRef.current) return;
+      leaveInFlightRef.current = true;
+      setLeavingClub(true);
+      // #2: Optimistic UI — immediately remove from list. The snapshot is
+      // taken from the state the removal is applied to (not a render-time
+      // closure), so the rollback restores exactly what was shown.
+      const snapshot: { previousClubs: UserClub[] | null } = { previousClubs: null };
+      setUserClubs((prev) => {
+        snapshot.previousClubs = prev;
+        return prev.filter((c) => c.id !== club.id);
+      });
       try {
         await ClubsService.leave(club.id);
         if (!isMountedRef.current) return;
@@ -850,11 +881,15 @@ function HomePageInner() {
       } catch (err: any) {
         if (!isMountedRef.current) return;
         // Rollback optimistic update
-        setUserClubs(previousClubs);
-        toast.error(err.message || 'Failed to leave club');
+        const restore = snapshot.previousClubs;
+        if (restore) setUserClubs(restore);
+        toast.error(err?.message || 'Failed to leave club');
+      } finally {
+        leaveInFlightRef.current = false;
+        if (isMountedRef.current) setLeavingClub(false);
       }
     },
-    [toast, fetchUserData, userClubs]
+    [toast, fetchUserData]
   );
 
   // ═══════════════════════════════════════════════════════════════════════════════
@@ -1589,7 +1624,7 @@ function HomePageInner() {
 
       {/* #4: Leave Confirmation Modal */}
       {leaveConfirm?.visible && (
-        <div className={styles.leaveOverlay} onClick={() => setLeaveConfirm(null)}>
+        <div className={styles.leaveOverlay} onClick={dismissLeaveConfirm}>
           <div
             ref={leaveModalRef}
             className={styles.leaveSheet}
@@ -1599,18 +1634,23 @@ function HomePageInner() {
             aria-labelledby="leave-confirm-title"
           >
             <SpadeConsole
-              onClose={() => setLeaveConfirm(null)}
+              onClose={dismissLeaveConfirm}
+              closeDisabled={leavingClub}
               eyebrow={titleCase(leaveConfirm.club?.name) || 'This Club'}
               title="Leave Club?"
               titleId="leave-confirm-title"
               pill="Leave"
               pillInk="red"
               plates={{
-                secondary: { label: 'Cancel', onClick: () => setLeaveConfirm(null) },
+                secondary: {
+                  label: 'Cancel',
+                  disabled: leavingClub,
+                  onClick: dismissLeaveConfirm,
+                },
                 primary: {
-                  label: 'Yes, Leave Club',
+                  label: leavingClub ? 'Leaving...' : 'Yes, Leave Club',
                   ink: 'red',
-                  disabled: leaveChips === undefined,
+                  disabled: leaveChips === undefined || leavingClub,
                   onClick: () => handleLeaveClub(leaveConfirm.club),
                 },
               }}

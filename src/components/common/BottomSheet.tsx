@@ -159,10 +159,16 @@ export default function BottomSheet({
               {title}
             </h3>
             <button
+              type="button"
+              aria-label="Close"
               onClick={onClose}
               style={{
-                width: 28,
-                height: 28,
+                // 44px minimum tap target (was 28px, under the touch floor).
+                width: 44,
+                height: 44,
+                minWidth: 44,
+                minHeight: 44,
+                flexShrink: 0,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',

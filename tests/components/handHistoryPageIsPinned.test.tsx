@@ -374,3 +374,19 @@ describe('the Hand Archive prints the same figures, words and controls', () => {
     await expect(pin(container)).toMatchFileSnapshot(pinFile('paging'));
   });
 });
+
+describe('the hand replay dialog', () => {
+  it('closes on Escape like its X and backdrop (Wave K)', async () => {
+    render(<HandHistoryPage />);
+    fireEvent.click((await screen.findByText('#1203')).closest('button') as HTMLElement);
+    fireEvent.click(await screen.findByRole('button', { name: 'Replay' }));
+    expect(await screen.findByRole('dialog', { name: 'Hand Replay' })).toBeTruthy();
+
+    // Other keys leave it open.
+    fireEvent.keyDown(document, { key: 'Enter' });
+    expect(screen.getByRole('dialog', { name: 'Hand Replay' })).toBeTruthy();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Hand Replay' })).toBeNull();
+  });
+});

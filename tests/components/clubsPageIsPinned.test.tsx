@@ -397,3 +397,50 @@ describe('ClubsPage prints the same figures, words, regions and controls', () =>
     await waitFor(() => expect(fixture.join).toHaveBeenCalledWith({ identifier: 'disc-1' }));
   });
 });
+
+describe('a failed membership read is never shown as "No Clubs Yet" (Wave K)', () => {
+  it('first load fails with nothing cached: an alert with Try Again, not the empty state', async () => {
+    fixture.memberships.mockRejectedValueOnce(new Error('db down'));
+    mount();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Could Not Load Your Clubs');
+    expect(screen.queryByText('No Clubs Yet')).toBeNull();
+    expect(screen.queryByText('Empty')).toBeNull();
+    expect(fixture.toast.error).toHaveBeenCalledWith('Failed to load your clubs');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try Again' }));
+    await screen.findByText('Alpha Room');
+    expect(fixture.memberships).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a background refresh failure keeps the loaded clubs and the SWR cache, with a Retry', async () => {
+    mount();
+    await screen.findByText('Alpha Room');
+    await settle();
+    const cacheKeys = Object.keys(localStorage);
+    expect(cacheKeys.length).toBeGreaterThan(0);
+    const before = Object.fromEntries(cacheKeys.map((k) => [k, localStorage.getItem(k)]));
+
+    // A Join from Discover reloads the memberships; that reload fails.
+    fixture.memberships.mockRejectedValueOnce(new Error('db down'));
+    fireEvent.click(screen.getByRole('tab', { name: 'Discover' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Join Open Felt' }));
+    await waitFor(() => expect(fixture.memberships).toHaveBeenCalledTimes(2));
+    await settle();
+    fireEvent.click(screen.getByRole('tab', { name: 'My Clubs' }));
+
+    expect(screen.getByText('Alpha Room')).toBeTruthy();
+    expect(screen.getByText('River Room')).toBeTruthy();
+    const banner = screen.getByRole('alert');
+    expect(banner.textContent).toContain('Showing Your Last Loaded Clubs');
+    // The last good cache survives the failed refresh.
+    for (const [k, v] of Object.entries(before)) expect(localStorage.getItem(k)).toBe(v);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(fixture.memberships).toHaveBeenCalledTimes(3));
+    await settle();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('Alpha Room')).toBeTruthy();
+  });
+});

@@ -187,8 +187,8 @@
   }
 
   .so-following__unfollow {
-    min-width: 32px;
-    min-height: 32px;
+    min-width: 44px;
+    min-height: 44px;
     padding: 4px;
   }
 }
@@ -224,8 +224,12 @@
   color: var(--sd-green);
 }
 .spectator-overlay .so-following__unfollow {
-  min-width: 32px;
-  min-height: 32px;
+  /* 44px minimum tap target: the old 32px key sat under the 44px floor. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   color: var(--sd-silver);
 }
 .spectator-overlay .so-panel {

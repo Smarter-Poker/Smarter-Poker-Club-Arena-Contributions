@@ -197,6 +197,10 @@ export default function DepositWithdrawModal({
   const selectedMethod: PaymentMethod = 'agent';
   const [amount, setAmount] = useState('');
   const [processing, setProcessing] = useState(false);
+  /* Synchronous twin of `processing`: a request in flight owns the sheet, so
+     Close, Escape, the backdrop, the X and Back all wait for its outcome, and
+     a double tap cannot fire Confirm twice before React re-renders. */
+  const processingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [referenceId, setReferenceId] = useState<string | null>(null);
   const isMounted = useIsMounted();
@@ -222,6 +226,7 @@ export default function DepositWithdrawModal({
 
   // ── Close handler: resets all form state and calls parent onClose ──
   const handleClose = useCallback(() => {
+    if (processingRef.current) return;
     setStep('amount');
     setAmount('');
     setError(null);
@@ -399,7 +404,7 @@ export default function DepositWithdrawModal({
   const handleConfirm = async () => {
     if (!currentMethod) return;
     // Double-submit guard: if already processing, ignore subsequent clicks
-    if (processing) return;
+    if (processing || processingRef.current) return;
 
     if (!FUNDING_ENDPOINT) {
       // Not an exception: nothing failed, the feature has no server side. A
@@ -415,6 +420,7 @@ export default function DepositWithdrawModal({
       return;
     }
 
+    processingRef.current = true;
     setProcessing(true);
     setError(null);
 
@@ -464,6 +470,7 @@ export default function DepositWithdrawModal({
         setError(msg);
       }
     }
+    processingRef.current = false;
     if (isMounted.current) setProcessing(false);
   };
 
@@ -490,7 +497,14 @@ export default function DepositWithdrawModal({
           },
         }
       : {
-          secondary: { label: 'Back', onClick: () => setStep('amount') },
+          secondary: {
+            label: 'Back',
+            disabled: processing,
+            onClick: () => {
+              if (processingRef.current) return;
+              setStep('amount');
+            },
+          },
           primary: {
             label: processing
               ? 'Processing'
@@ -514,6 +528,7 @@ export default function DepositWithdrawModal({
       <div className={styles.modal} ref={modalRef} onClick={(e) => e.stopPropagation()}>
         <SpadeConsole
           onClose={handleClose}
+          closeDisabled={processing}
           as="div"
           /* "Funds" was the wrong noun and the wrong claim. What moves here is
              chips, and the welcome disclaimer the player accepted on the way in

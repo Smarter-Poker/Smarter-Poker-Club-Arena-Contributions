@@ -24,10 +24,10 @@ describe('leaving a club says what it costs', () => {
     for (const n of [null, 0, 12.5]) expect(leaveClubWarning(n)).not.toContain('—');
   });
 
-  it('the confirmation prints it, and the Leave plate waits for the read', () => {
+  it('the confirmation prints it, and the Leave plate waits for the read and in-flight leave', () => {
     const src = readFileSync(join(__dirname, '..', '..', 'src', 'pages', 'HomePage.tsx'), 'utf8');
     expect(src).toContain('leaveClubWarning(leaveChips)');
-    expect(src).toContain('disabled: leaveChips === undefined,');
+    expect(src).toContain('disabled: leaveChips === undefined || leavingClub,');
     expect(src).not.toContain('? This Action Cannot Be Undone.');
   });
 });
