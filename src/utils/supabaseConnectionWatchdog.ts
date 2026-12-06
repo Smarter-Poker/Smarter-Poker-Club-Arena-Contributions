@@ -47,9 +47,10 @@ class SupabaseConnectionWatchdog {
     if (this.started) return;
     this.started = true;
 
-    // Listen for browser online/offline events
+    // Listen for browser online/offline and bfcache pageshow events
     window.addEventListener('online', this.handleOnline);
     window.addEventListener('offline', this.handleOffline);
+    window.addEventListener('pageshow', this.handleVisibilityChange);
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this.handleVisibilityChange);
     }
@@ -92,6 +93,7 @@ class SupabaseConnectionWatchdog {
     }
     window.removeEventListener('online', this.handleOnline);
     window.removeEventListener('offline', this.handleOffline);
+    window.removeEventListener('pageshow', this.handleVisibilityChange);
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     }
@@ -158,7 +160,8 @@ class SupabaseConnectionWatchdog {
     if (retryIndex < 0) return; // No failures yet
 
     const delay = FAST_RETRY_INTERVALS[retryIndex] || HEARTBEAT_INTERVAL;
-    this.retryTimer = setTimeout(() => this.checkHealth(), delay);
+    const jitteredDelay = delay + Math.round(Math.random() * delay * 0.3);
+    this.retryTimer = setTimeout(() => this.checkHealth(), jitteredDelay);
   }
 
   private markConnected(): void {

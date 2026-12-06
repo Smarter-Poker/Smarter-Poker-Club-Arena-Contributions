@@ -483,32 +483,6 @@ export default function ClubDetailPage() {
     };
   }, [clubId]);
 
-  // Check if club is in a union
-  // FIX: Must resolve clubId to UUID first — union_clubs stores UUIDs, not integer club_ids
-  useEffect(() => {
-    if (!clubId) return;
-    let isMounted = true;
-    (async () => {
-      try {
-        const resolvedId = await resolveClubUUID(clubId);
-        const { data } = await supabase
-          .from('union_clubs')
-          .select('union_id')
-          .eq('club_id', resolvedId)
-          .limit(1)
-          .maybeSingle();
-        if (!isMounted) return;
-        if (data) setIsInUnion(true);
-      } catch (e) {
-        reportError(e, 'ClubDetailPage.async');
-        /* fail-open */
-      }
-    })();
-    return () => {
-      isMounted = false;
-    };
-  }, [clubId]);
-
   // Sync settings form with loaded club data
   useEffect(() => {
     if (club) {
@@ -860,23 +834,51 @@ export default function ClubDetailPage() {
         }
       }
 
-      // Load tables
-      const { data: tableData } = await supabase
-        .from('tables')
-        .select('id, name, game_variant, stakes, current_players, max_players, status, created_at')
-        .eq('club_id', resolvedId)
-        .eq('is_deleted', false);
+      // Load tables and union membership in parallel
+      const [tablesRes, unionRes] = await Promise.all([
+        supabase
+          .from('tables')
+          .select(
+            'id, name, game_variant, stakes, current_players, max_players, status, created_at'
+          )
+          .eq('club_id', resolvedId)
+          .eq('is_deleted', false),
+        supabase
+          .from('union_clubs')
+          .select('union_id')
+          .eq('club_id', resolvedId)
+          .limit(1)
+          .maybeSingle()
+          .then(
+            (r) => r,
+            (error) => ({ data: null, error })
+          ),
+      ]);
 
+      const { data: ucRow, error: ucError } = unionRes;
+      if (ucError) {
+        reportError(ucError, 'ClubDetailPage.union_clubs');
+      } else if (!getIsMounted || getIsMounted()) {
+        setIsInUnion(Boolean(ucRow));
+      }
+
+      const tableData = tablesRes.data;
       if (tableData) {
-        const mappedTablesResult: ClubTable[] = tableData.map((t: any) => ({
-          id: t.id,
-          name: formatGameTitle(t.name) || 'Table',
-          gameVariant: t.game_variant || 'NLH',
-          stakes: t.stakes || '1/2',
-          currentPlayers: t.current_players || 0,
-          maxPlayers: t.max_players || 6,
-          status: t.status || 'waiting',
-        }));
+        const mappedTablesResult: ClubTable[] = tableData
+          .map((t: any) => ({
+            id: t.id,
+            name: formatGameTitle(t.name) || 'Table',
+            gameVariant: t.game_variant || 'NLH',
+            stakes: t.stakes || '1/2',
+            currentPlayers: t.current_players || 0,
+            maxPlayers: t.max_players || 6,
+            status: t.status || 'waiting',
+          }))
+          .sort(
+            (a, b) =>
+              (b.currentPlayers > 0 ? 1 : 0) - (a.currentPlayers > 0 ? 1 : 0) ||
+              b.currentPlayers - a.currentPlayers
+          );
         mappedTables = mappedTablesResult;
         if (getIsMounted && !getIsMounted()) return;
         setTables(mappedTablesResult);

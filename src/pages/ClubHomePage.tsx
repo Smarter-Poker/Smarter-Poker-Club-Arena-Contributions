@@ -791,6 +791,11 @@ interface ClubHomePageProps {
   onInitialGameTypeConsumed?: () => void;
 }
 
+const UNION_LOOKUP_TTL_MS = 10_000;
+type UnionLookupResult = { data: { union_id?: string | null } | null; error: unknown };
+const inFlightUnionLookups = new Map<string, Promise<UnionLookupResult>>();
+const recentUnionLookups = new Map<string, { unionId: string | null; expiresAt: number }>();
+
 export default function ClubHomePage({
   clubIdOverride,
   initialGameType,
@@ -1633,39 +1638,85 @@ function ClubHomePageContent({
       }
       if (!isCurrent()) return;
 
-      // Check if this club is in a union — if so, listen on union_id in addition to club_id
+      // Check if this club is in a union - if so, listen on union_id in addition to club_id.
+      // Reuse sessionStorage, short-TTL cache, or loadClubData's in-flight lookup to avoid
+      // firing a duplicate union_clubs query on mount.
       let unionId: string | null = null;
+      let unionResolved = false;
       try {
-        const { data: ucCheck, error: ucError } = await supabase
-          .from('union_clubs')
-          .select('union_id')
-          .eq('club_id', resolvedId)
-          .limit(1)
-          .maybeSingle();
-        /* FAILURE IS NOT ABSENCE - the same law loadClubData spends forty
-           lines honouring, which this path did not. The error was destructured
-           away and the catch below is commented "standalone club", so an RLS
-           blip or a timeout was silently read as "this club is not in a union".
-           Everything downstream then diverges from the fetch: the two union
-           channels are never subscribed (union tables and tournaments stop
-           arriving live), belongsInTableList admits foreign rows, and the
-           BBJ subscription binds to the retired
-           club-level pool instead of the union pool that actually grows, and
-           the table-delete scoping narrows to club_id. Fall back to the same
-           cached answer loadClubData uses rather than guessing. */
-        if (ucError) throw ucError;
-        if (ucCheck?.union_id) {
-          unionId = ucCheck.union_id;
+        const cachedSession = sessionStorage.getItem(`ca_union_of_${resolvedId}`);
+        if (cachedSession) {
+          unionId = cachedSession;
+          unionResolved = true;
         }
-      } catch (e) {
-        reportError(e, 'ClubHomePage.setupRealtime');
-        // Last known good, written by loadClubData's own union resolution
-        // under the same key (sessionStorage — see `unionCacheKey` there).
+      } catch {
+        /* storage disabled */
+      }
+      if (!unionResolved) {
+        const recent = recentUnionLookups.get(resolvedId);
+        if (recent && recent.expiresAt > Date.now()) {
+          unionId = recent.unionId;
+          unionResolved = true;
+        }
+      }
+      if (!unionResolved) {
         try {
-          const cached = sessionStorage.getItem(`ca_union_of_${resolvedId}`);
-          if (cached) unionId = cached;
-        } catch {
-          /* storage disabled */
+          let pending = inFlightUnionLookups.get(resolvedId);
+          if (!pending) {
+            const req: Promise<UnionLookupResult> = Promise.resolve(
+              supabase
+                .from('union_clubs')
+                .select('union_id')
+                .eq('club_id', resolvedId)
+                .limit(1)
+                .maybeSingle()
+                .then(
+                  (r) => {
+                    if (!r.error) {
+                      recentUnionLookups.set(resolvedId, {
+                        unionId: r.data?.union_id ?? null,
+                        expiresAt: Date.now() + UNION_LOOKUP_TTL_MS,
+                      });
+                    }
+                    return r;
+                  },
+                  (error) => ({ data: null, error })
+                )
+            );
+            const tracked = req.finally(() => {
+              if (inFlightUnionLookups.get(resolvedId) === tracked) {
+                inFlightUnionLookups.delete(resolvedId);
+              }
+            });
+            inFlightUnionLookups.set(resolvedId, tracked);
+            pending = tracked;
+          }
+          const { data: ucCheck, error: ucError } = await pending;
+          /* FAILURE IS NOT ABSENCE - the same law loadClubData spends forty
+             lines honouring, which this path did not. The error was destructured
+             away and the catch below is commented "standalone club", so an RLS
+             blip or a timeout was silently read as "this club is not in a union".
+             Everything downstream then diverges from the fetch: the two union
+             channels are never subscribed (union tables and tournaments stop
+             arriving live), belongsInTableList admits foreign rows, and the
+             BBJ subscription binds to the retired
+             club-level pool instead of the union pool that actually grows, and
+             the table-delete scoping narrows to club_id. Fall back to the same
+             cached answer loadClubData uses rather than guessing. */
+          if (ucError) throw ucError;
+          if (ucCheck?.union_id) {
+            unionId = ucCheck.union_id;
+          }
+        } catch (e) {
+          reportError(e, 'ClubHomePage.setupRealtime');
+          // Last known good, written by loadClubData's own union resolution
+          // under the same key (sessionStorage - see `unionCacheKey` there).
+          try {
+            const cached = sessionStorage.getItem(`ca_union_of_${resolvedId}`);
+            if (cached) unionId = cached;
+          } catch {
+            /* storage disabled */
+          }
         }
       }
 
@@ -3018,9 +3069,24 @@ function ClubHomePageContent({
         .limit(1)
         .maybeSingle()
         .then(
-          (r) => r,
+          (r) => {
+            if (!r.error) {
+              recentUnionLookups.set(resolvedId, {
+                unionId: r.data?.union_id ?? null,
+                expiresAt: Date.now() + UNION_LOOKUP_TTL_MS,
+              });
+            }
+            return r;
+          },
           (error) => ({ data: null, error })
         );
+      const trackedUnionRowPromise: Promise<UnionLookupResult> = Promise.resolve(unionRowPromise);
+      inFlightUnionLookups.set(resolvedId, trackedUnionRowPromise);
+      void trackedUnionRowPromise.finally(() => {
+        if (inFlightUnionLookups.get(resolvedId) === trackedUnionRowPromise) {
+          inFlightUnionLookups.delete(resolvedId);
+        }
+      });
 
       /* Standalone clubs need a live member count (clubs.member_count is
          denormalised and goes stale).
@@ -3846,6 +3912,7 @@ function ClubHomePageContent({
       if (gameType === 'ALL' && cashStatusFilter === 'RUNNING') {
         const status = String(table.status).toUpperCase();
         if (!['RUNNING', 'IN_PROGRESS'].includes(status)) return false;
+        if ((cashEntry(table as unknown as LobbyTableRow).players || 0) <= 0) return false;
       }
 
       // A shared link's game is exempt from the saved filters (linkedGameId).
@@ -4222,11 +4289,13 @@ function ClubHomePageContent({
       if (document.visibilityState === 'visible') load();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', onVisibilityChange);
 
     return () => {
       cancelled = true;
       unsub();
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', onVisibilityChange);
     };
   }, [currentUserId]);
 
@@ -6335,6 +6404,32 @@ function ClubHomePageContent({
                       <strong className="lobby-sortline__title">
                         {gameSection === 'cash' ? 'Cash Games' : 'Tournaments'}
                       </strong>
+                      {showsCash && (
+                        <>
+                          <button
+                            type="button"
+                            className={`quickprefs__chip ${!showEmptyTables ? 'is-on' : ''}`}
+                            aria-pressed={!showEmptyTables}
+                            onClick={() => {
+                              haptic.selection();
+                              setShowEmptyTables(false);
+                            }}
+                          >
+                            <LobbyFilterLabel>Active Now</LobbyFilterLabel>
+                          </button>
+                          <button
+                            type="button"
+                            className={`quickprefs__chip ${showEmptyTables ? 'is-on' : ''}`}
+                            aria-pressed={showEmptyTables}
+                            onClick={() => {
+                              haptic.selection();
+                              setShowEmptyTables(true);
+                            }}
+                          >
+                            <LobbyFilterLabel>All Games</LobbyFilterLabel>
+                          </button>
+                        </>
+                      )}
                       <span className="lobby-sortline__rule" aria-hidden="true" />
                       <LobbyMenu
                         ariaLabel="Sort Games"

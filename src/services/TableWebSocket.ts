@@ -16,6 +16,7 @@ import { supabase } from '../lib/supabase';
 import { reportError } from '../utils/errorReporter';
 import { roomService } from './RoomService';
 import GameServerAPI from './GameServerAPI';
+import { NATIVE_RESUME_EVENT } from '../lib/nativeResume';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -135,6 +136,8 @@ export class TableWebSocket {
     };
     window.addEventListener('online', onWakeOrOnline);
     window.addEventListener('focus', onWakeOrOnline);
+    window.addEventListener('pageshow', onWakeOrOnline);
+    window.addEventListener(NATIVE_RESUME_EVENT, onWakeOrOnline);
     const onVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         onWakeOrOnline();
@@ -146,6 +149,8 @@ export class TableWebSocket {
     this.cleanupWakeListeners = () => {
       window.removeEventListener('online', onWakeOrOnline);
       window.removeEventListener('focus', onWakeOrOnline);
+      window.removeEventListener('pageshow', onWakeOrOnline);
+      window.removeEventListener(NATIVE_RESUME_EVENT, onWakeOrOnline);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibility);
       }

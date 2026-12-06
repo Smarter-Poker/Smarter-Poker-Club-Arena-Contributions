@@ -41,8 +41,7 @@ export function useVisibilityRefresh(refreshFn: () => void | Promise<void>) {
     // Mark fresh on mount
     lastFetchRef.current = Date.now();
 
-    const handleVisibilityChange = async () => {
-      if (document.visibilityState !== 'visible') return;
+    const triggerRefresh = async () => {
       if (isRefreshingRef.current) return;
 
       const elapsed = Date.now() - lastFetchRef.current;
@@ -61,9 +60,22 @@ export function useVisibilityRefresh(refreshFn: () => void | Promise<void>) {
       }
     };
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      void triggerRefresh();
+    };
+
+    const handleResume = (event: PageTransitionEvent) => {
+      if (event.persisted || document.visibilityState === 'visible') {
+        void triggerRefresh();
+      }
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pageshow', handleResume);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pageshow', handleResume);
     };
   }, []); // Mount-only — callback accessed via ref
 
