@@ -476,17 +476,18 @@ $patch$;
 
 CREATE FUNCTION public.fn_owner_claim_wallet_search(p_club_id uuid,p_query text,p_union_id uuid DEFAULT NULL)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $f$
-  SELECT coalesce(jsonb_agg(to_jsonb(matches) ORDER BY matches.username,matches.user_id),'[]'::jsonb)
+  SELECT coalesce(jsonb_agg(to_jsonb(matches) || jsonb_build_object('display_name',matches.alias)
+           ORDER BY matches.alias,matches.user_id),'[]'::jsonb)
   FROM (
-    SELECT m.user_id,p.username,coalesce(nullif(m.nickname,''),nullif(m.display_name,''),nullif(p.display_name,''),p.username) display_name,
+    SELECT m.user_id,p.username,public.fn_player_display_name(m.user_id) AS alias,
            p.player_number,m.role,m.status,coalesce(m.chip_balance,0) player_wallet,
            coalesce(m.promo_balance,0) member_promo_wallet,a.agent_wallet_balance agent_wallet,a.promo_wallet_balance promo_wallet
       FROM public.club_members m JOIN public.profiles p ON p.id=m.user_id
       LEFT JOIN public.agents a ON a.club_id=m.club_id AND a.user_id=m.user_id
      WHERE m.club_id=p_club_id AND smarter_private.owner_claim_authorized(p_club_id,p_union_id,auth.uid())
        AND p_query IS NOT NULL AND length(p_query)<=80
-       AND (btrim(p_query)='' OR strpos(lower(concat_ws(' ',p.username,p.display_name,m.nickname,m.display_name,p.player_number)),lower(btrim(p_query)))>0)
-     ORDER BY (lower(p.username)=lower(btrim(p_query)) OR p.player_number=btrim(p_query)) DESC,
+       AND (btrim(p_query)='' OR strpos(lower(concat_ws(' ',p.alias,p.username,p.player_number)),lower(btrim(p_query)))>0)
+     ORDER BY (lower(p.username)=lower(btrim(p_query)) OR lower(p.alias)=lower(btrim(p_query)) OR p.player_number=btrim(p_query)) DESC NULLS LAST,
               (m.chip_balance>0 OR m.promo_balance>0 OR a.agent_wallet_balance>0 OR a.promo_wallet_balance>0) DESC NULLS LAST,
               p.username,m.user_id LIMIT 50) matches
 $f$;

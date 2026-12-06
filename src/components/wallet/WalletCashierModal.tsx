@@ -1,5 +1,6 @@
 import { useOwnerClaimMemberSearch } from '../../hooks/useOwnerClaimMemberSearch';
 import OwnerWalletClaims from './OwnerWalletClaims';
+import { playerDisplayName } from '../../utils/playerDisplayName';
 import {
   memberClaimRpc,
   ownerClaimAmount,
@@ -1179,7 +1180,7 @@ export default function WalletCashierModal({
                 user_id: r.user_id,
                 username: r.username || undefined,
                 role: r.role,
-                name: r.display_name || r.username || 'Club Member',
+                name: playerDisplayName(r),
                 short_id: r.player_number || undefined,
                 chip_balance: r.player_wallet ?? undefined,
               })),

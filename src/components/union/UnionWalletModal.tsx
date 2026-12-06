@@ -47,6 +47,7 @@ import { supabase } from '../../lib/supabase';
 import { readUnionDirectory } from '../../services/unionDirectory';
 import { useAuthUser } from '../../hooks/useAuthUser';
 import { reportError } from '../../utils/errorReporter';
+import { playerDisplayName } from '../../utils/playerDisplayName';
 import { fmt, formatWalletChips } from '../../utils/format';
 import { unionApi } from '../../services/UnionApiService';
 import { classifyCashierRpcFailure } from '../../services/CashierResilience';
@@ -596,7 +597,7 @@ export function UnionWalletModal({
           data.map((row) => ({
             user_id: row.user_id,
             username: row.username,
-            display_name: row.display_name,
+            display_name: playerDisplayName(row),
             club_id: claimSearchClub,
             club_name: selectedClub?.name || null,
             avatar_url: null,

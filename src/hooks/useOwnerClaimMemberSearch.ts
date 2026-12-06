@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 
 export interface OwnerClaimMember {
   user_id: string;
+  alias: string | null;
   username: string | null;
   display_name: string | null;
   player_number: string | null;

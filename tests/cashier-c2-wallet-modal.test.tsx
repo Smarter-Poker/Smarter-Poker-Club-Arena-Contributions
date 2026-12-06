@@ -105,7 +105,8 @@ vi.mock('../src/lib/supabase', () => ({
               ? [
                   {
                     user_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01',
-                    display_name: 'Archived Member',
+                    alias: 'Archived Member',
+                    display_name: 'Private Profile Name',
                     username: 'archived',
                     player_number: '900004',
                     role: 'player',
@@ -730,6 +731,7 @@ describe('owner claim entry points', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Claim Back' }));
     fireEvent.change(screen.getByLabelText('Search Recipients'), { target: { value: 'archived' } });
     fireEvent.click(await screen.findByRole('button', { name: /Archived Member/ }));
+    expect(screen.queryByText('Private Profile Name')).toBeNull();
     expect(screen.getByRole('combobox', { name: 'Claim From' })).toHaveValue('player_wallet');
     expect(sends('fn_owner_claim_wallet_search')[0].args).toEqual({
       p_club_id: CLUB,

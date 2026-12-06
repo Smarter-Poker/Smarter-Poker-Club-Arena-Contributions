@@ -1,5 +1,5 @@
 -- Run in a migrated disposable database, with one synthetic club owner whose player
--- wallet is empty and one player holding exactly 50 unrestricted chips. Supply their UUIDs
+-- wallet is empty and one player with an Arena profile and 50 unrestricted chips. Supply their UUIDs
 -- as session settings owner_wallet_test.club_id, .owner_id and .holder_id.
 -- A fresh claim queue prevents this qualification from processing other work.
 BEGIN;
@@ -14,6 +14,8 @@ DECLARE
     later_op uuid := gen_random_uuid();
     own_op uuid := gen_random_uuid();
     own_start numeric;
+    player_alias text := 'Alias' || left(holder::text,8);
+    private_label text := 'Private' || left(holder::text,8);
     result jsonb;
     holder_balance numeric;
     old_bank numeric;
@@ -41,6 +43,13 @@ BEGIN
 
     PERFORM set_config('request.jwt.claim.sub',owner_user::text,true);
     PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',owner_user,'role','authenticated')::text,true);
+    UPDATE public.profiles SET alias=player_alias,display_name=private_label WHERE id=holder;
+    IF NOT FOUND THEN RAISE EXCEPTION 'The synthetic holder requires an Arena profile'; END IF;
+    result := public.fn_owner_claim_wallet_search(club,player_alias);
+    IF NOT (result @> jsonb_build_array(jsonb_build_object('user_id',holder,'alias',player_alias,'display_name',player_alias)))
+       OR public.fn_owner_claim_wallet_search(club,private_label) IS DISTINCT FROM '[]'::jsonb THEN
+        RAISE EXCEPTION 'Owner wallet directory exposed or searched a private profile name';
+    END IF;
     result := public.fn_owner_wallet_claim_back(club,holder,90,'player_wallet','club_bank','Partial test',partial_op);
     IF result->>'status' IS DISTINCT FROM 'partially_collected'
        OR (result->>'collected_amount')::numeric IS DISTINCT FROM 50

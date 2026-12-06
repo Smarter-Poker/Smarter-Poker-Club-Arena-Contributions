@@ -278,7 +278,7 @@ BEGIN
      WHERE version = '20261206045003'
        AND name = 'owner_wallet_claims_settle_available_chips'
        AND cardinality(statements) = 1
-       AND md5(statements[1]) = 'd2db2f382f71e032c1238c1d910cae01'
+       AND md5(statements[1]) = 'b0a1a29368ef9fcc2854b3ce846dd81f'
   ) THEN
     RAISE EXCEPTION 'cashier owner claim migration history drift';
   END IF;
@@ -748,7 +748,7 @@ BEGIN
       jsonb_build_object('signature', 'public.fn_owner_wallet_claim_back(uuid,uuid,numeric,text,text,text,uuid,uuid,uuid)',
         'hash', '537988baae1f9e9d5151927b2a703bf9'),
       jsonb_build_object('signature', 'public.fn_owner_claim_wallet_search(uuid,text,uuid)',
-        'hash', '8cdc7c964729c3fc3f2a4a627af1201e'),
+        'hash', '2669dd4c6195b4bc20f9aaf2fd95935d'),
       jsonb_build_object('signature', 'public.fn_owner_wallet_claims(uuid,uuid)',
         'hash', '62cf3cb39ba31cca96923a7280253b83'),
       jsonb_build_object('signature', 'public.fn_cancel_owner_wallet_claim(uuid)',

@@ -2516,7 +2516,8 @@ it('finds a member from the owner Claim Back dialog and reports exactly what was
         data: [
           {
             user_id: PLAYER_IDS[0],
-            display_name: 'MERK616',
+            alias: 'MERK616',
+            display_name: 'Private Profile Name',
             username: 'merk616',
             player_number: '1022942',
             role: 'player',

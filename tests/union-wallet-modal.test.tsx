@@ -194,7 +194,16 @@ describe('UnionWalletModal', () => {
     rpc.mockImplementation((fn: string, args: unknown) =>
       fn === 'fn_owner_claim_wallet_search'
         ? Promise.resolve({
-            data: [{ user_id: 'past', username: 'retained', role: 'player', status: 'departed' }],
+            data: [
+              {
+                user_id: 'past',
+                alias: 'Retained',
+                username: 'archived',
+                display_name: 'Private Profile Name',
+                role: 'player',
+                status: 'departed',
+              },
+            ],
             error: null,
           })
         : previous(fn, args)
@@ -204,6 +213,7 @@ describe('UnionWalletModal', () => {
       target: { value: 'c-2' },
     });
     fireEvent.click(await screen.findByText('Retained'));
+    expect(screen.queryByText('Private Profile Name')).toBeNull();
     expect(rpc).toHaveBeenCalledWith('fn_owner_claim_wallet_search', {
       p_union_id: UNION_ID,
       p_club_id: 'c-2',

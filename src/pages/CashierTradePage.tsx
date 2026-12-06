@@ -3909,7 +3909,7 @@ function CashierTradeWorkspace() {
                   .filter((r) => !rosterById.has(r.user_id))
                   .map((r) => ({
                     ...r,
-                    name: r.display_name || r.username,
+                    name: playerDisplayName(r),
                     chip_balance: r.player_wallet,
                     role_rank: 0,
                   })),
