@@ -3,9 +3,26 @@ import {
   memberClaimRpc,
   ownerClaimAmount,
   ownerClaimReceipt,
+  ownerClaimQueuePreview,
 } from '../../src/services/ownerWalletClaim';
 
 describe('Owner wallet claim receipts', () => {
+  it('quotes an exact nonnegative shortfall, including large original spellings', () => {
+    expect(ownerClaimQueuePreview(0.3, 0.1)).toBe(
+      'At Least 0.20 Will Be Collected From Future Available Chips.'
+    );
+    expect(ownerClaimQueuePreview('9007199254740993.27', 25.01)).toBe(
+      'At Least 9,007,199,254,740,968.26 Will Be Collected From Future Available Chips.'
+    );
+    expect(ownerClaimQueuePreview('9007199254740993.27', '9007199254740993.26')).toBe(
+      'At Least 0.01 Will Be Collected From Future Available Chips.'
+    );
+    expect(ownerClaimQueuePreview(0.06, 0.07)).toBe('');
+    expect(ownerClaimQueuePreview('1.00', 1)).toBe('');
+    expect(ownerClaimQueuePreview('9007199254740993.27', Number('9007199254740993.26'))).toBe(
+      'The Receipt Will Show Any Amount Due From Future Available Chips.'
+    );
+  });
   it('compares every cent above the safe Javascript integer range', () => {
     const requested = ownerClaimAmount('900,719,925,474,099.91', 900719925474099.9);
     expect(requested).toBe('900719925474099.91');
