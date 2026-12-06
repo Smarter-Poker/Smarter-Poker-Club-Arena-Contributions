@@ -756,3 +756,7 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 132px;
 }
+
+.hand-reward-board,.hand-reward-review{padding:12px 16px;border:1px solid #52728d;background:#112739;color:#e5f3ff;border-radius:8px;margin:8px 0}
+.hand-reward-board p{font-size:1.2rem;letter-spacing:.08em}.hand-reward-review a{color:#a3dbff}
+@media(min-width:750px){.hand-card__detail[data-reward-layout='arena-layout']{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,.45fr);gap:12px}.hand-reward-review{grid-column:2;grid-row:1 / span 2;align-self:start}}

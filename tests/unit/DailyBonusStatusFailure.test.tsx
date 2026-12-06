@@ -61,6 +61,7 @@ describe('Daily Bonus status failure ownership', () => {
       })
     );
     const view = render(<DailyBonusEntry />);
+    await act(async () => { await Promise.resolve(); });
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
     view.unmount();
     await act(async () => reject(new TypeError('Failed to fetch')));
@@ -86,3 +87,8 @@ describe('Daily Bonus status failure ownership', () => {
     );
   });
 });
+
+vi.mock('../../src/components/member-rewards/memberRewards', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/components/member-rewards/memberRewards')>()),
+  rewardsRpc: vi.fn(async () => ({ program: 'legacy' })),
+}));

@@ -1,0 +1,1362 @@
+{
+  "stamps": [
+    "Spade",
+    "Compass",
+    "King",
+    "Blue Steel",
+    "River",
+    "Crown",
+    "Royal Seal",
+    "Diamond",
+    "Anchor",
+    "Knight",
+    "Silver Edge",
+    "Dealer",
+    "Orbit",
+    "Crown Seal",
+    "Final Table",
+    "Chip Tower",
+    "Pocket Pair",
+    "Feature Table",
+    "Trophy Cup",
+    "Replay Reel",
+    "Finalist Crest",
+    "Early Position",
+    "Hijack",
+    "Cutoff",
+    "Button",
+    "Small Blind",
+    "Big Blind",
+    "Position Compass"
+  ],
+  "cosmetics": {
+    "7": [
+      [
+        "River Crest Badge",
+        "rivercrest"
+      ],
+      [
+        "Midnight Deck Card Back",
+        "midnightdeck"
+      ]
+    ],
+    "14": [
+      [
+        "Crown Frame",
+        "crownframe"
+      ],
+      [
+        "Blue Steel Card Back",
+        "bluesteeldeck"
+      ]
+    ],
+    "21": [
+      [
+        "Final Table Replay Cover",
+        "replaycover"
+      ],
+      [
+        "Finalist Profile Pin",
+        "profilepin"
+      ]
+    ],
+    "28": [
+      [
+        "Position Lab Collection Cover",
+        "positioncover"
+      ],
+      [
+        "Position Compass Pin",
+        "positionpin"
+      ]
+    ]
+  },
+  "shelf": [
+    [
+      "Grid Shelf Display",
+      "shelfgrid"
+    ],
+    [
+      "Gallery Shelf Display",
+      "shelfgallery"
+    ]
+  ],
+  "arena": [
+    {
+      "name": "Choose A Table Perk",
+      "art": "watch",
+      "desc": "Select One Personal Benefit For This Check-In.",
+      "access": "One Use · Expires In 7 Days",
+      "choices": [
+        [
+          "20-Second Time Bank",
+          "watch"
+        ],
+        [
+          "Rabbit Hunt",
+          "rabbit"
+        ]
+      ],
+      "ids": [
+        "bank",
+        "rabbit"
+      ]
+    },
+    {
+      "name": "Cobalt Deck",
+      "art": "cobaltdeck",
+      "desc": "Try The Cobalt Card Back In Your Personal Table View.",
+      "access": "24 Hours From Equip",
+      "choices": [],
+      "ids": [
+        "cobalt"
+      ]
+    },
+    {
+      "name": "Two Table Reactions",
+      "art": "reaction",
+      "desc": "Add Two Table Reactions To Your Personal Inventory.",
+      "access": "Two Uses · Expire In 7 Days",
+      "choices": [],
+      "ids": [
+        "react2"
+      ]
+    },
+    {
+      "name": "Choose A Table Perk",
+      "art": "rabbit",
+      "desc": "Select One Personal Benefit For This Check-In.",
+      "access": "One Use · Expires In 7 Days",
+      "choices": [
+        [
+          "Rabbit Hunt",
+          "rabbit"
+        ],
+        [
+          "Table Reaction",
+          "reaction"
+        ]
+      ],
+      "ids": [
+        "rabbit",
+        "react"
+      ]
+    },
+    {
+      "name": "Brushed Steel Felt",
+      "art": "steelfelt",
+      "desc": "Try A Brushed-Steel Felt In Your Personal Table View.",
+      "access": "24 Hours From Equip",
+      "choices": [],
+      "ids": [
+        "steel"
+      ]
+    },
+    {
+      "name": "20-Second Time Bank",
+      "art": "watch",
+      "desc": "One 20-Second Extension At Supported Tables.",
+      "access": "One Use · Expires In 7 Days",
+      "choices": [],
+      "ids": [
+        "bank"
+      ]
+    },
+    {
+      "name": "Choose A Table Skin",
+      "art": "royalbutton",
+      "desc": "Select One Personal Benefit For This Check-In.",
+      "access": "72 Hours From Equip",
+      "choices": [
+        [
+          "Royal Dealer Button",
+          "royalbutton"
+        ],
+        [
+          "Midnight Deck",
+          "midnightdeck"
+        ]
+      ],
+      "ids": [
+        "royal",
+        "midnight"
+      ]
+    },
+    {
+      "name": "Replay Note Template",
+      "art": "positionnotes",
+      "desc": "Select One Personal Benefit For This Check-In.",
+      "access": "Permanent · Private",
+      "choices": [
+        [
+          "Position Notes",
+          "positionnotes"
+        ],
+        [
+          "Pot Odds Notes",
+          "potoddsnotes"
+        ]
+      ],
+      "ids": [
+        "pn",
+        "on"
+      ]
+    },
+    {
+      "name": "Ice Deck",
+      "art": "icedeck",
+      "desc": "Try A Silver And Ice-Blue Card Back.",
+      "access": "24 Hours From Equip",
+      "choices": [],
+      "ids": [
+        "ice"
+      ]
+    },
+    {
+      "name": "Choose A Table Perk",
+      "art": "watch",
+      "desc": "Select One Personal Benefit For This Check-In.",
+      "access": "One Use · Expires In 7 Days",
+      "choices": [
+        [
+          "20-Second Time Bank",
+          "watch"
+        ],
+        [
+          "Rabbit Hunt",
+          "rabbit"
+        ]
+      ],
+      "ids": [
+        "bank",
+        "rabbit"
+      ]
+    },
+    {
+      "name": "Carbon Felt",
+      "art": "carbonfelt",
+      "desc": "Try A Woven Carbon Felt In Your Personal Table View.",
+      "access": "24 Hours From Equip",
+      "choices": [],
+      "ids": [
+        "carbon"
+      ]
+    },
+    {
+      "name": "Rabbit Hunt",
+      "art": "rabbit",
+      "desc": "Reveal An Eligible Unplayed Board At A Supported Table.",
+      "access": "One Use · Expires In 7 Days",
+      "choices": [],
+      "ids": [
+        "rabbit"
+      ]
+    },
+    {
+      "name": "Replay Study Pack",
+      "art": "replaypack",
+      "desc": "Keep An Annotated Endgame Hand Example In Your Private Study Archive.",
+      "access": "Permanent · Private",
+      "choices": [],
+      "ids": [
+        "pack"
+      ]
+    },
+    {
+      "name": "Choose A Table Skin",
+      "art": "sapphirebutton",
+      "desc": "Select One Personal Benefit For This Check-In.",
+      "access": "72 Hours From Equip",
+      "choices": [
+        [
+          "Sapphire Dealer Button",
+          "sapphirebutton"
+        ],
+        [
+          "Blue Steel Deck",
+          "bluesteeldeck"
+        ]
+      ],
+      "ids": [
+        "sapphire",
+        "blue"
+      ]
+    },
+    {
+      "name": "Replay Bookmark",
+      "art": "bookmark",
+      "desc": "Save A Private Replay Marker For A Hand You Want To Revisit.",
+      "access": "One Marker · Private",
+      "choices": [],
+      "ids": [
+        "bookmark"
+      ]
+    },
+    {
+      "name": "Table Reaction",
+      "art": "reaction",
+      "desc": "Add One Table Reaction To Your Personal Inventory.",
+      "access": "One Use · Expires In 7 Days",
+      "choices": [],
+      "ids": [
+        "react"
+      ]
+    },
+    {
+      "name": "Replay Annotation Template",
+      "art": "positionnotes",
+      "desc": "Save A Reusable Position-Based Annotation Template.",
+      "access": "Permanent · Private",
+      "choices": [],
+      "ids": [
+        "annotation"
+      ]
+    },
+    {
+      "name": "Cobalt Deck",
+      "art": "cobaltdeck",
+      "desc": "Try The Cobalt Card Back In Your Personal Table View.",
+      "access": "24 Hours From Equip",
+      "choices": [],
+      "ids": [
+        "cobalt"
+      ]
+    },
+    {
+      "name": "Choose A Table Perk",
+      "art": "watch",
+      "desc": "Select One Personal Benefit For This Check-In.",
+      "access": "One Use · Expires In 7 Days",
+      "choices": [
+        [
+          "20-Second Time Bank",
+          "watch"
+        ],
+        [
+          "Table Reaction",
+          "reaction"
+        ]
+      ],
+      "ids": [
+        "bank",
+        "react"
+      ]
+    },
+    {
+      "name": "Rabbit Hunt",
+      "art": "rabbit",
+      "desc": "Reveal An Eligible Unplayed Board At A Supported Table.",
+      "access": "One Use · Expires In 7 Days",
+      "choices": [],
+      "ids": [
+        "rabbit"
+      ]
+    },
+    {
+      "name": "Choose A Personal View",
+      "art": "royalbutton",
+      "desc": "Select One Personal Benefit For This Check-In.",
+      "access": "72 Hours From Equip",
+      "choices": [
+        [
+          "Royal Dealer Button",
+          "royalbutton"
+        ],
+        [
+          "Hand-Review Layout",
+          "layout"
+        ]
+      ],
+      "ids": [
+        "royal",
+        "layout"
+      ]
+    },
+    {
+      "name": "Session Notes",
+      "art": "sessionnotes",
+      "desc": "Keep A Private Layout For Recording A Session Takeaway.",
+      "access": "Permanent · Private",
+      "choices": [],
+      "ids": [
+        "session"
+      ]
+    },
+    {
+      "name": "Two Table Reactions",
+      "art": "reaction",
+      "desc": "Add Two Table Reactions To Your Personal Inventory.",
+      "access": "Two Uses · Expire In 7 Days",
+      "choices": [],
+      "ids": [
+        "react2"
+      ]
+    },
+    {
+      "name": "Ice Deck",
+      "art": "icedeck",
+      "desc": "Try A Silver And Ice-Blue Card Back.",
+      "access": "24 Hours From Equip",
+      "choices": [],
+      "ids": [
+        "ice"
+      ]
+    },
+    {
+      "name": "Choose A Table Perk",
+      "art": "rabbit",
+      "desc": "Select One Personal Benefit For This Check-In.",
+      "access": "One Use · Expires In 7 Days",
+      "choices": [
+        [
+          "Rabbit Hunt",
+          "rabbit"
+        ],
+        [
+          "20-Second Time Bank",
+          "watch"
+        ]
+      ],
+      "ids": [
+        "rabbit",
+        "bank"
+      ]
+    },
+    {
+      "name": "Board-Reader Layout",
+      "art": "boardlayout",
+      "desc": "Try A Board-First Study Layout In Hand History.",
+      "access": "24 Hours From Equip",
+      "choices": [],
+      "ids": [
+        "board"
+      ]
+    },
+    {
+      "name": "Brushed Steel Felt",
+      "art": "steelfelt",
+      "desc": "Try A Brushed-Steel Felt In Your Personal Table View.",
+      "access": "24 Hours From Equip",
+      "choices": [],
+      "ids": [
+        "steel"
+      ]
+    },
+    {
+      "name": "Choose A Table Finish",
+      "art": "bluesteeldeck",
+      "desc": "Select One Personal Benefit For This Check-In.",
+      "access": "72 Hours From Equip",
+      "choices": [
+        [
+          "Blue Steel Deck",
+          "bluesteeldeck"
+        ],
+        [
+          "Sapphire Dealer Button",
+          "sapphirebutton"
+        ]
+      ],
+      "ids": [
+        "blue",
+        "sapphire"
+      ]
+    }
+  ],
+  "tasks": [
+    [
+      "Answer A Free Trivia Question",
+      "Finish A Practice Drill",
+      "Annotate A Sample Hand"
+    ],
+    [
+      "Choose A Preflop Line",
+      "Rank A Sample Hand",
+      "Finish A Practice Drill"
+    ],
+    [
+      "Record A Sample Hand Read",
+      "Answer A Free Trivia Question",
+      "Complete A Sandbox Spot"
+    ],
+    [
+      "Annotate A Sample Hand",
+      "Solve A Board-Reading Puzzle",
+      "Answer A Free Trivia Question"
+    ],
+    [
+      "Identify The Best Hand",
+      "Choose A Preflop Line",
+      "Finish A Lesson Checkpoint"
+    ],
+    [
+      "Complete A Sandbox Spot",
+      "Solve A Pot-Odds Quiz",
+      "Annotate A Sample Hand"
+    ],
+    [
+      "Solve A Board-Reading Puzzle",
+      "Finish A Practice Drill",
+      "Review A Marked Hand And Answer Its Prompt"
+    ],
+    [
+      "Finish A Lesson Checkpoint",
+      "Rank A Sample Hand",
+      "Answer A Free Trivia Question"
+    ],
+    [
+      "Annotate A Sample Hand",
+      "Complete A Sandbox Spot",
+      "Solve A Pot-Odds Quiz"
+    ],
+    [
+      "Choose A Preflop Line",
+      "Identify The Best Hand",
+      "Finish A Practice Drill"
+    ],
+    [
+      "Solve A Board-Reading Puzzle",
+      "Finish A Lesson Checkpoint",
+      "Record A Sample Hand Read"
+    ],
+    [
+      "Solve A Pot-Odds Quiz",
+      "Review A Marked Hand And Answer Its Prompt",
+      "Rank A Sample Hand"
+    ],
+    [
+      "Finish A Practice Drill",
+      "Review A Marked Hand And Answer Its Prompt",
+      "Choose A Preflop Line"
+    ],
+    [
+      "Complete A Sandbox Spot",
+      "Annotate A Sample Hand",
+      "Identify The Best Hand"
+    ],
+    [
+      "Choose A Preflop Line",
+      "Solve A Board-Reading Puzzle",
+      "Annotate A Sample Hand"
+    ],
+    [
+      "Annotate A Sample Hand",
+      "Finish A Practice Drill",
+      "Complete A Sandbox Spot"
+    ],
+    [
+      "Solve A Board-Reading Puzzle",
+      "Complete A Sandbox Spot",
+      "Annotate A Sample Hand"
+    ],
+    [
+      "Annotate A Sample Hand",
+      "Choose A Preflop Line",
+      "Review A Marked Hand And Answer Its Prompt"
+    ],
+    [
+      "Finish A Lesson Checkpoint",
+      "Choose A Preflop Line",
+      "Annotate A Sample Hand"
+    ],
+    [
+      "Choose A Preflop Line",
+      "Finish A Lesson Checkpoint",
+      "Rank A Sample Hand"
+    ],
+    [
+      "Annotate A Sample Hand",
+      "Review A Marked Hand And Answer Its Prompt",
+      "Record A Sample Hand Read"
+    ],
+    [
+      "Solve A Pot-Odds Quiz",
+      "Identify The Best Hand",
+      "Annotate A Sample Hand"
+    ],
+    [
+      "Complete A Sandbox Spot",
+      "Review A Marked Hand And Answer Its Prompt",
+      "Solve A Pot-Odds Quiz"
+    ],
+    [
+      "Finish A Practice Drill",
+      "Review A Marked Hand And Answer Its Prompt",
+      "Annotate A Sample Hand"
+    ],
+    [
+      "Record A Sample Hand Read",
+      "Finish A Lesson Checkpoint",
+      "Choose A Preflop Line"
+    ],
+    [
+      "Solve A Pot-Odds Quiz",
+      "Review A Marked Hand And Answer Its Prompt",
+      "Finish A Practice Drill"
+    ],
+    [
+      "Complete A Sandbox Spot",
+      "Solve A Board-Reading Puzzle",
+      "Annotate A Sample Hand"
+    ],
+    [
+      "Complete A Sandbox Spot",
+      "Annotate A Sample Hand",
+      "Record A Sample Hand Read"
+    ]
+  ],
+  "badges": {
+    "7": [
+      "Mission Ace Badge",
+      "missionace",
+      "Your Seventh Lifetime Mission Seal Unlocks A Permanent Badge."
+    ],
+    "14": [
+      "Analyst Badge",
+      "analyst",
+      "Your Fourteenth Lifetime Mission Seal Unlocks A Permanent Badge."
+    ],
+    "21": [
+      "Final Table Study Pack",
+      "studypack",
+      "Three Curated Hands Join Your Private Study Collection."
+    ],
+    "28": [
+      "Hand-Analysis Worksheet",
+      "worksheet",
+      "Keep A Reusable Hand-Analysis Worksheet."
+    ]
+  },
+  "index": [
+    {
+      "id": "stamp-1",
+      "label": "Spade Stamp",
+      "art": "stamp1",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 1 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 1
+    },
+    {
+      "id": "stamp-2",
+      "label": "Compass Stamp",
+      "art": "stamp2",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 2 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 2
+    },
+    {
+      "id": "stamp-3",
+      "label": "King Stamp",
+      "art": "stamp3",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 3 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 3
+    },
+    {
+      "id": "stamp-4",
+      "label": "Blue Steel Stamp",
+      "art": "stamp4",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 4 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 4
+    },
+    {
+      "id": "stamp-5",
+      "label": "River Stamp",
+      "art": "stamp5",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 5 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 5
+    },
+    {
+      "id": "stamp-6",
+      "label": "Crown Stamp",
+      "art": "stamp6",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 6 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 6
+    },
+    {
+      "id": "stamp-7",
+      "label": "Royal Seal Stamp",
+      "art": "stamp7",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 7 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 7
+    },
+    {
+      "id": "stamp-8",
+      "label": "Diamond Stamp",
+      "art": "stamp8",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 8 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 8
+    },
+    {
+      "id": "stamp-9",
+      "label": "Anchor Stamp",
+      "art": "stamp9",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 9 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 9
+    },
+    {
+      "id": "stamp-10",
+      "label": "Knight Stamp",
+      "art": "stamp10",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 10 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 10
+    },
+    {
+      "id": "stamp-11",
+      "label": "Silver Edge Stamp",
+      "art": "stamp11",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 11 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 11
+    },
+    {
+      "id": "stamp-12",
+      "label": "Dealer Stamp",
+      "art": "stamp12",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 12 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 12
+    },
+    {
+      "id": "stamp-13",
+      "label": "Orbit Stamp",
+      "art": "stamp13",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 13 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 13
+    },
+    {
+      "id": "stamp-14",
+      "label": "Crown Seal Stamp",
+      "art": "stamp14",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 14 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 14
+    },
+    {
+      "id": "stamp-15",
+      "label": "Final Table Stamp",
+      "art": "stamp15",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 15 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 15
+    },
+    {
+      "id": "stamp-16",
+      "label": "Chip Tower Stamp",
+      "art": "stamp16",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 16 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 16
+    },
+    {
+      "id": "stamp-17",
+      "label": "Pocket Pair Stamp",
+      "art": "stamp17",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 17 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 17
+    },
+    {
+      "id": "stamp-18",
+      "label": "Feature Table Stamp",
+      "art": "stamp18",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 18 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 18
+    },
+    {
+      "id": "stamp-19",
+      "label": "Trophy Cup Stamp",
+      "art": "stamp19",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 19 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 19
+    },
+    {
+      "id": "stamp-20",
+      "label": "Replay Reel Stamp",
+      "art": "stamp20",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 20 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 20
+    },
+    {
+      "id": "stamp-21",
+      "label": "Finalist Crest Stamp",
+      "art": "stamp21",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 21 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 21
+    },
+    {
+      "id": "stamp-22",
+      "label": "Early Position Stamp",
+      "art": "stamp22",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 22 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 22
+    },
+    {
+      "id": "stamp-23",
+      "label": "Hijack Stamp",
+      "art": "stamp23",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 23 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 23
+    },
+    {
+      "id": "stamp-24",
+      "label": "Cutoff Stamp",
+      "art": "stamp24",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 24 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 24
+    },
+    {
+      "id": "stamp-25",
+      "label": "Button Stamp",
+      "art": "stamp25",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 25 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 25
+    },
+    {
+      "id": "stamp-26",
+      "label": "Small Blind Stamp",
+      "art": "stamp26",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 26 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 26
+    },
+    {
+      "id": "stamp-27",
+      "label": "Big Blind Stamp",
+      "art": "stamp27",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 27 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 27
+    },
+    {
+      "id": "stamp-28",
+      "label": "Position Compass Stamp",
+      "art": "stamp28",
+      "group": "hub",
+      "kind": "Passport Stamp",
+      "desc": "Visit 28 In Each 28-Visit Edition. The Passport Records Its Chapter And Actual Visit Number.",
+      "firstDay": 28
+    },
+    {
+      "id": "cosmetic-rivercrest",
+      "label": "River Crest Badge",
+      "art": "rivercrest",
+      "group": "hub",
+      "kind": "Permanent Cosmetic",
+      "desc": "Select One Unowned Item On An Eligible Passport Milestone. Owned Items Carry Forward.",
+      "firstDay": 7
+    },
+    {
+      "id": "cosmetic-midnightdeck",
+      "label": "Midnight Deck Card Back",
+      "art": "midnightdeck",
+      "group": "hub",
+      "kind": "Permanent Cosmetic",
+      "desc": "Select One Unowned Item On An Eligible Passport Milestone. Owned Items Carry Forward.",
+      "firstDay": 7
+    },
+    {
+      "id": "cosmetic-crownframe",
+      "label": "Crown Frame",
+      "art": "crownframe",
+      "group": "hub",
+      "kind": "Permanent Cosmetic",
+      "desc": "Select One Unowned Item On An Eligible Passport Milestone. Owned Items Carry Forward.",
+      "firstDay": 14
+    },
+    {
+      "id": "cosmetic-bluesteeldeck",
+      "label": "Blue Steel Card Back",
+      "art": "bluesteeldeck",
+      "group": "hub",
+      "kind": "Permanent Cosmetic",
+      "desc": "Select One Unowned Item On An Eligible Passport Milestone. Owned Items Carry Forward.",
+      "firstDay": 14
+    },
+    {
+      "id": "cosmetic-replaycover",
+      "label": "Final Table Replay Cover",
+      "art": "replaycover",
+      "group": "hub",
+      "kind": "Permanent Cosmetic",
+      "desc": "Select One Unowned Item On An Eligible Passport Milestone. Owned Items Carry Forward.",
+      "firstDay": 21
+    },
+    {
+      "id": "cosmetic-profilepin",
+      "label": "Finalist Profile Pin",
+      "art": "profilepin",
+      "group": "hub",
+      "kind": "Permanent Cosmetic",
+      "desc": "Select One Unowned Item On An Eligible Passport Milestone. Owned Items Carry Forward.",
+      "firstDay": 21
+    },
+    {
+      "id": "cosmetic-positioncover",
+      "label": "Position Lab Collection Cover",
+      "art": "positioncover",
+      "group": "hub",
+      "kind": "Permanent Cosmetic",
+      "desc": "Select One Unowned Item On An Eligible Passport Milestone. Owned Items Carry Forward.",
+      "firstDay": 28
+    },
+    {
+      "id": "cosmetic-positionpin",
+      "label": "Position Compass Pin",
+      "art": "positionpin",
+      "group": "hub",
+      "kind": "Permanent Cosmetic",
+      "desc": "Select One Unowned Item On An Eligible Passport Milestone. Owned Items Carry Forward.",
+      "firstDay": 28
+    },
+    {
+      "id": "shelf-shelfgrid",
+      "label": "Grid Shelf Display",
+      "art": "shelfgrid",
+      "group": "hub",
+      "kind": "Cabinet Display",
+      "desc": "A Reversible Display Choice When The Entire Permanent Cosmetic Pool Is Owned.",
+      "firstDay": 7
+    },
+    {
+      "id": "shelf-shelfgallery",
+      "label": "Gallery Shelf Display",
+      "art": "shelfgallery",
+      "group": "hub",
+      "kind": "Cabinet Display",
+      "desc": "A Reversible Display Choice When The Entire Permanent Cosmetic Pool Is Owned.",
+      "firstDay": 7
+    },
+    {
+      "id": "arena-bank",
+      "label": "20-Second Time Bank",
+      "art": "watch",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "One 20-Second Extension At Supported Tables. One Use · Expires In 7 Days.",
+      "firstDay": 1
+    },
+    {
+      "id": "arena-rabbit",
+      "label": "Rabbit Hunt",
+      "art": "rabbit",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Reveal An Eligible Unplayed Board At A Supported Table. One Use · Expires In 7 Days.",
+      "firstDay": 1
+    },
+    {
+      "id": "arena-react2",
+      "label": "Two Table Reactions",
+      "art": "reaction",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Add Two Table Reactions To Your Personal Inventory. Two Uses · Expire In 7 Days.",
+      "firstDay": 3
+    },
+    {
+      "id": "arena-react",
+      "label": "Table Reaction",
+      "art": "reaction",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Add One Table Reaction To Your Personal Inventory. One Use · Expires In 7 Days.",
+      "firstDay": 4
+    },
+    {
+      "id": "arena-cobalt",
+      "label": "Cobalt Deck",
+      "art": "cobaltdeck",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Try The Cobalt Card Back In Your Personal Table View. 24 Hours From Equip.",
+      "firstDay": 2
+    },
+    {
+      "id": "arena-steel",
+      "label": "Brushed Steel Felt",
+      "art": "steelfelt",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Try A Brushed-Steel Felt In Your Personal Table View. 24 Hours From Equip.",
+      "firstDay": 5
+    },
+    {
+      "id": "arena-royal",
+      "label": "Royal Dealer Button",
+      "art": "royalbutton",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Equip The Royal Dealer-Button Skin In Your Own Table View. 72 Hours From Equip.",
+      "firstDay": 7
+    },
+    {
+      "id": "arena-midnight",
+      "label": "Midnight Deck",
+      "art": "midnightdeck",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Equip The Midnight Card Back In Your Own Table View. 72 Hours From Equip.",
+      "firstDay": 7
+    },
+    {
+      "id": "arena-pn",
+      "label": "Position Notes",
+      "art": "positionnotes",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Save The Position Notes Template In Arena Hand History. Permanent · Private.",
+      "firstDay": 8
+    },
+    {
+      "id": "arena-on",
+      "label": "Pot Odds Notes",
+      "art": "potoddsnotes",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Save The Pot Odds Notes Template In Arena Hand History. Permanent · Private.",
+      "firstDay": 8
+    },
+    {
+      "id": "arena-ice",
+      "label": "Ice Deck",
+      "art": "icedeck",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Try A Silver And Ice-Blue Card Back. 24 Hours From Equip.",
+      "firstDay": 9
+    },
+    {
+      "id": "arena-carbon",
+      "label": "Carbon Felt",
+      "art": "carbonfelt",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Try A Woven Carbon Felt In Your Personal Table View. 24 Hours From Equip.",
+      "firstDay": 11
+    },
+    {
+      "id": "arena-pack",
+      "label": "Replay Study Pack",
+      "art": "replaypack",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Keep An Annotated Endgame Hand Example In Your Private Study Archive. Permanent · Private.",
+      "firstDay": 13
+    },
+    {
+      "id": "arena-sapphire",
+      "label": "Sapphire Dealer Button",
+      "art": "sapphirebutton",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Equip A Sapphire Dealer-Button Skin In Your Own Table View. 72 Hours From Equip.",
+      "firstDay": 14
+    },
+    {
+      "id": "arena-blue",
+      "label": "Blue Steel Deck",
+      "art": "bluesteeldeck",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Equip A Brushed Blue Steel Card Back In Your Own Table View. 72 Hours From Equip.",
+      "firstDay": 14
+    },
+    {
+      "id": "arena-bookmark",
+      "label": "Replay Bookmark",
+      "art": "bookmark",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Save A Private Replay Marker For A Hand You Want To Revisit. One Marker · Private.",
+      "firstDay": 15
+    },
+    {
+      "id": "arena-annotation",
+      "label": "Replay Annotation Template",
+      "art": "positionnotes",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Save A Reusable Position-Based Annotation Template. Permanent · Private.",
+      "firstDay": 17
+    },
+    {
+      "id": "arena-layout",
+      "label": "Hand-Review Layout",
+      "art": "layout",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Try A Dedicated Replay View With A Note Panel Beside The Board. 72 Hours From Equip.",
+      "firstDay": 21
+    },
+    {
+      "id": "arena-session",
+      "label": "Session Notes",
+      "art": "sessionnotes",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Keep A Private Layout For Recording A Session Takeaway. Permanent · Private.",
+      "firstDay": 22
+    },
+    {
+      "id": "arena-board",
+      "label": "Board-Reader Layout",
+      "art": "boardlayout",
+      "group": "arena",
+      "kind": "Arena Reward",
+      "desc": "Try A Board-First Study Layout In Hand History. 24 Hours From Equip.",
+      "firstDay": 26
+    },
+    {
+      "id": "mission-missionace",
+      "label": "Mission Ace Badge",
+      "art": "missionace",
+      "group": "missions",
+      "kind": "Lifetime Milestone",
+      "desc": "Your Seventh Lifetime Mission Seal Unlocks A Permanent Badge.",
+      "firstDay": 7,
+      "engraving": "7"
+    },
+    {
+      "id": "mission-analyst",
+      "label": "Analyst Badge",
+      "art": "analyst",
+      "group": "missions",
+      "kind": "Lifetime Milestone",
+      "desc": "Your Fourteenth Lifetime Mission Seal Unlocks A Permanent Badge.",
+      "firstDay": 14,
+      "engraving": "14"
+    },
+    {
+      "id": "mission-studypack",
+      "label": "Final Table Study Pack",
+      "art": "studypack",
+      "group": "missions",
+      "kind": "Lifetime Milestone",
+      "desc": "Three Curated Hands Join Your Private Study Collection.",
+      "firstDay": 21,
+      "engraving": "21"
+    },
+    {
+      "id": "mission-worksheet",
+      "label": "Hand-Analysis Worksheet",
+      "art": "worksheet",
+      "group": "missions",
+      "kind": "Lifetime Milestone",
+      "desc": "Keep A Reusable Hand-Analysis Worksheet.",
+      "firstDay": 28,
+      "engraving": "28"
+    },
+    {
+      "id": "mission-seal",
+      "label": "Mission Seal",
+      "art": "medal",
+      "group": "missions",
+      "kind": "Progress",
+      "desc": "One Seal For Two Distinct Verified Tasks On A Reward Date.",
+      "firstDay": 1
+    },
+    {
+      "id": "mission-diamonds",
+      "label": "4 Diamonds",
+      "art": "diamonds",
+      "group": "missions",
+      "kind": "Funded Completion",
+      "desc": "Two Unpaid Qualifying Tasks On An Eligible Date. Member Limits Are 4 / 12 / 48.",
+      "firstDay": 1
+    },
+    {
+      "id": "hub-record-30",
+      "label": "30 Visits",
+      "art": "honor30",
+      "group": "hub",
+      "kind": "Engraved Recognition",
+      "desc": "Once At 30 Visits. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 30,
+      "engraving": "30"
+    },
+    {
+      "id": "hub-record-60",
+      "label": "60 Visits",
+      "art": "honor60",
+      "group": "hub",
+      "kind": "Engraved Recognition",
+      "desc": "Once At 60 Visits. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 60,
+      "engraving": "60"
+    },
+    {
+      "id": "hub-record-100",
+      "label": "100 Visits",
+      "art": "honor100",
+      "group": "hub",
+      "kind": "Engraved Recognition",
+      "desc": "Once At 100 Visits. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 100,
+      "engraving": "100"
+    },
+    {
+      "id": "hub-record-365",
+      "label": "First-Year Visits Recognition",
+      "art": "honor365",
+      "group": "hub",
+      "kind": "Engraved Recognition",
+      "desc": "Once At 365 Visits. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 365,
+      "engraving": "365"
+    },
+    {
+      "id": "hub-record-730",
+      "label": "Annual Visits Recognition",
+      "art": "honorannual",
+      "group": "hub",
+      "kind": "Engraved Recognition",
+      "desc": "Issued After Two Or More Complete 365-Day Periods On This Track, Engraved With The Actual Total. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 730,
+      "engraving": "730"
+    },
+    {
+      "id": "arena-record-30",
+      "label": "30 Check-Ins",
+      "art": "honor30",
+      "group": "arena",
+      "kind": "Engraved Recognition",
+      "desc": "Once At 30 Check-Ins. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 30,
+      "engraving": "30"
+    },
+    {
+      "id": "arena-record-60",
+      "label": "60 Check-Ins",
+      "art": "honor60",
+      "group": "arena",
+      "kind": "Engraved Recognition",
+      "desc": "Once At 60 Check-Ins. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 60,
+      "engraving": "60"
+    },
+    {
+      "id": "arena-record-100",
+      "label": "100 Check-Ins",
+      "art": "honor100",
+      "group": "arena",
+      "kind": "Engraved Recognition",
+      "desc": "Once At 100 Check-Ins. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 100,
+      "engraving": "100"
+    },
+    {
+      "id": "arena-record-365",
+      "label": "First-Year Check-Ins Recognition",
+      "art": "honor365",
+      "group": "arena",
+      "kind": "Engraved Recognition",
+      "desc": "Once At 365 Check-Ins. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 365,
+      "engraving": "365"
+    },
+    {
+      "id": "arena-record-730",
+      "label": "Annual Check-Ins Recognition",
+      "art": "honorannual",
+      "group": "arena",
+      "kind": "Engraved Recognition",
+      "desc": "Issued After Two Or More Complete 365-Day Periods On This Track, Engraved With The Actual Total. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 730,
+      "engraving": "730"
+    },
+    {
+      "id": "missions-record-30",
+      "label": "30 Seals",
+      "art": "honor30",
+      "group": "missions",
+      "kind": "Engraved Recognition",
+      "desc": "Once At 30 Seals. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 30,
+      "engraving": "30"
+    },
+    {
+      "id": "missions-record-60",
+      "label": "60 Seals",
+      "art": "honor60",
+      "group": "missions",
+      "kind": "Engraved Recognition",
+      "desc": "Once At 60 Seals. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 60,
+      "engraving": "60"
+    },
+    {
+      "id": "missions-record-100",
+      "label": "100 Seals",
+      "art": "honor100",
+      "group": "missions",
+      "kind": "Engraved Recognition",
+      "desc": "Once At 100 Seals. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 100,
+      "engraving": "100"
+    },
+    {
+      "id": "missions-record-365",
+      "label": "First-Year Seals Recognition",
+      "art": "honor365",
+      "group": "missions",
+      "kind": "Engraved Recognition",
+      "desc": "Once At 365 Seals. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 365,
+      "engraving": "365"
+    },
+    {
+      "id": "missions-record-730",
+      "label": "Annual Seals Recognition",
+      "art": "honorannual",
+      "group": "missions",
+      "kind": "Engraved Recognition",
+      "desc": "Issued After Two Or More Complete 365-Day Periods On This Track, Engraved With The Actual Total. Personal Keepsake, Zero Diamonds.",
+      "firstDay": 730,
+      "engraving": "730"
+    }
+  ]
+}

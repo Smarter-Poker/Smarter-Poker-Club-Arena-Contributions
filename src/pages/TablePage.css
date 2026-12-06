@@ -5298,3 +5298,13 @@ button.post-bb-overlay-button {
 .table-page:has(.action-panel--raise) .table-hud__lower {
   display: none;
 }
+
+/* Account-owned artwork is local to the member's actual table and disappears when its trial expires. */
+.table-page[data-reward-deck='true'] .card-image--back .card-back {
+  --cb-image:var(--reward-deck-image);
+  background-image:var(--reward-deck-image),linear-gradient(145deg,#31648a,#0c1b31 52%,#53748e);
+  background-repeat:no-repeat;background-position:center;background-size:98% auto,cover;
+}
+.table-page[data-reward-dealer='true'] .dealer-button {
+  background:var(--reward-dealer-image) center/contain no-repeat,#152638;color:#edf7ff;
+}

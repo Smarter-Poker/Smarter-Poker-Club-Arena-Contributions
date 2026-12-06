@@ -1,0 +1,5 @@
+{
+  "_owner": "club-arena-client",
+  "_comment": "Migration 20261205234210 Declares These Two Public Functions. Production Installation Is Pending The Protected Main Merge And Installer Readback.",
+  "functions": ["sp_daily_public_profile_cosmetics_v1", "sp_daily_rewards_v1"]
+}

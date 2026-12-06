@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { render } from '@testing-library/react';
+import { render, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ account: 'first', mounted: vi.fn(), retired: vi.fn() }));
 vi.mock('../../src/stores/useUserStore', () => ({
@@ -23,11 +23,16 @@ vi.mock('../../src/components/daily-bonus/DailyBonusSheet', () => ({
   },
 }));
 import DailyBonusPage from '../../src/pages/DailyBonusPage';
-it('retires account-owned shown-day, spin-club and animation state on an account change', () => {
+it('retires account-owned shown-day, spin-club and animation state on an account change', async () => {
   const page = render(<DailyBonusPage />, { wrapper: MemoryRouter });
-  expect(mocks.mounted).toHaveBeenCalledWith('first');
+  await waitFor(()=>expect(mocks.mounted).toHaveBeenCalledWith('first'));
   mocks.account = 'second';
   page.rerender(<DailyBonusPage />);
   expect(mocks.retired).toHaveBeenCalledWith('first');
-  expect(mocks.mounted).toHaveBeenCalledWith('second');
+  await waitFor(()=>expect(mocks.mounted).toHaveBeenCalledWith('second'));
 });
+
+vi.mock('../../src/components/member-rewards/memberRewards', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/components/member-rewards/memberRewards')>()),
+  rewardsRpc: vi.fn(async () => ({ program: 'legacy' })),
+}));

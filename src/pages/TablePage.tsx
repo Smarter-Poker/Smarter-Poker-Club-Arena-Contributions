@@ -1206,6 +1206,7 @@ import {
 } from '../lib/handHistoryLive';
 import { startHandHistoryHydration } from '../lib/handHistoryHydration';
 import { useUserStore } from '../stores/useUserStore';
+import { useRewardAppearance } from '../components/member-rewards/useRewardAppearance';
 import { resolveLobbyClubId, resolveLobbyClubIdSync } from '../utils/clubQuickLink';
 import { relayTournamentEvent } from '../services/tournamentEventBridge';
 import {
@@ -11277,9 +11278,11 @@ function LiveTablePage({
     tournamentFormat ?? undefined,
     Boolean(tableState.gameType)
   );
+  const rewardLook = useRewardAppearance(userId === 'guest' ? null : userId);
+  const personalButton = rewardLook.dealer || v8Theme.button_id || 'classic-white';
   useEffect(() => {
-    onTableInfoUpdate?.({ buttonTheme: v8Theme.button_id || 'classic-white' });
-  }, [onTableInfoUpdate, v8Theme.button_id]);
+    onTableInfoUpdate?.({ buttonTheme: personalButton });
+  }, [onTableInfoUpdate, personalButton]);
 
   /* Dan 2026-10-15: "IT MUST ALWAYS LOAD THE ACTUAL TABLE AND BACKGROUND
      IMAGES AND EVERYTHING AT ONCE." Both rasters are fetched, decoded and
@@ -11287,7 +11290,7 @@ function LiveTablePage({
      have (hooks/useTableArt.ts). */
   const tableSkinId = tableState.isFinalTable
     ? 'final_table'
-    : v8Theme.table_id || v8Theme.theme_id || userSettings.theme || '';
+    : rewardLook.felt || v8Theme.table_id || v8Theme.theme_id || userSettings.theme || '';
   const tableBackgroundId = tableState.isFinalTable
     ? 'final_table_broadcast'
     : v8Theme.background_id || 'midnight';
@@ -11318,8 +11321,8 @@ function LiveTablePage({
    * normalizeCardBack so a stale id can never blank a card.
    */
   const activeCardBack = useMemo(
-    () => normalizeCardBack(v8Theme.cards_id || userSettings.cardBack),
-    [v8Theme.cards_id, userSettings.cardBack]
+    () => normalizeCardBack(rewardLook.deck || v8Theme.cards_id || userSettings.cardBack),
+    [rewardLook.deck, v8Theme.cards_id, userSettings.cardBack]
   );
 
   const shareAppearance = {
@@ -11328,7 +11331,7 @@ function LiveTablePage({
     showStackInBB: v8Settings.show_stack_in_bb,
     skin: tableSkinId,
     background: tableBackgroundId,
-    buttonSkin: v8Theme.button_id || 'classic-white',
+    buttonSkin: personalButton,
     cardBack: activeCardBack,
     fourColor: !!userSettings.fourColorDeck,
     maxPlayers: tableState.maxPlayers,
@@ -30199,13 +30202,15 @@ function LiveTablePage({
       data-felt-theme={
         tableState.isFinalTable
           ? 'final_table'
-          : v8Theme.table_id || v8Theme.theme_id || userSettings.theme || 'black'
+          : rewardLook.felt || v8Theme.table_id || v8Theme.theme_id || userSettings.theme || 'black'
       }
       data-final-table={tableState.isFinalTable ? 'true' : undefined}
       data-background-theme={
         tableState.isFinalTable ? 'final_table_broadcast' : v8Theme.background_id || 'midnight'
       }
-      data-button-theme={v8Theme.button_id || 'classic-white'}
+      data-reward-deck={rewardLook.deckImage ? 'true' : undefined}
+      data-reward-dealer={rewardLook.dealerImage ? 'true' : undefined}
+      data-button-theme={personalButton}
       data-cards-theme={activeCardBack}
       data-face-deck={v8Theme.faceDeckId}
       data-theme-preset={v8Theme.theme_id || 'default-dark'}
@@ -30232,6 +30237,7 @@ function LiveTablePage({
         // NEVER BE BLANK." The selected artwork is layered OVER a pure-CSS
         // designed backdrop, so a 404 / decode failure / slow first paint can
         // no longer leave the page empty — see lib/tableTheme.
+        ...({ '--reward-deck-image': rewardLook.deckImage, '--reward-dealer-image': rewardLook.dealerImage } as React.CSSProperties),
         backgroundColor: DEFAULT_TABLE_BACKDROP_COLOR,
         backgroundImage: themeReady
           ? resolveBackgroundLayersForUrl(tableArt.backgroundSrc)

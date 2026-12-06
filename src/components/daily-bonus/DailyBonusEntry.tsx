@@ -45,6 +45,8 @@ import { usePromptTurn } from '../../lib/promptLane';
 import { dailyBonusService } from '../../services/DailyBonusService';
 import { reportDailyBonusStatusError } from '../../services/dailyBonusStatusError';
 import DailyBonusSheet from './DailyBonusSheet';
+import RewardGateway from '../member-rewards/RewardGateway';
+import { rewardsRpc, type Pilot } from '../member-rewards/memberRewards';
 import {
   MAX_RETRIES,
   MAX_TIMER_MS,
@@ -68,6 +70,7 @@ export default function DailyBonusEntry({ suspended = false }: { suspended?: boo
   const { user } = useAuthUser();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const [pilot, setPilot] = useState<{ member: string; state: Pilot } | null>(null);
   const [today, setToday] = useState<string | null>(null);
   const asked = useRef<Asked | null>(null);
   const active = useRef(false);
@@ -123,6 +126,43 @@ export default function DailyBonusEntry({ suspended = false }: { suspended?: boo
     const request = Symbol('daily-bonus-entry-read');
     pending.current = request;
     try {
+      const program = await rewardsRpc(userId, 'arena');
+      if (
+        !active.current ||
+        pending.current !== request ||
+        userRef.current !== userId ||
+        suspendedRef.current ||
+        isQuietPath(pathRef.current)
+      )
+        return;
+      if (program.program === 'daily_v1') {
+        const expires = Date.parse(program.resetAt);
+        if (Number.isFinite(expires)) {
+          asked.current = { userId, validUntil: expires };
+          if (rolloverTimer.current) clearTimeout(rolloverTimer.current);
+          rolloverTimer.current = setTimeout(
+            () => void ask(),
+            Math.min(MAX_TIMER_MS, Math.max(1000, expires - Date.now() + 1000))
+          );
+        }
+        if (!program.eligible || program.claimed || program.shownToday) return;
+        const shown = await rewardsRpc(userId, 'arena', 'shown', { p_day: program.date });
+        if (
+          shown.program !== 'daily_v1' ||
+          !shown.canShow ||
+          !active.current ||
+          pending.current !== request ||
+          userRef.current !== userId ||
+          suspendedRef.current ||
+          isQuietPath(pathRef.current)
+        )
+          return;
+        setPilot({ member: userId, state: shown });
+        setToday(shown.date);
+        markSeenToday(userId, shown.date);
+        setOpen(true);
+        return;
+      }
       const status = await dailyBonusService.getStatus();
       // The request belongs to this host and account. A retired host must
       // not spend the day's popup or release a newer account's pending read.
@@ -180,6 +220,7 @@ export default function DailyBonusEntry({ suspended = false }: { suspended?: boo
     clearTimers();
     setOpen(false);
     setToday(null);
+    setPilot(null);
     return () => {
       active.current = false;
       pending.current = null;
@@ -219,6 +260,13 @@ export default function DailyBonusEntry({ suspended = false }: { suspended?: boo
   }, [open, pathname]);
 
   if (!open || !userId || !turn.onScreen) return null;
+
+  if (pilot && pilot.member === userId)
+    return (
+      <RewardGateway lane="arena" initial={pilot.state} onClose={() => setOpen(false)}>
+        {null}
+      </RewardGateway>
+    );
 
   return (
     <DailyBonusSheet

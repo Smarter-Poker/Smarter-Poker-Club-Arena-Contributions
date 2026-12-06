@@ -1,4 +1,6 @@
 import { Suspense } from 'react';
+import { useParams } from 'react-router-dom';
+import RewardGateway from '../member-rewards/RewardGateway';
 import { useUserStore } from '../../stores/useUserStore';
 import { AuthGuard } from '../auth/AuthGuard';
 import { PageErrorBoundary } from '../common/PageErrorBoundary';
@@ -19,6 +21,7 @@ const DailyChallengesPage = lazyWithRetry(() => import('../../pages/DailyChallen
  * challenge ledger chunk is fetched for an already-authenticated player.
  */
 export default function DailyChallengesRoute() {
+  const { cycle } = useParams();
   const accountId = useUserStore((state) => state.user?.id ?? null);
   return (
     <AuthGuard loadingFallback={<DailyChallengesAuthLoading />}>
@@ -29,7 +32,13 @@ export default function DailyChallengesRoute() {
         )}
       >
         <Suspense fallback={<DailyChallengesAuthLoading />}>
-          <DailyChallengesPage key={accountId ?? 'signed-out'} />
+          {cycle === 'weekly' || cycle === 'monthly' ? (
+            <DailyChallengesPage key={accountId ?? 'signed-out'} />
+          ) : (
+            <RewardGateway lane="missions" inline>
+              <DailyChallengesPage key={accountId ?? 'signed-out'} />
+            </RewardGateway>
+          )}
         </Suspense>
       </PageErrorBoundary>
     </AuthGuard>
