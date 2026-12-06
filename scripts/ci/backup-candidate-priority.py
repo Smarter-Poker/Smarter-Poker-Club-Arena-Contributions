@@ -53,6 +53,8 @@ RELEASE_DIR = 'server/release'
 CONTROLS = ('activation-floor.json', 'owner-maintenance-windows.json')
 STATUS_CONTEXT = 'backup-engine/certified'
 VALID_STATUS_STATES = ('success', 'pending', 'failure', 'error')
+STALE_PENDING_RECLAIMABLE_CONCLUSIONS = frozenset({'cancelled', 'failure', 'timed_out', 'skipped'})
+RUN_URL_RE = re.compile(r'/actions/runs/(\d+)(?:$|[/?#])')
 MAX_BOOKING_WALK = 50
 ENGINE_HEALTH = 'https://engine.smarter.poker/health'
 SHA = re.compile(r'[0-9a-f]{40}')
@@ -203,11 +205,159 @@ def decide(repo, sha, now, api=gh, serving=health):
         return 'unknown', '', f'owner window state is unreadable: {error}'
 
 
-def main():
+def is_stale_pending_reclaimable(status_obj, run_obj):
+    """Return True only when a commit's backup-engine/certified status is
+    `pending` and its referenced workflow run has already finished (`status ==
+    'completed'` or terminal conclusion in cancelled/failure/timed_out/skipped).
+
+    Fail-closed (CLAUDE.md 10.86): a `success` certificate is NEVER reclaimable,
+    non-pending statuses are not stale-pending, active/in-progress/queued runs
+    are NOT reclaimable, and unreadable/missing/mismatched run payloads return
+    False.
+    """
+    if not isinstance(status_obj, dict) or not isinstance(run_obj, dict):
+        return False
+    context = status_obj.get('context')
+    if context is not None and context != STATUS_CONTEXT:
+        return False
+    state = str(status_obj.get('state') or '').strip().lower()
+    if state != 'pending':
+        return False
+    target_url = status_obj.get('target_url') or status_obj.get('targetUrl') or ''
+    if isinstance(target_url, str) and target_url:
+        match = RUN_URL_RE.search(target_url)
+        run_id = run_obj.get('id')
+        if match and run_id is not None and str(run_id) != match.group(1):
+            return False
+    run_status = str(run_obj.get('status') or '').strip().lower()
+    conclusion = str(run_obj.get('conclusion') or '').strip().lower()
+    if run_status == 'completed':
+        return True
+    return conclusion in STALE_PENDING_RECLAIMABLE_CONCLUSIONS
+
+
+def select_clean_fallback_ancestor(
+    commits,
+    serving_sha,
+    blocked_shas,
+    is_candidate_fn,
+    is_certified_fn,
+    is_prequalified_fn,
+    *,
+    uninstalled_migration_shas=None,
+):
+    """Walk first-parent `commits` (newest-first) strictly between HEAD
+    (exclusive) and `serving_sha` (exclusive), skipping every commit at or
+    above any uninstalled engine-relevant migration or blocked SHA.
+
+    Returns the newest clean, prequalified candidate SHA — preferring an
+    already-certified clean ancestor when one exists so Stage can ship
+    immediately, and otherwise returning the newest clean prequalified ancestor
+    needing Backup certification. Returns None when no clean fallback exists.
+    """
+    if not commits or len(commits) < 2:
+        return None
+    if not isinstance(serving_sha, str) or not serving_sha:
+        return None
+    if commits[0] == serving_sha:
+        return None
+
+    between = []
+    for sha in commits[1:]:
+        if sha == serving_sha:
+            break
+        if isinstance(sha, str) and sha:
+            between.append(sha)
+    if not between:
+        return None
+
+    poison = set(blocked_shas or ()) | set(uninstalled_migration_shas or ())
+    cutoff_idx = -1
+    for idx, sha in enumerate(between):
+        if sha in poison:
+            cutoff_idx = idx
+    eligible = between[cutoff_idx + 1:]
+    if not eligible:
+        return None
+
+    cand_fn = is_candidate_fn if callable(is_candidate_fn) else (lambda _s: True)
+    cert_fn = is_certified_fn if callable(is_certified_fn) else (lambda _s: False)
+    preq_fn = is_prequalified_fn if callable(is_prequalified_fn) else (lambda _s: True)
+
+    newest_uncertified = None
+    for sha in eligible:
+        if not bool(cand_fn(sha)):
+            continue
+        if not bool(preq_fn(sha)):
+            continue
+        if bool(cert_fn(sha)):
+            return sha
+        if newest_uncertified is None:
+            newest_uncertified = sha
+    return newest_uncertified
+
+
+def _load_json_arg(raw):
+    text = raw.strip()
+    if text.startswith('{') or text.startswith('[') or text == 'null':
+        return json.loads(text)
+    with open(raw, encoding='utf-8') as handle:
+        return json.load(handle)
+
+
+def _split_csv(raw):
+    if not raw:
+        return []
+    return [part.strip() for part in raw.split(',') if part.strip()]
+
+
+def main(argv=None):
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    if args_list and args_list[0] == 'reclaimable':
+        parser = argparse.ArgumentParser(prog='backup-candidate-priority.py reclaimable')
+        parser.add_argument('--status-json', required=True)
+        parser.add_argument('--run-json', required=True)
+        args = parser.parse_args(args_list[1:])
+        try:
+            status_obj = _load_json_arg(args.status_json)
+            run_obj = _load_json_arg(args.run_json)
+        except (OSError, ValueError) as error:
+            print(f'error={error}', file=sys.stderr)
+            return 2
+        result = is_stale_pending_reclaimable(status_obj, run_obj)
+        print(f'reclaimable={"true" if result else "false"}')
+        return 0
+
+    if args_list and args_list[0] == 'fallback':
+        parser = argparse.ArgumentParser(prog='backup-candidate-priority.py fallback')
+        parser.add_argument('--commits', required=True, help='Comma-separated first-parent SHAs, newest first')
+        parser.add_argument('--serving', required=True)
+        parser.add_argument('--blocked', default='')
+        parser.add_argument('--candidates', default='')
+        parser.add_argument('--certified', default='')
+        parser.add_argument('--prequalified', default='')
+        args = parser.parse_args(args_list[1:])
+        commits = _split_csv(args.commits)
+        blocked = set(_split_csv(args.blocked))
+        candidates = set(_split_csv(args.candidates)) if args.candidates else None
+        certified = set(_split_csv(args.certified))
+        prequalified = set(_split_csv(args.prequalified)) if args.prequalified else None
+        selected = select_clean_fallback_ancestor(
+            commits,
+            args.serving,
+            blocked,
+            (lambda s: s in candidates) if candidates is not None else (lambda _s: True),
+            lambda s: s in certified,
+            (lambda s: s in prequalified) if prequalified is not None else (lambda _s: True),
+        )
+        print(f'fallback={selected or ""}')
+        print(f'certified={"true" if (selected and selected in certified) else "false"}')
+        return 0
+
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--repo', required=True)
     parser.add_argument('--sha', required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(args_list)
     priority, window, reason = decide(args.repo, args.sha, int(time.time()))
     print(f'priority={priority}')
     print(f'window={window}')

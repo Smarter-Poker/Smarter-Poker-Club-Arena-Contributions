@@ -233,5 +233,219 @@ class BackupCandidatePriority(unittest.TestCase):
         self.assertIn("raise ValueError('control and target activation policies differ')", floor)
 
 
+class StalePendingReclaim(unittest.TestCase):
+    def test_active_runs_are_never_reclaimable(self):
+        status = {
+            'context': mod.STATUS_CONTEXT,
+            'state': 'pending',
+            'target_url': 'https://github.com/o/r/actions/runs/5001',
+        }
+        for run_status in ('in_progress', 'queued', 'waiting', 'requested', 'pending'):
+            with self.subTest(run_status=run_status):
+                self.assertFalse(
+                    mod.is_stale_pending_reclaimable(
+                        status, {'id': 5001, 'status': run_status, 'conclusion': None}
+                    )
+                )
+
+    def test_completed_or_terminated_runs_make_pending_reclaimable(self):
+        status = {
+            'context': mod.STATUS_CONTEXT,
+            'state': 'pending',
+            'target_url': 'https://github.com/o/r/actions/runs/5002',
+        }
+        for conclusion in ('cancelled', 'failure', 'timed_out', 'skipped', 'success', None):
+            with self.subTest(conclusion=conclusion):
+                self.assertTrue(
+                    mod.is_stale_pending_reclaimable(
+                        status, {'id': 5002, 'status': 'completed', 'conclusion': conclusion}
+                    )
+                )
+        for conclusion in ('cancelled', 'failure', 'timed_out', 'skipped'):
+            with self.subTest(terminal_conclusion_without_status=conclusion):
+                self.assertTrue(
+                    mod.is_stale_pending_reclaimable(
+                        {'state': 'PENDING'}, {'conclusion': conclusion}
+                    )
+                )
+
+    def test_success_and_non_pending_statuses_are_never_reclaimable(self):
+        for state in ('success', 'SUCCESS', 'failure', 'error', '', None):
+            with self.subTest(state=state):
+                self.assertFalse(
+                    mod.is_stale_pending_reclaimable(
+                        {'context': mod.STATUS_CONTEXT, 'state': state},
+                        {'id': 5003, 'status': 'completed', 'conclusion': 'cancelled'},
+                    )
+                )
+
+    def test_unreadable_mismatched_or_wrong_context_fails_closed(self):
+        self.assertFalse(mod.is_stale_pending_reclaimable(None, {'status': 'completed'}))
+        self.assertFalse(mod.is_stale_pending_reclaimable({'state': 'pending'}, None))
+        self.assertFalse(mod.is_stale_pending_reclaimable({'state': 'pending'}, {}))
+        self.assertFalse(
+            mod.is_stale_pending_reclaimable(
+                {'context': 'ci/other', 'state': 'pending'},
+                {'status': 'completed', 'conclusion': 'cancelled'},
+            )
+        )
+        self.assertFalse(
+            mod.is_stale_pending_reclaimable(
+                {
+                    'context': mod.STATUS_CONTEXT,
+                    'state': 'pending',
+                    'target_url': 'https://github.com/o/r/actions/runs/5001',
+                },
+                {'id': 9999, 'status': 'completed', 'conclusion': 'cancelled'},
+            )
+        )
+
+    def test_cli_reclaimable_subcommand(self):
+        import io
+        from contextlib import redirect_stdout
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = mod.main([
+                'reclaimable',
+                '--status-json', '{"state": "pending"}',
+                '--run-json', '{"status": "completed", "conclusion": "cancelled"}',
+            ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(buf.getvalue().strip(), 'reclaimable=true')
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = mod.main([
+                'reclaimable',
+                '--status-json', '{"state": "success"}',
+                '--run-json', '{"status": "completed", "conclusion": "cancelled"}',
+            ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(buf.getvalue().strip(), 'reclaimable=false')
+
+
+class CleanFallbackAncestor(unittest.TestCase):
+    def setUp(self):
+        self.c5 = '5' * 40  # HEAD
+        self.c4 = '4' * 40
+        self.c3 = '3' * 40
+        self.c2 = '2' * 40
+        self.c1 = '1' * 40
+        self.serving = '0' * 40
+        self.older = 'a' * 40
+        self.chain = [self.c5, self.c4, self.c3, self.c2, self.c1, self.serving, self.older]
+
+    def test_never_returns_head_or_serving_or_older(self):
+        selected = mod.select_clean_fallback_ancestor(
+            [self.c5, self.serving, self.older],
+            self.serving,
+            set(),
+            lambda _s: True,
+            lambda _s: True,
+            lambda _s: True,
+        )
+        self.assertIsNone(selected)
+        self.assertIsNone(
+            mod.select_clean_fallback_ancestor(
+                [self.serving, self.older],
+                self.serving,
+                set(),
+                lambda _s: True,
+                lambda _s: True,
+                lambda _s: True,
+            )
+        )
+
+    def test_skips_commits_at_or_above_blocked_or_uninstalled_migration_sha(self):
+        # c3 introduced an uninstalled engine-relevant migration, poisoning c5, c4, c3.
+        selected = mod.select_clean_fallback_ancestor(
+            self.chain,
+            self.serving,
+            {self.c3},
+            lambda _s: True,
+            lambda _s: False,
+            lambda _s: True,
+        )
+        self.assertEqual(selected, self.c2)
+
+    def test_prefers_already_certified_clean_ancestor_else_newest_uncertified(self):
+        # c4 is clean & prequalified but uncertified; c2 is clean, prequalified & already certified.
+        selected_cert = mod.select_clean_fallback_ancestor(
+            self.chain,
+            self.serving,
+            set(),
+            lambda _s: True,
+            lambda s: s == self.c2,
+            lambda _s: True,
+        )
+        self.assertEqual(selected_cert, self.c2)
+
+        # When none is certified yet, pick the newest clean prequalified candidate needing certification.
+        selected_uncert = mod.select_clean_fallback_ancestor(
+            self.chain,
+            self.serving,
+            {self.c4},
+            lambda _s: True,
+            lambda _s: False,
+            lambda _s: True,
+        )
+        self.assertEqual(selected_uncert, self.c3)
+
+    def test_respects_candidate_and_prequalified_predicates(self):
+        # c4 is not a candidate; c3 failed prequal; c2 is valid and prequalified.
+        selected = mod.select_clean_fallback_ancestor(
+            self.chain,
+            self.serving,
+            set(),
+            lambda s: s != self.c4,
+            lambda _s: False,
+            lambda s: s != self.c3,
+        )
+        self.assertEqual(selected, self.c2)
+
+    def test_works_when_serving_is_omitted_from_rev_list_slice(self):
+        slice_without_serving = [self.c5, self.c4, self.c3, self.c2, self.c1]
+        selected = mod.select_clean_fallback_ancestor(
+            slice_without_serving,
+            self.serving,
+            {self.c4},
+            lambda _s: True,
+            lambda _s: False,
+            lambda _s: True,
+        )
+        self.assertEqual(selected, self.c3)
+
+    def test_returns_none_when_every_commit_between_head_and_serving_is_blocked(self):
+        selected = mod.select_clean_fallback_ancestor(
+            self.chain,
+            self.serving,
+            {self.c1},
+            lambda _s: True,
+            lambda _s: True,
+            lambda _s: True,
+        )
+        self.assertIsNone(selected)
+
+    def test_cli_fallback_subcommand(self):
+        import io
+        from contextlib import redirect_stdout
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = mod.main([
+                'fallback',
+                '--commits', ','.join(self.chain),
+                '--serving', self.serving,
+                '--blocked', self.c4,
+                '--certified', self.c2,
+                '--prequalified', f'{self.c3},{self.c2},{self.c1}',
+            ])
+        self.assertEqual(rc, 0)
+        lines = dict(line.split('=', 1) for line in buf.getvalue().strip().splitlines())
+        self.assertEqual(lines['fallback'], self.c2)
+        self.assertEqual(lines['certified'], 'true')
+
+
 if __name__ == '__main__':
     unittest.main()

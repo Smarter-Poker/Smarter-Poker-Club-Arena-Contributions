@@ -142,6 +142,13 @@ PLAIN_REASONS = (
     ('lacks the exact candidate migration', 'a database update landed after the new build was tested'),
     ('holds migration production does not have', 'a database update landed after the new build was tested'),
     ('holds a different name for', 'a database update landed after the new build was tested'),
+    ('database_refresh_failed', 'the Backup server could not refresh its database copy before the cutoff'),
+    ('hand_gap_unintended_delay_exceeded', 'the newest build tripped the hand-gap pacing check during its Backup test'),
+    ('rollback_rehearsal_failed', 'the newest build failed its rollback rehearsal on the Backup server'),
+    ('stale-pending', 'the Backup test runner stopped without finishing its verdict before the cutoff'),
+    ('uninstalled ordinary migration', 'a merged database migration did not finish installing in production before the cutoff'),
+    ('carries uninstalled', 'a merged database migration did not finish installing in production before the cutoff'),
+    ('control_inputs mismatch', 'release controls changed after the newest build was tested'),
     ('rollback rehearsal unavailable', 'the newest build had been tested against an older engine'),
     ('protected release controls differ', 'release controls changed after the newest build was tested'),
     ('backup certificate is pending', 'the newest build was still finishing its test at the cutoff'),
@@ -154,10 +161,75 @@ PLAIN_REASONS = (
     ('no newer protected candidate has complete current evidence', 'no new build passed its test in time'),
 )
 
+MIGRATION_VERSION_RE = re.compile(r'\b\d{14}\b')
+
 
 def _classify_reason(text: str) -> str | None:
     lower = text.lower()
     return next((plain for needle, plain in PLAIN_REASONS if needle in lower), None)
+
+
+def _entry_text(entry: dict) -> str:
+    reason = str(entry.get('reason') or '').strip()
+    detail = str(entry.get('detail') or '').strip()
+    if detail and detail.lower() not in reason.lower():
+        return f'{reason} ({detail})' if reason else detail
+    return reason
+
+
+def detail_summary(selection: dict) -> str:
+    """One-line operator summary for step summaries/logs naming the exact
+    blocking SHA (12-char), refusal reason, and any uninstalled migration
+    versions when present. Returns empty string when nothing blocked."""
+    if not isinstance(selection, dict):
+        return ''
+    deferred = [e for e in (selection.get('deferredCandidates') or []) if isinstance(e, dict)]
+    refused = [e for e in (selection.get('refusedCandidates') or []) if isinstance(e, dict)]
+    top_reason = str(selection.get('reason') or '').strip()
+    if top_reason == 'current' and not deferred and not refused:
+        return ''
+
+    primary = deferred[0] if deferred else (refused[0] if refused else None)
+    blocking_sha = ''
+    refusal_reason = ''
+    if primary is not None:
+        raw_sha = str(primary.get('sha') or '').strip()
+        if raw_sha:
+            blocking_sha = raw_sha[:12]
+        refusal_reason = _entry_text(primary)
+    if not refusal_reason:
+        refusal_reason = top_reason
+
+    migrations: list[str] = []
+    seen: set[str] = set()
+
+    def _add_versions(value: object) -> None:
+        if isinstance(value, str):
+            for ver in MIGRATION_VERSION_RE.findall(value):
+                if ver not in seen:
+                    seen.add(ver)
+                    migrations.append(ver)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                _add_versions(item)
+
+    _add_versions(selection.get('uninstalledMigrations'))
+    _add_versions(selection.get('missingMigrations'))
+    for entry in (*deferred, *refused):
+        _add_versions(entry.get('uninstalledMigrations'))
+        _add_versions(entry.get('missingMigrations'))
+        _add_versions(entry.get('reason'))
+        _add_versions(entry.get('detail'))
+    _add_versions(top_reason)
+
+    parts: list[str] = []
+    if blocking_sha:
+        parts.append(f'blocking_sha={blocking_sha}')
+    if refusal_reason:
+        parts.append(f'reason={refusal_reason}')
+    if migrations:
+        parts.append(f'migrations={",".join(migrations)}')
+    return '; '.join(parts)
 
 
 def note(cycle: str, selected: bool, selection: dict) -> str:
@@ -175,7 +247,7 @@ def note(cycle: str, selected: bool, selection: dict) -> str:
         # Deferred candidates all passed Backup certification and hold the most
         # specific post-certification cause (schema drift beats rollback rehearsal).
         deferred_text = ' '.join(
-            str(entry.get('reason') or '') for entry in deferred if isinstance(entry, dict)
+            _entry_text(entry) for entry in deferred if isinstance(entry, dict)
         )
         if deferred_text:
             why = _classify_reason(deferred_text)
@@ -185,7 +257,7 @@ def note(cycle: str, selected: bool, selection: dict) -> str:
             for entry in refused:
                 if not isinstance(entry, dict):
                     continue
-                matched = _classify_reason(str(entry.get('reason') or ''))
+                matched = _classify_reason(_entry_text(entry))
                 if matched is not None:
                     why = matched
                     break
@@ -209,6 +281,8 @@ def main() -> int:
     n.add_argument('--cycle', required=True)
     n.add_argument('--selected', choices=['true', 'false'], required=True)
     n.add_argument('--selection', required=True)
+    det = sub.add_parser('detail')
+    det.add_argument('--selection', required=True)
     args = parser.parse_args()
     try:
         if args.command == 'plan':
@@ -224,6 +298,15 @@ def main() -> int:
             text = note(args.cycle, args.selected == 'true', selection if isinstance(selection, dict) else {})
             if text:
                 print(f'note={text}')
+        elif args.command == 'detail':
+            try:
+                with open(args.selection, encoding='utf-8') as source:
+                    selection = json.load(source)
+            except (OSError, json.JSONDecodeError):
+                selection = {}
+            summary = detail_summary(selection if isinstance(selection, dict) else {})
+            if summary:
+                print(f'detail={summary}')
         else:
             dispatch, reason = decide(args.selected == 'true', args.selection_serving, args.live_serving)
             print(f'dispatch={"true" if dispatch else "false"}')
