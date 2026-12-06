@@ -363,6 +363,7 @@ interface ConnectionState {
 
 /** Mux cap — matches the client's 4-table device cap. */
 const MUX_MAX_TABLES = 4;
+const TABLE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ─── Default JWT verification (Supabase) ──────────────────────────────────────
 
@@ -1393,6 +1394,7 @@ export class EngineWebSocketServer {
       // and 39073463654). Private state still waits for a definite Alive.
       if (!this.sendControl(conn, { type: 'SUBSCRIBED', tableId })) return;
       this.hub.resync(tableId, existing);
+      this.notifyAlive(tableId, conn.userId);
       if (
         !(await this.sessionCanReceive(conn)) ||
         !this.connectionCanWrite(conn) ||
@@ -1590,7 +1592,8 @@ export class EngineWebSocketServer {
     conn: ConnectionState,
     msg: { type?: string; tableId?: unknown; platform?: unknown; hand_id?: unknown; r?: unknown }
   ): void {
-    const tableId = typeof msg.tableId === 'string' ? msg.tableId : '';
+    const rawTableId = typeof msg.tableId === 'string' ? msg.tableId : '';
+    const tableId = TABLE_UUID_RE.test(rawTableId) ? rawTableId.toLowerCase() : rawTableId;
     switch (msg.type) {
       case 'PONG':
         conn.lastPongAt = Date.now();
@@ -1602,7 +1605,15 @@ export class EngineWebSocketServer {
         }
         return;
       case 'SUBSCRIBE':
-        if (!tableId) return;
+        if (!rawTableId || !TABLE_UUID_RE.test(rawTableId)) {
+          this.sendMuxError(
+            conn,
+            rawTableId.slice(0, 64),
+            'INVALID_TABLE_ID',
+            'Invalid table identifier'
+          );
+          return;
+        }
         // Lightning Phase 8: a Lightning room's SUBSCRIBE names the device class.
         void this.handleMuxSubscribe(conn, tableId, framePlatformOf(msg.platform));
         return;
@@ -1610,7 +1621,10 @@ export class EngineWebSocketServer {
         if (!tableId || !conn.subs) return;
         const sub = conn.subs.get(tableId);
         conn.subs.delete(tableId);
-        if (sub && typeof sub !== 'symbol') this.hub.unsubscribe(tableId, sub);
+        if (sub && typeof sub !== 'symbol') {
+          this.hub.unsubscribe(tableId, sub);
+          this.notifyDisconnectIfLast(tableId, conn.userId);
+        }
         return;
       }
       case 'RESYNC': {
@@ -1659,11 +1673,7 @@ export class EngineWebSocketServer {
     }
     conn.inboundCount++;
     if (conn.inboundCount > INBOUND_RATE_LIMIT) {
-      try {
-        conn.ws.close(CLOSE_RATE_LIMITED, 'rate-limited');
-      } catch {
-        /* ignore */
-      }
+      this.retireConnection(conn, CLOSE_RATE_LIMITED, 'rate-limited');
       return;
     }
 
@@ -1674,11 +1684,7 @@ export class EngineWebSocketServer {
         ? raw.byteLength
         : (raw as Buffer).length;
     if (size > MAX_INBOUND_MESSAGE_BYTES) {
-      try {
-        conn.ws.close(CLOSE_BAD_REQUEST, 'payload too large');
-      } catch {
-        /* ignore */
-      }
+      this.retireConnection(conn, CLOSE_BAD_REQUEST, 'payload too large');
       return;
     }
 
@@ -1754,12 +1760,15 @@ export class EngineWebSocketServer {
     if (conn.isMux) {
       this.connections.delete(ws);
       if (conn.subs) {
+        const settledTableIds: string[] = [];
         for (const [tableId, sub] of conn.subs) {
-          if (typeof sub !== 'symbol') this.hub.unsubscribe(tableId, sub);
+          if (typeof sub !== 'symbol') {
+            this.hub.unsubscribe(tableId, sub);
+            settledTableIds.push(tableId);
+          }
         }
-        const tableIds = [...conn.subs.keys()];
         conn.subs.clear();
-        for (const tableId of tableIds) {
+        for (const tableId of settledTableIds) {
           this.notifyDisconnectIfLast(tableId, conn.userId);
         }
       }
@@ -1784,7 +1793,8 @@ export class EngineWebSocketServer {
       if (other.userId !== userId) continue;
       if (otherWs.readyState !== WebSocket.OPEN) continue;
       if (other.tableId === tableId) return; // still connected on another socket
-      if (other.isMux && other.subs?.has(tableId)) return;
+      const otherSub = other.subs?.get(tableId);
+      if (other.isMux && otherSub && typeof otherSub !== 'symbol') return;
     }
     try {
       this.onDisconnect(tableId, userId);

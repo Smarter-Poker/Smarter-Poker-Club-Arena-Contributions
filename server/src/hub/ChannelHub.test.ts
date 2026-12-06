@@ -18,6 +18,7 @@ function mkWs() {
 
 type HubInternals = {
   clubSubs: Map<string, Set<string>>;
+  userClubSubs: Map<string, Set<string>>;
   tournamentSubs: Map<string, Set<string>>;
   userTournamentSubs: Map<string, Set<string>>;
   presence: Map<string, Map<string, unknown>>;
@@ -214,5 +215,110 @@ describe('ChannelHub subscription map lifecycle and O(user_subs) teardown', () =
     expect(hub.userTournamentSubscriptionCount('u1')).toBe(0);
     expect(state.tournamentSubs.size).toBe(0);
     expect(state.userTournamentSubs.size).toBe(0);
+  });
+
+  it('cleans up disconnecting user clubs via userClubSubs reverse index in O(user_clubs) without scanning clubSubs', () => {
+    const hub = createHub();
+    const state = internals(hub);
+
+    for (let i = 0; i < 200; i++) {
+      const otherWs = mkWs();
+      hub.addConnection(`other-${i}`, otherWs);
+      hub.joinClub(`other-${i}`, `club-other-${i}`);
+    }
+
+    const victimWs = mkWs();
+    hub.addConnection('victim', victimWs);
+    hub.joinClub('victim', 'club-victim-1');
+    hub.joinClub('victim', 'club-victim-2');
+    hub.joinClub('victim', 'club-other-0');
+    expect(hub.userClubSubscriptionCount('victim')).toBe(3);
+
+    const valuesSpy = vi.spyOn(state.clubSubs, 'values');
+    const entriesSpy = vi.spyOn(state.clubSubs, 'entries');
+    const iterSpy = vi.spyOn(state.clubSubs, Symbol.iterator);
+
+    hub.removeConnection('victim', victimWs);
+
+    expect(valuesSpy).not.toHaveBeenCalled();
+    expect(entriesSpy).not.toHaveBeenCalled();
+    expect(iterSpy).not.toHaveBeenCalled();
+
+    expect(state.clubSubs.has('club-victim-1')).toBe(false);
+    expect(state.clubSubs.has('club-victim-2')).toBe(false);
+    expect(state.presence.has('club-victim-1')).toBe(false);
+    expect(state.presence.has('club-victim-2')).toBe(false);
+    expect(state.userClubSubs.has('victim')).toBe(false);
+    expect(hub.userClubSubscriptionCount('victim')).toBe(0);
+
+    expect(state.clubSubs.get('club-other-0')?.has('victim')).toBe(false);
+    expect(state.clubSubs.get('club-other-0')?.has('other-0')).toBe(true);
+    expect(state.clubSubs.size).toBe(200);
+    expect(state.userClubSubs.size).toBe(200);
+  });
+
+  it('does not broadcast spurious leave events when a non-member calls leaveClub', () => {
+    const hub = createHub();
+    const memberWs = mkWs();
+    const strangerWs = mkWs();
+    hub.addConnection('member', memberWs);
+    hub.addConnection('stranger', strangerWs);
+    hub.joinClub('member', 'club-private');
+    memberWs.sent.length = 0;
+
+    hub.leaveClub('stranger', 'club-private');
+
+    expect(memberWs.sent).toEqual([]);
+    expect(hub.clubSubscriberCount('club-private')).toBe(1);
+    expect(hub.isInClub('member', 'club-private')).toBe(true);
+  });
+
+  it('normalizes UUID case across club and tournament subscriptions without duplicates', () => {
+    const hub = createHub();
+    const state = internals(hub);
+    const ws = mkWs();
+    hub.addConnection('u1', ws);
+    const upper = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
+    const lower = upper.toLowerCase();
+
+    hub.joinClub('u1', upper);
+    hub.joinClub('u1', lower);
+    expect(hub.userClubSubscriptionCount('u1')).toBe(1);
+    expect(hub.isInClub('u1', upper)).toBe(true);
+    expect(hub.isInClub('u1', lower)).toBe(true);
+    expect(state.clubSubs.size).toBe(1);
+    hub.leaveClub('u1', upper);
+    expect(hub.userClubSubscriptionCount('u1')).toBe(0);
+    expect(state.clubSubs.size).toBe(0);
+
+    hub.joinTournament('u1', upper);
+    hub.joinTournament('u1', lower);
+    expect(hub.userTournamentSubscriptionCount('u1')).toBe(1);
+    expect(hub.isInTournament('u1', upper)).toBe(true);
+    hub.leaveTournament('u1', upper);
+    expect(hub.userTournamentSubscriptionCount('u1')).toBe(0);
+    expect(state.tournamentSubs.size).toBe(0);
+  });
+
+  it('evicts backed-up channel sockets past WEBSOCKET_HARD_BACKPRESSURE_BYTES instead of growing send buffers', () => {
+    const hub = createHub();
+    const slow = Object.assign(mkWs(), { bufferedAmount: 4 * 1024 * 1024 + 1 });
+    const fast = Object.assign(mkWs(), { bufferedAmount: 0 });
+    const evictSlow = vi.fn(() => {
+      hub.removeConnection('slow', slow);
+      slow.close();
+    });
+    const evictFast = vi.fn();
+    hub.addConnection('slow', slow, undefined, evictSlow);
+    hub.addConnection('fast', fast, undefined, evictFast);
+    hub.joinLobby('slow');
+    hub.joinLobby('fast');
+
+    hub.broadcastLobbyUpdate();
+
+    expect(evictSlow).toHaveBeenCalledTimes(1);
+    expect(slow.sent).toEqual([]);
+    expect(evictFast).not.toHaveBeenCalled();
+    expect(fast.sent).toHaveLength(1);
   });
 });

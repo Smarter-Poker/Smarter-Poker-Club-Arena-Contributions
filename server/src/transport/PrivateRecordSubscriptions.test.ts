@@ -90,4 +90,15 @@ describe('private record socket ownership', () => {
     await flush();
     expect(a.frames.map((x) => x.ready)).toEqual([false, false, true]);
   });
+
+  it('deletes idle invalidation map entries once delivery finishes without trailing dirtiness', async () => {
+    const a = fixture();
+    await a.owner.join(topic, () => true);
+    await flush();
+    const invalidations = (a.owner as unknown as { invalidations: Map<string, unknown> })
+      .invalidations;
+    a.owner.notify(topic);
+    await flush();
+    expect(invalidations.size).toBe(0);
+  });
 });

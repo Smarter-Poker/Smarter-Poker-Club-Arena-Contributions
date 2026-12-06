@@ -84,6 +84,7 @@ export class PrivateRecordSubscriptions {
       // Commit notifications arriving before delivery completes owe a trailing
       // invalidation. Each actual frame still performs a fresh private ACL read.
       if (state.dirty) this.flushInvalidation(topic, state);
+      else if (this.invalidations.get(topic) === state) this.invalidations.delete(topic);
     });
   }
   readiness(ready: boolean, phase: 'connecting' | 'unavailable' = 'unavailable'): void {

@@ -474,6 +474,30 @@ export class TableStateHub {
     return room.lastSnapshotJson;
   }
 
+  /**
+   * Late-join / reconnect / RESYNC snapshots must carry a fresh `server_time_ms`
+   * so a reconnecting client's clock estimator does not adopt a stale timestamp
+   * from an earlier publish and miscalculate the remaining turn countdown.
+   * Leaves `room.lastSnapshot` untouched so subsequent RFC-6902 DELTA diffs
+   * stay consistent for all subscribers.
+   */
+  private resyncSnapshotPayload(room: TableRoom): string {
+    const snap = room.lastSnapshot;
+    if (snap && typeof snap.server_time_ms === 'number' && Number.isFinite(snap.server_time_ms)) {
+      const now = Date.now();
+      if (now > snap.server_time_ms) {
+        const fresh: SnapshotMessage = {
+          type: 'SNAPSHOT',
+          tableId: room.tableId,
+          seq: room.lastSeq,
+          state: { ...snap, server_time_ms: now },
+        };
+        return JSON.stringify(fresh);
+      }
+    }
+    return this.snapshotPayload(room);
+  }
+
   private materializeLazySnapshot(room: TableRoom): GameStateSnapshot | null {
     if (room.lastSnapshot) return room.lastSnapshot;
     const provider = room.lazySnapshotProvider;
@@ -508,7 +532,7 @@ export class TableStateHub {
     const room = this.getOrCreateRoom(tableId);
     room.subscribers.add(sub);
     if (this.materializeLazySnapshot(room)) {
-      this.sendSnapshot(room, sub, this.snapshotPayload(room));
+      this.sendSnapshot(room, sub, this.resyncSnapshotPayload(room));
     }
     // D3: a client that connects DURING the reveal window still gets the
     // reveal. The snapshot above cannot carry it (Law 1.16 — a snapshot must
@@ -524,14 +548,31 @@ export class TableStateHub {
     if (!room) return;
     room.subscribers.delete(sub);
     this.observedHands.leave(sub, tableId);
+    this.pruneEmptyResetRoom(tableId, room);
   }
 
   /**
    * Remove a subscriber from every table it was attached to. Call on ws.close.
    */
   unsubscribeAll(sub: HubSubscriber): void {
-    for (const room of this.rooms.values()) room.subscribers.delete(sub);
+    for (const [tableId, room] of this.rooms) {
+      if (room.subscribers.delete(sub)) {
+        this.pruneEmptyResetRoom(tableId, room);
+      }
+    }
     this.observedHands.leave(sub);
+  }
+
+  private pruneEmptyResetRoom(tableId: string, room: TableRoom): void {
+    if (
+      room.subscribers.size === 0 &&
+      room.lastSnapshot === null &&
+      room.lazySnapshotProvider === null &&
+      room.lastSeq === 0
+    ) {
+      this.rooms.delete(tableId);
+      this.eventSeqs.delete(tableId);
+    }
   }
 
   /**
@@ -643,7 +684,7 @@ export class TableStateHub {
     const room = this.rooms.get(tableId);
     const snapshot = room ? this.materializeLazySnapshot(room) : null;
     if (room && snapshot) {
-      this.sendSnapshot(room, sub, this.snapshotPayload(room));
+      this.sendSnapshot(room, sub, this.resyncSnapshotPayload(room));
     }
     // D3: a RESYNC is the recovery path for a client that MISSED messages, and
     // until now it recovered only state. The snapshot carries no multiplier, so
@@ -881,7 +922,7 @@ export class TableStateHub {
           this.canSend(room.tableId, sub);
           continue;
         }
-        recoverySnapshot ??= this.snapshotPayload(room);
+        recoverySnapshot ??= this.resyncSnapshotPayload(room);
         // Like RESYNC, one current snapshot is recovery data, exempt from SOFT.
         // Its decision must follow even if that snapshot crosses SOFT. HARD is
         // still checked before each send and can evict instead of queueing it.
@@ -938,14 +979,22 @@ export class TableStateHub {
 
   private canSend(tableId: string, sub: HubSubscriber): boolean {
     if (this.hardEvicted.has(sub) || sub.readyState !== 1 /* ws.OPEN */) {
-      this.rooms.get(tableId)?.subscribers.delete(sub);
+      const room = this.rooms.get(tableId);
+      if (room) {
+        room.subscribers.delete(sub);
+        this.pruneEmptyResetRoom(tableId, room);
+      }
       return false;
     }
     const buffered = sub.bufferedAmount ?? 0;
     if (buffered > HUB_HARD_BACKPRESSURE_BYTES) {
       this.hardDropped++;
       this.hardEvicted.add(sub);
-      this.rooms.get(tableId)?.subscribers.delete(sub);
+      const room = this.rooms.get(tableId);
+      if (room) {
+        room.subscribers.delete(sub);
+        this.pruneEmptyResetRoom(tableId, room);
+      }
       try {
         sub.evict?.();
       } catch {

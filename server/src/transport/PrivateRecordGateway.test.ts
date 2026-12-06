@@ -4,7 +4,12 @@ import { connect as tcpConnect } from 'node:net';
 import { EventEmitter, once } from 'node:events';
 import type { Duplex } from 'node:stream';
 import { WebSocket } from 'ws';
-import { PrivateRecordGateway } from './PrivateRecordGateway.js';
+import {
+  PRIVATE_RECORD_MAX_PAYLOAD_BYTES,
+  PRIVATE_RECORD_MAX_PEERS_PER_USER,
+  PRIVATE_RECORD_RATE_LIMIT,
+  PrivateRecordGateway,
+} from './PrivateRecordGateway.js';
 const topic = 'club-roster:11111111-1111-1111-1111-111111111111';
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -374,5 +379,98 @@ describe('independent private record gateway', () => {
     expect(destroyedSock.writes).toEqual([]);
     expect(destroyedSock.destroyCalls).toBe(1);
     expect(uncaught).toEqual([]);
+  });
+
+  it('enforces per-user socket cap via peersByUser and deletes empty sets on disconnect', async () => {
+    const f = await fixture();
+    const internal = f.gateway as unknown as {
+      peers: Map<WebSocket, unknown>;
+      peersByUser: Map<string, Set<WebSocket>>;
+    };
+    const openSockets: WebSocket[] = [];
+    for (let i = 0; i < PRIVATE_RECORD_MAX_PEERS_PER_USER; i++) {
+      const ws = f.connect();
+      await within(once(ws, 'open'));
+      openSockets.push(ws);
+    }
+    expect(internal.peers.size).toBe(PRIVATE_RECORD_MAX_PEERS_PER_USER);
+    expect(internal.peersByUser.get('viewer')?.size).toBe(PRIVATE_RECORD_MAX_PEERS_PER_USER);
+
+    // 7th connection for the same user is refused with 503
+    const seventh = f.connect();
+    const refused = once(seventh, 'unexpected-response');
+    expect((await within(refused))[1].statusCode).toBe(503);
+    seventh.terminate();
+
+    // Closing all sockets leaves zero empty entries in peers and peersByUser
+    for (const ws of openSockets) {
+      const closed = once(ws, 'close');
+      ws.close();
+      await within(closed);
+    }
+    await vi.waitFor(() => {
+      expect(internal.peers.size).toBe(0);
+      expect(internal.peersByUser.size).toBe(0);
+    });
+  });
+
+  it('immediately retires peers on rate-limit flood, binary frame, or maxPayload overflow', async () => {
+    const f = await fixture();
+    const internal = f.gateway as unknown as {
+      peers: Map<WebSocket, unknown>;
+      peersByUser: Map<string, Set<WebSocket>>;
+    };
+
+    // Rate-limit flood (>30 frames/sec) closes 4429 and cleans maps
+    const flooder = f.connect();
+    await within(once(flooder, 'open'));
+    const floodClosed = once(flooder, 'close');
+    for (let i = 0; i <= PRIVATE_RECORD_RATE_LIMIT; i++) {
+      flooder.send(JSON.stringify({ type: 'PONG' }));
+    }
+    expect((await within(floodClosed))[0]).toBe(4429);
+    expect(internal.peers.size).toBe(0);
+    expect(internal.peersByUser.size).toBe(0);
+
+    // Oversized payload (>8192 bytes) is refused by ws maxPayload (1009) and cleans maps
+    const oversized = f.connect();
+    await within(once(oversized, 'open'));
+    const oversizedClosed = once(oversized, 'close');
+    oversized.send('x'.repeat(PRIVATE_RECORD_MAX_PAYLOAD_BYTES + 1));
+    expect((await within(oversizedClosed))[0]).toBe(1009);
+    await vi.waitFor(() => {
+      expect(internal.peers.size).toBe(0);
+      expect(internal.peersByUser.size).toBe(0);
+    });
+
+    // Binary frame closes 4400 and cleans maps
+    const bin = f.connect();
+    await within(once(bin, 'open'));
+    const binClosed = once(bin, 'close');
+    bin.send(Buffer.from('binary-frame'));
+    expect((await within(binClosed))[0]).toBe(4400);
+    expect(internal.peers.size).toBe(0);
+    expect(internal.peersByUser.size).toBe(0);
+  });
+
+  it('heartbeat safely retires peers whose send throws without uncaught exceptions', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const f = await fixture();
+    const internal = f.gateway as unknown as {
+      peers: Map<WebSocket, unknown>;
+      peersByUser: Map<string, Set<WebSocket>>;
+    };
+    const ws = f.connect();
+    await within(once(ws, 'open'));
+    const serverWs = [...internal.peers.keys()][0];
+    vi.spyOn(serverWs, 'send').mockImplementation(() => {
+      throw new Error('broken pipe');
+    });
+
+    const closed = once(ws, 'close');
+    expect(() => vi.advanceTimersByTime(25_000)).not.toThrow();
+    await within(closed);
+    expect(internal.peers.size).toBe(0);
+    expect(internal.peersByUser.size).toBe(0);
   });
 });

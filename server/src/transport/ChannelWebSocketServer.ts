@@ -47,6 +47,7 @@ import { playerSessionVerdict } from '../services/PlayerSessionAccess.js';
  */
 
 import { WebSocketServer, WebSocket, type RawData } from 'ws';
+import { WEBSOCKET_HARD_BACKPRESSURE_BYTES } from './webSocketBackpressure.js';
 import { parseUpgradeTarget } from './upgradeTarget.js';
 import type { IncomingMessage } from 'http';
 import type { Server as HttpServer } from 'http';
@@ -84,8 +85,11 @@ import {
 const CLUB_MEMBERSHIP_TTL_MS = 60_000;
 const CLUB_MEMBERSHIP_CACHE_MAX = 10_000;
 const MAX_PENDING_CLUB_JOINS = 64;
+const MAX_CLUB_SUBSCRIPTIONS_PER_USER = 64;
 const MAX_TOURNAMENT_SUBSCRIPTIONS_PER_USER = 64;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HAND_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const MAX_PRESENCE_TABLE_ID_LEN = 64;
 
 interface PendingClubJoin {
   failures: number;
@@ -375,7 +379,11 @@ export class ChannelWebSocketServer {
   async close(): Promise<void> {
     this.closing = true;
     await this.recordListener.stop();
-    for (const conn of this.connections.values()) this.cancelHandReplays(conn);
+    for (const conn of this.connections.values()) {
+      this.cancelHandReplays(conn);
+      for (const clubId of [...conn.clubJoins.keys()]) this.cancelClubJoin(conn, clubId);
+      conn.privateRecords?.clear();
+    }
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -489,7 +497,12 @@ export class ChannelWebSocketServer {
       },
       error: (error) => reportError(error, 'ChannelWS.private_send'),
     });
-    channelHub.addConnection(userId, ws, (data) => privateSend.enqueue(data));
+    channelHub.addConnection(
+      userId,
+      ws,
+      (data) => privateSend.enqueue(data),
+      () => this.retireConnection(ws, CLOSE_RATE_LIMITED, 'channel backpressure - reconnect')
+    );
 
     ws.on('message', (raw) => this.onMessage(conn, raw));
     ws.on('close', () => this.onClose(ws));
@@ -507,9 +520,10 @@ export class ChannelWebSocketServer {
   private clubMembershipCache: Map<string, { member: boolean; readAt: number }> = new Map();
 
   private cancelClubJoin(conn: ConnectionState, clubId: string): void {
-    const pending = conn.clubJoins.get(clubId);
+    const normalizedClubId = UUID_RE.test(clubId) ? clubId.toLowerCase() : clubId;
+    const pending = conn.clubJoins.get(normalizedClubId);
     if (pending?.timer) clearTimeout(pending.timer);
-    conn.clubJoins.delete(clubId);
+    conn.clubJoins.delete(normalizedClubId);
   }
 
   private clubJoinIsCurrent(
@@ -524,10 +538,10 @@ export class ChannelWebSocketServer {
     );
   }
 
-  private joinClubIfMember(conn: ConnectionState, clubId: string): void {
+  private joinClubIfMember(conn: ConnectionState, rawClubId: unknown): void {
     // Invalid IDs are permanent request errors, never a reason to schedule
     // repeated membership reads during transport recovery.
-    if (!UUID_RE.test(clubId)) {
+    if (typeof rawClubId !== 'string' || !UUID_RE.test(rawClubId)) {
       channelHub.sendWs(conn.ws, {
         type: 'CHANNEL_ERROR',
         code: 'INVALID_CLUB_ID',
@@ -535,9 +549,21 @@ export class ChannelWebSocketServer {
       });
       return;
     }
+    const clubId = rawClubId.toLowerCase();
     // Reasserts coalesce with an in-flight read or its retry, never multiplying
     // database work. Only this socket's current intent may publish the result.
     if (conn.clubJoins.has(clubId)) return;
+    if (
+      !channelHub.isInClub(conn.userId, clubId) &&
+      channelHub.userClubSubscriptionCount(conn.userId) >= MAX_CLUB_SUBSCRIPTIONS_PER_USER
+    ) {
+      channelHub.sendWs(conn.ws, {
+        type: 'CHANNEL_ERROR',
+        code: 'CLUB_JOIN_LIMIT',
+        message: 'Too Many Active Club Subscriptions',
+      });
+      return;
+    }
     if (conn.clubJoins.size >= MAX_PENDING_CLUB_JOINS) {
       channelHub.sendWs(conn.ws, {
         type: 'CHANNEL_ERROR',
@@ -568,6 +594,7 @@ export class ChannelWebSocketServer {
       if (hit && Date.now() - hit.readAt < CLUB_MEMBERSHIP_TTL_MS) {
         member = hit.member;
       } else {
+        if (hit) this.clubMembershipCache.delete(key);
         const { data, error } = await supabase
           .from('club_members')
           .select('user_id,status,is_active,membership_lifecycle_status,clubs!inner(asset)')
@@ -621,6 +648,17 @@ export class ChannelWebSocketServer {
       channelHub.leaveClub(userId, clubId);
       return;
     }
+    if (
+      !channelHub.isInClub(userId, clubId) &&
+      channelHub.userClubSubscriptionCount(userId) >= MAX_CLUB_SUBSCRIPTIONS_PER_USER
+    ) {
+      channelHub.sendWs(conn.ws, {
+        type: 'CHANNEL_ERROR',
+        code: 'CLUB_JOIN_LIMIT',
+        message: 'Too Many Active Club Subscriptions',
+      });
+      return;
+    }
     channelHub.joinClub(userId, clubId);
     if (pending.presence) {
       channelHub.updatePresence(
@@ -641,9 +679,10 @@ export class ChannelWebSocketServer {
       });
       return;
     }
+    const normalizedId = tournamentId.toLowerCase();
     const { userId } = conn;
     if (
-      !channelHub.isInTournament(userId, tournamentId) &&
+      !channelHub.isInTournament(userId, normalizedId) &&
       channelHub.userTournamentSubscriptionCount(userId) >= MAX_TOURNAMENT_SUBSCRIPTIONS_PER_USER
     ) {
       channelHub.sendWs(conn.ws, {
@@ -653,15 +692,15 @@ export class ChannelWebSocketServer {
       });
       return;
     }
-    channelHub.joinTournament(userId, tournamentId);
+    channelHub.joinTournament(userId, normalizedId);
     // Subscribe before reading synchronously: a transition cannot fall
     // between the initial state and the live subscription. No database
     // read or gameplay mutation is allowed in this presentation callback.
     if (this.tournamentHandForHand) {
-      const active = this.tournamentHandForHand(tournamentId);
+      const active = this.tournamentHandForHand(normalizedId);
       channelHub.sendToUser(userId, {
         type: 'TOURNAMENT_EVENT',
-        tournamentId,
+        tournamentId: normalizedId,
         event: {
           type: 'tournament_presentation',
           payload: { handForHand: typeof active === 'boolean' ? active : null },
@@ -671,9 +710,73 @@ export class ChannelWebSocketServer {
     }
   }
 
+  private updateClubPresence(
+    conn: ConnectionState,
+    msg: { clubId?: unknown; status?: unknown; currentTableId?: unknown }
+  ): void {
+    if (
+      typeof msg.clubId !== 'string' ||
+      !UUID_RE.test(msg.clubId) ||
+      (msg.status !== 'online' && msg.status !== 'at_table' && msg.status !== 'away')
+    ) {
+      return;
+    }
+    const clubId = msg.clubId.toLowerCase();
+    const currentTableId =
+      typeof msg.currentTableId === 'string' &&
+      msg.currentTableId.length > 0 &&
+      msg.currentTableId.length <= MAX_PRESENCE_TABLE_ID_LEN
+        ? msg.currentTableId
+        : undefined;
+    // B13: presence WRITES into a club's broadcast feed, so it needs the
+    // same gate as reading it. Subscription implies the membership check
+    // above already passed, which keeps this synchronous and off the DB.
+    const pending = conn.clubJoins.get(clubId);
+    if (pending) {
+      // JOIN is async; the immediately following presence frame must not
+      // disappear while membership is being checked. Keep only the latest.
+      pending.presence = { status: msg.status, currentTableId };
+    } else if (channelHub.isInClub(conn.userId, clubId)) {
+      channelHub.updatePresence(conn.userId, clubId, msg.status, currentTableId);
+    }
+  }
+
+  /** Remove socket ownership immediately and ensure half-open abusive peers are terminated. */
+  private retireConnection(ws: WebSocket, code: number, reason: string): void {
+    if (!this.connections.has(ws)) return;
+    this.onClose(ws);
+    try {
+      ws.close(code, reason);
+    } catch {
+      try {
+        ws.terminate();
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    if (ws.readyState === WebSocket.CLOSED) return;
+    const doomed = ws;
+    const reaper = setTimeout(() => {
+      if (doomed.readyState === WebSocket.CLOSED) return;
+      try {
+        doomed.terminate();
+      } catch {
+        /* ignore */
+      }
+    }, TERMINATE_GRACE_MS);
+    (reaper as { unref?: () => void }).unref?.();
+  }
+
   // ─── Message routing ───────────────────────────────────────────────────────
 
   private onMessage(conn: ConnectionState, raw: RawData): void {
+    if (
+      this.closing ||
+      this.connections.get(conn.ws) !== conn ||
+      conn.ws.readyState !== WebSocket.OPEN
+    )
+      return;
     // Rate limiting — sliding window
     const now = Date.now();
     if (now - conn.inboundWindowStart >= INBOUND_RATE_WINDOW_MS) {
@@ -682,11 +785,7 @@ export class ChannelWebSocketServer {
     }
     conn.inboundCount++;
     if (conn.inboundCount > INBOUND_RATE_LIMIT) {
-      try {
-        conn.ws.close(CLOSE_RATE_LIMITED, 'rate-limited');
-      } catch {
-        /* ignore */
-      }
+      this.retireConnection(conn.ws, CLOSE_RATE_LIMITED, 'rate-limited');
       return;
     }
 
@@ -697,11 +796,7 @@ export class ChannelWebSocketServer {
         ? raw.byteLength
         : (raw as Buffer).length;
     if (size > MAX_INBOUND_MESSAGE_BYTES) {
-      try {
-        conn.ws.close(CLOSE_BAD_REQUEST, 'payload too large');
-      } catch {
-        /* ignore */
-      }
+      this.retireConnection(conn.ws, CLOSE_BAD_REQUEST, 'payload too large');
       return;
     }
 
@@ -766,9 +861,7 @@ export class ChannelWebSocketServer {
          * to allow. The client retries, and an access decision should never be
          * made optimistically on a database blip.
          */
-        if (typeof msg.clubId === 'string' && msg.clubId) {
-          this.joinClubIfMember(conn, msg.clubId);
-        }
+        this.joinClubIfMember(conn, msg.clubId);
         return;
 
       case 'LEAVE_CLUB':
@@ -779,23 +872,7 @@ export class ChannelWebSocketServer {
         return;
 
       case 'UPDATE_PRESENCE':
-        if (
-          typeof msg.clubId === 'string' &&
-          msg.clubId &&
-          (msg.status === 'online' || msg.status === 'at_table' || msg.status === 'away')
-        ) {
-          // B13: presence WRITES into a club's broadcast feed, so it needs the
-          // same gate as reading it. Subscription implies the membership check
-          // above already passed, which keeps this synchronous and off the DB.
-          const pending = conn.clubJoins.get(msg.clubId);
-          if (pending) {
-            // JOIN is async; the immediately following presence frame must not
-            // disappear while membership is being checked. Keep only the latest.
-            pending.presence = { status: msg.status, currentTableId: msg.currentTableId };
-          } else if (channelHub.isInClub(userId, msg.clubId)) {
-            channelHub.updatePresence(userId, msg.clubId, msg.status, msg.currentTableId);
-          }
-        }
+        this.updateClubPresence(conn, msg);
         return;
 
       case 'JOIN_TOURNAMENT':
@@ -824,9 +901,7 @@ export class ChannelWebSocketServer {
         return;
 
       case 'REQUEST_HAND_REPLAY':
-        if (typeof msg.handId === 'string' && msg.handId) {
-          this.startHandReplay(conn, msg.handId);
-        }
+        this.startHandReplay(conn, msg.handId);
         return;
 
       default:
@@ -837,13 +912,22 @@ export class ChannelWebSocketServer {
 
   // ─── Hand replay ───────────────────────────────────────────────────────────
 
-  private startHandReplay(conn: ConnectionState, handId: string): void {
+  private startHandReplay(conn: ConnectionState, rawHandId: unknown): void {
     if (
       this.closing ||
       this.connections.get(conn.ws) !== conn ||
       conn.ws.readyState !== WebSocket.OPEN
     )
       return;
+    if (typeof rawHandId !== 'string' || !HAND_ID_RE.test(rawHandId)) {
+      channelHub.sendWs(conn.ws, {
+        type: 'CHANNEL_ERROR',
+        code: 'INVALID_HAND_ID',
+        message: 'Invalid Hand Identifier',
+      });
+      return;
+    }
+    const handId = UUID_RE.test(rawHandId) ? rawHandId.toLowerCase() : rawHandId;
     if (conn.handReplays.has(handId)) return;
     if (
       conn.handReplays.size >= MAX_HAND_REPLAYS_PER_CONNECTION ||
@@ -1065,33 +1149,17 @@ export class ChannelWebSocketServer {
       maxPerSweep: REAUTH_MAX_PER_SWEEP,
       closeCode: CLOSE_AUTH_FAILED,
     });
-    for (const [ws, conn] of this.connections) {
+    for (const [ws, conn] of [...this.connections]) {
+      if (ws.readyState !== WebSocket.OPEN) {
+        this.retireConnection(ws, 1001, 'connection closing');
+        continue;
+      }
+      if ((ws.bufferedAmount ?? 0) > WEBSOCKET_HARD_BACKPRESSURE_BYTES) {
+        this.retireConnection(ws, CLOSE_RATE_LIMITED, 'channel backpressure - reconnect');
+        continue;
+      }
       if (now - conn.lastPongAt > HEARTBEAT_TIMEOUT_MS) {
-        try {
-          ws.close(1001, 'heartbeat timeout');
-        } catch {
-          /* ignore */
-        }
-        // FIX 2026-08-22: close() starts a graceful handshake a half-open
-        // socket can never finish, so the fd lingered until the OS TCP
-        // timeout. A peer that missed 60s of pongs is gone — terminate.
-        //
-        // ...but terminating in the SAME TICK discarded the close frame we had
-        // just written, so every client saw 1006 "abnormal" and none ever
-        // learned it was a heartbeat timeout. A socket that is merely slow
-        // rather than half-open can still receive that frame if given a moment,
-        // and a truly half-open one loses nothing by waiting: it is already off
-        // the connection map above, so the sweep will not see it again.
-        const doomed = ws;
-        const reaper = setTimeout(() => {
-          try {
-            doomed.terminate();
-          } catch {
-            /* ignore */
-          }
-        }, TERMINATE_GRACE_MS);
-        (reaper as { unref?: () => void }).unref?.();
-        this.onClose(ws);
+        this.retireConnection(ws, 1001, 'heartbeat timeout');
         continue;
       }
       // 2026-08-24: send the heartbeat in BOTH dialects. The deployed client
