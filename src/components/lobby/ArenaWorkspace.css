@@ -342,7 +342,9 @@
   letter-spacing: 0.16em;
   text-transform: uppercase;
 }
+.arena-workspace .arena-mast-size-title,
 .arena-workspace .arena-workspace-mast h1 {
+  display: block;
   margin: 3px 0 4px;
   font:
     italic 900 clamp(calc(8px + 1.125rem), calc(5.9cqi + 1.75rem - 28px), calc(16px + 2.25rem)) /
@@ -369,7 +371,76 @@
     Arial,
     sans-serif;
 }
+
+.arena-workspace-mast[data-layout='player-management']::before,
+.arena-workspace-mast[data-layout='player-management']::after {
+  content: none;
+}
+.arena-workspace-mast[data-layout='player-management'] > .arena-mast-medallion,
+.arena-mast-size-guide {
+  visibility: hidden;
+}
+.arena-workspace-mast[data-layout='player-management'] .ca-page-help__icon {
+  width: 27px;
+  filter: sepia(0.7) saturate(2.2) hue-rotate(153deg);
+}
+.arena-mast-split {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+}
+.arena-mast-split::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  /* Only the empty felt stretches. The 424px portrait panel and 18px right
+     edge keep the artwork's original proportions at every header height. */
+  border-image: url('./console-art/player-management-split.webp') 0 18 0 424 fill / 0 4.97cqh 0
+    117.13cqh stretch;
+}
+.arena-workspace .arena-mast-split .arena-mast-lettering {
+  container-type: inline-size;
+  margin-inline: 118cqh clamp(10px, 2.4cqw, 32px);
+  padding: 0;
+}
+@container (max-width: 520px) {
+  .arena-mast-split .arena-mast-lettering {
+    position: relative;
+    top: clamp(0px, calc(65px - 50cqh), 14px);
+  }
+}
+.arena-workspace .arena-mast-split .arena-mast-lettering > span {
+  color: #75d5fc;
+  font-size: clamp(10px, 4.6cqi, 18px);
+  font-style: italic;
+  letter-spacing: 0.12em;
+  max-width: calc(100% - 48px);
+}
+.arena-workspace .arena-mast-split h1 {
+  margin: 4px 0 0;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  font-size: clamp(12px, 10.2cqi, min(39cqh, 56px));
+  letter-spacing: -0.035em;
+  color: #e9f0f6;
+  background: linear-gradient(#fff 17%, #dce2e7 45%, #a2aebc 72%, #f5f8fa);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 1px 1px #000);
+}
 @media (forced-colors: active) {
+  .arena-workspace .arena-mast-split h1 {
+    -webkit-text-fill-color: CanvasText;
+    filter: none;
+  }
   .arena-workspace .arena-workspace-mast h1 {
     color: CanvasText;
     text-shadow: none;

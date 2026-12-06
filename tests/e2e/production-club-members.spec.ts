@@ -802,6 +802,21 @@ test.describe('Production Kings Club Players', () => {
       await page.setViewportSize({ width, height: 812 });
       const frame = await page.locator('.club-members-page').boundingBox();
       expect(frame, 'the roster page must have a rendered containing block').not.toBeNull();
+      const mast = page.locator('.arena-workspace-mast[data-layout="player-management"]');
+      const title = mast.getByRole('heading', { name: 'Player Management', level: 1 });
+      await expect(title).toBeVisible();
+      const fitsOnOneLine = await title.evaluate((heading) => {
+        const range = document.createRange();
+        range.selectNodeContents(heading);
+        const lines = range.getClientRects();
+        const bounds = heading.getBoundingClientRect();
+        return (
+          lines.length === 1 &&
+          lines[0].left >= bounds.left - 1 &&
+          lines[0].right <= bounds.right + 1
+        );
+      });
+      expect(fitsOnOneLine, `the full roster title must fit on one line at ${width}px`).toBe(true);
       for (const selector of [
         '.members-page-bar',
         '.members-console',
