@@ -637,3 +637,54 @@ COMMIT;
     expect(good.summary).toContain('ok (decided by the exact half)');
   });
 });
+
+describe('unbatched hot-table backfill guard refuses unbounded full-table writes even when the empty schema copy installs cleanly', () => {
+  const BACKFILL_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS public.profiles (
+      id uuid PRIMARY KEY,
+      username text,
+      display_name text
+    );
+  `;
+
+  it('FAILS an unbounded full-table UPDATE on public.profiles and PASSES once bounded with WHERE or -- @bounded-backfill:', () => {
+    const unboundedSql = `BEGIN;\nUPDATE public.profiles SET display_name = 'backfilled';\nCOMMIT;\n`;
+    const boundedSql = `BEGIN;\nUPDATE public.profiles SET display_name = 'backfilled' WHERE id = '00000000-0000-4000-8000-000000000001'::uuid;\nCOMMIT;\n`;
+    const annotatedSql = `-- @bounded-backfill: approved maintenance window backfill\n${unboundedSql}`;
+
+    build('bfcopy1', { production: false, bank: false });
+    ok('bfcopy1', BACKFILL_SCHEMA);
+    const bad = rehearse(
+      'bfcopy1',
+      join(scratch, 'cap-rake'),
+      '20261205120001_unbounded_profile_backfill.sql',
+      unboundedSql
+    );
+    expect(bad.status, bad.summary).toBe(1);
+    expect(bad.summary).toContain('**FAIL** (decided by the static half)');
+    expect(bad.summary).toContain('unbatched hot-table backfill guard');
+    expect(bad.summary).toContain('public.profiles');
+
+    build('bfcopy2', { production: false, bank: false });
+    ok('bfcopy2', BACKFILL_SCHEMA);
+    const goodBounded = rehearse(
+      'bfcopy2',
+      join(scratch, 'cap-rake'),
+      '20261205120002_bounded_profile_backfill.sql',
+      boundedSql
+    );
+    expect(goodBounded.status, goodBounded.summary).toBe(0);
+    expect(goodBounded.summary).toContain('ok (decided by the exact half)');
+
+    build('bfcopy3', { production: false, bank: false });
+    ok('bfcopy3', BACKFILL_SCHEMA);
+    const goodAnnotated = rehearse(
+      'bfcopy3',
+      join(scratch, 'cap-rake'),
+      '20261205120003_annotated_profile_backfill.sql',
+      annotatedSql
+    );
+    expect(goodAnnotated.status, goodAnnotated.summary).toBe(0);
+    expect(goodAnnotated.summary).toContain('exempted by @bounded-backfill');
+  });
+});

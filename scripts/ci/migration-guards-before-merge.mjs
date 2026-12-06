@@ -80,6 +80,19 @@ import {
   GUARD_TABLES,
   copyFile,
 } from './migration-guards-capture.mjs';
+import {
+  HOT_BACKFILL_TABLES,
+  BACKFILL_GUARD_NAME,
+  backfillExemptionAnnotation,
+  unbatchedHotTableBackfillFindings,
+} from './migration-unbatched-backfill-guard.mjs';
+
+export {
+  HOT_BACKFILL_TABLES,
+  BACKFILL_GUARD_NAME,
+  backfillExemptionAnnotation,
+  unbatchedHotTableBackfillFindings,
+};
 
 const MD5 = /^[0-9a-f]{32}$/;
 
@@ -940,9 +953,7 @@ export function classifyExact(status, output, guardFunctions = []) {
       guard: raised[1],
       detail: `${err} (production's event trigger function ${raised[1]} refused this file and is in neither REFUSING_GUARDS nor NON_REFUSING_EVENT_FUNCTIONS in scripts/ci/migration-guards-before-merge.mjs: read its source and classify it; until then this check cannot tell, and that is not a pass)`,
     };
-  const probeMarks = [
-    ...String(output).matchAll(/CA_REHEARSAL_PROBE_(ENTER|EXIT):([a-z0-9_.]+)/g),
-  ];
+  const probeMarks = [...String(output).matchAll(/CA_REHEARSAL_PROBE_(ENTER|EXIT):([a-z0-9_.]+)/g)];
   if (probeMarks.length && probeMarks[probeMarks.length - 1][1] === 'ENTER') {
     const target = probeMarks[probeMarks.length - 1][2];
     return {
@@ -984,18 +995,25 @@ export function planGuardCheck(files, installed, changed, evidence = {}) {
   return { checked, skipped, prerequisites };
 }
 
-/** Final verdict of one file: the exact half governs; the static half decides when it cannot install. */
-export function verdict(exact, pins, guards = { findings: [] }) {
+/** Final verdict of one file: the exact half governs; unbatched hot-table backfills fail even when an empty copy installs; the static half decides when it cannot install. */
+export function verdict(exact, pins, guards = { findings: [] }, backfills = { findings: [] }) {
   if (exact.outcome === 'guard-refused')
     return { fail: true, by: 'exact', reason: `${exact.guard}: ${exact.detail}` };
   if (exact.outcome === 'unclassified-guard')
-    return { fail: true, by: 'exact', reason: `unclassified guard ${exact.guard}: ${exact.detail}` };
+    return {
+      fail: true,
+      by: 'exact',
+      reason: `unclassified guard ${exact.guard}: ${exact.detail}`,
+    };
   if (exact.outcome === 'probe-failed')
     return {
       fail: true,
       by: 'exact',
       reason: `${exact.guard}${exact.probe ? ` (${exact.probe})` : ''}: ${exact.detail}`,
     };
+  const backfillReasons = (backfills?.findings ?? []).map((b) => `${b.guard}: ${b.reason}`);
+  if (backfillReasons.length)
+    return { fail: true, by: 'static', reason: backfillReasons.join('; ') };
   if (exact.outcome === 'installed') return { fail: false, by: 'exact' };
   const reasons = [
     ...pins.stale.map(describe),
@@ -1160,7 +1178,8 @@ function rehearse() {
               notes: [`the classifiers could not be asked (${r.out.trim().split('\n').pop()})`],
             };
     }
-    statics.set(name, { sql, pins, guards, fns });
+    const backfills = unbatchedHotTableBackfillFindings(sql);
+    statics.set(name, { sql, pins, guards, backfills, fns });
   }
 
   // As postgres, the role production's event triggers belong to: Supabase
@@ -1195,9 +1214,7 @@ function rehearse() {
   }
   const seededMatch = /CA_REHEARSAL_SEEDED=([^\n]*)/.exec(seeded.out);
   const seededList = seededMatch?.[1]?.trim();
-  say(
-    `- seeded production-like control fixtures: ${seededList || 'none present on this schema'}.`
-  );
+  say(`- seeded production-like control fixtures: ${seededList || 'none present on this schema'}.`);
 
   for (const f of plan.prerequisites) {
     const r = psql(readFileSync(join(MIG_DIR, f), 'utf8'));
@@ -1210,7 +1227,7 @@ function rehearse() {
   const guardFns = arm.armed.map((a) => a.fn);
   let failed = false;
   for (const name of plan.checked) {
-    const { sql, pins, guards, fns } = statics.get(name);
+    const { sql, pins, guards, backfills, fns } = statics.get(name);
     let exact;
     try {
       const r = psql(instrumentProbesSQL(pinRehearsalSQL(name, sql)));
@@ -1219,7 +1236,7 @@ function rehearse() {
     } catch (e) {
       exact = { outcome: 'not-installable', detail: e.message };
     }
-    const v = verdict(exact, pins, guards);
+    const v = verdict(exact, pins, guards, backfills);
     failed ||= v.fail;
     say('');
     say(`#### \`${name}\`: ${v.fail ? '**FAIL**' : 'ok'} (decided by the ${v.by} half)`);
@@ -1231,6 +1248,11 @@ function rehearse() {
     );
     for (const f of pins.findings) say(`  - pin: ${describe(f)} -> ${f.verdict}`);
     for (const g of guards.findings) say(`  - guard: ${g.guard}: ${g.reason}`);
+    for (const b of backfills.findings) say(`  - backfill: ${b.guard}: ${b.reason}`);
+    if (backfills.exemptedBy)
+      say(
+        `  - note: unbatched backfill guard exempted by ${backfills.exemptedBy.tag}: ${backfills.exemptedBy.reason}`
+      );
     for (const n of [...pins.notes, ...guards.notes]) say(`  - note: ${n}`);
     if (fidelity) {
       const drift = pins.changed.filter((c) => fidelity.includes(c.signature));
@@ -1244,7 +1266,7 @@ function rehearse() {
   say('');
   if (failed) {
     say(
-      "A migration this pull request adds or changes would be refused by one of production's DDL guards after merge. Fix the file as the refusal says (move a pin or declare `-- @stale-pin-ok`; register a money RPC in ca_money_rpc_registry ABOVE its CREATE FUNCTION; never set a function back to a superseded body), then push again."
+      "A migration this pull request adds or changes would be refused by one of production's DDL guards after merge. Fix the file as the refusal says (move a pin or declare `-- @stale-pin-ok`; register a money RPC in ca_money_rpc_registry ABOVE its CREATE FUNCTION; never set a function back to a superseded body; batch hot-table UPDATE / INSERT ... SELECT with a WHERE / LIMIT / cursor or declare `-- @bounded-backfill:` / `-- @offline-budget:`), then push again."
     );
     return 1;
   }

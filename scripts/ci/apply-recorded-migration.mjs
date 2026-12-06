@@ -70,7 +70,7 @@ import {
   observeWheelWalletReaders,
   WHEEL_WALLET_CUTOVER,
 } from './wheel-wallet-lock-observation.mjs';
-import { waitForPreDdlLocks } from './migration-pre-lock-wait.mjs';
+import { waitForPreDdlLocks, executeWithLockTimeoutRetry } from './migration-pre-lock-wait.mjs';
 import { stalePinParts } from './migration-stale-pins.mjs';
 import { handPathParts } from './hand-path-shared-writes.mjs';
 
@@ -1023,9 +1023,11 @@ if (ordinaryTransaction && file === WHEEL_WALLET_CUTOVER) {
   );
 }
 
-// Pre-DDL transient lock-contention backoff (strictly before BEGIN; never
-// retries after BEGIN is sent). Checks pg_locks + pg_stat_activity for active
-// conflicting locks on target tables and backs off up to 3 x 5s = 15s max.
+// Pre-DDL transient lock-contention backoff (strictly before BEGIN). Checks
+// pg_locks + pg_stat_activity for active conflicting locks on target tables:
+// fast 3 x 5s = 15s cap for non-autovacuum blockers, expanded up to 36 x 5s =
+// 180s when all blockers are autovacuum/maintenance workers holding
+// ShareUpdateExclusiveLock (zero open transaction / zero locks held).
 if (!DRY_RUN) {
   await waitForPreDdlLocks(client, transactionBody);
 }
@@ -1058,10 +1060,47 @@ if (MAINTENANCE_WINDOW || ordinaryTransaction) {
   }
 }
 const started = Date.now();
-try {
-  // Send one owning transaction; history retains the exact source bytes.
+const sendTransaction = async () => {
   if (SETTLEMENT_LANE) await withSettlementLane(client, () => client.query(transactionSQL));
   else await client.query(transactionSQL);
+};
+try {
+  // Send one owning transaction; history retains the exact source bytes.
+  // For ordinary single-transaction migrations (excluding NOWAIT cutover), a
+  // clean rollback on transient SQLSTATE 55P03 (lock_timeout, zero committed
+  // work) runs waitForPreDdlLocks again and performs up to 2 bounded retries
+  // inside this same invocation; non-55P03 errors, committed work, and
+  // frozen/break-window states never retry.
+  if (ordinaryTransaction && file !== WHEEL_WALLET_CUTOVER) {
+    await executeWithLockTimeoutRetry({
+      client,
+      sql: transactionBody,
+      send: sendTransaction,
+      canRetry: async () => {
+        const m = new Date().getUTCMinutes();
+        if (m >= 50 || m <= 3) {
+          return {
+            ok: false,
+            reason: `break window :${String(m).padStart(2, '0')} UTC`,
+          };
+        }
+        if (process.env.RELEASE_FREEZE_ENFORCED === 'true') {
+          const freeze = releaseFreezeAdmission({
+            nowMs: Date.now(),
+            dryRun: DRY_RUN,
+            maintenanceWindow: MAINTENANCE_WINDOW,
+            override: argValue('--release-freeze-override'),
+          });
+          if (!freeze.admit) return { ok: false, reason: freeze.reason };
+        }
+        const refusal = await refusalNow();
+        if (refusal) return { ok: false, reason: refusal };
+        return { ok: true };
+      },
+    });
+  } else {
+    await sendTransaction();
+  }
 } catch (e) {
   await client.end().catch(() => {});
   const definiteRefusal =

@@ -10,7 +10,7 @@
   "sourceFiles": {
     "docs/changelog/2026-10-29-tournament-source-identity-cover.md": "563c6c15b9e27de6cdf443ba9175e8f1831279f3b5110799f67a0deefc6fcf25",
     "docs/laws.d/tournament-source-identities-keep-narrow-physical-coverage.md": "35e2fed8e6d6de6270568bc1fbe040c285f104400d960fa5ac82d6ccd56b60ae",
-    "scripts/ci/apply-recorded-migration.mjs": "0b0300df63add91b99c6944959704a7e7c8184e330ce991456f79c5d33c1fe2d",
+    "scripts/ci/apply-recorded-migration.mjs": "bc640a1735f6833dc735edd26e5664f2aec8787fd883263b4aee2f45325a3b51",
     "scripts/ci/fixtures/tournament-source-identity-cover/README.md": "69a44db7363317740ec41fa7bd477d8b5930e4794aa67ecf1a26fa18170825db",
     "scripts/ci/fixtures/tournament-source-identity-cover/actual-table-authority.json": "49ec49708441d27f3d37467659953464890439b0d508d04f5280ae35ab1dc648",
     "scripts/ci/fixtures/tournament-source-identity-cover/meaningful-table-contract.json": "62c3fe9a746c851433e3b5c70089448f634e9433326250a21ef569eb6e511f86",
@@ -205,5 +205,11 @@
     "before": "942fdb90bc5e1002a136b8c1f2f4fb940732306d6921dc5b571f8bf3e66e93b5",
     "after": "0b0300df63add91b99c6944959704a7e7c8184e330ce991456f79c5d33c1fe2d",
     "review": "Reviewed exact 8-line diff. Additions only: one import of waitForPreDdlLocks from scripts/ci/migration-pre-lock-wait.mjs and one call `if (!DRY_RUN) { await waitForPreDdlLocks(client, transactionBody); }` placed strictly before SET transaction_timeout and before the single client.query(transactionSQL) send. Performs a read-only SELECT on pg_locks + pg_stat_activity for conflicting active locks on target tables (bounded to max 3 checks x 5s = 15s total, zero delay when uncontended or when migration has no table-locking DDL). Never retries after BEGIN; concurrent preamble, recovery, settlement, accounting, thaw, window, atomic history, transaction budget and refusal/unknown semantics are byte-identical. Unit and live-PG regression: tests/unit/applyMigrationPreLockWait.test.ts. No financial, native-fixture or production qualification is restamped or claimed."
+  },
+  "autovacuumPreLockAndBounded55P03Recovery20261205": {
+    "path": "scripts/ci/apply-recorded-migration.mjs",
+    "before": "0b0300df63add91b99c6944959704a7e7c8184e330ce991456f79c5d33c1fe2d",
+    "after": "bc640a1735f6833dc735edd26e5664f2aec8787fd883263b4aee2f45325a3b51",
+    "review": "Reviewed exact diff. Imports executeWithLockTimeoutRetry alongside waitForPreDdlLocks from scripts/ci/migration-pre-lock-wait.mjs and wraps only ordinary single-transaction migrations (ordinaryTransaction && file !== WHEEL_WALLET_CUTOVER) so that a cleanly rolled-back SQLSTATE 55P03 (lock_timeout, zero committed work) runs ROLLBACK, re-checks break-window / release-freeze / fn_ca_break_window_refuses_migrations admission, sleeps bounded backoff (10s, 20s; max 2 retries), re-runs waitForPreDdlLocks, and retries inside the same invocation. Non-55P03 errors (57014, 55000, 42501, 42601, 25P04, 08*), committed work, aborted/frozen runs, concurrent index preambles, cash HASH recovery, settlement/accounting/thaw/window routes, atomic history binding, and transaction_timeout bounds are unchanged. Reason: run 47147540928 hit 55P03 after a 57s autovacuum ShareUpdateExclusiveLock on chip_ledger outlasted the 15s pre-lock cap. Unit tests: tests/unit/applyMigrationPreLockWait.test.ts. No financial, native-fixture or production qualification is restamped or claimed."
   }
 }
