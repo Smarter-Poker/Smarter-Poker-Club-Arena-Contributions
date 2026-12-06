@@ -12,7 +12,8 @@ export function registerPublicLandingWorkspaceCases() {
       await page.setViewportSize({ width, height: 1000 });
       // The prerender inlines both sheets. Vite then loads the shared workspace
       // and the route's own CSS separately, and either can arrive a frame later.
-      await page.setContent(`<style>body { margin: 0 } ${sharedCss} ${landingCss}</style>
+      await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+        <style>body { margin: 0 } ${sharedCss} ${landingCss}</style>
         <main class="page"><div class="workspace arena-workspace"><h1>Poker Arena</h1></div></main>`);
       const workspace = page.locator('.arena-workspace');
       const bounds = () =>
