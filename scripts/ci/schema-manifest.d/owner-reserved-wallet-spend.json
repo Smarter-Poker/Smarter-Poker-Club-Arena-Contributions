@@ -1,0 +1,6 @@
+{
+  "functions": [
+    "smarter_private.check_owner_claim_spend",
+    "smarter_private.guard_owner_claim_voluntary_member_debit"
+  ]
+}
