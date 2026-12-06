@@ -175,13 +175,13 @@ export function LegacyRewardArchive() {
             return (
               <article key={r.date + '-' + r.slot}>
                 <img className="mr-icon" src={assetRoot + 'legacy/' + art + '.webp'} alt="" />
-                <strong>{titleCopy(r.tile?.label || art.replaceAll('-', ' '))}</strong>
+                <strong>{titleCopy(r.tile?.label || art.replace(/-/g, ' '))}</strong>
                 <p>
                   {r.date} · Day {r.streak} · Slot {r.slot}
                 </p>
                 {r.revealed && (
                   <p>
-                    Mystery Reveal · {titleCopy((r.revealed.kind || 'Reward').replaceAll('_', ' '))}
+                    Mystery Reveal · {titleCopy((r.revealed.kind || 'Reward').replace(/_/g, ' '))}
                     {lucky ? ' · ' + lucky + '×' : ''}
                   </p>
                 )}
