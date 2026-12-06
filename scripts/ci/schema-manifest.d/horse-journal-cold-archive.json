@@ -1,0 +1,10 @@
+{
+  "_owner": "agent/cost2-cold-storage-01Gw7adu",
+  "_comment": "Migration 20261205185658: horse journal rows older than 32 days (past every reader's 30-day horizon) archived to Storage bucket horse-cold-archive with a manifest, then deleted.",
+  "tables": ["smarter_private.horse_cold_archive_manifest"],
+  "functions": [
+    "smarter_private.horse_journal_cold_line",
+    "smarter_private.horse_journal_cold_page",
+    "smarter_private.horse_journal_cold_commit"
+  ]
+}

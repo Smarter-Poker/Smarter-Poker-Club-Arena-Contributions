@@ -1,0 +1,46 @@
+name: Horse journal cold archive proof
+
+# Runs scripts/ci/test-horse-journal-cold-archive-postgres.py against a
+# throwaway PostgreSQL 17 cluster, never production: migrations
+# 20261205185658 (cold archive page/commit/manifest) and 20261205185702
+# (statistics expiry reads the age index in every plan). No timer
+# (CLAUDE.md 10.85): pull_request only, scoped to the paths it proves.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - supabase/migrations/20261205185658_horse_journal_cold_archive.sql
+      - supabase/migrations/20261205185702_adaptive_statistics_expiry_reads_age_order.sql
+      - scripts/ci/test-horse-journal-cold-archive-postgres.py
+      - scripts/ci/horse-cold-archive.mjs
+      - scripts/ci/horse-cold-archive-lib.mjs
+      - .github/workflows/horse-journal-cold-archive-proof.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: horse-journal-cold-archive-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    name: Horse journal cold archive deletes only what it archived
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install PostgreSQL 17 from the signed PGDG source only
+        uses: ./.github/actions/install-postgres-17
+      - name: Horse journal cold archive deletes only what it archived
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+        run: python3 scripts/ci/test-horse-journal-cold-archive-postgres.py
+      - name: Retain the regression evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: horse-journal-cold-archive-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/horse-journal-cold-archive/RESULTS.json
+          retention-days: 7
+          if-no-files-found: warn

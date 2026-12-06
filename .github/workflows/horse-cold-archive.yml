@@ -1,0 +1,79 @@
+# Horse journal cold archive (migration 20261205185658).
+#
+# Moves public.horse_adaptive_observation_journal rows older than 32 days -
+# past the 30-day horizon every reader of the table enforces in SQL - into
+# gzip JSONL objects in the private Storage bucket horse-cold-archive, with a
+# manifest row each (smarter_private.horse_cold_archive_manifest), then deletes
+# exactly those rows. All rules live in the two database functions; this job
+# uploads, reads back, verifies and calls them. It writes no money, no seat and
+# nothing a horse reads.
+#
+# Its schedule IS the product (CLAUDE.md 10.12): retention of rows that have
+# aged out of every reader. It repairs nothing. Daily at 08:41 UTC (02:41
+# Chicago, between the 01:00 and 04:00 cutovers, lowest traffic). Manual
+# dispatch: mode=archive with a time cap, or mode=read to download one archived
+# object and re-verify it against its manifest row.
+name: Horse Cold Archive
+
+on:
+  schedule:
+    - cron: '41 8 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'archive (move aged rows) or read (re-verify one archived object)'
+        required: false
+        default: 'archive'
+        type: choice
+        options: ['archive', 'read']
+      max_minutes:
+        description: 'Stop archiving after this many minutes (1-340)'
+        required: false
+        default: '120'
+        type: string
+      page_rows:
+        description: 'Rows per archived object (1-20000)'
+        required: false
+        default: '10000'
+        type: string
+      object_path:
+        description: 'mode=read only: journal/<day>/<sha>.jsonl.gz (empty = newest)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: horse-cold-archive
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    name: Horse cold archive
+    if: ${{ !((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]') }}
+    runs-on: ubuntu-latest
+    environment: ci-main
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Use the production Node major
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install the Postgres client library
+        run: npm i pg@8 --no-save --no-audit --no-fund
+
+      - name: Archive or read back
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          MODE: ${{ inputs.mode || 'archive' }}
+          MAX_MINUTES: ${{ inputs.max_minutes || '120' }}
+          PAGE_ROWS: ${{ inputs.page_rows || '10000' }}
+          OBJECT_PATH: ${{ inputs.object_path || '' }}
+        run: node scripts/ci/horse-cold-archive.mjs

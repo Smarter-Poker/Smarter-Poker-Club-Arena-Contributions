@@ -98,6 +98,15 @@ const TIMERS: ReadonlyArray<readonly [string, string]> = [
   // it never initiates, advances, retries or certifies a release.
   ['migration-merge-window.yml', '10 * * * *'],
   ['migration-merge-window.yml', '40 * * * *'],
+  // Supabase cost programme round 2, 2026-12-05 (owner order "FULLY BUILD,
+  // FIX AND ENHANCE ALL OF THESE"; lane cold-storage, migration
+  // 20261205185658): horse journal rows age past every reader's 30-day
+  // horizon at ~0.6-1.4 M rows a day (measured 2026-12-05: 631,630 recorded
+  // in the last 24 h, 1,372,506 in the day now turning 32 days old). One
+  // daily pass at 08:41 UTC (02:41 Chicago, between the 01:00 and 04:00
+  // cutovers) moves them to Storage in ~140 verified pages. Retention whose
+  // schedule is the product (CLAUDE.md 10.12); never a release timer.
+  ['horse-cold-archive.yml', '41 8 * * *'],
 ];
 
 /** Blank YAML `#` comments, quote-aware so a trailing note keeps its value. */
@@ -170,8 +179,8 @@ describe('no workflow gains a new timer', () => {
 
   it('the surface is the size it was measured at', () => {
     expect(found).toHaveLength(TIMERS.length);
-    expect(TIMERS).toHaveLength(21);
-    expect(new Set(TIMERS.map(([f]) => f)).size).toBe(15);
+    expect(TIMERS).toHaveLength(22);
+    expect(new Set(TIMERS.map(([f]) => f)).size).toBe(16);
   });
 
   it('schema-manifest-refresh keeps the two that three other laws bound it to', () => {
