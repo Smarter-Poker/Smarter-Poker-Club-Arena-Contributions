@@ -180,8 +180,20 @@ describe('realtime no-op write guards are wired into engine and client table wri
       join(process.cwd(), '../src/services/TableService.ts'),
       'utf8'
     );
-    expect(tableServiceSrc).toContain(
-      '.or(`current_players.is.null,current_players.neq.${count}`)'
+    // The guard is what matters, not how the count is spelled inside it.
+    // #12814 wrapped the value as Math.trunc(count) and this literal pin,
+    // which only runs in engine prequalification, then failed every engine
+    // build that followed. The shape of the filter is pinned here; that every
+    // client `tables` update carries a change filter is the root law
+    // tests/realtime-tables-updates-are-guarded.law.test.ts, which runs on
+    // the client pull request itself.
+    const updatePlayerCount = tableServiceSrc.slice(
+      tableServiceSrc.indexOf('async updatePlayerCount('),
+      tableServiceSrc.indexOf('async closeTable(')
+    );
+    expect(updatePlayerCount).toContain('.update({ current_players: count })');
+    expect(updatePlayerCount).toMatch(
+      /\.or\(`current_players\.is\.null,current_players\.neq\.\$\{[^}`]*\bcount\b[^}`]*\}`\)/
     );
   });
 });
