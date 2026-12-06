@@ -30,6 +30,7 @@ import {
   type Size,
 } from './tableGeometry';
 import { soundService } from '../../services/SoundService';
+import { useTableScalerSize } from './tableScalerContext';
 
 /* ═══════════════════════════════════════════════════════════════════════════
    THE PUCK NEVER STANDS ON A NAME PLATE
@@ -457,12 +458,14 @@ export function DealerButton({
    * carries a 0.6s transition on left/top.
    */
   const getAnimationSpeed = React.useContext(TableAnimationClock);
+  const contextScalerSize = useTableScalerSize();
+  const providedScalerSize = propScalerSize ?? contextScalerSize;
   const elRef = useRef<HTMLDivElement | null>(null);
   const [measuredScalerSize, setMeasuredScalerSize] = useState<Size | null>(null);
   const lastMeasuredRef = useRef<Size | null>(null);
-  const hasPropScalerSize = propScalerSize != null;
+  const hasProvidedScalerSize = providedScalerSize != null;
   useLayoutEffect(() => {
-    if (hasPropScalerSize) return;
+    if (hasProvidedScalerSize) return;
     const host = elRef.current?.offsetParent as HTMLElement | null;
     if (!host) return;
     let rafId: number | null = null;
@@ -516,8 +519,8 @@ export function DealerButton({
     };
     // Re-armed when the puck appears, since there is no element to measure from
     // while it is hidden.
-  }, [isVisible, hasPropScalerSize]);
-  const scalerSize = propScalerSize ?? measuredScalerSize;
+  }, [isVisible, hasProvidedScalerSize]);
+  const scalerSize = providedScalerSize ?? measuredScalerSize;
 
   const prevIndexRef = useRef<number | null>(null);
   useEffect(() => {

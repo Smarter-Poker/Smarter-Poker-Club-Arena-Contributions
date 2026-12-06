@@ -67,6 +67,7 @@ export function ActionTimerRing({ timing }: { timing?: React.CSSProperties }) {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    let rafId: number | null = null;
     const read = () => {
       // Layout coordinates, independent of the table's perspective transform.
       const style = getComputedStyle(el);
@@ -84,11 +85,27 @@ export function ActionTimerRing({ timing }: { timing?: React.CSSProperties }) {
         setSize((old) => (old.w === w && old.h === h ? old : { w, h }));
       }
     };
+    const scheduleRead = () => {
+      if (rafId !== null) return;
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          read();
+        });
+      } else {
+        read();
+      }
+    };
     read();
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(read);
+    const observer = new ResizeObserver(scheduleRead);
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+      observer.disconnect();
+    };
   }, []);
   useLayoutEffect(() => {
     const resume = () => {

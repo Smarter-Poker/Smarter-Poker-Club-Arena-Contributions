@@ -26,6 +26,7 @@ import { fetchMyLightningSession } from '../../lightning/lightningSession';
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
+import { useTableScalerSize } from './tableScalerContext';
 import VpipRequirementBadge from './VpipRequirementBadge';
 import './HeroVpipTracker.css';
 
@@ -240,6 +241,9 @@ export default function HeroVpipTracker({
       : null;
   const showGrace = showVpip && graceLeft !== null && Number.isFinite(graceLeft);
 
+  const sharedScalerSize = useTableScalerSize();
+  const hasSharedScalerSize = sharedScalerSize != null;
+
   useLayoutEffect(() => {
     if (lightningLayout) return;
     const node = anchor.current;
@@ -284,7 +288,9 @@ export default function HeroVpipTracker({
     };
     if (typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(place);
-      observer.observe(plane);
+      // TablePage already observes `.table-scaler` via TableScalerContext;
+      // only observe `plane` when rendered standalone without context.
+      if (!hasSharedScalerSize) observer.observe(plane);
       observer.observe(info);
       observer.observe(node);
       if (info.parentElement) observer.observe(info.parentElement);
@@ -296,7 +302,18 @@ export default function HeroVpipTracker({
       observer?.disconnect();
       mounts?.disconnect();
     };
-  }, [lightningLayout, tableId, enabled, heroPos?.x, heroPos?.y, showVpip, showGrace]);
+  }, [
+    lightningLayout,
+    tableId,
+    enabled,
+    heroPos?.x,
+    heroPos?.y,
+    showVpip,
+    showGrace,
+    hasSharedScalerSize,
+    sharedScalerSize?.w,
+    sharedScalerSize?.h,
+  ]);
 
   if (!enabled || !heroPos || !showVpip) return null;
 

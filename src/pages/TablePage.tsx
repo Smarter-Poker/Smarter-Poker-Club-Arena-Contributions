@@ -298,6 +298,7 @@ const LazyAcademyFirstTwentyTableStrip = lazyWithRetry(() =>
   }))
 );
 import { FaceDeckContext } from '../components/table/faceDeckContext';
+import { TableScalerContext, type TableScalerSize } from '../components/table/tableScalerContext';
 // (The rabbit-hunt artwork note that used to sit here moved to RabbitHunt.tsx,
 // which is where the image is now actually imported and rendered. It had been
 // stranded above the table-skin registry for weeks, describing an import that
@@ -24880,6 +24881,23 @@ function LiveTablePage({
   ]);
   // Spectators use the desktop reference's unprojected oval on phones.
   const tablePerspectiveTaper = heroAtTable ? undefined : 0;
+  // Single authoritative scaler snapshot shared with table subcomponents via
+  // TableScalerContext so no child attaches a duplicate ResizeObserver on
+  // `.table-scaler` or loops in synchronous `useLayoutEffect` measurements.
+  const sharedScalerSize = useMemo<TableScalerSize | null>(() => {
+    if (scalerSize.w <= 0 || scalerSize.h <= 0) return null;
+    const isPortraitViewport =
+      typeof window !== 'undefined' &&
+      window.innerWidth <= PORTRAIT_CARD_LANE_MAX_VIEWPORT_PX &&
+      window.innerHeight > window.innerWidth;
+    return {
+      w: scalerSize.w,
+      h: scalerSize.h,
+      railBets: seatViewportWidth <= 480 && scalerSize.h > scalerSize.w,
+      portraitTags: isPortraitViewport,
+      portraitTaper: tablePerspectiveTaper === 0 ? 0 : undefined,
+    };
+  }, [scalerSize.w, scalerSize.h, seatViewportWidth, tablePerspectiveTaper]);
   /* The face of the hero's waiting chair between Lightning hands, worked out
      once rather than per seat (lightningStandInIdentity). Null at a Classic
      table, whose stand-in chair is untouched. */
@@ -31674,20 +31692,7 @@ function LiveTablePage({
             seatPositions={seatPositions}
             isVisible={dealerVisualIndex >= 0}
             playSounds={ambientSoundsAllowed}
-            scalerSize={
-              scalerSize.w > 0 && scalerSize.h > 0
-                ? {
-                    w: scalerSize.w,
-                    h: scalerSize.h,
-                    railBets: seatViewportWidth <= 480 && scalerSize.h > scalerSize.w,
-                    portraitTags:
-                      typeof window !== 'undefined' &&
-                      window.innerWidth <= PORTRAIT_CARD_LANE_MAX_VIEWPORT_PX &&
-                      window.innerHeight > window.innerWidth,
-                    portraitTaper: tablePerspectiveTaper === 0 ? 0 : undefined,
-                  }
-                : null
-            }
+            scalerSize={sharedScalerSize}
           />
 
           {/* Dan 2026-08-15 (item 4) — throwables land ON the villain.
@@ -35421,13 +35426,15 @@ function LiveTablePage({
      drawn with, instead of borrowing whichever ancestor carries one. */
   return (
     <FaceDeckContext.Provider value={v8Theme.faceDeckId}>
-      <PlayerHudProvider
-        tableId={tableId}
-        viewerId={tableState.heroSeat > 0 ? userId : null}
-        handNumber={tableState.handNumber}
-      >
-        {tablePage}
-      </PlayerHudProvider>
+      <TableScalerContext.Provider value={sharedScalerSize}>
+        <PlayerHudProvider
+          tableId={tableId}
+          viewerId={tableState.heroSeat > 0 ? userId : null}
+          handNumber={tableState.handNumber}
+        >
+          {tablePage}
+        </PlayerHudProvider>
+      </TableScalerContext.Provider>
     </FaceDeckContext.Provider>
   );
 }

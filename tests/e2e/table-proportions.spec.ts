@@ -48,6 +48,7 @@ import { test, expect } from '@playwright/test';
 import { chromium } from 'playwright';
 import { resolve, dirname } from 'node:path';
 import { readFileSync, existsSync } from 'node:fs';
+import { build as esbuild } from 'esbuild';
 import {
   buildCss,
   buildHtml,
@@ -4255,4 +4256,146 @@ test.describe('cold scaled phone full ring and dealer geometry', () => {
       }
       await context.close();
     });
+});
+
+test.describe('table scaler resize & zero-pageerror canary (React #185)', () => {
+  test('resizing table across mobile/tablet/desktop triggers zero pageerrors and exactly one .table-scaler ResizeObserver', async ({
+    page,
+  }) => {
+    const supabaseStub = resolve(ROOT, 'tests/e2e/support/tableSurfaces/supabaseStub.ts');
+    const bundled = await esbuild({
+      entryPoints: [resolve(ROOT, 'tests/e2e/support/tableResizeCanary.tsx')],
+      bundle: true,
+      write: false,
+      format: 'iife',
+      platform: 'browser',
+      jsx: 'automatic',
+      define: {
+        'process.env.NODE_ENV': '"production"',
+        'import.meta.env': JSON.stringify({
+          MODE: 'test',
+          DEV: false,
+          PROD: true,
+          VITE_SUPABASE_URL: 'https://offline.supabase.test',
+          VITE_SUPABASE_ANON_KEY: 'offline-anon-key',
+        }),
+        'import.meta.env.DEV': 'false',
+        'import.meta.env.PROD': 'true',
+      },
+      plugins: [
+        {
+          name: 'canary-offline-stubs',
+          setup(b) {
+            b.onResolve({ filter: /\.module\.css$/ }, (args) => ({
+              path: args.path,
+              namespace: 'empty-css-module',
+            }));
+            b.onLoad({ filter: /.*/, namespace: 'empty-css-module' }, () => ({
+              contents: 'export default new Proxy({}, { get: (_, k) => String(k) });',
+              loader: 'js',
+            }));
+            b.onResolve({ filter: /\.css$/ }, (args) => ({
+              path: args.path,
+              namespace: 'empty-css',
+            }));
+            b.onLoad({ filter: /.*/, namespace: 'empty-css' }, () => ({
+              contents: '',
+              loader: 'js',
+            }));
+            b.onResolve({ filter: /supabase/ }, (args) => {
+              if (args.importer === supabaseStub) return undefined;
+              const full = resolve(args.resolveDir, args.path);
+              if (/[\\/]src[\\/]lib[\\/]supabase(\.ts)?$/.test(full)) {
+                return { path: supabaseStub };
+              }
+              return undefined;
+            });
+          },
+        },
+      ],
+    });
+    const scriptText = bundled.outputFiles[0]?.text ?? '';
+    expect(scriptText.length).toBeGreaterThan(1000);
+
+    const pageErrors: string[] = [];
+    const reactLoopErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(String(err)));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        const text = msg.text();
+        if (/185|Maximum update depth|ResizeObserver loop/i.test(text)) {
+          reactLoopErrors.push(text);
+        }
+      }
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setContent(`<!doctype html>
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <style>${css}</style>
+          <style>html,body,#canary-root{margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;}</style>
+        </head>
+        <body>
+          <div id="canary-root"></div>
+          <script>
+            (function () {
+              const observedScalers = new Set();
+              const origObserve = ResizeObserver.prototype.observe;
+              ResizeObserver.prototype.observe = function (target, options) {
+                if (target && target.classList && target.classList.contains('table-scaler')) {
+                  observedScalers.add(this);
+                }
+                return origObserve.call(this, target, options);
+              };
+              window.__getTableScalerObserverCount = () => observedScalers.size;
+            })();
+          </script>
+        </body>
+      </html>`);
+    await page.addScriptTag({ content: scriptText });
+    expect(pageErrors, 'Canary mount pageerrors').toEqual([]);
+
+    await expect(page.locator('.table-scaler')).toBeVisible();
+    await expect(page.locator('.dealer-button')).toBeVisible();
+    await expect(page.locator('.equity-layer')).toBeVisible();
+
+    const viewports = [
+      { width: 844, height: 390 },
+      { width: 375, height: 667 },
+      { width: 768, height: 1024 },
+      { width: 1024, height: 768 },
+      { width: 1280, height: 800 },
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+      { width: 820, height: 1180 },
+      { width: 390, height: 844 },
+    ];
+
+    for (const vp of viewports) {
+      await page.setViewportSize(vp);
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+          )
+      );
+    }
+
+    const scalerObserverCount = await page.evaluate(() =>
+      (
+        window as unknown as { __getTableScalerObserverCount: () => number }
+      ).__getTableScalerObserverCount()
+    );
+
+    expect(pageErrors, 'Uncaught pageerrors during table viewport resizes').toEqual([]);
+    expect(reactLoopErrors, 'React #185 / ResizeObserver loop console errors').toEqual([]);
+    expect(
+      scalerObserverCount,
+      'Only the single TablePage ResizeObserver may observe .table-scaler'
+    ).toBe(1);
+    await expect(page.locator('.dealer-button')).toBeVisible();
+    await expect(page.locator('.equity-layer')).toBeVisible();
+  });
 });

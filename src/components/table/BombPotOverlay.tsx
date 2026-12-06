@@ -49,6 +49,7 @@ import {
   TITLE_FALLBACK_TOP,
   type TitleAnchor,
 } from '../../lib/bombPotTitleAnchor';
+import { useTableScalerSize } from './tableScalerContext';
 
 interface BombPotOverlayProps {
   tableId: string;
@@ -120,6 +121,7 @@ export const BombPotOverlay: React.FC<BombPotOverlayProps> = ({ tableId, playSou
   const containerRef = useRef<HTMLDivElement>(null);
   const titleBlockRef = useRef<HTMLDivElement>(null);
   const [titleAnchor, setTitleAnchor] = useState<TitleAnchor | null>(null);
+  const sharedScalerSize = useTableScalerSize();
 
   /**
    * Measure where the title may stand the instant the title phase renders,
@@ -129,9 +131,10 @@ export const BombPotOverlay: React.FC<BombPotOverlayProps> = ({ tableId, playSou
    */
   useLayoutEffect(() => {
     if (phase !== 'title') {
-      setTitleAnchor(null);
+      setTitleAnchor((prev) => (prev === null ? prev : null));
       return;
     }
+    let rafId: number | null = null;
     const measure = () => {
       const scope: ParentNode =
         containerRef.current?.closest('.table-page') ??
@@ -142,12 +145,35 @@ export const BombPotOverlay: React.FC<BombPotOverlayProps> = ({ tableId, playSou
       // re-measure on resize would then read band == height, set scale 1,
       // and climb back onto the seats.
       const blockH = titleBlockRef.current?.offsetHeight ?? 0;
-      setTitleAnchor(measureTitleAnchor(scope, blockH));
+      const next = measureTitleAnchor(scope, blockH);
+      setTitleAnchor((prev) => {
+        if (prev === next) return prev;
+        if (prev && next && prev.bottomPx === next.bottomPx && prev.scale === next.scale) {
+          return prev;
+        }
+        return next;
+      });
+    };
+    const scheduleMeasure = () => {
+      if (rafId !== null) return;
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          measure();
+        });
+      } else {
+        measure();
+      }
     };
     measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [phase]);
+    window.addEventListener('resize', scheduleMeasure);
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('resize', scheduleMeasure);
+    };
+  }, [phase, sharedScalerSize?.w, sharedScalerSize?.h]);
 
   /**
    * The throwables bomb render, sized through the transform endpoint. Resolved

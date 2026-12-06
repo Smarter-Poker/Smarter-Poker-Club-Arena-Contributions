@@ -24,6 +24,7 @@ import styles from './ChipAnimation.module.css';
 // component is always in the table bundle (avatars, chips, felt, pot column).
 import './TableVisualHotfix.css';
 import { formatTableChips } from '../../utils/format';
+import { useTableScalerSize } from './tableScalerContext';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -412,31 +413,60 @@ function ActiveChipAnimationManager({
     localWidth: 1,
     localHeight: 1,
   });
+  const sharedScalerSize = useTableScalerSize();
   useLayoutEffect(() => {
     const element = frameRef.current;
     if (!element) return;
+    let rafId: number | null = null;
     const measure = () => {
       const rect = element.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0)
-        setFrame({
-          left: rect.left,
-          top: rect.top,
-          width: rect.width,
-          height: rect.height,
-          localWidth: element.offsetWidth || rect.width,
-          localHeight: element.offsetHeight || rect.height,
+      if (rect.width > 0 && rect.height > 0) {
+        const localWidth = element.offsetWidth || rect.width;
+        const localHeight = element.offsetHeight || rect.height;
+        setFrame((prev) =>
+          prev.left === rect.left &&
+          prev.top === rect.top &&
+          prev.width === rect.width &&
+          prev.height === rect.height &&
+          prev.localWidth === localWidth &&
+          prev.localHeight === localHeight
+            ? prev
+            : {
+                left: rect.left,
+                top: rect.top,
+                width: rect.width,
+                height: rect.height,
+                localWidth,
+                localHeight,
+              }
+        );
+      }
+    };
+    const scheduleMeasure = () => {
+      if (rafId !== null) return;
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          measure();
         });
+      } else {
+        measure();
+      }
     };
     measure();
-    setMeasured(true);
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    window.addEventListener('resize', measure);
+    setMeasured((prev) => (prev ? prev : true));
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleMeasure) : null;
+    observer?.observe(element);
+    window.addEventListener('resize', scheduleMeasure);
     return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', measure);
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+      observer?.disconnect();
+      window.removeEventListener('resize', scheduleMeasure);
     };
-  }, []);
+  }, [sharedScalerSize?.w, sharedScalerSize?.h]);
   useLayoutEffect(() => {
     if (measured) onPaint?.(animations);
   }, [measured, onPaint, animations]);
