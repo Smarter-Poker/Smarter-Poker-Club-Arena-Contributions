@@ -1,0 +1,48 @@
+name: A hand that moves no mission queues nothing (PostgreSQL proof)
+
+# Runs scripts/ci/test-a-hand-that-moves-no-mission-queues-nothing.py on
+# throwaway PostgreSQL 17 clusters, never production: the exact production
+# Daily Missions booking chain (fixtures md5-checked against production)
+# before and after 20261205185159, with real production hand events replayed
+# through hand_history and the live shard drains. Every player's missions,
+# revisions and outbox must end identical. The trigger's own edge proof stays
+# in production-e2e-synthetic-hand-guard.yml. No timer (CLAUDE.md 10.85):
+# pull_request only.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - supabase/migrations/20261205185159_a_hand_that_moves_no_mission_queues_no_mission_event.sql
+      - scripts/ci/test-a-hand-that-moves-no-mission-queues-nothing.py
+      - scripts/ci/fixtures/daily-mission-hand-gate/**
+      - scripts/ci/fixtures/daily-mission-outbox-lock/**
+      - .github/workflows/daily-mission-hand-gate.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-mission-hand-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    name: Real hands replayed on the live booking chain give identical missions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install PostgreSQL 17 from the signed PGDG source only
+        uses: ./.github/actions/install-postgres-17
+      - name: A hand that moves no mission queues nothing
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+        run: python3 scripts/ci/test-a-hand-that-moves-no-mission-queues-nothing.py
+      - name: Retain the evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: daily-mission-hand-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/daily-mission-hand-gate/*.json
+          retention-days: 7
+          if-no-files-found: warn

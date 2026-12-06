@@ -166,6 +166,17 @@ try:
         created_at timestamptz NOT NULL DEFAULT now(),
         threshold_values jsonb NOT NULL DEFAULT '{}'::jsonb,
         PRIMARY KEY(user_id,event_key));
+      -- Every column the 2026-12-05 no-op gate reads.
+      CREATE TABLE public.user_daily_challenges(
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id uuid NOT NULL,
+        challenge_id text NOT NULL,
+        assigned_date text NOT NULL,
+        completed boolean NOT NULL DEFAULT false,
+        challenge_type_snapshot text NOT NULL,
+        tier_snapshot text NOT NULL,
+        UNIQUE(user_id,challenge_id,assigned_date));
+      CREATE INDEX ON public.user_daily_challenges(user_id,assigned_date);
     """)
     query(function_sql)
     query(trigger_sql)
@@ -213,6 +224,78 @@ try:
     assert len(rows) == 1 and rows[0]['amounts'] == {}, rows
     assert int(query("SELECT count(*) FROM public.daily_challenge_event_outbox;")) == int(before) + 1
 
+    # 6. THE NO-OP GATE (2026-12-05). A recent hand for a player whose every
+    #    challenge of the event's types is complete, in a fully assigned
+    #    day/week/month, queues nothing; any state the booking could still
+    #    change queues the row exactly as before. Hands above end in 2026-09
+    #    (outside the 35-day booking window) and are always queued.
+    gate_checks = []
+    if 'v_inert' in function_sql:
+        recent = query("SELECT to_char((now() - interval '10 minutes') AT TIME ZONE 'UTC',"
+                       "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"+00:00\"');")
+
+        def recent_hand(hand_id, events):
+            return hand(hand_id, events).replace(f"'{ENDED_AT}'", f"'{recent}'")
+
+        def seed(user, *, incomplete=None, daily=5, tier_override=None):
+            """Fully assign the recent hand's three periods; all complete except `incomplete`."""
+            rows = []
+            plan = [('daily', daily), ('weekly', 3), ('monthly', 2)]
+            for tier, n in plan:
+                for i in range(n):
+                    ctype = 'tournaments_played' if i else 'hands_played'
+                    done = not (incomplete and incomplete == (tier, ctype))
+                    rows.append((tier, f'{tier}_{i}', ctype, done))
+            keys = ("CASE t.tier WHEN 'daily' THEN to_char((r AT TIME ZONE 'utc')::date,'YYYY-MM-DD') "
+                    "WHEN 'weekly' THEN 'W'||to_char(date_trunc('week',r AT TIME ZONE 'utc')::date,'YYYY-MM-DD') "
+                    "ELSE 'M'||to_char(r AT TIME ZONE 'utc','YYYY-MM') END")
+            values = ','.join(f"('{t}','{c}','{ct}',{str(d).lower()})" for t, c, ct, d in rows)
+            query(f"DELETE FROM public.user_daily_challenges WHERE user_id='{user}';"
+                  f"INSERT INTO public.user_daily_challenges(user_id,challenge_id,assigned_date,completed,"
+                  f"challenge_type_snapshot,tier_snapshot) SELECT '{user}',t.c,{keys},t.d,t.ct,"
+                  f"coalesce({'NULL' if tier_override is None else repr(tier_override)},t.tier) "
+                  f"FROM (VALUES {values}) t(tier,c,ct,d), (SELECT '{recent}'::timestamptz r) x;")
+
+        played = {'user_id': PLAYER_A, 'amounts': {'hands_played': 1}}
+        cases = [
+            ('all_matching_complete_skips', dict(), played, 0),
+            ('incomplete_daily_match_queues', dict(incomplete=('daily', 'hands_played')), played, 1),
+            ('incomplete_monthly_match_queues', dict(incomplete=('monthly', 'hands_played')), played, 1),
+            ('incomplete_other_type_skips', dict(incomplete=('weekly', 'tournaments_played')), played, 0),
+            ('partly_assigned_period_queues', dict(daily=4), played, 1),
+            ('wrong_tier_queues', dict(tier_override='weekly'), played, 1),
+            ('unknown_amount_key_queues', dict(), {'user_id': PLAYER_A, 'amounts': {'bogus': 1}}, 1),
+            ('out_of_bounds_amount_queues', dict(), {'user_id': PLAYER_A, 'amounts': {'hands_played': 2501}}, 1),
+            ('mismatched_values_queue', dict(), {'user_id': PLAYER_A, 'amounts': {'big_pots': 2},
+                                                 'magnitudes': {'big_pots': 500}, 'values': {'big_pots': [500]}}, 1),
+            ('valid_threshold_values_skip', dict(), {'user_id': PLAYER_A, 'amounts': {'hands_played': 1, 'big_pots': 1},
+                                                     'magnitudes': {'big_pots': 500}, 'values': {'big_pots': [500]}}, 0),
+            ('old_hand_always_queues', dict(), None, 1),
+        ]
+        for n, (name, kw, ev, expected) in enumerate(cases):
+            seed(PLAYER_A, **kw)
+            hid = f'00000000-0000-4000-8000-0000000002{n:02d}'
+            if ev is None:
+                query(hand(hid, [played]))
+            else:
+                query(recent_hand(hid, [ev]))
+            got = len(outbox(PLAYER_A, hid))
+            assert got == expected, (name, got, expected)
+            gate_checks.append(name)
+        # One hand, two players: the saturated one is skipped, the one with
+        # nothing assigned yet is queued.
+        seed(PLAYER_A)
+        query(recent_hand('00000000-0000-4000-8000-000000000299', [
+            {'user_id': PLAYER_A, 'amounts': {'hands_played': 1, 'big_pots': 1},
+             'magnitudes': {'big_pots': 500}, 'values': {'big_pots': [500]}},
+            {'user_id': PLAYER_B, 'amounts': {'hands_played': 1}}]))
+        assert outbox(PLAYER_A, '00000000-0000-4000-8000-000000000299') == []
+        # A player with nothing assigned in the same hand is still queued.
+        assert len(outbox(PLAYER_B, '00000000-0000-4000-8000-000000000299')) == 1
+        gate_checks.append('same_hand_mixed_players')
+        assert 'is_horse' not in function_sql
+        gate_checks.append('never_reads_horse_identity')
+
     # Legacy multiplier history belongs only in this isolated database. Exercise
     # the maintained v3 aggregation against an independent v2 challenge total.
     dashboard_source, dashboard_sql = newest_block(
@@ -244,7 +327,7 @@ try:
         'server_version': query('SHOW server_version;'),
         'checks': ['mixed_exact_thresholds_preserved', 'per_player_events_and_defaults',
                    'malformed_event_isolated', 'no_events_no_outbox', 'atomic_and_idempotent',
-                   'legacy_multiplier_journal_total'],
+                   'legacy_multiplier_journal_total'] + gate_checks,
     }))
 finally:
     if start_attempted:
