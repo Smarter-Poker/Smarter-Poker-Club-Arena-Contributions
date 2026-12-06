@@ -466,3 +466,103 @@ describe('the draft migration', () => {
     expect(prune).toContain('p_limit NOT BETWEEN 1 AND 1000');
   });
 });
+
+describe('the club, tournament, schedule and lineage switch migration (20261206004054)', () => {
+  const dir = join(REPO, 'supabase', 'migrations');
+  const files = readdirSync(dir).filter((f) =>
+    f.endsWith('_player_hud_club_and_tournament_switches.sql')
+  );
+  const sql = files.length === 1 ? readFileSync(join(dir, files[0]), 'utf8') : '';
+  const statements = sql.replace(/--.*$/gm, '');
+  const SWITCH_FUNCTIONS = [
+    'fn_player_hud_set_table_switch',
+    'fn_player_hud_get_table_switch',
+    'fn_player_hud_table_switch_read',
+  ] as const;
+  const BROWSER_SWITCH_FUNCTIONS = [
+    'fn_player_hud_set_table_switch',
+    'fn_player_hud_get_table_switch',
+  ];
+
+  it('is one file in one bounded transaction with @live-proof and zero table DDL or foreign keys', () => {
+    expect(files).toEqual(['20261206004054_player_hud_club_and_tournament_switches.sql']);
+    expect(sql).toContain('-- @live-proof:');
+    expect(statements.match(/^\s*BEGIN;/gm)).toHaveLength(1);
+    expect(statements.match(/^\s*COMMIT;/gm)).toHaveLength(1);
+    expect(statements).not.toMatch(
+      /CREATE\s+TABLE|ALTER\s+TABLE|REFERENCES|FOREIGN\s+KEY|CREATE\s+(?:UNIQUE\s+)?INDEX|CREATE\s+TRIGGER|PUBLICATION|pg_cron|cron\.schedule/i
+    );
+    expect(statements).not.toMatch(/hand_history|is_horse/i);
+  });
+
+  it('defines the three switch functions with exact SECURITY DEFINER search_path, grants, and probes', () => {
+    const defined = [...statements.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map(
+      (m) => m[1]
+    );
+    expect(defined).toEqual([...SWITCH_FUNCTIONS]);
+    expect(
+      statements.match(/SECURITY DEFINER\s+SET search_path = pg_catalog, public/g)
+    ).toHaveLength(3);
+
+    const revoke = (
+      statements.match(
+        /REVOKE ALL ON FUNCTION[\s\S]*?FROM PUBLIC, anon, authenticated, service_role;/g
+      ) ?? []
+    ).join('\n');
+    const engineGrant = (
+      statements.match(/GRANT EXECUTE ON FUNCTION[^;]*?TO service_role;/g) ?? []
+    ).join('\n');
+    const clubGrant = (
+      statements.match(/GRANT EXECUTE ON FUNCTION[^;]*?TO authenticated;/g) ?? []
+    ).join('\n');
+
+    for (const fn of SWITCH_FUNCTIONS) {
+      expect(sql, fn).toContain(`-- @probe-for: public.${fn}\n`);
+      expect(revoke, fn).toContain(`public.${fn}(`);
+      if (BROWSER_SWITCH_FUNCTIONS.includes(fn)) {
+        expect(clubGrant, fn).toContain(`public.${fn}(`);
+        expect(engineGrant, fn).not.toContain(`public.${fn}(`);
+      } else {
+        expect(engineGrant, fn).toContain(`public.${fn}(`);
+        expect(clubGrant, fn).not.toContain(`public.${fn}(`);
+      }
+    }
+  });
+
+  it('authorizes club staff on club keys, accepts schedules, reports club_hud_off, traverses lineage, and writes only player_hud_table_switches outside probes', () => {
+    for (const fn of BROWSER_SWITCH_FUNCTIONS) {
+      const body = statements
+        .split(`CREATE OR REPLACE FUNCTION public.${fn}(`)[1]
+        .split('END $f$;')[0];
+      expect(body).toContain('public.fn_club_is_staff(v_club, v_uid)');
+      expect(body).toContain('public.fn_can_create_games(v_club, v_uid)');
+      expect(body).toContain('FROM public.tournament_schedules ts WHERE ts.id = p_key');
+      expect(body).toContain('v_key := coalesce(v_cluster, v_tourn, p_key);');
+      expect(body).not.toMatch(/FOR UPDATE|FOR SHARE/i);
+    }
+
+    const getBody = statements
+      .split('CREATE OR REPLACE FUNCTION public.fn_player_hud_get_table_switch(')[1]
+      .split('END $f$;')[0];
+    expect(getBody).toContain("'club_hud_off', coalesce(v_club_off, false)");
+
+    const readBody = statements
+      .split('CREATE OR REPLACE FUNCTION public.fn_player_hud_table_switch_read(')[1]
+      .split('END $f$;')[0];
+    expect(readBody).toContain('tr.schedule_id');
+    expect(readBody).toContain('tr.restart_source_id');
+    expect(readBody).toContain('tr.parent_tournament_id');
+    expect(readBody).toContain('FROM public.ca_heads_up_rematches r');
+    expect(readBody).toContain('r.target_tournament_id =');
+    expect(readBody).toContain('bool_or(s.hud_off)');
+
+    const outsideProbes = statements.split('DO $probe$')[0];
+    const writtenOutside = new Set(
+      [...outsideProbes.matchAll(/(?:INSERT INTO|UPDATE|DELETE FROM)\s+(public\.\w+)/g)].map(
+        (m) => m[1]
+      )
+    );
+    expect([...writtenOutside]).toEqual(['public.player_hud_table_switches']);
+    expect(outsideProbes).toContain('LIMIT 500');
+  });
+});
