@@ -12,7 +12,8 @@
  *      an answer. A locked viewer gets one key and no statistic.
  *   2. No HUD source (src/components/hud, src/services/playerHud, src/hooks/usePlayerHud.ts) carries, in
  *      executable code, a word that could mark a seat as anything but a player.
- *   3. No HUD source reads a hole-card field or the hand history.
+ *   3. No HUD source reads a hole-card field or the hand history, except Hands Vs You (2026-12-05), which
+ *      reaches the history through one RLS-bound service method and prints no card itself.
  *   4. The retired `showHUD` setting stays forced off and the keyboard cannot toggle a HUD; the new on/off
  *      switch lives under its own key.
  *   5. The seat mounts the plate with a user id and a name and nothing else, and no HUD source touches the
@@ -52,6 +53,8 @@ function sources(path: string): string[] {
         : []
   );
 }
+/** The Hands Vs You list: the one HUD source allowed a door to the hand history (see its law below). */
+const HANDS_VS_YOU = 'src/components/hud/HudHandsVsYou.tsx';
 const HUD_SOURCES = [
   ...sources('src/components/hud'),
   ...sources('src/services/playerHud'),
@@ -184,10 +187,36 @@ describe('the Smarter HUD says nothing about who a seat is', () => {
     expect(found, path).toEqual([]);
   });
 
-  it.each(HUD_SOURCES)('%s reads no hole card and no hand history', (path) => {
-    expect(executable(read(path)), path).not.toMatch(
-      /holeCards?|hole_cards?|table_hole_cards|hand_history|handHistory|\.cards\b/
-    );
+  it.each(HUD_SOURCES.filter((path) => path !== HANDS_VS_YOU))(
+    '%s reads no hole card and no hand history',
+    (path) => {
+      expect(executable(read(path)), path).not.toMatch(
+        /holeCards?|hole_cards?|table_hole_cards|hand_history|handHistory|\.cards\b/
+      );
+    }
+  );
+
+  /*
+   * THE ONE DOOR TO THE HAND HISTORY (owner list, 2026-12-05: "Hands Vs You", the viewer's recent hands
+   * with an opponent, each opening the hand replayer). The statistics still never read the hand history;
+   * this list is not a statistic. It reaches the history through exactly one service method,
+   * HandHistoryService.getHandsTogether (hand_history RLS: only hands the viewer was dealt into; the
+   * common mapper: an opponent's cards only where the table saw them), touches no card field itself, and
+   * hands a chosen hand to the app's own replayer. Nothing else in the HUD may read the history.
+   */
+  it('Hands Vs You reads the hand history through one door and prints no card', () => {
+    const code = executable(read(HANDS_VS_YOU));
+    expect(code).not.toMatch(/holeCards?|hole_cards?|table_hole_cards|hand_history|\.cards\b/);
+    expect(code).not.toMatch(/from\(|\.rpc\(|supabase/);
+    const calls = [...code.matchAll(/handHistoryService\.(\w+)/g)].map((match) => match[1]);
+    expect(new Set(calls)).toEqual(new Set(['getHandsTogether']));
+    const together = read('src/services/HandHistoryService.ts');
+    const method = together.slice(together.indexOf('async getHandsTogether('));
+    const body = method.slice(0, method.indexOf('\n  }\n') + 4);
+    expect(body).toMatch(/\.from\('hand_history'\)/);
+    expect(body).toMatch(/mapPlayerHandRows/);
+    expect(body).toMatch(/anonymous_table/);
+    expect(body).not.toMatch(/service_role|\.rpc\(/);
   });
 
   it('the seat hands the plate a user id and a name, and nothing else', () => {

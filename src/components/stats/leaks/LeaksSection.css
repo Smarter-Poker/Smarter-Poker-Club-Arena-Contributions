@@ -171,12 +171,13 @@
 .arena-workspace .stats-leaks__figures dt {
   color: #9fbacc;
   font:
-    700 12px/1.2 'Roboto Condensed',
+    700 12px/1.1 'Roboto Condensed',
     'Arial Narrow',
     Arial,
     sans-serif;
+  line-height: 1.1;
   letter-spacing: 0;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .arena-workspace .stats-leaks__figures dd {

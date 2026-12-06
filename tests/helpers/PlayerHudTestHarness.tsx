@@ -7,13 +7,22 @@ export function HudHarness({
   children,
   handNumber = 1,
   viewerId = VIEWER_ID,
+  tableId = TABLE_ID,
+  active = true,
 }: {
   children: ReactNode;
   handNumber?: number;
   viewerId?: string;
+  tableId?: string;
+  active?: boolean;
 }) {
   return (
-    <PlayerHudProvider tableId={TABLE_ID} viewerId={viewerId} handNumber={handNumber}>
+    <PlayerHudProvider
+      tableId={tableId}
+      viewerId={viewerId}
+      handNumber={handNumber}
+      active={active}
+    >
       {children}
     </PlayerHudProvider>
   );

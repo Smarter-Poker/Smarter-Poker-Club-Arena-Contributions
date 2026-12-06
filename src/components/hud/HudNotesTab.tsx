@@ -6,10 +6,14 @@
  * tags; nothing is stored anywhere else, and saving here moves the post-it marker on the seat through the
  * service's change event exactly as the dialog does.
  *
+ * Tags (2026-12-05): the short quick list of hudNoteTags.ts, plus any tag the note already holds. A tagged
+ * opponent's seat plate carries a small tag mark (HudNoteTagMark), seen only by the note's author.
+ *
  * A note that could not be read is never overwritten: Save stays off until a reload succeeds.
  */
 import { useEffect, useRef, useState } from 'react';
-import { NOTE_COLORS, PLAYER_TAGS, playerNotesService } from '../../services/PlayerNotesService';
+import { NOTE_COLORS, playerNotesService } from '../../services/PlayerNotesService';
+import { hudNoteTagChoices } from '../../services/playerHud/hudNoteTags';
 import { reportError } from '../../utils/errorReporter';
 import type { PlayerHudGroup } from '../../services/playerHud/playerHudTypes';
 import { staleNoteReadLine, staleNoteReads } from '../../services/notes/staleNoteRead';
@@ -137,7 +141,7 @@ export function HudNotesTab({
         className="hud-notes__text"
         value={text}
         maxLength={HUD_NOTE_MAX_LENGTH}
-        rows={4}
+        rows={3}
         placeholder="What Did You See?"
         onChange={(event) => {
           setText(event.target.value);
@@ -177,7 +181,7 @@ export function HudNotesTab({
         Tags
       </div>
       <div className="hud-notes__tags" role="group" aria-labelledby={`hud-note-tags-${targetId}`}>
-        {PLAYER_TAGS.map((tag) => (
+        {hudNoteTagChoices(tags).map((tag) => (
           <button
             key={tag}
             type="button"
@@ -194,7 +198,7 @@ export function HudNotesTab({
           </button>
         ))}
       </div>
-      <div className="hud-keys">
+      <div className="hud-keys hud-notes__save">
         <button
           type="button"
           className="hud-key-button hud-key-button--primary"
@@ -204,9 +208,11 @@ export function HudNotesTab({
           {saving ? 'Saving' : 'Save Note'}
         </button>
       </div>
-      <p className="hud-notes__message" role="status">
-        {message}
-      </p>
+      {message ? (
+        <p className="hud-notes__message" role="status">
+          {message}
+        </p>
+      ) : null}
     </div>
   );
 }

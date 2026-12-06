@@ -50,7 +50,7 @@ interface Entry {
   access: 'vip' | 'trial';
   trialHandsLeft: number | null;
   opponents: Set<string>;
-  hands: Set<number>;
+  hands: Set<string>;
   startedAt: number;
   lastSeenAt: number;
 }
@@ -110,7 +110,44 @@ export function noteHudSessionPacket(view: HudSessionObservation): void {
     view.handNumber > 0 &&
     entry.hands.size < MAX_HANDS_TRACKED
   ) {
-    entry.hands.add(view.handNumber);
+    entry.hands.add(`${tableId}:${view.handNumber}`);
+  }
+}
+
+/**
+ * Carry an active HUD recap across a table-balance or must-move seat transfer so hands and opponents
+ * tracked before the move remain on the session summary when the player eventually finishes or leaves.
+ */
+export function moveHudSessionRecap(
+  viewerId: string | null | undefined,
+  fromTableId: string | null | undefined,
+  toTableId: string | null | undefined,
+  now: number = Date.now()
+): void {
+  if (!viewerId || viewerId === 'guest' || !fromTableId || !toTableId || fromTableId === toTableId)
+    return;
+  const fromKey = keyOf(viewerId, fromTableId);
+  const source = sessions.get(fromKey);
+  if (!source) return;
+  sessions.delete(fromKey);
+  if (now - source.lastSeenAt > HUD_SESSION_GAP_MS) return;
+
+  const toKey = keyOf(viewerId, toTableId);
+  const existing = sessions.get(toKey);
+  if (!existing || now - existing.lastSeenAt > HUD_SESSION_GAP_MS) {
+    sessions.set(toKey, source);
+    return;
+  }
+  const latest = existing.lastSeenAt >= source.lastSeenAt ? existing : source;
+  existing.access = latest.access;
+  existing.trialHandsLeft = latest.trialHandsLeft;
+  existing.startedAt = Math.min(source.startedAt, existing.startedAt);
+  existing.lastSeenAt = Math.max(source.lastSeenAt, existing.lastSeenAt);
+  for (const id of source.opponents) {
+    if (existing.opponents.size < MAX_OPPONENTS_TRACKED) existing.opponents.add(id);
+  }
+  for (const hand of source.hands) {
+    if (existing.hands.size < MAX_HANDS_TRACKED) existing.hands.add(hand);
   }
 }
 

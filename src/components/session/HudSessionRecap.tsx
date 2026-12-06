@@ -36,16 +36,16 @@ export function HudSessionRecap({ recap, onGoVip }: HudSessionRecapProps) {
       <dl className="hud-recap__stats">
         <div>
           <dt>Opponents Tracked</dt>
-          <dd>{recap.opponentsTracked.toLocaleString()}</dd>
+          <dd>{recap.opponentsTracked.toLocaleString('en-US')}</dd>
         </div>
         <div>
           <dt>Hands With HUD</dt>
-          <dd>{recap.handsWithHud.toLocaleString()}</dd>
+          <dd>{recap.handsWithHud.toLocaleString('en-US')}</dd>
         </div>
         {onTrial && handsLeft !== null ? (
           <div>
             <dt>Free Trial Hands Left</dt>
-            <dd>{handsLeft.toLocaleString()}</dd>
+            <dd>{handsLeft.toLocaleString('en-US')}</dd>
           </div>
         ) : null}
       </dl>

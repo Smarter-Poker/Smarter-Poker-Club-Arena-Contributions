@@ -5,29 +5,28 @@
  * no longer matches, the note is marked as worth a second look.
  *
  * Source of the numbers: the Smarter HUD's in-depth packet for the opponent (the engine's lifetime
- * profile, one formula for every seat). Each stat already carries a tone, judged by the engine against
- * the population of the same game family and format. This file sets no thresholds of its own: a tag
- * disagrees with the numbers only when the stat it names sits at the OPPOSITE end of that range
- * (a "Tight" player whose VPIP tone is high). A rate in the middle never flags.
- *
- * It flags only on evidence: the sheet's sample confidence must be fair or better, the stat must have a
- * printed rate and at least PLAYER_HUD_RAW_RATE_MIN_N opportunities behind it. Nothing is written; the
- * player decides whether to change the note.
+ * profile, one formula for every seat), banded by the ONE shared range table in hudStatRanges.ts so a
+ * stat tile and this banner can never disagree at a boundary or on a format-only packet where the
+ * engine carries no population tone. A tag disagrees with the numbers only when the stat it names sits
+ * at the OPPOSITE end of that band (a "Tight" player whose VPIP band is high). A rate in the middle or
+ * with a thin sample never flags. Nothing is written; the player decides whether to change the note.
  *
  * Rule 3 of the HUD contract (no advice) holds: this describes what the player has done, never what to do.
  */
 import type { PlayerHudGroup, PlayerHudStat, PlayerHudTone } from '../playerHud/playerHudTypes';
+import { HUD_RANGE_DEFAULT_MIN_N, hudStatBand } from '../playerHud/hudStatRanges';
+import { hudStatLabel } from '../playerHud/playerHudText';
 
-/** the engine prints a raw rate from 20 opportunities (PLAYER_HUD_RAW_RATE_MIN_N); a read is judged no sooner */
-export const STALE_READ_MIN_OPPORTUNITIES = 20;
+/** Minimum opportunities for statistics outside HUD_STAT_RANGES (ranged statistics use their own minN). */
+export const STALE_READ_MIN_OPPORTUNITIES = HUD_RANGE_DEFAULT_MIN_N;
 /** confidence 2 is "fair" on the HUD sample meter */
 export const STALE_READ_MIN_CONFIDENCE = 2;
 
 type Expectation = { stats: readonly string[]; expected: Exclude<PlayerHudTone, 'mid'> };
 
 /**
- * What each tag says about the numbers. A tag with no line here (Shark, Bluffs, Value Heavy, Tilts Easy,
- * Tricky) is not a claim about a rate the HUD measures, so it is never judged.
+ * What each tag says about the numbers. A tag with no line here (Shark, Bluffs, Bluffs Rivers, Value Heavy, Tilts Easy,
+ * Tilts, Tricky) is not a claim about a rate the HUD measures, so it is never judged.
  * `stats` lists the stat ids in order of preference: the first one the packet carries is used.
  */
 export const TAG_EXPECTATIONS: Readonly<Record<string, readonly Expectation[]>> = {
@@ -38,9 +37,18 @@ export const TAG_EXPECTATIONS: Readonly<Record<string, readonly Expectation[]>> 
   Fish: [{ stats: ['vpip'], expected: 'high' }],
   Whale: [{ stats: ['vpip'], expected: 'high' }],
   Gambler: [{ stats: ['vpip'], expected: 'high' }],
+  // The Smarter HUD quick tag (hudNoteTags.ts): the same read as Station.
+  'Calls Too Much': [
+    { stats: ['vpip'], expected: 'high' },
+    { stats: ['af', 'pfr'], expected: 'low' },
+    { stats: ['foldToCbetFlop'], expected: 'low' },
+    { stats: ['wtsd'], expected: 'high' },
+  ],
   Station: [
     { stats: ['vpip'], expected: 'high' },
     { stats: ['af', 'pfr'], expected: 'low' },
+    { stats: ['foldToCbetFlop'], expected: 'low' },
+    { stats: ['wtsd'], expected: 'high' },
   ],
   Aggressive: [{ stats: ['af', 'pfr'], expected: 'high' }],
   Passive: [{ stats: ['af', 'pfr'], expected: 'low' }],
@@ -59,7 +67,7 @@ export const TAG_EXPECTATIONS: Readonly<Record<string, readonly Expectation[]>> 
 };
 
 /** groups whose stats describe the player in general (not one position, not only against the viewer) */
-const GENERAL_GROUPS = new Set(['preflop', 'postflop']);
+const GENERAL_GROUPS = new Set(['preflop', 'postflop', 'showdown']);
 
 export interface StaleNoteRead {
   tag: string;
@@ -104,17 +112,17 @@ export function staleNoteReads(
       if (!statId) continue;
       const stat = stats.get(statId)!;
       if (stat.pct === null || !Number.isFinite(stat.pct)) continue;
-      if (!(stat.n >= STALE_READ_MIN_OPPORTUNITIES)) continue;
-      if (stat.tone !== 'low' && stat.tone !== 'high') continue;
-      if (stat.tone === expectation.expected) continue;
+      const band = hudStatBand(stat);
+      if (band.tone !== 'low' && band.tone !== 'high') continue;
+      if (band.tone === expectation.expected) continue;
       out.push({
         tag,
         statId,
-        label: stat.label,
+        label: hudStatLabel(stat),
         pct: stat.pct,
         n: stat.n,
         expected: expectation.expected,
-        tone: stat.tone,
+        tone: band.tone,
       });
       break;
     }
@@ -126,5 +134,5 @@ export function staleNoteReads(
 export function staleNoteReadLine(read: StaleNoteRead): string {
   const pct = Number.isInteger(read.pct) ? String(read.pct) : read.pct.toFixed(1);
   const level = read.tone === 'high' ? 'High' : 'Low';
-  return `Tagged ${read.tag}, But ${read.label} Reads ${level} At ${pct}% Over ${read.n.toLocaleString()} Chances`;
+  return `Tagged ${read.tag}, But ${read.label} Reads ${level} At ${pct}% Over ${read.n.toLocaleString('en-US')} Chances`;
 }

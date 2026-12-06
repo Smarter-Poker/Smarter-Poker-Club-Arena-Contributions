@@ -248,6 +248,33 @@ class PlayerNotesServiceClass {
   }
 
   /**
+   * The signed-in player's own tags on a set of opponents (the Smarter HUD seat plate's tag mark,
+   * 2026-12-05). One narrow read for a whole table: ids and tags only, never note text. Rows are
+   * self-owned under RLS, so only the note's author ever reads them. Opponents with no tags are
+   * absent from the map. A failed read throws; it is never "no tags".
+   */
+  async getTagsForTargets(
+    userId: string,
+    targetIds: readonly string[]
+  ): Promise<Map<string, string[]>> {
+    const ids = [...new Set(targetIds.filter((id) => typeof id === 'string' && id))].slice(0, 20);
+    const out = new Map<string, string[]>();
+    if (!userId || ids.length === 0) return out;
+    const { data, error } = await supabase
+      .from('player_notes')
+      .select('target_user_id, tags')
+      .eq('user_id', userId)
+      .in('target_user_id', ids);
+    if (error) throw error;
+    for (const row of data ?? []) {
+      const target = row.target_user_id as string | null;
+      const tags = cleanTags(row.tags as string[] | null);
+      if (target && tags.length > 0) out.set(target, tags);
+    }
+    return out;
+  }
+
+  /**
    * Get note for a player
    */
   async getNote(userId: string, targetId: string): Promise<PlayerNote> {

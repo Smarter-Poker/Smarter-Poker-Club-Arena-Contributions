@@ -31,7 +31,7 @@
  * place (128th) at any size, and gold/silver/bronze/steel by rank.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { shareButtonLabel, shareFile, shareLink, tournamentShareUrl } from '../../lib/share';
 import { useTournamentSenderInviteCode } from '../../hooks/useSenderInviteCode';
 import { createPortal } from 'react-dom';
@@ -41,12 +41,19 @@ import { readLocalSession } from '../../lib/authUtils';
 import { generateDefaultAvatar } from '../../utils/avatarGenerator';
 import { CardImage } from '../table/CardImage';
 import { formatTournamentTitle } from '../../utils/formatGameTitle';
-import { offersResultReplay, type TournamentResult } from '../../services/pendingSessionSummary';
+import {
+  offersResultReplay,
+  peekSessionSummary,
+  type TournamentResult,
+} from '../../services/pendingSessionSummary';
 import { playerDisplayName, PLAYER_NAME_COLUMNS } from '../../utils/playerDisplayName';
 import { SpadeConsole } from '../console/SpadeConsole';
 import './TournamentRankingCard.css';
 import '../../styles/postPlayResults.css';
 import { ChipStackReport } from '../session/ChipStackReport';
+import { HudSessionRecap } from '../session/HudSessionRecap';
+import { endHudSessionRecap, peekHudSessionRecap } from '../../services/playerHud/hudSessionRecap';
+import { VIP_MEMBERSHIP_PURCHASE_PATH } from '../../hooks/useVipIntroEligibility';
 import { publicOrigin } from '../../lib/appBase';
 import { downloadBlob } from '../../utils/downloadCsv';
 import { TROPHY_PATHS, type ShareTier } from './rankingTrophy';
@@ -102,6 +109,8 @@ export interface TournamentRankingCardProps {
     onPrimary: () => void;
     onSecondary: () => void;
   };
+  /** Optional table id override when rendered outside pendingSessionSummary. */
+  tableId?: string | null;
 }
 
 /** 1 -> "1st", 22 -> "22nd", 111 -> "111th". */
@@ -353,8 +362,49 @@ export default function TournamentRankingCard({
   onPlayAgain,
   unitCents,
   rematch,
+  tableId,
 }: TournamentRankingCardProps) {
   const navigate = useNavigate();
+  const localViewerId = readLocalSession()?.userId ?? null;
+  const recapViewerId = result.userId ?? localViewerId;
+  const pendingSummary = peekSessionSummary();
+  const recapTableId =
+    tableId ??
+    pendingSummary?.handStatsTarget?.tableId ??
+    pendingSummary?.closeTableId ??
+    pendingSummary?.pendingCashout?.tableId;
+  const ownsRecap = !result.userId || result.userId === localViewerId;
+  const recapCardKey =
+    ownsRecap && recapViewerId && recapTableId
+      ? `${recapViewerId}:${recapTableId}:${result.tournamentId ?? ''}:${result.finishSequence ?? ''}`
+      : null;
+  const hudSession = useMemo(
+    () => (recapCardKey ? peekHudSessionRecap(recapViewerId, recapTableId) : null),
+    // The card's identity decides when to read; the record itself is not a render input.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [recapCardKey]
+  );
+  const hudSessionRef = useRef(hudSession);
+  hudSessionRef.current = hudSession;
+
+  const endRecap = useCallback(() => {
+    if (hudSessionRef.current) {
+      endHudSessionRecap(hudSessionRef.current);
+      hudSessionRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => endRecap(), [endRecap]);
+
+  const dismiss = useCallback(() => {
+    endRecap();
+    onDismiss();
+  }, [endRecap, onDismiss]);
+
+  const goVip = useCallback(() => {
+    dismiss();
+    navigate(VIP_MEMBERSHIP_PURCHASE_PATH);
+  }, [dismiss, navigate]);
   /* Desktop has no share sheet, so the button reports the clipboard copy on
      itself rather than assuming a toast provider above this portal. */
   const [detailOpen, setDetailOpen] = useState(false);
@@ -433,11 +483,11 @@ export default function TournamentRankingCard({
   // Escape dismisses, like every other modal in the app.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onDismiss();
+      if (e.key === 'Escape') dismiss();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onDismiss]);
+  }, [dismiss]);
 
   const qualification = result.satelliteQualification;
   const place = result.finishPlace;
@@ -622,10 +672,11 @@ export default function TournamentRankingCard({
       return;
     }
     if (onPlayAgain) {
+      endRecap();
       onPlayAgain();
       return;
     }
-    onDismiss();
+    dismiss();
     navigate(result.isSpin ? '/tournaments?type=spin' : '/tournaments');
   };
 
@@ -660,6 +711,7 @@ export default function TournamentRankingCard({
      the same day, so the card has one close control in the one place every
      other popup has it. Escape still closes it for a keyboard. */
   if (typeof document === 'undefined') return null;
+  const hudRecap = hudSession ? <HudSessionRecap recap={hudSession} onGoVip={goVip} /> : null;
 
   if (!detailOpen) {
     const fmt = (amount: number) => moneyAtUnit(amount, unitCents) + moneySuffixAtUnit(unitCents);
@@ -693,7 +745,7 @@ export default function TournamentRankingCard({
               },
               { label: 'Hands', value: handsPlayed?.toLocaleString() ?? '-' },
             ]}
-            onClose={onDismiss}
+            onClose={dismiss}
             onView={() => setDetailOpen(true)}
             share={{
               label: shareWord,
@@ -715,6 +767,7 @@ export default function TournamentRankingCard({
               )}
             </div>
           )}
+          {hudRecap}
         </div>
       </div>,
       document.body
@@ -753,7 +806,7 @@ export default function TournamentRankingCard({
              must never have to go. The head's corner is where the X lives on
              every console, so it lives there here too, and the foot word is
              retired. */
-          onClose={onDismiss}
+          onClose={dismiss}
           plates={{
             secondary: rematch?.secondaryLabel
               ? { label: rematch.secondaryLabel, ink: 'silver', onClick: rematch.onSecondary }
@@ -1018,6 +1071,7 @@ export default function TournamentRankingCard({
               )}
             </div>
           )}
+          {hudRecap}
         </SpadeConsole>
       </div>
     </div>,

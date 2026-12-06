@@ -699,6 +699,37 @@ class HandHistoryServiceClass {
   }
 
   /**
+   * HANDS AGAINST ONE OPPONENT (Smarter HUD sheet, 2026-12-05): the viewer's most recent hands in which
+   * `opponentId` was also dealt in, newest first.
+   *
+   * The same door as every other reader: `hand_history` RLS returns only rows whose `players` contain the
+   * signed-in viewer, the two-object containment is answered by the `players` GIN index, and the rows go
+   * through the common mapper, so an opponent's cards appear only where the table saw them (the stored
+   * reveal record and the called-river rule) and the viewer's own private cards only on the viewer's row.
+   * A hand dealt at an anonymous table is left out: naming its opponent would undo the anonymity.
+   * A failed read throws; it is never "no hands together".
+   */
+  async getHandsTogether(viewerId: string, opponentId: string, limit = 15): Promise<HandRecord[]> {
+    if (!viewerId || !opponentId || viewerId === opponentId) return [];
+    if (readLocalSession({ allowExpired: true })?.userId !== viewerId) return [];
+    const both = JSON.stringify([{ userId: viewerId }, { userId: opponentId }]);
+    const { data, error } = await supabase
+      .from('hand_history')
+      .select(HAND_HISTORY_COLUMNS)
+      .contains('players', both)
+      .order('hand_number', { ascending: false })
+      .limit(Math.max(1, Math.min(30, Math.floor(limit))));
+    if (error) throw error;
+    const hands = await this.mapPlayerHandRows((data ?? []) as any[]);
+    return hands.filter(
+      (hand) =>
+        !hand.anonymous_table &&
+        hand.players.some((player) => player.user_id === viewerId) &&
+        hand.players.some((player) => player.user_id === opponentId)
+    );
+  }
+
+  /**
    * Any N distinct retained owned hands establish a conservative lower bound
    * for the globally newest N hand numbers. The index's insert-time order is
    * only a way to find seeds; the final query still orders by hand_number and

@@ -39,6 +39,8 @@ export const TRAINING_MDF_DEFENDER = worldHubGame('adv-012', 'MDF Defender');
 export const TRAINING_BLUFF_CATCHER = worldHubGame('bluff-catcher', 'Bluff Catcher');
 /** Shove or fold with a short stack (World Hub "Push/Fold Mastery"). */
 export const TRAINING_PUSH_FOLD = worldHubGame('mtt-001', 'Push/Fold Mastery');
+/** Playing pots that were reraised before the flop (World Hub "3-Bet Pots", 2026-12-05). */
+export const TRAINING_THREE_BET_POTS = worldHubGame('cash-007', '3-Bet Pots');
 
 export const TRAINING_HUB: TrainingDestination = {
   path: '/hub/training',
@@ -60,13 +62,14 @@ export const TRAINING_DESTINATIONS: readonly TrainingDestination[] = [
   TRAINING_MDF_DEFENDER,
   TRAINING_BLUFF_CATCHER,
   TRAINING_PUSH_FOLD,
+  TRAINING_THREE_BET_POTS,
 ];
 
 export const LEAK_TRAINING: Readonly<Record<LeakId, TrainingDestination>> = {
   vpipHigh: TRAINING_PREFLOP_CHARTS,
   passivePreflop: TRAINING_PREFLOP_CHARTS,
-  foldToThreeBetHigh: TRAINING_PREFLOP_CHARTS,
-  threeBetLow: TRAINING_PREFLOP_CHARTS,
+  foldToThreeBetHigh: TRAINING_THREE_BET_POTS,
+  threeBetLow: TRAINING_THREE_BET_POTS,
   foldToCbetHigh: TRAINING_DEFENSE_MATRIX,
   showdownHigh: TRAINING_BLUFF_CATCHER,
   showdownLow: TRAINING_MDF_DEFENDER,

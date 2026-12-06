@@ -77,6 +77,12 @@ export interface LeakRule {
   /** Fire only when the engine itself says the rate sits on this side of its population. */
   needsEngineTone?: boolean;
   /**
+   * Subset of `statIds` that mix stack depths and therefore cannot use the rule's written `mid` fallback:
+   * when one of these ids matches, the rule speaks only on `stat.tone === rule.direction` or a live
+   * caller/packet `mid`.
+   */
+  toneOnlyStatIds?: readonly string[];
+  /**
    * A second statistic the rule compares against (too passive preflop reads PFR against VPIP). The rule then
    * fires on the GAP between the two, `gap[family]` points or more, instead of on distance from the middle.
    */
@@ -142,7 +148,7 @@ export const LEAK_RULES: readonly LeakRule[] = [
     id: 'foldToThreeBetHigh',
     title: 'Folds Too Often To 3-Bets',
     statLabel: 'Fold To 3-Bet',
-    statIds: ['foldToThreeBet', 'foldTo3Bet', 'foldTo3bet', 'f3bet'],
+    statIds: ['foldTo3Bet', 'foldToThreeBet', 'foldTo3bet', 'f3bet'],
     direction: 'high',
     formats: EVERY_FORMAT,
     minOpportunities: 40,
@@ -217,15 +223,15 @@ export const LEAK_RULES: readonly LeakRule[] = [
     id: 'shortShoveLow',
     title: 'Shoves Too Rarely When Short',
     statLabel: 'Shove Rate',
-    statIds: ['shove'],
+    statIds: ['shoveUnder10', 'shove10To15', 'shove'],
     direction: 'low',
     formats: TOURNAMENT_FORMATS,
     minOpportunities: 40,
-    // No reference middle is written down for the short-stack shove rate: it depends on the stack band the
-    // engine counts. This rule speaks only on the engine's own population read (tone 'low').
-    mid: { nlh: null, plo4: null, plo5: null },
-    margin: 0,
-    needsEngineTone: true,
+    // Reference middle applies to short-stack bands (shoveUnder10, shove10To15); unbanded 'shove' counts
+    // deep-stack opens too and stays gated behind engine tone or a live/packet middle (toneOnlyStatIds).
+    mid: { nlh: 38, plo4: 34, plo5: 34 },
+    margin: 18,
+    toneOnlyStatIds: ['shove'],
     describe: ({ value, typical }) =>
       typical
         ? `With A Short Stack, You Move All In ${value} Of The Time, Against A Typical ${typical}.`
@@ -322,10 +328,11 @@ export function evaluateLeakRule(
   if (stat.tone !== null && stat.tone !== undefined && stat.tone !== rule.direction) return null;
   if (rule.needsEngineTone && stat.tone !== rule.direction) return null;
 
+  const toneOnlyStat = Boolean(rule.toneOnlyStatIds?.includes(stat.id));
   const family = leakFamily(packet.family);
   const live = options.populationMid?.[stat.id];
   const sent = stat.mid;
-  const reference = family ? rule.mid[family] : null;
+  const reference = !toneOnlyStat && family ? rule.mid[family] : null;
   let mid: number | null;
   let midSource: Leak['midSource'];
   if (typeof live === 'number' && Number.isFinite(live)) {
@@ -338,6 +345,7 @@ export function evaluateLeakRule(
     mid = reference;
     midSource = reference === null ? null : 'reference';
   }
+  if (toneOnlyStat && stat.tone !== rule.direction && mid === null) return null;
 
   let score: number;
   let againstText: string | null = null;
@@ -350,7 +358,7 @@ export function evaluateLeakRule(
     if (gap < line) return null;
     score = gap / line;
     againstText = pct(other.pct);
-  } else if (rule.needsEngineTone) {
+  } else if (rule.needsEngineTone || (toneOnlyStat && mid === null)) {
     // Fired on the engine's read alone; rank it by distance when a middle is known, else at the line.
     score = mid !== null && mid > 0 ? 1 + Math.abs(stat.pct - mid) / mid : 1;
   } else {

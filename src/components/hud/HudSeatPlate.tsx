@@ -36,10 +36,11 @@ import {
   hudPlateLabel,
   hudSampleWord,
   hudStatLabel,
-  hudToneWord,
   hudWhole,
 } from '../../services/playerHud/playerHudText';
+import { hudStatBand } from '../../services/playerHud/hudStatRanges';
 import { usePlayerHudContext } from './playerHudContextValue';
+import { HudNoteTagMark } from './HudNoteTagMark';
 import './PlayerHud.css';
 
 export interface HudSeatPlateProps {
@@ -139,6 +140,28 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
     const scaler = host.closest<HTMLElement>('.table-scaler');
     const page = host.closest<HTMLElement>('.table-page') ?? scaler ?? document.body;
     const ownInfo = () => host.querySelector<HTMLElement>(':scope > .seat__info');
+    // Under @media (max-width: 768px) and (orientation: portrait), SeatSlot.css paints an enlarged
+    // outer plate on .seat__info::before via --sp-frame-x / --sp-frame-y / --sp-frame-w / --sp-frame-h.
+    const portraitFrameOn = () =>
+      window.innerWidth <= 768 && window.innerHeight > window.innerWidth;
+    const paintedInfoBox = (el: HTMLElement | null): DOMRect | null => {
+      if (!el) return null;
+      const raw = el.getBoundingClientRect();
+      if (!portraitFrameOn()) return raw;
+      const fw = parseFloat(el.style.getPropertyValue('--sp-frame-w'));
+      const fh = parseFloat(el.style.getPropertyValue('--sp-frame-h'));
+      if (!(fw > 0 && fh > 0)) return raw;
+      const fx = parseFloat(el.style.getPropertyValue('--sp-frame-x')) || 0;
+      const fy = parseFloat(el.style.getPropertyValue('--sp-frame-y')) || 0;
+      const scaleX = el.offsetWidth > 0 ? raw.width / el.offsetWidth : 1;
+      const scaleY = el.offsetHeight > 0 ? raw.height / el.offsetHeight : scaleX;
+      return new DOMRect(
+        raw.left + (el.clientLeft + fx) * scaleX,
+        raw.top + (el.clientTop + fy) * scaleY,
+        fw * scaleX,
+        fh * scaleY
+      );
+    };
     /** The plate's box as painted: the part tucked behind its own name plate is not on show. */
     const shown = (info: DOMRect | null): DOMRect => {
       const box = plate.getBoundingClientRect();
@@ -161,16 +184,32 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
     /** What the plate must never cover: seat and felt elements, the corner tiles, other busts. */
     const blocked = (): boolean => {
       const info = ownInfo();
-      const mine = shown(info?.getBoundingClientRect() ?? null);
+      const mine = shown(paintedInfoBox(info));
       if (mine.width === 0 || mine.height === 0) return false;
-      // A tab that would leave the screen, or the table's own page, is not a place.
-      if (mine.left < 0 || mine.right > window.innerWidth) return true;
-      if (mine.top < Math.max(0, page.getBoundingClientRect().top)) return true;
+      // A tab that would leave the screen, or this table's own tile in 2x2 view, is not a place.
+      const pageRect = page.getBoundingClientRect();
+      const leftBound = pageRect.width > 0 ? Math.max(0, pageRect.left) : 0;
+      const rightBound =
+        pageRect.width > 0 ? Math.min(window.innerWidth, pageRect.right) : window.innerWidth;
+      const topBound = pageRect.height > 0 ? Math.max(0, pageRect.top) : 0;
+      const bottomBound =
+        pageRect.height > 0 ? Math.min(window.innerHeight, pageRect.bottom) : window.innerHeight;
+      if (
+        mine.left < leftBound ||
+        mine.right > rightBound ||
+        mine.top < topBound ||
+        mine.bottom > bottomBound
+      ) {
+        return true;
+      }
       for (const other of page.querySelectorAll<HTMLElement>(HUD_PLATE_KEEP_CLEAR)) {
         if (other === plate || other === info || plate.contains(other)) continue;
         // A plate that is standing down is not on the table.
         if (other.dataset.dock === 'none' && other.classList.contains('hud-plate')) continue;
-        if (intersects(mine, other.getBoundingClientRect(), -HUD_PLATE_CLEARANCE_PX)) return true;
+        const otherBox = other.classList.contains('seat__info')
+          ? (paintedInfoBox(other) ?? other.getBoundingClientRect())
+          : other.getBoundingClientRect();
+        if (intersects(mine, otherBox, -HUD_PLATE_CLEARANCE_PX)) return true;
       }
       for (const bust of page.querySelectorAll<HTMLElement>('.seat__avatar-img')) {
         // Every portrait, this chair's own included. A portrait's box has clear margin round the
@@ -213,8 +252,23 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
       const info = ownInfo();
       const tag = host.querySelector<HTMLElement>(':scope > .seat__action');
       // Read first, write after: a pass that finds nothing has moved costs one measurement.
-      const infoHeight = info ? info.offsetHeight : 0;
-      const infoTop = info ? info.offsetTop : 0;
+      const fw =
+        info && portraitFrameOn() ? parseFloat(info.style.getPropertyValue('--sp-frame-w')) : NaN;
+      const fh =
+        info && portraitFrameOn() ? parseFloat(info.style.getPropertyValue('--sp-frame-h')) : NaN;
+      const hasFrame = Number.isFinite(fw) && fw > 0 && Number.isFinite(fh) && fh > 0;
+      const fx =
+        info && hasFrame ? parseFloat(info.style.getPropertyValue('--sp-frame-x')) || 0 : 0;
+      const fy =
+        info && hasFrame ? parseFloat(info.style.getPropertyValue('--sp-frame-y')) || 0 : 0;
+      const infoLeft = info
+        ? hasFrame
+          ? info.offsetLeft + info.clientLeft + fx
+          : info.offsetLeft
+        : 0;
+      const infoTop = info ? (hasFrame ? info.offsetTop + info.clientTop + fy : info.offsetTop) : 0;
+      const infoWidth = info ? (hasFrame ? fw : info.offsetWidth) : 0;
+      const infoHeight = info ? (hasFrame ? fh : info.offsetHeight) : 0;
       // The top of this chair: its portrait, or its action tag where that stands above the portrait.
       const hostTop = host.getBoundingClientRect().top;
       const hostScale =
@@ -225,26 +279,26 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
         if (box && box.height > 0) crown = Math.max(crown, (hostTop - box.top) / (hostScale || 1));
       }
       crown = Math.round(crown);
-      // How far the name plate reaches beside and below its chair's own box (a long name on a wide
-      // table): the plate is clipped to the name plate, not to the box.
-      const side = info
-        ? Math.max(0, -info.offsetLeft, info.offsetLeft + info.offsetWidth - host.clientWidth)
-        : 0;
-      const drop = info ? info.offsetTop + info.offsetHeight - host.clientHeight : 0;
+      // How far the name plate (or its enlarged portrait ::before frame) reaches beside and below its
+      // chair's own box: the plate is clipped to the painted name plate, not merely the layout box.
+      const sideLeft = info ? Math.max(0, -infoLeft) : 0;
+      const sideRight = info ? Math.max(0, infoLeft + infoWidth - host.clientWidth) : 0;
+      const side = Math.max(sideLeft, sideRight);
+      const drop = info ? infoTop + infoHeight - host.clientHeight : 0;
       let shift = 0;
       let tagIsUnder = false;
       if (info && tag) {
-        const infoBox = info.getBoundingClientRect();
+        const infoBox = paintedInfoBox(info) ?? info.getBoundingClientRect();
         const tagBox = tag.getBoundingClientRect();
         // The tag shares the lane only when it prints under the name plate (a top chair on a phone).
         if (infoBox.width > 0 && tagBox.height > 0 && tagBox.top >= infoBox.bottom - 2) {
-          const scale = info.offsetWidth > 0 ? infoBox.width / info.offsetWidth : 1;
+          const scale = infoWidth > 0 ? infoBox.width / infoWidth : 1;
           shift = Math.max(0, Math.round((tagBox.bottom - infoBox.bottom) / (scale || 1)));
           tagIsUnder = true;
         }
       }
       const laneDock: Dock = tagIsUnder ? 'under-tag' : 'under';
-      const wanted = `${window.innerWidth}|${infoHeight}|${infoTop}|${crown}|${side}|${drop}|${shift}|${laneDock}`;
+      const wanted = `${window.innerWidth}|${window.innerHeight}|${Math.round(infoHeight * 10)}|${Math.round(infoTop * 10)}|${crown}|${Math.round(sideLeft * 10)}|${Math.round(sideRight * 10)}|${Math.round(drop * 10)}|${shift}|${laneDock}`;
       if (
         settled === 'lane' &&
         !plate.dataset.compact &&
@@ -259,6 +313,8 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
       // The side tab stands as tall as the name plate it is clipped to.
       if (info) plate.style.setProperty('--hud-info-h', `${infoHeight}px`);
       plate.style.setProperty('--hud-side', `${side}px`);
+      plate.style.setProperty('--hud-side-left', `${sideLeft}px`);
+      plate.style.setProperty('--hud-side-right', `${sideRight}px`);
       plate.style.setProperty('--hud-info-top', `${infoTop}px`);
       plate.style.setProperty('--hud-crown', `${crown}px`);
       plate.style.setProperty('--hud-drop', `${drop}px`);
@@ -292,16 +348,16 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
         else delete plate.dataset.column;
         plate.style.removeProperty('--hud-nudge');
         if (dock === 'under' || dock === 'under-tag') {
-          // A strip wider than its chair (a long number) is kept on the screen.
+          // A strip wider than its chair (a long number) is kept inside the screen and tile bounds.
           const box = plate.getBoundingClientRect();
           const edge = 2;
-          if (box.width > 0 && window.innerWidth > 0) {
+          const minX = (pageBox.width > 0 ? Math.max(0, pageBox.left) : 0) + edge;
+          const maxX =
+            (pageBox.width > 0 ? Math.min(window.innerWidth, pageBox.right) : window.innerWidth) -
+            edge;
+          if (box.width > 0 && maxX > minX) {
             const nudge =
-              box.left < edge
-                ? edge - box.left
-                : box.right > window.innerWidth - edge
-                  ? window.innerWidth - edge - box.right
-                  : 0;
+              box.left < minX ? minX - box.left : box.right > maxX ? maxX - box.right : 0;
             if (nudge !== 0) plate.style.setProperty('--hud-nudge', `${Math.round(nudge)}px`);
           }
         }
@@ -382,6 +438,9 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
           });
     observer?.observe(watched, { childList: true, subtree: true });
     for (const child of watched.children) watchChild(child);
+    const infoEl = ownInfo();
+    if (infoEl)
+      observer?.observe(infoEl, { attributes: true, attributeFilter: ['style', 'class'] });
     // The button slides and a tag springs in: measure again when a movement has ended.
     watched.addEventListener('transitionend', schedule);
     watched.addEventListener('animationend', schedule);
@@ -409,13 +468,15 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
   if (!context || !seat || !visible) return null;
 
   const stats = seat.plate.slice(0, HUD_PLATE_MAX_STATS);
+  const noteTags = context.noteTagsFor(playerId);
   const spoken = [
     ...stats.map((stat) => {
-      const tone = hudToneWord(stat.tone);
-      return `${hudStatLabel(stat)} ${hudWhole(stat.pct)} Percent${tone ? ` ${tone}` : ''}`;
+      const { word } = hudStatBand(stat);
+      return `${hudStatLabel(stat)} ${hudWhole(stat.pct)} Percent${word ? ` ${word}` : ''}`;
     }),
     `${hudCount(seat.hands)} Hands`,
     hudSampleWord(seat.confidence),
+    ...(noteTags.length > 0 ? [`Your Tags: ${noteTags.join(', ')}`] : []),
   ].join(', ');
 
   return (
@@ -432,19 +493,25 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
       }}
     >
       <span className="hud-plate__row" aria-hidden="true">
-        {stats.map((stat, index) => (
-          <span
-            key={stat.id}
-            className={`hud-plate__stat${index >= HUD_PLATE_PHONE_STATS ? ' hud-plate__stat--wide' : ''}`}
-            data-tone={stat.tone ?? 'none'}
-          >
-            <span className="hud-plate__label">{hudPlateLabel(stat)}</span>
-            <span className="hud-plate__value">
-              <span className="hud-tone-mark" data-tone={stat.tone ?? 'none'} />
-              <span className="hud-plate__num">{hudWhole(stat.pct)}</span>
+        {stats.map((stat, index) => {
+          // One shared range table decides the colour, the mark and the weight (hudStatRanges.ts).
+          const tone = hudStatBand(stat).tone ?? 'none';
+          return (
+            <span
+              key={stat.id}
+              className={`hud-plate__stat${index >= HUD_PLATE_PHONE_STATS ? ' hud-plate__stat--wide' : ''}`}
+              data-tone={tone}
+            >
+              <span className="hud-plate__label">{hudPlateLabel(stat)}</span>
+              <span className="hud-plate__value">
+                <span className="hud-tone-mark" data-tone={tone} />
+                <span className="hud-plate__num">{hudWhole(stat.pct)}</span>
+              </span>
             </span>
-          </span>
-        ))}
+          );
+        })}
+        {/* The viewer's own tags on this player: a small label mark, never the tag text (sheet). */}
+        <HudNoteTagMark tags={noteTags} />
       </span>
       <span className="hud-plate__foot" aria-hidden="true">
         <span className="hud-meter" data-confidence={seat.confidence}>
@@ -454,6 +521,8 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
         </span>
         {/* The hand count is off the phone plate (it lives in the sheet); a wide table has room. */}
         <span className="hud-plate__hands">{hudCount(seat.hands)} Hands</span>
+        {/* From 600px the strip is a grid: the mark stands in the foot instead (PlayerHud.css). */}
+        <HudNoteTagMark tags={noteTags} foot />
       </span>
     </button>
   );

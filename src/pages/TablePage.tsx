@@ -260,6 +260,7 @@ import {
 import { SeatSlot } from '../components/table/SeatSlot';
 import { PlayerHudProvider } from '../components/hud/PlayerHudContext';
 import { PlayerHudDock } from '../components/hud/PlayerHudDock';
+import { moveHudSessionRecap } from '../services/playerHud/hudSessionRecap';
 import { PotDisplay } from '../components/table/PotDisplay';
 import { tableHudControl } from '../components/table/tableHudControl';
 import { ClusterWaitlistCallToAction } from '../components/table/ClusterWaitlistCallToAction';
@@ -2762,7 +2763,10 @@ function LiveTablePage({
     event: engineLastEvent,
     enabled: !followingPlayer,
     follow: (destination) => {
-      if (tableId) sessionStatsService.moveSession(tableId, destination, userId);
+      if (tableId) {
+        sessionStatsService.moveSession(tableId, destination, userId);
+        moveHudSessionRecap(userId, tableId, destination);
+      }
       if (embeddedTableId) {
         onTableInfoUpdate?.({ movedToTableId: destination });
         return;
@@ -35431,6 +35435,7 @@ function LiveTablePage({
           tableId={tableId}
           viewerId={tableState.heroSeat > 0 ? userId : null}
           handNumber={tableState.handNumber}
+          active={isActive}
         >
           {tablePage}
         </PlayerHudProvider>

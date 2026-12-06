@@ -88,6 +88,7 @@ import { gameCode, gameCodeFromName, isTournamentGameCode } from '../utils/gameC
 import { readTournamentTabInfo, tournamentTabBuyInLabel } from '../lib/tournamentTabLabel';
 import { reportError } from '../utils/errorReporter';
 import { reportRemovedTournamentSeats } from '../services/tournamentSeatExitReport';
+import { moveHudSessionRecap } from '../services/playerHud/hudSessionRecap';
 import { stakesLabel } from '../lib/bettingStructure';
 import { swipeTargetIndex } from '../utils/swipeTarget';
 import {
@@ -1681,6 +1682,7 @@ export default function MultiTablePage() {
                 return;
               }
               sessionStatsService.moveSession(oldTab.id, newId, user.id);
+              moveHudSessionRecap(user.id, oldTab.id, newId);
               if (tablesRef.current.some((tab) => tab.id === newId)) {
                 requestSeatResync();
                 return;

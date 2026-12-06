@@ -199,6 +199,51 @@ async function openOnce({
   );
   await page.route('**/rest/v1/**', (route) => {
     const request = route.request();
+    // The seat plates' tag marks (2026-12-05): the viewer's own tags on two seated opponents.
+    if (
+      request.url().includes('/player_notes') &&
+      request.method() === 'GET' &&
+      decodeURIComponent(request.url()).includes('target_user_id=in.')
+    ) {
+      return route.fulfill({
+        json: [
+          { target_user_id: 'p2', tags: ['Calls Too Much', 'Loose'] },
+          { target_user_id: 'p6', tags: ['Tilts'] },
+        ],
+      });
+    }
+    // Hands Vs You (2026-12-05): two made-up hands the viewer played with the opponent.
+    if (request.url().includes('/hand_history') && request.method() === 'GET') {
+      // The viewer and every made-up opponent, so whichever plate is opened has hands to list.
+      const players = ['viewer', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'].map(
+        (userId, i) => ({
+          userId,
+          seat: i + 1,
+          username: userId,
+          startingStack: 100,
+          endingStack: i === 0 ? 112.5 : 100,
+        })
+      );
+      const row = (id, handNumber, minutesAgo) => ({
+        id,
+        created_at: new Date(Date.now() - minutesAgo * 60000).toISOString(),
+        started_at: new Date(Date.now() - minutesAgo * 60000).toISOString(),
+        table_id: '00000000-0000-4000-8000-0000000000aa',
+        tournament_id: null,
+        hand_number: handNumber,
+        pot_size: 25,
+        community_cards: [],
+        players,
+        actions: [],
+        winners: [{ userId: 'viewer', amount: 25 }],
+        game_variant: 'nlh',
+        small_blind: 0.5,
+        big_blind: 1,
+        rake_amount: 0,
+        button_seat: 1,
+      });
+      return route.fulfill({ json: [row('h1', 1204871, 4), row('h2', 1204650, 19)] });
+    }
     if (request.url().includes('/player_notes') && request.method() === 'GET') {
       const one = (request.headers().accept || '').includes('vnd.pgrst.object');
       const note = {
@@ -221,6 +266,24 @@ async function openOnce({
     })
   );
   await page.goto(`${ORIGIN}__player_hud`, { waitUntil: 'domcontentloaded' });
+  // A local session for the made-up viewer (an unsigned token, read only by this page), so the reads that
+  // check who is signed in (Hands Vs You) answer for the fixture viewer.
+  await page.evaluate(() => {
+    const part = (value) => btoa(JSON.stringify(value)).replace(/=+$/, '');
+    const token = `${part({ alg: 'none' })}.${part({ sub: 'viewer', exp: 4102444800 })}.x`;
+    // A whole session shape, or the auth client discards it as invalid when it starts.
+    localStorage.setItem(
+      'smarter-poker-auth',
+      JSON.stringify({
+        access_token: token,
+        refresh_token: 'fixture',
+        token_type: 'bearer',
+        expires_in: 3600,
+        expires_at: 4102444800,
+        user: { id: 'viewer', aud: 'authenticated', role: 'authenticated' },
+      })
+    );
+  });
   await page.addScriptTag({ content: bundle });
   try {
     await page.waitForFunction(
@@ -451,14 +514,7 @@ async function audit(page, label, { tight = false, quiet = false } = {}) {
       const out = [];
       for (const plate of document.querySelectorAll('.hud-plate[data-dock="none"]')) {
         const who = plate.getAttribute('aria-label')?.split(' Smarter HUD')[0];
-        for (const dock of [
-          'under',
-          'beside',
-          'beside-left',
-          'high',
-          'high-left',
-          'over',
-        ]) {
+        for (const dock of ['under', 'beside', 'beside-left', 'high', 'high-left', 'over']) {
           plate.dataset.dock = dock;
           const mine = plate.getBoundingClientRect();
           const found = [];
@@ -478,7 +534,8 @@ async function audit(page, label, { tight = false, quiet = false } = {}) {
                   (other.closest('.seat')?.querySelector('.seat__name')?.textContent ?? '')
               );
           }
-          const pageTop = (plate.closest('.table-page') ?? document.body).getBoundingClientRect().top;
+          const pageTop = (plate.closest('.table-page') ?? document.body).getBoundingClientRect()
+            .top;
           if (mine.top < Math.max(0, pageTop)) found.push(`above-page-top(${Math.round(pageTop)})`);
           out.push(
             `${who} ${dock} [${Math.round(mine.left)},${Math.round(mine.top)},${Math.round(mine.right)},${Math.round(mine.bottom)}]: ${[...new Set(found)].join(' ') || 'free?'}`
@@ -610,6 +667,14 @@ for (const view of VIEWS) {
     if (tab === 'Notes') await page.waitForSelector('.hud-notes__text');
     await shot(page, `${view.key}-${n}-sheet-${tab.toLowerCase()}`);
   }
+  // Hands Vs You, then the replayer it opens, then back to the numbers.
+  await page.getByRole('button', { name: 'Hands Vs You', exact: true }).click();
+  await page.waitForSelector('.hud-hands, .hud-board__empty:not([role])', { timeout: 10000 });
+  await shot(page, `${view.key}-05b-sheet-hands-vs-you`);
+  // The replayer itself is not rendered here: its art loader (src/assets/tableAssets.ts) needs Vite's
+  // import.meta.glob, which this esbuild bundle does not provide. Unit tests cover the hand-off.
+  await page.getByRole('button', { name: 'Back To Numbers' }).click();
+  await page.waitForSelector('.hud-tile');
   await page.getByRole('tab', { name: 'Preflop' }).click();
   await page.locator('.hud-help-key').click();
   await shot(page, `${view.key}-06-sheet-help`);

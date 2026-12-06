@@ -40,15 +40,16 @@ export function hudSampleWord(confidence: number): string {
 }
 
 /**
- * THE THREE TONES. Where a rate sits against players of the same game and format.
- * Colour is never the only signal: each tone also has its own shape and its own word.
+ * THE THREE TONES. The colour of a printed number is decided by hudStatRanges.ts (2026-12-05): a fixed range
+ * for the main statistics, the engine's tone against players of the same game for the rest, and no colour
+ * for a thin sample. Colour is never the only signal: each tone also has its own shape, weight and word.
  *
- *   low   ice blue  #74dfff   a triangle pointing down   "Low"
- *   mid   silver    #e4edf7   a diamond                  "Typical"
- *   high  gold      #ffd700   a triangle pointing up     "High"
+ *   low   blue    #5cc8ff   a triangle pointing down   "Low" (or the range's word, e.g. "Tight")
+ *   mid   silver  #e4edf7   a diamond                  "Typical" (or e.g. "Normal")
+ *   high  orange  #ff9d3c   a triangle pointing up     "High" (or e.g. "Loose")
  *
- * Blue against gold stays apart under every common colour vision deficiency, and neither is red or green,
- * because a tone is a position in the field and never a verdict.
+ * Blue against orange stays apart under every common colour vision deficiency, and neither is red or green,
+ * because a tone is a position and never a verdict. These words are for stats outside the range table.
  */
 export const HUD_TONE_WORDS: Record<PlayerHudTone, string> = {
   low: 'Low',
@@ -203,7 +204,7 @@ export const HUD_HELP_INTRO =
   'Every Number Is A Percentage Of The Times This Player Had The Chance. Chances Is How Many Times That Was. More Chances Means A Steadier Number.';
 
 export const HUD_HELP_TONES =
-  'A Down Arrow In Blue Is Low, A Diamond In Silver Is Typical And An Up Arrow In Gold Is High, Compared With Players Of The Same Game. Where A Typical Figure Is Printed, It Is The Middle For Those Players.';
+  'A Down Arrow In Blue Is The Low End, A Diamond In Silver Is Normal And An Up Arrow In Orange Is The High End, And Both Ends Print In Bold. VPIP, PFR, 3-Bet, Fold To 3-Bet, Flop C-Bet, Fold To C-Bet And Went To Showdown Use Fixed Ranges, Such As Tight, Normal And Loose; Other Numbers Are Compared With Players Of The Same Game. A Number With Too Few Chances Has No Colour Yet. Where A Typical Figure Is Printed, It Is The Middle For Those Players.';
 
 export const HUD_HELP_PLATE =
   'The Plate On Each Seat Shows The First Numbers From The Preflop Tab As Whole Numbers. The Three Lights Under Them Show How Large The Sample Is.';

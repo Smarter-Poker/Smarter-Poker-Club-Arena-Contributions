@@ -170,6 +170,9 @@ export const PLAYER_HUD_NO_TABLE_403 = [
   'HUD Is Off At This Table',
 ] as const;
 
+/** Between Lightning hands the pool answers 404 with this transient phrase: never back off the pool session. */
+export const PLAYER_HUD_TABLE_NOT_READY_404 = 'Table Not Ready';
+
 /** A 400 is the engine refusing the body (in practice a plate choice it will not serve). */
 type PostResult<T> = PlayerHudResult<T> | { status: 'refused' };
 
@@ -192,7 +195,12 @@ async function post<T>(
       body: JSON.stringify(body),
       signal: controller.signal,
     });
-    if (response.status === 404) return { status: 'unavailable' };
+    if (response.status === 404) {
+      const text = await response.text().catch(() => '');
+      return text.includes(PLAYER_HUD_TABLE_NOT_READY_404)
+        ? { status: 'unknown' }
+        : { status: 'unavailable' };
+    }
     if (response.status === 403) {
       // Two refusals mean "no HUD for this viewer at this table": quiet, never a toast. Any other 403
       // is a could-not-tell.

@@ -35,6 +35,7 @@ vi.mock('../../src/hooks/useVipIntroEligibility', async (importOriginal) => {
 });
 
 import { SessionSummaryHost } from '../../src/components/session/SessionSummaryHost';
+import { TournamentRankingHost } from '../../src/components/tournament/TournamentRankingHost';
 import { HudSeatPlate } from '../../src/components/hud/HudSeatPlate';
 import {
   clearSessionSummary,
@@ -45,6 +46,7 @@ import {
   __resetHudSessionRecapForTests,
   endHudSessionRecap,
   HUD_SESSION_GAP_MS,
+  moveHudSessionRecap,
   noteHudSessionPacket,
   peekHudSessionRecap,
 } from '../../src/services/playerHud/hudSessionRecap';
@@ -157,6 +159,35 @@ describe('the session recap record', () => {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(peekHudSessionRecap('owner', TABLE_ID)).toBeNull();
   });
+
+  it('carries opponents and hands across a must-move or table balance without colliding hand numbers', () => {
+    noteHudSessionPacket(
+      view({ tableId: 'table-a', handNumber: 12, seatIds: ['a', 'b'], now: 1_000 })
+    );
+    noteHudSessionPacket(
+      view({ tableId: 'table-a', handNumber: 13, seatIds: ['b', 'c'], now: 2_000 })
+    );
+    moveHudSessionRecap('owner', 'table-a', 'table-b', 2_500);
+    expect(peekHudSessionRecap('owner', 'table-a')).toBeNull();
+
+    // Destination table also reaches hand #12: keyed by tableId:handNumber so both #12s count!
+    noteHudSessionPacket(
+      view({
+        tableId: 'table-b',
+        access: 'trial',
+        trialHandsLeft: 8,
+        handNumber: 12,
+        seatIds: ['c', 'd'],
+        now: 3_000,
+      })
+    );
+    expect(peekHudSessionRecap('owner', 'table-b')).toMatchObject({
+      access: 'trial',
+      trialHandsLeft: 8,
+      opponentsTracked: 4,
+      handsWithHud: 3,
+    });
+  });
 });
 
 // Each card is a different sitting: an acknowledged cash completion is never shown twice.
@@ -242,6 +273,61 @@ describe('the Session Complete card', () => {
     renderHost();
     act(() => publishSessionSummary(payload({ closeTableId: 'table' })));
     expect(screen.queryByLabelText('Smarter HUD This Session')).toBeNull();
+  });
+
+  it('renders the HUD recap and VIP trial offer on the Tournament Ranking finish card and ends the record on close', async () => {
+    await import('../../src/components/tournament/TournamentRankingCard');
+    mocked.priceLine = 'First Month 1 USD, Then 20 USD Per Month. Cancel Anytime.';
+    noteHudSessionPacket(
+      view({
+        tableId: 'tourney-table-1',
+        access: 'trial',
+        trialHandsLeft: 4,
+        handNumber: 5,
+        seatIds: ['opp-1', 'opp-2'],
+      })
+    );
+    render(
+      <MemoryRouter initialEntries={['/tournaments']}>
+        <TournamentRankingHost />
+        <Where />
+      </MemoryRouter>
+    );
+    act(() =>
+      publishSessionSummary(
+        payload({
+          handStatsTarget: { tableId: 'tourney-table-1', userId: 'owner', asOf: 9_000 },
+          tournament: {
+            userId: 'owner',
+            tournamentId: 'tourney-1',
+            finishSequence: 'seq-1',
+            name: 'Nightly Spin',
+            finishPlace: 2,
+            entrants: 3,
+            prize: 0,
+            bountyWinnings: 0,
+            knockouts: 0,
+            rebuys: 0,
+            addOns: 0,
+            isSpin: true,
+            formatKind: 'spin',
+          },
+        })
+      )
+    );
+    const block = await screen.findByLabelText('Smarter HUD This Session');
+    expect(block.textContent).toContain('Opponents Tracked2');
+    expect(block.textContent).toContain('Hands With HUD1');
+    expect(block.textContent).toContain('Free Trial Hands Left4');
+    expect(block.textContent).toContain(mocked.priceLine);
+    // Opening the full SpadeConsole detail view keeps the recap mounted and intact.
+    fireEvent.click(screen.getByRole('button', { name: 'View Session' }));
+    expect(screen.getByLabelText('Smarter HUD This Session').textContent).toContain(
+      'Free Trial Hands Left4'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Go VIP' }));
+    expect(screen.getByTestId('where').textContent).toBe(VIP_MEMBERSHIP_PURCHASE_PATH);
+    expect(peekHudSessionRecap('owner', 'tourney-table-1')).toBeNull();
   });
 });
 
@@ -344,4 +430,91 @@ describe('the conversion funnel', () => {
       `vip_sheet_open:${TABLE_ID}:2`
     );
   });
+
+  it('never burns trial_started when sitting alone at 1/9 or with HUD switched off, and still records trial_completed on lock', async () => {
+    // 1. Sitting alone (empty seats map): trial_started must NOT fire.
+    const emptyPacket = {
+      v: 1 as const,
+      tableId: TABLE_ID,
+      family: 'nlh',
+      format: 'cash' as const,
+      access: 'trial' as const,
+      trialHandsLeft: 25,
+      seats: {},
+    };
+    const base = standInEngine('trial', { trialHandsLeft: 25 }).deps;
+    let calls = 0;
+    __resetPlayerHudForTests({
+      ...base,
+      fetchImpl: async () => {
+        calls += 1;
+        return new Response(JSON.stringify(emptyPacket), { status: 200 });
+      },
+    });
+    const alone = render(
+      <HudHarness handNumber={1} viewerId={VIEWER_UUID}>
+        <div />
+      </HudHarness>
+    );
+    await waitFor(() => expect(calls).toBeGreaterThan(0));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
+    expect(rows).toEqual([]);
+    alone.unmount();
+
+    // 2. HUD switched off at an occupied table: trial_started must NOT fire.
+    localStorage.setItem(PLAYER_HUD_SWITCH_STORAGE_KEY, '0');
+    const offEngine = standInEngine('trial', { trialHandsLeft: 25 });
+    const switchedOff = render(
+      <HudHarness handNumber={1} viewerId={VIEWER_UUID}>
+        <HudSeatPlate playerId={OPPONENT_ID} playerName="RiverFox" />
+      </HudHarness>
+    );
+    await waitFor(() => expect(offEngine.calls.length).toBeGreaterThan(0));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
+    expect(rows).toEqual([]);
+    switchedOff.unmount();
+    localStorage.removeItem(PLAYER_HUD_SWITCH_STORAGE_KEY);
+
+    // 3. Plates visible -> records trial_started; subsequent 'locked' response -> records trial_completed.
+    let currentAccess: 'trial' | 'locked' = 'trial';
+    __resetPlayerHudForTests({
+      ...base,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify(
+            currentAccess === 'trial'
+              ? {
+                  ...emptyPacket,
+                  seats: {
+                    [OPPONENT_ID]: {
+                      hands: 80,
+                      confidence: 2,
+                      plate: [
+                        { id: 'vpip', label: 'VPIP', pct: 28, n: 80, tone: 'mid', trend: null },
+                      ],
+                    },
+                  },
+                }
+              : { ...emptyPacket, access: 'locked', trialHandsLeft: undefined, seats: {} }
+          ),
+          { status: 200 }
+        ),
+    });
+    const { rerender } = render(
+      <HudHarness handNumber={1} viewerId={VIEWER_UUID}>
+        <HudSeatPlate playerId={OPPONENT_ID} playerName="RiverFox" />
+      </HudHarness>
+    );
+    await waitFor(() => expect(rows.map((r) => r.event)).toEqual(['trial_started']));
+    currentAccess = 'locked';
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 3100)));
+    rerender(
+      <HudHarness handNumber={2} viewerId={VIEWER_UUID}>
+        <HudSeatPlate playerId={OPPONENT_ID} playerName="RiverFox" />
+      </HudHarness>
+    );
+    await waitFor(() =>
+      expect(rows.map((r) => r.event)).toEqual(['trial_started', 'trial_completed'])
+    );
+  }, 10000);
 });

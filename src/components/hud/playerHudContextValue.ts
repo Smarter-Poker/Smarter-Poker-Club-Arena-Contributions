@@ -13,12 +13,16 @@ export interface HudSheetTarget {
 export interface PlayerHudContextValue {
   tableId: string;
   viewerId: string;
+  /** Whether this table is currently the foreground active table (true for single-table mounts). */
+  active: boolean;
   hud: PlayerHudView;
   /** A seat plate reports who it belongs to; the returned function withdraws the report. */
   registerSeat: (userId: string) => () => void;
   sheet: HudSheetTarget | null;
   openSheet: (target: HudSheetTarget) => void;
   closeSheet: () => void;
+  /** The viewer's own note tags on a seated opponent (empty when none); only the note's author has any. */
+  noteTagsFor: (userId: string) => readonly string[];
 }
 
 export const PlayerHudContext = createContext<PlayerHudContextValue | null>(null);

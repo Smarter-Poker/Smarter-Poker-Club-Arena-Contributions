@@ -291,9 +291,43 @@ describe('detectLeaks', () => {
     }
   });
 
-  it('the short-stack rule speaks only on the engine population read', () => {
-    const quiet = detectLeaks(packet({ format: 'tournament' }, [stat('shove', 2, 300)]));
-    expect(quiet.status).toBe('clear');
+  it('scores short-stack shove bands against the reference middle while keeping unbanded shove tone-gated', () => {
+    // Unbanded shove counts 100 BB deep-stack opens too: with tone: null it stays silent.
+    const unbanded = detectLeaks(
+      packet({ format: 'tournament' }, [{ ...stat('shove', 3.0, 200, null), mid: null }])
+    );
+    expect(unbanded.status).toBe('clear');
+
+    // Short-stack band shoveUnder10 fires against reference mid 38 - 18 = 20 and links to mtt-001.
+    const under10 = detectLeaks(
+      packet({ format: 'tournament' }, [{ ...stat('shoveUnder10', 12.0, 45, null), mid: null }])
+    );
+    expect(under10.status).toBe('leaks');
+    expect(under10.leaks[0]).toMatchObject({
+      id: 'shortShoveLow',
+      statId: 'shoveUnder10',
+      populationMid: 38,
+      midSource: 'reference',
+      sample: 45,
+    });
+    expect(trainingPathForLeak(under10.leaks[0].id)).toBe(
+      '/hub/training/play/mtt-001?source=club-arena-leaks&leak=shortShoveLow'
+    );
+
+    // 10-15 BB band also scores against the reference middle when shoveUnder10 is absent.
+    const band10To15 = detectLeaks(
+      packet({ format: 'sng', family: 'plo4' }, [
+        { ...stat('shove10To15', 14.0, 42, null), mid: null },
+      ])
+    );
+    expect(band10To15.leaks[0]).toMatchObject({
+      id: 'shortShoveLow',
+      statId: 'shove10To15',
+      populationMid: 34,
+      midSource: 'reference',
+    });
+
+    // Unbanded shove still speaks when the engine marks tone: 'low', and never in cash games.
     const told = detectLeaks(packet({ format: 'tournament' }, [stat('shove', 2, 300, 'low')]));
     expect(told.leaks[0]).toMatchObject({ id: 'shortShoveLow', populationMid: null });
     expect(detectLeaks(packet({ format: 'cash' }, [stat('shove', 2, 300, 'low')])).status).toBe(
@@ -301,7 +335,9 @@ describe('detectLeaks', () => {
     );
   });
 
-  it('reads a statistic by any of its accepted ids', () => {
+  it('reads a statistic by any of its accepted ids, preferring foldTo3Bet first', () => {
+    const foldRule = LEAK_RULES.find((r) => r.id === 'foldToThreeBetHigh')!;
+    expect(foldRule.statIds[0]).toBe('foldTo3Bet');
     const p = packet();
     p.groups[0].stats = p.groups[0].stats
       .filter((s) => s.id !== 'foldToThreeBet')

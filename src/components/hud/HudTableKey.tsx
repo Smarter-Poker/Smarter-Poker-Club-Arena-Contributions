@@ -45,6 +45,7 @@ export function HudTableKey() {
   const [panel, setPanel] = useState<LockedPanel>('closed');
   const [hintOpen, setHintOpen] = useState(false);
   const hud = context?.hud;
+  const active = context?.active ?? true;
   const access = hud?.packet?.access ?? null;
   const seatCount = hud?.packet ? Object.keys(hud.packet.seats).length : 0;
   const platesShowing = !!hud && playerHudRenders(access) && hud.showPlates && seatCount > 0;
@@ -60,13 +61,20 @@ export function HudTableKey() {
   useEffect(() => {
     if (sheetOpen || !platesShowing) setHintOpen(false);
   }, [sheetOpen, platesShowing]);
-  // A panel belongs to the answer it was opened under.
+  // A panel belongs to the answer and foreground table it was opened under.
   const entitledNow = access === 'vip' || access === 'trial';
   useEffect(() => {
     setPanel('closed');
   }, [entitledNow]);
+  useEffect(() => {
+    if (!active) {
+      setPanel('closed');
+      setHintOpen(false);
+    }
+  }, [active]);
 
   if (!context || !hud || !access) return null;
+  const openPanel = active ? panel : 'closed';
 
   if (access === 'locked') {
     return (
@@ -85,7 +93,7 @@ export function HudTableKey() {
             </span>
           </button>
         </div>
-        {panel === 'menu' && (
+        {openPanel === 'menu' && (
           <HudSheetFrame
             compact
             eyebrow="VIP Feature"
@@ -111,7 +119,7 @@ export function HudTableKey() {
             </div>
           </HudSheetFrame>
         )}
-        {panel === 'mine' && (
+        {openPanel === 'mine' && (
           <HudMyStats
             viewerId={context.viewerId}
             format={hud.packet?.format ?? 'cash'}
@@ -121,7 +129,7 @@ export function HudTableKey() {
             backLabel="Back"
           />
         )}
-        {panel === 'membership' && (
+        {openPanel === 'membership' && (
           <Suspense fallback={null}>
             <VIPCardsModal isOpen onClose={() => setPanel('closed')} vipStatus="none" />
           </Suspense>
@@ -155,7 +163,7 @@ export function HudTableKey() {
           <span className="hud-key__state">{on ? 'On' : 'Off'}</span>
         </span>
       </button>
-      {panel === 'menu' && (
+      {openPanel === 'menu' && (
         <HudSheetFrame
           compact
           eyebrow={access === 'trial' ? 'Trial' : 'VIP'}
@@ -186,7 +194,7 @@ export function HudTableKey() {
           </div>
         </HudSheetFrame>
       )}
-      {panel === 'picker' && packet && (
+      {openPanel === 'picker' && packet && (
         <HudPlatePicker
           family={packet.family}
           format={packet.format}
@@ -194,7 +202,7 @@ export function HudTableKey() {
           onClose={() => setPanel('closed')}
         />
       )}
-      {panel === 'mine' && (
+      {openPanel === 'mine' && (
         <HudMyStats
           viewerId={context.viewerId}
           format={packet?.format ?? 'cash'}

@@ -8,22 +8,27 @@
    moves or covers a portrait, and nothing here is conditional on who a seat
    belongs to.
 
-   THE THREE TONES (documented in playerHudText.ts): low is ice blue with a
-   down triangle, typical is silver with a diamond, high is gold with an up
-   triangle. Shape and word carry the tone as well as colour.
+   THE THREE TONES (documented in playerHudText.ts and hudStatRanges.ts): low
+   is blue with a down triangle, normal is silver with a diamond, high is
+   orange with an up triangle, and the two ends print heavier. Shape, weight
+   and word carry the tone as well as colour; a thin sample is plain ink.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .hud-plate,
 .hud-dock,
-.hud-sheet-layer {
+.hud-sheet-layer,
+.hud-replay-layer {
   --hud-rim: url('../lobby/console-art/chrome-stat.webp');
   --hud-rim-lit: url('../lobby/console-art/chrome-active.webp');
   --hud-glass: linear-gradient(155deg, #16304a, #07111c 72%);
   --hud-ink: #f1f5fc;
   --hud-ink-soft: #9fbacc;
-  --hud-low: #74dfff;
+  /* Blue and orange: apart under deuteranopia, protanopia and tritanopia, and
+     both differ in brightness from the silver middle (2026-12-05). */
+  --hud-low: #5cc8ff;
   --hud-mid: #e4edf7;
-  --hud-high: #ffd700;
+  --hud-high: #ff9d3c;
+  --hud-tag: #c4b1ff;
   --hud-type: 'Roboto Condensed', 'Arial Narrow', 'Rajdhani', Arial, sans-serif;
 }
 
@@ -118,10 +123,10 @@
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-/* A 16px strip is a small target: the tap area reaches a little past it. */
+/* A 16px strip is a small target: the tap area reaches past it downward. */
 .hud-plate::after {
   position: absolute;
-  inset: 0 -2px -6px;
+  inset: -2px -4px -12px;
   content: '';
 }
 /* A top chair on a phone prints its action tag in this lane: hang below it,
@@ -139,7 +144,7 @@
 .hud-plate[data-dock='beside-left'] {
   top: auto;
   bottom: calc(0px - var(--hud-drop, 0px));
-  left: calc(100% + var(--hud-side, 0px) - var(--hud-tuck));
+  left: calc(100% + var(--hud-side-right, var(--hud-side, 0px)) - var(--hud-tuck));
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -152,7 +157,7 @@
   border-radius: 0 5px 5px 0;
 }
 .hud-plate[data-dock='beside-left'] {
-  right: calc(100% + var(--hud-side, 0px) - var(--hud-tuck));
+  right: calc(100% + var(--hud-side-left, var(--hud-side, 0px)) - var(--hud-tuck));
   left: auto;
   padding: 1px calc(var(--hud-tuck) + 3px) 1px 3px;
   border: 1px solid rgb(159 186 204 / 62%);
@@ -171,7 +176,7 @@
   /* 7px clear of the name plate's level, so a neighbour's tab beside ITS name
      plate and this one share the gap between two top chairs. */
   bottom: calc(100% - var(--hud-info-top, 0px) + 7px);
-  left: calc(100% + var(--hud-side, 0px) - var(--hud-tuck));
+  left: calc(100% + var(--hud-side-right, var(--hud-side, 0px)) - var(--hud-tuck));
   z-index: 6;
   display: flex;
   flex-direction: column;
@@ -183,11 +188,12 @@
   border-radius: 5px;
 }
 .hud-plate[data-dock='high-left'] {
-  right: calc(100% + var(--hud-side, 0px) - var(--hud-tuck));
+  right: calc(100% + var(--hud-side-left, var(--hud-side, 0px)) - var(--hud-tuck));
   left: auto;
 }
 .hud-plate[data-dock='high']::after,
-.hud-plate[data-dock='high-left']::after {
+.hud-plate[data-dock='high-left']::after,
+.hud-plate[data-dock='over']::after {
   inset: -3px;
 }
 /* Above the portrait and this chair's own tag (--hud-crown is measured by the
@@ -266,6 +272,55 @@
 }
 .hud-plate__stat[data-tone='high'] .hud-plate__num {
   color: var(--hud-high);
+}
+/* Weight is the third cue after colour and shape (2026-12-05): a number at
+   either end of its range is heavier than a normal one, and a thin sample
+   (data-tone none) prints in plain ink at the lightest weight. */
+.hud-plate__stat[data-tone='mid'] .hud-plate__num,
+.hud-plate__stat[data-tone='none'] .hud-plate__num {
+  font-weight: 600;
+}
+.hud-plate__stat[data-tone='low'] .hud-plate__num,
+.hud-plate__stat[data-tone='high'] .hud-plate__num {
+  font-weight: 800;
+}
+
+/* ── The note tag mark (2026-12-05): the viewer has tagged this player ─── */
+/* A small label shape at the end of the strip, never words. Lavender and a
+   label outline, so it reads apart from the three tone marks. In flow on the
+   one-row strip; on the side tabs and the wide block, whose rows are columns
+   or a grid, it is a dog-ear in the plate's top corner so it adds no row. */
+.hud-plate__tag {
+  display: inline-block;
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  margin-left: 1px;
+  background: var(--hud-tag);
+  clip-path: polygon(0 0, 62% 0, 100% 50%, 62% 100%, 0 100%);
+}
+.hud-plate[data-dock='beside'] .hud-plate__tag,
+.hud-plate[data-dock='beside-left'] .hud-plate__tag,
+.hud-plate[data-dock='high'] .hud-plate__tag,
+.hud-plate[data-dock='high-left'] .hud-plate__tag {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 6px;
+  margin: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+.hud-plate[data-dock='beside-left'] .hud-plate__tag,
+.hud-plate[data-dock='high-left'] .hud-plate__tag {
+  right: auto;
+  left: 0;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+/* The foot's copy of the mark is for the wide block only. */
+.hud-plate__tag--foot {
+  display: none;
 }
 /* A phone prints the first two statistics; the hand count is in the sheet. */
 .hud-plate__stat--wide,
@@ -468,6 +523,7 @@
   display: flex;
   box-sizing: border-box;
   width: 100%;
+  max-width: 560px;
   height: 100%;
   max-height: 100dvh;
   padding: max(6px, env(safe-area-inset-top, 0px)) 6px max(6px, env(safe-area-inset-bottom, 0px));
@@ -491,6 +547,7 @@
 }
 .hud-sheet--compact .hud-sheet__console.hud-sheet__console > .sc__body {
   flex: none;
+  overflow-y: auto;
 }
 .hud-locked {
   display: flex;
@@ -532,19 +589,15 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.hud-picker__stat {
+.hud-picker__stat,
+.hud-sheet .sc.sc--sd.sc--sd > .sc__body .hud-picker__stat {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 46px;
   padding: 4px 8px;
   text-align: left;
-}
-.hud-picker__stat[aria-pressed='true'] {
-  border-image-source: var(--hud-rim-lit);
-  background: linear-gradient(#1678ec, #064da9 52%, #082d60);
-  background-clip: padding-box;
-  color: #fff;
+  white-space: normal;
 }
 .hud-picker__order {
   display: inline-grid;
@@ -590,6 +643,13 @@
   flex: 1 1 auto;
   flex-direction: column;
   gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+.hud-sheet__scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -662,26 +722,29 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Chrome keys: the arena switch material. One lit primary per group. */
+/* Chrome keys: the arena switch material. Scoped above SpadeConsole.css (0,4,1)
+   so tabs, tags, colour radios and keys all share var(--hud-type) and 5px chrome. */
 .hud-keys {
   display: flex;
   gap: 6px;
 }
-.hud-key-button,
-.hud-tabs__tab,
-.hud-notes__colour,
-.hud-notes__tag {
+.hud-sheet
+  .sc.sc--sd.sc--sd
+  > .sc__body
+  :where(.hud-key-button, .hud-tabs__tab, .hud-notes__colour, .hud-notes__tag, .hud-picker__stat),
+:where(.hud-key-button, .hud-tabs__tab, .hud-notes__colour, .hud-notes__tag, .hud-picker__stat) {
   position: relative;
   box-sizing: border-box;
   min-height: 44px;
   margin: 0;
   padding: 6px 12px;
-  border: 5px solid transparent;
-  border-image: var(--hud-rim) 11 / 6px stretch;
-  border-radius: 0;
-  background: linear-gradient(#152639, #06111e 65%);
-  background-clip: padding-box;
-  color: #dce5ef;
+  border: 5px solid transparent !important;
+  border-image: var(--hud-rim) 11 / 6px stretch !important;
+  border-radius: 0 !important;
+  background: linear-gradient(#152639, #06111e 65%) !important;
+  background-clip: padding-box !important;
+  box-shadow: none !important;
+  color: #dce5ef !important;
   font: 700 15px/1.1 var(--hud-type);
   letter-spacing: 0.02em;
   cursor: pointer;
@@ -694,25 +757,38 @@
 .hud-keys > .hud-key-button {
   flex: 1 1 0;
 }
+.hud-sheet
+  .sc.sc--sd.sc--sd
+  > .sc__body
+  :is(
+    .hud-key-button--primary,
+    .hud-tabs__tab[aria-selected='true'],
+    .hud-notes__colour[aria-checked='true'],
+    .hud-notes__tag[aria-pressed='true'],
+    .hud-picker__stat[aria-pressed='true']
+  ),
 .hud-key-button--primary,
 .hud-tabs__tab[aria-selected='true'],
 .hud-notes__colour[aria-checked='true'],
-.hud-notes__tag[aria-pressed='true'] {
-  border-image-source: var(--hud-rim-lit);
-  background: linear-gradient(#1678ec, #064da9 52%, #082d60);
-  background-clip: padding-box;
-  color: #fff;
+.hud-notes__tag[aria-pressed='true'],
+.hud-picker__stat[aria-pressed='true'] {
+  border-image-source: var(--hud-rim-lit) !important;
+  background: linear-gradient(#1678ec, #064da9 52%, #082d60) !important;
+  background-clip: padding-box !important;
+  color: #fff !important;
 }
 .hud-key-button:active,
 .hud-tabs__tab:active,
 .hud-notes__colour:active,
-.hud-notes__tag:active {
+.hud-notes__tag:active,
+.hud-picker__stat:active {
   filter: brightness(0.86);
 }
 .hud-key-button:focus-visible,
 .hud-tabs__tab:focus-visible,
 .hud-notes__colour:focus-visible,
 .hud-notes__tag:focus-visible,
+.hud-picker__stat:focus-visible,
 .hud-notes__text:focus-visible {
   outline: 2px solid #9ae5ff;
   outline-offset: 2px;
@@ -736,16 +812,39 @@
   grid-auto-flow: column;
   gap: 4px;
 }
+.hud-sheet .sc.sc--sd.sc--sd > .sc__body .hud-tabs__tab,
 .hud-tabs__tab {
-  padding: 6px 0;
-  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 2px;
+  font-size: 13.5px;
   letter-spacing: 0;
+  white-space: nowrap;
+}
+.hud-tabs__dot {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hud-tag);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 55%);
 }
 .hud-board__panel {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 12px;
+  min-height: 0;
   padding-bottom: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.hud-board__panel:has(> .hud-notes) {
+  padding-bottom: 0;
 }
 .hud-board__empty {
   margin: 18px 0;
@@ -903,7 +1002,7 @@
 .hud-notes__text {
   box-sizing: border-box;
   width: 100%;
-  min-height: 96px;
+  min-height: 72px;
   padding: 8px;
   border: 1px solid #476079;
   border-radius: 0;
@@ -923,6 +1022,7 @@
   flex-wrap: wrap;
   gap: 4px;
 }
+.hud-sheet .sc.sc--sd.sc--sd > .sc__body :is(.hud-notes__colour, .hud-notes__tag),
 .hud-notes__colour,
 .hud-notes__tag {
   display: inline-flex;
@@ -930,6 +1030,14 @@
   gap: 6px;
   padding: 4px 9px;
   font-size: 14px;
+  white-space: nowrap;
+}
+.hud-notes__save {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding: 6px 0 4px;
+  background: #07111c;
 }
 .hud-notes__swatch {
   display: block;
@@ -967,8 +1075,114 @@
   text-align: center;
 }
 
+/* ═══ HANDS VS YOU (2026-12-05) ═══════════════════════════════════════════
+   The viewer's recent hands with this opponent, as chrome rows: hand number
+   and where, then the viewer's own result and the pot. A row opens the
+   replayer, which stands in place of the sheet. */
+.hud-hands {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.hud-hands__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 5px solid transparent;
+  border-image: var(--hud-rim) 11 / 6px stretch;
+  background: linear-gradient(#152639, #06111e 65%);
+  background-clip: padding-box;
+  color: var(--hud-ink);
+  font-family: var(--hud-type);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.hud-hands__main,
+.hud-hands__side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hud-hands__side {
+  flex: none;
+  align-items: flex-end;
+}
+.hud-hands__title {
+  font: 700 15px/1.15 var(--hud-type);
+}
+.hud-hands__when,
+.hud-hands__pot {
+  overflow: hidden;
+  color: var(--hud-ink-soft);
+  font: 600 12.5px/1.2 var(--hud-type);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hud-hands__result {
+  font: 700 14px/1.15 var(--hud-type);
+  font-variant-numeric: tabular-nums;
+}
+/* Colour and the word (Won, Lost, Even) both carry the result. */
+.hud-hands__result[data-sign='won'] {
+  color: var(--hud-low);
+}
+.hud-hands__result[data-sign='lost'] {
+  color: var(--hud-high);
+}
+/* Pinned footer key below the scrollable stat/notes/hands panel so it is
+   always visible and never sliced mid-letter by scroll clipping. */
+.hud-sheet__more {
+  flex: none;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid #1c3148;
+}
+.hud-replay-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  display: flex;
+  flex-direction: column;
+  background: #02070d;
+}
+.hud-replay-layer__bar {
+  display: flex;
+  flex: none;
+  padding: max(8px, env(safe-area-inset-top, 0px)) 10px 8px;
+}
+.hud-replay-layer__body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
 /* ═══ FROM 600px: THE WIDE PLATE (all four numbers) ═══════════════════════ */
 @media (min-width: 600px) {
+  /* The wide block's rows are a grid: the note tag mark moves to the foot. */
+  .hud-plate .hud-plate__tag {
+    display: none;
+  }
+  .hud-plate .hud-plate__tag.hud-plate__tag--foot,
+  .hud-plate[data-dock] .hud-plate__tag.hud-plate__tag--foot {
+    position: static;
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    clip-path: polygon(0 0, 62% 0, 100% 50%, 62% 100%, 0 100%);
+  }
   /* Two rows of two, each number with its name, then the meter and the hand
      count. The same block stands under the name plate or beside it. */
   .hud-plate {
@@ -1089,6 +1303,7 @@
     justify-content: flex-end;
   }
   .hud-sheet {
+    max-width: none;
     width: min(460px, 42vw);
     padding: 10px;
     animation-name: hud-sheet-slide;
