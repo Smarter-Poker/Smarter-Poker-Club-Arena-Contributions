@@ -1,0 +1,3 @@
+# tests/a-migration-window-release-verifies-access-and-records-its-steps.law.test.ts
+
+A migration-window release verifies merge and auto-merge access before the window opens (stripping shadowed shell `GH_TOKEN`/`GITHUB_TOKEN` without printing secrets), reuses passing checks on the unchanged PR head SHA, arms native squash auto-merge ahead of the window or merges immediately when the window is open, records a single structured receipt (`pr`, `window`, `access`, `gateVerdict`, `mergeResult`, `installerResult`, `firstHealthyProbe`, `requiredAction`), surfaces the exact `failedStep`, Chicago deadline, and command whenever operator action is required, and introduces zero timers, cron jobs, or background polling loops (`scripts/ci/arm-migration-merge-window.mjs`).
