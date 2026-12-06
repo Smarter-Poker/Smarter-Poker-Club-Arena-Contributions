@@ -11,6 +11,7 @@ export const BANKROLL_CHALLENGE = {
   startAmount: 25,
   targetAmount: 1000,
   bonusAmount: 2500,
+  timeLimitDays: 45,
 } as const;
 
 export const BANKROLL_CHALLENGE_RULES: readonly { title: string; line: string }[] = [
@@ -28,7 +29,15 @@ export const BANKROLL_CHALLENGE_RULES: readonly { title: string; line: string }[
   },
   {
     title: 'Turn 25 Into 1,000',
-    line: 'Reach 1,000 Chips In That Club Wallet To Receive A 2,500 Chip Bonus, Paid Once.',
+    line: 'Reach 1,000 Chips In That Club Wallet Within 45 Days To Receive A 2,500 Chip Bonus, Paid Once.',
+  },
+  {
+    title: '45-Day Time Limit',
+    line: 'The Challenge Is Capped At 45 Days From When Your 25 Free Chips Are Paid. If You Do Not Reach 1,000 Chips Within 45 Days, Your Challenge Ends And You Are Not Eligible For The 2,500 Chip Bonus.',
+  },
+  {
+    title: 'No Chip Dumping',
+    line: 'Chip Dumping Is Strictly Prohibited. If A Player Is Caught Dumping Chips Or Receiving Dumped Chips, Their Challenge Ends Immediately, They Will Not Receive The 2,500 Chip Bonus, And They Are Not Eligible For The Promotion.',
   },
   {
     title: 'Only Earned Chips Count',
@@ -99,6 +108,7 @@ export const KINGFISH_SIGNUP_BONUS_STATE: Record<string, string> = {
   existing_player: 'Existing Player, New Players Only',
   review_denied: 'Denied By Owner',
   approved_by_owner: 'Approved By Owner',
+  chip_dumping_disqualified: 'Disqualified For Chip Dumping',
   refused: 'Refused',
   waiting: 'Waiting',
 };
@@ -109,6 +119,9 @@ export const BANKROLL_CHALLENGE_ENDED_REASON: Record<string, string> = {
   diamond_purchase: 'Diamonds Were Purchased On Your Account',
   diamond_transfer: 'Diamonds Were Received That You Did Not Earn',
   busted: 'Your 25 Starting Chips Are Gone',
+  expired: 'The 45-Day Challenge Time Limit Expired Before Reaching 1,000 Chips',
+  chip_dumping:
+    'Chip Dumping Or Receiving Dumped Chips Was Detected, Disqualifying The Account From The Promotion And Bonus',
 };
 
 /**

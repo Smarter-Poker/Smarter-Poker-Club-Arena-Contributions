@@ -52,13 +52,15 @@ for a player in the window. Nothing scheduled pays it.
 1. **Sign Up And Verify.** Eligible new players can start with 25 free chips. Verify your phone and complete your Midway Union club membership. After January 1, 2027, you must also sign up under KingFish and verify your email.
 2. **Starts From Your 25 Alone.** Your challenge starts from your 25 free chips only. If chips were added to your account before or after you receive them, from anyone, the challenge does not apply.
 3. **25 Free Chips, Added Automatically.** Your 25 free chips are added to your club wallet the moment you qualify, and your challenge starts there.
-4. **Turn 25 Into 1,000.** Reach 1,000 chips in that club wallet to receive a 2,500 chip bonus, paid once.
-5. **Only Earned Chips Count.** Chips you win at the tables, tournament prizes, Diamond game prizes, weekly rakeback earned from your own play and chips from diamonds you earned count. Weekly rakeback earned from your own play counts and does not end your challenge.
-6. **No Transfers Or Deposits.** Any chip transfer from an agent, club, union or player, any deposit and any promo chips end your challenge.
-7. **No Diamond Purchases Or Gifts.** Buying diamonds, or receiving diamonds or chips from anyone, ends your challenge.
-8. **When They Are Gone, They Are Gone.** If your chips run out, with nothing in your wallet, on a table or in a tournament, your challenge is over.
-9. **Table Chips Count When Cashed Out.** Chips on a table count toward 1,000 when you leave the table and they return to your wallet.
-10. **One Entry Per Person.** One challenge per person, phone number and device.
+4. **Turn 25 Into 1,000.** Reach 1,000 chips in that club wallet within 45 days to receive a 2,500 chip bonus, paid once.
+5. **45-Day Time Limit.** The challenge is capped at 45 days from when your 25 free chips are paid. If you do not reach 1,000 chips within 45 days, your challenge ends (`expired`) and you are not eligible for the 2,500 chip bonus.
+6. **No Chip Dumping.** Chip dumping is strictly prohibited. If a player is caught dumping chips or receiving dumped chips, their challenge ends immediately (`chip_dumping`), they will not receive the 2,500 chip bonus, and they are not eligible for the promotion.
+7. **Only Earned Chips Count.** Chips you win at the tables, tournament prizes, Diamond game prizes, weekly rakeback earned from your own play and chips from diamonds you earned count. Weekly rakeback earned from your own play counts and does not end your challenge.
+8. **No Transfers Or Deposits.** Any chip transfer from an agent, club, union or player, any deposit and any promo chips end your challenge.
+9. **No Diamond Purchases Or Gifts.** Buying diamonds, or receiving diamonds or chips from anyone, ends your challenge.
+10. **When They Are Gone, They Are Gone.** If your chips run out, with nothing in your wallet, on a table or in a tournament, your challenge is over.
+11. **Table Chips Count When Cashed Out.** Chips on a table count toward 1,000 when you leave the table and they return to your wallet.
+12. **One Entry Per Person.** One challenge per person, phone number and device.
 
 Neither the 25 signup chips nor the 2,500 bonus is tracked hand by hand: the
 promo play-through grant skips both payment ids.
@@ -78,7 +80,9 @@ wallet and diamond events, never hand by hand. The entry records the club the
 | A counted inflow that arrives with the wallet already empty and no chips on a table or in a tournament                                                                                                                                                                                                             | Ends: `busted`                                                                                                    |
 | A wallet outflow (not a buy-in, registration or escrow hold) that leaves the club wallet empty with nothing on a table or in a tournament                                                                                                                                                                          | Ends: `busted`                                                                                                    |
 | A positive diamond row that is not an earned type (daily rewards, challenges, reactions, Arena withdrawals, achievements, posts and comments, training, referrals, trivia, wheel, rabbit hunt, refunds)                                                                                                            | Ends: `diamond_purchase` for a purchase, `diamond_transfer` for anything else                                     |
-| Completion                                                                                                                                                                                                                                                                                                         | Exactly 2,500 chips from the Midway Union promo wallet into the club wallet, once, with one payment id per player |
+| More than 45 days elapse after `started_at` (or after the 25-chip starter ledger receipt) without reaching 1,000 chips                                                                                                                                                                                             | Ends: `expired`; not eligible for the 2,500 chip bonus                                                            |
+| Chip dumping detected or ruled (dumping chips or receiving dumped chips via `collusion_tracking` `CHIP_DUMP`, `anti_cheat_flags` `chip_dump`/`chip_dumping`, unreleased `ca_promo_integrity_cases`, or owner disqualification via `fn_bankroll_challenge_disqualify_chip_dumping`)                                 | Ends: `chip_dumping`; bonus refused and player ineligible for the promotion                                       |
+| Completion (within 45 days and free of chip dumping)                                                                                                                                                                                                                                                               | Exactly 2,500 chips from the Midway Union promo wallet into the club wallet, once, with one payment id per player |
 
 A completion whose payment is refused stays active and is paid on the
 player's next counted inflow. A signup the door could not pay (a phone verified

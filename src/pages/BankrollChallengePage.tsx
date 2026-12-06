@@ -34,6 +34,9 @@ interface ChallengeStatus {
   bonus_paid?: boolean;
   chips_gone?: boolean;
   club_name?: string | null;
+  started_at?: string | null;
+  expires_at?: string | null;
+  time_limit_days?: number;
 }
 
 interface BoardSignup {
@@ -61,6 +64,7 @@ interface BoardEntry {
   username: string | null;
   club: string | null;
   started_at: string;
+  expires_at?: string | null;
   status: 'active' | 'completed' | 'ended';
   ended_reason: string | null;
   ended_at: string | null;
@@ -95,6 +99,8 @@ const ENDED_SHORT: Record<string, string> = {
   busted: 'Busted',
   diamond_purchase: 'Diamond Purchase',
   diamond_transfer: 'Diamonds Received',
+  expired: '45-Day Limit',
+  chip_dumping: 'Chip Dumping',
 };
 
 type Load = { state: 'loading' } | { state: 'error' } | { state: 'ready'; data: ChallengeStatus };
@@ -148,7 +154,7 @@ function statusLine(data: ChallengeStatus): {
   return {
     title: 'Challenge In Progress',
     message:
-      'Grow Your Wallet To 1,000 Chips. Chips On A Table Count When They Return To Your Wallet.',
+      'Grow Your Wallet To 1,000 Chips Within 45 Days. Chips On A Table Count When They Return To Your Wallet.',
     tone: 'empty',
   };
 }
@@ -253,6 +259,11 @@ export default function BankrollChallengePage() {
     },
     { id: 'target', label: 'Target', value: exactChips(BANKROLL_CHALLENGE.targetAmount) },
     { id: 'bonus', label: 'Bonus', value: exactChips(BANKROLL_CHALLENGE.bonusAmount) },
+    {
+      id: 'time-limit',
+      label: 'Time Limit',
+      value: `${data?.time_limit_days ?? BANKROLL_CHALLENGE.timeLimitDays} Days`,
+    },
   ];
   const line = data ? statusLine(data) : null;
 
@@ -261,9 +272,9 @@ export default function BankrollChallengePage() {
       <ArenaWorkspaceHeader
         area="finance"
         title="25 To 1K Bankroll Challenge"
-        subtitle="Turn 25 Free Chips Into 1,000 And Claim A 2,500 Chip Bonus"
+        subtitle="Turn 25 Free Chips Into 1,000 Within 45 Days And Claim A 2,500 Chip Bonus"
         helpTitle="Bankroll Challenge"
-        summary="Start With 25 Free Chips, Grow Them To 1,000 With Chips You Earn, And Receive A 2,500 Chip Bonus."
+        summary="Start With 25 Free Chips, Grow Them To 1,000 Within 45 Days With Chips You Earn, And Receive A 2,500 Chip Bonus. Chip Dumping Disqualifies Both Dumper And Receiver."
       />
 
       <section className="arena-case arena-ops-case" aria-labelledby="bankroll-challenge-progress">
@@ -298,6 +309,17 @@ export default function BankrollChallengePage() {
           />
         )}
         {line && <ArenaState tone={line.tone} title={line.title} message={line.message} />}
+        {data?.enrolled && data.status === 'active' && data.expires_at && (
+          <p className="bankroll-challenge-page__note">
+            Challenge Deadline:{' '}
+            {new Date(data.expires_at).toLocaleDateString(undefined, {
+              year: 'numeric',
+              month: 'short',
+              day: 'numeric',
+            })}{' '}
+            ({data.time_limit_days ?? BANKROLL_CHALLENGE.timeLimitDays}-Day Cap).
+          </p>
+        )}
         {data?.enrolled && data.status === 'active' && (data.on_table ?? 0) > 0 && (
           <p className="bankroll-challenge-page__note">
             {exactChips(data.on_table ?? 0)} Chips On A Table Count When You Cash Out.

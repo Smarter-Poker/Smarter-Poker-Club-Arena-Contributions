@@ -1,0 +1,10 @@
+{
+  "_owner": "20261206184148 enforces the 45-day cap and chip-dumping contingencies for the 25 To 1K Bankroll Challenge.",
+  "columns": {
+    "ca_bankroll_challenge_entries": ["time_limit_days"]
+  },
+  "functions": [
+    "smarter_private.bankroll_challenge_has_chip_dumping",
+    "fn_bankroll_challenge_disqualify_chip_dumping"
+  ]
+}
