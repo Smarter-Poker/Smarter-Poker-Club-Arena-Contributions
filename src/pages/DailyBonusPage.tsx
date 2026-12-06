@@ -18,6 +18,7 @@ import { useUserStore } from '../stores/useUserStore';
 import StandardContentLayout from '../components/layouts/StandardContentLayout';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
 import { DailyRewardsNav } from '../components/daily-bonus/DailyRewardsNav';
+import RewardGateway from '../components/member-rewards/RewardGateway';
 import DailyBonusSheet from '../components/daily-bonus/DailyBonusSheet';
 import giftEmblem from '../components/lobby/console-art/glyph-gift.webp';
 import '../components/ops/ArenaOps.css';
@@ -29,19 +30,21 @@ export default function DailyBonusPage() {
   const accountId = useUserStore((state) => state.user?.id ?? null);
   return (
     <StandardContentLayout className="daily-bonus-page arena-workspace">
-      <ArenaWorkspaceHeader
-        area="finance"
-        emblem={<img className="daily-bonus-page__emblem" src={giftEmblem} alt="" />}
-        title="Daily Bonus"
-        summary="Show Up Every Day For Progressively Bigger Rewards. Every Day Brings A Fresh Prize With No Back-To-Back Repeats, Scaling Multipliers, Milestone Chests, And A 100 Diamond Bonus Spin Every Tenth Day."
-      />
-      <DailyRewardsNav current="bonuses" />
-      <section className="arena-case arena-ops-case daily-bonus-page__case">
-        <h2 className="arena-section-title">
-          Rewards Today<small>Daily Sheet Live</small>
-        </h2>
-        <DailyBonusSheet key={accountId ?? 'signed-out'} mode="inline" chassis="glass" />
-      </section>
+      <RewardGateway lane="arena" inline>
+        <ArenaWorkspaceHeader
+          area="finance"
+          emblem={<img className="daily-bonus-page__emblem" src={giftEmblem} alt="" />}
+          title="Daily Bonus"
+          summary="Show Up Every Day For Progressively Bigger Rewards. Every Day Brings A Fresh Prize With No Back-To-Back Repeats, Scaling Multipliers, Milestone Chests, And A 100 Diamond Bonus Spin Every Tenth Day."
+        />
+        <DailyRewardsNav current="bonuses" />
+        <section className="arena-case arena-ops-case daily-bonus-page__case">
+          <h2 className="arena-section-title">
+            Rewards Today<small>Daily Sheet Live</small>
+          </h2>
+          <DailyBonusSheet key={accountId ?? 'signed-out'} mode="inline" chassis="glass" />
+        </section>
+      </RewardGateway>
     </StandardContentLayout>
   );
 }

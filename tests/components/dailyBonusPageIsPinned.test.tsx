@@ -264,3 +264,8 @@ describe('the Daily Bonus page prints the same rewards, words and controls', () 
     expect(container.querySelector('.daily-bonus-page')).not.toBeNull();
   });
 });
+
+vi.mock('../../src/components/member-rewards/memberRewards', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/components/member-rewards/memberRewards')>()),
+  rewardsRpc: vi.fn(async () => ({ program: 'legacy' })),
+}));

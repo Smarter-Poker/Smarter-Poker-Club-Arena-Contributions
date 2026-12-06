@@ -57,7 +57,8 @@ describe('visual customization integration contracts', () => {
   it('binds all five art selections to the live table surface', () => {
     expect(table).toContain('data-felt-theme=');
     expect(table).toContain('data-background-theme=');
-    expect(table).toContain("data-button-theme={v8Theme.button_id || 'classic-white'}");
+    expect(table).toContain('data-button-theme={personalButton}');
+    expect(table).toContain("const personalButton = rewardLook.dealer || v8Theme.button_id || 'classic-white'");
     expect(table).toContain('data-cards-theme={activeCardBack}');
     expect(table).toContain("data-theme-preset={v8Theme.theme_id || 'default-dark'}");
   });

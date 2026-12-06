@@ -269,6 +269,7 @@ describe('DailyBonusEntry', () => {
     const old = pendingStatus();
     mocks.getStatus.mockReturnValueOnce(old.promise).mockResolvedValue(status());
     const first = render(<DailyBonusEntry />);
+    await flush();
     first.unmount();
     await act(async () => old.resolve(status()));
     expect(wasSeenToday('u1', '2026-09-08')).toBe(false);
@@ -282,6 +283,7 @@ describe('DailyBonusEntry', () => {
     const old = pendingStatus();
     mocks.getStatus.mockReturnValueOnce(old.promise).mockResolvedValue(status());
     const view = render(<DailyBonusEntry />);
+    await flush();
     view.unmount();
     await act(async () => old.reject(new Error('late network failure')));
     await act(async () => vi.advanceTimersByTimeAsync(RETRY_DELAY_MS * 4));
@@ -295,8 +297,10 @@ describe('DailyBonusEntry', () => {
     const current = pendingStatus();
     mocks.getStatus.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
     const view = render(<DailyBonusEntry />);
+    await flush();
     mocks.userId = 'u2';
     view.rerender(<DailyBonusEntry />);
+    await flush();
     expect(mocks.getStatus).toHaveBeenCalledTimes(2);
     await act(async () => old.reject(new Error('old account failed')));
     expect(mocks.reportError).not.toHaveBeenCalled();
@@ -313,8 +317,10 @@ describe('DailyBonusEntry', () => {
     const current = pendingStatus();
     mocks.getStatus.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
     const view = render(<DailyBonusEntry />);
+    await flush();
     mocks.userId = 'u2';
     view.rerender(<DailyBonusEntry />);
+    await flush();
     expect(mocks.getStatus).toHaveBeenCalledTimes(2);
     await act(async () => old.resolve(status({ unclaimed: 0 })));
     act(() => window.dispatchEvent(new Event('online')));
@@ -328,6 +334,7 @@ describe('DailyBonusEntry', () => {
     const old = pendingStatus();
     mocks.getStatus.mockReturnValueOnce(old.promise).mockResolvedValue(status());
     const view = render(<DailyBonusEntry />);
+    await flush();
     mocks.pathname = '/table/abc';
     view.rerender(<DailyBonusEntry />);
     await act(async () => old.resolve(status()));
@@ -343,6 +350,7 @@ describe('DailyBonusEntry', () => {
     const old = pendingStatus();
     mocks.getStatus.mockReturnValueOnce(old.promise).mockResolvedValue(status());
     const view = render(<DailyBonusEntry />);
+    await flush();
     view.rerender(<DailyBonusEntry suspended />);
     await act(async () => old.resolve(status()));
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -353,16 +361,12 @@ describe('DailyBonusEntry', () => {
   });
 
   it('retires the first StrictMode effect without disabling the remounted host', async () => {
-    const retired = pendingStatus();
     const current = pendingStatus();
-    mocks.getStatus.mockReturnValueOnce(retired.promise).mockReturnValueOnce(current.promise);
-    render(
-      <React.StrictMode>
-        <DailyBonusEntry />
-      </React.StrictMode>
-    );
-    expect(mocks.getStatus).toHaveBeenCalledTimes(2);
-    await act(async () => retired.resolve(status()));
+    mocks.getStatus.mockReturnValueOnce(current.promise);
+    render(<React.StrictMode><DailyBonusEntry /></React.StrictMode>);
+    await flush();
+    // The retired StrictMode mount never passes its asynchronous program lookup.
+    expect(mocks.getStatus).toHaveBeenCalledTimes(1);
     expect(wasSeenToday('u1', '2026-09-08')).toBe(false);
     await act(async () => current.resolve(status()));
     expect(screen.queryByRole('dialog')).toBeTruthy();
@@ -373,3 +377,8 @@ describe('DailyBonusEntry', () => {
     expect(quietUntil('u1')).toBeNull();
   });
 });
+
+vi.mock('../../src/components/member-rewards/memberRewards', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/components/member-rewards/memberRewards')>()),
+  rewardsRpc: vi.fn(async () => ({ program: 'legacy' })),
+}));

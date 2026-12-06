@@ -122,3 +122,8 @@ describe('Daily Challenges account route ownership', () => {
     expect(screen.queryByText('account-a')).toBeNull();
   });
 });
+
+vi.mock('../../src/components/member-rewards/memberRewards', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/components/member-rewards/memberRewards')>()),
+  rewardsRpc: vi.fn(async () => ({ program: 'legacy' })),
+}));
