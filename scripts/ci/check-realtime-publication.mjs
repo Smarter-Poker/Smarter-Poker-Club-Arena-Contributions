@@ -183,7 +183,9 @@ function subscribedTables() {
   const found = new Map();
   for (const dir of SCAN_DIRS) {
     for (const file of walk(join(ROOT, dir))) {
-      const src = readFileSync(file, 'utf8');
+      const src = readFileSync(file, 'utf8')
+        .replace(/\/\/[^\n]*/g, '')
+        .replace(/\/\*[\s\S]*?\*\//g, '');
       for (const m of src.matchAll(/\btable:\s*'([a-z_][a-z0-9_]*)'/g)) {
         const rel = file.replace(ROOT + '/', '');
         const sites = found.get(m[1]);

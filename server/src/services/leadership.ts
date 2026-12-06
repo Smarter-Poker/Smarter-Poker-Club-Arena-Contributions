@@ -61,6 +61,7 @@
  */
 
 import { supabase } from './supabase/client.js';
+import { resetHourlyCashFloorPolicyProof } from './supabase/cashHourlyTables.js';
 import { INSTANCE_ID, INSTANCE_VERSION } from './tableLease.js';
 import { reportError } from './errorReporter.js';
 
@@ -321,6 +322,7 @@ export async function renewLeadership(): Promise<EngineRole> {
     if (row.granted) {
       const wasStandby = role !== 'leader';
       if (wasStandby) {
+        resetHourlyCashFloorPolicyProof();
         console.log(`[leadership] ${INSTANCE_ID} is now the LEADER - taking the fleet`);
         becameLeaderAt = Date.now();
       } else if (becameLeaderAt === null) {
@@ -352,10 +354,12 @@ export async function renewLeadership(): Promise<EngineRole> {
         'Leadership.lost'
       );
       console.error('[leadership] LOST LEADERSHIP - exiting so we restart as a standby');
+      resetHourlyCashFloorPolicyProof();
       role = 'standby';
       requestAuthoritativeShutdown(`lost leadership to ${row.holder}`);
       return role;
     }
+    resetHourlyCashFloorPolicyProof();
     role = 'standby';
     return role;
   } catch (err) {
@@ -414,6 +418,7 @@ export async function claimLeadershipAsHandoffSuccessor(): Promise<boolean> {
       return false;
     }
     console.log(`[leadership] ${INSTANCE_ID} (handoff successor) is now the LEADER`);
+    resetHourlyCashFloorPolicyProof();
     role = 'leader';
     holder = INSTANCE_ID;
     holderAgeSeconds = 0;
@@ -440,6 +445,7 @@ export function stopLeadershipRenewal(): void {
 
 /** Hand leadership back on a clean shutdown so the standby promotes at once. */
 export async function releaseLeadership(): Promise<void> {
+  resetHourlyCashFloorPolicyProof();
   try {
     await supabase.rpc('release_engine_leadership', { p_instance_id: INSTANCE_ID });
   } catch {
@@ -449,6 +455,7 @@ export async function releaseLeadership(): Promise<void> {
 
 /** Test seam. */
 export function __resetLeadership(): void {
+  resetHourlyCashFloorPolicyProof();
   restartScheduled = false;
   bootedAsStandby = false;
   role = 'standby';

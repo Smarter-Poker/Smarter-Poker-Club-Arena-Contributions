@@ -19,7 +19,7 @@
 // Exit 0: done or time cap. Exit 1: refused before any write (configuration).
 // Exit 3: an outcome this script cannot classify; nothing is retried blindly.
 import { readFileSync, appendFileSync } from 'node:fs';
-import { BUCKET, MAX_PAGE_ROWS, commitArgs, packPage, pauseAfterMs, verifyObject } from './horse-cold-archive-lib.mjs';
+import { BUCKET, MAX_PAGE_ROWS, commitArgs, packPage, pauseAfterMs, sha256Hex, verifyObject } from './horse-cold-archive-lib.mjs';
 
 const MODE = process.env.MODE || 'archive';
 const CONN = process.env.DATABASE_URL;
@@ -123,18 +123,23 @@ let outcome = 'time cap reached; the next run continues';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
   while (Date.now() < deadline) {
+    const { rows: fr } = await client.query('SELECT coalesce(public.fn_platform_frozen(), false) AS frozen');
+    if (fr[0]?.frozen === true) { outcome = 'platform maintenance freeze active; stopping cleanly'; break; }
     const { rows } = await client.query('SELECT * FROM smarter_private.horse_journal_cold_page($1)', [PAGE_ROWS]);
     const page = rows[0];
     if (!page || page.row_count === 0) { outcome = 'no journal row older than 32 days is left'; break; }
     const packed = packPage(page);
-    if ((await upload(packed, page)) === 'already_stored') totals.alreadyStored++;
+    const alreadyStored = (await upload(packed, page)) === 'already_stored';
+    if (alreadyStored) totals.alreadyStored++;
     const back = await download(packed.objectPath);
     if (!back) throw new Error('uploaded object is not readable');
-    verifyObject(back, { contentSha256: page.content_sha256, gzipSha256: packed.gzipSha256, rowCount: page.row_count });
+    const storedGzipSha256 = alreadyStored ? sha256Hex(back) : packed.gzipSha256;
+    verifyObject(back, { contentSha256: page.content_sha256, gzipSha256: storedGzipSha256, rowCount: page.row_count });
+    const committedPack = alreadyStored ? { ...packed, gzip: back, gzipSha256: storedGzipSha256 } : packed;
     const t0 = Date.now();
     const { rows: c } = await client.query(
       'SELECT smarter_private.horse_journal_cold_commit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS r',
-      commitArgs(page, packed));
+      commitArgs(page, committedPack));
     const receipt = c[0].r;
     if (receipt.status === 'archived' || receipt.status === 'already_archived') {
       consecutiveChanged = 0;

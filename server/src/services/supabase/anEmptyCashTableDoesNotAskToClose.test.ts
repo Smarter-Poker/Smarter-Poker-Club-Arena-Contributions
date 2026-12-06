@@ -8,6 +8,12 @@ import {
   hourlyCashFloorPolicyEnabledHere,
   resetHourlyCashFloorPolicyProofForTests,
 } from './cashHourlyTables.js';
+import {
+  __resetLeadership,
+  registerLeadershipShutdownHandler,
+  releaseLeadership,
+  renewLeadership,
+} from '../leadership.js';
 
 /* 2026-12-05 (Supabase cost programme round 2). An empty waiting cash table
    sent fn_cash_hourly_table_close on every five-second wait-loop pass, though
@@ -125,5 +131,44 @@ describe('an empty cash table does not ask to close', () => {
     const call = src.indexOf('await closeHourlyCashTable(', start);
     expect(gate).toBeGreaterThan(start);
     expect(gate).toBeLessThan(call);
+  });
+
+  it('leadership bounce or release clears the proof even when no close RPC fired meanwhile', async () => {
+    __resetLeadership();
+    const unreg = registerLeadershipShutdownHandler(async () => {});
+    try {
+      const rpc = vi.spyOn(supabase, 'rpc');
+      rpc.mockResolvedValueOnce({
+        data: { closed: false, reason: 'within_cap_or_human' },
+        error: null,
+      } as any);
+      await closeHourlyCashTable(id, id, 'engine', id);
+      expect(hourlyCashCloseCannotApply(0)).toBe(true);
+
+      // Clean release clears the proof immediately.
+      rpc.mockResolvedValueOnce({ data: null, error: null } as any);
+      await releaseLeadership();
+      expect(hourlyCashFloorPolicyEnabledHere()).toBe(false);
+      expect(hourlyCashCloseCannotApply(0)).toBe(false);
+
+      // Re-prove, then lose leadership on renewal without calling closeHourlyCashTable.
+      rpc.mockResolvedValueOnce({
+        data: { closed: false, reason: 'within_cap_or_human' },
+        error: null,
+      } as any);
+      await closeHourlyCashTable(id, id, 'engine', id);
+      expect(hourlyCashCloseCannotApply(0)).toBe(true);
+
+      rpc.mockResolvedValueOnce({
+        data: [{ granted: false, holder: 'other-engine', holder_age_seconds: 1 }],
+        error: null,
+      } as any);
+      await renewLeadership();
+      expect(hourlyCashFloorPolicyEnabledHere()).toBe(false);
+      expect(hourlyCashCloseCannotApply(0)).toBe(false);
+    } finally {
+      unreg();
+      __resetLeadership();
+    }
   });
 });

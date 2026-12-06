@@ -230,7 +230,8 @@ try:
     #    change queues the row exactly as before. Hands above end in 2026-09
     #    (outside the 35-day booking window) and are always queued.
     gate_checks = []
-    if 'v_inert' in function_sql:
+    assert 'v_inert' in function_sql, 'fn_enqueue_hand_daily_missions lost its no-op gate (v_inert)'
+    if True:
         recent = query("SELECT to_char((now() - interval '10 minutes') AT TIME ZONE 'UTC',"
                        "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"+00:00\"');")
 

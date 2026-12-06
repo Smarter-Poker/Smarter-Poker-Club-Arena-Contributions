@@ -9,15 +9,16 @@
 # nothing a horse reads.
 #
 # Its schedule IS the product (CLAUDE.md 10.12): retention of rows that have
-# aged out of every reader. It repairs nothing. Daily at 08:41 UTC (02:41
-# Chicago, between the 01:00 and 04:00 cutovers, lowest traffic). Manual
+# aged out of every reader. It repairs nothing. Daily at 10:35 UTC (04:35 CST /
+# 05:35 CDT, strictly after the 04:00-04:27 maintenance & migration window and
+# before the 06:30 stage prep). Manual
 # dispatch: mode=archive with a time cap, or mode=read to download one archived
 # object and re-verify it against its manifest row.
 name: Horse Cold Archive
 
 on:
   schedule:
-    - cron: '41 8 * * *'
+    - cron: '35 10 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -29,7 +30,7 @@ on:
       max_minutes:
         description: 'Stop archiving after this many minutes (1-340)'
         required: false
-        default: '120'
+        default: '45'
         type: string
       page_rows:
         description: 'Rows per archived object (1-20000)'
@@ -73,7 +74,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           MODE: ${{ inputs.mode || 'archive' }}
-          MAX_MINUTES: ${{ inputs.max_minutes || '120' }}
+          MAX_MINUTES: ${{ inputs.max_minutes || '45' }}
           PAGE_ROWS: ${{ inputs.page_rows || '10000' }}
           OBJECT_PATH: ${{ inputs.object_path || '' }}
         run: node scripts/ci/horse-cold-archive.mjs

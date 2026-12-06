@@ -158,9 +158,16 @@ export function hourlyCashFloorPolicyEnabledHere(): boolean {
   return floorPolicyEnabledHere;
 }
 
-/** Test seam only. */
-export function resetHourlyCashFloorPolicyProofForTests(): void {
+/** Clear the cached floor-policy proof on leadership change or in tests so a
+ *  re-elected leader re-stamps `cash_hourly_table_pacing.enabled_instance_id`
+ *  even if every waiting cash table is currently empty. */
+export function resetHourlyCashFloorPolicyProof(): void {
   floorPolicyEnabledHere = false;
+}
+
+/** Test seam alias. */
+export function resetHourlyCashFloorPolicyProofForTests(): void {
+  resetHourlyCashFloorPolicyProof();
 }
 
 function noteFloorPolicyAnswer(data: { closed?: unknown; reason?: unknown } | null): void {
