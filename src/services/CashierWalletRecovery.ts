@@ -9,6 +9,7 @@ const ACTIONS = new Set([
   'fn_club_bank_send',
   'fn_club_bank_claim_back',
   'fn_club_wallet_claim_back',
+  'fn_owner_wallet_claim_back',
   'fn_agent_wallet_send',
   'fn_agent_wallet_claim_back',
   'fn_club_bank_reverse',

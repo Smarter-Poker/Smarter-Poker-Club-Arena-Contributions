@@ -1,3 +1,14 @@
+import { useOwnerClaimMemberSearch } from '../hooks/useOwnerClaimMemberSearch';
+import OwnerWalletClaims from '../components/wallet/OwnerWalletClaims';
+import {
+  memberClaimRpc,
+  ownerClaimAmount,
+  ownerClaimReceipt,
+  type OwnerClaimReceipt,
+  type ClaimSource,
+  OWNER_CLAIM_SOURCES,
+  CLAIM_SOURCE_LABELS,
+} from '../services/ownerWalletClaim';
 import ArenaWorkspaceHeader from '../components/lobby/ArenaWorkspaceHeader';
 import { BUY_IN_LADDER } from '../utils/buyIn';
 import { PROMO_PLAY_THROUGH_SENDER_TERMS } from '../components/legal/promoPlayThroughTerms';
@@ -776,6 +787,12 @@ function CashierTradeWorkspace() {
   const [recordsLoading, setRecordsLoading] = useState(false);
   const [recordsError, setRecordsError] = useState<string | null>(null);
   const [diamondSending, setDiamondSending] = useState(false);
+  const [externalClaimMember, setExternalClaimMember] = useState<{
+    club: string | null;
+    actor?: string;
+    row: DownlineRow;
+  } | null>(null);
+  const [memberClaimSearch, setMemberClaimSearch] = useState('');
   const [claimRecipient, setClaimRecipient] = useState<string | null>(null);
   const [amountModal, setAmountModal] = useState<'send' | 'ticket' | 'diamonds' | null>(null);
   /**
@@ -799,12 +816,12 @@ function CashierTradeWorkspace() {
   const [bankBalance, setBankBalance] = useState<number | null>(null);
   const [mgmtClaimAmount, setMgmtClaimAmount] = useState('');
   const [mgmtClaiming, setMgmtClaiming] = useState(false);
-  const [mgmtClaimSource, setMgmtClaimSource] = useState<SendDestination>('player_wallet');
+  const [mgmtClaimSource, setMgmtClaimSource] = useState<ClaimSource>('player_wallet');
   const [mgmtClaimDestination, setMgmtClaimDestination] =
     useState<ClaimDestination>('agent_wallet');
   const [claimWalletRead, setClaimWalletRead] = useState<{
     key: string;
-    balances: Partial<Record<SendDestination, number>>;
+    balances: Partial<Record<ClaimSource, number>>;
     error: string | null;
   } | null>(null);
   const [claimWalletReload, setClaimWalletReload] = useState(0);
@@ -3844,6 +3861,11 @@ function CashierTradeWorkspace() {
   // personal chips without an original send or a ten-minute deadline.
   const claimCandidate = claimRecipient
     ? (rosterById.get(claimRecipient) ??
+      (externalClaimMember?.club === clubUuid &&
+      externalClaimMember?.actor === user?.id &&
+      externalClaimMember?.row.userId === claimRecipient
+        ? externalClaimMember?.row
+        : null) ??
       (claimRecipient === user?.id
         ? {
             userId: user.id,
@@ -3867,6 +3889,50 @@ function CashierTradeWorkspace() {
       ? claimCandidate
       : null;
   const personalClaim = managementClaimTarget?.userId === user?.id;
+
+  const managementClaimAction = memberClaimRpc(myRole, personalClaim);
+  const ownerQueuedClaim = managementClaimAction === 'fn_owner_wallet_claim_back';
+  const requestedClaim = parseTradeAmount(mgmtClaimAmount);
+  const extendedClaimSearch = useOwnerClaimMemberSearch(
+    myRole === 'owner' && claimOpen && !managementClaimTarget ? clubUuid : null,
+    user?.id,
+    memberClaimSearch
+  );
+  const memberSearchResults = useMemo(
+    () =>
+      claimOpen && managementClaims && !managementClaimTarget && memberClaimSearch.trim()
+        ? sortCashierRosterMatches(
+            [
+              ...downline,
+              ...mapCashierRoster(
+                extendedClaimSearch.rows
+                  .filter((r) => !rosterById.has(r.user_id))
+                  .map((r) => ({
+                    ...r,
+                    name: r.display_name || r.username,
+                    chip_balance: r.player_wallet,
+                    role_rank: 0,
+                  })),
+                user?.id || ''
+              ),
+            ],
+            memberClaimSearch,
+            compareCashierRoster(rosterSort, rosterSortKeys)
+          ).slice(0, 25)
+        : [],
+    [
+      claimOpen,
+      managementClaims,
+      managementClaimTarget,
+      memberClaimSearch,
+      extendedClaimSearch.rows,
+      rosterById,
+      user?.id,
+      downline,
+      rosterSort,
+      rosterSortKeys,
+    ]
+  );
 
   const claimDestinations = claimReturnWallets(mgmtClaimSource, myRole).filter(
     (wallet) => !personalClaim || wallet !== mgmtClaimSource
@@ -3911,8 +3977,8 @@ function CashierTradeWorkspace() {
         if (!Array.isArray(data)) throw new Error('Wallet Balance Response Missing');
         const row = data.find((item) => item.user_id === managementClaimTarget.userId);
         if (!row) throw new Error('Member Wallet Balances Missing');
-        const balances: Partial<Record<SendDestination, number>> = {};
-        for (const wallet of ['player_wallet', 'agent_wallet', 'promo_wallet'] as const) {
+        const balances: Partial<Record<ClaimSource, number>> = {};
+        for (const wallet of OWNER_CLAIM_SOURCES) {
           if (
             row[wallet] !== null &&
             row[wallet] !== undefined &&
@@ -4057,12 +4123,15 @@ function CashierTradeWorkspace() {
       toast?.error?.('Wallet Balance Could Not Be Verified');
       return;
     }
-    if (parsed.value > claimWalletBalance) {
+    if (!ownerQueuedClaim && parsed.value > claimWalletBalance) {
       toast?.error?.(
-        `${SEND_DESTINATION_LABELS[mgmtClaimSource]} Only Holds ${exactChipFigure(claimWalletBalance)}`
+        `${CLAIM_SOURCE_LABELS[mgmtClaimSource]} Only Holds ${exactChipFigure(claimWalletBalance)}`
       );
       return;
     }
+    const requested = ownerQueuedClaim
+      ? ownerClaimAmount(mgmtClaimAmount, parsed.value)
+      : parsed.value;
     const owningView = transferView.current;
     const owningAuthority = transferAuthorityEpoch.current;
     const current = () =>
@@ -4075,42 +4144,48 @@ function CashierTradeWorkspace() {
       const operation = await reserveCashierWalletOperation(
         user.id,
         clubUuid,
-        'fn_club_wallet_claim_back',
+        managementClaimAction,
         {
           p_club_id: clubUuid,
           p_from_user_id: target.userId,
           p_source: mgmtClaimSource,
           p_destination: claimDestination,
-          p_amount: parsed.value,
+          p_amount: requested,
           p_reason: 'Cashier Claim Back',
         }
       );
       if (!operation) throw new Error('Cashier Safety Storage Is Unavailable. Try Again');
       if (!current()) return;
-      const { data, error } = await supabase.rpc('fn_club_wallet_claim_back', {
+      const { data, error } = await supabase.rpc(managementClaimAction, {
         p_club_id: clubUuid,
         p_from_user_id: target.userId,
-        p_amount: parsed.value,
+        p_amount: requested,
         p_source: mgmtClaimSource,
         p_destination: claimDestination,
         p_reason: 'Cashier Claim Back',
         p_op_id: operation.operationId,
       });
       if (error) throw error;
-      const res = (Array.isArray(data) ? data[0] : data) as {
-        success?: boolean;
-        error?: string;
-        replayed?: boolean;
-      } | null;
+      const res = (Array.isArray(data) ? data[0] : data) as
+        | ({
+            success?: boolean;
+            error?: string;
+            replayed?: boolean;
+          } & OwnerClaimReceipt)
+        | null;
       // A definitive refusal moved nothing, so its journal entry is closed.
       if (res && res.success === false) await clearCashierWalletOperation(operation);
       if (!res?.success) throw new Error(res?.error || 'Those Chips Could Not Be Claimed Back');
+      const ownerReceipt = ownerQueuedClaim
+        ? ownerClaimReceipt(res, requested, claimDestinationLabel)
+        : null;
       await clearCashierWalletOperation(operation);
       if (!current()) return;
       toast?.success?.(
-        res.replayed
-          ? `That Claim Had Already Gone Through. ${exactChipFigure(parsed.value)} Chips Are In ${claimDestinationLabel}`
-          : `Claimed ${exactChipFigure(parsed.value)} From ${titleCase(target.name)} Into ${claimDestinationLabel}`,
+        ownerReceipt?.message ??
+          (res.replayed
+            ? `That Claim Had Already Gone Through. ${exactChipFigure(parsed.value)} Chips Are In ${claimDestinationLabel}`
+            : `Claimed ${exactChipFigure(parsed.value)} From ${titleCase(target.name)} Into ${claimDestinationLabel}`),
         undefined,
         undefined,
         operation.operationId
@@ -5423,6 +5498,7 @@ function CashierTradeWorkspace() {
                         dialogTriggerRef.current = event.currentTarget;
                         setClaimRecipient(picked.length === 1 ? picked[0].userId : null);
                         setMgmtClaimAmount('');
+                        setMemberClaimSearch('');
                         setClaimOpen(true);
                       }}
                     >
@@ -6932,7 +7008,11 @@ function CashierTradeWorkspace() {
             <SpadeConsole
               onClose={claimingId || mgmtClaiming ? undefined : () => setClaimOpen(false)}
               eyebrow={
-                managementClaimTarget ? `Return To ${claimDestinationLabel}` : 'Ten Minute Reversal'
+                managementClaimTarget
+                  ? `Return To ${claimDestinationLabel}`
+                  : managementClaims
+                    ? 'Member Wallets'
+                    : 'Ten Minute Reversal'
               }
               title="Claim Back"
               titleId="cashier-claim-title"
@@ -6964,11 +7044,11 @@ function CashierTradeWorkspace() {
                         ink: 'red',
                         disabled:
                           !isOnline ||
-                          breakFrozen ||
+                          (breakFrozen && !ownerQueuedClaim) ||
                           mgmtClaiming ||
                           cashierAuthorityBlocked ||
                           claimWalletBalance === null ||
-                          claimWalletBalance <= 0 ||
+                          (!ownerQueuedClaim && claimWalletBalance <= 0) ||
                           !parseTradeAmount(mgmtClaimAmount).ok,
                         onClick: () => void claimToBank(managementClaimTarget),
                       },
@@ -6981,11 +7061,19 @@ function CashierTradeWorkspace() {
                 {/* Staff reclaim eligible member wallets at any time. Agents
                     also reclaim their own personal wallets at any time; other
                     member claims keep the original-send window below. */}
+                {myRole === 'owner' && clubUuid && user?.id && (
+                  <OwnerWalletClaims
+                    key={user.id + clubUuid}
+                    clubId={clubUuid}
+                    memberName={(id) => rosterById.get(id)?.name}
+                    actionClassName={styles.claimAll}
+                  />
+                )}
                 {managementClaimTarget && (
                   <>
                     <CashierPlayerCard
                       row={managementClaimTarget}
-                      balanceLabel={SEND_DESTINATION_LABELS[mgmtClaimSource]}
+                      balanceLabel={CLAIM_SOURCE_LABELS[mgmtClaimSource]}
                       walletBalance={claimWalletBalance}
                       walletControl={
                         <select
@@ -6994,32 +7082,29 @@ function CashierTradeWorkspace() {
                           value={mgmtClaimSource}
                           disabled={mgmtClaiming}
                           onChange={(event) => {
-                            setMgmtClaimSource(event.target.value as SendDestination);
+                            setMgmtClaimSource(event.target.value as ClaimSource);
                             setMgmtClaimAmount('');
                           }}
                         >
-                          {(['player_wallet', 'agent_wallet', 'promo_wallet'] as const)
-                            .filter(
-                              (wallet) =>
-                                (!personalClaim || managementClaims || wallet !== 'promo_wallet') &&
-                                (!personalClaim ||
-                                  wallet !== 'player_wallet' ||
-                                  holdsPlayerWallet(myRole))
-                            )
-                            .map((wallet) => {
-                              const balance =
-                                claimWalletRead?.key === claimWalletKey
-                                  ? claimWalletRead.balances[wallet]
-                                  : undefined;
-                              return (
-                                <option key={wallet} value={wallet}>
-                                  {SEND_DESTINATION_LABELS[wallet]}:{' '}
-                                  {balance === undefined
-                                    ? 'Unavailable'
-                                    : formatWalletChips(balance)}
-                                </option>
-                              );
-                            })}
+                          {OWNER_CLAIM_SOURCES.filter(
+                            (wallet) =>
+                              (wallet !== 'member_promo_wallet' || ownerQueuedClaim) &&
+                              (!personalClaim || managementClaims || wallet !== 'promo_wallet') &&
+                              (!personalClaim ||
+                                wallet !== 'player_wallet' ||
+                                holdsPlayerWallet(myRole))
+                          ).map((wallet) => {
+                            const balance =
+                              claimWalletRead?.key === claimWalletKey
+                                ? claimWalletRead.balances[wallet]
+                                : undefined;
+                            return (
+                              <option key={wallet} value={wallet}>
+                                {CLAIM_SOURCE_LABELS[wallet]}:{' '}
+                                {balance === undefined ? 'Unavailable' : formatWalletChips(balance)}
+                              </option>
+                            );
+                          })}
                         </select>
                       }
                     />
@@ -7044,10 +7129,28 @@ function CashierTradeWorkspace() {
                       </span>
                     </label>
                     <p className={styles.modalHint}>
-                      {mgmtClaimSource === 'promo_wallet'
-                        ? 'Promo Chips Return Only To Your Promo Wallet Or The Club Promo Wallet.'
-                        : `Claimed Chips Go To ${claimDestinationLabel}.`}
+                      {mgmtClaimSource === 'member_promo_wallet'
+                        ? 'Member Promo Chips Return To The Club Promo Wallet.'
+                        : mgmtClaimSource === 'promo_wallet'
+                          ? 'Promo Chips Return Only To Your Promo Wallet Or The Club Promo Wallet.'
+                          : `Claimed Chips Go To ${claimDestinationLabel}.`}
                     </p>
+                    {ownerQueuedClaim && breakFrozen && (
+                      <p className={styles.modalHint}>
+                        Claims Submitted During Maintenance Collect After Play Resumes.
+                      </p>
+                    )}
+                    {ownerQueuedClaim &&
+                      !breakFrozen &&
+                      requestedClaim.ok &&
+                      claimWalletBalance !== null &&
+                      requestedClaim.value > claimWalletBalance && (
+                        <p className={styles.modalHint}>
+                          {exactChipFigure(claimWalletBalance)} In This Wallet. At Least{' '}
+                          {exactChipFigure(requestedClaim.value - claimWalletBalance)} Will Be
+                          Collected From Future Available Chips.
+                        </p>
+                      )}
                     {claimWalletError && (
                       <div className={styles.modalHint} role="alert">
                         {claimWalletError}{' '}
@@ -7108,8 +7211,45 @@ function CashierTradeWorkspace() {
                   </button>
                 )}
                 {managementClaims && !managementClaimTarget && (
-                  <div className={styles.modalHint}>
-                    Select One Player To Claim Back Any Amount.
+                  <div>
+                    <label className={styles.entryRow}>
+                      <span className={styles.entryRowSlot}>Member</span>
+                      <input
+                        type="search"
+                        className={styles.entryInput}
+                        aria-label="Find A Member To Claim From"
+                        placeholder="Search Name Or Player Number"
+                        value={memberClaimSearch}
+                        onChange={(event) => setMemberClaimSearch(event.target.value)}
+                      />
+                    </label>
+                    {extendedClaimSearch.loading && (
+                      <p className={styles.modalHint}>Searching Member Wallets...</p>
+                    )}
+                    {extendedClaimSearch.error && (
+                      <p className={styles.modalHint} role="alert">
+                        Wallet Search Is Unavailable. Edit Your Search To Retry.
+                      </p>
+                    )}
+                    {memberClaimSearch.trim() &&
+                      !memberSearchResults.length &&
+                      !extendedClaimSearch.loading &&
+                      !extendedClaimSearch.error && (
+                        <p className={styles.modalHint}>No Matching Member</p>
+                      )}
+                    {memberSearchResults.map((row) => (
+                      <button
+                        className={styles.claimAll}
+                        type="button"
+                        key={row.userId}
+                        onClick={() => {
+                          setExternalClaimMember({ club: clubUuid, actor: user?.id, row });
+                          setClaimRecipient(row.userId);
+                        }}
+                      >
+                        {row.name} {row.playerNumber ? `#${row.playerNumber}` : ''}
+                      </button>
+                    ))}
                   </div>
                 )}
                 {!managementClaimTarget && reversibleLoading && (
@@ -7130,6 +7270,7 @@ function CashierTradeWorkspace() {
                 {!managementClaimTarget &&
                   !reversibleLoading &&
                   !reversibleError &&
+                  !managementClaims &&
                   stillClaimable.filter(
                     (row) => !claimRecipient || row.to_user_id === claimRecipient
                   ).length === 0 && (

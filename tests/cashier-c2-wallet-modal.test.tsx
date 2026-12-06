@@ -98,6 +98,56 @@ vi.mock('../src/lib/supabase', () => ({
         });
         return Object.assign(answer, { abortSignal: () => answer });
       }
+      if (fn === 'fn_owner_claim_wallet_search')
+        return Promise.resolve({
+          data:
+            args.p_query === 'archived'
+              ? [
+                  {
+                    user_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01',
+                    display_name: 'Archived Member',
+                    username: 'archived',
+                    player_number: '900004',
+                    role: 'player',
+                    status: 'departed',
+                    player_wallet: 0,
+                  },
+                ]
+              : [],
+          error: null,
+        });
+      if (fn === 'fn_cashier_recipient_wallet_balances')
+        return Promise.resolve({
+          data: [{ user_id: P1, player_wallet: 5, agent_wallet: null, promo_wallet: null }],
+          error: null,
+        });
+      if (fn === 'fn_cancel_owner_wallet_claim')
+        return Promise.resolve({ data: { success: true, status: 'cancelled' }, error: null });
+      if (fn === 'fn_owner_wallet_claims') {
+        const cancelled = fx.calls.some((call) => call.fn === 'fn_cancel_owner_wallet_claim');
+        return Promise.resolve({
+          data: [
+            {
+              op_id: 'e87426b1-aff2-4cb9-a607-23dc72570a44',
+              holder_id: P1,
+              source: 'player_wallet',
+              destination: 'club_bank',
+              requested_amount: 20,
+              collected_amount: 5,
+              outstanding_amount: cancelled ? 0 : 15,
+              cancelled_amount: cancelled ? 15 : 0,
+              opened_at: '2026-12-06T04:00:00Z',
+              status: cancelled ? 'cancelled' : 'pending',
+            },
+          ],
+          error: null,
+        });
+      }
+      if (fn === 'fn_owner_wallet_claim_back')
+        return Promise.resolve({
+          data: { success: true, collected_amount: 5, outstanding_amount: 15 },
+          error: null,
+        });
       if (fn === 'fn_club_cashier_members') {
         return Promise.resolve(fx.members.length > 1 ? fx.members.shift() : fx.members[0]);
       }
@@ -629,4 +679,59 @@ describe('Promo downline seven day allowance', () => {
     });
     expect(screen.queryByText(/Each Downline Can Receive 50 Promo Chips Total/)).toBeNull();
   });
+});
+
+describe('owner claim entry points', () => {
+  it('finds a departed member outside the active cashier roster', async () => {
+    openCashier({ walletType: 'agent_wallet' });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Claim Back' }));
+    fireEvent.change(screen.getByLabelText('Search Recipients'), { target: { value: 'archived' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Archived Member/ }));
+    expect(screen.getByRole('combobox', { name: 'Claim From' })).toHaveValue('player_wallet');
+    expect(sends('fn_owner_claim_wallet_search')[0].args).toEqual({
+      p_club_id: CLUB,
+      p_query: 'archived',
+    });
+  });
+  it('reads, releases and refreshes an outstanding claim without reclaiming an installment twice', async () => {
+    openCashier({ walletType: 'agent_wallet' });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Claim Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pending And Recent Claims' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Release Remaining 15' }));
+    await screen.findByText('Released 15');
+    expect(screen.getByText(/Requested 20 · Collected 5 · Outstanding 0/)).toBeInTheDocument();
+    expect(sends('fn_cancel_owner_wallet_claim')).toHaveLength(1);
+    expect(sends('fn_owner_wallet_claim_back')).toHaveLength(0);
+  });
+  it.each(['agent_wallet', 'club_bank', 'promo_wallet'] as const)(
+    'collects an arbitrary amount from the member in the %s cashier',
+    async (walletType) => {
+      openCashier({ walletType });
+      fireEvent.click(await screen.findByRole('tab', { name: 'Claim Back' }));
+      expect(screen.queryByText(/Nothing To Claim Back/)).toBeNull();
+      await pick(/kingfish/i);
+      expect(await screen.findByRole('combobox', { name: 'Claim From' })).toHaveValue(
+        'player_wallet'
+      );
+      fireEvent.change(screen.getByLabelText('Chips To Claim Back'), { target: { value: '20' } });
+      await waitFor(() => expect(plate('Confirm')).toBeEnabled());
+      expect(screen.getByText(/At Least 15 Will Be Collected/)).toBeInTheDocument();
+      fireEvent.click(plate('Confirm'));
+      fireEvent.click(plate('Yes, Claim It'));
+      await waitFor(() => expect(sends('fn_owner_wallet_claim_back')).toHaveLength(1));
+      expect(sends('fn_owner_wallet_claim_back')[0].args).toMatchObject({
+        p_source: 'player_wallet',
+        p_from_user_id: P1,
+        p_amount: 20,
+      });
+      await waitFor(() =>
+        expect(fx.toast.success).toHaveBeenCalledWith(
+          expect.stringMatching(/Collected 5.+15 Remains Due/),
+          undefined,
+          undefined,
+          expect.any(String)
+        )
+      );
+    }
+  );
 });
