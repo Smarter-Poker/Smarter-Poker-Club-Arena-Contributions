@@ -987,6 +987,7 @@ import {
   asymmetricCoverPressure,
   bountyChipEquivalence,
   bubbleFactor,
+  icmEstimatorCacheStats,
   premiumFromBubbleFactor,
   withIcmBustPaysPlace,
 } from './IcmModel.js';
@@ -2595,6 +2596,20 @@ function fixedLimitCallIsNotACommitmentInScope(
  */
 /** The decision's trusted tournament snapshot (HorseV31CertifiedPolicy input). */
 export type HorseTrustedTournament = ReturnType<typeof trustedTournamentContext>;
+
+/**
+ * MTTCOST15 (2026-12-05): the per-decision receipts of the ICM clock-population cache (icm_mc_estimator_build_seen,
+ * _hit_seen, _evict_seen): a build costs 4-12 ms in a 64-table event, a hit 0.07 ms, so the build share of tournament
+ * decisions by hour is the live read of the tournament-utility cost. Measurement only: nothing reads these to decide.
+ */
+export function noteIcmEstimatorCacheUse(
+  before: { builds: number; hits: number; evictions: number },
+  after: { builds: number; hits: number; evictions: number }
+): void {
+  for (let i = before.builds; i < after.builds; i++) noteFire('icm_mc_estimator_build_seen');
+  for (let i = before.hits; i < after.hits; i++) noteFire('icm_mc_estimator_hit_seen');
+  for (let i = before.evictions; i < after.evictions; i++) noteFire('icm_mc_estimator_evict_seen');
+}
 
 function trustedTournamentContext(
   gs: HorseGameStateV2
@@ -20785,6 +20800,9 @@ export class HorseLogic {
     // only a FAST-lane telemetry counter, so every in-domain tournament decision
     // without a utility ledger names its cause in the private journal.
     let phase7Refusal: string | null = null;
+    // MTTCOST15 (2026-12-05): what the tournament nodes cost the shared ICM clock-population cache, per decision:
+    // one count per build, hit and eviction they caused (read before the utility, after the continuation).
+    const icmCacheBefore = tele && isTournamentMode(gs) ? icmEstimatorCacheStats() : null;
     const arbitration = graph.run('tournament_utility', decision, () => {
       let phase8UtilityInput: TournamentUtilityInput | null = null;
       let phase8ReuseUtility: TournamentContinuationRunner | undefined;
@@ -21125,6 +21143,7 @@ export class HorseLogic {
       }
       return { decision };
     }).decision;
+    if (icmCacheBefore) noteIcmEstimatorCacheUse(icmCacheBefore, icmEstimatorCacheStats());
     decision = graph.run('variant_utility_guard', decision, () => {
       if (phase10) {
         if (isTournamentMode(gs) && phase10.receipt.utilityOwner !== 'phase7_evaluated') {

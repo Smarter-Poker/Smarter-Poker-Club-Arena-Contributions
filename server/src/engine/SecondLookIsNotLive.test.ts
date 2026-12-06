@@ -595,6 +595,10 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         'passes the gate to a module that counts with it (2026-11-24: also omahaMultiwayValueBetRule and omahaFlopCallTreeRule, which only noteFire with it; and the re-raised pot price rule; 2026-12-01: omahaReraisedFlopFoldRule and omahaRaisedOwnBetRule, which only noteFire with it; 2026-12-03: omahaReraisedFlopRealisedRule, which only noteFire with it)',
       ],
       'telemetryOn(opts) &&': [1, 'the head of a gated counting expression'],
+      'const icmCacheBefore = tele && isTournamentMode(gs) ? icmEstimatorCacheStats() : null;': [
+        1,
+        'MTTCOST15 2026-12-05: reads the ICM cache counters before the tournament nodes, only so noteIcmEstimatorCacheUse can count the builds, hits and evictions they cause; a read of counters, the decision is the same either way',
+      ],
       'equilibriumAnchored !== null && verdict !== null && telemetryOn(opts)': [
         1,
         'omahaFacingBetPriorIsPeopleMeasured: decides whether to re-run the verdict on the old read only to name the changed receipt; the decision is the same either way',

@@ -2725,11 +2725,11 @@
     },
     {
       "file": "engine/IcmModel.ts",
-      "fn": "createMonteCarloEquityEstimatorWithSize",
+      "fn": "fillClockPopulationReferenceForTest",
       "kind": "draw",
       "text": "const exponential = -Math.log(rand());",
       "cls": "B",
-      "why": "Monte Carlo ICM finish-order sampling: estimate only"
+      "why": "Monte Carlo ICM finish-order sampling: estimate only (MTTCOST15 2026-12-05: the live construction fillClockPopulation draws the same seeded xorshift32 stream inline; this verbatim reference is kept for the selection law)"
     },
     {
       "file": "engine/InsuranceEquity.ts",

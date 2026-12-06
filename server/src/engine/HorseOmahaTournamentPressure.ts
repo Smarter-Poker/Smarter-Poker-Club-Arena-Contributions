@@ -358,8 +358,23 @@ export function omahaTournamentPressure(input: OmahaPressureInput): OmahaPressur
   const oppIdx = field.index.get(opponent.userId);
   if (heroIdx === undefined || oppIdx === undefined) return null;
   const mutable = [heroIdx, oppIdx];
-  const heroIcm = createIcmEquityEstimator(field.vector, payouts, heroIdx, mutable);
-  const oppIcm = createIcmEquityEstimator(field.vector, payouts, oppIdx, mutable);
+  // The seat these populations serve sizes the shared cache; it never enters a value.
+  const heroIcm = createIcmEquityEstimator(
+    field.vector,
+    payouts,
+    heroIdx,
+    mutable,
+    undefined,
+    input.heroUserId
+  );
+  const oppIcm = createIcmEquityEstimator(
+    field.vector,
+    payouts,
+    oppIdx,
+    mutable,
+    undefined,
+    input.heroUserId
+  );
   const bustPrize = payouts[Math.max(0, Math.floor(input.playersLeft) - 1)] ?? 0;
 
   const pot = Math.max(0, finite(input.pot));

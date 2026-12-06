@@ -9700,6 +9700,12 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     0.99
   ),
   receipt(
+    'icm_mc_estimator_*',
+    'HorseLogic.noteIcmEstimatorCacheUse (IcmModel shared Monte Carlo clock-population cache)',
+    'MTTCOST15 2026-12-05: one count per build (icm_mc_estimator_build_seen), cache hit (_hit_seen) and eviction (_evict_seen) the tournament utility and continuation nodes caused in a live decision; the build share by hour is the live read of the tournament-utility cost',
+    'Phase7'
+  ),
+  receipt(
     'phase7_utility_override',
     'HorseTournamentUtility.evaluateTournamentUtility',
     'action-specific utility overrode the legacy heuristic or solver proposal',

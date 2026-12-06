@@ -2175,7 +2175,9 @@ function evaluateWithWorkspace(
       input.context.payoutPct,
       field.heroIndex,
       [...field.localIndex.values()],
-      boundedFuture ? FUTURE_HAND_POLICY.maxIcmTrials : undefined
+      boundedFuture ? FUTURE_HAND_POLICY.maxIcmTrials : undefined,
+      // The seat this population serves: sizes the shared cache, never enters a value.
+      input.hero.user_id
     );
   if (work) work.icmMethod = actionIcm.method;
   let operationBudgetHit = false;

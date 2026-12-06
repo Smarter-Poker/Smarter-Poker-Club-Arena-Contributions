@@ -71,7 +71,7 @@ describe('the shared Monte Carlo ICM estimator', () => {
     }
   });
 
-  it('a different hero, payout curve, trial cap, remote stack or live count builds a new estimator', () => {
+  it('a different hero, payout curve, trial cap, remote stack or trial count builds a new estimator', () => {
     const base = field(200, 7);
     const a = createIcmEquityEstimator(base, payouts, 4, local);
     expect(createIcmEquityEstimator(base, payouts, 5, local)).not.toBe(a);
@@ -80,9 +80,15 @@ describe('the shared Monte Carlo ICM estimator', () => {
     const remote = [...base];
     remote[100] += 1;
     expect(createIcmEquityEstimator(remote, payouts, 4, local)).not.toBe(a);
-    const busted = [...base];
-    busted[6] = 0; // a table-local bust changes the live count, hence the trial count
-    expect(createIcmEquityEstimator(busted, payouts, 4, local)).not.toBe(a);
+    // A table-local bust that moves the trial count builds anew (MTTCOST15 2026-12-05: the key holds the effective
+    // trial count, not the live count; a bust that leaves the trial count unchanged reuses, see
+    // IcmEstimatorCacheServesEverySeat.law.test.ts).
+    const wide = field(400, 7);
+    const w = createIcmEquityEstimator(wide, payouts, 4, local);
+    const busted = [...wide];
+    busted[6] = 0;
+    expect(createIcmEquityEstimator(busted, payouts, 4, local).trials).not.toBe(w.trials);
+    expect(createIcmEquityEstimator(busted, payouts, 4, local)).not.toBe(w);
     expect(createIcmEquityEstimator(base, payouts, 4, [...local, 9])).not.toBe(a);
   });
 
