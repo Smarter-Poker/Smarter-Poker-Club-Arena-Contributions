@@ -380,10 +380,6 @@
 .arena-mast-size-guide {
   visibility: hidden;
 }
-.arena-workspace-mast[data-layout='player-management'] .ca-page-help__icon {
-  width: 27px;
-  filter: sepia(0.7) saturate(2.2) hue-rotate(153deg);
-}
 .arena-mast-split {
   position: absolute;
   inset: 0;
@@ -896,6 +892,11 @@
   right: 10px;
   z-index: 3;
   margin: 0;
+}
+.arena-workspace .arena-workspace-mast[data-layout='player-management'] > .ca-page-help {
+  top: 0;
+  right: 0;
+  outline-offset: -2px;
 }
 .arena-workspace .ca-page-bar {
   position: static;
