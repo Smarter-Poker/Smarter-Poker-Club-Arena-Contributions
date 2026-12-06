@@ -230,6 +230,91 @@ describe('Player-created Private Heads-Up & Private Spin matches (offered boards
     );
   });
 
+  it('CreatePrivateMatchModal blocks native cancel, close, header X, Cancel, and double-submit while buy-in RPC is in flight', async () => {
+    const hu = extractOfferedPrivateTemplates(OFFERED_BOARDS, 'heads_up');
+    const onCreated = vi.fn();
+    const onClose = vi.fn();
+    let resolveRpc!: (val: unknown) => void;
+    rpcMock.rpc.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRpc = resolve;
+        })
+    );
+
+    const showModalSpy = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    });
+    const closeSpy = vi.fn(function (this: HTMLDialogElement) {
+      const wasOpen = this.hasAttribute('open');
+      this.removeAttribute('open');
+      if (wasOpen) this.dispatchEvent(new Event('close'));
+    });
+    HTMLDialogElement.prototype.showModal = showModalSpy;
+    HTMLDialogElement.prototype.close = closeSpy;
+
+    const { unmount } = render(
+      <CreatePrivateMatchModal
+        isOpen
+        format="heads_up"
+        templates={hu}
+        onCreated={onCreated}
+        onClose={onClose}
+      />
+    );
+
+    const dialog = document.querySelector(
+      '[data-testid="create-private-match-modal"]'
+    ) as HTMLDialogElement;
+    expect(dialog.getAttribute('closedby')).toBe('any');
+    expect(document.querySelector('[data-testid="sc-close"]')).not.toBeNull();
+
+    const submitBtn = within(document.body).getByRole('button', { name: /Create & Buy In/ });
+    fireEvent.click(submitBtn);
+    // Immediate second click inside same tick must be ignored via busyRef.
+    fireEvent.click(submitBtn);
+    expect(rpcMock.rpc).toHaveBeenCalledTimes(1);
+
+    await waitFor(() => {
+      expect(dialog.getAttribute('closedby')).toBe('none');
+    });
+    // Header X is hidden and Cancel is disabled while busy.
+    expect(document.querySelector('[data-testid="sc-close"]')).toBeNull();
+    expect(within(document.body).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+
+    // Native cancel event must be prevented while busy.
+    const cancelEv = new Event('cancel', { cancelable: true });
+    dialog.dispatchEvent(cancelEv);
+    expect(cancelEv.defaultPrevented).toBe(true);
+
+    // Native close event while busy must not call onClose and must restore modal.
+    dialog.removeAttribute('open');
+    dialog.dispatchEvent(new Event('close'));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(dialog.hasAttribute('open')).toBe(true);
+
+    // Unmounting before resolution must prevent stale onCreated call.
+    unmount();
+    resolveRpc({
+      data: {
+        ok: true,
+        created: true,
+        format: 'heads_up',
+        permanent_private: true,
+        tournament_id: 'priv-hu-2',
+        table_id: 'tbl-hu-2',
+        invite_token: 'tok_abcdefghijklmnop',
+        live: true,
+        exclusive: true,
+        seats_held: 1,
+        held_open: 1,
+      },
+      error: null,
+    });
+    await Promise.resolve();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
   it('PrivateMatchTopBar renders at the top with Create, Share Link, and Unregister & Close controls', () => {
     const onOpenCreate = vi.fn();
     const onShareLink = vi.fn();

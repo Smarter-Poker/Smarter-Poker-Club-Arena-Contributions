@@ -59,25 +59,51 @@ export default function ClubChat({ clubId, userId, userName }: ClubChatProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const lastSeenRef = useRef(0);
   const expandedRef = useRef(expanded);
+  const activeClubIdRef = useRef(clubId);
+  activeClubIdRef.current = clubId;
   const failedTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const isMounted = useIsMounted();
 
+  const clearFailedTimers = useCallback(() => {
+    for (const tid of failedTimersRef.current) {
+      clearTimeout(tid);
+    }
+    failedTimersRef.current = [];
+  }, []);
+
+  // Clear pending failed-message removal timers on unmount and whenever clubId
+  // changes, and reset per-club transient state so a ban or optimistic message
+  // from one club never leaks into another club.
+  useEffect(() => {
+    clearFailedTimers();
+    setIsBannedFromChat(false);
+    setMessages([]);
+    setText('');
+    setUnread(0);
+    setSending(false);
+    lastSeenRef.current = 0;
+    return () => {
+      clearFailedTimers();
+    };
+  }, [clubId, clearFailedTimers]);
+
   const loadMessages = useCallback(async () => {
     if (!clubId) return;
+    const requestClubId = clubId;
     try {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (!session) return;
+      if (!session || !isMounted.current || activeClubIdRef.current !== requestClubId) return;
 
       const { data, error } = await supabase
         .from('club_chat')
         .select('id, user_id, message, display_name, message_type, created_at')
-        .eq('club_id', clubId)
+        .eq('club_id', requestClubId)
         .order('created_at', { ascending: false })
         .limit(50);
 
-      if (!isMounted.current) return;
+      if (!isMounted.current || activeClubIdRef.current !== requestClubId) return;
       if (error) throw error;
       const msgs = (data as ClubChatMessage[]).reverse();
       setMessages(msgs);
@@ -88,7 +114,7 @@ export default function ClubChat({ clubId, userId, userName }: ClubChatProps) {
     } catch (err) {
       reportError(err, 'ClubChat.Failed_to_load_messages');
     }
-  }, [clubId]);
+  }, [clubId, isMounted]);
 
   // Initial load
   useEffect(() => {
@@ -176,6 +202,7 @@ export default function ClubChat({ clubId, userId, userName }: ClubChatProps) {
 
   const sendMessage = async () => {
     if (!text.trim() || sending || isBannedFromChat) return;
+    const requestClubId = clubId;
     setSending(true);
     const tempId = `temp-${Date.now()}`;
     try {
@@ -192,12 +219,13 @@ export default function ClubChat({ clubId, userId, userName }: ClubChatProps) {
       setText('');
 
       const { error } = await supabase.from('club_chat').insert({
-        club_id: clubId,
+        club_id: requestClubId,
         user_id: userId,
         message: optimistic.message,
         display_name: userName || 'Player',
         message_type: 'message',
       });
+      if (!isMounted.current || activeClubIdRef.current !== requestClubId) return;
       if (error) {
         reportError(error, 'ClubChat.Send_error');
         /* 2026-08-26: club chat now refuses a member with an unexpired
@@ -215,22 +243,29 @@ export default function ClubChat({ clubId, userId, userName }: ClubChatProps) {
         );
         // Auto-remove failed message after 4 seconds
         const tid = setTimeout(() => {
+          failedTimersRef.current = failedTimersRef.current.filter((id) => id !== tid);
+          if (!isMounted.current || activeClubIdRef.current !== requestClubId) return;
           setMessages((prev) => prev.filter((m) => m.id !== tempId));
         }, 4000);
         failedTimersRef.current.push(tid);
       }
     } catch (err) {
       reportError(err, 'ClubChat.Error');
+      if (!isMounted.current || activeClubIdRef.current !== requestClubId) return;
       // Mark as failed on any exception
       setMessages((prev) =>
         prev.map((m) => (m.id === tempId ? { ...m, message_type: 'failed' } : m))
       );
       const tid = setTimeout(() => {
+        failedTimersRef.current = failedTimersRef.current.filter((id) => id !== tid);
+        if (!isMounted.current || activeClubIdRef.current !== requestClubId) return;
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
       }, 4000);
       failedTimersRef.current.push(tid);
     } finally {
-      setSending(false);
+      if (isMounted.current && activeClubIdRef.current === requestClubId) {
+        setSending(false);
+      }
     }
   };
 

@@ -6,6 +6,7 @@
  * other structure rules come automatically from the matched offered board.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useIsMounted } from '../../hooks/useIsMounted';
 import { SpadeConsole } from '../console/SpadeConsole';
 import {
   createPrivateSeatFirstMatch,
@@ -39,6 +40,9 @@ export function CreatePrivateMatchModal({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+  const isMounted = useIsMounted();
 
   const games = useMemo(() => offeredGamesFor(templates), [templates]);
   const [selectedGame, setSelectedGame] = useState<string>(() => games[0]?.gameType ?? '');
@@ -79,6 +83,7 @@ export function CreatePrivateMatchModal({
   );
 
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -104,26 +109,80 @@ export function CreatePrivateMatchModal({
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    const handleClose = () => onCloseRef.current();
+    const handleCancel = (e: Event) => {
+      if (busyRef.current) e.preventDefault();
+    };
+    const handleClose = () => {
+      if (busyRef.current && isOpenRef.current) {
+        // Restore the modal if the browser dismissed it while a real-chip
+        // private-match buy-in RPC is still in flight so refusals stay visible.
+        if (!dialog.open && dialog.isConnected && typeof dialog.showModal === 'function') {
+          try {
+            dialog.showModal();
+          } catch {
+            // Detached mid-transition.
+          }
+        }
+        return;
+      }
+      onCloseRef.current();
+    };
+    dialog.addEventListener('cancel', handleCancel);
     dialog.addEventListener('close', handleClose);
-    return () => dialog.removeEventListener('close', handleClose);
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('close', handleClose);
+    };
+  }, []);
+
+  // Progressive enhancement fallback for browsers without native <dialog closedby="any">:
+  // require press AND release outside the dialog box, and never dismiss while busy.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || typeof HTMLDialogElement === 'undefined') return;
+    if ('closedBy' in HTMLDialogElement.prototype) return;
+
+    const outside = (e: PointerEvent) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    const onPointerDown = (e: PointerEvent) => {
+      pressedOutside = !busyRef.current && outside(e);
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (!busyRef.current && pressedOutside && outside(e) && dialog.open) {
+        dialog.close();
+      }
+      pressedOutside = false;
+    };
+    dialog.addEventListener('pointerdown', onPointerDown);
+    dialog.addEventListener('pointerup', onPointerUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', onPointerDown);
+      dialog.removeEventListener('pointerup', onPointerUp);
+    };
   }, []);
 
   const handleCreate = async () => {
-    if (!matched || busy) return;
+    if (!matched || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
       const res = await createPrivateSeatFirstMatch(matched.id);
+      if (!isMounted.current) return;
       if (!res.ok || !res.hold) {
         setError(privateGameRefusalText(res.reason));
         return;
       }
       onCreated(res.hold);
     } catch {
+      if (!isMounted.current) return;
       setError(privateGameRefusalText(undefined));
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (isMounted.current) setBusy(false);
     }
   };
 
@@ -136,15 +195,13 @@ export function CreatePrivateMatchModal({
       className="hu-waiting-dialog"
       aria-labelledby="private-create-title"
       data-testid="create-private-match-modal"
-      {...({ closedby: 'any' } as Record<string, string>)}
+      {...({ closedby: busy ? 'none' : 'any' } as Record<string, string>)}
     >
       {isOpen && (
         <div className="hu-waiting-dialog__shell">
           <SpadeConsole
             as="div"
-            onClose={() => {
-              if (!busy) onClose();
-            }}
+            onClose={busy ? undefined : onClose}
             eyebrow={eyebrow}
             title={title}
             titleId="private-create-title"
@@ -155,7 +212,7 @@ export function CreatePrivateMatchModal({
                 label: 'Cancel',
                 disabled: busy,
                 onClick: () => {
-                  if (!busy) onClose();
+                  if (!busyRef.current) onClose();
                 },
               },
               primary: {

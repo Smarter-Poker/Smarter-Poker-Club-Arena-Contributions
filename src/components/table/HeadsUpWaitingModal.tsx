@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useIsMounted } from '../../hooks/useIsMounted';
 import {
   copyText,
   gameInviteText,
@@ -17,6 +18,7 @@ import {
   shareButtonLabel,
   shareLink,
 } from '../../lib/share';
+import { reportError } from '../../utils/errorReporter';
 import { ShareLinkFallback } from '../common/ShareLinkFallback';
 import { SpadeConsole } from '../console/SpadeConsole';
 import { OnlineFriendInvitePicker } from './OnlineFriendInvitePicker';
@@ -66,6 +68,11 @@ export function HeadsUpWaitingModal({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const isMounted = useIsMounted();
   const wasOpenRef = useRef(false);
   const [step, setStep] = useState<'choice' | 'invite'>(initialStep);
   const [copied, setCopied] = useState(false);
@@ -115,17 +122,36 @@ export function HeadsUpWaitingModal({
     }
   }, [isOpen]);
 
-  // Listen for native close (Esc, backdrop light dismiss, programmatic close).
-  // Use a ref so parent render ticks never tear down and rebind this listener.
+  // Listen for native cancel/close (Esc, backdrop light dismiss, programmatic close).
+  // Use refs so parent render ticks never tear down and rebind these listeners.
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
+    const handleCancel = (e: Event) => {
+      if (busyRef.current) e.preventDefault();
+    };
     const handleClose = () => {
+      if (busyRef.current && isOpenRef.current) {
+        // Restore the modal if the browser dismissed it while wait-mode
+        // persistence is still in flight so inline errors stay visible.
+        if (!dialog.open && dialog.isConnected && typeof dialog.showModal === 'function') {
+          try {
+            dialog.showModal();
+          } catch {
+            /* detached mid-transition */
+          }
+        }
+        return;
+      }
       dialog.returnValue = '';
       onCloseRef.current();
     };
+    dialog.addEventListener('cancel', handleCancel);
     dialog.addEventListener('close', handleClose);
-    return () => dialog.removeEventListener('close', handleClose);
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('close', handleClose);
+    };
   }, []);
 
   // Progressive enhancement fallback for Safari where <dialog closedby="any">
@@ -141,10 +167,10 @@ export function HeadsUpWaitingModal({
     };
     let pressedOutside = false;
     const onPointerDown = (e: PointerEvent) => {
-      pressedOutside = outside(e);
+      pressedOutside = !busyRef.current && outside(e);
     };
     const onPointerUp = (e: PointerEvent) => {
-      if (pressedOutside && outside(e) && dialog.open) {
+      if (!busyRef.current && pressedOutside && outside(e) && dialog.open) {
         dialog.close();
       }
       pressedOutside = false;
@@ -160,19 +186,23 @@ export function HeadsUpWaitingModal({
   const markCopied = useCallback(() => {
     setCopied(true);
     if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-    copiedTimerRef.current = setTimeout(() => setCopied(false), 2400);
-  }, []);
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null;
+      if (isMounted.current) setCopied(false);
+    }, 2400);
+  }, [isMounted]);
 
   const handleCopyOnly = useCallback(async () => {
     setFallbackUrl('');
     const ok = await copyText(inviteUrl, 'HeadsUpWaitingModal.copy');
+    if (!isMounted.current) return;
     if (ok) {
       markCopied();
       onNotify?.('success', 'Game Invite Link Copied');
     } else {
       setFallbackUrl(inviteUrl);
     }
-  }, [inviteUrl, markCopied, onNotify]);
+  }, [inviteUrl, isMounted, markCopied, onNotify]);
 
   const handlePrimaryShare = useCallback(async () => {
     setFallbackUrl('');
@@ -182,6 +212,7 @@ export function HeadsUpWaitingModal({
       text: gameInviteText(tableName || 'Heads Up Sit N Go'),
       url: inviteUrl,
     });
+    if (!isMounted.current) return;
     if (outcome === 'copied') {
       markCopied();
       onNotify?.('success', 'Game Invite Link Copied');
@@ -190,31 +221,41 @@ export function HeadsUpWaitingModal({
     } else if (outcome === 'failed') {
       setFallbackUrl(inviteUrl);
     }
-  }, [inviteUrl, markCopied, onNotify, tableName]);
+  }, [inviteUrl, isMounted, markCopied, onNotify, tableName]);
 
   const handlePickSpecific = useCallback(() => {
-    if (busy) return;
+    if (busyRef.current) return;
     const result = onChooseSpecific();
     if (result && typeof (result as Promise<boolean | void>).then === 'function') {
-      void (result as Promise<boolean | void>).then((ok) => {
-        if (ok !== false) setStep('invite');
-      });
+      void (result as Promise<boolean | void>)
+        .then((ok) => {
+          if (!isMounted.current) return;
+          if (ok !== false) setStep('invite');
+        })
+        .catch((err) => {
+          reportError(err, 'HeadsUpWaitingModal.chooseSpecific');
+        });
       return;
     }
     if (result !== false) setStep('invite');
-  }, [busy, onChooseSpecific]);
+  }, [isMounted, onChooseSpecific]);
 
   const handlePickAnyone = useCallback(() => {
-    if (busy) return;
+    if (busyRef.current) return;
     const result = onChooseAnyone();
     if (result && typeof (result as Promise<boolean | void>).then === 'function') {
-      void (result as Promise<boolean | void>).then((ok) => {
-        if (ok !== false) onClose();
-      });
+      void (result as Promise<boolean | void>)
+        .then((ok) => {
+          if (!isMounted.current) return;
+          if (ok !== false) onCloseRef.current();
+        })
+        .catch((err) => {
+          reportError(err, 'HeadsUpWaitingModal.chooseAnyone');
+        });
       return;
     }
-    if (result !== false) onClose();
-  }, [busy, onChooseAnyone, onClose]);
+    if (result !== false) onCloseRef.current();
+  }, [isMounted, onChooseAnyone]);
 
   const showShareSheet = hasShareSheet();
 
@@ -223,14 +264,14 @@ export function HeadsUpWaitingModal({
       ref={dialogRef}
       className="hu-waiting-dialog"
       aria-labelledby="hu-waiting-title"
-      {...({ closedby: 'any' } as Record<string, string>)}
+      {...({ closedby: busy ? 'none' : 'any' } as Record<string, string>)}
     >
       {isOpen && (
         <div className="hu-waiting-dialog__shell">
           {step === 'choice' ? (
             <SpadeConsole
               as="div"
-              onClose={onClose}
+              onClose={busy ? undefined : onClose}
               eyebrow="Heads Up Sit N Go"
               title="Waiting For Opponent"
               titleId="hu-waiting-title"
@@ -266,7 +307,7 @@ export function HeadsUpWaitingModal({
           ) : (
             <SpadeConsole
               as="div"
-              onClose={onClose}
+              onClose={busy ? undefined : onClose}
               eyebrow="Heads Up Sit N Go"
               title="Invite Player"
               titleId="hu-waiting-title"
@@ -275,7 +316,10 @@ export function HeadsUpWaitingModal({
               plates={{
                 secondary: {
                   label: 'Done',
-                  onClick: onClose,
+                  disabled: busy,
+                  onClick: () => {
+                    if (!busyRef.current) onClose();
+                  },
                 },
                 primary: {
                   ink: 'white',

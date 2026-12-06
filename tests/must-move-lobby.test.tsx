@@ -773,6 +773,65 @@ describe('the lobby', () => {
       expect(screen.getByText('Seat Open On Main 1. Moving After This Hand.')).toBeTruthy()
     );
   });
+
+  it('blocks Escape, backdrop click, and Close button while a seat-change action is in flight', async () => {
+    let resolveRequest!: (val: unknown) => void;
+    mocks.rpc.mockImplementation((fn: string) => {
+      if (fn === 'fn_cash_game_lobby') {
+        return Promise.resolve({
+          data: lobby({ table_id: MAIN2, role: 'main', main_index: 2, must_move_position: 1 }),
+          error: null,
+        });
+      }
+      if (fn === 'fn_cash_seat_change_request') {
+        return new Promise((resolve) => {
+          resolveRequest = resolve;
+        });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    const onClose = vi.fn();
+    const { container } = render(
+      <MustMoveLobbyModal isOpen gameId={GAME} currentTableId={MAIN2} onClose={onClose} />
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Request Any Table' })).toBeEnabled()
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Request Any Table' }));
+
+    const closeBtn = screen.getByRole('button', { name: 'Close' });
+    await waitFor(() => expect(closeBtn).toBeDisabled());
+
+    // Escape, backdrop click, and Close button must all be ignored while busy.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    const overlay = container.querySelector('.mml-overlay') as HTMLElement;
+    fireEvent.click(overlay);
+    fireEvent.click(closeBtn);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Settle the RPC and verify dismissal works again.
+    resolveRequest({
+      data: {
+        ok: true,
+        action: 'listed',
+        request_id: 'r-busy',
+        to_table_id: null,
+        to_table_name: null,
+        to_role: 'feeder',
+        to_main_index: null,
+        position: 1,
+        used_at: null,
+      },
+      error: null,
+    });
+    await waitFor(() => expect(closeBtn).toBeEnabled());
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
 
 /* Dan 2026-10-24: "PLAYERS SHOULD NOT BE MOVING ON CLASSIC GAMES PERIOD."

@@ -128,6 +128,18 @@ export function AvatarGallery({
   const pendingAvatarWritesRef = useRef(0);
   const mutationInstanceRef = useRef(`avatar-gallery-${Math.random().toString(36).slice(2)}`);
   const cosmeticRevisionRef = useRef(0);
+  const isBusy = saving || savingCosmetic;
+  const isBusyRef = useRef(isBusy);
+  isBusyRef.current = isBusy;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const isBusyNow = useCallback(
+    () => isBusyRef.current || pendingAvatarWritesRef.current > 0 || cosmeticInFlightRef.current,
+    []
+  );
+  const safeClose = useCallback(() => {
+    if (!isBusyNow()) onCloseRef.current();
+  }, [isBusyNow]);
 
   // Keep the preview honest if the caller swaps the current avatar underneath us
   useEffect(() => {
@@ -152,7 +164,8 @@ export function AvatarGallery({
     window.requestAnimationFrame(() => focusable()[0]?.focus());
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose();
+        if (isBusyNow()) return;
+        onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -174,7 +187,7 @@ export function AvatarGallery({
       document.body.style.overflow = previousOverflow;
       previousFocus?.focus();
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, isBusyNow]);
 
   // A shop redemption or VIP reward can land while this modal is already
   // open (and can originate in another tab). Re-read both the avatar library
@@ -576,8 +589,8 @@ export function AvatarGallery({
    * It now says what it does. The save path is untouched.
    */
   const handleApply = useCallback(() => {
-    onClose();
-  }, [onClose]);
+    safeClose();
+  }, [safeClose]);
 
   const handleTabKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLButtonElement>, tab: GalleryTab) => {
@@ -604,7 +617,7 @@ export function AvatarGallery({
   const tabFailed = activeTab === 'custom' ? customFailed : presetsFailed;
 
   const content = (
-    <div className="avatar-gallery-overlay" onClick={onClose}>
+    <div className="avatar-gallery-overlay" onClick={safeClose}>
       <div
         ref={dialogRef}
         className="avatar-gallery"
@@ -622,7 +635,13 @@ export function AvatarGallery({
             </h3>
             <p className="ag-subtitle">Choose From Your 97-Avatar Library And Live Styles</p>
           </div>
-          <button className="ag-close" onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className="ag-close"
+            onClick={safeClose}
+            disabled={isBusy}
+            aria-label="Close"
+          >
             &times;
           </button>
         </div>
@@ -1022,19 +1041,19 @@ export function AvatarGallery({
               button with no way to close but the X. */}
           {activeTab === 'style' ? (
             <button
-              className={`ag-apply ${savingCosmetic ? 'ag-apply--saving' : ''}`}
+              className={`ag-apply ${isBusy ? 'ag-apply--saving' : ''}`}
               onClick={handleApply}
-              disabled={savingCosmetic}
+              disabled={isBusy}
             >
-              {savingCosmetic ? 'Saving...' : 'Done'}
+              {isBusy ? 'Saving...' : 'Done'}
             </button>
           ) : (
             <button
-              className={`ag-apply ${saving ? 'ag-apply--saving' : ''}`}
+              className={`ag-apply ${isBusy ? 'ag-apply--saving' : ''}`}
               onClick={handleApply}
-              disabled={saving}
+              disabled={isBusy}
             >
-              {saving ? 'Saving...' : unchanged ? 'Done' : 'Done · Avatar Applied'}
+              {isBusy ? 'Saving...' : unchanged ? 'Done' : 'Done · Avatar Applied'}
             </button>
           )}
         </div>

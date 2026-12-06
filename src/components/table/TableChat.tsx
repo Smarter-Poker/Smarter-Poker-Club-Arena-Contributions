@@ -270,6 +270,10 @@ export function TableChat({
         clearTimeout(animationTimerRef.current);
         animationTimerRef.current = null;
       }
+      if (cooldownTimerRef.current) {
+        clearTimeout(cooldownTimerRef.current);
+        cooldownTimerRef.current = null;
+      }
     },
     []
   );
@@ -320,7 +324,10 @@ export function TableChat({
       lastSentRef.current = now;
       setIsCoolingDown(true);
       if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
-      cooldownTimerRef.current = setTimeout(() => setIsCoolingDown(false), SEND_COOLDOWN_MS);
+      cooldownTimerRef.current = setTimeout(() => {
+        cooldownTimerRef.current = null;
+        setIsCoolingDown(false);
+      }, SEND_COOLDOWN_MS);
       onSendMessage(text);
       return true;
     },
@@ -412,7 +419,7 @@ export function TableChat({
     (e: React.PointerEvent) => {
       if (!dragging) return;
       const dy = e.clientY - dragStartY.current;
-      if (dy > 0) setDragY(dy);
+      setDragY(Math.max(0, dy));
     },
     [dragging]
   );

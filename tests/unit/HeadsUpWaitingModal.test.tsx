@@ -210,4 +210,96 @@ describe('HeadsUpWaitingModal behavior', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Play Anyone' }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
+
+  it('blocks native cancel, close, outside-pointer close, and header X while busy', () => {
+    const onClose = vi.fn();
+    const { container, rerender } = render(
+      <HeadsUpWaitingModal
+        isOpen={true}
+        initialStep="choice"
+        tableName="NLH Heads Up"
+        inviteUrl="https://smarter.poker/hub/club-arena/table/tbl-6"
+        busy={true}
+        onChooseSpecific={vi.fn()}
+        onChooseAnyone={vi.fn()}
+        onClose={onClose}
+      />
+    );
+
+    const dialog = container.querySelector('dialog') as HTMLDialogElement;
+    expect(dialog.getAttribute('closedby')).toBe('none');
+    expect(container.querySelector('[data-testid="sc-close"]')).toBeNull();
+
+    // Native cancel must be prevented while busy.
+    const cancelEv = new Event('cancel', { cancelable: true });
+    dialog.dispatchEvent(cancelEv);
+    expect(cancelEv.defaultPrevented).toBe(true);
+
+    // Outside-pointer press + release must not close while busy.
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue({
+      left: 100,
+      right: 400,
+      top: 100,
+      bottom: 400,
+      width: 300,
+      height: 300,
+      x: 100,
+      y: 100,
+      toJSON: () => ({}),
+    });
+    fireEvent.pointerDown(dialog, { clientX: 10, clientY: 10 });
+    fireEvent.pointerUp(dialog, { clientX: 10, clientY: 10 });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(dialog.hasAttribute('open')).toBe(true);
+
+    // Forced native close while busy restores modal and never calls onClose.
+    dialog.removeAttribute('open');
+    dialog.dispatchEvent(new Event('close'));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(dialog.hasAttribute('open')).toBe(true);
+
+    // Once busy clears, closedby returns to 'any' and header X returns.
+    rerender(
+      <HeadsUpWaitingModal
+        isOpen={true}
+        initialStep="choice"
+        tableName="NLH Heads Up"
+        inviteUrl="https://smarter.poker/hub/club-arena/table/tbl-6"
+        busy={false}
+        onChooseSpecific={vi.fn()}
+        onChooseAnyone={vi.fn()}
+        onClose={onClose}
+      />
+    );
+    expect(dialog.getAttribute('closedby')).toBe('any');
+    expect(container.querySelector('[data-testid="sc-close"]')).not.toBeNull();
+  });
+
+  it('handles rejected persistence promises cleanly without unhandled rejection or closing', async () => {
+    const onChooseSpecific = vi.fn().mockRejectedValueOnce(new Error('network down'));
+    const onChooseAnyone = vi.fn().mockRejectedValueOnce(new Error('network down'));
+    const onClose = vi.fn();
+
+    render(
+      <HeadsUpWaitingModal
+        isOpen={true}
+        initialStep="choice"
+        tableName="NLH Heads Up"
+        inviteUrl="https://smarter.poker/hub/club-arena/table/tbl-7"
+        onChooseSpecific={onChooseSpecific}
+        onChooseAnyone={onChooseAnyone}
+        onClose={onClose}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Specific Player' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play Anyone' }));
+
+    await waitFor(() => {
+      expect(onChooseSpecific).toHaveBeenCalledTimes(1);
+      expect(onChooseAnyone).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByText('Waiting For Opponent')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

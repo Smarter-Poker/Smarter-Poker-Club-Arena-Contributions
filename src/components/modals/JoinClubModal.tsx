@@ -73,12 +73,23 @@ export default function JoinClubModal({
   const [preview, setPreview] = useState<ClubJoinPreview | null>(null);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const qrInputRef = useRef<HTMLInputElement>(null);
   const previewSequenceRef = useRef(0);
   const verifiedIdentifierRef = useRef<string | null>(null);
+  const joiningRef = useRef(false);
+  const cancellingRef = useRef(false);
+  const scanningRef = useRef(false);
+  const isBusy = isJoining || isCancelling || isScanning;
+  const isBusyRef = useRef(isBusy);
+  isBusyRef.current = isBusy;
+  const isBusyNow = useCallback(
+    () => joiningRef.current || cancellingRef.current || scanningRef.current || isBusyRef.current,
+    []
+  );
 
   const loadPreview = useCallback(
     async (identifier: string) => {
@@ -118,12 +129,15 @@ export default function JoinClubModal({
     verifiedIdentifierRef.current = null;
     setStatusMessage(null);
     setIsJoining(false);
+    setIsCancelling(false);
     const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 100);
     if (code) loadPreview(code);
 
     const resume = () => {
       ClubJoinService.resumePending()
-        .then((result) => result && handleJoinResult(result))
+        .then((result) => {
+          if (isMounted.current && result) handleJoinResult(result);
+        })
         .catch((error) => reportError(error, 'JoinClubModal.ResumePending'));
     };
     resume();
@@ -171,6 +185,7 @@ export default function JoinClubModal({
 
   const handleJoin = async () => {
     if (isJoining) return;
+    if (isBusyNow()) return;
     haptic.medium();
     if (!preview?.id || verifiedIdentifierRef.current !== clubCode.trim()) {
       toast.error('Look up and confirm the club before joining.');
@@ -185,10 +200,13 @@ export default function JoinClubModal({
       }
       return;
     }
+    joiningRef.current = true;
     setIsJoining(true);
     setStatusMessage(null);
     try {
-      handleJoinResult(await ClubJoinService.join({ identifier: clubCode, referralCode }));
+      const result = await ClubJoinService.join({ identifier: clubCode, referralCode });
+      if (!isMounted.current) return;
+      handleJoinResult(result);
     } catch (error) {
       reportError(error, 'JoinClubModal.Join');
       if (isMounted.current) {
@@ -201,6 +219,7 @@ export default function JoinClubModal({
         toast.error(message);
       }
     } finally {
+      joiningRef.current = false;
       if (isMounted.current) setIsJoining(false);
     }
   };
@@ -221,15 +240,22 @@ export default function JoinClubModal({
   };
 
   const pasteFromClipboard = async () => {
+    if (isBusyNow()) return;
     try {
-      consumeInput(await navigator.clipboard.readText());
+      const text = await navigator.clipboard.readText();
+      if (!isMounted.current) return;
+      consumeInput(text);
     } catch (error) {
       reportError(error, 'JoinClubModal.Clipboard');
-      setStatusMessage('Clipboard Access Was Blocked. Paste Directly Into The Code Field.');
+      if (isMounted.current) {
+        setStatusMessage('Clipboard Access Was Blocked. Paste Directly Into The Code Field.');
+      }
     }
   };
 
   const scanQrImage = async (file: File) => {
+    if (isBusyNow()) return;
+    scanningRef.current = true;
     setIsScanning(true);
     try {
       const Detector = (
@@ -241,33 +267,57 @@ export default function JoinClubModal({
       ).BarcodeDetector;
       if (!Detector) throw new Error('QR scanning is not supported by this browser.');
       const bitmap = await createImageBitmap(file);
-      const codes = await new Detector({ formats: ['qr_code'] }).detect(bitmap);
-      bitmap.close();
+      let codes: Array<{ rawValue: string }>;
+      try {
+        codes = await new Detector({ formats: ['qr_code'] }).detect(bitmap);
+      } finally {
+        bitmap.close();
+      }
+      if (!isMounted.current) return;
       if (!codes[0]?.rawValue || !consumeInput(codes[0].rawValue)) {
         throw new Error('No Club Arena invite was found in that QR image.');
       }
       ClubEntryTrustService.track('join', 'qr_imported', { outcome: 'succeeded' });
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : 'Could Not Read That QR Image.');
+      if (isMounted.current) {
+        setStatusMessage(error instanceof Error ? error.message : 'Could Not Read That QR Image.');
+      }
     } finally {
-      setIsScanning(false);
+      scanningRef.current = false;
+      if (isMounted.current) setIsScanning(false);
       if (qrInputRef.current) qrInputRef.current.value = '';
     }
   };
 
   const cancelPending = async () => {
-    if (!preview?.id) return;
+    const targetClubId = preview?.id;
+    if (!targetClubId || isBusyNow()) return;
+    cancellingRef.current = true;
+    setIsCancelling(true);
     try {
-      if (await ClubJoinService.cancelRequest(preview.id)) {
-        setPreview({ ...preview, membership_status: null });
+      const cancelled = await ClubJoinService.cancelRequest(targetClubId);
+      if (!isMounted.current) return;
+      if (cancelled) {
+        setPreview((current) =>
+          current && current.id === targetClubId ? { ...current, membership_status: null } : current
+        );
         setStatusMessage('Join Request Cancelled.');
       }
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : 'Could Not Cancel The Request.');
+      if (isMounted.current) {
+        setStatusMessage(error instanceof Error ? error.message : 'Could Not Cancel The Request.');
+      }
+    } finally {
+      cancellingRef.current = false;
+      if (isMounted.current) setIsCancelling(false);
     }
   };
 
-  useDialogEscape(isOpen, onClose);
+  const safeClose = useCallback(() => {
+    if (!isBusyNow()) onClose();
+  }, [isBusyNow, onClose]);
+
+  useDialogEscape(isOpen, safeClose, isBusy);
 
   if (!isOpen) return null;
 
@@ -287,9 +337,10 @@ export default function JoinClubModal({
   const primaryPlate =
     preview?.membership_status === 'pending'
       ? {
-          label: 'Cancel Pending Request',
+          label: isCancelling ? 'Cancelling...' : 'Cancel Pending Request',
           ink: 'red' as const,
           onClick: cancelPending,
+          disabled: isBusy,
         }
       : {
           label: isJoining
@@ -301,11 +352,11 @@ export default function JoinClubModal({
                 : 'Verify A Club Code',
           ink: 'white' as const,
           onClick: handleJoin,
-          disabled: isJoining || !preview?.id,
+          disabled: isBusy || !preview?.id,
         };
 
   return (
-    <div className={styles.overlay} onClick={onClose}>
+    <div className={styles.overlay} onClick={safeClose}>
       <div
         ref={trapRef}
         className={styles.modalContainer}
@@ -316,7 +367,7 @@ export default function JoinClubModal({
       >
         <div className={styles.scrollBody}>
           <SpadeConsole
-            onClose={onClose}
+            onClose={isBusy ? undefined : safeClose}
             as="div"
             className={styles.console}
             eyebrow="Club Access"
@@ -325,7 +376,7 @@ export default function JoinClubModal({
             pill={pill}
             pillInk={pillInk}
             plates={{
-              secondary: { label: 'Close', onClick: onClose },
+              secondary: { label: 'Close', onClick: safeClose, disabled: isBusy },
               primary: primaryPlate,
             }}
           >
@@ -349,6 +400,7 @@ export default function JoinClubModal({
                 placeholder="48291"
                 className={styles.codeInput}
                 value={clubCode}
+                disabled={isBusy}
                 onPaste={(event) => {
                   const pasted = event.clipboardData.getData('text');
                   if (ClubJoinService.parseInput(pasted)) {
@@ -378,6 +430,7 @@ export default function JoinClubModal({
                 type="button"
                 className={`${styles.word} sc-ink--blue`}
                 onClick={pasteFromClipboard}
+                disabled={isBusy}
               >
                 Paste Invitation
               </button>
@@ -385,7 +438,7 @@ export default function JoinClubModal({
                 type="button"
                 className={`${styles.word} ${isScanning ? 'sc-ink--muted' : 'sc-ink--blue'}`}
                 onClick={() => qrInputRef.current?.click()}
-                disabled={isScanning}
+                disabled={isBusy}
               >
                 {isScanning ? 'Scanning' : 'Scan QR Image'}
               </button>

@@ -32,6 +32,8 @@ import { ClubsService } from '../services/ClubsService';
 import ConfirmModal from '../components/common/ConfirmModal';
 import PageSkeleton from '../components/common/PageSkeleton';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import { useDialogEscape } from '../hooks/useDialogEscape';
 import { resolveClubUUID } from '../utils/clubIdResolver';
 import { resolveClubLookupFilter } from '../utils/strictClubIdResolver';
 import { withClubContext } from '../utils/clubScopedPath';
@@ -384,6 +386,9 @@ export default function ClubDetailPage() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [showAgentManager, setShowAgentManager] = useState(false);
+  const agentManagerOpen = Boolean(showAgentManager && clubId);
+  const agentManagerTrapRef = useFocusTrap<HTMLDivElement>(agentManagerOpen);
+  useDialogEscape(agentManagerOpen, () => setShowAgentManager(false));
   const [savingSettings, setSavingSettings] = useState(false);
   const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
   const [showMemberMenu, setShowMemberMenu] = useState<string | null>(null);
@@ -1930,10 +1935,21 @@ export default function ClubDetailPage() {
       {/* Agent Manager - Navigate to dedicated page */}
       {showAgentManager && clubId && (
         <div className={styles.modalOverlay} onClick={() => setShowAgentManager(false)}>
-          <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={agentManagerTrapRef}
+            className={styles.modal}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="club-agent-manager-title"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className={styles.modalHeader}>
-              <h3>Agent Management</h3>
-              <button onClick={() => setShowAgentManager(false)} aria-label="Close Agent Manager">
+              <h3 id="club-agent-manager-title">Agent Management</h3>
+              <button
+                type="button"
+                onClick={() => setShowAgentManager(false)}
+                aria-label="Close Agent Manager"
+              >
                 ×
               </button>
             </div>

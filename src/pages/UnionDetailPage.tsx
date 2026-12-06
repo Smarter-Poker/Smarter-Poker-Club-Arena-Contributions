@@ -33,6 +33,8 @@ import { COUNT_UNKNOWN, countText, type CountFigure } from '../lib/countFigure';
 import { PRESENCE_RECHECK_MS } from '../lib/profilePresence';
 import { masterBus } from '../core/MasterBus';
 import { useVisibilityRefresh } from '../hooks/useVisibilityRefresh';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import { useDialogEscape } from '../hooks/useDialogEscape';
 import { holdUnsavedWork } from '../lib/navigationGuard';
 import type { PokerTable, Tournament } from '../types/database.types';
 import type { Club } from '../types/club.types';
@@ -186,6 +188,15 @@ export default function UnionDetailPage() {
   const [ownedClubs, setOwnedClubs] = useState<Club[]>([]);
   const [showClubSelector, setShowClubSelector] = useState(false);
   const [applying, setApplying] = useState(false);
+  const applyingRef = useRef(false);
+  const clubSelectorTrapRef = useFocusTrap<HTMLDivElement>(showClubSelector);
+  useDialogEscape(
+    showClubSelector,
+    () => {
+      if (!applyingRef.current) setShowClubSelector(false);
+    },
+    applying
+  );
   const [visibleClubs, setVisibleClubs] = useState<Set<string>>(new Set());
   const [confirmJoin, setConfirmJoin] = useState<{ show: boolean; club: Club | null }>({
     show: false,
@@ -314,6 +325,7 @@ export default function UnionDetailPage() {
   // ── CRITICAL: Reset per-union state when navigating between unions ──
   useEffect(() => {
     setShowClubSelector(false);
+    applyingRef.current = false;
     setApplying(false);
     setVisibleClubs(new Set());
     setConfirmJoin({ show: false, club: null });
@@ -632,6 +644,8 @@ export default function UnionDetailPage() {
         ) {
           return;
         }
+        if (applyingRef.current) return;
+        applyingRef.current = true;
         setApplying(true);
         try {
           await unionApi.requestLeave(unionId!, memberClub.id);
@@ -639,6 +653,7 @@ export default function UnionDetailPage() {
         } catch (leaveErr: any) {
           toast.error(leaveErr.message || 'Failed to submit leave request.');
         } finally {
+          applyingRef.current = false;
           setApplying(false);
         }
         return;
@@ -658,7 +673,8 @@ export default function UnionDetailPage() {
   };
 
   const applyWithClub = async (clubId: string) => {
-    if (!unionId) return;
+    if (!unionId || applyingRef.current) return;
+    applyingRef.current = true;
     setApplying(true);
     try {
       const success = await unionService.addClub(unionId, clubId);
@@ -670,6 +686,7 @@ export default function UnionDetailPage() {
       reportError(error, 'UnionDetailPage.error');
       toast.error('Failed to send application.');
     } finally {
+      applyingRef.current = false;
       setApplying(false);
     }
   };
@@ -807,16 +824,28 @@ export default function UnionDetailPage() {
       {showClubSelector && (
         <div
           className={styles.modalOverlay}
-          onClick={(e) => e.target === e.currentTarget && setShowClubSelector(false)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !applyingRef.current) {
+              setShowClubSelector(false);
+            }
+          }}
         >
-          <div className={styles.modal}>
-            <h2>Select Club</h2>
+          <div
+            ref={clubSelectorTrapRef}
+            className={styles.modal}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="union-club-selector-title"
+          >
+            <h2 id="union-club-selector-title">Select Club</h2>
             <p>Which Club Would You Like To Apply With?</p>
             <div className={styles.clubList}>
               {ownedClubs.map((c) => (
                 <button
                   key={c.id}
+                  type="button"
                   className={styles.clubOption}
+                  disabled={applying}
                   onClick={() => applyWithClub(c.id)}
                 >
                   <strong>{c.name}</strong>
@@ -824,7 +853,14 @@ export default function UnionDetailPage() {
                 </button>
               ))}
             </div>
-            <button className={styles.cancelButton} onClick={() => setShowClubSelector(false)}>
+            <button
+              type="button"
+              className={styles.cancelButton}
+              disabled={applying}
+              onClick={() => {
+                if (!applyingRef.current) setShowClubSelector(false);
+              }}
+            >
               Cancel
             </button>
           </div>

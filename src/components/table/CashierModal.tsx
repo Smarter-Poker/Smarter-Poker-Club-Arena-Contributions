@@ -151,6 +151,8 @@ export function CashierModal({
   // was never able to stop a double tap on Confirm from firing two top-ups.
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const isProcessingRef = useRef(isProcessing);
+  isProcessingRef.current = isProcessing;
   const [submitError, setSubmitError] = useState<string | null>(null);
   /**
    * Per-ATTEMPT idempotency id (Cashier audit 2026-08-27, P0-1). Minted
@@ -316,7 +318,7 @@ export function CashierModal({
     if (e.key === 'Escape') {
       // Never dismiss mid-request: the player would lose the only surface
       // that tells them whether the chips moved.
-      if (busyRef.current) return;
+      if (busyRef.current || isProcessingRef.current) return;
       onCloseRef.current();
       return;
     }
@@ -381,7 +383,7 @@ export function CashierModal({
 
   // Existing exact-amount, idempotency, busy and focus logic owns the purchase.
   const closeTopUp = () => {
-    if (!busyRef.current && !isProcessing) onClose();
+    if (!busyRef.current && !isProcessingRef.current) onClose();
   };
   const unit = currency || 'Chips';
   const balanceValue = balanceKnown

@@ -36,7 +36,7 @@
  */
 
 import { withFreezeTime } from '../../hooks/useEntryFreeze';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { cashQueueFeedback } from './cashQueueFeedback';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import {
@@ -119,17 +119,28 @@ export function MustMoveLobbyModal({
     load,
     beginAction,
   } = useCashGameLobby(gameId, isOpen, MUST_MOVE_LOBBY_POLL_MS);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const error = readError ? lobbyReadErrorText(readError) : null;
 
-  // Escape closes, same as every other overlay at the table.
+  const safeClose = () => {
+    if (!busyRef.current) onCloseRef.current();
+  };
+
+  // Escape closes when idle; never dismiss while a seat-change or join action is in flight.
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (busyRef.current) return;
+        onCloseRef.current();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   const tableById = new Map<string, LobbyTable>();
   for (const t of lobby?.tables ?? []) tableById.set(t.id, t);
@@ -143,6 +154,7 @@ export function MustMoveLobbyModal({
     if (!gameId) return;
     const action = beginAction();
     if (!action) return;
+    busyRef.current = true;
     try {
       const r = await requestSeatChange(gameId, toTableId);
       if (!action.isCurrent()) return;
@@ -153,6 +165,7 @@ export function MustMoveLobbyModal({
     } catch (err) {
       if (action.isCurrent()) toast.warning(seatChangeRefusalText(err));
     } finally {
+      busyRef.current = false;
       action.finish();
     }
   };
@@ -161,6 +174,7 @@ export function MustMoveLobbyModal({
     if (!gameId) return;
     const action = beginAction();
     if (!action) return;
+    busyRef.current = true;
     try {
       const r = await cancelSeatChange(gameId);
       if (!action.isCurrent()) return;
@@ -169,6 +183,7 @@ export function MustMoveLobbyModal({
     } catch (err) {
       if (action.isCurrent()) toast.warning(seatChangeRefusalText(err));
     } finally {
+      busyRef.current = false;
       action.finish();
     }
   };
@@ -177,6 +192,7 @@ export function MustMoveLobbyModal({
     if (!gameId) return;
     const action = beginAction();
     if (!action) return;
+    busyRef.current = true;
     try {
       const result = await leaveCashGameWaitlist(gameId);
       if (!action.isCurrent()) return;
@@ -189,6 +205,7 @@ export function MustMoveLobbyModal({
     } catch {
       if (action.isCurrent()) toast.warning('Could Not Leave The Waiting List. Please Try Again.');
     } finally {
+      busyRef.current = false;
       action.finish();
     }
   };
@@ -204,6 +221,7 @@ export function MustMoveLobbyModal({
     if (!gameId) return;
     const action = beginAction();
     if (!action) return;
+    busyRef.current = true;
     try {
       const r = await joinCashGame(gameId);
       if (!action.isCurrent()) return;
@@ -232,6 +250,7 @@ export function MustMoveLobbyModal({
       const text = await withFreezeTime(joinGameRefusalText(err));
       if (action.isCurrent()) toast.warning(text);
     } finally {
+      busyRef.current = false;
       action.finish();
     }
   };
@@ -286,7 +305,7 @@ export function MustMoveLobbyModal({
   const otherTablesExist = (lobby?.tables ?? []).some((t) => canRequestTo(t));
 
   return (
-    <div className="tlm-overlay mml-overlay" onClick={onClose} role="presentation">
+    <div className="tlm-overlay mml-overlay" onClick={safeClose} role="presentation">
       <div
         ref={dialogRef}
         className="tlm-panel mml-panel"
@@ -321,7 +340,13 @@ export function MustMoveLobbyModal({
               Join Game
             </button>
           )}
-          <button type="button" className="tlm-close" onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className="tlm-close"
+            onClick={safeClose}
+            disabled={busy}
+            aria-label="Close"
+          >
             Close
           </button>
         </div>
