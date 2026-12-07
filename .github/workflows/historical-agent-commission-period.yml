@@ -1,0 +1,21 @@
+name: Historical agent commission period
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - supabase/migrations/*_approved_historical_agent_commissions_name_their_settled_period.sql
+      - scripts/ci/test-historical-agent-commission-period.py
+      - scripts/ci/test-promo-weekly-statement-gross-rake.py
+      - .github/workflows/historical-agent-commission-period.yml
+permissions:
+  contents: read
+jobs:
+  original-period-receipts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/install-postgres-17
+      - run: python3 scripts/ci/test-historical-agent-commission-period.py
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
