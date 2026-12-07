@@ -10,7 +10,7 @@
 -- @live-proof: position('prior-period-agent-commission:' in pg_get_functiondef('public.fn_club_weekly_accounting_summary(uuid)'::regprocedure))>0
 BEGIN;
 SET LOCAL lock_timeout = '2s';
-SET LOCAL statement_timeout = '30s';
+SET LOCAL statement_timeout = '8s';
 DO $preimage$
 BEGIN
   IF md5(pg_get_functiondef('public.fn_club_weekly_accounting_summary(uuid)'::regprocedure))
