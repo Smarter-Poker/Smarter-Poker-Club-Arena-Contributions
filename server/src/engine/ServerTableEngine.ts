@@ -788,6 +788,14 @@ export class ServerTableEngine extends ServerTableEngineHandEvents {
 
   private seatArrivalExpiryTimer: ReturnType<typeof setTimeout> | null = null;
 
+  override stop(): Promise<void> {
+    if (this.seatArrivalExpiryTimer) {
+      clearTimeout(this.seatArrivalExpiryTimer);
+      this.seatArrivalExpiryTimer = null;
+    }
+    return super.stop();
+  }
+
   /**
    * Append every tap and committed buy-in the hand boundary has not adopted
    * yet. A chair or player already on the payload keeps its entry: the roster

@@ -51,4 +51,7 @@ export class ObservedHands<T extends { userId?: string }> {
     this.active.delete(table);
     this.finished.delete(table);
   }
+  stats(): { active: number; finished: number } {
+    return { active: this.active.size, finished: this.finished.size };
+  }
 }

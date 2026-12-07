@@ -33,6 +33,11 @@ import {
   horseDecisionLatencyHealth,
   type HorseDecisionLatencyHealthSnapshot,
 } from '../observability/HorseDecisionLatencyHealth.js';
+import {
+  longUptimeMemoryHealth,
+  type LongUptimeMemorySnapshot,
+} from '../observability/LongUptimeMemoryTelemetry.js';
+import type { TableStateHubMemoryStats } from '../transport/TableStateHub.js';
 
 // Minimal structural typing so handlers don't need to import the GameServer
 // class (which lives in `index.ts`) nor the transport classes. Anything that
@@ -75,6 +80,11 @@ export interface HealthDeps {
    * rolling window (read-only diagnostic; never moves routing readiness).
    */
   horseDecisionLatency?: () => HorseDecisionLatencyHealthSnapshot | null;
+  /**
+   * Phase 4 Stream 3: bounded O(1) long-uptime RSS/heap baseline, peak, and
+   * delta telemetry (read-only diagnostic; never moves routing readiness).
+   */
+  longUptimeMemory?: () => LongUptimeMemorySnapshot | null;
 }
 
 export interface WsMetricsDeps {
@@ -83,6 +93,8 @@ export interface WsMetricsDeps {
     /** Optional — B12 backpressure counters. Climbing softDropped = clients
      *  cannot keep up; any hardDropped = a socket was evicted mid-session. */
     backpressureStats?(): { softDropped: number; hardDropped: number };
+    /** Optional — Phase 4 Stream 3 hub memory/cardinality counters. */
+    memoryStats?(): TableStateHubMemoryStats;
   };
   engineWs: {
     connectionCount(): number;
@@ -170,6 +182,7 @@ export function handleHealth(
   // body, never a routing verdict.
   const horseDiamondSpins = (deps.horseDiamondSpins ?? horseDiamondSpinsStatus)();
   const horseDecisionLatency = (deps.horseDecisionLatency ?? horseDecisionLatencyHealth)();
+  const longUptimeMemory = (deps.longUptimeMemory ?? longUptimeMemoryHealth)();
   const status = {
     ...snapshot,
     ...(horseJournal ? { horseJournal } : {}),
@@ -184,6 +197,9 @@ export function handleHealth(
     // Per-worker >100 ms starvation telemetry (5-minute rolling window, bounded O(1) memory).
     // Read-only diagnostic; never moves dealer routing readiness.
     ...(horseDecisionLatency ? { horseDecisionLatency } : {}),
+    // Long-uptime RSS/heap baseline, peak, and delta tracker (bounded O(1) memory).
+    // Read-only diagnostic; never moves dealer routing readiness.
+    ...(longUptimeMemory ? { longUptimeMemory } : {}),
   };
   sendJSON(res, dealerReady ? 200 : 503, status);
 }
@@ -209,6 +225,7 @@ export function handleWsMetrics(res: ServerResponse, deps: WsMetricsDeps): void 
     softDropped: 0,
     hardDropped: 0,
   };
+  const hubMemory = deps.tableStateHub.memoryStats?.();
   sendJSON(res, 200, {
     totalSubscribers: deps.tableStateHub.totalSubscribers(),
     activeConnections: deps.engineWs.connectionCount(),
@@ -219,6 +236,7 @@ export function handleWsMetrics(res: ServerResponse, deps: WsMetricsDeps): void 
     channelSockets: deps.channelHub?.connectionCount() ?? 0,
     channelUsers: deps.channelHub?.userCount() ?? 0,
     lobbySubscribers: deps.channelHub?.lobbySubscriberCount() ?? 0,
+    ...(hubMemory ? { hubMemory } : {}),
   });
 }
 

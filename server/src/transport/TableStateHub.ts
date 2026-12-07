@@ -107,6 +107,17 @@ export interface UserEventMessage {
 
 export type HubMessage = SnapshotMessage | DeltaMessage | EventMessage | UserEventMessage;
 
+export interface TableStateHubMemoryStats {
+  rooms: number;
+  emptyZombieRooms: number;
+  eventSeqs: number;
+  projections: number;
+  retainedTables: number;
+  observedActive: number;
+  observedFinished: number;
+  pendingRailbirdFlushes: number;
+}
+
 /**
  * Minimal interface a subscriber must satisfy.
  * The ws WebSocket class already has `.send` and `.readyState`, so a real
@@ -487,6 +498,12 @@ export class TableStateHub {
     if (!room.lastSnapshot) {
       message = { type: 'SNAPSHOT', tableId, seq: next, state: wireState };
     } else {
+      // Phase 4 Stream 3: 0-allocation structural equality fast-path before
+      // invoking fast-json-patch.compare() on identical no-op publishes.
+      if (wireStateEquals(room.lastSnapshot, wireState)) {
+        room.lastPublishedAt = Date.now();
+        return prev;
+      }
       const patch = compare(room.lastSnapshot, wireState) as JsonPatchOperation[];
       // ROUND 25 FIX (Bible V8 §6 reconnect FSM): no-op publishes (empty patch)
       // MUST NOT advance seq, otherwise the next real DELTA carries
@@ -623,9 +640,12 @@ export class TableStateHub {
     if (
       room.subscribers.size === 0 &&
       room.lastSnapshot === null &&
-      room.lazySnapshotProvider === null &&
-      room.lastSeq === 0
+      room.lazySnapshotProvider === null
     ) {
+      this.clearRailbirdTimer(room);
+      room.railbirdDirty = false;
+      room.coalescedRailbirds.clear();
+      this.observedHands.clear(tableId);
       this.rooms.delete(tableId);
       this.eventSeqs.delete(tableId);
     }
@@ -774,6 +794,10 @@ export class TableStateHub {
    * sequence reset.
    */
   dropTable(tableId: string): void {
+    const projection = this.projections.get(tableId);
+    if (projection && !projection.active()) {
+      this.projections.delete(tableId);
+    }
     this.observedHands.clear(tableId);
     const room = this.rooms.get(tableId);
     if (!room) return;
@@ -839,6 +863,39 @@ export class TableStateHub {
   replayStats(): { retainedTables: number; replayedEvents: number } {
     this.pruneRetained(Date.now());
     return { retainedTables: this.retained.size, replayedEvents: this.replayedEvents };
+  }
+
+  /**
+   * Phase 4 Stream 3: read-only memory/cardinality snapshot for /ws-metrics
+   * and long-uptime leak tracking.
+   */
+  memoryStats(): TableStateHubMemoryStats {
+    this.pruneRetained(Date.now());
+    let emptyZombieRooms = 0;
+    let pendingRailbirdFlushes = 0;
+    for (const room of this.rooms.values()) {
+      if (
+        room.subscribers.size === 0 &&
+        room.lastSnapshot === null &&
+        room.lazySnapshotProvider === null
+      ) {
+        emptyZombieRooms++;
+      }
+      if (room.railbirdTimer !== null) {
+        pendingRailbirdFlushes++;
+      }
+    }
+    const observed = this.observedHands.stats();
+    return {
+      rooms: this.rooms.size,
+      emptyZombieRooms,
+      eventSeqs: this.eventSeqs.size,
+      projections: this.projections.size,
+      retainedTables: this.retained.size,
+      observedActive: observed.active,
+      observedFinished: observed.finished,
+      pendingRailbirdFlushes,
+    };
   }
 
   // ─── Internals ─────────────────────────────────────────────────────────────

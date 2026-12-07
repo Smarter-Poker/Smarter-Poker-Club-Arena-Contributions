@@ -30,6 +30,16 @@ describe('handleHealth', () => {
     vi.unstubAllEnvs();
     resetHorseDecisionLatencyForTest();
   });
+  const longUptimeMemoryShape = expect.objectContaining({
+    uptimeHours: expect.any(Number),
+    sampleCount: expect.any(Number),
+    baselineRssMb: expect.any(Number),
+    baselineHeapUsedMb: expect.any(Number),
+    peakRssMb: expect.any(Number),
+    peakHeapUsedMb: expect.any(Number),
+    rssDeltaMb: expect.any(Number),
+    heapDeltaMb: expect.any(Number),
+  });
   const withDisabledJournal = (status: Record<string, unknown>) => ({
     ...status,
     horseJournal: expect.objectContaining({ mode: 'disabled', lastFailureReason: null }),
@@ -38,6 +48,7 @@ describe('handleHealth', () => {
     horseWorkSchedule: horseWorkScheduleEvidence(),
     overlayCover: overlayCoverEvidence(),
     horseDecisionLatency: horseDecisionLatencyHealth(),
+    longUptimeMemory: longUptimeMemoryShape,
   });
   function statusCodeFor(status: Record<string, unknown>): number {
     const { res, captured } = mockRes();
@@ -150,6 +161,7 @@ describe('handleHealth', () => {
       horseWorkSchedule: horseWorkScheduleEvidence(),
       overlayCover: overlayCoverEvidence(),
       horseDecisionLatency: horseDecisionLatencyHealth(),
+      longUptimeMemory: longUptimeMemoryShape,
     });
   });
 
@@ -168,6 +180,7 @@ describe('handleHealth', () => {
       horseWorkSchedule: horseWorkScheduleEvidence(),
       overlayCover: overlayCoverEvidence(),
       horseDecisionLatency: horseDecisionLatencyHealth(),
+      longUptimeMemory: longUptimeMemoryShape,
     });
     expect(parseJson(captured)).not.toHaveProperty('horseJournal');
   });
@@ -216,6 +229,7 @@ describe('handleHealth', () => {
       horseWorkSchedule: horseWorkScheduleEvidence(),
       overlayCover: overlayCoverEvidence(),
       horseDecisionLatency: horseDecisionLatencyHealth(),
+      longUptimeMemory: longUptimeMemoryShape,
     });
   });
 
@@ -259,6 +273,7 @@ describe('handleHealth', () => {
       horseWorkSchedule: horseWorkScheduleEvidence(),
       overlayCover: overlayCoverEvidence(),
       horseDecisionLatency: horseDecisionLatencyHealth(),
+      longUptimeMemory: longUptimeMemoryShape,
     });
     expect(status).not.toHaveProperty('horsePlo5Departure');
     expect(status).not.toHaveProperty('horseWorkSchedule');
@@ -414,6 +429,34 @@ describe('handleWsMetrics', () => {
       channelUsers: 0,
       lobbySubscribers: 0,
     });
+  });
+
+  it('includes hubMemory when tableStateHub exposes memoryStats()', () => {
+    const { res, captured } = mockRes();
+    const hubMemory = {
+      rooms: 4,
+      emptyZombieRooms: 0,
+      eventSeqs: 4,
+      projections: 1,
+      retainedTables: 0,
+      observedActive: 2,
+      observedFinished: 1,
+      pendingRailbirdFlushes: 1,
+    };
+    const tableStateHub = {
+      totalSubscribers: vi.fn().mockReturnValue(6),
+      memoryStats: vi.fn().mockReturnValue(hubMemory),
+    };
+    const engineWs = { connectionCount: vi.fn().mockReturnValue(3) };
+    handleWsMetrics(res, { tableStateHub, engineWs });
+    expect(captured.statusCode).toBe(200);
+    expect(parseJson(captured)).toEqual(
+      expect.objectContaining({
+        totalSubscribers: 6,
+        activeConnections: 3,
+        hubMemory,
+      })
+    );
   });
 });
 

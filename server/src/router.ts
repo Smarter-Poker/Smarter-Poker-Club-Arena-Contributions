@@ -58,6 +58,7 @@ import { handleInjectFault } from './handlers/faultInjection.js';
 import { handleGetActions, handleGetState } from './handlers/state.js';
 import { handleVoiceIce } from './handlers/voice.js';
 import type { ChannelHub } from './hub/ChannelHub.js';
+import type { TableStateHubMemoryStats } from './transport/TableStateHub.js';
 
 // ─── Internal API key (set in Hetzner env, same secret used by World Hub) ─────
 
@@ -115,7 +116,11 @@ type AnyGameServer = Parameters<typeof handleAction>[2]['gameServer'] &
 
 export interface RouterDeps {
   gameServer: AnyGameServer;
-  tableStateHub: { totalSubscribers(): number };
+  tableStateHub: {
+    totalSubscribers(): number;
+    backpressureStats?(): { softDropped: number; hardDropped: number };
+    memoryStats?(): TableStateHubMemoryStats;
+  };
   engineWs: { connectionCount(): number };
   channelHub: ChannelHub;
 }
