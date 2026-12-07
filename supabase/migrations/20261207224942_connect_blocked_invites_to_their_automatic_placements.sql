@@ -9,7 +9,9 @@ SET LOCAL lock_timeout = '1s';
 
 -- Take both membership DDL locks only in the qualified daily maintenance window.
 ALTER TABLE smarter_private.club_referral_placements ADD CONSTRAINT club_referral_placements_membership_fkey
-  FOREIGN KEY (club_id,user_id) REFERENCES public.club_members(club_id,user_id) ON DELETE CASCADE;
+  FOREIGN KEY (club_id,user_id) REFERENCES public.club_members(club_id,user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE smarter_private.club_referral_placements
+  VALIDATE CONSTRAINT club_referral_placements_membership_fkey;
 CREATE OR REPLACE FUNCTION public.fn_club_recorded_upline(p_club_id uuid,p_user_id uuid)
 RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $fn$
   SELECT nullif(CASE WHEN EXISTS (SELECT 1 FROM public.agents ag WHERE ag.club_id=m.club_id
@@ -21,6 +23,9 @@ $fn$;
 REVOKE ALL ON FUNCTION public.fn_club_recorded_upline(uuid,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_club_recorded_upline(uuid,uuid) TO service_role;
 
+INSERT INTO public.ca_declared_money_triggers (table_name,trigger_name,note)
+VALUES ('club_members','forget_replaced_referral',
+        'Discards superseded automatic referral placement receipts after a membership hierarchy change. Only private provenance records are deleted.');
 CREATE TRIGGER forget_replaced_referral AFTER UPDATE OF agent_id,role,membership_lifecycle_status,created_at
   ON public.club_members FOR EACH ROW WHEN
   (OLD.agent_id IS DISTINCT FROM NEW.agent_id OR OLD.role IS DISTINCT FROM NEW.role OR
@@ -106,8 +111,18 @@ BEGIN
 END $install$;
 
 -- Positive provenance for unverified ordinary memberships created before the fix.
--- Select-only. A historical receipt's immutable result gives the inviter and
+-- A historical receipt's immutable result gives the inviter and
 -- agent, while the before/after entry establishes that invite actually moved it.
+DO $seed$
+DECLARE
+  repair_xid bigint;
+BEGIN
+  -- A production-schema rehearsal can omit Supabase deployment history. In
+  -- its absence the repair transaction cannot certify a historical placement.
+  IF to_regclass('supabase_migrations.schema_migrations') IS NOT NULL THEN
+    SELECT xmin::text::bigint INTO repair_xid FROM supabase_migrations.schema_migrations
+     WHERE version='20261207180824' AND name='every_club_join_reads_the_recorded_referral_first';
+  END IF;
 WITH candidates AS (
   SELECT a.id AS attribution_id, a.inviter_id, a.joined_at, a.xmin::text::bigint AS attribution_xid,
          m.club_id, m.user_id, m.created_at AS membership_created_at, m.agent_id,
@@ -154,12 +169,7 @@ WITH candidates AS (
      h.actor_id IS NULL
      AND mod(h.transaction_id, 4294967296) = c.attribution_xid
      AND c.joined_at <= h.observed_at AND h.observed_at < c.joined_at + interval '10 minutes'
-     AND EXISTS (
-       SELECT 1 FROM supabase_migrations.schema_migrations s
-        WHERE s.version = '20261207180824'
-          AND s.name = 'every_club_join_reads_the_recorded_referral_first'
-          AND s.xmin::text::bigint = mod(h.transaction_id, 4294967296)
-     )
+     AND repair_xid = mod(h.transaction_id, 4294967296)
    )
 ), verified_source AS (
 SELECT DISTINCT ON (p.attribution_id) p.attribution_id, p.club_id, p.user_id, p.inviter_id,
@@ -179,6 +189,7 @@ SELECT DISTINCT ON (p.attribution_id) p.attribution_id, p.club_id, p.user_id, p.
 INSERT INTO smarter_private.club_referral_placements(club_id,user_id,member_created_at,referrer_id,agent_id)
 SELECT club_id,user_id,membership_created_at,inviter_id,placed_agent_id FROM verified_source
 ON CONFLICT (club_id,user_id) DO NOTHING;
+END $seed$;
 
 -- @probe-for: public.fn_club_recorded_upline
 DO $probe$ BEGIN

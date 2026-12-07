@@ -73,6 +73,7 @@ SCHEMA = f'''
 CREATE SCHEMA auth; CREATE SCHEMA extensions; CREATE SCHEMA smarter_private;
 CREATE SCHEMA supabase_migrations;
 CREATE TABLE supabase_migrations.schema_migrations(version text PRIMARY KEY,name text);
+CREATE TABLE ca_declared_money_triggers(table_name text,trigger_name text,note text,PRIMARY KEY(table_name,trigger_name));
 CREATE TABLE accounting_agreement_history(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,entity_type text,entity_key text,event_type text,observed_at timestamptz DEFAULT clock_timestamp(),transaction_id bigint,actor_id uuid,before_terms jsonb,after_terms jsonb);
 CREATE ROLE authenticated; CREATE ROLE anon; CREATE ROLE service_role;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
@@ -347,7 +348,16 @@ try:
             f"jsonb_build_object('role','player','agent_id','{OWNER}'),jsonb_build_object('role','player','agent_id','{AGENT}')); COMMIT;")
     ambiguous = player('legacy-unproven'); claim(ambiguous, 'AGENTAA'); join(ambiguous)
     q((MIG / '20261207224828_prepare_automatic_referral_placement_receipts.sql').read_text())
-    q((MIG / '20261207224942_connect_blocked_invites_to_their_automatic_placements.sql').read_text())
+    window_source = (MIG / '20261207224942_connect_blocked_invites_to_their_automatic_placements.sql').read_text()
+    # The native production-schema rehearsal omits Supabase's private deploy history.
+    q('CREATE DATABASE referral_snapshot TEMPLATE postgres')
+    snapshot = PSQL[:-1] + ['referral_snapshot']
+    run(snapshot, 'DROP SCHEMA supabase_migrations CASCADE')
+    run(snapshot, window_source)
+    check('the unmodified window migration installs without deployment history', run(snapshot, "SELECT convalidated FROM pg_constraint WHERE conname='club_referral_placements_membership_fkey'") == 't')
+    q(window_source)
+    check('the membership trigger has a purpose in the money-trigger register', q("SELECT count(*) FROM ca_declared_money_triggers WHERE table_name='club_members' AND trigger_name='forget_replaced_referral' AND length(note)>30") == '1')
+
 
     def receipt(u, club=KINGS):
         return q(f"SELECT referrer_id FROM smarter_private.club_referral_placements WHERE club_id='{club}' AND user_id='{u}'")
