@@ -84,6 +84,8 @@ export function classifyFleetFloorTriage({
   targetMin,
   tableCap,
   localHour = null,
+  alertname = null,
+  seatedHorses = null,
 }) {
   const dealing =
     typeof dealingTables === 'number' && Number.isFinite(dealingTables) && dealingTables >= 0
@@ -96,9 +98,18 @@ export function classifyFleetFloorTriage({
   const capTables =
     typeof tableCap === 'number' && Number.isInteger(tableCap) && tableCap >= 1 ? tableCap : null;
   const hour =
-    typeof localHour === 'number' && Number.isInteger(localHour) && localHour >= 0 && localHour <= 23
+    typeof localHour === 'number' &&
+    Number.isInteger(localHour) &&
+    localHour >= 0 &&
+    localHour <= 23
       ? localHour
       : null;
+  const seated =
+    typeof seatedHorses === 'number' && Number.isFinite(seatedHorses) && seatedHorses >= 0
+      ? seatedHorses
+      : null;
+  const checkSeated = alertname === 'HorseFleetNotSeated' && seated !== null;
+  const targetMinSeatedHorses = checkSeated && minTables !== null ? minTables * 4 : null;
 
   if (dealing === null || minTables === null) {
     return {
@@ -107,18 +118,26 @@ export function classifyFleetFloorTriage({
       targetMin: minTables,
       tableCap: capTables,
       localHour: hour,
-      summary: 'Live dealing table count or active fn_cash_hourly_table_range target was unreadable.',
+      ...(checkSeated ? { seatedHorses: seated, targetMinSeatedHorses } : {}),
+      summary:
+        'Live dealing table count or active fn_cash_hourly_table_range target was unreadable.',
     };
   }
 
-  if (dealing >= minTables) {
+  const tablesOk = dealing >= minTables;
+  const seatedOk = !checkSeated || seated >= targetMinSeatedHorses;
+
+  if (tablesOk && seatedOk) {
     return {
       verdict: 'at_or_above_designed_floor',
       dealingTables: dealing,
       targetMin: minTables,
       tableCap: capTables,
       localHour: hour,
-      summary: `Live dealing tables (${dealing}) meet or exceed active America/Chicago hour ${hour ?? '?'} target_min (${minTables}, cap=${capTables ?? '?'}).`,
+      ...(checkSeated ? { seatedHorses: seated, targetMinSeatedHorses } : {}),
+      summary: checkSeated
+        ? `Live dealing tables (${dealing}) and seated horses (${seated}) meet or exceed active America/Chicago hour ${hour ?? '?'} floor (target_min=${minTables}, min_horses=${targetMinSeatedHorses}, cap=${capTables ?? '?'}).`
+        : `Live dealing tables (${dealing}) meet or exceed active America/Chicago hour ${hour ?? '?'} target_min (${minTables}, cap=${capTables ?? '?'}).`,
     };
   }
 
@@ -128,7 +147,10 @@ export function classifyFleetFloorTriage({
     targetMin: minTables,
     tableCap: capTables,
     localHour: hour,
-    summary: `Live dealing tables (${dealing}) are below active America/Chicago hour ${hour ?? '?'} target_min (${minTables}, cap=${capTables ?? '?'}).`,
+    ...(checkSeated ? { seatedHorses: seated, targetMinSeatedHorses } : {}),
+    summary: checkSeated
+      ? `Live floor is below active America/Chicago hour ${hour ?? '?'} floor (dealingTables=${dealing} vs target_min=${minTables}; seatedHorses=${seated} vs target_min*4=${targetMinSeatedHorses}, cap=${capTables ?? '?'}).`
+      : `Live dealing tables (${dealing}) are below active America/Chicago hour ${hour ?? '?'} target_min (${minTables}, cap=${capTables ?? '?'}).`,
   };
 }
 
@@ -416,6 +438,7 @@ async function runInspect() {
            FROM public.fn_cash_hourly_table_range()`
       );
       let liveDealingTables = null;
+      let liveSeatedHorses = null;
       let healthFetchError = null;
       try {
         const healthUrl = (
@@ -431,6 +454,10 @@ async function runInspect() {
           if (typeof n === 'number' && Number.isFinite(n) && n >= 0) {
             liveDealingTables = n;
           }
+          const sh = h?.horsesSeated ?? h?.horseFleet?.horsesSeated ?? h?.seatedHorses;
+          if (typeof sh === 'number' && Number.isFinite(sh) && sh >= 0) {
+            liveSeatedHorses = sh;
+          }
         } else {
           healthFetchError = `HTTP ${res.status}`;
         }
@@ -441,12 +468,15 @@ async function runInspect() {
       context.fleetFloorTarget = {
         hourlyRange,
         liveDealingTables,
+        ...(inc.alertname === 'HorseFleetNotSeated' ? { liveSeatedHorses } : {}),
         healthFetchError,
         classification: classifyFleetFloorTriage({
           dealingTables: liveDealingTables,
           targetMin: rangeRow ? Number(rangeRow.target_min) : null,
           tableCap: rangeRow ? Number(rangeRow.table_cap) : null,
           localHour: rangeRow ? Number(rangeRow.local_hour) : null,
+          alertname: inc.alertname,
+          seatedHorses: liveSeatedHorses,
         }),
       };
     }

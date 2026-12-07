@@ -126,10 +126,25 @@ describe('fleet floor alarms honour the lowest designed cap in fn_cash_hourly_ta
     expect(gsSrc).toContain('poker_fleet_floor_target_tables');
     expect(gsSrc).toContain('dealRateVerifier.snapshot().fleetFloorTargetTables');
 
-    expect(resolveDesignedFleetFloorTables(1)).toBe(1);
+    expect(resolveDesignedFleetFloorTables(1)).toBe(NIGHT_MIN_OPEN_TABLES);
+    expect(resolveDesignedFleetFloorTables(2)).toBe(2);
     expect(resolveDesignedFleetFloorTables(6)).toBe(6);
     expect(resolveDesignedFleetFloorTables(null)).toBe(NIGHT_MIN_OPEN_TABLES);
     expect(resolveDesignedFleetFloorTables(0)).toBe(NIGHT_MIN_OPEN_TABLES);
     expect(resolveDesignedFleetFloorTables(NaN)).toBe(NIGHT_MIN_OPEN_TABLES);
+  });
+
+  it('DealRateVerifier clamps dynamic floor to FLEET_FLOOR_TABLES and wires MIN_TABLES_TO_JUDGE into executable code', () => {
+    const raw = readFileSync(VERIFIER_PATH, 'utf8');
+    const code = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '');
+    expect(code).toMatch(
+      /Math\.max\(\s*FLEET_FLOOR_TABLES\s*,\s*resolveDesignedFleetFloorTables\(/
+    );
+    const judgeRefs = code.match(/\bMIN_TABLES_TO_JUDGE\b/g) ?? [];
+    expect(
+      judgeRefs.length,
+      'MIN_TABLES_TO_JUDGE must not be a dead unused constant — it must be referenced in DealRateVerifier executable code'
+    ).toBeGreaterThanOrEqual(2);
+    expect(code).toMatch(/tableIds\.length\s*<\s*MIN_TABLES_TO_JUDGE/);
   });
 });

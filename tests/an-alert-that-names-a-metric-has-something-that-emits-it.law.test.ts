@@ -45,6 +45,7 @@ import {
   producedAtBuild,
   haveCommit,
   engineBuildSha,
+  hasVerifiedRolloutFallback,
 } from '../scripts/ci/check-alert-rules-match.mjs';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -398,5 +399,42 @@ describe('an alert that names a metric has something that emits it', () => {
     expect(guard).not.toContain('every rule reads a real series');
     // COULD NOT TELL is exit 2, never 0.
     expect(guard).toContain('COULD NOT TELL WHICH BUILD IS RUNNING');
+  });
+
+  it('allows an ahead-of-engine metric ONLY when every referencing rule has a verified live rollout fallback', () => {
+    const guardedExpr = `
+      (
+        (poker_horses_seated < (poker_fleet_floor_target_tables * 4))
+        or
+        (poker_horses_seated < 8 unless on() poker_fleet_floor_target_tables >= 0)
+      )
+      unless on() max_over_time(poker_maintenance_break_active[6m]) == 1
+    `;
+    const unguardedExpr = 'poker_fleet_floor_target_tables < 2';
+    const live = (m: string) => m === 'poker_horses_seated';
+
+    // Guarded single rule with live fallback metric -> verified.
+    expect(hasVerifiedRolloutFallback('poker_fleet_floor_target_tables', [guardedExpr], live)).toBe(
+      true
+    );
+
+    // Fallback whose own metric is NOT live on the running engine -> refused.
+    expect(
+      hasVerifiedRolloutFallback('poker_fleet_floor_target_tables', [guardedExpr], () => false)
+    ).toBe(false);
+
+    // Unguarded rule -> refused.
+    expect(
+      hasVerifiedRolloutFallback('poker_fleet_floor_target_tables', [unguardedExpr], live)
+    ).toBe(false);
+
+    // One guarded + one unguarded rule referencing the same metric -> refused.
+    expect(
+      hasVerifiedRolloutFallback(
+        'poker_fleet_floor_target_tables',
+        [guardedExpr, unguardedExpr],
+        live
+      )
+    ).toBe(false);
   });
 });

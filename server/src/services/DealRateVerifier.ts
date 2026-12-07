@@ -678,8 +678,11 @@ export class DealRateVerifier {
 
   /**
    * Read the active America/Chicago hour's designed `target_min` from
-   * `public.fn_cash_hourly_table_range`, failing closed to `FLEET_FLOOR_TABLES`
-   * (2) if the RPC is unavailable, returns an error, or yields an invalid value.
+   * `public.fn_cash_hourly_table_range`, clamped to at least
+   * `FLEET_FLOOR_TABLES` (2) so 0 or 1 dealing table always triggers
+   * `ClubArenaFleetFloorLost` instead of bypassing Guard 2 into the deal-rate
+   * silence restart path, and failing closed to `FLEET_FLOOR_TABLES` if the
+   * RPC is unavailable, returns an error, or yields an invalid value.
    */
   private async resolveFleetFloorTables(generation: number | null): Promise<number> {
     try {
@@ -689,7 +692,7 @@ export class DealRateVerifier {
       const row = Array.isArray(data) ? data[0] : data;
       const rawMin =
         row && typeof row === 'object' ? Number((row as { target_min?: unknown }).target_min) : NaN;
-      return resolveDesignedFleetFloorTables(rawMin);
+      return Math.max(FLEET_FLOOR_TABLES, resolveDesignedFleetFloorTables(rawMin));
     } catch {
       return FLEET_FLOOR_TABLES;
     }
@@ -921,6 +924,15 @@ export class DealRateVerifier {
             resolveEngineAlert('ClubArenaFleetSilent', COMPONENT, 'Hands are being dealt again'),
             'DealRateVerifier.fleet_silent_resolve_failed'
           );
+          return;
+        }
+
+        // Guard 2 (silence judge floor): even when an early-morning fleet is at
+        // its designed 2-table floor (tableIds.length >= floorTables), fewer
+        // than MIN_TABLES_TO_JUDGE (3) tables is too small a sample to declare
+        // the entire engine process dead and trigger a Docker restart.
+        if (tableIds.length < MIN_TABLES_TO_JUDGE) {
+          this.silentChecks = 0;
           return;
         }
 

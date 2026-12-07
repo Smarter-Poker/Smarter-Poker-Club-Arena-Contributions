@@ -283,4 +283,39 @@ describe('DealRateVerifier - the horse fleet seeding loop', () => {
     await v.check();
     expect(v.snapshot().fleetFloorTargetTables).toBe(2);
   });
+
+  it('clamps target_min=1 to FLEET_FLOOR_TABLES (2) so 1 table raises ClubArenaFleetFloorLost and never enters silence restart', async () => {
+    const v = new DealRateVerifier(() => tables(1));
+    answers({ count: 0, error: null });
+    rpc.mockResolvedValue({
+      data: [{ local_hour: 6, target_min: 1, table_cap: 2 }],
+      error: null,
+    });
+    for (let i = 0; i < 4; i++) await v.check();
+    const s = v.snapshot();
+    expect(s.fleetFloorTargetTables).toBe(2);
+    expect(s.belowFloorChecks).toBe(4);
+    expect(s.silentChecks).toBe(0);
+    expect(s.dbConfirmedDead).toBe(false);
+    expect(raised.some((r) => r.alertname === 'ClubArenaFleetFloorLost')).toBe(true);
+    expect(raised.some((r) => r.alertname === 'ClubArenaFleetSilent')).toBe(false);
+  });
+
+  it('guards a 2-table early-morning fleet against false dbConfirmedDead restarts via MIN_TABLES_TO_JUDGE', async () => {
+    const v = new DealRateVerifier(() => tables(2));
+    answers({ count: 0, error: null });
+    rpc.mockResolvedValue({
+      data: [{ local_hour: 6, target_min: 1, table_cap: 2 }],
+      error: null,
+    });
+    for (let i = 0; i < 5; i++) await v.check();
+    const s = v.snapshot();
+    expect(s.fleetFloorTargetTables).toBe(2);
+    expect(s.belowFloorChecks).toBe(0);
+    expect(s.handsInWindow).toBe(0);
+    expect(s.silentChecks).toBe(0);
+    expect(s.dbConfirmedDead).toBe(false);
+    expect(raised.some((r) => r.alertname === 'ClubArenaFleetSilent')).toBe(false);
+    expect(raised.some((r) => r.alertname === 'ClubArenaFleetFloorLost')).toBe(false);
+  });
 });

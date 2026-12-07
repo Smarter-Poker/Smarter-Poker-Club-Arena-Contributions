@@ -237,8 +237,9 @@ export const NIGHT_MIN_OPEN_TABLES = 2;
 
 /**
  * Resolve the active America/Chicago hour's designed minimum open tables from
- * `public.fn_cash_hourly_table_range` (`target_min`), failing closed to
- * `NIGHT_MIN_OPEN_TABLES` (2) when the DB value is absent, non-integer, or < 1.
+ * `public.fn_cash_hourly_table_range` (`target_min`), clamped to at least
+ * `NIGHT_MIN_OPEN_TABLES` (2) and failing closed to `NIGHT_MIN_OPEN_TABLES`
+ * when the DB value is absent, non-integer, or < 1.
  */
 export function resolveDesignedFleetFloorTables(designedMinTables?: number | null): number {
   if (
@@ -246,7 +247,7 @@ export function resolveDesignedFleetFloorTables(designedMinTables?: number | nul
     Number.isInteger(designedMinTables) &&
     designedMinTables >= 1
   ) {
-    return designedMinTables;
+    return Math.max(NIGHT_MIN_OPEN_TABLES, designedMinTables);
   }
   return NIGHT_MIN_OPEN_TABLES;
 }

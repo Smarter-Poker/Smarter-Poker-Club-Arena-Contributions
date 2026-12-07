@@ -998,8 +998,9 @@ describe('the night keeps open the tables it still needs', () => {
     expect(NIGHT_MIN_PLAYERS).toBe(4);
   });
 
-  it('resolves dynamic designed min tables with fail-closed fallback to NIGHT_MIN_OPEN_TABLES', () => {
-    expect(resolveDesignedFleetFloorTables(1)).toBe(1);
+  it('resolves dynamic designed min tables with NIGHT_MIN_OPEN_TABLES lower clamp and fail-closed fallback', () => {
+    expect(resolveDesignedFleetFloorTables(1)).toBe(NIGHT_MIN_OPEN_TABLES);
+    expect(resolveDesignedFleetFloorTables(2)).toBe(2);
     expect(resolveDesignedFleetFloorTables(5)).toBe(5);
     expect(resolveDesignedFleetFloorTables(null)).toBe(NIGHT_MIN_OPEN_TABLES);
     expect(resolveDesignedFleetFloorTables(undefined)).toBe(NIGHT_MIN_OPEN_TABLES);
@@ -1007,7 +1008,7 @@ describe('the night keeps open the tables it still needs', () => {
     expect(resolveDesignedFleetFloorTables(-2)).toBe(NIGHT_MIN_OPEN_TABLES);
     expect(resolveDesignedFleetFloorTables(2.5)).toBe(NIGHT_MIN_OPEN_TABLES);
 
-    expect(nightTablesNeeded(0, 5, 1)).toBe(1);
+    expect(nightTablesNeeded(0, 5, 1)).toBe(NIGHT_MIN_OPEN_TABLES);
     expect(nightTablesNeeded(0, 20, 6)).toBe(6);
     expect(nightTablesNeeded(0, 5, null)).toBe(NIGHT_MIN_OPEN_TABLES);
   });

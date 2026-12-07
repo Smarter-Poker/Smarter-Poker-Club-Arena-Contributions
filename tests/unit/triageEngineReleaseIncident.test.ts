@@ -159,6 +159,37 @@ describe('triage-engine-release-incident — read-only triage and sanctioned cla
     ).toMatchObject({
       verdict: 'unknown',
     });
+
+    // HorseFleetNotSeated compares seatedHorses against target_min * 4 in addition to table count
+    expect(
+      classifyFleetFloorTriage({
+        dealingTables: 3,
+        targetMin: 2,
+        tableCap: 3,
+        localHour: 4,
+        alertname: 'HorseFleetNotSeated',
+        seatedHorses: 6,
+      })
+    ).toMatchObject({
+      verdict: 'below_designed_floor',
+      seatedHorses: 6,
+      targetMinSeatedHorses: 8,
+    });
+
+    expect(
+      classifyFleetFloorTriage({
+        dealingTables: 3,
+        targetMin: 2,
+        tableCap: 3,
+        localHour: 4,
+        alertname: 'HorseFleetNotSeated',
+        seatedHorses: 10,
+      })
+    ).toMatchObject({
+      verdict: 'at_or_above_designed_floor',
+      seatedHorses: 10,
+      targetMinSeatedHorses: 8,
+    });
   });
 
   it('keeps the workflow strictly manual-only, least-privilege, bot-guarded, fast-checkout, and free of SSH/release mutation', () => {

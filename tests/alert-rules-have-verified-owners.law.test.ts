@@ -1,7 +1,8 @@
 /**
- * LAW: 100% of active alerts in infra/monitoring/alert-rules.yml have a
- *      verified owner entry in infra/monitoring/alert-owners.json, and every
- *      listed sourcePaths entry exists on disk.
+ * LAW: 100% of active alerts across ALL Prometheus rule files loaded by
+ *      infra/monitoring/prometheus.yml have a verified owner entry in
+ *      infra/monitoring/alert-owners.json, and every listed sourcePaths entry
+ *      exists on disk.
  * ═══════════════════════════════════════════════════════════════════════════
  *
  * Every firing Prometheus alert must map deterministically to its owning repo,
@@ -15,8 +16,9 @@ import { join } from 'node:path';
 import YAML from 'yaml';
 
 const ROOT = join(__dirname, '..');
-const RULES_PATH = join(ROOT, 'infra/monitoring/alert-rules.yml');
-const OWNERS_PATH = join(ROOT, 'infra/monitoring/alert-owners.json');
+const MON_DIR = join(ROOT, 'infra/monitoring');
+const PROMETHEUS_PATH = join(MON_DIR, 'prometheus.yml');
+const OWNERS_PATH = join(MON_DIR, 'alert-owners.json');
 
 interface AlertOwnerEntry {
   ownerRepo?: unknown;
@@ -30,28 +32,49 @@ interface AlertOwnersRegistry {
   alerts?: Record<string, AlertOwnerEntry>;
 }
 
+function loadActiveRuleFiles(): string[] {
+  const prom = readFileSync(PROMETHEUS_PATH, 'utf8');
+  const block = (prom.split(/^rule_files:/m)[1] ?? '').split(/\n(?=[a-z_]+:)/)[0];
+  return [...block.matchAll(/^\s+-\s+(\S+\.yml)\s*$/gm)].map((m) => m[1].split('/').pop()!);
+}
+
 function loadActiveAlertNames(): string[] {
-  const doc = YAML.parse(readFileSync(RULES_PATH, 'utf8')) as {
-    groups?: { rules?: { alert?: string }[] }[];
-  };
   const names = new Set<string>();
-  for (const g of doc.groups ?? []) {
-    for (const r of g.rules ?? []) {
-      if (typeof r.alert === 'string' && r.alert.trim().length > 0) {
-        names.add(r.alert.trim());
+  for (const file of loadActiveRuleFiles()) {
+    const p = join(MON_DIR, file);
+    if (!existsSync(p)) continue;
+    const doc = YAML.parse(readFileSync(p, 'utf8')) as {
+      groups?: { rules?: { alert?: string }[] }[];
+    };
+    for (const g of doc.groups ?? []) {
+      for (const r of g.rules ?? []) {
+        if (typeof r.alert === 'string' && r.alert.trim().length > 0) {
+          names.add(r.alert.trim());
+        }
       }
     }
   }
   return [...names].sort();
 }
 
-describe('every active alert in infra/monitoring/alert-rules.yml has a verified owner', () => {
+describe('every active alert across all loaded Prometheus rule files has a verified owner', () => {
+  const activeRuleFiles = loadActiveRuleFiles();
   const activeAlerts = loadActiveAlertNames();
   const registry = JSON.parse(readFileSync(OWNERS_PATH, 'utf8')) as AlertOwnersRegistry;
   const owners = registry.alerts ?? {};
 
-  it('covers 100% of active alerts in alert-rules.yml with no unmapped or stale entries', () => {
-    expect(activeAlerts.length).toBeGreaterThan(20);
+  it('covers 100% of active alerts across all loaded rule files with no unmapped or stale entries', () => {
+    expect(activeRuleFiles).toEqual(
+      expect.arrayContaining([
+        'alert-rules.yml',
+        'tournament-rules.yml',
+        'spin-rules.yml',
+        'slo-alerts.yml',
+        'engine-freeze-rules.yml',
+        'recovery-rules.yml',
+      ])
+    );
+    expect(activeAlerts.length).toBeGreaterThan(150);
     expect(registry.schemaVersion).toBe(1);
 
     const missing = activeAlerts.filter(
@@ -65,7 +88,7 @@ describe('every active alert in infra/monitoring/alert-rules.yml has a verified 
       .sort();
     expect(
       stale,
-      `stale alerts in alert-owners.json not in alert-rules.yml: ${stale.join(', ')}`
+      `stale alerts in alert-owners.json not in active rule files: ${stale.join(', ')}`
     ).toEqual([]);
   });
 

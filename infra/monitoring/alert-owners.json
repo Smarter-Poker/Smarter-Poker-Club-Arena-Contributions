@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "Authoritative alert-to-owner mapping for every active alert in infra/monitoring/alert-rules.yml. Verified by tests/alert-rules-have-verified-owners.law.test.ts.",
+  "description": "Authoritative alert-to-owner mapping for every active alert across all Prometheus rule files loaded by infra/monitoring/prometheus.yml. Verified by tests/alert-rules-have-verified-owners.law.test.ts.",
   "alerts": {
     "EngineDown": {
       "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
@@ -1077,6 +1077,652 @@
       ],
       "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
       "incidentClass": "player_experience"
+    },
+    "TournamentNeverStarted": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "MttStartedLate": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "MttLaunchLatenessBlind": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "TournamentFleetUnserved": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "MttPlayStopped": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "MttFleetNotDealing": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "MttBreakDidNotEnd": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "TournamentStuckCompleting": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "TournamentSeatlessPhantoms": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "TournamentCompletedUnpaid": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "TournamentMetricsStale": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "TournamentLobbyEmpty": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "TournamentsDecidedButUnfinished": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "HorsesCommittedToDecidedGames": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "TournamentFinishRefusalsPersisting": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "TournamentsBlockedByUnreconciledFees": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/services/ScheduledTournamentService.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "tournament_lifecycle"
+    },
+    "DatabaseDeadlocksElevated": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/GameServer.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "database_health"
+    },
+    "SettlementLaneConvoy": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/TournamentMetrics.ts",
+        "server/src/GameServer.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "financial_settlement"
+    },
+    "HorseFleetMetricsStale": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/HorseFleetMetrics.ts",
+        "server/src/services/HorseFleetManager.ts",
+        "infra/monitoring/tournament-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "horse_fleet"
+    },
+    "SpinDrawFairnessDrift": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/SpinMetrics.ts",
+        "server/src/services/HorseDiamondSpins.ts",
+        "infra/monitoring/spin-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "spin_fairness_and_lifecycle"
+    },
+    "SpinMetricsStale": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/SpinMetrics.ts",
+        "server/src/services/HorseDiamondSpins.ts",
+        "infra/monitoring/spin-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "spin_fairness_and_lifecycle"
+    },
+    "SpinPrizeUnpaid": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/SpinMetrics.ts",
+        "server/src/services/HorseDiamondSpins.ts",
+        "infra/monitoring/spin-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "spin_fairness_and_lifecycle"
+    },
+    "SpinDrawBookingGapOpened": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/SpinMetrics.ts",
+        "server/src/services/HorseDiamondSpins.ts",
+        "infra/monitoring/spin-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "spin_fairness_and_lifecycle"
+    },
+    "SpinDrawNeverBooked": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/SpinMetrics.ts",
+        "server/src/services/HorseDiamondSpins.ts",
+        "infra/monitoring/spin-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "spin_fairness_and_lifecycle"
+    },
+    "SpinFleetProducingNothing": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/SpinMetrics.ts",
+        "server/src/services/HorseDiamondSpins.ts",
+        "infra/monitoring/spin-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "spin_fairness_and_lifecycle"
+    },
+    "RakeAttributionBacklog": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/SpinMetrics.ts",
+        "server/src/services/HorseDiamondSpins.ts",
+        "infra/monitoring/spin-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "spin_fairness_and_lifecycle"
+    },
+    "SpinRevealChronicallyLate": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/SpinMetrics.ts",
+        "server/src/services/HorseDiamondSpins.ts",
+        "infra/monitoring/spin-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "spin_fairness_and_lifecycle"
+    },
+    "SpinReservePoolThin": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/SpinMetrics.ts",
+        "server/src/services/HorseDiamondSpins.ts",
+        "infra/monitoring/spin-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "spin_fairness_and_lifecycle"
+    },
+    "SpinHumanWaitingForOpponents": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/SpinMetrics.ts",
+        "server/src/services/HorseDiamondSpins.ts",
+        "infra/monitoring/spin-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "spin_fairness_and_lifecycle"
+    },
+    "SpinUnfilledBacklog": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/SpinMetrics.ts",
+        "server/src/services/HorseDiamondSpins.ts",
+        "infra/monitoring/spin-rules.yml"
+      ],
+      "verificationCommand": "npx vitest run tests/unit/spinLoadedRuleContract.test.ts",
+      "incidentClass": "spin_experience"
+    },
+    "SpinSeatFirstBookingRefusedRepeatedly": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/SpinMetrics.ts",
+        "server/src/services/seatFirstPrecheckMetrics.ts",
+        "infra/monitoring/spin-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "spin_experience"
+    },
+    "SLOEngineAvailability": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/engine/ServerTableEngineBase.ts",
+        "infra/monitoring/slo-alerts.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_slo"
+    },
+    "SLOHandsAreNotBeingDealt": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/engine/ServerTableEngineBase.ts",
+        "infra/monitoring/slo-alerts.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_slo"
+    },
+    "SLOTableHasStalled": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/engine/ServerTableEngineBase.ts",
+        "infra/monitoring/slo-alerts.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_slo"
+    },
+    "SLOActionLatencyDegraded": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/engine/ServerTableEngineBase.ts",
+        "infra/monitoring/slo-alerts.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_slo"
+    },
+    "SLOBroadcastLatencyDegraded": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/engine/ServerTableEngineBase.ts",
+        "infra/monitoring/slo-alerts.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_slo"
+    },
+    "SLOSettlementSuccess": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/engine/ServerTableEngineBase.ts",
+        "infra/monitoring/slo-alerts.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "financial_settlement"
+    },
+    "SLODatabaseErrorBudget": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/services/supabase/dbReplyMetrics.ts",
+        "server/src/GameServer.ts",
+        "infra/monitoring/slo-alerts.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "database_health"
+    },
+    "PokerTablesFrozen": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/services/DealRateVerifier.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_freeze_and_liveness"
+    },
+    "PokerFleetWideStall": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/services/DealRateVerifier.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_freeze_and_liveness"
+    },
+    "PokerTournamentTableNeverStarted": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/services/DealRateVerifier.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_freeze_and_liveness"
+    },
+    "PokerEngineCannotBeReplaced": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/maintenance/freezeState.ts",
+        "server/src/GameServer.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "npx vitest run tests/the-runbook-names-what-it-cites.law.test.ts",
+      "incidentClass": "engine_release"
+    },
+    "PokerRestartGateHeldByStuckPermit": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/maintenance/freezeState.ts",
+        "server/src/GameServer.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "npx vitest run tests/the-runbook-names-what-it-cites.law.test.ts",
+      "incidentClass": "engine_release"
+    },
+    "EngineReleaseOwnerStale": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/maintenance/freezeState.ts",
+        "server/src/GameServer.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "npx vitest run tests/the-runbook-names-what-it-cites.law.test.ts",
+      "incidentClass": "engine_release"
+    },
+    "EngineReleaseOwnerLooping": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/maintenance/freezeState.ts",
+        "server/src/GameServer.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "npx vitest run tests/the-runbook-names-what-it-cites.law.test.ts",
+      "incidentClass": "engine_release"
+    },
+    "EngineReleaseOwnerBlind": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/maintenance/freezeState.ts",
+        "server/src/GameServer.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "npx vitest run tests/the-runbook-names-what-it-cites.law.test.ts",
+      "incidentClass": "engine_release"
+    },
+    "PokerSettlementBlocked": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/engine/ServerTableEngineBase.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "financial_settlement"
+    },
+    "EngineScrapeDown": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/services/DealRateVerifier.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_freeze_and_liveness"
+    },
+    "EngineDiscoveryStalled": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/services/DealRateVerifier.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_freeze_and_liveness"
+    },
+    "EngineLivenessDead": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/services/DealRateVerifier.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_freeze_and_liveness"
+    },
+    "EngineHandsStopped": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/services/DealRateVerifier.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_freeze_and_liveness"
+    },
+    "EngineFleetThroughputCollapsed": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/services/DealRateVerifier.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_freeze_and_liveness"
+    },
+    "EngineRestartedOutsideTheBreak": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/services/DealRateVerifier.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_freeze_and_liveness"
+    },
+    "EngineTableRebuildChurn": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/GameServer.ts",
+        "server/src/services/DealRateVerifier.ts",
+        "infra/monitoring/engine-freeze-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "engine_freeze_and_liveness"
+    },
+    "StatsHandIndexLagging": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": ["server/src/GameServer.ts", "infra/monitoring/engine-freeze-rules.yml"],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "player_stats_pipeline"
+    },
+    "StatsLiveTriggerMissingHands": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": ["server/src/GameServer.ts", "infra/monitoring/engine-freeze-rules.yml"],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "player_stats_pipeline"
+    },
+    "StatsWitnessAuditDisagrees": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": ["server/src/GameServer.ts", "infra/monitoring/engine-freeze-rules.yml"],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "player_stats_pipeline"
+    },
+    "StatsAllInEquityCoverageLow": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": ["server/src/GameServer.ts", "infra/monitoring/engine-freeze-rules.yml"],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "player_stats_pipeline"
+    },
+    "StatsHealthReadStale": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": ["server/src/GameServer.ts", "infra/monitoring/engine-freeze-rules.yml"],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "player_stats_pipeline"
+    },
+    "RecoveryStackDegraded": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "infra/monitoring/autoheal-gate.sh",
+        "infra/monitoring/deploy.sh",
+        "infra/monitoring/recovery-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "recovery_stack"
+    },
+    "RecoveryStackUnverified": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "infra/monitoring/autoheal-gate.sh",
+        "infra/monitoring/deploy.sh",
+        "infra/monitoring/recovery-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "recovery_stack"
+    },
+    "EngineReleaseGateNeverOpens": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/maintenance/freezeState.ts",
+        "infra/monitoring/autoheal-gate.sh",
+        "infra/monitoring/recovery-rules.yml"
+      ],
+      "verificationCommand": "npx vitest run tests/the-runbook-names-what-it-cites.law.test.ts",
+      "incidentClass": "engine_release"
+    },
+    "RestartGateHeldByUndurableTables": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "server/src/maintenance/freezeState.ts",
+        "infra/monitoring/autoheal-gate.sh",
+        "infra/monitoring/recovery-rules.yml"
+      ],
+      "verificationCommand": "npx vitest run tests/the-runbook-names-what-it-cites.law.test.ts",
+      "incidentClass": "engine_release"
+    },
+    "ReliabilityControllerStale": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "infra/monitoring/cron-health-server.js",
+        "infra/monitoring/recovery-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "reliability_controller"
+    },
+    "ReliabilityControllerMetricsAbsent": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "infra/monitoring/cron-health-server.js",
+        "infra/monitoring/recovery-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "reliability_controller"
+    },
+    "ReliabilityControllerOutboxStuck": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "infra/monitoring/cron-health-server.js",
+        "infra/monitoring/recovery-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "reliability_controller"
+    },
+    "ReliabilityControllerIntakeRejections": {
+      "ownerRepo": "Smarter-Software-PIQ/Smarter-Poker-Club-Arena",
+      "sourcePaths": [
+        "infra/monitoring/cron-health-server.js",
+        "infra/monitoring/recovery-rules.yml"
+      ],
+      "verificationCommand": "node scripts/ci/check-monitoring-drift.mjs",
+      "incidentClass": "reliability_controller"
     }
   }
 }

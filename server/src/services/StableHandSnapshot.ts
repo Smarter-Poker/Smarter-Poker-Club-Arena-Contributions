@@ -216,6 +216,27 @@ export async function enabledGamesFor(hostId: string): Promise<EnabledGame[] | n
     .filter((g) => g.variant.length > 0 && Number.isFinite(g.bb) && g.bb > 0);
 }
 
+/**
+ * Read the active America/Chicago hour's designed `target_min` from
+ * `public.fn_cash_hourly_table_range`, failing closed to `null` when the RPC
+ * is unavailable, errors, or yields an invalid value. `nightTablesNeeded`
+ * clamps and falls back to `NIGHT_MIN_OPEN_TABLES` via
+ * `resolveDesignedFleetFloorTables`.
+ */
+export async function readDesignedMinTables(): Promise<number | null> {
+  try {
+    if (typeof supabase?.rpc !== 'function') return null;
+    const { data, error } = await supabase.rpc('fn_cash_hourly_table_range');
+    if (error) return null;
+    const row = Array.isArray(data) ? data[0] : data;
+    const rawMin =
+      row && typeof row === 'object' ? Number((row as { target_min?: unknown }).target_min) : NaN;
+    return Number.isInteger(rawMin) && rawMin >= 1 ? rawMin : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function buildFloorSnapshot(): Promise<FloorSnapshot> {
   const now = chicagoNow();
   const hosts: HostSnapshot[] = [];
@@ -394,12 +415,15 @@ export async function buildFloorSnapshot(): Promise<FloorSnapshot> {
     });
   }
 
+  const designedMinTables = await readDesignedMinTables();
+
   return {
     cashActivityScale: now.cashActivityScale,
     chicagoHour: now.hour,
     chicagoMinute: now.minute,
     hosts,
     killed: killed(),
+    designedMinTables,
     unreadableHosts,
   };
 }
