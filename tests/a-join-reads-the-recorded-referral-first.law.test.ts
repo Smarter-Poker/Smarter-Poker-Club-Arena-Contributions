@@ -15,6 +15,8 @@
  *      asking fails this test.
  *   3. The claim and the join take the same per-player lock, so neither can
  *      miss the other.
+ *   4. An invite is verified whether the player verified before or after the
+ *      join (fn_club_invite_mark_verified, 20261207193153).
  *
  * Behaviour proof on the real function bodies:
  * scripts/ci/test-recorded-referral-placement.py
@@ -37,6 +39,7 @@ const DOORS: Record<string, string[]> = {
   fn_redeem_club_invite_code: [ASK],
   tr_referral_recorded_settles_referral: [ASK, 'fn_club_membership_lock('],
   fn_join_club_atomic: ['club_invite_attributions', 'fn_redeem_club_invite_code('],
+  fn_club_invite_mark_verified: ["a.status = 'joined' AND a.verified_at IS NULL"],
   fn_club_invite_claim: ['fn_club_membership_lock(', 'fn_club_new_member_is_unplaced('],
 };
 
@@ -84,6 +87,8 @@ function violations(sql: string): string[] {
 describe('a join reads the recorded referral before the owner fallback', () => {
   it('the migration edits every door', () => {
     for (const door of Object.keys(DOORS)) {
+      // Redefined whole by 20261207193153; the later-migration rule below reads it.
+      if (door === 'fn_club_invite_mark_verified') continue;
       expect(MIG, door).toMatch(new RegExp(`\\(\\d+, 'public\\.${door}\\(`));
     }
     expect(MIG).toContain('COALESCE(public.fn_club_recorded_upline(p_club_id, v_uid), v_owner)');

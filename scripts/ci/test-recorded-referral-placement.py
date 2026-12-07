@@ -16,6 +16,7 @@ import json, os, pathlib, re, shutil, subprocess, tempfile, time
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MIG = ROOT / 'supabase/migrations'
 SELF = MIG / '20261207180824_every_club_join_reads_the_recorded_referral_first.sql'
+LABELS = MIG / '20261207193153_members_who_joined_from_an_invite_read_as_joined.sql'
 PG = pathlib.Path(os.environ.get('PG_BIN', '/usr/lib/postgresql/17/bin'))
 PORT = '55871'
 cluster = pathlib.Path(tempfile.mkdtemp(prefix='refp-'))
@@ -107,7 +108,6 @@ CREATE FUNCTION fn_raise_notification(uuid,text,text,text,text,jsonb) RETURNS vo
 CREATE FUNCTION fn_settle_signup_referral(uuid) RETURNS jsonb LANGUAGE sql AS $$SELECT '{{}}'::jsonb$$;
 CREATE FUNCTION fn_club_invite_notify(uuid,text,text,text,text,jsonb) RETURNS void LANGUAGE sql AS $$INSERT INTO notifications VALUES($1,$2,$6)$$;
 CREATE FUNCTION fn_club_invite_is_exempt(uuid) RETURNS boolean LANGUAGE sql AS $$SELECT false$$;
-CREATE FUNCTION fn_club_invite_mark_verified(uuid) RETURNS int LANGUAGE sql AS $$SELECT 0$$;
 CREATE FUNCTION fn_club_invite_join_path(uuid,uuid,text) RETURNS text LANGUAGE sql AS $$SELECT '/join'$$;
 CREATE FUNCTION fn_club_membership_lock(uuid) RETURNS void LANGUAGE sql AS $$SELECT pg_advisory_xact_lock(hashtextextended($1::text,77431))$$;
 CREATE FUNCTION fn_club_membership_count(uuid,uuid DEFAULT NULL) RETURNS int LANGUAGE sql AS $$SELECT count(*)::int FROM club_members WHERE user_id=$1 AND club_id IS DISTINCT FROM $2$$;
@@ -176,12 +176,14 @@ try:
         'fn_redeem_club_invite_code': '16f8badbcc4ebf359bbfe478ab3bca83', 'fn_join_club_atomic': '9aacdb3a9a2e083d30141d7d56f0373d',
         # Read from production 2026-12-07 before the migration was written.
         'fn_club_invite_claim': 'ab3abcbd96b403c22ac4b9be5598626e',
+        'fn_club_invite_mark_verified': 'ebd22202ac5b86fb28fdfa368d2f2a8b',
         'fn_ca_signup_bonus': 'a5aa30de1c7b8b8675f333435bfea58a',
         'fn_sp_grant_promo_signup_chips': '66678bfe7ae6493329415454c4b39f40',
     }
     for name in ['fn_join_club_membership_impl', 'fn_join_club', 'fn_redeem_club_invite_code', 'fn_join_club_atomic']:
         q((fixtures / (name + '.sql')).read_text())
     q(body('20261202221439_club_invite_notifies_the_inviter_only_on_join.sql', 'fn_club_invite_claim'))
+    q(body('20261202221439_club_invite_notifies_the_inviter_only_on_join.sql', 'fn_club_invite_mark_verified'))
     q(body('20261206184148_bankroll_challenge_45_day_cap_and_chip_dumping_rules.sql', 'fn_ca_signup_bonus'))
     q(body('20261203223337_owner_reviews_a_refused_signup.sql', 'fn_sp_grant_promo_signup_chips'))
     q(body('20261019092248_every_confirmed_referral_is_paid_once_and_the_pending_one_co.sql', 'tr_referral_recorded_settles_referral'))
@@ -299,6 +301,40 @@ try:
     p = player('approved')
     claim(p, 'PRVTEEE'); join(p, club='77777')
     check('a claimed club invite admits, as it always has', member(p, PRIVATE)['status'] == 'active' and member(p, PRIVATE)['agent_id'] == AGENT)
+    print('-- join first, verify the phone afterwards (Luvtasuck, BarryWhite)')
+
+    def verify(u, phone):
+        q(f"UPDATE profiles SET phone='{phone}', phone_verified=true WHERE id='{u}'; SELECT fn_club_invite_mark_verified('{u}');")
+
+    def verified_at(u):
+        return q(f"SELECT verified_at IS NOT NULL FROM club_invite_attributions WHERE user_id='{u}'") == 't'
+
+    q(f"UPDATE profiles SET phone='+1 312 555 0100', phone_verified=true WHERE id='{AGENT}'")
+    early = player('jointhenverify', AGENT)
+    claim(early, 'AGENTAA'); join(early); verify(early, '3125550111')
+    check('BEFORE: verifying after the join is not counted', invite(early) == 'joined' and not verified_at(early))
+    check('BEFORE: the label of a member who joined with no code is stale', invite(muffs) == 'signed_up')
+    waiting = player('neverjoined')
+    claim(waiting, 'AGENTAA')
+    homes = "SELECT md5(string_agg(user_id||':'||coalesce(agent_id::text,'')||':'||coalesce(invited_by::text,''),',' ORDER BY club_id,user_id)) FROM club_members"
+    before, told = q(homes), q('SELECT count(*) FROM notifications')
+    q(LABELS.read_text())
+    check('the member who joined reads joined, from when they joined', invite(muffs) == 'joined' and q(f"SELECT a.joined_at=m.joined_at FROM club_invite_attributions a JOIN club_members m USING(club_id,user_id) WHERE a.user_id='{muffs}'") == 't')
+    check('the player who joined then verified is counted', invite(early) == 'joined' and verified_at(early))
+    check('a player who never joined is not called joined', invite(waiting) == 'signed_up')
+    check('the correction moves nobody and tells nobody', q(homes) == before and q('SELECT count(*) FROM notifications') == told)
+    p = player('newjoinverify', AGENT)
+    claim(p, 'AGENTAA'); join(p); verify(p, '3125550122')
+    check('a new player who joins then verifies is counted', invite(p) == 'joined' and verified_at(p) and member(p)['agent_id'] == AGENT)
+    p = player('verifythenjoin', AGENT)
+    claim(p, 'AGENTAA'); verify(p, '3125550133')
+    check('a player who verifies first still reads verified', invite(p) == 'verified' and verified_at(p))
+    join(p)
+    check('and then joined', invite(p) == 'joined' and verified_at(p) and member(p)['agent_id'] == AGENT)
+    p = player('samephone', AGENT)
+    claim(p, 'AGENTAA'); join(p); verify(p, '312-555-0100')
+    check('the same-phone check reads a joined invite too', invite(p) == 'blocked' and not verified_at(p))
+
     bad = run(PSQL + ['-c', "SELECT count(*) FROM club_members m JOIN clubs c ON c.id=m.club_id WHERE m.agent_id=m.user_id"])
     check('nobody is their own upline', bad == '0')
     print(f'recorded referral placement: {passed} checks passed')
