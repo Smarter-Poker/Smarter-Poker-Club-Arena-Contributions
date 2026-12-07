@@ -385,7 +385,15 @@ describe('a job token cannot start trusted work', () => {
     );
     // No other job of the file can dispatch a workflow.
     for (const [name, job] of Object.entries(stageJobs)) {
-      if (name === 'start-backup-as-estate-app' || name === 'readiness-rescue-dispatch') continue;
+      // next-election-dispatch (2026-12-07) sends as the estate App only and
+      // has no job-token send at all (pinned in
+      // tests/a-quiet-cycle-still-starts-the-next-one.law.test.ts).
+      if (
+        name === 'start-backup-as-estate-app' ||
+        name === 'readiness-rescue-dispatch' ||
+        name === 'next-election-dispatch'
+      )
+        continue;
       expect(JSON.stringify(job.steps ?? []), name).not.toContain('backup-engine.yml/dispatches');
     }
     for (const f of [

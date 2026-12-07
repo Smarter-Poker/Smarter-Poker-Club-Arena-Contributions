@@ -1541,6 +1541,200 @@ jobs:
           echo "Cycle $RELEASE_DATE did not seal ($REASON): Backup run $backup_id certifies main for the next cycle (refresh job: $refresh)."
           { echo "### Next Cycle"; echo ""; echo "- $REASON: Backup run $backup_id (\`$title\`), sent by $sender, certifies main for the next cycle. $elects"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
+  next-election-evaluate:
+    # A QUIET CYCLE STILL STARTS THE NEXT ONE (2026-12-07).
+    # WHY. The Backup started after a cycle is meant to be the next cycle's
+    # election event, and it is one only when there is something to certify.
+    # "Backup after seal" with nothing ahead of the sealed build ends near
+    # start + 7m and a "Backup after keep-serving" that plans nothing ends
+    # near start + 26m; the next election window opens at start + 50m, so
+    # both elect nothing. GitHub delivers about four of this workflow's 96
+    # scheduled runs a day, which left a stretch with no push to one machine:
+    # the cron on the owner's Mac. On 2026-12-07 that Mac was off from 00:41
+    # to 10:09 Chicago, nothing merged between 04:26 and the 10:00 cutoff,
+    # and the 10:00 cycle had no owner.
+    # WHAT. The run that owns a cycle holds ONCE, until two minutes after
+    # the next election window opens, and looks. When no Stage run can own
+    # the next cycle yet and no Backup whose completion would elect is still
+    # running, the job below starts ONE Backup of main as the estate App,
+    # titled "Backup after keep-serving <cycle>". It plans nothing and ends
+    # in about a minute (or certifies main's newest build if one is
+    # waiting), and its completion is the event the election above already
+    # admits under the title "Automatic Backup daily reservation". No
+    # trigger, timer, election rule or reader changes: a cycle that has an
+    # owner now always gives the next cycle one.
+    # Decisions live in scripts/release/next-election-keeper.py. This job
+    # holds no secret, dispatches nothing and cannot fail the run.
+    if: needs.detect.outputs.admission_allowed == 'true' && needs.detect.outputs.daily_preparation == 'true' && needs.detect.outputs.owner_window_id == '' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && !((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
+    name: Hold Until The Next Election Opens And See Whether It Has An Event
+    needs: [detect]
+    runs-on: ubuntu-latest
+    # The owner's detect job ends at the cutoff (start - 30m) and the next
+    # window opens at start + 50m: about 82 minutes of waiting, bounded at
+    # 100 by the script, plus the reads.
+    timeout-minutes: 115
+    continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      send: ${{ steps.look.outputs.send }}
+      cycle: ${{ steps.look.outputs.cycle }}
+      next: ${{ steps.look.outputs.next }}
+      reason: ${{ steps.look.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect.outputs.protected_sha }}
+          sparse-checkout: |
+            scripts/release/next-election-keeper.py
+            scripts/release/cycle-without-outcome.py
+            server/src/maintenance/maintenanceSchedulePolicy.json
+          sparse-checkout-cone-mode: false
+      - name: Wait once for the next election window, then look for its event
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_DATE: ${{ needs.detect.outputs.daily_preparation_date }}
+        run: |
+          set -euo pipefail
+          policy=server/src/maintenance/maintenanceSchedulePolicy.json
+          say() { echo "$1"; { echo "### Next Election"; echo ""; echo "- $1"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
+          echo "send=false" >> "$GITHUB_OUTPUT"
+          [[ "$RELEASE_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2})?$ ]] || { say "No cycle identity for this run ($RELEASE_DATE); nothing is held."; exit 0; }
+          plan=$(python3 -B scripts/release/next-election-keeper.py plan --cycle "$RELEASE_DATE" --policy "$policy") \
+            || { say "The election after $RELEASE_DATE could not be planned; nothing is held."; exit 0; }
+          if [ "$(sed -n 's/^hold=//p' <<< "$plan")" != true ]; then
+            say "Cycle $RELEASE_DATE: $(sed -n 's/^reason=//p' <<< "$plan")."
+            exit 0
+          fi
+          wait=$(sed -n 's/^wait=//p' <<< "$plan")
+          next=$(sed -n 's/^next=//p' <<< "$plan")
+          open=$(sed -n 's/^open=//p' <<< "$plan")
+          cutoff=$(sed -n 's/^cutoff=//p' <<< "$plan")
+          [[ "$wait" =~ ^[0-9]+$ && "$open" =~ ^[1-9][0-9]*$ && "$cutoff" =~ ^[1-9][0-9]*$ ]] || { say "No bounded wait for the election after $RELEASE_DATE; nothing is held."; exit 0; }
+          echo "Waiting $wait s for the election of $next to open."
+          sleep "$wait"
+          # Both lists are read with the job token. A list that cannot be
+          # read is left empty on disk, which the script reads as "could not
+          # tell", never as "nothing there".
+          stamp() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+          created="$(stamp "$open")..$(stamp "$((cutoff + 1200))")"
+          : > "$RUNNER_TEMP/stage-runs.json"
+          : > "$RUNNER_TEMP/backup-runs.json"
+          for _ in 1 2 3; do
+            if gh api "repos/$REPO/actions/workflows/stage-engine-release.yml/runs?branch=main&per_page=100&created=$created" > "$RUNNER_TEMP/stage-runs.json" 2>/dev/null; then break; fi
+            : > "$RUNNER_TEMP/stage-runs.json"
+            sleep 5
+          done
+          for _ in 1 2 3; do
+            if gh api "repos/$REPO/actions/workflows/backup-engine.yml/runs?branch=main&per_page=50" > "$RUNNER_TEMP/backup-runs.json" 2>/dev/null; then break; fi
+            : > "$RUNNER_TEMP/backup-runs.json"
+            sleep 5
+          done
+          verdict=$(python3 -B scripts/release/next-election-keeper.py decide --cycle "$RELEASE_DATE" --policy "$policy" \
+            --stage-runs "$RUNNER_TEMP/stage-runs.json" --backup-runs "$RUNNER_TEMP/backup-runs.json") \
+            || { say "The election of $next could not be judged; nothing is sent."; exit 0; }
+          reason=$(sed -n 's/^reason=//p' <<< "$verdict")
+          if [ "$(sed -n 's/^send=//p' <<< "$verdict")" != true ]; then
+            say "Election of $next: no Backup started ($reason)."
+            exit 0
+          fi
+          say "Election of $next: $reason; one quiet Backup is owed."
+          {
+            echo "send=true"
+            echo "cycle=$RELEASE_DATE"
+            echo "next=$next"
+            echo "reason=$reason"
+          } >> "$GITHUB_OUTPUT"
+
+  next-election-dispatch:
+    # THE ONE SEND (2026-12-07). The App key lives only in the main-only
+    # environment github-app-main, so this is its own job and it checks out
+    # nothing. It sends one workflow_dispatch of backup-engine.yml on main
+    # with after_cycle and refresh=false, as the estate GitHub App
+    # (smarter-poker-autopilot[bot]): Backup trusts the App like a person
+    # when it cites no intent, and a run the App starts raises workflow_run.
+    # NO JOB-TOKEN FALLBACK. A run the job token starts raises no
+    # workflow_run event, so it could not start the election; without an App
+    # token nothing is sent and the log says so. The operator fallback on the
+    # owner's Mac (scripts/ops/cutover-operator-preparation.mjs) stays in
+    # place for that case. This job cannot fail the run.
+    if: needs.next-election-evaluate.result == 'success' && needs.next-election-evaluate.outputs.send == 'true' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && !((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
+    name: Start One Quiet Backup As The Estate App So The Next Cycle Has An Owner
+    needs: [next-election-evaluate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    environment: github-app-main
+    permissions:
+      actions: read
+    steps:
+      - name: Mint the estate App token for this one dispatch
+        id: app-token
+        # Never fatal: without a token the next step sends nothing and says so.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.AUTOPILOT_APP_ID }}
+          private-key: ${{ secrets.AUTOPILOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: Smarter-Poker-Club-Arena
+          permission-actions: write
+      - name: Start one quiet Backup of main and read back who started it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          CYCLE: ${{ needs.next-election-evaluate.outputs.cycle }}
+          NEXT: ${{ needs.next-election-evaluate.outputs.next }}
+          REASON: ${{ needs.next-election-evaluate.outputs.reason }}
+        run: |
+          set -euo pipefail
+          [[ "$CYCLE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2})?$ ]] || { echo "::error::No cycle identity ($CYCLE); nothing is sent."; exit 1; }
+          if [ -z "$APP_TOKEN" ]; then
+            echo "::warning title=NO ESTATE APP TOKEN, NOTHING SENT::No estate App token could be minted (see the step above). A Backup the job token starts raises no workflow_run event and could not start the election of ${NEXT:-the next cycle}, so nothing is sent; a push, a delivered schedule or the operator fallback on the Mac must start it."
+            exit 0
+          fi
+          jq -cn --arg cycle "$CYCLE" '{ref: "main", inputs: {after_cycle: $cycle, refresh: "false"}}' > "$RUNNER_TEMP/quiet-dispatch.json"
+          jq -e --arg cycle "$CYCLE" '.ref == "main" and .inputs.after_cycle == $cycle and .inputs.refresh == "false" and ((.inputs | keys | length) == 2) and ((keys | length) == 2)' \
+            "$RUNNER_TEMP/quiet-dispatch.json" >/dev/null
+          title="Backup after keep-serving $CYCLE"
+          sent_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          # The run this dispatch started, read with the job token: "<id> <actor>".
+          started() {
+            gh api "repos/$REPO/actions/workflows/backup-engine.yml/runs?event=workflow_dispatch&per_page=30" |
+              jq -r --arg title "$title" --arg sent "$sent_at" \
+                '[.workflow_runs[] | select(.display_title == $title and .created_at >= $sent)][0] | if . == null then empty else "\(.id) \(.triggering_actor.login // .actor.login // "unknown")" end'
+          }
+          accepted=true
+          GH_TOKEN="$APP_TOKEN" gh api --method POST "repos/$REPO/actions/workflows/backup-engine.yml/dispatches" --input "$RUNNER_TEMP/quiet-dispatch.json" >/dev/null || accepted=false
+          # One POST only. A refused or lost answer is read back, never sent
+          # again: GitHub may have accepted it and list the run late.
+          backup_id=''
+          actor=unknown
+          for _ in $(seq 1 12); do
+            read -r backup_id actor <<< "$(started || true)" || true
+            [ -z "$backup_id" ] || break
+            sleep 5
+          done
+          if ! [[ "$backup_id" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::warning title=QUIET BACKUP NOT STARTED::The estate App dispatch (accepted: $accepted) started no \"$title\" run; the election of ${NEXT:-the next cycle} still needs a push, a delivered schedule or the operator fallback on the Mac."
+            exit 0
+          fi
+          # WHO STARTED IT, READ BACK (CLAUDE.md 10.86). Only a run GitHub
+          # records under the App's name raises workflow_run.
+          if [ "$actor" = 'smarter-poker-autopilot[bot]' ]; then
+            elects="Its completion starts the election of ${NEXT:-the next cycle} (started by $actor)."
+          else
+            elects="Its completion may not start the election (GitHub records it as started by $actor)."
+            echo "::warning title=ESTATE APP RUN NOT ATTRIBUTED::The dispatch was sent as the estate App but GitHub records Backup run $backup_id as started by $actor."
+          fi
+          echo "Backup run $backup_id (\"$title\") started: $REASON. $elects"
+          { echo "### Next Election"; echo ""; echo "- $REASON: Backup run $backup_id (\`$title\`) started as the estate App. $elects"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
   cutover-outcome-record:
     # A REPEATED CUTOVER REFUSAL CANNOT HIDE (2026-11-24, incident fix audit,
     # CR1). From 11-18 the scheduled cutover kept serving cycle after cycle on

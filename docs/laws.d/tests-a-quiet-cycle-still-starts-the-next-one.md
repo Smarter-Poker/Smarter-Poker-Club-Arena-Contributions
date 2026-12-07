@@ -1,0 +1,3 @@
+# tests/a-quiet-cycle-still-starts-the-next-one.law.test.ts
+
+The Stage run that owns a cycle holds once, until two minutes after the next cycle's election window opens, and when no Stage run can own the next cycle and no Backup whose completion would elect is running, it sends one Backup of main as the estate App ("Backup after keep-serving <cycle>"), whose completion the election already admits. Never with the job token (its run raises no workflow_run), at most once, never before the window opens or within ten minutes of its cutoff; an unreadable run list still gives the cycle an event. On 2026-12-07 the 10:00 Chicago cycle had no owner: nothing merged, no schedule was delivered and the owner's Mac, the last fallback, was off.

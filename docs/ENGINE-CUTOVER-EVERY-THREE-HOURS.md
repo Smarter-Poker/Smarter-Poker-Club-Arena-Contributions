@@ -211,6 +211,21 @@ Law: `tests/every-cycle-has-an-owner-or-says-so.law.test.ts`. Changelog: `docs/c
 
 Law: `tests/the-estate-app-starts-the-next-cycle.law.test.ts`. Changelog: `docs/changelog/2026-11-27-the-estate-app-starts-the-next-cycle.md`.
 
+## A Quiet Cycle Still Starts The Next One (2026-12-07)
+
+**Why.** The "still open" line above happened: on 2026-12-07 nothing merged between 04:26 and the 10:00 cutoff, the 07:00 cycle's post-seal Backup ended before the 10:00 election window opened, no schedule was delivered, and the owner's Mac, the last fallback, was off from 00:41 to 10:09 Chicago. The 10:00 cycle had no owner.
+
+**The fix.** The Stage run that owns a cycle (job `next-election-evaluate`) holds once, until two minutes after the next cycle's election window opens (start + 52 minutes on an ordinary day), and reads Stage's and Backup's run lists. When no Stage run can own the next cycle and no Backup whose completion would elect is still running, the job `next-election-dispatch` sends ONE Backup of main as the estate App, titled `Backup after keep-serving <cycle>`, with `after_cycle` and `refresh=false` only. It plans nothing and ends in about a minute, or certifies main's newest build if one is waiting, and its completion is the workflow_run the election already admits under `Automatic Backup daily reservation`. Every cycle that has an owner therefore gives the next one an owner. No trigger, timer, election rule or reader changed.
+
+- Decisions live in `scripts/release/next-election-keeper.py`; the election rule is read from `scripts/release/cycle-without-outcome.py`, not copied.
+- Without an estate App token nothing is sent: a job-token run raises no workflow_run and could not elect. The Mac fallback stays for that case.
+- An unreadable run list is "could not tell" and still gives the cycle an event: one extra quiet Backup costs a minute, a cycle with no owner costs the cycle.
+- Never before the window opens, never within ten minutes of its cutoff, and never on the daily policy (the next window is five hours away).
+
+**For the custodian.** The owner run's summary says, under "Next Election", either which run or Backup already started the next election or which quiet Backup it sent and who GitHub records as starting it.
+
+Law: `tests/a-quiet-cycle-still-starts-the-next-one.law.test.ts`. Changelog: `docs/changelog/2026-12-07-a-quiet-cycle-still-starts-the-next-one.md`.
+
 ## An Engine-Inert Migration Does Not Stale A Certificate (O33, 2026-11-26)
 
 **Why.** The 1:00 PM CST cycle of November 26 was lost. The only certified candidate, `13bce958d4c3`, was refused at selection: "Backup copy lacks installed migration 20261126011318, 20261126014018, 20261126014434, 20261126064723" (issue #11599, 12:30 PM CST). Those four merged and installed at about 7:15 AM CST, after the certified copy was taken. Each one is only `BEGIN`, `SET LOCAL lock_timeout`, one or two `fn_ca_horse_option_register(...)` calls with literal arguments, and `COMMIT`: one row of `public.ca_horse_option_whitelist` per call. No engine code reads that table. The engine's only runtime reads that reach it, `fn_ca_horse_option_switch_effective` and `fn_ca_horse_style_switch_effective`, go through `fn_ca_horse_option_switch_states` and use only an option's kind, which a register call never changes for an option that already has a switch row. A copy lacking such rows certifies the same engine.

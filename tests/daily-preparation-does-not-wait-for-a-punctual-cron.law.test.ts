@@ -518,6 +518,10 @@ describe('the workflow adds chances, not authority', () => {
       // O27 (2026-11-25): a cycle that did not seal starts the next one;
       // pinned by tests/a-cycle-that-did-not-seal-starts-the-next-one.law.test.ts.
       'next-candidate-after-cycle',
+      // 2026-12-07: a quiet cycle still starts the next one; pinned by
+      // tests/a-quiet-cycle-still-starts-the-next-one.law.test.ts.
+      'next-election-dispatch',
+      'next-election-evaluate',
       // Wave J/L: bounded active self-healing at T-82m / T-45m readiness gates,
       // split into read-only evaluator (no secrets) + tiny github-app-main
       // dispatcher; dispatches at most one deduplicated rescue Backup per cycle
@@ -1694,7 +1698,13 @@ describe('the owner says what the cycle will find while there is still time (O25
     // readiness-rescue-dispatch (tiny github-app-main sender) run parallel
     // bounded self-healing at T-82m / T-45m when AT RISK with zero candidate;
     // nothing in the cutover path needs them and they add no trigger or timer.
-    expect(Object.keys(stage.jobs).length).toBe(12);
+    // Fourteen since 2026-12-07: next-election-evaluate (read-only, holds
+    // once after the cutoff until the next election window opens) and
+    // next-election-dispatch (tiny github-app-main sender) start one quiet
+    // Backup when nothing else has started the next election. They run after
+    // the admission, nothing in the cutover path needs them, and they add no
+    // trigger, timer or election rule.
+    expect(Object.keys(stage.jobs).length).toBe(14);
     for (const job of ['detect', 'selection', 'signal', 'window-migrations'])
       expect([stage.jobs[job].needs ?? []].flat().join(' ')).not.toContain('cycle-');
     for (const [name, job] of Object.entries(stage.jobs) as Array<
