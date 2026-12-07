@@ -616,12 +616,15 @@ async function main(argv) {
     const i = rest.indexOf('--pr');
     number = i >= 0 ? Number(rest[i + 1]) : null;
     if (i >= 0 && !Number.isInteger(number)) throw new Error('--pr needs a pull request number');
-  } else if (mode === 'on-push') {
+  } else if (mode === 'on-push' || mode === 'on-cycle') {
+    // on-cycle (2026-12-07): the engine receiver finished a cutover. The same
+    // decision as a push: hold a window that is open or near, sweep one that
+    // just closed, otherwise end in seconds.
     const action = pushAction(Date.now(), declaredCutoverCadence());
-    console.log(`push: ${action}`);
+    console.log(`${mode === 'on-cycle' ? 'cycle' : 'push'}: ${action}`);
     if (action === 'none') return;
   } else {
-    throw new Error('usage: migration-merge-window.mjs sweep [--pr N] | keep [--pr N] | on-push');
+    throw new Error('usage: migration-merge-window.mjs sweep [--pr N] | keep [--pr N] | on-push | on-cycle');
   }
   const kept = await keep({ repo, number, targetUrl });
   if (kept === false || (Array.isArray(kept) && !passClean(kept))) process.exitCode = 1;
