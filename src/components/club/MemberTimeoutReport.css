@@ -1,0 +1,114 @@
+/* Timeout Report on the player record (Dan 2026-12-06), #SmarterDesign:
+   the record's own .mm-card case, arena-meter tiles, an arena-switch range
+   and arena-ledger-row records. Inks from the workspace schema only. */
+
+.mm-timeouts > * {
+  position: relative;
+  z-index: 2;
+}
+
+.arena-workspace .mm-timeouts__range {
+  margin: 7px 0;
+}
+
+.mm-timeouts__meters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0 0 7px;
+}
+
+.mm-timeouts__meters dt {
+  color: #9fbacc;
+  font:
+    700 10px/1.2 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+  letter-spacing: 0.04em;
+}
+
+.mm-timeouts__meters dd {
+  margin: 2px 0 0;
+  color: #f1f5fc;
+  font:
+    800 18px/1.1 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-timeouts__meters [data-tone='live'] dd {
+  color: #74dfff;
+}
+
+.mm-timeouts__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 420px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.mm-timeouts__list > li {
+  padding: 6px 10px;
+}
+
+.mm-timeouts__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mm-timeouts__when {
+  color: #74dfff;
+  font:
+    700 12px/1.2 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-timeouts__action {
+  color: #dce5ef;
+  font:
+    700 12px/1.2 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+}
+
+.mm-timeouts__reason {
+  margin-top: 2px;
+  color: #f1f5fc;
+  font:
+    800 14px/1.2 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+}
+
+.mm-timeouts__meta {
+  margin-top: 2px;
+  color: #9fbacc;
+  font:
+    400 12px/1.35 Arial,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.mm-timeouts__note {
+  margin: 8px 0 0;
+  color: #9fbacc;
+  font:
+    400 12px/1.35 'Roboto Condensed',
+    'Arial Narrow',
+    Arial,
+    sans-serif;
+}

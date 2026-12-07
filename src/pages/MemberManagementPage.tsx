@@ -64,6 +64,7 @@ import { ChangeHistoryCase } from '../components/club/RosterRecords';
 import ChipTransferModal from '../components/agent/ChipTransferModal';
 import MemberWatchAtTable from '../components/club/MemberWatchAtTable';
 import MemberWinLossCard from '../components/club/MemberWinLossCard';
+import MemberTimeoutReport from '../components/club/MemberTimeoutReport';
 import MemberUplineCard from '../components/club/MemberUplineCard';
 import AgentCashoutPanel from '../components/agent/AgentCashoutPanel';
 import { useClubPendingCashoutsRead } from '../hooks/useClubPendingCashouts';
@@ -1191,6 +1192,17 @@ export default function MemberManagementPage() {
         {detail!.capabilities.can_view_financials && resolvedClubId && identity!.user_id && (
           <MemberWinLossCard
             key={`winloss:${resolvedClubId}:${identity!.user_id}`}
+            clubId={resolvedClubId}
+            userId={identity!.user_id}
+            refreshKey={recordRevision}
+          />
+        )}
+
+        {/* ── Timeout report (Dan 2026-12-06) ──────────────────────────────── */}
+
+        {resolvedClubId && identity!.user_id && (
+          <MemberTimeoutReport
+            key={`timeouts:${resolvedClubId}:${identity!.user_id}`}
             clubId={resolvedClubId}
             userId={identity!.user_id}
             refreshKey={recordRevision}
