@@ -1,4 +1,5 @@
-/* THE SMARTER HUD: Today and By Position (wave 3 lane D). Compact tables in the sheet's own ink and type; 375px first. */
+/* THE SMARTER HUD: Today and By Position (wave 3 lane D). Compact tables in the sheet's own ink and type; 375px first. Every
+   text size is N * var(--hud-px), the HUD's text-size rule (PlayerHud.css). */
 .hud-pt__panel {
   gap: 14px;
   padding-bottom: 8px;
@@ -7,7 +8,7 @@
   margin: 0;
   padding: 0 3px;
   color: var(--hud-ink-soft);
-  font: 700 14px/1.25 var(--hud-type);
+  font: 700 calc(14 * var(--hud-px))/1.25 var(--hud-type);
 }
 .hud-pt__table {
   width: 100%;
@@ -20,7 +21,7 @@
 .hud-pt__table th {
   padding: 0 4px;
   color: var(--hud-ink-soft);
-  font: 700 13px/1.15 var(--hud-type);
+  font: 700 calc(13 * var(--hud-px))/1.15 var(--hud-type);
   text-align: center;
   letter-spacing: 0.02em;
 }
@@ -42,22 +43,22 @@
 }
 .hud-pt__rate {
   display: block;
-  font: 800 19px/1.05 var(--hud-type);
+  font: 800 calc(19 * var(--hud-px))/1.05 var(--hud-type);
   font-variant-numeric: tabular-nums;
 }
 .hud-pt__unit {
   margin-left: 1px;
-  font-size: 12px;
+  font-size: calc(12 * var(--hud-px));
   color: var(--hud-ink-soft);
 }
 .hud-pt__n {
   display: block;
   color: var(--hud-ink-soft);
-  font: 600 11.5px/1.2 var(--hud-type);
+  font: 600 calc(11.5 * var(--hud-px))/1.2 var(--hud-type);
   font-variant-numeric: tabular-nums;
 }
 @media (min-width: 600px) {
   .hud-pt__rate {
-    font-size: 22px;
+    font-size: calc(22 * var(--hud-px));
   }
 }

@@ -8,9 +8,9 @@
  * still sent). A position split and one day are a player's own small samples; shrinking them toward the population
  * would print the population, not him. The packet carries the compact PlayerHudRate (pct, n) only.
  *
- * THE SHARED SAMPLE BANDS (docs/player-hud wave 3 contract): nothing sent here carries a hand count above 500 or an
- * opportunity count above 200, for any seat. The rate is worked out from the full sample first; only the printed
- * count is capped. The client prints a value at the cap as "500+" / "200+".
+ * TRUE COUNTS. Every count here is the full sample. The shared sample bands are applied where an opponent's packet
+ * leaves the engine (PlayerHudSampleBands.ts: /hud/table and /hud/player), the same as for every other count;
+ * /hud/me sends the viewer his own true counts.
  *
  * WHAT IS LEFT OUT. `byPosition` is absent when no position has an opportunity yet; `today` is always present once
  * the today profile is loaded (no hand today prints as zero hands).
@@ -20,17 +20,12 @@ import type { PlayerHudPositionRow, PlayerHudRate, PlayerHudToday } from './Play
 import type { PlayerHudCountRow } from './PlayerHudFormatCounters.js';
 import { PLAYER_HUD_POSITIONS, type PlayerHudTodayRows } from './PlayerHudPositionToday.js';
 
-/** the shared sample bands (the same values as the wave 3 contract's PLAYER_HUD_*_SHOWN_CAP) */
-export const PLAYER_HUD_POSITION_TODAY_HANDS_CAP = 500;
-export const PLAYER_HUD_POSITION_TODAY_SAMPLE_CAP = 200;
+const wholeCount = (n: number): number => Math.max(0, Math.round(Number(n) || 0));
 
-const capHands = (n: number): number =>
-  Math.min(PLAYER_HUD_POSITION_TODAY_HANDS_CAP, Math.max(0, Math.round(Number(n) || 0)));
-
-/** A raw-count rate with its printed n capped (its rate is from the full sample). */
+/** A raw-count rate and its full sample. */
 function rate(row: PlayerHudCountRow | undefined): PlayerHudRate {
   const s = buildPlayerHudCountStat('rate', 'rate', row?.n ?? 0, row?.hits ?? 0, {});
-  return { pct: s.pct, n: Math.min(PLAYER_HUD_POSITION_TODAY_SAMPLE_CAP, s.n) };
+  return { pct: s.pct, n: s.n };
 }
 
 const byId = (rows: readonly PlayerHudCountRow[] | null | undefined) => {
@@ -67,7 +62,7 @@ export function buildPlayerHudToday(
   const m = byId(today.rows);
   return {
     day,
-    hands: capHands(today.hands),
+    hands: wholeCount(today.hands),
     vpip: rate(m.get('vpip')),
     pfr: rate(m.get('pfr')),
     threeBet: rate(m.get('threeBet')),

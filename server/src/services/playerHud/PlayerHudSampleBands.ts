@@ -5,7 +5,9 @@
  * playerHudShownTablePacket or playerHudShownPlayerPacket just before it is written (handlers/playerHud.ts), and they
  * clamp:
  *   - every `hands` to PLAYER_HUD_HANDS_SHOWN_CAP (500);
- *   - every statistic's `n` to PLAYER_HUD_SAMPLE_SHOWN_CAP (200).
+ *   - every statistic's `n` to PLAYER_HUD_SAMPLE_SHOWN_CAP (200);
+ *   - and the same in the wave 3 blocks of the popup: By Position (every rate's `n`) and Today (its `hands` and every
+ *     rate's `n`).
  * The same formula for every seat: nothing here can tell one account from another, and there is no input that could.
  * /hud/me (the viewer's own profile) is not banded: his own counts tell him nothing about another seat, and his own
  * leak rules need the true numbers. Everything else is copied unchanged, so a rate, a tone, a trend and the
@@ -20,6 +22,9 @@ import {
   PLAYER_HUD_SAMPLE_SHOWN_CAP,
   type PlayerHudGroup,
   type PlayerHudPlayerPacket,
+  type PlayerHudPositionRow,
+  type PlayerHudRate,
+  type PlayerHudToday,
   type PlayerHudSeat,
   type PlayerHudStat,
   type PlayerHudTablePacket,
@@ -60,10 +65,37 @@ export function playerHudShownTablePacket(packet: PlayerHudTablePacket): PlayerH
   return { ...packet, seats };
 }
 
-export function playerHudShownPlayerPacket(packet: PlayerHudPlayerPacket): PlayerHudPlayerPacket {
+export function playerHudShownRate(rate: PlayerHudRate): PlayerHudRate {
+  return { ...rate, n: playerHudShownSample(rate.n) };
+}
+
+export function playerHudShownPositionRow(row: PlayerHudPositionRow): PlayerHudPositionRow {
   return {
+    ...row,
+    vpip: playerHudShownRate(row.vpip),
+    pfr: playerHudShownRate(row.pfr),
+    threeBet: playerHudShownRate(row.threeBet),
+  };
+}
+
+export function playerHudShownToday(today: PlayerHudToday): PlayerHudToday {
+  return {
+    ...today,
+    hands: playerHudShownHands(today.hands),
+    vpip: playerHudShownRate(today.vpip),
+    pfr: playerHudShownRate(today.pfr),
+    threeBet: playerHudShownRate(today.threeBet),
+    wtsd: playerHudShownRate(today.wtsd),
+  };
+}
+
+export function playerHudShownPlayerPacket(packet: PlayerHudPlayerPacket): PlayerHudPlayerPacket {
+  const shown: PlayerHudPlayerPacket = {
     ...packet,
     hands: playerHudShownHands(packet.hands),
     groups: packet.groups.map(playerHudShownGroup),
   };
+  if (packet.byPosition) shown.byPosition = packet.byPosition.map(playerHudShownPositionRow);
+  if (packet.today) shown.today = playerHudShownToday(packet.today);
+  return shown;
 }

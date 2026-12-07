@@ -86,7 +86,8 @@ export interface PlayerHudGroup {
 /**
  * A compact rate (wave 3: by position and today). `pct` is the raw rate in percent, one decimal, from the full
  * sample, and null below the builder's minimum sample; `n` is the opportunities behind it, capped at
- * PLAYER_HUD_SAMPLE_SHOWN_CAP (200, the shared sample band) so the client prints "200+" there.
+ * PLAYER_HUD_SAMPLE_SHOWN_CAP (200, the shared sample band) on /hud/table and /hud/player, where every opponent count
+ * is banded (PlayerHudSampleBands.ts), so the client prints "200+" there; /hud/me sends the viewer's true count.
  */
 export interface PlayerHudRate {
   pct: number | null;
@@ -107,7 +108,8 @@ export interface PlayerHudPositionRow {
 
 /**
  * Today (wave 3): the headline statistics since 00:00 America/Chicago, so the sheet can show Today beside Lifetime.
- * `hands` is capped at PLAYER_HUD_HANDS_SHOWN_CAP (500, the shared sample band).
+ * `hands` is capped at PLAYER_HUD_HANDS_SHOWN_CAP (500, the shared sample band) on the opponent routes; /hud/me
+ * sends the viewer's true count.
  */
 export interface PlayerHudToday {
   /** the Chicago calendar day, 'YYYY-MM-DD' */

@@ -9,6 +9,9 @@
  * Why: measured in production on 2026-12-06, the house-operated accounts' median lifetime hand count was 7,902 and
  * people's 66. An exact count would tell a sharp player which seats are which (CLAUDE.md 10.5 and the owner's HUD
  * rule: nothing may let a client infer that).
+ *
+ * The wave 3 popup blocks By Position and Today (lane D) are held to the same band on the opponent routes and sent
+ * true on /hud/me: they are built from full counts and banded at the same send point.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -33,6 +36,7 @@ import {
   emptyPlayerHudVersusProfile,
   playerHudVersusCountRows,
 } from './PlayerHudVersusProfile.js';
+import { PLAYER_HUD_POSITION_KEYS, PLAYER_HUD_TODAY_STATS } from './PlayerHudPositionToday.js';
 import {
   playerHudShownHands,
   playerHudShownSample,
@@ -143,6 +147,23 @@ async function serveEverything(size: number): Promise<Served> {
       formatHands: () => size,
       versusStats: (viewer: string, opponent: string) =>
         playerHudVersusCountRows(versusRows(viewer, opponent, size)),
+      // By Position and Today (wave 3 lane D): every count scales with the profile size
+      positionStats: () =>
+        PLAYER_HUD_POSITION_KEYS.map((id) => ({
+          id,
+          label: id,
+          n: size,
+          hits: Math.round(size * 0.3),
+        })),
+      todayStats: () => ({
+        hands: size,
+        rows: PLAYER_HUD_TODAY_STATS.map((id) => ({
+          id,
+          label: id,
+          n: size,
+          hits: Math.round(size * 0.3),
+        })),
+      }),
     },
     sleep: async () => undefined,
     store: { warm: vi.fn(), profile: (u: string) => profile(u, size), familyPriors: () => ({}) },
@@ -203,6 +224,18 @@ describe('LAW: a HUD count a client receives never passes its band', () => {
       }
       // the big profiles really reach the band (so the clamp, not a small fixture, is what is proved)
       if (size >= 7_902) {
+        // By Position and Today are in the popups and banded like everything else
+        const popups = packets.filter(
+          (p): p is { byPosition: unknown[]; today: { hands: number } } =>
+            !!p && typeof p === 'object' && 'today' in p && 'byPosition' in p
+        );
+        expect(popups.length, `size ${size}`).toBeGreaterThan(0);
+        for (const p of popups) {
+          expect(p.today.hands).toBe(PLAYER_HUD_HANDS_SHOWN_CAP);
+          expect(counts(p.byPosition).every(([, , v]) => v === PLAYER_HUD_SAMPLE_SHOWN_CAP)).toBe(
+            true
+          );
+        }
         expect(all.some(([, k, v]) => k === 'hands' && v === PLAYER_HUD_HANDS_SHOWN_CAP)).toBe(
           true
         );
@@ -289,6 +322,11 @@ describe('LAW: a HUD count a client receives never passes its band', () => {
       // every own packet says his real lifetime (or format) hand count, never the band
       for (const p of me) expect((p as { hands: number }).hands, `size ${size}`).toBe(size);
       if (size >= 7_902) {
+        // his own By Position and Today are true counts too
+        for (const p of me as { today?: { hands: number }; byPosition?: unknown[] }[]) {
+          expect(p.today?.hands, `size ${size}`).toBe(size);
+          expect(counts(p.byPosition).every(([, , v]) => v === size)).toBe(true);
+        }
         expect(all.some(([, k, v]) => k === 'hands' && v > PLAYER_HUD_HANDS_SHOWN_CAP)).toBe(true);
         expect(all.some(([, k, v]) => k === 'n' && v > PLAYER_HUD_SAMPLE_SHOWN_CAP)).toBe(true);
       }

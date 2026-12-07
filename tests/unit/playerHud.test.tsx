@@ -453,6 +453,8 @@ describe('the table key', () => {
     render(<Table />);
     await waitForPlate();
     // The one-time hint stands beside the key first; the trial count takes its place once it goes.
+    // The hint opens in an effect after the plates show; on a loaded CI worker that can land a tick after the plate.
+    await waitFor(() => expect(document.querySelector('.hud-hint')).not.toBeNull());
     fireEvent.click(document.querySelector('.hud-hint')!);
     expect(document.querySelector('.hud-key__trial')?.textContent).toBe('Trial: 12 Hands Left');
     expect(document.querySelector('.hud-key')?.textContent).toBe('HUDOn');

@@ -3,9 +3,11 @@
  * every seat from the same fields, counts at the shared sample cap printed with a plus, nothing when the engine
  * sent neither block.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { HudPositionToday, hudCappedCount } from '../../src/components/hud/HudPositionToday';
+import { HudPositionToday } from '../../src/components/hud/HudPositionToday';
 import type { PlayerHudPlayerPacket } from '../../src/services/playerHud/playerHudTypes';
 
 const rate = (pct: number | null, n: number) => ({ pct, n });
@@ -93,9 +95,40 @@ describe('Today and By Position', () => {
     expect(screen.queryByRole('region', { name: 'By Position' })).toBeNull();
   });
 
-  it('a count at or past the cap prints with a plus', () => {
-    expect(hudCappedCount(199, 200)).toBe('199');
-    expect(hudCappedCount(200, 200)).toBe('200+');
-    expect(hudCappedCount(4_000, 500)).toBe('500+');
+  it('the viewer own numbers (My Stats) print true counts, never the band plus', () => {
+    render(
+      <HudPositionToday
+        own
+        packet={packet({
+          hands: 7_902,
+          today: {
+            day: '2026-12-06',
+            hands: 1_234,
+            vpip: rate(30, 900),
+            pfr: rate(20, 900),
+            threeBet: rate(5, 300),
+            wtsd: rate(25, 250),
+          },
+          byPosition: (['EP', 'MP', 'CO', 'BTN', 'SB', 'BB'] as const).map((id) => ({
+            id,
+            vpip: rate(40, 2_500),
+            pfr: rate(null, 4),
+            threeBet: rate(null, 0),
+          })),
+        })}
+      />
+    );
+    const today = screen.getByRole('region', { name: 'Today' });
+    expect(within(today).getByText('1,234 Hands Since Midnight Chicago Time')).toBeTruthy();
+    expect(within(today).getByRole('row', { name: /VPIP/ }).textContent).toContain('900');
+    const byPos = screen.getByRole('region', { name: 'By Position' });
+    expect(byPos.textContent).toContain('2,500');
+    expect(document.body.textContent).not.toContain('+');
+  });
+
+  it('My Stats shows the sections with true counts; the opponent sheet keeps the bands', () => {
+    const src = (f: string) => readFileSync(join(__dirname, '../../src/components/hud', f), 'utf8');
+    expect(src('HudMyStats.tsx')).toMatch(/<HudPositionToday[^>]*\sown\s*\/>/);
+    expect(src('HudPlayerSheet.tsx')).toMatch(/<HudPositionToday packet=\{loaded\.packet\} \/>/);
   });
 });

@@ -1576,12 +1576,14 @@ describe('POST /hud/player and /hud/me: By Position and Today (wave 3 lane D)', 
     expect('today' in r.json).toBe(false);
   });
 
-  it('a player sees his own By Position and Today on /hud/me', async () => {
+  it('a player sees his own By Position and Today on /hud/me, with true counts', async () => {
     const w = world({ trialAllowance: 0 });
     const asked = withExtras(w);
     const r = await call(handlePlayerHudMe, w.deps, { format: 'cash', family: 'nlh' });
     expect(r.status).toBe(200);
     expect(asked).toEqual([`position|nlh|${ME}`, `today|nlh|${ME}`]);
-    expect(r.json.today.hands).toBe(500);
+    // his own numbers, true counts: no band on /hud/me
+    expect(r.json.today.hands).toBe(2_000);
+    expect(r.json.byPosition[3].vpip).toEqual({ pct: 50, n: 600 });
   });
 });

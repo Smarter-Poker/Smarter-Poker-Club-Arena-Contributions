@@ -19,9 +19,9 @@ import {
   validPlayerHudPositionProfile,
   validPlayerHudTodayProfile,
 } from './PlayerHudPositionToday.js';
+import { PLAYER_HUD_HANDS_SHOWN_CAP, PLAYER_HUD_SAMPLE_SHOWN_CAP } from './PlayerHudContract.js';
+import { playerHudShownPlayerPacket } from './PlayerHudSampleBands.js';
 import {
-  PLAYER_HUD_POSITION_TODAY_HANDS_CAP,
-  PLAYER_HUD_POSITION_TODAY_SAMPLE_CAP,
   buildPlayerHudPositionRows,
   buildPlayerHudToday,
 } from './PlayerHudPositionTodayBuilder.js';
@@ -186,22 +186,37 @@ describe('the Chicago day', () => {
   });
 });
 
-describe('the packet: raw rates and the shared sample bands', () => {
-  it('caps every printed count and keeps the full-sample rate', () => {
+describe('the packet: raw rates, true counts, and the bands at the send point', () => {
+  it('builds from the full sample; the opponent send point bands every count and keeps the rate', () => {
     const rows = [{ id: 'vpip@BTN', label: 'VPIP', n: 4_000, hits: 1_000 }];
     const pos = buildPlayerHudPositionRows(rows)!;
     expect(pos.map((p) => p.id)).toEqual(['EP', 'MP', 'CO', 'BTN', 'SB', 'BB']);
-    const btn = pos[3].vpip;
-    expect(btn.n).toBe(PLAYER_HUD_POSITION_TODAY_SAMPLE_CAP);
-    expect(btn.pct).toBe(25);
+    expect(pos[3].vpip).toEqual({ pct: 25, n: 4_000 });
     expect(pos[0].vpip).toEqual({ pct: null, n: 0 });
     const today = buildPlayerHudToday(
       { hands: 9_000, rows: [{ id: 'vpip', label: 'VPIP', n: 9_000, hits: 900 }] },
       '2026-12-06'
     )!;
-    expect(today.hands).toBe(PLAYER_HUD_POSITION_TODAY_HANDS_CAP);
+    expect(today.hands).toBe(9_000);
     expect(Object.keys(today)).toEqual(['day', 'hands', 'vpip', 'pfr', 'threeBet', 'wtsd']);
-    expect(today.vpip).toEqual({ n: 200, pct: 10 });
+    expect(today.vpip).toEqual({ n: 9_000, pct: 10 });
+    const shown = playerHudShownPlayerPacket({
+      v: 1,
+      userId: 'u',
+      family: 'nlh',
+      format: 'cash',
+      access: 'vip',
+      hands: 9_000,
+      confidence: 3,
+      groups: [],
+      byPosition: pos,
+      today,
+    });
+    expect(shown.byPosition![3].vpip).toEqual({ pct: 25, n: PLAYER_HUD_SAMPLE_SHOWN_CAP });
+    expect(shown.today!.hands).toBe(PLAYER_HUD_HANDS_SHOWN_CAP);
+    expect(shown.today!.vpip).toEqual({ pct: 10, n: PLAYER_HUD_SAMPLE_SHOWN_CAP });
+    // the builder's own result is not changed by banding a copy
+    expect(today.hands).toBe(9_000);
   });
   it('a small sample prints no rate, and no position evidence leaves the section out', () => {
     const pos = buildPlayerHudPositionRows([{ id: 'vpip@SB', label: 'VPIP', n: 3, hits: 3 }])!;

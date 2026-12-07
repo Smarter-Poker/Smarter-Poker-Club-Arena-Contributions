@@ -16,6 +16,7 @@ import type {
 } from '../../services/playerHud/playerHudTypes';
 import { HudSheetFrame } from './HudSheetFrame';
 import { HudSampleLine, HudStatBoard } from './HudStatBoard';
+import { HudPositionToday } from './HudPositionToday';
 import './PlayerHud.css';
 
 export interface HudMyStatsProps {
@@ -45,6 +46,8 @@ export function HudMyStats({
   const [loaded, setLoaded] = useState<Loaded>({ phase: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
+  /** Today And Position (wave 3): his own Today beside Lifetime and By Position, true counts. */
+  const [showMore, setShowMore] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -113,7 +116,22 @@ export function HudMyStats({
           </div>
         </div>
       )}
-      {loaded.phase === 'ready' && <HudStatBoard packet={loaded.packet} helpOpen={helpOpen} own />}
+      {loaded.phase === 'ready' && showMore && <HudPositionToday packet={loaded.packet} own />}
+      {loaded.phase === 'ready' && !showMore && (
+        <HudStatBoard packet={loaded.packet} helpOpen={helpOpen} own />
+      )}
+      {loaded.phase === 'ready' && (
+        <div className="hud-keys hud-sheet__more">
+          <button
+            type="button"
+            className="hud-key-button"
+            aria-pressed={showMore}
+            onClick={() => setShowMore((on) => !on)}
+          >
+            {showMore ? 'Back To Numbers' : 'Today And Position'}
+          </button>
+        </div>
+      )}
     </HudSheetFrame>
   );
 }

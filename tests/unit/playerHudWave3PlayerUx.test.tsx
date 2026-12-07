@@ -10,7 +10,7 @@
  *   6. the plate's spoken label and the text-size rule;
  *   7. the weekly leaks summary.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   act,
@@ -534,9 +534,18 @@ describe('6. accessibility', () => {
     expect(css).toMatch(/@property --hud-px \{[^}]*initial-value: 1px;/);
     expect(css).toMatch(/font-size: medium;\s*--hud-px: clamp\(1px, calc\(1em \/ 16\), 1\.6px\);/);
     expect(css).toMatch(/\.hud-plate \{\s*--hud-px: clamp\(1px, calc\(1em \/ 16\), 1\.25px\);/);
-    // Every text size in the HUD follows it: no font size is a bare pixel figure.
-    expect(css).not.toMatch(/font-size: [\d.]+px/);
-    expect(css).not.toMatch(/font:\s*(?:\d{3}\s+)?[\d.]+px/);
+    // Every text size in the HUD follows it: no font size is a bare pixel figure, in PlayerHud.css or in any
+    // other HUD stylesheet (each one a HUD surface loads, e.g. HudPositionToday.css).
+    const sheets = readdirSync(join(__dirname, '../..', 'src/components/hud')).filter((f) =>
+      f.endsWith('.css')
+    );
+    expect(sheets).toContain('PlayerHud.css');
+    expect(sheets).toContain('HudPositionToday.css');
+    for (const sheet of sheets) {
+      const text = read(`src/components/hud/${sheet}`).replace(/\/\*[\s\S]*?\*\//g, '');
+      expect(text, sheet).not.toMatch(/font-size: [\d.]+px/);
+      expect(text, sheet).not.toMatch(/font:\s*(?:\d{3}\s+)?[\d.]+px/);
+    }
   });
 });
 
