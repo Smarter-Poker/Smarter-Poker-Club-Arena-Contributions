@@ -157,3 +157,7 @@ finally:
         run([PG / 'pg_ctl', '-D', w / 'd', '-m', 'immediate', '-w', 'stop'])
     import shutil
     shutil.rmtree(w, ignore_errors=True)
+
+# THE RULED 1/2 GAMES ALWAYS RUN (20261207060332) builds on this chain.
+import subprocess as _subprocess, sys as _sys
+_subprocess.run([_sys.executable, '-B', str(ROOT / 'scripts/ci/test-the-ruled-half-games-always-run-postgres.py')], check=True)

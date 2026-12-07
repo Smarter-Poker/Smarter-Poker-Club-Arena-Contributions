@@ -1,0 +1,9 @@
+{
+  "_owner": "20261207060332_the_ruled_half_games_always_run.sql (PROMISED, pending Apply Merged Migration install). Declares fn_cash_hourly_ruled_games and updates fn_cash_hourly_slot_plan, fn_cash_hourly_feeder_admissible and fn_cash_hourly_table_admissions.",
+  "functions": [
+    "fn_cash_hourly_ruled_games",
+    "fn_cash_hourly_slot_plan",
+    "fn_cash_hourly_feeder_admissible",
+    "fn_cash_hourly_table_admissions"
+  ]
+}
