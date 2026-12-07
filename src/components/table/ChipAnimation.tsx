@@ -414,6 +414,7 @@ function ActiveChipAnimationManager({
     localHeight: 1,
   });
   const sharedScalerSize = useTableScalerSize();
+  const measureRef = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     const element = frameRef.current;
     if (!element) return;
@@ -453,6 +454,7 @@ function ActiveChipAnimationManager({
         measure();
       }
     };
+    measureRef.current = measure;
     measure();
     setMeasured((prev) => (prev ? prev : true));
     const observer =
@@ -460,12 +462,17 @@ function ActiveChipAnimationManager({
     observer?.observe(element);
     window.addEventListener('resize', scheduleMeasure);
     return () => {
+      measureRef.current = null;
       if (rafId !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(rafId);
       }
       observer?.disconnect();
       window.removeEventListener('resize', scheduleMeasure);
     };
+  }, []);
+  useLayoutEffect(() => {
+    if (sharedScalerSize == null) return;
+    measureRef.current?.();
   }, [sharedScalerSize?.w, sharedScalerSize?.h]);
   useLayoutEffect(() => {
     if (measured) onPaint?.(animations);

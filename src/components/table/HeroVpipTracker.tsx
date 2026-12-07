@@ -243,6 +243,7 @@ export default function HeroVpipTracker({
 
   const sharedScalerSize = useTableScalerSize();
   const hasSharedScalerSize = sharedScalerSize != null;
+  const placeRef = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
     if (lightningLayout) return;
@@ -286,6 +287,7 @@ export default function HeroVpipTracker({
       const height = node.getBoundingClientRect().height / scaleY;
       node.style.top = `${Math.min(center, bottom - height / 2)}px`;
     };
+    placeRef.current = place;
     if (typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(place);
       // TablePage already observes `.table-scaler` via TableScalerContext;
@@ -299,6 +301,7 @@ export default function HeroVpipTracker({
     const mounts = typeof MutationObserver !== 'undefined' ? new MutationObserver(place) : null;
     if (page) mounts?.observe(page, { childList: true, subtree: true });
     return () => {
+      placeRef.current = null;
       observer?.disconnect();
       mounts?.disconnect();
     };
@@ -311,9 +314,12 @@ export default function HeroVpipTracker({
     showVpip,
     showGrace,
     hasSharedScalerSize,
-    sharedScalerSize?.w,
-    sharedScalerSize?.h,
   ]);
+
+  useLayoutEffect(() => {
+    if (lightningLayout || !hasSharedScalerSize) return;
+    placeRef.current?.();
+  }, [lightningLayout, hasSharedScalerSize, sharedScalerSize?.w, sharedScalerSize?.h]);
 
   if (!enabled || !heroPos || !showVpip) return null;
 

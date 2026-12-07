@@ -82,14 +82,59 @@ function extractBalancedParens(code: string, openIndexAfterParen: number): strin
   return code.slice(openIndexAfterParen, Math.max(openIndexAfterParen, i - 1));
 }
 
-/** Extract each `useLayoutEffect(...)` call body using balanced parens. */
-function extractUseLayoutEffects(code: string): Array<{ index: number; body: string }> {
-  const results: Array<{ index: number; body: string }> = [];
+/** Extract the second argument (dependency array) of a `useLayoutEffect(fn, deps)` call. */
+function extractSecondArg(args: string): string | null {
+  let depthParen = 0;
+  let depthBrace = 0;
+  let depthBracket = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  let escaped = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const ch = args[i];
+    if (escaped) {
+      escaped = false;
+    } else if (ch === '\\') {
+      escaped = true;
+    } else if (inSingle) {
+      if (ch === "'") inSingle = false;
+    } else if (inDouble) {
+      if (ch === '"') inDouble = false;
+    } else if (inTemplate) {
+      if (ch === '`') inTemplate = false;
+    } else {
+      if (ch === "'") inSingle = true;
+      else if (ch === '"') inDouble = true;
+      else if (ch === '`') inTemplate = true;
+      else if (ch === '(') depthParen += 1;
+      else if (ch === ')') depthParen -= 1;
+      else if (ch === '{') depthBrace += 1;
+      else if (ch === '}') depthBrace -= 1;
+      else if (ch === '[') depthBracket += 1;
+      else if (ch === ']') depthBracket -= 1;
+      else if (ch === ',' && depthParen === 0 && depthBrace === 0 && depthBracket === 0) {
+        return args.slice(i + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
+/** Extract each `useLayoutEffect(...)` call body and dependency array using balanced parens. */
+function extractUseLayoutEffects(
+  code: string
+): Array<{ index: number; body: string; deps: string | null }> {
+  const results: Array<{ index: number; body: string; deps: string | null }> = [];
   const re = /\buseLayoutEffect\s*\(/g;
   let match: RegExpExecArray | null;
   while ((match = re.exec(code)) !== null) {
     const args = extractBalancedParens(code, match.index + match[0].length);
-    results.push({ index: match.index, body: `${match[0]}${args})` });
+    results.push({
+      index: match.index,
+      body: `${match[0]}${args})`,
+      deps: extractSecondArg(args),
+    });
   }
   return results;
 }
@@ -158,14 +203,13 @@ describe('table components: single .table-scaler ResizeObserver & no useLayoutEf
 
         const hasRO = /\bnew\s+ResizeObserver\b/.test(body);
         const hasWindowResize = /window\.addEventListener\s*\(\s*['"]resize['"]/.test(body);
-        const hasContextGate = /if\s*\(\s*!has(?:Shared|Provided)ScalerSize\s*\)/.test(body);
 
         if (hasRO || hasWindowResize) {
           const hasRaf =
             /\brequestAnimationFrame\b/.test(body) && /\bcancelAnimationFrame\b/.test(body);
-          if (!hasRaf && !hasContextGate) {
+          if (!hasRaf) {
             violations.push(
-              `${relPath}: resize/measurement useLayoutEffect calls ${setterMatches[0][1]} without requestAnimationFrame/cancelAnimationFrame coalescing or TableScalerContext gating`
+              `${relPath}: resize/measurement useLayoutEffect calls ${setterMatches[0][1]} without requestAnimationFrame/cancelAnimationFrame coalescing`
             );
           }
         }
@@ -201,6 +245,39 @@ describe('table components: single .table-scaler ResizeObserver & no useLayoutEf
       violations,
       'Every measurement/resize useLayoutEffect that calls setState in src/components/table/ must coalesce via rAF and guard state updates against equal values'
     ).toEqual([]);
+  });
+
+  it('no useLayoutEffect creating a ResizeObserver or MutationObserver includes sharedScalerSize in its dependency array', () => {
+    const offenders: string[] = [];
+    for (const [relPath, code] of TABLE_CODE) {
+      for (const { body, deps } of extractUseLayoutEffects(code)) {
+        if (!/\bnew\s+(?:ResizeObserver|MutationObserver)\b/.test(body)) continue;
+        if (deps && /\bsharedScalerSize\b/.test(deps)) {
+          offenders.push(
+            `${relPath}: observer useLayoutEffect depends on sharedScalerSize (${deps})`
+          );
+        }
+      }
+    }
+    expect(
+      offenders,
+      'Split sharedScalerSize re-measurement into its own lightweight useLayoutEffect so ResizeObserver/MutationObserver instances are not torn down and re-attached on every resize frame'
+    ).toEqual([]);
+  });
+
+  it('EquityBadgeLayer standalone fallback ResizeObserver coalesces via requestAnimationFrame with cancelAnimationFrame cleanup', () => {
+    const code = TABLE_CODE.get('src/components/table/EquityBadgeLayer.tsx');
+    expect(code).toBeDefined();
+    const observerEffect = extractUseLayoutEffects(code!).find(({ body }) =>
+      /\bnew\s+ResizeObserver\b/.test(body)
+    );
+    expect(
+      observerEffect,
+      'EquityBadgeLayer fallback ResizeObserver effect not found'
+    ).toBeDefined();
+    expect(observerEffect!.body).toContain('requestAnimationFrame');
+    expect(observerEffect!.body).toContain('cancelAnimationFrame');
+    expect(observerEffect!.body).not.toMatch(/new\s+ResizeObserver\s*\(\s*remeasure\s*\)/);
   });
 });
 

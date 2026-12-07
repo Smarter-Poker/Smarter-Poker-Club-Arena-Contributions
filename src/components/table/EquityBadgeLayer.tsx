@@ -129,7 +129,19 @@ export function EquityBadgeLayer({
   useLayoutEffect(() => {
     const scope = layerRef.current?.parentElement;
     if (!hasBadges || !scope) return;
+    let rafId: number | null = null;
     const remeasure = () => setMeasureTick((n) => n + 1);
+    const scheduleResizeRemeasure = () => {
+      if (rafId !== null) return;
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          remeasure();
+        });
+      } else {
+        remeasure();
+      }
+    };
 
     /* When TablePage supplies TableScalerContext, its single ResizeObserver on
        `.table-scaler` already drives re-placement via sharedScalerSize below.
@@ -137,10 +149,10 @@ export function EquityBadgeLayer({
     let resizeObserver: ResizeObserver | null = null;
     if (!hasSharedScalerSize) {
       if (typeof ResizeObserver !== 'undefined') {
-        resizeObserver = new ResizeObserver(remeasure);
+        resizeObserver = new ResizeObserver(scheduleResizeRemeasure);
         resizeObserver.observe(scope);
       } else {
-        window.addEventListener('resize', remeasure);
+        window.addEventListener('resize', scheduleResizeRemeasure);
       }
     }
 
@@ -175,9 +187,12 @@ export function EquityBadgeLayer({
     scope.addEventListener('transitionend', onTransitionEnd);
 
     return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
       resizeObserver?.disconnect();
       if (!hasSharedScalerSize && !resizeObserver) {
-        window.removeEventListener('resize', remeasure);
+        window.removeEventListener('resize', scheduleResizeRemeasure);
       }
       mutationObserver?.disconnect();
       scope.removeEventListener('transitionend', onTransitionEnd);

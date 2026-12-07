@@ -284,12 +284,24 @@ describe('2. the badges are re-measured when the felt says something moved', () 
   });
 
   it('the felt changing size re-measures without any window resize', () => {
-    const { container } = render(<Felt badges={BADGES} />);
-    const before = world.layerReads;
-    world.scale = 0.5;
-    act(() => FakeResizeObserver.made[0].cb());
-    expect(world.layerReads).toBeGreaterThan(before);
-    expect(slotOf(container).style.left).toBe('155px');
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    try {
+      const { container } = render(<Felt badges={BADGES} />);
+      const before = world.layerReads;
+      world.scale = 0.5;
+      act(() => {
+        FakeResizeObserver.made[0].cb();
+        while (rafQueue.length > 0) rafQueue.shift()!(performance.now());
+      });
+      expect(world.layerReads).toBeGreaterThan(before);
+      expect(slotOf(container).style.left).toBe('155px');
+    } finally {
+      rafSpy.mockRestore();
+    }
   });
 
   it('a transitionend from anything but a seat card is ignored', () => {
@@ -317,7 +329,12 @@ describe('2. the badges are re-measured when the felt says something moved', () 
 
   it('no polling and no timers in the layer', () => {
     const src = stripTs(read('src/components/table/EquityBadgeLayer.tsx'));
-    expect(src).not.toMatch(/setTimeout|setInterval|requestAnimationFrame/);
+    // No polling timers; one-shot requestAnimationFrame is used only to
+    // coalesce standalone fallback ResizeObserver callbacks (cleaned up via
+    // cancelAnimationFrame).
+    expect(src).not.toMatch(/setTimeout|setInterval/);
+    expect(src).toMatch(/\brequestAnimationFrame\b/);
+    expect(src).toMatch(/\bcancelAnimationFrame\b/);
     // With a ResizeObserver the window listener is not used at all.
     expect(src).toMatch(/new ResizeObserver\(/);
     expect(src).toMatch(/new MutationObserver\(/);
