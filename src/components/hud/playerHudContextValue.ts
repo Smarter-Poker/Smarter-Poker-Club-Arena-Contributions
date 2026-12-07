@@ -13,6 +13,8 @@ export interface HudSheetTarget {
 export interface PlayerHudContextValue {
   tableId: string;
   viewerId: string;
+  /** The table's current hand number, when the page knows it (sent with a Report A HUD Problem). */
+  handNumber: number | null;
   /** Whether this table is currently the foreground active table (true for single-table mounts). */
   active: boolean;
   hud: PlayerHudView;

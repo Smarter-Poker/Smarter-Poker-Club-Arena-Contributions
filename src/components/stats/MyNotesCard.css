@@ -36,6 +36,13 @@
   margin: 0;
 }
 
+/* What Is The Smarter HUD (2026-12-06): the help page key beside Open My Notes. */
+.arena-workspace .stats-mynotes__actions > a {
+  display: grid;
+  place-content: center;
+  text-decoration: none;
+}
+
 .arena-workspace .stats-mynotes__open:focus-visible {
   outline: 2px solid #9ae5ff;
   outline-offset: 2px;

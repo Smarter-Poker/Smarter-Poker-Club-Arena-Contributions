@@ -364,6 +364,11 @@ const DiamondStaffDeskPage = lazyWithRetry(() => import('./pages/admin/DiamondSt
    reveal's charge through the audited staff door. PlatformStaffGuard closes
    the route; fn_staff_correct_rabbit_hunt_charge checks staff again. */
 const RabbitHuntDeskPage = lazyWithRetry(() => import('./pages/admin/RabbitHuntDeskPage'));
+/* Smarter HUD Desk (2026-12-06, wave 3): platform staff run the HUD rollout (beta list, removals,
+   problem reports). PlatformStaffGuard closes the route; every database door checks staff again. */
+const HudStaffDeskPage = lazyWithRetry(() => import('./pages/admin/HudStaffDeskPage'));
+/* What Is The Smarter HUD (2026-12-06): the help page the HUD key and Player Stats open. */
+const SmarterHudHelpPage = lazyWithRetry(() => import('./pages/SmarterHudHelpPage'));
 
 // Loading fallback
 function LoadingSpinner() {
@@ -2607,6 +2612,28 @@ function FullApp() {
                           <RabbitHuntDeskPage />
                         </PageErrorBoundary>
                       </PlatformStaffGuard>
+                    </AuthGuard>
+                  }
+                />
+                <Route
+                  path="hud-staff-desk"
+                  element={
+                    <AuthGuard>
+                      <PlatformStaffGuard>
+                        <PageErrorBoundary pageName="Smarter HUD Desk">
+                          <HudStaffDeskPage />
+                        </PageErrorBoundary>
+                      </PlatformStaffGuard>
+                    </AuthGuard>
+                  }
+                />
+                <Route
+                  path="smarter-hud"
+                  element={
+                    <AuthGuard>
+                      <PageErrorBoundary pageName="What Is The Smarter HUD">
+                        <SmarterHudHelpPage />
+                      </PageErrorBoundary>
                     </AuthGuard>
                   }
                 />

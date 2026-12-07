@@ -70,6 +70,7 @@ import { fetchGameCreationAccess } from '../services/GameAccessService';
 import { tournamentScheduleService } from '../services/TournamentScheduleService';
 import {
   PLAYER_HUD_TOURNAMENT_SWITCH_LABEL,
+  PLAYER_HUD_OWNER_NOTICE,
   setPlayerHudTableSwitch,
 } from '../services/PlayerHudTableSwitchService';
 import WeeklyScheduleEditor, {
@@ -1824,6 +1825,13 @@ export default function TableConfigPage({
               onChange={setHudAllowed}
               tooltip="VIP Members Seated Here May See The Smarter HUD. Turn It Off And No One Sees HUD Stats At Any Table Of This Tournament."
             />
+            <p
+              className="config-free-buy__text"
+              role="note"
+              style={{ padding: '0.35rem 0.5rem 0.6rem' }}
+            >
+              {PLAYER_HUD_OWNER_NOTICE}
+            </p>
           </>
         )}
 

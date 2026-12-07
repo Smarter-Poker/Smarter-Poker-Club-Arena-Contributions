@@ -19,6 +19,12 @@ export const PLAYER_HUD_GET_SWITCH_RPC = 'fn_player_hud_get_table_switch' as con
 export const PLAYER_HUD_SWITCH_LABEL = 'Allow Smarter HUD At This Table' as const;
 export const PLAYER_HUD_CLUB_SWITCH_LABEL = 'Allow Smarter HUD In This Club' as const;
 export const PLAYER_HUD_TOURNAMENT_SWITCH_LABEL = 'Allow Smarter HUD In This Tournament' as const;
+/**
+ * The owner notice beside the club and tournament HUD switches (2026-12-06, wave 3): what the HUD is, that
+ * it is being introduced gradually, and that the owner can switch it off right here.
+ */
+export const PLAYER_HUD_OWNER_NOTICE =
+  'The Smarter HUD Shows VIP Members How The Players Seated With Them Have Played, Right On Their Seats. It Is Being Introduced Gradually, A Few Players At A Time. You Can Switch It Off Here Whenever You Like.' as const;
 
 export type PlayerHudSwitchAnswer =
   | { ok: true; key: string; hudOff: boolean; clubHudOff: boolean }

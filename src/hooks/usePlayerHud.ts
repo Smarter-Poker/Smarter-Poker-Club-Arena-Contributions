@@ -28,6 +28,7 @@ import {
   refreshPlayerHudTable,
   subscribePlayerHudPlateChoice,
 } from '../services/playerHud/PlayerHudService';
+import { useHudStreamHidden } from '../services/playerHud/hudStreamerHide';
 import type {
   PlayerHudAccess,
   PlayerHudSeat,
@@ -61,7 +62,12 @@ export interface PlayerHudView {
   /** The viewer's own on/off choice. */
   switchedOn: boolean;
   setSwitchedOn: (on: boolean) => void;
-  /** Entitled and switched on: the plates may draw. */
+  /**
+   * True while the viewer's own Smarter.Poker live stream is on (src/services/playerHud/hudStreamerHide.ts):
+   * the HUD then draws nothing, whatever the switch says, and no seat is answered.
+   */
+  streamHidden: boolean;
+  /** Entitled, switched on and not streaming: the plates may draw. */
   showPlates: boolean;
   trialHandsLeft: number | null;
   /**
@@ -137,14 +143,17 @@ export function usePlayerHud(
   const packet = state.packet;
   const access = packet?.access ?? null;
   const entitled = playerHudRenders(access);
+  const streamHidden = useHudStreamHidden(viewerId, entitled);
   const seatFor = useCallback(
     (userId: string | null | undefined): PlayerHudSeat | null => {
+      // Hidden means nothing: a streaming viewer's seats answer no numbers at all.
+      if (streamHidden) return null;
       if (!userId || !packet || !playerHudRenders(packet.access)) return null;
       return Object.prototype.hasOwnProperty.call(packet.seats, userId)
         ? (packet.seats[userId] ?? null)
         : null;
     },
-    [packet]
+    [packet, streamHidden]
   );
 
   const trialHandsLeft =
@@ -163,10 +172,11 @@ export function usePlayerHud(
       entitled,
       switchedOn,
       setSwitchedOn: writePlayerHudSwitch,
-      showPlates: entitled && switchedOn,
+      streamHidden,
+      showPlates: entitled && switchedOn && !streamHidden,
       trialHandsLeft,
       seatFor,
     }),
-    [live, status, packet, access, entitled, switchedOn, trialHandsLeft, seatFor]
+    [live, status, packet, access, entitled, switchedOn, streamHidden, trialHandsLeft, seatFor]
   );
 }

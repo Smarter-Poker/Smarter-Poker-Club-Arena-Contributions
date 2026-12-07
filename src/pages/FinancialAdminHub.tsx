@@ -170,6 +170,13 @@ const NAV_ITEMS: Array<{
     staffOnly: true,
   },
   {
+    label: 'Smarter HUD Desk',
+    description: 'Beta List, HUD Removals And Problem Reports From The Table',
+    path: '/hud-staff-desk',
+    tone: 'blue',
+    staffOnly: true,
+  },
+  {
     label: 'Drift Incidents',
     description: 'Ledger Drift Detection And 20-Minute Reconciliation Queue',
     path: '/financial-incidents',

@@ -128,6 +128,7 @@ export function PlayerHudProvider({
         ? {
             tableId,
             viewerId,
+            handNumber: typeof handNumber === 'number' ? handNumber : null,
             active,
             hud,
             registerSeat,
@@ -137,7 +138,18 @@ export function PlayerHudProvider({
             noteTagsFor,
           }
         : null,
-    [tableId, viewerId, active, hud, registerSeat, activeSheet, openSheet, closeSheet, noteTagsFor]
+    [
+      tableId,
+      viewerId,
+      handNumber,
+      active,
+      hud,
+      registerSeat,
+      activeSheet,
+      openSheet,
+      closeSheet,
+      noteTagsFor,
+    ]
   );
   return <PlayerHudContext.Provider value={value}>{children}</PlayerHudContext.Provider>;
 }

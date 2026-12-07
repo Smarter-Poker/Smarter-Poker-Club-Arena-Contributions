@@ -48,6 +48,7 @@ import { BlindStructureBuilder } from '../tournament/BlindStructureBuilder';
 import { Toggle } from '../table-config/controls';
 import {
   PLAYER_HUD_TOURNAMENT_SWITCH_LABEL,
+  PLAYER_HUD_OWNER_NOTICE,
   setPlayerHudTableSwitch,
 } from '../../services/PlayerHudTableSwitchService';
 import {
@@ -2457,6 +2458,9 @@ export default function CreateTournamentModal({
                   tooltip="VIP Members Seated Here May See The Smarter HUD. Turn It Off And No One Sees HUD Stats At Any Table Of This Tournament."
                 />
               </div>
+              <span className={styles.helperText} role="note">
+                {PLAYER_HUD_OWNER_NOTICE}
+              </span>
             </div>
 
             {/* ── Advanced Options (PokerBros parity, 2026-08-22) ── */}

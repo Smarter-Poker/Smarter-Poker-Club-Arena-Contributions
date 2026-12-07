@@ -1,0 +1,11 @@
+{
+  "_owner": "feat/hud-w3-rollout-ui (Smarter HUD wave 3, lane B client). The Staff HUD Desk, Report A HUD Problem and the gradual rollout call these six functions through supabase.rpc. The wave 3 migration (lane A) creates them; this fragment names them so the client's calls are known before the nightly snapshot absorbs them.",
+  "functions": [
+    "fn_player_hud_report_problem",
+    "fn_player_hud_staff_find_player",
+    "fn_player_hud_staff_overview",
+    "fn_player_hud_staff_reports",
+    "fn_player_hud_staff_set_beta",
+    "fn_player_hud_staff_set_revoked"
+  ]
+}

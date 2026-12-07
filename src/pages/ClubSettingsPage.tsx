@@ -23,6 +23,7 @@ import ClubHandCountPanel from '../components/club/ClubHandCountPanel';
 import SpinActivationPanel from '../components/club/SpinActivationPanel';
 import {
   PLAYER_HUD_CLUB_SWITCH_LABEL,
+  PLAYER_HUD_OWNER_NOTICE,
   getPlayerHudTableSwitch,
   setPlayerHudTableSwitch,
 } from '../services/PlayerHudTableSwitchService';
@@ -116,6 +117,9 @@ export function ClubPlayerHudSwitchSection({ clubId }: { clubId: string }) {
       <h3 id="settings-player-hud" className="arena-section-title">
         Smarter HUD
       </h3>
+      <p className="form-hint" role="note">
+        {PLAYER_HUD_OWNER_NOTICE}
+      </p>
       <div className="toggle-row">
         <div className="toggle-info">
           <span className="toggle-label">{PLAYER_HUD_CLUB_SWITCH_LABEL}</span>

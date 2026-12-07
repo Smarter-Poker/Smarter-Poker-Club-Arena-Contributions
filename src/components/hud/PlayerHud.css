@@ -393,13 +393,19 @@
   right: var(--table-chat-edge, 8px);
   bottom: var(--sp-hud-line, 104px);
   z-index: 104;
+  /* The HUD key is first in the document and stands at the bottom; the Hide HUD key stands above it. */
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  gap: 6px;
 }
 @media (width > 768px) {
   .hud-dock {
     bottom: calc(var(--sp-hud-line, 104px) + var(--sp-tabbar-control, 52px) + 8px);
   }
 }
-.hud-key {
+.hud-key,
+.hud-hide-key {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -457,20 +463,40 @@
 /* The trial count: one short line beside the key, level with it. */
 .hud-key__trial {
   position: absolute;
-  top: 50%;
+  top: auto;
+  bottom: 22px;
   right: calc(100% + 7px);
   color: #ffe98a;
   font: 700 calc(11 * var(--hud-px))/1.2 var(--hud-type);
   letter-spacing: 0.01em;
   white-space: nowrap;
   text-shadow: 0 1px 2px rgb(0 0 0 / 90%);
-  transform: translateY(-50%);
   pointer-events: none;
+  /* Level with the HUD key, the bottom key of the dock (22px is half its 44px face). */
+  transform: translateY(50%);
 }
-.hud-key:active .hud-key__face {
+.hud-key:active .hud-key__face,
+.hud-hide-key:active .hud-key__face {
   filter: brightness(0.86);
 }
-.hud-key:focus-visible {
+/* Hide HUD / Show HUD (2026-12-06): steel while the plates show; lit amber-free blue once hidden, so a
+   hidden HUD is obvious at a glance. */
+.hud-hide-key .hud-key__word {
+  font-size: calc(12 * var(--hud-px));
+  letter-spacing: 0.02em;
+}
+.hud-hide-key[aria-label='Show HUD'] .hud-key__face {
+  border-image-source: var(--hud-rim-lit);
+}
+.hud-hide-key[aria-label='Show HUD'] .hud-key__state {
+  color: #dff4ff;
+}
+/* Live on Smarter.Poker: the HUD hides itself and its key says so. */
+.hud-key[data-live] .hud-key__state {
+  color: #ff5b6e;
+}
+.hud-key:focus-visible,
+.hud-hide-key:focus-visible {
   outline: 2px solid #9ae5ff;
   outline-offset: 2px;
 }
@@ -483,7 +509,8 @@
    is directly under it), shown once per device. A tap dismisses it. */
 .hud-hint {
   position: absolute;
-  top: 50%;
+  top: auto;
+  bottom: 22px;
   right: calc(100% + 7px);
   display: block;
   box-sizing: border-box;
@@ -502,7 +529,7 @@
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transform: translateY(-50%);
+  transform: translateY(50%);
   animation: hud-hint-in 320ms ease-out;
 }
 /* The small close mark: two strokes, drawn here because it is not an icon. */
@@ -1054,6 +1081,23 @@
     500 calc(14 * var(--hud-px))/1.38 Inter,
     Arial,
     sans-serif;
+}
+
+/* A link that wears a chrome key (2026-12-06): What Is The Smarter HUD. */
+.hud-key-button--link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  text-decoration: none;
+}
+/* Report A HUD Problem (2026-12-06): the notes field, with a quiet character count under it. */
+.hud-report__count {
+  margin: -4px 0 0;
+  color: var(--hud-ink-soft);
+  font: 600 calc(12 * var(--hud-px))/1.2 var(--hud-type);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Notes: the viewer's own note, with the service's colours and tags. */

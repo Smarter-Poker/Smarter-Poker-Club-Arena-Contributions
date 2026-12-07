@@ -27,6 +27,7 @@
  * ENTITLEMENT is decided by the engine. `playerHudRenders` is presentation only: it reads the access the
  * engine sent and nothing else.
  */
+import { __resetHudStreamHiddenForTests } from './hudStreamerHide';
 import {
   PLAYER_HUD_PACKET_VERSION,
   type PlayerHudAccess,
@@ -726,6 +727,7 @@ export function __resetPlayerHudForTests(deps: PlayerHudDeps = {}): void {
   own.clear();
   backOff.clear();
   storeDeps = deps;
+  __resetHudStreamHiddenForTests();
   prefsViewer = null;
   prefsSynced.clear();
 }

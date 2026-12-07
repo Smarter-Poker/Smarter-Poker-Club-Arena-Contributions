@@ -1,0 +1,83 @@
+/* SMARTER HUD DESK (2026-12-06): #SmarterDesign. Every rule is scoped under the workspace root and
+   dressed from the workspace's own inks; the chrome rims come from ArenaWorkspace.css and ArenaOps.css. */
+
+.arena-workspace.hud-desk {
+  min-height: 100%;
+}
+.arena-workspace .hud-desk__status {
+  margin: 6px 3px;
+  color: #c8ffd2;
+  font:
+    700 13px/1.3 'Arial Narrow',
+    Arial,
+    sans-serif;
+}
+.arena-workspace .hud-desk__status--error {
+  color: #ff5b6e;
+}
+.arena-workspace .hud-desk__find {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  gap: 6px;
+  align-items: center;
+  margin: 8px 0 4px;
+}
+.arena-workspace .hud-desk__find > .arena-switch {
+  margin: 0;
+}
+.arena-workspace .hud-desk__label {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 8px;
+  color: #9fbacc;
+  font:
+    700 11px/1.2 'Arial Narrow',
+    Arial,
+    sans-serif;
+}
+/* 16px, so iOS does not zoom on focus. */
+.arena-workspace .hud-desk__field {
+  font-size: 16px;
+}
+.arena-workspace .hud-desk__rows {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.arena-workspace .hud-desk__row {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 7px 9px;
+}
+.arena-workspace .hud-desk__row > .arena-switch {
+  margin: 4px 0 0;
+}
+.arena-workspace .hud-desk__name {
+  overflow: hidden;
+  color: #f1f5fc;
+  font:
+    800 15px/1.2 'Arial Narrow',
+    Arial,
+    sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arena-workspace .hud-desk__meta {
+  color: #9fbacc;
+  font:
+    11px/1.35 Arial,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.arena-workspace .hud-desk__message {
+  margin: 2px 0;
+  color: #dce5ef;
+  font:
+    13px/1.4 Arial,
+    sans-serif;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

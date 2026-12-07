@@ -6,6 +6,12 @@
  * lists the viewer's recent hands with this opponent, each opening the hand replayer. My Stats, the viewer's own profile,
  * is one key away in the head of the sheet.
  *
+ * REPORT A HUD PROBLEM (2026-12-06): a key at the foot of the sheet opens one text box and Send in place
+ * of the numbers (HudReportProblem). It sends the table, the hand and this opponent's id to the staff page.
+ *
+ * HIDDEN WHILE LIVE (2026-12-06): the provider closes the sheet when the viewer's own stream starts, and
+ * the sheet itself renders nothing while `hud.showPlates` is false, so no number can reach a stream.
+ *
  * It renders nothing unless the engine's table packet says 'vip' or 'trial' for this viewer, and it
  * prints the in-depth packet only when that packet says the same.
  */
@@ -25,6 +31,7 @@ import { HudNotesTab } from './HudNotesTab';
 import { HudMyStats } from './HudMyStats';
 import { HudHandReplayLayer, HudHandsVsYou } from './HudHandsVsYou';
 import { HudPositionToday } from './HudPositionToday';
+import { HudReportProblem } from './HudReportProblem';
 import './PlayerHud.css';
 
 type Loaded =
@@ -56,6 +63,7 @@ export function HudPlayerSheet() {
   const [replayHandId, setReplayHandId] = useState<string | null>(null);
   /** Today And Position (wave 3): Today beside Lifetime and By Position, in place of the numbers. */
   const [showMore, setShowMore] = useState(false);
+  const [showReport, setShowReport] = useState(false);
   const [noteState, setNoteState] = useState<{ hasNote: boolean; dotColor: string | null }>({
     hasNote: false,
     dotColor: null,
@@ -68,6 +76,7 @@ export function HudPlayerSheet() {
     setShowHands(false);
     setReplayHandId(null);
     setShowMore(false);
+    setShowReport(false);
   }, [targetId]);
 
   useEffect(() => {
@@ -124,6 +133,8 @@ export function HudPlayerSheet() {
   }, [entitled, tableId, viewerId, targetId, attempt]);
 
   if (!context || !target || !entitled || !tableId || !viewerId) return null;
+  // Switched off or hidden for a live stream: no sheet numbers at all.
+  if (!context.hud.showPlates) return null;
 
   if (showMine) {
     return (
@@ -159,7 +170,21 @@ export function HudPlayerSheet() {
           My Stats
         </button>
       </div>
-      {showHands ? (
+      {showReport ? (
+        <>
+          <h3 className="hud-group__title">Report A HUD Problem</h3>
+          <div className="hud-sheet__scroll">
+            <HudReportProblem
+              tableId={tableId}
+              handNumber={context.handNumber}
+              opponentId={target.userId}
+              format={context.hud.packet?.format ?? null}
+              family={context.hud.packet?.family ?? null}
+              onDone={() => setShowReport(false)}
+            />
+          </div>
+        </>
+      ) : showHands ? (
         <>
           <h3 className="hud-group__title">Hands Vs You</h3>
           <div className="hud-sheet__scroll">
@@ -233,6 +258,9 @@ export function HudPlayerSheet() {
               onClick={() => setShowMore((on) => !on)}
             >
               {showMore ? 'Back To Numbers' : 'Today And Position'}
+            </button>
+            <button type="button" className="hud-key-button" onClick={() => setShowReport(true)}>
+              Report A HUD Problem
             </button>
           </div>
         </>

@@ -6,6 +6,7 @@
  * Popup text is Title Case and carries no em dash (CLAUDE.md section 5 rule 7).
  */
 import type { PlayerHudGroup, PlayerHudStat, PlayerHudTone } from './playerHudTypes';
+import { HUD_STAT_EXPLANATIONS } from './hudStatExplanations';
 
 /** A rate keeps one decimal (owner ruling 2026-09-13); no evidence and no prior prints two hyphens. */
 export function hudRate(pct: number | null | undefined): string {
@@ -159,43 +160,11 @@ export function hudTypicalLine(mid: number | null | undefined): string {
   return typeof mid === 'number' && Number.isFinite(mid) ? `Typical ${mid.toFixed(1)}%` : '';
 }
 
-const EXPLAIN: Record<string, string> = {
-  vpip: 'How Often This Player Chooses To Put Chips In The Pot Before The Flop.',
-  pfr: 'How Often This Player Raises Before The Flop.',
-  threeBet:
-    'How Often This Player Raises Again After Someone Else Has Already Raised Before The Flop.',
-  foldTo3Bet: 'How Often This Player Folds After Their Raise Is Raised Again Before The Flop.',
-  fourBet: 'How Often This Player Raises Once More After Facing A Second Raise Before The Flop.',
-  open: 'How Often This Player Makes The First Raise When Nobody Has Entered The Pot.',
-  limp: 'How Often This Player Just Calls The Big Blind To Enter The Pot.',
-  coldCall: 'How Often This Player Calls A Raise Without Having Put Chips In Yet.',
-  blindFoldToRaise: 'How Often This Player Folds A Blind When Someone Raises.',
-  af: 'The Share Of Moves After The Flop That Are Bets Or Raises Instead Of Calls.',
-  cbetFlop: 'How Often This Player Bets The Flop After Being The Last To Raise Before It.',
-  barrelTurn: 'How Often This Player Bets The Turn After Also Betting The Flop.',
-  barrelRiver: 'How Often This Player Bets The River After Also Betting The Turn.',
-  foldToCbetFlop: 'How Often This Player Folds When The Raiser Bets The Flop.',
-  callCbetFlop: 'How Often This Player Calls When The Raiser Bets The Flop.',
-  raiseCbetFlop: 'How Often This Player Raises When The Raiser Bets The Flop.',
-  wtsd: 'How Often This Player Reaches A Showdown After Seeing The Flop.',
-  wsd: 'How Often This Player Wins When The Hand Reaches A Showdown.',
-  shove: 'How Often This Player Moves All In As The First Raise Before The Flop.',
-  callShove: 'How Often This Player Calls When Someone Else Has Moved All In Before The Flop.',
-  restealShove: "How Often This Player Moves All In Over Someone Else's Raise Before The Flop.",
-  foldBbToRaise: 'How Often This Player Folds The Big Blind When Someone Raises.',
-  vsHands: 'How Many Hands You And This Player Have Been Dealt Into Together.',
-  vsThreeBet: 'How Often This Player Raises Again After You Make The First Raise.',
-  vsFoldTo3Bet: 'How Often This Player Folds When You Raise Their Raise Before The Flop.',
-  vsCbet: 'How Often This Player Bets The Flop Into You After Raising Before It.',
-  vsFoldToCbet: 'How Often This Player Folds The Flop When You Bet After Raising Before It.',
-  vsShowdownWon: 'How Often This Player Won When The Two Of You Reached A Showdown.',
-  vsShowdownLost: 'How Often This Player Lost When The Two Of You Reached A Showdown.',
-};
 
 /** One plain sentence for a statistic; a statistic this file has not met gets the general sentence. */
 export function hudExplain(stat: Pick<PlayerHudStat, 'id' | 'label'>): string {
   return (
-    EXPLAIN[stat.id] ??
+    HUD_STAT_EXPLANATIONS[stat.id] ??
     `How Often This Player Did This When They Had The Chance: ${hudStatLabel(stat)}.`
   );
 }
