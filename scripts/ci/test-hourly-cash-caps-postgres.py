@@ -410,3 +410,5 @@ subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-every-played-game-
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-weekday-early-morning-two-tables-postgres.py')],check=True)
 # 20261207045821: cash caps follow human play, round 3 (2026-12-06): 86 weekday table-hours, was 108. Its own disposable PostgreSQL.
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-cash-caps-round-three-postgres.py')],check=True)
+# 20261207164110: the cash floor follows live humans (2026-12-07): the schedule is the ceiling, 2 tables while nobody is on the cash floor. Its own disposable PostgreSQL.
+subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-the-cash-floor-follows-live-humans-postgres.py')],check=True)

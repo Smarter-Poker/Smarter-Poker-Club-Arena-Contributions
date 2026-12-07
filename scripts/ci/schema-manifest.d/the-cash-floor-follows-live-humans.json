@@ -1,0 +1,8 @@
+{
+  "_owner": "20261207164110_the_cash_floor_follows_live_humans.sql (PROMISED, pending Apply Merged Migration install). Declares the single-row table cash_floor_presence_policy and fn_cash_floor_live_cap, and updates fn_cash_hourly_table_range.",
+  "tables": ["cash_floor_presence_policy"],
+  "functions": ["fn_cash_floor_live_cap", "fn_cash_hourly_table_range"],
+  "columns": {
+    "cash_floor_presence_policy": ["id", "enabled", "quiet_tables", "updated_at"]
+  }
+}
