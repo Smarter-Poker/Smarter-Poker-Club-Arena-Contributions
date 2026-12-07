@@ -76,7 +76,7 @@ export const CLUSTER_WAKE_DEBOUNCE_MS = 500;
  * test pins against the migration. Anything seated, any horse wanted, or a
  * wake bypasses it.
  */
-export const CLUSTER_DORMANT_REST_S = 30;
+export const CLUSTER_DORMANT_REST_S = 180;
 
 /**
  * A pass still open after this long is reported and the latch released. A real

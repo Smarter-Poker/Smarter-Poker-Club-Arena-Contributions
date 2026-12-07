@@ -998,8 +998,8 @@ describe('one tick RPC per pass, a rest for dormant games, and a wake on seat ch
       /JOIN public\.table_seats ts ON ts\.table_id = t\.id AND ts\.left_at IS NULL\s*WHERE t\.cluster_id = l\.game_id/
     );
     expect(fn).not.toMatch(/is_horse/);
-    // The documented constant agrees with the SQL.
-    expect(CONTROLLER).toMatch(/export const CLUSTER_DORMANT_REST_S = 30;/);
+    // The documented constant agrees with the Phase 3 SQL rest window (180 s).
+    expect(CONTROLLER).toMatch(/export const CLUSTER_DORMANT_REST_S = 180;/);
   });
 
   it('honours the freeze, is SECURITY DEFINER with a pinned search_path, and only the engine may call it', () => {

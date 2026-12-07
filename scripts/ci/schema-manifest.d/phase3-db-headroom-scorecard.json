@@ -1,0 +1,5 @@
+{
+  "_owner": "agent/phase3-db-cron-headroom-and-dormant-rest",
+  "_comment": "Migration 20261207020500: Law-10.5-safe read-only Postgres headroom scorecard RPC for 4XL->2XL readiness.",
+  "functions": ["fn_ops_db_headroom_scorecard"]
+}

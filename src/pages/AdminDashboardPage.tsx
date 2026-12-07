@@ -621,6 +621,7 @@ function DashboardTab({ clubId }: { clubId: string }) {
 
       {/* Cash Floor & Lightning Pool Operations Telemetry */}
       <CashFloorOpsCard clubId={clubId} />
+      <PlatformHeadroomCard clubId={clubId} />
     </div>
   );
 }
@@ -749,6 +750,152 @@ function CashFloorOpsCard({ clubId }: { clubId: string }) {
               <div className="admin-stat-detail">
                 {toTitleCase(pool.cluster_mode)} · {fmt(pool.open_rings)}{' '}
                 {pool.open_rings === 1 ? 'Ring' : 'Rings'}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface DbHeadroomTopTable {
+  table_name: string;
+  dead_tuples: number;
+  live_tuples: number;
+  total_bytes: number;
+}
+
+interface DbHeadroomMetrics {
+  ready_for_2xl_connections: boolean;
+  active_connections: number;
+  idle_connections: number;
+  total_connections: number;
+  max_connections: number;
+  cache_hit_pct: number;
+  cron_run_details_est_rows: number;
+  cron_run_details_bytes: number;
+  unused_large_indexes_count: number;
+}
+
+interface DbHeadroomPayload {
+  ok: boolean;
+  as_of?: string;
+  headroom?: DbHeadroomMetrics;
+  top_dead_tuple_tables?: DbHeadroomTopTable[];
+}
+
+function formatCompactBytes(bytes: number): string {
+  const safe = Number(bytes) || 0;
+  if (safe < 1024) return `${fmt(Math.round(safe))} B`;
+  const kb = safe / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(2)} GB`;
+}
+
+function PlatformHeadroomCard({ clubId }: { clubId: string }) {
+  const isMounted = useIsMounted();
+  const [data, setData] = useState<DbHeadroomPayload | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadHeadroom = useCallback(async () => {
+    if (!clubId) return;
+    setRefreshing(true);
+    try {
+      const { data: res, error } = await supabase.rpc('fn_ops_db_headroom_scorecard', {
+        p_club_id: clubId,
+      });
+      if (!isMounted.current) return;
+      if (error || !res || !(res as DbHeadroomPayload).ok) {
+        setData(null);
+        return;
+      }
+      setData(res as DbHeadroomPayload);
+    } catch {
+      if (isMounted.current) setData(null);
+    } finally {
+      if (isMounted.current) setRefreshing(false);
+    }
+  }, [clubId, isMounted]);
+
+  useEffect(() => {
+    void loadHeadroom();
+  }, [loadHeadroom]);
+
+  useVisibilityRefresh(loadHeadroom);
+
+  if (!data?.ok || !data.headroom) return null;
+
+  const { headroom } = data;
+  const topTables = data.top_dead_tuple_tables ?? [];
+
+  return (
+    <div className="admin-card" style={{ marginTop: '24px' }}>
+      <h3 className="admin-card-title">
+        <span>Platform Database Headroom</span>
+        <span style={{ display: 'inline-flex', gap: '8px', alignItems: 'center' }}>
+          <span
+            className={
+              headroom.ready_for_2xl_connections
+                ? 'admin-badge admin-badge-green'
+                : 'admin-badge admin-badge-yellow'
+            }
+          >
+            {headroom.ready_for_2xl_connections ? '2XL Ready' : 'Watch Connections'}
+          </span>
+          <button
+            type="button"
+            className="admin-btn admin-btn-ghost"
+            onClick={() => void loadHeadroom()}
+            disabled={refreshing}
+          >
+            {refreshing ? 'Refreshing...' : 'Refresh'}
+          </button>
+        </span>
+      </h3>
+
+      <div className="admin-stats-grid">
+        <div className="admin-stat-card">
+          <div className="admin-stat-label">Active Connections</div>
+          <div className="admin-stat-value">
+            {fmt(headroom.active_connections)} / {fmt(headroom.max_connections)}
+          </div>
+          <div className="admin-stat-detail">
+            Total: {fmt(headroom.total_connections)} · Idle: {fmt(headroom.idle_connections)}
+          </div>
+        </div>
+        <div className="admin-stat-card">
+          <div className="admin-stat-label">Buffer Cache Hit</div>
+          <div className="admin-stat-value">{Number(headroom.cache_hit_pct).toFixed(2)}%</div>
+          <div className="admin-stat-detail">Target: 99.00%+</div>
+        </div>
+        <div className="admin-stat-card">
+          <div className="admin-stat-label">Cron History Rows</div>
+          <div className="admin-stat-value">{fmt(headroom.cron_run_details_est_rows)}</div>
+          <div className="admin-stat-detail">
+            Size: {formatCompactBytes(headroom.cron_run_details_bytes)}
+          </div>
+        </div>
+        <div className="admin-stat-card">
+          <div className="admin-stat-label">Unused Large Indexes</div>
+          <div className="admin-stat-value">{fmt(headroom.unused_large_indexes_count)}</div>
+          <div className="admin-stat-detail">
+            {headroom.unused_large_indexes_count === 0 ? 'No Bloat Detected' : 'Review Index Usage'}
+          </div>
+        </div>
+      </div>
+
+      {topTables.length > 0 && (
+        <div className="admin-stats-grid" style={{ marginTop: '12px' }}>
+          {topTables.map((row) => (
+            <div key={row.table_name} className="admin-stat-card">
+              <div className="admin-stat-label">{row.table_name}</div>
+              <div className="admin-stat-value">{fmt(row.dead_tuples)} Dead</div>
+              <div className="admin-stat-detail">
+                Live: {fmt(row.live_tuples)} · {formatCompactBytes(row.total_bytes)}
               </div>
             </div>
           ))}
