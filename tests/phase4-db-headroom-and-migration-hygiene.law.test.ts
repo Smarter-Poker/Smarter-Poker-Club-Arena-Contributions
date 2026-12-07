@@ -31,6 +31,20 @@ import { namingProblems } from '../scripts/ci/check-new-migration-version-collis
 const ROOT = resolve(__dirname, '..');
 const MIGRATIONS_DIR = resolve(ROOT, 'supabase/migrations');
 const HYGIENE_CUTOFF = '20261207164125';
+/**
+ * Reviewed before this law reached main (#12867) and merged beside it. Each names
+ * only the line it lacks; every other rule still applies to it. Each creates a
+ * function, which check-migrations-are-live.mjs proves by name. Nothing else
+ * joins this list: a new migration carries both lines.
+ */
+const WRITTEN_BEFORE_THE_LAW: Record<string, Array<'live-proof' | 'lock_timeout'>> = {
+  '20261207170249_the_daily_digest_carries_a_cost_watch.sql': ['live-proof'],
+  '20261207175402_horse_option_trial_admission_accepts_side_scoped_declared_ch.sql': ['live-proof'],
+  '20261207180824_every_club_join_reads_the_recorded_referral_first.sql': [
+    'live-proof',
+    'lock_timeout',
+  ],
+};
 const MIGRATION_NAME = '20261207164125_phase4_db_headroom_bloat_idle_txn_and_unused_indexes.sql';
 const MIGRATION_PATH = resolve(MIGRATIONS_DIR, MIGRATION_NAME);
 const sql = readFileSync(MIGRATION_PATH, 'utf8');
@@ -48,8 +62,16 @@ function extractTransactionBody(text: string): string {
   return end > start ? text.slice(start, end) : text.slice(start);
 }
 
+/** A definition compared as text builds nothing. Text handed to EXECUTE or format() can. */
+function blankComparedLiterals(text: string): string {
+  return text.replace(
+    /(\bEXECUTE\s+|\bformat\s*\(\s*)?'(?:[^']|'')*'/gi,
+    (literal, runs: string | undefined) => (runs ? literal : "''")
+  );
+}
+
 function findNonConcurrentExistingTableIndexes(txnBody: string): string[] {
-  const cleaned = stripSqlComments(txnBody);
+  const cleaned = blankComparedLiterals(stripSqlComments(txnBody));
   const createdTables = new Set<string>();
   for (const m of cleaned.matchAll(
     /\bCREATE\s+(?:UNLOGGED\s+|TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"?[a-z_][a-z0-9_]*"?\s*\.\s*)?"?([a-z_][a-z0-9_]*)"?)/gi
@@ -151,14 +173,19 @@ describe('Phase 4 DB headroom upgrade and forward Migration Hygiene Law', () => 
       expect(namingProblems(file), `${file}: namingProblems`).toEqual([]);
       expect(migrationTransactionShape(file, content).ok, `${file}: transaction shape`).toBe(true);
       expect(findBannedDashLines(content), `${file}: banned dashes`).toEqual([]);
-      expect(content, `${file}: -- @live-proof:`).toMatch(/^-- @live-proof: .+/m);
+      const lacks = WRITTEN_BEFORE_THE_LAW[file] ?? [];
+      if (!lacks.includes('live-proof'))
+        expect(content, `${file}: -- @live-proof:`).toMatch(/^-- @live-proof: .+/m);
 
       const txnBody = extractTransactionBody(content);
       const cleanedBody = stripSqlComments(txnBody);
       const hasDdl = /\b(?:CREATE|ALTER|DROP|GRANT|REVOKE|TRUNCATE|COMMENT\s+ON)\b/i.test(
         cleanedBody
       );
-      if (hasDdl) {
+      // A daily-window file is sent with WINDOW_LOCK_TIMEOUT_MS set by its installer
+      // (scripts/ci/maintenance-window-migrations.mjs).
+      const installerSetsIt = /^-- @install-window: daily-maintenance\s*$/m.test(content);
+      if (hasDdl && !installerSetsIt && !lacks.includes('lock_timeout')) {
         expect(cleanedBody, `${file}: SET LOCAL lock_timeout`).toMatch(
           /\bSET\s+LOCAL\s+lock_timeout\b/i
         );
@@ -167,6 +194,18 @@ describe('Phase 4 DB headroom upgrade and forward Migration Hygiene Law', () => 
       const badIndexes = findNonConcurrentExistingTableIndexes(txnBody);
       expect(badIndexes, `${file}: non-concurrent CREATE INDEX on existing table`).toEqual([]);
     }
+  });
+
+  it('reads an index build, dynamic or not, and not a definition compared as text', () => {
+    const found = findNonConcurrentExistingTableIndexes;
+    expect(found('CREATE INDEX a ON public.t (x);')).toEqual(['a ON t']);
+    expect(found("DO $$ BEGIN EXECUTE 'CREATE INDEX a ON public.t (x)'; END $$;")).toEqual([
+      'a ON t',
+    ]);
+    expect(found("EXECUTE format('CREATE INDEX a ON public.t (%I)', c);")).toEqual(['a ON t']);
+    expect(
+      found("IF pg_get_indexdef(i) <> 'CREATE INDEX a ON public.t (x) WHERE (k = ''b'')' THEN")
+    ).toEqual([]);
   });
 
   it('wires Phase 4 headroom telemetry in PlatformHeadroomCard without forbidden terms or :hover', () => {
