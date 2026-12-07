@@ -1,0 +1,422 @@
+[
+  {
+    "file": "how-the-guards-were-tested.md",
+    "heading": "## How The Guards Were Tested (2026-12-01)",
+    "legacyId": null,
+    "length": 5066,
+    "sha256": "4f99589e7c28fcdab47dd5a2abd81ef99c1d27535b511a9b9ec432e1561c8618"
+  },
+  {
+    "file": "omaha-facing-bet-prior-is-people-measured.md",
+    "heading": "### omahaFacingBetPriorIsPeopleMeasured (PR #12116)",
+    "legacyId": null,
+    "length": 1626,
+    "sha256": "30020bf7e09a39f732a3dd2a3bc6de6d5010a22f8dd07af462ee018a431d6d6d"
+  },
+  {
+    "file": "omaha-people-prior-counts-hidden-bets.md",
+    "heading": "### omahaPeoplePriorCountsHiddenBets (A, PR #12237)",
+    "legacyId": null,
+    "length": 1858,
+    "sha256": "789884603db1243ca5ff09e8569b96359b19dc24f1bda15614ecf5ef0b60512f"
+  },
+  {
+    "file": "omaha-turn-facing-bet-prior-is-line-split.md",
+    "heading": "### omahaTurnFacingBetPriorIsLineSplit (B, PR #12239)",
+    "legacyId": null,
+    "length": 1157,
+    "sha256": "5967bf2b411003f9e7abc47519ae6d8aa0c41c62614c88f169b95d89936c98b6"
+  },
+  {
+    "file": "omaha-raised-own-bet-reads-raiser-record.md",
+    "heading": "### omahaRaisedOwnBetReadsRaiserRecord (FACERAISE, 2026-12-01)",
+    "legacyId": null,
+    "length": 4055,
+    "sha256": "df03ea2037bbefab6e2597f93310abd9bc11a643c1208c0957a2b33f652bb84a"
+  },
+  {
+    "file": "omaha-flop-pressure-cap-is-priced.md",
+    "heading": "### omahaFlopPressureCapIsPriced",
+    "legacyId": null,
+    "length": 1040,
+    "sha256": "0ec487c6ad90966fa7e23ff9d73fffc90de3e81e6a4a18718fb4805c5d081bfb"
+  },
+  {
+    "file": "omaha-flop-facing-bet-equity-is-people-priced.md",
+    "heading": "### omahaFlopFacingBetEquityIsPeoplePriced (PR #12362)",
+    "legacyId": null,
+    "length": 1323,
+    "sha256": "30263dcbb814fd8b3923c8f82a51098f6b36e2754416477413ca7e465327773a"
+  },
+  {
+    "file": "omaha-river-bet-prior-is-pot-type-split.md",
+    "heading": "### omahaRiverBetPriorIsPotTypeSplit (PR #12271, correction #12345)",
+    "legacyId": null,
+    "length": 1557,
+    "sha256": "997adcd6dafeca0fbbc5fb391500200d278541bf570dfabb092d18f121b30969"
+  },
+  {
+    "file": "omaha-river-bet-prior-reads-his-frequency.md",
+    "heading": "### omahaRiverBetPriorReadsHisFrequency (PR #12305)",
+    "legacyId": null,
+    "length": 970,
+    "sha256": "e8cc858e1e43641017bca6e7d25d4292eeaa872c10f6f70773d78a4b4b1e2243"
+  },
+  {
+    "file": "omaha-multiway-river-bet-prior-is-people-measured.md",
+    "heading": "### omahaMultiwayRiverBetPriorIsPeopleMeasured (PR #12287)",
+    "legacyId": null,
+    "length": 928,
+    "sha256": "4246727ce4dc20c8b0af921365361cb91488230701793e1267440340462233d3"
+  },
+  {
+    "file": "omaha-reraised-pot-fold-reraise-is-priced.md",
+    "heading": "### omahaReraisedPotFoldReraiseIsPriced (PR #12201)",
+    "legacyId": null,
+    "length": 1141,
+    "sha256": "a340105c04741e0f407770f8e5852c03b91327d39acf988e6e82aa8f20cea9e0"
+  },
+  {
+    "file": "omaha-flop-raise-is-priced.md",
+    "heading": "### omahaFlopRaiseIsPriced (PR #12240)",
+    "legacyId": null,
+    "length": 1257,
+    "sha256": "c33a66aa64643a3f3a319a9fa497e5504cbf76566f7279b860db2993d405dffe"
+  },
+  {
+    "file": "omaha-hidden-bets-are-priced-as-give-ups.md",
+    "heading": "### omahaHiddenBetsArePricedAsGiveUps (E, PRs #12259, #12347, #12428)",
+    "legacyId": null,
+    "length": 1803,
+    "sha256": "6937bbf8c60e09eecd9d3f3ff30fcd939d991e4800fb885bc46c1844da388d12"
+  },
+  {
+    "file": "omaha-turn-bet-prior-is-pot-type-split.md",
+    "heading": "### omahaTurnBetPriorIsPotTypeSplit (lead-12 worker RR-TURN, 2026-12-01)",
+    "legacyId": null,
+    "length": 6669,
+    "sha256": "bc55c22a567f6221cfafd2885fa5a9b2cb4fe3457effe4569ca170dff681e57f"
+  },
+  {
+    "file": "omaha-reraised-flop-fold-is-priced.md",
+    "heading": "### omahaReraisedFlopFoldIsPriced (RR-FLOP, PR #12472)",
+    "legacyId": null,
+    "length": 4391,
+    "sha256": "aa6c5972f2a420fa160b35168ce4fa12ca37aa2805a08dc67fbb6b7b31bf25c4"
+  },
+  {
+    "file": "omaha-reraised-flop-fold-is-realised-price.md",
+    "heading": "### omahaReraisedFlopFoldIsRealisedPrice (lead-13 FLOP3B, ships dark)",
+    "legacyId": null,
+    "length": 3036,
+    "sha256": "1c4ecd21044f84846c8343c14c309896ff87e133c5b0b078aaa0305d9d23ba76"
+  },
+  {
+    "file": "omaha-river-bluff-is-priced-on-blockers-and-omaha-river-bluff-is.md",
+    "heading": "### omahaRiverBluffIsPricedOnBlockers and omahaRiverBluffIsPricedOnRangeAdvantage",
+    "legacyId": null,
+    "length": 1258,
+    "sha256": "59606e35e6ea2c6aa26b640b6172acebd2898c21c2011b8b67820d0429fd497f"
+  },
+  {
+    "file": "omaha-multiway-river-bluff-is-priced-on-blockers.md",
+    "heading": "### omahaMultiwayRiverBluffIsPricedOnBlockers (PR #12268)",
+    "legacyId": null,
+    "length": 1007,
+    "sha256": "00ae2401aefc6a6de4abc680bb549d588eb02fb3d19454a5e06bb5d765895ac7"
+  },
+  {
+    "file": "omaha-river-bluff-is-priced-on-people-folds-and-omaha-river.md",
+    "heading": "### omahaRiverBluffIsPricedOnPeopleFolds (C) and omahaRiverBluffRollIsPriced (R) (PR #12437)",
+    "legacyId": null,
+    "length": 2448,
+    "sha256": "c2b0492bc74761b58c857a1072978dce113d3ddc485be39b55522308403e1723"
+  },
+  {
+    "file": "omaha-flop-turn-bluff-is-line-priced.md",
+    "heading": "### omahaFlopTurnBluffIsLinePriced (L, PRs #12454 and #12470)",
+    "legacyId": null,
+    "length": 3404,
+    "sha256": "60ffd0717c1a890d3c7c69fa855f62f449542f2b07bc561f02b92098eb79071b"
+  },
+  {
+    "file": "omaha-barrel-plan-roll-is-priced.md",
+    "heading": "### omahaBarrelPlanRollIsPriced (PR #12467)",
+    "legacyId": null,
+    "length": 2645,
+    "sha256": "acda86a911d3163c164c6917992f2ba2271e67915f92a47dfaeaaffa8c5e91ef"
+  },
+  {
+    "file": "holdem-river-bluff-is-priced-on-people.md",
+    "heading": "### holdemRiverBluffIsPricedOnPeople (PR #12195)",
+    "legacyId": null,
+    "length": 939,
+    "sha256": "6d6786eb886174e1a1b3b499573491881d78a5c15680a874e104bbb4aef935c0"
+  },
+  {
+    "file": "holdem-turn-bluff-is-priced-on-people.md",
+    "heading": "### holdemTurnBluffIsPricedOnPeople (PR #12260)",
+    "legacyId": null,
+    "length": 751,
+    "sha256": "b4bedfc24ff1994abbd77c54af3be84255aafdad7010090c8586494d3383adc8"
+  },
+  {
+    "file": "holdem-river-facing-bet-prior-is-people-measured.md",
+    "heading": "### holdemRiverFacingBetPriorIsPeopleMeasured (PR #12294)",
+    "legacyId": null,
+    "length": 862,
+    "sha256": "e4fe4e0aa2f142f5e6dde97145c77995fa3617b5c37f787b90e9dc862d7c2eca"
+  },
+  {
+    "file": "vpip-floor-limp-folds-to-a-raise.md",
+    "heading": "### vpipFloorLimpFoldsToARaise",
+    "legacyId": null,
+    "length": 837,
+    "sha256": "eb3c449955f07765c5d8b231611eebd07ae64d5ba17393a2ea94bb60506e0b30"
+  },
+  {
+    "file": "vpip-floor-limp-only-ten-hand-window.md",
+    "heading": "### vpipFloorLimpOnlyTenHandWindow (PR #12226)",
+    "legacyId": null,
+    "length": 919,
+    "sha256": "6e3f9877d026710420790770c80336bec8a3a02adc251d3aa246fd35060cb13e"
+  },
+  {
+    "file": "omaha-limp-reraise-vs-iso-raiser.md",
+    "heading": "### omahaLimpReraiseVsIsoRaiser (PR #12243)",
+    "legacyId": null,
+    "length": 962,
+    "sha256": "a618e069334535d309f6c43ab0b07ca9427a2f00972bceb746dfcb8453e4b918"
+  },
+  {
+    "file": "omaha-aces-reraise-when-committed.md",
+    "heading": "### omahaAcesReraiseWhenCommitted (PR #12423)",
+    "legacyId": null,
+    "length": 1095,
+    "sha256": "f6d2fc4bd8dea88e6e3a14b95fd95b2223909d35b77c38d8714b1371f467dc38"
+  },
+  {
+    "file": "omaha-aces-fold-reraises-when-committed.md",
+    "heading": "### omahaAcesFoldReraisesWhenCommitted (PR #12437)",
+    "legacyId": null,
+    "length": 1784,
+    "sha256": "9103c6c1d32162679dbb075acbc564390e61874c50101c148194c0bd86e99672"
+  },
+  {
+    "file": "omaha-raise-fold-is-people-measured.md",
+    "heading": "### omahaRaiseFoldIsPeopleMeasured (lead-12 lane value, ships dark)",
+    "legacyId": null,
+    "length": 1472,
+    "sha256": "88f7e70c210cf511155b08420202476d5dd935d6a16dc411e3d70c24adec1b85"
+  },
+  {
+    "file": "omaha-opener-facing-three-bet-realised-price.md",
+    "heading": "### omahaOpenerFacingThreeBetRealisedPrice (lead-13 worker PREFLOP, ships dark)",
+    "legacyId": null,
+    "length": 2694,
+    "sha256": "598fc7a9e97792b87fb3a2048ff71900e3dc09934bee661fff8f5f989d88f2fb"
+  },
+  {
+    "file": "omaha-own-record-reads-long-window-and-holdem-own-record-reads.md",
+    "heading": "### omahaOwnRecordReadsLongWindow and holdemOwnRecordReadsLongWindow (lane INFRA, 2026-12-01)",
+    "legacyId": null,
+    "length": 2424,
+    "sha256": "f7e48c6e5f08236f5e1ee23e2092f648717e2cb8ae0176ecbed3224a7b8b37c6"
+  },
+  {
+    "file": "coin-flips-in-every-game.md",
+    "heading": "## Coin Flips In Every Game",
+    "legacyId": null,
+    "length": 4330,
+    "sha256": "61395284cbf03e72595477f0132752602ffdb2e7cfd505f775bb4bcff3a5f16b"
+  },
+  {
+    "file": "the-shadow-stage-recorded-person-false-before-checking.md",
+    "heading": "### P1. The shadow stage recorded person=false before checking (PR #12456)",
+    "legacyId": "P1",
+    "length": 995,
+    "sha256": "b819e7c6b6c4a43058a2908d79da0c238af070e301fb0394100127033db16c09"
+  },
+  {
+    "file": "a-json-table-missing-from-server-tsconfig-emit-json.md",
+    "heading": "### P2. A JSON table missing from server/tsconfig.emit.json (caught by CI in PR #12454)",
+    "legacyId": "P2",
+    "length": 1245,
+    "sha256": "8822dc6edf6f705bdf1aeecbb463b08551275fe8a1262fda80a981f55e664a42"
+  },
+  {
+    "file": "530-lane-scratch-files-committed-into-a-pr.md",
+    "heading": "### P3. 530 lane scratch files committed into a PR (PR #12430)",
+    "legacyId": "P3",
+    "length": 666,
+    "sha256": "731ed59a00b40a19d8d8871484b0121ad18c478a7d7db121af05898ee7f4af56"
+  },
+  {
+    "file": "an-acted-receipt-whose-consumer-string-did-not-name-its-option.md",
+    "heading": "### P4. An acted receipt whose consumer string did not name its option (PR #12454)",
+    "legacyId": "P4",
+    "length": 819,
+    "sha256": "be898697f571f442c0b3fafdd41673fb98d35fee9193356ec583265bd59e0146"
+  },
+  {
+    "file": "a-replay-script-imported-another-lane-s-checkout.md",
+    "heading": "### P5. A replay script imported another lane's checkout (audited rows 0 / 0)",
+    "legacyId": "P5",
+    "length": 1120,
+    "sha256": "20d4ecf65b85d8359de5acbf8d4819836bb48a281f3d8e24a5a10ab1861e0766"
+  },
+  {
+    "file": "a-grading-replay-built-opponent-records-from-shown-hands-only.md",
+    "heading": "### P6. A grading replay built opponent records from shown hands only, with opponent memory OFF (lead-10 \"replay flaw\")",
+    "legacyId": "P6",
+    "length": 1961,
+    "sha256": "2c3759f71534db81dd1a0fdce7d88ef0351096cb26dbcbebf722435387c314a7"
+  },
+  {
+    "file": "unit-mismatch-and-double-counting.md",
+    "heading": "### P7. Unit mismatch and double counting (E and the river pot type)",
+    "legacyId": "P7",
+    "length": 1713,
+    "sha256": "4eb35adc736311923fbd0e2a1125c388e304fac3490a09114d4a0a2919551ba0"
+  },
+  {
+    "file": "switch-writes-through-wrappers-that-bypassed-the-evidence.md",
+    "heading": "### P8. Switch writes through wrappers that bypassed the evidence preflight and the records step",
+    "legacyId": "P8",
+    "length": 1669,
+    "sha256": "2d10808c23f16eba57a161954aa47354ea85cbc12476a28945343ddf8fb75541"
+  },
+  {
+    "file": "pair-dependencies-lived-only-in-declarations.md",
+    "heading": "### P9. Pair dependencies lived only in declarations",
+    "legacyId": "P9",
+    "length": 3087,
+    "sha256": "186850f3076e1229b2f4724ca3a7c9e874ec580ff50a98d4c39dcc3601ddfb85"
+  },
+  {
+    "file": "the-rollback-reader-s-stale-state-list-and-name-pattern-over.md",
+    "heading": "### P10. The rollback reader's stale state list and name-pattern over-match",
+    "legacyId": "P10",
+    "length": 1394,
+    "sha256": "745a0360dd3bf12b31cb5d6f42daf5527106bd205752386aa3652ffe66db0192"
+  },
+  {
+    "file": "the-audited-replay-base-arm-lacked-12116-so-its-changes-were.md",
+    "heading": "### P11. The audited-replay base arm lacked #12116, so its changes were charged to another option",
+    "legacyId": "P11",
+    "length": 1282,
+    "sha256": "98e560c02dd9e14ea761426fc42e09e3140e2f8b4a6cbd25ce32212920b24f13"
+  },
+  {
+    "file": "the-hand-audits-could-not-grade-a-horse-s-preflop-fold-although.md",
+    "heading": "### P12. The hand audits could not grade a Horse's preflop fold although its cards were recorded",
+    "legacyId": "P12",
+    "length": 2342,
+    "sha256": "565725111bc07644f8d1fa3bdd5e2cbf35875eb87d14e23920498b91cf66ff37"
+  },
+  {
+    "file": "the-measuring-instruments-misled-four-build-cycles.md",
+    "heading": "### P13. The measuring instruments misled four build cycles (the hand audit priced one street; the replay scorer read verdicts only)",
+    "legacyId": "P13",
+    "length": 5681,
+    "sha256": "9fce2903b259412705c1d01c608fb990bbc9088375f201add143293526215ec4"
+  },
+  {
+    "file": "an-option-staged-in-shadow-whose-authority-file-the-switch-gate.md",
+    "heading": "### P14. An option staged in shadow whose authority file the switch gate would refuse (omahaRiverBluffRollIsPriced)",
+    "legacyId": "P14",
+    "length": 5337,
+    "sha256": "75c45ecfcc312a71bfdaa1e788220b8472740e5704d523567b88c6843daee10a"
+  },
+  {
+    "file": "a-verdict-class-total-is-not-chips-lost.md",
+    "heading": "### P15. A verdict class total is not chips lost (selection on the price's own error)",
+    "legacyId": "P15",
+    "length": 2358,
+    "sha256": "f4775a1fda509ad02d329e2fcad38c3a20b6b448a66e77a39709ea1f35a538ea"
+  },
+  {
+    "file": "re-pricing-re-raised-flop-folds-with-the-current-flop-verdict.md",
+    "heading": "### P16. Re-pricing re-raised flop folds with the current flop verdict over-calls (omahaReraisedFlopFoldIsPriced v1 #12472, v2)",
+    "legacyId": "P16",
+    "length": 1689,
+    "sha256": "4ed98cd653ab128e50dd1eb29def5e17b114e49d7bdde837cc9794e5399bd9a7"
+  },
+  {
+    "file": "options-that-change-decisions-named-no-change-per-hand.md",
+    "heading": "### P17. Options that change decisions named no change per hand (#12468, #12487)",
+    "legacyId": "P17",
+    "length": 7687,
+    "sha256": "7b23e64706040bfa1426b13af3b7de54fd38ae81be3397e2160b392a4a5a0988"
+  },
+  {
+    "file": "a-migration-froze-the-pair-list-at-its-base-while-main-added-a.md",
+    "heading": "### P18. A migration froze the pair list at its base while main added a pair (#12509 after #12505; main red)",
+    "legacyId": "P18",
+    "length": 3029,
+    "sha256": "0fb695612d392d98b4fe7ded9e51caaf74a978747a221fab984cb272fe6f6877"
+  },
+  {
+    "file": "dead-branches-hide-stale-rules.md",
+    "heading": "### PR1. Dead branches hide stale rules (V17 river probe, V54 river bluff and V86 small-pot near-nut raise: dead in production, alive in the tests; retire list of 2026-12-03)",
+    "legacyId": "PR1",
+    "length": 4295,
+    "sha256": "c4c07b813aae2587651b068ecfbf30062c1d54b0590dba0fe55120fb9f1d0ce1"
+  },
+  {
+    "file": "the-shadow-stage-could-not-measure-a-rare-spot.md",
+    "heading": "### P19. The shadow stage could not measure a rare spot (aces-fold 0 changed in 3 hours)",
+    "legacyId": "P19",
+    "length": 3458,
+    "sha256": "c49ee178be0d19afe4162dd58609e116ff16fa6af8ed87cdbbe718247c0e7d25"
+  },
+  {
+    "file": "a-mean-ratio-cost-law-hides-a-rare-slow-node-and-the-stage.md",
+    "heading": "### P20. A mean-ratio cost law hides a rare slow node, and the stage charged a garbage collection to the option (omahaBarrelPlanRollIsPriced, omahaHiddenBetsArePricedAsGiveUps)",
+    "legacyId": "P20",
+    "length": 7077,
+    "sha256": "4933dd7faf073e1a1cd5a0d87a185541a9ea9bfd9a0c7a67e793a2d78c7dcea6"
+  },
+  {
+    "file": "a-graded-replay-recorded-the-action-kind-only-so-the-bet-size-an.md",
+    "heading": "### P27. A graded replay recorded the action kind only, so the bet size an option handed over was never graded (omahaBarrelPlanRollIsPriced)",
+    "legacyId": "P27",
+    "length": 4117,
+    "sha256": "ea16cc241d530e606b65945b686700ef27b4a6f94a1e3ad87a966980688bebec"
+  },
+  {
+    "file": "hold-em-tournament-first-bets-are-random-rolls-and-no-tournament.md",
+    "heading": "### P24. Hold'em tournament first bets are random rolls, and no tournament decision says what decided it (holdemTournamentFirstBetIsPricedOnPeople)",
+    "legacyId": "P24",
+    "length": 3889,
+    "sha256": "b5dec09fa9a19c0ce19d15ce192eb365a50680f243e555b88209ca012e0f6223"
+  },
+  {
+    "file": "the-record-key-class-of-bug.md",
+    "heading": "## The Record Key Class Of Bug",
+    "legacyId": null,
+    "length": 6370,
+    "sha256": "da77fd0212debeb6dfb13f785bcff348d5b5682570cb18c846a01008440be299"
+  },
+  {
+    "file": "the-v7-thin-value-bet-was-a-random-number-and-its-size-gave-the.md",
+    "heading": "### P21. The V7 thin value bet was a random number, and its size gave the hand away (omahaThinValueBetIsPricedOnContinuingRange)",
+    "legacyId": "P21",
+    "length": 5251,
+    "sha256": "0dcf140d1838325e5cfad90fbd77c100d1fc7b819787ea3ca14ee8370954ce73"
+  },
+  {
+    "file": "gaps-closed-in-this-change.md",
+    "heading": "## Gaps Closed In This Change",
+    "legacyId": null,
+    "length": 2687,
+    "sha256": "03d9cde17769ccc0a73f010c46504a0f6d777d8c012150e84a7974e34723d131"
+  },
+  {
+    "file": "gaps-still-open.md",
+    "heading": "## Gaps Still Open",
+    "legacyId": null,
+    "length": 3632,
+    "sha256": "2d967b83c1a558057442ce0c1475f46d512615f24cfa5fb65f06f2d7742ebedb"
+  }
+]

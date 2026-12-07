@@ -299,6 +299,16 @@ type LawAllow = {
 
 const LAW_GATE = /telemetryOn\(\s*opts\s*\)|\btele(15|Live)?\b|\bphase8Live\b/;
 const LAW_COUNTING = /^(noteFire|noteWatch|noteWatchMax|noteDecisionMs)$/;
+/**
+ * COPY-ONLY WRITERS (2026-12-05, PLO-OWNER lead-15 worker HARDEN15): BrainTelemetry functions that only copy a name or an
+ * action into the open decision's capture (their bodies are checked below). Their gated call sites are not counted one by
+ * one: every option PR added a site and bumped the same number on the same line ("noteDecisionRuleReceipt: [53, ...]"), so
+ * any two open option PRs conflicted here. Their safety is a property of the callee, read from its source; the count is
+ * derived from the source, never written.
+ */
+const LAW_COPY_ONLY = /^(noteDecisionRuleReceipt|noteDecisionSource)$/;
+/** The gate's own local name: naming the gate decides nothing, at any number of sites (derived, never written). */
+const LAW_GATE_NAMING = new Set(['const tele = telemetryOn(opts);']);
 const LAW_KEYWORD = /^(if|for|while|switch|return|typeof|catch|function|new|else|do|await|void)$/;
 /** Pure builtins: they read their arguments and write nothing. And the gate itself (an else-if condition inside a gated chain names it). */
 const LAW_PURE_CALL = /^(String|Number|Boolean|telemetryOn)$/;
@@ -380,7 +390,13 @@ function lawSurvey(src: string): LawSurvey {
     const body = S.slice(b.bodyStart, b.bodyEnd);
     for (const call of body.matchAll(/(?<![\w.$])([A-Za-z_$][\w$]*)\s*\(/g)) {
       const name = call[1];
-      if (LAW_KEYWORD.test(name) || LAW_COUNTING.test(name) || LAW_PURE_CALL.test(name)) continue;
+      if (
+        LAW_KEYWORD.test(name) ||
+        LAW_COUNTING.test(name) ||
+        LAW_COPY_ONLY.test(name) ||
+        LAW_PURE_CALL.test(name)
+      )
+        continue;
       bump(calls, name);
     }
     for (const call of body.matchAll(
@@ -406,7 +422,10 @@ function lawSurvey(src: string): LawSurvey {
     const re = /telemetryOn\(|\btele(15|Live)?\b|\bphase8Live\b/g;
     let m: RegExpExecArray | null;
     while ((m = re.exec(line)))
-      if (inCondition[pos + m.index] !== 1) bump(outside, line.trim().replace(/\s+/g, ' '));
+      if (inCondition[pos + m.index] !== 1) {
+        const site = line.trim().replace(/\s+/g, ' ');
+        if (!LAW_GATE_NAMING.has(site)) bump(outside, site);
+      }
     pos += line.length + 1;
   }
   return { blocks: blocks.length, calls, methods, assigns, outside };
@@ -504,14 +523,6 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         1,
         'pure: which roll options own a yielded site (reads two option flags and the site), for the per-hand receipt bits',
       ],
-      noteDecisionSource: [
-        5,
-        "BrainTelemetry: copies a source name (the v57 tournament barrel-intent, continuation and give-up rolls; the tournament first-bet price's bet or kept check) into the open decision's tournament record; never alters the decision; a second look keeps its own (2026-12-04 lead-14 MTTBET)",
-      ],
-      noteDecisionRuleReceipt: [
-        109,
-        "BrainTelemetry: copies the action a receipted rule was given and the one it left into the active isolated decision or second-look capture; never alters the decision (2026-11-26: +3, the river opening value and bluff receipts and the trips-board full house call; +3 the flop raise price receipts; +3 the opening bluff receipts; 2026-11-27: +2 the multiway river bluff receipts, three-way and four-way plus; 2026-11-29: +1 the river math-leg bluff receipt; +1 the committed aces re-raise receipt; +1 its fold twin; 2026-12-01: +8 the per-hand option receipts of the facing-bet prior, the flop people-priced call, the limp re-raise (2), the VPIP-floor limp fold and the three Hold'em people-priced options; 2026-12-02: +1 the opener facing a 3-bet priced on realised chips; 2026-12-03 lead-13 RECEIPTS: +6 the per-hand receipts of omahaTurnBetPriorIsPotTypeSplit (the kept call), omahaRaiseFoldIsPeopleMeasured (the flop price) and the four options that decide in place of a random draw; 2026-12-03: +1 the re-raised flop realised price call; 2026-12-04 lead-14 MTTBET: +1 the tournament first bet priced on people; +1 the thin-value price receipt, omahaThinValueBetIsPricedOnContinuingRange) (2026-12-03: +5, the value-roll price receipts of omahaValueRollIsPriced: bet, check, raise, fold, call; 2026-12-04 lead-14 MCSEED: +1 the node-seeded estimate receipt horse_estimates_seeded_decided; 2026-12-06 horse-recency: +9 per-hand receipts for omahaOwnRecordIsRecencyWeighted, omahaRiverFreqIsRecencyBlended in omahaFacingBetEvRule + omahaLateFlattenedCallIsPriced, and omahaRiverOpeningIsRecencyAndRaisePriced in omahaRiverOpeningBetRule; 2026-12-06 horse-recency-wave2: +7 per-hand receipts inside tele-if for omahaSmallBetRangeIsProtected, omahaHudReadsAreRecencyBlended, omahaDeepTurnRealizationIsDynamic (2), omahaBetSizeReadsFoldElasticity (1), omahaOwnRecordIsRecencyWeighted (+2 flop raise sites); 2026-12-06 horseSlowplayIsPriced: +1 per-hand receipt for horse_slowplay_priced_checked / horse_slowplay_priced_bet; 2026-12-05 lead-15 FIND15: +1, the node-keyed token-price call, omaha_token_call_equity_node_keyed; 2026-12-03 lead-14 OWNCELL: +1 the per-hand receipt of omahaRecordReadsItsOwnCell on the outermost decision's final answer; 2026-12-06 NLH cash Burls / Wave-2 parity: +7 per-hand receipts for holdemFacingBetIsTwoSidedAndRecencyPriced (fold, call) and holdemCashAdaptationParityIsPriced (preflop, small_bet, opening_changed x2, turn_bluff_bet); 2026-12-06 nlh-tourn-burls-parity: +16 per-hand receipts for holdemTournamentPostflopParityIsPriced, holdemTournamentShortStackAndBountyIsPriced, holdemTournamentIcmCacheIsTableShared, and holdemTournamentAggressionIsPriced; 2026-12-06 Mandate #1 math-core determinism: +6 per-hand receipts for horseCoreEvIsDeterministic across evaluateSpot, riverCallVerdict, V38-pf-call-band and omahaValueSizeIsUnreadableRule; 2026-12-03 lead-14 BOMBPOT + 2026-12-05 BOMBPOT4: +2 bomb-pot facing-bet price change & fixed raise/call in place of a roll)",
-      ],
     },
     methods: {
       'bands.some': [1, 'pure read of a local array; chooses a receipt name'],
@@ -546,10 +557,6 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
       ],
     },
     outside: {
-      'const tele = telemetryOn(opts);': [
-        66,
-        'the local name of the gate (two names on each line; includes holdemPersonaPostflopPriced helper, the opening-side priced rule, the multiway opening priced rule the tournament bluff priced rule, the river facing-bet people prior, the tournament first-bet price and the two-sided NLH facing-bet defence)',
-      ],
       'const tele15 = telemetryOn(opts);': [2, 'the local name of the gate (preflop)'],
       'const teleLive = tele && !inSecondLookCapture();': [
         2,
@@ -704,6 +711,46 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
     for (const kind of ['calls', 'methods', 'assigns', 'outside'] as const)
       for (const [name, [, why]] of Object.entries(ALLOW[kind]))
         expect(why.length, `${kind} ${name} has a reason`).toBeGreaterThan(10);
+  });
+
+  it('copy-only writers and the gate name are derived, never listed with a count (the shared line cannot come back)', () => {
+    for (const kind of ['calls', 'methods', 'assigns', 'outside'] as const)
+      for (const name of Object.keys(ALLOW[kind])) {
+        expect(
+          LAW_COPY_ONLY.test(name),
+          `${kind} ${name} is a copy-only writer: its count is derived`
+        ).toBe(false);
+        expect(
+          LAW_GATE_NAMING.has(name),
+          `${kind} ${name} names the gate: its count is derived`
+        ).toBe(false);
+      }
+  });
+
+  it('each copy-only writer only copies into the open capture (its BrainTelemetry body)', () => {
+    const BT = lawStrip(
+      readFileSync(fileURLToPath(new URL('./BrainTelemetry.ts', import.meta.url)), 'utf8')
+    );
+    for (const fn of ['noteDecisionRuleReceipt', 'noteDecisionSource']) {
+      const at = BT.indexOf(`export function ${fn}(`);
+      expect(at, fn).toBeGreaterThan(0);
+      const open = BT.indexOf('{', BT.indexOf(')', at));
+      let j = open + 1;
+      for (let d = 1; d > 0; j++) d += BT[j] === '{' ? 1 : BT[j] === '}' ? -1 : 0;
+      const body = BT.slice(open + 1, j - 1);
+      const calls = [...body.matchAll(/(?<![\w$])([A-Za-z_$][\w$.]*)\s*\(/g)].map((m) => m[1]);
+      expect(
+        calls.filter((c) => !/^(if|ruleAction|Number\.isFinite|[A-Za-z_$.]*\.push)$/.test(c)),
+        `${fn} calls only ruleAction / push`
+      ).toEqual([]);
+      const assigns = [...body.matchAll(/(?<![=!<>])([A-Za-z_$][\w$.]*)\s*=(?![=>])/g)].map(
+        (m) => m[1]
+      );
+      expect(
+        assigns.filter((a) => !/^decisionTournamentNote\./.test(a)),
+        `${fn} assigns only the open note`
+      ).toEqual([]);
+    }
   });
 
   it('the Phase 8 sentinel is fed only behind the live test', () => {

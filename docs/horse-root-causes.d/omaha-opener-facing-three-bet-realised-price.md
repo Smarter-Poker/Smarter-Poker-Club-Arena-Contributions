@@ -1,0 +1,14 @@
+---
+group: Preflop And The VPIP Floor
+options: [omahaOpenerFacingThreeBetRealisedPrice]
+guards: [anOmahaOpenerFacingThreeBetRealisedPrice.law.test.ts]
+---
+
+### omahaOpenerFacingThreeBetRealisedPrice (lead-13 worker PREFLOP, ships dark)
+
+- Symptom: a PLO5 Horse that opened folded to a person's 3-bet 61% out of position (people fold 0% in the same node); its own out-of-position calls of people's 3-bets realise +0.079 +/- 0.023 of the chips in play above the price that folded them (n 243, the Horse's own stored cards, Nov 20 to Dec 1).
+- Why: the price stacked fixed realization constants (V53 0.10 out of position / 0.05 in position, the PLO5 domination 0.06, the maniac 0.03) on a realization model fitted on recorded calls that included Horse-against-Horse pots. Class K2 (an anchor read as a measurement).
+- How it got there: V53 was fitted once, on 88 hands, on 2026-10-24, and never refitted. Nothing recorded its n or SE beside the constant, so nothing noticed when the people volume of December no longer matched it. The first rebuild (lead-12, 2026-12-01) kept the model and multiplied it by a measured factor shrunk to 1 by a HAND-SET prior SD of 0.15. That prior erased the measured out-of-position signal (1.41 became 1.02). It also kept the out-of-position call behind a separate switch, and it failed its bars (B3 and B10).
+- Why a branch mean cannot price hands outside its own range (lead-13 ruling, 2026-12-02): every realised result was produced by a hand the serving policy sent down that branch. Horses 4-bet their best hands and call with the next tier, so a branch's level is earned by its own holdings. Applying the in-position 4-bet level to hands that call today would move 61/37 call/4-bet to 5/94 on the strength of hands that were never 4-bet.
+- Fix: each continue is priced by the anchor verdict plus the realised-chip residual of its own matched class (game, side, branch, heads-up or multiway, equity band, SPR band). The residual is a three-level empirical-Bayes estimate whose weights are all tau^2 / (tau^2 + SE^2) from the data. It applies only inside the branch's own observations (n >= 2 and the node's equity inside the cell's observed range); everywhere else the anchor prices alone. The out-of-position call is priced like every branch (lead-13 ruling on the measured chips).
+- Guard: `anOmahaOpenerFacingThreeBetRealisedPrice.law.test.ts`. It recomputes every level and cell weight and posterior from the stored n, mean and SE, and the method-of-moments tau. It fails on a hand-set weight, on a cell under 2 hands, and on a residual applied outside its cell's observed range. A one-hand cell with any mean must move nothing. On 27 real nodes (fast and second look, tables and Lightning) the option must be reached, its answer must be the final answer, and the measured residual itself must change answers.
