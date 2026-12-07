@@ -1,0 +1,10 @@
+{
+  "_owner": "20261207170249_the_daily_digest_carries_a_cost_watch.sql (PROMISED, pending Apply Merged Migration install). Declares fn_sp_digest_cost_day, fn_sp_digest_cost_snapshot and fn_sp_digest_cost_watch, and adds one anchored line each to fn_sp_daily_metrics_snapshot and fn_sp_daily_digest.",
+  "functions": [
+    "fn_sp_digest_cost_day",
+    "fn_sp_digest_cost_snapshot",
+    "fn_sp_digest_cost_watch",
+    "fn_sp_daily_metrics_snapshot",
+    "fn_sp_daily_digest"
+  ]
+}
