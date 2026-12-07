@@ -203,17 +203,12 @@ export function indexFrom(files) {
 }
 
 /**
- * THE LEDGER HAS TWO REPOS (2026-09-03). One production database, and two
- * repositories that write migrations to it: this one and Smarter-Poker-World-Hub.
- * Indexing only this checkout meant every World Hub migration - dozens on
- * 2026-09-02/03 alone - was reported here as "applied with no file", which is
- * an alarm about files that exist. So the other repo's supabase/migrations
- * listing is fetched from the GitHub API and merged into the index. If any
- * sibling cannot be read, the estate answer is UNKNOWN and the check fails.
- * A Club-Arena-only index cannot support the claim that every migration in a
- * database written by both repositories is recorded.
+ * Club Arena, World Hub and Club Commander install migrations into the same
+ * database. Read both sibling directories from their protected main branches.
+ * If a sibling cannot be read, report the index as unknown.
  */
-const SIBLING_REPOS = (process.env.MIGRATION_SIBLING_REPOS || 'Smarter-Poker/Smarter-Poker-World-Hub')
+const DEFAULT_SIBLINGS = 'Smarter-Poker/Smarter-Poker-World-Hub,Smarter-Poker/smarter-poker-commander';
+const SIBLING_REPOS = (process.env.MIGRATION_SIBLING_REPOS || DEFAULT_SIBLINGS)
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
@@ -248,10 +243,11 @@ export async function siblingMigrationFiles(
         throw new Error(`could not list ${repo}/supabase/migrations tree (${tree.status})`);
       }
       const body = await tree.json();
+      if (!Array.isArray(body.tree)) throw new Error(`${repo} returned no migrations tree`);
       if (body.truncated) {
         throw new Error(`${repo} migrations tree was truncated by the API`);
       }
-      for (const e of body.tree || []) if (e && e.type === 'blob') out.push(e.path);
+      for (const e of body.tree) if (e && e.type === 'blob') out.push(e.path);
     } catch (err) {
       throw new Error(
         `sibling migration index is UNKNOWN for ${repo}: ${err?.message || err}`
