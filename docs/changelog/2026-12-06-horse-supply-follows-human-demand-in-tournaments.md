@@ -31,10 +31,11 @@ the late-registration plan in `HorseOverlayGuard`). Nothing in payout, refund or
 that entered is paid, refunded and counted exactly as before (CLAUDE.md 10.5).
 
 **A. A scheduled satellite waits for a person.** No horse enters until a person holds an entry. With a person in
-(before the start, or in the thirty minutes after it while registration is still open, or during late
-registration of a running satellite) the fleet fills it exactly as before. With nobody in, it stays in the lobby
-open for registration and, thirty minutes past its start, the existing empty-event rule
-(`tournament/emptyPastStartEvent.ts` -> `atomic_cancel_tournament`) cancels it. Nobody paid, so nothing is
+(before the start, or during late registration of a running satellite) the fleet fills it exactly as before. With
+nobody in at its start, the existing empty-event rule (`tournament/emptyPastStartEvent.ts` ->
+`atomic_cancel_tournament`) cancels it one minute later. (Corrected 2026-12-07: this first shipped as thirty
+minutes, which would have left every empty satellite counted as a late start; see
+`2026-12-07-a-satellite-nobody-entered-is-cancelled-at-its-start.md`.) Nobody paid, so nothing is
 refunded; had anyone paid, that path refunds every entrant the same way.
 
 A satellite that already holds entrants is always filled and played. With the rule on no horse enters first, so

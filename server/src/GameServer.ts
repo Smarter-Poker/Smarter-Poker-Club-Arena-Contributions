@@ -10374,6 +10374,10 @@ export class GameServer {
                 emptyClock?.misses ?? 0,
                 durableEmptyTopUps.get(tournament.id) ?? 0
               ),
+              /* A satellite the fleet is holding its horses out of until a
+                 person enters (2026-12-07): cancelled a minute past its start,
+                 not thirty, because no top-up is coming. */
+              heldForDemand: this.tournamentRecurring.satelliteHeldForDemand(tournament.id, now),
             };
             /* A CANCEL DOES NOT WAIT FOR A TOP-UP THAT CANNOT ADD ANYONE
                (2026-11-20). Due on every count but the empty top-up: ask once
@@ -10449,7 +10453,11 @@ export class GameServer {
                       8
                     )}): nobody entered it, it is ${Math.round(
                       (now - startTime) / 60_000
-                    )} minute(s) past its start and no horse could fill it; nothing to refund`
+                    )} minute(s) past its start and ${
+                      emptyEvent.heldForDemand === true
+                        ? 'no horse enters a satellite before a person does'
+                        : 'no horse could fill it'
+                    }; nothing to refund`
                   );
                   await this.recordPastStartTopUpOutcome(tournament.id, null);
                 });
@@ -10484,10 +10492,16 @@ export class GameServer {
                     { pass: topUpPass }
                   );
                   /* A partner hold refusing the ask is a deliberate wait,
-                     not an empty pool: it does not back the event off. */
+                     not an empty pool: it does not back the event off. So is a
+                     satellite the fleet holds its horses out of until a person
+                     enters (2026-12-07): it is asked again every tick, which
+                     keeps that answer current for the cancel above and serves
+                     a person who enters within the tick. */
                   const held =
                     added === 0 &&
-                    this.tournamentRecurring.seatFirstPartnerHoldUntil(tournament.id) > Date.now();
+                    (this.tournamentRecurring.seatFirstPartnerHoldUntil(tournament.id) >
+                      Date.now() ||
+                      this.tournamentRecurring.satelliteHeldForDemand(tournament.id));
                   const settledMisses = added > 0 ? 0 : held ? misses : misses + 1;
                   this.pastStartTopUpClock.set(tournament.id, { at: now, misses: settledMisses });
                   /* Durable only where it decides anything: an event with no

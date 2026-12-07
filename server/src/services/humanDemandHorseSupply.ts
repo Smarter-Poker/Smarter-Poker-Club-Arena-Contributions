@@ -13,9 +13,9 @@
  *
  *  A. A SATELLITE WAITS FOR A PERSON. No horse enters a scheduled (MTT-format) satellite nobody has entered: a person
  *     enters first. An event that already holds entrants is always filled (nobody is left below a starting field). With a person in, the fleet fills it exactly as before (pre-start ramp, past-start top-up, late
- *     registration). With nobody in at its start it stays open for registration; thirty minutes later the existing
- *     empty-event rule (tournament/emptyPastStartEvent.ts, atomic_cancel_tournament) cancels it with nothing to
- *     refund. The fixed 6 and 9 seat Sit & Go feeders (sng-v1, FixedSngHorsePlan) are a different mechanism and are
+ *     registration). With nobody in at its start the empty-event rule (tournament/emptyPastStartEvent.ts,
+ *     atomic_cancel_tournament) cancels it one minute later with nothing to refund (HELD_FOR_DEMAND_CANCEL_AFTER_MS,
+ *     2026-12-07: thirty minutes left every empty satellite counted as a late start). The fixed 6 and 9 seat Sit & Go feeders (sng-v1, FixedSngHorsePlan) are a different mechanism and are
  *     not touched.
  *
  *  B. AN ORDINARY PAID MTT WITH NO PERSON IN IT RUNS A SMALLER FIELD. While no person holds an entry, the fleet's

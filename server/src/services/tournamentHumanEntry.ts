@@ -17,8 +17,14 @@ import { selectInChunks } from './supabase/chunkedIn.js';
 import { rosterHasHuman } from './humanDemandHorseSupply.js';
 
 export const HUMAN_ENTRY_ABSENT_TTL_MS = 60_000;
-/** A roster this size is not read past: unknown, so the normal field. Rule A and B events are far smaller. */
-export const HUMAN_ENTRY_ROSTER_LIMIT = 2_000;
+/**
+ * A roster this size is not read past: unknown, so the normal field. Rule A and B events are far smaller.
+ * It is PostgREST's own page (db-max-rows, 1,000 on this project; supabase/pagination.ts POSTGREST_PAGE, held equal
+ * by tournamentHumanEntry.test.ts rather than imported, because several suites mock that module): a larger limit is
+ * silently capped there, so a roster of 1,000 or more came back as its first 1,000 rows and, at the 2,000 this
+ * first shipped with, was read as complete (2026-12-07).
+ */
+export const HUMAN_ENTRY_ROSTER_LIMIT = 1_000;
 const CACHE_MAX = 2_000;
 
 const present = new Set<string>();

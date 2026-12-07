@@ -96,6 +96,7 @@ function harness(rows = [target()]) {
     tournamentRecurring: {
       topUpWithHorses: vi.fn(async (): Promise<number> => 0),
       seatFirstPartnerHoldUntil: vi.fn(() => -Infinity),
+      satelliteHeldForDemand: vi.fn(() => false),
     },
   });
   const pass = new HorseTopUpPass();

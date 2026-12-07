@@ -116,6 +116,7 @@ function harness(ticketRows: unknown[] = [{ id: 'ticket', source_tournament_id: 
     tournamentRecurring: {
       topUpWithHorses: vi.fn(async () => 0),
       seatFirstPartnerHoldUntil: vi.fn(() => -Infinity),
+      satelliteHeldForDemand: vi.fn(() => false),
       horseSupplyWaitsOnDemand: vi.fn(() => false),
     },
   });

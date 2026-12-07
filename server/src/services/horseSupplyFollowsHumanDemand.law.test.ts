@@ -97,7 +97,7 @@ describe('horse supply follows human demand in tournaments', () => {
     ).toBe(false);
   });
 
-  it('a satellite nobody entered ends through the existing empty-event cancel, thirty minutes past start', () => {
+  it('a satellite nobody entered ends through the existing empty-event cancel: a minute past start while the fleet holds its horses out, thirty otherwise', () => {
     const start = Date.parse('2026-12-06T20:00:00Z');
     const empty = {
       seatFirst: false,
@@ -111,10 +111,23 @@ describe('horse supply follows human demand in tournaments', () => {
     };
     expect(shouldCancelEmptyPastStartEvent(empty)).toBe(true);
     expect(shouldCancelEmptyPastStartEvent({ ...empty, nowMs: start + 60_000 })).toBe(false);
-    // a person who registers in that half hour keeps it alive and the fleet fills it
+    // the fleet's own answer "no horse enters before a person" ends it at one minute (2026-12-07):
+    // thirty minutes left every empty satellite counted as a late start
+    const held = { ...empty, emptyTopUps: 0, heldForDemand: true };
+    expect(shouldCancelEmptyPastStartEvent({ ...held, nowMs: start + 60_000 })).toBe(true);
+    expect(shouldCancelEmptyPastStartEvent({ ...held, nowMs: start + 59_999 })).toBe(false);
+    // a person who is entered keeps it alive and the fleet fills it
     expect(shouldCancelEmptyPastStartEvent({ ...empty, rosterCount: 1, currentPlayers: 1 })).toBe(
       false
     );
+    expect(
+      shouldCancelEmptyPastStartEvent({
+        ...held,
+        nowMs: start + 60_000,
+        rosterCount: 1,
+        currentPlayers: 1,
+      })
+    ).toBe(false);
   });
 
   it('a guaranteed event is never planned below its guarantee cover, at any fraction', () => {

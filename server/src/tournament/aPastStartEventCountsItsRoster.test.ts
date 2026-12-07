@@ -146,6 +146,7 @@ function harness(opts: {
     tournamentRecurring: {
       topUpWithHorses: vi.fn(async () => 0),
       seatFirstPartnerHoldUntil: vi.fn(() => -Infinity),
+      satelliteHeldForDemand: vi.fn(() => false),
     },
   });
   return { server, rosterReads };

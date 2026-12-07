@@ -106,6 +106,7 @@ function harness(size = 16, passes = 2) {
     tournamentRecurring: {
       topUpWithHorses: vi.fn(async () => 0),
       seatFirstPartnerHoldUntil: vi.fn(() => -Infinity),
+      satelliteHeldForDemand: vi.fn(() => false),
     },
   });
   return { server, board, rows, retire, inspected, tables, history, seats };

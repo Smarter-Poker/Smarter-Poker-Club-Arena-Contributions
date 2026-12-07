@@ -16,6 +16,15 @@ import {
 } from './humanDemandHorseSupply.js';
 import { HUMAN_ENTRY_ABSENT_TTL_MS, tournamentEntryState } from './tournamentHumanEntry.js';
 import { engineRuntimeSettings } from '../engine/runtimeSettings/index.js';
+
+/**
+ * How long "no horse enters this satellite: nobody has entered" stands after
+ * the fleet last said it. Longer than the 45 s at which a past-start event
+ * held this way is asked again (GameServer, MTT_PRESTART_TICK_MS), so the answer never lapses
+ * between two asks; short enough that a switch turned off is honoured within
+ * two minutes.
+ */
+export const SATELLITE_DEMAND_HOLD_TTL_MS = 120_000;
 import {
   isFixedSngSatellite,
   isPersistedUnlimitedMtt,
@@ -7721,6 +7730,23 @@ export class TournamentRecurringService {
     return until !== undefined && until > nowMs;
   }
 
+  /** Scheduled satellites the fleet last declined to enter because nobody has entered, and until when that answer stands. */
+  private readonly satelliteDemandHolds = new Map<string, number>();
+
+  /**
+   * True while the fleet's last answer for this scheduled satellite is "no
+   * horse enters: nobody has entered" (humanDemandHorseSupply.ts rule A), for
+   * at most SATELLITE_DEMAND_HOLD_TTL_MS after that answer. The discovery
+   * pass reads it so an empty satellite is cancelled at its start instead of
+   * waiting thirty minutes for a top-up the fleet has already declined
+   * (tournament/emptyPastStartEvent.ts), and so that wait does not back the
+   * event's asks off (a deliberate wait, like an invite hold). Any later ask that does not decline clears it.
+   */
+  satelliteHeldForDemand(tournamentId: string, nowMs: number = Date.now()): boolean {
+    const until = this.satelliteDemandHolds.get(tournamentId);
+    return until !== undefined && until > nowMs;
+  }
+
   private async registerHorses(
     tournamentId: string,
     count: number,
@@ -7828,8 +7854,11 @@ export class TournamentRecurringService {
         return 0;
       if (satelliteWaitsForHuman(demand, entryEvent, humanEntered, rosterEmpty)) {
         this.noteDemandWait(tournamentId, 'satellite waits for a person to enter');
+        if (this.satelliteDemandHolds.size > 2_000) this.satelliteDemandHolds.clear();
+        this.satelliteDemandHolds.set(tournamentId, Date.now() + SATELLITE_DEMAND_HOLD_TTL_MS);
         return 0;
       }
+      this.satelliteDemandHolds.delete(tournamentId);
       let attendanceTarget =
         targetLiveEntries ?? Math.max(0, Number(entryEvent.current_players) || 0) + count;
       if (

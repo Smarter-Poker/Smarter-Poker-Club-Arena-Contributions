@@ -162,6 +162,7 @@ function discoveryHarness(boards: ReturnType<typeof boardRow>[][]) {
         return operation.promise;
       }),
       seatFirstPartnerHoldUntil: vi.fn(() => -Infinity),
+      satelliteHeldForDemand: vi.fn(() => false),
       horseSupplyWaitsOnDemand: vi.fn(() => false),
     },
   });

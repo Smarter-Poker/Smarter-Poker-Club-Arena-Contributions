@@ -85,6 +85,19 @@ export function laneBusyCancelAskedAt(nowMs: number): number {
   return nowMs - EMPTY_PAST_START_CANCEL_RETRY_MS + EMPTY_PAST_START_LANE_BUSY_RETRY_MS;
 }
 
+/**
+ * A SATELLITE NOBODY ENTERED IS CANCELLED AT ITS START, NOT THIRTY MINUTES LATER (2026-12-07).
+ *
+ * Since 2026-12-06 no horse enters a scheduled satellite until a person has (services/humanDemandHorseSupply.ts),
+ * so a satellite nobody entered reaches its start empty by design, and no top-up will fill it. Left to the
+ * thirty-minute rule it would sit REGISTERING past its start every time: fn_tournament_launch_lateness_metrics
+ * counts it as a late start from 240 s (MttStartedLate, for 1m) and fn_ca_launch_health reads red from fifteen
+ * minutes, for about twenty satellites a day. The thirty minutes exist so horses that CAN fill an event get the
+ * chance; here the fleet itself has declined, so there is nothing to wait for. Nothing was paid, nothing is refunded.
+ * One minute leaves three more for a busy cancellation lane (asked again every minute) before the gauge reads it.
+ */
+export const HELD_FOR_DEMAND_CANCEL_AFTER_MS = 60 * 1000;
+
 export interface EmptyPastStartEvent {
   seatFirst: boolean;
   poolFinalized: boolean;
@@ -101,6 +114,13 @@ export interface EmptyPastStartEvent {
    * add anyone, null/undefined means unknown. See the 2026-11-20 note below.
    */
   hostPoolHasHorse?: boolean | null;
+  /**
+   * The fleet's own last answer for this event, still current: no horse enters
+   * because no person has (a scheduled satellite, humanDemandHorseSupply.ts).
+   * True shortens the wait to HELD_FOR_DEMAND_CANCEL_AFTER_MS; anything else
+   * leaves the thirty-minute rule exactly as it was.
+   */
+  heldForDemand?: boolean;
 }
 
 /**
@@ -123,6 +143,11 @@ export function shouldCancelEmptyPastStartEvent(event: EmptyPastStartEvent): boo
   if (event.rosterCount !== 0) return false;
   if ((event.currentPlayers ?? 0) !== 0) return false;
   if (!Number.isFinite(event.startTimeMs) || !Number.isFinite(event.nowMs)) return false;
+  if (
+    event.heldForDemand === true &&
+    event.nowMs - event.startTimeMs >= HELD_FOR_DEMAND_CANCEL_AFTER_MS
+  )
+    return true;
   if (event.nowMs - event.startTimeMs < EMPTY_PAST_START_CANCEL_AFTER_MS) return false;
   if (event.hostPoolHasHorse === false) return true;
   return event.emptyTopUps >= 1;
@@ -134,6 +159,8 @@ export function shouldCancelEmptyPastStartEvent(event: EmptyPastStartEvent): boo
  */
 export function emptyEventAwaitsOnlyItsTopUp(event: EmptyPastStartEvent): boolean {
   return (
+    // An event held for demand is decided by the fleet's own answer; no pool read is needed.
+    event.heldForDemand !== true &&
     event.emptyTopUps < 1 &&
     event.hostPoolHasHorse === undefined &&
     shouldCancelEmptyPastStartEvent({ ...event, hostPoolHasHorse: false })
