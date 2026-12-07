@@ -1,0 +1,3 @@
+# tests/an-empty-cancelled-satellite-leaves-the-lobby.law.test.tsx
+
+A satellite nobody entered, cancelled a minute after its start (about twenty a day since scheduled satellites wait for a person, 2026-12-07), counts down like any open event and prints no guarantee before its start, reads "Start Pending" for the minute between start and cancellation, and once cancelled is on no list a player joins from: the club lobby fetches joinable statuses only and drops the card on the live update, the tournament service lists joinable events only, and the tournament schedule opens on Upcoming, which never reads finished events; where history is listed on purpose the real card says Cancelled and offers no way in.
