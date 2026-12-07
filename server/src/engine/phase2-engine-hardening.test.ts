@@ -74,6 +74,7 @@ import {
   onWakeCashTable,
 } from '../cluster/cashSeatCommittedSignal.js';
 import { EMPTY_REJOIN_CONSTRAINTS } from '../services/HorseRejoinConstraints.js';
+import { availableNow } from '../services/HorseRegulars.js';
 
 const readServerFile = (rel: string) => readFileSync(resolve(__dirname, rel), 'utf8');
 
@@ -452,6 +453,16 @@ describe('Phase 2 Stream 3: Club Arena engine hardening', () => {
 
     it('noteLoneHumanSeated triggers debounced targeted rescue and calls wakeCashTable right after seating', async () => {
       vi.useFakeTimers();
+      // The rescue seats only a horse that is on shift (HorseWorkSchedule.onDuty),
+      // and 'horse-1' is off shift from 05:00 to 15:00 UTC every day. Unpinned,
+      // this test read the real clock and failed for those ten hours
+      // (23:00-09:00 Chicago), which failed every engine build's qualification
+      // overnight. The clock is pinned inside the horse's shift and the shift
+      // is asserted, so a schedule change says so here instead of as
+      // "seatHorse called 0 times".
+      const insideShift = new Date('2026-12-06T18:00:00Z');
+      vi.setSystemTime(insideShift);
+      expect(availableNow('horse-1', insideShift.getTime())).toBe(true);
 
       const wokenTables: string[] = [];
       const fleet = new HorseFleetManager({
