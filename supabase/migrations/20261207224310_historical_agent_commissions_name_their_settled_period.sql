@@ -7,7 +7,7 @@
 -- same club's closed original period. Historical correction receipts remain
 -- separate from the original payout and issue no new credit through this reader.
 -- @replaces-md5: public.fn_club_weekly_accounting_summary(uuid)=8c6bdafffa86fb6efaebb1613e6cd19a
--- @live-proof: position('prior-period-agent-commission:' in pg_get_functiondef('public.fn_club_weekly_accounting_summary(uuid)'::regprocedure))>0
+-- @live-proof: md5(pg_get_functiondef('public.fn_club_weekly_accounting_summary(uuid)'::regprocedure)) = 'a4c1ed51f7b2f6d630c688cdd0bd9a56' AND position('prior-period-agent-commission:' in pg_get_functiondef('public.fn_club_weekly_accounting_summary(uuid)'::regprocedure))>0
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '8s';

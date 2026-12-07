@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import {
   PREIMAGE_COLLISION_CHECKED_FROM,
   checkMigrationsDir,
@@ -267,6 +268,41 @@ describe('migration pre-image MD5 freshness check', () => {
       expectedPreMd5: MD5_A,
       earlierPostMd5: MD5_B,
     });
+  });
+
+  it('uses the exact November 24 reader post-image only for its witnessed source and overload', () => {
+    const filename = '20261124010800_weekly_club_statement_reads_gross_original_rake.sql';
+    const prior = {
+      file: `supabase/migrations/${filename}`,
+      sql: readFileSync(join(MIGRATIONS_DIR, filename), 'utf8'),
+    };
+    const reader = 'public.fn_club_weekly_accounting_summary(uuid)';
+    const sibling = 'public.fn_club_weekly_accounting_summary(uuid,text)';
+    const other = 'public.fn_other(uuid)';
+    const stale = '0b5f87114dd95cb3f2b9802f20a564ec';
+    const current = '8c6bdafffa86fb6efaebb1613e6cd19a';
+    const proof = (sig: string, md5: string) =>
+      `-- @live-proof: md5(pg_get_functiondef('${sig}'::regprocedure)) = '${md5}'`;
+    const baseline = {
+      file: 'supabase/migrations/20261108000000_initial.sql',
+      sql: [proof(reader, stale), proof(sibling, MD5_A), proof(other, MD5_B)].join('\n'),
+    };
+    const collisions = (sig: string, md5: string) =>
+      findPreimageCollisions([
+        baseline,
+        prior,
+        {
+          file: 'supabase/migrations/20261207000000_pin.sql',
+          sql: `DO $$ BEGIN IF md5(pg_get_functiondef('${sig}'::regprocedure)) <> '${md5}' THEN RAISE EXCEPTION 'drift'; END IF; END $$;`,
+        },
+      ]);
+    expect(collisions(reader, current)).toEqual([]);
+    expect(collisions(reader, stale)).toMatchObject([{ earlierPostMd5: current }]);
+    expect(collisions(sibling, current)).toMatchObject([{ earlierPostMd5: MD5_A }]);
+    expect(collisions(other, current)).toMatchObject([{ earlierPostMd5: MD5_B }]);
+    expect(() => findPreimageCollisions([{ ...prior, sql: prior.sql + '\n' }])).toThrow(
+      'Cannot use native post-image proof for changed source'
+    );
   });
 
   it('all existing migrations >= 20261120000000 in supabase/migrations have zero pre-image collisions', () => {
