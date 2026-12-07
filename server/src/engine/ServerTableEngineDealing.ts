@@ -4975,6 +4975,7 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
         );
       }
 
+      this.applyTournamentLevelTimeBank(hcPlayers.map((p) => p.user_id));
       this.wireOriginalDisconnectAction();
 
       const attempt = { started: false, cause: null as string | null };
@@ -5360,6 +5361,7 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
         players.find((s) => s.user_id === p.user_id)?.reconnect_membership
       );
     }
+    this.applyTournamentLevelTimeBank(baselines.map((p) => p.user_id));
     this.wireOriginalDisconnectAction();
     await this.runOriginalController(
       players,

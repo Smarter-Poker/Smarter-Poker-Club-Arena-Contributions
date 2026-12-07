@@ -71,7 +71,31 @@ export interface PlayerTimeBank {
    * pool reaches zero. This never relaxes the per-street activation limit.
    */
   unlimitedActivations: boolean;
+  /**
+   * ONE FREE TIME BANK PER TOURNAMENT LEVEL (Dan 2026-12-06, binding: "GIVE
+   * EACH PLAYER ONE TIME BANK PER LEVEL, (THEY DO NOT CARRY OVER)").
+   * `level` is the blind level this bank belongs to; `available` is whether it
+   * is still unspent. A new level REPLACES it, so an unspent one is gone, never
+   * added to. It is spent before the player's own (VIP or bought) banks and
+   * costs them nothing. Absent on cash tables.
+   */
+  levelBank?: { level: number; available: boolean };
+  /** The running activation came from the level bank, so it debits nothing. */
+  currentUseFromLevelBank?: boolean;
+  /** The tournament the level bank belongs to (spentLevelBanks key). */
+  levelBankScope?: string;
 }
+
+/**
+ * The free level bank is per PLAYER per LEVEL of one tournament, not per table:
+ * a player moved to another table, or re-seated after a bust and re-entry,
+ * must not collect a second one on the same level. Keyed `scope:player`, where
+ * scope is the tournament id; the value is the last level whose bank was spent.
+ * Process-local: an engine restart (the 3-hourly cutover) forgets it, which can
+ * at most hand back the current level's bank once. It can never carry one
+ * across levels.
+ */
+const spentLevelBanks = new Map<string, number>();
 
 /**
  * Why activate() did or did not spend a bank. The boolean `activate()` wrapper
@@ -376,7 +400,11 @@ export class TimeBankEngine {
   arm(tableId: string, playerId: string): boolean {
     const bank = this.playerBanks.get(`${tableId}:${playerId}`);
     if (!bank || bank.isActive) return false;
-    if (!bank.unlimitedActivations && (bank.usesRemaining <= 0 || bank.remainingSeconds <= 0)) {
+    if (
+      !bank.unlimitedActivations &&
+      !TimeBankEngine.levelBankAvailable(bank) &&
+      (bank.usesRemaining <= 0 || bank.remainingSeconds <= 0)
+    ) {
       return false;
     }
     if (bank.streetActivations >= 2) return false;
@@ -449,7 +477,12 @@ export class TimeBankEngine {
 
     if (!bank) return 'not_initialized';
     if (bank.isActive) return 'already_active';
-    if (!bank.unlimitedActivations && (bank.usesRemaining <= 0 || bank.remainingSeconds <= 0)) {
+    const fromLevelBank = TimeBankEngine.levelBankAvailable(bank);
+    if (
+      !bank.unlimitedActivations &&
+      !fromLevelBank &&
+      (bank.usesRemaining <= 0 || bank.remainingSeconds <= 0)
+    ) {
       return 'depleted';
     }
     // Bible V8 §6.2: max 2 activations PER STREET, never more. Preflop, flop,
@@ -468,19 +501,33 @@ export class TimeBankEngine {
      * only the activation that is about to start, and only after the active,
      * street-limit, and clock-exhaustion guards above have all passed.
      */
-    if (bank.unlimitedActivations && (bank.usesRemaining <= 0 || bank.remainingSeconds <= 0)) {
+    if (
+      !fromLevelBank &&
+      bank.unlimitedActivations &&
+      (bank.usesRemaining <= 0 || bank.remainingSeconds <= 0)
+    ) {
       bank.remainingSeconds = config.secondsPerUse;
       bank.usesRemaining = 1;
     }
 
-    const useSeconds = Math.min(config.secondsPerUse, bank.remainingSeconds);
+    // The level bank is a whole bank, whatever the player's own pool holds.
+    const useSeconds = fromLevelBank
+      ? config.secondsPerUse
+      : Math.min(config.secondsPerUse, bank.remainingSeconds);
 
     bank.isActive = true;
     bank.activatedAt = this.weeklyClock.now(tableId);
     bank.pendingPublication = deferPublication;
     bank.activationCause = activationCause;
     bank.currentUseSeconds = useSeconds;
-    bank.usesRemaining--;
+    bank.currentUseFromLevelBank = fromLevelBank;
+    if (fromLevelBank) {
+      bank.levelBank!.available = false;
+      if (bank.levelBankScope)
+        spentLevelBanks.set(`${bank.levelBankScope}:${playerId}`, bank.levelBank!.level);
+    } else {
+      bank.usesRemaining--;
+    }
     bank.streetActivations++;
     bank.armed = false;
     bank.onExpire = onExpire;
@@ -492,7 +539,8 @@ export class TimeBankEngine {
       tableId,
       playerId,
       secondsGranted: useSeconds,
-      usesRemaining: bank.usesRemaining,
+      usesRemaining: TimeBankEngine.offeredUses(bank),
+      fromLevelBank,
       totalRemaining: bank.remainingSeconds,
       unlimitedActivations: bank.unlimitedActivations,
     });
@@ -525,7 +573,10 @@ export class TimeBankEngine {
 
     // USE IT OR LOSE IT — deduct the FULL currentUseSeconds, not just elapsed time
     const secondsUsed = bank.currentUseSeconds;
-    bank.remainingSeconds = Math.max(0, bank.remainingSeconds - secondsUsed);
+    const fromLevelBank = bank.currentUseFromLevelBank === true;
+    // The level bank was free: the player's own pool is untouched.
+    if (!fromLevelBank) bank.remainingSeconds = Math.max(0, bank.remainingSeconds - secondsUsed);
+    bank.currentUseFromLevelBank = false;
 
     // Cancel PreciseActionTimer
     this.preciseTimer.cancelTimer(tableId, `timebank:${playerId}`);
@@ -544,7 +595,8 @@ export class TimeBankEngine {
       playerId,
       secondsUsed,
       remainingSeconds: bank.remainingSeconds,
-      usesRemaining: bank.usesRemaining,
+      usesRemaining: TimeBankEngine.offeredUses(bank),
+      fromLevelBank,
       unlimitedActivations: bank.unlimitedActivations,
     });
   }
@@ -615,7 +667,10 @@ export class TimeBankEngine {
   hasTimeBank(tableId: string, playerId: string): boolean {
     const bank = this.getPlayerBank(tableId, playerId);
     return (
-      !!bank && (bank.unlimitedActivations || (bank.usesRemaining > 0 && bank.remainingSeconds > 0))
+      !!bank &&
+      (bank.unlimitedActivations ||
+        TimeBankEngine.levelBankAvailable(bank) ||
+        (bank.usesRemaining > 0 && bank.remainingSeconds > 0))
     );
   }
 
@@ -640,8 +695,53 @@ export class TimeBankEngine {
     return this.getPlayerBank(tableId, playerId)?.remainingSeconds ?? 0;
   }
 
+  /**
+   * What the PLAYER can press: their own banks plus this level's free one.
+   * Shown on the felt and in every timeout notice. Never persisted: a seat row
+   * or hand commit stores getPaidUsesRemaining(), so the free bank can never
+   * be turned into an owned one by a save and reload.
+   */
   getUsesRemaining(tableId: string, playerId: string): number {
+    const bank = this.getPlayerBank(tableId, playerId);
+    return bank ? TimeBankEngine.offeredUses(bank) : 0;
+  }
+
+  /** The player's own (VIP, bought or session) banks only. What is saved. */
+  getPaidUsesRemaining(tableId: string, playerId: string): number {
     return this.getPlayerBank(tableId, playerId)?.usesRemaining ?? 0;
+  }
+
+  /**
+   * Give every listed player at this table the free bank for `level`, once.
+   * A bank from an earlier level that was never used is REPLACED, not kept
+   * (no carry over). A player who already spent this level's bank, here or at
+   * another table of the same tournament (`scope`), gets nothing more. A bank
+   * running right now keeps its flag; the next level applies at the next call.
+   */
+  applyLevelBank(tableId: string, scope: string, level: number, playerIds: Iterable<string>): void {
+    if (!Number.isSafeInteger(level) || level < 0 || !scope) return;
+    for (const playerId of playerIds) {
+      const bank = this.playerBanks.get(`${tableId}:${playerId}`);
+      if (!bank || bank.levelBank?.level === level) continue;
+      bank.levelBank = {
+        level,
+        available: spentLevelBanks.get(`${scope}:${playerId}`) !== level,
+      };
+      bank.levelBankScope = scope;
+    }
+  }
+
+  static levelBankAvailable(bank: Pick<PlayerTimeBank, 'levelBank'>): boolean {
+    return bank.levelBank?.available === true;
+  }
+
+  static offeredUses(bank: Pick<PlayerTimeBank, 'levelBank' | 'usesRemaining'>): number {
+    return bank.usesRemaining + (TimeBankEngine.levelBankAvailable(bank) ? 1 : 0);
+  }
+
+  /** Tests only: the cross-table ledger is process state. */
+  static resetLevelBankLedgerForTests(): void {
+    spentLevelBanks.clear();
   }
 
   /**
@@ -728,14 +828,19 @@ export class TimeBankEngine {
     const bank = this.playerBanks.get(key);
     if (!bank) return;
 
-    bank.remainingSeconds = Math.max(0, bank.remainingSeconds - bank.currentUseSeconds);
+    const fromLevelBank = bank.currentUseFromLevelBank === true;
+    if (!fromLevelBank)
+      bank.remainingSeconds = Math.max(0, bank.remainingSeconds - bank.currentUseSeconds);
+    bank.currentUseFromLevelBank = false;
     bank.isActive = false;
     bank.activatedAt = undefined;
     bank.armed = false;
     bank.pendingPublication = false;
 
     const isDepleted =
-      !bank.unlimitedActivations && (bank.usesRemaining <= 0 || bank.remainingSeconds <= 0);
+      !bank.unlimitedActivations &&
+      !TimeBankEngine.levelBankAvailable(bank) &&
+      (bank.usesRemaining <= 0 || bank.remainingSeconds <= 0);
 
     this.emitEvent({
       type: isDepleted ? 'TIME_BANK_DEPLETED' : 'TIME_BANK_EXPIRED',
@@ -743,7 +848,8 @@ export class TimeBankEngine {
       playerId,
       secondsUsed: bank.currentUseSeconds,
       remainingSeconds: bank.remainingSeconds,
-      usesRemaining: bank.usesRemaining,
+      usesRemaining: TimeBankEngine.offeredUses(bank),
+      fromLevelBank,
       unlimitedActivations: bank.unlimitedActivations,
     });
 

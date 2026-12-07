@@ -58,6 +58,9 @@ function manager(
       // advanceBlindLevel asks the Horse tournament context to read the level
       // it has just committed (2026-10-02).
       'refreshTournamentBrainContextAfterClockCommit',
+      // advanceBlindLevel publishes the committed level for the free time
+      // bank per level (2026-12-06).
+      'publishTournamentLevel',
       runtime
     )(
       acceleratedLevelMs,
@@ -72,6 +75,7 @@ function manager(
       dependencies.tableStateHub,
       dependencies.reportError,
       () => false,
+      vi.fn(),
       vi.fn()
     ),
     tournamentCache: {

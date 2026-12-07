@@ -100,6 +100,8 @@ function harness(
     // A released break and a persisted level start ask the Horse tournament
     // context to read the committed clock (2026-10-02).
     'refreshTournamentBrainContextAfterClockCommit',
+    // Each level set is published for the free time bank per level (2026-12-06).
+    'publishTournamentLevel',
     runtime
   )(
     supabase,
@@ -112,6 +114,7 @@ function harness(
     reportError,
     maintenanceFrozen,
     levelResumeRemainingMs,
+    vi.fn(),
     vi.fn()
   );
   const state: any = {

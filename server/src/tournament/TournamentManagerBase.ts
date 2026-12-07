@@ -217,6 +217,7 @@ import {
   unretainedOriginalStopNeedsSuccessorGeneration,
 } from './unprovedHandSuccessor.js';
 import { throughCancellationLane } from './cancellationLane.js';
+import { publishTournamentLevel } from './tournamentLevelRegistry.js';
 import {
   firstDealWaves,
   tableOpenGate,
@@ -5538,6 +5539,7 @@ export abstract class TournamentManagerBase {
             // re-measure against what it committed.
             this.pendingBreakResumeClock = null;
             this.currentLevel = committed.current_level;
+            publishTournamentLevel(this.tournamentId, this.currentLevel);
             this.breakReleaseRefusals = 0;
           }
         }
@@ -9745,6 +9747,7 @@ export abstract class TournamentManagerBase {
 
       // Restore blind level
       this.currentLevel = tournament.current_level || 0;
+      publishTournamentLevel(this.tournamentId, this.currentLevel);
       // Reset hand-for-hand state on resume so it can be triggered again
       this.handForHandActive = false;
       this.handForHandAnnounced = false;
@@ -13196,6 +13199,7 @@ export abstract class TournamentManagerBase {
         );
       }
       this.currentLevel = nextLevel;
+      publishTournamentLevel(this.tournamentId, this.currentLevel);
       this.blindTimerStartedAt = levelStartedAt;
       if (this.tournamentCache) {
         this.tournamentCache.current_level = nextLevel;

@@ -14,6 +14,7 @@ import { SeatSitOutPersistence } from './SeatSitOutPersistence.js';
 import { randomUUID } from 'node:crypto';
 import { positionLabelsFor } from './presentation/projectHandState.js';
 import { custodyJSON } from '../tournament/mixedF06Custody.js';
+import { tournamentLevelFor } from '../tournament/tournamentLevelRegistry.js';
 import type { RetirementCustody } from '../services/TournamentRetirementCustody.js';
 import { AllocatorIssuerMeasurement } from '../services/AllocatorIssuerMeasurement.js';
 import { FinancialPublicationBoundary } from '../services/FinancialPublicationBoundary.js';
@@ -11878,6 +11879,9 @@ export abstract class ServerTableEngineBase {
         event.unlimitedActivations === true ||
         meta?.unlimitedActivations === true ||
         this.timeBankEngine.isUnlimited(this.tableId, event.playerId);
+      // The free bank for the tournament level costs the player nothing
+      // (Dan 2026-12-06), Lifetime VIP or not.
+      if (event.fromLevelBank === true) return;
       if (unlimited) {
         const secondsUsed = Math.max(0, Number(event.secondsUsed) || 0);
         if (secondsUsed > 0) this.submitTimeBankDebit(event.playerId, secondsUsed, debitId);
@@ -11898,6 +11902,22 @@ export abstract class ServerTableEngineBase {
       this.timeBankAccountingUnconfirmed = true;
       console.warn('[TimeBank] consume could not start:', (err as Error)?.message ?? err);
     }
+  }
+
+  /**
+   * ONE FREE TIME BANK PER TOURNAMENT LEVEL (Dan 2026-12-06). Called as each
+   * hand is dealt, after the dealt players' banks exist, so a player who has
+   * just sat down, been moved here or re-entered gets the level's bank too,
+   * and a level that changed since the last hand replaces an unused one. Cash
+   * tables have no level and get nothing. Every seat is treated the same,
+   * horse or human (CLAUDE.md 10.5).
+   */
+  protected applyTournamentLevelTimeBank(userIds: Iterable<string>): void {
+    const tournamentId = this.tableInfo?.tournament_id;
+    if (!tournamentId || this.tableInfo?.time_bank_enabled === false) return;
+    const level = tournamentLevelFor(tournamentId);
+    if (level === null) return;
+    this.timeBankEngine.applyLevelBank(this.tableId, tournamentId, level, userIds);
   }
 
   /** Best-effort ledger/audit write. Gameplay never waits for this call. */

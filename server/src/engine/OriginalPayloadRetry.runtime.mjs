@@ -241,7 +241,7 @@ function harness(sequence, { rootB = false, onSleep, onRpc, retainSequence } = {
       small_blind: 1,
       big_blind: 2,
     },
-    timeBankEngine: { getUsesRemaining: () => 1, getRemainingSeconds: () => 10 },
+    timeBankEngine: { getUsesRemaining: () => 1, getPaidUsesRemaining: () => 1, getRemainingSeconds: () => 10 },
     engineLeaseAuthorityIsCurrent: () => true,
     isCurrentEngine: () => true,
     isTournamentTable: () => false,

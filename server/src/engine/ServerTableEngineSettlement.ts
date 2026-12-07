@@ -2048,7 +2048,10 @@ export abstract class ServerTableEngineSettlement extends ServerTableEngineDeali
         players.map((p) => [
           p.user_id,
           {
-            time_bank_uses_remaining: this.timeBankEngine.getUsesRemaining(this.tableId, p.user_id),
+            time_bank_uses_remaining: this.timeBankEngine.getPaidUsesRemaining(
+              this.tableId,
+              p.user_id
+            ),
             time_bank_remaining: this.timeBankEngine.getRemainingSeconds(this.tableId, p.user_id),
             persisted_time_bank: p.persisted_time_bank ? { ...p.persisted_time_bank } : undefined,
           },

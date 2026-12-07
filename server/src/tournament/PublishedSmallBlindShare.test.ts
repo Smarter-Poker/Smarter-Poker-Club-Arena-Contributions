@@ -104,6 +104,7 @@ async function publish(spin: boolean, structure: any[], currentLevel: number) {
       // advanceBlindLevel asks the Horse tournament context to read the level
       // it has just committed (2026-10-02).
       'refreshTournamentBrainContextAfterClockCommit',
+      'publishTournamentLevel',
       runtime
     )(
       acceleratedLevelMs,
@@ -118,6 +119,7 @@ async function publish(spin: boolean, structure: any[], currentLevel: number) {
       tableStateHub,
       vi.fn(),
       () => false,
+      vi.fn(),
       vi.fn()
     ),
     tournamentCache: {
