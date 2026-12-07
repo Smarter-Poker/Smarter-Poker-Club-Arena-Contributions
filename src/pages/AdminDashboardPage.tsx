@@ -763,19 +763,34 @@ interface DbHeadroomTopTable {
   table_name: string;
   dead_tuples: number;
   live_tuples: number;
+  dead_pct?: number;
   total_bytes: number;
+  last_autovacuum?: string | null;
+}
+
+interface DbHeadroomUnusedIndex {
+  index_name: string;
+  table_name: string;
+  index_bytes: number;
 }
 
 interface DbHeadroomMetrics {
   ready_for_2xl_connections: boolean;
   active_connections: number;
   idle_connections: number;
+  idle_in_transaction_connections?: number;
+  longest_idle_in_txn_sec?: number;
+  longest_active_query_sec?: number;
+  waiting_on_locks_count?: number;
   total_connections: number;
   max_connections: number;
   cache_hit_pct: number;
   cron_run_details_est_rows: number;
   cron_run_details_bytes: number;
   unused_large_indexes_count: number;
+  unused_large_indexes_bytes?: number;
+  database_size_bytes?: number;
+  bloat_and_txn_healthy?: boolean;
 }
 
 interface DbHeadroomPayload {
@@ -783,6 +798,7 @@ interface DbHeadroomPayload {
   as_of?: string;
   headroom?: DbHeadroomMetrics;
   top_dead_tuple_tables?: DbHeadroomTopTable[];
+  unused_large_indexes?: DbHeadroomUnusedIndex[];
 }
 
 function formatCompactBytes(bytes: number): string {
@@ -831,6 +847,7 @@ function PlatformHeadroomCard({ clubId }: { clubId: string }) {
 
   const { headroom } = data;
   const topTables = data.top_dead_tuple_tables ?? [];
+  const unusedIndexes = data.unused_large_indexes ?? [];
 
   return (
     <div className="admin-card" style={{ marginTop: '24px' }}>
@@ -868,9 +885,28 @@ function PlatformHeadroomCard({ clubId }: { clubId: string }) {
           </div>
         </div>
         <div className="admin-stat-card">
+          <div className="admin-stat-label">Idle In Transaction</div>
+          <div className="admin-stat-value">
+            {fmt(headroom.idle_in_transaction_connections ?? 0)}
+          </div>
+          <div className="admin-stat-detail">
+            Max: {fmt(headroom.longest_idle_in_txn_sec ?? 0)}s | Lock Waits:{' '}
+            {fmt(headroom.waiting_on_locks_count ?? 0)}
+          </div>
+        </div>
+        <div className="admin-stat-card">
           <div className="admin-stat-label">Buffer Cache Hit</div>
           <div className="admin-stat-value">{Number(headroom.cache_hit_pct).toFixed(2)}%</div>
           <div className="admin-stat-detail">Target: 99.00%+</div>
+        </div>
+        <div className="admin-stat-card">
+          <div className="admin-stat-label">Database Size</div>
+          <div className="admin-stat-value">
+            {formatCompactBytes(headroom.database_size_bytes ?? 0)}
+          </div>
+          <div className="admin-stat-detail">
+            Longest Query: {fmt(headroom.longest_active_query_sec ?? 0)}s
+          </div>
         </div>
         <div className="admin-stat-card">
           <div className="admin-stat-label">Cron History Rows</div>
@@ -883,7 +919,9 @@ function PlatformHeadroomCard({ clubId }: { clubId: string }) {
           <div className="admin-stat-label">Unused Large Indexes</div>
           <div className="admin-stat-value">{fmt(headroom.unused_large_indexes_count)}</div>
           <div className="admin-stat-detail">
-            {headroom.unused_large_indexes_count === 0 ? 'No Bloat Detected' : 'Review Index Usage'}
+            {headroom.unused_large_indexes_count === 0
+              ? 'No Bloat Detected'
+              : `${formatCompactBytes(headroom.unused_large_indexes_bytes ?? 0)} Reclaimable`}
           </div>
         </div>
       </div>
@@ -896,7 +934,20 @@ function PlatformHeadroomCard({ clubId }: { clubId: string }) {
               <div className="admin-stat-value">{fmt(row.dead_tuples)} Dead</div>
               <div className="admin-stat-detail">
                 Live: {fmt(row.live_tuples)} · {formatCompactBytes(row.total_bytes)}
+                {row.dead_pct != null ? ` · ${Number(row.dead_pct).toFixed(2)}% Bloat` : ''}
               </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {unusedIndexes.length > 0 && (
+        <div className="admin-stats-grid" style={{ marginTop: '12px' }}>
+          {unusedIndexes.map((idx) => (
+            <div key={idx.index_name} className="admin-stat-card">
+              <div className="admin-stat-label">{idx.index_name}</div>
+              <div className="admin-stat-value">{formatCompactBytes(idx.index_bytes)}</div>
+              <div className="admin-stat-detail">Table: {idx.table_name}</div>
             </div>
           ))}
         </div>
