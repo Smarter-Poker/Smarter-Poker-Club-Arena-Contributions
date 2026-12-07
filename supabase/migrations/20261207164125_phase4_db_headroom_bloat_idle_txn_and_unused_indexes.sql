@@ -7,7 +7,7 @@
 --   bytes and top-8 breakdown, and dead_pct + last_autovacuum on top dead-tuple
 --   tables.
 --
--- @live-proof: SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'fn_ops_db_headroom_scorecard';
+-- @live-proof: position('idle_in_transaction_connections' in pg_get_functiondef('public.fn_ops_db_headroom_scorecard(uuid)'::regprocedure)) > 0
 
 BEGIN;
 
