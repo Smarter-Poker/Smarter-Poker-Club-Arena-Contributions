@@ -85,33 +85,37 @@ describe('one map of stat explanations', () => {
   });
 });
 
-describe('Hide HUD / Show HUD on the table key', () => {
+describe('the HUD tile is the hide key (2026-12-07)', () => {
   it('hides every plate in one tap and shows them again in one more', async () => {
     standInEngine('vip');
     render(<Table />);
     await waitForPlate();
-    fireEvent.click(screen.getByRole('button', { name: 'Hide HUD' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Smarter HUD On' }));
     expect(plate()).toBeNull();
     expect(localStorage.getItem(PLAYER_HUD_SWITCH_STORAGE_KEY)).toBe('0');
-    fireEvent.click(screen.getByRole('button', { name: 'Show HUD' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Smarter HUD Off' }));
     await waitForPlate();
     expect(localStorage.getItem(PLAYER_HUD_SWITCH_STORAGE_KEY)).toBe('1');
+    // One tile, never a second hide key beside it.
+    expect(document.querySelectorAll('.hud-key')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Hide HUD' })).toBeNull();
   });
 
-  it('a locked viewer gets no hide key', async () => {
+  it('a locked viewer gets the VIP tile, which is not a switch', async () => {
     standInEngine('locked');
     render(<Table />);
     await waitFor(() => expect(document.querySelector('.hud-key')).not.toBeNull(), {
       timeout: 3000,
     });
-    expect(screen.queryByRole('button', { name: 'Hide HUD' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Smarter HUD (On|Off)$/ })).toBeNull();
   });
 
-  it('both panels link to What Is The Smarter HUD in a new tab', async () => {
+  it('My Stats and the locked panel link to What Is The Smarter HUD in a new tab', async () => {
     standInEngine('vip');
     render(<Table />);
     await waitForPlate();
-    fireEvent.click(document.querySelector('.hud-key')!);
+    fireEvent.click(plate()!);
+    fireEvent.click(await screen.findByRole('button', { name: 'My Stats' }));
     const link = screen.getByRole('link', { name: 'What Is The Smarter HUD' });
     expect(link.getAttribute('href')).toMatch(/smarter-hud$/);
     expect(link).toHaveAttribute('target', '_blank');

@@ -745,11 +745,17 @@ for (const view of VIEWS) {
   await shot(page, `${view.key}-01c-plates-not-live`);
   await page.close();
 
-  // The entitled key's panel, and the plate picker it opens (three picked, in order).
+  // The HUD tile (2026-12-07): one tap switches the seat numbers off, and the plate picker opens from My Stats
+  // (three picked, in order).
   page = await open({ ...view, hud: 'vip' });
   await page.locator('.hud-key').click();
-  await page.waitForSelector('.hud-locked');
-  await shot(page, `${view.key}-11-key-panel`);
+  await page.waitForTimeout(300);
+  await shot(page, `${view.key}-11-hud-off`);
+  await page.locator('.hud-key').click();
+  await page.waitForSelector('.hud-plate');
+  await page.locator('.hud-plate').nth(1).click();
+  await page.waitForSelector('.hud-tile');
+  await page.getByRole('button', { name: 'My Stats', exact: true }).click();
   await page.getByRole('button', { name: 'Choose Plate Stats' }).click();
   await page.waitForSelector('.hud-picker');
   for (const name of ['VPIP', 'Aggression', 'Won At SD']) {

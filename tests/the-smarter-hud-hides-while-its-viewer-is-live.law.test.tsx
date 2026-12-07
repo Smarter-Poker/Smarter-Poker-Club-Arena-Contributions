@@ -92,8 +92,10 @@ describe('the Smarter HUD hides while its viewer is live', () => {
     await waitForLive();
     expect(plate()).toBeNull();
     expect(document.querySelector('.hud-sheet, .hud-tile')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Hide HUD' })).toBeNull();
-    expect(document.querySelector('.hud-key')?.textContent).toBe('HUDLive');
+    // One HUD tile (2026-12-07): it reads Live and a tap explains instead of switching anything on.
+    expect(document.querySelectorAll('.hud-key')).toHaveLength(1);
+    expect(document.querySelector('.hud-key')?.getAttribute('data-state')).toBe('live');
+    expect(document.querySelector('.hud-key__img')?.getAttribute('src')).toMatch(/hud-key-live-/);
     fireEvent.click(document.querySelector('.hud-key')!);
     expect(screen.getByRole('status').textContent).toMatch(/Hidden While You Are Live/);
     expect(document.querySelector('.hud-tile')).toBeNull();

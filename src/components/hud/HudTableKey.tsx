@@ -36,12 +36,17 @@ import {
   HUD_PANEL_LINE,
   hudTrialLine,
 } from '../../services/playerHud/playerHudText';
-import { APP_BASE_URL } from '../../lib/appBase';
 import { usePlayerHudContext } from './playerHudContextValue';
 import { HudMyStats } from './HudMyStats';
 import { HudSheetFrame } from './HudSheetFrame';
 import { HudPlatePicker } from './HudPlatePicker';
+import { HudHelpLink, HUD_HELP_PATH } from './HudHelpLink';
+import { useHudKeyArt, type HudKeyArtState } from './useHudKeyArt';
 import './PlayerHud.css';
+
+export { HUD_HELP_PATH };
+export const HUD_LIVE_LINE =
+  'The Smarter HUD Is Hidden While You Are Live On Smarter.Poker, So Your Viewers Never See It. It Comes Back When Your Stream Ends.';
 
 // The membership sheet is large; a table carries it only once a locked viewer asks for it.
 const VIPCardsModal = lazy(() =>
@@ -49,24 +54,6 @@ const VIPCardsModal = lazy(() =>
 );
 
 type LockedPanel = 'closed' | 'menu' | 'mine' | 'membership' | 'picker';
-
-/** The help page "What Is The Smarter HUD", in a new tab so the table keeps running. */
-export const HUD_HELP_PATH = 'smarter-hud' as const;
-export const HUD_LIVE_LINE =
-  'The Smarter HUD Is Hidden While You Are Live On Smarter.Poker, So Your Viewers Never See It. It Comes Back When Your Stream Ends.';
-
-function HudHelpLink() {
-  return (
-    <a
-      className="hud-key-button hud-key-button--link"
-      href={`${APP_BASE_URL}${HUD_HELP_PATH}`}
-      target="_blank"
-      rel="noopener noreferrer"
-    >
-      What Is The Smarter HUD
-    </a>
-  );
-}
 
 export function HudTableKey() {
   const context = usePlayerHudContext();
@@ -78,6 +65,9 @@ export function HudTableKey() {
   const seatCount = hud?.packet ? Object.keys(hud.packet.seats).length : 0;
   const platesShowing = !!hud && playerHudRenders(access) && hud.showPlates && seatCount > 0;
   const sheetOpen = !!context?.sheet;
+  const artState: HudKeyArtState =
+    access === 'locked' ? 'vip' : hud?.streamHidden ? 'live' : hud?.switchedOn ? 'on' : 'off';
+  const art = useHudKeyArt(artState);
 
   useEffect(() => {
     if (!platesShowing || !playerHudHintIsDue()) return;
@@ -113,12 +103,10 @@ export function HudTableKey() {
             className="hud-key hud-key--locked"
             aria-haspopup="dialog"
             aria-label="Smarter HUD, A VIP Feature. Open My Stats And VIP Membership"
+            data-state="vip"
             onClick={() => setPanel('menu')}
           >
-            <span className="hud-key__face">
-              <span className="hud-key__word">HUD</span>
-              <span className="hud-key__state">VIP</span>
-            </span>
+            <img className="hud-key__img" src={art} alt="" draggable={false} />
           </button>
         </div>
         {openPanel === 'menu' && (
@@ -177,45 +165,27 @@ export function HudTableKey() {
   const packet = hud.packet;
   return (
     <div className="hud-dock">
+      {/* ONE TILE, ONE TAP (Dan 2026-12-07): the HUD key is the HUD's on/off button, painted like the other
+          table buttons and standing top left, opposite the chat tile. A tap switches the seat numbers on or
+          off (it is also the streamer's hide). While the viewer is live on Smarter.Poker the HUD is hidden
+          and the tap says why instead. The plate choice and the help page are in My Stats. */}
       <button
         type="button"
         className="hud-key"
+        data-state={artState}
         data-on={on && !live ? '' : undefined}
         data-live={live ? '' : undefined}
-        aria-haspopup="dialog"
-        aria-label={
-          live
-            ? 'Smarter HUD Hidden While You Are Live. Open Smarter HUD'
-            : `${switchName}. Open Smarter HUD`
-        }
+        aria-pressed={live ? undefined : on}
+        aria-haspopup={live ? 'dialog' : undefined}
+        aria-label={live ? 'Smarter HUD Hidden While You Are Live. Open Smarter HUD' : switchName}
         onClick={() => {
           setHintOpen(false);
-          setPanel('menu');
+          if (live) setPanel('menu');
+          else hud.setSwitchedOn(!on);
         }}
       >
-        <span className="hud-key__face">
-          <span className="hud-key__word">HUD</span>
-          <span className="hud-key__state">{live ? 'Live' : on ? 'On' : 'Off'}</span>
-        </span>
+        <img className="hud-key__img" src={art} alt="" draggable={false} />
       </button>
-      {/* After the HUD key in the document (tab order, and the HUD key stays the dock's first key); the
-          dock is a reversed column, so it stands ABOVE the HUD key on screen. */}
-      {!live && (
-        <button
-          type="button"
-          className="hud-hide-key"
-          aria-label={on ? 'Hide HUD' : 'Show HUD'}
-          onClick={() => {
-            setHintOpen(false);
-            hud.setSwitchedOn(!on);
-          }}
-        >
-          <span className="hud-key__face">
-            <span className="hud-key__word">{on ? 'Hide' : 'Show'}</span>
-            <span className="hud-key__state">HUD</span>
-          </span>
-        </button>
-      )}
       {openPanel === 'menu' && (
         <HudSheetFrame
           compact

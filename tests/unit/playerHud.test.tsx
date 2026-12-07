@@ -423,47 +423,44 @@ describe('the seat plate', () => {
 });
 
 describe('the table key', () => {
-  it('opens a panel whose switch turns the plates off and on, and remembers the choice', async () => {
+  it('is one painted tile that switches the plates off and on in one tap, and remembers the choice', async () => {
     standInEngine('vip');
     render(<Table />);
     await waitForPlate();
-    fireEvent.click(screen.getByRole('button', { name: 'Smarter HUD On. Open Smarter HUD' }));
-    const key = screen.getByRole('switch', { name: 'Smarter HUD On' });
-    expect(key).toHaveAttribute('aria-checked', 'true');
+    expect(document.querySelectorAll('.hud-key')).toHaveLength(1);
+    const key = screen.getByRole('button', { name: 'Smarter HUD On' });
+    expect(key).toHaveAttribute('aria-pressed', 'true');
+    expect(key.querySelector('img')?.getAttribute('src')).toMatch(
+      /hud-key-on-(black|blue)-v1\.webp$/
+    );
     fireEvent.click(key);
     expect(plate()).toBeNull();
-    expect(screen.getByRole('switch', { name: 'Smarter HUD Off' })).toHaveAttribute(
-      'aria-checked',
-      'false'
-    );
     expect(localStorage.getItem(PLAYER_HUD_SWITCH_STORAGE_KEY)).toBe('0');
-    expect(document.querySelector('.hud-key')?.textContent).toBe('HUDOff');
-    // The key is lit while the plates are on, dark while they are off.
-    expect(document.querySelector('.hud-key')).not.toHaveAttribute('data-on');
-    fireEvent.click(screen.getByRole('switch'));
+    const off = screen.getByRole('button', { name: 'Smarter HUD Off' });
+    expect(off).toHaveAttribute('aria-pressed', 'false');
+    expect(off).not.toHaveAttribute('data-on');
+    expect(off.getAttribute('data-state')).toBe('off');
+    expect(off.querySelector('img')?.getAttribute('src')).toMatch(/hud-key-off-/);
+    // No panel opened: the tile is the switch.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(off);
     expect(plate()).not.toBeNull();
     expect(document.querySelector('.hud-key')).toHaveAttribute('data-on');
-    // The same panel reaches My Stats and the plate picker.
-    expect(screen.getByRole('button', { name: 'My Stats' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Choose Plate Stats' })).toBeTruthy();
   });
 
-  it('prints the trial count on the key', async () => {
+  it('prints the trial count beside the tile', async () => {
     standInEngine('trial', { trialHandsLeft: 12 });
     render(<Table />);
     await waitForPlate();
-    // The one-time hint stands beside the key first; the trial count takes its place once it goes.
+    // The one-time hint stands first; the trial count takes its place once it goes.
     // The hint opens in an effect after the plates show; on a loaded CI worker that can land a tick after the plate.
     await waitFor(() => expect(document.querySelector('.hud-hint')).not.toBeNull());
     fireEvent.click(document.querySelector('.hud-hint')!);
     expect(document.querySelector('.hud-key__trial')?.textContent).toBe('Trial: 12 Hands Left');
-    expect(document.querySelector('.hud-key')?.textContent).toBe('HUDOn');
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Smarter HUD On. Trial: 12 Hands Left. Open Smarter HUD' })
-    );
+    expect(document.querySelector('.hud-key')?.getAttribute('data-state')).toBe('on');
     expect(
-      screen.getByRole('switch', { name: 'Smarter HUD On. Trial: 12 Hands Left' })
-    ).toBeTruthy();
+      screen.getByRole('button', { name: 'Smarter HUD On. Trial: 12 Hands Left' })
+    ).toHaveAttribute('aria-pressed', 'true');
     expect(hudTrialLine(1)).toBe('Trial: 1 Hand Left');
   });
 
@@ -471,8 +468,7 @@ describe('the table key', () => {
     standInEngine('trial', { trialHandsLeft: 0 });
     render(<Table />);
     await waitForPlate();
-    fireEvent.click(document.querySelector('.hud-key')!);
-    expect(screen.getByRole('switch', { name: 'Smarter HUD On. Trial: Last Hand' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Smarter HUD On. Trial: Last Hand' })).toBeTruthy();
     expect(hudTrialLine(0)).toBe('Trial: Last Hand');
   });
 
@@ -489,7 +485,8 @@ describe('the table key', () => {
         name: 'Smarter HUD, A VIP Feature. Open My Stats And VIP Membership',
       })
     ).toHaveAttribute('aria-haspopup', 'dialog');
-    expect(document.querySelector('.hud-key')?.textContent).toBe('HUDVIP');
+    expect(document.querySelector('.hud-key')?.getAttribute('data-state')).toBe('vip');
+    expect(document.querySelector('.hud-key__img')?.getAttribute('src')).toMatch(/hud-key-vip-/);
   });
 
   it('a locked viewer reaches My Stats, their own free numbers, and no opponent number', async () => {
@@ -576,8 +573,10 @@ describe('the plate choice', () => {
     const engine = standInEngine('vip');
     render(<Table />);
     await waitForPlate();
-    fireEvent.click(screen.getByRole('button', { name: 'Smarter HUD On. Open Smarter HUD' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Choose Plate Stats' }));
+    // The plate choice lives in My Stats, one tap from any opponent's sheet (2026-12-07).
+    fireEvent.click(plate()!);
+    fireEvent.click(await screen.findByRole('button', { name: 'My Stats' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose Plate Stats' }));
     expect(screen.getByRole('dialog', { name: 'Choose Plate Stats' })).toBeTruthy();
     for (const name of ['Won At SD', 'Aggression', 'VPIP', 'PFR']) {
       fireEvent.click(screen.getByRole('button', { name: new RegExp(`${name}$`) }));
@@ -797,7 +796,7 @@ describe('the player sheet', () => {
     );
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    // Re-focusing the tab and opening the HUD key menu, then switching tabs, closes the key panel too.
+    // Re-focusing the tab: the HUD tile is a one-tap switch (2026-12-07) and opens no panel to strand.
     rerender(
       <HudHarness active>
         <div className="seat">
@@ -807,8 +806,9 @@ describe('the player sheet', () => {
         <PlayerHudDock />
       </HudHarness>
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Smarter HUD On. Open Smarter HUD' }));
-    expect(screen.getByRole('dialog', { name: 'Smarter HUD' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Smarter HUD On' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Smarter HUD Off' }));
     rerender(
       <HudHarness active={false}>
         <div className="seat">

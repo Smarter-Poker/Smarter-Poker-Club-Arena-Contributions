@@ -17,6 +17,7 @@ import type {
 import { HudSheetFrame } from './HudSheetFrame';
 import { HudSampleLine, HudStatBoard } from './HudStatBoard';
 import { HudPositionToday } from './HudPositionToday';
+import { HudHelpLink } from './HudHelpLink';
 import './PlayerHud.css';
 
 export interface HudMyStatsProps {
@@ -27,6 +28,11 @@ export interface HudMyStatsProps {
   /** Present when the view was opened from a player sheet: the way back to it. */
   onBack?: () => void;
   backLabel?: string;
+  /**
+   * Present for a viewer who can see the HUD (2026-12-07): the table key now only switches the HUD on and
+   * off, so the plate choice and the help page live here, one tap from any opponent's sheet.
+   */
+  onChoosePlateStats?: () => void;
 }
 
 type Loaded =
@@ -42,6 +48,7 @@ export function HudMyStats({
   onClose,
   onBack,
   backLabel,
+  onChoosePlateStats,
 }: HudMyStatsProps) {
   const [loaded, setLoaded] = useState<Loaded>({ phase: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -130,6 +137,14 @@ export function HudMyStats({
           >
             {showMore ? 'Back To Numbers' : 'Today And Position'}
           </button>
+        </div>
+      )}
+      {onChoosePlateStats && (
+        <div className="hud-keys hud-keys--stacked hud-sheet__more">
+          <button type="button" className="hud-key-button" onClick={onChoosePlateStats}>
+            Choose Plate Stats
+          </button>
+          <HudHelpLink />
         </div>
       )}
     </HudSheetFrame>

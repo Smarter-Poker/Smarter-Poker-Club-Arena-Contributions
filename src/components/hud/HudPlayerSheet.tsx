@@ -29,6 +29,7 @@ import { HudSheetFrame } from './HudSheetFrame';
 import { HudSampleLine, HudStatBoard } from './HudStatBoard';
 import { HudNotesTab } from './HudNotesTab';
 import { HudMyStats } from './HudMyStats';
+import { HudPlatePicker } from './HudPlatePicker';
 import { HudHandReplayLayer, HudHandsVsYou } from './HudHandsVsYou';
 import { HudPositionToday } from './HudPositionToday';
 import { HudReportProblem } from './HudReportProblem';
@@ -58,6 +59,7 @@ export function HudPlayerSheet() {
   const [attempt, setAttempt] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
   const [showMine, setShowMine] = useState(false);
+  const [showPicker, setShowPicker] = useState(false);
   /** Hands Vs You (2026-12-05): the list in place of the numbers, and the hand being replayed. */
   const [showHands, setShowHands] = useState(false);
   const [replayHandId, setReplayHandId] = useState<string | null>(null);
@@ -73,6 +75,7 @@ export function HudPlayerSheet() {
   useEffect(() => {
     setHelpOpen(false);
     setShowMine(false);
+    setShowPicker(false);
     setShowHands(false);
     setReplayHandId(null);
     setShowMore(false);
@@ -136,6 +139,18 @@ export function HudPlayerSheet() {
   // Switched off or hidden for a live stream: no sheet numbers at all.
   if (!context.hud.showPlates) return null;
 
+  const tablePacket = context.hud.packet;
+  if (showPicker && tablePacket) {
+    return (
+      <HudPlatePicker
+        family={tablePacket.family}
+        format={tablePacket.format}
+        onBack={() => setShowPicker(false)}
+        onClose={context.closeSheet}
+      />
+    );
+  }
+
   if (showMine) {
     return (
       <HudMyStats
@@ -145,6 +160,7 @@ export function HudPlayerSheet() {
         onClose={context.closeSheet}
         onBack={() => setShowMine(false)}
         backLabel={`Back To ${target.name}`}
+        onChoosePlateStats={tablePacket ? () => setShowPicker(true) : undefined}
       />
     );
   }

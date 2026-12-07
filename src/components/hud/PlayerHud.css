@@ -128,6 +128,9 @@
   min-width: calc(100% + 2 * var(--hud-side, 0px));
   width: max-content;
   margin: 0;
+  /* Clear of the name plate above and of the rim at either side (Dan 2026-12-07: "the stats and numbers
+     under the avatars are kinda clipped"): the digits stood flush against the name plate's lower edge and
+     the last digit touched the rim. */
   padding: var(--hud-tuck) 1px 1px;
   transform: translateX(-50%);
   /* Set by the plate itself when a long number would push it off the screen. */
@@ -253,7 +256,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 2px;
+  gap: 3px;
   height: 12px;
 }
 .hud-plate[data-dock='beside'] .hud-plate__row,
@@ -376,131 +379,111 @@
   pointer-events: none;
 }
 
-/* ═══ THE TABLE KEY ═══════════════════════════════════════════════════════
-   One key, on the right edge, on the bottom line the corner tiles follow
-   (--sp-hud-line), so it follows the action bar with them.
+/* ═══ THE HUD TILE (Dan 2026-12-07) ═══════════════════════════════════════
+   "MOVE THE HUD ON OFF BUTTON TO THE TOP (OPPOSITE LOCATION OF THE CHAT
+   BUTTON) AND MAKE IT THE SAME SIZE, COLORS ETC AS THE OTHER BUTTONS ON THIS
+   PAGE (LOBBY, MESSAGE, PREVIOUS HAND AND TIME BANK)."
 
-   On a phone the chat tile lives in the upper right corner (TableChat.css,
-   max-width 768px), so the lower right corner of that line is free and the
-   key stands ON the line, level with the time bank tile on the left and BELOW
-   the hero's cards. It used to stand one tile higher, beside the cards, and a
-   five-card Omaha hand ran underneath it.
+   Where: the chat tile stands top right on a phone (TableChat.css, max-width
+   768px: --table-chat-top, --table-chat-edge), so this tile stands top left
+   at the same height and edge. Wider tables use the same top-left corner
+   (the 54px under the tab bar the seat-change dock uses). That corner is
+   shared: a cash table's seat-change tile and a Lightning table's leave tile
+   stand there too, and while either is showing this tile steps down one tile
+   below it.
 
-   On a wide table the chat tile stands on the line in that corner, and the
-   key stands on the chat tile's top edge. */
+   What: one painted chrome tile, the same 256px art family as the time bank
+   (useHudKeyArt.ts), drawn at the hamburger's size (--sp-tabbar-control) with
+   the same frame normalisation as TableToolIconSizing.css, so its painted
+   frame is exactly as large as the chat, previous-hand and time-bank frames. */
 .hud-dock {
+  --hud-tile: var(--sp-tabbar-control, 52px);
   position: fixed;
-  right: var(--table-chat-edge, 8px);
-  bottom: var(--sp-hud-line, 104px);
+  left: var(--table-chat-edge, 8px);
+  top: var(--table-corner-top, 54px);
   z-index: 104;
-  /* The HUD key is first in the document and stands at the bottom; the Hide HUD key stands above it. */
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: flex-end;
-  gap: 6px;
+  width: var(--hud-tile);
+  height: var(--hud-tile);
 }
-@media (width > 768px) {
-  .hud-dock {
-    bottom: calc(var(--sp-hud-line, 104px) + var(--sp-tabbar-control, 52px) + 8px);
+.table-page:has(.hud-seat-change-dock .cch-seat-change--control) .hud-dock {
+  top: calc(var(--table-corner-top, 54px) + var(--hud-tile) + 8px);
+}
+@media (max-width: 768px) {
+  .table-page:has(.table-hud .lightning-leave-control) .hud-dock {
+    top: calc(var(--table-corner-top, 54px) + var(--hud-tile) + 8px);
   }
 }
-.hud-key,
-.hud-hide-key {
+.hud-key {
   position: relative;
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 3px;
+  align-items: center;
+  justify-content: center;
+  width: var(--hud-tile);
+  height: var(--hud-tile);
   margin: 0;
-  padding: 0;
+  /* Clear of the name plate above and of the rim at either side (Dan 2026-12-07: "the stats and numbers
+     under the avatars are kinda clipped"): the digits stood flush against the name plate's lower edge and
+     the last digit touched the rim. Measured in the render harness: this is the most room a full ring on a
+     375x812 phone takes without a plate standing down; one pixel more on top and one more at each side
+     with a 4px gap stood 19 plates down in a hand. */
+  padding: calc(var(--hud-tuck) + 1px) 3px 1px;
   border: 0;
   background: none;
-  color: var(--hud-ink);
-  font-family: var(--hud-type);
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-.hud-key__face {
-  display: grid;
-  place-items: center;
-  align-content: center;
-  gap: 1px;
-  box-sizing: border-box;
-  width: 44px;
-  height: 44px;
-  border: 5px solid transparent;
-  border-image: var(--hud-rim) 11 / 6px stretch;
-  background: linear-gradient(180deg, #1d344b, #0a1726 60%, #10243a);
-  background-clip: padding-box;
-  box-shadow: 0 2px 6px rgb(0 0 0 / 70%);
+/* The painted frame is the tile's size; the art's transparent gutter reaches past it (same rule and the
+   same measured gutter as the time bank's frame, from which this art is painted). */
+.hud-key__img {
+  --hud-key-frame: var(--hud-tile);
+  display: block;
+  flex-shrink: 0;
+  max-width: none;
+  width: calc(var(--hud-key-frame) * var(--hud-key-art-scale, 1.24878049));
+  height: calc(var(--hud-key-frame) * var(--hud-key-art-scale, 1.24878049));
+  translate: calc(var(--hud-key-frame) * var(--hud-key-art-x, 0.009756))
+    calc(var(--hud-key-frame) * var(--hud-key-art-y, 0.012195));
+  pointer-events: none;
+  user-select: none;
 }
-.hud-key__word {
-  font-size: calc(13 * var(--hud-px));
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  line-height: 1;
-  text-shadow: 0 1px 0 rgb(0 0 0 / 80%);
+.hud-key__img[src*='-blue-v1'] {
+  --hud-key-art-scale: 1.19069767;
+  --hud-key-art-x: 0.016279;
+  --hud-key-art-y: 0.016279;
 }
-.hud-key__state {
-  color: var(--hud-ink-soft);
-  font-size: calc(10.5 * var(--hud-px));
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  line-height: 1;
-}
-.hud-key[data-on] .hud-key__face {
-  border-image-source: var(--hud-rim-lit);
-  background: linear-gradient(#1678ec, #064da9 52%, #082d60);
-  background-clip: padding-box;
-}
-.hud-key[data-on] .hud-key__state {
-  color: #dff4ff;
-}
-.hud-key--locked .hud-key__state {
-  color: var(--hud-high);
-}
-/* The trial count: one short line beside the key, level with it. */
+/* The trial count and the first-time line: the tile's top-left corner has no free room beside or under it
+   (a full ring's top-left chair and its cards are there), so both stand in the lower right corner on the
+   tile line, which is clear (the same place the key stood before it moved up). */
 .hud-key__trial {
-  position: absolute;
-  top: auto;
-  bottom: 22px;
-  right: calc(100% + 7px);
+  position: fixed;
+  right: var(--table-chat-edge, 8px);
+  bottom: calc(var(--sp-hud-line, 104px) + 14px);
   color: #ffe98a;
   font: 700 calc(11 * var(--hud-px))/1.2 var(--hud-type);
   letter-spacing: 0.01em;
   white-space: nowrap;
   text-shadow: 0 1px 2px rgb(0 0 0 / 90%);
   pointer-events: none;
-  /* Level with the HUD key, the bottom key of the dock (22px is half its 44px face). */
-  transform: translateY(50%);
 }
-.hud-key:active .hud-key__face,
-.hud-hide-key:active .hud-key__face {
+.hud-key:active .hud-key__img {
   filter: brightness(0.86);
 }
-/* Hide HUD / Show HUD (2026-12-06): steel while the plates show; lit amber-free blue once hidden, so a
-   hidden HUD is obvious at a glance. */
-.hud-hide-key .hud-key__word {
-  font-size: calc(12 * var(--hud-px));
-  letter-spacing: 0.02em;
-}
-.hud-hide-key[aria-label='Show HUD'] .hud-key__face {
-  border-image-source: var(--hud-rim-lit);
-}
-.hud-hide-key[aria-label='Show HUD'] .hud-key__state {
-  color: #dff4ff;
-}
-/* Live on Smarter.Poker: the HUD hides itself and its key says so. */
-.hud-key[data-live] .hud-key__state {
-  color: #ff5b6e;
-}
-.hud-key:focus-visible,
-.hud-hide-key:focus-visible {
+.hud-key:focus-visible {
   outline: 2px solid #9ae5ff;
   outline-offset: 2px;
 }
 /* The corner tiles stand down while a bet is being sized; so does this key. */
+/* Above 768px the chat tile stands in the lower right corner on the tile line (TableChat.css), so the
+   one-time line and the trial count stand on its top edge. */
+@media (width > 768px) {
+  .hud-dock .hud-hint {
+    bottom: calc(var(--sp-hud-line, 104px) + var(--sp-tabbar-control, 52px) + 8px);
+  }
+  .hud-dock .hud-key__trial {
+    bottom: calc(var(--sp-hud-line, 104px) + var(--sp-tabbar-control, 52px) + 14px);
+  }
+}
 .table-page.ca-raising .hud-dock {
   visibility: hidden;
 }
@@ -508,10 +491,9 @@
 /* The first-time line: one small, calm line beside the key (the action bar
    is directly under it), shown once per device. A tap dismisses it. */
 .hud-hint {
-  position: absolute;
-  top: auto;
-  bottom: 22px;
-  right: calc(100% + 7px);
+  position: fixed;
+  right: var(--table-chat-edge, 8px);
+  bottom: calc(var(--sp-hud-line, 104px) + 8px);
   display: block;
   box-sizing: border-box;
   width: max-content;
@@ -529,7 +511,6 @@
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transform: translateY(50%);
   animation: hud-hint-in 320ms ease-out;
 }
 /* The small close mark: two strokes, drawn here because it is not an icon. */
@@ -1484,26 +1465,11 @@
     line-height: calc(10 * var(--hud-px));
     white-space: nowrap;
   }
-  /* A wider table has open floor above the key and the hero's cards beside
-     it: the one-time line and the trial count stand above the key. */
-  .hud-hint,
-  .hud-key__trial {
-    top: auto;
-    right: 0;
-    bottom: calc(100% + 8px);
-    transform: none;
-  }
+  /* A wider table: the one-time line may wrap. */
   .hud-hint {
-    max-width: 122px;
+    max-width: 160px;
     font-size: calc(12 * var(--hud-px));
     white-space: normal;
-  }
-  .hud-key__face {
-    width: 52px;
-    height: 52px;
-  }
-  .hud-key__word {
-    font-size: calc(15 * var(--hud-px));
   }
   .hud-key__trial {
     font-size: calc(13 * var(--hud-px));

@@ -765,6 +765,12 @@
   top: calc(env(safe-area-inset-top, 0px) + 54px);
 }
 
+/* The top corner tiles' height, declared once for the HUD tile (PlayerHud.css), which stands top left
+   opposite chat on a phone and in the seat-change dock's corner on a wide table (2026-12-07). */
+.table-page {
+  --table-corner-top: calc(env(safe-area-inset-top, 0px) + 54px);
+}
+
 @media (max-width: 768px) {
   .table-page {
     --table-chat-edge: 6px;
@@ -773,6 +779,11 @@
 
   .multi-table-page .table-page {
     --table-chat-top: 12px;
+  }
+
+  .table-page,
+  .multi-table-page .table-page {
+    --table-corner-top: var(--table-chat-top);
   }
 
   .table-hud .lightning-leave-control {

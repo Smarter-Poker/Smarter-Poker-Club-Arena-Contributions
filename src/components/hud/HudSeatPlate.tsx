@@ -355,9 +355,10 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
         else delete plate.dataset.column;
         plate.style.removeProperty('--hud-nudge');
         if (dock === 'under' || dock === 'under-tag') {
-          // A strip wider than its chair (a long number) is kept inside the screen and tile bounds.
+          // A strip wider than its chair (a long number) is kept inside the screen and tile bounds, with room
+          // to spare: at 2px a side chair's strip read as cut off by the phone's edge (Dan 2026-12-07).
           const box = plate.getBoundingClientRect();
-          const edge = 2;
+          const edge = 4;
           const minX = (pageBox.width > 0 ? Math.max(0, pageBox.left) : 0) + edge;
           const maxX =
             (pageBox.width > 0 ? Math.min(window.innerWidth, pageBox.right) : window.innerWidth) -
