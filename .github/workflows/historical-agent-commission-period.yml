@@ -3,10 +3,16 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - supabase/migrations/*_approved_historical_agent_commissions_name_their_settled_period.sql
+      - supabase/migrations/*_historical_agent_commissions_name_their_settled_period.sql
+      - supabase/migrations/20261124010800_weekly_club_statement_reads_gross_original_rake.sql
+      - tests/fixtures/promo-weekly-statement-gross-rake/preimages.sql
+      - scripts/ci/check-migration-preimage-collisions.mjs
       - scripts/ci/test-historical-agent-commission-period.py
       - scripts/ci/test-promo-weekly-statement-gross-rake.py
       - .github/workflows/historical-agent-commission-period.yml
+concurrency:
+  group: historical-agent-commission-period-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Replay the installed weekly reader's missing-period calculation on disposable PG."""
-import hashlib
 import os
-import re
 import runpy
 import socket
 import subprocess
@@ -10,9 +8,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MIGRATION = next((ROOT / 'supabase/migrations').glob('*_approved_historical_agent_commissions_name_their_settled_period.sql'))
+MIGRATION = next((ROOT / 'supabase/migrations').glob('*_historical_agent_commissions_name_their_settled_period.sql'))
 PREIMAGE = '8c6bdafffa86fb6efaebb1613e6cd19a'
-SCHEMA = runpy.run_path(str(Path(__file__).with_name('test-promo-weekly-statement-gross-rake.py')))['SCHEMA_SQL']
+PRIOR = runpy.run_path(str(Path(__file__).with_name('test-promo-weekly-statement-gross-rake.py')))
 
 def fixture_id(n):
     return f'00000000-0000-0000-0000-{n:012x}'
@@ -26,17 +24,19 @@ def check_cluster(pg_bin, env):
         return run.stdout.strip()
 
     migration = MIGRATION.read_text()
-    new_body = re.search(r'(CREATE OR REPLACE FUNCTION.*?END \$function\$);', migration, re.S).group(1) + '\n'
-    old_body = re.sub(r'\n  -- A documented commission.*?\n  \);\n SELECT count\(\*\) INTO stage_count',
-                      ';\n SELECT count(*) INTO stage_count', new_body, count=1, flags=re.S)
-    assert hashlib.md5(old_body.encode()).hexdigest() == PREIMAGE
-    sql(SCHEMA + '''
+    reader_md5 = "SELECT md5(pg_get_functiondef('public.fn_club_weekly_accounting_summary(uuid)'::regprocedure))"
+    sql(PRIOR['SCHEMA_SQL'] + PRIOR['PREIMAGES'].read_text())
+    assert sql(reader_md5) == '0b5f87114dd95cb3f2b9802f20a564ec'
+    sql(PRIOR['MIGRATION'].read_text())
+    assert sql(reader_md5) == PREIMAGE, 'unexpected output of the November 24 transformation'
+    print('pass: November 24 migration reproduced the exact production reader')
+    sql('''
       CREATE ROLE anon NOLOGIN;
       ALTER TABLE chip_ledger ADD COLUMN correlation_id uuid, ADD COLUMN pre_from_balance numeric,
         ADD COLUMN post_from_balance numeric;
       ALTER TABLE ca_manual_adjustments ADD COLUMN target_id uuid, ADD COLUMN actor uuid,
         ADD COLUMN approver uuid, ADD COLUMN approved_at timestamptz, ADD COLUMN asset text;
-    ''' + old_body + ';')
+    ''')
     club, agency, proposal, actor, approver, period, following, receipt = map(fixture_id, range(1, 9))
     sql(f"""
       INSERT INTO settlement_periods VALUES
