@@ -113,7 +113,7 @@ describe('a join reads the recorded referral before the owner fallback', () => {
   });
 
   it('later definitions retain the automatic placement receipt and late refusal', () => {
-    const introduction = '20261207223822_a_blocked_invite_loses_its_automatic_placement.sql';
+    const introduction = '20261207224942_connect_blocked_invites_to_their_automatic_placements.sql';
     const perFunction: Record<string, string[]> = {
       fn_join_club_membership_impl: ['remember_club_referral('],
       fn_ca_signup_bonus: ['remember_club_referral('],

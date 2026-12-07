@@ -11,7 +11,8 @@ on:
     paths:
       - supabase/migrations/20261207180824_every_club_join_reads_the_recorded_referral_first.sql
       - supabase/migrations/20261207193153_members_who_joined_from_an_invite_read_as_joined.sql
-      - supabase/migrations/20261207223822_a_blocked_invite_loses_its_automatic_placement.sql
+      - supabase/migrations/20261207224828_prepare_automatic_referral_placement_receipts.sql
+      - supabase/migrations/20261207224942_connect_blocked_invites_to_their_automatic_placements.sql
       - tests/a-join-reads-the-recorded-referral-first.law.test.ts
       - scripts/ci/test-recorded-referral-placement.py
       - scripts/ci/fixtures/replacement-boarding/**

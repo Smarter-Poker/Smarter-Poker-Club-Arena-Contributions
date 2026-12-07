@@ -346,7 +346,8 @@ try:
             f"VALUES('club_members','{KINGS}:{legacy}','UPDATE',txid_current(),'{legacy}',"
             f"jsonb_build_object('role','player','agent_id','{OWNER}'),jsonb_build_object('role','player','agent_id','{AGENT}')); COMMIT;")
     ambiguous = player('legacy-unproven'); claim(ambiguous, 'AGENTAA'); join(ambiguous)
-    q((MIG / '20261207223822_a_blocked_invite_loses_its_automatic_placement.sql').read_text())
+    q((MIG / '20261207224828_prepare_automatic_referral_placement_receipts.sql').read_text())
+    q((MIG / '20261207224942_connect_blocked_invites_to_their_automatic_placements.sql').read_text())
 
     def receipt(u, club=KINGS):
         return q(f"SELECT referrer_id FROM smarter_private.club_referral_placements WHERE club_id='{club}' AND user_id='{u}'")
