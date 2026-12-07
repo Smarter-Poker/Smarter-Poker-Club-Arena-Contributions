@@ -73,6 +73,7 @@ import {
 } from './services/TournamentRetirementCustody.js';
 import {
   EMPTY_PAST_START_CANCEL_RETRY_MS,
+  EMPTY_PAST_START_LANE_BUSY_RETRY_MS,
   emptyEventAwaitsOnlyItsTopUp,
   isCancellationLaneBusy,
   laneBusyCancelAskedAt,
@@ -80,6 +81,14 @@ import {
   type EmptyPastStartEvent,
 } from './tournament/emptyPastStartEvent.js';
 import { throughCancellationLane } from './tournament/cancellationLane.js';
+import { cancelUnattendedGuaranteedMtt } from './tournament/guaranteedMttWaitsForPerson.js';
+import {
+  guaranteedMttStartVerdict,
+  guaranteedMttWaitApplies,
+  humanDemandSupplySettingsFrom,
+} from './services/humanDemandHorseSupply.js';
+import { readTournamentDemandNow, tournamentEntryState } from './services/tournamentHumanEntry.js';
+import { engineRuntimeSettings } from './engine/runtimeSettings/index.js';
 import { synchronizedBreakCallAt } from './tournament/cutoverHourBreak.js';
 import { wakeCommitsASeat } from './tournament/committedSeatShow.js';
 import { projectTournamentAdmission } from './tournament/tournamentAdmission.js';
@@ -4158,6 +4167,19 @@ export class GameServer {
    * readDurableEmptyTopUps / recordPastStartTopUpOutcome.
    */
   private pastStartTopUpClock: Map<string, PastStartTopUpClock> = new Map();
+
+  /**
+   * Rule C of services/humanDemandHorseSupply.ts (2026-12-07, switched off by
+   * default): what this process has said and asked about a guaranteed MTT it
+   * found with entrants and no person at its start. `gaveUp` means the event is
+   * started as it is today. Nothing here is needed after a restart: the
+   * decision is read from the board each pass and the cancellation authority
+   * answers a repeated ask with its stored receipt. Pruned with lastMttRampAt.
+   */
+  private guaranteedMttWaits?: Map<
+    string,
+    { heldSaid?: boolean; askedAt?: number; gaveUp?: boolean }
+  >;
   /**
    * REGISTERING rows whose prize pool is already finalized, reported once each
    * (2026-09-11). Such a row has left registration whatever its status says;
@@ -9707,12 +9729,13 @@ export class GameServer {
           guaranteed_prize: number | null;
           prize_pool: number | null;
           prize_pool_finalized: boolean | null;
+          is_pinned: boolean | null;
         }>(
           (cursor, want) => {
             let q = supabase
               .from('tournaments')
               .select(
-                'format_contract, id, name, start_time, current_players, min_players, max_players, variant, tournament_type, buy_in_amount, bounty_amount, buy_in_fee, free_buy, guaranteed_prize, prize_pool, prize_pool_finalized, table_size, satellite_seats, satellite_target_id, satellite_target'
+                'format_contract, id, name, start_time, current_players, min_players, max_players, variant, tournament_type, buy_in_amount, bounty_amount, buy_in_fee, free_buy, guaranteed_prize, prize_pool, prize_pool_finalized, table_size, satellite_seats, satellite_target_id, satellite_target, is_pinned'
               )
               .eq('status', 'REGISTERING')
               .order('id', { ascending: true })
@@ -9841,6 +9864,10 @@ export class GameServer {
           this.directAdmissionIsCurrent(generation) && !isMaintenanceFrozen()
             ? await this.readPendingSatelliteTicketTargets()
             : null;
+
+        /* Rule C's switch, read once per pass. Off (the compiled default) makes
+           every line of it below unreachable. */
+        const demandSettings = humanDemandSupplySettingsFrom(engineRuntimeSettings().current());
 
         for (const tournament of registering || []) {
           if (!this.directAdmissionIsCurrent(generation)) break;
@@ -10015,6 +10042,119 @@ export class GameServer {
           // Preserve the old past-start minimum-field gate, including a
           // malformed row whose maximum is below its minimum.
           const needsPastStartTopUp = !poolFinalized && isPastStart && fieldCount < minPlayers;
+
+          /**
+           * A GUARANTEED MTT NOBODY HAS ENTERED IS NOT DEALT (2026-12-07; rule C
+           * of services/humanDemandHorseSupply.ts; SWITCHED OFF by default,
+           * tournamentSupply.guaranteedMttWaitsForHuman).
+           *
+           * Before its start nothing changes: horses pre-register, the lobby
+           * is today's, and a person who enters gets the normal event. Once
+           * the event's preparation time has come, entrants are on its roster
+           * and a complete read finds no person among them, the field is not
+           * pre-seated ('hold'); at the advertised start it is offered to the
+           * cancellation authority ('cancel'), which refunds every entry in
+           * full and closes the event at zero. It never launched, so no hand
+           * is dealt and no guarantee is owed. Every "could not tell", a
+           * pending satellite ticket, and a refused cancel are 'start': the
+           * lines below then run exactly as before this block existed.
+           */
+          if (
+            demandSettings.guaranteedMttWaitsForHuman &&
+            !isSngOrSpin &&
+            !poolFinalized &&
+            guaranteedMttWaitApplies(demandSettings, tournament) &&
+            scheduledPreparationAt(startTime, fieldCount) <= now
+          ) {
+            const waits = (this.guaranteedMttWaits ??= new Map());
+            const wait = waits.get(tournament.id);
+            const rosterCount = rosterByTournament.get(tournament.id);
+            const ticketPending = ticketTargets ? ticketTargets.has(tournament.id) : null;
+            const entry =
+              wait?.gaveUp ||
+              rosterCount === undefined ||
+              rosterCount <= 0 ||
+              ticketPending !== false
+                ? null
+                : await tournamentEntryState(tournament.id);
+            if (!this.directAdmissionIsCurrent(generation) || isMaintenanceFrozen()) break;
+            const verdict = guaranteedMttStartVerdict({
+              settings: demandSettings,
+              event: tournament,
+              rosterCount,
+              humanEntered: entry ? entry.humanEntered : null,
+              ticketPending,
+              poolFinalized,
+              gaveUp: wait?.gaveUp === true,
+              startTimeMs: startTime,
+              nowMs: Date.now(),
+            });
+            if (verdict === 'hold') {
+              if (!wait?.heldSaid) {
+                waits.set(tournament.id, { ...wait, heldSaid: true });
+                console.log(
+                  `[GameServer] "${tournament.name}" (${String(tournament.id).slice(0, 8)}) is not ` +
+                    `pre-seated yet: ${rosterCount} entered and no person among them; it starts the ` +
+                    `moment a person enters and is cancelled with every entry refunded at its start otherwise`
+                );
+              }
+              continue;
+            }
+            if (verdict === 'cancel') {
+              const askedAt = wait?.askedAt ?? 0;
+              if (Date.now() - askedAt < EMPTY_PAST_START_LANE_BUSY_RETRY_MS) continue;
+              const tournamentId = String(tournament.id);
+              this.launchEmptyEventCancel(tournamentId, generation, async (canContinue) => {
+                waits.set(tournamentId, { ...waits.get(tournamentId), askedAt: Date.now() });
+                const result = await cancelUnattendedGuaranteedMtt({
+                  tournamentId,
+                  readDemand: readTournamentDemandNow,
+                  cancel: () =>
+                    supabase.rpc('atomic_cancel_tournament', {
+                      p_tournament_id: tournamentId,
+                      p_admin_id: null,
+                    }),
+                  canContinue,
+                });
+                const label = `"${tournament.name}" (${tournamentId.slice(0, 8)})`;
+                if (result.outcome === 'cancelled') {
+                  console.log(
+                    `[GameServer] Cancelled ${label} at its start: ${result.entrants} entered and no ` +
+                      `person among them; ${result.refundedCount} entries refunded in full ` +
+                      `(${result.totalRefunded}) by the cancellation receipt, no hand dealt`
+                  );
+                  return;
+                }
+                if (result.outcome === 'lane_busy') {
+                  console.log(
+                    `[GameServer] ${label} waits for the cancellation lane (${result.message}); asking again in a minute`
+                  );
+                  return;
+                }
+                if (result.outcome === 'unknown' || result.outcome === 'stopped') return;
+                // Wanted, empty or refused: this event is started as it is today.
+                waits.set(tournamentId, { ...waits.get(tournamentId), gaveUp: true });
+                if (result.outcome === 'refused') {
+                  reportError(
+                    new Error(
+                      `[GameServer] ${label} had no person entered at its start and was not cancelled: ` +
+                        `${result.message}; it starts as usual`
+                    ),
+                    'GameServer.unattended_guaranteed_mtt_cancel_refused',
+                    { tournamentId }
+                  );
+                } else {
+                  console.log(
+                    `[GameServer] ${label} is started after all: ${
+                      result.outcome === 'wanted' ? result.why : 'its roster emptied'
+                    }`
+                  );
+                }
+              });
+              continue;
+            }
+          }
+
           if (shouldStart && !needsPastStartTopUp) {
             const isScheduledMtt = isPersistedUnlimitedMtt(tournament);
             if (isScheduledMtt) {
@@ -10503,6 +10643,7 @@ export class GameServer {
         // retain any unresolved owner. Other departed events can be forgotten.
         if (
           this.lastMttRampAt.size > 0 ||
+          (this.guaranteedMttWaits?.size ?? 0) > 0 ||
           this.pastStartTopUpClock.size > 0 ||
           this.registeringButFinalizedReported.size > 0 ||
           spinLaunchParks.size > 0
@@ -10518,6 +10659,10 @@ export class GameServer {
           }
           for (const id of this.pastStartTopUpClock.keys()) {
             if (!stillRegistering.has(id)) this.pastStartTopUpClock.delete(id);
+          }
+          for (const id of this.guaranteedMttWaits?.keys() ?? []) {
+            if (!stillRegistering.has(id) && !this.emptyEventCancelsInFlight.has(id))
+              this.guaranteedMttWaits?.delete(id);
           }
           for (const id of this.registeringButFinalizedReported) {
             if (!stillRegistering.has(id)) this.registeringButFinalizedReported.delete(id);

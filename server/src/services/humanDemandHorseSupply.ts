@@ -34,7 +34,19 @@
  *   tournamentSupply.mttNoHumanFieldScope     0 off, 1 events with no guarantee, 2 guaranteed events too
  *                                                                               compiled 1
  *   tournamentSupply.mttNoHumanFieldFraction  0.1 .. 1                          compiled 0.5
+ *   tournamentSupply.guaranteedMttWaitsForHuman  0 off, 1 on (rule C below)   compiled 0
  * With both switches at 0 every function here returns its input unchanged.
+ *
+ *  C. A GUARANTEED MTT NOBODY HAS ENTERED IS NOT DEALT (2026-12-07, BUILT AND SWITCHED OFF). Rule B does little for
+ *     a guaranteed event: 195 of 198 ordinary paid MTTs a week carry a guarantee and horses are what cover it.
+ *     With rule C on, the lobby before the start is exactly today's: horses pre-register and a person who enters
+ *     before the start gets the normal event with its guarantee covered. When the event reaches its start with
+ *     entrants and a complete read finds no person among them, it is not started; it is cancelled through the
+ *     platform's one cancellation authority (atomic_cancel_tournament), which refunds every entry in full, a horse
+ *     exactly as a person (CLAUDE.md 10.5), and closes the event's banks at zero. It never launched, so no hand was
+ *     dealt and no guarantee shortfall exists. The decision is guaranteedMttStartVerdict below; the cancel and its
+ *     last fresh read are tournament/guaranteedMttWaitsForPerson.ts. The same exemptions as rule B apply, and an
+ *     event anyone holds an unredeemed satellite ticket for is always started.
  *
  * WHAT IT DOES NOT KNOW IS TODAY'S BEHAVIOUR (CLAUDE.md 10.86). An unreadable roster, an unreadable profile, a
  * missing settings snapshot or a value out of range all answer "a person may be in it": the fleet supplies the
@@ -46,11 +58,15 @@ export const SATELLITE_WAITS_FOR_HUMAN_SETTING = 'tournamentSupply.satelliteWait
 export const MTT_NO_HUMAN_FIELD_SCOPE_SETTING = 'tournamentSupply.mttNoHumanFieldScope' as const;
 export const MTT_NO_HUMAN_FIELD_FRACTION_SETTING =
   'tournamentSupply.mttNoHumanFieldFraction' as const;
+export const GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING =
+  'tournamentSupply.guaranteedMttWaitsForHuman' as const;
 
 /** Compiled defaults: A on, B on for events with no guarantee, half field. */
 export const SATELLITE_WAITS_FOR_HUMAN_COMPILED = 1 as const;
 export const MTT_NO_HUMAN_FIELD_SCOPE_COMPILED = 1 as const;
 export const MTT_NO_HUMAN_FIELD_FRACTION_COMPILED = 0.5 as const;
+/** Rule C ships OFF: it is switched on by publishing the setting, never by a deploy. */
+export const GUARANTEED_MTT_WAITS_FOR_HUMAN_COMPILED = 0 as const;
 
 export const MTT_NO_HUMAN_FIELD_SCOPE_OFF = 0 as const;
 export const MTT_NO_HUMAN_FIELD_SCOPE_UNGUARANTEED = 1 as const;
@@ -62,12 +78,15 @@ export interface HumanDemandSupplySettings {
   mttNoHumanFieldScope: 0 | 1 | 2;
   /** Share of the normal field goal the fleet aims at while no person is entered. */
   mttNoHumanFieldFraction: number;
+  /** Rule C: an ordinary guaranteed MTT with no person entered at its start is cancelled, not dealt. */
+  guaranteedMttWaitsForHuman: boolean;
 }
 
 export const HUMAN_DEMAND_SUPPLY_OFF: HumanDemandSupplySettings = Object.freeze({
   satelliteWaitsForHuman: false,
   mttNoHumanFieldScope: 0,
   mttNoHumanFieldFraction: 1,
+  guaranteedMttWaitsForHuman: false,
 });
 
 /**
@@ -89,6 +108,8 @@ export function humanDemandSupplySettingsFrom(
     // A fraction that cannot be read switches B off rather than guess a field.
     mttNoHumanFieldScope: fractionOk && (scope === 1 || scope === 2) ? scope : 0,
     mttNoHumanFieldFraction: fractionOk ? fraction : 1,
+    // Exactly 1 is on. Anything else, a missing key included, is off.
+    guaranteedMttWaitsForHuman: v[GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING] === 1,
   });
 }
 
@@ -212,6 +233,69 @@ export function satelliteWaitsForHuman(
     humanEntered === false &&
     rosterEmpty === true
   );
+}
+
+/**
+ * RULE C's scope: the switch, rule B's exemptions (reused, not copied) and a guarantee that was READ and is above
+ * zero. An unreadable guarantee is not a guarantee here: the event starts as it does today. Says nothing about who
+ * is entered.
+ */
+export function guaranteedMttWaitApplies(
+  settings: HumanDemandSupplySettings,
+  event: HumanDemandSupplyEvent
+): boolean {
+  if (!settings.guaranteedMttWaitsForHuman) return false;
+  if (smallerFieldExemption(event) !== null) return false;
+  if (event.guaranteed_prize === null || event.guaranteed_prize === undefined) return false;
+  const guarantee = Number(event.guaranteed_prize);
+  return Number.isFinite(guarantee) && guarantee > 0;
+}
+
+/**
+ * How long past its start rule C keeps asking the cancellation authority before it stops and lets the event start
+ * as it does today. Inside TournamentNeverStarted's ten minutes (fn_tournament_metrics counts an entered MTT from
+ * start + 10 minutes), so an event rule C could not cancel is started, never left to page.
+ */
+export const GUARANTEED_MTT_CANCEL_GIVE_UP_MS = 8 * 60 * 1000;
+
+export type GuaranteedMttStartVerdict = 'start' | 'hold' | 'cancel';
+
+/**
+ * RULE C, the whole decision, for an event the start gate has reached (its preparation time has come).
+ *
+ *   'start'  today's behaviour: the caller goes on exactly as if this function did not exist.
+ *   'hold'   before the advertised start, entrants on the roster and a complete read found no person: the field is
+ *            not pre-seated yet. A person who registers in this last minute is seen and the event starts.
+ *   'cancel' at or past the advertised start, same finding: offer the event to the cancellation authority.
+ *
+ * Every "could not tell" is 'start' (CLAUDE.md 10.86): an unread roster, an unknown entry state, an unreadable
+ * ticket hint, a clock that is not a number. So is an empty roster (the existing empty-event rule owns it), a
+ * finalized pool (it has left registration), an unredeemed satellite ticket for the event (a seat somebody won),
+ * a cancel the authority refused, and an event more than GUARANTEED_MTT_CANCEL_GIVE_UP_MS past its start.
+ */
+export function guaranteedMttStartVerdict(p: {
+  settings: HumanDemandSupplySettings;
+  event: HumanDemandSupplyEvent;
+  /** Registered or playing entrants from a COMPLETE roster read; undefined if unread. */
+  rosterCount: number | undefined;
+  /** true a person is entered, false a complete read found none, null could not tell. */
+  humanEntered: boolean | null;
+  /** true an unredeemed ticket for this event exists, false none, null could not tell. */
+  ticketPending: boolean | null;
+  poolFinalized: boolean;
+  /** The cancellation authority refused this event, or a fresh read found demand: start it. */
+  gaveUp: boolean;
+  startTimeMs: number;
+  nowMs: number;
+}): GuaranteedMttStartVerdict {
+  if (!guaranteedMttWaitApplies(p.settings, p.event)) return 'start';
+  if (p.poolFinalized || p.gaveUp) return 'start';
+  if (p.rosterCount === undefined || !(p.rosterCount > 0)) return 'start';
+  if (p.humanEntered !== false || p.ticketPending !== false) return 'start';
+  if (!Number.isFinite(p.startTimeMs) || !Number.isFinite(p.nowMs)) return 'start';
+  if (p.nowMs < p.startTimeMs) return 'hold';
+  if (p.nowMs - p.startTimeMs > GUARANTEED_MTT_CANCEL_GIVE_UP_MS) return 'start';
+  return 'cancel';
 }
 
 /** The fewest entrants the event's own row says it needs to start (at least two). */

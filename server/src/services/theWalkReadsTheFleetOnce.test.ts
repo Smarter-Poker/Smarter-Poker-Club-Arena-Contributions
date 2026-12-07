@@ -403,7 +403,11 @@ describe('the REGISTERING walk', () => {
        refusing to run beside a top-up or an admission of the same event and
        draining with them on stop (both lanes are discovery jobs). */
     expect((walk.match(/this\.launchDiscoveryTopUp\(/g) || []).length).toBe(2);
-    expect((walk.match(/this\.launchEmptyEventCancel\(/g) || []).length).toBe(1);
+    /* Two users of that one lane since 2026-12-07: the empty event, and a
+       guaranteed MTT with entrants and no person at its start (rule C of
+       humanDemandHorseSupply.ts, switched off by default). Same single-flight
+       lane, same authority, nothing awaited in the walk. */
+    expect((walk.match(/this\.launchEmptyEventCancel\(/g) || []).length).toBe(2);
     expect((walk.match(/\{ pass: topUpPass(?:, redeemTickets)? \}/g) || []).length).toBe(2);
     const cancelLane = sliceMethod(GAME_SERVER, 'private launchEmptyEventCancel(');
     expect(cancelLane).toContain("'GameServer.empty_past_start_event_cancel_failed'");

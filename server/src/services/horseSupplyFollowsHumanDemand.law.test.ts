@@ -47,6 +47,7 @@ const all = {
   satelliteWaitsForHuman: true,
   mttNoHumanFieldScope: 2 as const,
   mttNoHumanFieldFraction: 0.5,
+  guaranteedMttWaitsForHuman: false,
 };
 const satellite = {
   format_contract: 'mtt-v2',
@@ -79,6 +80,8 @@ describe('horse supply follows human demand in tournaments', () => {
       satelliteWaitsForHuman: true,
       mttNoHumanFieldScope: 1,
       mttNoHumanFieldFraction: 0.5,
+      // rule C (2026-12-07) is built and compiled OFF; aGuaranteedMttNobodyEnteredIsNotDealt.law.test.ts pins it
+      guaranteedMttWaitsForHuman: false,
     });
   });
 
@@ -194,6 +197,11 @@ describe('horse supply follows human demand in tournaments', () => {
       'services/tournamentHumanEntry.ts',
       'services/TournamentRecurringService.ts',
       'services/HorseOverlayGuard.ts',
+      /* Rule C (2026-12-07): the start gate reads the verdict and offers an unattended guaranteed MTT to the
+         cancellation authority. Still no payout, refund or stat code: the refund is atomic_cancel_tournament's own,
+         identical for every entrant. Pinned by aGuaranteedMttNobodyEnteredIsNotDealt.law.test.ts. */
+      'GameServer.ts',
+      'tournament/guaranteedMttWaitsForPerson.ts',
     ]);
     const readers: string[] = [];
     const walk = (dir: string, rel: string) => {

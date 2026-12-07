@@ -108,6 +108,87 @@ export function tournamentEntryState(
   return started;
 }
 
+/**
+ * WHO HOLDS A CLAIM ON THIS EVENT RIGHT NOW (2026-12-07, humanDemandHorseSupply.ts rule C). Read fresh, never from
+ * the minute-long memory above, immediately before an unattended guaranteed MTT is offered to the cancellation
+ * authority: a person who registered ten seconds ago must be seen.
+ *
+ *   entrants        every roster row
+ *   humanEntered    a row that is not a horse
+ *   satelliteEntry  a row that came from a satellite (a seat somebody won)
+ *   ticketPending   an unredeemed entry ticket for this event, whoever holds it
+ *
+ * null = could not tell (any read failed or was truncated). The caller then does NOT cancel.
+ */
+export interface TournamentDemandNow {
+  entrants: number;
+  humanEntered: boolean;
+  satelliteEntry: boolean;
+  ticketPending: boolean;
+}
+
+export async function readTournamentDemandNow(
+  tournamentId: string
+): Promise<TournamentDemandNow | null> {
+  if (!tournamentId) return null;
+  try {
+    const { data: roster, error } = await supabase
+      .from('tournament_players')
+      .select('user_id, is_satellite_qualifier, source_satellite_id')
+      .eq('tournament_id', tournamentId)
+      .order('user_id', { ascending: true })
+      .limit(HUMAN_ENTRY_ROSTER_LIMIT);
+    if (error || !Array.isArray(roster) || roster.length >= HUMAN_ENTRY_ROSTER_LIMIT) return null;
+    const rows = roster as {
+      user_id?: unknown;
+      is_satellite_qualifier?: unknown;
+      source_satellite_id?: unknown;
+    }[];
+    const ids = [
+      ...new Set(
+        rows.map((r) => r.user_id).filter((id): id is string => typeof id === 'string' && !!id)
+      ),
+    ];
+    // A row with no readable user id is not a known horse.
+    if (rows.some((r) => typeof r.user_id !== 'string' || !r.user_id)) return null;
+    const { data: tickets, error: ticketError } = await supabase
+      .from('tournament_tickets')
+      .select('id')
+      .eq('source_tournament_id', tournamentId)
+      .eq('status', 'issued')
+      .limit(1);
+    if (ticketError || !Array.isArray(tickets)) return null;
+    let humanEntered = false;
+    if (ids.length > 0) {
+      const horses = await selectInChunks<{ id: string }>(
+        ids,
+        (chunk) => supabase.from('profiles').select('id').in('id', chunk).eq('is_horse', true),
+        'HumanDemandSupply.demandNowHorseIds'
+      );
+      if (!horses.complete) return null;
+      humanEntered = rosterHasHuman(ids, new Set(horses.rows.map((h) => h.id)));
+    }
+    if (humanEntered) {
+      if (present.size >= CACHE_MAX) present.clear();
+      present.add(tournamentId);
+      absent.delete(tournamentId);
+    }
+    return {
+      entrants: rows.length,
+      humanEntered,
+      satelliteEntry: rows.some(
+        (r) =>
+          r.is_satellite_qualifier === true ||
+          (typeof r.source_satellite_id === 'string' && r.source_satellite_id.length > 0)
+      ),
+      ticketPending: tickets.length > 0,
+    };
+  } catch (err) {
+    reportError(err, 'HumanDemandSupply.demand_now_read_failed');
+    return null;
+  }
+}
+
 /** Is a person entered: true, false, or null for could not tell. */
 export async function tournamentHumanEntered(
   tournamentId: string,
