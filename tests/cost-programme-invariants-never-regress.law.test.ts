@@ -82,11 +82,15 @@ describe('December 2026 cost & schedule programme invariants never regress', () 
     const whi = whiMatch![1].split(',').map((s) => Number(s.trim()));
     expect(hi).toHaveLength(24);
     expect(whi).toHaveLength(24);
-    expect(hi.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(108);
-    expect(Math.max(...hi)).toBeLessThanOrEqual(7);
-    for (const h of [5, 6, 7, 8]) {
+    // Round 3 (2026-12-06, 20261207045821): 86 weekday table-hours (was 108), no
+    // hour above 4, 04:00-08:59 Chicago at 2, and never below the 2 the engine
+    // floor alarms are tied to (incident 942f1432).
+    expect(hi.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(86);
+    expect(Math.max(...hi)).toBeLessThanOrEqual(4);
+    for (const h of [4, 5, 6, 7, 8]) {
       expect(hi[h], `hour ${h}`).toBeLessThanOrEqual(2);
     }
+    expect(Math.min(...hi, ...whi)).toBeGreaterThanOrEqual(2);
     for (let h = 0; h < 24; h++) {
       expect(whi[h], `weekend hour ${h}`).toBe(Math.floor(hi[h] * 1.2));
     }
