@@ -1,7 +1,7 @@
 {
   "schema": "horse-option-switch-state/v1",
-  "asOfUtc": "2026-12-07T22:25:34.088Z",
-  "auditMax": 271,
+  "asOfUtc": "2026-12-07T23:23:12.355Z",
+  "auditMax": 272,
   "rows": {
     "cashDefenceTrimColdCalls": {
       "state": "on",
@@ -152,6 +152,11 @@
       "state": "on",
       "auditId": 140,
       "changedAt": "2026-11-20T05:18:10.663Z"
+    },
+    "omahaCheapCallEquityIsNodeKeyed": {
+      "state": "shadow",
+      "auditId": 272,
+      "changedAt": "2026-12-07T23:22:10.939Z"
     },
     "omahaEliteContinuesVsMeasuredWideThreeBettor": {
       "state": "on",
