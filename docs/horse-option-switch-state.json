@@ -1,7 +1,7 @@
 {
   "schema": "horse-option-switch-state/v1",
-  "asOfUtc": "2026-12-06T19:14:22.392Z",
-  "auditMax": 270,
+  "asOfUtc": "2026-12-07T22:25:34.088Z",
+  "auditMax": 271,
   "rows": {
     "cashDefenceTrimColdCalls": {
       "state": "on",
@@ -264,9 +264,9 @@
       "changedAt": "2026-11-20T05:04:58.625Z"
     },
     "omahaOwnRecordIsRecencyWeighted": {
-      "state": "shadow",
-      "auditId": 269,
-      "changedAt": "2026-12-06T18:09:16.514Z"
+      "state": "off",
+      "auditId": 271,
+      "changedAt": "2026-12-07T22:20:43.865Z"
     },
     "omahaPairedBoardFoldRespectsPrice": {
       "state": "on",
