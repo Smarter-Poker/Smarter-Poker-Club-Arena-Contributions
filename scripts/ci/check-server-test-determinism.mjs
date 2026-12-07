@@ -8,6 +8,16 @@
  * `vi.spyOn(Math, 'random')`, `Date.now = ...`, `Math.random = ...`, or
  * `vi.stubGlobal(...)`) or carries a documented `// @determinism-exempt: <reason>`.
  *
+ * It also refuses a FAKED BUT UNSET clock. `vi.useFakeTimers()` with no `now`
+ * option starts the fake clock at the real wall clock, so code under test that
+ * asks what time or weekday it is still gets today's answer. On 2026-12-06 a
+ * test that seated a horse (#12816) did exactly that: the horse is off shift
+ * from 05:00 to 15:00 UTC, the test was green all day and red for those ten
+ * hours, and every engine build failed prequalification overnight. A file that
+ * calls `useFakeTimers` and never sets a time (`vi.setSystemTime(...)`, a
+ * `now:` option, a spy on `Date.now`, a stubbed `Date`) has each such call
+ * counted as `fakeClock`.
+ *
  * Pre-existing files are frozen in `scripts/ci/server-test-determinism-baseline.json`
  * as a strict count ratchet:
  *   - New test files have ZERO allowance.
@@ -33,6 +43,12 @@ const MOCK_RANDOM_RE =
   /spyOn\s*\(\s*Math\s*,\s*['"`]random['"`]\s*\)|\bMath\.random\s*=[^=]|stubGlobal\s*\(\s*['"`]Math['"`]/;
 
 const DATE_NOW_CALL_RE = /\bDate\.now\s*\(/g;
+const FAKE_TIMERS_CALL_RE = /\buseFakeTimers\s*\(/g;
+// A file "sets the time" when its fake clock is given an instant somewhere:
+// vi.setSystemTime(...), a `now:` option, a Date.now spy/assignment or a
+// stubbed Date. useFakeTimers() alone is not on this list: that is the defect.
+const CLOCK_TIME_SET_RE =
+  /\bsetSystemTime\s*\(|\buseFakeTimers\s*\(\s*\{[^)]*\bnow\s*:|spyOn\s*\(\s*Date\s*,\s*['"`]now['"`]\s*\)|\bDate\.now\s*=[^=]|stubGlobal\s*\(\s*['"`]Date['"`]/;
 const MATH_RANDOM_CALL_RE = /\bMath\.random\s*\(/g;
 
 const REGEX_PREFIX_KEYWORDS = new Set([
@@ -339,6 +355,8 @@ export function analyzeTestSource(source, relPath = '<memory>') {
   const randomPinned = MOCK_RANDOM_RE.test(code);
   const dateNowLines = exempt || clockPinned ? [] : matchingLines(code, DATE_NOW_CALL_RE);
   const mathRandomLines = exempt || randomPinned ? [] : matchingLines(code, MATH_RANDOM_CALL_RE);
+  const clockTimeSet = CLOCK_TIME_SET_RE.test(code);
+  const fakeClockLines = exempt || clockTimeSet ? [] : matchingLines(code, FAKE_TIMERS_CALL_RE);
   return {
     relPath,
     exempt,
@@ -346,6 +364,8 @@ export function analyzeTestSource(source, relPath = '<memory>') {
     randomPinned,
     dateNowLines,
     mathRandomLines,
+    clockTimeSet,
+    fakeClockLines,
   };
 }
 
@@ -376,9 +396,21 @@ export function evaluateDeterminism(analyses, baseline) {
     seen.add(item.relPath);
     const dn = item.dateNowLines.length;
     const mr = item.mathRandomLines.length;
+    const fc = (item.fakeClockLines ?? []).length;
     const allowed = baseFiles[item.relPath];
 
     if (!allowed) {
+      if (fc > 0) {
+        violations.push({
+          kind: 'new_unset_fake_clock',
+          relPath: item.relPath,
+          fakeClockLines: item.fakeClockLines,
+          message:
+            `${item.relPath}: vi.useFakeTimers() @L${item.fakeClockLines.join(',L')} never sets a time, ` +
+            `so the fake clock starts at the real wall clock and the test can pass by day and fail by night. ` +
+            `Set it: vi.setSystemTime(new Date('2026-01-05T18:00:00Z')) or vi.useFakeTimers({ now: ... }).`,
+        });
+      }
       if (dn > 0 || mr > 0) {
         violations.push({
           kind: 'new_unpinned',
@@ -398,6 +430,30 @@ export function evaluateDeterminism(analyses, baseline) {
 
     const allowDn = Number(allowed.dateNow ?? 0);
     const allowMr = Number(allowed.mathRandom ?? 0);
+    const allowFc = Number(allowed.fakeClock ?? 0);
+    if (fc > allowFc) {
+      violations.push({
+        kind: 'unset_fake_clock_exceeded',
+        relPath: item.relPath,
+        fakeClockLines: item.fakeClockLines,
+        expected: { fakeClock: allowFc },
+        actual: { fakeClock: fc },
+        message:
+          `${item.relPath}: vi.useFakeTimers() calls that never set a time rose above the grandfathered baseline ` +
+          `(${fc} > ${allowFc}, @L${item.fakeClockLines.join(',L')}). Set the time (vi.setSystemTime / { now }) ` +
+          `instead of growing the baseline.`,
+      });
+    } else if (fc < allowFc) {
+      violations.push({
+        kind: 'stale_baseline',
+        relPath: item.relPath,
+        expected: { fakeClock: allowFc },
+        actual: { fakeClock: fc },
+        message:
+          `${item.relPath}: baseline is stale (fakeClock ${fc} < ${allowFc}). ` +
+          `Shrink or remove this entry from scripts/ci/server-test-determinism-baseline.json.`,
+      });
+    }
     if (dn > allowDn || mr > allowMr) {
       violations.push({
         kind: 'baseline_exceeded',
@@ -442,14 +498,15 @@ export function buildBaseline(analyses) {
   for (const item of [...analyses].sort((a, b) => a.relPath.localeCompare(b.relPath))) {
     const dn = item.dateNowLines.length;
     const mr = item.mathRandomLines.length;
-    if (dn > 0 || mr > 0) {
-      files[item.relPath] = { dateNow: dn, mathRandom: mr };
+    const fc = (item.fakeClockLines ?? []).length;
+    if (dn > 0 || mr > 0 || fc > 0) {
+      files[item.relPath] = fc > 0 ? { dateNow: dn, mathRandom: mr, fakeClock: fc } : { dateNow: dn, mathRandom: mr };
     }
   }
   return {
     schemaVersion: 1,
     description:
-      'Closed ratchet baseline of pre-existing server/src test files with unpinned Date.now() or Math.random(). New files must be zero; entries may only shrink or be removed.',
+      'Closed ratchet baseline of pre-existing server/src test files with unpinned Date.now() or Math.random(), or with vi.useFakeTimers() calls in a file that never sets a time (fakeClock). New files must be zero; entries may only shrink or be removed.',
     files,
   };
 }
@@ -488,6 +545,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(1);
   }
   console.log(
-    `[check-server-test-determinism] PASS: ${scanned} server test files checked (${grandfathered} grandfathered in closed ratchet baseline, 0 new unpinned Date.now()/Math.random()).`
+    `[check-server-test-determinism] PASS: ${scanned} server test files checked (${grandfathered} grandfathered in closed ratchet baseline, 0 new unpinned Date.now()/Math.random(), 0 new fake clocks left at the wall clock).`
   );
 }

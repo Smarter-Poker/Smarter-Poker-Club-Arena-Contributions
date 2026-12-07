@@ -96,6 +96,10 @@ export default defineConfig({
       // Every horse decision runs in one fixed mood hour, so no horse
       // measurement moves with the hour CI runs in. See the file.
       './src/testing/theHorseMoodHourIsPinned.ts',
+      // A test that reads client source (<repo>/src) must be on the list the
+      // CI classifier reads, or a client-only pull request can break it with
+      // every check green (2026-12-06, #12814). See the file.
+      './src/testing/aServerTestThatReadsClientSourceIsRegistered.ts',
     ],
     // The equity load governor reads the live event loop; a busy test runner
     // must not shrink the samples the precision tests depend on.

@@ -1600,7 +1600,9 @@ describe('required CI uses a closed standard hosted capacity recovery', () => {
       // 2026-11-28: the invariant guards add scripts/ci/check-table-skin-ink.mjs.
       // 2026-12-02 (Wave G + Wave H): split Chip journal and Fleet throughput into parallel
       // typecheck_chip_journal and typecheck_fleet_throughput jobs.
-      typecheck_compile: 'a34cc8e06e0bc7d4ccbe3a2bdd5ed3953cbe487da68386b6356e474bd07c3f35',
+      // 2026-12-07: the invariant guards add scripts/ci/server-tests-client-inputs.mjs (the list of
+      // client files the server suite reads has no stale line).
+      typecheck_compile: '0116f06b29219ee7d168f4b48f070301edd087a143196e650cec98477976adba',
       typecheck_chip_journal: '5c9c2346d18ddf51759353b6149ebc06f832af1345387f6aff61732583516533',
       typecheck_fleet_throughput:
         '04c5e104cab2b745bef8fc970cf2cfc1df9fd9cea20feb2443b85b1907c4b405',

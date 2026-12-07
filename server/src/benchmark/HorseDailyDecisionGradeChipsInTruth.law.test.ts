@@ -64,7 +64,11 @@ function walk(dir: string, out: string[] = []): string[] {
 const files = [
   ...walk(join(SERVER, 'src')),
   ...walk(join(SERVER, 'scripts')),
-  ...walk(join(REPO, 'src')),
+  // The client tree (<repo>/src) is scanned for the same needles by
+  // tests/the-client-names-nothing-the-engine-suite-forbids.law.test.ts, which
+  // runs when the client changes. This suite does not run on a client-only
+  // pull request, so a scan of the client here could be broken with every
+  // check green (2026-12-06, #12814).
   ...walk(join(REPO, 'supabase', 'functions')),
 ].map((p) => ({ rel: relative(REPO, p).split(sep).join('/'), text: readFileSync(p, 'utf8') }));
 
@@ -72,7 +76,7 @@ const GRADE = 'server/src/benchmark/HorseDailyDecisionGrade.ts';
 const NEEDLES = /chipsin_cards|chipsInCards|realLossChipsInBb|chipsInReal\b|chipsInMiss/;
 
 describe("a person's stored chips-in cards validate the range grade and do nothing else", () => {
-  it('the scan sees the engine, the grade, its script and the client (guards against an empty walk)', () => {
+  it('the scan sees the engine, the grade and its script (guards against an empty walk)', () => {
     for (const rel of [
       'server/src/engine/HorseLogic.ts',
       GRADE,
@@ -80,7 +84,6 @@ describe("a person's stored chips-in cards validate the range grade and do nothi
       'server/src/services/supabase/handFacts.ts',
     ])
       expect(files.some((f) => f.rel === rel)).toBe(true);
-    expect(files.some((f) => f.rel.startsWith('src/'))).toBe(true);
     expect(files.length).toBeGreaterThan(1000);
   });
 

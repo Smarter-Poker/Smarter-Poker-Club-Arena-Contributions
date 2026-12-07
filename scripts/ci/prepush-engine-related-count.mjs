@@ -68,7 +68,7 @@ function resolveSpecifier(fromFile, specifier, known) {
  * `changed` (relative to serverRoot) through static imports, the changed files
  * themselves excluded unless they are tests.
  */
-export function relatedServerTests(serverRoot, changed) {
+export function relatedServerTests(serverRoot, changed, includeAll = false) {
   const root = resolve(serverRoot);
   const files = walk(join(root, 'src'), []);
   const known = new Set(files);
@@ -101,9 +101,38 @@ export function relatedServerTests(serverRoot, changed) {
     }
   }
   return [...seen]
-    .filter((file) => TEST_FILE.test(file))
+    .filter((file) => (includeAll ? true : TEST_FILE.test(file)))
     .map((file) => relative(root, file).split(sep).join('/'))
     .sort();
+}
+
+/**
+ * A SETUP FILE IS IMPORTED BY EVERY TEST (2026-12-07). `vitest related`
+ * treats each file named in server/vitest.config.ts `setupFiles`, and
+ * everything that file imports, as a dependency of every test, so a change
+ * to one selects the whole server project; the import graph above never sees
+ * that edge. A push that added a setup file counted 0 related tests, ran the
+ * whole engine suite locally and timed out after 30 minutes. The setup files
+ * are read from the config's own text; an unreadable config names none, which
+ * leaves the count exactly as before.
+ */
+/** Every server source file that reaches a changed file, the changed files included. */
+export function relatedFiles(serverRoot, changed) {
+  return relatedServerTests(serverRoot, changed, true);
+}
+
+export function serverSetupFiles(serverRoot) {
+  let text;
+  try {
+    text = readFileSync(join(resolve(serverRoot), 'vitest.config.ts'), 'utf8');
+  } catch {
+    return [];
+  }
+  const block = /setupFiles\s*:\s*\[([\s\S]*?)\]/.exec(text);
+  if (!block) return [];
+  return [...block[1].replace(/\/\/.*$/gm, '').matchAll(/['"](\.\/src\/[^'"]+)['"]/g)].map((m) =>
+    m[1].slice(2)
+  );
 }
 
 export async function engineRelatedVerdict(treeTop, changedPaths) {
@@ -116,7 +145,17 @@ export async function engineRelatedVerdict(treeTop, changedPaths) {
     .filter((p) => /^server\/src\/.+\.(?:ts|mjs)$/.test(p) && !p.endsWith('.d.ts'))
     .filter((p) => !TEST_FILE.test(p))
     .map((p) => p.slice('server/'.length));
-  const tests = relatedServerTests(join(top, 'server'), serverSource);
+  const serverRoot = join(top, 'server');
+  const setup = new Set(serverSetupFiles(serverRoot));
+  const reachesSetup =
+    changedPaths.includes('server/vitest.config.ts') ||
+    relatedFiles(serverRoot, serverSource).some((p) => setup.has(p));
+  const tests = reachesSetup
+    ? walk(join(serverRoot, 'src'), [])
+        .filter((file) => TEST_FILE.test(file))
+        .map((file) => relative(serverRoot, file).split(sep).join('/'))
+        .sort()
+    : relatedServerTests(serverRoot, serverSource);
   return { hostedServer: flags.server === true, count: tests.length, tests };
 }
 

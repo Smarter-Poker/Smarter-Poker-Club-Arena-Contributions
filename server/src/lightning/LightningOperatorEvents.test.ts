@@ -180,7 +180,7 @@ describe('cash_cluster_events over the engine change feed (2026-12-05)', () => {
   });
 
   it('with the fallback switch off (the compiled default) a feed outage opens no database subscription, and the reconnect resyncs', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: new Date('2026-12-07T18:00:00Z') });
     try {
       const f = fixture();
       const feed = new FakeFeed();
@@ -208,7 +208,7 @@ describe('cash_cluster_events over the engine change feed (2026-12-05)', () => {
   });
 
   it('the switch is read when the grace ends, so publishing it needs no restart', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: new Date('2026-12-07T18:00:00Z') });
     try {
       const f = fixture();
       const feed = new FakeFeed();
@@ -236,7 +236,7 @@ describe('cash_cluster_events over the engine change feed (2026-12-05)', () => {
   });
 
   it('with the switch on, falls back to Realtime only after the grace while the feed is down, and retires it on connect with a resync', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: new Date('2026-12-07T18:00:00Z') });
     try {
       const f = fixture();
       const feed = new FakeFeed();

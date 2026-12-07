@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "generator": "scripts/ci/server-tests-client-inputs.mjs",
+  "description": "Client paths (src/...) that server/src tests read from disk, and the tests that read them. A pull request that changes one runs the server suite. An entry ending in / is a listed directory.",
+  "files": {
+    "src/components/table/DealAnimation.tsx": ["server/src/lightning/LightningHandToHand.test.ts"],
+    "src/components/table/SeatSlot.tsx": ["server/src/lightning/LightningHandToHand.test.ts"],
+    "src/components/table/TableReactions.tsx": ["server/src/services/HorseTableGestures.test.ts"],
+    "src/hooks/useTableChat.ts": [
+      "server/src/services/theHorseSaysNothingItWasNotTold.law.test.ts"
+    ],
+    "src/lib/bbjHitOnce.ts": ["server/src/engine/AJackpotIsNeverLost.test.ts"],
+    "src/lightning/lightningCapabilities.ts": [
+      "server/src/lightning/AHorsePlaysFourLightningGamesLikeADesktop.law.test.ts"
+    ],
+    "src/lightning/lightningTransitionMotion.ts": [
+      "server/src/lightning/LightningHandToHand.test.ts"
+    ],
+    "src/pages/CreateTablePage.tsx": ["server/src/engine/HorsePolicyRegistry.test.ts"],
+    "src/pages/TablePage.tsx": [
+      "server/src/aPausedTableSaysSo.law.test.ts",
+      "server/src/engine/AJackpotIsNeverLost.test.ts",
+      "server/src/engine/EntryPostingAndButton.test.ts",
+      "server/src/engine/TheMoveIsNeverMidHand.law.test.ts",
+      "server/src/engine/aBustedCashSeatGetsTwentySecondsOrNone.law.test.ts",
+      "server/src/lightning/LightningHandToHand.test.ts"
+    ],
+    "src/services/EngineSocketMux.ts": [
+      "server/src/aPausedTableSaysSo.law.test.ts",
+      "server/src/transport/theEngineSaysWhichProtocolItSpeaks.law.test.ts"
+    ],
+    "src/services/EngineStateClient.ts": [
+      "server/src/transport/theEngineSaysWhichProtocolItSpeaks.law.test.ts"
+    ],
+    "src/services/GameServerAPI.ts": [
+      "server/src/engine/SitOutRequiresAHand.test.ts",
+      "server/src/http/aRefusedRequestNeverRan.law.test.ts",
+      "server/src/http/theSameActionAppliesOnce.law.test.ts"
+    ],
+    "src/services/TableService.ts": ["server/src/engine/BombPotPersistenceSkipsNoopWrites.test.ts"],
+    "src/services/ThrowableService.ts": ["server/src/services/HorseTableGestures.test.ts"],
+    "src/services/cashGameLobby.ts": [
+      "server/src/cluster/TheTablesOpenAndCloseThemselves.law.test.ts",
+      "server/src/services/HorseSeatChange.test.ts"
+    ],
+    "src/services/playerHud/playerHudTypes.ts": [
+      "server/src/services/playerHud/aPlayerHudCountNeverPassesItsBand.law.test.ts"
+    ],
+    "src/utils/lazyWithRetry.ts": [
+      "server/src/transport/theEngineSaysWhichProtocolItSpeaks.law.test.ts"
+    ],
+    "src/utils/mapEngineSnapshot.ts": [
+      "server/src/engine/TheEngineNeverSaysHorseOnTheWire.law.test.ts"
+    ]
+  }
+}

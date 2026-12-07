@@ -67,7 +67,9 @@ describe('Stage A preserves old-engine RPC compatibility without a second curren
   it('has no executable engine, client or operator caller', () => {
     const files = [
       ...activeSourceFiles(join(ROOT, 'server', 'src')),
-      ...activeSourceFiles(join(ROOT, 'src')),
+      // The client tree (<repo>/src) is scanned for the same routines by
+      // tests/the-client-names-nothing-the-engine-suite-forbids.law.test.ts,
+      // which runs when the client changes; this suite does not.
       ...activeSourceFiles(join(ROOT, 'scripts', 'dev')),
       join(ROOT, 'scripts', 'verify-tournaments.mjs'),
     ];

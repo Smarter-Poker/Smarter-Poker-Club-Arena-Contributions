@@ -1,6 +1,7 @@
 /**
- * LAW: server tests do not introduce unpinned Date.now() or Math.random()
- * (shift-left anti-flake determinism guard, Wave A-1).
+ * LAW: server tests do not introduce unpinned Date.now() or Math.random(),
+ * or a fake clock that never sets a time (shift-left anti-flake determinism
+ * guard, Wave A-1; fake clock added 2026-12-07).
  *
  * Unpinned wall-clock reads and unmocked Math.random() calls in server/src
  * tests cause CI / prequalification flakes that depend on runner timing or
@@ -168,6 +169,62 @@ describe('server test determinism guard', () => {
     const missing = evaluateDeterminism([], base);
     expect(missing).toHaveLength(1);
     expect(missing[0].kind).toBe('missing_baseline_file');
+  });
+
+  it('refuses a fake clock that never sets a time: it starts at the real wall clock (2026-12-06 overnight break)', () => {
+    // The shape that shipped in #12816: fake timers, no instant, code under
+    // test that asks whether a horse is on shift. Green by day, red 23:00-09:00
+    // Chicago, and every engine build failed prequalification overnight.
+    const bare = analyzeTestSource(
+      `
+      it('rescues the lone human', async () => {
+        vi.useFakeTimers();
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      `,
+      'server/src/engine/NewBareFakeClock.test.ts'
+    );
+    expect(bare.clockTimeSet).toBe(false);
+    expect(bare.fakeClockLines).toEqual([3]);
+    const violations = evaluateDeterminism([bare], { files: {} });
+    expect(violations).toHaveLength(1);
+    expect(violations[0].kind).toBe('new_unset_fake_clock');
+    expect(violations[0].message).toContain('never sets a time');
+
+    for (const pinned of [
+      `vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-06T18:00:00Z'));`,
+      `vi.useFakeTimers({ now: new Date('2026-12-06T18:00:00Z') });`,
+      `vi.useFakeTimers({ toFake: ['setTimeout'], now: 1_796_580_000_000 });`,
+      `vi.useFakeTimers(); vi.spyOn(Date, 'now').mockReturnValue(1_796_580_000_000);`,
+    ]) {
+      const analysis = analyzeTestSource(pinned, 'server/src/engine/PinnedFakeClock.test.ts');
+      expect(analysis.clockTimeSet, pinned).toBe(true);
+      expect(analysis.fakeClockLines, pinned).toEqual([]);
+      expect(evaluateDeterminism([analysis], { files: {} })).toEqual([]);
+    }
+  });
+
+  it('ratchets grandfathered unset fake clocks: no growth, and a fixed file must leave the baseline', () => {
+    const relPath = 'server/src/engine/OldBareFakeClock.test.ts';
+    const two = analyzeTestSource(`vi.useFakeTimers();\nvi.useFakeTimers();`, relPath);
+    expect(two.fakeClockLines).toEqual([1, 2]);
+
+    expect(
+      evaluateDeterminism([two], {
+        files: { [relPath]: { dateNow: 0, mathRandom: 0, fakeClock: 2 } },
+      })
+    ).toEqual([]);
+
+    const grown = evaluateDeterminism([two], {
+      files: { [relPath]: { dateNow: 0, mathRandom: 0, fakeClock: 1 } },
+    });
+    expect(grown.map((v: { kind: string }) => v.kind)).toEqual(['unset_fake_clock_exceeded']);
+
+    const fixed = analyzeTestSource(`vi.useFakeTimers({ now: 0 });`, relPath);
+    const stale = evaluateDeterminism([fixed], {
+      files: { [relPath]: { dateNow: 0, mathRandom: 0, fakeClock: 2 } },
+    });
+    expect(stale.map((v: { kind: string }) => v.kind)).toEqual(['stale_baseline']);
   });
 
   it('passes cleanly on the real repository tree with zero violations', () => {

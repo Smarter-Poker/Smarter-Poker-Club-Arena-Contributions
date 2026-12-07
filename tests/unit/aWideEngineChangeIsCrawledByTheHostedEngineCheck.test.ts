@@ -229,3 +229,21 @@ describe('a wide engine change is crawled by the hosted engine check', () => {
     }
   });
 });
+
+describe('a setup file is imported by every test (2026-12-07)', () => {
+  it('a changed server setup file, or anything it imports, counts every server test', async () => {
+    const all = await engineRelatedVerdict('.', ['server/src/testing/theHorseMoodHourIsPinned.ts']);
+    const plain = await engineRelatedVerdict('.', ['server/vitest.config.ts']);
+    expect(all.count).toBeGreaterThan(LIMIT);
+    expect(plain.count).toBe(all.count);
+    expect(all.tests).toContain('src/engine/BombPotPersistenceSkipsNoopWrites.test.ts');
+  });
+
+  it('reads the setup files from the config itself', async () => {
+    const { serverSetupFiles } = await import('../../scripts/ci/prepush-engine-related-count.mjs');
+    const config = readFileSync('server/vitest.config.ts', 'utf8');
+    const named = serverSetupFiles('server');
+    expect(named.length).toBeGreaterThan(0);
+    for (const file of named) expect(config).toContain(`'./${file}'`);
+  });
+});

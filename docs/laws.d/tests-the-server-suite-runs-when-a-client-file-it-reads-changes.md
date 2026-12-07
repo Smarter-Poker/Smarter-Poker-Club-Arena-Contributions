@@ -1,0 +1,3 @@
+# tests/the-server-suite-runs-when-a-client-file-it-reads-changes.law.test.ts
+
+`scripts/ci/server-tests-client-inputs.json` lists every client path (`src/...`) a `server/src` test reads from disk; `scripts/ci/classify-ci-changes.mjs` runs the server suite when a pull request changes one, and the server suite's setup file `aServerTestThatReadsClientSourceIsRegistered.ts` fails a test that reads a client path missing from the list. On 2026-12-06 a client-only pull request (#12814) broke an engine test that was never run, and every engine build failed prequalification until it was repaired by hand (#12828).
