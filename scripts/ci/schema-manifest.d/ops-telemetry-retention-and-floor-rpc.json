@@ -1,0 +1,8 @@
+{
+  "_owner": "agent/phase2-ops-telemetry-retention-and-floor-rpc",
+  "_comment": "Migration 20261206200500: bounded operational telemetry retention pruner (cron.job_run_details, ca_horse_fleet_heartbeat) and Law-10.5-safe operator cash floor telemetry RPC.",
+  "functions": [
+    "fn_ca_prune_operational_telemetry",
+    "fn_ops_cash_floor_telemetry"
+  ]
+}

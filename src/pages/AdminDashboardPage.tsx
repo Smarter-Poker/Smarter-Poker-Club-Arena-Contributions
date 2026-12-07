@@ -618,6 +618,142 @@ function DashboardTab({ clubId }: { clubId: string }) {
           </div>
         </div>
       )}
+
+      {/* Cash Floor & Lightning Pool Operations Telemetry */}
+      <CashFloorOpsCard clubId={clubId} />
+    </div>
+  );
+}
+
+interface CashFloorTelemetryFloor {
+  local_hour: number;
+  hourly_floor: number;
+  hourly_cap: number;
+  occupied_tables: number;
+  demand_expanded_tables: number;
+  total_open_tables: number;
+}
+
+interface CashFloorLightningPoolRow {
+  cluster_id: string;
+  name: string;
+  cluster_mode: string;
+  handedness: number;
+  live_players: number;
+  target_pool_size: number;
+  open_rings: number;
+}
+
+interface CashFloorTelemetryPayload {
+  ok: boolean;
+  as_of?: string;
+  floor?: CashFloorTelemetryFloor;
+  lightning_pools?: CashFloorLightningPoolRow[];
+}
+
+function CashFloorOpsCard({ clubId }: { clubId: string }) {
+  const navigate = useNavigate();
+  const isMounted = useIsMounted();
+  const [data, setData] = useState<CashFloorTelemetryPayload | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadTelemetry = useCallback(async () => {
+    if (!clubId) return;
+    setRefreshing(true);
+    try {
+      const { data: res, error } = await supabase.rpc('fn_ops_cash_floor_telemetry', {
+        p_club_id: clubId,
+      });
+      if (!isMounted.current) return;
+      if (error || !res || !(res as CashFloorTelemetryPayload).ok) {
+        setData(null);
+        return;
+      }
+      setData(res as CashFloorTelemetryPayload);
+    } catch {
+      if (isMounted.current) setData(null);
+    } finally {
+      if (isMounted.current) setRefreshing(false);
+    }
+  }, [clubId, isMounted]);
+
+  useEffect(() => {
+    void loadTelemetry();
+  }, [loadTelemetry]);
+
+  useVisibilityRefresh(loadTelemetry);
+
+  if (!data?.ok || !data.floor) return null;
+
+  const { floor } = data;
+  const pools = data.lightning_pools ?? [];
+
+  return (
+    <div className="admin-card" style={{ marginTop: '24px' }}>
+      <h3 className="admin-card-title">
+        <span>Cash Floor &amp; Lightning Operations</span>
+        <span style={{ display: 'inline-flex', gap: '8px', alignItems: 'center' }}>
+          <button
+            type="button"
+            className="admin-btn admin-btn-ghost"
+            onClick={() => navigate(`/clubs/${clubId}/lightning`)}
+          >
+            Lightning Ops
+          </button>
+          <button
+            type="button"
+            className="admin-btn admin-btn-ghost"
+            onClick={() => void loadTelemetry()}
+            disabled={refreshing}
+          >
+            {refreshing ? 'Refreshing...' : 'Refresh'}
+          </button>
+        </span>
+      </h3>
+
+      <div className="admin-stats-grid">
+        <div className="admin-stat-card">
+          <div className="admin-stat-label">Hourly Cap</div>
+          <div className="admin-stat-value">{fmt(floor.hourly_cap)}</div>
+          <div className="admin-stat-detail">Floor Target: {fmt(floor.hourly_floor)} Tables</div>
+        </div>
+        <div className="admin-stat-card">
+          <div className="admin-stat-label">Occupied Cash Tables</div>
+          <div className="admin-stat-value">{fmt(floor.occupied_tables)}</div>
+          <div className="admin-stat-detail">Open Cash Tables: {fmt(floor.total_open_tables)}</div>
+        </div>
+        <div className="admin-stat-card">
+          <div className="admin-stat-label">Demand Expansion</div>
+          <div className="admin-stat-value">
+            {floor.demand_expanded_tables > 0 ? `+${fmt(floor.demand_expanded_tables)}` : '0'}
+          </div>
+          <div className="admin-stat-detail">Tables Above Baseline Cap</div>
+        </div>
+        <div className="admin-stat-card">
+          <div className="admin-stat-label">Lightning Pools</div>
+          <div className="admin-stat-value">{fmt(pools.length)}</div>
+          <div className="admin-stat-detail">
+            {pools.reduce((sum, p) => sum + p.open_rings, 0)} Open Rings
+          </div>
+        </div>
+      </div>
+
+      {pools.length > 0 && (
+        <div className="admin-stats-grid" style={{ marginTop: '12px' }}>
+          {pools.map((pool) => (
+            <div key={pool.cluster_id} className="admin-stat-card">
+              <div className="admin-stat-label">{pool.name}</div>
+              <div className="admin-stat-value">
+                {fmt(pool.live_players)} / {fmt(pool.target_pool_size)}
+              </div>
+              <div className="admin-stat-detail">
+                {toTitleCase(pool.cluster_mode)} · {fmt(pool.open_rings)}{' '}
+                {pool.open_rings === 1 ? 'Ring' : 'Rings'}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
