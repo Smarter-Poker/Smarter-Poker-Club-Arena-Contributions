@@ -24,21 +24,6 @@ name: Migration merge window
 # the minute, ready and recently updated pull requests first, each verdict at
 # its own write time (scripts/ci/migration-merge-window.mjs, 2026-11-27).
 #
-# A SECOND OPENER THAT IS NOT THE MAC (2026-12-07). On 2026-12-07 the :04
-# dispatch stopped arriving after 01:04 Chicago (GitHub's run list: it arrived
-# for 57 of the 60 cycles from 11-30, then not at 04:04, 07:04 or 10:04). The
-# 04:15 window opened six minutes late on a hand dispatch, the 07:10 window had
-# no keeper at all, and 10:10 opened only because someone dispatched by hand.
-# The engine receiver ("Auto-Deploy Hetzner Engine") finishes every cutover a
-# few minutes after the cycle hour (04:06:03 and 07:07:41 that morning), which
-# is inside the keeper's 25-minute horizon and before the window opens. Its
-# completion now starts this workflow (workflow_run, default-branch code like
-# every other trigger here) in mode on-cycle: hold when a window is open or
-# near, one closing sweep just after one, nothing otherwise. It joins the ONE
-# keeper group below and cancels nobody. It opens nothing the policy does not
-# admit, sends no dispatch and touches no release. A cycle with no cutover has
-# no receiver run, so the :04 clock, pushes and the schedule remain openers.
-#
 # A ONE-SHOT SWEEP NEVER OPENS A WINDOW (2026-11-27): every mode goes through
 # the keeper, so a run that writes "window open" also closes it, including one
 # started in a window's last minute and a hand dispatch of mode=sweep. A draft
@@ -62,10 +47,6 @@ on:
   schedule:
     - cron: '10 * * * *'
     - cron: '40 * * * *'
-  workflow_run:
-    workflows: ['Auto-Deploy Hetzner Engine (on server/ changes)']
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       mode:
@@ -95,10 +76,6 @@ concurrency:
 jobs:
   merge-window:
     name: Keep the migration merge window status
-    # A workflow_run listener matches its sender by NAME, which any workflow on
-    # any branch can carry: bind it to the receiver's file, this repository and
-    # the receiver's own event (tests/unit/aJobTokenCannotStartTrustedWork.law.test.ts).
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.path == '.github/workflows/auto-deploy-hetzner.yml' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'repository_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -129,7 +106,6 @@ jobs:
               if [ "$SCHEDULE" = '10 * * * *' ]; then node scripts/ci/migration-merge-window.mjs keep
               else node scripts/ci/migration-merge-window.mjs sweep; fi ;;
             push) node scripts/ci/migration-merge-window.mjs on-push ;;
-            workflow_run) node scripts/ci/migration-merge-window.mjs on-cycle ;;
             workflow_dispatch) node scripts/ci/migration-merge-window.mjs "${MODE:-sweep}" ;;
             *) echo "unexpected event $EVENT"; exit 1 ;;
           esac
@@ -141,7 +117,7 @@ jobs:
   # schedule, never the OpenClaw host it watches.
   watch:
     name: A missed merge window is paged
-    if: github.event_name != 'pull_request_target' && !((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]') && (github.event_name != 'workflow_run' || (github.event.workflow_run.path == '.github/workflows/auto-deploy-hetzner.yml' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'repository_dispatch'))
+    if: github.event_name != 'pull_request_target' && !((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
     runs-on: ubuntu-latest
     environment: ci-main
     timeout-minutes: 6
