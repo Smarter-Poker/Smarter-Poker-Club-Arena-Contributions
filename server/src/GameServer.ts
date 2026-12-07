@@ -81,8 +81,16 @@ import {
   type EmptyPastStartEvent,
 } from './tournament/emptyPastStartEvent.js';
 import { throughCancellationLane } from './tournament/cancellationLane.js';
-import { cancelUnattendedGuaranteedMtt } from './tournament/guaranteedMttWaitsForPerson.js';
 import {
+  cancelUnattendedGuaranteedMtt,
+  GUARANTEED_MTT_HOLD_DEMAND_READ_MS,
+  GUARANTEED_MTT_HOLD_UNKNOWN_READS,
+  markStartsFreshAfterDemandHold,
+  recordDemandHold,
+  releaseDemandHold,
+} from './tournament/guaranteedMttWaitsForPerson.js';
+import {
+  guaranteedMttHoldCloseMs,
   guaranteedMttStartVerdict,
   guaranteedMttWaitApplies,
   humanDemandSupplySettingsFrom,
@@ -740,6 +748,22 @@ interface SeatFirstOccupancy {
   oldestSeatAtMs?: number;
   /** Live seated human user ids, used to ignore stale HU wait holds after a creator leaves. */
   humanUserIds?: ReadonlySet<string>;
+}
+
+/** What one engine process has said and asked about a guaranteed MTT with entrants and no person (rule C). */
+interface GuaranteedMttWait {
+  heldSaid?: boolean;
+  askedAt?: number;
+  gaveUp?: boolean;
+  /** Value 2: when the hold closes; null = could not tell (the event starts as today). */
+  holdCloseMs?: number | null;
+  /** Value 2: the board carries this event's hold. */
+  holdRecorded?: boolean;
+  /** Value 2: when the roster was last read fresh, and how many reads in a row could not tell. */
+  demandReadAt?: number;
+  unknownReads?: number;
+  /** Value 2: the hold's release has been asked of the board by this process. */
+  releaseAsked?: boolean;
 }
 
 export class GameServer {
@@ -4179,10 +4203,62 @@ export class GameServer {
    * decision is read from the board each pass and the cancellation authority
    * answers a repeated ask with its stored receipt. Pruned with lastMttRampAt.
    */
-  private guaranteedMttWaits?: Map<
-    string,
-    { heldSaid?: boolean; askedAt?: number; gaveUp?: boolean }
-  >;
+  private guaranteedMttWaits?: Map<string, GuaranteedMttWait>;
+
+  /**
+   * Value 2 of rule C (held through late registration), for an event at or
+   * past its advertised start: when its hold closes and whether a person is
+   * entered. The close is read once per process from the event's own entry
+   * terms (guaranteedMttHoldCloseMs; the recorded hold's close
+   * replaces it once the board has one). The roster is read fresh at most
+   * every GUARANTEED_MTT_HOLD_DEMAND_READ_MS; between reads the last answer,
+   * which was "nobody", stands. A read that could not tell keeps the event
+   * held for that pass (nothing is ever cancelled on it: the cancel does its
+   * own fresh read) and after GUARANTEED_MTT_HOLD_UNKNOWN_READS in a row the
+   * event is started as it is today.
+   */
+  private async readGuaranteedMttHoldState(
+    tournamentId: string,
+    startTimeMs: number,
+    waits: Map<string, GuaranteedMttWait>
+  ): Promise<{ holdCloseMs: number | null; humanEntered: boolean | null }> {
+    if (waits.get(tournamentId)?.holdCloseMs === undefined) {
+      let closeMs: number | null = null;
+      try {
+        const { data, error } = await supabase
+          .from('tournaments')
+          .select(
+            'id, late_reg_levels, rebuy_levels, late_reg_mins, blind_structure, is_multi_day, total_days, synchronized_breaks, add_on_available, addon_break_minutes'
+          )
+          .eq('id', tournamentId)
+          .maybeSingle();
+        if (!error && data) closeMs = guaranteedMttHoldCloseMs(data, startTimeMs);
+      } catch (err) {
+        reportError(err, 'GameServer.guaranteed_mtt_hold_terms_unreadable', { tournamentId });
+      }
+      waits.set(tournamentId, { ...waits.get(tournamentId), holdCloseMs: closeMs });
+    }
+    const holdCloseMs = waits.get(tournamentId)?.holdCloseMs ?? null;
+    if (holdCloseMs === null) return { holdCloseMs, humanEntered: null };
+    const readAt = waits.get(tournamentId)?.demandReadAt;
+    if (readAt !== undefined && Date.now() - readAt < GUARANTEED_MTT_HOLD_DEMAND_READ_MS)
+      return { holdCloseMs, humanEntered: false };
+    const demand = await readTournamentDemandNow(tournamentId);
+    const wait = { ...waits.get(tournamentId), demandReadAt: Date.now() };
+    if (demand === null) {
+      const unknownReads = (wait.unknownReads ?? 0) + 1;
+      waits.set(tournamentId, { ...wait, unknownReads });
+      return {
+        holdCloseMs,
+        humanEntered: unknownReads >= GUARANTEED_MTT_HOLD_UNKNOWN_READS ? null : false,
+      };
+    }
+    waits.set(tournamentId, { ...wait, unknownReads: 0 });
+    return {
+      holdCloseMs,
+      humanEntered: demand.humanEntered || demand.satelliteEntry || demand.ticketPending,
+    };
+  }
   /**
    * REGISTERING rows whose prize pool is already finalized, reported once each
    * (2026-09-11). Such a row has left registration whatever its status says;
@@ -10076,25 +10152,111 @@ export class GameServer {
             const wait = waits.get(tournament.id);
             const rosterCount = rosterByTournament.get(tournament.id);
             const ticketPending = ticketTargets ? ticketTargets.has(tournament.id) : null;
-            const entry =
+            /* VALUE 2: at or past its advertised start the event is held
+               open through its late registration period instead of being
+               cancelled (readGuaranteedMttHoldState). Before the start, and
+               with value 1, the read below is the 2026-12-07 one unchanged. */
+            const holdsOpen =
+              demandSettings.guaranteedMttHoldsThroughLateRegistration && startTime <= Date.now();
+            const undecidable =
               wait?.gaveUp ||
               rosterCount === undefined ||
               rosterCount <= 0 ||
-              ticketPending !== false
+              ticketPending !== false;
+            const entry =
+              undecidable || holdsOpen ? null : await tournamentEntryState(tournament.id);
+            const held =
+              undecidable || !holdsOpen
                 ? null
-                : await tournamentEntryState(tournament.id);
+                : await this.readGuaranteedMttHoldState(String(tournament.id), startTime, waits);
             if (!this.directAdmissionIsCurrent(generation) || isMaintenanceFrozen()) break;
             const verdict = guaranteedMttStartVerdict({
               settings: demandSettings,
               event: tournament,
               rosterCount,
-              humanEntered: entry ? entry.humanEntered : null,
+              humanEntered: held ? held.humanEntered : entry ? entry.humanEntered : null,
               ticketPending,
               poolFinalized,
               gaveUp: wait?.gaveUp === true,
               startTimeMs: startTime,
               nowMs: Date.now(),
+              holdCloseMs: held ? held.holdCloseMs : null,
             });
+            if (verdict === 'hold_open') {
+              const tournamentId = String(tournament.id);
+              if (!waits.get(tournamentId)?.holdRecorded) {
+                const closeMs = held?.holdCloseMs ?? startTime;
+                const recorded = await recordDemandHold(() =>
+                  supabase.rpc('fn_ca_tournament_demand_hold_record', {
+                    p_tournament_id: tournamentId,
+                    p_hold_until: new Date(closeMs).toISOString(),
+                  })
+                );
+                if (!this.directAdmissionIsCurrent(generation) || isMaintenanceFrozen()) break;
+                const label = `"${tournament.name}" (${tournamentId.slice(0, 8)})`;
+                if (recorded.outcome === 'held') {
+                  waits.set(tournamentId, {
+                    ...waits.get(tournamentId),
+                    holdRecorded: true,
+                    holdCloseMs: recorded.holdUntilMs,
+                  });
+                  console.log(
+                    `[GameServer] ${label} is held, not dealt: ${rosterCount} entered and no person ` +
+                      `among them. It stays open for registration until ` +
+                      `${new Date(recorded.holdUntilMs).toISOString()} (its late registration period), ` +
+                      `starts the moment a person enters, and is cancelled with every entry refunded otherwise`
+                  );
+                } else {
+                  // A hold the board does not carry is not a hold: start it as today.
+                  waits.set(tournamentId, { ...waits.get(tournamentId), gaveUp: true });
+                  if (recorded.outcome === 'refused') {
+                    reportError(
+                      new Error(
+                        `[GameServer] ${label} could not be held for a person (${recorded.message}); it starts as usual`
+                      ),
+                      'GameServer.guaranteed_mtt_hold_not_recorded',
+                      { tournamentId }
+                    );
+                  }
+                }
+              }
+              continue;
+            }
+            if (
+              verdict === 'start' &&
+              holdsOpen &&
+              !waits.get(String(tournament.id))?.releaseAsked
+            ) {
+              /* The event is about to be started at or past its advertised
+                 start. If the board holds a demand hold for it, release it
+                 (the monitors then measure this start from now) and start it
+                 fresh. Asked once per process; a restarted engine asks again
+                 and the board gives the same answer. */
+              const tournamentId = String(tournament.id);
+              waits.set(tournamentId, { ...waits.get(tournamentId), releaseAsked: true });
+              const wasHeld = await releaseDemandHold(() =>
+                supabase.rpc('fn_ca_tournament_demand_hold_release', {
+                  p_tournament_id: tournamentId,
+                  p_reason: held?.humanEntered === true ? 'person_entered' : 'started',
+                })
+              );
+              if (!this.directAdmissionIsCurrent(generation) || isMaintenanceFrozen()) break;
+              if (wasHeld === true) {
+                markStartsFreshAfterDemandHold(tournamentId);
+                console.log(
+                  `[GameServer] "${tournament.name}" (${tournamentId.slice(0, 8)}) leaves its hold and ` +
+                    `starts now, fresh at level 1 with ${rosterCount ?? fieldCount} entered`
+                );
+              } else if (wasHeld === null) {
+                reportError(
+                  new Error(
+                    `[GameServer] "${tournament.name}" (${tournamentId.slice(0, 8)}): the demand hold could not be read at its start; it starts as any late start does`
+                  ),
+                  'GameServer.guaranteed_mtt_hold_release_unreadable',
+                  { tournamentId }
+                );
+              }
+            }
             if (verdict === 'hold') {
               if (!wait?.heldSaid) {
                 waits.set(tournament.id, { ...wait, heldSaid: true });

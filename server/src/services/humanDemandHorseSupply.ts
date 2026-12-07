@@ -34,7 +34,8 @@
  *   tournamentSupply.mttNoHumanFieldScope     0 off, 1 events with no guarantee, 2 guaranteed events too
  *                                                                               compiled 1
  *   tournamentSupply.mttNoHumanFieldFraction  0.1 .. 1                          compiled 0.5
- *   tournamentSupply.guaranteedMttWaitsForHuman  0 off, 1 on (rule C below)   compiled 0
+ *   tournamentSupply.guaranteedMttWaitsForHuman  0 off, 1 cancel at the start, 2 hold through late registration
+ *                                                 (rule C below)               compiled 0
  * With both switches at 0 every function here returns its input unchanged.
  *
  *  C. A GUARANTEED MTT NOBODY HAS ENTERED IS NOT DEALT (2026-12-07, BUILT AND SWITCHED OFF). Rule B does little for
@@ -47,6 +48,17 @@
  *     dealt and no guarantee shortfall exists. The decision is guaranteedMttStartVerdict below; the cancel and its
  *     last fresh read are tournament/guaranteedMttWaitsForPerson.ts. The same exemptions as rule B apply, and an
  *     event anyone holds an unredeemed satellite ticket for is always started.
+ *
+ *     VALUE 2, HELD THROUGH LATE REGISTRATION (2026-12-07, built and switched off). Measured over 21 days, 44 of
+ *     the 54 such events a person played were first entered AFTER the start, through late registration, so a
+ *     cancel at the start would take about two events a day away from real players. With value 2 the event is
+ *     not dealt and not cancelled at its start: it stays open for registration, undealt, for as long as its
+ *     late registration would have been open had it started on time (guaranteedMttHoldCloseMs). The moment
+ *     a person enters it is started, fresh: level 1, full stacks for everyone, and late registration runs its
+ *     normal length from that real start. If the window closes with no person it is cancelled exactly as value 1
+ *     cancels at the start. The hold is recorded on the board (public.tournament_demand_holds) so the launch
+ *     monitors measure a held event from the end of its hold, never from the advertised start, and a stuck one
+ *     still pages. The effect is tournament/guaranteedMttWaitsForPerson.ts.
  *
  * WHAT IT DOES NOT KNOW IS TODAY'S BEHAVIOUR (CLAUDE.md 10.86). An unreadable roster, an unreadable profile, a
  * missing settings snapshot or a value out of range all answer "a person may be in it": the fleet supplies the
@@ -67,6 +79,10 @@ export const MTT_NO_HUMAN_FIELD_SCOPE_COMPILED = 1 as const;
 export const MTT_NO_HUMAN_FIELD_FRACTION_COMPILED = 0.5 as const;
 /** Rule C ships OFF: it is switched on by publishing the setting, never by a deploy. */
 export const GUARANTEED_MTT_WAITS_FOR_HUMAN_COMPILED = 0 as const;
+/** The published value that cancels at the start (the 2026-12-07 rule, unchanged). */
+export const GUARANTEED_MTT_WAITS_FOR_HUMAN_CANCEL_AT_START = 1 as const;
+/** The published value that holds the event open through its late registration period. */
+export const GUARANTEED_MTT_WAITS_FOR_HUMAN_HOLD = 2 as const;
 
 export const MTT_NO_HUMAN_FIELD_SCOPE_OFF = 0 as const;
 export const MTT_NO_HUMAN_FIELD_SCOPE_UNGUARANTEED = 1 as const;
@@ -80,6 +96,12 @@ export interface HumanDemandSupplySettings {
   mttNoHumanFieldFraction: number;
   /** Rule C: an ordinary guaranteed MTT with no person entered at its start is cancelled, not dealt. */
   guaranteedMttWaitsForHuman: boolean;
+  /**
+   * Rule C, value 2: instead of cancelling at the start, the event is held undealt through its late
+   * registration period, started the moment a person enters, and cancelled only when that period closes.
+   * Never true unless guaranteedMttWaitsForHuman is.
+   */
+  guaranteedMttHoldsThroughLateRegistration: boolean;
 }
 
 export const HUMAN_DEMAND_SUPPLY_OFF: HumanDemandSupplySettings = Object.freeze({
@@ -87,6 +109,7 @@ export const HUMAN_DEMAND_SUPPLY_OFF: HumanDemandSupplySettings = Object.freeze(
   mttNoHumanFieldScope: 0,
   mttNoHumanFieldFraction: 1,
   guaranteedMttWaitsForHuman: false,
+  guaranteedMttHoldsThroughLateRegistration: false,
 });
 
 /**
@@ -108,8 +131,13 @@ export function humanDemandSupplySettingsFrom(
     // A fraction that cannot be read switches B off rather than guess a field.
     mttNoHumanFieldScope: fractionOk && (scope === 1 || scope === 2) ? scope : 0,
     mttNoHumanFieldFraction: fractionOk ? fraction : 1,
-    // Exactly 1 is on. Anything else, a missing key included, is off.
-    guaranteedMttWaitsForHuman: v[GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING] === 1,
+    // Exactly 1 (cancel at the start) or 2 (hold through late registration) is on. Anything else, a missing
+    // key included, is off.
+    guaranteedMttWaitsForHuman:
+      v[GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING] === 1 ||
+      v[GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING] === GUARANTEED_MTT_WAITS_FOR_HUMAN_HOLD,
+    guaranteedMttHoldsThroughLateRegistration:
+      v[GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING] === GUARANTEED_MTT_WAITS_FOR_HUMAN_HOLD,
   });
 }
 
@@ -258,7 +286,158 @@ export function guaranteedMttWaitApplies(
  */
 export const GUARANTEED_MTT_CANCEL_GIVE_UP_MS = 8 * 60 * 1000;
 
-export type GuaranteedMttStartVerdict = 'start' | 'hold' | 'cancel';
+export type GuaranteedMttStartVerdict = 'start' | 'hold' | 'hold_open' | 'cancel';
+
+/**
+ * The longest a held event is ever kept open. No ordinary MTT's late registration runs this long (measured
+ * 2026-12-07: nine to twelve levels of five to ten minutes); a window read as longer is cut to this, and the
+ * database refuses to record a hold that ends more than four hours after the start.
+ */
+export const GUARANTEED_MTT_HOLD_MAX_MS = 3 * 60 * 60 * 1000;
+
+/** The columns the hold window is computed from: the event's own published entry terms. */
+export interface GuaranteedMttHoldTerms {
+  late_reg_levels?: unknown;
+  rebuy_levels?: unknown;
+  late_reg_mins?: unknown;
+  blind_structure?: unknown;
+  is_multi_day?: unknown;
+  total_days?: unknown;
+}
+
+function ladderWindowMs(raw: unknown, levels: number): number | undefined {
+  let ladder: unknown = raw;
+  if (typeof ladder === 'string') {
+    try {
+      ladder = JSON.parse(ladder);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!Array.isArray(ladder) || ladder.length < levels) return undefined;
+  let total = 0;
+  for (const level of ladder.slice(0, levels)) {
+    const seconds =
+      level && typeof level === 'object'
+        ? Number((level as { durationMinutes?: unknown }).durationMinutes ?? 0) * 60 ||
+          Number((level as { duration?: unknown }).duration)
+        : NaN;
+    if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+    total += seconds * 1000;
+  }
+  return Number.isSafeInteger(total) ? total : undefined;
+}
+
+/**
+ * HOW LONG LATE REGISTRATION WOULD HAVE BEEN OPEN HAD THE EVENT STARTED ON TIME, in ms from the advertised start.
+ *
+ * The same two clocks the registration door itself reads (fn_tournament_late_registration_open, mirrored in
+ * TournamentBrainContext): a level cap, late_reg_levels when it is set (zero included) and otherwise
+ * rebuy_levels, whose window is the sum of the first that many entries of the event's own blind ladder; and a
+ * minute deadline, late_reg_mins. Where both are set the door closes at whichever comes first, so the window is
+ * the shorter. It is the nominal schedule: no synchronized break, maintenance pause or add-on minute is added.
+ *
+ *   a number  the window, never above GUARANTEED_MTT_HOLD_MAX_MS
+ *   0         the event has no late registration at all: nobody could have entered after the start
+ *   null      could not tell (terms unread or malformed, a level cap with an unreadable ladder and no minute
+ *             deadline) or the event is multi-day: the caller starts it as it does today
+ */
+export function guaranteedMttHoldWindowMs(
+  terms: GuaranteedMttHoldTerms | null | undefined
+): number | null {
+  if (!terms) return null;
+  if (terms.is_multi_day === true) return null;
+  const days = terms.total_days;
+  if (days !== null && days !== undefined && Number(days) !== 1) return null;
+  const whole = (v: unknown): number | null => {
+    if (v === null || v === undefined) return 0;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  const levels = whole(terms.late_reg_levels ?? terms.rebuy_levels);
+  const minutes = whole(terms.late_reg_mins);
+  if (levels === null || minutes === null || !Number.isSafeInteger(levels)) return null;
+  const windows: number[] = [];
+  if (levels > 0) {
+    const ladder = ladderWindowMs(terms.blind_structure, levels);
+    if (ladder !== undefined) windows.push(ladder);
+    else if (!(minutes > 0)) return null;
+  }
+  if (minutes > 0) windows.push(Math.round(minutes * 60_000));
+  if (windows.length === 0) return 0;
+  return Math.min(GUARANTEED_MTT_HOLD_MAX_MS, ...windows);
+}
+
+/** The synchronized tournament break: minute 55 of every hour to the top of the next. */
+const SYNCHRONIZED_BREAK_START_MINUTE = 55;
+const SYNCHRONIZED_BREAK_MS = 5 * 60_000;
+/**
+ * Added to every hold with a late registration period. Measured on production over 21 days to 2026-12-07: six
+ * people entered such an event after its nominal close (start + the ladder window), between 1.2 and 17.4 minutes
+ * after it, because a running event's door stays open through its synchronized breaks, its add-on minute and the
+ * hands that finish each level. With the breaks and the add-on minute counted the largest gap left was 6.4
+ * minutes. Holding a little longer costs nothing (no hand is dealt); closing early would lose a player.
+ */
+export const GUARANTEED_MTT_HOLD_GRACE_MS = 10 * 60_000;
+
+/** `playMs` of level clock starting at `startMs`, with the clock stopped from :55 to :00 of every hour. */
+function afterSynchronizedBreaks(startMs: number, playMs: number): number {
+  const HOUR = 60 * 60_000;
+  const breakOffset = SYNCHRONIZED_BREAK_START_MINUTE * 60_000;
+  let at = startMs;
+  let left = playMs;
+  // At most one break an hour: bounded by the window's own length.
+  for (let i = 0; i < 12; i++) {
+    const hourStart = Math.floor(at / HOUR) * HOUR;
+    const breakStart = hourStart + breakOffset;
+    if (at >= breakStart) {
+      at = hourStart + HOUR; // inside a break: the clock starts when it ends
+      continue;
+    }
+    if (at + left <= breakStart) return at + left;
+    left -= breakStart - at;
+    at = breakStart + SYNCHRONIZED_BREAK_MS;
+  }
+  return at + left;
+}
+
+/**
+ * WHEN THE HOLD CLOSES: the instant late registration would have closed had the event started on time.
+ *
+ *   start + guaranteedMttHoldWindowMs (the nominal level and minute clocks)
+ *         + five minutes for every synchronized :55 break the level clock would have crossed, when the event
+ *           takes those breaks (synchronized_breaks) and its window is a level window
+ *         + the add-on break (addon_break_minutes) when the event has an add-on, which ends its entry period
+ *         + GUARANTEED_MTT_HOLD_GRACE_MS
+ * and never later than start + GUARANTEED_MTT_HOLD_MAX_MS. An event with no late registration closes at its
+ * start, with no allowance: nobody could have entered after it. null = could not tell (see the window).
+ */
+export function guaranteedMttHoldCloseMs(
+  terms:
+    | (GuaranteedMttHoldTerms & {
+        synchronized_breaks?: unknown;
+        add_on_available?: unknown;
+        addon_break_minutes?: unknown;
+      })
+    | null
+    | undefined,
+  startTimeMs: number
+): number | null {
+  if (!Number.isFinite(startTimeMs)) return null;
+  const windowMs = guaranteedMttHoldWindowMs(terms);
+  if (windowMs === null || !terms) return null;
+  if (windowMs === 0) return startTimeMs;
+  let close =
+    terms.synchronized_breaks === true
+      ? afterSynchronizedBreaks(startTimeMs, windowMs)
+      : startTimeMs + windowMs;
+  if (terms.add_on_available === true) {
+    const addOn = Number(terms.addon_break_minutes);
+    if (Number.isFinite(addOn) && addOn > 0) close += Math.min(addOn, 15) * 60_000;
+  }
+  close += GUARANTEED_MTT_HOLD_GRACE_MS;
+  return Math.min(startTimeMs + GUARANTEED_MTT_HOLD_MAX_MS, close);
+}
 
 /**
  * RULE C, the whole decision, for an event the start gate has reached (its preparation time has come).
@@ -267,6 +446,12 @@ export type GuaranteedMttStartVerdict = 'start' | 'hold' | 'cancel';
  *   'hold'   before the advertised start, entrants on the roster and a complete read found no person: the field is
  *            not pre-seated yet. A person who registers in this last minute is seen and the event starts.
  *   'cancel' at or past the advertised start, same finding: offer the event to the cancellation authority.
+ *
+ * WITH VALUE 2 (settings.guaranteedMttHoldsThroughLateRegistration) the same finding at or past the start is
+ *   'hold_open' until `holdCloseMs` (start + guaranteedMttHoldWindowMs): the event is neither started nor
+ *            cancelled; it stays open for registration, undealt.
+ *   'cancel' from `holdCloseMs`, for the same GUARANTEED_MTT_CANCEL_GIVE_UP_MS, then 'start'.
+ * A window that could not be told (`holdCloseMs` null, not a number, or before the start) is 'start'.
  *
  * Every "could not tell" is 'start' (CLAUDE.md 10.86): an unread roster, an unknown entry state, an unreadable
  * ticket hint, a clock that is not a number. So is an empty roster (the existing empty-event rule owns it), a
@@ -287,6 +472,8 @@ export function guaranteedMttStartVerdict(p: {
   gaveUp: boolean;
   startTimeMs: number;
   nowMs: number;
+  /** Value 2 only: when the hold closes (start + the late registration window); null if it cannot be told. */
+  holdCloseMs?: number | null;
 }): GuaranteedMttStartVerdict {
   if (!guaranteedMttWaitApplies(p.settings, p.event)) return 'start';
   if (p.poolFinalized || p.gaveUp) return 'start';
@@ -294,7 +481,15 @@ export function guaranteedMttStartVerdict(p: {
   if (p.humanEntered !== false || p.ticketPending !== false) return 'start';
   if (!Number.isFinite(p.startTimeMs) || !Number.isFinite(p.nowMs)) return 'start';
   if (p.nowMs < p.startTimeMs) return 'hold';
-  if (p.nowMs - p.startTimeMs > GUARANTEED_MTT_CANCEL_GIVE_UP_MS) return 'start';
+  let cancelFromMs = p.startTimeMs;
+  if (p.settings.guaranteedMttHoldsThroughLateRegistration) {
+    const close = p.holdCloseMs;
+    if (typeof close !== 'number' || !Number.isFinite(close) || close < p.startTimeMs)
+      return 'start';
+    if (p.nowMs < close) return 'hold_open';
+    cancelFromMs = close;
+  }
+  if (p.nowMs - cancelFromMs > GUARANTEED_MTT_CANCEL_GIVE_UP_MS) return 'start';
   return 'cancel';
 }
 

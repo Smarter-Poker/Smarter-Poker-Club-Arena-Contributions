@@ -86,3 +86,95 @@ export async function cancelUnattendedGuaranteedMtt(deps: {
     totalRefunded: Number(receipt.total_refunded) || 0,
   };
 }
+
+/* ------------------------------------------------------------------------------------------------------------
+ * VALUE 2: HELD THROUGH LATE REGISTRATION (2026-12-07, built and switched off).
+ *
+ * services/humanDemandHorseSupply.ts decides ('hold_open'); these are the effects.
+ *
+ * THE HOLD IS WRITTEN ON THE BOARD, ONCE. public.tournament_demand_holds carries one row per held event: when
+ * the hold began and when it closes. The launch monitors (fn_tournament_metrics, fn_tournament_launch_lateness_
+ * metrics, fn_ca_launch_health) read that row through fn_ca_tournament_demand_start and measure a held event from
+ * the end of its hold (its release, or its close), never from its advertised start. So a deliberate hold does not
+ * page and an event that is still not started or cancelled after its hold ends pages exactly as before. An event
+ * whose hold could not be recorded is NOT held: it is started as it is today, because an unrecorded hold would
+ * page as a start nobody made.
+ *
+ * NOTHING IS KEPT ONLY IN MEMORY. The engine's decision is re-derived from the event's own row and roster every
+ * pass; a restarted engine records the same hold again (the first row wins) and reads the release the same way.
+ *
+ * A HELD EVENT STARTS FRESH. When a person enters, the hold is released and the event is offered to the normal
+ * start authority. It never played a hand, so its real start is that moment: startsFreshAfterDemandHold tells
+ * the manager's launch not to book the advertised start as started_at (the database then stamps the launch's own
+ * instant), so level 1 begins then, every entrant holds a full starting stack, and late registration, rebuys and
+ * the add-on run their normal length from the real start.
+ * ---------------------------------------------------------------------------------------------------------- */
+
+/** How often a held event's roster is read fresh for a person. A person who enters is started within this. */
+export const GUARANTEED_MTT_HOLD_DEMAND_READ_MS = 15_000;
+/** Consecutive fresh reads that could not tell before a held event is started as it is today. */
+export const GUARANTEED_MTT_HOLD_UNKNOWN_READS = 4;
+
+interface RpcReply {
+  data?: unknown;
+  error?: { code?: string | null; message?: string | null } | null;
+}
+
+export type DemandHoldRecord =
+  /** The board holds an open hold for this event, closing at `holdUntilMs` (the first recorded close wins). */
+  | { outcome: 'held'; holdUntilMs: number }
+  /** The board says this event's hold was already released: it is started, never held again. */
+  | { outcome: 'released' }
+  /** The database refused (not registering, not an MTT, a close out of range) or the write failed. */
+  | { outcome: 'refused'; message: string };
+
+/** Record (or re-read) the hold. One call of fn_ca_tournament_demand_hold_record. */
+export async function recordDemandHold(
+  record: () => PromiseLike<RpcReply>
+): Promise<DemandHoldRecord> {
+  let reply: RpcReply;
+  try {
+    reply = await record();
+  } catch (err) {
+    return { outcome: 'refused', message: err instanceof Error ? err.message : String(err) };
+  }
+  if (reply.error) return { outcome: 'refused', message: String(reply.error.message ?? 'refused') };
+  const row = (reply.data ?? null) as {
+    ok?: unknown;
+    reason?: unknown;
+    hold_until?: unknown;
+    released_at?: unknown;
+  } | null;
+  if (!row || row.ok !== true)
+    return { outcome: 'refused', message: String(row?.reason ?? 'the hold was not recorded') };
+  if (row.released_at !== null && row.released_at !== undefined) return { outcome: 'released' };
+  const holdUntilMs = Date.parse(String(row.hold_until ?? ''));
+  if (!Number.isFinite(holdUntilMs))
+    return { outcome: 'refused', message: 'the recorded hold has no readable close' };
+  return { outcome: 'held', holdUntilMs };
+}
+
+/**
+ * Release the hold because the event is about to be started. One call of fn_ca_tournament_demand_hold_release.
+ * true the board held this event (it starts fresh), false it never did, null could not tell (it starts as any
+ * late start does today).
+ */
+export async function releaseDemandHold(
+  release: () => PromiseLike<RpcReply>
+): Promise<boolean | null> {
+  try {
+    const reply = await release();
+    if (reply.error) return null;
+    const row = (reply.data ?? null) as { held?: unknown } | null;
+    if (!row || typeof row.held !== 'boolean') return null;
+    return row.held;
+  } catch {
+    return null;
+  }
+}
+
+export {
+  markStartsFreshAfterDemandHold,
+  startsFreshAfterDemandHold,
+  resetDemandHoldStartsForTests,
+} from './demandHoldStarts.js';

@@ -20,6 +20,7 @@ const on = (scope: 0 | 1 | 2 = 2, fraction = 0.5): HumanDemandSupplySettings => 
   mttNoHumanFieldScope: scope,
   mttNoHumanFieldFraction: fraction,
   guaranteedMttWaitsForHuman: false,
+  guaranteedMttHoldsThroughLateRegistration: false,
 });
 
 const satellite = {
@@ -53,6 +54,7 @@ describe('the switches', () => {
       mttNoHumanFieldScope: 1,
       mttNoHumanFieldFraction: 0.5,
       guaranteedMttWaitsForHuman: false,
+      guaranteedMttHoldsThroughLateRegistration: false,
     });
   });
 

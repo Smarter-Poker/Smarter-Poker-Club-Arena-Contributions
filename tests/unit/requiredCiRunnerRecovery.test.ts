@@ -74,6 +74,12 @@ const calledNameStep = {
   'working-directory': '.',
   run: 'python3 -B scripts/ci/test-a-called-name-keeps-its-place-postgres.py',
 };
+const demandHoldStep = {
+  name: 'A held guaranteed MTT is not a late start and a stuck one still pages',
+  if: 'matrix.shard == 2',
+  'working-directory': '.',
+  run: 'python3 -B scripts/ci/test-demand-hold-launch-health-postgres.py',
+};
 const owedMainStep = {
   name: 'An owed Main starts before an extra table',
   if: 'matrix.shard == 2',
@@ -127,18 +133,22 @@ const normalizeHourlyCashAddition = (job: { steps: Array<Record<string, unknown>
   // exactly, then removed with it so every original field stays fingerprinted.
   expect(job.steps[index + 1]).toStrictEqual(calledNameStep);
   expect(job.steps.filter((step) => step.name === calledNameStep.name)).toHaveLength(1);
-  // The owed-Main proof rides directly behind the seat-call proof (20261124072701): pinned
-  // exactly, then removed with the other two so every original field stays fingerprinted.
-  expect(job.steps[index + 2]).toStrictEqual(owedMainStep);
+  // The demand-hold launch-health proof rides directly behind the seat-call proof
+  // (20261207163937): pinned exactly, then removed with the others.
+  expect(job.steps[index + 2]).toStrictEqual(demandHoldStep);
+  expect(job.steps.filter((step) => step.name === demandHoldStep.name)).toHaveLength(1);
+  // The owed-Main proof rides directly behind the demand-hold proof (20261124072701): pinned
+  // exactly, then removed with the others so every original field stays fingerprinted.
+  expect(job.steps[index + 3]).toStrictEqual(owedMainStep);
   expect(job.steps.filter((step) => step.name === owedMainStep.name)).toHaveLength(1);
   // The promo Lightning settlement proof rides directly behind the owed-Main proof
-  // (20261124162105): pinned exactly, then removed with the other three.
-  expect(job.steps[index + 3]).toStrictEqual(promoLightningStep);
+  // (20261124162105): pinned exactly, then removed with the other four.
+  expect(job.steps[index + 4]).toStrictEqual(promoLightningStep);
   expect(job.steps.filter((step) => step.name === promoLightningStep.name)).toHaveLength(1);
-  expect(job.steps[index + 4]?.name).toBe('Freeze + watchdog + restart-gate regression suite');
-  // Pin these exact added proofs; remove hourly/called/owed/promo and exactServerBuildStep while
-  // preserving TypeScript Check (server scripts) for normalizeShard2Rebalance.
-  job.steps.splice(index, 4);
+  expect(job.steps[index + 5]?.name).toBe('Freeze + watchdog + restart-gate regression suite');
+  // Pin these exact added proofs; remove hourly/called/demand-hold/owed/promo and exactServerBuildStep
+  // while preserving TypeScript Check (server scripts) for normalizeShard2Rebalance.
+  job.steps.splice(index, 5);
   job.steps.splice(index - 2, 1);
 };
 

@@ -1,3 +1,4 @@
+import { startsFreshAfterDemandHold } from './demandHoldStarts.js';
 import { DiamondTournamentPolicyClosedError } from '../services/cashTablePlayEligibility.js';
 import { ELIMINATION_SWEEP_STUCK_MS } from './eliminationLock.js';
 import { TournamentAbortBoundary, type AbortBoundaryRequest } from './TournamentAbortBoundary.js';
@@ -8419,9 +8420,19 @@ export abstract class TournamentManagerBase {
           readPersistedTournamentFormatContract(tournament) !== 'seat-first-satellite-v1');
       const scheduledStartMs = Date.parse(String(tournament.start_time ?? ''));
       const existingStartMs = Date.parse(String(tournament.started_at ?? ''));
+      /* AN EVENT HELD FOR A PERSON STARTS WHEN IT STARTS (2026-12-07,
+         tournament/guaranteedMttWaitsForPerson.ts; switched off by default).
+         A guaranteed MTT nobody had entered was held undealt past its
+         advertised start; a person entered and its hold was released. It has
+         not played a hand, so booking the advertised start as started_at
+         would count its minutes of late registration from a start that never
+         happened. The database stamps the launch transaction's own instant,
+         as it does for a seat-first game whose window has closed. False for
+         every event the hold never touched. */
       const scheduledStartIsAdvertised =
         Number.isFinite(scheduledStartMs) &&
         !startsWhenFull &&
+        !startsFreshAfterDemandHold(this.tournamentId) &&
         (!isPersistedSeatFirst(tournament) || scheduledStartMs > Date.now());
       const requestedStartedAtIso = Number.isFinite(existingStartMs)
         ? new Date(existingStartMs).toISOString()

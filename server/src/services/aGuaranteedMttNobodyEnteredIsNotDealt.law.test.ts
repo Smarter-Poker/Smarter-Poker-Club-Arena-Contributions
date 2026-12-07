@@ -59,7 +59,7 @@ const verdict = (change: object = {}, nowMs = START + 1_000) =>
   });
 
 describe('a guaranteed MTT nobody has entered is not dealt', () => {
-  it('one live setting, 0 or 1, compiled OFF', () => {
+  it('one live setting, 0, 1 or 2 (2 holds through late registration, 2026-12-07), compiled OFF', () => {
     expect(GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING).toBe(
       'tournamentSupply.guaranteedMttWaitsForHuman'
     );
@@ -70,7 +70,7 @@ describe('a guaranteed MTT nobody has entered is not dealt', () => {
     expect(spec).toMatchObject({
       kind: 'integer',
       min: 0,
-      max: 1,
+      max: 2,
       compiledDefault: 0,
       consumer: 'tournament_horse_supply',
     });
@@ -156,8 +156,14 @@ describe('a guaranteed MTT nobody has entered is not dealt', () => {
       server.indexOf('if (shouldStart && !needsPastStartTopUp) {')
     );
     expect(block.length).toBeGreaterThan(500);
-    // one RPC, the same authority the empty-event rule uses, through its single-flight lane
-    expect(block.match(/\.rpc\(/g)).toHaveLength(1);
+    // one money RPC, the same authority the empty-event rule uses, through its single-flight lane; the other
+    // two record and release the hold of value 2 (aGuaranteedMttNobodyEnteredIsHeld.law.test.ts) and move nothing
+    expect(block.match(/\.rpc\('[a-z_]+'/g)?.sort()).toEqual([
+      ".rpc('atomic_cancel_tournament'",
+      ".rpc('fn_ca_tournament_demand_hold_record'",
+      ".rpc('fn_ca_tournament_demand_hold_release'",
+    ]);
+    expect(block.match(/\.rpc\(/g)).toHaveLength(3);
     expect(block).toMatch(
       /supabase\.rpc\('atomic_cancel_tournament', \{\s*p_tournament_id: tournamentId,\s*p_admin_id: null,\s*\}\)/
     );

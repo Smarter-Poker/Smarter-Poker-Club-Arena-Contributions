@@ -1,0 +1,9 @@
+{
+  "_owner": "claude/guaranteed-mtt-holds-through-late-registration",
+  "tables": ["tournament_demand_holds"],
+  "functions": [
+    "fn_ca_tournament_demand_hold_record",
+    "fn_ca_tournament_demand_hold_release",
+    "fn_ca_tournament_demand_start"
+  ]
+}
