@@ -8,6 +8,7 @@ import { channelHub } from '../hub/ChannelHub.js';
 import { tableStateHub } from '../transport/TableStateHub.js';
 import { alwaysOnRegistry } from '../observability/engineInstruments.js';
 import { reportError } from '../services/errorReporter.js';
+import { invalidateClusterMetadata } from '../engine/tableMetadataCache.js';
 import {
   ENGINE_CHANGE_FEED_CHANNELS,
   type EngineChangeFeed,
@@ -187,6 +188,7 @@ export class LightningOperatorEvents {
         this.clubs.set(clusterId, clubId);
       }
       if (generation !== this.generation) return;
+      invalidateClusterMetadata(clusterId);
       this.send(clubId, {
         type: 'lightning_operator_changed',
         clusterId,

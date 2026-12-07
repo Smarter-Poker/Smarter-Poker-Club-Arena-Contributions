@@ -157,6 +157,15 @@ export interface HubSubscriber {
 const HUB_SOFT_BACKPRESSURE_BYTES = 256 * 1024;
 
 /**
+ * Phase 3 Stream 3: Coalescing interval for unseated spectators / railbirds.
+ * Seated players and anonymous/pre-players rooms always receive immediate 0ms
+ * delivery; unseated railbirds coalesce rapid non-critical DELTAs up to this
+ * interval and receive the room's already-cached SNAPSHOT on flush so they
+ * never observe a DELTA seq gap or trigger RESYNC storms.
+ */
+export const RAILBIRD_COALESCE_MS = 500;
+
+/**
  * D3 (2026-08-25) — REVEAL RETENTION. A tiny, self-expiring hold for the
  * handful of events a client must not silently lose.
  *
@@ -259,6 +268,42 @@ interface TableRoom {
   lastPublishedAt: number;
   /** State loss belongs to this room, even on a socket shared by several tables. */
   missingState: WeakSet<HubSubscriber>;
+  /** Seated user_ids from the latest wireState carrying a `players` array; null until seen. */
+  seatedUserIds: Set<string> | null;
+  /** True when at least one unseated railbird has skipped a DELTA and awaits a SNAPSHOT flush. */
+  railbirdDirty: boolean;
+  /** Subscribers that skipped at least one DELTA and must receive a cached SNAPSHOT next. */
+  coalescedRailbirds: Set<HubSubscriber>;
+  /** Subscribers that have received at least one state frame in this room. */
+  railbirdInitialized: WeakSet<HubSubscriber>;
+  /** Epoch ms of the last railbird flush, or null before the first flush. */
+  lastRailbirdFlushAt: number | null;
+  /** Single per-room coalescing timer for unseated railbirds. */
+  railbirdTimer: ReturnType<typeof setTimeout> | null;
+}
+
+function extractSeatedUserIds(state: GameStateSnapshot): Set<string> | null {
+  const players = (state as { players?: unknown }).players;
+  if (!Array.isArray(players)) return null;
+  const ids = new Set<string>();
+  for (let i = 0; i < players.length; i++) {
+    const uid = (players[i] as { user_id?: unknown } | null | undefined)?.user_id;
+    if (typeof uid === 'string' && uid.length > 0) ids.add(uid);
+  }
+  return ids;
+}
+
+function seatSetsEqual(a: Set<string> | null, b: Set<string>): boolean {
+  if (a === null || a.size !== b.size) return false;
+  for (const id of b) {
+    if (!a.has(id)) return false;
+  }
+  return true;
+}
+
+function isCriticalRailbirdStage(state: GameStateSnapshot): boolean {
+  const stage = (state as { stage?: unknown }).stage;
+  return stage === 'showdown' || stage === 'complete' || stage === 'idle' || stage === 'waiting';
 }
 
 /**
@@ -417,6 +462,11 @@ export class TableStateHub {
     room.lazySnapshotOwner = undefined;
     const prev = room.lastSeq;
     const next = prev + 1;
+    const nextSeated = extractSeatedUserIds(wireState);
+    const seatSetChanged = nextSeated !== null && !seatSetsEqual(room.seatedUserIds, nextSeated);
+    if (nextSeated !== null) {
+      room.seatedUserIds = nextSeated;
+    }
 
     if (room.subscribers.size === 0) {
       // Unwatched table fast-path: preserve exact Round 25 no-op seq semantics
@@ -433,7 +483,7 @@ export class TableStateHub {
       return next;
     }
 
-    let message: HubMessage;
+    let message: SnapshotMessage | DeltaMessage;
     if (!room.lastSnapshot) {
       message = { type: 'SNAPSHOT', tableId, seq: next, state: wireState };
     } else {
@@ -457,7 +507,7 @@ export class TableStateHub {
     room.lastSeq = next;
     room.lastPublishedAt = Date.now();
 
-    this.broadcast(room, message);
+    this.broadcastState(room, message, seatSetChanged);
     return next;
   }
 
@@ -515,6 +565,10 @@ export class TableStateHub {
     }
     if (!raw) return null;
     const wireState = cloneJsonWire(raw) as GameStateSnapshot;
+    const nextSeated = extractSeatedUserIds(wireState);
+    if (nextSeated !== null) {
+      room.seatedUserIds = nextSeated;
+    }
     room.lastSnapshot = wireState;
     room.lastSnapshotJson = null;
     room.lastSeq += 1;
@@ -547,6 +601,7 @@ export class TableStateHub {
     const room = this.rooms.get(tableId);
     if (!room) return;
     room.subscribers.delete(sub);
+    this.cleanupRailbirdSubscriber(room, sub);
     this.observedHands.leave(sub, tableId);
     this.pruneEmptyResetRoom(tableId, room);
   }
@@ -557,6 +612,7 @@ export class TableStateHub {
   unsubscribeAll(sub: HubSubscriber): void {
     for (const [tableId, room] of this.rooms) {
       if (room.subscribers.delete(sub)) {
+        this.cleanupRailbirdSubscriber(room, sub);
         this.pruneEmptyResetRoom(tableId, room);
       }
     }
@@ -721,6 +777,12 @@ export class TableStateHub {
     this.observedHands.clear(tableId);
     const room = this.rooms.get(tableId);
     if (!room) return;
+    this.clearRailbirdTimer(room);
+    room.railbirdDirty = false;
+    room.coalescedRailbirds.clear();
+    room.seatedUserIds = null;
+    room.lastRailbirdFlushAt = null;
+    room.railbirdInitialized = new WeakSet();
     if (room.subscribers.size === 0) {
       this.rooms.delete(tableId);
       // Review fix 2026-08-25: the event-seq counter goes with the room, or
@@ -868,6 +930,12 @@ export class TableStateHub {
         lastSeq: 0,
         lastPublishedAt: 0,
         missingState: new WeakSet(),
+        seatedUserIds: null,
+        railbirdDirty: false,
+        coalescedRailbirds: new Set(),
+        railbirdInitialized: new WeakSet(),
+        lastRailbirdFlushAt: null,
+        railbirdTimer: null,
       };
       this.rooms.set(tableId, room);
     }
@@ -941,11 +1009,139 @@ export class TableStateHub {
     }
   }
 
+  private clearRailbirdTimer(room: TableRoom): void {
+    if (room.railbirdTimer !== null) {
+      clearTimeout(room.railbirdTimer);
+      room.railbirdTimer = null;
+    }
+  }
+
+  private cleanupRailbirdSubscriber(room: TableRoom, sub: HubSubscriber): void {
+    room.coalescedRailbirds.delete(sub);
+    if (room.subscribers.size === 0 || room.coalescedRailbirds.size === 0) {
+      this.clearRailbirdTimer(room);
+      room.railbirdDirty = false;
+    }
+  }
+
+  private isUnseatedRailbird(room: TableRoom, sub: HubSubscriber): boolean {
+    if (room.seatedUserIds === null) return false;
+    if (typeof sub.userId !== 'string' || sub.userId.length === 0) return false;
+    return !room.seatedUserIds.has(sub.userId);
+  }
+
+  private broadcastState(
+    room: TableRoom,
+    message: SnapshotMessage | DeltaMessage,
+    seatSetChanged: boolean
+  ): void {
+    if (room.subscribers.size === 0) return;
+
+    // Rooms where no `players` array has been seen yet keep the exact 0ms path.
+    if (room.seatedUserIds === null) {
+      this.broadcast(room, message);
+      return;
+    }
+
+    const now = Date.now();
+    const flushRailbirdsNow =
+      message.type === 'SNAPSHOT' ||
+      seatSetChanged ||
+      (room.lastSnapshot !== null && isCriticalRailbirdStage(room.lastSnapshot)) ||
+      room.lastRailbirdFlushAt === null ||
+      now - room.lastRailbirdFlushAt >= RAILBIRD_COALESCE_MS;
+
+    const droppable = message.type !== 'SNAPSHOT';
+    let wirePayload: string | undefined;
+    let snapPayload: string | undefined;
+    let anyRailbirdDelivered = false;
+    let anyRailbirdCoalesced = false;
+
+    for (const sub of room.subscribers) {
+      const railbird = this.isUnseatedRailbird(room, sub);
+      const needsFirstFrame = railbird && !room.railbirdInitialized.has(sub);
+      if (railbird && !flushRailbirdsNow && !needsFirstFrame) {
+        room.coalescedRailbirds.add(sub);
+        room.railbirdDirty = true;
+        anyRailbirdCoalesced = true;
+        continue;
+      }
+
+      if (message.type === 'DELTA' && room.coalescedRailbirds.has(sub)) {
+        snapPayload ??= this.snapshotPayload(room);
+        const sent = this.sendSnapshot(room, sub, snapPayload);
+        if (sent && railbird) anyRailbirdDelivered = true;
+        continue;
+      }
+
+      wirePayload ??=
+        message.type === 'SNAPSHOT' && room.lastSnapshot === message.state
+          ? this.snapshotPayload(room)
+          : JSON.stringify(message);
+
+      const sent = this.safeSend(room.tableId, sub, wirePayload, droppable);
+      if (message.type === 'SNAPSHOT') {
+        if (sent) {
+          room.missingState.delete(sub);
+          room.coalescedRailbirds.delete(sub);
+        } else {
+          room.missingState.add(sub);
+        }
+      } else if (!sent) {
+        room.missingState.add(sub);
+      }
+      if (!sent) {
+        this.observedHands.missed(room.tableId, sub);
+      } else {
+        room.railbirdInitialized.add(sub);
+        if (railbird) anyRailbirdDelivered = true;
+      }
+    }
+
+    if (flushRailbirdsNow) {
+      this.clearRailbirdTimer(room);
+      room.railbirdDirty = false;
+      room.coalescedRailbirds.clear();
+      if (anyRailbirdDelivered) {
+        room.lastRailbirdFlushAt = now;
+      }
+    } else if (anyRailbirdCoalesced && room.railbirdTimer === null) {
+      const elapsed =
+        room.lastRailbirdFlushAt === null ? 0 : Math.max(0, now - room.lastRailbirdFlushAt);
+      const delay = Math.max(0, RAILBIRD_COALESCE_MS - elapsed);
+      room.railbirdTimer = setTimeout(() => this.flushRailbirds(room), delay);
+      room.railbirdTimer.unref?.();
+    }
+  }
+
+  private flushRailbirds(room: TableRoom): void {
+    room.railbirdTimer = null;
+    if (!room.railbirdDirty || room.coalescedRailbirds.size === 0 || !room.lastSnapshot) {
+      room.railbirdDirty = false;
+      room.coalescedRailbirds.clear();
+      return;
+    }
+    const payload = this.snapshotPayload(room);
+    const targets = Array.from(room.coalescedRailbirds);
+    room.coalescedRailbirds.clear();
+    room.railbirdDirty = false;
+    room.lastRailbirdFlushAt = Date.now();
+    for (const sub of targets) {
+      if (!room.subscribers.has(sub)) continue;
+      this.sendSnapshot(room, sub, payload);
+    }
+  }
+
   private sendSnapshot(room: TableRoom, sub: HubSubscriber, payload: string): boolean {
     const sent = this.safeSend(room.tableId, sub, payload);
     if (!sent) this.observedHands.missed(room.tableId, sub);
-    if (sent) room.missingState.delete(sub);
-    else room.missingState.add(sub);
+    if (sent) {
+      room.missingState.delete(sub);
+      room.coalescedRailbirds.delete(sub);
+      room.railbirdInitialized.add(sub);
+    } else {
+      room.missingState.add(sub);
+    }
     return sent;
   }
 
@@ -982,6 +1178,7 @@ export class TableStateHub {
       const room = this.rooms.get(tableId);
       if (room) {
         room.subscribers.delete(sub);
+        this.cleanupRailbirdSubscriber(room, sub);
         this.pruneEmptyResetRoom(tableId, room);
       }
       return false;
@@ -993,6 +1190,7 @@ export class TableStateHub {
       const room = this.rooms.get(tableId);
       if (room) {
         room.subscribers.delete(sub);
+        this.cleanupRailbirdSubscriber(room, sub);
         this.pruneEmptyResetRoom(tableId, room);
       }
       try {

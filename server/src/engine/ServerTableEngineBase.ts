@@ -84,6 +84,12 @@ import {
   type RakeOverride,
   type ServerRakeConfigResult,
 } from '../config/RakeConfig.js';
+import {
+  getClubDefaults,
+  getClusterLightningEnabled,
+  setClubDefaults,
+  setClusterLightningEnabled,
+} from './tableMetadataCache.js';
 
 /**
  * How long a table's resolved rake settings are trusted before re-reading.
@@ -7275,6 +7281,11 @@ export abstract class ServerTableEngineBase {
        that learns `lightning_enabled`. With every Cluster must_move and
        Lightning off, that is one small select per table per minute instead of
        twelve. */
+    const clusterId = this.tableInfo.cluster_id;
+    const cachedLightning = getClusterLightningEnabled(clusterId, now);
+    if (cachedLightning !== null) {
+      this.clusterLightningEnabled = cachedLightning;
+    }
     const fast = this.dealingHaltLock || this.clusterLightningEnabled === true;
     if (fast) {
       if (now - this.lastDealingHaltReadAtMs < DEALING_HALT_TTL_MS) return;
@@ -7286,7 +7297,7 @@ export abstract class ServerTableEngineBase {
     try {
       const readSeq = this.beginDealingHaltRead();
       let row: Record<string, unknown> | null = null;
-      if (!this.dealingHaltEmbedUnavailable) {
+      if (!this.dealingHaltEmbedUnavailable && cachedLightning === null) {
         // One select: the two halt columns and the Cluster's Lightning switch,
         // embedded through tables.cluster_id (hinted by column, so the
         // constraint's name does not matter).
@@ -7313,10 +7324,15 @@ export abstract class ServerTableEngineBase {
           const cluster = Array.isArray(row?.cluster) ? row?.cluster[0] : row?.cluster;
           const enabled = (cluster as { lightning_enabled?: unknown } | null | undefined)
             ?.lightning_enabled;
-          this.clusterLightningEnabled = typeof enabled === 'boolean' ? enabled : null;
+          if (typeof enabled === 'boolean') {
+            this.clusterLightningEnabled = enabled;
+            setClusterLightningEnabled(clusterId, enabled, now);
+          } else {
+            this.clusterLightningEnabled = null;
+          }
         }
       }
-      if (this.dealingHaltEmbedUnavailable) {
+      if (this.dealingHaltEmbedUnavailable || cachedLightning !== null) {
         const { data, error } = await supabase
           .from('tables')
           .select('dealing_halted_at, dealing_halted_reason')
@@ -13279,25 +13295,61 @@ export abstract class ServerTableEngineBase {
         union_id?: string | null;
       } | null;
       if (embeddedClub && typeof embeddedClub === 'object') {
+        const rakePercent = embeddedClub.default_rake_percent ?? null;
+        const rakeCapBB = embeddedClub.rake_cap ?? null;
+        const unionId = embeddedClub.union_id ?? null;
         this.clubRakeDefaults = {
-          rakePercent: embeddedClub.default_rake_percent ?? null,
-          rakeCapBB: embeddedClub.rake_cap ?? null,
-          unionId: embeddedClub.union_id ?? null,
+          rakePercent,
+          rakeCapBB,
+          unionId,
         };
+        const clubId = this.tableInfo?.club_id;
+        if (clubId) {
+          setClubDefaults(
+            clubId,
+            {
+              default_rake_percent: rakePercent,
+              rake_cap: rakeCapBB,
+              union_id: unionId,
+            },
+            now
+          );
+        }
       } else {
         const clubId = this.tableInfo?.club_id;
         if (clubId) {
-          const { data: clubRow } = await supabase
-            .from('clubs')
-            .select('default_rake_percent, rake_cap, union_id')
-            .eq('id', clubId)
-            .maybeSingle();
-          if (clubRow) {
+          const cachedClub = !force ? getClubDefaults(clubId, now) : null;
+          if (cachedClub) {
             this.clubRakeDefaults = {
-              rakePercent: clubRow.default_rake_percent ?? null,
-              rakeCapBB: clubRow.rake_cap ?? null,
-              unionId: clubRow.union_id,
+              rakePercent: cachedClub.default_rake_percent ?? null,
+              rakeCapBB: cachedClub.rake_cap ?? null,
+              unionId: cachedClub.union_id ?? null,
             };
+          } else {
+            const { data: clubRow } = await supabase
+              .from('clubs')
+              .select('default_rake_percent, rake_cap, union_id')
+              .eq('id', clubId)
+              .maybeSingle();
+            if (clubRow) {
+              const rakePercent = clubRow.default_rake_percent ?? null;
+              const rakeCapBB = clubRow.rake_cap ?? null;
+              const unionId = clubRow.union_id ?? null;
+              this.clubRakeDefaults = {
+                rakePercent,
+                rakeCapBB,
+                unionId: clubRow.union_id,
+              };
+              setClubDefaults(
+                clubId,
+                {
+                  default_rake_percent: rakePercent,
+                  rake_cap: rakeCapBB,
+                  union_id: unionId,
+                },
+                now
+              );
+            }
           }
         }
       }
