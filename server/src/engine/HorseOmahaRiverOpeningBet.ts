@@ -52,6 +52,7 @@
  */
 import type { Card, HorseDecision, SeatPlayer } from '../types.js';
 import type { HorseGameStateV2 } from './HorseLogic.js';
+import { omahaSizingFoldElasticity } from './HorseOmahaSizingElasticity.js';
 import { omahaCardId, scoreOmahaHiPartial } from './HorseEval.js';
 import { PairSet, countHoldingsWithout } from './HorseOmahaFacingBetEv.js';
 import { omahaCardImpactAmounts, omahaCardImpactScope } from './HorseOmahaCardImpact.js';
@@ -368,8 +369,8 @@ export const OMAHA_RIVER_RAISE_PEOPLE_RATE: Readonly<Record<'plo4' | 'plo5', num
 export const OMAHA_RIVER_RAISE_PRIOR_OPPS = 40;
 /** Minimum live-session river fold responses before session/recent divergence blending activates. */
 export const OMAHA_RIVER_SESSION_FOLD_MIN_OPPS = 4;
-/** Baseline shrinkage pseudo-opportunities for session fold weight (capped at 0.5 when stationary). */
-export const OMAHA_RIVER_SESSION_FOLD_PRIOR_OPPS = 12;
+/** Baseline shrinkage pseudo-opportunities for session fold weight (capped at 0.25 when stationary). */
+export const OMAHA_RIVER_SESSION_FOLD_PRIOR_OPPS = 24;
 /** Divergence z^2 half-point for shifting river fold weight onto the live session. */
 export const OMAHA_RIVER_SESSION_SHIFT_Z2_HALF = 4;
 
@@ -418,11 +419,12 @@ function blendFoldCell(
   const se2 = pPool * (1 - pPool) * (1 / sN + 1 / oldN);
   const diff = pSes - pOld;
   const z2 = se2 > 1e-12 ? (diff * diff) / se2 : 0;
-  const wBase = Math.min(0.5, sN / (sN + OMAHA_RIVER_SESSION_FOLD_PRIOR_OPPS));
+  const wBase = Math.min(0.25, sN / (sN + OMAHA_RIVER_SESSION_FOLD_PRIOR_OPPS));
   const wShift = z2 > 1 ? z2 / (z2 + OMAHA_RIVER_SESSION_SHIFT_Z2_HALF) : 0;
   const alpha = clamp(Math.max(wBase, wShift), 0, 1);
   const pEff = clamp(alpha * pSes + (1 - alpha) * pRec, 0, 1);
-  const nEff = Math.max(sN, alpha * sN + (1 - alpha) * rN);
+  // Preserve full effective sample size on stationary sessions (z^2 <= 1) so uncertainty margins never inflate.
+  const nEff = Math.max(sN, wShift * sN + (1 - wShift) * rN);
   return { folds: Math.max(0, Math.min(nEff, nEff * pEff)), opps: nEff };
 }
 
@@ -585,13 +587,33 @@ export function omahaRiverOpeningPrice(
     const ride = Math.abs(pot * (1 - r) - (eqCall * (pot + 2 * B) * (1 - r) - B));
     let margin = se * ride;
     if (raiseBack && eqCall <= 0.5) {
-      // Exact 3-outcome bluff EV: fold (+pot*(1-r)), call (eqCall*(pot+2B)*(1-r) - B), raise (Horse folds: -B).
-      // Raise-rate uncertainty adds to the EV error bar without double-counting already-observed non-folds.
-      const pRaise = clamp(raiseBack.rate, 0, 1 - foldC);
-      const pCall = Math.max(0, 1 - foldC - pRaise);
-      ev = foldC * pot * (1 - r) + pCall * (eqCall * (pot + 2 * B) * (1 - r) - B) - pRaise * B;
-      const raiseRide = eqCall * (pot + 2 * B) * (1 - r) + B;
-      margin = Math.hypot(margin, raiseBack.se * raiseRide);
+      // Recalibrated excess-only raise-back price (2026-12-06 v2):
+      // Normal/tight opponents (rate <= popRate) incur 0 EV tax and 0 margin surcharge because baseline value raises
+      // are already baked into foldC and continuing ranges. Holding foldC fixed, the -B terms cancel identically so
+      // |dEV/dpRaise| = eqCall*(pot + 2B)*(1 - r) (zero spurious +B on pure air bluffs). When raiseBack significantly
+      // exceeds people's baseline (> 1 SE above popRate), erode only the unmeasured prior share of foldC.
+      const excessRaise = Math.max(0, raiseBack.rate - raiseBack.popRate);
+      if (excessRaise > 0) {
+        const excessSig = Math.max(0, excessRaise - raiseBack.se);
+        const wPrior = k / (fm.n + k);
+        const foldEff =
+          excessSig > 0
+            ? Math.min(
+                Math.max(0, foldC - wPrior * excessSig * foldC),
+                Math.max(0.01, 1 - raiseBack.rate)
+              )
+            : foldC;
+        const pExcess = clamp(excessRaise, 0, Math.max(0, 1 - foldEff));
+        const equityAtRisk = eqCall * (pot + 2 * B) * (1 - r);
+        ev =
+          foldEff * pot * (1 - r) +
+          (1 - foldEff) * (eqCall * (pot + 2 * B) * (1 - r) - B) -
+          pExcess * equityAtRisk;
+        const excessWeight = Math.min(1, excessRaise / Math.max(raiseBack.se, 1e-6));
+        const equityMargin = excessWeight * raiseBack.se * equityAtRisk;
+        const priorFoldMargin = excessSig > 0 ? wPrior * foldC * raiseBack.se * ride : 0;
+        margin = Math.hypot(margin, equityMargin, priorFoldMargin);
+      }
     }
     rows.push({
       amount: B,
@@ -647,6 +669,11 @@ export interface OmahaRiverOpeningOptions {
    * rate into river bluff EV and margin. Uses the same single bin enumeration (zero extra card enumeration).
    */
   recencyAndRaise?: boolean;
+  /**
+   * omahaBetSizeReadsFoldElasticity (default off; 2026-12-06): keeps small (<0.5 pot) and big (>=0.5 pot)
+   * opponent fold records independent across candidate bet sizes instead of pooling them into one scalar.
+   */
+  elasticity?: boolean;
 }
 export interface OmahaRiverOpeningResult {
   decision: HorseDecision;
@@ -657,6 +684,10 @@ export interface OmahaRiverOpeningResult {
   recencyChanged?: boolean;
   /** the decision recencyAndRaise = false would have returned (populated when recencyChanged is true) */
   offDecision?: HorseDecision;
+  /** true when elasticity changed the final decision relative to pooled-fold baseline */
+  elasticityChanged?: boolean;
+  /** the decision elasticity = false would have returned (populated when elasticityChanged is true) */
+  elasticityOffDecision?: HorseDecision;
 }
 
 /** The math leg's size: the best-EV bluff row (the Horse wins under half when called) that beats the check by more
@@ -746,19 +777,39 @@ export function omahaRiverOpeningBetRule(
     };
     const evaluate = (
       useRecord: OmahaRiverOpeningFoldRecord | null,
-      raiseBack: OmahaRiverOpeningRaiseBack | null
+      raiseBack: OmahaRiverOpeningRaiseBack | null,
+      useElasticity: boolean
     ): OmahaRiverOpeningResult => {
-      // THE VALUE BET (in position): his fold from equilibrium moved by his own record, as before
+      const k = OMAHA_STRONG_HAND_CHECK_FOLD_PRIOR_OPPS.river;
+      const elasticValueFoldAt = useElasticity
+        ? (B: number) => {
+            const el = omahaSizingFoldElasticity({
+              street: 'river',
+              potFrac: B / gs.pot,
+              foldSmall: useRecord?.foldSmall,
+              foldBig: useRecord?.foldBig,
+              smallPrior: OMAHA_RIVER_OPENING_EQ_FOLD.small,
+              bigPrior: OMAHA_RIVER_OPENING_EQ_FOLD.big,
+              k,
+            });
+            return { m: el.multiplier, n: el.nEff };
+          }
+        : undefined;
+      // THE VALUE BET (in position): his fold from equilibrium moved by his own record, as before (or size-elastic)
       let valueVerdict: OmahaRiverOpeningVerdict | null = null;
       if (on.value && spot.position === 'ip') {
+        const baseValueFm = elasticValueFoldAt
+          ? elasticValueFoldAt(amounts[amounts.length - 1])
+          : omahaRiverOpeningFoldMultiplier(useRecord);
         valueVerdict = omahaRiverOpeningPrice(
           hist,
           bins,
           gs.pot,
           amounts,
           rake,
-          omahaRiverOpeningFoldMultiplier(useRecord),
-          spot.position
+          baseValueFm,
+          spot.position,
+          elasticValueFoldAt
         );
         if (valueVerdict?.best && valueVerdict.kind === 'value')
           return place(valueVerdict.best.amount, 'value', valueVerdict);
@@ -768,17 +819,32 @@ export function omahaRiverOpeningBetRule(
       // THE BLUFF: his fold read in the order his own record -> people's population for the line and size ->
       // equilibrium (HorseOmahaPeopleFold.ts), size by size; the blocker leg on every size that clears
       const line = omahaPeopleFoldLineOf(gs.actionHistory, 'river', hero.seat);
-      const k = OMAHA_STRONG_HAND_CHECK_FOLD_PRIOR_OPPS.river;
-      const foldAt = (B: number) =>
-        omahaFoldMultiplierOnPeople(
+      const smallPopM = omahaPeopleFoldMultiplier(variant, 'river', line, 0.45).m;
+      const bigPopM = omahaPeopleFoldMultiplier(variant, 'river', line, 0.95).m;
+      const foldAt = (B: number) => {
+        const popM = omahaPeopleFoldMultiplier(variant, 'river', line, B / gs.pot).m;
+        if (useElasticity) {
+          const el = omahaSizingFoldElasticity({
+            street: 'river',
+            potFrac: B / gs.pot,
+            foldSmall: useRecord?.foldSmall,
+            foldBig: useRecord?.foldBig,
+            smallPrior: OMAHA_RIVER_OPENING_EQ_FOLD.small * smallPopM,
+            bigPrior: OMAHA_RIVER_OPENING_EQ_FOLD.big * bigPopM,
+            k,
+          });
+          return { m: popM * el.multiplier, n: el.nEff };
+        }
+        return omahaFoldMultiplierOnPeople(
           [
             { cell: useRecord?.foldSmall, eq: OMAHA_RIVER_OPENING_EQ_FOLD.small },
             { cell: useRecord?.foldBig, eq: OMAHA_RIVER_OPENING_EQ_FOLD.big },
           ],
-          omahaPeopleFoldMultiplier(variant, 'river', line, B / gs.pot).m,
+          popM,
           OMAHA_RIVER_OPENING_EQ_FOLD.mean,
           k
         );
+      };
       const verdict = omahaRiverOpeningPrice(
         hist,
         bins,
@@ -799,23 +865,41 @@ export function omahaRiverOpeningBetRule(
       }
       return { ...same, verdict };
     };
-    const baseResult = evaluate(record, null);
-    if (on.recencyAndRaise !== true) return baseResult;
-    let recencyRecs: OmahaRiverOpeningRecencyRecords | null = null;
-    try {
-      recencyRecs = recentRecordOf(spot.opponent);
-    } catch {
-      recencyRecs = null;
+    const baseResult = evaluate(record, null, false);
+    const useRecency = on.recencyAndRaise === true;
+    const useElasticity = on.elasticity === true;
+    if (!useRecency && !useElasticity) return baseResult;
+    let activeRecord: OmahaRiverOpeningFoldRecord | null = record;
+    let raiseBack: OmahaRiverOpeningRaiseBack | null = null;
+    if (useRecency) {
+      let recencyRecs: OmahaRiverOpeningRecencyRecords | null = null;
+      try {
+        recencyRecs = recentRecordOf(spot.opponent);
+      } catch {
+        recencyRecs = null;
+      }
+      activeRecord = omahaRiverOpeningBlendFoldRecord(recencyRecs, record);
+      raiseBack = omahaRiverOpeningRaiseBack(variant, recencyRecs?.recentRaise);
     }
-    const blendedFold = omahaRiverOpeningBlendFoldRecord(recencyRecs, record);
-    const raiseBack = omahaRiverOpeningRaiseBack(variant, recencyRecs?.recentRaise);
-    const recResult = evaluate(blendedFold, raiseBack);
-    const differs =
-      recResult.decision.action !== baseResult.decision.action ||
-      (recResult.decision.amount ?? 0) !== (baseResult.decision.amount ?? 0);
-    return differs
-      ? { ...recResult, recencyChanged: true, offDecision: baseResult.decision }
-      : recResult;
+    const recOnlyResult = useRecency ? evaluate(activeRecord, raiseBack, false) : baseResult;
+    const elOnlyResult = useRecency && useElasticity ? evaluate(record, null, true) : baseResult;
+    const finalResult = useElasticity ? evaluate(activeRecord, raiseBack, true) : recOnlyResult;
+    const recOffRef = useElasticity ? elOnlyResult.decision : baseResult.decision;
+    const recDiffers =
+      useRecency &&
+      (finalResult.decision.action !== recOffRef.action ||
+        (finalResult.decision.amount ?? 0) !== (recOffRef.amount ?? 0));
+    const elDiffers =
+      useElasticity &&
+      (finalResult.decision.action !== recOnlyResult.decision.action ||
+        (finalResult.decision.amount ?? 0) !== (recOnlyResult.decision.amount ?? 0));
+    return {
+      ...finalResult,
+      ...(recDiffers ? { recencyChanged: true, offDecision: recOffRef } : {}),
+      ...(elDiffers
+        ? { elasticityChanged: true, elasticityOffDecision: recOnlyResult.decision }
+        : {}),
+    };
   } catch {
     return same;
   }

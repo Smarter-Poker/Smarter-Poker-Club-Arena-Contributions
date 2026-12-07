@@ -1,6 +1,6 @@
 {
   "_": "Every random or pseudo-random draw in the Horse decision code of EVERY game (PLO4/5/6, NLH, tournaments, sit and go, spins, heads-up, bomb pots, Lightning; every street incl. preflop), read by everyHorseDecisionRollIsDeclared.law.test.ts. Generated 2026-12-03 from origin/main 652cdc5f755b by PLO-OWNER lead-14 worker ROLLCENSUS (owner 5:49 PM CST Dec 3: 'there are never supposed to be random coin flips'). Classes: A-action = the draw decides a Horse action (fold/check/call/bet/raise) = a coin flip; A-size = the draw decides a bet/raise size; B = Monte Carlo / range sampling that only estimates a number which is then priced (noise, not a coin flip); C = no decision effect (timing, the deal, seating, retries). Class A is a FROZEN SHRINK-ONLY list: frozenClassA may only go down; a new A draw fails; a removed draw must leave the list; each A entry names its owner and its planned priced replacement (or none) and that option's state. Key = file | enclosing named functions | draw or handoff | the squashed source line.",
-  "frozenClassA": 156,
+  "frozenClassA": 159,
   "classAIds": 111,
   "draws": [
     {
@@ -3594,6 +3594,80 @@
       "text": "private readonly random: () => number = Math.random",
       "cls": "C",
       "why": "Horse fleet seating, session rotation, top-ups, entry back-off (out of hand)"
+    },
+    {
+      "file": "engine/HorseRunItTwice.ts",
+      "fn": "horseRunItTwiceRuns",
+      "kind": "draw",
+      "text": "if (bucket(horseId, handNumber, 'rit-yes') % 10 >= HORSE_RIT_YES_IN_TEN) return 1;",
+      "cls": "A-action",
+      "id": "RIT-bucket-yes",
+      "games": "all",
+      "street": "all-in",
+      "what": "5-in-10 per-(horse,hand) FNV-1a hash gate deciding whether to accept Run It Twice",
+      "owner": "HORSE DECISIONS",
+      "replacement": "horseRunItTwiceIsPriced (HorseRunItTwicePriced.ts, deterministic identity rank)",
+      "state": "legacy-on; replacement dark/OFF"
+    },
+    {
+      "file": "engine/HorseRunItTwice.ts",
+      "fn": "horseRunItTwiceRuns",
+      "kind": "draw",
+      "text": "bucket(horseId, handNumber, 'rit-three') % 4 === 0",
+      "cls": "A-action",
+      "id": "RIT-bucket-three",
+      "games": "all",
+      "street": "all-in",
+      "what": "1-in-4 per-(horse,hand) FNV-1a hash gate deciding whether to offer 3 boards on coin-flip all-ins",
+      "owner": "HORSE DECISIONS",
+      "replacement": "horseRunItTwiceIsPriced (HorseRunItTwicePriced.ts, deterministic identity rank)",
+      "state": "legacy-on; replacement dark/OFF"
+    },
+    {
+      "file": "engine/omahaMathCore/OmahaMathCoreValue.ts",
+      "fn": "planValue",
+      "kind": "draw",
+      "text": "if (near.length > 1) choice = near[hash32(`${spot.seed}|value-size`) % near.length];",
+      "cls": "A-size",
+      "id": "OMC-value-size-tie",
+      "games": "plo4,plo5",
+      "street": "postflop",
+      "what": "FNV-1a hash tie-breaker across near-equal EV value bet sizes inside omahaMathCore",
+      "owner": "PLO-OWNER",
+      "replacement": "deterministic canonical size preference when omahaMathCore promotes",
+      "state": "dark/OFF (inside omahaMathCore)"
+    },
+    {
+      "file": "services/HorseOnboarding.ts",
+      "fn": "createHorse",
+      "kind": "draw",
+      "text": "let playerNumber = 100000 + (hash(id) % 900000);",
+      "cls": "C",
+      "why": "one-time Horse onboarding player_number assignment; never read by any poker decision"
+    },
+    {
+      "file": "services/HorseOnboarding.ts",
+      "fn": "createHorse",
+      "kind": "draw",
+      "text": "playerNumber = 100000 + ((hash(`${id}:${attempt}`) >>> 3) % 900000);",
+      "cls": "C",
+      "why": "one-time Horse onboarding player_number collision fallback; never read by any poker decision"
+    },
+    {
+      "file": "services/horseAliasStyles.ts",
+      "fn": "styledAlias",
+      "kind": "draw",
+      "text": "return cap(POKER[fnv(horseId) % POKER.length]);",
+      "cls": "C",
+      "why": "one-time display alias styling for Horse onboarding; zero effect on poker decisions"
+    },
+    {
+      "file": "services/horseAliasStyles.ts",
+      "fn": "usernameFromAlias",
+      "kind": "draw",
+      "text": "const tail = String((fnv(`${horseId}:user`) % 900) + 100);",
+      "cls": "C",
+      "why": "one-time username numeric suffix for Horse onboarding; zero effect on poker decisions"
     }
   ]
 }

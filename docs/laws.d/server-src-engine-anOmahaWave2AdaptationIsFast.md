@@ -1,0 +1,3 @@
+# server/src/engine/anOmahaWave2AdaptationIsFast.law.test.ts
+
+Each of the five PLO4/PLO5 cash Wave 2 adaptation options (`omahaSmallBetRangeIsProtected`, `omahaHudReadsAreRecencyBlended`, `omahaDeepTurnRealizationIsDynamic`, `omahaBetSizeReadsFoldElasticity`, `omahaSeatRelativeAggressionIsPriced`) uses pure arithmetic and cached exact-hand counts with zero extra Monte Carlo. On real PLO5 cash flop, turn, and river decisions where each option acts, `HorseLogic.decide` with the option ON costs less than 4 times OFF, telemetry off and on, measured with `src/testing/relativeCost.ts` (paired rounds, never a raw wall-clock bound).

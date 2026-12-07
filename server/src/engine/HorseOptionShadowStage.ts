@@ -314,7 +314,7 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   // 2026-12-06 horse-recency: PLO4/PLO5 cash recency & regime-shift adaptation
   omahaOwnRecordIsRecencyWeighted: Object.freeze({
     games: Object.freeze([4, 5] as const),
-    streets: Object.freeze(['turn', 'river']),
+    streets: Object.freeze(['flop', 'turn', 'river']),
   }),
   omahaRiverFreqIsRecencyBlended: Object.freeze({
     games: Object.freeze([4, 5] as const),
@@ -323,6 +323,29 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   omahaRiverOpeningIsRecencyAndRaisePriced: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),
+  }),
+  // 2026-12-06 horse-recency-wave2: PLO4/PLO5 cash size-tell, HUD recency, realization, elasticity, seat-rel
+  omahaSmallBetRangeIsProtected: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['flop', 'turn']),
+  }),
+  omahaHudReadsAreRecencyBlended: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['preflop', 'flop', 'turn', 'river']),
+    companions: Object.freeze(['omahaOpponentLifetimeHud', 'omahaOpponentLifetimeHudDecides']),
+  }),
+  omahaDeepTurnRealizationIsDynamic: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['turn']),
+    companions: Object.freeze(['omahaFacingBetEv']),
+  }),
+  omahaBetSizeReadsFoldElasticity: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['flop', 'turn', 'river']),
+  }),
+  omahaSeatRelativeAggressionIsPriced: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['preflop', 'flop']),
   }),
   omahaRiverCheckedTurnBetReadsHisLineFrequency: Object.freeze({
     games: Object.freeze([4, 5] as const),

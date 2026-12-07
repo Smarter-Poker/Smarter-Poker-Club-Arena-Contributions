@@ -124,7 +124,13 @@ export function splitGroups(sinceMs, untilMs, splits, max) {
 }
 
 /** The tool runs of one daily audit: name, script, argv, output files. */
-export function planRuns(sinceMs, untilMs, splits, onOptions = []) {
+export function planRuns(
+  sinceMs,
+  untilMs,
+  splits,
+  onOptions = [],
+  { includeRegimeTell = false } = {}
+) {
   const range = ['--since', iso(sinceMs), '--until', iso(untilMs)];
   const runs = [
     {
@@ -180,6 +186,14 @@ export function planRuns(sinceMs, untilMs, splits, onOptions = []) {
       out: `person-vs-horse-${i + 1}.json`,
     });
   });
+  if (includeRegimeTell) {
+    runs.push({
+      name: 'regime-and-tell',
+      script: 'horse-regime-and-tell-report.mjs',
+      args: ['--until', iso(untilMs), '--json'],
+      out: 'regime-and-tell.json',
+    });
+  }
   return runs;
 }
 
@@ -228,6 +242,8 @@ export function exitMeaning(name, code) {
         'too few decisions',
       ][code] ?? `exit ${code}`
     );
+  if (name === 'regime-and-tell')
+    return code === 0 ? 'observation complete (non-gating)' : `exit ${code}`;
   return `exit ${code}`;
 }
 
@@ -560,6 +576,29 @@ export function formatSummary({ sinceMs, untilMs, plan, runs, results, folder, p
     topLeaks(results),
     'None listed (too few hands, or a tool failed: see Tools).'
   );
+  const rt = results['regime-and-tell']?.json;
+  if (rt && typeof rt === 'object') {
+    const lines = [];
+    for (const c of arr(rt.cohort)) {
+      lines.push(
+        `48h human ${c.playerTag} (${c.game}): ${c.netBbWindow >= 0 ? '+' : ''}${Number(c.netBbWindow).toFixed(1)} bb in ${c.handsWindow}h; shifts: ${arr(c.shiftedMetrics).join(', ') || 'none'}`
+      );
+    }
+    for (const [game, t] of Object.entries(rt.tells ?? {})) {
+      const gap = t?.horseSizeTellGap;
+      const gapStr = typeof gap === 'number' ? `${gap >= 0 ? '+' : ''}${(gap * 100).toFixed(1)}pp` : '-';
+      const air = t?.potRiverBluffAir?.horse?.rate;
+      const airStr = typeof air === 'number' ? `${(air * 100).toFixed(1)}%` : '-';
+      lines.push(
+        `Horse tells (${game}): small-vs-big strong gap ${gapStr}, pot-river air ${airStr}`
+      );
+    }
+    section(
+      'Regime Shifts & Horse Tells (48h, observation-only)',
+      lines,
+      'No 48h human crossed |net| threshold and no tell rows found.'
+    );
+  }
   const failed = runs.filter((r) => [64, 70, null, undefined].includes(results[r.name]?.code));
   if (failed.length)
     section(

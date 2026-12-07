@@ -80,6 +80,7 @@ import {
   omahaPricedRealizationCap,
 } from './HorseOmahaPricedMode.js';
 import { OMAHA_RUNOUT_ROW, omahaRunoutRealization } from './HorseOmahaRunoutRealization.js';
+import { omahaDeepTurnRealization } from './HorseOmahaDeepTurnRealization.js';
 
 export const OMAHA_FACING_BET_EV_VARIANTS: ReadonlySet<string> = new Set(['plo4', 'plo5']);
 
@@ -1641,6 +1642,16 @@ export interface OmahaFacingBetEvContext {
    */
   runoutRealization?: { inPosition: boolean };
   /**
+   * omahaDeepTurnRealizationIsDynamic (default off): conditions turn realization on effective river SPR,
+   * nut redraw outs / runout robustness, and opponent's river aggression (r.betCk / r.rBet).
+   */
+  deepTurnRealization?: {
+    inPosition: boolean;
+    sprAfterCall: number;
+    riverBetCkDelta: number;
+    riverRaiseDelta: number;
+  };
+  /**
    * omahaFacingBetEvShownField (WooWoo F-04/F-11 C3): present only with the
    * option on. A turn or river call with another player in the hand is then
    * priced by HorseOmahaFacingBetEvShownField (joint field in the flop form,
@@ -1760,9 +1771,42 @@ export function omahaFacingBetEvVerdict(
     ? 1
     : Math.max(0.5, Math.min(1, Number.isFinite(ctx.realization) ? ctx.realization! : 0.85));
   let runoutRealization: number | undefined;
+  let runoutRobustShare: number | null = null;
   if (!spot.final && ctx.runoutRealization && hole.length !== 6) {
     const r = omahaRunoutRealization(counted.runout, q, ctx.runoutRealization.inPosition === true);
-    if (r) realization = runoutRealization = r.realization;
+    if (r) {
+      realization = runoutRealization = r.realization;
+      runoutRobustShare = r.robustShare;
+    }
+  }
+  if (
+    !spot.final &&
+    ctx.deepTurnRealization &&
+    spot.street === 'turn' &&
+    hole.length !== 6 &&
+    board.length === 4
+  ) {
+    if (runoutRobustShare === null) {
+      const r = omahaRunoutRealization(
+        counted.runout,
+        q,
+        ctx.deepTurnRealization.inPosition === true
+      );
+      runoutRobustShare = r ? r.robustShare : null;
+    }
+    const draw = omahaDrawQuality(hole, board, false);
+    const nutRedrawOuts = (draw.nutFlushDraw ? 9 : 0) + draw.nutStraightOuts;
+    const dyn = omahaDeepTurnRealization({
+      inPosition: ctx.deepTurnRealization.inPosition,
+      sprAfterCall: ctx.deepTurnRealization.sprAfterCall,
+      riverBetCkDelta: ctx.deepTurnRealization.riverBetCkDelta,
+      riverRaiseDelta: ctx.deepTurnRealization.riverRaiseDelta,
+      nutRedrawOuts,
+      robustShare: runoutRobustShare,
+      baseRealization:
+        runoutRealization ?? (Number.isFinite(ctx.realization) ? ctx.realization : undefined),
+    });
+    realization = dyn.realization;
   }
   if (!spot.final && spot.behind > 0) realization = Math.min(realization, 0.85);
   // omahaFacingBetRangeIsContinuous (default off): the two size lines below are weights, not steps.

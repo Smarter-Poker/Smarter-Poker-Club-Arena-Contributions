@@ -1374,6 +1374,41 @@
       "prefixes": ["omaha_river_opening_recency_"],
       "unlessOn": []
     },
+    "omahaSmallBetRangeIsProtected": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_small_bet_range_protected_"],
+      "unlessOn": []
+    },
+    "omahaHudReadsAreRecencyBlended": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_hud_recency_"],
+      "unlessOn": []
+    },
+    "omahaDeepTurnRealizationIsDynamic": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_deep_turn_realization_"],
+      "unlessOn": []
+    },
+    "omahaBetSizeReadsFoldElasticity": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_bet_size_elasticity_"],
+      "unlessOn": []
+    },
+    "omahaSeatRelativeAggressionIsPriced": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_seat_relative_aggression_"],
+      "unlessOn": []
+    },
     "omahaRiverCheckedTurnBetReadsHisLineFrequency": {
       "releaseDefault": "off",
       "source": "declared",

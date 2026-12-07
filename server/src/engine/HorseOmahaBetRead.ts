@@ -71,7 +71,13 @@ import {
   type RecordKey,
 } from './HorseRecordKey.js';
 import { scoreOmahaHiPartial } from './HorseEval.js';
-import { OMAHA_BET_READ_FAST_DECAY, omahaBlendRecencyCell } from './HorseOmahaOwnRecordRecency.js';
+import {
+  OMAHA_BET_READ_FAST_DECAY,
+  omahaBlendRecencyCell,
+  omahaFastTimeDecay,
+  omahaFoldSpiralPseudoNonValue,
+  omahaPooledShiftZ2,
+} from './HorseOmahaOwnRecordRecency.js';
 
 export const OMAHA_BET_READ_VARIANTS: ReadonlySet<string> = new Set(['plo4', 'plo5']);
 export type OmahaBetReadStreet = 'flop' | 'turn' | 'river';
@@ -130,6 +136,8 @@ interface Row {
   /** omahaBetReadIsModeSplit: the streets on which he faced a wager he had not made, and his first raise on them */
   seenR: Record<OmahaBetReadStreet, number>;
   cellR: Record<OmahaBetReadStreet, Cell>;
+  /** Parallel fast-decay layer only: latest deterministic hand timestamp seen per street (ms, 0 when unset). */
+  lastAtMs?: Record<OmahaBetReadStreet, number>;
 }
 function cell0(): Cell {
   return { bets: 0, shown: 0, value: 0, hidden: 0 };
@@ -405,18 +413,27 @@ export function omahaBetReadWithLongWindow<T>(on: boolean, fn: () => T): T {
 
 /** Whether omahaOwnRecordOf blends each opponent's 72h cell with his parallel fast-decay cell (default false). */
 let activeRecency = false;
-/** Count of omahaOwnRecordOf reads that blended a fast-decay cell (telemetry/receipt mark). */
+/** Deterministic decision timestamp (ms, from actionHistory) for read-time fast-layer aging (0 when absent). */
+let activeRecencyAtMs = 0;
+/** Count of omahaOwnRecordOf reads that blended a fast-decay cell or fold-spiral adjustment (receipt mark). */
 let recencyRowsBlended = 0;
 
-/** Runs `fn` with omahaOwnRecordOf applying the two-window regime-shift recency blend when `on` is true. */
-export function omahaBetReadWithRecency<T>(on: boolean, fn: () => T): T {
-  if (on === activeRecency) return fn();
-  const prev = activeRecency;
+/**
+ * Runs `fn` with omahaOwnRecordOf applying the two-window regime-shift recency blend + fold-spiral breaker
+ * when `on` is true. `decisionAtMs` is an optional deterministic timestamp from the hand's actionHistory.
+ */
+export function omahaBetReadWithRecency<T>(on: boolean, fn: () => T, decisionAtMs = 0): T {
+  const nextAt = on && Number.isFinite(decisionAtMs) && decisionAtMs > 0 ? decisionAtMs : 0;
+  if (on === activeRecency && nextAt === activeRecencyAtMs) return fn();
+  const prevOn = activeRecency;
+  const prevAt = activeRecencyAtMs;
   activeRecency = on;
+  activeRecencyAtMs = nextAt;
   try {
     return fn();
   } finally {
-    activeRecency = prev;
+    activeRecency = prevOn;
+    activeRecencyAtMs = prevAt;
   }
 }
 
@@ -536,6 +553,7 @@ export interface OmahaBetReadAction {
   amount?: number | null;
   stage: string;
   origin?: string;
+  timestamp?: number | null;
   publicNode?: { pot?: number; toCall?: number } | null;
 }
 
@@ -557,6 +575,24 @@ export interface OmahaBetReadHand {
   /** omahaBetReadIsModeSplit: the hand's public memory domain speed ('table' or 'lightning'); absent or anything
    *  else: the hand is learned into the pooled rows only */
   speed?: string | null;
+  /** Optional deterministic hand timestamp in epoch ms (from created_at or action timestamps; never Date.now()). */
+  handTimestampMs?: number | null;
+}
+
+function omahaBetReadHandTimeMs(hand: OmahaBetReadHand): number {
+  if (
+    typeof hand.handTimestampMs === 'number' &&
+    Number.isFinite(hand.handTimestampMs) &&
+    hand.handTimestampMs > 0
+  ) {
+    return hand.handTimestampMs;
+  }
+  let best = 0;
+  for (const a of hand.actions ?? []) {
+    const t = a?.timestamp;
+    if (typeof t === 'number' && Number.isFinite(t) && t > best) best = t;
+  }
+  return best;
 }
 
 const RANKS = '23456789TJQKA';
@@ -818,7 +854,7 @@ export function omahaBetReadLearn(
     while (handsSeen.size > HANDS_SEEN_MAX) handsSeen.delete(handsSeen.values().next().value!);
     const incs = omahaBetReadIncrementsOf(hand);
     const speed = omahaBetReadSpeedOf(hand.speed);
-    omahaBetReadApply(incs, variant, speed, 1);
+    omahaBetReadApply(incs, variant, speed, 1, omahaBetReadHandTimeMs(hand));
     if (sink)
       try {
         sink(incs, speed);
@@ -849,7 +885,8 @@ function omahaBetReadApply(
   incs: readonly OmahaBetReadIncrement[],
   variant: string,
   speed: OmahaBetReadSpeed | null,
-  w: number
+  w: number,
+  atMs = 0
 ): void {
   const pop = rowOf(`*|${variant}`);
   const popMode = speed ? rowOf(`*|${variant}|${speed}`) : null;
@@ -911,10 +948,52 @@ function omahaBetReadApply(
     // per-opponent pooled row only; zero census writes so record-census expectations are unchanged.
     if (w === 1) {
       const fr = fastRowOf(rowKey(inc.userId, variant));
-      const fd = OMAHA_BET_READ_FAST_DECAY;
+      let dTime = 1;
+      let addW = 1;
+      let isOutOfOrder = false;
+      if (atMs > 0) {
+        const last = (fr.lastAtMs ??= { flop: 0, turn: 0, river: 0 });
+        const prevAt = last[inc.street];
+        if (prevAt > 0) {
+          if (atMs > prevAt) {
+            dTime = omahaFastTimeDecay(atMs - prevAt);
+            last[inc.street] = atMs;
+          } else if (atMs < prevAt) {
+            addW = omahaFastTimeDecay(prevAt - atMs);
+            isOutOfOrder = true;
+          }
+        } else {
+          last[inc.street] = atMs;
+        }
+      }
+      // Apply elapsed-time decay uniformly across ALL four lines of `inc.street` before advancing, so barrel/checked/raise
+      // never lose decay when an `any`-only hand advances `last[inc.street]`.
+      if (dTime < 1) {
+        for (const allLine of ['any', 'barrel', 'checked'] as const) {
+          const s = seenAt(fr, allLine);
+          s[inc.street] *= dTime;
+          const fam = familyOf(fr, allLine)[inc.street];
+          for (const b of OMAHA_BET_READ_BUCKETS) {
+            const c = fam[b];
+            c.bets *= dTime;
+            c.shown *= dTime;
+            c.value *= dTime;
+            c.hidden *= dTime;
+          }
+        }
+        const sR = seenAt(fr, 'raise');
+        sR[inc.street] *= dTime;
+        const cR = raiseCellOf(fr, inc.street);
+        cR.bets *= dTime;
+        cR.shown *= dTime;
+        cR.value *= dTime;
+        cR.hidden *= dTime;
+      }
+      // Out-of-order historical hands add with their age weight `addW` without decaying newer counts.
+      const fd = isOutOfOrder ? 1 : OMAHA_BET_READ_FAST_DECAY;
       for (const line of linesOf(inc)) {
         const seen = seenAt(fr, line);
-        seen[inc.street] = seen[inc.street] * fd + 1;
+        seen[inc.street] = seen[inc.street] * fd + addW;
         const fam = familyOf(fr, line)[inc.street];
         for (const b of OMAHA_BET_READ_BUCKETS) {
           const c = fam[b];
@@ -925,24 +1004,24 @@ function omahaBetReadApply(
         }
         if (inc.bet) {
           const c = fam[inc.bet.bucket];
-          c.bets += 1;
-          if (inc.bet.shown) c.shown += 1;
-          if (inc.bet.value) c.value += 1;
-          if (inc.bet.hidden === true) c.hidden += 1;
+          c.bets += addW;
+          if (inc.bet.shown) c.shown += addW;
+          if (inc.bet.value) c.value += addW;
+          if (inc.bet.hidden === true) c.hidden += addW;
         }
       }
       if (inc.facedWager === true) {
         const seenR = seenAt(fr, 'raise');
-        seenR[inc.street] = seenR[inc.street] * fd + 1;
+        seenR[inc.street] = seenR[inc.street] * fd + addW;
         const c = raiseCellOf(fr, inc.street);
         c.bets *= fd;
         c.shown *= fd;
         c.value *= fd;
         c.hidden *= fd;
         if (inc.raise) {
-          c.bets += 1;
-          if (inc.raise.shown) c.shown += 1;
-          if (inc.raise.value) c.value += 1;
+          c.bets += addW;
+          if (inc.raise.shown) c.shown += addW;
+          if (inc.raise.value) c.value += addW;
         }
       }
     }
@@ -1262,6 +1341,7 @@ export function omahaBetReadReset(): void {
   longLayer = null;
   activeLong = null;
   activeRecency = false;
+  activeRecencyAtMs = 0;
   recencyRowsBlended = 0;
   rows.clear();
   fastRows.clear();
@@ -1344,20 +1424,123 @@ export function omahaOwnRecordOf(
   if (activeRecency) {
     const fme = fastRows.get(rk);
     if (fme) {
-      const fc = familyOf(fme, line)[key.street][key.band as OmahaBetReadBucket];
+      const countsHidden = key.counts === 'shownAndHidden';
+      const readDecayOf = (st: OmahaBetReadStreet): number => {
+        if (!(activeRecencyAtMs > 0)) return 1;
+        const last = fme.lastAtMs?.[st] ?? 0;
+        return last > 0 && activeRecencyAtMs > last
+          ? omahaFastTimeDecay(activeRecencyAtMs - last)
+          : 1;
+      };
+      // O(1) pooled 3x3 cross-street summary for regime-shift detection
+      let fullPoolSeen = 0,
+        fullPoolBets = 0,
+        fullPoolShown = 0,
+        fullPoolVal = 0;
+      let fastPoolSeen = 0,
+        fastPoolBets = 0,
+        fastPoolShown = 0,
+        fastPoolVal = 0;
+      const fullAny = familyOf(me, 'any');
+      const fastAny = familyOf(fme, 'any');
+      for (const st of OMAHA_BET_READ_STREETS) {
+        const rd = readDecayOf(st);
+        fullPoolSeen += seenAt(me, 'any')[st];
+        fastPoolSeen += seenAt(fme, 'any')[st] * rd;
+        for (const bk of OMAHA_BET_READ_BUCKETS) {
+          const mc = fullAny[st][bk];
+          const fmc = fastAny[st][bk];
+          fullPoolBets += mc.bets;
+          fullPoolShown += mc.shown + (countsHidden ? mc.hidden : 0);
+          fullPoolVal += mc.value;
+          fastPoolBets += fmc.bets * rd;
+          fastPoolShown += (fmc.shown + (countsHidden ? fmc.hidden : 0)) * rd;
+          fastPoolVal += fmc.value * rd;
+        }
+      }
+      const pooledZ2 = omahaPooledShiftZ2(
+        { seen: fullPoolSeen, bets: fullPoolBets, shown: fullPoolShown, value: fullPoolVal },
+        { seen: fastPoolSeen, bets: fastPoolBets, shown: fastPoolShown, value: fastPoolVal }
+      );
+      const st = key.street;
+      const bk = key.band as OmahaBetReadBucket;
+      const rd = readDecayOf(st);
+      const fc = familyOf(fme, line)[st][bk];
       const blended = omahaBlendRecencyCell(
         { shown: fullShown, value: fullValue },
         {
-          shown: fc.shown + (key.counts === 'shownAndHidden' ? fc.hidden : 0),
-          value: fc.value,
-        }
+          shown: (fc.shown + (countsHidden ? fc.hidden : 0)) * rd,
+          value: fc.value * rd,
+        },
+        { bucket: bk, pooledZ2 }
       );
-      if (blended.blended) {
+
+      // Fold-spiral breaker: detect uncontested bet surge on this street & line from public bet frequencies
+      const fastSeenLine = seenAt(fme, line)[st] * rd;
+      const fastFamSt = familyOf(fme, line)[st];
+      const fastStreetBets = (fastFamSt.small.bets + fastFamSt.mid.bets + fastFamSt.big.bets) * rd;
+      const fullSeenLine = seenAt(me, line)[st];
+      const fullFamSt = familyOf(me, line)[st];
+      const fullStreetBets = fullFamSt.small.bets + fullFamSt.mid.bets + fullFamSt.big.bets;
+      const oldSeenLine = Math.max(0, fullSeenLine - fastSeenLine);
+      const oldStreetBets = Math.max(0, fullStreetBets - fastStreetBets);
+      let refSeen = 0;
+      let refStreetBets = 0;
+      let popValShare = 0.55;
+      if (oldSeenLine >= 15) {
+        refSeen = oldSeenLine;
+        refStreetBets = oldStreetBets;
+      } else {
+        const pop = rowGet(`*|${key.game}`);
+        if (pop) {
+          const isMePerson = mePerson.has(rk) || activeLong?.long.mePerson.has(rk) === true;
+          const popSeenLine = Math.max(0, seenAt(pop, line)[st] - (isMePerson ? fullSeenLine : 0));
+          const popFamSt = familyOf(pop, line)[st];
+          const popBetsLine = Math.max(
+            0,
+            popFamSt.small.bets +
+              popFamSt.mid.bets +
+              popFamSt.big.bets -
+              (isMePerson ? fullStreetBets : 0)
+          );
+          const popShownBk = popFamSt[bk].shown + (countsHidden ? popFamSt[bk].hidden : 0);
+          if (popShownBk >= 5) {
+            popValShare = Math.max(0.15, Math.min(0.85, popFamSt[bk].value / popShownBk));
+          }
+          if (popSeenLine >= 30) {
+            refSeen = popSeenLine;
+            refStreetBets = popBetsLine;
+          }
+        }
+      }
+      const unshownFastBets = Math.max(0, fc.bets - (fc.shown + fc.hidden)) * rd;
+      const spiral = omahaFoldSpiralPseudoNonValue({
+        fastSeen: fastSeenLine,
+        fastStreetBets,
+        refSeen,
+        refStreetBets,
+        unshownFastBets,
+      });
+
+      if (blended.blended || spiral.pseudoNonValue > 0) {
         recencyRowsBlended++;
+        const baseShown = blended.blended ? blended.shown : fullShown;
+        const baseValue = blended.blended ? blended.value : fullValue;
+        // When an opponent has very few or zero shown bets (`baseShown < 2`), avoid creating a 0%-value cell:
+        // preserve the Bayes-implied baseline value share `(1 - excessFrac) * popValShare` alongside the excess non-value mass.
+        const impliedValueMass =
+          spiral.pseudoNonValue > 0 && baseShown < 2 && spiral.excessFrac > 0.05
+            ? spiral.pseudoNonValue *
+              ((1 - spiral.excessFrac) / Math.max(0.15, spiral.excessFrac)) *
+              popValShare *
+              ((2 - baseShown) / 2)
+            : 0;
+        const outShown = baseShown + spiral.pseudoNonValue + impliedValueMass;
+        const outValue = baseValue + impliedValueMass;
         return keyedRecord(
           {
-            shown: blended.shown,
-            value: blended.value,
+            shown: outShown,
+            value: Math.min(outShown, outValue),
             ...windowStatement(),
           },
           key

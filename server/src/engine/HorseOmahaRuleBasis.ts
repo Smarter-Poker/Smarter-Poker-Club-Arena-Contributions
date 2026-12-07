@@ -303,6 +303,7 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
   omahaRiverBetPriorReadsHisFrequency: FACING_BET_EV,
   omahaOwnRecordIsRecencyWeighted: FACING_BET_EV,
   omahaRiverFreqIsRecencyBlended: FACING_BET_EV,
+  omahaDeepTurnRealizationIsDynamic: FACING_BET_EV,
   omahaRiverCheckedTurnBetReadsHisLineFrequency: FACING_BET_EV,
   omahaFlopPressureCapIsPriced: FACING_BET_EV,
   omahaBareOverpairContinuationIsPeoplePriced: FACING_BET_EV,
@@ -448,6 +449,46 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
       "his card-removed fold share from 7-day recency blended with live-session river folds -> people's population -> equilibrium, plus his recency-blended river raise-facing-bet rate shrunk to people's rate",
     price:
       '3-outcome river opening EV (fold, call, raise-back fold) against the check by more than combined fold and raise-back error',
+  },
+  omahaSmallBetRangeIsProtected: {
+    kind: 'priced',
+    range:
+      "people-only measured continuing and raising shares per (game, street, boardHigh, size band), shrunk with opponent's decision HUD",
+    equity:
+      'hand class equity against calling and raising ranges (weak small bets fold vs raise; non-vulnerable strong hands continue vs raise)',
+    realization:
+      'street and position realization on weak small bets; full pot-limit raise-induction payoff on non-vulnerable strong hands',
+    price:
+      'candidate size replaces original bet only when EV(B_alt) - EV(B_orig) > combined fold/raise SE margin',
+  },
+  omahaHudReadsAreRecencyBlended: {
+    kind: 'priced',
+    range:
+      'every decision HUD consumer reads 7-day recency-blended eff + live-session ss.st in place of undecayed lifetime counts',
+    equity: 'unchanged equity engine of each consuming priced rule',
+    realization: 'unchanged realization model of each consuming priced rule',
+    price:
+      'each consuming priced rule decides on the recency-blended opponent rate with zero new heuristic thresholds',
+  },
+  omahaBetSizeReadsFoldElasticity: {
+    kind: 'priced',
+    range:
+      'independent small (<0.50 pot) and big (>=0.50 pot) opponent fold buckets shrunk to people/MDF priors',
+    equity: 'exact card-removed equity (river opening) or V38 street equity (flop/turn opening)',
+    realization:
+      'size-indexed fold elasticity multiplier linearly interpolated between 0.35 pot and 0.85 pot',
+    price:
+      'each candidate bet size is priced against its own size-specific fold share instead of a pooled scalar',
+  },
+  omahaSeatRelativeAggressionIsPriced: {
+    kind: 'priced',
+    range:
+      "in-position opponents' shrunk public aggression excess (pf.3bet, f.stab.hu, f.rBet.hu) over population priors",
+    equity: 'existing preflop hand strength / V38 flop equity',
+    realization:
+      'continuous shrunk OOP realization discount and OOP c-bet trim against aggressive in-position seats',
+    price:
+      'continuous shrunk preflop open/OOP-call threshold bumps and OOP flop realization drop; zero effect when unread',
   },
   omahaFlopTurnBluffRollIsPriced: {
     kind: 'priced',
@@ -1148,6 +1189,13 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
   omaha_own_record_recency_changed: FACING_BET_EV,
   omaha_river_freq_recency_read: FACING_BET_EV,
   omaha_river_freq_recency_changed: FACING_BET_EV,
+  omaha_hud_recency_changed: FACING_BET_EV,
+  omaha_deep_turn_realization_changed: FACING_BET_EV,
+  omaha_bet_size_elasticity_changed: CARD_IMPACT,
+  omaha_seat_relative_aggression_changed: FACING_BET_EV,
+  omaha_small_bet_range_protected_changed: CARD_IMPACT,
+  omaha_small_bet_range_protected_trapped: CARD_IMPACT,
+  omaha_small_bet_range_protected_upsized: CARD_IMPACT,
   omaha_river_line_frequency_read: FACING_BET_EV,
   omaha_river_line_frequency_called: FACING_BET_EV,
   omaha_flop_pressure_cap_priced: FACING_BET_EV,

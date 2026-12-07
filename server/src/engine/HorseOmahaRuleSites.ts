@@ -645,6 +645,21 @@ export const OMAHA_OPTION_CLASSES: Readonly<Record<string, OmahaOptionRuling>> =
   omahaRiverOpeningIsRecencyAndRaisePriced: priced(
     "inside the heads-up river opening bet price (HorseOmahaRiverOpeningBet), the opponent's 7-day recency-blended river fold counts (OPPONENT-HUD eff) blend with live-session river fold counts (ss.st) on sample size and divergence z^2, and his recency-blended river raise-facing-bet rate (shrunk to people-only measured rates) enters bluff EV and error margin (default OFF; 2026-12-06)"
   ),
+  omahaSmallBetRangeIsProtected: priced(
+    'heads-up on the PLO4/PLO5 cash flop or turn with nothing to call, an own bet is priced on people-only measured answer shares shrunk with his decision HUD (f|t.fBet|rBet) to up-size exposed weak small bets (< 0.40 pot) to half-pot and protect small bets (0.33 pot) with non-vulnerable strong hands against aggressive small-bet raisers (default OFF; 2026-12-06)'
+  ),
+  omahaHudReadsAreRecencyBlended: priced(
+    'in PLO4/PLO5 cash decisions, decision HUD reads route through 7-day recency-blended eff + live-session ss.st across preflop, flop, turn, and river HUD consumers (default OFF; 2026-12-06)'
+  ),
+  omahaDeepTurnRealizationIsDynamic: priced(
+    "inside omahaFacingBetEv on the PLO4/PLO5 cash turn, turn call equity realization is conditioned on effective river SPR after call, nut redraw outs / already-computed runout robustness, and the bettor's public river aggression (r.betCk / r.rBet; default OFF; 2026-12-06)"
+  ),
+  omahaBetSizeReadsFoldElasticity: priced(
+    'in PLO4/PLO5 cash heads-up opening bets (river opening and flop/turn v38), small (< 0.50 pot) and big (>= 0.50 pot) opponent fold records stay independent across candidate bet sizes instead of pooling into one scalar (default OFF; 2026-12-06)'
+  ),
+  omahaSeatRelativeAggressionIsPriced: priced(
+    'in PLO4/PLO5 cash preflop opens, OOP preflop calls facing 1 raise, and OOP flop c-bets, thresholds and realization adjust smoothly by the shrunk aggression excess (pf.3bet, f.stab.hu, f.rBet.hu) of in-position opponents (default OFF; 2026-12-06)'
+  ),
   omahaFlopTurnBluffRollIsPriced: priced(
     'a heads-up PLO4/PLO5 cash flop or turn decision with nothing to call where an unpriced bluff roll (the flop/turn semi-bluff frequency table, the V86 persona probes and nut combo-draw pump, the V7 turn barrel-plan rolls) would have been drawn: no roll; the V38 EV engine prices the bet against the check (default OFF; PLO-OWNER lead-11 2026-11-29)'
   ),

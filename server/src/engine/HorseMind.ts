@@ -1414,7 +1414,7 @@ export interface OmahaLifetimeStreetRecordProvider {
   firstWagerFoldRecord?(
     opponentId: string,
     game: 'plo4' | 'plo5' | 'nlh',
-    street: 'turn' | 'river',
+    street: 'flop' | 'turn' | 'river',
     players: 'hu' | 'mw',
     size: 'small' | 'big'
   ): { folds: number; opps: number } | null;
@@ -1543,7 +1543,7 @@ export class OmahaLifetimeStreetRecordMemory implements OmahaLifetimeStreetRecor
   firstWagerFoldRecord(
     opponentId: string,
     game: 'plo4' | 'plo5' | 'nlh',
-    street: 'turn' | 'river',
+    street: 'flop' | 'turn' | 'river',
     players: 'hu' | 'mw',
     size: 'small' | 'big'
   ): { folds: number; opps: number } | null {
@@ -3606,7 +3606,10 @@ export class HorseMind {
     const provider = this.omahaLifetimeStreetRecords;
     if (!provider) return none;
     const game = String(variant ?? '').toLowerCase();
-    if ((game !== 'plo4' && game !== 'plo5') || (street !== 'turn' && street !== 'river'))
+    if (
+      (game !== 'plo4' && game !== 'plo5') ||
+      (street !== 'flop' && street !== 'turn' && street !== 'river')
+    )
       return none;
     const players = opponents <= 1 ? 'hu' : 'mw';
     const fold = (size: 'small' | 'big') => {
@@ -3623,14 +3626,16 @@ export class HorseMind {
       }
     };
     let stabSize: { stabs: number; sizeSum: number } | null = null;
-    try {
-      const r = provider.stabSizeRecord?.(userId, game, street, players);
-      const stabs = Number(r?.stabs);
-      const sizeSum = Number(r?.sizeSum);
-      if (r && Number.isFinite(stabs) && Number.isFinite(sizeSum) && stabs > 0 && sizeSum >= 0)
-        stabSize = { stabs, sizeSum: Math.min(sizeSum, 2 * stabs) };
-    } catch {
-      stabSize = null;
+    if (street === 'turn' || street === 'river') {
+      try {
+        const r = provider.stabSizeRecord?.(userId, game, street, players);
+        const stabs = Number(r?.stabs);
+        const sizeSum = Number(r?.sizeSum);
+        if (r && Number.isFinite(stabs) && Number.isFinite(sizeSum) && stabs > 0 && sizeSum >= 0)
+          stabSize = { stabs, sizeSum: Math.min(sizeSum, 2 * stabs) };
+      } catch {
+        stabSize = null;
+      }
     }
     return { foldSmall: fold('small'), foldBig: fold('big'), stabSize };
   }

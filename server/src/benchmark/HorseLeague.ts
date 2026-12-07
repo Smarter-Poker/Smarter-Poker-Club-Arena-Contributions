@@ -5348,6 +5348,61 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
       omahaRiverBluffIsPricedOnPeopleFolds: true,
     },
   })),
+  // 2026-12-06 horse-recency-wave2 (default OFF, PLO4/PLO5 cash): small-bet size-tell protection, unified HUD
+  // recency blend, dynamic deep-stack turn realization, bet-sizing fold elasticity, and seat-relative IP aggression.
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_small_bet_range_is_protected`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: { omahaSmallBetRangeIsProtected: true },
+    b: {},
+  })),
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_hud_reads_are_recency_blended`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: { omahaOpponentLifetimeHudDecides: true, omahaHudReadsAreRecencyBlended: true },
+    b: { omahaOpponentLifetimeHudDecides: true },
+  })),
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_deep_turn_realization_is_dynamic`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: {
+      omahaFacingBetEv: true,
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaDeepTurnRealizationIsDynamic: true,
+    },
+    b: { omahaFacingBetEv: true, omahaFacingBetPriorIsPeopleMeasured: true },
+  })),
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_bet_size_reads_fold_elasticity`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: {
+      omahaRiverValueBetInPositionIsPriced: true,
+      omahaRiverBluffIsPricedOnBlockers: true,
+      omahaRiverBluffIsPricedOnPeopleFolds: true,
+      omahaBetSizeReadsFoldElasticity: true,
+    },
+    b: {
+      omahaRiverValueBetInPositionIsPriced: true,
+      omahaRiverBluffIsPricedOnBlockers: true,
+      omahaRiverBluffIsPricedOnPeopleFolds: true,
+    },
+  })),
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_seat_relative_aggression_is_priced`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: { omahaOpponentLifetimeHudDecides: true, omahaSeatRelativeAggressionIsPriced: true },
+    b: { omahaOpponentLifetimeHudDecides: true },
+  })),
   // 2026-11-29 PLO-OWNER lead-11 lane LINEREC (default OFF, PLO4/PLO5 cash): the heads-up river bettor's own record on
   // the checked-turn line as the prior of his shown record, on top of the people-measured facing-bet prior.
   ...(['plo4', 'plo5'] as const).map((variant) => ({

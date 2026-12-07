@@ -141,6 +141,12 @@ export const OMAHA_OPTION_GAME_SCOPE_OPTIONS: readonly string[] = Object.freeze(
   'omahaOwnRecordIsRecencyWeighted',
   'omahaRiverFreqIsRecencyBlended',
   'omahaRiverOpeningIsRecencyAndRaisePriced',
+  // 2026-12-06 horse-recency-wave2: PLO4/PLO5 cash wave 2 adaptation, default OFF
+  'omahaSmallBetRangeIsProtected',
+  'omahaHudReadsAreRecencyBlended',
+  'omahaDeepTurnRealizationIsDynamic',
+  'omahaBetSizeReadsFoldElasticity',
+  'omahaSeatRelativeAggressionIsPriced',
   // PLO-OWNER lead-11 lane LINEREC 2026-11-29: PLO4/PLO5 cash, default OFF
   'omahaRiverCheckedTurnBetReadsHisLineFrequency',
   // PLO-OWNER lead-7 2026-11-26: PLO4/PLO5 cash, default OFF

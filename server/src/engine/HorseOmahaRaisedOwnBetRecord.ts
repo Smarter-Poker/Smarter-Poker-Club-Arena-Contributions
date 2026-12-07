@@ -290,6 +290,12 @@ export function omahaRaisedOwnBetRule(
     // the priced bound: the bluff-catcher indifference share of this call
     const indifference = s.paid / Math.max(1e-9, s.paid + s.winnable);
     const q = Math.min(nv.q, indifference);
+    // Version 3 (2026-12-06): only re-price a live fold when the raiser has a measured public record (n > 0)
+    // whose narrow-side non-value share q strictly exceeds the street verdict's baseline raise non-value share
+    // (s.priorBluff). In v2, firing when n = 0 or q <= s.priorBluff (including q = 0.000!) substituted
+    // omahaFlopFacingBetEvVerdict for live V40 folding against tight/unknown raisers (37 of 44 flips in replay),
+    // which caused the A4(i) half-pot flop over-call failure.
+    if (!(nv.n > 0) || !(q > s.priorBluff)) return decision;
     const read = {
       measured: false,
       betCheckedToRatio: null,
@@ -300,9 +306,6 @@ export function omahaRaisedOwnBetRule(
       const v = omahaFlopFacingBetEvVerdict(flopSpot, hole, board, dead, read, {
         rake: deps.rake,
         inPosition: deps.inPosition,
-        // the verdict runs once more on top of the decision every rule already made: the smaller river sample
-        // measured for that use (OMAHA_RERAISED_FLOP_FOLD_RIVERS: 3 rivers per turn card, mean equity difference
-        // 0.017 from the full count on 445 audited heads-up flop decisions) keeps it inside the cost law
         riversPerTurn: OMAHA_RERAISED_FLOP_FOLD_RIVERS,
       });
       calls = v ? v.call : null;

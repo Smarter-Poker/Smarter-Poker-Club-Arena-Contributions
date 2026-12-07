@@ -695,6 +695,10 @@ export interface PreflopCtx {
   plo3BetRoll?: number;
   /** V86: confirmed IP LAG bully / observed maniac yet to act behind hero's unopened pot. */
   lagBullyIpBehind?: boolean;
+  /** omahaSeatRelativeAggressionIsPriced: continuous shrunk open threshold bump vs aggressive IP seats behind. */
+  seatRelOpenBump?: number;
+  /** omahaSeatRelativeAggressionIsPriced: continuous shrunk OOP call threshold bump facing a raise vs aggressive IP seats. */
+  seatRelOopCallBump?: number;
   /** V86: observed extreme maniac (re-raising >=25% or opening >=75%) raised or sits behind. */
   observedExtremeManiac?: boolean;
   /** Exact Hold’em AA/KK, so score jitter cannot demote a value squeeze. */
@@ -2969,6 +2973,14 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
         openThresh = Math.max(openThresh + 0.08, position === 'early' ? 0.66 : 0.6);
       }
     }
+    if (
+      ctx.isOmaha &&
+      typeof ctx.seatRelOpenBump === 'number' &&
+      ctx.seatRelOpenBump > 0 &&
+      (position === 'early' || position === 'middle' || position === 'late')
+    ) {
+      openThresh = Math.min(0.95, openThresh + ctx.seatRelOpenBump);
+    }
 
     // ═══ V87 EP OPEN-LIMP TRAP & SUITED-CONNECTOR LIMP MIX (2026-11-10) ═══
     // Owner direction: mix early-position open-limps with QQ/KK/AA (to trap
@@ -3406,6 +3418,9 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       if (unblocked86 && !pressureIp && ctx.isOmaha) {
         callThresh += 0.03;
       }
+    }
+    if (ctx.isOmaha && typeof ctx.seatRelOopCallBump === 'number' && ctx.seatRelOopCallBump > 0) {
+      callThresh = Math.min(0.95, callThresh + ctx.seatRelOopCallBump);
     }
     // TOURNAMENT AGGRESSION: re-raise ranges stated as hand shares (the
     // holdemPreflopScore scale: 0.5 = top 19.8%, 0.62 ~ 11.5%, 0.65 = 10.9%),

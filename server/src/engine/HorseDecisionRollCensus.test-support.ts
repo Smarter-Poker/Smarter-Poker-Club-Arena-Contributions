@@ -45,6 +45,77 @@ const isDrawName = (nm: string): boolean =>
   (/[a-z0-9]Random$/.test(nm) && !/^(?:seed|save|restore)/.test(nm));
 const HANDOFF_NAMES = new Set(['fastRandom']);
 
+const FNV_OFFSET_RE = /\b(?:0x811c9dc5|2166136261)\b/i;
+const FNV_PRIME_RE = /\b(?:0x01000193|16777619)\b/i;
+
+/**
+ * Collects file-local (non-exported) functions whose body implements an FNV-1a hash loop.
+ * Seed-only helpers (`seedOf`, `hashSeed`, etc.) are never flagged on their own — a call is only flagged
+ * as a draw when its result is immediately bucketed with `%` (e.g. `bucket(...) % 10`) or the helper name
+ * ends in `bucket` / `Bucket`. This closes the blind spot where local-name hash gates like `HorseRunItTwice.ts`
+ * slipped past name-only draw matching while keeping zero false positives on RNG seeders and static personas.
+ */
+function collectLocalFnvHelpers(sf: ts.SourceFile): Set<string> {
+  const out = new Set<string>();
+  const isExported = (n: ts.Node): boolean =>
+    ts.canHaveModifiers(n) &&
+    (ts.getModifiers(n)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false);
+  const checkBody = (name: string, body: ts.Node | undefined) => {
+    if (!body) return;
+    const txt = body.getText(sf);
+    if (FNV_OFFSET_RE.test(txt) && FNV_PRIME_RE.test(txt)) out.add(name);
+  };
+  const walk = (n: ts.Node) => {
+    if (ts.isFunctionDeclaration(n) && n.name && !isExported(n)) {
+      checkBody(n.name.text, n.body);
+    } else if (ts.isVariableStatement(n) && !isExported(n)) {
+      for (const d of n.declarationList.declarations) {
+        if (
+          ts.isIdentifier(d.name) &&
+          d.initializer &&
+          (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))
+        ) {
+          checkBody(d.name.text, d.initializer.body);
+        }
+      }
+    }
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return out;
+}
+
+function isLocalFnvBucketDraw(c: ts.CallExpression, localFnv: ReadonlySet<string>): boolean {
+  if (!ts.isIdentifier(c.expression) || !localFnv.has(c.expression.text)) return false;
+  const nm = c.expression.text;
+  if (/(?:bucket|Bucket)$/.test(nm)) return true;
+  let cur: ts.Node = c;
+  while (cur.parent) {
+    const p = cur.parent;
+    if (ts.isParenthesizedExpression(p)) {
+      cur = p;
+      continue;
+    }
+    if (
+      ts.isBinaryExpression(p) &&
+      p.left === cur &&
+      p.operatorToken.kind === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken
+    ) {
+      cur = p;
+      continue;
+    }
+    if (
+      ts.isBinaryExpression(p) &&
+      p.left === cur &&
+      p.operatorToken.kind === ts.SyntaxKind.PercentToken
+    ) {
+      return true;
+    }
+    break;
+  }
+  return false;
+}
+
 const squash = (s: string) => s.split(/\s+/).filter(Boolean).join(' ');
 
 function nameOf(n: ts.Node): string | undefined {
@@ -99,6 +170,7 @@ function isHandoff(id: ts.Identifier): boolean {
 /** Every draw and generator handoff in one source text. */
 export function drawsIn(file: string, source: string): FoundDraw[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const localFnv = collectLocalFnvHelpers(sf);
   const lines = source.split('\n');
   const out: FoundDraw[] = [];
   const lineText = (pos: number) => {
@@ -108,7 +180,7 @@ export function drawsIn(file: string, source: string): FoundDraw[] {
   };
   const visit = (n: ts.Node) => {
     if (
-      (ts.isCallExpression(n) && isDrawCall(n)) ||
+      (ts.isCallExpression(n) && (isDrawCall(n) || isLocalFnvBucketDraw(n, localFnv))) ||
       (ts.isNewExpression(n) &&
         ts.isIdentifier(n.expression) &&
         n.expression.text === 'SeededRandom')

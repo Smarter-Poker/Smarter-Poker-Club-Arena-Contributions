@@ -27,7 +27,14 @@ Strictly causal memory-ON people-only replay (Nov 17 to Dec 5, 2026, `EQUITY_GOV
 | PLO4 Nov 27 - Dec 3 (others) | 215       | 2       | 2 / 0 / 0          | 2                 | 0                | 0 real bets (2 real checks)                                         |
 | PLO4 Dec 4 - Dec 5 (all)     | 13        | 0       | 0 / 0 / 0          | 0                 | 0                | none                                                                |
 
-Diagnostic finding (why Evidence is NOT MET): even against a normal ~8.1% river raise rate, adding `raiseBack.se * B` onto `margin` inflated the river bluff hurdle enough to cancel 15 winning river bluffs that actually folded the opponent (15/18 = 83.3% real fold rate). Recalibration (e.g., applying raise-back margin only on excess raise frequency above people's baseline or removing `B` from `raiseRide` when `eqCall = 0`) is required before any future switch-on attempt.
+Diagnostic finding (Wave 1, why Evidence was NOT MET): even against a normal ~8.1% river raise rate, adding `raiseBack.se * B` onto `margin` inflated the river bluff hurdle enough to cancel 15 winning river bluffs that actually folded the opponent (15/18 = 83.3% real fold rate).
+
+### Wave 2 Recalibration (2026-12-06, branch `agent/horse-recency-wave2-ad3eb4de`)
+
+Recalibrated `omahaRiverOpeningBetRule` in `HorseOmahaRiverOpeningBet.ts`:
+
+- Prices raise-back exclusively on **excess** raise frequency above `popRate` (`excessRaise = max(0, raiseRate - popRate)`) with `equityAtRisk = eqCall * (pot + 2 * B) * (1 - r)` (`0` when `eqCall = 0`, removing the unpriced `+ B` term that penalized pure river bluffs against normal raise rates) and preserves stationary `nEff` weighting when recent and lifetime fold rates agree.
+- Re-tested in a strictly causal memory-ON people-only replay (Nov 28 - Dec 6, 2026: 4,452 warm-up + 1,414 evaluation hands, `EQUITY_GOVERNOR=off`, exact live production switch stack as baseline): across 196 PLO5 and 10 PLO4 river decisions, changed 3 PLO5 decisions (`2` `check -> bet`, `1` `bet -> bet`, **0 cancelled bluffs (`bet -> check`)**, 1 distinct human villain, 0 PLO4 changes, 0 errors, 0 missing receipts). Stays OFF until live shadow and multi-villain replay satisfy Evidence MET.
 
 - Cost law (`anOmahaRecencyAdaptationIsFast.law.test.ts`, limit 4.0): ratio 1.00 (telemetry off), 0.98 (telemetry on).
 - Behaviour & receipt law (`anOmahaRecencyAdaptationIsPriced.law.test.ts`): passes unit checks, fast look, second look, expired-session guard, and flag-off identity.

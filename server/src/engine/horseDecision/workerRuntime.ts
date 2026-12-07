@@ -823,6 +823,11 @@ function observeCompletedHandInMind(request: ObserveCompletedHandRequest): void 
   // idempotent per hand; it never throws and changes no decision while the option is off.
   const capture = ownRecordCapture;
   const atMs = capture ? Date.now() : 0;
+  let handActionAtMs = 0;
+  for (const a of request.actions ?? []) {
+    const t = (a as { timestamp?: unknown })?.timestamp;
+    if (typeof t === 'number' && Number.isFinite(t) && t > handActionAtMs) handActionAtMs = t;
+  }
   omahaBetReadLearn(
     {
       handKey: request.handKey,
@@ -836,6 +841,7 @@ function observeCompletedHandInMind(request: ObserveCompletedHandRequest): void 
       // omahaBetReadIsModeSplit: the hand's public memory domain speed (table / Lightning) files it into that mode's
       // rows too; absent, the pooled rows only
       speed: styleSpeedOf(request) ?? null,
+      handTimestampMs: handActionAtMs > 0 ? handActionAtMs : null,
     },
     capture
       ? (incs, speed) => {

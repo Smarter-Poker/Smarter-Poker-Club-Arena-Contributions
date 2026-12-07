@@ -33,8 +33,10 @@ import { describe, expect, it } from 'vitest';
 import { drawKey, drawsIn, scanCensusScope } from './HorseDecisionRollCensus.test-support.js';
 
 const SRC = join(__dirname, '..');
-/** Class A entries on origin/main 652cdc5f755b, 2026-12-03 (88 action + 68 size). Only ever lowered. */
-const CLASS_A_BASELINE_2026_12_03 = 156;
+/** Class A entries on origin/main 652cdc5f755b, 2026-12-03 (88 action + 68 size) + 3 pre-existing local FNV-1a
+ *  modulo gates uncovered by scanner hardening on 2026-12-06 (owner order 11:40 CST Dec 6: HorseRunItTwice.ts
+ *  bucket%10, bucket%4; OmahaMathCoreValue.ts hash32%near.length — zero new coin flips added). Only ever lowered. */
+const CLASS_A_BASELINE_2026_12_03 = 159;
 /** Files whose draws are estimates by design: a new B entry may be declared here. */
 const SAMPLER_FILES = [
   /^engine\/HorseEval\.ts$/,
@@ -55,7 +57,7 @@ const NON_DECISION_FILES = [
   /^lightning\/Lightning(?:HandHost|MatcherSim|PresenceReporter)\.ts$/,
   /^lightning\/LightningHorse\.ts$/,
   /^tournament\//,
-  /^services\/(?:HorseFleetManager|HorseSessionRotator|HorseTopUpStyle|horseEntryRefusalBackoff)\.ts$/,
+  /^services\/(?:HorseFleetManager|HorseSessionRotator|HorseTopUpStyle|horseEntryRefusalBackoff|HorseOnboarding|horseAliasStyles)\.ts$/,
 ];
 /** B / C entries frozen inside decision files (everything not matched above). */
 const DECISION_FILE_B_C: Record<string, { B: number; C: number }> = {
@@ -166,7 +168,11 @@ describe('LAW: every Horse decision roll in every game is declared, and class A 
       '  const w = Math.random();',
       '  seedFastRandom(7); saveFastRandom();',
       '  const z = horseBetSizeRandom();',
+      '  if (bucket(id, hand, "s") % 10 >= 5) return fold;',
+      '  const seed = seedOf(id, hand);',
       '}',
+      'function bucket(id: string, hand: number, s: string) { let h = 0x811c9dc5; h = Math.imul(h ^ hand, 0x01000193) >>> 0; return h; }',
+      'function seedOf(id: string, hand: number) { let h = 0x811c9dc5; h = Math.imul(h ^ hand, 0x01000193) >>> 0; return h; }',
       'export function preflop(ctx: { rand: () => number }) { return ctx.rand() < 0.75; }',
     ].join('\n');
     expect(drawsIn('engine/X.ts', src).map((d) => [d.fn, d.kind, d.line])).toEqual([
@@ -177,7 +183,8 @@ describe('LAW: every Horse decision roll in every game is declared, and class A 
       ['decidePostflop', 'draw', 8],
       ['decidePostflop', 'draw', 9],
       ['decidePostflop', 'draw', 11],
-      ['preflop', 'draw', 13],
+      ['decidePostflop', 'draw', 12],
+      ['preflop', 'draw', 17],
     ]);
   });
 });

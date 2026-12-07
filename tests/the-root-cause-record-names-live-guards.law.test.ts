@@ -68,6 +68,12 @@ const COVERED = [
   'omahaOwnRecordIsRecencyWeighted',
   'omahaRiverFreqIsRecencyBlended',
   'omahaRiverOpeningIsRecencyAndRaisePriced',
+  // 2026-12-06 horse-recency-wave2
+  'omahaSmallBetRangeIsProtected',
+  'omahaHudReadsAreRecencyBlended',
+  'omahaDeepTurnRealizationIsDynamic',
+  'omahaBetSizeReadsFoldElasticity',
+  'omahaSeatRelativeAggressionIsPriced',
 ];
 
 /** Where a bare test file name is looked up. */

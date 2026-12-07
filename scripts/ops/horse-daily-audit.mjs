@@ -46,6 +46,7 @@ export function parseArgs(argv) {
     supabaseWorkdir: null,
     previous: null,
     plan: false,
+    includeRegimeTell: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -67,6 +68,7 @@ export function parseArgs(argv) {
     else if (a === '--supabase-workdir') o.supabaseWorkdir = val();
     else if (a === '--previous') o.previous = val();
     else if (a === '--plan') o.plan = true;
+    else if (a === '--include-regime-tell') o.includeRegimeTell = true;
     else if (a === '-h' || a === '--help') o.help = true;
     else throw new Error(`unknown argument ${a}`);
   }
@@ -217,7 +219,8 @@ export function runDailyAudit(argv, deps = {}) {
     sinceMs,
     untilMs,
     plan.splits.map((s) => s.at).map((a) => ({ at: a })),
-    onOptions
+    onOptions,
+    { includeRegimeTell: o.includeRegimeTell }
   );
   if (o.plan) {
     out(

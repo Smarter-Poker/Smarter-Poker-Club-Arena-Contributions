@@ -481,6 +481,13 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   'omahaOwnRecordIsRecencyWeighted',
   'omahaRiverFreqIsRecencyBlended',
   'omahaRiverOpeningIsRecencyAndRaisePriced',
+  // 2026-12-06 horse-recency-wave2: small-bet size-tell protection, unified HUD recency, dynamic deep-stack
+  // turn realization, bet-sizing fold elasticity, and seat-relative IP aggressor pricing (all five ship dark)
+  'omahaSmallBetRangeIsProtected',
+  'omahaHudReadsAreRecencyBlended',
+  'omahaDeepTurnRealizationIsDynamic',
+  'omahaBetSizeReadsFoldElasticity',
+  'omahaSeatRelativeAggressionIsPriced',
   // 2026-11-29 PLO-OWNER lead-11 lane LINEREC: the heads-up river bettor's own record on the checked-turn line sets the prior of his shown record (ships dark)
   'omahaRiverCheckedTurnBetReadsHisLineFrequency',
   // 2026-11-26 PLO-OWNER lead-7: heads-up flop facing one bet, the V40 class cap priced against the bettor's range

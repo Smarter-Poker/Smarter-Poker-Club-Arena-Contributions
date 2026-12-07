@@ -465,10 +465,23 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         'the two rewound counterfactuals (v53 ICM off, tight read off): the RNG is restored in a finally and the deep-dive collector is detached',
       ],
       icmOff53: [1, 'the v53 counterfactual closure (decidePreflopV7, rewound)'],
-      saveFastRandom: [2, 'saves the RNG position a counterfactual restores'],
-      restoreFastRandom: [2, 'restores the RNG position after a counterfactual'],
+      saveFastRandom: [
+        3,
+        'saves the RNG position a counterfactual restores (+1 omahaHudReadsAreRecencyBlended rewound receipt)',
+      ],
+      restoreFastRandom: [
+        4,
+        'restores the RNG position after a counterfactual (+2 omahaHudReadsAreRecencyBlended rewound receipt: before and after counterfactual)',
+      ],
       withHorseDeepDiveCapture: [2, 'detaches the deep-dive collector for a counterfactual'],
-      withBrainTelemetrySuspended: [1, 'pauses the counters for the tight-read counterfactual'],
+      withBrainTelemetrySuspended: [
+        2,
+        'pauses the counters for the tight-read and omahaHudReadsAreRecencyBlended counterfactuals',
+      ],
+      withStyleRecordsKept: [
+        1,
+        'preserves style records during the omahaHudReadsAreRecencyBlended rewound counterfactual receipt',
+      ],
       inSecondLookCapture: [1, 'the live test itself'],
       verdictOf: [
         1,
@@ -496,8 +509,8 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         "BrainTelemetry: copies a source name (the v57 tournament barrel-intent, continuation and give-up rolls; the tournament first-bet price's bet or kept check) into the open decision's tournament record; never alters the decision; a second look keeps its own (2026-12-04 lead-14 MTTBET)",
       ],
       noteDecisionRuleReceipt: [
-        67,
-        "BrainTelemetry: copies the action a receipted rule was given and the one it left into the active isolated decision or second-look capture; never alters the decision (2026-11-26: +3, the river opening value and bluff receipts and the trips-board full house call; +3 the flop raise price receipts; +3 the opening bluff receipts; 2026-11-27: +2 the multiway river bluff receipts, three-way and four-way plus; 2026-11-29: +1 the river math-leg bluff receipt; +1 the committed aces re-raise receipt; +1 its fold twin; 2026-12-01: +8 the per-hand option receipts of the facing-bet prior, the flop people-priced call, the limp re-raise (2), the VPIP-floor limp fold and the three Hold'em people-priced options; 2026-12-02: +1 the opener facing a 3-bet priced on realised chips; 2026-12-03 lead-13 RECEIPTS: +6 the per-hand receipts of omahaTurnBetPriorIsPotTypeSplit (the kept call), omahaRaiseFoldIsPeopleMeasured (the flop price) and the four options that decide in place of a random draw; 2026-12-03: +1 the re-raised flop realised price call; 2026-12-04 lead-14 MTTBET: +1 the tournament first bet priced on people; +1 the thin-value price receipt, omahaThinValueBetIsPricedOnContinuingRange) (2026-12-03: +5, the value-roll price receipts of omahaValueRollIsPriced: bet, check, raise, fold, call; 2026-12-06 horse-recency: +9 per-hand receipts for omahaOwnRecordIsRecencyWeighted, omahaRiverFreqIsRecencyBlended in omahaFacingBetEvRule + omahaLateFlattenedCallIsPriced, and omahaRiverOpeningIsRecencyAndRaisePriced in omahaRiverOpeningBetRule)",
+        74,
+        "BrainTelemetry: copies the action a receipted rule was given and the one it left into the active isolated decision or second-look capture; never alters the decision (2026-11-26: +3, the river opening value and bluff receipts and the trips-board full house call; +3 the flop raise price receipts; +3 the opening bluff receipts; 2026-11-27: +2 the multiway river bluff receipts, three-way and four-way plus; 2026-11-29: +1 the river math-leg bluff receipt; +1 the committed aces re-raise receipt; +1 its fold twin; 2026-12-01: +8 the per-hand option receipts of the facing-bet prior, the flop people-priced call, the limp re-raise (2), the VPIP-floor limp fold and the three Hold'em people-priced options; 2026-12-02: +1 the opener facing a 3-bet priced on realised chips; 2026-12-03 lead-13 RECEIPTS: +6 the per-hand receipts of omahaTurnBetPriorIsPotTypeSplit (the kept call), omahaRaiseFoldIsPeopleMeasured (the flop price) and the four options that decide in place of a random draw; 2026-12-03: +1 the re-raised flop realised price call; 2026-12-04 lead-14 MTTBET: +1 the tournament first bet priced on people; +1 the thin-value price receipt, omahaThinValueBetIsPricedOnContinuingRange) (2026-12-03: +5, the value-roll price receipts of omahaValueRollIsPriced: bet, check, raise, fold, call; 2026-12-06 horse-recency: +9 per-hand receipts for omahaOwnRecordIsRecencyWeighted, omahaRiverFreqIsRecencyBlended in omahaFacingBetEvRule + omahaLateFlattenedCallIsPriced, and omahaRiverOpeningIsRecencyAndRaisePriced in omahaRiverOpeningBetRule; 2026-12-06 horse-recency-wave2: +7 per-hand receipts inside tele-if for omahaSmallBetRangeIsProtected, omahaHudReadsAreRecencyBlended, omahaDeepTurnRealizationIsDynamic (2), omahaBetSizeReadsFoldElasticity (1), omahaOwnRecordIsRecencyWeighted (+2 flop raise sites))",
       ],
     },
     methods: {
@@ -507,6 +520,10 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
       'liveHorsePhase8Safety.observe': [
         1,
         'feeds the Phase 8 sentinel: only behind phase8Live, which is false inside a second look (checked below)',
+      ],
+      'HorseLogic.decide': [
+        1,
+        'omahaHudReadsAreRecencyBlended rewound counterfactual receipt (observeMind: false, telemetry: false, RNG restored in finally, style records kept); never alters the returned decision',
       ],
     },
     assigns: {
@@ -594,7 +611,14 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         11,
         'passes the gate to a module that counts with it (2026-11-24: also omahaMultiwayValueBetRule and omahaFlopCallTreeRule, which only noteFire with it; and the re-raised pot price rule; 2026-12-01: omahaReraisedFlopFoldRule and omahaRaisedOwnBetRule, which only noteFire with it; 2026-12-03: omahaReraisedFlopRealisedRule, which only noteFire with it)',
       ],
-      'telemetryOn(opts) &&': [1, 'the head of a gated counting expression'],
+      'telemetryOn(opts) &&': [
+        2,
+        'the head of a gated counting expression (+1 omahaSeatRelativeAggressionIsPriced preflop rewound counterfactual receipt)',
+      ],
+      'tele15 && (elasticityFold38 !== undefined || seatRelFlop38 !== null)': [
+        1,
+        'omahaBetSizeReadsFoldElasticity / omahaSeatRelativeAggressionIsPriced: decides whether to save/restore RNG for the pure-arithmetic v38 counterfactual receipt; the decision is the same either way',
+      ],
       'const icmCacheBefore = tele && isTournamentMode(gs) ? icmEstimatorCacheStats() : null;': [
         1,
         'MTTCOST15 2026-12-05: reads the ICM cache counters before the tournament nodes, only so noteIcmEstimatorCacheUse can count the builds, hits and evictions they cause; a read of counters, the decision is the same either way',

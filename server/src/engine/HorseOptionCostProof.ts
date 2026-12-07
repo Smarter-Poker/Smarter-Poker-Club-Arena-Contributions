@@ -68,6 +68,12 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   omahaOwnRecordIsRecencyWeighted: 'engine/anOmahaRecencyAdaptationIsFast.law.test.ts',
   omahaRiverFreqIsRecencyBlended: 'engine/anOmahaRecencyAdaptationIsFast.law.test.ts',
   omahaRiverOpeningIsRecencyAndRaisePriced: 'engine/anOmahaRecencyAdaptationIsFast.law.test.ts',
+  // 2026-12-06 horse-recency-wave2: pure arithmetic (zero extra Monte Carlo) across all five wave 2 options
+  omahaSmallBetRangeIsProtected: 'engine/anOmahaWave2AdaptationIsFast.law.test.ts',
+  omahaHudReadsAreRecencyBlended: 'engine/anOmahaWave2AdaptationIsFast.law.test.ts',
+  omahaDeepTurnRealizationIsDynamic: 'engine/anOmahaWave2AdaptationIsFast.law.test.ts',
+  omahaBetSizeReadsFoldElasticity: 'engine/anOmahaWave2AdaptationIsFast.law.test.ts',
+  omahaSeatRelativeAggressionIsPriced: 'engine/anOmahaWave2AdaptationIsFast.law.test.ts',
   // the checked-turn river line prior (2026-11-29): one lifetime-record lookup, one history scan and a second people-prior price where the people prior prices a heads-up river bet after a checked turn
   omahaRiverCheckedTurnBetReadsHisLineFrequency:
     'engine/anOmahaRiverLineFrequencyPriorIsFast.law.test.ts',

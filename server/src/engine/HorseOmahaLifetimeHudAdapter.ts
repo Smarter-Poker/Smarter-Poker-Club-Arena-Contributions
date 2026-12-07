@@ -36,7 +36,7 @@ export interface OmahaLifetimeHudReads {
     opponentId: string,
     family: Game | 'nlh',
     alias: 'x.foldToBet.small' | 'x.foldToBet.big',
-    ctx: { street: Street; players: Players }
+    ctx: { street: 'flop' | Street; players: Players }
   ): { n: number; hits: number };
   /** the checked-line record (OpponentHud.hudCheckedLineRecord); optional: absent = no record */
   hudCheckedLineRecord?(

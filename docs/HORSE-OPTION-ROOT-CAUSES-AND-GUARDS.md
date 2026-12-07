@@ -372,8 +372,8 @@ Revert tests: the #12345 unit fix reverted fails "an average person's record lea
 
 - Symptom: during Dec 4-5, 2026 PLO5 cash, a high-volume regular who had logged 1,000+ loose/maniac hands over Dec 1-3 shifted to calm value-heavy river betting (73.5% river-bet W$SD); `omahaFacingBetPriorIsPeopleMeasured` swung from +6,350.9 bb incremental EV (Dec 1-3) to -980.6 bb (Dec 4-5) until Dec 1-2 aged out of the 72-hour boot window.
 - Why and how it got there: `HorseOmahaBetRead` uses `OMAHA_BET_READ_DECAY = 1` over the 72-hour boot window (chosen in `CR2.md` because a uniform decay erased thin-sample opponents' records). High-volume regime shifts therefore remained weighted 100% by stale hands for up to 72 hours. Class K5 (sample-weighting window mismatch on regime change).
-- Fix: `HorseOmahaOwnRecordRecency.ts` + parallel `fastRows` (decay 0.99 per street opportunity) in `HorseOmahaBetRead.ts`, blended smoothly inside `omahaFacingBetEvCount` only when an opponent has >= 4 fast shown bets and >= 4 older shown bets, weighted by sample size and standardized two-proportion divergence `z^2`. Default OFF, Evidence NOT MET pending multi-player / live-shadow validation (offline Nov 17-Dec 5 replay: 15 PLO5 flips, 0 PLO4 flips, +655.5 bb across 4 scored call-to-fold decisions, 0 missing receipts).
-- Guard: `anOmahaRecencyAdaptationIsPriced.law.test.ts` (unit math, real `HorseLogic.decide` fast & second look in both shift directions, tournament scope, per-hand receipts, flag-off identity), `anOmahaRecencyAdaptationIsFast.law.test.ts` (ratio 1.00-1.01, limit 4), `aRecordReadOrWriteUsesTheSharedKey.law.test.ts`.
+- Fix: `HorseOmahaOwnRecordRecency.ts` + parallel `fastRows` (decay 0.99 per street opportunity + Wave 2 deterministic 12h half-life timestamp decay from `handTimestampMs`, O(1) pooled 3x3 cross-street shift `z^2`, faster `big`-bucket response, and frequency-implied fold-spiral breaker) in `HorseOmahaBetRead.ts`, blended smoothly inside `omahaFacingBetEvCount` and the 4 flop `omahaOwnRecordOf` call sites only when an opponent has >= 4 fast shown bets and >= 4 older shown bets. Default OFF, Evidence NOT MET pending multi-player / live-shadow validation (live shadow started 2026-12-06 audit #269).
+- Guard: `anOmahaRecencyAdaptationIsPriced.law.test.ts`, `anOmahaWave2AdaptationIsPriced.law.test.ts`, `anOmahaRecencyAdaptationIsFast.law.test.ts` (ratio 1.00-1.01, limit 4), `aRecordReadOrWriteUsesTheSharedKey.law.test.ts`.
 - Gaps: offline flips concentrated on one high-volume regular; needs live shadow across the full player pool before switch-on.
 
 ### omahaRiverFreqIsRecencyBlended (horse-recency, 2026-12-06, ships dark)
@@ -384,13 +384,53 @@ Revert tests: the #12345 unit fix reverted fails "an average person's record lea
 - Guard: `anOmahaRecencyAdaptationIsPriced.law.test.ts`, `anOmahaRecencyAdaptationIsFast.law.test.ts` (ratio 1.00, limit 4), `TheLifetimeHudConsumerIsTheOnlyDecisionReader.law.test.ts`.
 - Gaps: 18-day offline HUD warm-up had tight `lc` vs `eff` alignment (1 PLO4 flip); live shadow needed on full multi-month profiles.
 
-### omahaRiverOpeningIsRecencyAndRaisePriced (horse-recency, 2026-12-06, ships dark)
+### omahaRiverOpeningIsRecencyAndRaisePriced (horse-recency, 2026-12-06, recalibrated Wave 2, ships dark)
 
-- Symptom: `HorseOmahaRiverOpeningBet` read undecayed lifetime river fold counts (`lc`) and omitted the opponent's river raise-facing-bet rate (`r.rBet.hu`), making river opening bluffs blind to live-session fold shifts and elevated river check-raise frequencies.
-- Why and how it got there: `HorseOmahaRiverOpeningBet.ts` read only `HorseMind.omahaStrongHandCheckRecordsOf` (lifetime `lc`) and assumed calls/raises shared one 2-outcome formula without using already-shipped `eff`, `ss.st`, or `eff['r.rBet.hu']`. Class K5.
-- Fix: additive `hudRecentFirstWagerFoldRecord`, `hudSessionFirstWagerFoldRecord` (deterministic from `actionHistory` timestamps within `HUD_SESSION_GAP_MS`), and `hudRecentRiverRaiseRecord` plumbed through `OmahaTurn4bHudProviders.ts` -> `HorseOmahaLifetimeHudAdapter.ts` -> `HorseMind.omahaRecentRiverOpeningRecordsOf`, feeding `omahaRiverOpeningBlendFoldRecord` and `omahaRiverOpeningRaiseBack` (anchored on production people-only rates PLO4 0.0889 / PLO5 0.0689, `k = 40`) in `HorseOmahaRiverOpeningBet.ts`. Default OFF, Evidence NOT MET: strictly causal Nov 17-Dec 5 replay showed `raiseBack.se * B` margin inflation + session fold tightening cancelled 18 real river bets where the opponent actually folded 15 times (83.3%) and raised 0 times, so the option remains strictly OFF pending recalibration.
-- Guard: `anOmahaRecencyAdaptationIsPriced.law.test.ts`, `anOmahaRecencyAdaptationIsFast.law.test.ts` (ratio 0.98-1.00, limit 4), `server/src/engine/opponentHud/OpponentHudContextReads.law.test.ts`.
-- Gaps: `raiseBack.se` margin term is over-conservative on real river bluffs and must be recalibrated before any live switch-on attempt.
+- Symptom: `HorseOmahaRiverOpeningBet` read undecayed lifetime river fold counts (`lc`) and omitted the opponent's river raise-facing-bet rate (`r.rBet.hu`), making river opening bluffs blind to live-session fold shifts and elevated river check-raise frequencies. In Wave 1, applying full `r * (B + P)` and a spurious `+ B` derivative in the margin cancelled 18 winning pure river bluffs (83.3% actual fold rate, 0 raises).
+- Why and how it got there: `HorseOmahaRiverOpeningBet.ts` read only lifetime `lc` and Wave 1 double-counted baseline river raising already baked into equilibrium fold curves plus used `(evFold - evCall) + B` in `dF`. Class K5.
+- Fix: Wave 2 recalibration in `HorseOmahaRiverOpeningBet.ts`: prices strictly EXCESS raise-back `rExcess = max(0, rate - popRate)` above people's baseline (`PLO4 0.0889 / PLO5 0.0689`), removes the spurious `+ B` derivative error, and shrinks stationary `nEff` cleanly so normal raisers (`rObs <= popRate`) suffer zero tax while heavy river check-raisers are priced accurately. Default OFF, Evidence NOT MET pending Wave 2 replay and live shadow.
+- Guard: `anOmahaRecencyAdaptationIsPriced.law.test.ts`, `anOmahaWave2AdaptationIsPriced.law.test.ts`, `anOmahaRecencyAdaptationIsFast.law.test.ts` (ratio 0.98-1.00, limit 4), `server/src/engine/opponentHud/OpponentHudContextReads.law.test.ts`.
+- Gaps: needs live shadow verification against production river opening spots before switch-on.
+
+### omahaSmallBetRangeIsProtected (horse-recency-wave2, 2026-12-06, ships dark)
+
+- Symptom: live Horse small flop bets (< 0.40 pot) contain only 13.4% strong hands (trips+) vs 35.9% at half-pot (turn 26.9% vs 51.3-57.7%), creating an exploitable size tell where aggressive regulars raise small bets 18.9% vs 9.1% people and Horses fold 69.2% vs 52.7% break-even.
+- Why and how it got there: postflop value rules sized strong hands up to half/three-quarter/pot while V4/V38 c-bets sized weak hands at 0.28-0.35 pot with no counter-pricing of opponent small-bet raise rates. Class K5.
+- Fix: `HorseOmahaSmallBetRangeProtection.ts` wired in `HorseLogic.ts` (`wagerRulesNode`) with two strictly priced legs on people-only `OMAHA_THIN_VALUE_PEOPLE` shrunk with injected `hudStat` (`f|t.fBet|rBet.s|m|l`): up-sizes exposed weak small bets (< 0.40 pot) to half-pot when `EV(half) - EV(small) > SE`, and protects small bets (0.33 pot) with non-vulnerable strong hands only when facing an aggressive small-bet raiser (never traps calling stations). Zero extra MC; default OFF; Evidence NOT MET.
+- Guard: `anOmahaWave2AdaptationIsPriced.law.test.ts`, `anOmahaWave2AdaptationIsFast.law.test.ts` (ratio 1.15-1.20, limit 4), `TheLifetimeHudConsumerIsTheOnlyDecisionReader.law.test.ts`.
+- Gaps: requires live shadow validation and size-tell monitoring via `horse-regime-and-tell-report.mjs` before switch-on.
+
+### omahaHudReadsAreRecencyBlended (horse-recency-wave2, 2026-12-06, ships dark)
+
+- Symptom: only `omahaRiverFreqIsRecencyBlended` and `omahaRiverOpeningIsRecencyAndRaisePriced` read 7-day `eff` + live-session `ss.st`; preflop (`HorseOmahaPreflopHudPriced.ts`), flop, turn, and general `hudStat` / `hudLifetimeCount` / `hudFirstWagerRecord` readers remained anchored on undecayed lifetime counts (`lc` / `eff` without live session).
+- Why and how it got there: Wave 1 intentionally scoped recency to the two river modules first. Class K5.
+- Fix: `withHudRecencyBlend` frame in `OpponentHud.ts` (placed below `hudSessionRecord` to preserve `server/src/engine/opponentHud/OpponentHudContextReads.law.test.ts`), wired at top-level `HorseLogic.decide` after `withOmahaOptionGameScope`, plus `readShRate` recency blend in `HorseOmahaPreflopHudPriced.ts`. Default OFF; Evidence NOT MET.
+- Guard: `anOmahaWave2AdaptationIsPriced.law.test.ts`, `anOmahaWave2AdaptationIsFast.law.test.ts` (ratio 0.99-1.03, limit 4), `server/src/engine/opponentHud/OpponentHudContextReads.law.test.ts`.
+- Gaps: requires live shadow on multi-month production `opponent_hud_profiles` before switch-on.
+
+### omahaDeepTurnRealizationIsDynamic (horse-recency-wave2, 2026-12-06, ships dark)
+
+- Symptom: deep-stack (150-400bb) turn calls in PLO4/PLO5 cash used fixed position realization constants (0.92 IP / 0.85 OOP or 0.84 / 0.60 under modeSplit) regardless of river SPR, nut redraw outs, or opponent river barreling/check-raising aggression.
+- Why and how it got there: `HorseOmahaFacingBetEv.ts` passed static `realizationFactor` / `OMAHA_BET_READ_TURN_REALIZATION` without stack-depth or river-aggression conditioning. Class K5.
+- Fix: `HorseOmahaDeepTurnRealization.ts` hooked inside `HorseOmahaFacingBetEv.ts` and `HorseLogic.ts` (`omahaFacingBetEvCount`), reusing already-computed `counted.runout` robustness + O(1) `omahaDrawQuality` nut redraw outs + effective river SPR after call + opponent `r.betCk` / `r.rBet` from `hudStat` (zero extra MC; `OMAHA_BET_READ_TURN_REALIZATION` untouched). Default OFF; Evidence NOT MET.
+- Guard: `anOmahaWave2AdaptationIsPriced.law.test.ts`, `anOmahaWave2AdaptationIsFast.law.test.ts` (ratio 1.67-1.72, limit 4), `HorseOmahaBetReadModeSplit.law.test.ts`.
+- Gaps: requires live shadow validation across deep-stack PLO4/PLO5 tables before switch-on.
+
+### omahaBetSizeReadsFoldElasticity (horse-recency-wave2, 2026-12-06, ships dark)
+
+- Symptom: river opening and flop/turn V38 opening bet rules pooled an opponent's small-bet (`fb.sm`) and big-bet (`fb.bg`) fold counts into one scalar multiplier, blinding sizing choice to elastic callers vs inelastic folders.
+- Why and how it got there: `omahaRiverOpeningFoldMultiplier` summed `foldSmall` and `foldBig` into one `m`, and V38 used a flat MDF curve. Class K5.
+- Fix: `HorseOmahaSizingElasticity.ts` (`omahaSizingFoldElasticity`) keeping small (< 0.50 pot) and big (>= 0.50 pot) fold records independent and linearly interpolating `m(potFrac)` between 0.35 and 0.85 pot, wired into both `HorseOmahaRiverOpeningBet.ts` and `HorseLogic.ts` V38 HU flop/turn opening bets. Default OFF; Evidence NOT MET.
+- Guard: `anOmahaWave2AdaptationIsPriced.law.test.ts`, `anOmahaWave2AdaptationIsFast.law.test.ts` (ratio 0.98-1.01, limit 4).
+- Gaps: requires live shadow validation across HU opening spots before switch-on.
+
+### omahaSeatRelativeAggressionIsPriced (horse-recency-wave2, 2026-12-06, ships dark)
+
+- Symptom: in 6-max PLO4/PLO5 cash, having a loose-aggressive opponent seated immediately to hero's left (acting in position every street) only triggered a binary `lagBullyIpBehind` flag on EP/MP opens, leaving continuous IP aggression unpriced on preflop opens, OOP calls facing 1 open, and OOP flop c-bets.
+- Why and how it got there: `HorseLogic.ts` / `HorsePreflop.ts` used only binary `isLagBully` checks without continuous shrunk HUD aggression pricing. Class K5.
+- Fix: `HorseOmahaSeatRelativeAggression.ts` (`omahaSeatRelativeAdjustment`) reading shrunk `pf.3bet`, `f.stab.hu`, and `f.rBet.hu` excess across IP opponents, wired into `HorsePreflop.ts` (`seatRelOpenBump`, `seatRelOopCallBump`) and `HorseLogic.ts` OOP flop c-bet realization & frequency trim. Zero effect when unread; default OFF; Evidence NOT MET.
+- Guard: `anOmahaWave2AdaptationIsPriced.law.test.ts`, `anOmahaWave2AdaptationIsFast.law.test.ts` (ratio 1.00, limit 4).
+- Gaps: requires live shadow validation across 6-max cash seats before switch-on.
 
 ## Coin Flips In Every Game
 

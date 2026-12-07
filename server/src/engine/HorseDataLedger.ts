@@ -1452,6 +1452,31 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaSmallBetRangeIsProtected',
+    "2026-12-06 horse-recency-wave2 (HorseOmahaSmallBetRangeProtection.ts). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. Heads-up on the flop or turn with nothing to call: prices up-sizing exposed weak small bets (< 0.40 pot) to half-pot and protecting small bets (0.33 pot) with non-vulnerable strong hands against aggressive small-bet raisers on people-only measured answer shares shrunk with his decision HUD. Public actions only; no identity input.",
+    'V94'
+  ),
+  flag(
+    'omahaHudReadsAreRecencyBlended',
+    "2026-12-06 horse-recency-wave2 (OpponentHud.ts + HorseOmahaPreflopHudPriced.ts). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. Routes decision HUD reads through 7-day recency-blended eff + live-session ss.st across preflop, flop, turn, and river HUD consumers. Public actions only; no identity input.",
+    'V94'
+  ),
+  flag(
+    'omahaDeepTurnRealizationIsDynamic',
+    "2026-12-06 horse-recency-wave2 (HorseOmahaDeepTurnRealization.ts + HorseOmahaFacingBetEv.ts). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. Inside omahaFacingBetEv on the turn: conditions turn call equity realization on effective river SPR after call, nut redraw outs / already-computed runout robustness, and the bettor's river aggression (r.betCk / r.rBet). Public actions only; no identity input.",
+    'V94'
+  ),
+  flag(
+    'omahaBetSizeReadsFoldElasticity',
+    "2026-12-06 horse-recency-wave2 (HorseOmahaSizingElasticity.ts + HorseOmahaRiverOpeningBet.ts). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. Keeps small (< 0.50 pot) and big (>= 0.50 pot) opponent fold records independent across candidate bet sizes in HU river opening and HU flop/turn v38 opening bets instead of pooling them into one scalar. Public actions only; no identity input.",
+    'V94'
+  ),
+  flag(
+    'omahaSeatRelativeAggressionIsPriced',
+    "2026-12-06 horse-recency-wave2 (HorseOmahaSeatRelativeAggression.ts + HorsePreflop.ts). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. Continuous shrunk adjustment from in-position opponents' public pf.3bet / f.stab.hu / f.rBet.hu records for preflop opens, OOP preflop calls facing 1 raise, and OOP flop c-bets. Public actions only; no identity input.",
+    'V94'
+  ),
+  flag(
     'omahaRiverCheckedTurnBetReadsHisLineFrequency',
     "PLO-OWNER lead-11 lane LINEREC 2026-11-29 (plo-lead7-01TLQer8/l11-linerec/BUILD.md). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. inside omahaFacingBetPriorIsPeopleMeasured's heads-up river price, a river bet (never a raise) in a single-raised or limped pot whose turn checked through: the bettor's own public record on that line (OPPONENT-HUD r.probe: his first river wagers after a checked turn per opportunity), shrunk to people's measured rate, where its two-standard-error lower bound is above people's, mapped to the heads-up line by odds ratio, read as value first up to every value hand he can hold (people-measured), sets the prior mean of his shown-bet record (HorseOmahaRiverLineFrequencyPrior); only a fold becomes a call. Public actions of the bettor and people-only measurements; no identity input.",
     'V94'
@@ -6928,6 +6953,48 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   receipt(
+    'omaha_small_bet_range_protected_upsized',
+    'HorseLogic wagerRulesNode (HorseOmahaSmallBetRangeProtection)',
+    'small-bet size-tell protection priced up-sizing an exposed weak small flop/turn bet to half-pot (omahaSmallBetRangeIsProtected)',
+    'V94'
+  ),
+  receipt(
+    'omaha_small_bet_range_protected_trapped',
+    'HorseLogic wagerRulesNode (HorseOmahaSmallBetRangeProtection)',
+    'small-bet size-tell protection priced protecting small bets with a non-vulnerable strong hand against an aggressive small-bet raiser (omahaSmallBetRangeIsProtected)',
+    'V94'
+  ),
+  receipt(
+    'omaha_small_bet_range_protected_changed',
+    'HorseLogic wagerRulesNode (HorseOmahaSmallBetRangeProtection)',
+    'small-bet size-tell protection changed the heads-up flop/turn bet size (omahaSmallBetRangeIsProtected)',
+    'V94'
+  ),
+  receipt(
+    'omaha_hud_recency_changed',
+    'HorseLogic decide (OpponentHud)',
+    'unified 7-day recency + live-session HUD blending changed the decision (omahaHudReadsAreRecencyBlended)',
+    'V94'
+  ),
+  receipt(
+    'omaha_deep_turn_realization_changed',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaDeepTurnRealization)',
+    'dynamic SPR + nut-redraw + river-aggression turn realization changed the turn facing-bet verdict (omahaDeepTurnRealizationIsDynamic)',
+    'V94'
+  ),
+  receipt(
+    'omaha_bet_size_elasticity_changed',
+    'HorseLogic decidePostflop (HorseOmahaSizingElasticity)',
+    'size-specific small-vs-big opponent fold elasticity changed the HU opening bet decision (omahaBetSizeReadsFoldElasticity)',
+    'V94'
+  ),
+  receipt(
+    'omaha_seat_relative_aggression_changed',
+    'HorseLogic decidePreflop / decidePostflop (HorseOmahaSeatRelativeAggression)',
+    'seat-relative in-position aggressor pricing changed the preflop or OOP flop c-bet decision (omahaSeatRelativeAggressionIsPriced)',
+    'V94'
+  ),
+  receipt(
     'omaha_river_line_frequency_read',
     'HorseLogic omahaFacingBetEvRule (HorseOmahaFacingBetEv)',
     "the heads-up river bettor's own record on the checked-turn line was read for the price: a river bet after a checked-through turn in a single-raised or limped pot (omahaRiverCheckedTurnBetReadsHisLineFrequency)",
@@ -11991,6 +12058,12 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaOwnRecordIsRecencyWeighted: { prefixes: ['omaha_own_record_recency_'] },
   omahaRiverFreqIsRecencyBlended: { prefixes: ['omaha_river_freq_recency_'] },
   omahaRiverOpeningIsRecencyAndRaisePriced: { prefixes: ['omaha_river_opening_recency_'] },
+  // 2026-12-06 horse-recency-wave2: each option names its own receipts by prefix
+  omahaSmallBetRangeIsProtected: { prefixes: ['omaha_small_bet_range_protected_'] },
+  omahaHudReadsAreRecencyBlended: { prefixes: ['omaha_hud_recency_'] },
+  omahaDeepTurnRealizationIsDynamic: { prefixes: ['omaha_deep_turn_realization_'] },
+  omahaBetSizeReadsFoldElasticity: { prefixes: ['omaha_bet_size_elasticity_'] },
+  omahaSeatRelativeAggressionIsPriced: { prefixes: ['omaha_seat_relative_aggression_'] },
   // the bluff-roll options name their receipts per site (omaha_bluff_roll_priced_<site>); declared by prefix
   omahaRiverBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
   omahaFlopTurnBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },

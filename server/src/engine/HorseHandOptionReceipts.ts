@@ -82,6 +82,12 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   omaha_own_record_recency_changed: 'omahaOwnRecordIsRecencyWeighted',
   omaha_river_freq_recency_changed: 'omahaRiverFreqIsRecencyBlended',
   omaha_river_opening_recency_changed: 'omahaRiverOpeningIsRecencyAndRaisePriced',
+  // 2026-12-06 horse-recency-wave2: per-hand receipts for the five wave 2 adaptation options
+  omaha_small_bet_range_protected_changed: 'omahaSmallBetRangeIsProtected',
+  omaha_hud_recency_changed: 'omahaHudReadsAreRecencyBlended',
+  omaha_deep_turn_realization_changed: 'omahaDeepTurnRealizationIsDynamic',
+  omaha_bet_size_elasticity_changed: 'omahaBetSizeReadsFoldElasticity',
+  omaha_seat_relative_aggression_changed: 'omahaSeatRelativeAggressionIsPriced',
 } as const;
 
 export const HAND_OPTION_RECEIPT_OPTIONS = [
@@ -122,6 +128,11 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'omahaOwnRecordIsRecencyWeighted',
   'omahaRiverFreqIsRecencyBlended',
   'omahaRiverOpeningIsRecencyAndRaisePriced',
+  'omahaSmallBetRangeIsProtected',
+  'omahaHudReadsAreRecencyBlended',
+  'omahaDeepTurnRealizationIsDynamic',
+  'omahaBetSizeReadsFoldElasticity',
+  'omahaSeatRelativeAggressionIsPriced',
 ] as const;
 export type HandOptionReceiptOption = (typeof HAND_OPTION_RECEIPT_OPTIONS)[number];
 
