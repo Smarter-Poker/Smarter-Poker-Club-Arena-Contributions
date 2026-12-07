@@ -31,6 +31,7 @@ def check_cluster(pg_bin, env):
                       ';\n SELECT count(*) INTO stage_count', new_body, count=1, flags=re.S)
     assert hashlib.md5(old_body.encode()).hexdigest() == PREIMAGE
     sql(SCHEMA + '''
+      CREATE ROLE anon NOLOGIN;
       ALTER TABLE chip_ledger ADD COLUMN correlation_id uuid, ADD COLUMN pre_from_balance numeric,
         ADD COLUMN post_from_balance numeric;
       ALTER TABLE ca_manual_adjustments ADD COLUMN target_id uuid, ADD COLUMN actor uuid,

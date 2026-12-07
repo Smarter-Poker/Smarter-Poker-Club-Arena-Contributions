@@ -6,6 +6,7 @@
 -- Recognize the precise, immutable approved intent, both wallet legs, and the
 -- same club's closed original period. Historical correction receipts remain
 -- separate from the original payout and issue no new credit through this reader.
+-- @replaces-md5: public.fn_club_weekly_accounting_summary(uuid)=8c6bdafffa86fb6efaebb1613e6cd19a
 -- @live-proof: position('prior-period-agent-commission:' in pg_get_functiondef('public.fn_club_weekly_accounting_summary(uuid)'::regprocedure))>0
 BEGIN;
 SET LOCAL lock_timeout = '2s';
@@ -316,6 +317,9 @@ BEGIN
   'basis_source','Recorded Earning Sources And Posted Disposition Receipts',
   'note','Direct Club Payments Count Once. Downstream Transfers Are Separate. Retained Rake Is This Week''s Funding Less Direct Payments, Not The Treasury Balance Or An Additional Bill. Original Rake Retirement Is Not Funding. A Proven Standalone Weekly Bank Mint Is Funding. Negative Retained Rake Reflects Payments From Other Existing Treasury Funds.');
 END $function$;
+
+-- Preserve the existing restricted execution grants on this staff/club reader.
+REVOKE EXECUTE ON FUNCTION public.fn_club_weekly_accounting_summary(uuid) FROM PUBLIC, anon;
 
 -- @probe-for: public.fn_club_weekly_accounting_summary
 DO $probe$
