@@ -18,6 +18,13 @@
 export const PLAYER_HUD_PACKET_VERSION = 1 as const;
 /** engine option switch; default OFF until the owner has verified the build */
 export const PLAYER_HUD_OPTION = 'playerVipHud' as const;
+/**
+ * Sample bands (server contract rule 6): the engine never sends a lifetime hand count above this, for any seat;
+ * a value at the cap prints as "500+".
+ */
+export const PLAYER_HUD_HANDS_SHOWN_CAP = 500;
+/** Sample bands: the engine never sends a statistic's sample (n) above this; a value at the cap prints as "200+". */
+export const PLAYER_HUD_SAMPLE_SHOWN_CAP = 200;
 
 export type PlayerHudFormat = 'cash' | 'tournament' | 'sng' | 'spin' | 'satellite';
 export type PlayerHudAccess = 'vip' | 'trial' | 'locked';

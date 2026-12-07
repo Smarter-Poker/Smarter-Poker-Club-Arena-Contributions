@@ -1,0 +1,42 @@
+{
+  "_owner": "feat/hud-w3-engine-db. PROMISED, not yet observed: migration 20261207014051_player_hud_staff_tools_revocation_reports_and_preferences is applied through apply-merged-migration.yml after the protected merge. The Smarter HUD staff tools, revoked list, problem reports and plate preferences (all access through the functions; the engine reads fn_player_hud_revoked_users).",
+  "tables": [
+    "player_hud_revoked_users",
+    "player_hud_staff_audit",
+    "player_hud_problem_reports",
+    "player_hud_preferences"
+  ],
+  "functions": [
+    "fn_player_hud_revoked_users",
+    "fn_player_hud_staff_overview",
+    "fn_player_hud_staff_find_player",
+    "fn_player_hud_staff_set_beta",
+    "fn_player_hud_staff_set_revoked",
+    "fn_player_hud_staff_reports",
+    "fn_player_hud_report_problem",
+    "fn_player_hud_prefs_get",
+    "fn_player_hud_prefs_set"
+  ],
+  "columns": {
+    "player_hud_revoked_users": ["user_id", "reason", "revoked_by", "revoked_at"],
+    "player_hud_staff_audit": [
+      "id",
+      "staff_id",
+      "action",
+      "target_user_id",
+      "detail",
+      "created_at"
+    ],
+    "player_hud_problem_reports": [
+      "id",
+      "user_id",
+      "table_id",
+      "hand_number",
+      "opponent_id",
+      "message",
+      "context",
+      "created_at"
+    ],
+    "player_hud_preferences": ["user_id", "plate_stats", "updated_at"]
+  }
+}

@@ -43,6 +43,11 @@
  *     a grant costs him a plate for the rest of one hand, never a trial hand).
  * The same event meters the usage feature `player_hud` for a member or a trial viewer being served.
  *
+ * REVOKED ACCOUNTS (wave 3, 2026-12-06). Platform staff can revoke one account's HUD (PlayerHudRevokedList.ts). A
+ * revoked viewer is answered 'locked' before anything else is read: exactly the answer of a viewer with no access, no
+ * trial, nothing served or metered from that moment. While the revoked list has never been read every viewer is
+ * 'locked' (the list's own rule). Restoring the account restores whatever his membership and trial say.
+ *
  * NO DATABASE WRITE PER HAND. The count lives in engine memory; its durable home is the injected `trialPersistence`
  * (production: PlayerHudUsageMeter.ts), written in batches. The stored total is read once per viewer per engine
  * process. WHILE IT CANNOT BE READ THE VIEWER IS 'locked', not on trial. With no persistence injected (tests, a
@@ -137,6 +142,8 @@ export interface PlayerHudEntitlementDeps {
   trialPersistence?: PlayerHudTrialPersistence | null;
   /** one hand of HUD use by a member or a trial viewer (the usage feature `player_hud`); in memory, never throws */
   meterUsage?(userId: string): void;
+  /** the staff revoked list (PlayerHudRevokedList.ts); absent, nobody is revoked. Must never throw. */
+  revoked?: { isRevoked(userId: string): Promise<boolean> } | null;
   trialAllowance?: number;
   vipCacheMs?: number;
   maxViewers?: number;
@@ -312,6 +319,8 @@ export class PlayerHudEntitlement {
     userId: string,
     at?: { tableId: string; handNumber: number | string }
   ): Promise<PlayerHudAccessDecision> {
+    // a revoked account is a viewer without access: the same answer, nothing read, served or spent
+    if (await this.revoked(userId)) return { access: 'locked' };
     const verdict = await this.viewer(userId);
     // the membership could not be read and no good verdict is recent enough: locked, and nothing is spent
     if (!verdict.known) return { access: 'locked' };
@@ -337,6 +346,28 @@ export class PlayerHudEntitlement {
     // the trial ran out when a hand ended elsewhere: this hand of this table was already granted, so it stands
     if (s.grants.get(at.tableId) === at.handNumber) return { access: 'trial', trialHandsLeft: 0 };
     return decision;
+  }
+
+  /** Is this viewer revoked by staff. Never throws; a list that throws counts as revoked. */
+  private async revoked(userId: string): Promise<boolean> {
+    const list = this.deps.revoked;
+    if (!list) return false;
+    let revoked = true;
+    try {
+      revoked = (await list.isRevoked(userId)) !== false;
+    } catch {
+      revoked = true;
+    }
+    if (revoked) {
+      // from now on nothing he is dealt is metered as HUD use or spends a trial hand
+      const s = this.viewers.get(userId);
+      if (s) {
+        s.servedAs = null;
+        s.servedUntil = 0;
+        s.grants.clear();
+      }
+    }
+    return revoked;
   }
 
   /**

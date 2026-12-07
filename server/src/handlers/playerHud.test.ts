@@ -862,9 +862,10 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
     const pre = group(r.json, 'preflop')!;
     const byId = new Map(pre.stats.map((s) => [s.id, s]));
     // toward his own lifetime 0.2917: (90 + 5.83) / 320 = 29.9; the 3-Bet has no format evidence and stays lifetime
-    expect(byId.get('vpip')).toMatchObject({ pct: 29.9, n: 300, label: 'VPIP', mid: 25 });
+    // the sample is 300; it is sent banded at 200 (contract rule 6), the rate still from all 300
+    expect(byId.get('vpip')).toMatchObject({ pct: 29.9, n: 200, label: 'VPIP', mid: 25 });
     // his lifetime PFR is the raw 0.20 (no population prior): (60 + 20 x 0.20) / 320 = 20.0
-    expect(byId.get('pfr')).toMatchObject({ pct: 20, n: 300, tone: null });
+    expect(byId.get('pfr')).toMatchObject({ pct: 20, n: 200, tone: null });
     expect(byId.get('threeBet')).toMatchObject({ pct: 10, n: 40 });
     // no lifetime rate at all for it (no prior, no lifetime opportunity): the format's raw rate, at its floor of 20
     expect(byId.get('foldTo3Bet')).toMatchObject({ pct: 60, n: 20, label: 'Fold To 3-Bet' });
@@ -1065,6 +1066,7 @@ describe('POST /hud/me', () => {
     const w = world({ trialAllowance: 0 });
     const r = await call(handlePlayerHudMe, w.deps, { tableId: 't1' });
     expect(r.status).toBe(200);
+    // his own true count: /hud/me is not banded (contract rule 6 bands opponents only)
     expect(r.json).toMatchObject({ userId: ME, access: 'locked', hands: 700, confidence: 3 });
     expect(r.json.groups.length).toBeGreaterThan(0);
   });

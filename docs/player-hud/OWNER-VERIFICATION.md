@@ -14,8 +14,14 @@ MYSELF."
 the same day: "ONLY ACTIVATE FOR ME AT THE MOMENT, I'LL BETA TEST EVERYTHING ... THEN WE WILL LAUNCH IT TO A FEW
 MORE PLAYERS, BEFORE OPENING IT UP TO EVERYONE." Rollout 1 now serves an explicit **beta list**, the table
 `public.player_hud_beta_users`, created by the HUD's migration with exactly one row: the owner's playing account
-(KingFish, `47965354-0e56-43ef-931c-ddaab82af765`). No `profiles.role` is read anywhere in the HUD. Adding a
-player later is one reviewed migration (section 4, "Adding a player to the beta list").
+(KingFish, `47965354-0e56-43ef-931c-ddaab82af765`). No `profiles.role` is read anywhere in the engine's HUD
+path. Adding a player later is a staff action (section 4, "Adding a player to the beta list").
+
+**Updated 2026-12-06 by wave 3 lane A:** platform staff (`fn_is_platform_admin()`: profiles.role admin,
+superadmin or god) add and remove beta players, and revoke or restore one account's HUD, through the staff
+functions of `supabase/migrations/20261207014051_player_hud_staff_tools_revocation_reports_and_preferences.sql`;
+every change is written to `public.player_hud_staff_audit`. A revoked account is answered exactly like an account
+with no HUD access (`server/src/services/playerHud/PlayerHudRevokedList.ts`).
 
 ## 1. The answer
 
@@ -28,7 +34,7 @@ fewer:
 2. **Then, on his go:** merge dark, and switch **rollout 1, the beta list** on (section 4): the HUD answers
    only the accounts on the beta list (today the owner alone) and is the same 404 as "off" for every other
    account, platform staff included. The owner uses it on his phone at real tables. A few more players are
-   added to the list later, one reviewed migration each; opening it to everyone is a later, separate switch.
+   added to the list later by platform staff (section 4); opening it to everyone is a later, separate switch.
 
 The switch is one number, the engine runtime setting `playerHud.rollout`: 0 off (the compiled default),
 1 beta list only, 2 every entitled seated player (`server/src/services/playerHud/PlayerHudRollout.ts`;
@@ -302,28 +308,27 @@ it first with `bash scripts/dev/rehearse-migration.sh --wait`.
    `[EngineRuntimeSettings] version N accepted`; the owner's account at a table then gets plates and every
    other account (staff included) gets none.
 
-### Adding a player to the beta list (lane BETA-LIST)
+### Adding a player to the beta list (lane BETA-LIST; staff route since wave 3, 2026-12-06)
 
-The list is the table `public.player_hud_beta_users` (`user_id uuid` primary key, `added_at`, `note`). Nothing in
-a browser can reach it and the engine only reads it, so a player is added the reviewed way: one migration on
-main. Create the file with `node scripts/new-migration.mjs "the smarter hud beta adds <who>"` (never a
-hand-typed version) and give it this body, one `VALUES` row per player:
+The list is the table `public.player_hud_beta_users` (`user_id uuid` primary key, `added_at`, `note`). No
+browser role can read or write the table itself. Since migration
+`20261207014051_player_hud_staff_tools_revocation_reports_and_preferences.sql` platform staff change it through
+two functions, each callable only by a signed-in account that `public.fn_is_platform_admin()` accepts (the same
+role list the client's `src/utils/platformRoles.ts` mirrors), each writing one row to
+`public.player_hud_staff_audit` (who, what, whom, when):
 
-```sql
-BEGIN;
+- `fn_player_hud_staff_find_player(p_query)`: up to 20 players by username, arena name or pasted id;
+- `fn_player_hud_staff_set_beta(p_user_id, p_on)`: `true` adds the player, `false` takes him off;
+- `fn_player_hud_staff_overview()`: the beta list and the revoked list as they stand.
 
-INSERT INTO public.player_hud_beta_users (user_id, note)
-VALUES ('<the player''s profiles.id>', '<who and why>, <date>')
-ON CONFLICT (user_id) DO NOTHING;
+No setting changes and no engine cutover: every engine reads the list again within a minute. The id is the
+player's `profiles.id` (the same id the engine sees in his token). Rollout 1 must be the published rollout for the
+list to matter: at 0 nobody is served, at 2 every entitled seated player is. A reviewed migration that inserts or
+deletes a row still works and is the route when no staff session is at hand.
 
-COMMIT;
-```
-
-No setting changes and no engine cutover: every engine reads the list again within a minute of the install.
-To take a player off, the same file with `DELETE FROM public.player_hud_beta_users WHERE user_id = '<id>';` in
-place of the `INSERT`. The id is the player's `profiles.id` (the same id the engine sees in his token), not his
-name; read it through the read-only workflow route, never with a copied key. Rollout 1 must be the published
-rollout for the list to matter: at 0 nobody is served, at 2 every entitled seated player is.
+Revoking one account's HUD is the same route: `fn_player_hud_staff_set_revoked(p_user_id, true, p_reason)` and
+`false` to restore. The engine reads `fn_player_hud_revoked_users()` (service role) at most once a minute and
+answers a revoked account exactly like one with no HUD access, on every rollout (no trial either).
 
 **The direct publisher is NOT the route for this key as it stands.**
 `npx tsx scripts/runtime-settings-publish.ts --publish <file>` sends exactly the keys in the file

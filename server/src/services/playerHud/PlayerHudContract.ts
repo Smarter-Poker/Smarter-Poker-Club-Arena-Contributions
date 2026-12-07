@@ -12,12 +12,24 @@
  * 3. No advice. Rates of what a player has done; never a recommended action.
  * 4. Between hands only. A packet never includes the hand in progress.
  * 5. A viewer with no entitlement receives `access: 'locked'` and an EMPTY `seats` map.
+ * 6. SAMPLE BANDS (wave 3, 2026-12-06). No OPPONENT count a client receives says how much a player has played beyond a
+ *    band: on /hud/table and /hud/player every `hands` is at most PLAYER_HUD_HANDS_SHOWN_CAP and every stat `n` at
+ *    most PLAYER_HUD_SAMPLE_SHOWN_CAP, for every seat, by one formula (PlayerHudSampleBands.ts, applied to each packet
+ *    just before it is sent). Measured in production on 2026-12-06: the median lifetime hand count of the
+ *    house-operated accounts was 7,902 and of people 66, so an exact count would tell a sharp player which seats are
+ *    which. Rates, tones and the confidence meter are still made from the FULL sample; only the printed counts stop
+ *    at the band (the client prints "500+" / "200+"). /hud/me, the caller's OWN profile, is sent with its true counts:
+ *    a player's own numbers cannot tell him anything about another seat.
  *
  * The client mirror of this file is src/services/playerHud/playerHudTypes.ts; keep the two identical in shape.
  */
 export const PLAYER_HUD_PACKET_VERSION = 1 as const;
 /** engine option switch; default OFF until the owner has verified the build */
 export const PLAYER_HUD_OPTION = 'playerVipHud' as const;
+/** rule 6: the most lifetime hands any packet field says (the client prints a value at the cap as "500+") */
+export const PLAYER_HUD_HANDS_SHOWN_CAP = 500;
+/** rule 6: the most opportunities any statistic's `n` says (the client prints a value at the cap as "200+") */
+export const PLAYER_HUD_SAMPLE_SHOWN_CAP = 200;
 
 export type PlayerHudFormat = 'cash' | 'tournament' | 'sng' | 'spin' | 'satellite';
 export type PlayerHudAccess = 'vip' | 'trial' | 'locked';

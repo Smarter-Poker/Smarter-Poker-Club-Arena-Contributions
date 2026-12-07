@@ -4,9 +4,11 @@
  * Owner order, December 3, 2026: "ONLY ACTIVATE FOR ME AT THE MOMENT, I'LL BETA TEST EVERYTHING ... THEN WE WILL
  * LAUNCH IT TO A FEW MORE PLAYERS, BEFORE OPENING IT UP TO EVERYONE." So rollout 1 is an explicit list of user ids,
  * the table public.player_hud_beta_users (migration 20261203195942), read through the service-role function
- * fn_player_hud_beta_users(). Its first and only row is the owner's playing account. A player is added by one
- * INSERT in a reviewed migration on main (docs/player-hud/OWNER-VERIFICATION.md section 4); nothing in a browser
- * can reach the table.
+ * fn_player_hud_beta_users(). Its first row was the owner's playing account. Since wave 3 (2026-12-06) platform
+ * staff add and remove players through fn_player_hud_staff_set_beta (migration 20261207014051; staff is
+ * fn_is_platform_admin(), every change audited in player_hud_staff_audit); a reviewed migration still works too
+ * (docs/player-hud/OWNER-VERIFICATION.md section 4). No browser role can read or write the table itself.
+ * PlayerHudRevokedList.ts reads the staff revoked list with this same class.
  *
  * THE READ. Kept in memory. Read at most once per PLAYER_HUD_BETA_REFRESH_MS, one read at a time, given up after
  * PLAYER_HUD_BETA_READ_TIMEOUT_MS. While a list is held, a caller is answered from it at once and a stale list is

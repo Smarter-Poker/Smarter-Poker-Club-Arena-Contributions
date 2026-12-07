@@ -4,6 +4,9 @@
  * more than one writer neither loses nor doubles a hand. FakeDb mirrors the compare-and-swap of
  * supabase/migrations/20261203195942_player_hud_format_and_versus_profiles.sql.
  */
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   HUD_DB_TIMEOUT_MS,
@@ -153,6 +156,8 @@ const shove = (
   showdown: [seats[0], seats[2]],
   winners: [seats[2]],
 });
+/** the repository root's server/ folder, from this file */
+const SERVER_SRC_FOR_SQL = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const fk = (format: string, n: number) => `nlh|${format}|${U(n)}`;
 const vk = (viewer: number, opponent: number) => `nlh|${U(viewer)}|${U(opponent)}`;
 const row = (rows: { id: string; n: number; hits: number }[] | null, id: string) =>
@@ -937,5 +942,72 @@ describe('the production dependencies', () => {
     expect(row(formatSeatStats(U(1), 'nlh', 'cash'), 'vpip')).toMatchObject({ n: 1, hits: 1 });
     expect(row(versusStats(U(3), U(1), 'nlh'), 'vs.hands')).toMatchObject({ n: 1, hits: 1 });
     expect(versusStats(U(1), U(3), 'nlh')).toBeNull();
+  });
+});
+
+describe('Versus You growth (wave 3): one upserted row per (family, viewer, opponent), never appended', () => {
+  it('many hands and many saves of the same pairs keep exactly one stored row each, written over its own revision', async () => {
+    const w = world();
+    const s = armed(w);
+    s.setEntitled((u) => u === U(3));
+    const seen = new Map<string, number>();
+    for (let round = 0; round < 6; round++) {
+      for (let h = 0; h < 5; h++) s.onAcceptedHand(fixtureRow(shove(1 + round * 5 + h)));
+      await settle();
+      await s.persist();
+      // the table holds one row per pair, however many hands and saves there have been
+      expect([...w.versus.rows.keys()].sort()).toEqual([vk(3, 1), vk(3, 2)]);
+      const last = w.versus.writes[w.versus.writes.length - 1];
+      // one row per pair in a save, each keyed family|viewer|opponent, each written over the revision it read
+      expect(new Set(last.map((r) => r.k)).size).toBe(last.length);
+      for (const r of last) {
+        expect(r.k).toMatch(/^nlh\|[^|]+\|[^|]+$/);
+        expect(r.base_rev).toBe(seen.get(r.k) ?? 0);
+        seen.set(r.k, r.base_rev + 1);
+      }
+    }
+    expect(row(s.versusStats(U(3), U(1), 'nlh'), 'vs.hands')).toMatchObject({ n: 30 });
+    expect(w.versus.rows.get(vk(3, 1))!.rev).toBe(6);
+  });
+
+  it('the database keeps it that way: one primary key per pair, an update in place, an insert only for a new pair', () => {
+    const sql = readFileSync(
+      join(
+        SERVER_SRC_FOR_SQL,
+        '..',
+        'supabase',
+        'migrations',
+        '20261203195942_player_hud_format_and_versus_profiles.sql'
+      ),
+      'utf8'
+    );
+    const table = sql.slice(
+      sql.indexOf('CREATE TABLE IF NOT EXISTS public.player_hud_versus_profiles')
+    );
+    // the CREATE TABLE statement itself: up to its closing parenthesis
+    const tableDef = table.slice(0, table.indexOf('\n);'));
+    expect(tableDef).toMatch(/k text PRIMARY KEY/);
+    expect(tableDef).toMatch(
+      /CHECK \(k = family \|\| '\|' \|\| viewer_id \|\| '\|' \|\| opponent_id\)/
+    );
+    const fnStart = sql.indexOf(
+      'CREATE OR REPLACE FUNCTION public.fn_player_hud_versus_profiles_upsert'
+    );
+    const fn = sql.slice(fnStart, sql.indexOf('END $f$;', fnStart));
+    expect(fn).toMatch(
+      /UPDATE public\.player_hud_versus_profiles AS t SET[\s\S]*WHERE t\.k = v_k AND t\.rev = v_base/
+    );
+    expect(fn).toMatch(
+      /INSERT INTO public\.player_hud_versus_profiles[\s\S]*ON CONFLICT ON CONSTRAINT player_hud_versus_profiles_pkey DO NOTHING/
+    );
+    // no later migration redefines the upsert or loosens the key
+    const migrations = join(SERVER_SRC_FOR_SQL, '..', 'supabase', 'migrations');
+    for (const f of readdirSync(migrations).filter(
+      (n) => n.slice(0, 14) > '20261203195942' && n.endsWith('.sql')
+    )) {
+      const body = readFileSync(join(migrations, f), 'utf8');
+      expect(body, f).not.toMatch(/FUNCTION public\.fn_player_hud_versus_profiles_upsert/);
+      expect(body, f).not.toMatch(/ALTER TABLE public\.player_hud_versus_profiles/);
+    }
   });
 });
