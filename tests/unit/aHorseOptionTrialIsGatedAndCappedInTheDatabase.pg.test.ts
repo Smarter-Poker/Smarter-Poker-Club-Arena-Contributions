@@ -30,9 +30,13 @@ import {
  *  - the automatic stops end a trial with no agent: S4 expiry, S1 harm, S2 broken split, S3 chip cap, S5 trips;
  *    a manual stop needs nothing.
  */
-const MIG = readdirSync(resolve(__dirname, '../../supabase/migrations')).find((f) =>
-  f.endsWith('_horse_option_trial_instrument_ships_dark.sql')
-)!;
+const TRIAL_MIGS = readdirSync(resolve(__dirname, '../../supabase/migrations'))
+  .filter(
+    (f) =>
+      f.endsWith('_horse_option_trial_instrument_ships_dark.sql') ||
+      f.endsWith('_horse_option_trial_admission_accepts_side_scoped_declared_ch.sql')
+  )
+  .sort();
 const LEAD = 'PLO-OWNER lead-14 (Claude session_013U37bYtUc8C81tjcZc7MBN)';
 const OPT = 'omahaOpenerFacingThreeBetRealisedPrice';
 const BARS = 'b'.repeat(64);
@@ -161,7 +165,9 @@ beforeAll(() => {
     rmSync(scratch, { recursive: true, force: true });
   };
   sql(STUB);
-  sql(readFileSync(resolve(root, 'supabase/migrations', MIG), 'utf8'));
+  for (const mig of TRIAL_MIGS) {
+    sql(readFileSync(resolve(root, 'supabase/migrations', mig), 'utf8'));
+  }
 }, 120_000);
 afterAll(() => stop());
 
@@ -261,6 +267,27 @@ describe('a trial cannot enrol an option whose safety bars are not recorded pass
     expect(r.bars_sha256).toBe(BARS);
     expect(r.replaces_bars).toEqual(['B3', 'B6', 'B8']);
     expect(r.declared_changes).toEqual(['call>fold', 'call>raise']);
+  });
+  it('M-C3 (#12698): accepts ip:/oop: side-scoped declared changes and refuses malformed prefixes', () => {
+    const sideBars = 'e'.repeat(64);
+    const sideDoc = doc({
+      status: `Evidence NOT MET for PLO5; TRIAL ADMITTED for plo5 bars ${sideBars}.`,
+      'Declared changes': 'ip:fold>call, oop:call>fold, call>raise, stackoff',
+    });
+    const r = JSON.parse(one(admit(sideDoc)));
+    expect(r.bars_sha256).toBe(sideBars);
+    expect(r.declared_changes).toEqual(['ip:fold>call', 'oop:call>fold', 'call>raise', 'stackoff']);
+    for (const bad of [
+      'bad:call>fold',
+      'ip:stackoff',
+      'oop:call>',
+      'IP:call>fold',
+      'ip:fold>bogus',
+    ]) {
+      expect(fails(admit(doc({ 'Declared changes': bad })))).toMatch(
+        'not [ip:|oop:]<kind>><kind> or stackoff'
+      );
+    }
   });
 });
 
