@@ -60,6 +60,9 @@ function isolatedSitOutSeats(engine: any) {
   ];
   const writes: Array<{ value: boolean; filters: Array<[string, unknown]> }> = [];
   const from = vi.spyOn(supabase, 'rpc').mockImplementation((async (name: string, args: any) => {
+    // A connected forced sit-out also raises its incident (2026-12-06,
+    // playerTimeoutSignal); that call is not a seat write.
+    if (name === 'fn_ca_player_timeout_signal') return { data: null, error: null };
     expect(name).toBe('fn_cash_seat_sitout');
     const filters: Array<[string, unknown]> = [
       ['table_id', args.p_table_id],
@@ -238,7 +241,9 @@ describe('a recovered turn clock carries its actual turn state', () => {
       expect(h.engine.disconnectEngine.getState(TABLE, PLAYER).isSittingOut).toBe(false);
       await vi.waitFor(() => expect(seats.current.is_sitting_out).toBe(false));
       expect(seats.writes).toEqual([seats.writes[0], { ...seats.writes[0], value: false }]);
-      expect(seats.from).toHaveBeenCalledTimes(2);
+      expect(seats.from.mock.calls.filter(([name]) => name === 'fn_cash_seat_sitout')).toHaveLength(
+        2
+      );
       expect(seats.others.map((row) => row.is_sitting_out)).toEqual([false, false, false, false]);
     }
   );

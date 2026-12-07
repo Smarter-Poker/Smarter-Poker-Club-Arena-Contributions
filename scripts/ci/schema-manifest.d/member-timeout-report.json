@@ -1,0 +1,4 @@
+{
+  "_comment": "Coachtim68 programme 2026-12-06: member Timeout Report RPC and the engine timeout signal (20261206195814_member_timeout_report.sql)",
+  "functions": ["ca_club_member_timeouts", "fn_ca_player_timeout_signal"]
+}

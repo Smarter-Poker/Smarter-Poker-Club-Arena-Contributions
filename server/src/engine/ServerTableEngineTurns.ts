@@ -155,6 +155,7 @@ import {
 } from './horseDecision/decisionDeadline.js';
 import { horseDecideOptsFromRuntimeSettings } from './runtimeSettings/apply.js';
 import { SeatLatencyLedger, MAX_LAG_COMPENSATION_MS } from './seatLatency.js';
+import { signalPlayerTimeout } from '../services/playerTimeoutSignal.js';
 
 /**
  * Why a decision did NOT earn a V44 second look (2026-09-06).
@@ -2272,6 +2273,18 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
     } catch {
       /* the HTTP answer carries the same facts */
     }
+    /* A REFUSED LATE TAP IS AN INCIDENT THE MOMENT IT HAPPENS (Dan
+       2026-12-06): the player pressed in time on their screen and lost the
+       decision to the clock. Fire-and-forget; reads no horse flag (10.5). */
+    signalPlayerTimeout({
+      kind: 'late_action_refused',
+      failing: true,
+      userId,
+      tableId: this.tableId,
+      tournamentId: this.tableInfo?.tournament_id ?? null,
+      handNumber: this.handCount,
+      detail: { lateByMs: late.lateByMs, autoReason: late.autoReason },
+    });
     return late;
   }
 

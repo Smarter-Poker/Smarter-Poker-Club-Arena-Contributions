@@ -7,6 +7,7 @@ import {
 } from '../services/engineAlerts.js';
 import { orbitHandsOwed } from '../services/HorseBankTheWin.js';
 import { broadcastTimeBankActivation } from '../services/timeBankBroadcast.js';
+import { signalPlayerTimeout } from '../services/playerTimeoutSignal.js';
 import { cashRakeScope } from '../config/cashRakePolicy.js';
 import { noteFire } from './BrainTelemetry.js';
 import { isPreExecutionDbUnavailable } from './committedSeatStackRead.js';
@@ -4284,6 +4285,32 @@ export abstract class ServerTableEngineBase {
           } catch {
             /* metrics must never affect gameplay */
           }
+        }
+        /* A CONNECTED PLAYER FORCE-SAT-OUT IS AN INCIDENT THE MOMENT IT
+           HAPPENS (Dan 2026-12-06, Coachtim68's satellite): their app was
+           still there and the ladder took the seat anyway. Sitting back in
+           resolves it. Fire-and-forget; reads no horse flag (10.5). */
+        if (sittingOut && event.reason === 'forced') {
+          if (this.disconnectEngine.isConnected(this.tableId, event.playerId)) {
+            signalPlayerTimeout({
+              kind: 'forced_sit_out',
+              failing: true,
+              userId: event.playerId,
+              tableId: this.tableId,
+              tournamentId: this.tableInfo?.tournament_id ?? null,
+              handNumber: this.handCount,
+              detail: { consecutiveTimeouts: event.consecutiveTimeouts ?? null },
+            });
+          }
+        } else if (!sittingOut) {
+          signalPlayerTimeout({
+            kind: 'forced_sit_out',
+            failing: false,
+            userId: event.playerId,
+            tableId: this.tableId,
+            tournamentId: this.tableInfo?.tournament_id ?? null,
+            handNumber: this.handCount,
+          });
         }
         if (sittingOut && event.reason === 'forced' && satPlayer?.is_horse) {
           try {
