@@ -1,0 +1,114 @@
+# Patroni HA Configuration Template for PostgreSQL 17 on Hetzner Ashburn (ccx53 / 128 GB RAM + NVMe)
+# Substitute ${VAR} placeholders via envsubst during node bootstrap. Never commit real secrets.
+
+scope: smarter-poker-pg17-ha
+namespace: /service/
+name: ${PATRONI_NODE_NAME}
+
+restapi:
+  listen: ${PATRONI_PRIVATE_IP}:8008
+  connect_address: ${PATRONI_PRIVATE_IP}:8008
+  authentication:
+    username: ${PATRONI_RESTAPI_USER}
+    password: ${PATRONI_RESTAPI_PASSWORD}
+
+etcd3:
+  hosts:
+    - 10.0.10.11:2379
+    - 10.0.10.12:2379
+    - 10.0.10.13:2379
+
+bootstrap:
+  dcs:
+    ttl: 15
+    loop_wait: 5
+    retry_timeout: 5
+    maximum_lag_on_failover: 1048576
+    maximum_lag_on_syncnode: -1
+    # Synchronous replication guarantees zero committed-transaction loss on failover.
+    # synchronous_mode_strict: false allows automatic async fallback if the standby is offline for maintenance.
+    synchronous_mode: true
+    synchronous_mode_strict: false
+    synchronous_node_count: 1
+    postgresql:
+      use_pg_rewind: true
+      use_slots: true
+      parameters:
+        # Memory tuning for 128 GB RAM dedicated NVMe node
+        shared_buffers: 32GB
+        effective_cache_size: 96GB
+        work_mem: 32MB
+        maintenance_work_mem: 2GB
+        max_connections: 300
+        # Replication & logical cutover support
+        wal_level: logical
+        max_wal_senders: 16
+        max_replication_slots: 16
+        max_logical_replication_workers: 8
+        max_worker_processes: 16
+        hot_standby: on
+        wal_keep_size: 8GB
+        wal_compression: zstd
+        # NVMe I/O & checkpoint tuning
+        random_page_cost: 1.1
+        effective_io_concurrency: 200
+        checkpoint_completion_target: 0.9
+        max_wal_size: 16GB
+        min_wal_size: 4GB
+        # Session & query safety guards
+        idle_in_transaction_session_timeout: 30000
+        statement_timeout: 60000
+        lock_timeout: 10000
+        # Required extensions
+        shared_preload_libraries: pg_stat_statements,pg_cron
+        pg_stat_statements.max: 10000
+        pg_stat_statements.track: all
+        cron.database_name: postgres
+        # Transport security
+        ssl: on
+        ssl_cert_file: /etc/postgresql/ssl/server.crt
+        ssl_key_file: /etc/postgresql/ssl/server.key
+        ssl_min_protocol_version: TLSv1.3
+        # Continuous WAL archiving via pgBackRest to Cloudflare R2
+        archive_mode: on
+        archive_timeout: 300
+        archive_command: pgbackrest --stanza=smarter-poker-prod archive-push %p
+        restore_command: pgbackrest --stanza=smarter-poker-prod archive-get %f %p
+
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+    - locale: en_US.UTF-8
+
+  pg_hba:
+    - local   all             postgres                                peer
+    - local   all             all                                     scram-sha-256
+    - hostssl replication     replicator      10.0.0.0/16             scram-sha-256
+    - hostssl all             all             10.0.0.0/16             scram-sha-256
+    - host    all             all             127.0.0.1/32            scram-sha-256
+    - host    all             all             ::1/128                 scram-sha-256
+
+postgresql:
+  listen: ${PATRONI_PRIVATE_IP}:5432,127.0.0.1:5432
+  connect_address: ${PATRONI_PRIVATE_IP}:5432
+  data_dir: /var/lib/postgresql/17/main
+  bin_dir: /usr/lib/postgresql/17/bin
+  pgpass: /var/lib/postgresql/.pgpass_patroni
+  authentication:
+    replication:
+      username: replicator
+      password: ${PG_REPLICATION_PASSWORD}
+    superuser:
+      username: postgres
+      password: ${PG_SUPERUSER_PASSWORD}
+    rewind:
+      username: rewind_user
+      password: ${PG_REWIND_PASSWORD}
+  parameters:
+    unix_socket_directories: /var/run/postgresql
+
+tags:
+  nofailover: false
+  noloadbalance: false
+  clonefrom: false
+  nosync: false

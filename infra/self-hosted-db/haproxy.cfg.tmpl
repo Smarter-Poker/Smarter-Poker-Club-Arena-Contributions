@@ -1,0 +1,54 @@
+# HAProxy Patroni-Aware Read/Write Split Router Template
+# Bound strictly to the private VLAN (smarter-poker-internal 10.0.0.0/16).
+# Failover detection: 3s interval * 3 failures = 9s (+ Patroni promotion <= 15s total).
+
+global
+    log /dev/log local0
+    log /dev/log local1 notice
+    maxconn 4096
+    user haproxy
+    group haproxy
+    daemon
+
+defaults
+    log global
+    mode tcp
+    retries 2
+    timeout queue 10s
+    timeout connect 3s
+    timeout client 30m
+    timeout server 30m
+    timeout check 3s
+    option tcplog
+    option clitcpka
+    option srvtcpka
+
+# Internal HAProxy stats endpoint (private VLAN only)
+listen stats
+    mode http
+    bind ${HAPROXY_PRIVATE_IP}:7000
+    stats enable
+    stats uri /stats
+    stats refresh 5s
+    stats auth ${HAPROXY_STATS_USER}:${HAPROXY_STATS_PASSWORD}
+
+# Port 5000: Primary Read/Write endpoint for ca-engine, migrations, and transactional writes
+listen postgres_rw
+    bind ${HAPROXY_PRIVATE_IP}:5000
+    mode tcp
+    option httpchk GET /primary
+    http-check expect status 200
+    default-server inter 3s fastinter 1s downinter 2s fall 3 rise 2 on-marked-down shutdown-sessions
+    server sp-db-primary 10.0.10.11:5432 maxconn 250 check port 8008
+    server sp-db-standby 10.0.10.12:5432 maxconn 250 check port 8008
+
+# Port 5001: Hot-Standby Read-Only endpoint for Admin, Leaderboards, Digests, and World Hub reads
+listen postgres_ro
+    bind ${HAPROXY_PRIVATE_IP}:5001
+    mode tcp
+    balance leastconn
+    option httpchk GET /replica
+    http-check expect status 200
+    default-server inter 3s fastinter 1s downinter 2s fall 3 rise 2 on-marked-down shutdown-sessions
+    server sp-db-primary 10.0.10.11:5432 maxconn 250 check port 8008
+    server sp-db-standby 10.0.10.12:5432 maxconn 250 check port 8008

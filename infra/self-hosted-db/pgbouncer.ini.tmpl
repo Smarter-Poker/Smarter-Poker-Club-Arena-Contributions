@@ -1,0 +1,52 @@
+; PgBouncer Connection Pooler Template for Self-Hosted PostgreSQL 17 HA
+; Transaction-mode pooling is served on port 6543 (PostgREST, GoTrue, Serverless, World Hub).
+; Session-mode pooling is served on port 5432 (migrations, prepared statements, advisory locks)
+; via a second pgbouncer-session unit using pool_mode = session against HAProxy :5000.
+
+[databases]
+postgres = host=${HAPROXY_PRIVATE_IP} port=5000 dbname=postgres pool_mode=transaction
+postgres_ro = host=${HAPROXY_PRIVATE_IP} port=5001 dbname=postgres pool_mode=transaction
+postgres_session = host=${HAPROXY_PRIVATE_IP} port=5000 dbname=postgres pool_mode=session
+
+[pgbouncer]
+listen_addr = ${PGBOUNCER_PRIVATE_IP},127.0.0.1
+listen_port = 6543
+; Dedicated session-mode listener runs on port 5432 (pgbouncer-session.ini override: listen_port = 5432, pool_mode = session)
+unix_socket_dir = /var/run/postgresql
+
+auth_type = scram-sha-256
+auth_file = /etc/pgbouncer/userlist.txt
+auth_user = pgbouncer_auth
+auth_query = SELECT usename, passwd FROM pg_shadow WHERE usename=$1
+
+pool_mode = transaction
+default_pool_size = 40
+min_pool_size = 10
+reserve_pool_size = 10
+reserve_pool_timeout = 3
+max_client_conn = 2000
+max_db_connections = 220
+max_user_connections = 180
+
+server_idle_timeout = 120
+server_lifetime = 3600
+server_connect_timeout = 5
+query_wait_timeout = 30
+client_idle_timeout = 0
+
+; Mandatory TLS on both client and server legs
+client_tls_sslmode = require
+client_tls_key_file = /etc/pgbouncer/ssl/server.key
+client_tls_cert_file = /etc/pgbouncer/ssl/server.crt
+client_tls_protocols = tlsv1.3
+server_tls_sslmode = require
+server_tls_protocols = tlsv1.3
+
+ignore_startup_parameters = extra_float_digits,options,search_path
+admin_users = postgres
+stats_users = postgres,prometheus_exporter
+
+log_connections = 0
+log_disconnections = 0
+log_pooler_errors = 1
+stats_period = 60

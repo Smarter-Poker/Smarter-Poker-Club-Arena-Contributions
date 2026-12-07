@@ -1,0 +1,103 @@
+# Stateless Supabase-Compatible API Gateway Stack (GoTrue + PostgREST + Lean Realtime behind Caddy TLS)
+# Deploy on dedicated gateway host attached to smarter-poker-internal (10.0.0.0/16).
+# All secrets are injected via environment variables. Never commit real values.
+
+services:
+  caddy:
+    image: caddy:2.8.4-alpine
+    container_name: sp-api-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile.api:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - gotrue
+      - postgrest
+      - realtime
+    networks:
+      - sp_api_internal
+
+  gotrue:
+    image: supabase/gotrue:v2.164.0
+    container_name: sp-api-gotrue
+    restart: unless-stopped
+    environment:
+      GOTRUE_API_HOST: "0.0.0.0"
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: "https://sb.smarter.poker"
+      GOTRUE_DB_DRIVER: "postgres"
+      GOTRUE_DB_DATABASE_URL: "postgres://supabase_auth_admin:${PG_AUTH_ADMIN_PASSWORD}@${PGBOUNCER_PRIVATE_IP}:6543/postgres?sslmode=require&search_path=auth"
+      GOTRUE_SITE_URL: "${SITE_URL}"
+      GOTRUE_URI_ALLOW_LIST: "${ADDITIONAL_REDIRECT_URLS}"
+      GOTRUE_DISABLE_SIGNUP: "false"
+      # Preserved JWT_SECRET ensures zero forced logouts across cutover
+      GOTRUE_JWT_ADMIN_ROLES: "service_role"
+      GOTRUE_JWT_AUD: "authenticated"
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: "authenticated"
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_SECRET: "${JWT_SECRET}"
+      # Custom transactional SMTP (SPF/DKIM/DMARC verified)
+      GOTRUE_SMTP_HOST: "${SMTP_HOST}"
+      GOTRUE_SMTP_PORT: "${SMTP_PORT}"
+      GOTRUE_SMTP_USER: "${SMTP_USER}"
+      GOTRUE_SMTP_PASS: "${SMTP_PASS}"
+      GOTRUE_SMTP_ADMIN_EMAIL: "${SMTP_ADMIN_EMAIL}"
+      GOTRUE_SMTP_SENDER_NAME: "Smarter.Poker"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: "100"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:9999/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - sp_api_internal
+
+  postgrest:
+    image: postgrest/postgrest:v12.2.3
+    container_name: sp-api-postgrest
+    restart: unless-stopped
+    environment:
+      PGRST_DB_URI: "postgres://authenticator:${PG_AUTHENTICATOR_PASSWORD}@${PGBOUNCER_PRIVATE_IP}:6543/postgres?sslmode=require"
+      PGRST_DB_SCHEMAS: "public,storage"
+      PGRST_DB_ANON_ROLE: "anon"
+      PGRST_JWT_SECRET: "${JWT_SECRET}"
+      PGRST_DB_USE_LEGACY_GUCS: "false"
+      PGRST_DB_POOL: "32"
+      PGRST_DB_POOL_ACQUISITION_TIMEOUT: "10"
+      PGRST_MAX_ROWS: "1000"
+      PGRST_SERVER_PORT: "3000"
+    networks:
+      - sp_api_internal
+
+  realtime:
+    image: supabase/realtime:v2.33.58
+    container_name: sp-api-realtime
+    restart: unless-stopped
+    environment:
+      PORT: "4000"
+      DB_HOST: "${HAPROXY_PRIVATE_IP}"
+      DB_PORT: "5000"
+      DB_USER: "supabase_admin"
+      DB_PASSWORD: "${PG_SUPERUSER_PASSWORD}"
+      DB_NAME: "postgres"
+      DB_SSL: "true"
+      API_JWT_SECRET: "${JWT_SECRET}"
+      SECRET_KEY_BASE: "${REALTIME_SECRET_KEY_BASE}"
+      ERL_AFLAGS: "-proto_dist inet_tcp"
+      RLIMIT_NOFILE: "65536"
+      MAX_CONCURRENT_USERS: "10000"
+    networks:
+      - sp_api_internal
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  sp_api_internal:
+    driver: bridge

@@ -1,0 +1,66 @@
+# Prometheus Alerting Rules for Self-Hosted Hetzner PostgreSQL 17 HA Cluster
+# Loaded by Prometheus on sp-db-witness (10.0.10.13).
+
+groups:
+  - name: smarter_poker_pg17_ha_alerts
+    interval: 15s
+    rules:
+      - alert: PatroniFailoverDetected
+        expr: changes(patroni_master[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          component: patroni
+        annotations:
+          summary: "Patroni HA leader failover detected on {{ $labels.instance }}"
+          description: "Patroni primary role changed within the last 5 minutes. Verify HAProxy :5000/:5001 routing and replication health immediately."
+
+      - alert: PostgresReplicationLagHigh
+        expr: pg_replication_lag > 2
+        for: 30s
+        labels:
+          severity: warning
+          component: replication
+        annotations:
+          summary: "PostgreSQL standby replication lag exceeds 2 seconds ({{ $value }}s)"
+          description: "Standby {{ $labels.instance }} is lagging behind primary by more than 2 seconds for 30s."
+
+      - alert: PostgresDiskUsageHigh
+        expr: (1 - (node_filesystem_avail_bytes{mountpoint="/var/lib/postgresql"} / node_filesystem_size_bytes{mountpoint="/var/lib/postgresql"})) * 100 > 75
+        for: 5m
+        labels:
+          severity: warning
+          component: storage
+        annotations:
+          summary: "PostgreSQL NVMe disk usage above 75% on {{ $labels.instance }}"
+          description: "Filesystem /var/lib/postgresql is {{ printf \"%.1f\" $value }}% full. Expand NVMe volume or verify WAL/partition retention."
+
+      - alert: PostgresIdleInTransactionLong
+        expr: max(pg_stat_activity_max_tx_duration{state="idle in transaction"}) > 30
+        for: 30s
+        labels:
+          severity: warning
+          component: postgres
+        annotations:
+          summary: "PostgreSQL session idle in transaction for > 30 seconds"
+          description: "A session on {{ $labels.instance }} has been idle in transaction for {{ printf \"%.1f\" $value }}s. Check idle_in_transaction_session_timeout enforcement."
+
+      - alert: PgBouncerPoolSaturationHigh
+        expr: (pgbouncer_pools_server_active_connections / clamp_min(pgbouncer_pools_server_active_connections + pgbouncer_pools_server_idle_connections + pgbouncer_pools_server_used_connections, 1)) * 100 > 80
+        for: 2m
+        labels:
+          severity: warning
+          component: pgbouncer
+        annotations:
+          summary: "PgBouncer connection pool saturation above 80% on {{ $labels.database }}"
+          description: "Active server connections in PgBouncer pool {{ $labels.database }} exceeded 80% for 2 minutes."
+
+      - alert: PgBackRestArchiveStale
+        expr: (time() - pgbackrest_wal_archive_last_push_timestamp_seconds) > 900
+        for: 2m
+        labels:
+          severity: critical
+          component: pgbackrest
+        annotations:
+          summary: "pgBackRest WAL archive to Cloudflare R2 is stale (> 15 minutes)"
+          description: "No WAL segment has been archived to Cloudflare R2 in {{ printf \"%.0f\" $value }} seconds. Check pgbackrest logs and R2 credentials."

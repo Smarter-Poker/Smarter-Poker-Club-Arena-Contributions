@@ -1,0 +1,45 @@
+# Caddy TLS Reverse Proxy for Stateless Self-Hosted API Gateway (sb.smarter.poker)
+# Public ingress is restricted to HTTPS (443) and HTTP-01 ACME challenge (80).
+# Database ports (5432, 5000, 5001, 6543) are never proxied or exposed here.
+
+{
+    email ${CADDY_ACME_EMAIL}
+}
+
+sb.smarter.poker {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    handle /health {
+        respond "ok" 200
+    }
+
+    handle_path /auth/v1/* {
+        reverse_proxy gotrue:9999 {
+            header_up X-Forwarded-Proto https
+        }
+    }
+
+    handle_path /rest/v1/* {
+        reverse_proxy postgrest:3000 {
+            header_up X-Forwarded-Proto https
+        }
+    }
+
+    handle_path /realtime/v1/* {
+        reverse_proxy realtime:4000 {
+            header_up X-Forwarded-Proto https
+        }
+    }
+
+    handle {
+        respond "not found" 404
+    }
+}
