@@ -772,6 +772,20 @@ function NotedSeatMarks({
   );
 }
 
+/**
+ * A player the viewer has tagged is seated in this cash game (Smarter HUD wave 3): one small lavender tag
+ * mark, the same shape the HUD seat plate wears. Words for a screen reader, no statistic, no tap.
+ */
+function TaggedSeatMark({ entry, ctx }: { entry: LobbyEntry; ctx: LobbyRowContext }) {
+  if (entry.kind !== 'cash' || !ctx.taggedSeatHere?.(entry)) return null;
+  const label = 'A Player You Tagged Is Seated Here';
+  return (
+    <span className="lt-tagged" role="img" aria-label={label} title={label} data-testid="lt-tagged">
+      <span className="lt-tagged__mark" aria-hidden="true" />
+    </span>
+  );
+}
+
 function StartsCell({ entry }: { entry: LobbyEntry }) {
   /* A cash table has no starting time and never will — it is running now.
      "When Full" was being printed under a Starting Time heading on every cash
@@ -1167,11 +1181,13 @@ function TournamentHeadingRow({
                   heading
                   shown={NOTED_SEAT_MARKS_BESIDE_PILL}
                 />
+                <TaggedSeatMark entry={entry} ctx={notedCtx} />
               </span>
             ) : (
               <>
                 {playerState && <PlayerStateChip state={playerState} heading />}
                 {notedCtx && <NotedSeatMarks entry={entry} ctx={notedCtx} heading />}
+                {notedCtx && <TaggedSeatMark entry={entry} ctx={notedCtx} />}
               </>
             )}
           </span>

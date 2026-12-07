@@ -489,7 +489,8 @@ export function subscribePlayerHudSwitch(listener: () => void): () => void {
 
 /**
  * The viewer may choose up to four statistics for the seat plates, one choice for cash games and one for
- * tournament formats (tournament, sit and go, spin, satellite). It is kept on this device only and sent
+ * tournament formats (tournament, sit and go, spin, satellite). It is kept on this device (and, since wave
+ * 3, on the signed-in player's account: syncPlayerHudPlatePrefs below) and sent
  * with each table read as `plate`; the engine validates it per game family and format and answers 400
  * to a list it will not serve. This allow-list mirrors the engine's, so a stale choice is trimmed here
  * and never causes a 400; if one still does, the choice is forgotten and the default is asked for once.
@@ -556,12 +557,7 @@ export function readPlayerHudPlateChoice(group: PlayerHudPlateGroup): string[] {
   );
 }
 
-/** Store a group's choice; an empty list means the default plate. */
-export function writePlayerHudPlateChoice(group: PlayerHudPlateGroup, ids: string[]): void {
-  const store = readPlateStore();
-  const clean = [...new Set(ids)].slice(0, PLAYER_HUD_PLATE_MAX);
-  if (clean.length) store[group] = clean;
-  else delete store[group];
+function writePlateStore(store: Partial<Record<PlayerHudPlateGroup, string[]>>): void {
   try {
     if (Object.keys(store).length)
       localStorage.setItem(PLAYER_HUD_PLATE_STORAGE_KEY, JSON.stringify(store));
@@ -570,6 +566,112 @@ export function writePlayerHudPlateChoice(group: PlayerHudPlateGroup, ids: strin
     /* A browser that refuses storage keeps the default plate. */
   }
   for (const listener of [...plateListeners]) listener();
+}
+
+/** Store a group's choice; an empty list means the default plate. Saved to the account too (wave 3). */
+export function writePlayerHudPlateChoice(group: PlayerHudPlateGroup, ids: string[]): void {
+  const store = readPlateStore();
+  const clean = [...new Set(ids)].slice(0, PLAYER_HUD_PLATE_MAX);
+  if (clean.length) store[group] = clean;
+  else delete store[group];
+  writePlateStore(store);
+  savePlateChoiceToAccount(store);
+}
+
+/* ── the plate choice on the account (wave 3, 2026-12-06) ───────────────────── */
+
+/**
+ * The choice used to live on this device only. A signed-in player's choice is now also saved to their
+ * account (`fn_player_hud_prefs_set`, own row only) and read back once per session on the first table
+ * they open (`fn_player_hud_prefs_get`). This device's copy stays as the offline copy and is what every
+ * read above uses; when the account copy differs, the ACCOUNT COPY WINS and replaces it. A stale or
+ * invalid id in either copy is dropped here and trimmed per game by playerHudPlatePayload, so it falls
+ * back to the default plate exactly as before. Every failure is quiet: the device copy keeps working.
+ */
+export interface PlayerHudPrefsDeps {
+  rpc?: (fn: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
+}
+
+/** Every statistic any game may put on a plate: the outer bound of a saved choice. */
+const PLATE_ANY_ID = new Set<string>([...PLATE_FULL_CASH, ...PLATE_SHORT_STACK]);
+const PLATE_GROUPS: readonly PlayerHudPlateGroup[] = ['cash', 'tournament'];
+
+/** A saved choice as this client will hold it, or null when it is not a choice at all. */
+export function cleanPlayerHudPlateStore(
+  value: unknown
+): Partial<Record<PlayerHudPlateGroup, string[]>> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out: Partial<Record<PlayerHudPlateGroup, string[]>> = {};
+  for (const group of PLATE_GROUPS) {
+    const list = (value as Record<string, unknown>)[group];
+    if (!Array.isArray(list)) continue;
+    const ids = [
+      ...new Set(list.filter((id): id is string => typeof id === 'string' && PLATE_ANY_ID.has(id))),
+    ].slice(0, PLAYER_HUD_PLATE_MAX);
+    if (ids.length) out[group] = ids;
+  }
+  return out;
+}
+
+let prefsDeps: PlayerHudPrefsDeps = {};
+/** The signed-in viewer the account copy is read and written for; null means device only. */
+let prefsViewer: string | null = null;
+const prefsSynced = new Set<string>();
+
+async function prefsRpc(
+  fn: string,
+  args?: Record<string, unknown>
+): Promise<{ data: unknown; error: unknown }> {
+  if (prefsDeps.rpc) return prefsDeps.rpc(fn, args);
+  const { supabase } = await import('../../lib/supabase');
+  const { data, error } = await supabase.rpc(fn, args);
+  return { data, error };
+}
+
+const sameStore = (
+  a: Partial<Record<PlayerHudPlateGroup, string[]>>,
+  b: Partial<Record<PlayerHudPlateGroup, string[]>>
+) => PLATE_GROUPS.every((group) => (a[group] ?? []).join(',') === (b[group] ?? []).join(','));
+
+function savePlateChoiceToAccount(store: Partial<Record<PlayerHudPlateGroup, string[]>>): void {
+  if (!prefsViewer) return;
+  void prefsRpc('fn_player_hud_prefs_set', { p_plate_stats: store }).catch(() => undefined);
+}
+
+/**
+ * Read the signed-in viewer's saved choice once per session and make it this device's choice when it
+ * differs. Resolves to what happened: 'account' (the account copy replaced the device copy), 'same',
+ * 'device' (the account holds none, so the device copy is saved up to it), or 'unknown' (could not tell;
+ * the device copy stands).
+ */
+export async function syncPlayerHudPlatePrefs(
+  viewerId: string | null
+): Promise<'account' | 'same' | 'device' | 'unknown' | 'skipped'> {
+  prefsViewer = viewerId && viewerId !== 'guest' ? viewerId : null;
+  if (!prefsViewer || prefsSynced.has(prefsViewer)) return 'skipped';
+  const viewer = prefsViewer;
+  prefsSynced.add(viewer);
+  try {
+    const { data, error } = await prefsRpc('fn_player_hud_prefs_get');
+    if (error || !data || typeof data !== 'object') throw new Error('unreadable');
+    const answer = data as { ok?: unknown; plate_stats?: unknown };
+    if (answer.ok !== true) throw new Error('refused');
+    if (prefsViewer !== viewer) return 'skipped';
+    const device = cleanPlayerHudPlateStore(readPlateStore()) ?? {};
+    if (answer.plate_stats === null || answer.plate_stats === undefined) {
+      if (Object.keys(device).length) savePlateChoiceToAccount(device);
+      return 'device';
+    }
+    const account = cleanPlayerHudPlateStore(answer.plate_stats);
+    if (!account) return 'unknown';
+    if (sameStore(account, device)) return 'same';
+    writePlateStore(account);
+    return 'account';
+  } catch {
+    // Ask again on the next table: a failed read is not "the account holds nothing".
+    prefsSynced.delete(viewer);
+    return 'unknown';
+  }
 }
 
 export function subscribePlayerHudPlateChoice(listener: () => void): () => void {
@@ -624,4 +726,13 @@ export function __resetPlayerHudForTests(deps: PlayerHudDeps = {}): void {
   own.clear();
   backOff.clear();
   storeDeps = deps;
+  prefsViewer = null;
+  prefsSynced.clear();
+}
+
+/** Test seam: stand in the account read and write for the plate choice. */
+export function __setPlayerHudPrefsDepsForTests(deps: PlayerHudPrefsDeps = {}): void {
+  prefsDeps = deps;
+  prefsViewer = null;
+  prefsSynced.clear();
 }

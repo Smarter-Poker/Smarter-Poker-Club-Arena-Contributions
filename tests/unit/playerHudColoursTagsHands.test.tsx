@@ -147,7 +147,7 @@ describe('the seat plate colours', () => {
     );
     // VPIP 32.1 Loose, PFR 9.4 Passive, 3-Bet 6.5 Normal, Agg 41 (engine) Typical.
     expect(tones).toEqual(['high', 'low', 'mid', 'mid']);
-    expect(plate()!.getAttribute('aria-label')).toContain('VPIP 32 Percent Loose');
+    expect(plate()!.getAttribute('aria-label')).toContain('VPIP 32 Loose');
   });
 });
 

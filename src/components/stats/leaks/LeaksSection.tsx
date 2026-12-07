@@ -30,6 +30,8 @@ import {
   type OwnHudPacketResult,
 } from '../../../services/playerHud/leaks/leaksService';
 import type { PlayerHudFormat } from '../../../services/playerHud/playerHudTypes';
+import { weeklyLeakSummary } from '../../../services/playerHud/leaks/weeklyLeaks';
+import { WeeklyLeaksCard } from './WeeklyLeaksCard';
 import './LeaksSection.css';
 
 const rate = (value: number): string => `${value.toFixed(1)}%`;
@@ -173,8 +175,18 @@ export default function LeaksSection({
     () => (result?.status === 'ok' ? detectLeaks(result.packet) : null),
     [result]
   );
+  // Your Leaks This Week (wave 3): the same packet read against its seven-day trend; no second request.
+  const weekly = useMemo(
+    () => (result?.status === 'ok' ? weeklyLeakSummary(result.packet) : null),
+    [result]
+  );
 
   // Not asked yet, not available (the engine's option is off), or unreadable: nothing renders.
   if (!report) return null;
-  return <LeaksSectionView report={report} onTrain={openLeakTraining} />;
+  return (
+    <>
+      {weekly && <WeeklyLeaksCard summary={weekly} onTrain={openLeakTraining} />}
+      <LeaksSectionView report={report} onTrain={openLeakTraining} />
+    </>
+  );
 }

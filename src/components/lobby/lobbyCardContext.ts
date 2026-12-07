@@ -45,6 +45,12 @@ export interface LobbyRowContext {
    * (notedPlayersFilter.ts). The row prints a post-it per colour.
    */
   notedSeatColours?: (entry: LobbyEntry) => readonly string[];
+  /**
+   * A player the viewer has tagged in their own private notes is seated in this cash game (Smarter HUD
+   * wave 3, 2026-12-06; useTaggedPlayersLobbyMarks.ts). False for a tournament, an anonymous table and a
+   * Lightning pool. The row prints one small lavender tag mark; never a statistic.
+   */
+  taggedSeatHere?: (entry: LobbyEntry) => boolean;
 }
 export type LobbyPlayerState = 'seated' | 'waitlisted' | 'registered' | null;
 

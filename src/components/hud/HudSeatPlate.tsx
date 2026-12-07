@@ -28,16 +28,23 @@
  * a tag, a card, the button or a neighbour takes every place, it STANDS DOWN (hidden, not tappable) until
  * one is free: a number is never worth covering the game. At a showdown the lane belongs to the hand
  * name, and the plate stands down until it clears (PlayerHud.css).
+ *
+ * WAVE 3 (2026-12-06). A hand count at the engine's band prints "500+" (hudSampleBands.ts). While the
+ * table's socket is reconnecting or the last HUD read could not be answered, the plate keeps the seat's
+ * last known numbers, dimmed and marked Not Live (data-stale), instead of blanking; the numbers are keyed
+ * by the seated player's id, so a new occupant of the chair never inherits them. The spoken label reads
+ * "<name> Smarter HUD. Opponent Stats: VPIP 42 Loose, PFR 9 ..." and the text follows the phone's
+ * text-size setting (PlayerHud.css, --hud-px).
  */
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { playerHudRenders } from '../../services/playerHud/PlayerHudService';
 import {
-  hudCount,
   hudPlateLabel,
   hudSampleWord,
   hudStatLabel,
   hudWhole,
 } from '../../services/playerHud/playerHudText';
+import { hudHandsShown } from '../../services/playerHud/hudSampleBands';
 import { hudStatBand } from '../../services/playerHud/hudStatRanges';
 import { usePlayerHudContext } from './playerHudContextValue';
 import { HudNoteTagMark } from './HudNoteTagMark';
@@ -469,13 +476,15 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
 
   const stats = seat.plate.slice(0, HUD_PLATE_MAX_STATS);
   const noteTags = context.noteTagsFor(playerId);
+  const stale = hud?.live === false;
   const spoken = [
     ...stats.map((stat) => {
       const { word } = hudStatBand(stat);
-      return `${hudStatLabel(stat)} ${hudWhole(stat.pct)} Percent${word ? ` ${word}` : ''}`;
+      return `${hudStatLabel(stat)} ${hudWhole(stat.pct)}${word ? ` ${word}` : ''}`;
     }),
-    `${hudCount(seat.hands)} Hands`,
+    `${hudHandsShown(seat.hands)} Hands`,
     hudSampleWord(seat.confidence),
+    ...(stale ? ['Not Live'] : []),
     ...(noteTags.length > 0 ? [`Your Tags: ${noteTags.join(', ')}`] : []),
   ].join(', ');
 
@@ -486,7 +495,8 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
       className="hud-plate"
       data-dock="under"
       data-confidence={seat.confidence}
-      aria-label={`${playerName} Smarter HUD: ${spoken}. Open Player HUD`}
+      data-stale={stale ? 'true' : undefined}
+      aria-label={`${playerName} Smarter HUD. Opponent Stats: ${spoken}. Open Player HUD`}
       onClick={(event) => {
         event.stopPropagation();
         context.openSheet({ userId: playerId, name: playerName });
@@ -520,7 +530,7 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
           <span className="hud-meter__light" />
         </span>
         {/* The hand count is off the phone plate (it lives in the sheet); a wide table has room. */}
-        <span className="hud-plate__hands">{hudCount(seat.hands)} Hands</span>
+        <span className="hud-plate__hands">{hudHandsShown(seat.hands)} Hands</span>
         {/* From 600px the strip is a grid: the mark stands in the foot instead (PlayerHud.css). */}
         <HudNoteTagMark tags={noteTags} foot />
       </span>

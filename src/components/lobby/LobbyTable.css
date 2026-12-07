@@ -240,6 +240,20 @@
   white-space: nowrap;
   color: #9fbacc;
 }
+/* A player the viewer has tagged is seated here (Smarter HUD wave 3): the HUD plate's lavender tag shape. */
+.lt-tagged {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+.lt-tagged__mark {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  background: #c4b1ff;
+  clip-path: polygon(0 0, 62% 0, 100% 50%, 62% 100%, 0 100%);
+}
 .lt-noted__more {
   color: #dce5ef;
 }

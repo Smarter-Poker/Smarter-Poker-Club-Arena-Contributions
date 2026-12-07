@@ -75,7 +75,7 @@ export function HudMyStats({
     >
       <div className="hud-sheet__bar">
         {loaded.phase === 'ready' ? (
-          <HudSampleLine hands={loaded.packet.hands} confidence={loaded.packet.confidence} />
+          <HudSampleLine hands={loaded.packet.hands} confidence={loaded.packet.confidence} own />
         ) : (
           <p className="hud-sample">
             <span className="hud-sample__words">How Other Players See You</span>
@@ -113,7 +113,7 @@ export function HudMyStats({
           </div>
         </div>
       )}
-      {loaded.phase === 'ready' && <HudStatBoard packet={loaded.packet} helpOpen={helpOpen} />}
+      {loaded.phase === 'ready' && <HudStatBoard packet={loaded.packet} helpOpen={helpOpen} own />}
     </HudSheetFrame>
   );
 }

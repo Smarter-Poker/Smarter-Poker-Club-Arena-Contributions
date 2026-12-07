@@ -36,6 +36,15 @@ import {
   type NameableProfile,
 } from '../../utils/playerDisplayName';
 import { LABEL_TO_HEX, PLAYER_TAGS } from '../PlayerNotesService';
+import { HUD_QUICK_TAGS } from '../playerHud/hudNoteTags';
+
+/**
+ * Every tag a search can match: the note dialog's catalogue and the Smarter HUD's quick tags (wave 3,
+ * 2026-12-06), which the HUD Notes tab writes to the same column, so My Notes finds "Calls Too Much".
+ */
+const SEARCHABLE_TAGS: readonly string[] = [
+  ...new Set<string>([...PLAYER_TAGS, ...HUD_QUICK_TAGS]),
+];
 
 export const LIBRARY_PAGE_SIZE = 50;
 /** The same ceiling as PlayerNotesService.getNotedTargets. */
@@ -97,7 +106,7 @@ function containsPattern(search: string): string {
 export function searchFilter(search: string, names: NameIndex | null): string {
   const needle = search.toLowerCase();
   const parts = [`notes.ilike.${quoted(containsPattern(search))}`];
-  const tags = PLAYER_TAGS.filter((tag) => tag.toLowerCase().includes(needle));
+  const tags = SEARCHABLE_TAGS.filter((tag) => tag.toLowerCase().includes(needle));
   if (tags.length > 0) parts.push(`tags.ov.{${tags.map(quoted).join(',')}}`);
   if (names) {
     const ids: string[] = [];

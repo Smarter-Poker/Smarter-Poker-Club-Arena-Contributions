@@ -44,6 +44,11 @@ export interface UsePlayerHudOptions {
   seatKey?: string;
   /** The table's current hand number. */
   handNumber?: number | null;
+  /**
+   * False while the table's own socket is reconnecting (wave 3). The plates keep the last packet's numbers
+   * and say they are not live; defaults to true.
+   */
+  connected?: boolean;
 }
 
 export interface PlayerHudView {
@@ -59,6 +64,12 @@ export interface PlayerHudView {
   /** Entitled and switched on: the plates may draw. */
   showPlates: boolean;
   trialHandsLeft: number | null;
+  /**
+   * True when the numbers on show are the engine's latest answer and the table's socket is up. False while
+   * a packet is held through a failed read ('unknown') or a reconnect: the plates keep the last known
+   * numbers, marked not live, until a fresh packet arrives (wave 3, 2026-12-06).
+   */
+  live: boolean;
   seatFor: (userId: string | null | undefined) => PlayerHudSeat | null;
 }
 
@@ -74,7 +85,7 @@ export function usePlayerHud(
 ): PlayerHudView {
   const viewerId = realViewer(options.viewerId);
   const table = tableId ?? null;
-  const { seatKey = '', handNumber = null } = options;
+  const { seatKey = '', handNumber = null, connected = true } = options;
 
   const subscribe = useCallback(
     (listener: () => void) => subscribePlayerHudTable(viewerId, table, listener),
@@ -141,9 +152,11 @@ export function usePlayerHud(
       ? Math.max(0, Math.floor(packet.trialHandsLeft))
       : null;
   const status = state.status;
+  const live = status === 'ok' && connected;
   // One object per change, so the seats that read it re-render only when something moved.
   return useMemo(
     () => ({
+      live,
       status,
       packet,
       access,
@@ -154,6 +167,6 @@ export function usePlayerHud(
       trialHandsLeft,
       seatFor,
     }),
-    [status, packet, access, entitled, switchedOn, trialHandsLeft, seatFor]
+    [live, status, packet, access, entitled, switchedOn, trialHandsLeft, seatFor]
   );
 }

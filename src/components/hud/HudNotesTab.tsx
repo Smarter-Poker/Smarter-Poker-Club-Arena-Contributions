@@ -10,6 +10,9 @@
  * opponent's seat plate carries a small tag mark (HudNoteTagMark), seen only by the note's author.
  *
  * A note that could not be read is never overwritten: Save stays off until a reload succeeds.
+ *
+ * My Notes (wave 3, 2026-12-06): one key opens the list of every opponent the viewer has noted or tagged
+ * (HudMyNotes) in place of this note; the note being written stays as typed underneath it.
  */
 import { useEffect, useRef, useState } from 'react';
 import { NOTE_COLORS, playerNotesService } from '../../services/PlayerNotesService';
@@ -17,6 +20,7 @@ import { hudNoteTagChoices } from '../../services/playerHud/hudNoteTags';
 import { reportError } from '../../utils/errorReporter';
 import type { PlayerHudGroup } from '../../services/playerHud/playerHudTypes';
 import { staleNoteReadLine, staleNoteReads } from '../../services/notes/staleNoteRead';
+import { HudMyNotes } from './HudMyNotes';
 import './PlayerHud.css';
 
 export interface HudNotesTabProps {
@@ -47,6 +51,7 @@ export function HudNotesTab({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [showAll, setShowAll] = useState(false);
   const scope = `${viewerId}:${targetId}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -122,98 +127,110 @@ export function HudNotesTab({
   const staleReads = groups ? staleNoteReads(tags, groups, confidence) : [];
 
   return (
-    <div className="hud-notes">
-      {staleReads.length > 0 && (
-        <div className="hud-notes__stale" role="note" data-testid="hud-note-stale-read">
-          <p className="hud-notes__stale-title">Your Read May Be Out Of Date</p>
-          <ul className="hud-notes__stale-list">
-            {staleReads.map((read) => (
-              <li key={read.tag}>{staleNoteReadLine(read)}</li>
-            ))}
-          </ul>
-        </div>
+    <>
+      {showAll && (
+        <HudMyNotes
+          viewerId={viewerId}
+          onBack={() => setShowAll(false)}
+          backLabel={`Back To ${targetName}`}
+        />
       )}
-      <label className="hud-notes__label" htmlFor={`hud-note-${targetId}`}>
-        Your Private Note On {targetName}
-      </label>
-      <textarea
-        id={`hud-note-${targetId}`}
-        className="hud-notes__text"
-        value={text}
-        maxLength={HUD_NOTE_MAX_LENGTH}
-        rows={3}
-        placeholder="What Did You See?"
-        onChange={(event) => {
-          setText(event.target.value);
-          setMessage('');
-        }}
-      />
-      <div className="hud-notes__label" id={`hud-note-colour-${targetId}`}>
-        Colour
-      </div>
-      <div
-        className="hud-notes__colours"
-        role="radiogroup"
-        aria-labelledby={`hud-note-colour-${targetId}`}
-      >
-        {NOTE_COLORS.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            role="radio"
-            aria-checked={color === entry.hex}
-            className="hud-notes__colour"
-            onClick={() => {
-              setColor(entry.hex);
-              setMessage('');
-            }}
-          >
-            <span
-              className="hud-notes__swatch"
-              style={{ backgroundColor: entry.hex }}
-              aria-hidden="true"
-            />
-            {entry.name}
-          </button>
-        ))}
-      </div>
-      <div className="hud-notes__label" id={`hud-note-tags-${targetId}`}>
-        Tags
-      </div>
-      <div className="hud-notes__tags" role="group" aria-labelledby={`hud-note-tags-${targetId}`}>
-        {hudNoteTagChoices(tags).map((tag) => (
-          <button
-            key={tag}
-            type="button"
-            aria-pressed={tags.includes(tag)}
-            className="hud-notes__tag"
-            onClick={() => {
-              setTags((held) =>
-                held.includes(tag) ? held.filter((entry) => entry !== tag) : [...held, tag]
-              );
-              setMessage('');
-            }}
-          >
-            {tag}
-          </button>
-        ))}
-      </div>
-      <div className="hud-keys hud-notes__save">
-        <button
-          type="button"
-          className="hud-key-button hud-key-button--primary"
-          onClick={() => void save()}
-          disabled={saving}
+      <div className="hud-notes" hidden={showAll}>
+        {staleReads.length > 0 && (
+          <div className="hud-notes__stale" role="note" data-testid="hud-note-stale-read">
+            <p className="hud-notes__stale-title">Your Read May Be Out Of Date</p>
+            <ul className="hud-notes__stale-list">
+              {staleReads.map((read) => (
+                <li key={read.tag}>{staleNoteReadLine(read)}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <label className="hud-notes__label" htmlFor={`hud-note-${targetId}`}>
+          Your Private Note On {targetName}
+        </label>
+        <textarea
+          id={`hud-note-${targetId}`}
+          className="hud-notes__text"
+          value={text}
+          maxLength={HUD_NOTE_MAX_LENGTH}
+          rows={3}
+          placeholder="What Did You See?"
+          onChange={(event) => {
+            setText(event.target.value);
+            setMessage('');
+          }}
+        />
+        <div className="hud-notes__label" id={`hud-note-colour-${targetId}`}>
+          Colour
+        </div>
+        <div
+          className="hud-notes__colours"
+          role="radiogroup"
+          aria-labelledby={`hud-note-colour-${targetId}`}
         >
-          {saving ? 'Saving' : 'Save Note'}
-        </button>
+          {NOTE_COLORS.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              role="radio"
+              aria-checked={color === entry.hex}
+              className="hud-notes__colour"
+              onClick={() => {
+                setColor(entry.hex);
+                setMessage('');
+              }}
+            >
+              <span
+                className="hud-notes__swatch"
+                style={{ backgroundColor: entry.hex }}
+                aria-hidden="true"
+              />
+              {entry.name}
+            </button>
+          ))}
+        </div>
+        <div className="hud-notes__label" id={`hud-note-tags-${targetId}`}>
+          Tags
+        </div>
+        <div className="hud-notes__tags" role="group" aria-labelledby={`hud-note-tags-${targetId}`}>
+          {hudNoteTagChoices(tags).map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              aria-pressed={tags.includes(tag)}
+              className="hud-notes__tag"
+              onClick={() => {
+                setTags((held) =>
+                  held.includes(tag) ? held.filter((entry) => entry !== tag) : [...held, tag]
+                );
+                setMessage('');
+              }}
+            >
+              {tag}
+            </button>
+          ))}
+        </div>
+        <div className="hud-keys hud-notes__save">
+          <button
+            type="button"
+            className="hud-key-button hud-key-button--primary"
+            onClick={() => void save()}
+            disabled={saving}
+          >
+            {saving ? 'Saving' : 'Save Note'}
+          </button>
+          <button type="button" className="hud-key-button" onClick={() => setShowAll(true)}>
+            My Notes
+          </button>
+        </div>
+        {message ? (
+          <p className="hud-notes__message" role="status">
+            {message}
+          </p>
+        ) : null}
       </div>
-      {message ? (
-        <p className="hud-notes__message" role="status">
-          {message}
-        </p>
-      ) : null}
-    </div>
+    </>
   );
 }
 

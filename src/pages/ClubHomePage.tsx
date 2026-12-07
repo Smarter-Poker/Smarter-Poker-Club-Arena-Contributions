@@ -187,6 +187,7 @@ import ConfirmModal from '../components/common/ConfirmModal';
 import { retryFetch } from '../utils/retryFetch';
 import StickyLobbyFilters from '../components/lobby/StickyLobbyFilters';
 import { useNotedPlayersLobbyFilter } from '../components/lobby/useNotedPlayersLobbyFilter';
+import { useTaggedPlayersLobbyMarks } from '../components/lobby/useTaggedPlayersLobbyMarks';
 import type { NoteFilterValue } from '../hooks/useNoteFilter';
 import './ClubHomePage.css';
 import '../components/lobby/ClubLobbyCommandTop.css';
@@ -1159,6 +1160,8 @@ function ClubHomePageContent({
      not saved: it is for this visit to this club. */
   const [boardReadSeq, setBoardReadSeq] = useState(0);
   const notedFilter = useNotedPlayersLobbyFilter(boardReadSeq);
+  // Smarter HUD wave 3: a small tag mark on a cash game where a player the viewer tagged is seated.
+  const taggedSeatHere = useTaggedPlayersLobbyMarks(boardReadSeq);
   const setNotedFilterValue = notedFilter.setValue;
   useEffect(() => {
     setNotedFilterValue('all');
@@ -5393,6 +5396,7 @@ function ClubHomePageContent({
       registeredIds: registeredTournamentIds,
       favoriteIds: favoriteGameIds,
       notedSeatColours: notedSeatColours,
+      taggedSeatHere,
       inviteCode: clubInviteCode,
       onToggleFavorite: currentUserId ? handleToggleFavorite : undefined,
       /* The card's buttons run the SAME flows the game-lobby panel
@@ -5485,6 +5489,7 @@ function ClubHomePageContent({
       registeredTournamentIds,
       favoriteGameIds,
       notedSeatColours,
+      taggedSeatHere,
       clubInviteCode,
       currentUserId,
       handleToggleFavorite,

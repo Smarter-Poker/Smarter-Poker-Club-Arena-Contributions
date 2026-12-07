@@ -1,0 +1,51 @@
+/* MY NOTES ON PLAYER STATS, IN #SMARTERDESIGN (2026-12-06, Smarter HUD wave 3).
+   The case, title and key come from ArenaWorkspace.css; the list is the HUD's (PlayerHud.css).
+   Every rule is scoped under .arena-workspace. */
+
+.arena-workspace .stats-mynotes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.arena-workspace .stats-mynotes > * {
+  position: relative;
+  z-index: 2;
+}
+
+.arena-workspace .stats-mynotes > .arena-section-title {
+  gap: 8px;
+  margin: 0;
+}
+
+.arena-workspace .stats-mynotes__name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.arena-workspace .stats-mynotes > .arena-section-title small {
+  color: #9fbacc;
+  font:
+    12px/1.2 Arial,
+    sans-serif;
+  white-space: nowrap;
+}
+
+.arena-workspace .stats-mynotes__actions {
+  margin: 0;
+}
+
+.arena-workspace .stats-mynotes__open:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 2px;
+}
+
+.arena-workspace .stats-mynotes__list {
+  padding: 2px 0 0;
+}
+
+/* iOS zooms into a field under 16px: the search keeps 16px on this page. */
+.arena-workspace .stats-mynotes__list .hud-mynotes__input {
+  font-size: 16px;
+}

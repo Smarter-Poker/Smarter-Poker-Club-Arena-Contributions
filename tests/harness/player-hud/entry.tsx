@@ -57,7 +57,12 @@ __resetPlayerHudForTests({
 createRoot(document.getElementById('root')!).render(
   <ToastProvider>
     <ConsoleSkinProvider value="smarterdesign">
-      <PlayerHudProvider tableId={FIXTURE_TABLE_ID} viewerId={FIXTURE_VIEWER_ID} handNumber={1001}>
+      <PlayerHudProvider
+        tableId={FIXTURE_TABLE_ID}
+        viewerId={FIXTURE_VIEWER_ID}
+        handNumber={1001}
+        connected={data.connected !== 'false'}
+      >
         <HudScene />
       </PlayerHudProvider>
     </ConsoleSkinProvider>

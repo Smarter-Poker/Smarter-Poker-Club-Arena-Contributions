@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { usePlayerHud } from '../../hooks/usePlayerHud';
 import { useHudNoteTags } from './useHudNoteTags';
 import { noteHudSessionPacket } from '../../services/playerHud/hudSessionRecap';
+import { syncPlayerHudPlatePrefs } from '../../services/playerHud/PlayerHudService';
 import {
   hudFunnelStepsForSheet,
   hudFunnelStepsForView,
@@ -31,6 +32,8 @@ export interface PlayerHudProviderProps {
   handNumber?: number | null;
   /** True while this table is the foreground active tab (defaults to true). */
   active?: boolean;
+  /** False while the table's socket is reconnecting: the plates keep their numbers, marked not live. */
+  connected?: boolean;
   children: ReactNode;
 }
 
@@ -39,6 +42,7 @@ export function PlayerHudProvider({
   viewerId,
   handNumber,
   active = true,
+  connected = true,
   children,
 }: PlayerHudProviderProps) {
   const [seated, setSeated] = useState<Record<string, number>>({});
@@ -55,10 +59,15 @@ export function PlayerHudProvider({
     };
   }, []);
   const seatKey = useMemo(() => Object.keys(seated).sort().join(','), [seated]);
-  const hud = usePlayerHud(tableId, { viewerId, seatKey, handNumber });
+  const hud = usePlayerHud(tableId, { viewerId, seatKey, handNumber, connected });
   const realViewer = viewerId && viewerId !== 'guest' ? viewerId : null;
   // The viewer's own note tags, read only while the plates may draw (an entitled viewer, switched on).
   const noteTagsFor = useHudNoteTags(realViewer, seatKey, hud.showPlates);
+  // The plate choice saved on the account (wave 3): read once per session, the first time an entitled
+  // viewer sees a table. The account copy wins over this device's copy when they differ.
+  useEffect(() => {
+    if (realViewer && hud.entitled) void syncPlayerHudPlatePrefs(realViewer);
+  }, [realViewer, hud.entitled]);
 
   // The session recap (src/services/playerHud/hudSessionRecap.ts): count what the HUD showed this viewer.
   useEffect(() => {

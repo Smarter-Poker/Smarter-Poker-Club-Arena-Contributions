@@ -25,6 +25,11 @@ export interface TableHudProps {
   handNumber?: number | null;
   /** True while this table is the foreground tab. */
   active: boolean;
+  /**
+   * False while the table's socket is reconnecting (wave 3): the plates keep their last numbers, marked not
+   * live, until a fresh packet arrives. Defaults to true.
+   */
+  connected?: boolean;
   children: ReactNode;
 }
 
@@ -42,6 +47,7 @@ export function TableHud({
   heroSeat,
   handNumber,
   active,
+  connected = true,
   children,
 }: TableHudProps) {
   return (
@@ -50,6 +56,7 @@ export function TableHud({
       viewerId={tableHudViewerId(userId, heroSeat)}
       handNumber={handNumber}
       active={active}
+      connected={connected}
     >
       {children}
     </PlayerHudProvider>

@@ -1,0 +1,134 @@
+/* YOUR LEAKS THIS WEEK, IN #SMARTERDESIGN (2026-12-06, Smarter HUD wave 3).
+   The case, title, tiles, rows and key come from ArenaWorkspace.css; this sheet only lays them out.
+   Every rule is scoped under .arena-workspace. Mobile first: the base rules are the 375px layout. */
+
+.arena-workspace .stats-weekly {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.arena-workspace .stats-weekly > * {
+  position: relative;
+  z-index: 2;
+}
+
+.arena-workspace .stats-weekly > .arena-section-title {
+  gap: 8px;
+  margin: 0;
+}
+
+.arena-workspace .stats-weekly__name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.arena-workspace .stats-weekly > .arena-section-title small {
+  color: #9fbacc;
+  font:
+    12px/1.2 Arial,
+    sans-serif;
+  white-space: nowrap;
+}
+
+.arena-workspace .stats-weekly__meters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+}
+
+.arena-workspace .stats-weekly__meters > .arena-meter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.arena-workspace .stats-weekly__meters dt {
+  color: #9fbacc;
+  font:
+    700 10px/1.2 'Arial Narrow',
+    Arial,
+    sans-serif;
+}
+
+.arena-workspace .stats-weekly__meters dd {
+  margin: 0;
+  color: #f1f5fc;
+  font:
+    800 18px/1.1 'Arial Narrow',
+    Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.arena-workspace .stats-weekly__meters [data-tone='live'] dd {
+  color: #74dfff;
+}
+
+.arena-workspace .stats-weekly__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.arena-workspace .stats-weekly__row,
+.arena-workspace .stats-weekly__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 8px 10px;
+}
+
+.arena-workspace .stats-weekly__head {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.arena-workspace .stats-weekly__title,
+.arena-workspace .stats-weekly__statetitle {
+  margin: 0;
+  color: #f1f5fc;
+  font:
+    700 15px/1.2 'Arial Narrow',
+    Arial,
+    sans-serif;
+}
+
+.arena-workspace .stats-weekly__move,
+.arena-workspace .stats-weekly__statenote {
+  margin: 2px 0 0;
+  color: #9fbacc;
+  font:
+    13px/1.35 Arial,
+    sans-serif;
+}
+
+.arena-workspace .stats-weekly__row[data-move='closer'] .stats-weekly__move {
+  color: #74dfff;
+}
+
+.arena-workspace .stats-weekly__row[data-move='further'] .stats-weekly__move {
+  color: #ffb36b;
+}
+
+.arena-workspace .stats-weekly__actions {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.arena-workspace .stats-weekly__actions > .stats-weekly__train {
+  min-width: 96px;
+}
+
+.arena-workspace .stats-weekly__train:focus-visible {
+  outline: 2px solid #9ae5ff;
+  outline-offset: 2px;
+}

@@ -322,7 +322,8 @@ describe('the seat plate', () => {
     ]);
     // The hand count is not one of the plate's numbers: it has its own element, which the phone
     // stylesheet hides, and it is printed in the sheet.
-    expect(element.querySelector('.hud-plate__hands')?.textContent).toBe('1,284 Hands');
+    // 1,284 is past the engine's band (wave 3): it prints as "500+", never as the exact count.
+    expect(element.querySelector('.hud-plate__hands')?.textContent).toBe('500+ Hands');
     // Colour is never the only signal: each number has a shape mark for its tone.
     expect(
       [...element.querySelectorAll('.hud-tone-mark')].map((m) => m.getAttribute('data-tone'))
@@ -330,7 +331,7 @@ describe('the seat plate', () => {
     expect(element.querySelector('.hud-meter')?.getAttribute('data-confidence')).toBe('3');
     expect(element.querySelectorAll('.hud-meter__light')).toHaveLength(3);
     expect(element.getAttribute('aria-label')).toBe(
-      'RiverFox Smarter HUD: VPIP 32 Percent Loose, PFR 9 Percent Passive, 3-Bet 7 Percent Normal, Aggression 41 Percent Typical, 1,284 Hands, Solid Sample. Open Player HUD'
+      'RiverFox Smarter HUD. Opponent Stats: VPIP 32 Loose, PFR 9 Passive, 3-Bet 7 Normal, Aggression 41 Typical, 500+ Hands, Solid Sample. Open Player HUD'
     );
   });
 
@@ -366,9 +367,14 @@ describe('the seat plate', () => {
     expect(phone).toMatch(/\.hud-plate__stat--wide,\s*\.hud-plate__hands \{\s*display: none;\s*\}/);
     expect(wide).toMatch(/\.hud-plate__stat--wide \{\s*display: inline-flex;/);
     expect(wide).toMatch(/\.hud-plate__hands \{\s*display: block;/);
-    // The phone number is at least 11px, and its name is printed beside it.
-    const num = phone.match(/\.hud-plate__num \{[^}]*font-size: ([\d.]+)px/);
-    const label = phone.match(/\.hud-plate__label \{[^}]*font-size: ([\d.]+)px/);
+    // The phone number is at least 11px, and its name is printed beside it. Sizes are N * var(--hud-px),
+    // which is exactly N px at the default text size and grows with the phone's setting (wave 3).
+    const num = phone.match(
+      /\.hud-plate__num \{[^}]*font-size: calc\(([\d.]+) \* var\(--hud-px\)\)/
+    );
+    const label = phone.match(
+      /\.hud-plate__label \{[^}]*font-size: calc\(([\d.]+) \* var\(--hud-px\)\)/
+    );
     expect(Number(num?.[1])).toBeGreaterThanOrEqual(11);
     expect(Number(label?.[1])).toBeGreaterThanOrEqual(8);
   });
@@ -681,7 +687,8 @@ describe('the player sheet', () => {
     const tile = document.querySelector('.hud-tile')!;
     expect(tile.querySelector('.hud-tile__label')?.textContent).toBe('VPIP');
     expect(tile.querySelector('.hud-tile__value')?.textContent).toBe('32.1%');
-    expect(tile.querySelector('.hud-tile__chances')?.textContent).toBe('1,284 Chances');
+    // Past the engine's per-statistic band (wave 3): "200+", never the exact count.
+    expect(tile.querySelector('.hud-tile__chances')?.textContent).toBe('200+ Chances');
     // The shared range table names the band (hudStatRanges.ts): VPIP 32.1 is above 32, Loose.
     expect(tile.querySelector('.hud-tile__tone')?.textContent).toBe('Loose');
     // The position group is filed under Preflop, with its own title.
@@ -1031,7 +1038,7 @@ describe('the stat board', () => {
     ]);
     const count = document.querySelector('.hud-tile--count')!;
     expect(count.querySelector('.hud-tile__label')?.textContent).toBe('Hands Together');
-    expect(count.querySelector('.hud-tile__value')?.textContent).toBe('352');
+    expect(count.querySelector('.hud-tile__value')?.textContent).toBe('200+');
     expect(count.textContent).not.toMatch(/%|Chances/);
     expect(screen.getByText('Brand New')).toBeTruthy();
   });

@@ -143,6 +143,7 @@ async function openOnce({
   format = 'cash',
   hole = 2,
   trialLeft = 12,
+  connected = 'true',
 }) {
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 2 });
   const file = (path) => (route) => {
@@ -244,6 +245,48 @@ async function openOnce({
       });
       return route.fulfill({ json: [row('h1', 1204871, 4), row('h2', 1204650, 19)] });
     }
+    // My Notes (wave 3): the name index, the library page and the opponents' names.
+    const decoded = decodeURIComponent(request.url());
+    if (decoded.includes('/player_notes') && decoded.includes('select=target_user_id&')) {
+      return route.fulfill({ json: ['p2', 'p4', 'p6'].map((id) => ({ target_user_id: id })) });
+    }
+    if (decoded.includes('/player_notes') && decoded.includes('last_seen_at')) {
+      const row = (id, target, notes, tags, color_label) => ({
+        id,
+        target_user_id: target,
+        notes,
+        tags,
+        color_label,
+        updated_at: new Date().toISOString(),
+        last_seen_at: null,
+      });
+      return route.fulfill({
+        headers: { 'content-range': '0-2/3', 'access-control-expose-headers': 'content-range' },
+        json: [
+          row(
+            'n2',
+            'p2',
+            'Calls Wide From The Blinds. Folded The River To A Big Bet Twice.',
+            ['Calls Too Much', 'Loose'],
+            'orange'
+          ),
+          row('n6', 'p6', 'Shoves Light After Losing A Big Pot.', ['Tilts'], 'red'),
+          row('n4', 'p4', '', ['Tight', 'Passive'], 'blue'),
+        ],
+      });
+    }
+    if (decoded.includes('/profiles')) {
+      const names = { p2: 'RiverFox', p4: 'NorthStar', p6: 'LuckyAce' };
+      return route.fulfill({
+        json: Object.entries(names).map(([id, name]) => ({
+          id,
+          username: name,
+          display_name: name,
+          arena_name: name,
+          avatar_url: null,
+        })),
+      });
+    }
     if (request.url().includes('/player_notes') && request.method() === 'GET') {
       const one = (request.headers().accept || '').includes('vnd.pgrst.object');
       const note = {
@@ -260,7 +303,7 @@ async function openOnce({
     route.fulfill({
       contentType: 'text/html',
       body:
-        `<html data-seats="${seats}" data-hud="${hud}" data-spectator="${spectator}" data-jackpot="${jackpot}" data-actions="${actions}" data-dealer="${dealer}" data-hint="${hint}" data-format="${format}" data-hole="${hole}" data-trial-left="${trialLeft}">` +
+        `<html data-seats="${seats}" data-hud="${hud}" data-spectator="${spectator}" data-jackpot="${jackpot}" data-actions="${actions}" data-dealer="${dealer}" data-hint="${hint}" data-format="${format}" data-hole="${hole}" data-trial-left="${trialLeft}" data-connected="${connected}">` +
         `<head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">` +
         `<style>${fontCss}\n${css}</style></head><body><div id="root"></div></body></html>`,
     })
@@ -667,6 +710,18 @@ for (const view of VIEWS) {
     if (tab === 'Notes') await page.waitForSelector('.hud-notes__text');
     await shot(page, `${view.key}-${n}-sheet-${tab.toLowerCase()}`);
   }
+  // My Notes (wave 3): every opponent the viewer has noted or tagged, from the Notes tab.
+  await page.getByRole('button', { name: 'My Notes', exact: true }).click();
+  await page.waitForSelector('.hud-mynotes__row', { timeout: 10000 });
+  await shot(page, `${view.key}-05c-sheet-my-notes`);
+  await page.locator('.hud-mynotes__back .hud-key-button').click();
+  await page.waitForSelector('.hud-notes__text');
+  // Tap a statistic's name for its meaning (wave 3).
+  await page.getByRole('tab', { name: 'Preflop' }).click();
+  await page.locator('.hud-tile__label-button').first().click();
+  await page.waitForSelector('.hud-tile__explain');
+  await shot(page, `${view.key}-02b-sheet-tap-explain`);
+  await page.locator('.hud-tile__label-button').first().click();
   // Hands Vs You, then the replayer it opens, then back to the numbers.
   await page.getByRole('button', { name: 'Hands Vs You', exact: true }).click();
   await page.waitForSelector('.hud-hands, .hud-board__empty:not([role])', { timeout: 10000 });
@@ -682,6 +737,12 @@ for (const view of VIEWS) {
   await page.getByRole('button', { name: 'My Stats', exact: true }).click();
   await page.waitForSelector('.hud-tile');
   await shot(page, `${view.key}-07-my-stats`);
+  await page.close();
+
+  // The plates held through a reconnect (wave 3): the last numbers, dimmed and marked not live.
+  page = await open({ ...view, hud: 'vip', connected: 'false' });
+  await audit(page, `${view.key} not live`);
+  await shot(page, `${view.key}-01c-plates-not-live`);
   await page.close();
 
   // The entitled key's panel, and the plate picker it opens (three picked, in order).

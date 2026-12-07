@@ -3,7 +3,8 @@
  *
  * The viewer picks up to four statistics for the seat plates, one choice for cash games and one for
  * tournament formats. The list is this table's game's own (PLAYER_HUD_PLATE_ALLOWED mirrors the engine),
- * the choice lives on this device only (PlayerHudService), and the first two picked are the two a phone
+ * the choice lives on this device and the signed-in account (PlayerHudService, the account copy wins),
+ * and the first two picked are the two a phone
  * plate prints. Nothing picked means the standard plate. A sheet, so it wears the console
  * (HudSheetFrame, .claude/skills/club-arena-console).
  */
