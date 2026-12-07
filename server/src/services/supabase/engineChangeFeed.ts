@@ -25,8 +25,10 @@ import { reconnectDelayMs } from './enginePgSession.js';
  *
  * This is a SIGNAL transport, as postgres_changes was. Neither replays: a
  * message sent while nobody listened is gone. `LightningOperatorEvents`
- * therefore keeps its operator resync on every `connected` transition here, and
- * falls back to `postgres_changes` only while this channel is down.
+ * therefore keeps its operator resync on every `connected` transition here. Its
+ * `postgres_changes` fallback is behind the runtime setting
+ * lightning.operatorEventsDatabaseFallback, compiled off since 2026-12-07, when
+ * `cash_cluster_events` left the publication (migration 20261207164003).
  */
 
 export const ENGINE_CHANGE_FEED_TOPIC = 'engine:change-feed';

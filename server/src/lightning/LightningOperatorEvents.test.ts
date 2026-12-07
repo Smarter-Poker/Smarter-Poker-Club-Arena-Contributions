@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LightningOperatorEvents } from './LightningOperatorEvents.js';
+import {
+  LightningOperatorEvents,
+  OPERATOR_EVENTS_DATABASE_FALLBACK_SETTING,
+  operatorEventsDatabaseFallbackFrom,
+} from './LightningOperatorEvents.js';
 vi.mock('../services/supabase.js', () => ({ supabase: {} }));
 vi.mock('../hub/ChannelHub.js', () => ({ channelHub: {} }));
 vi.mock('../services/errorReporter.js', () => ({ reportError: vi.fn() }));
@@ -175,12 +179,75 @@ describe('cash_cluster_events over the engine change feed (2026-12-05)', () => {
     expect(feed.states).toHaveLength(0);
   });
 
-  it('falls back to Realtime only after the grace while the feed is down, and retires it on connect with a resync', async () => {
+  it('with the fallback switch off (the compiled default) a feed outage opens no database subscription, and the reconnect resyncs', async () => {
     vi.useFakeTimers();
     try {
       const f = fixture();
       const feed = new FakeFeed();
+      feed.isConnected = true;
       const events = new LightningOperatorEvents(f.db as any, f.send, undefined, feed as any, 10);
+      events.start();
+      feed.deliver({ id: 1, game_id: 'cluster-a', kind: 'operator_drain', at: 'now' });
+      await vi.waitFor(() => expect(f.send).toHaveBeenCalledOnce());
+      feed.set(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(f.db.channel).not.toHaveBeenCalled();
+      feed.set(true);
+      expect(f.send).toHaveBeenLastCalledWith('club-a', { type: 'lightning_operator_resync' });
+      expect(operatorEventsDatabaseFallbackFrom(undefined)).toBe(false);
+      expect(operatorEventsDatabaseFallbackFrom({ values: {} })).toBe(false);
+      expect(
+        operatorEventsDatabaseFallbackFrom({
+          values: { [OPERATOR_EVENTS_DATABASE_FALLBACK_SETTING]: 1 },
+        })
+      ).toBe(true);
+      await events.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the switch is read when the grace ends, so publishing it needs no restart', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      const feed = new FakeFeed();
+      let allowed = false;
+      const events = new LightningOperatorEvents(
+        f.db as any,
+        f.send,
+        undefined,
+        feed as any,
+        10,
+        () => allowed
+      );
+      events.start();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(f.db.channel).not.toHaveBeenCalled();
+      feed.set(true);
+      allowed = true;
+      feed.set(false);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(f.db.channel).toHaveBeenCalledOnce();
+      await events.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('with the switch on, falls back to Realtime only after the grace while the feed is down, and retires it on connect with a resync', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      const feed = new FakeFeed();
+      const events = new LightningOperatorEvents(
+        f.db as any,
+        f.send,
+        undefined,
+        feed as any,
+        10,
+        () => true
+      );
       events.start();
       expect(f.db.channel).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(10);

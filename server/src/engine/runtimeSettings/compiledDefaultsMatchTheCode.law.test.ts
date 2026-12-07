@@ -51,6 +51,11 @@ import {
 import { OMAHA_RERAISED_FLOP_FOLD_FIELD_DEFAULT } from '../HorseOmahaReraisedFlopFoldPriced.js';
 import { RUNTIME_SETTINGS_REGISTRY } from './registry.js';
 import {
+  OPERATOR_EVENTS_DATABASE_FALLBACK_COMPILED,
+  OPERATOR_EVENTS_DATABASE_FALLBACK_SETTING,
+  operatorEventsDatabaseFallbackFrom,
+} from '../../lightning/LightningOperatorEvents.js';
+import {
   OPPONENT_RECORD_HALF_LIFE_DAYS_DEFAULT,
   OPPONENT_RECORD_WINDOW_DAYS_DEFAULT,
 } from '../HorseOwnRecordLongWindow.js';
@@ -126,6 +131,7 @@ const CODE_VALUE: Readonly<Record<string, number>> = {
   [MTT_NO_HUMAN_FIELD_FRACTION_SETTING]: MTT_NO_HUMAN_FIELD_FRACTION_COMPILED,
   // humanDemandHorseSupply rule C: 0 is off (a guaranteed MTT nobody entered starts as it always has)
   [GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING]: GUARANTEED_MTT_WAITS_FOR_HUMAN_COMPILED,
+  [OPERATOR_EVENTS_DATABASE_FALLBACK_SETTING]: OPERATOR_EVENTS_DATABASE_FALLBACK_COMPILED,
   // HorseOmahaOptionGameScope: 0 is "no scope" (only 4 or 5 confines an option to a game)
   ...Object.fromEntries(GAME_SCOPE_KEYS.map((key) => [key, 0])),
   // HorseOmahaBlanketRowsOffInPlo45Cash: 0 is "not listed" (only 1 lists a blanket row)
@@ -152,6 +158,7 @@ const ADDED_AFTER_THE_SEED: readonly string[] = [
   MTT_NO_HUMAN_FIELD_SCOPE_SETTING,
   MTT_NO_HUMAN_FIELD_FRACTION_SETTING,
   GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING,
+  OPERATOR_EVENTS_DATABASE_FALLBACK_SETTING,
   ...GAME_SCOPE_KEYS,
   ...BLANKET_ROW_OFF_KEYS,
   ...TEN_HAND_WINDOW_GAME_KEYS,
@@ -246,6 +253,13 @@ describe('every runtime-tunable setting has a published default equal to its com
           values: { ...COMPILED_RUNTIME_SETTINGS.values, [spec.key]: spec.min },
         });
         expect(on, spec.key).not.toEqual(off);
+      } else if (spec.consumer === 'lightning_operator_events') {
+        // operatorEventsDatabaseFallbackFrom (read by GameServer when the change feed's grace ends)
+        expect(spec.key, spec.key).toBe(OPERATOR_EVENTS_DATABASE_FALLBACK_SETTING);
+        expect(spec.compiledDefault).toBe(OPERATOR_EVENTS_DATABASE_FALLBACK_COMPILED);
+        expect(operatorEventsDatabaseFallbackFrom({ values: { [spec.key]: 1 } })).toBe(true);
+        expect(operatorEventsDatabaseFallbackFrom({ values: { [spec.key]: 0 } })).toBe(false);
+        expect(operatorEventsDatabaseFallbackFrom(COMPILED_RUNTIME_SETTINGS)).toBe(false);
       } else expect(spec.key.startsWith('lightning.fastFold'), spec.key).toBe(true);
     }
     expect(

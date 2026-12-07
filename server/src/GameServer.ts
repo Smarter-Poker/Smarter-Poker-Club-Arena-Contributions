@@ -177,7 +177,10 @@ import {
 } from './services/supabase.js';
 import { HorseFleetManager } from './services/HorseFleetManager.js';
 import { ClusterController } from './cluster/ClusterController.js';
-import { LightningOperatorEvents } from './lightning/LightningOperatorEvents.js';
+import {
+  LightningOperatorEvents,
+  operatorEventsDatabaseFallbackFrom,
+} from './lightning/LightningOperatorEvents.js';
 import { EngineChangeFeed, type FeedRealtimeClient } from './services/supabase/engineChangeFeed.js';
 import { LightningSupervisor } from './lightning/LightningSupervisor.js';
 import type { PresenceTableReport } from './lightning/LightningPresence.js';
@@ -4427,7 +4430,8 @@ export class GameServer {
    * process as a private Realtime broadcast (migration 20261205191347, topic
    * engine:change-feed) instead of through Realtime's WAL poller, skipping
    * retention deletes (~3,000/min) and redundant per-seat/tick sub-events.
-   * postgres_changes stays only as the fallback while the feed is down.
+   * postgres_changes is a fallback behind the runtime setting
+   * lightning.operatorEventsDatabaseFallback (compiled off, 2026-12-07).
    */
   private engineChangeFeed = new EngineChangeFeed({
     client: supabase as unknown as FeedRealtimeClient,
@@ -4445,7 +4449,9 @@ export class GameServer {
         ...receipt,
       });
     },
-    this.engineChangeFeed
+    this.engineChangeFeed,
+    undefined,
+    () => operatorEventsDatabaseFallbackFrom(engineRuntimeSettings().current())
   );
   private lightningSupervisor = new LightningSupervisor({
     presenceSource: () => this.lightningPresenceReports(),

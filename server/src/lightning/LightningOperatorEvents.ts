@@ -18,6 +18,30 @@ import {
 export const LIGHTNING_OPERATOR_FALLBACK_GRACE_MS = 5_000;
 const RECENT_EVENT_IDS = 512;
 
+/**
+ * THE DATABASE-CHANGES FALLBACK IS A SWITCH, COMPILED OFF (2026-12-07).
+ * The fallback and the change feed ride the same Realtime socket, so it only
+ * ever covered a failure of the broadcast channel alone. Once
+ * cash_cluster_events leaves the supabase_realtime publication (migration
+ * a_table_only_the_engine_read_leaves_the_realtime_publication) a
+ * postgres_changes subscription to it can deliver nothing, and opening one
+ * would set the subscription gauge to 1 while no event can arrive. Every feed
+ * connect still resyncs the operator screens, and a table re-reads top-up
+ * totals on reconnect and on each saved hand.
+ * 1 restores the fallback without a release, for use only after the table has
+ * been put back in the publication.
+ */
+export const OPERATOR_EVENTS_DATABASE_FALLBACK_SETTING =
+  'lightning.operatorEventsDatabaseFallback' as const;
+export const OPERATOR_EVENTS_DATABASE_FALLBACK_COMPILED = 0 as const;
+
+/** Exactly 1 is on. A missing snapshot or key is off. */
+export function operatorEventsDatabaseFallbackFrom(
+  snapshot: { values?: Readonly<Record<string, number>> } | null | undefined
+): boolean {
+  return snapshot?.values?.[OPERATOR_EVENTS_DATABASE_FALLBACK_SETTING] === 1;
+}
+
 const subscription = alwaysOnRegistry.gauge(
   'poker_lightning_operator_subscription',
   'Lightning operator event subscription is active'
@@ -43,12 +67,15 @@ export class LightningOperatorEvents {
     },
     /**
      * cash_cluster_events over the engine change feed (a private Realtime
-     * broadcast, 2026-12-05). When given, postgres_changes
-     * is only the fallback while the feed is down; every feed connect resyncs
-     * the operator screens exactly as a Realtime SUBSCRIBED did.
+     * broadcast, 2026-12-05). When given, postgres_changes is opened only
+     * while the feed is down and only if `fallbackAllowed` says so (compiled
+     * off since 2026-12-07); every feed connect resyncs the operator screens
+     * exactly as a Realtime SUBSCRIBED did.
      */
     private feed: EngineChangeFeed | null = null,
-    private fallbackGraceMs = LIGHTNING_OPERATOR_FALLBACK_GRACE_MS
+    private fallbackGraceMs = LIGHTNING_OPERATOR_FALLBACK_GRACE_MS,
+    /** Read when the grace ends; false leaves the feed as the only transport. */
+    private fallbackAllowed: () => boolean = () => false
   ) {}
   start(): void {
     if (!this.feed) {
@@ -83,7 +110,8 @@ export class LightningOperatorEvents {
     if (this.fallbackTimer || this.channel) return;
     this.fallbackTimer = setTimeout(() => {
       this.fallbackTimer = null;
-      if (!this.feed?.isConnected && this.feedOff.length) this.startRealtime();
+      if (!this.feed?.isConnected && this.feedOff.length && this.fallbackAllowed())
+        this.startRealtime();
     }, this.fallbackGraceMs);
     this.fallbackTimer.unref?.();
   }
