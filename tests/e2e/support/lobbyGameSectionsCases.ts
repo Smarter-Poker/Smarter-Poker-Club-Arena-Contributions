@@ -89,6 +89,32 @@ export function registerLobbyGameSectionsCases(lobbyGameSectionsFixture: () => P
       await page.keyboard.press('Escape');
       await expect(statusTrigger).toHaveAttribute('aria-expanded', 'false');
 
+      // Nothing on the Sort row is printed over its neighbour (2026-12-06: the
+      // Cash Games title covered Active Now on a phone).
+      const sortRow = page.locator('.lobby-sortline');
+      const sortTitle = sortRow.locator('.lobby-sortline__title');
+      if (width <= 900) await expect(sortTitle).toBeHidden();
+      else await expect(sortTitle).toBeVisible();
+      const sortRowOverlaps = await sortRow.evaluate((row) => {
+        const ink = [...row.children]
+          .map((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const box = el.getBoundingClientRect();
+            const text = range.getBoundingClientRect();
+            return {
+              name: el.textContent,
+              width: box.width,
+              left: Math.min(box.left, text.width ? text.left : box.left),
+              right: Math.max(box.right, text.width ? text.right : box.right),
+            };
+          })
+          .filter((item) => item.width > 0);
+        const edge = row.getBoundingClientRect().right;
+        return ink.filter((item, i) => item.right > (ink[i + 1]?.left ?? edge) + 0.5);
+      });
+      expect(sortRowOverlaps).toEqual([]);
+
       // Sort dropdown is visible above the game list and updates selection.
       const sortTrigger = page.getByRole('button', { name: /^Sort:/ });
       expect((await sortTrigger.boundingBox())!.height).toBeGreaterThanOrEqual(44);

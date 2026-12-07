@@ -661,6 +661,87 @@
   outline-offset: -3px;
 }
 
+/* On mobile the Active Now, All Games and Quick Seat keys need the row. The
+   section title repeats the lit Cash Games key above and printed over them. */
+@media (max-width: 900px) {
+  .club-home
+    .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+    .lobby-sortline:has(> .quickprefs__chip)
+    .lobby-sortline__title {
+    display: none;
+  }
+
+  .club-home
+    .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+    .lobby-sortline:has(> .quickprefs__chip)
+    .lobby-sortline__rule {
+    margin-left: auto;
+  }
+}
+
+/* Phone widths: the three keys and Sort share one row without running off it. */
+@media (max-width: 480px) {
+  .club-home
+    .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+    .lobby-sortline:has(> .quickprefs__chip) {
+    gap: 5px;
+    padding: 0;
+  }
+
+  /* Safari gives a button a 2px margin and the device's own font, so the row's
+     width changed from phone to phone. Both are set here. */
+  .club-home
+    .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+    .lobby-sortline
+    > .quickprefs__chip {
+    margin: 0;
+    padding: 0 5px;
+    font-family: Roboto, 'Helvetica Neue', Arial, sans-serif;
+  }
+
+  .club-home
+    .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+    .lobby-sortline:has(> .quickprefs__chip)
+    .lobby-sortline__rule {
+    display: none;
+  }
+
+  .club-home
+    .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+    .lobby-sortline:has(> .quickprefs__chip)
+    .lobby-menu {
+    margin-left: auto;
+  }
+
+  .club-home
+    .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+    .lobby-sortline:has(> .quickprefs__chip)
+    .lobby-sortline__trigger {
+    padding: 0 2px 0 4px;
+  }
+}
+
+/* Smallest phones: Sort keeps its spoken name and shows only the choice. */
+@media (max-width: 359px) {
+  .club-home
+    .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+    .lobby-sortline
+    > .quickprefs__chip {
+    padding: 0 4px;
+  }
+
+  .club-home
+    .lobby-controls[data-layout='streamlined']:not(#sc1):not(#sc2)
+    .lobby-sortline:has(> .quickprefs__chip)
+    .lobby-sortline__prefix {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 /* On mobile the visible Sort line replaces the redundant table column strip. */
 @media (max-width: 900px) {
   .club-home:has(.lobby-controls[data-layout='streamlined'])

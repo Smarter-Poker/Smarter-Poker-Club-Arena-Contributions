@@ -135,6 +135,16 @@ export async function lobbyGameSectionsFixture() {
                             <strong className="lobby-sortline__title">
                               {showsCash ? 'Cash Games' : 'Tournaments'}
                             </strong>
+                            {showsCash &&
+                              ['Active Now', 'All Games', 'Quick Seat'].map((label) => (
+                                <button
+                                  key={label}
+                                  type="button"
+                                  className={\`quickprefs__chip \${label === 'Active Now' ? '' : 'is-on'}\`}
+                                >
+                                  <LobbyFilterLabel>{label}</LobbyFilterLabel>
+                                </button>
+                              ))}
                             <span className="lobby-sortline__rule" aria-hidden="true" />
                             <LobbyMenu
                               ariaLabel="Sort Games"
