@@ -12,6 +12,8 @@
  *     refetched on chip_pool churn.
  */
 
+import { extractStorageAssetPath, type StorageUrlEnv } from '../lib/storageUrl';
+
 /** Buy-in bounds, in big blinds. A table cannot be seated below one big
  *  blind, and 1000 BB is the deepest stack the lobby renders sanely. */
 export const BUYIN_BB_FLOOR = 1;
@@ -214,12 +216,13 @@ export function privateClubNeedsApproval(isPublic: boolean, requiresApproval: bo
  * refusing to touch URLs that are not ours (data: URLs from the old
  * create-club fallback, or a hand-set external image).
  */
-export function clubAssetPathFromPublicUrl(url: string | null | undefined): string | null {
+export function clubAssetPathFromPublicUrl(
+  url: string | null | undefined,
+  env?: StorageUrlEnv
+): string | null {
   if (!url) return null;
-  const marker = '/storage/v1/object/public/club-assets/';
-  const i = url.indexOf(marker);
-  if (i === -1) return null;
-  const path = url.slice(i + marker.length).split('?')[0];
+  const path = extractStorageAssetPath(url, 'club-assets', env);
+  if (!path) return null;
   // Only the prefix this page writes to, and never a traversal.
   if (!path.startsWith('club-logos/') || path.includes('..')) return null;
   return decodeURIComponent(path);

@@ -1,9 +1,8 @@
 import React from 'react';
+import { publicStorageUrl } from '../../lib/storageUrl';
 
 // Preloads all 14 button assets so toggling themes is instant with no FOUC
 export function ButtonImagePreloader() {
-  const supabaseUrl =
-    import.meta.env.VITE_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
   const icons = [
     'icon-addscreen',
     'icon-chat',
@@ -21,12 +20,12 @@ export function ButtonImagePreloader() {
           <link
             rel="preload"
             as="image"
-            href={`${supabaseUrl}/storage/v1/object/public/assets/buttons/black/${icon}.webp`}
+            href={publicStorageUrl('assets', `buttons/black/${icon}.webp`)}
           />
           <link
             rel="preload"
             as="image"
-            href={`${supabaseUrl}/storage/v1/object/public/assets/buttons/blue/${icon}.webp`}
+            href={publicStorageUrl('assets', `buttons/blue/${icon}.webp`)}
           />
         </React.Fragment>
       ))}

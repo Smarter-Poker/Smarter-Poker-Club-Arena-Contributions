@@ -10,6 +10,7 @@ import type { ShareableAction, ShareableHand } from '../components/table/ShareHa
 import { cosmeticClassName } from '../cosmetics/avatarCosmetics';
 import { readBoardTiming, type SharedBoardTiming } from './sharedBoardTiming';
 import { getLocalStorage, setLocalStorage } from './storage';
+import { isAllowedCustomAvatarUrl, type StorageUrlEnv } from './storageUrl';
 import { normalizeFaceDeckId, type FaceDeckId } from './faceDeck';
 
 /** Only asset catalogue identifiers travel in a public replay. */
@@ -101,16 +102,14 @@ export function readSharedTableAppearance(value: unknown): SharedTableAppearance
  * on every replay. Anything else is refused: a link must not point a
  * recipient's browser at an arbitrary host.
  */
-const CUSTOM_AVATAR =
-  /^https:\/\/kuklfnapbkmacvwxktbh\.supabase\.co\/storage\/v1\/object\/public\/custom-avatars\/[A-Za-z0-9_\-/]{1,200}\.(png|webp|jpe?g)$/;
 const INLINE_SVG_MAX = 1200;
 
-export function sharedAvatar(value: unknown): string | undefined {
+export function sharedAvatar(value: unknown, env?: StorageUrlEnv): string | undefined {
   if (typeof value !== 'string') return;
   const path = value.replace(/^https:\/\/smarter\.poker(?=\/avatars\/)/, '');
   if (/^\/avatars\/(free|vip|table)\/[a-z0-9_-]{1,160}(?:@2x)?\.(png|webp)$/i.test(path))
     return path;
-  if (CUSTOM_AVATAR.test(value) && !value.includes('..')) return value;
+  if (isAllowedCustomAvatarUrl(value, env) && !value.includes('..')) return value;
   if (
     value.length <= INLINE_SVG_MAX &&
     value.startsWith('data:image/svg+xml,') &&

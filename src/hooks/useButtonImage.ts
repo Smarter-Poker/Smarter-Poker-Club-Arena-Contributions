@@ -1,5 +1,6 @@
 import { useAuthUser } from './useAuthUser';
 import { useBlueButtonsEnabled } from './useTableButtonStyle';
+import { publicStorageUrl } from '../lib/storageUrl';
 
 /**
  * The URL of a table button icon in the player's chosen skin.
@@ -19,9 +20,7 @@ export function useButtonImage(iconName: string) {
   const { user } = useAuthUser();
   const blueButtons = useBlueButtonsEnabled(user?.id);
   const color = blueButtons ? 'blue' : 'black';
-  const supabaseUrl =
-    import.meta.env.VITE_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-  return `${supabaseUrl}/storage/v1/object/public/assets/buttons/${color}/${iconName}.webp`;
+  return publicStorageUrl('assets', `buttons/${color}/${iconName}.webp`);
 }
 
 /**
