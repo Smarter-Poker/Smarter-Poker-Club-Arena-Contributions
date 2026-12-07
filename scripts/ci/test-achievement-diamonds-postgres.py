@@ -407,6 +407,39 @@ try:
                             "FROM public.diamond_transactions;"))
     assert total == {'n': 5, 'sum': 2100}, total
 
+    # The old door counted day 30 and caught the refused award. If this player
+    # misses the next day, the new door still has the server's last counted
+    # streak. An ongoing freeze across that return must retain the proof again.
+    recovery_user = '00000000-0000-4000-8000-000000000121'
+    psql(f"INSERT INTO public.profiles(id, login_streak, last_login_date) "
+         f"VALUES ('{recovery_user}', 29, (now() AT TIME ZONE 'UTC')::date - 1);")
+    psql("INSERT INTO public.ca_payout_freeze VALUES ('diamond_issuance', NULL);")
+    login = 'SELECT public.fn_achievement_record_login();'
+    refused = json.loads(as_user(recovery_user, login))
+    assert refused['streak'] == 30 and paid(recovery_user, 'streak_30') == '0/0'
+    recovery = MIGRATIONS / '20261207224220_counted_logins_retain_a_proven_streak_after_a_missed_day.sql'
+    psql(recovery.read_text())
+    same_day = json.loads(as_user(recovery_user, login))
+    assert same_day == {'ok': True, 'counted': False, 'streak': 30, 'unlocked': []}, same_day
+    psql(f"UPDATE public.profiles SET last_login_date = (now() AT TIME ZONE 'UTC')::date - 2 "
+         f"WHERE id = '{recovery_user}';")
+    still_frozen = json.loads(as_user(recovery_user, login))
+    assert still_frozen['streak'] == 1 and paid(recovery_user, 'streak_30') == '0/0'
+    assert unlocked(recovery_user, 'streak_30') == 'f'
+    assert psql(f"SELECT progress FROM public.training_user_achievements WHERE user_id = '{recovery_user}' "
+                "AND achievement_id = 'streak_30';") == '30'
+    psql("UPDATE public.ca_payout_freeze SET cleared_at = now() WHERE cleared_at IS NULL;")
+    psql(f"UPDATE public.profiles SET last_login_date = (now() AT TIME ZONE 'UTC')::date - 2 "
+         f"WHERE id = '{recovery_user}';")
+    recovered = json.loads(as_user(recovery_user, login))
+    assert recovered['streak'] == 1 and recovered['unlocked'] == [
+        {'achievement_id': 'streak_30', 'diamonds_awarded': 100}], recovered
+    assert not json.loads(as_user(recovery_user, login))['counted']
+    psql(f"UPDATE public.profiles SET last_login_date = (now() AT TIME ZONE 'UTC')::date - 1 "
+         f"WHERE id = '{recovery_user}';")
+    assert json.loads(as_user(recovery_user, login))['unlocked'] == []
+    assert paid(recovery_user, 'streak_30') == '100/1'
+
     print(json.dumps({
         'ok': True,
         'migration': MIGRATION.name,
@@ -420,6 +453,7 @@ try:
                    'quads_and_straight_flush_server_proved_human_and_horse', 'royal_still_paid_once',
                    'royal_is_not_a_straight_flush', 'browser_cannot_write_hand_badges', 'royal_trigger_untouched'],
         'winning_hands_migration': WINNING_HANDS.name,
+        'refused_streak_recovery': recovery.name,
     }))
 finally:
     if start_attempted:
