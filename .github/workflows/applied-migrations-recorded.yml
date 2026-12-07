@@ -50,20 +50,15 @@ jobs:
         with:
           node-version: 22
 
-      # GITHUB_TOKEN is intentionally scoped to this repository and cannot
-      # prove the World Hub half of the shared migration ledger. Mint one
-      # short-lived, read-only estate token instead of silently degrading to a
-      # Club-Arena-only answer.
+      # Both sibling migration directories are owned by Smarter-Poker.
       - name: Mint a read-only estate token for the sibling migration index
         id: estate-token
         uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ vars.AUTOPILOT_APP_ID }}
           private-key: ${{ secrets.AUTOPILOT_APP_PRIVATE_KEY }}
-          # World Hub (repository ID 1132365826) remains in Smarter-Poker;
-          # this Club Arena repository transferred independently.
           owner: Smarter-Poker
-          repositories: Smarter-Poker-World-Hub
+          repositories: Smarter-Poker-World-Hub,smarter-poker-commander
           permission-contents: read
 
       # ONCE A WEEK, THE WHOLE HISTORY (2026-09-28). The default window is seven

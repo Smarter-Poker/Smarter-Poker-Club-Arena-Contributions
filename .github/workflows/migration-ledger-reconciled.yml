@@ -71,18 +71,15 @@ jobs:
         with:
           node-version: 22
 
-      # The World Hub half of the shared migration ledger (see the header of
-      # check-applied-migrations-are-recorded.mjs). Read-only, short-lived.
+      # Both sibling migration directories are owned by Smarter-Poker.
       - name: Mint a read-only estate token for the sibling migration index
         id: estate-token
         uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ vars.AUTOPILOT_APP_ID }}
           private-key: ${{ secrets.AUTOPILOT_APP_PRIVATE_KEY }}
-          # World Hub (repository ID 1132365826) remains in Smarter-Poker;
-          # this Club Arena repository transferred independently.
           owner: Smarter-Poker
-          repositories: Smarter-Poker-World-Hub
+          repositories: Smarter-Poker-World-Hub,smarter-poker-commander
           permission-contents: read
 
       - name: Read the migration filenames this pull request adds
