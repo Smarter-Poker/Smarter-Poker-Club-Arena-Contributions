@@ -9,7 +9,11 @@
 
 import { Component, ReactNode } from 'react';
 import { EmptyState } from './EmptyState';
-import { claimChunkErrorForBoundary } from '../../utils/lazyWithRetry';
+import {
+  claimChunkErrorForBoundary,
+  hardReload,
+  reportExhaustedChunkLoad,
+} from '../../utils/lazyWithRetry';
 
 interface Props {
   children: ReactNode;
@@ -18,53 +22,43 @@ interface Props {
 interface State {
   hasError: boolean;
   error: Error | null;
+  /** A stale chunk is being replaced by a cache-busted reload. */
+  chunkRecovering: boolean;
 }
 
 export default class RouteErrorBoundary extends Component<Props, State> {
   constructor(props: Props) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false, error: null, chunkRecovering: false };
   }
 
   static getDerivedStateFromError(error: Error): State {
-    return { hasError: true, error };
+    return { hasError: true, error, chunkRecovering: false };
   }
 
   componentDidCatch(error: Error) {
-    console.error('[RouteErrorBoundary] Caught:', error.message);
-
     // Stale chunks after a deploy: one shared, build-keyed guarded hard
     // reload (utils/lazyWithRetry), the same recovery every boundary uses.
-    claimChunkErrorForBoundary(error);
+    const chunk = claimChunkErrorForBoundary(error);
+    if (chunk === 'recovering') {
+      this.setState({ chunkRecovering: true });
+      return;
+    }
+    if (chunk === 'exhausted') {
+      reportExhaustedChunkLoad(error, 'RouteErrorBoundary');
+      return;
+    }
+    console.error('[RouteErrorBoundary] Caught:', error.message);
   }
 
   handleReload = () => {
-    this.setState({ hasError: false, error: null });
-    try {
-      void (async () => {
-        try {
-          if ('serviceWorker' in navigator) {
-            const registrations = await navigator.serviceWorker.getRegistrations();
-            await Promise.all(registrations.map((registration) => registration.unregister()));
-          }
-          if (typeof caches !== 'undefined') {
-            const keys = await caches.keys();
-            await Promise.all(keys.map((key) => caches.delete(key)));
-          }
-        } catch {
-          /* cache recovery is best-effort */
-        }
-        const url = new URL(window.location.href);
-        url.searchParams.set('_cb', String(Date.now()));
-        window.location.replace(url.toString());
-      })();
-    } catch {
-      window.location.reload();
-    }
+    this.setState({ hasError: false, error: null, chunkRecovering: false });
+    void hardReload(undefined, { force: true });
   };
 
   render() {
     if (this.state.hasError) {
+      if (this.state.chunkRecovering) return null;
       return (
         <EmptyState
           icon="ROUTE"

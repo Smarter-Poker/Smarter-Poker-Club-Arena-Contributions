@@ -1,6 +1,10 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
 import { reportError } from '../../utils/errorReporter';
-import { claimChunkErrorForBoundary, reportExhaustedChunkLoad } from '../../utils/lazyWithRetry';
+import {
+  claimChunkErrorForBoundary,
+  hardReload,
+  reportExhaustedChunkLoad,
+} from '../../utils/lazyWithRetry';
 
 interface Props {
   children: ReactNode;
@@ -9,6 +13,8 @@ interface Props {
 
 interface State {
   hasError: boolean;
+  /** A stale chunk is being replaced by a cache-busted reload. */
+  chunkRecovering: boolean;
 }
 
 class ErrorBoundary extends Component<Props, State> {
@@ -16,11 +22,12 @@ class ErrorBoundary extends Component<Props, State> {
     super(props);
     this.state = {
       hasError: false,
+      chunkRecovering: false,
     };
   }
 
   static getDerivedStateFromError(_: Error): State {
-    return { hasError: true };
+    return { hasError: true, chunkRecovering: false };
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
@@ -29,6 +36,7 @@ class ErrorBoundary extends Component<Props, State> {
     const chunk = claimChunkErrorForBoundary(error);
     if (chunk === 'recovering') {
       console.warn('[ErrorBoundary] Stale chunk detected, reloading...');
+      this.setState({ chunkRecovering: true });
       return;
     }
     if (chunk === 'exhausted') {
@@ -38,8 +46,13 @@ class ErrorBoundary extends Component<Props, State> {
     reportError(error, 'ErrorBoundary', { componentStack: errorInfo.componentStack });
   }
 
+  handleReload = () => {
+    void hardReload(undefined, { force: true });
+  };
+
   render() {
     if (this.state.hasError) {
+      if (this.state.chunkRecovering) return null;
       // Custom fallback UI
       return (
         this.props.fallback || (
@@ -105,7 +118,7 @@ class ErrorBoundary extends Component<Props, State> {
                 }}
               >
                 <button
-                  onClick={() => window.location.reload()}
+                  onClick={this.handleReload}
                   style={{
                     padding: '0.75rem 1.5rem',
                     background: 'rgba(255, 255, 255, 0.1)',

@@ -72,6 +72,8 @@ export type ConnectionHandler = (connected: boolean) => void;
 // ═══════════════════════════════════════════════════════════════════════════════
 
 const RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 16000, 30000]; // Exponential backoff
+const WAKE_JITTER_MIN_MS = 50;
+const WAKE_JITTER_MAX_MS = 300;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // WEBSOCKET CLIENT CLASS
@@ -97,6 +99,7 @@ export class TableWebSocket {
   private isConnected = false;
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private wakeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   /**
    * 2026-08-22: terminal flag. The owning hook creates a fresh instance per
    * mount and calls disconnect() on cleanup — but connect() awaits
@@ -122,14 +125,32 @@ export class TableWebSocket {
 
   private attachWakeListeners(): void {
     if (typeof window === 'undefined' || this.cleanupWakeListeners) return;
-    const onWakeOrOnline = () => {
+    const onWakeOrOnline = (event?: Event) => {
       if (this.destroyed) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (!this.isConnected && !this.connectInFlight) {
         this.reconnectAttempt = 0;
         if (this.reconnectTimer) {
           clearTimeout(this.reconnectTimer);
           this.reconnectTimer = null;
+        }
+        if (event?.type === 'online') {
+          if (this.wakeReconnectTimer) return;
+          // Small bounded jitter (50-300ms) avoids thundering-herd reconnect storms
+          // across multi-table tabs when network connectivity returns.
+          const jitterMs =
+            WAKE_JITTER_MIN_MS + Math.random() * (WAKE_JITTER_MAX_MS - WAKE_JITTER_MIN_MS);
+          this.wakeReconnectTimer = setTimeout(() => {
+            this.wakeReconnectTimer = null;
+            if (this.destroyed || this.isConnected || this.connectInFlight) return;
+            void this.connect();
+          }, jitterMs);
+          return;
+        }
+        if (this.wakeReconnectTimer) {
+          clearTimeout(this.wakeReconnectTimer);
+          this.wakeReconnectTimer = null;
         }
         void this.connect();
       }
@@ -332,6 +353,10 @@ export class TableWebSocket {
               clearTimeout(this.reconnectTimer);
               this.reconnectTimer = null;
             }
+            if (this.wakeReconnectTimer) {
+              clearTimeout(this.wakeReconnectTimer);
+              this.wakeReconnectTimer = null;
+            }
             roomService.registerChannel(this.tableId, subscribedChannel);
             this.notifyConnection(true);
             try {
@@ -375,6 +400,10 @@ export class TableWebSocket {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.wakeReconnectTimer) {
+      clearTimeout(this.wakeReconnectTimer);
+      this.wakeReconnectTimer = null;
+    }
 
     // Revoke ownership before awaiting network removal. Late channel callbacks
     // must not resurrect presence or report a successful connection.
@@ -401,6 +430,7 @@ export class TableWebSocket {
 
   private scheduleReconnect(): void {
     if (this.reconnectTimer || this.destroyed) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
     const base = RECONNECT_DELAYS[Math.min(this.reconnectAttempt, RECONNECT_DELAYS.length - 1)];
     // 2026-08-22: jitter. Every client at a table drops at the same moment
