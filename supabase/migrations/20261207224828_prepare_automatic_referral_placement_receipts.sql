@@ -2,6 +2,7 @@
 -- writers gain no new behavior until the maintenance migration wires the functions.
 -- @live-proof: SELECT to_regprocedure('smarter_private.remove_blocked_invite_placement(uuid,uuid,uuid)') IS NOT NULL
 BEGIN;
+SET LOCAL lock_timeout = '1s';
 CREATE TABLE smarter_private.club_referral_placements (
   club_id uuid NOT NULL,
   user_id uuid NOT NULL,
