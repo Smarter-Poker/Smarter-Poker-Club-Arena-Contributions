@@ -1193,10 +1193,12 @@ export class HandController {
     action: ActionType,
     amount?: number,
     origin: AcceptedActionOrigin = 'unknown',
-    onAccepted?: (record: Readonly<ActionRecord>) => void
+    onAccepted?: (record: Readonly<ActionRecord>) => void,
+    /** Why the engine made this action, on a forced row only (2026-12-06). */
+    autoReason?: string
   ): boolean {
     if (this.weeklyClock.has('hand') || !this.originalActuationAllowed()) return false;
-    return this.performBettingAction(seat, action, amount, origin, onAccepted);
+    return this.performBettingAction(seat, action, amount, origin, onAccepted, autoReason);
   }
 
   /** Only ordered actions advance the current decision identity. */
@@ -1218,7 +1220,8 @@ export class HandController {
     action: ActionType,
     amount?: number,
     origin: AcceptedActionOrigin = 'unknown',
-    onAccepted?: (record: Readonly<ActionRecord>) => void
+    onAccepted?: (record: Readonly<ActionRecord>) => void,
+    autoReason?: string
   ): boolean {
     /* A TOURNAMENT CHIP IS WHOLE, LIKE A DIAMOND (launch audit 2026-10-05).
        Every place this controller splits or rounds already treats a
@@ -1440,8 +1443,16 @@ export class HandController {
     });
     // Only worker history needs decision provenance. The retained receipt and
     // nested public event record share the original public action shape.
+    // WHY THE ENGINE ACTED (2026-12-06): a server-made row says so, so the
+    // table and the Timeout Report can tell a player what happened.
     this.state.actionHistory.push(
-      action === 'fold' || origin === 'forced' ? Object.freeze({ ...record, origin }) : record
+      action === 'fold' || origin === 'forced'
+        ? Object.freeze({
+            ...record,
+            origin,
+            ...(origin === 'forced' && autoReason ? { autoReason } : {}),
+          })
+        : record
     );
 
     // RaiseLadderAlarm.ts (measurement only): a larger raise, a short all in or a new street ends the run of
@@ -1485,6 +1496,7 @@ export class HandController {
       origin: ['player', 'pre_action', 'horse_policy', 'horse_fallback', 'forced'].includes(origin)
         ? origin
         : 'unknown',
+      ...(origin === 'forced' && autoReason ? { autoReason } : {}),
     });
     this.emit({ type: 'POT_UPDATE', pot: this.state.pot, pots: calculatePots(this.state.players) });
     this.advanceGame();

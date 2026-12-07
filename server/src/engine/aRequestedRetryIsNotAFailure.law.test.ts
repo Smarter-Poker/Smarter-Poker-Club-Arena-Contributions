@@ -44,8 +44,12 @@ describe('a requested retry is not a failure', () => {
       expect(shouldReportPostCommitAttempt(1, queued)).toBe(false);
       expect(shouldReportPostCommitAttempt(10, queued)).toBe(true);
     }
-    expect(isQueuedPostCommitRefusal(new Error('post-commit obligations refused (not_found)'))).toBe(false);
-    expect(shouldReportPostCommitAttempt(1, new Error('post-commit obligations refused (not_found)'))).toBe(true);
+    expect(
+      isQueuedPostCommitRefusal(new Error('post-commit obligations refused (not_found)'))
+    ).toBe(false);
+    expect(
+      shouldReportPostCommitAttempt(1, new Error('post-commit obligations refused (not_found)'))
+    ).toBe(true);
   });
 
   it('still reports every other first failure and every tenth attempt', () => {

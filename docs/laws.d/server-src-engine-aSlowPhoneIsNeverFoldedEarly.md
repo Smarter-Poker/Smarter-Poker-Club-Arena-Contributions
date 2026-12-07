@@ -1,0 +1,3 @@
+# server/src/engine/aSlowPhoneIsNeverFoldedEarly.law.test.ts
+
+A slow phone is never folded early: a refused late tap (STALE_ACTION from the seated player's own session) is proof of presence and ends the timeout streak and the reconnect allowance exactly like an accepted action (DisconnectEngine.recordPresenceProof); one missed clock is one strike and the platform limit is exactly two; and a disconnect can lengthen a turn but never shorten it, because a missing seat is acted for no sooner than a present seat's clock plus grace (onPlayerTurn's ordinaryClockEndsAtMs floor). Coachtim68, hand 62128648, 2026-12-06.

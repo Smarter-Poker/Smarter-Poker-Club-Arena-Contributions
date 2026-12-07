@@ -661,7 +661,16 @@ export class DisconnectEngine {
    * @param canCheck - Whether the player can check (no outstanding bet)
    * @returns true if player is connected and can act normally
    */
-  onPlayerTurn(tableId: string, playerId: string, canCheck: boolean): boolean {
+  onPlayerTurn(
+    tableId: string,
+    playerId: string,
+    canCheck: boolean,
+    /**
+     * The instant an ordinary present seat's clock (plus grace) would run out
+     * for this turn. A missing seat is never acted for before it.
+     */
+    ordinaryClockEndsAtMs?: number
+  ): boolean {
     const key = `${tableId}:${playerId}`;
     const state = this.playerStates.get(key);
     const config = this.tableConfigs.get(tableId) || this.DEFAULT_CONFIG;
@@ -699,7 +708,7 @@ export class DisconnectEngine {
     }
 
     // Player is disconnected — start timeout countdown
-    this.startTimeoutCountdown(tableId, playerId, canCheck, config);
+    this.startTimeoutCountdown(tableId, playerId, canCheck, config, ordinaryClockEndsAtMs);
     return false;
   }
 
@@ -801,6 +810,25 @@ export class DisconnectEngine {
     if (!state) return;
     state.reconnectDeadlineMs = undefined;
     state.reconnectGrantedAtMs = undefined;
+  }
+
+  /**
+   * A LATE TAP IS PROOF OF A PERSON (2026-12-06). The seated player's own
+   * authenticated session sent an action that the engine refused because the
+   * turn had already moved on (STALE_ACTION). The action is not applied, but
+   * somebody pressed a button: that is the same proof of presence a voluntary
+   * action is, and it ends the absence exactly as `recordPlayerActed` does.
+   *
+   * Coachtim68, 2026-12-06 13:10:25 CT: his all-in with pocket kings reached
+   * the engine 7.5 seconds after the flop clock had checked for him. It was
+   * refused (correctly: the street had moved on) and then forgotten, so the
+   * very next missed clock, on the turn, was his second strike in a row and
+   * sat him out (the two-strike rule, DEFAULT_CONFIG). Facing a bet he was
+   * then folded on the 1.25 s sit-out beat, and the eleven hands after it the
+   * same way, while he was pressing buttons the whole time.
+   */
+  recordPresenceProof(tableId: string, playerId: string): void {
+    this.recordPlayerActed(tableId, playerId);
   }
 
   /** A player acted voluntarily — clear their consecutive-timeout streak. */
@@ -1469,7 +1497,8 @@ export class DisconnectEngine {
     tableId: string,
     playerId: string,
     canCheck: boolean,
-    config: DisconnectConfig
+    config: DisconnectConfig,
+    ordinaryClockEndsAtMs?: number
   ): void {
     const key = `${tableId}:${playerId}`;
     const state = this.playerStates.get(key);
@@ -1499,9 +1528,22 @@ export class DisconnectEngine {
        of the treatment"). The action never lands sooner than the same beat a
        sat-out seat and a horse act on. The protection deadline itself is
        unchanged; only when the auto-action fires. */
+    /* A DISCONNECT CAN LENGTHEN A TURN, NEVER SHORTEN IT (2026-12-06).
+       `reconnectDeadlineMs` is ABSOLUTE and survives a reconnect (only a
+       voluntary action refunds it, 2026-09-09). So a phone that blinked off
+       early in a hand and came back still carried a nearly spent allowance,
+       and when a second blink landed on a later decision the seat was acted
+       for at the 1.25 s floor below: a real decision, facing a bet, decided
+       for a player who had been gone for a second. Found auditing
+       Coachtim68's table on 2026-12-06 (his phone dropped its socket several
+       times that hour). Whatever the allowance says, a missing seat now gets
+       at least the clock a present seat gets for the same turn. It still
+       costs a strike when it runs out, so an absent player reaches the
+       sit-out exactly as fast as an AFK one does. */
     const armAt = Math.max(
       deadline,
-      this.weeklyClock.now(tableId) + sitOutAutoActionDelayMs(canCheck)
+      this.weeklyClock.now(tableId) + sitOutAutoActionDelayMs(canCheck),
+      Number.isFinite(ordinaryClockEndsAtMs) ? (ordinaryClockEndsAtMs as number) : 0
     );
     this.preciseTimer.startTimerAt(tableId, `disconnect:${playerId}`, armAt, () => {
       // Check if player reconnected during the countdown

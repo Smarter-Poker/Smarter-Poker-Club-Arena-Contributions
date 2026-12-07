@@ -55,12 +55,14 @@ describe('real bank expiry callbacks share the two-unanswered-turn ladder', () =
         expect(e.timeBankEngine.getPlayerBank(TABLE, 'u').isActive).toBe(true);
         expect(e.handController.performAction).toHaveBeenCalledTimes(strike - 1);
         expire('timebank:u');
+        // The forced row also says why the engine acted (2026-12-06, autoReason).
         expect(e.handController.performAction).toHaveBeenLastCalledWith(
           1,
           'fold',
           undefined,
           'forced',
-          undefined
+          undefined,
+          'timeout'
         );
         expect(e.disconnectEngine.getState(TABLE, 'u').consecutiveTimeouts).toBe(strike);
         expect(e.disconnectEngine.isSittingOut(TABLE, 'u')).toBe(strike === 2);

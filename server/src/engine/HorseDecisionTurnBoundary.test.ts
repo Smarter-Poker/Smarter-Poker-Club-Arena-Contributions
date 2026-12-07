@@ -116,7 +116,9 @@ describe('horse decision work follows the authoritative turn boundary', () => {
     expect(engine.horseDecisionAbortController).toBeNull();
     expect(engine.horseActionTimer).toBeNull();
     expect(engine.horseSecondLookTimer).toBeNull();
-    expect(startTurnTimer).toHaveBeenCalledWith(player.user_id, CURRENT_SEAT, 15);
+    // A seat with no measured lag gets the plain clock and the plain 2 s grace
+    // (seatLatency.ts, 2026-12-06: the arm now states both explicitly).
+    expect(startTurnTimer).toHaveBeenCalledWith(player.user_id, CURRENT_SEAT, 15, 'primary', 2000);
     pending.dispose();
   });
 

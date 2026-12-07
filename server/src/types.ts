@@ -674,6 +674,8 @@ export type HandEvent =
       record?: Readonly<ActionRecord>;
       publicNode?: import('./engine/HorsePublicActionNode.js').HorsePublicActionNode;
       origin?: AcceptedActionOrigin;
+      /** Why the engine made a forced fold/check (2026-12-06). Absent otherwise. */
+      autoReason?: string;
     }
   | { type: 'POT_UPDATE'; pot: number; pots: Pot[] }
   | { type: 'TURN_CHANGE'; seat: number; availableActions: ActionType[] }

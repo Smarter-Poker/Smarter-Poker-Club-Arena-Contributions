@@ -5149,6 +5149,9 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
       // action (the countdown captures `canCheck` up to 30s earlier, so it goes
       // stale), and the old try/catch never saw that: no action, no clock, no
       // retry. Permanent freeze.
+      // WHY THE ENGINE ACTED (2026-12-06): a sat-out seat's beat, or a
+      // disconnected seat whose allowance ran out.
+      const autoReason = disconnectAction.reason === 'sitting_out' ? 'sat_out' : 'disconnected';
       const { accepted: disconnectApplied } = this.runTimedPerformAction({
         userId: dcPlayer.user_id,
         action: disconnectAction.action,
@@ -5157,14 +5160,18 @@ export abstract class ServerTableEngineDealing extends ServerTableEngineRunout {
             dcPlayer.seat,
             disconnectAction.action as any,
             undefined,
-            'forced'
+            'forced',
+            undefined,
+            autoReason
           ),
         onError: (err) => {
           reportError(err, 'ServerTableEngine.' + this.tableId + '.disconnect_autoaction_threw');
         },
       });
       let applied = disconnectApplied;
-      if (!applied) applied = this.forceResolveSeat(dcPlayer.seat, true, 'disconnect_auto_action');
+      if (applied) this.noteServerResolvedTurn(dcPlayer.user_id, autoReason);
+      else
+        applied = this.forceResolveSeat(dcPlayer.seat, true, 'disconnect_auto_action', autoReason);
       if (applied) {
         this.markProgress();
         console.log(

@@ -730,6 +730,9 @@ export abstract class ServerTableEngineHandEvents extends ServerTableEngineSettl
                 }
               : {}),
             ...(event.origin ? { origin: event.origin } : {}),
+            ...(event.origin === 'forced' && event.autoReason
+              ? { autoReason: event.autoReason }
+              : {}),
             // V12.3: carry isFullRaise into hand_history. HandController
             // records it on its own actionHistory (a short all-in is NOT a
             // raise, TDA 44) but it was dropped here, so every consumer of the

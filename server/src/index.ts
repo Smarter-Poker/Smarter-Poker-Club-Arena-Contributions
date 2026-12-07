@@ -184,6 +184,11 @@ const engineWs = new EngineWebSocketServer({
   onAlive: (tableId, userId) => {
     gameServer.getTableEngine(tableId)?.heartbeat(userId, { transportOnly: true });
   },
+  // A server-measured PING round trip: the seat's lag, given back as clock time
+  // (server/src/engine/seatLatency.ts). Lightning rooms keep their own clocks.
+  onLatency: (tableId, userId, rttMs) => {
+    gameServer.getTableEngine(tableId)?.recordSeatLatency(userId, rttMs);
+  },
   onDisconnect: (tableId, userId) => {
     gameServer.getTableEngine(tableId)?.notifyTransportDisconnect(userId);
     gameServer.lightningRooms.disconnect(tableId, userId);

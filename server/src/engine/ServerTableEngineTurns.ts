@@ -154,6 +154,7 @@ import {
   horseDecisionDeadlineMs,
 } from './horseDecision/decisionDeadline.js';
 import { horseDecideOptsFromRuntimeSettings } from './runtimeSettings/apply.js';
+import { SeatLatencyLedger, MAX_LAG_COMPENSATION_MS } from './seatLatency.js';
 
 /**
  * Why a decision did NOT earn a V44 second look (2026-09-06).
@@ -342,6 +343,36 @@ type HorseTurnAbandonReason =
  * fold. Recorded for horse seats as horse_turn_resolved_without_decision_<reason>
  * (HorseDataLedger) and in engine_recovery_events.
  */
+/**
+ * WHY THE ENGINE ACTED FOR A SEAT (2026-12-06). Written on every server-made
+ * fold or check in the hand history as `autoReason`, so the table, Previous
+ * Hand and the Timeout Report can say what happened in plain words:
+ *   timeout       - the seat's clock (or time bank) ran out
+ *   disconnected  - the seat's connection was gone and its allowance ran out
+ *   sat_out       - the seat was sitting out
+ *   recovery      - the engine resolved a stuck turn (watchdog, recovery)
+ */
+export type ServerAutoReason = 'timeout' | 'disconnected' | 'sat_out' | 'recovery';
+
+/** How long after the engine acts for a seat a late tap is still explained. */
+export const LATE_TAP_WINDOW_MS = 60_000;
+
+export function serverAutoReasonFor(reason: HorseTurnForcedReason): ServerAutoReason {
+  switch (reason) {
+    case 'timer_expired':
+    case 'timebank_expired':
+    case 'manual_timebank_expired':
+    case 'published_timebank_expired':
+    case 'recovered_timebank_expired':
+      return 'timeout';
+    case 'reconnect_protection_expired':
+    case 'disconnect_auto_action':
+      return 'disconnected';
+    default:
+      return 'recovery';
+  }
+}
+
 export type HorseTurnForcedReason =
   | 'timer_expired'
   | 'timebank_expired'
@@ -1033,7 +1064,8 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
   protected forceResolveSeat(
     seat: number,
     preferCheck: boolean,
-    reason: HorseTurnForcedReason = 'unspecified'
+    reason: HorseTurnForcedReason = 'unspecified',
+    autoReason: ServerAutoReason = serverAutoReasonFor(reason)
   ): boolean {
     if (this.pendingOriginalContinuation) return false;
     if (!this.lifecycleCanMutate() || !this.handController) return false;
@@ -1070,10 +1102,12 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
               seat,
               reason.endsWith('_expired') ? 'timeout' : 'forced',
               reason
-            )
+            ),
+            autoReason
           )
         ) {
           this.noteHorseTurnResolvedWithoutDecision(seat, a, reason, brainDecisionPending);
+          this.noteServerResolvedTurn(seatPlayerId, autoReason);
           return true;
         }
         fellThrough = true;
@@ -1342,7 +1376,17 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
     // A restored clock whose display deadline has already passed keeps only
     // the grace it had left (restoreTurnClockAfterRejectedAction), so a
     // refusal inside the grace window can never buy a fresh two seconds.
-    const GRACE_PERIOD_MS = Number.isFinite(graceMs) ? Math.max(0, Math.min(2000, graceMs)) : 2000;
+    // The ordinary 2s grace plus at most twice the measured lag of a slow
+    // connection (seatLatency.ts): a tap made in time on a phone that is
+    // seconds behind still arrives inside the turn it was made for. Twice,
+    // because the lag is paid on both legs: a phone whose clock is learned
+    // from one-way samples draws its ring up to one lag late, and the tap
+    // then travels back one lag (measured end to end on 2026-12-06 in the
+    // slow-phone harness: one lag of grace refused a tap made with 3 s on
+    // the ring of a phone 5 s behind).
+    const GRACE_PERIOD_MS = Number.isFinite(graceMs)
+      ? Math.max(0, Math.min(2000 + 2 * MAX_LAG_COMPENSATION_MS, graceMs))
+      : 2000;
     const totalDurationMs = safeDurationSeconds * 1000 + GRACE_PERIOD_MS;
 
     // ── Law 1.16 `timer_countdown` (roadmap batch 6, 2026-08-21) ─────────
@@ -2156,6 +2200,103 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
     this.disconnectEngine.markPageLeft(this.tableId, userId);
   }
 
+  /**
+   * A SLOW CONNECTION GETS ITS LAG BACK AS TIME (2026-12-06). Server-measured
+   * round trips per player (seatLatency.ts); read when a turn clock is armed.
+   */
+  protected readonly seatLatency = new SeatLatencyLedger();
+  /** The lag added to the CURRENT turn's clock and to its enforcement grace. */
+  protected turnLagMs = 0;
+
+  /**
+   * The last turn the engine resolved FOR each player (a clock, a bank, a
+   * disconnect or a sit-out ran out), so a tap that arrives after it can be
+   * told how late it was. Only the most recent one per player matters.
+   */
+  protected readonly lastServerResolvedTurn = new Map<
+    string,
+    { atMs: number; displayDeadlineMs: number; autoReason: ServerAutoReason }
+  >();
+
+  /** Record that the engine acted for this player on the current turn. */
+  protected noteServerResolvedTurn(userId: string, autoReason: ServerAutoReason): void {
+    // Bookkeeping for a later explanation only: it must never break the
+    // action it records (the action has already landed).
+    try {
+      if (!userId) return;
+      const displayDeadlineMs = this.playerTurnStartTime + this.playerTurnDuration * 1000;
+      this.lastServerResolvedTurn?.set(userId, {
+        atMs: Date.now(),
+        displayDeadlineMs: Number.isFinite(displayDeadlineMs) ? displayDeadlineMs : Date.now(),
+        autoReason,
+      });
+    } catch {
+      /* an explanation is never worth a stuck turn */
+    }
+  }
+
+  /**
+   * A LATE TAP IS PROOF OF A PERSON (2026-12-06). Called when the seated
+   * player's own authenticated request is refused because the turn moved on.
+   * The action is never applied; the press still proves somebody is there,
+   * so it ends the timeout streak (DisconnectEngine.recordPresenceProof).
+   * When the engine had just acted for this player, the refusal also says
+   * how late the tap was, to the player (HTTP hint and a private event) so
+   * their table can say it in plain words instead of looking like it ignored
+   * them. A spectator's request is not a seat and proves nothing here.
+   */
+  protected noteLateActionFromSeat(
+    userId: string
+  ): { lateByMs: number; autoReason: ServerAutoReason } | null {
+    const seated = this.handController
+      ?.getState()
+      ?.players?.some((p) => p.user_id === userId && !p.is_folded);
+    const resolved = this.lastServerResolvedTurn?.get(userId);
+    const recentlyResolved = !!resolved && Date.now() - resolved.atMs <= LATE_TAP_WINDOW_MS;
+    if (!seated && !recentlyResolved) return null;
+    this.disconnectEngine?.recordPresenceProof(this.tableId, userId);
+    if (!resolved || !recentlyResolved) return null;
+    const late = {
+      lateByMs: Math.max(0, Math.round(Date.now() - resolved.displayDeadlineMs)),
+      autoReason: resolved.autoReason,
+    };
+    try {
+      this.hub?.sendToUser(this.tableId, userId, {
+        type: 'late_action_refused',
+        table_id: this.tableId,
+        player_id: userId,
+        late_by_ms: late.lateByMs,
+        auto_reason: late.autoReason,
+        timestamp: Date.now(),
+      });
+    } catch {
+      /* the HTTP answer carries the same facts */
+    }
+    return late;
+  }
+
+  /**
+   * One server-measured PING round trip for a player at this table. The
+   * estimate it produces is told to that player alone (`seat_lag`,
+   * `one_way_lag_ms`), so their table can draw the true remaining time: a
+   * browser only ever learns a lower bound of its own lag, the server holds
+   * the measured one.
+   */
+  public recordSeatLatency(userId: string, rttMs: number): void {
+    this.seatLatency.record(userId, rttMs);
+    try {
+      this.hub?.sendToUser(this.tableId, userId, {
+        type: 'seat_lag',
+        table_id: this.tableId,
+        player_id: userId,
+        one_way_lag_ms: this.seatLatency.oneWayLagMs(userId),
+        timestamp: Date.now(),
+      });
+    } catch {
+      /* the clock extension does not depend on the player hearing about it */
+    }
+  }
+
   public notifyTransportDisconnect(userId: string): void {
     // 2026-08-22: markTransportGone, not markDisconnected. The socket dying is
     // not the player leaving — their HTTP heartbeat is a second transport, and
@@ -2529,6 +2670,7 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
       actionContext !== undefined &&
       (typeof actionContext !== 'string' || actionContext !== this.getActionContext())
     ) {
+      const late = this.noteLateActionFromSeat(userId);
       return {
         success: false,
         code: actionContext === null ? 'ACTION_CONTEXT_REQUIRED' : 'STALE_ACTION',
@@ -2536,6 +2678,7 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
           actionContext === null
             ? 'The table view is out of date. Reload to continue.'
             : 'The turn has changed. Review the table before acting again.',
+        ...(late ? { hint: late } : {}),
       };
     }
     // Bible V8 §1.1.4: Serialize all actions — no parallel processing
@@ -3140,14 +3283,26 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
     // action sent every two seconds hold the turn open indefinitely.
     const displayRemainingMs = displayDeadlineMs - Date.now();
     if (displayRemainingMs > 0) {
-      this.startTurnTimer(userId, seat, Math.max(0.001, displayRemainingMs / 1000));
+      this.startTurnTimer(
+        userId,
+        seat,
+        Math.max(0.001, displayRemainingMs / 1000),
+        'primary',
+        2000 + 2 * this.turnLagMs
+      );
       return;
     }
     // The published display deadline is the one already passed: keep it, so
     // a second refusal measures its grace from the same instant.
     const publishedStart = this.playerTurnStartTime;
     const publishedDuration = this.playerTurnDuration;
-    this.startTurnTimer(userId, seat, 0.001, 'primary', Math.max(0, 2000 + displayRemainingMs));
+    this.startTurnTimer(
+      userId,
+      seat,
+      0.001,
+      'primary',
+      Math.max(0, 2000 + 2 * this.turnLagMs + displayRemainingMs)
+    );
     if (publishedStart + publishedDuration * 1000 === displayDeadlineMs) {
       this.playerTurnStartTime = publishedStart;
       this.playerTurnDuration = publishedDuration;
@@ -3502,6 +3657,7 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
 
     const actionTime = this.actionClockSeconds();
     this.timeBankActivatedThisTurn = false; // Reset anti-spam lock for this NEW turn
+    this.turnLagMs = 0; // A new turn measures its own lag when its clock is armed
     // A new turn (and a reconnect re-arm, which routes through here) always
     // restores normal time-bank behaviour.
     this.timeBankSuppressedThisTurn = false;
@@ -3664,10 +3820,14 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
       this.disconnectEngine.sitBack?.(this.tableId, player.user_id);
       enginePlayer.is_sitting_out = false;
     }
+    // A DISCONNECT CAN LENGTHEN A TURN, NEVER SHORTEN IT (2026-12-06). The
+    // engine acts for a missing seat no sooner than the ordinary clock and its
+    // grace would have run out for a seat that was present.
     const playerCanAct = this.disconnectEngine.onPlayerTurn(
       this.tableId,
       player.user_id,
-      canCheckForPreAction
+      canCheckForPreAction,
+      Date.now() + actionTime * 1000 + 2000
     );
     if (!playerCanAct) {
       // Player is disconnected or sitting out — DisconnectEngine will handle
@@ -3727,8 +3887,23 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
     );
     if (recoveredSeconds !== null) {
       this.timeBankActivatedThisTurn = true;
+      this.turnLagMs = 0;
       this.startTurnTimer(player.user_id, seat, recoveredSeconds, 'time_bank');
-    } else this.startTurnTimer(player.user_id, seat, effectiveActionTime);
+    } else {
+      // A SLOW CONNECTION GETS ITS LAG BACK AS TIME (2026-12-06): the seat's
+      // server-measured one-way delay is added to the clock it sees and to
+      // the grace its tap travels back in. 0 for a seat with no measured lag
+      // (every horse, every player on a good connection): the same rule for
+      // everyone, never an identity branch (CLAUDE.md 10.5).
+      this.turnLagMs = this.seatLatency.oneWayLagMs(player.user_id);
+      this.startTurnTimer(
+        player.user_id,
+        seat,
+        effectiveActionTime + this.turnLagMs / 1000,
+        'primary',
+        2000 + 2 * this.turnLagMs
+      );
+    }
 
     // Step 5: If this is a horse, schedule their action after a realistic think time
     // The horse uses the SAME timer as a real player — the action fires within that timer window.

@@ -2493,6 +2493,11 @@ export abstract class ServerTableEngineBase {
     timestamp: number;
     stage: string;
     origin?: import('../types.js').AcceptedActionOrigin;
+    /**
+     * A SERVER-MADE ACTION SAYS WHY (2026-12-06): on a forced fold or check,
+     * timeout | disconnected | sat_out | recovery. Never on a player's action.
+     */
+    autoReason?: string;
     /** Authored only by the uncalled-return event handler, never by a player. */
     historyEvent?: 'uncalled_bet_returned';
     /** V12.3: a short all-in is not a raise (TDA 44). Persisting this makes

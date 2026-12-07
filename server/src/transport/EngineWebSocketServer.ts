@@ -313,6 +313,14 @@ export interface EngineWebSocketServerOptions {
    */
   onAlive?: (tableId: string, userId: string) => void;
   /**
+   * A SLOW CONNECTION GETS ITS LAG BACK AS TIME (2026-12-06). One round trip
+   * the SERVER measured: its own arrival time of a PONG minus its own send
+   * time of the PING that PONG answers. Only the exact ts the server is still
+   * waiting on counts, so a client cannot report a lag it does not have; it
+   * can only answer late. See server/src/engine/seatLatency.ts.
+   */
+  onLatency?: (tableId: string, userId: string, rttMs: number) => void;
+  /**
    * LIGHTNING PHASE 12: a RENDER_ACK on an admitted socket - the client
    * painted the hand `handId` in room `tableId`. Telemetry only: it changes
    * no state, and a malformed or unexpected ack is ignored.
@@ -338,6 +346,8 @@ interface ConnectionState {
   tableId: string;
   ws: WebSocket;
   lastPongAt: number;
+  /** The server-clock ts of the PING this socket has not answered yet. */
+  pendingPingTs?: number;
   /**
    * A late heartbeat sweep is server debt, not client silence. This adjusted
    * liveness anchor subtracts only time the server lost to scheduler stalls,
@@ -597,6 +607,7 @@ export class EngineWebSocketServer {
     platform?: ClientDevicePlatform | null
   ) => void;
   private readonly onAlive?: (tableId: string, userId: string) => void;
+  private readonly onLatency?: (tableId: string, userId: string, rttMs: number) => void;
   private readonly onRenderAck?: (
     tableId: string,
     userId: string,
@@ -640,6 +651,7 @@ export class EngineWebSocketServer {
     this.onResync = opts.onResync;
     this.onConnect = opts.onConnect;
     this.onAlive = opts.onAlive;
+    this.onLatency = opts.onLatency;
     this.onRenderAck = opts.onRenderAck;
     this.onDisconnect = opts.onDisconnect;
     this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_PAYLOAD_BYTES });
@@ -1263,6 +1275,26 @@ export class EngineWebSocketServer {
     else this.onConnect?.(tableId, userId);
   }
 
+  /**
+   * The round trip of the PING this PONG answers, measured on the server's own
+   * clock, or null when the PONG does not answer the outstanding PING.
+   */
+  private takeMeasuredRtt(conn: ConnectionState, echoedTs: unknown): number | null {
+    const sent = conn.pendingPingTs;
+    if (typeof sent !== 'number' || echoedTs !== sent) return null;
+    conn.pendingPingTs = undefined;
+    return Math.max(0, Date.now() - sent);
+  }
+
+  private notifyLatency(tableId: string, userId: string, rttMs: number | null): void {
+    if (rttMs === null || !tableId || !userId) return;
+    try {
+      this.onLatency?.(tableId, userId, rttMs);
+    } catch (error) {
+      reportError(error, 'EngineWS.latency_sample');
+    }
+  }
+
   /** A private-state replay failure must not abort transport recovery or presence. */
   private notifyAlive(tableId: string, userId: string): void {
     if (!tableId || !userId) return;
@@ -1590,20 +1622,32 @@ export class EngineWebSocketServer {
 
   private handleMuxMessage(
     conn: ConnectionState,
-    msg: { type?: string; tableId?: unknown; platform?: unknown; hand_id?: unknown; r?: unknown }
+    msg: {
+      type?: string;
+      tableId?: unknown;
+      platform?: unknown;
+      hand_id?: unknown;
+      r?: unknown;
+      ts?: unknown;
+    }
   ): void {
     const rawTableId = typeof msg.tableId === 'string' ? msg.tableId : '';
     const tableId = TABLE_UUID_RE.test(rawTableId) ? rawTableId.toLowerCase() : rawTableId;
     switch (msg.type) {
-      case 'PONG':
+      case 'PONG': {
         conn.lastPongAt = Date.now();
         conn.heartbeatGraceAt = 0;
+        const rttMs = this.takeMeasuredRtt(conn, msg.ts);
         if (conn.subs && this.connectionCanWrite(conn)) {
           for (const [subTableId, sub] of conn.subs) {
-            if (typeof sub !== 'symbol') this.notifyAlive(subTableId, conn.userId);
+            if (typeof sub !== 'symbol') {
+              this.notifyAlive(subTableId, conn.userId);
+              this.notifyLatency(subTableId, conn.userId, rttMs);
+            }
           }
         }
         return;
+      }
       case 'SUBSCRIBE':
         if (!rawTableId || !TABLE_UUID_RE.test(rawTableId)) {
           this.sendMuxError(
@@ -1709,6 +1753,11 @@ export class EngineWebSocketServer {
         conn.lastPongAt = Date.now();
         conn.heartbeatGraceAt = 0;
         this.notifyAlive(conn.tableId, conn.userId);
+        this.notifyLatency(
+          conn.tableId,
+          conn.userId,
+          this.takeMeasuredRtt(conn, (msg as { ts?: unknown }).ts)
+        );
         return;
       case 'RESYNC': {
         const sub = (conn.ws as unknown as { __sub: HubSubscriber }).__sub;
@@ -1899,6 +1948,7 @@ export class EngineWebSocketServer {
         this.retireConnection(conn, 1001, 'heartbeat timeout', { abnormal: true });
         continue;
       }
+      conn.pendingPingTs = now;
       this.sendControl(conn, { type: 'PING', ts: now });
     }
   }
