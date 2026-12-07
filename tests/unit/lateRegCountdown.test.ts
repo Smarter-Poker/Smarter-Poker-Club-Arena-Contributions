@@ -4,6 +4,7 @@ import {
   SYNC_BREAK_PAUSE_MS,
   lateRegCountdown,
   shiftPastPauses,
+  synchronizedBreakFor,
 } from '../../src/components/lobby/lateRegCountdown';
 import { lateRegEndMs } from '../../src/components/lobby/lateRegWindow';
 import {
@@ -209,11 +210,26 @@ describe('lateRegCountdown - ordinary events and the daily freeze', () => {
     ).toBe(at('2026-07-10T10:30:00Z'));
   });
 
-  it('a break-taking event is stopped through the freeze by its 03:55 break, not twice', () => {
-    // 03:55 CST = 09:55 UTC: one ten-minute stop covers the 10:00 freeze.
+  it('a break-taking event is stopped through the freeze by one cutover-hour break, not twice', () => {
+    // 2026-12-06 (one pause per cutover hour): before the 04:00 CST (10:00
+    // UTC) cutover the break is called at 09:58 UTC with the cutover's own
+    // last hand and ends with the freeze at 10:05, a seven-minute stop.
     expect(
       shiftPastPauses(at('2026-11-07T09:30:00Z'), 60 * 60_000, at('2026-11-07T09:30:00Z'), true)
-    ).toBe(at('2026-11-07T10:40:00Z'));
+    ).toBe(at('2026-11-07T10:37:00Z'));
+  });
+
+  it('every one of the eight cutover hours takes its break at :58, every other hour at :55', () => {
+    // 13:00 CST = 19:00 UTC on 2026-12-06 (the Coachtim68 satellite).
+    expect(synchronizedBreakFor(at('2026-12-06T18:00:00Z'))).toEqual({
+      startMs: at('2026-12-06T18:58:00Z'),
+      pauseMs: 7 * 60_000,
+    });
+    // 14:00 CST is not a cutover: the ordinary measured ten-minute stop at :55.
+    expect(synchronizedBreakFor(at('2026-12-06T19:00:00Z'))).toEqual({
+      startMs: at('2026-12-06T19:55:00Z'),
+      pauseMs: 10 * 60_000,
+    });
   });
 });
 
