@@ -107,15 +107,20 @@ $fn$;
 
 -- @probe-for: public.fn_achievement_record_login
 DO $probe$
+DECLARE
+    v_refused boolean := false;
 BEGIN
-    IF auth.uid() IS NOT NULL THEN RAISE EXCEPTION 'Expected migration context without a user'; END IF;
+    PERFORM set_config('request.jwt.claims', '{}', true);
     BEGIN
         PERFORM public.fn_achievement_record_login();
     EXCEPTION WHEN raise_exception THEN
-        IF SQLERRM = 'fn_achievement_record_login: a caller without a session has no login to count' THEN RETURN; END IF;
-        RAISE;
+        IF SQLERRM <> 'fn_achievement_record_login: a caller without a session has no login to count' THEN RAISE; END IF;
+        v_refused := true;
     END;
-    RAISE EXCEPTION 'A login with no session was accepted';
+    IF NOT v_refused THEN RAISE EXCEPTION 'A login with no session was accepted'; END IF;
+    RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
 END
 $probe$;
 
