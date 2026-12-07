@@ -297,8 +297,11 @@ import {
   ACADEMY_FIRST_TWENTY_CHANGED_EVENT,
   ACADEMY_FIRST_TWENTY_UPDATED_EVENT,
   ACADEMY_GRADUATION_HANDOFF_KEY,
+  ACADEMY_TARGET_HANDS,
   hasActiveAcademyGraduationHandoff,
+  readAcademyHandoff,
   recordAcademyFirstTwentyHand,
+  recordAcademyLeakSignal,
 } from '../lib/academyGraduationHandoff';
 
 const LazyAcademyFirstTwentyTableStrip = lazyWithRetry(() =>
@@ -28366,6 +28369,61 @@ function LiveTablePage({
            'allin' case below); the hero's PLAYER_ACTION echo counts a real
            shove as a preflop raise, using the verb the engine executed. */
         if (action === 'raise') heroPfrThisHandRef.current = true;
+      }
+
+      // Read-only Academy beginner leak signal telemetry (zero impact on engine or betting)
+      try {
+        if (hasActiveAcademyGraduationHandoff()) {
+          const academyHandoff = readAcademyHandoff();
+          if (
+            academyHandoff &&
+            academyHandoff.active &&
+            !academyHandoff.dismissedAt &&
+            !academyHandoff.completedAt &&
+            academyHandoff.handsPlayed < ACADEMY_TARGET_HANDS
+          ) {
+            const bb = safeBB(live.blinds, 0);
+            const currentBet = Number(live.currentBet) || 0;
+            const handNum = Number(live.handNumber) || 0;
+            const handKey = tableId && handNum > 0 ? `${tableId}:${handNum}` : undefined;
+            if (bb > 0) {
+              if (
+                live.boardStage === 'preflop' &&
+                action === 'call' &&
+                currentBet > 0 &&
+                currentBet <= bb &&
+                heroBet < bb
+              ) {
+                recordAcademyLeakSignal('limped', handKey);
+              } else if (
+                live.boardStage === 'preflop' &&
+                action === 'fold' &&
+                heroBet >= bb &&
+                currentBet > bb &&
+                currentBet <= bb * 2.5
+              ) {
+                recordAcademyLeakSignal('folded_bb', handKey);
+              } else if (
+                action === 'call' &&
+                heroStack > 0 &&
+                heroStack <= bb * 15 &&
+                currentBet > heroBet &&
+                currentBet - heroBet >= heroStack * 0.25
+              ) {
+                recordAcademyLeakSignal('short_stack_call', handKey);
+              } else if (
+                live.boardStage === 'river' &&
+                action === 'check' &&
+                currentBet === 0 &&
+                (Number(live.pot) || 0) >= bb * 10
+              ) {
+                recordAcademyLeakSignal('missed_value', handKey);
+              }
+            }
+          }
+        }
+      } catch {
+        /* non-intrusive Academy leak telemetry — never interfere with poker actions */
       }
 
       //All local engine calls removed — server is authoritative

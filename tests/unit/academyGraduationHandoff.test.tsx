@@ -52,6 +52,7 @@ import {
   ACADEMY_FIRST_TWENTY_UPDATED_EVENT,
   ACADEMY_GRADUATION_HANDOFF_KEY,
   activateAcademyHandoffFromQuery,
+  detectPrimaryAcademyLeak,
   dismissAcademyGraduationHandoff,
   dismissAcademyHandoff,
   getFirstTwentyMilestoneCue,
@@ -59,6 +60,7 @@ import {
   pickRecommendedFirstTable,
   readAcademyHandoff,
   recordAcademyFirstTwentyHand,
+  recordAcademyLeakSignal,
   resolveAcademyButtonSkinId,
   resolveAcademyTableSkinId,
 } from '../../src/lib/academyGraduationHandoff';
@@ -391,5 +393,146 @@ describe('Academy First 20 Hands graduation handoff and guided session', () => {
     // Calling dismissAcademyHandoff / dismissAcademyGraduationHandoff again stays safe
     expect(dismissAcademyHandoff()?.active).toBe(false);
     expect(dismissAcademyGraduationHandoff()?.active).toBe(false);
+  });
+
+  it('hydrates legacy localStorage handoffs with zeroed leakSignals, enforces per-(handKey, signal) idempotency, and gates primary leak detection at 5 hands', () => {
+    // Legacy stored object with no leakSignals field
+    localStorage.setItem(
+      ACADEMY_GRADUATION_HANDOFF_KEY,
+      JSON.stringify({
+        version: 1,
+        active: true,
+        targetHands: 20,
+        handsPlayed: 4,
+        completedHandIds: ['t1:1', 't1:2', 't1:3', 't1:4'],
+        goalTrack: 'nlh',
+        certificateCode: null,
+        deckStyle: '4color',
+        startedAt: '2026-12-06T00:00:00.000Z',
+      })
+    );
+
+    const hydrated = readAcademyHandoff();
+    expect(hydrated?.leakSignals).toEqual({
+      limpedHands: 0,
+      foldedBigBlind: 0,
+      shortStackCalls: 0,
+      missedValueBets: 0,
+    });
+    expect(detectPrimaryAcademyLeak(hydrated)).toBeNull();
+
+    // Record duplicate signals with same handKey — must be idempotent
+    recordAcademyLeakSignal('limped', 't1:1');
+    recordAcademyLeakSignal('limped', 't1:1');
+    recordAcademyLeakSignal('limped', 't1:2');
+    // Different signal on the same handKey counts separately
+    recordAcademyLeakSignal('short_stack_call', 't1:1');
+    recordAcademyLeakSignal('short_stack_call', 't1:1');
+
+    const beforeFiveHands = readAcademyHandoff();
+    expect(beforeFiveHands?.leakSignals).toEqual({
+      limpedHands: 2,
+      foldedBigBlind: 0,
+      shortStackCalls: 1,
+      missedValueBets: 0,
+    });
+    // Still fewer than 5 hands played -> must remain null
+    expect(detectPrimaryAcademyLeak(beforeFiveHands)).toBeNull();
+
+    // Advance to 5 hands played -> primary leak activates
+    recordAcademyFirstTwentyHand('t1:5');
+    const leakAtFive = detectPrimaryAcademyLeak(readAcademyHandoff());
+    expect(leakAtFive).not.toBeNull();
+    expect(leakAtFive?.id).toBe('limped');
+    expect(leakAtFive?.label).toBe('Preflop Limping Leak');
+    expect(leakAtFive?.ctaLabel).toBe('Fix Your #1 Leak In Poker Academy');
+    expect(leakAtFive?.academyUrl).toBe('/hub/training/academy/phase-3/course-3-1');
+    expect(leakAtFive?.feltLabUrl).toBe('/hub/training/academy/felt-lab?tier=3');
+    expect(leakAtFive?.count).toBe(2);
+  });
+
+  it('detects each primary leak with exact Academy & Felt Lab URLs and resolves ties deterministically', () => {
+    activateAcademyHandoffFromQuery('?academy=first20');
+    for (let i = 1; i <= 5; i++) {
+      recordAcademyFirstTwentyHand(`t2:${i}`);
+    }
+
+    // 5 hands played but zero leak signals -> null
+    expect(detectPrimaryAcademyLeak(readAcademyHandoff())).toBeNull();
+
+    // 1. missed_value alone
+    recordAcademyLeakSignal('missed_value', 't2:1');
+    let primary = detectPrimaryAcademyLeak(readAcademyHandoff());
+    expect(primary?.id).toBe('missed_value');
+    expect(primary?.label).toBe('Postflop Value & Sizing');
+    expect(primary?.academyUrl).toBe('/hub/training/academy/phase-4/course-4-2');
+    expect(primary?.feltLabUrl).toBe('/hub/training/academy/felt-lab?tier=4');
+
+    // 2. Tie between short_stack_call (1) and missed_value (1) -> short_stack_call wins
+    recordAcademyLeakSignal('short_stack_call', 't2:2');
+    primary = detectPrimaryAcademyLeak(readAcademyHandoff());
+    expect(primary?.id).toBe('short_stack_call');
+    expect(primary?.label).toBe('Pot Odds & Short-Stack Calling');
+    expect(primary?.academyUrl).toBe('/hub/training/academy/phase-3/course-3-3');
+    expect(primary?.feltLabUrl).toBe('/hub/training/academy/felt-lab?pack=bubble');
+
+    // 3. folded_bb takes strict lead (2)
+    recordAcademyLeakSignal('folded_bb', 't2:3');
+    recordAcademyLeakSignal('folded_bb', 't2:4');
+    primary = detectPrimaryAcademyLeak(readAcademyHandoff());
+    expect(primary?.id).toBe('folded_bb');
+    expect(primary?.label).toBe('Big Blind Over-Folding');
+    expect(primary?.academyUrl).toBe('/hub/training/academy/phase-3/course-3-2');
+    expect(primary?.feltLabUrl).toBe('/hub/training/academy/felt-lab?pack=nine-max');
+
+    // 4. Tie between limped (2) and folded_bb (2) -> limped wins foundational tie-break
+    recordAcademyLeakSignal('limped', 't2:3');
+    recordAcademyLeakSignal('limped', 't2:4');
+    primary = detectPrimaryAcademyLeak(readAcademyHandoff());
+    expect(primary?.id).toBe('limped');
+    expect(primary?.academyUrl).toBe('/hub/training/academy/phase-3/course-3-1');
+    expect(primary?.feltLabUrl).toBe('/hub/training/academy/felt-lab?tier=3');
+  });
+
+  it('renders Fix Your #1 Leak In Poker Academy CTA in both AcademyFirstTwentyLobbyBanner and AcademyFirstTwentyTableStrip once threshold is met', () => {
+    activateAcademyHandoffFromQuery('?academy=first20');
+    for (let i = 1; i <= 4; i++) {
+      recordAcademyFirstTwentyHand(`t3:${i}`);
+    }
+    recordAcademyLeakSignal('folded_bb', 't3:1');
+    recordAcademyLeakSignal('folded_bb', 't3:2');
+
+    const lobby = render(<AcademyFirstTwentyLobbyBanner tables={[]} />);
+    const strip = render(<AcademyFirstTwentyTableStrip tableId="t3" />);
+
+    // Below 5 hands -> neither surface renders leak CTA
+    expect(lobby.queryByTestId('academy-lobby-leak-callout')).toBeNull();
+    expect(strip.queryByTestId('academy-strip-leak-link')).toBeNull();
+
+    // Reach 5 hands -> both surfaces reactively render the targeted leak CTA
+    act(() => {
+      recordAcademyFirstTwentyHand('t3:5');
+    });
+
+    const lobbyCallout = lobby.getByTestId('academy-lobby-leak-callout');
+    expect(
+      within(lobbyCallout).getByText('Top Session Leak: Big Blind Over-Folding')
+    ).toBeInTheDocument();
+    const lobbyCta = within(lobbyCallout).getByRole('link', {
+      name: 'Fix Your #1 Leak In Poker Academy',
+    });
+    expect(lobbyCta).toHaveAttribute('href', '/hub/training/academy/phase-3/course-3-2');
+    expect(lobbyCta).toHaveAttribute('target', '_blank');
+    expect(lobbyCta).toHaveAttribute('rel', 'noopener noreferrer');
+
+    const feltLabLink = within(lobbyCallout).getByRole('link', { name: 'Practice In Felt Lab' });
+    expect(feltLabLink).toHaveAttribute('href', '/hub/training/academy/felt-lab?pack=nine-max');
+    expect(feltLabLink).toHaveAttribute('target', '_blank');
+
+    const stripCta = strip.getByTestId('academy-strip-leak-link');
+    expect(stripCta).toHaveTextContent('Fix Your #1 Leak In Poker Academy');
+    expect(stripCta).toHaveAttribute('href', '/hub/training/academy/phase-3/course-3-2');
+    expect(stripCta).toHaveAttribute('target', '_blank');
+    expect(stripCta).toHaveAttribute('rel', 'noopener noreferrer');
   });
 });

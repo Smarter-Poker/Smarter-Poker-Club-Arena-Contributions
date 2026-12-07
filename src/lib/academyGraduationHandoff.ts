@@ -7,6 +7,25 @@ export const ACADEMY_FIRST_TWENTY_CHANGED_EVENT = 'ca-academy-first20-changed';
 export const ACADEMY_FIRST_TWENTY_UPDATED_EVENT = 'ca-academy-first20-updated';
 export const ACADEMY_TARGET_HANDS = 20 as const;
 
+export type AcademyLeakSignalType = 'limped' | 'folded_bb' | 'short_stack_call' | 'missed_value';
+
+export interface AcademyLeakSignals {
+  limpedHands: number;
+  foldedBigBlind: number;
+  shortStackCalls: number;
+  missedValueBets: number;
+}
+
+export interface AcademyPrimaryLeak {
+  id: AcademyLeakSignalType;
+  label: string;
+  summary: string;
+  ctaLabel: string;
+  academyUrl: string;
+  feltLabUrl: string;
+  count: number;
+}
+
 export interface AcademyGraduationHandoff {
   version: 1;
   active: boolean;
@@ -23,6 +42,52 @@ export interface AcademyGraduationHandoff {
   startedAt: string;
   completedAt?: string | null;
   dismissedAt?: string | null;
+  leakSignals?: AcademyLeakSignals;
+  recordedLeakKeys?: string[];
+}
+
+export const EMPTY_ACADEMY_LEAK_SIGNALS: Readonly<AcademyLeakSignals> = Object.freeze({
+  limpedHands: 0,
+  foldedBigBlind: 0,
+  shortStackCalls: 0,
+  missedValueBets: 0,
+});
+
+const MAX_RECORDED_LEAK_KEYS = 200;
+
+function createEmptyLeakSignals(): AcademyLeakSignals {
+  return {
+    limpedHands: 0,
+    foldedBigBlind: 0,
+    shortStackCalls: 0,
+    missedValueBets: 0,
+  };
+}
+
+function toNonNegativeInt(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function normalizeLeakSignals(raw: unknown): AcademyLeakSignals {
+  if (!raw || typeof raw !== 'object') return createEmptyLeakSignals();
+  const obj = raw as Record<string, unknown>;
+  return {
+    limpedHands: toNonNegativeInt(obj.limpedHands),
+    foldedBigBlind: toNonNegativeInt(obj.foldedBigBlind),
+    shortStackCalls: toNonNegativeInt(obj.shortStackCalls),
+    missedValueBets: toNonNegativeInt(obj.missedValueBets),
+  };
+}
+
+function normalizeRecordedLeakKeys(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [
+    ...new Set(
+      raw
+        .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+        .map((k) => k.trim())
+    ),
+  ].slice(-MAX_RECORDED_LEAK_KEYS);
 }
 
 const VALID_DECK_STYLES = new Set<DeckStyle>(['4color', '2color', 'colorblind']);
@@ -261,6 +326,8 @@ export function readAcademyHandoff(): AcademyGraduationHandoff | null {
         typeof parsed.dismissedAt === 'string' && parsed.dismissedAt.trim()
           ? parsed.dismissedAt
           : null,
+      leakSignals: normalizeLeakSignals(parsed.leakSignals),
+      recordedLeakKeys: normalizeRecordedLeakKeys(parsed.recordedLeakKeys),
     };
   } catch {
     return null;
@@ -397,6 +464,12 @@ export function activateAcademyHandoffFromQuery(search: string): AcademyGraduati
         ? (existing?.completedAt ?? new Date().toISOString())
         : null,
     dismissedAt: null,
+    leakSignals:
+      preserveProgress && existing
+        ? normalizeLeakSignals(existing.leakSignals)
+        : createEmptyLeakSignals(),
+    recordedLeakKeys:
+      preserveProgress && existing ? normalizeRecordedLeakKeys(existing.recordedLeakKeys) : [],
   };
 
   return saveAcademyGraduationHandoff(next);
@@ -443,6 +516,139 @@ export function dismissAcademyHandoff(): AcademyGraduationHandoff | null {
 }
 
 export const dismissAcademyGraduationHandoff = dismissAcademyHandoff;
+
+const LEAK_SIGNAL_FIELD: Readonly<Record<AcademyLeakSignalType, keyof AcademyLeakSignals>> = {
+  limped: 'limpedHands',
+  folded_bb: 'foldedBigBlind',
+  short_stack_call: 'shortStackCalls',
+  missed_value: 'missedValueBets',
+};
+
+const ACADEMY_LEAK_CATALOG: ReadonlyArray<{
+  id: AcademyLeakSignalType;
+  field: keyof AcademyLeakSignals;
+  label: string;
+  summary: string;
+  ctaLabel: string;
+  academyUrl: string;
+  feltLabUrl: string;
+}> = [
+  {
+    id: 'limped',
+    field: 'limpedHands',
+    label: 'Preflop Limping Leak',
+    summary:
+      'Open-Limping Weakens Your Initiative. Learn Open-Raise Ranges To Take Control Preflop.',
+    ctaLabel: 'Fix Your #1 Leak In Poker Academy',
+    academyUrl: '/hub/training/academy/phase-3/course-3-1',
+    feltLabUrl: '/hub/training/academy/felt-lab?tier=3',
+  },
+  {
+    id: 'folded_bb',
+    field: 'foldedBigBlind',
+    label: 'Big Blind Over-Folding',
+    summary:
+      'Defend Your Big Blind Against Min-Raises With Strong Pot Odds Instead Of Surrendering Chips.',
+    ctaLabel: 'Fix Your #1 Leak In Poker Academy',
+    academyUrl: '/hub/training/academy/phase-3/course-3-2',
+    feltLabUrl: '/hub/training/academy/felt-lab?pack=nine-max',
+  },
+  {
+    id: 'short_stack_call',
+    field: 'shortStackCalls',
+    label: 'Pot Odds & Short-Stack Calling',
+    summary: 'Avoid Calling Off Thin Short Stacks. Master Push-Fold Math And Pot Odds Thresholds.',
+    ctaLabel: 'Fix Your #1 Leak In Poker Academy',
+    academyUrl: '/hub/training/academy/phase-3/course-3-3',
+    feltLabUrl: '/hub/training/academy/felt-lab?pack=bubble',
+  },
+  {
+    id: 'missed_value',
+    field: 'missedValueBets',
+    label: 'Postflop Value & Sizing',
+    summary:
+      'Checking Back Strong Spots Leaves Chips Behind. Build Clear Postflop Value Bet Sizing.',
+    ctaLabel: 'Fix Your #1 Leak In Poker Academy',
+    academyUrl: '/hub/training/academy/phase-4/course-4-2',
+    feltLabUrl: '/hub/training/academy/felt-lab?tier=4',
+  },
+];
+
+/**
+ * Records a non-intrusive beginner leak signal during an active Academy graduation
+ * session. Idempotent per `handKey` + `signal` so reconnects/replays never double-count.
+ */
+export function recordAcademyLeakSignal(
+  signal: AcademyLeakSignalType,
+  handKey?: string
+): AcademyGraduationHandoff | null {
+  const field = LEAK_SIGNAL_FIELD[signal];
+  const current = readAcademyHandoff();
+  if (!field || !current || !current.active || current.dismissedAt) {
+    return current;
+  }
+
+  const trimmedHandKey = typeof handKey === 'string' ? handKey.trim() : '';
+  const recordedLeakKeys = normalizeRecordedLeakKeys(current.recordedLeakKeys);
+  const dedupeKey = trimmedHandKey ? `${signal}:${trimmedHandKey}` : null;
+
+  if (dedupeKey && recordedLeakKeys.includes(dedupeKey)) {
+    return current;
+  }
+
+  const leakSignals = normalizeLeakSignals(current.leakSignals);
+  leakSignals[field] += 1;
+
+  const nextRecordedKeys = dedupeKey
+    ? [...recordedLeakKeys, dedupeKey].slice(-MAX_RECORDED_LEAK_KEYS)
+    : recordedLeakKeys;
+
+  return saveAcademyGraduationHandoff({
+    ...current,
+    leakSignals,
+    recordedLeakKeys: nextRecordedKeys,
+  });
+}
+
+/**
+ * Identifies the player's #1 beginner leak once at least 5 live hands have been
+ * played in the Academy First 20 session, returning the targeted Poker Academy
+ * course and Felt Lab drill pack URLs. Ties resolve deterministically by
+ * foundational priority (`limped` > `folded_bb` > `short_stack_call` > `missed_value`).
+ */
+export function detectPrimaryAcademyLeak(
+  handoff: AcademyGraduationHandoff | null
+): AcademyPrimaryLeak | null {
+  if (!handoff || handoff.handsPlayed < 5) {
+    return null;
+  }
+  const signals = normalizeLeakSignals(handoff.leakSignals);
+
+  let best: (typeof ACADEMY_LEAK_CATALOG)[number] | null = null;
+  let bestCount = 0;
+
+  for (const entry of ACADEMY_LEAK_CATALOG) {
+    const count = signals[entry.field];
+    if (count > bestCount) {
+      bestCount = count;
+      best = entry;
+    }
+  }
+
+  if (!best || bestCount <= 0) {
+    return null;
+  }
+
+  return {
+    id: best.id,
+    label: best.label,
+    summary: best.summary,
+    ctaLabel: best.ctaLabel,
+    academyUrl: best.academyUrl,
+    feltLabUrl: best.feltLabUrl,
+    count: bestCount,
+  };
+}
 
 export function getFirstTwentyMilestoneCue(handsPlayed: number): string {
   const count = Number.isFinite(handsPlayed) ? Math.max(0, Math.floor(handsPlayed)) : 0;

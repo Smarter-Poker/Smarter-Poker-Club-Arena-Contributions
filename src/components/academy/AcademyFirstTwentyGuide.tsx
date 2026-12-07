@@ -8,6 +8,7 @@ import {
   ACADEMY_GRADUATION_HANDOFF_KEY,
   ACADEMY_TARGET_HANDS,
   activateAcademyHandoffFromQuery,
+  detectPrimaryAcademyLeak,
   dismissAcademyGraduationHandoff,
   getFirstTwentyMilestoneCue,
   loadAcademyGraduationHandoff,
@@ -141,6 +142,7 @@ export function AcademyFirstTwentyLobbyBanner({
   const displayedDeck = activeDeckStyle || handoff.deckStyle;
   const skinSynced = Boolean(handoff.skinApplied);
   const deckSynced = Boolean(handoff.deckApplied);
+  const primaryLeak = detectPrimaryAcademyLeak(handoff);
 
   return (
     <section
@@ -185,6 +187,33 @@ export function AcademyFirstTwentyLobbyBanner({
       </div>
 
       <p className={styles.cueText}>{cue}</p>
+
+      {primaryLeak && (
+        <div className={styles.leakCallout} data-testid="academy-lobby-leak-callout">
+          <div className={styles.leakCopy}>
+            <span className={styles.leakBadge}>{`Top Session Leak: ${primaryLeak.label}`}</span>
+            <p className={styles.leakSummary}>{primaryLeak.summary}</p>
+          </div>
+          <div className={styles.leakLinks}>
+            <a
+              href={primaryLeak.academyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.leakPillLink}
+            >
+              {primaryLeak.ctaLabel}
+            </a>
+            <a
+              href={primaryLeak.feltLabUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.leakSecondaryLink}
+            >
+              Practice In Felt Lab
+            </a>
+          </div>
+        </div>
+      )}
 
       <div className={styles.actionRow}>
         <div className={styles.primaryActions}>
@@ -255,6 +284,7 @@ export function AcademyFirstTwentyTableStrip({ tableId }: AcademyFirstTwentyTabl
   const cue = isComplete
     ? 'You Graduated From Practice Into Live Club Arena Play.'
     : getFirstTwentyMilestoneCue(handsPlayed);
+  const primaryLeak = detectPrimaryAcademyLeak(handoff);
 
   return (
     <aside
@@ -269,6 +299,18 @@ export function AcademyFirstTwentyTableStrip({ tableId }: AcademyFirstTwentyTabl
           <strong className={styles.stripCounter}>{`First 20 Hands: ${handsPlayed} / 20`}</strong>
         )}
         <span className={styles.stripCue}>{cue}</span>
+        {primaryLeak && (
+          <a
+            href={primaryLeak.academyUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={styles.stripLeakPill}
+            data-testid="academy-strip-leak-link"
+            title={`${primaryLeak.label}: ${primaryLeak.summary}`}
+          >
+            {primaryLeak.ctaLabel}
+          </a>
+        )}
       </div>
       <button
         type="button"
