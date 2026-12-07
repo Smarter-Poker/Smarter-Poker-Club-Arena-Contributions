@@ -10148,7 +10148,15 @@ export class GameServer {
               });
               const redeemTickets =
                 ticketEligible(tournament) && ticketTargets?.has(tournament.id) === true;
-              if (rampTarget > 0 || redeemTickets) {
+              /* The fleet's last ask for this event was declined because no
+                 person is entered (humanDemandHorseSupply.ts): the answer is
+                 known for the next minute, so the ask is not launched. Ticket
+                 delivery keeps its own cadence. */
+              const waitsOnDemand = this.tournamentRecurring.horseSupplyWaitsOnDemand(
+                tournament.id,
+                now
+              );
+              if ((rampTarget > 0 && !waitsOnDemand) || redeemTickets) {
                 this.launchDiscoveryTopUp(
                   tournament.id,
                   generation,

@@ -8,6 +8,15 @@ import { orderHorseTournamentCandidates } from './HorseTournamentCandidateOrder.
 import { projectTournamentAdmission } from '../tournament/tournamentAdmission.js';
 import { fixedSngHorseCount } from './FixedSngHorsePlan.js';
 import {
+  fieldGoalForDemand,
+  humanDemandMatters,
+  humanDemandSupplySettingsFrom,
+  satelliteWaitsForHuman,
+  smallerFieldApplies,
+} from './humanDemandHorseSupply.js';
+import { HUMAN_ENTRY_ABSENT_TTL_MS, tournamentEntryState } from './tournamentHumanEntry.js';
+import { engineRuntimeSettings } from '../engine/runtimeSettings/index.js';
+import {
   isFixedSngSatellite,
   isPersistedUnlimitedMtt,
   isPersistedSeatFirst,
@@ -2276,6 +2285,13 @@ export function mttPrestartHorseTarget(opts: {
    * owner's no-rake break-even floor; actual prize/rake accounting is separate.
    */
   buyInPrizeShare?: number;
+  /**
+   * The fleet's own adjustment of the opening field goal (2026-12-06,
+   * humanDemandHorseSupply.ts fieldGoalForDemand): given the normal goal it
+   * returns the goal to build toward. Absent, or an answer that is not a
+   * whole number from 1 to the normal goal, leaves the normal goal.
+   */
+  fieldGoal?: (normalGoal: number) => number;
 }): number {
   const { msUntilStart, maxPlayers } = opts;
   const current = Math.max(0, Number(opts.currentPlayers) || 0);
@@ -2299,8 +2315,13 @@ export function mttPrestartHorseTarget(opts: {
     Math.max(0, Number(opts.buyInPrizeShare) || 0),
     opts.tournamentId
   );
-  const fieldGoal = mttPrestartPlan(field, seats, opts.tournamentId, opts.isFree);
-  if (fieldGoal < 1) return 0;
+  const normalGoal = mttPrestartPlan(field, seats, opts.tournamentId, opts.isFree);
+  if (normalGoal < 1) return 0;
+  const adjusted = opts.fieldGoal ? opts.fieldGoal(normalGoal) : normalGoal;
+  const fieldGoal =
+    Number.isSafeInteger(adjusted) && adjusted >= 1 && adjusted <= normalGoal
+      ? adjusted
+      : normalGoal;
   const elapsed = Math.min(1, (windowMs - msUntilStart) / (windowMs - MTT_PRESTART_TICK_MS));
   const onCurve = mttPrestartArrivalTarget(opts.tournamentId, fieldGoal, elapsed, opts.isFree);
   if (onCurve <= current) return 0;
@@ -7672,6 +7693,34 @@ export class TournamentRecurringService {
     }
   }
 
+  /** Events the fleet is deliberately not adding to right now, and until when (humanDemandHorseSupply.ts). */
+  private readonly demandWaits = new Map<string, number>();
+
+  private noteDemandWait(tournamentId: string, why: string): void {
+    const now = Date.now();
+    const known = this.demandWaits.get(tournamentId);
+    if (known === undefined) {
+      // Said once per event, never per pass.
+      console.log(
+        `[TournamentRecurring] horse supply follows demand: ${tournamentId.slice(0, 8)} ${why}; no person is entered`
+      );
+    }
+    if (this.demandWaits.size > 2_000) this.demandWaits.clear();
+    this.demandWaits.set(tournamentId, now + HUMAN_ENTRY_ABSENT_TTL_MS);
+  }
+
+  /**
+   * True while the last registration ask for this event was declined because
+   * no person is entered, for at most HUMAN_ENTRY_ABSENT_TTL_MS. The pre-start
+   * ramp reads it so it does not launch an ask whose answer is already known;
+   * after that minute the next ask reads the roster again, so a person who
+   * registers is served within about two ramp ticks.
+   */
+  horseSupplyWaitsOnDemand(tournamentId: string, nowMs: number = Date.now()): boolean {
+    const until = this.demandWaits.get(tournamentId);
+    return until !== undefined && until > nowMs;
+  }
+
   private async registerHorses(
     tournamentId: string,
     count: number,
@@ -7690,7 +7739,7 @@ export class TournamentRecurringService {
       const { data: entryEvent, error: entryEventError } = await supabase
         .from('tournaments')
         .select(
-          'format_contract, tournament_type, variant, max_players, min_players, table_size, satellite_seats, satellite_target_id, satellite_target, status, start_time, current_players, guaranteed_prize, prize_pool, buy_in_amount, buy_in_fee, free_buy, bounty_amount'
+          'format_contract, tournament_type, variant, max_players, min_players, table_size, satellite_seats, satellite_target_id, satellite_target, status, start_time, current_players, guaranteed_prize, prize_pool, buy_in_amount, buy_in_fee, free_buy, bounty_amount, name, is_pinned'
         )
         .eq('id', tournamentId)
         .maybeSingle();
@@ -7759,6 +7808,28 @@ export class TournamentRecurringService {
         if (count <= 0 || isMaintenanceFrozen() || this.stopOperation) return 0;
       }
       const isMtt = isPersistedUnlimitedMtt(entryEvent);
+      /* HORSE SUPPLY FOLLOWS HUMAN DEMAND (2026-12-06, humanDemandHorseSupply.ts).
+         Every automated horse entry into an MTT passes here, so this is where
+         the fleet decides whether to send anyone: no horse enters a scheduled
+         satellite nobody has entered (one that holds entrants is always filled), and an ordinary paid MTT with
+         nobody in it builds a smaller opening field (below). The roster is
+         read only where the answer can change the decision, and "could not
+         tell" (null) supplies the normal field. */
+      const demand = humanDemandSupplySettingsFrom(engineRuntimeSettings().current());
+      const entryState =
+        isMtt && humanDemandMatters(demand, entryEvent)
+          ? await tournamentEntryState(tournamentId)
+          : null;
+      const humanEntered = entryState ? entryState.humanEntered : null;
+      const rosterEmpty = entryState
+        ? entryState.humanEntered === false && entryState.rosterEmpty
+        : null;
+      if (this.lifecycleGeneration !== generation || this.stopOperation || isMaintenanceFrozen())
+        return 0;
+      if (satelliteWaitsForHuman(demand, entryEvent, humanEntered, rosterEmpty)) {
+        this.noteDemandWait(tournamentId, 'satellite waits for a person to enter');
+        return 0;
+      }
       let attendanceTarget =
         targetLiveEntries ?? Math.max(0, Number(entryEvent.current_players) || 0) + count;
       if (
@@ -7790,9 +7861,18 @@ export class TournamentRecurringService {
             guaranteedPrize: Number(entryEvent.guaranteed_prize),
             prizePool: Number(entryEvent.prize_pool),
             buyInPrizeShare: mttGuaranteeEntryAmount(entryEvent),
+            fieldGoal: (normalGoal) =>
+              fieldGoalForDemand({
+                settings: demand,
+                event: entryEvent,
+                humanEntered,
+                normalGoal,
+              }),
           });
           count = Math.min(count, Math.max(0, target - current));
           attendanceTarget = Math.min(attendanceTarget, target);
+          if (count <= 0 && humanEntered === false && smallerFieldApplies(demand, entryEvent))
+            this.noteDemandWait(tournamentId, 'smaller opening field is complete');
           // A paid award still uses the existing bounded ticket-only recovery
           // after this clock opens, even when ordinary funding is already met.
           if (count <= 0 && !redeemTickets) return 0;

@@ -44,7 +44,8 @@ export type RuntimeSettingConsumer =
   | 'lightning_fast_fold'
   | 'horse_stack_management'
   | 'player_hud_rollout'
-  | 'player_hud_integrity_publish';
+  | 'player_hud_integrity_publish'
+  | 'tournament_horse_supply';
 
 export interface RuntimeSettingSpec {
   /** Dotted key, `<area>.<name>`, as published in the settings JSON. */
@@ -266,6 +267,44 @@ export const RUNTIME_SETTINGS_REGISTRY: readonly RuntimeSettingSpec[] = Object.f
         'PublicCountEventSink.ts PLAYER_HUD_INTEGRITY_PUBLISH_COMPILED (0 is off: public-count integrity flags log only and never write anti_cheat_events)',
       description:
         'The Smarter HUD Operator Integrity Event Sink (0 = Off, 1 = Publish Deduplicated Public-Count Review Prompts)',
+    },
+    // ---- Tournament horse supply follows human demand (services/humanDemandHorseSupply.ts): not a decision option
+    // and not pinned to a hand; read from the store's current snapshot each time the fleet decides a registration ----
+    {
+      key: 'tournamentSupply.satelliteWaitsForHuman',
+      kind: 'integer',
+      min: 0,
+      max: 1,
+      compiledDefault: 1,
+      consumer: 'tournament_horse_supply',
+      source:
+        'humanDemandHorseSupply.ts SATELLITE_WAITS_FOR_HUMAN_COMPILED (0 is off: horses fill a scheduled satellite whether or not a person is entered)',
+      description:
+        'Scheduled Satellites: No Horse Enters Until A Person Is Entered (0 = Off, 1 = On)',
+    },
+    {
+      key: 'tournamentSupply.mttNoHumanFieldScope',
+      kind: 'integer',
+      min: 0,
+      max: 2,
+      compiledDefault: 1,
+      consumer: 'tournament_horse_supply',
+      source:
+        'humanDemandHorseSupply.ts MTT_NO_HUMAN_FIELD_SCOPE_COMPILED (0 is off: every MTT gets its normal horse field)',
+      description:
+        'Ordinary Paid MTTs With No Person Entered Run A Smaller Horse Field (0 = Off, 1 = Events With No Guarantee, 2 = Guaranteed Events Too, Never Below Guarantee Cover)',
+    },
+    {
+      key: 'tournamentSupply.mttNoHumanFieldFraction',
+      kind: 'number',
+      min: 0.1,
+      max: 1,
+      compiledDefault: 0.5,
+      consumer: 'tournament_horse_supply',
+      source:
+        'humanDemandHorseSupply.ts MTT_NO_HUMAN_FIELD_FRACTION_COMPILED (1 is the normal field)',
+      description:
+        'Ordinary Paid MTTs With No Person Entered: The Share Of The Normal Horse Field The Fleet Aims At',
     },
     // ---- The game scope of the omaha* options (HorseOmahaOptionGameScope.ts): one key per listed option ----
     ...OMAHA_OPTION_GAME_SCOPE_OPTIONS.map((option) => ({

@@ -115,6 +115,14 @@ import { reportError } from './errorReporter.js';
 import { TournamentRecurringService } from './TournamentRecurringService.js';
 import { horseHash } from './HorseBehavior.js';
 import { isMaintenanceFrozen } from '../maintenance/freezeState.js';
+import {
+  fieldGoalForDemand,
+  guaranteeCoveringEntries,
+  humanDemandSupplySettingsFrom,
+  smallerFieldApplies,
+} from './humanDemandHorseSupply.js';
+import { tournamentHumanEntered } from './tournamentHumanEntry.js';
+import { engineRuntimeSettings } from '../engine/runtimeSettings/index.js';
 
 /** Midway Union — the union Club JAQK and Shark Club belong to. */
 export const MIDWAY_UNION_ID = 'fade0000-0000-0000-0000-000000000001';
@@ -510,6 +518,11 @@ interface LateRegRow {
   addon_from_start?: boolean | null;
   addon_period_started_at?: string | null;
   addon_period_ends_at?: string | null;
+  is_pinned?: boolean | null;
+  free_buy?: boolean | null;
+  min_players?: number | null;
+  satellite_target_id?: string | null;
+  satellite_target?: string | null;
 }
 
 /** One roster count: every entry, the live field, or entries after `afterIso`. */
@@ -557,7 +570,7 @@ export async function lateRegisterHorsesOnce(
     const { data: rows, error } = await supabase
       .from('tournaments')
       .select(
-        'id, name, status, format_contract, start_time, started_at, current_level, late_reg_levels, rebuy_levels, late_reg_mins, buy_in_amount, buy_in_fee, bounty_amount, guaranteed_prize, blind_structure, max_players, prize_pool_finalized, level_started_at, on_break, break_started_at, add_on_available, addon_from_start, addon_period_started_at, addon_period_ends_at'
+        'id, name, status, format_contract, start_time, started_at, current_level, late_reg_levels, rebuy_levels, late_reg_mins, buy_in_amount, buy_in_fee, bounty_amount, guaranteed_prize, blind_structure, max_players, prize_pool_finalized, level_started_at, on_break, break_started_at, add_on_available, addon_from_start, addon_period_started_at, addon_period_ends_at, is_pinned, free_buy, min_players, satellite_target_id, satellite_target'
       )
       .eq('status', 'RUNNING')
       .eq('prize_pool_finalized', false)
@@ -665,6 +678,23 @@ export async function lateRegisterHorsesOnce(
       // An unreadable roster is not an empty one: skip, never guess.
       if (late === null || live === null || total === null) continue;
 
+      /* HORSE SUPPLY FOLLOWS HUMAN DEMAND (2026-12-06, humanDemandHorseSupply.ts):
+         an ordinary paid MTT nobody has entered plans a smaller field, never
+         below the entries that cover its guarantee plus one. The overlay cover
+         and closing rescue below read net funding and are not changed. The
+         roster is read only where the rule can apply; unknown is the normal plan. */
+      const normalPlannedField = mttPlannedField(
+        Number(t.guaranteed_prize) || 0,
+        entryAmount,
+        t.id,
+        attendanceFloors.get(t.id)
+      );
+      const demand = humanDemandSupplySettingsFrom(engineRuntimeSettings().current());
+      const humanEntered =
+        attendanceFloors.has(t.id) || !smallerFieldApplies(demand, t)
+          ? null
+          : await tournamentHumanEntered(t.id);
+      if (!shouldContinue() || isMaintenanceFrozen()) return added;
       let want = lateRegArrivalsFor({
         registrationOpen: true,
         maxPlayers: t.max_players,
@@ -676,12 +706,13 @@ export async function lateRegisterHorsesOnce(
         lateRegLevels: Number(t.late_reg_levels ?? t.rebuy_levels ?? 0) || 0,
         currentLevel: Number(t.current_level) || 0,
         entriesAtStart: total - late,
-        plannedField: mttPlannedField(
-          Number(t.guaranteed_prize) || 0,
-          mttGuaranteeEntryAmount(t),
-          t.id,
-          attendanceFloors.get(t.id)
-        ),
+        plannedField: fieldGoalForDemand({
+          settings: demand,
+          event: t,
+          humanEntered,
+          normalGoal: normalPlannedField,
+          coveringEntries: guaranteeCoveringEntries(t.guaranteed_prize, entryAmount),
+        }),
         levelWindowMs: mttLevelWindowMs(
           t.blind_structure,
           Number(t.late_reg_levels ?? t.rebuy_levels ?? 0)

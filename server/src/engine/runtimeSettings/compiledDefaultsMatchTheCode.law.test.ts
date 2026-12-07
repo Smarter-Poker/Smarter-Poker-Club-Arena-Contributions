@@ -61,6 +61,15 @@ import {
   playerHudRolloutFrom,
 } from '../../services/playerHud/PlayerHudRollout.js';
 import {
+  MTT_NO_HUMAN_FIELD_FRACTION_COMPILED,
+  MTT_NO_HUMAN_FIELD_FRACTION_SETTING,
+  MTT_NO_HUMAN_FIELD_SCOPE_COMPILED,
+  MTT_NO_HUMAN_FIELD_SCOPE_SETTING,
+  SATELLITE_WAITS_FOR_HUMAN_COMPILED,
+  SATELLITE_WAITS_FOR_HUMAN_SETTING,
+  humanDemandSupplySettingsFrom,
+} from '../../services/humanDemandHorseSupply.js';
+import {
   PLAYER_HUD_INTEGRITY_PUBLISH_COMPILED,
   PLAYER_HUD_INTEGRITY_PUBLISH_SETTING,
   playerHudIntegrityPublishFrom,
@@ -109,6 +118,10 @@ const CODE_VALUE: Readonly<Record<string, number>> = {
   [PLAYER_HUD_ROLLOUT_SETTING]: PLAYER_HUD_ROLLOUT_COMPILED,
   // PublicCountEventSink: 0 is off (public-count integrity flags log only and never write anti_cheat_events)
   [PLAYER_HUD_INTEGRITY_PUBLISH_SETTING]: PLAYER_HUD_INTEGRITY_PUBLISH_COMPILED,
+  // humanDemandHorseSupply: satellites wait for a person, a no-guarantee MTT with nobody in it runs half a field
+  [SATELLITE_WAITS_FOR_HUMAN_SETTING]: SATELLITE_WAITS_FOR_HUMAN_COMPILED,
+  [MTT_NO_HUMAN_FIELD_SCOPE_SETTING]: MTT_NO_HUMAN_FIELD_SCOPE_COMPILED,
+  [MTT_NO_HUMAN_FIELD_FRACTION_SETTING]: MTT_NO_HUMAN_FIELD_FRACTION_COMPILED,
   // HorseOmahaOptionGameScope: 0 is "no scope" (only 4 or 5 confines an option to a game)
   ...Object.fromEntries(GAME_SCOPE_KEYS.map((key) => [key, 0])),
   // HorseOmahaBlanketRowsOffInPlo45Cash: 0 is "not listed" (only 1 lists a blanket row)
@@ -131,6 +144,9 @@ const ADDED_AFTER_THE_SEED: readonly string[] = [
   'horse.reraisedFlopFoldField',
   PLAYER_HUD_ROLLOUT_SETTING,
   PLAYER_HUD_INTEGRITY_PUBLISH_SETTING,
+  SATELLITE_WAITS_FOR_HUMAN_SETTING,
+  MTT_NO_HUMAN_FIELD_SCOPE_SETTING,
+  MTT_NO_HUMAN_FIELD_FRACTION_SETTING,
   ...GAME_SCOPE_KEYS,
   ...BLANKET_ROW_OFF_KEYS,
   ...TEN_HAND_WINDOW_GAME_KEYS,
@@ -215,6 +231,16 @@ describe('every runtime-tunable setting has a published default equal to its com
         // playerHudIntegrityPublishFrom (read from the store's current snapshot by PublicCountEventSink)
         expect(spec.key, spec.key).toBe(PLAYER_HUD_INTEGRITY_PUBLISH_SETTING);
         expect(playerHudIntegrityPublishFrom({ values: { [spec.key]: 1 } })).toBe(1);
+      } else if (spec.consumer === 'tournament_horse_supply') {
+        // humanDemandSupplySettingsFrom (read from the store's current snapshot at each registration decision)
+        expect(spec.key.startsWith('tournamentSupply.'), spec.key).toBe(true);
+        const on = humanDemandSupplySettingsFrom({
+          values: { ...COMPILED_RUNTIME_SETTINGS.values, [spec.key]: spec.max },
+        });
+        const off = humanDemandSupplySettingsFrom({
+          values: { ...COMPILED_RUNTIME_SETTINGS.values, [spec.key]: spec.min },
+        });
+        expect(on, spec.key).not.toEqual(off);
       } else expect(spec.key.startsWith('lightning.fastFold'), spec.key).toBe(true);
     }
     expect(
