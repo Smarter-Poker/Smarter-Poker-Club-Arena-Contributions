@@ -5,6 +5,10 @@ import type { pruneAdaptiveJournal } from '../HorseAdaptiveJournalRetention.js';
 import type { JournalQueueHealth } from './queueHealth.js';
 import { unknownDiscovery, type DiscoveryReceipt } from './discoveryReceipt.js';
 import type { pruneObservationDiscovery } from '../HorseObservationDiscovery.js';
+import {
+  adaptiveRetentionNextDelayMs,
+  ADAPTIVE_RETIREMENT_PASS_GAP_COMPILED_MS,
+} from './retirementPace.js';
 import type {
   ObservationCaptureResult,
   pruneObservationCaptures,
@@ -33,6 +37,9 @@ type Dependencies = {
   completed: (cycle: JournalCycle) => void;
   readQueueHealth?: () => Promise<JournalQueueHealth>;
   queueHealth?: (health: JournalQueueHealth) => void;
+  /** horseAdaptiveJournal.minRetirementPassGapMs as last delivered (retirementPace.ts). Absent = the compiled
+   * default, today's behaviour. Read once per adaptive pass, so a published change applies from the next pass. */
+  retirementPassGapMs?: () => number;
 };
 
 /** Bound acquisition starvation in turns, not wall time: RPC timeouts and
@@ -315,9 +322,23 @@ export async function runJournalLoop(signal: AbortSignal, d: Dependencies): Prom
           r.status === 'pruned' &&
           'retirementPending' in r &&
           (r.retirementPending === true || r.budgetReached === true);
+        const todayDelay = retirementBacklog
+          ? ADAPTIVE_RETIREMENT_BACKLOG_DELAY_MS
+          : atLimit
+            ? 5000
+            : 60000;
+        // RETIREMENT PACE (2026-12-07): after a COMPLETE adaptive pass the next one waits at least the published
+        // gap; a pass that stopped at any bound keeps today's delay. The compiled gap (1000 ms) is never above
+        // today's delay, so with nothing published this is today's delay exactly.
         nextPruneAt[duePrune] =
           d.now() +
-          (retirementBacklog ? ADAPTIVE_RETIREMENT_BACKLOG_DELAY_MS : atLimit ? 5000 : 60000);
+          ('retirementPending' in r
+            ? adaptiveRetentionNextDelayMs(
+                todayDelay,
+                r,
+                d.retirementPassGapMs?.() ?? ADAPTIVE_RETIREMENT_PASS_GAP_COMPILED_MS
+              )
+            : todayDelay);
       } catch {
         retention = 'unknown';
         nextPruneAt[duePrune] = d.now() + 60000;

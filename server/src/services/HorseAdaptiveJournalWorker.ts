@@ -1,5 +1,7 @@
 import { isCommittedPotAuditReceipt } from './horseAdaptiveJournal/commitmentReceipt.js';
 import { Worker } from 'node:worker_threads';
+import { engineRuntimeSettings } from '../engine/runtimeSettings/index.js';
+import { adaptiveRetirementPassGapMsFrom } from './horseAdaptiveJournal/retirementPace.js';
 import {
   parseDiscoveryReceipt,
   unknownDiscovery,
@@ -29,6 +31,8 @@ type Owner = {
   termination: Promise<number> | null;
   exited: Promise<void>;
   resolveExit: () => void;
+  /** The retirement pass gap last posted to this child, or null before the first post. */
+  sentRetirementPassGapMs: number | null;
 };
 export type JournalWorkerStatus = Readonly<{
   phase: 'stopped' | 'starting' | 'ready' | 'recovering' | 'failed' | 'stopping';
@@ -142,8 +146,29 @@ export class HorseAdaptiveJournalWorker {
       new Worker(new URL('./horseAdaptiveJournal/worker.js', import.meta.url), {
         resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 },
         execArgv: [],
-      })
+      }),
+    /** horseAdaptiveJournal.minRetirementPassGapMs from the process's runtime settings store (compiled default until
+     * a published version is read). The worker thread has no store of its own, so the owner posts the value. */
+    private readonly readRetirementPassGapMs: () => number = () =>
+      adaptiveRetirementPassGapMsFrom(engineRuntimeSettings().current())
   ) {}
+  /** Posts the retirement pass gap to the child when it differs from the last value posted to it. A failed read or
+   * post leaves the child on its previous value (the compiled default before the first post). */
+  private postSettings(owner: Owner): void {
+    let gap: number;
+    try {
+      gap = this.readRetirementPassGapMs();
+    } catch {
+      return;
+    }
+    if (owner.sentRetirementPassGapMs === gap) return;
+    try {
+      owner.child.postMessage({ type: 'SETTINGS', retirementPassGapMs: gap });
+      owner.sentRetirementPassGapMs = gap;
+    } catch {
+      // the child is going away; its replacement is posted the value when it spawns
+    }
+  }
 
   status(): JournalWorkerStatus {
     const h = this.summary.queueHealth;
@@ -212,9 +237,11 @@ export class HorseAdaptiveJournalWorker {
       termination: null,
       exited,
       resolveExit,
+      sentRetirementPassGapMs: null,
     };
     this.owner = owner;
     child.on('message', (m: unknown) => this.message(owner, m));
+    this.postSettings(owner);
     child.on('error', () => {
       void this.fail(owner);
     });
@@ -224,6 +251,7 @@ export class HorseAdaptiveJournalWorker {
     });
     this.watchdog = setInterval(() => {
       if (this.owner !== owner || !this.desired || owner.reaping) return;
+      this.postSettings(owner);
       const at = Date.now();
       if (
         (!owner.ready && at - owner.bornAt >= 10000) ||

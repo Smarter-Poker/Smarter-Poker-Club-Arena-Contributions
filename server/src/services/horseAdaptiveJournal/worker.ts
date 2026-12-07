@@ -1,12 +1,23 @@
 import { isMainThread, parentPort } from 'node:worker_threads';
 import { setTimeout as wait } from 'node:timers/promises';
 import { runJournalLoop } from './loop.js';
+import {
+  adaptiveRetirementPassGapMs,
+  ADAPTIVE_RETIREMENT_PASS_GAP_COMPILED_MS,
+} from './retirementPace.js';
 
 if (isMainThread || !parentPort) throw new Error('Adaptive journal requires its isolated worker');
 const port = parentPort;
 const stop = new AbortController();
+// horseAdaptiveJournal.minRetirementPassGapMs, delivered by the owner (HorseAdaptiveJournalWorker.ts) from the engine
+// runtime settings store. Until a SETTINGS message arrives, and for any value outside the registered range, the
+// compiled default serves: today's behaviour.
+let retirementPassGapMs = ADAPTIVE_RETIREMENT_PASS_GAP_COMPILED_MS;
 port.on('message', (m: unknown) => {
-  if (m && typeof m === 'object' && 'type' in m && m.type === 'STOP') stop.abort();
+  if (!m || typeof m !== 'object' || !('type' in m)) return;
+  if (m.type === 'STOP') stop.abort();
+  else if (m.type === 'SETTINGS' && 'retirementPassGapMs' in m)
+    retirementPassGapMs = adaptiveRetirementPassGapMs(m.retirementPassGapMs);
 });
 const heartbeat = setInterval(() => port.postMessage({ type: 'HEARTBEAT' }), 5000);
 try {
@@ -39,6 +50,7 @@ try {
       },
       queueHealth: (health) =>
         port.postMessage({ type: 'QUEUE_HEALTH', value: { version: 1, ...health } }),
+      retirementPassGapMs: () => retirementPassGapMs,
       now: Date.now,
       wait: async (ms, signal) => {
         await wait(ms, undefined, { signal });

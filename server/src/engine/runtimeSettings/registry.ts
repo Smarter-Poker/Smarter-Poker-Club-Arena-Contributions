@@ -46,7 +46,8 @@ export type RuntimeSettingConsumer =
   | 'player_hud_rollout'
   | 'player_hud_integrity_publish'
   | 'tournament_horse_supply'
-  | 'lightning_operator_events';
+  | 'lightning_operator_events'
+  | 'horse_adaptive_journal';
 
 export interface RuntimeSettingSpec {
   /** Dotted key, `<area>.<name>`, as published in the settings JSON. */
@@ -332,6 +333,20 @@ export const RUNTIME_SETTINGS_REGISTRY: readonly RuntimeSettingSpec[] = Object.f
         'LightningOperatorEvents.ts OPERATOR_EVENTS_DATABASE_FALLBACK_COMPILED (0 is off: the engine change feed is the only transport for cash_cluster_events)',
       description:
         'Lightning Operator Events: Open A Database Changes Subscription While The Engine Change Feed Is Down (0 = Off, 1 = On, Needs The Cash Cluster Events Table In The Realtime Publication)',
+    },
+    // ---- Horse adaptive journal retention pace (services/horseAdaptiveJournal/retirementPace.ts): not a decision option
+    // and not pinned to a hand; posted by HorseAdaptiveJournalWorker to its worker thread and read once per pass ----
+    {
+      key: 'horseAdaptiveJournal.minRetirementPassGapMs',
+      kind: 'integer',
+      min: 1_000,
+      max: 3_600_000,
+      compiledDefault: 1000,
+      consumer: 'horse_adaptive_journal',
+      source:
+        'retirementPace.ts ADAPTIVE_RETIREMENT_PASS_GAP_COMPILED_MS (1000 = ADAPTIVE_RETIREMENT_BACKLOG_DELAY_MS, today: a complete pass is revisited after 1 s)',
+      description:
+        'Horse Journal Retention: The Least Time Between Two Complete Retirement Passes Over 8-Day-Old Horse-Only Hands, In Milliseconds (Timing Only)',
     },
     // ---- The game scope of the omaha* options (HorseOmahaOptionGameScope.ts): one key per listed option ----
     ...OMAHA_OPTION_GAME_SCOPE_OPTIONS.map((option) => ({

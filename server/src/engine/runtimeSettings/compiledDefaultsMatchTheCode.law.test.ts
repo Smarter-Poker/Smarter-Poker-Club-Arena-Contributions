@@ -61,6 +61,13 @@ import {
 } from '../HorseOwnRecordLongWindow.js';
 import { COMPILED_RUNTIME_SETTINGS, parseRuntimeSettings } from './snapshot.js';
 import {
+  ADAPTIVE_RETIREMENT_PASS_GAP_COMPILED_MS,
+  ADAPTIVE_RETIREMENT_PASS_GAP_MAX_MS,
+  ADAPTIVE_RETIREMENT_PASS_GAP_MIN_MS,
+  ADAPTIVE_RETIREMENT_PASS_GAP_SETTING,
+  adaptiveRetirementPassGapMsFrom,
+} from '../../services/horseAdaptiveJournal/retirementPace.js';
+import {
   PLAYER_HUD_ROLLOUT_COMPILED,
   PLAYER_HUD_ROLLOUT_SETTING,
   playerHudRolloutFrom,
@@ -132,6 +139,8 @@ const CODE_VALUE: Readonly<Record<string, number>> = {
   // humanDemandHorseSupply rule C: 0 is off (a guaranteed MTT nobody entered starts as it always has)
   [GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING]: GUARANTEED_MTT_WAITS_FOR_HUMAN_COMPILED,
   [OPERATOR_EVENTS_DATABASE_FALLBACK_SETTING]: OPERATOR_EVENTS_DATABASE_FALLBACK_COMPILED,
+  // retirementPace: 1000 ms is today's revisit delay after an adaptive retention pass
+  [ADAPTIVE_RETIREMENT_PASS_GAP_SETTING]: ADAPTIVE_RETIREMENT_PASS_GAP_COMPILED_MS,
   // HorseOmahaOptionGameScope: 0 is "no scope" (only 4 or 5 confines an option to a game)
   ...Object.fromEntries(GAME_SCOPE_KEYS.map((key) => [key, 0])),
   // HorseOmahaBlanketRowsOffInPlo45Cash: 0 is "not listed" (only 1 lists a blanket row)
@@ -159,6 +168,7 @@ const ADDED_AFTER_THE_SEED: readonly string[] = [
   MTT_NO_HUMAN_FIELD_FRACTION_SETTING,
   GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING,
   OPERATOR_EVENTS_DATABASE_FALLBACK_SETTING,
+  ADAPTIVE_RETIREMENT_PASS_GAP_SETTING,
   ...GAME_SCOPE_KEYS,
   ...BLANKET_ROW_OFF_KEYS,
   ...TEN_HAND_WINDOW_GAME_KEYS,
@@ -260,6 +270,19 @@ describe('every runtime-tunable setting has a published default equal to its com
         expect(operatorEventsDatabaseFallbackFrom({ values: { [spec.key]: 1 } })).toBe(true);
         expect(operatorEventsDatabaseFallbackFrom({ values: { [spec.key]: 0 } })).toBe(false);
         expect(operatorEventsDatabaseFallbackFrom(COMPILED_RUNTIME_SETTINGS)).toBe(false);
+      } else if (spec.consumer === 'horse_adaptive_journal') {
+        // adaptiveRetirementPassGapMsFrom (posted by HorseAdaptiveJournalWorker to the journal worker thread)
+        expect(spec.key, spec.key).toBe(ADAPTIVE_RETIREMENT_PASS_GAP_SETTING);
+        expect([spec.min, spec.max]).toEqual([
+          ADAPTIVE_RETIREMENT_PASS_GAP_MIN_MS,
+          ADAPTIVE_RETIREMENT_PASS_GAP_MAX_MS,
+        ]);
+        expect(adaptiveRetirementPassGapMsFrom({ values: { [spec.key]: 1_800_000 } })).toBe(
+          1_800_000
+        );
+        expect(adaptiveRetirementPassGapMsFrom(COMPILED_RUNTIME_SETTINGS)).toBe(
+          spec.compiledDefault
+        );
       } else expect(spec.key.startsWith('lightning.fastFold'), spec.key).toBe(true);
     }
     expect(
