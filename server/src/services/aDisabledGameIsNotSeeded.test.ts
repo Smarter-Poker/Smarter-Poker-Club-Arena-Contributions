@@ -226,8 +226,8 @@ describe('a seat call on a disabled game is not answered', () => {
   /* PIN MOVED 2026-11-18: FOUR callers. The fourth is the variety-first plan
      (HorseVarietyFirst): a switched-off game is not owed a start, for the same
      reason it is not seeded. Still one predicate; the second line is the guard. */
-  it('one predicate, four callers - no second copy of the rule', () => {
-    expect((SRC.match(/isTableOfDisabledGame\(/g) || []).length).toBe(4);
+  it('one predicate, five callers - no second copy of the rule', () => {
+    expect((SRC.match(/isTableOfDisabledGame\(/g) || []).length).toBe(5);
     expect(SRC).not.toMatch(/disabledGameIds\.has\(/);
   });
 });

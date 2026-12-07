@@ -1,4 +1,5 @@
 import { classifyHeldStall, type HeldTableStall } from './engine/heldTableStall.js';
+import { onWakeCashTable } from './cluster/cashSeatCommittedSignal.js';
 import {
   SPIN_MAX_TWO_OF_THREE,
   clampSpinRungWaitMs,
@@ -746,6 +747,16 @@ export class GameServer {
   /** One causal retry timer per table after a classified transient failure. */
   private directTableRecoveryTimers: Map<string, NodeJS.Timeout> = new Map();
   private directTableRecoveryAttempts: Map<string, number> = new Map();
+  /**
+   * Idle cash engine eviction (Phase 2 dormant zero-chatter): a non-tournament,
+   * non-dealing cash engine with 0 seated players AND 0 WS subscribers
+   * continuously for 180s is stopped and its DB lease released so it stops
+   * renewing `heartbeat_table_leases_v4` every 5s. On-demand
+   * `ensureCashTableEngine(tableId)` reloads it cleanly on reconnect.
+   */
+  static readonly IDLE_CASH_EVICTION_MS = 180_000;
+  private idleCashTableSince = new Map<string, number>();
+  private evictingIdleCashTables = new Set<string>();
   /**
    * Each cash table's failure streak, which - unlike the attempt count above -
    * survives the replacement reaching ready and ends only once a replacement
@@ -2199,6 +2210,7 @@ export class GameServer {
     // TournamentManager owns tournament replacement and installs its own
     // generation callback. Never race that authority from the cash lane.
     if (this.tournamentOwnedTables.has(tableId)) return;
+    if (this.evictingIdleCashTables?.has(tableId)) return;
 
     const leaseAuthority = engine.getEngineLeaseAuthority();
     try {
@@ -2266,6 +2278,123 @@ export class GameServer {
     this.directTableRestartBackoff.recordFailure(tableId);
     const outcome = await this.ensureCashTableEngineAdmission(tableId);
     this.finishDirectTableAdmission(tableId, reason, outcome);
+  }
+
+  /**
+   * Evict non-tournament, non-dealing cash table engines that have had 0
+   * seated players AND 0 WS subscribers continuously for IDLE_CASH_EVICTION_MS.
+   * Stopping the engine and releasing its DB lease removes it from the 5s
+   * `heartbeat_table_leases_v4` loop until a player or viewer reconnects via
+   * `ensureCashTableEngine(tableId)`.
+   */
+  async sweepIdleCashTables(
+    nowMs: number,
+    seatedCounts: ReadonlyMap<string, number>
+  ): Promise<string[]> {
+    const evicted: string[] = [];
+    for (const trackedId of this.idleCashTableSince.keys()) {
+      if (!this.tableEngines.has(trackedId)) {
+        this.idleCashTableSince.delete(trackedId);
+      }
+    }
+    const candidates: Array<[string, ServerTableEngine]> = [];
+    for (const [id, engine] of this.tableEngines) {
+      if (
+        this.tournamentOwnedTables.has(id) ||
+        engine.isTournament() ||
+        !engine.isRunning() ||
+        this.evictingIdleCashTables.has(id) ||
+        this.directTableAdmissionOperations.has(id)
+      ) {
+        this.idleCashTableSince.delete(id);
+        continue;
+      }
+      const isIdle =
+        (seatedCounts.get(id) ?? 0) === 0 &&
+        engine.seatedCount() === 0 &&
+        !engine.hasActiveHand() &&
+        tableStateHub.subscriberCount(id) === 0;
+      if (!isIdle) {
+        this.idleCashTableSince.delete(id);
+        continue;
+      }
+      const since = this.idleCashTableSince.get(id);
+      if (since === undefined) {
+        this.idleCashTableSince.set(id, nowMs);
+        continue;
+      }
+      if (nowMs - since >= GameServer.IDLE_CASH_EVICTION_MS) {
+        candidates.push([id, engine]);
+      }
+    }
+    for (const [id, engine] of candidates) {
+      try {
+        if (await this.evictIdleCashTableEngine(id, engine)) {
+          evicted.push(id);
+        }
+      } catch (err) {
+        reportError(err, 'GameServer.idle_cash_engine_eviction_failed', { tableId: id });
+      }
+    }
+    return evicted;
+  }
+
+  private async evictIdleCashTableEngine(
+    tableId: string,
+    engine: ServerTableEngine
+  ): Promise<boolean> {
+    if (
+      !this.running ||
+      this.evictingIdleCashTables.has(tableId) ||
+      this.tableEngines.get(tableId) !== engine ||
+      this.tournamentOwnedTables.has(tableId) ||
+      engine.isTournament()
+    ) {
+      return false;
+    }
+    // Re-check live occupancy and subscribers right before tearing down.
+    if (
+      engine.seatedCount() > 0 ||
+      engine.hasActiveHand() ||
+      tableStateHub.subscriberCount(tableId) > 0
+    ) {
+      this.idleCashTableSince.delete(tableId);
+      return false;
+    }
+    this.evictingIdleCashTables.add(tableId);
+    try {
+      const leaseAuthority = engine.getEngineLeaseAuthority();
+      try {
+        await engine.stop();
+      } catch (error) {
+        if (!engine.hasReleasedProcessOwnership()) throw error;
+      }
+      if (this.tableEngines.get(tableId) !== engine) return false;
+      if (leaseAuthority?.scope === 'cash' && leaseAuthority.verified) {
+        const release = await releaseTables([
+          { tableId, leaseGeneration: leaseAuthority.generation },
+        ]);
+        if (release.status !== 'confirmed') {
+          throw new Error(
+            `Idle cash lease release was not confirmed for ${tableId}/${leaseAuthority.generation}: ` +
+              `${release.reason} after ${release.attempts} attempt(s): ${release.detail}`
+          );
+        }
+      }
+      if (this.tableEngines.get(tableId) !== engine) return false;
+      this.tableEngines.delete(tableId);
+      this.idleCashTableSince.delete(tableId);
+      this.releaseWeeklyPayout(engine);
+      tableStateHub.dropTable(tableId);
+      this.clearDirectTableRecovery(tableId);
+      this.directTableRestartBackoff.forget(tableId);
+      console.log(
+        `[GameServer] Evicted idle cash table engine ${tableId} (0 seated, 0 subscribers for >=${GameServer.IDLE_CASH_EVICTION_MS / 1000}s; lease released)`
+      );
+      return true;
+    } finally {
+      this.evictingIdleCashTables.delete(tableId);
+    }
   }
 
   /**
@@ -4208,6 +4337,7 @@ export class GameServer {
   private horseFleet = new HorseFleetManager({
     /* Where a horse sits reads the button of the hand being dealt (HorseSeatChoice). */
     buttonSeatOf: (tableId) => this.getTableEngine(tableId)?.getCurrentButtonSeat() ?? null,
+    wakeCashTable: (tableId) => this.getTableEngine(tableId)?.wakeWaitingForPlayers(),
   });
   /** Operation Table Stakes, Slice 6: the tables of a must-move game open,
    *  feed, break and sleep on their own. Leader-only, like the fleet. */
@@ -5431,6 +5561,7 @@ export class GameServer {
        * TABLE_DISCOVERY_INTERVAL, so tables the fleet creates late are adopted
        * on the next sweep rather than missed.
        */
+      onWakeCashTable((tableId) => this.getTableEngine(tableId)?.wakeWaitingForPlayers());
       this.launchServerLifecycleJob(this.horseFleet.start(), 'GameServer.horse_fleet_start_failed');
 
       // Slice 6: the cluster lifecycle, beside the fleet, on the leader only.
@@ -5728,6 +5859,8 @@ export class GameServer {
       }
     };
     const beginOwnedProducerStops = (): Array<Promise<OwnedStopResult>> => {
+      onWakeCashTable(null);
+      this.idleCashTableSince?.clear();
       const stops: Array<[service: string, stop: () => Promise<void>]> = [
         ['HorseFleetManager', () => this.horseFleet.stop()],
         ['ClusterController', () => this.clusterController.stop()],
@@ -9352,6 +9485,13 @@ export class GameServer {
             zombieVerdicts.push([id, engine]);
           }
         }
+
+        // Phase 2 dormant cash table zero-chatter: evict cash engines with
+        // 0 seated players and 0 WS subscribers continuously for 180s and
+        // release their DB lease.
+        await this.sweepIdleCashTables(Date.now(), seatedCounts).catch((err) =>
+          reportError(err, 'GameServer.idle_cash_eviction_sweep_failed')
+        );
 
         /**
          * ═══════════════════════════════════════════════════════════════════

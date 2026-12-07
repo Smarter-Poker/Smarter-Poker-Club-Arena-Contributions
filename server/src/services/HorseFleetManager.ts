@@ -121,7 +121,11 @@ import {
   type HorseQueueGameInfo,
 } from './HorseGameQueue.js';
 import { lineOnArrival, type LineContext } from './HorseLineOnArrival.js';
-import { onCashSeatCommitted } from '../cluster/cashSeatCommittedSignal.js';
+import {
+  onCashSeatCommitted,
+  onLoneHumanSeated,
+  wakeCashTable,
+} from '../cluster/cashSeatCommittedSignal.js';
 import { availableNow, regularSeatWeight } from './HorseRegulars.js';
 import {
   onDuty,
@@ -722,9 +726,25 @@ export class HorseFleetManager {
    * has no engine here or has not dealt yet; the choice then ignores position.
    */
   private readonly buttonSeatOf: (tableId: string) => number | null;
+  private readonly wakeCashTableOption: ((tableId: string) => void) | null;
 
-  constructor(opts: { buttonSeatOf?: (tableId: string) => number | null } = {}) {
+  constructor(
+    opts: {
+      buttonSeatOf?: (tableId: string) => number | null;
+      wakeCashTable?: (tableId: string) => void;
+    } = {}
+  ) {
     this.buttonSeatOf = opts.buttonSeatOf ?? (() => null);
+    this.wakeCashTableOption = opts.wakeCashTable ?? null;
+  }
+
+  private notifyCashTableWoken(tableId: string): void {
+    try {
+      this.wakeCashTableOption?.(tableId);
+    } catch {
+      /* best-effort wake */
+    }
+    wakeCashTable(tableId);
   }
 
   private buttonSeat(tableId: string): number | null {
@@ -822,6 +842,35 @@ export class HorseFleetManager {
   private readonly lineAsksInFlight = new Set<string>();
   /** That cycle's tag book, for the duty rule on the line (HorseWorkSchedule). */
   private lineDutyBook: TagBook | null = null;
+  /**
+   * Event-driven lone-human rescue (Phase 2 instant-start latency): cached
+   * cycle snapshot + per-table debounce timers so a lone human sitting at a
+   * dormant cash table gets an eligible horse seated immediately instead of
+   * waiting up to 30s for the next seeding cycle.
+   */
+  static readonly LONE_HUMAN_RESCUE_DEBOUNCE_MS = 300;
+  private loneHumanRescueContext: {
+    horseIds: string[];
+    horseIdSet: Set<string>;
+    membership: SeatClubContext;
+    bankrolls: Map<string, number>;
+    bankrollsLoaded: boolean;
+    rejoin: RejoinConstraints;
+    disabledGameIds: Set<string>;
+    diamondTableIds: Set<string>;
+  } | null = null;
+  private readonly loneHumanRescueTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly loneHumanRescueInFlight = new Set<string>();
+  /**
+   * Non-financial telemetry delta-gating (Phase 2): cache last-published
+   * serialized FleetStateRow per horse_id and send only changed rows in
+   * fn_ca_fleet_state_upsert(p_rows, p_beat), with a periodic full sync every
+   * 10 minutes or after any upsert error so state never drifts.
+   */
+  static readonly FLEET_STATE_FULL_SYNC_INTERVAL_MS = 10 * 60_000;
+  private lastPublishedFleetRows = new Map<string, string>();
+  private lastFullFleetSyncAtMs = 0;
+  private fleetRowSyncNeeded = true;
   /** Games the walk could not start, resting so depth may proceed (HorseVarietyFirst). */
   private readonly varietyStarts = new VarietyStartMemory();
   /** This cycle's held starts, for the seat-call door (claimOfferedSeats). */
@@ -973,6 +1022,7 @@ export class HorseFleetManager {
     this.isRunning = true;
     /* A GAME THAT FILLS ASKS FOR ITS LINE WHEN IT FILLS (HorseLineOnArrival). */
     onCashSeatCommitted((tableId) => this.lineOnSeatCommitted(tableId));
+    onLoneHumanSeated((tableId) => this.rescueLoneHumanOnArrival(tableId));
     const generation = ++this.lifecycleGeneration;
     console.log('[HorseFleet] Starting fleet manager...');
     /* A WAITING GAME KEEPS ITS CLOCK THROUGH A RELEASE (2026-11-28): one read
@@ -1018,6 +1068,12 @@ export class HorseFleetManager {
     // This is the synchronous ownership fence. No await may precede it.
     this.isRunning = false;
     onCashSeatCommitted(null);
+    onLoneHumanSeated(null);
+    for (const timer of this.loneHumanRescueTimers.values()) clearTimeout(timer);
+    this.loneHumanRescueTimers.clear();
+    this.lastPublishedFleetRows.clear();
+    this.lastFullFleetSyncAtMs = 0;
+    this.fleetRowSyncNeeded = true;
     this.lifecycleGeneration++;
     if (this.seedInterval) {
       clearInterval(this.seedInterval);
@@ -1263,6 +1319,149 @@ export class HorseFleetManager {
     if (error && (error as { code?: string }).code !== '23505') throw new Error(error.message);
     if (!error)
       console.log(`[HorseFleet] line started the moment game ${gameId.slice(0, 8)} filled`);
+  }
+
+  /**
+   * Event-driven lone-human rescue: fired when a human sits at a cash table
+   * below minPlayersToDeal(). Debounced per table so rapid seat-arrival bursts
+   * coalesce into one targeted single-table rescue.
+   */
+  rescueLoneHumanOnArrival(tableId: string): void {
+    if (!tableId || !this.isRunning || isMaintenanceFrozen()) return;
+    if (this.loneHumanRescueInFlight.has(tableId)) return;
+    const existing = this.loneHumanRescueTimers.get(tableId);
+    if (existing) clearTimeout(existing);
+    const generation = this.lifecycleGeneration;
+    const timer = setTimeout(() => {
+      this.loneHumanRescueTimers.delete(tableId);
+      if (!this.lifecycleIsCurrent(generation) || isMaintenanceFrozen()) return;
+      if (this.loneHumanRescueInFlight.has(tableId)) return;
+      this.loneHumanRescueInFlight.add(tableId);
+      void this.trackLifecycleJob(this.performLoneHumanRescue(tableId, generation))
+        .catch((err) => reportError(err, 'HorseFleet.loneHumanRescue'))
+        .finally(() => this.loneHumanRescueInFlight.delete(tableId));
+    }, HorseFleetManager.LONE_HUMAN_RESCUE_DEBOUNCE_MS);
+    timer.unref?.();
+    this.loneHumanRescueTimers.set(tableId, timer);
+  }
+
+  /**
+   * Targeted single-table rescue for a lone human seated at a dormant cash
+   * table. Reuses the existing `humanNeedsRescue` threshold, duty schedule,
+   * club membership, rejoin floor/bar, bankroll, and `seatHorse` path, then
+   * calls `wakeCashTable(tableId)` immediately after seating a horse.
+   */
+  async performLoneHumanRescue(
+    tableId: string,
+    generation = this.lifecycleGeneration
+  ): Promise<number> {
+    const ctx = this.loneHumanRescueContext;
+    if (!ctx || !this.lifecycleIsCurrent(generation) || isMaintenanceFrozen()) return 0;
+    const { data: table, error: tableErr } = await supabase
+      .from('tables')
+      .select(
+        'id, name, club_id, union_id, cluster_id, game_variant, small_blind, big_blind, min_buy_in, max_buy_in, max_players, status, is_deleted, lifecycle, tournament_id, auto_start_players'
+      )
+      .eq('id', tableId)
+      .maybeSingle();
+    if (tableErr || !table || !this.lifecycleIsCurrent(generation)) return 0;
+    if (table.tournament_id != null || table.is_deleted === true) return 0;
+    if (table.status === 'closed' || table.lifecycle === 'closed' || table.lifecycle === 'closing')
+      return 0;
+    if (isTableOfDisabledGame(table, ctx.disabledGameIds)) return 0;
+    if (table.cluster_id) {
+      const lightning = await this.lightningClusterIds();
+      if (lightning === null || lightning.has(String(table.cluster_id))) return 0;
+    }
+
+    const { data: seats, error: seatsErr } = await supabase
+      .from('table_seats')
+      .select('user_id, seat_number')
+      .eq('table_id', tableId)
+      .is('left_at', null);
+    if (seatsErr || !Array.isArray(seats) || !this.lifecycleIsCurrent(generation)) return 0;
+
+    const currentCount = seats.length;
+    const humanAtTable = seats.some(
+      (s: { user_id: string }) => !ctx.horseIdSet.has(String(s.user_id))
+    );
+    const humanNeedsRescue = humanAtTable && currentCount < 4;
+    const minDealable = Math.max(2, Number(table.auto_start_players) || 2);
+    if (!humanNeedsRescue || currentCount >= minDealable) return 0;
+
+    const used = new Set<number>(
+      seats
+        .map((s: { seat_number: number }) => Number(s.seat_number))
+        .filter((n) => Number.isInteger(n))
+    );
+    const seatedHere = new Set<string>(seats.map((s: { user_id: string }) => String(s.user_id)));
+    const maxSeats = Number(table.max_players) || 9;
+    const seatsNeeded = Math.min(
+      Math.max(1, minDealable - currentCount),
+      Math.max(0, maxSeats - used.size)
+    );
+    if (seatsNeeded <= 0) return 0;
+
+    const arenaTable = ctx.diamondTableIds.has(String(table.id));
+    const nowMs = Date.now();
+    const weekday = chicagoNow().weekday;
+    const today = chicagoCounterDay(nowMs);
+    const dutyBook = this.lineDutyBook;
+    const picker = horseSeatPicker({
+      tableId: String(table.id),
+      moment: seatChoiceMoment(),
+      maxSeats,
+      occupied: used,
+      buttonSeat: this.buttonSeat(String(table.id)),
+    });
+
+    let seated = 0;
+    for (const horseId of ctx.horseIds) {
+      if (seated >= seatsNeeded) break;
+      if (!this.lifecycleIsCurrent(generation) || isMaintenanceFrozen()) break;
+      if (seatedHere.has(horseId)) continue;
+      if (!onDuty(horseId, dutyBook?.states.get(horseId), nowMs, weekday, today)) continue;
+
+      const seatClub = arenaTable ? null : this.resolveSeatClub(ctx.membership, table, horseId);
+      if (!arenaTable && seatClub === null) continue;
+
+      const doorKey = rejoinPlayerKey(horseId, rejoinTableKey(table));
+      if (ctx.rejoin.barred.has(doorKey)) continue;
+
+      const buyIn = this.computeHorseBuyIn(
+        table,
+        horseId,
+        ctx.bankrolls,
+        ctx.bankrollsLoaded,
+        seatClub,
+        ctx.rejoin.rejoinFloor.get(doorKey)
+      );
+      if (buyIn <= 0) continue;
+
+      const seatNumber = picker.take(horseId) ?? -1;
+      if (seatNumber < 0) break;
+
+      const ok = await this.seatHorse(
+        String(table.id),
+        horseId,
+        seatNumber,
+        buyIn,
+        String(table.name ?? table.id),
+        seatClub ?? null,
+        undefined,
+        {
+          diamond: arenaTable,
+          autoTopUp: await this.sitsWithAutoTopUp(horseId, table),
+        }
+      );
+      if (!ok) continue;
+
+      seated++;
+      seatedHere.add(horseId);
+      used.add(seatNumber);
+      this.notifyCashTableWoken(String(table.id));
+    }
+    return seated;
   }
 
   /**
@@ -4982,6 +5181,7 @@ export class HorseFleetManager {
               }
             );
             if (!success) return false;
+            this.notifyCashTableWoken(String(table.id));
             if (hourly.startsGame) {
               hourlyAutonomousStarted = true;
               varietyStartedHere = true;
@@ -5218,6 +5418,16 @@ export class HorseFleetManager {
           disabledGameIds: new Set(disabledGameIds),
         };
         this.lineDutyBook = book;
+        this.loneHumanRescueContext = {
+          horseIds: [...horseIdSet],
+          horseIdSet: new Set(horseIdSet),
+          membership,
+          bankrolls: new Map(bankrolls),
+          bankrollsLoaded,
+          rejoin,
+          disabledGameIds: new Set(disabledGameIds),
+          diamondTableIds: new Set(diamondTableIds),
+        };
       }
       /* THE GAME LINES (Dan 2026-11-06). After seating, so a horse seated
          this cycle is never also put in line for the same game. */
@@ -5807,8 +6017,30 @@ export class HorseFleetManager {
    */
   private async publishFleetState(beat: CycleBeat, cycleMs: number): Promise<void> {
     try {
+      const now = Date.now();
+      const hasRows = beat.rows.length > 0;
+      const fullSync =
+        this.fleetRowSyncNeeded ||
+        this.lastFullFleetSyncAtMs === 0 ||
+        now - this.lastFullFleetSyncAtMs >= HorseFleetManager.FLEET_STATE_FULL_SYNC_INTERVAL_MS;
+      const serialized = new Map<string, string>();
+      let rowsToSend: FleetStateRow[];
+      if (!hasRows) {
+        rowsToSend = [];
+      } else {
+        for (const row of beat.rows) {
+          serialized.set(row.horse_id, JSON.stringify(row));
+        }
+        rowsToSend = fullSync
+          ? beat.rows
+          : beat.rows.filter(
+              (row) =>
+                this.lastPublishedFleetRows.get(row.horse_id) !== serialized.get(row.horse_id)
+            );
+      }
+
       const { error } = await supabase.rpc('fn_ca_fleet_state_upsert', {
-        p_rows: beat.rows,
+        p_rows: rowsToSend,
         p_beat: {
           cycle_ms: cycleMs,
           horses_total: beat.horsesTotal,
@@ -5860,11 +6092,24 @@ export class HorseFleetManager {
         },
       });
       if (error) throw new Error(error.message || 'fn_ca_fleet_state_upsert failed');
+      if (hasRows) {
+        if (fullSync) {
+          this.lastPublishedFleetRows = serialized;
+          this.lastFullFleetSyncAtMs = now;
+          this.fleetRowSyncNeeded = false;
+        } else {
+          for (const [horseId, json] of serialized) {
+            this.lastPublishedFleetRows.set(horseId, json);
+          }
+        }
+      }
       /* The beat LANDED. Stamped here rather than at the top of the cycle so
          the age means "the fleet completed a cycle and recorded it", which is
          the thing the page is about. */
       this.lastBeatAtMs = Date.now();
     } catch (err) {
+      // Force a full sync on the next cycle after any upsert error so state never drifts.
+      this.fleetRowSyncNeeded = true;
       const now = Date.now();
       if (now - this.lastStatePublishReportAt >= 5 * 60_000) {
         this.lastStatePublishReportAt = now;
@@ -6315,6 +6560,7 @@ export class HorseFleetManager {
           { autoTopUp: await this.sitsWithAutoTopUp(offer.user_id, table) }
         );
         if (!ok) continue;
+        this.notifyCashTableWoken(String(table.id));
 
         used.add(seatNumber);
         taken.set(table.id, used);

@@ -896,18 +896,18 @@ describe('the latency ledger (fn_lightning_latency_report)', () => {
     return { l, telemetry };
   }
 
-  it('reads latency_telemetry and latency_window_ms with the DB clamps (default on, 60 s, 10 s → 600 s)', () => {
-    expect(parseLightningLatencyConfig({})).toEqual({ enabled: true, windowMs: 60_000 });
+  it('reads latency_telemetry and latency_window_ms with the DB clamps (default on, 300 s, 10 s → 600 s)', () => {
+    expect(parseLightningLatencyConfig({})).toEqual({ enabled: true, windowMs: 300_000 });
     expect(parseLightningLatencyConfig({ latency_telemetry: false })).toEqual({
       enabled: false,
-      windowMs: 60_000,
+      windowMs: 300_000,
     });
     expect(parseLightningLatencyConfig({ latency_window_ms: 5 }).windowMs).toBe(10_000);
     expect(parseLightningLatencyConfig({ latency_window_ms: 9e9 }).windowMs).toBe(600_000);
-    expect(parseLightningLatencyConfig({ latency_window_ms: 'x' }).windowMs).toBe(60_000);
+    expect(parseLightningLatencyConfig({ latency_window_ms: 'x' }).windowMs).toBe(300_000);
     expect(parseLightningConfig({ worker_mode: 'form' }).latency).toEqual({
       enabled: true,
-      windowMs: 60_000,
+      windowMs: 300_000,
     });
   });
 

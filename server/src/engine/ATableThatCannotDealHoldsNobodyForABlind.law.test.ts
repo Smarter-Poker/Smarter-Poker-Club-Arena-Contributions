@@ -80,7 +80,7 @@ describe('a table that cannot deal holds nobody for a blind', () => {
     // Before the sleep, or the table naps for another three seconds holding
     // seats it has already decided it cannot deal to.
     expect(idle.indexOf('this.releaseWaitersNoBlindCanReach();')).toBeLessThan(
-      idle.indexOf('await this.sleep(')
+      idle.indexOf('await this.waitForPlayersPause(')
     );
   });
 

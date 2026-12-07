@@ -206,7 +206,7 @@ export interface LightningLatencyConfig {
   windowMs: number;
 }
 
-export const LIGHTNING_LATENCY_WINDOW_DEFAULT_MS = 60_000;
+export const LIGHTNING_LATENCY_WINDOW_DEFAULT_MS = 300_000;
 export const LIGHTNING_LATENCY_WINDOW_MIN_MS = 10_000;
 export const LIGHTNING_LATENCY_WINDOW_MAX_MS = 600_000;
 

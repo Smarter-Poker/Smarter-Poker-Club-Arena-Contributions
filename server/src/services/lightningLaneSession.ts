@@ -69,6 +69,7 @@ import {
 
 export const LIGHTNING_LANE_POOL_MAX = 6;
 export const LIGHTNING_LANE_ACQUIRE_MS = 100;
+export const LIGHTNING_LANE_IDLE_TIMEOUT_MS = 120_000;
 /** Never above the shared path's service_role statement_timeout (8 s). */
 export const LIGHTNING_LANE_STATEMENT_TIMEOUT_MS = 8_000;
 export const LIGHTNING_LANE_ROLE = 'engine_lightning_lane';
@@ -450,7 +451,7 @@ const session = createLightningLaneSession({
       connectionString,
       max: LIGHTNING_LANE_POOL_MAX,
       connectionTimeoutMillis: 5_000,
-      idleTimeoutMillis: 0,
+      idleTimeoutMillis: LIGHTNING_LANE_IDLE_TIMEOUT_MS,
       keepAlive: true,
       pipeline: true,
       ssl: enginePgSsl(),

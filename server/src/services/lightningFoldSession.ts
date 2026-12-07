@@ -14,6 +14,7 @@ import {
 
 export const LIGHTNING_FOLD_POOL_MAX = 4;
 export const LIGHTNING_FOLD_ACQUIRE_MS = 100;
+export const LIGHTNING_FOLD_IDLE_TIMEOUT_MS = 120_000;
 export const LIGHTNING_FOLD_SQL =
   'SELECT smarter_private.fn_engine_lightning_fast_fold($1::uuid,$2::uuid,$3::uuid,$4::text,$5::numeric,$6::jsonb) AS result';
 const DB_TIMEOUT_MS = resolveClientTimeoutMs();
@@ -321,7 +322,7 @@ const session = createLightningFoldSession({
       connectionString,
       max: LIGHTNING_FOLD_POOL_MAX,
       connectionTimeoutMillis: 5_000,
-      idleTimeoutMillis: 0,
+      idleTimeoutMillis: LIGHTNING_FOLD_IDLE_TIMEOUT_MS,
       keepAlive: true,
       // One round trip per fold: BEGIN, the wrapper and COMMIT are pipelined.
       pipeline: true,

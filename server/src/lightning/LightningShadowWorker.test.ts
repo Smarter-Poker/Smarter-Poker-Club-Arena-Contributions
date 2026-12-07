@@ -127,7 +127,7 @@ describe('LightningConfig', () => {
       // Lightning Phase 11: the shadow matcher and integrity keys, off when absent.
       shadow: expect.objectContaining({ enabled: false, integrityEnabled: false }),
       // Lightning Phase 12: the latency ledger, ON by default (inert without traffic).
-      latency: { enabled: true, windowMs: 60_000 },
+      latency: { enabled: true, windowMs: 300_000 },
       // Lightning Phase 13: the rollout controls, today's behaviour when absent.
       rollout: LIGHTNING_ROLLOUT_DEFAULTS,
     });

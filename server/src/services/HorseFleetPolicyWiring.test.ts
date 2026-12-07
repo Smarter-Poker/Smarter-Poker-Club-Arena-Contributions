@@ -210,7 +210,7 @@ describe('a disabled or paused fleet seats nobody and removes nobody', () => {
     const seatRefs = SRC.match(/from\('table_seats'\)/g)?.length ?? 0;
     const seatReads = SRC.match(/from\('table_seats'\)\s*\.select\(/g)?.length ?? 0;
     expect(seatRefs).toBe(seatReads);
-    expect(seatReads).toBe(2);
+    expect(seatReads).toBe(3);
     expect(SRC.match(/left_at/g)?.length ?? 0).toBe(seatReads);
     expect(SRC.match(/\.is\('left_at', null\)/g)?.length ?? 0).toBe(seatReads);
   });
@@ -411,7 +411,7 @@ describe('every cycle beats, withheld or not', () => {
 
   it('writes the state rows and the beat through the one contract RPC', () => {
     expect(SRC).toContain("supabase.rpc('fn_ca_fleet_state_upsert'");
-    expect(SRC).toMatch(/p_rows: beat\.rows,/);
+    expect(SRC).toMatch(/p_rows: rowsToSend,/);
     expect(SRC).toMatch(/p_beat: \{/);
   });
 

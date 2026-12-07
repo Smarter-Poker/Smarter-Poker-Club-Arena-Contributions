@@ -157,7 +157,7 @@ describe('PLO5 horse top-up style', () => {
     // Seats carry the flag, written at the buy-in door, never on Lightning.
     const fleet = read('./HorseFleetManager.ts');
     expect(fleet).not.toContain('p_auto_rebuy: false');
-    expect(fleet.match(/await this\.sitsWithAutoTopUp\(/g)?.length).toBe(2);
+    expect(fleet.match(/await this\.sitsWithAutoTopUp\(/g)?.length).toBe(3);
     expect(fleet).toContain(".eq('lightning_enabled', true)");
     // The engine tops up only a seat whose own flag is on, inside the policy,
     // in the seats lane after the rebuys, with its own funding key.

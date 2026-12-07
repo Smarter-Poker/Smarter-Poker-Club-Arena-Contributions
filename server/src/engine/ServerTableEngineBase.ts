@@ -8877,6 +8877,10 @@ export abstract class ServerTableEngineBase {
     return this.isTournamentTable();
   }
 
+  hasActiveHand(): boolean {
+    return this.handController !== null || this.hasSettlementInFlight();
+  }
+
   /**
    * Humans (not horses) currently seated with chips. Drives the deploy drain
    * gate: restarting the engine voids whatever hand is in flight, which is
@@ -13389,20 +13393,39 @@ export abstract class ServerTableEngineBase {
    */
   static readonly WAIT_FOR_PLAYERS_POLL_MS = 5_000;
   static readonly WAIT_FOR_PLAYERS_MAX_POLL_MS = 60_000;
+  static readonly WAIT_FOR_PLAYERS_EMPTY_CASH_MAX_POLL_MS = 30_000;
   private waitForPlayersPollMs = ServerTableEngineBase.WAIT_FOR_PLAYERS_POLL_MS;
   private waitForPlayersWake: (() => void) | null = null;
 
-  /** The pause before the next roster read; grows only on a tournament table whose roster did not change. */
+  /**
+   * The pause before the next roster read.
+   * - Tournament tables: doubles on an unchanged roster (5 -> 10 -> 20 -> 40 -> 60s),
+   *   resets to 5s on any roster change or wake.
+   * - Cash tables with 0 seated players: backs off (5 -> 10 -> 20 -> 30s) while
+   *   dormant; resets immediately to 5s on any roster change, seated player, or wake.
+   */
   protected nextWaitForPlayersPollMs(rosterChanged: boolean): number {
     const base = ServerTableEngineBase.WAIT_FOR_PLAYERS_POLL_MS;
-    if (!this.isTournamentTable() || rosterChanged) {
+    if (this.isTournamentTable()) {
+      if (rosterChanged) {
+        this.waitForPlayersPollMs = base;
+        return base;
+      }
+      const current = this.waitForPlayersPollMs;
+      this.waitForPlayersPollMs = Math.min(
+        current * 2,
+        ServerTableEngineBase.WAIT_FOR_PLAYERS_MAX_POLL_MS
+      );
+      return current;
+    }
+    if (rosterChanged || (this.seatedPlayers?.length ?? 0) > 0) {
       this.waitForPlayersPollMs = base;
       return base;
     }
     const current = this.waitForPlayersPollMs;
     this.waitForPlayersPollMs = Math.min(
       current * 2,
-      ServerTableEngineBase.WAIT_FOR_PLAYERS_MAX_POLL_MS
+      ServerTableEngineBase.WAIT_FOR_PLAYERS_EMPTY_CASH_MAX_POLL_MS
     );
     return current;
   }

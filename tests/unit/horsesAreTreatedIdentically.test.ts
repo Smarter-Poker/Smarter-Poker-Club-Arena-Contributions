@@ -125,7 +125,7 @@ describe('a seat call is answered by whoever is first in line', () => {
     // Two copies of this arithmetic is the bug src/lib/cashBuyIn.ts exists to
     // end. Both callers must go through the one helper.
     const calls = src.match(/this\.computeHorseBuyIn\(/g) ?? [];
-    expect(calls.length, 'both the seeding loop and the claim path must use it').toBe(2);
+    expect(calls.length, 'seeding, seat-call claim, and lone-human rescue must all use it').toBe(3);
   });
 
   it('the migration that removed the exclusion carries its own guard', () => {

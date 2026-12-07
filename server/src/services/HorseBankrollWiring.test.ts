@@ -76,7 +76,7 @@ describe('both decision points consult it', () => {
 
   it('every caller sizes through the one helper and honours a zero cap', () => {
     const calls = SRC.match(/this\.computeHorseBuyIn\(/g) ?? [];
-    expect(calls.length, 'seeding and the seat-call claim must both use it').toBe(2);
+    expect(calls.length, 'seeding, seat-call claim, and lone-human rescue must all use it').toBe(3);
     expect(SRC).toMatch(
       /const buyIn = this\.computeHorseBuyIn\([^;]*\);\s*if \(buyIn <= 0\) continue;/
     );
