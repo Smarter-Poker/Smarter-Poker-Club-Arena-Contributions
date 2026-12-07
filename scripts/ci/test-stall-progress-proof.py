@@ -47,6 +47,32 @@ with tempfile.TemporaryDirectory(prefix='stall-proof-', dir=os.environ.get('TMPD
     try:
         run([pg_bin/'pg_ctl', '-D', data, '-l', scratch/'pg.log', '-o', options, '-w', 'start'])
         started = True
+        # The proof owns its clock. fn_ca_table_stall_decide excuses every stall from
+        # five minutes before to thirty minutes after Monday 08:00 UTC (the weekly
+        # payout window), and the tick reads clock_timestamp(), so a proof on the
+        # runner's clock failed every Monday 07:55-08:30 UTC. In this private cluster
+        # the four clock functions are replaced by a pinned instant that still
+        # advances with real elapsed time; the maintained functions are untouched.
+        def pin_clock(instant):
+            real = sql("SELECT pg_catalog.timeofday()::timestamptz;")
+            body = ("SELECT TIMESTAMPTZ '%s' + (pg_catalog.timeofday()::timestamptz - TIMESTAMPTZ '%s')"
+                    % (instant, real))
+            sql("SET allow_system_table_mods=on;" + "".join(
+                "CREATE OR REPLACE FUNCTION pg_catalog.%s() RETURNS timestamptz LANGUAGE sql VOLATILE AS $pin$%s$pin$;"
+                % (name, body)
+                for name in ['clock_timestamp', 'statement_timestamp', 'now', 'transaction_timestamp']))
+            # A pin that silently reads the runner's clock is the defect this guards
+            # against: read it back through plain SQL and through PL/pgSQL.
+            drift = sql("""DO $check$ DECLARE v timestamptz := clock_timestamp(); BEGIN
+              IF abs(extract(epoch FROM v - TIMESTAMPTZ '%s')) > 300
+                 OR abs(extract(epoch FROM now() - TIMESTAMPTZ '%s')) > 300
+                 OR abs(extract(epoch FROM statement_timestamp() - TIMESTAMPTZ '%s')) > 300 THEN
+                RAISE EXCEPTION 'PROOF_CLOCK_NOT_PINNED %%', v; END IF; END $check$;
+              SELECT round(abs(extract(epoch FROM clock_timestamp() - TIMESTAMPTZ '%s')));"""
+                        % (instant, instant, instant, instant))
+            assert int(drift) <= 300, ('proof clock is not pinned', instant, drift)
+        # A Wednesday afternoon: outside the weekly payout window and every break.
+        pin_clock('2026-11-25T15:00:00Z')
         initial = (MIGRATIONS/'20261031182341_a_stopped_table_is_caught_in_sixty_seconds.sql').read_text()
         source = (MIGRATIONS/'20261031190452_stall_watch_knows_waits_staleness_and_custody.sql').read_text()
         sql('CREATE SCHEMA smarter_private;\n'+initial.split('REVOKE ALL', 1)[0])
@@ -684,9 +710,36 @@ with tempfile.TemporaryDirectory(prefix='stall-proof-', dir=os.environ.get('TMPD
             sql("SELECT public.fn_ca_table_stall_watch_ingest($m$" + stall_body + "$m$, '2026-11-24T04:05:00.200Z', 60000);")
             assert sql("SELECT count(*) FROM operational_alert_events WHERE alertname='TableStoppedDealing'") == '1', label
             results.append('v3-12m (f-ingest): ' + label + ' never excuses')
+        # The weekly payout window, at pinned instants on both sides of each edge.
+        # Monday 2026-11-30 08:00 UTC is a week boundary: the window is 07:55:00
+        # through 08:30:00 inclusive. Inside it a silent table is recorded as
+        # intended and nobody is paged; outside it the same table pages. The tick
+        # still reaches the engine in both cases (the window is not a skip).
+        for instant, in_window in [
+            ('2026-11-30T07:54:00Z', False),
+            ('2026-11-30T07:55:30Z', True),
+            ('2026-11-30T08:10:00Z', True),
+            ('2026-11-30T08:29:00Z', True),
+            ('2026-11-30T08:31:00Z', False),
+            ('2026-11-25T15:00:00Z', False),
+        ]:
+            pin_clock(instant)
+            sql('''TRUNCATE operational_alert_events, smarter_private.ca_table_stall_watch, engine_maintenance_break, engine_maintenance_thaws, engine_maintenance_break_log, tick_calls;
+            UPDATE smarter_private.ca_table_stall_watch_state SET last_uptime_s=NULL,last_instance=NULL,stop_alert_id=NULL,blind_alert_id=NULL,maint_since=NULL;
+            INSERT INTO engine_maintenance_break_log VALUES(clock_timestamp() - interval '3 hours');''')
+            sql("SET fixture.http_mode='normal'; SELECT fn_ca_table_stall_watch_tick(60000);")
+            assert sql("SELECT count(*) FROM tick_calls WHERE kind='http'") == '1', instant
+            alerts = sql("SELECT count(*) FROM operational_alert_events WHERE alertname='TableStoppedDealing'")
+            reason = sql('SELECT intended_reason FROM smarter_private.ca_table_stall_watch;')
+            if in_window:
+                assert alerts == '0' and reason == 'weekly_payout_window', (instant, alerts, reason)
+            else:
+                assert alerts == '1' and reason == '', (instant, alerts, reason)
+            results.append('weekly payout window: pinned ' + instant + (' is excused, no page' if in_window else ' pages'))
         print(json.dumps({'status':'passed','checks':results,'check_count':len(results),
                           'ingest_source_md5':qualified_ingest_md5,
                           'tick_dependency_limits':'HTTP and ingest sentinels isolate the actual cron owner; real ingest overrun behavior is qualified before sentinel replacement',
+                          'clock':'pinned by the proof; the runner clock is never read by the maintained functions',
                           'postgres':run([pg_bin/'postgres','--version']).strip()}))
     finally:
         if started:
