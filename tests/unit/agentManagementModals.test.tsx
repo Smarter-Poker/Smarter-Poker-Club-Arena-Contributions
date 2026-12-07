@@ -22,23 +22,35 @@ const ids = vi.hoisted(() => ({
   candidateUserId: '40000000-0000-4000-8000-000000000012',
 }));
 
-const mocks = vi.hoisted(() => ({
-  fromHandler: vi.fn(),
-  rpcHandler: vi.fn(),
-  getSession: vi.fn(),
-  getAgents: vi.fn(),
-  createAgent: vi.fn(),
-  attachPlayerToAgent: vi.fn(),
-  reversibleDistributions: vi.fn(),
-  eligibleMembers: vi.fn(),
-  copyText: vi.fn(),
-  getMyInviteLink: vi.fn(),
-  reportError: vi.fn(),
-  toastError: vi.fn(),
-  toastSuccess: vi.fn(),
-  commissionModalProps: [] as Array<Record<string, unknown>>,
-  captureCommissionModalProps: false,
-}));
+const mocks = vi.hoisted(() => {
+  const toastSuccess = vi.fn();
+  const toastError = vi.fn();
+  const toastInfo = vi.fn();
+  const toastWarning = vi.fn();
+  return {
+    fromHandler: vi.fn(),
+    rpcHandler: vi.fn(),
+    getSession: vi.fn(),
+    getAgents: vi.fn(),
+    createAgent: vi.fn(),
+    attachPlayerToAgent: vi.fn(),
+    reversibleDistributions: vi.fn(),
+    eligibleMembers: vi.fn(),
+    copyText: vi.fn(),
+    getMyInviteLink: vi.fn(),
+    reportError: vi.fn(),
+    toastError,
+    toastSuccess,
+    toastApi: {
+      success: toastSuccess,
+      error: toastError,
+      info: toastInfo,
+      warning: toastWarning,
+    },
+    commissionModalProps: [] as Array<Record<string, unknown>>,
+    captureCommissionModalProps: false,
+  };
+});
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -112,12 +124,7 @@ vi.mock('../../src/services/ClubInviteService', () => ({
 }));
 
 vi.mock('../../src/components/common/Toast', () => ({
-  useToast: () => ({
-    success: mocks.toastSuccess,
-    error: mocks.toastError,
-    info: vi.fn(),
-    warning: vi.fn(),
-  }),
+  useToast: () => mocks.toastApi,
 }));
 
 vi.mock('../../src/services/AgentService', () => ({
@@ -218,32 +225,19 @@ afterEach(() => {
 });
 
 describe('Bug 1: CommissionHistoryModal query scoping, race guards, error UI & AgentManagementPage wiring', () => {
-  it('queries v_agent_commissions with user_id, club_id, limit(200), dialog semantics, and Escape', async () => {
-    const calls: Array<{ method: string; args: unknown[] }> = [];
-    mocks.fromHandler.mockImplementation((table: string) => {
-      calls.push({ method: 'from', args: [table] });
-      const chain: Record<string, any> = {};
-      for (const m of ['select', 'eq', 'order', 'limit', 'gte']) {
-        chain[m] = (...args: unknown[]) => {
-          calls.push({ method: m, args });
-          return chain;
-        };
-      }
-      chain.then = (resolve: (v: unknown) => unknown) =>
-        Promise.resolve({
-          data: [
-            {
-              id: 'c-1',
-              created_at: new Date().toISOString(),
-              source_type: 'rake',
-              amount: 250,
-              notes: 'Hand rakeback',
-              settled_at: null,
-            },
-          ],
-          error: null,
-        }).then(resolve);
-      return chain;
+  it('calls get_club_agent_commission_history RPC with club, agent, since, limit(200), dialog semantics, and Escape', async () => {
+    mocks.rpcHandler.mockResolvedValue({
+      data: [
+        {
+          id: 'c-1',
+          created_at: new Date().toISOString(),
+          source_type: 'rake',
+          amount: 250,
+          notes: 'Hand rakeback',
+          settled_at: null,
+        },
+      ],
+      error: null,
     });
 
     const onClose = vi.fn();
@@ -263,43 +257,104 @@ describe('Bug 1: CommissionHistoryModal query scoping, race guards, error UI & A
 
     await screen.findByText('Hand rakeback');
 
-    expect(calls).toContainEqual({ method: 'from', args: ['v_agent_commissions'] });
-    expect(calls).toContainEqual({ method: 'eq', args: ['user_id', ids.agentUserId] });
-    expect(calls).toContainEqual({ method: 'eq', args: ['club_id', ids.clubUuid] });
-    expect(calls).toContainEqual({ method: 'limit', args: [200] });
+    expect(mocks.rpcHandler).toHaveBeenCalledWith('get_club_agent_commission_history', {
+      p_club_id: ids.clubUuid,
+      p_agent_user_id: ids.agentUserId,
+      p_since: expect.any(String),
+      p_limit: 200,
+    });
+    expect(mocks.fromHandler).not.toHaveBeenCalled();
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('renders an explicit role="alert" error banner with Retry instead of swallowing errors as $0', async () => {
-    let attempt = 0;
-    mocks.fromHandler.mockImplementation(() => {
-      attempt += 1;
-      const currentAttempt = attempt;
+  it('falls back to direct v_agent_commissions query only when RPC returns PGRST202 (function not found)', async () => {
+    mocks.rpcHandler.mockResolvedValue({
+      data: null,
+      error: {
+        code: 'PGRST202',
+        message:
+          'Could not find the function public.get_club_agent_commission_history in the schema cache',
+      },
+    });
+
+    const calls: Array<{ method: string; args: unknown[] }> = [];
+    mocks.fromHandler.mockImplementation((table: string) => {
+      calls.push({ method: 'from', args: [table] });
       const chain: Record<string, any> = {};
       for (const m of ['select', 'eq', 'order', 'limit', 'gte']) {
-        chain[m] = () => chain;
+        chain[m] = (...args: unknown[]) => {
+          calls.push({ method: m, args });
+          return chain;
+        };
       }
       chain.then = (resolve: (v: unknown) => unknown) =>
-        Promise.resolve(
-          currentAttempt === 1
-            ? { data: null, error: { message: 'db timeout' } }
-            : {
-                data: [
-                  {
-                    id: 'c-recovered',
-                    created_at: new Date().toISOString(),
-                    source_type: 'rake',
-                    amount: 420,
-                    notes: 'Recovered entry',
-                    settled_at: null,
-                  },
-                ],
-                error: null,
-              }
-        ).then(resolve);
+        Promise.resolve({
+          data: [
+            {
+              id: 'c-fallback',
+              created_at: new Date().toISOString(),
+              source_type: 'rake',
+              amount: 175,
+              notes: 'Fallback view entry',
+              settled_at: null,
+            },
+          ],
+          error: null,
+        }).then(resolve);
       return chain;
+    });
+
+    render(
+      <CommissionHistoryModal
+        isOpen
+        onClose={vi.fn()}
+        agentId={ids.agentUserId}
+        agentName="Agent Alpha"
+        clubId={ids.clubUuid}
+      />
+    );
+
+    await screen.findByText('Fallback view entry');
+    expect(mocks.rpcHandler).toHaveBeenCalledWith('get_club_agent_commission_history', {
+      p_club_id: ids.clubUuid,
+      p_agent_user_id: ids.agentUserId,
+      p_since: expect.any(String),
+      p_limit: 200,
+    });
+    expect(calls).toContainEqual({ method: 'from', args: ['v_agent_commissions'] });
+    expect(calls).toContainEqual({ method: 'eq', args: ['user_id', ids.agentUserId] });
+    expect(calls).toContainEqual({ method: 'eq', args: ['club_id', ids.clubUuid] });
+    expect(calls).toContainEqual({ method: 'limit', args: [200] });
+  });
+
+  it('renders an explicit role="alert" error banner with Retry on RPC permission/network failure without silent fallback', async () => {
+    let attempt = 0;
+    mocks.rpcHandler.mockImplementation(() => {
+      attempt += 1;
+      if (attempt === 1) {
+        return Promise.resolve({
+          data: null,
+          error: {
+            code: '42501',
+            message: 'not authorized to view agent commission history for this club',
+          },
+        });
+      }
+      return Promise.resolve({
+        data: [
+          {
+            id: 'c-recovered',
+            created_at: new Date().toISOString(),
+            source_type: 'rake',
+            amount: 420,
+            notes: 'Recovered entry',
+            settled_at: null,
+          },
+        ],
+        error: null,
+      });
     });
 
     render(
@@ -314,6 +369,8 @@ describe('Bug 1: CommissionHistoryModal query scoping, race guards, error UI & A
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/Could Not Load Commission History/i);
+    // Permission error must NOT fall back silently to direct v_agent_commissions
+    expect(mocks.fromHandler).not.toHaveBeenCalled();
     // Summary rows must not show bogus $0 while error is displayed
     expect(screen.queryByText('Total Earned')).not.toBeInTheDocument();
 
@@ -328,15 +385,9 @@ describe('Bug 1: CommissionHistoryModal query scoping, race guards, error UI & A
     const second = deferred<{ data: unknown[]; error: null }>();
     let callCount = 0;
 
-    mocks.fromHandler.mockImplementation(() => {
+    mocks.rpcHandler.mockImplementation(() => {
       callCount += 1;
-      const pending = callCount === 1 ? first.promise : second.promise;
-      const chain: Record<string, any> = {};
-      for (const m of ['select', 'eq', 'order', 'limit', 'gte']) {
-        chain[m] = () => chain;
-      }
-      chain.then = (resolve: (v: unknown) => unknown) => pending.then(resolve);
-      return chain;
+      return callCount === 1 ? first.promise : second.promise;
     });
 
     render(
@@ -392,16 +443,11 @@ describe('Bug 1: CommissionHistoryModal query scoping, race guards, error UI & A
   });
 
   it('AgentManagementPage passes agent.userId (not agent.id PK) and clubId when opening History', async () => {
-    const eqCalls: Array<[string, unknown]> = [];
-    mocks.fromHandler.mockImplementation((table: string) => {
+    mocks.fromHandler.mockImplementation(() => {
       const chain: Record<string, any> = {};
-      for (const m of ['select', 'order', 'limit', 'gte', 'in', 'is', 'neq', 'not', 'or']) {
+      for (const m of ['select', 'eq', 'order', 'limit', 'gte', 'in', 'is', 'neq', 'not', 'or']) {
         chain[m] = () => chain;
       }
-      chain.eq = (col: string, val: unknown) => {
-        if (table === 'v_agent_commissions') eqCalls.push([col, val]);
-        return chain;
-      };
       chain.maybeSingle = () => Promise.resolve({ data: { role: 'owner' }, error: null });
       chain.then = (resolve: (v: unknown) => unknown) =>
         Promise.resolve({ data: [], error: null }).then(resolve);
@@ -420,10 +466,17 @@ describe('Bug 1: CommissionHistoryModal query scoping, race guards, error UI & A
     fireEvent.click(historyBtn);
 
     await waitFor(() => {
-      expect(eqCalls).toContainEqual(['user_id', ids.agentUserId]);
-      expect(eqCalls).toContainEqual(['club_id', ids.clubUuid]);
+      expect(mocks.rpcHandler).toHaveBeenCalledWith('get_club_agent_commission_history', {
+        p_club_id: ids.clubUuid,
+        p_agent_user_id: ids.agentUserId,
+        p_since: expect.any(String),
+        p_limit: 200,
+      });
     });
-    expect(eqCalls).not.toContainEqual(['user_id', ids.agentRowPk]);
+    expect(mocks.rpcHandler).not.toHaveBeenCalledWith(
+      'get_club_agent_commission_history',
+      expect.objectContaining({ p_agent_user_id: ids.agentRowPk })
+    );
   });
 });
 

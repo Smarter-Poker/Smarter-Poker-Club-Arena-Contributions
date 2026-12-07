@@ -563,5 +563,129 @@ class IntegrityCasesAndProfitSlicesConserved(unittest.TestCase):
                 )
 
 
+class SeedCapacityEarlyWarning(unittest.TestCase):
+    """Wave M: emit a stdout WARNING and record manifest.json capacityWarnings
+    whenever any copied required or CONSERVED table reaches >=75% of BYTE_CAP,
+    ROW_CAP, or ROW_CAP * 4 (filtered cap)."""
+
+    def _run_capacity_case(self, module_name, sizes):
+        source = Path(__file__).resolve().parents[2] / 'server/standby/seed-extract.py'
+        spec = importlib.util.spec_from_file_location(module_name, source)
+        seed = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(seed)
+        horse = '00000000-0000-0000-0000-000000000002'
+        cluster = '00000000-0000-0000-0000-000000000003'
+        stdout_buf = io.StringIO()
+        with sqlite3.connect(':memory:', check_same_thread=False) as db, tempfile.TemporaryDirectory() as folder:
+            db.executescript("""
+                attach ':memory:' as public;
+                attach ':memory:' as auth;
+                create table public.profiles(id text, is_horse boolean);
+                create table public.clubs(id text, name text);
+                create table public.cash_games(id text);
+                create table public.tables(id text, cluster_id text, tournament_id text, status text);
+                create table public.ca_promo_play_through_grants(id text, user_id text, remaining text);
+                create table public.ca_promo_principal_custody(grant_id text, amount text);
+                create table auth.users(id text, aud text, role text, created_at text);
+            """)
+            db.execute('insert into public.profiles values(?,?)', (horse, True))
+            db.execute("insert into public.clubs values('club-1','Test Club')")
+            db.execute('insert into public.cash_games values(?)', (cluster,))
+            db.execute("insert into public.tables values('tbl-1',?,null,'running')", (cluster,))
+            db.execute('insert into public.ca_promo_play_through_grants values(?,?,?)', ('g-1', horse, '10'))
+            db.execute('insert into public.ca_promo_principal_custody values(?,?)', ('g-1', '10'))
+            db.execute("insert into auth.users values(?,'authenticated','authenticated','2026-12-06')", (horse,))
+
+            def query(sql):
+                if 'pg_total_relation_size' in sql:
+                    return [['public', table, str(est), str(nbytes)] for table, (est, nbytes) in sizes.items()]
+                if 'confkey' in sql:
+                    return [['public', 'ca_promo_principal_custody', 'grant_id',
+                             'public', 'ca_promo_play_through_grants', 'id']]
+                if 'from pg_constraint' in sql:
+                    return [['public', 'ca_promo_play_through_grants', 'user_id']]
+                if 'information_schema.columns' in sql:
+                    return []
+                return [[str(value) for value in row] for row in db.execute(sql)]
+
+            def export(sql, path):
+                cursor = db.execute(sql)
+                with open(path, 'w', newline='') as output:
+                    writer = csv.writer(output)
+                    writer.writerow([column[0] for column in cursor.description])
+                    writer.writerows(cursor.fetchall())
+
+            def export_together(exports):
+                for sql, path in exports:
+                    export(sql, path)
+
+            with patch.object(seed, 'OUT', folder), patch.object(seed, 'q', side_effect=query), \
+                 patch.object(seed, 'copy_out', side_effect=export), \
+                 patch.object(seed, 'copy_out_together', side_effect=export_together), \
+                 contextlib.redirect_stdout(stdout_buf):
+                seed.main()
+
+            manifest = json.loads(Path(folder, 'manifest.json').read_text())
+            return seed, manifest, stdout_buf.getvalue()
+
+    def test_under_75_percent_produces_empty_capacity_warnings_and_no_warning_line(self):
+        sizes = {
+            'profiles': (500, 1024 * 1024),
+            'clubs': (100, 512 * 1024),
+            'cash_games': (1000, 2 * 1024 * 1024),
+            'tables': (1000, 2 * 1024 * 1024),
+            'ca_promo_play_through_grants': (5000, 4 * 1024 * 1024),
+            'ca_promo_principal_custody': (5000, 4 * 1024 * 1024),
+        }
+        _, manifest, stdout = self._run_capacity_case('seed_capacity_under_75', sizes)
+        self.assertIn('extractedAt', manifest)
+        self.assertIn('copied', manifest)
+        self.assertIn('skipped', manifest)
+        self.assertEqual(manifest['capacityWarnings'], [])
+        self.assertNotIn('WARNING: seed capacity >=75%', stdout)
+
+    def test_at_or_above_75_percent_records_manifest_warning_and_prints_stdout_warning(self):
+        byte_warn = int(20 * 1024 * 1024 * 0.80)  # 80% of BYTE_CAP (still below 100% hard cap)
+        row_warn = int(25000 * 0.76)  # 76% of ROW_CAP
+        sizes = {
+            'profiles': (500, 1024 * 1024),
+            'clubs': (row_warn, 512 * 1024),
+            'cash_games': (1000, byte_warn),
+            'tables': (1000, 2 * 1024 * 1024),
+            'ca_promo_play_through_grants': (19500, int(20 * 1024 * 1024 * 0.75)),
+            'ca_promo_principal_custody': (1000, 2 * 1024 * 1024),
+        }
+        seed, manifest, stdout = self._run_capacity_case('seed_capacity_over_75', sizes)
+        warnings = manifest['capacityWarnings']
+        self.assertTrue(len(warnings) >= 3, f'expected >=3 warnings, got {warnings}')
+        by_key = {(w['table'], w['metric']): w for w in warnings}
+
+        self.assertIn(('public.clubs', 'rows'), by_key)
+        self.assertEqual(by_key[('public.clubs', 'rows')]['cap'], seed.ROW_CAP)
+        self.assertGreaterEqual(by_key[('public.clubs', 'rows')]['ratio'], 0.75)
+
+        self.assertIn(('public.cash_games', 'bytes'), by_key)
+        self.assertEqual(by_key[('public.cash_games', 'bytes')]['cap'], seed.BYTE_CAP)
+        self.assertAlmostEqual(by_key[('public.cash_games', 'bytes')]['ratio'], 0.8, places=3)
+
+        self.assertIn(('public.ca_promo_play_through_grants', 'bytes'), by_key)
+        self.assertIn(('public.ca_promo_play_through_grants', 'rows'), by_key)
+
+        self.assertIn('WARNING: seed capacity >=75% for public.cash_games (bytes)', stdout)
+        self.assertIn('WARNING: seed capacity >=75% for public.clubs (rows)', stdout)
+        self.assertIn('WARNING: seed capacity >=75% for public.ca_promo_play_through_grants (bytes)', stdout)
+
+        # Also prove filtered_rows >= 75% of ROW_CAP * 4 triggers check_capacity_warnings
+        filtered_warnings = seed.check_capacity_warnings(
+            [{'table': 'public.club_members', 'rows': int(seed.ROW_CAP * 4 * 0.80)}],
+            {('public', 'club_members'): (1000, 1024 * 1024)},
+        )
+        self.assertEqual(len(filtered_warnings), 1)
+        self.assertEqual(filtered_warnings[0]['table'], 'public.club_members')
+        self.assertEqual(filtered_warnings[0]['metric'], 'filtered_rows')
+        self.assertEqual(filtered_warnings[0]['cap'], seed.ROW_CAP * 4)
+        self.assertAlmostEqual(filtered_warnings[0]['ratio'], 0.8, places=3)
+
+
 if __name__ == '__main__':
     unittest.main()

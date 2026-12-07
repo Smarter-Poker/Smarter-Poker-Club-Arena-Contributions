@@ -31,6 +31,17 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else None
 SCHEMAS = ("public", "smarter_private", "ops")
 ROW_CAP = 25000
 BYTE_CAP = 20 * 1024 * 1024
+CAPACITY_WARN_RATIO = 0.75
+REQUIRED_TABLES = {
+    ("public", "profiles"),
+    ("public", "clubs"),
+    ("public", "unions"),
+    ("public", "union_clubs"),
+    ("public", "club_members"),
+    ("public", "cash_games"),
+    ("public", "tables"),
+    ("public", "table_seats"),
+}
 EXCLUDE = re.compile(r"(^accounting_|conversation|ledger|transaction|transfer|_log$|_logs$|log_|audit|history|message|notification|"
                      r"receipt|journal|event|snapshot|archive|invoice|payment|cashout|deposit|withdraw|"
                      r"session|token|secret|credential|email|phone|kyc|address|chat|report|outbox|_runs?$|"
@@ -63,6 +74,43 @@ CONSERVED_LINK_OVERRIDES = {
 CONSERVED_UPPER_BOUND = {
     (("public", "ca_promo_integrity_cases"), ("public", "ca_promo_integrity_custody")),
 }
+CONSERVED_TABLES = {t for parent, _, child, _ in CONSERVED for t in (parent, child)}
+WATCHED_CAPACITY_TABLES = REQUIRED_TABLES | CONSERVED_TABLES
+
+
+def check_capacity_warnings(copied_entries, table_stats):
+    """Return early-warning entries when any copied required or conserved table
+    reaches >= CAPACITY_WARN_RATIO (75%) of BYTE_CAP, ROW_CAP, or ROW_CAP * 4."""
+    warnings = []
+    filtered_cap = ROW_CAP * 4
+    for entry in sorted(copied_entries, key=lambda e: e["table"]):
+        name = entry["table"]
+        parts = name.split(".", 1)
+        if len(parts) != 2:
+            continue
+        key = (parts[0], parts[1])
+        if key not in WATCHED_CAPACITY_TABLES:
+            continue
+        est, nbytes = table_stats.get(key, (0, 0))
+        exported_rows = int(entry.get("rows", 0))
+        checks = (
+            ("bytes", nbytes, BYTE_CAP),
+            ("rows", est, ROW_CAP),
+            ("filtered_rows", exported_rows, filtered_cap),
+        )
+        for metric, current, cap in checks:
+            if cap <= 0:
+                continue
+            ratio = current / cap
+            if ratio >= CAPACITY_WARN_RATIO:
+                warnings.append({
+                    "table": name,
+                    "metric": metric,
+                    "current": current,
+                    "cap": cap,
+                    "ratio": round(ratio, 4),
+                })
+    return warnings
 
 CONN = os.environ.get("SEED_DATABASE_URL") or ("host=aws-0-us-west-2.pooler.supabase.com port=5432 user=postgres.kuklfnapbkmacvwxktbh "
         "dbname=postgres sslmode=require application_name=standby_seed_extract")
@@ -428,6 +476,14 @@ def main():
     manifest["conserved"] = [conservation(OUT, parent, value, child, amount, child_col, parent_col)
                              for child, (parent, value, amount, child_col, parent_col) in sorted(follows.items())]
     manifest["cashClusterParents"] = cash_cluster_parents(OUT)
+    table_stats = {(r[0], r[1]): (int(r[2]), int(r[3])) for r in tables}
+    capacity_warnings = check_capacity_warnings(manifest["copied"], table_stats)
+    manifest["capacityWarnings"] = capacity_warnings
+    for w in capacity_warnings:
+        print(
+            f"WARNING: seed capacity >=75% for {w['table']} ({w['metric']}): "
+            f"{w['current']}/{w['cap']} ({w['ratio'] * 100:.1f}%)"
+        )
     # Horses' auth identities (no email/phone carried; ids only).
     copy_out(f"select id, aud, role, created_at from auth.users where id in {horses}", os.path.join(OUT, "auth.users.csv"))
     for f in os.listdir(OUT):

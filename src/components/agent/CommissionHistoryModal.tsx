@@ -75,6 +75,15 @@ const EMPTY_SUMMARY: CommissionSummary = {
   lastMonth: 0,
 };
 
+function isMissingRpcError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: unknown; message?: unknown };
+  const code = typeof e.code === 'string' ? e.code : '';
+  if (code === 'PGRST202' || code === '42883') return true;
+  const msg = typeof e.message === 'string' ? e.message : '';
+  return /could not find the function|function .* does not exist/i.test(msg);
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // COMPONENT
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -145,32 +154,64 @@ export default function CommissionHistoryModal({
       const resolvedClubId = clubId ? await resolveClubUUID(clubId) : '';
       if (!isMountedRef.current || requestId !== requestIdRef.current) return;
 
-      // Fetch commission entries from v_agent_commissions (security_invoker view over
-      // agent_commissions: id, club_id, user_id, amount, commission_rate, source_type,
-      // source_id, notes, created_at, settled_at, settled_via, settlement_id).
-      let query = supabase
-        .from('v_agent_commissions')
-        .select('id, created_at, source_type, amount, notes, settled_at')
-        .eq('user_id', agentId)
-        .order('created_at', { ascending: false })
-        .limit(200);
+      let rowsData: unknown[] | null = null;
+      let shouldFallbackToDirectView = false;
 
       if (resolvedClubId) {
-        query = query.eq('club_id', resolvedClubId);
+        // Owner/admin/self-scoped RPC over v_agent_commissions so club staff can
+        // inspect an agent's history without widening base-table RLS.
+        const { data: rpcData, error: rpcError } = await supabase.rpc(
+          'get_club_agent_commission_history',
+          {
+            p_club_id: resolvedClubId,
+            p_agent_user_id: agentId,
+            p_since: dateFilter || null,
+            p_limit: 200,
+          }
+        );
+        if (!isMountedRef.current || requestId !== requestIdRef.current) return;
+
+        if (rpcError) {
+          if (isMissingRpcError(rpcError)) {
+            shouldFallbackToDirectView = true;
+          } else {
+            throw rpcError;
+          }
+        } else {
+          rowsData = Array.isArray(rpcData) ? rpcData : [];
+        }
+      } else {
+        shouldFallbackToDirectView = true;
       }
 
-      if (dateFilter) {
-        query = query.gte('created_at', dateFilter);
+      if (shouldFallbackToDirectView) {
+        // Fallback when clubId is omitted or before get_club_agent_commission_history
+        // is installed (PGRST202 / 42883): read v_agent_commissions directly.
+        let query = supabase
+          .from('v_agent_commissions')
+          .select('id, created_at, source_type, amount, notes, settled_at')
+          .eq('user_id', agentId)
+          .order('created_at', { ascending: false })
+          .limit(200);
+
+        if (resolvedClubId) {
+          query = query.eq('club_id', resolvedClubId);
+        }
+
+        if (dateFilter) {
+          query = query.gte('created_at', dateFilter);
+        }
+
+        const { data, error: queryError } = await query;
+        if (!isMountedRef.current || requestId !== requestIdRef.current) return;
+
+        if (queryError) {
+          throw queryError;
+        }
+        rowsData = data || [];
       }
 
-      const { data, error: queryError } = await query;
-      if (!isMountedRef.current || requestId !== requestIdRef.current) return;
-
-      if (queryError) {
-        throw queryError;
-      }
-
-      const rows = data || [];
+      const rows = rowsData || [];
       setEntries(
         rows.map((e: any) => ({
           id: e.id,

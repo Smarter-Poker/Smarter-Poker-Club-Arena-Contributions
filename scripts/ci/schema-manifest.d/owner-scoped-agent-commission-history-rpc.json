@@ -1,0 +1,4 @@
+{
+  "_comment": "Migration 20261206192648_owner_scoped_agent_commission_history_rpc.sql adds public.get_club_agent_commission_history for CommissionHistoryModal.",
+  "functions": ["get_club_agent_commission_history"]
+}
