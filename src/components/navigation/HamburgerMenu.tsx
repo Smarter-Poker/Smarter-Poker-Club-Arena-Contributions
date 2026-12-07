@@ -19,6 +19,12 @@ import { useMasterBusSubscription } from '../../hooks/useMasterBusSubscription';
 import { useWalletStore } from '../../stores/useWalletStore';
 import { useHeaderDataStore } from '../../stores/useHeaderDataStore';
 import { useOpenPlayerNotesLibrary } from '../../stores/usePlayerNoteDialogStore';
+import { isClubStaff } from '../../types/clubRoles';
+import {
+  clubMessageAccessKey,
+  useClubMessageStore,
+  useOpenClubMessageEditor,
+} from '../../stores/useClubMessageStore';
 import { STORAGE_KEYS } from '../../lib/storage';
 import { persistIdentity } from '../../lib/cachedIdentity';
 import { generateDefaultAvatar } from '../../utils/avatarGenerator';
@@ -107,6 +113,8 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
   const { user } = useAuthUser();
   const toast = useToast();
   const openPlayerNotesLibrary = useOpenPlayerNotesLibrary();
+  const openClubMessageEditor = useOpenClubMessageEditor();
+  const recordClubMessageAccess = useClubMessageStore((state) => state.recordAccess);
   // Turn On Notifications (Dan 2026-10-31): re-read every time the menu opens,
   // because permission and the subscription change outside this component.
   const [pushRow, setPushRow] = useState<PushMenuState>(null);
@@ -311,6 +319,55 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
   const canManageGamesInContext = gameAuthorityContext === gameAuthorityKey && canManageGames;
   const unionManageIdInContext = gameAuthorityContext === gameAuthorityKey ? unionManageId : null;
   const clubRole = workspace.clubRole;
+  /*
+    Who may write this club's message (2026-12-06). The club's own staff are
+    known from the workspace role. The owner of the union a club plays in is
+    not a member of that club at all, and only the server knows about that
+    oversight, so it is asked once per person per club and remembered for the
+    session. The save is refused by the same server rule either way.
+  */
+  const clubMessageClubId = workspace.clubUUID;
+  const clubMessageServerAccess = useClubMessageStore((state) =>
+    user?.id && clubMessageClubId
+      ? state.access[clubMessageAccessKey(user.id, clubMessageClubId)]
+      : undefined
+  );
+  const canWriteClubMessage =
+    Boolean(user?.id && clubMessageClubId) &&
+    (isClubStaff(clubRole) || clubMessageServerAccess === true);
+  useEffect(() => {
+    const viewerId = user?.id;
+    if (!isOpen || !viewerId || !clubMessageClubId || workspace.isOffline) return;
+    if (clubMessageServerAccess !== undefined) return;
+    let live = true;
+    void (async () => {
+      try {
+        const { data, error } = await supabase.rpc('fn_get_club_entry_message', {
+          p_club_id: clubMessageClubId,
+        });
+        if (error) throw error;
+        if (!live) return;
+        const result = (data || {}) as { ok?: boolean; can_manage?: boolean };
+        recordClubMessageAccess(
+          viewerId,
+          clubMessageClubId,
+          Boolean(result.ok && result.can_manage)
+        );
+      } catch {
+        /* No answer means no door. Club staff still see it by their role. */
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [
+    isOpen,
+    user?.id,
+    clubMessageClubId,
+    clubMessageServerAccess,
+    workspace.isOffline,
+    recordClubMessageAccess,
+  ]);
   const welcomeNudged = useRef(new Set<string>());
   const welcomeActor = useRef<string | null>(user?.id || null);
   welcomeActor.current = user?.id || null;
@@ -922,6 +979,15 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
     openPlayerNotesLibrary();
     onClose();
   };
+  // Club Message (2026-12-06): a modal destination like the three above, so
+  // the drawer closes in the same click. The one editor is app-level
+  // (ClubMessageEditorHost); this asks the store and holds no draft.
+  const handleOpenClubMessage = () => {
+    if (!workspace.clubUUID) return;
+    const club = clubChoices.find((candidate) => candidate.id === workspace.clubUUID);
+    openClubMessageEditor({ clubId: workspace.clubUUID, clubName: club?.name ?? null });
+    onClose();
+  };
   // The menu reopened over an open check (edge swipe, Ctrl/Cmd+M, the bus):
   // the check is dismissed with it, so closing the menu never brings back a
   // blank Device Check the player did not ask for.
@@ -1314,6 +1380,29 @@ export default function HamburgerMenu({ isOpen, onClose }: HamburgerMenuProps) {
               <span className={styles.verifyPhoneLabel}>{tc('Verify Your Phone Number')}</span>
               <span className={styles.verifyPhoneDescription}>
                 {tc('Click To Verify Phone Number')}
+              </span>
+            </span>
+            <span className={styles.navArrow} aria-hidden="true">
+              ›
+            </span>
+          </button>
+        )}
+
+        {/* Club Message (Dan 2026-12-06): "Club Message should be under the
+            KingFish profile, for union and club owners. Co owners, and admins
+            can change this message at any time as well." Shown only when the
+            server says this person may write this club's message. */}
+        {canWriteClubMessage && workspace.clubUUID && (
+          <button
+            type="button"
+            className={styles.navItem}
+            onClick={handleOpenClubMessage}
+            aria-label="Open Club Message"
+          >
+            <span>
+              <span className={styles.navLabel}>Club Message</span>
+              <span className={styles.navDescription}>
+                Write The Message Every Player Sees When They Enter
               </span>
             </span>
             <span className={styles.navArrow} aria-hidden="true">

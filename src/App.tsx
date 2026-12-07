@@ -39,6 +39,9 @@ const MessageAlertsHost = lazyWithRetry(() => import('./components/common/Messag
 const PlayerNoteDialogHost = lazyWithRetry(
   () => import('./components/common/PlayerNoteDialogHost')
 );
+const ClubMessageEditorHost = lazyWithRetry(
+  () => import('./components/club/ClubMessageEditorHost')
+);
 const IncomingCallAlertHost = lazyWithRetry(
   () => import('./components/common/IncomingCallAlertHost')
 );
@@ -687,6 +690,11 @@ function FullApp() {
           so no surface that prints a post-it carries modal plumbing of its own. */}
         <Suspense fallback={null}>
           <PlayerNoteDialogHost />
+        </Suspense>
+        {/* Dan 2026-12-06: the ONE Club Message editor. The row under the Player
+          Wallet Balance and the Club Message door in the menu both open it. */}
+        <Suspense fallback={null}>
+          <ClubMessageEditorHost />
         </Suspense>
         {/* Dan 2026-08-25: the ONE tournament buy-in confirmation. Mounted here
           for the same reason ConfirmHost is - every register button in the app

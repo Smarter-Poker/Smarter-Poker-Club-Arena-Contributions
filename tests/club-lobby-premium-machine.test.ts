@@ -104,10 +104,7 @@ describe('responsive premium Club Arena', () => {
 
     // The status list lives in src/components/lobby/gameTypeTabs.ts since
     // incident 838c2142 (named in one place for the page and the specs).
-    const TABS_MODULE = readFileSync(
-      resolve(ROOT, 'src/components/lobby/gameTypeTabs.ts'),
-      'utf8'
-    );
+    const TABS_MODULE = readFileSync(resolve(ROOT, 'src/components/lobby/gameTypeTabs.ts'), 'utf8');
     expect(TABS_MODULE).toContain('export type AllStatusFilter =');
     expect(PAGE).toContain('type AllStatusFilter,');
     expect(TABS_MODULE).not.toContain("{ key: 'OPEN_REGISTRATION', label: 'Open Registration' }");
@@ -221,6 +218,20 @@ describe('responsive premium Club Arena', () => {
     expect(PAGE).not.toContain('<ClubOwnerMessage');
     expect(PAGE).not.toContain('club-mobile-owner-message');
     expect(PAGE).toContain('<ClubEntryMessage');
+    /* Dan 2026-12-06: "Under the Player Wallet Balance should be a space for
+       the Club Message, the spot that the club owner can manually add any
+       message for all players to see when they log in." That brings ONE
+       message row back, directly under the wallet row, and supersedes the
+       2026-09-03 absence for that row only. The retired strip with its own
+       inline editor and its own cap stays retired (the two absences above):
+       the new row holds no editor and no cap, it opens the one app-level
+       editor. The greeting at the door is unchanged. */
+    const walletRowAt = PAGE.indexOf('<LobbyPlayerWalletRow');
+    const messageRowAt = PAGE.indexOf('<LobbyClubMessageRow');
+    expect(walletRowAt).toBeGreaterThan(-1);
+    expect(messageRowAt).toBeGreaterThan(walletRowAt);
+    expect(PAGE.slice(walletRowAt, messageRowAt)).not.toContain('</header>');
+    expect(PAGE).toContain('message={club.lobby_message}');
     expect(WALLET).toContain('showAllLobbyWallets?: boolean');
     expect(WALLET).toContain('data-wallet-key="diamonds"');
     expect(WALLET).toContain('data-wallet-key={row.key}');

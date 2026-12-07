@@ -223,6 +223,8 @@ import {
   type LobbyTabKey,
 } from '../components/lobby/lobbyViewPrefs';
 import { LobbyPlayerWalletRow } from '../components/lobby/LobbyPlayerWalletRow';
+import { LobbyClubMessageRow } from '../components/lobby/LobbyClubMessageRow';
+import { useClubMessageStore } from '../stores/useClubMessageStore';
 import { useUserStore } from '../stores/useUserStore';
 import ClubLobbyCommandTop from '../components/lobby/ClubLobbyCommandTop';
 import MaintenanceBreakBanner from '../components/common/MaintenanceBreakBanner';
@@ -5954,9 +5956,11 @@ function ClubHomePageContent({
         clubId={club.id}
         clubName={club.name}
         canEdit={noticeEditable}
-        onMessageSaved={(next) =>
-          setClub((prev) => (prev ? { ...prev, lobby_message: next } : prev))
-        }
+        onMessageSaved={(next) => {
+          setClub((prev) => (prev ? { ...prev, lobby_message: next } : prev));
+          // The row under the wallet reads the session's latest save first.
+          useClubMessageStore.getState().recordSaved(club.id, next);
+        }}
         onOpenAnnouncements={() => navigate(`/clubs/${clubId}/announcements`)}
         onToast={(kind, text) => (kind === 'success' ? toast.success(text) : toast.error(text))}
       />
@@ -6114,6 +6118,19 @@ function ClubHomePageContent({
                 clubBalance={clubMemberBalance}
               />
             )}
+            {/* THE CLUB MESSAGE, UNDER THE WALLET (Dan 2026-12-06): "Under the
+              Player Wallet Balance should be a space for the Club Message, the
+              spot that the club owner can manually add any message for all
+              players to see when they log in." This supersedes the 2026-09-03
+              "not anywhere baked into the screen" ruling for this one row; the
+              greeting at the door is unchanged. Staff tap it to edit. */}
+            <LobbyClubMessageRow
+              userId={currentUser?.id}
+              clubId={club.id}
+              clubName={club.name}
+              message={club.lobby_message}
+              canEdit={noticeEditable}
+            />
           </div>
 
           {/* ── NO SEARCH BOX ────────────────────────────────────────────────
