@@ -91,6 +91,8 @@ export interface OmahaFlopFacingBetEvRuleContext {
   inPosition: boolean;
   /** omahaBareOverpairOopFlopCheck is on: its continuation owns its own spot */
   bareOverpairContinuation: boolean;
+  /** omahaRecordReadsItsOwnCell is on: a bettor's record is read against people's share in its own cell */
+  recordOwnCell?: boolean;
   /**
    * omahaFlopDefenceIsPriced is on (default absent = off): heads-up facing his
    * first flop bet, the call is priced as a two-street tree from his turn and

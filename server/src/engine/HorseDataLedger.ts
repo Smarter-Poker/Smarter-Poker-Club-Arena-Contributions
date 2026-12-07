@@ -941,7 +941,7 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   ),
   flag(
     'holdemTournamentAggressionIsPriced',
-    '2026-11-22 Horse Switch lane (Wave 10.1, dark in OPTION_SWITCH_REFUSED, zero SQL migrations): default OFF (read === true) deterministic EV + ICM priced postflop single-board 2-card NLH tournament replacement for v57TournamentAggression (planBarrel 0.50 coin-flip, v58_low_spr_stack_off blanket jam, initiativeTurn57 / V7 barrel continuation coin-flips, and v58_one_card_low_flush_fold unconditional fold) backed by holdemEmpiricalPriors.ts; preflop tournamentAggression, v58MadeHandCellSkip, cash, Lightning, Omaha, Short Deck, Fixed Limit, Pot Limit, multi-board, bomb pots, and All-In-or-Fold stay untouched',
+    '2026-11-22 Horse Switch lane (Wave 10.1, registered default OFF in 20261206204502_horse_option_register_nlh_tourn_burls_parity at shadow cap after passing league +1.053 +/- 0.374 bb/100): default OFF (read === true) deterministic EV + ICM priced postflop single-board 2-card NLH tournament replacement for v57TournamentAggression (planBarrel 0.50 coin-flip, v58_low_spr_stack_off blanket jam, initiativeTurn57 / V7 barrel continuation coin-flips, and v58_one_card_low_flush_fold unconditional fold) backed by holdemEmpiricalPriors.ts; preflop tournamentAggression, v58MadeHandCellSkip, cash, Lightning, Omaha, Short Deck, Fixed Limit, Pot Limit, multi-board, bomb pots, and All-In-or-Fold stay untouched',
     'Horse Switch'
   ),
   flag(
@@ -1377,6 +1377,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaBombPotFacingBetIsPriced',
+    "PLO-OWNER lead-14 worker BOMBPOT 2026-12-03 (plo-lead7-01TLQer8/l14-bombpot/BUILD.md, BARS.md). PLO5 cash, high only, a bomb pot dealt on exactly two boards; default off (read === true); PLO4, PLO6, single-board bomb pots, tournaments, hold'em and every non-bomb-pot hand untouched. Facing a wager on the flop, turn or river, the decision every facing-bet rule arrived at is priced against the contenders: the bettor and the players who matched him, plus each player still to act at people's measured bomb-pot continue rate (Nov 19-26) with the pot growing by his call; the engine's correlated two-board equity with its own postflop bands (whole dealt range narrowed by the action, no preflop filter), the bettor's hand drawn from the top of his band by people's measured bomb-pot betting per street and size (v2 2026-12-04, Nov 19-26: flop 23/61, 21/61 at >= 0.67 pot; turn 15/43, 13/43; river 9/24, 8/24; raises 4/90); one read per node, cached. Fold <-> call only beyond the sample's error; a raise (the pot raise) only when the call is profitable and the equity against the contenders with the bettor in his raising range is above one half by more than its error; the V36 freeroll raise roll and the V86 hash raise stand aside in scope. HorseOmahaBombPotFacingBetPriced.ts",
+    'V94'
+  ),
+  flag(
     'omahaReraisedFlopFoldIsRealisedPrice',
     "PLO-OWNER lead-13 worker FLOP3B 2026-12-03 (plo-lead7-01TLQer8/l13-flop3b/BUILD.md). PLO4/PLO5 cash (table and Lightning); default off (read === true); PLO6, tournaments and hold'em untouched. On the flop in a re-raised pot facing a wager, a fold every rule arrived at (omahaReraisedFlopFoldIsPriced included) becomes a call only where the hand's class (made type x draw x board texture x stack-to-pot band after the call, from its own cards and the public board) realised above 0 by more than its SE when the Horses called a person's re-raised flop wager: a table fitted on realised chips (people-present hands, Nov 18-26 2026), empirical-Bayes shrunk to the fold paths' level. PLO5 table only (PLO4 too few). Fold -> call only, never a raise, deterministic. HorseOmahaReraisedFlopRealisedPrice.ts",
     'V94'
@@ -1389,6 +1394,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   flag(
     'omahaFlopFacingBetEquityIsPeoplePriced',
     "PLO-OWNER lead-10 lanes PLX / PLX2 / PLX3 2026-11-28 (plo-lead7-01TLQer8/l10-plx/BUILD.md, l10-plx2/BUILD.md, l10-plx3/BUILD.md). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. heads-up on the flop facing one bet in a SINGLE-RAISED pot, the bet made heads-up (nobody folded on the flop after it), inside omahaFlopPressureCapIsPriced's priced spot: the call-or-fold check reads the Horse's equity against the bettor's people-priced flop range (his own flop record -> people's measured heads-up flop bets of this size, hidden bets counted with omahaPeoplePriorCountsHiddenBets -> the balanced share behind a thin cell) instead of min(sampler equity, that price), so the sampler's preflop range band can no longer lower measured postflop evidence. Real-node replay with opponent memory on: PLO4 heads-up single-raised c-bet 0.7-1.1 pot fold 65% -> 46% (break-even 48%), PLO5 57% -> 48% (47%); 123 changes, all fold -> call, none in a limped or re-raised pot, none into a raise. Call vs fold only; identity never enters. HorseOmahaFlopFacingBetPeopleEquity.ts",
+    'V94'
+  ),
+  flag(
+    'omahaCheapCallEquityIsNodeKeyed',
+    "PLO-OWNER lead-15 worker FIND15 2026-12-05 (plo-lead7-01TLQer8/l15-find/BUILD.md; the derived token-price call spots of PLO6-AUDIT-010 folded on the node-mixed stream of #12701). PLO4/PLO5 cash (one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. A postflop bet faced at an effective price under 0.15: the equity estimate the decision prices is drawn from a stream keyed by the node (public state and own cards; save/restore of the shared stream) at 3x the variant's budget without the early exit, so the same node never calls in one stream and folds in another. HorseTokenCallNodeKeyedEquity.ts",
     'V94'
   ),
   flag(
@@ -1477,6 +1487,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'horseCoreEvIsDeterministic',
+    '2026-12-06 owner Mandate #1 math-core determinism (HorseEvEngine.ts, HorsePersona.ts, HorseLogic.ts, HorseOmahaPricedWiring.ts). All games (PLO4/PLO5/PLO6, NLH cash, Lightning, tournaments); default off (read === true); byte-identical when off. Eliminates core EV indifference coin flips (V38-mix deterministic argmax EV with canonical tie-break check > call > bet > raise; V38-river-call-band evCall >= 0; V38-pf-call-band gap38 >= 0), resolveIndifferenceTieBreak +/-0.02 BB hash jitter, V9 hourly wall-clock mood drift (neutral 0.5), V9-snap +/-4% pot size jitter, V7-strength-jitter +/-3% preflop jitter, V87 NLH v87SpotUnit/unit87 17 hash rolls (neutral 0.5), followsSolver hash deviation (true), and omahaValueSizeIsUnreadable / omahaSlowplayUnit / omahaPricedMix FNV hash rolls. Public actions and own cards only; zero random draws, zero clock drift, zero identity keys.',
+    'V94'
+  ),
+  flag(
     'omahaRiverCheckedTurnBetReadsHisLineFrequency',
     "PLO-OWNER lead-11 lane LINEREC 2026-11-29 (plo-lead7-01TLQer8/l11-linerec/BUILD.md). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. inside omahaFacingBetPriorIsPeopleMeasured's heads-up river price, a river bet (never a raise) in a single-raised or limped pot whose turn checked through: the bettor's own public record on that line (OPPONENT-HUD r.probe: his first river wagers after a checked turn per opportunity), shrunk to people's measured rate, where its two-standard-error lower bound is above people's, mapped to the heads-up line by odds ratio, read as value first up to every value hand he can hold (people-measured), sets the prior mean of his shown-bet record (HorseOmahaRiverLineFrequencyPrior); only a fold becomes a call. Public actions of the bettor and people-only measurements; no identity input.",
     'V94'
@@ -1504,6 +1519,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   flag(
     'omahaTurnBetPriorIsPotTypeSplit',
     "PLO-OWNER lead-12 worker RR-TURN 2026-12-01 (plo-lead7-01TLQer8/l12-rrturn/BUILD.md). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. A turn BET (never a raise) in a RE-RAISED pot (two or more preflop raises), heads-up inside omahaFacingBetPriorIsPeopleMeasured's price and multiway inside omahaTurnFacingBetPriorIsLineSplit's: the bettor is priced on people's shown turn bets of re-raised pots of his flop line and size (heads-up 0.7 pot and over: .461 non-value n 217 against .312 in single-raised pots and .391 pooled), shrunk toward the line-pooled re-raised cell, with his pot-blind record read against people's share in the record's own unit (the learner's barrel or all-bets cell and size bucket: big barrels .393 against the .434 it was read against); on a paired turn the non-boat realization is the measured share of people's called turn bets with no river wager (re-raised .464 n 97) instead of 0.42. Hidden bets are never counted. It only turns a fold into a call. Identity never enters. HorseOmahaTurnPotPrior.ts",
+    'V94'
+  ),
+  flag(
+    'omahaRecordReadsItsOwnCell',
+    "PLO-OWNER lead-13 worker KEYTYPE 2026-12-03 (plo-lead7-01TLQer8/l13-keytype/BUILD.md). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. Every facing-bet price that reads the bettor's own record (HorseOmahaBetRead) reads it against people's share in the record's OWN cell: the learner's population row of the same game, street, line, size band and hidden counting (every person but him), instead of a people cell keyed by another band system, line, field, game or pot type (findings L1, L4, L5, L7, L8 of HorseRecordKey); a turn line price that counts hidden bets reads his hidden-counted record (L2); the barrel cell is chosen by the learner's own rule, his first bet of the street before (L3). With no measured own-cell share (fewer than 12 people's shown bets in the cell) the record is not compared at all. Expected value is still computed per hand and the price decides: both directions (memory-on replay 2026-11-24..12-01: about 2% of facing-wager decisions). Identity never enters. HorseRecordKey.ts",
     'V94'
   ),
   flag(
@@ -1782,6 +1802,17 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'HorseLogic omahaFacingBetEvRule (HorseOmahaRaisedOwnBetRecord)',
     "the call above read the raiser's own lifetime raise record (n > 0), not people's cell alone (omahaRaisedOwnBetReadsRaiserRecord)",
     'V94'
+  ),
+  flag(
+    'horseEstimatesAreSeededPerNode',
+    'PLO-OWNER lead-14 lane MCSEED 2026-12-04 (plo-lead7-01TLQer8/l14-mcseed/BUILD.md). Postflop NLH and PLO4/PLO5/PLO6 high, cash and tournaments (multi-board included; not hi-lo, short deck or fixed limit); default off (read === true). Owner 2026-12-03: the same spot is decided the same way every time. The decision runs in one estimate frame seeded by the node (own cards, boards, public state; no player id, no clock): every class-B Monte Carlo / range-sampling estimate (simulateEquity, the correlated multi-board equity, the V32 defence sampler, the joint and variant range samplers, preflopEquity read postflop) draws from a stream seeded by the node, the site and the call inputs, and the shared stream is put back after each, so the class-A dice are untouched; sample counts unchanged (HorseEval ESTIMATE_SITE, HorseEstimateNodeSeed.ts).',
+    '2026-12-04'
+  ),
+  receipt(
+    'horse_estimates_seeded_decided',
+    'HorseLogic.decide (horseEstimatesAreSeededPerNode frame)',
+    'the decision rested on at least one node-seeded Monte Carlo estimate; it names the action decided (before: none, the option-off answer draws its sample from the shared stream) (horseEstimatesAreSeededPerNode)',
+    '2026-12-04'
   ),
   flag(
     'omahaBarrelPlanRollIsPriced',
@@ -3333,7 +3364,7 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   ),
   flag(
     'horseSlowplayIsPriced',
-    'HORSE DECISIONS lane 2026-11-22 (H4 monster slowplay mix priced replacement; owner 2026-11-17/2026-11-20: zero blanket random coin flips). Dark, default OFF (read === true), OPTION_SWITCH_REFUSED (zero SQL migrations). In non-Omaha / non-Fixed-Limit flop/turn monster spots (1-2 live opponents, no scare, not vulnerable, not turnSetPound), replaces the blanket wetness < 0.5 && fastRandom() < params.slowplayFreq coin flip with deterministic EV pricing (HorseSlowplayPriced.priceMonsterSlowplay, r2c 2026-11-24) using holdemEmpiricalPriors fold / betWhenCheckedTo shrinkage, a measured stab size (mean pot fraction of the first bet into a checked-to position, production NLH), the called equity conditioned on the continuing range (measured NLH continuation sharpness, per-opponent mean), no free-card cost (board wetness is not priced), a stab charged only by opponents who act after the Horse on this street, and heroBubbleFactor. Draws no random number. OFF / Omaha / Fixed-Limit: byte-identical.',
+    'HORSE DECISIONS lane 2026-11-22 (H4 monster slowplay mix priced replacement; owner 2026-11-17/2026-11-20/2026-12-03: zero random coin flips). Default OFF (read === true), registered in SQL option switch (ships dark; Look 1 people-only replay 2026-12-05 passed reach n=20 and real-card EV +3.13 +/- 0.81 bb). In non-Omaha / non-Fixed-Limit flop/turn monster spots (1-2 live opponents, no scare, not vulnerable, not turnSetPound), replaces the blanket wetness < 0.5 && fastRandom() < params.slowplayFreq coin flip (V2-slowplay) with deterministic EV pricing (HorseSlowplayPriced.priceMonsterSlowplay, r2c 2026-11-24) using holdemEmpiricalPriors fold / betWhenCheckedTo shrinkage, a measured stab size (mean pot fraction of the first bet into a checked-to position, production NLH), the called equity conditioned on the continuing range (measured NLH continuation sharpness, per-opponent mean), no free-card cost (board wetness is not priced), a stab charged only by opponents who act after the Horse on this street, and heroBubbleFactor. Draws no random number. OFF / Omaha / Fixed-Limit: byte-identical.',
     "Hold'em Strategy"
   ),
   flag(
@@ -3384,6 +3415,16 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   flag(
     'holdemTurnBluffIsPricedOnPeople',
     "PLO-OWNER lead-9 2026-11-27 (lane nlzb; daily real-hand audits, NLH cash against people: missed turn bluffs are a top Hold'em chip leak; measured on people's answers: a heads-up turn barrel is not a profitable pure bluff, people fold 34% where break-even is 36%, while a small bet after a checked flop is, 39% where break-even is 22%; owner: late-street bluffs are math dependent and blocker dependent or have the range advantage, never random). Default off (read === true). No-limit hold'em cash, table and Lightning, one board, heads-up, turn, the flop checked through, not facing a wager (after a flop wager the option stands aside: people fold a turn bet at or below equilibrium there): the brain's check becomes a bluff at the legal priced size of highest EV only when the hand has no value size, the bluff prices above the check by more than the error of his fold, and the Horse's cards block his calling part or its line range outscores his. His fold is read size by size: his own lifetime turn record of that size, shrunk to people's measured turn fold for the Horse's line and that size (answers by people only), shrunk to equilibrium (HorseHoldemPeopleTurnFold). Off never runs it.",
+    "Hold'em Strategy"
+  ),
+  flag(
+    'holdemFacingBetIsTwoSidedAndRecencyPriced',
+    "2026-12-06 NLH cash Burls / Wave-2 parity (owner explicit order 2026-12-06 14:35 CST: upgrade NLH cash with Wave-2 recency parity and Burls TAG facing-bet/raise strategy). Default off (read === true). No-limit hold'em cash (table and Lightning), one board, heads-up, turn and river, facing a wager or raise: two-sided EV facing-bet and facing-raise consumer (HorseHoldemFacingBetTwoSided) that both calls when EV - err > 0 against loose bluffers and folds marginal bluff-catchers (call -> fold) when EV + err < 0 against honest bettors and value-heavy turn/river raisers. Extends HorseHoldemBetRead with deterministic 12h/72h timestamp-aware recency decay (out-of-order safe), pooled cross-street regime-shift blend, frequency-implied fold-spiral breaker, turn barrel (b/c) tracking and shown turn/river raise tracking; integrates lifetime + 7d recency HUD frequency priors to solve 72h amnesia; lowers continuous big-bet honesty floor from 0.66-pot to 0.40-pot (HorseOpponentStyle). Pure arithmetic, zero unshown opponent cards, zero identity checks, zero random draws. Off: byte-identical.",
+    "Hold'em Strategy"
+  ),
+  flag(
+    'holdemCashAdaptationParityIsPriced',
+    "2026-12-06 NLH cash Wave-2 adaptation parity (owner explicit order 2026-12-06 14:35 CST: upgrade NLH cash with Wave-2 adaptation parity and Burls exploitation). Default off (read === true). No-limit hold'em cash (table and Lightning), one board: (1) extends turn bluffing beyond checked-through flops to barrel (agg) and probe (vsAgg) lines using lifetime + 7d recency + live-session turn fold records over people's line priors; (2) replaces the hard !tightOpener preflop veto, f3bScale <= 1.45 cap and coin flips with deterministic EV-priced light 3-bets and squeezes reading raiserFoldTo3Bet (HorsePreflop); (3) adds NLH Wave-2 adaptation parity (HorseHoldemCashAdaptationParity): sizing-elasticity curve (<=0.70 vs >0.70 pot), small-bet range protection (<0.40 pot weak upsize and strong-hand check-trap on deep stacks, guarded by effStack and mind !== false), deep-stack dynamic turn realization, and seat-relative IP/OOP aggression (actsAfterPostflop). Pure arithmetic, zero unshown opponent cards, zero identity checks, zero random draws. Off: byte-identical.",
     "Hold'em Strategy"
   ),
   flag(
@@ -3557,8 +3598,28 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     "Hold'em Strategy"
   ),
   flag(
+    'holdemPremiumFourBetIsOneSize',
+    'PLO-OWNER lead-15 worker FIND15 2026-12-05 (plo-lead7-01TLQer8/l15-find/BUILD.md; the QQ complaint law and the Phase 3 4-bet-then-fold law failed on the node-mixed stream of #12701). Default off (read === true); the owner preflop range hold is lifted for it by name (lead-15, 2026-12-05, OPTION_SWITCH_PREFLOP_HOLD_LIFTED). NLH preflop, a premium (QQ+, AK) facing exactly a 3-bet, deeper than push/fold: the 4-bet is priced by rule 4a and made at the one rule-2 size (2.3x the 3-bet plus one per caller), whichever layer proposed it, so the strength jitter and the 4-bet size draw no longer decide whether the same node 4-bets or flats. HorseHoldemPremiumAggression.ts',
+    "Hold'em Strategy"
+  ),
+  flag(
     'holdemTournamentTurnBluffIsPriced',
     "PLO-OWNER lead-7 tourney-postflop 2026-11-26 (real-hand audit, NLH tournaments against people: missed turn bluffs the second tournament leak after the flop). Default off (read === true). The same as holdemTournamentRiverBluffIsPriced on the turn: heads-up in the pot, not facing a wager, the check becomes a blocker or range-advantage bluff only when it prices above the check (equity realization out of position as the cash opening side's), losses weighted by the pay-jump bubble factor; stands down where a live pay jump cannot be priced. Draws no random number. Off: byte-identical.",
+    "Hold'em Strategy"
+  ),
+  flag(
+    'holdemTournamentPostflopParityIsPriced',
+    '2026-12-06 NLH tournament Burls & Wave-2 postflop parity (default OFF, read === true; HorseHoldemTournamentPostflopParity.ts). Single-board 2-card NLH tournaments (MTT, PKO, mystery, SNG, Spin, heads-up; not All-In-Or-Fold): (1) two-sided turn/river facing-bet & raise EV pricing with ICM bubble factor & PKO bounty chip overlay (folds marginal bluff-catchers vs honest low-bluff bettors & value-heavy raisers AND calls evidenced bluffers); (2) deterministic timestamp-aware recency decay + lifetime HUD fallback (zero 72h amnesia); (3) PKO/bounty style unblock replacing blanket !styleBountyContext stand-downs with knockout-credit / cover-discount adjustments; (4) Wave-2 sizing fold elasticity, small-bet range protection, and seat-relative IP/OOP aggression parity in tournament first-bet & bluff pricing. Zero RNG, zero Date.now(), zero identity keys. Off: byte-identical.',
+    "Hold'em Strategy"
+  ),
+  flag(
+    'holdemTournamentShortStackAndBountyIsPriced',
+    '2026-12-06 NLH tournament short-stack all-seat defence, PKO bounty EV, tight-jammer shrinkage & tight-opener 3-bet parity (default OFF, read === true; HorseHoldemTournamentShortStackBounty.ts). Single-board 2-card NLH tournaments (not All-In-Or-Fold): (1) retires static jamCallThresh blanket bar across ALL seats (blind + non-blind) at <=25bb facing a non-all-in raise with exact deterministic EV(fold, call, jam) and a priced call branch; (2) adds exact PKO/bounty chip overlay (IcmModel.bountyChipEquivalence), continuous tight-jammer range shrinkage, and PKO-weighted bubble factors to all-in call and postflop payout pricing; (3) replaces hard !tightOpener 3-bet block with deterministic EV-priced light 3-bets & squeezes conditioned on raiserFoldTo3Bet (unread tight openers never fire). Zero RNG, zero Date.now(), zero identity keys. Off: byte-identical.',
+    "Hold'em Strategy"
+  ),
+  flag(
+    'holdemTournamentIcmCacheIsTableShared',
+    '2026-12-06 MTT ICM Cache Steps 2 & 3 (default OFF, read === true; IcmModel.ts + HorseTournamentUtility.ts + HorseLogic.ts): Step 2 pins per-hand remote field stacks across streets of the same hand so mid-hand remote table settlements do not trash cache entries between streets; Step 3 shares a single Plackett-Luce clock population across all seats at a table (omitting heroIdx from seed and cache key, O(1) hero binding) and raises HOLDEM_TOURNAMENT_BLUFF_ICM_FIELD_MAX from 60 to 200. Zero RNG, zero Date.now(), zero identity keys. Off: byte-identical.',
     "Hold'em Strategy"
   ),
   flag(
@@ -6839,6 +6900,30 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   receipt(
+    'omaha_bomb_pot_priced_call',
+    'HorseLogic omahaBombPotPricedAfterRules (HorseOmahaBombPotFacingBetPriced)',
+    'the price of a PLO5 two-board bomb-pot wager says call: the Horse calls (omahaBombPotFacingBetIsPriced)',
+    'V94'
+  ),
+  receipt(
+    'omaha_bomb_pot_priced_fold',
+    'HorseLogic omahaBombPotPricedAfterRules (HorseOmahaBombPotFacingBetPriced)',
+    'the price of a PLO5 two-board bomb-pot wager says fold (the call loses beyond its error): the Horse folds (omahaBombPotFacingBetIsPriced)',
+    'V94'
+  ),
+  receipt(
+    'omaha_bomb_pot_priced_fixed_raise',
+    'HorseLogic bombPotFixedRaiseOf (HorseOmahaBombPotFacingBetPriced bombPotFixedRaiseHolds)',
+    "in a PLO5 two-board bomb pot a facing-bet raise rule that rolled (V36 freeroll, V86 multi-board, V8 value raise) raises by the fixed rule: its own strength condition and at least half the equity against the bettor's weighted range; the pot raise, no roll (omahaBombPotFacingBetIsPriced v4, deterministic, unpriced)",
+    'V94'
+  ),
+  receipt(
+    'omaha_bomb_pot_priced_fixed_call',
+    'HorseLogic bombPotFixedRaiseOf (HorseOmahaBombPotFacingBetPriced bombPotFixedRaiseHolds)',
+    "in a PLO5 two-board bomb pot a facing-bet raise rule that rolled calls by the fixed rule (less than half the equity against the bettor's weighted range, or its own condition fails), no roll (omahaBombPotFacingBetIsPriced v4)",
+    'V94'
+  ),
+  receipt(
     'omaha_reraised_flop_realised_call',
     'HorseLogic omahaReraisedFlopRealisedAfterRules (HorseOmahaReraisedFlopRealisedPrice)',
     'a re-raised-pot flop fold met a class whose realised call value is above 0 by more than its SE: the Horse called (omahaReraisedFlopFoldIsRealisedPrice)',
@@ -6995,6 +7080,36 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   receipt(
+    'horse_core_ev_deterministic_decided',
+    'HorseLogic (horseCoreEvIsDeterministic)',
+    'deterministic math-core EV resolved an indifference mix, call band, or Omaha value size without a coin flip or hash draw (horseCoreEvIsDeterministic)',
+    'V94'
+  ),
+  receipt(
+    'horse_core_ev_deterministic_mix_resolved',
+    'HorseLogic decidePostflop (HorseEvEngine, horseCoreEvIsDeterministic)',
+    'evaluateSpot picked deterministic argmax EV (canonical tie-break) in place of the V38-mix near-indifference coin flip (horseCoreEvIsDeterministic)',
+    'V94'
+  ),
+  receipt(
+    'horse_core_ev_deterministic_river_band_resolved',
+    'HorseLogic decidePostflop (HorseEvEngine, horseCoreEvIsDeterministic)',
+    'riverCallVerdict resolved the +/-0.015 river call band deterministically by evCall >= 0 (horseCoreEvIsDeterministic)',
+    'V94'
+  ),
+  receipt(
+    'horse_core_ev_deterministic_preflop_band_resolved',
+    'HorseLogic decidePreflopV7Glue (horseCoreEvIsDeterministic)',
+    'V38 preflop call band resolved deterministically by gap38 >= 0 without a coin flip (horseCoreEvIsDeterministic)',
+    'V94'
+  ),
+  receipt(
+    'horse_core_ev_deterministic_omaha_size_applied',
+    'HorseLogic omahaValueSizeIsUnreadableRule (horseCoreEvIsDeterministic)',
+    'omahaValueSizeBand applied deterministic midpoint sizing without reading saveFastRandom() or omahaSlowplayUnit (horseCoreEvIsDeterministic)',
+    'V94'
+  ),
+  receipt(
     'omaha_river_line_frequency_read',
     'HorseLogic omahaFacingBetEvRule (HorseOmahaFacingBetEv)',
     "the heads-up river bettor's own record on the checked-turn line was read for the price: a river bet after a checked-through turn in a single-raised or limped pot (omahaRiverCheckedTurnBetReadsHisLineFrequency)",
@@ -7070,6 +7185,12 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'omaha_turn_pot_prior_call',
     'HorseLogic omahaFacingBetEvRule (HorseOmahaTurnPotPrior)',
     'the re-raised pot turn read turned the served fold into a call (omahaTurnBetPriorIsPotTypeSplit)',
+    'V94'
+  ),
+  receipt(
+    'omaha_record_own_cell_read',
+    'HorseOmahaFacingBetPeoplePrior omahaPeoplePriorRecordRatio and HorseOmahaMeasuredBettorRange (omahaRecordReadsItsOwnCell)',
+    "a bettor's own record was read against people's share in the record's own cell (omahaRecordReadsItsOwnCell)",
     'V94'
   ),
   receipt(
@@ -9019,6 +9140,18 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'Hold em premium aggression'
   ),
   receipt(
+    'holdem_premium_four_bet_one_size',
+    'HorseLogic.decide (HorseHoldemPremiumAggression)',
+    'default-off holdemPremiumFourBetIsOneSize: an NLH premium facing exactly a 3-bet was priced by rule 4a at the one rule-2 4-bet size and 4-bet at that size or flatted, whatever the strength jitter and the 4-bet size draw said',
+    'Hold em premium aggression'
+  ),
+  receipt(
+    'omaha_token_call_equity_node_keyed',
+    'HorseLogic.decidePostflop (HorseTokenCallNodeKeyedEquity, omahaCheapCallEquityIsNodeKeyed)',
+    'default-off omahaCheapCallEquityIsNodeKeyed: a PLO4/PLO5 cash token-price facing-bet decision priced an equity estimate drawn from a node-keyed stream at 3x the budget without the early exit',
+    'V89'
+  ),
+  receipt(
     'holdem_premium_flat_deep_three_bet',
     'HorseLogic.decide (HorseHoldemPremiumAggression)',
     'NLH QQ/AK 4-bet too deep to call the 5-bet jam it invites turned into a flat call of the 3-bet',
@@ -10575,6 +10708,78 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     "Hold'em Strategy"
   ),
   receipt(
+    'holdem_tourney_postflop_parity_honest_fold_seen',
+    'HorseLogic.holdemTournamentPostflopParity (holdemTournamentPostflopParityIsPriced)',
+    'two-sided NLH tournament turn/river facing-bet or raise EV turned a marginal bluff-catcher call into a fold against an honest low-bluff bettor or value-heavy raiser (ICM & PKO adjusted); occurrence counter',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_postflop_parity_bluffer_call_seen',
+    'HorseLogic.holdemTournamentPostflopParity (holdemTournamentPostflopParityIsPriced)',
+    'two-sided NLH tournament turn/river facing-bet or raise EV turned a fold into a call against an evidenced bluffer (ICM & PKO adjusted); occurrence counter',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_postflop_parity_small_bet_upsized_seen',
+    'HorseLogic.holdemTournamentPostflopParity (holdemTournamentPostflopParityIsPriced)',
+    'Wave-2 small-bet range protection upsized an exposed weak <0.40-pot NLH tournament flop/turn bet to half-pot on strictly higher EV; occurrence counter',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_postflop_parity_small_bet_trapped_seen',
+    'HorseLogic.holdemTournamentPostflopParity (holdemTournamentPostflopParityIsPriced)',
+    'Wave-2 small-bet range protection sized a strong non-vulnerable NLH tournament flop/turn hand to 0.33-pot to protect small bets and induce raises on strictly higher EV; occurrence counter',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_postflop_parity_first_bet_seen',
+    'HorseLogic.holdemTournamentPostflopParity (holdemTournamentPostflopParityIsPriced)',
+    'Wave-2 sizing fold elasticity + seat-relative OOP first-bet parity turned an NLH tournament flop/turn check into an EV-priced first bet; occurrence counter',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_pko_style_unblock_seen',
+    'HorseLogic.decidePostflop (holdemTournamentPostflopParityIsPriced)',
+    'PKO/bounty style unblock let a postflop style consumer (styleBigBetHonesty, styleTightPlayerExploit, or styleFoldBluff) act with bounty adjustment instead of standing down in a bounty tournament; occurrence counter',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_short_stack_all_seat_defence_seen',
+    'HorseLogic / HorsePreflop (holdemTournamentShortStackAndBountyIsPriced)',
+    'all-seat <=25bb EV(fold, call, jam) preflop raise defence priced a blind or non-blind tournament decision, retiring the static jamCallThresh blanket bar; occurrence counter',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_light_three_bet_vs_tight_seen',
+    'HorseLogic / HorsePreflop (holdemTournamentShortStackAndBountyIsPriced)',
+    'deterministic EV-priced light 3-bet or squeeze fired against an evidenced high-fold-to-3-bet tight opener in an NLH tournament; occurrence counter',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_short_stack_bounty_all_in_seen',
+    'HorseLogic.holdemAllInCallReference (holdemTournamentShortStackAndBountyIsPriced)',
+    'all-in call pricing evaluated an NLH tournament spot with exact PKO bounty chip overlay, PKO-weighted bubble factor, and continuous tight-jammer width shrinkage; occurrence counter',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_short_stack_bounty_tight_jammer_seen',
+    'HorseLogic.decidePreflopV7Glue (holdemTournamentShortStackAndBountyIsPriced)',
+    'Nash call-vs-jam tightened continuously against an evidenced tight jammer using recency + lifetime open-width reads; occurrence counter',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_short_stack_bounty_reversal_refused_seen',
+    'HorseLogic.decideInternal (holdemTournamentShortStackAndBountyIsPriced)',
+    'Phase 7 or Phase 8 reversal of an all-seat <=25bb priced raise defence answer was refused; occurrence counter',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_tourney_icm_cache_table_shared_seen',
+    'HorseLogic.decideInternal (holdemTournamentIcmCacheIsTableShared)',
+    'MTT ICM cache Step 2 (per-hand remote field snapshot) and Step 3 (table-shared Plackett-Luce clock population) served this tournament decision; occurrence counter',
+    "Hold'em Strategy"
+  ),
+  receipt(
     'holdem_tourney_river_bluff_bet',
     'HorseLogic.holdemTournamentBluffPriced (holdemTournamentRiverBluffIsPriced / holdemTournamentTurnBluffIsPriced)',
     'a river check heads-up (NLH tournament, not facing a wager) became a priced bluff: blockers or range advantage, EV above the check with losses weighted by the pay-jump bubble factor',
@@ -11477,6 +11682,90 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     "Hold'em Strategy"
   ),
   receipt(
+    'holdem_facing_bet_two_sided_call',
+    'HorseLogic.holdemFacingBetTwoSided (holdemFacingBetIsTwoSidedAndRecencyPriced)',
+    'heads-up NLH cash turn or river facing a wager or raise, a fold became a call because EV minus sampling error cleared zero on the recency-blended and HUD-adjusted opponent range',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_facing_bet_two_sided_fold',
+    'HorseLogic.holdemFacingBetTwoSided (holdemFacingBetIsTwoSidedAndRecencyPriced)',
+    'heads-up NLH cash turn or river facing a wager or raise, a marginal call became a fold because EV plus sampling error fell below zero against an honest bettor or value-heavy raiser',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_facing_bet_two_sided_stands',
+    'HorseLogic.holdemFacingBetTwoSided (holdemFacingBetIsTwoSidedAndRecencyPriced)',
+    'heads-up NLH cash turn or river facing a wager or raise was priced two-sided and the existing action stood',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_facing_bet_two_sided_own_record_read',
+    'HorseLogic.holdemFacingBetTwoSided (holdemFacingBetIsTwoSidedAndRecencyPriced)',
+    'the bettor or raiser own shown record (with 12h/72h recency blend and fold-spiral adjustment) moved the prior in the two-sided facing-bet verdict',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_facing_bet_two_sided_unpriced',
+    'HorseLogic.holdemFacingBetTwoSided (holdemFacingBetIsTwoSidedAndRecencyPriced)',
+    'heads-up NLH cash turn or river facing a wager or raise could not be priced two-sided: the existing action stands',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_facing_bet_two_sided_size_honesty',
+    'HorseLogic.decidePostflop (holdemFacingBetIsTwoSidedAndRecencyPriced)',
+    'continuous big-bet honesty read fired below the legacy 0.66-pot floor (0.40 to 0.66 pot) on an honest opponent bet',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_cash_adaptation_parity_three_bet',
+    'HorsePreflop.decidePreflopV7 (holdemCashAdaptationParityIsPriced)',
+    'NLH cash preflop light 3-bet or squeeze was taken by deterministic EV against a high-fold-to-3-bet opener (replacing !tightOpener veto and coin flip)',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_cash_adaptation_parity_seat_rel_open',
+    'HorsePreflop.decidePreflopV7 (holdemCashAdaptationParityIsPriced)',
+    'NLH cash preflop open threshold shifted by seat-relative postflop aggression parity',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_cash_adaptation_parity_seat_rel_call',
+    'HorsePreflop.decidePreflopV7 (holdemCashAdaptationParityIsPriced)',
+    'NLH cash preflop OOP facing-open defend folded under seat-relative aggression parity',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_cash_adaptation_parity_turn_bluff_bet',
+    'HorseLogic.holdemOpeningPriced (holdemCashAdaptationParityIsPriced)',
+    'heads-up NLH cash turn barrel or probe bluff cleared break-even plus SE on lifetime, 7d recency and session turn fold reads over people line priors',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_cash_adaptation_parity_opening_changed',
+    'HorseLogic.holdemOpeningPriced (holdemCashAdaptationParityIsPriced)',
+    'NLH cash heads-up opening bet or resize changed due to sizing elasticity, deep-stack turn realization or seat-relative realization parity',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_cash_adaptation_parity_small_bet_upsized',
+    'HorseLogic.wagerRulesNode (holdemCashAdaptationParityIsPriced)',
+    'NLH cash small-bet range protection upsized a weak <0.40-pot bet to protect against raise exploitation on deep stacks',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_cash_adaptation_parity_small_bet_trapped',
+    'HorseLogic.wagerRulesNode (holdemCashAdaptationParityIsPriced)',
+    'NLH cash small-bet range protection checked a strong nut/very-strong hand to protect the checking range against aggressive villains',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_cash_adaptation_parity_small_bet_changed',
+    'HorseLogic.wagerRulesNode (holdemCashAdaptationParityIsPriced)',
+    'NLH cash small-bet range protection changed the final wager decision (per-hand receipt)',
+    "Hold'em Strategy"
+  ),
+  receipt(
     'holdem_opening_priced_unpriced',
     'HorseLogic.holdemOpeningPriced (holdemOpeningValueBetIsPriced / holdemOpeningBluffIsPriced)',
     'the opening side could not be priced (no range): the decision stands',
@@ -12050,8 +12339,14 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaTurnBetPriorIsPotTypeSplit: { prefixes: ['omaha_turn_pot_'] },
   // the people-priced flop facing-bet equity names its own receipts in their descriptions; declared by prefix
   omahaFlopFacingBetEquityIsPeoplePriced: { prefixes: ['omaha_flop_people_priced_equity'] },
+  // FIND15: the one-size premium 4-bet names its own receipt; declared by prefix
+  holdemPremiumFourBetIsOneSize: { prefixes: ['holdem_premium_four_bet_one_size'] },
+  // FIND15: the node-keyed token-price estimate names its own receipt; declared by prefix
+  omahaCheapCallEquityIsNodeKeyed: { prefixes: ['omaha_token_call_equity_node_keyed'] },
   // the re-raised flop fold price names its own receipts in their descriptions; declared by prefix
   omahaReraisedFlopFoldIsPriced: { prefixes: ['omaha_reraised_flop_fold_priced'] },
+  // the bomb-pot facing-bet price names its own receipts in their descriptions; declared by prefix
+  omahaBombPotFacingBetIsPriced: { prefixes: ['omaha_bomb_pot_priced_'] },
   // the re-raised flop fold at its realised price names its own receipts in their descriptions; declared by prefix
   omahaReraisedFlopFoldIsRealisedPrice: { prefixes: ['omaha_reraised_flop_realised'] },
   // 2026-12-06 horse-recency: each option names its own receipts in their descriptions; declared by prefix
@@ -12064,6 +12359,11 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaDeepTurnRealizationIsDynamic: { prefixes: ['omaha_deep_turn_realization_'] },
   omahaBetSizeReadsFoldElasticity: { prefixes: ['omaha_bet_size_elasticity_'] },
   omahaSeatRelativeAggressionIsPriced: { prefixes: ['omaha_seat_relative_aggression_'] },
+  // 2026-12-06 NLH cash Burls / Wave-2 parity: each option names its own receipts by prefix
+  holdemFacingBetIsTwoSidedAndRecencyPriced: { prefixes: ['holdem_facing_bet_two_sided_'] },
+  holdemCashAdaptationParityIsPriced: { prefixes: ['holdem_cash_adaptation_parity_'] },
+  // 2026-12-06 Mandate #1 math-core determinism: per-decision and per-hand receipts declared by prefix
+  horseCoreEvIsDeterministic: { prefixes: ['horse_core_ev_deterministic_'] },
   // the bluff-roll options name their receipts per site (omaha_bluff_roll_priced_<site>); declared by prefix
   omahaRiverBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
   omahaFlopTurnBluffRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },

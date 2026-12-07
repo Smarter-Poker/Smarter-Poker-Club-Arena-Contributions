@@ -47,6 +47,7 @@ import {
   optionTrialArmOf,
   optionTrialDecisionOf,
   optionTrialHandKeyOf,
+  optionTrialSideOf,
   parseOptionTrialConfig,
   optionTrialOptionAdmissible,
   type OptionTrialReading,
@@ -451,5 +452,36 @@ describe('a running trial: OFF arm receipts, ON arm screens before it applies', 
       optionTrialHandKeyOf(tableRequest(1_000_777, seat))
     );
     expect(new Set(seats)).toEqual(new Set([`${TABLE}:1000777`]));
+  });
+
+  it('ON arm, a side-scoped declaration permits the matching side and trips on the opposite side', async () => {
+    const id = trialIdFor('on');
+    const r = tableRequest();
+    const actualSide = optionTrialSideOf(r.player, r.gameState);
+    expect(actualSide === 'ip' || actualSide === 'oop').toBe(true);
+    const otherSide = actualSide === 'ip' ? 'oop' : 'ip';
+    // Matching side passes and applies
+    const ok = await run(
+      [r],
+      scripted(CALL, FOLD),
+      OFF_ROW,
+      present(config(trialEntry({ trial_id: id, declared_changes: [`${actualSide}:call>fold`] })))
+    );
+    expect(ok.fasts[0]!.decision.action).toBe('fold');
+    expect((ok.fasts[0] as { trialReceipt?: { applied: boolean } }).trialReceipt?.applied).toBe(
+      true
+    );
+    // Opposite side trips undeclared and acts as OFF
+    const bad = await run(
+      [r],
+      scripted(CALL, FOLD),
+      OFF_ROW,
+      present(config(trialEntry({ trial_id: id, declared_changes: [`${otherSide}:call>fold`] })))
+    );
+    expect(bad.fasts[0]!.decision.action).toBe('call');
+    expect((bad.fasts[0] as { trialReceipt?: { applied: boolean } }).trialReceipt?.applied).toBe(
+      false
+    );
+    expect(bad.features).toContain(`option_trial_${OPTION}_tripped_undeclared_seen`);
   });
 });

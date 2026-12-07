@@ -2,7 +2,8 @@ import type { Card, SeatPlayer } from '../../types.js';
 import type { HorseGameStateV2 } from '../HorseLogic.js';
 import type { TournamentUtilityShowdownSample } from '../HorseTournamentUtility.js';
 import {
-  saveFastRandom,
+  estimateStreamStart,
+  ESTIMATE_SITE,
   scoreHoldem,
   scoreOmahaHi,
   scoreOmahaHiPartial,
@@ -325,7 +326,8 @@ export function sampleJointRanges(
     }
     return cache.get(cardsOnBoard)!;
   };
-  let stream = ((options.seed ?? saveFastRandom()) ^ 0x51a7e13) >>> 0;
+  // horseEstimatesAreSeededPerNode: inside a node frame the start is the site's node seed (HorseEval ESTIMATE_SITE).
+  let stream = ((options.seed ?? estimateStreamStart(ESTIMATE_SITE.JOINT)) ^ 0x51a7e13) >>> 0;
   for (const card of layout.physicalKnownCards)
     for (const char of key(card)) stream = Math.imul(stream ^ char.charCodeAt(0), 16777619) >>> 0;
   stream ||= 1;

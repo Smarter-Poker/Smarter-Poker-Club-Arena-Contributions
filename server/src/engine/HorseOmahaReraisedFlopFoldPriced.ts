@@ -280,7 +280,8 @@ export function omahaReraisedFlopFoldRule(
                   size: potFraction(spot.potFrac),
                   line: 'any',
                   countsHidden: false,
-                })
+                }),
+                ctx.recordOwnCell === true
               )
             : null;
         const priced = omahaReraisedFlopPeopleShare({

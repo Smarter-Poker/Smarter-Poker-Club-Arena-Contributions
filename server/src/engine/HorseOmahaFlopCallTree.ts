@@ -894,6 +894,8 @@ export interface OmahaFlopCallTreeRuleContext {
   telemetry: boolean;
   rake: number;
   bareOverpairContinuation: boolean;
+  /** omahaRecordReadsItsOwnCell is on */
+  recordOwnCell?: boolean;
   minDefence: boolean;
   indifference: boolean;
   nutShare: boolean;
@@ -953,7 +955,8 @@ export function omahaFlopCallTreeRule(
                 size: potFraction(spot.potFrac),
                 line: 'any',
                 countsHidden: false,
-              })
+              }),
+              ctx.recordOwnCell === true
             );
       } catch {
         record = null;

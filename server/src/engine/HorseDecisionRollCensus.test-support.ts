@@ -4,9 +4,18 @@
  *
  * A DRAW is any call that produces a random or pseudo-random number in the Horse decision code:
  *   fastRandom(), Math.random(), crypto randomInt / randomBytes / getRandomValues, an injected generator called as
- *   rand() / rng() / random() / nextRandom() (also as x.rand() / this.random()), and every hash-to-unit draw
- *   (any function whose name ends in Hash01 / hash01, unitHash). A HANDOFF is the generator itself passed on as a
- *   value (fastRandom or Math.random used without being called), which lets another function draw from it.
+ *   rand() / rng() / random() / nextRandom() (also as x.rand() / this.random()), every hash-to-unit draw
+ *   (any function whose name ends in Hash01 / hash01 / SpotUnit / SlowplayUnit / MixUnit / KeepUnit, unitHash, unit87),
+ *   hourly clock-drift mood (moodOf in engine/), per-hand hash-gate helpers (wantsStraddle, followsSolver), and
+ *   personaHash(...) decision/dial calls in engine/, lightning/ or tournament/.
+ * A HANDOFF is the generator itself passed on as a value (fastRandom or Math.random used without being called),
+ * which lets another function draw from it.
+ * A POSITION READ (2026-12-05, lead-15 MCSEED2) is a call that returns the live stream STATE without drawing
+ * (saveFastRandom(), estimateStreamStart(), estimateNodeUnitState()) whose value is used for anything but putting
+ * the stream back: hashed into a unit (`omahaSlowplayUnit(saveFastRandom(), ...)`) it is a coin flip exactly like
+ * fastRandom() (the position depends on how many dice were thrown before), and a draw-only scan never saw it. The
+ * one exempt form is the isolation pair `const s = saveFastRandom(); ... restoreFastRandom(s)` where s is used
+ * for nothing else.
  * The key of a draw is: file | enclosing named functions (outer > inner) | the squashed source line. Moving code
  * keeps the key; changing the drawing line or moving it into another function changes it.
  */
@@ -14,7 +23,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
 
-export type DrawKind = 'draw' | 'handoff';
+export type DrawKind = 'draw' | 'handoff' | 'position';
 export interface FoundDraw {
   file: string;
   fn: string;
@@ -37,13 +46,78 @@ const DRAW_NAMES = new Set([
   'randomBytes',
   'getRandomValues',
   'unitHash',
+  'unit87',
+  'wantsStraddle',
+  'followsSolver',
 ]);
-/** Any other generator by name: ...Random() / ...Hash01() (not the seed / save / restore helpers of a stream). */
+/** Any other generator by name: ...Random() / ...Hash01() / hash-unit helpers (not the seed / save / restore helpers of a stream). */
 const isDrawName = (nm: string): boolean =>
   DRAW_NAMES.has(nm) ||
-  /(?:Hash01|hash01)$/.test(nm) ||
+  /(?:Hash01|hash01|SpotUnit|SlowplayUnit|MixUnit|KeepUnit)$/.test(nm) ||
   (/[a-z0-9]Random$/.test(nm) && !/^(?:seed|save|restore)/.test(nm));
+const DECISION_ROOT_HASH_OR_CLOCK_NAMES = new Set(['personaHash', 'moodOf']);
+const isDecisionRootFile = (file: string): boolean =>
+  file.startsWith('engine/') || file.startsWith('lightning/') || file.startsWith('tournament/');
 const HANDOFF_NAMES = new Set(['fastRandom']);
+/** Calls that return the live stream state without drawing (see POSITION READ above). */
+export const POSITION_READERS = new Set([
+  'saveFastRandom',
+  'estimateStreamStart',
+  'estimateNodeUnitState',
+]);
+
+function isPositionCall(c: ts.CallExpression): boolean {
+  const e = c.expression;
+  if (ts.isIdentifier(e)) return POSITION_READERS.has(e.text);
+  if (ts.isPropertyAccessExpression(e)) return POSITION_READERS.has(e.name.text);
+  return false;
+}
+
+/** `const s = saveFastRandom()` whose every use is `restoreFastRandom(s)`: an isolation pair, not a read. */
+function isIsolationSave(c: ts.CallExpression): boolean {
+  const p = c.parent;
+  if (p && ts.isExpressionStatement(p)) return true; // value discarded: reads nothing
+  if (!p || !ts.isVariableDeclaration(p) || p.initializer !== c || !ts.isIdentifier(p.name))
+    return false;
+  const name = p.name.text;
+  let scope: ts.Node = p;
+  while (scope.parent && !ts.isFunctionLike(scope) && !ts.isSourceFile(scope)) scope = scope.parent;
+  let uses = 0;
+  let restoreOnly = true;
+  const walk = (n: ts.Node) => {
+    if (ts.isIdentifier(n) && n.text === name && n !== p.name) {
+      const q = n.parent;
+      if (!(q && ts.isPropertyAccessExpression(q) && q.name === n)) {
+        uses++;
+        const restored =
+          q !== undefined &&
+          ts.isCallExpression(q) &&
+          ts.isIdentifier(q.expression) &&
+          q.expression.text === 'restoreFastRandom' &&
+          q.arguments.length === 1 &&
+          q.arguments[0] === n;
+        if (!restored) restoreOnly = false;
+      }
+    }
+    ts.forEachChild(n, walk);
+  };
+  walk(scope);
+  return uses > 0 && restoreOnly;
+}
+
+/** Names of the functions in a source whose return value reads `rngState` (the stream's own module). */
+export function streamStateReturnersIn(file: string, source: string): string[] {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const names = new Set<string>();
+  const mentions = (n: ts.Node): boolean =>
+    (ts.isIdentifier(n) && n.text === 'rngState') || (ts.forEachChild(n, mentions) ?? false);
+  const visit = (n: ts.Node) => {
+    if (ts.isReturnStatement(n) && n.expression && mentions(n.expression)) names.add(enclosing(n));
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return [...names].sort();
+}
 
 const FNV_OFFSET_RE = /\b(?:0x811c9dc5|2166136261)\b/i;
 const FNV_PRIME_RE = /\b(?:0x01000193|16777619)\b/i;
@@ -142,14 +216,18 @@ function enclosing(n: ts.Node): string {
   return names.length ? names.join(' > ') : '(top)';
 }
 
-function isDrawCall(c: ts.CallExpression): boolean {
+function isDrawCall(c: ts.CallExpression, file: string): boolean {
   const e = c.expression;
-  if (ts.isIdentifier(e)) return isDrawName(e.text);
+  if (ts.isIdentifier(e)) {
+    if (isDrawName(e.text)) return true;
+    return isDecisionRootFile(file) && DECISION_ROOT_HASH_OR_CLOCK_NAMES.has(e.text);
+  }
   if (ts.isPropertyAccessExpression(e)) {
     const nm = e.name.text;
     if (nm === 'random' && ts.isIdentifier(e.expression) && e.expression.text === 'Math')
       return true;
-    return isDrawName(nm);
+    if (isDrawName(nm)) return true;
+    return isDecisionRootFile(file) && DECISION_ROOT_HASH_OR_CLOCK_NAMES.has(nm);
   }
   return false;
 }
@@ -180,13 +258,16 @@ export function drawsIn(file: string, source: string): FoundDraw[] {
   };
   const visit = (n: ts.Node) => {
     if (
-      (ts.isCallExpression(n) && (isDrawCall(n) || isLocalFnvBucketDraw(n, localFnv))) ||
+      (ts.isCallExpression(n) && (isDrawCall(n, file) || isLocalFnvBucketDraw(n, localFnv))) ||
       (ts.isNewExpression(n) &&
         ts.isIdentifier(n.expression) &&
         n.expression.text === 'SeededRandom')
     ) {
       const { ln, text } = lineText(n.getStart(sf));
       out.push({ file, fn: enclosing(n), text, kind: 'draw', line: ln + 1 });
+    } else if (ts.isCallExpression(n) && isPositionCall(n) && !isIsolationSave(n)) {
+      const { ln, text } = lineText(n.getStart(sf));
+      out.push({ file, fn: enclosing(n), text, kind: 'position', line: ln + 1 });
     } else if (ts.isIdentifier(n) && isHandoff(n)) {
       const { ln, text } = lineText(n.getStart(sf));
       out.push({ file, fn: enclosing(n), text, kind: 'handoff', line: ln + 1 });

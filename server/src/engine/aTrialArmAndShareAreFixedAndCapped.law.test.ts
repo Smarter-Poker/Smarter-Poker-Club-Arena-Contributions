@@ -18,6 +18,8 @@ import {
   OPTION_TRIAL_SHARE_BP_MAX,
   optionTrialArmOf,
   optionTrialHandKeyOf,
+  optionTrialScreen,
+  optionTrialSideOf,
   parseOptionTrialConfig,
 } from './HorseOptionTrial.js';
 import { OPTION_SWITCH_PLAIN_NAMES } from './HorseOptionSwitch.js';
@@ -157,5 +159,53 @@ describe('the options a trial can never take', () => {
       (m) => m[1]
     );
     expect([...sqlList].sort()).toEqual([...OPTION_TRIAL_REFUSED].sort());
+  });
+});
+
+describe('side-scoped trial screen prevents IP/OOP cross-side leaks', () => {
+  it('parses side-scoped ip:/oop: declarations and blocks cross-side or unreadable-side changes', () => {
+    const parsed = parseOptionTrialConfig(
+      {
+        version: 1,
+        trials: [entry({ declared_changes: ['ip:call>fold', 'oop:fold>call'] })],
+      },
+      NOW
+    );
+    expect(parsed.invalid).toBe(false);
+    expect(parsed.trial).not.toBeNull();
+    const trial = parsed.trial!;
+    const call = { action: 'call', amount: 10 };
+    const fold = { action: 'fold' };
+    // Matching side passes
+    expect(optionTrialScreen(trial, call, fold, 200, 'ip')).toBeNull();
+    expect(optionTrialScreen(trial, fold, call, 200, 'oop')).toBeNull();
+    // Cross-side leaks trip undeclared (the FIRST-TRIAL-PLAN.md side-guard gap)
+    expect(optionTrialScreen(trial, fold, call, 200, 'ip')).toBe('undeclared');
+    expect(optionTrialScreen(trial, call, fold, 200, 'oop')).toBe('undeclared');
+    // Unreadable side fails closed
+    expect(optionTrialScreen(trial, call, fold, 200, null)).toBe('undeclared');
+    expect(optionTrialScreen(trial, call, fold, 200, undefined)).toBe('undeclared');
+    // Unchanged verdict always passes regardless of side
+    expect(optionTrialScreen(trial, call, call, 200, null)).toBeNull();
+  });
+
+  it('derives IP/OOP deterministically from public seat, dealerSeat and current-street aggressor', () => {
+    // Dealer at seat 5: seat 5 acts last (IP) vs seat 2 (SB/OOP)
+    const gsFacing = {
+      stage: 'preflop',
+      dealerSeat: 5,
+      players: [
+        { seat: 2, is_folded: false, is_sitting_out: false, is_all_in: false },
+        { seat: 5, is_folded: false, is_sitting_out: false, is_all_in: false },
+      ],
+      actionHistory: [
+        { stage: 'preflop', seat: 5, action: 'raise' },
+        { stage: 'preflop', seat: 2, action: 'raise' },
+      ],
+    };
+    expect(optionTrialSideOf({ seat: 5 }, gsFacing)).toBe('ip');
+    expect(optionTrialSideOf({ seat: 2 }, gsFacing)).toBe('oop');
+    // Unreadable dealerSeat fails closed (null)
+    expect(optionTrialSideOf({ seat: 5 }, { ...gsFacing, dealerSeat: undefined })).toBeNull();
   });
 });

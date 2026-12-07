@@ -28,6 +28,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { HorseLogic, type HorseGameStateV2 } from './HorseLogic.js';
 import { HorseMind } from './HorseMind.js';
 import { seedFastRandom } from './HorseEval.js';
+import { harnessStreamSeedFor, pinnedRawSeeds } from './harnessStreamSeed.js';
 import type { Card, SeatPlayer } from '../types.js';
 import FIXTURE from './HorseFourBetThenFoldRealHands.fixture.json';
 
@@ -68,7 +69,10 @@ interface RealHand {
   node5: Node;
 }
 const HANDS = FIXTURE as unknown as RealHand[];
-const SEEDS = [1, 7, 42, 99, 2026, 3, 11, 17, 23, 31];
+// The raw stream these regression tests were written on (2026-11-02), pinned by name: a regression pin, not a
+// measurement (raw small seeds draw the strength jitter at ~0, so the law was vacuous on them; FIND15, P30). The law's
+// measurement is MIXED_200, through the shared helper (harnessStreamSeedFor), like every replay harness.
+const SEEDS = pinnedRawSeeds([1, 7, 42, 99, 2026, 3, 11, 17, 23, 31]);
 const STYLES = ['tag', 'lag', 'balanced', 'tricky', 'grinder'] as const;
 
 /** The game state the engine saw at `node`, with history strictly before `ord`. */
@@ -139,18 +143,29 @@ function stateAt(h: RealHand, node: Node, ord: number) {
   return { hero, gs };
 }
 
+// FIND15 (2026-12-05): every decision here seeds the stream through the shared helper (harnessStreamSeedFor), keyed by
+// the node: a pinned list (SEEDS) reaches it raw, any other list (MIXED_200) mixed (#12701's node-mixed scheme).
+const MIXED_200 = Array.from({ length: 200 }, (_, i) => i + 1);
 function act(
   s: ReturnType<typeof stateAt>,
   seed: number,
   style: (typeof STYLES)[number],
-  opts: Record<string, unknown>
+  opts: Record<string, unknown>,
+  seeds: readonly number[] = SEEDS
 ) {
-  seedFastRandom(seed);
+  const nodeKey = JSON.stringify([
+    s.hero.seat,
+    s.hero.cards,
+    s.gs.pot,
+    s.gs.currentBet,
+    s.gs.actionHistory?.length ?? 0,
+  ]);
+  seedFastRandom(harnessStreamSeedFor(seeds, nodeKey, seed));
   HorseMind.reset();
   return HorseLogic.decide(s.hero, s.gs, style, {}, { mind: false, ...opts } as never);
 }
 
-function replay(opts: Record<string, unknown> = {}) {
+function replay(opts: Record<string, unknown> = {}, seeds: readonly number[] = SEEDS) {
   const paths: string[] = [];
   let continued = 0;
   let fourBetNow = 0;
@@ -158,17 +173,17 @@ function replay(opts: Record<string, unknown> = {}) {
     const at4 = stateAt(h, h.node4, h.raiseOrd);
     const at5 = stateAt(h, h.node5, h.foldOrd);
     for (const style of STYLES) {
-      const raises = SEEDS.filter((seed) => {
-        const d = act(at4, seed, style, opts);
+      const raises = seeds.filter((seed) => {
+        const d = act(at4, seed, style, opts, seeds);
         return d.action === 'raise';
       }).length;
-      const answers = SEEDS.map((seed) => act(at5, seed, style, opts).action);
+      const answers = seeds.map((seed) => act(at5, seed, style, opts, seeds).action);
       const folds = answers.filter((a) => a === 'fold').length;
       continued += answers.length - folds;
       fourBetNow += raises;
       if (raises > 0 && folds > 0)
         paths.push(
-          `${h.fmt} ${h.handId} ${h.hole.map((c) => c.rank + c.suit[0]).join('')} ${style}: raises ${raises}/10 at the 4-bet node, folds ${folds}/10 to the re-raise`
+          `${h.fmt} ${h.handId} ${h.hole.map((c) => c.rank + c.suit[0]).join('')} ${style}: raises ${raises}/${seeds.length} at the 4-bet node, folds ${folds}/${seeds.length} to the re-raise`
         );
     }
   }
@@ -192,9 +207,20 @@ describe("Phase 3: the 83 real 4-bet-then-fold hands, replayed exactly through t
     }
   });
 
-  it('no hand and no style both raises (not all in) at the real 4-bet node and folds at the real 5-bet node', () => {
+  it('regression pin (raw stream): no hand and no style both raises (not all in) at the 4-bet node and folds at the 5-bet node', () => {
     expect(replay().paths).toEqual([]);
   });
+
+  // FIND15 (docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P30): the law above holds on the raw seeds it was written with
+  // (the first draw, the strength jitter, ~0). On 200 node-mixed streams today's brain takes the path in 13 hand-styles;
+  // with holdemPremiumFourBetIsOneSize (the 4-bet priced and made at the one rule-2 size) it takes it in none.
+  it('THE LAW, on 200 node-mixed streams: with the one-size 4-bet no hand and no style takes the path', () => {
+    expect(replay({ holdemPremiumFourBetIsOneSize: true }, MIXED_200).paths).toEqual([]);
+  }, 600_000);
+
+  it('control, on the same 200 node-mixed streams: without the option some hand-styles take the path (13 on 2026-12-05)', () => {
+    expect(replay({}, MIXED_200).paths.length).toBeGreaterThan(0);
+  }, 600_000);
 
   it("rule 4b is reached: at the real 5-bet nodes today's brain continues in some hands", () => {
     expect(replay().continued).toBeGreaterThan(0);

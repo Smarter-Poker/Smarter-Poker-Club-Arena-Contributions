@@ -269,6 +269,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['flop']),
   }),
+  // lead-14 BOMBPOT 2026-12-03: PLO5 two-board bomb pots, facing a wager on every street
+  omahaBombPotFacingBetIsPriced: Object.freeze({
+    games: Object.freeze([5] as const),
+    streets: Object.freeze(['flop', 'turn', 'river']),
+  }),
   omahaReraisedFlopFoldIsPriced: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['flop']),
@@ -347,6 +352,10 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['preflop', 'flop']),
   }),
+  // 2026-12-06 Mandate #1: game-agnostic core math-EV determinism across PLO4/PLO5 cash and NLH cash/Lightning/tournaments
+  horseCoreEvIsDeterministic: Object.freeze({
+    games: Object.freeze([4, 5, 'nlh_cash', 'nlh_lightning', 'nlh_tournament'] as const),
+  }),
   omahaRiverCheckedTurnBetReadsHisLineFrequency: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),
@@ -367,11 +376,20 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['turn']),
   }),
+  // lead-15 FIND15 2026-12-05: token-price facing-bet equity on a node-keyed stream (PLO4/PLO5, every postflop street)
+  omahaCheapCallEquityIsNodeKeyed: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['flop', 'turn', 'river']),
+  }),
   omahaTurnBetPriorIsPotTypeSplit: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['turn']),
     // PAIR (lead-12 2026-12-01): it acts only inside #12116's price (heads-up) and B's (multiway)
     companions: Object.freeze(['omahaFacingBetPriorIsPeopleMeasured']),
+  }),
+  omahaRecordReadsItsOwnCell: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['flop', 'turn', 'river']),
   }),
   omahaTurnFacingBetPriorIsLineSplit: Object.freeze({
     games: Object.freeze([4, 5] as const),
@@ -457,6 +475,12 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['flop', 'turn']),
   }),
+  // PLO-OWNER lead-14 lane MCSEED 2026-12-04: every postflop Monte Carlo estimate seeded by the node (HorseEval
+  // ESTIMATE_SITE); staged in every game and street it acts in so the slow-tail laws time it node by node
+  horseEstimatesAreSeededPerNode: Object.freeze({
+    games: Object.freeze([4, 5, 'nlh_cash', 'nlh_lightning', 'nlh_tournament'] as const),
+    streets: Object.freeze(['flop', 'turn', 'river']),
+  }),
   // PLO-OWNER lead-12 VALUE2 2026-12-01: the V7 thin-value roll (nothing to call, heads-up flop/turn)
   omahaThinValueBetIsPricedOnContinuingRange: Object.freeze({
     games: Object.freeze([4, 5] as const),
@@ -520,7 +544,31 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   holdemTournamentRiverBluffIsPriced: holdemStage(['nlh_tournament'], ['river']),
   // lead-14 MTTBET 2026-12-04: the NLH tournament first bet of every street priced on people's measured fold
   holdemTournamentFirstBetIsPricedOnPeople: holdemStage(['nlh_tournament'], ['flop', 'turn']),
+  // lead-15 FIND15 2026-12-05: NLH preflop premium 4-bet over a 3-bet at the one rule-2 size
+  holdemPremiumFourBetIsOneSize: holdemStage(
+    ['nlh_cash', 'nlh_lightning', 'nlh_tournament'],
+    ['preflop']
+  ),
+  // 2026-12-06 registration: deterministic EV monster slowplay pricing replacing V2-slowplay coin flip (NLH flop/turn)
+  horseSlowplayIsPriced: holdemStage(
+    ['nlh_cash', 'nlh_lightning', 'nlh_tournament'],
+    ['flop', 'turn']
+  ),
   holdemTournamentTurnBluffIsPriced: holdemStage(['nlh_tournament'], ['turn']),
+  // 2026-12-06 NLH tournament Burls & Wave-2 parity + short-stack/PKO + ICM table-shared cache + aggression registration
+  holdemTournamentPostflopParityIsPriced: holdemStage(
+    ['nlh_tournament'],
+    ['flop', 'turn', 'river']
+  ),
+  holdemTournamentShortStackAndBountyIsPriced: holdemStage(
+    ['nlh_tournament'],
+    ['preflop', 'flop', 'turn', 'river']
+  ),
+  holdemTournamentIcmCacheIsTableShared: holdemStage(
+    ['nlh_tournament'],
+    ['preflop', 'flop', 'turn', 'river']
+  ),
+  holdemTournamentAggressionIsPriced: holdemStage(['nlh_tournament'], ['flop', 'turn', 'river']),
   // NLH cash preflop facing a single open (the V85/V87 defence path reads it at cash tables, Lightning included)
   cashDefenceTrimColdCalls: holdemStage(['nlh_cash', 'nlh_lightning'], ['preflop']),
   // plo-lead7 2026-11-25: the opening side of NLH cash, heads-up, not facing a wager (value: every postflop street;
@@ -552,6 +600,17 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced: holdemStage(
     ['nlh_cash', 'nlh_lightning'],
     ['turn', 'river']
+  ),
+  // 2026-12-06 NLH cash Burls / Wave-2 parity: two-sided turn/river facing-bet & facing-raise defence with recency
+  holdemFacingBetIsTwoSidedAndRecencyPriced: holdemStage(
+    ['nlh_cash', 'nlh_lightning'],
+    ['turn', 'river']
+  ),
+  // 2026-12-06 NLH cash Wave-2 adaptation parity: preflop EV light 3-bet, all-lines turn bluffs, elasticity, small-bet,
+  // deep turn realization and seat-relative IP/OOP aggression
+  holdemCashAdaptationParityIsPriced: holdemStage(
+    ['nlh_cash', 'nlh_lightning'],
+    ['preflop', 'flop', 'turn', 'river']
   ),
 });
 

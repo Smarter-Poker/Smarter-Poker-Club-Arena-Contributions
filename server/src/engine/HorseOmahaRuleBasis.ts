@@ -105,6 +105,18 @@ const FACING_BET_EV: OmahaPricedBasis = {
   realization: 'the measured realization by street and runout of such calls',
   price: 'the call against the pot after the projected rake and jackpot deduction',
 };
+/** the bomb-pot facing-bet price against the contenders (HorseOmahaBombPotFacingBetPriced.ts) */
+const BOMB_POT_CONTENDERS: OmahaPricedBasis = {
+  kind: 'priced',
+  range:
+    "the whole dealt range of every contender (nobody chose to play a bomb pot), narrowed by each one's postflop action through the engine's bands; the bettor drawn from the top of his band by people's measured bomb-pot betting per street and size",
+  equity:
+    "the engine's correlated two-board sample against the bettor and callers plus each player still to act at people's measured bomb-pot continue rate",
+  realization:
+    'the street and position realization factor of the facing-bet verdicts (1 on the river)',
+  price:
+    'the call against the pot grown by the expected further calls, after the projected rake; a change only beyond the sample error',
+};
 /** the card-impact model (HorseOmahaCardImpact.ts, HorseOmahaPricedSites.ts) */
 /** the realised call value of a re-raised flop class (HorseOmahaReraisedFlopRealisedPrice.ts) */
 const REALISED_CALL: OmahaPricedBasis = {
@@ -310,8 +322,19 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
   omahaGiveUpPricedTurnCallIsAtIndifference: FACING_BET_EV,
   omahaTurnCheckedFlopRecordIsLineCell: FACING_BET_EV,
   omahaTurnBetPriorIsPotTypeSplit: FACING_BET_EV,
+  omahaCheapCallEquityIsNodeKeyed: {
+    kind: 'priced',
+    range: 'no new range: the token-call bar keeps the range model it already prices against',
+    equity:
+      "the same equity model, drawn from a stream keyed by the node's public state and the Horse's own cards at 3x the variant's sample budget without the early exit (HorseTokenCallNodeKeyedEquity.ts)",
+    realization: "the token-call bar's own realization",
+    price:
+      'the call where that node-keyed estimate meets the required equity at the effective price < 0.15 (omahaCheapCallEquityIsNodeKeyed, PLO4/PLO5)',
+  },
+  omahaRecordReadsItsOwnCell: FACING_BET_EV,
   omahaFlopFacingBetEquityIsPeoplePriced: FACING_BET_EV,
   omahaReraisedFlopFoldIsPriced: FACING_BET_EV,
+  omahaBombPotFacingBetIsPriced: BOMB_POT_CONTENDERS,
   omahaReraisedFlopFoldIsRealisedPrice: REALISED_CALL,
   omahaTurnFacingBetPriorIsLineSplit: FACING_BET_EV,
   omahaMultiwayRiverBetPriorIsPeopleMeasured: FACING_BET_EV,
@@ -1206,6 +1229,7 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
   omaha_turn_checked_flop_record_read: FACING_BET_EV,
   omaha_turn_checked_flop_record_call: FACING_BET_EV,
   omaha_turn_pot_prior_read: FACING_BET_EV,
+  omaha_record_own_cell_read: FACING_BET_EV,
   omaha_turn_pot_prior_priced: FACING_BET_EV,
   omaha_turn_pot_prior_multiway: FACING_BET_EV,
   omaha_turn_pot_prior_record_read: FACING_BET_EV,
@@ -1218,6 +1242,10 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
   omaha_reraised_flop_realised_call: REALISED_CALL,
   omaha_reraised_flop_realised_fold: REALISED_CALL,
   omaha_reraised_flop_fold_priced_call: FACING_BET_EV,
+  omaha_bomb_pot_priced_call: BOMB_POT_CONTENDERS,
+  omaha_bomb_pot_priced_fold: BOMB_POT_CONTENDERS,
+  omaha_bomb_pot_priced_fixed_raise: BOMB_POT_CONTENDERS,
+  omaha_bomb_pot_priced_fixed_call: BOMB_POT_CONTENDERS,
   omaha_reraised_flop_fold_priced_fold: FACING_BET_EV,
   omaha_reraised_flop_fold_priced_inside_error: FACING_BET_EV,
   omaha_flop_call_tree_call: FACING_BET_EV,
@@ -1401,6 +1429,15 @@ export const OMAHA_REFERENCE_RULE_BASIS: Readonly<Record<string, OmahaRuleBasis>
     realization: "the street verdict's own realization",
     price:
       "q priced at the call's bluff-catcher indifference share paid / (paid + winnable), below his record's q (omahaRaisedOwnBetReadsRaiserRecord)",
+  },
+  omaha_token_call_equity_node_keyed: {
+    kind: 'priced',
+    range: 'no new range: the token-call bar keeps the range model it already prices against',
+    equity:
+      "the same equity model, drawn from a stream keyed by the node's public state and the Horse's own cards at 3x the variant's sample budget without the early exit (HorseTokenCallNodeKeyedEquity.ts)",
+    realization: "the token-call bar's own realization",
+    price:
+      'the call where that node-keyed estimate meets the required equity at the effective price < 0.15 (omahaCheapCallEquityIsNodeKeyed, PLO4/PLO5)',
   },
   omaha_raised_own_bet_record_call: {
     kind: 'priced',

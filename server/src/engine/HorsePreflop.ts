@@ -88,6 +88,7 @@ import {
 } from './HorseTournamentPreflop.js';
 import type { OmahaPressureShifts } from './HorseOmahaTournamentPressure.js';
 import type { OmahaEliteClassRead } from './HorseHandClasses.js';
+import { holdemPreflopLightThreeBetEv } from './HorseHoldemCashAdaptationParity.js';
 
 export type PreflopPosition = 'early' | 'middle' | 'late' | 'sb' | 'bb';
 
@@ -162,7 +163,10 @@ export interface PreflopIntent {
     | 'v86_plo_elite_three_bet'
     | 'v86_plo_squeeze'
     | 'v86_plo_shallow_four_bet'
-    | 'v86_plo_three_bettor_continues';
+    | 'v86_plo_three_bettor_continues'
+    | 'holdem_cash_adaptation_parity_three_bet'
+    | 'holdem_cash_adaptation_parity_seat_rel_open'
+    | 'holdem_cash_adaptation_parity_seat_rel_call';
 }
 
 /** What a facing-a-raise branch reported through PreflopCtx.noteThresholds. */
@@ -249,7 +253,10 @@ export type PreflopLayerReceipt =
   | 'holdem_persona_scale_held_by_style_seen'
   // 2026-11-18, count only (never read by a decision):
   | 'v70_facing_open_zone_changed_seen'
-  | 'facing_closed_all_in_call_seen';
+  | 'facing_closed_all_in_call_seen'
+  // 2026-12-06 holdemTournamentShortStackAndBountyIsPriced (default OFF):
+  | 'holdem_tourney_short_stack_all_seat_defence_seen'
+  | 'holdem_tourney_light_three_bet_vs_tight_seen';
 
 /**
  * PERSONA RE-RAISE MIX, OFFLINE MEASUREMENT TAP. One event per persona
@@ -456,6 +463,17 @@ export interface PreflopCtx {
    * Undefined = unchanged.
    */
   huTightBigBlindSteal?: { pFoldLower: number; breakEven: number };
+  /**
+   * NLH TOURNAMENT SHORT-STACK ALL-SEAT RAISE DEFENCE + LIGHT 3-BET VS TIGHT OPENERS
+   * (option holdemTournamentShortStackAndBountyIsPriced, default OFF, read === true; 2026-12-06):
+   * - tourneyShortStackPricedDefence: deterministic EV(fold, call, jam) across ALL seats (blind + non-blind)
+   *   at <=25 bb facing a non-all-in raise, retiring the static jamCallThresh blanket bar and adding the call branch.
+   * - tourneyPricedLightThreeBet: deterministic EV-priced light 3-bet/re-steal against an evidenced high-fold
+   *   tight opener conditioned on raiserFoldTo3Bet, replacing the hard !tightOpener block.
+   * Undefined when OFF (100% byte-identical).
+   */
+  tourneyShortStackPricedDefence?: { action: 'fold' | 'call' | 'jam' } | null;
+  tourneyPricedLightThreeBet?: { raiseTo: number; isSqueeze: boolean } | null;
   /**
    * FIXED-LIMIT PRICED PREFLOP (Fixed-Limit lane W5, 2026-11-15, option
    * fixedLimitPricedPreflop, default off; HorseFixedLimitPreflop): present
@@ -699,6 +717,23 @@ export interface PreflopCtx {
   seatRelOpenBump?: number;
   /** omahaSeatRelativeAggressionIsPriced: continuous shrunk OOP call threshold bump facing a raise vs aggressive IP seats. */
   seatRelOopCallBump?: number;
+  /**
+   * holdemCashAdaptationParityIsPriced (default OFF; 2026-12-06): NLH cash preflop adaptation parity.
+   * Continuous seat-relative open/OOP-call adjustments + deterministic EV-priced light 3-bet / squeeze
+   * replacing the hard !tightOpener veto and f3bScale <= 1.45 cap. Absent when OFF (byte-identical).
+   */
+  holdemCashAdaptationParity?: {
+    readonly seatRelOpenBump?: number;
+    readonly seatRelOopCallBump?: number;
+    readonly lightThreeBet?: {
+      readonly raiserFoldTo3Bet?: number | null;
+      readonly raiserFoldTo3BetOpps?: number | null;
+      readonly raiserFourBetRate?: number | null;
+      readonly raiserFourBetOpps?: number | null;
+      readonly isTightOpener?: boolean;
+      readonly heroInvested: number;
+    };
+  };
   /** V86: observed extreme maniac (re-raising >=25% or opening >=75%) raised or sits behind. */
   observedExtremeManiac?: boolean;
   /** Exact Hold’em AA/KK, so score jitter cannot demote a value squeeze. */
@@ -2514,6 +2549,13 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       // thresholds move.
       return { a: 'fold' };
     }
+    // holdemTournamentShortStackAndBountyIsPriced (default OFF): retire the static
+    // jamCallThresh blanket bar across ALL seats (blind + non-blind) with exact
+    // deterministic EV(fold, call, jam) + PKO bounty overlay + ICM bubble factor.
+    if (isTourney && !ctx.isOmaha && ctx.tourneyShortStackPricedDefence) {
+      ctx.noteLayer?.('holdem_tourney_short_stack_all_seat_defence_seen');
+      return { a: ctx.tourneyShortStackPricedDefence.action };
+    }
     // Facing action short-stacked: jam on real strength; the threshold eases
     // as the price improves (calling a shove getting 2:1 is not calling a
     // shove getting even money).
@@ -2981,6 +3023,19 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
     ) {
       openThresh = Math.min(0.95, openThresh + ctx.seatRelOpenBump);
     }
+    const parityOpenBump =
+      noLimitHoldem &&
+      !ctx.isPotLimit &&
+      ctx.mode === 'cash' &&
+      (position === 'early' || position === 'middle' || position === 'late') &&
+      typeof ctx.holdemCashAdaptationParity?.seatRelOpenBump === 'number' &&
+      ctx.holdemCashAdaptationParity.seatRelOpenBump > 0
+        ? ctx.holdemCashAdaptationParity.seatRelOpenBump
+        : 0;
+    const parityBaseOpenThresh = openThresh;
+    if (parityOpenBump > 0) {
+      openThresh = Math.min(0.95, openThresh + parityOpenBump);
+    }
 
     // ═══ V87 EP OPEN-LIMP TRAP & SUITED-CONNECTOR LIMP MIX (2026-11-10) ═══
     // Owner direction: mix early-position open-limps with QQ/KK/AA (to trap
@@ -3211,6 +3266,14 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
     ) {
       ctx.noteLayer?.('v87_deep_dive_discipline');
     }
+    if (
+      parityOpenBump > 0 &&
+      openStrength >= parityBaseOpenThresh &&
+      maniacBarOk &&
+      !ctx.lightningCheapEntry
+    ) {
+      return { a: 'fold', receipt: 'holdem_cash_adaptation_parity_seat_rel_open' };
+    }
     // LIGHTNING CHEAP ENTRY (default off): where this branch folds, the small
     // blind folded to or behind limpers, or the button behind limpers, asks
     // whether the completion / over-limp pays at its price. Never a raise.
@@ -3421,6 +3484,18 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
     }
     if (ctx.isOmaha && typeof ctx.seatRelOopCallBump === 'number' && ctx.seatRelOopCallBump > 0) {
       callThresh = Math.min(0.95, callThresh + ctx.seatRelOopCallBump);
+    }
+    const parityOopCallBump =
+      noLimitHoldem &&
+      !ctx.isPotLimit &&
+      ctx.mode === 'cash' &&
+      !pressureIp &&
+      typeof ctx.holdemCashAdaptationParity?.seatRelOopCallBump === 'number' &&
+      ctx.holdemCashAdaptationParity.seatRelOopCallBump > 0
+        ? ctx.holdemCashAdaptationParity.seatRelOopCallBump
+        : 0;
+    if (parityOopCallBump > 0) {
+      callThresh = Math.min(0.95, callThresh + parityOopCallBump);
     }
     // TOURNAMENT AGGRESSION: re-raise ranges stated as hand shares (the
     // holdemPreflopScore scale: 0.5 = top 19.8%, 0.62 ~ 11.5%, 0.65 = 10.9%),
@@ -3780,11 +3855,64 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       };
     }
 
+    // holdemCashAdaptationParityIsPriced (default OFF): deterministic EV-priced light 3-bet / squeeze
+    // for NLH cash, replacing the hard !tightOpener veto, f3bScale <= 1.45 cap, and random coin flips.
+    const parityLight3b =
+      noLimitHoldem && !ctx.isPotLimit && ctx.mode === 'cash'
+        ? ctx.holdemCashAdaptationParity?.lightThreeBet
+        : undefined;
+    if (
+      parityLight3b !== undefined &&
+      !heroLimpedEarlier &&
+      strength < threeBetThresh &&
+      !noBluff3 &&
+      ctx.maniacNoBluff !== true &&
+      bluffRaiseHasFoldEquity(toCall, stack, ctx)
+    ) {
+      const ipLight = position === 'late' || (vs === 'sb' && position === 'bb');
+      const detThreeBetTo = ctx.cashThreeBetSizing
+        ? cashNlhThreeBetRaiseTo({
+            ...ctx.cashThreeBetSizing,
+            openTo: currentBet,
+            bigBlind: bb,
+            callers,
+            rand: () => 0.5,
+          })
+        : currentBet * ((ipLight ? 3.0 : 3.8) + callers * 1.0) * ctx.sizingMultiplier;
+      const effTight =
+        tightOpener !== undefined || styleOpenerBarMove > 0 || parityLight3b.isTightOpener === true;
+      const evRes = holdemPreflopLightThreeBetEv({
+        pot: pricePot,
+        toCall,
+        heroInvested: parityLight3b.heroInvested,
+        threeBetTo: detThreeBetTo,
+        effectiveStack: Math.min(stack, (ctx.effectiveStackBB ?? stackBB) * bb),
+        callers,
+        inPosition: ipLight,
+        handStrength: strength,
+        hasBlocker: ctx.holdsAce === true || ctx.holdsKing === true,
+        raiserFoldTo3Bet: parityLight3b.raiserFoldTo3Bet ?? ctx.raiserFoldTo3Bet ?? null,
+        raiserFoldTo3BetOpps: parityLight3b.raiserFoldTo3BetOpps ?? null,
+        raiserFourBetRate: parityLight3b.raiserFourBetRate ?? null,
+        raiserFourBetOpps: parityLight3b.raiserFourBetOpps ?? null,
+        tightOpener: effTight,
+      });
+      if (evRes.shouldRaise) {
+        noteAuthority(callers >= 1 ? 'squeeze_bluff' : 'three_bet_bluff');
+        return {
+          a: 'raiseTo',
+          to: evRes.threeBetTo,
+          receipt: 'holdem_cash_adaptation_parity_three_bet',
+        };
+      }
+    }
+
     // V7 SQUEEZE BLUFF: raiser + caller(s) — attack the capped caller range.
     // In Omaha, semi-bluff squeezes require nut-suit / Ace-blocker equity.
     const omahaSqueezeAllowed =
       unblocked86 && (ctx.holdsAce === true || (ctx.omahaNutSuits ?? 0) >= 1);
     if (
+      parityLight3b === undefined &&
       callers >= 1 &&
       !def85 &&
       !heroLimpedEarlier &&
@@ -3858,6 +3986,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
         (cAggro ? 1.3 : 1)
       : 0;
     if (
+      parityLight3b === undefined &&
       // V85: the squeeze bluffs are the same chart classes, at the squeeze width.
       (callers === 0 || def85) &&
       !heroLimpedEarlier &&
@@ -3890,6 +4019,23 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       if (cashSize) return cashSize;
       const mult = (ip ? 3.0 : 3.8) - tourney3betTrim + rand() * 0.4;
       return { a: 'raiseTo', to: currentBet * mult * ctx.sizingMultiplier };
+    }
+
+    // holdemTournamentShortStackAndBountyIsPriced (default OFF): replaces the hard !tightOpener
+    // / !noBluff3 block in NLH tournaments with deterministic EV-priced light 3-bets & squeezes
+    // conditioned on raiserFoldTo3Bet (zero random draws; unread tight openers never fire).
+    if (
+      isTourney &&
+      !ctx.isOmaha &&
+      !ctx.isPotLimit &&
+      !heroLimpedEarlier &&
+      ctx.maniacNoBluff !== true &&
+      ctx.tourneyPricedLightThreeBet &&
+      bluffRaiseHasFoldEquity(toCall, stack, ctx)
+    ) {
+      noteAuthority(ctx.tourneyPricedLightThreeBet.isSqueeze ? 'squeeze_bluff' : 'three_bet_bluff');
+      ctx.noteLayer?.('holdem_tourney_light_three_bet_vs_tight_seen');
+      return { a: 'raiseTo', to: ctx.tourneyPricedLightThreeBet.raiseTo };
     }
 
     // ═══ V24 OMAHA PRICE DEFENSE (Dan 2026-08-28) ═══════════════════════
@@ -4043,6 +4189,13 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       })
         ? { a: 'call' }
         : { a: 'fold' };
+    const parityOopFoldReceipt = (intent: PreflopIntent): PreflopIntent =>
+      parityOopCallBump > 0 &&
+      intent.a === 'fold' &&
+      priceOK &&
+      (def72 ? def72.strength : strength) >= callBar - parityOopCallBump
+        ? { a: 'fold', receipt: 'holdem_cash_adaptation_parity_seat_rel_call' }
+        : intent;
     if (def72) {
       // V72: the big blind closes the action at the best price of the orbit,
       // so (as the V34 floor below did for the buckets) its defence is its
@@ -4059,7 +4212,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
         );
         if (def72.strength >= bbBar72) return { a: 'call' };
       }
-      return unreadOrFold(foldOrLightningDefend());
+      return parityOopFoldReceipt(unreadOrFold(foldOrLightningDefend()));
     }
     /**
      * ═══ V34 (2026-09-02): THE BIG BLIND DEFENDS ITS BLIND ═══════════════
@@ -4103,7 +4256,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       }
       if (strength >= bbFloor) return { a: 'call' };
     }
-    return unreadOrFold(foldOrLightningDefend());
+    return parityOopFoldReceipt(unreadOrFold(foldOrLightningDefend()));
   }
 
   // ── Facing a 3-bet or bigger ──

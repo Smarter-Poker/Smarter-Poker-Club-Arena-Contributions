@@ -64,6 +64,7 @@ describe('the owner preflop range hold lift', () => {
       'horsePlayStyles',
       'omahaPreflopReraiseDefencePricedInPosition',
       'huBbDefendsUnreadToPrice',
+      'holdemPremiumFourBetIsOneSize',
     ]);
     for (const lifted of Object.values(OPTION_SWITCH_PREFLOP_HOLD_LIFTED))
       expect(lifted.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -110,6 +111,26 @@ describe('the owner preflop range hold lift', () => {
     }
     // the steal stays under its own owner hold (by name pattern)
     expect(optionSwitchStatesOf('huSmallBlindStealsVsTightBigBlind')).toEqual(['off']);
+  });
+
+  it('holdemPremiumFourBetIsOneSize is lifted by name (2026-12-05); it is switchable on and off, default OFF', () => {
+    // Owner order of 2026-12-03 18:16 America/Chicago, recorded verbatim by PLO-OWNER lead-14; lift by lead-15.
+    const name = 'holdemPremiumFourBetIsOneSize';
+    expect(optionSwitchOffOnly(name)).toBeNull();
+    expect(Object.hasOwn(OPTION_SWITCH_OFF_ONLY, name)).toBe(false);
+    expect(OPTION_SWITCH_PREFLOP_HELD_NAMES).not.toContain(name);
+    expect(OPTION_SWITCH_REGISTRY.find((e) => e.name === name)?.releaseDefault).toBe('off');
+    expect(optionSwitchStatesOf(name)).toContain('on');
+    expect(optionSwitchDecisionOpts({ [name]: 'on' })).toEqual({ [name]: true });
+    expect(optionSwitchDecisionOpts({ [name]: 'off' })).toEqual({ [name]: false });
+    expect(optionSwitchDecisionOpts({})).toEqual({});
+    const lift = OPTION_SWITCH_PREFLOP_HOLD_LIFTED[name]!;
+    expect(lift.source).toContain('2026-12-03 18:16 Chicago');
+    expect(lift.source).toContain('you never ask me, you tell me... you are running this, not me.');
+    expect(lift.source).toContain('by name, alone');
+    expect(lift.file).toBe('plo-lead7-01TLQer8/LEAD14-STATE.md');
+    expect(lift.sha256).toMatch(/^29ebca6b18f02daf[0-9a-f]{48}$/);
+    expect(Object.isFrozen(lift)).toBe(true);
   });
 
   it('every other preflop-held name is still off-only', () => {

@@ -125,13 +125,27 @@ export const HUD_LIVE_SNAPSHOT_FAMILIES: readonly HudFamily[] = ['plo4', 'plo5']
  * its opponent's packet (the option reads r.fb.sm.hu / r.fb.bg.hu). Every other NLH decision, and every NLH decision
  * while none is switched, carries nothing, exactly as before (AUDIT-24H P1-2).
  */
-export const HUD_NLH_RIVER_CONSUMERS: readonly string[] = ['holdemRiverBluffIsPricedOnPeople'];
+export const HUD_NLH_RIVER_CONSUMERS: readonly string[] = [
+  'holdemRiverBluffIsPricedOnPeople',
+  'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  'holdemCashAdaptationParityIsPriced',
+];
 /**
  * NLH cash consumers of the lifetime turn record (lead-9 2026-11-27), the same rule one street earlier: while one of
  * these options has a switch row that is not off AND the store is armed, the HEADS-UP TURN decision of an NLH cash
  * hand carries its opponent's packet (the option reads t.fb.sm.hu / t.fb.bg.hu). Nothing else changes.
  */
-export const HUD_NLH_TURN_CONSUMERS: readonly string[] = ['holdemTurnBluffIsPricedOnPeople'];
+export const HUD_NLH_TURN_CONSUMERS: readonly string[] = [
+  'holdemTurnBluffIsPricedOnPeople',
+  'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  'holdemCashAdaptationParityIsPriced',
+];
+/**
+ * NLH cash consumers of the lifetime flop record (2026-12-06 NLH cash parity): while one of these options has a
+ * switch row that is not off AND the store is armed, the HEADS-UP FLOP decision of an NLH cash hand carries its
+ * opponent's packet. Nothing else changes.
+ */
+export const HUD_NLH_FLOP_CONSUMERS: readonly string[] = ['holdemCashAdaptationParityIsPriced'];
 export const HUD_CATCHUP_PAUSE_MS = 200;
 export const HUD_CATCHUP_SLOW_MS = 1_000;
 export const HUD_CATCHUP_MAX_PAUSE_MS = 10_000;
@@ -380,6 +394,15 @@ export class OpponentHudStore {
   /** True while armed and an NLH turn consumer is switched: heads-up NLH cash turn decisions then carry a packet. */
   nlhTurnConsumer(): boolean {
     return this.horseArmedState && this.nlhTurnConsumerState;
+  }
+  /** an NLH flop consumer (HUD_NLH_FLOP_CONSUMERS) has a switch row that is not off */
+  private nlhFlopConsumerState = false;
+  setNlhFlopConsumer(on: boolean): void {
+    this.nlhFlopConsumerState = on === true;
+  }
+  /** True while armed and an NLH flop consumer is switched: heads-up NLH cash flop decisions then carry a packet. */
+  nlhFlopConsumer(): boolean {
+    return this.horseArmedState && this.nlhFlopConsumerState;
   }
   /** the migration is not installed: nothing is read or written until this time (re-probed every 10 minutes) */
   private disabledUntil = 0;
@@ -1874,7 +1897,8 @@ export function opponentHudSnapshotField(
       if (family !== 'nlh') return {};
       const consumed =
         (stage === 'river' && shared.nlhRiverConsumer()) ||
-        (stage === 'turn' && shared.nlhTurnConsumer());
+        (stage === 'turn' && shared.nlhTurnConsumer()) ||
+        (stage === 'flop' && shared.nlhFlopConsumer());
       if (!consumed) return {};
       // two players live in the hand (a seat sitting out that is not all in holds no cards)
       const live = (gs.players ?? []).filter(
@@ -1925,10 +1949,18 @@ export function armOpponentHudFromSwitch(message: { status?: unknown; config?: u
           return state === 'on' || state === 'shadow' || state === 'on_shadow';
         })
     );
+    shared.setNlhFlopConsumer(
+      parsed.ok &&
+        HUD_NLH_FLOP_CONSUMERS.some((name) => {
+          const state = parsed.states[name];
+          return state === 'on' || state === 'shadow' || state === 'on_shadow';
+        })
+    );
   } catch {
     shared?.setArmed(false);
     shared?.setNlhRiverConsumer(false);
     shared?.setNlhTurnConsumer(false);
+    shared?.setNlhFlopConsumer(false);
   }
 }
 

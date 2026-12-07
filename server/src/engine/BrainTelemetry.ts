@@ -642,6 +642,7 @@ export const HORSE_ACTION_CLAMPED_REASONS = [
   'holdem_no_four_bet_bluff',
   'holdem_four_bettor_continues',
   'holdem_premium_flat_deep_three_bet',
+  'holdem_premium_four_bet_one_size',
   'holdem_premium_postflop_bet',
   'default',
   'other',

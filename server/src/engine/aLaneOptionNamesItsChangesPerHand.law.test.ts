@@ -56,6 +56,8 @@ import {
   raisedOwnBetPacket,
 } from './HorseOmahaRaisedOwnBetRecord.test-support.js';
 import { FLOP_CAP_MODS } from './HorseOmahaFlopPressureCap.test-support.js';
+import { OWN_CELL_ARMS, OWN_CELL_FIXTURE, ownCellNodes } from './aRecordOwnCell.test-support.js';
+import { armDecisionOpts } from '../benchmark/MemoryOnRealNodeReplay.js';
 import { HUD_PACKET_VERSION, installDecisionHud } from './opponentHud/OpponentHud.js';
 import { HUD_PROFILE_VERSION } from './opponentHud/OpponentHudProfile.js';
 
@@ -71,6 +73,8 @@ interface Node {
   gs: HorseGameStateV2;
   opts?: Record<string, unknown>;
   plan?: boolean;
+  /** opponent memory on for this node (the record readers read the bettor's record only with it); default: plan set */
+  mind?: boolean;
   /** the decision HUD packet production attaches to this request (installed around the decide) */
   hud?: unknown;
 }
@@ -124,7 +128,7 @@ function decide(
       mods as never,
       {
         ...opts,
-        mind: n.plan !== undefined,
+        mind: n.mind ?? n.plan !== undefined,
         telemetry: listening,
         ...(second
           ? { deepEquity: 2, ...(n.plan !== undefined ? { mindPlanContext: PLAN_CONTEXT } : {}) }
@@ -253,6 +257,25 @@ const LANES: readonly Lane[] = [
     mods: FLOP_CAP_MODS,
     base: (n) => ({ ...n.opts }),
     kinds: callKind,
+  },
+  // lead-14 OWNCELL 2026-12-03: omahaRecordReadsItsOwnCell (#12629) is an input of every record comparison; it names
+  // the action of each decision in which a price read a record through it (before none). Its own real nodes (PLO4/PLO5
+  // people-present facing a wager, the learner fed with the full people export), every record reader on in both arms.
+  {
+    option: 'omahaRecordReadsItsOwnCell',
+    nodes: () => {
+      const optsOf = armDecisionOpts(OWN_CELL_FIXTURE.switch, OWN_CELL_ARMS);
+      return ownCellNodes().map((n) => ({
+        k: `${n.hand.handId}#${n.node.ord}`,
+        player: n.st.hero,
+        gs: n.st.gs as HorseGameStateV2,
+        opts: optsOf('records', n.node.userId ?? ''),
+        mind: true,
+      }));
+    },
+    mods: LIVE_MODS,
+    base: (n) => ({ ...n.opts }),
+    kinds: decidedInPlace,
   },
 ];
 

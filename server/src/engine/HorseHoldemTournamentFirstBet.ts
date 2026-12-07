@@ -153,21 +153,33 @@ export function holdemTourneyFirstBetPrice(
   equity: number,
   candidates: readonly HoldemTourneyCandidate[],
   own: HoldemTourneyOwnRecord | null,
-  bubbleFactor: number
+  bubbleFactor: number,
+  parityAdjust?: {
+    readonly foldTiltOf?: (bet: number, pot: number) => number;
+    readonly oopRealizationDrop?: number;
+  }
 ): { rows: HoldemTourneyPriced[]; pick: HoldemTourneyPriced | null } {
   const rows: HoldemTourneyPriced[] = [];
   if (!fin(pot) || !(pot > 0) || !fin(equity) || !fin(bubbleFactor) || !(bubbleFactor >= 1))
     return { rows, pick: null };
-  const e = Math.max(0, Math.min(1, equity));
+  const drop =
+    parityAdjust && fin(parityAdjust.oopRealizationDrop) && parityAdjust.oopRealizationDrop > 0
+      ? parityAdjust.oopRealizationDrop
+      : 0;
+  const e = Math.max(0, Math.min(1, equity * (1 - drop)));
   let pick: HoldemTourneyPriced | null = null;
   for (const c of candidates) {
     const read = holdemTourneyFoldRead(street, c.bet, pot, own);
     if (!read) continue;
-    const f = read.fold;
+    const tilt = parityAdjust?.foldTiltOf ? parityAdjust.foldTiltOf(c.bet, pot) : 1;
+    const f =
+      tilt !== 1 && fin(tilt) && tilt > 0
+        ? Math.max(0.02, Math.min(0.95, read.fold * tilt))
+        : read.fold;
     const w = Math.max(0, Math.min(e - f, 1 - f - read.raise));
     const gain = f * pot + w * (pot + c.bet) - bubbleFactor * (1 - f - w) * c.bet - e * pot;
     const score = gain - read.se * (pot + c.bet);
-    const row = { to: c.to, bet: c.bet, ...read, gain, score };
+    const row = { to: c.to, bet: c.bet, ...read, fold: f, gain, score };
     rows.push(row);
     if (score > 1e-9 && (!pick || score > pick.score + 1e-9)) pick = row;
   }

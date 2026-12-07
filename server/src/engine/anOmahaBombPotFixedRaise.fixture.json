@@ -1,0 +1,2448 @@
+[
+  {
+    "actions": [
+      {
+        "action": "bomb_ante",
+        "amount": 6,
+        "dead": true,
+        "ord": 1,
+        "origin": "forced",
+        "seat": 1,
+        "stage": "preflop",
+        "timestamp": 1795746133168,
+        "userId": "3a214221-830e-45b5-92da-9c0cf8ce192c"
+      },
+      {
+        "action": "bomb_ante",
+        "amount": 6,
+        "dead": true,
+        "ord": 2,
+        "origin": "forced",
+        "seat": 2,
+        "stage": "preflop",
+        "timestamp": 1795746133168,
+        "userId": "edd28444-0a9a-4eb4-acb1-4136f6d71af2"
+      },
+      {
+        "action": "bomb_ante",
+        "amount": 6,
+        "dead": true,
+        "ord": 3,
+        "origin": "forced",
+        "seat": 3,
+        "stage": "preflop",
+        "timestamp": 1795746133168,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "action": "bomb_ante",
+        "amount": 6,
+        "dead": true,
+        "ord": 4,
+        "origin": "forced",
+        "seat": 4,
+        "stage": "preflop",
+        "timestamp": 1795746133168,
+        "userId": "631a3049-dbb7-4668-8d52-c36efdb395d5"
+      },
+      {
+        "action": "bomb_ante",
+        "amount": 6,
+        "dead": true,
+        "ord": 5,
+        "origin": "forced",
+        "seat": 5,
+        "stage": "preflop",
+        "timestamp": 1795746133168,
+        "userId": "14fe7a32-6ce4-4166-b61e-943ad6ab4f9f"
+      },
+      {
+        "action": "bomb_ante",
+        "amount": 6,
+        "dead": true,
+        "ord": 6,
+        "origin": "forced",
+        "seat": 6,
+        "stage": "preflop",
+        "timestamp": 1795746133168,
+        "userId": "01bd8786-371e-4ba2-85d6-baab469bba07"
+      },
+      {
+        "action": "bet",
+        "amount": 36,
+        "isFullRaise": true,
+        "ord": 7,
+        "origin": "player",
+        "publicNode": {
+          "actorSeat": 3,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["7cKhTc", "Qd9d6s"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 0,
+          "dealerSeat": 2,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "check", "bet", "all_in"],
+          "maxRaiseTo": 36,
+          "minRaiseTo": 2,
+          "mode": "cash",
+          "pot": 36,
+          "seats": [
+            [1, 546, 0, 6, 0, 0, 0],
+            [2, 394, 0, 6, 0, 0, 0],
+            [3, 1580.43, 0, 6, 0, 0, 0],
+            [4, 506.5, 0, 6, 0, 0, 0],
+            [5, 1240.2, 0, 6, 0, 0, 0],
+            [6, 717.6, 0, 6, 0, 0, 0]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "flop",
+          "structure": "pot_limit",
+          "toCall": 0,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "wagersCapped": false
+        },
+        "seat": 3,
+        "stage": "flop",
+        "timestamp": 1795746144551,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "action": "fold",
+        "amount": 0,
+        "ord": 8,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 4,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["7cKhTc", "Qd9d6s"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 36,
+          "dealerSeat": 2,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 144,
+          "minRaiseTo": 72,
+          "mode": "cash",
+          "pot": 72,
+          "seats": [
+            [1, 546, 0, 6, 0, 0, 0],
+            [2, 394, 0, 6, 0, 0, 0],
+            [3, 1544.43, 36, 42, 0, 0, 0],
+            [4, 506.5, 0, 6, 0, 0, 0],
+            [5, 1240.2, 0, 6, 0, 0, 0],
+            [6, 717.6, 0, 6, 0, 0, 0]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "flop",
+          "structure": "pot_limit",
+          "toCall": 36,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 4,
+        "stage": "flop",
+        "timestamp": 1795746146358,
+        "userId": "631a3049-dbb7-4668-8d52-c36efdb395d5"
+      },
+      {
+        "action": "fold",
+        "amount": 0,
+        "ord": 9,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 5,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["7cKhTc", "Qd9d6s"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 36,
+          "dealerSeat": 2,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 144,
+          "minRaiseTo": 72,
+          "mode": "cash",
+          "pot": 72,
+          "seats": [
+            [1, 546, 0, 6, 0, 0, 0],
+            [2, 394, 0, 6, 0, 0, 0],
+            [3, 1544.43, 36, 42, 0, 0, 0],
+            [4, 506.5, 0, 6, 0, 0, 1],
+            [5, 1240.2, 0, 6, 0, 0, 0],
+            [6, 717.6, 0, 6, 0, 0, 0]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "flop",
+          "structure": "pot_limit",
+          "toCall": 36,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 5,
+        "stage": "flop",
+        "timestamp": 1795746161960,
+        "userId": "14fe7a32-6ce4-4166-b61e-943ad6ab4f9f"
+      },
+      {
+        "action": "fold",
+        "amount": 0,
+        "ord": 10,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 6,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["7cKhTc", "Qd9d6s"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 36,
+          "dealerSeat": 2,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 144,
+          "minRaiseTo": 72,
+          "mode": "cash",
+          "pot": 72,
+          "seats": [
+            [1, 546, 0, 6, 0, 0, 0],
+            [2, 394, 0, 6, 0, 0, 0],
+            [3, 1544.43, 36, 42, 0, 0, 0],
+            [4, 506.5, 0, 6, 0, 0, 1],
+            [5, 1240.2, 0, 6, 0, 0, 1],
+            [6, 717.6, 0, 6, 0, 0, 0]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "flop",
+          "structure": "pot_limit",
+          "toCall": 36,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 6,
+        "stage": "flop",
+        "timestamp": 1795746185464,
+        "userId": "01bd8786-371e-4ba2-85d6-baab469bba07"
+      },
+      {
+        "action": "fold",
+        "amount": 0,
+        "ord": 11,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 1,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["7cKhTc", "Qd9d6s"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 36,
+          "dealerSeat": 2,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 144,
+          "minRaiseTo": 72,
+          "mode": "cash",
+          "pot": 72,
+          "seats": [
+            [1, 546, 0, 6, 0, 0, 0],
+            [2, 394, 0, 6, 0, 0, 0],
+            [3, 1544.43, 36, 42, 0, 0, 0],
+            [4, 506.5, 0, 6, 0, 0, 1],
+            [5, 1240.2, 0, 6, 0, 0, 1],
+            [6, 717.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "flop",
+          "structure": "pot_limit",
+          "toCall": 36,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 1,
+        "stage": "flop",
+        "timestamp": 1795746187725,
+        "userId": "3a214221-830e-45b5-92da-9c0cf8ce192c"
+      },
+      {
+        "action": "call",
+        "amount": 36,
+        "ord": 12,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 2,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["7cKhTc", "Qd9d6s"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 36,
+          "dealerSeat": 2,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 144,
+          "minRaiseTo": 72,
+          "mode": "cash",
+          "pot": 72,
+          "seats": [
+            [1, 546, 0, 6, 0, 0, 1],
+            [2, 394, 0, 6, 0, 0, 0],
+            [3, 1544.43, 36, 42, 0, 0, 0],
+            [4, 506.5, 0, 6, 0, 0, 1],
+            [5, 1240.2, 0, 6, 0, 0, 1],
+            [6, 717.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "flop",
+          "structure": "pot_limit",
+          "toCall": 36,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 2,
+        "stage": "flop",
+        "timestamp": 1795746189617,
+        "userId": "edd28444-0a9a-4eb4-acb1-4136f6d71af2"
+      },
+      {
+        "action": "bet",
+        "amount": 108,
+        "isFullRaise": true,
+        "ord": 13,
+        "origin": "player",
+        "publicNode": {
+          "actorSeat": 3,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["7cKhTcJs", "Qd9d6sJc"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 0,
+          "dealerSeat": 2,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "check", "bet", "all_in"],
+          "maxRaiseTo": 108,
+          "minRaiseTo": 2,
+          "mode": "cash",
+          "pot": 108,
+          "seats": [
+            [1, 546, 0, 6, 0, 0, 1],
+            [2, 358, 0, 42, 0, 0, 0],
+            [3, 1544.43, 0, 42, 0, 0, 0],
+            [4, 506.5, 0, 6, 0, 0, 1],
+            [5, 1240.2, 0, 6, 0, 0, 1],
+            [6, 717.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "turn",
+          "structure": "pot_limit",
+          "toCall": 0,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "wagersCapped": false
+        },
+        "seat": 3,
+        "stage": "turn",
+        "timestamp": 1795746201485,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "action": "raise",
+        "amount": 325,
+        "isFullRaise": true,
+        "ord": 14,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 2,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["7cKhTcJs", "Qd9d6sJc"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 108,
+          "dealerSeat": 2,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 358,
+          "minRaiseTo": 216,
+          "mode": "cash",
+          "pot": 216,
+          "seats": [
+            [1, 546, 0, 6, 0, 0, 1],
+            [2, 358, 0, 42, 0, 0, 0],
+            [3, 1436.43, 108, 150, 0, 0, 0],
+            [4, 506.5, 0, 6, 0, 0, 1],
+            [5, 1240.2, 0, 6, 0, 0, 1],
+            [6, 717.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "turn",
+          "structure": "pot_limit",
+          "toCall": 108,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 2,
+        "stage": "turn",
+        "timestamp": 1795746219566,
+        "userId": "edd28444-0a9a-4eb4-acb1-4136f6d71af2"
+      },
+      {
+        "action": "call",
+        "amount": 217,
+        "ord": 15,
+        "origin": "player",
+        "publicNode": {
+          "actorSeat": 3,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["7cKhTcJs", "Qd9d6sJc"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 325,
+          "dealerSeat": 2,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 1083,
+          "minRaiseTo": 542,
+          "mode": "cash",
+          "pot": 541,
+          "seats": [
+            [1, 546, 0, 6, 0, 0, 1],
+            [2, 33, 325, 367, 0, 0, 0],
+            [3, 1436.43, 108, 150, 0, 0, 0],
+            [4, 506.5, 0, 6, 0, 0, 1],
+            [5, 1240.2, 0, 6, 0, 0, 1],
+            [6, 717.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "turn",
+          "structure": "pot_limit",
+          "toCall": 217,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "wagersCapped": false
+        },
+        "seat": 3,
+        "stage": "turn",
+        "timestamp": 1795746222271,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "action": "check",
+        "amount": 0,
+        "ord": 16,
+        "origin": "player",
+        "publicNode": {
+          "actorSeat": 3,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["7cKhTcJs6d", "Qd9d6sJc5d"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 0,
+          "dealerSeat": 2,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "check", "bet", "all_in"],
+          "maxRaiseTo": 758,
+          "minRaiseTo": 2,
+          "mode": "cash",
+          "pot": 758,
+          "seats": [
+            [1, 546, 0, 6, 0, 0, 1],
+            [2, 33, 0, 367, 0, 0, 0],
+            [3, 1219.43, 0, 367, 0, 0, 0],
+            [4, 506.5, 0, 6, 0, 0, 1],
+            [5, 1240.2, 0, 6, 0, 0, 1],
+            [6, 717.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "river",
+          "structure": "pot_limit",
+          "toCall": 0,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "wagersCapped": false
+        },
+        "seat": 3,
+        "stage": "river",
+        "timestamp": 1795746228954,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "action": "all_in",
+        "amount": 33,
+        "isFullRaise": true,
+        "ord": 17,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 2,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["7cKhTcJs6d", "Qd9d6sJc5d"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 0,
+          "dealerSeat": 2,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "check", "bet", "all_in"],
+          "maxRaiseTo": 33,
+          "minRaiseTo": 2,
+          "mode": "cash",
+          "pot": 758,
+          "seats": [
+            [1, 546, 0, 6, 0, 0, 1],
+            [2, 33, 0, 367, 0, 0, 0],
+            [3, 1219.43, 0, 367, 0, 0, 0],
+            [4, 506.5, 0, 6, 0, 0, 1],
+            [5, 1240.2, 0, 6, 0, 0, 1],
+            [6, 717.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "river",
+          "structure": "pot_limit",
+          "toCall": 0,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 2,
+        "stage": "river",
+        "timestamp": 1795746239890,
+        "userId": "edd28444-0a9a-4eb4-acb1-4136f6d71af2"
+      },
+      {
+        "action": "call",
+        "amount": 33,
+        "ord": 18,
+        "origin": "player",
+        "publicNode": {
+          "actorSeat": 3,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["7cKhTcJs6d", "Qd9d6sJc5d"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 33,
+          "dealerSeat": 2,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 857,
+          "minRaiseTo": 66,
+          "mode": "cash",
+          "pot": 791,
+          "seats": [
+            [1, 546, 0, 6, 0, 0, 1],
+            [2, 0, 33, 400, 0, 0, 2],
+            [3, 1219.43, 0, 367, 0, 0, 0],
+            [4, 506.5, 0, 6, 0, 0, 1],
+            [5, 1240.2, 0, 6, 0, 0, 1],
+            [6, 717.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "river",
+          "structure": "pot_limit",
+          "toCall": 33,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "wagersCapped": false
+        },
+        "seat": 3,
+        "stage": "river",
+        "timestamp": 1795746241626,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      }
+    ],
+    "bigBlind": 2,
+    "board": ["7clubs", "Khearts", "Tclubs", "Jspades", "6diamonds"],
+    "bombPot": true,
+    "buttonSeat": 2,
+    "createdAt": "2026-11-27T02:24:01.857443+00:00",
+    "endedAt": "2026-11-27T02:24:01.629+00:00",
+    "handId": "78e459da-5258-4ad5-ace8-f951b37b85a5",
+    "handNumber": 61071483,
+    "hasHuman": true,
+    "horseHoleCards": {
+      "01bd8786-371e-4ba2-85d6-baab469bba07": [
+        {
+          "rank": "5",
+          "suit": "clubs"
+        },
+        {
+          "rank": "3",
+          "suit": "spades"
+        },
+        {
+          "rank": "K",
+          "suit": "diamonds"
+        },
+        {
+          "rank": "2",
+          "suit": "hearts"
+        },
+        {
+          "rank": "9",
+          "suit": "spades"
+        }
+      ],
+      "14fe7a32-6ce4-4166-b61e-943ad6ab4f9f": [
+        {
+          "rank": "A",
+          "suit": "spades"
+        },
+        {
+          "rank": "7",
+          "suit": "spades"
+        },
+        {
+          "rank": "4",
+          "suit": "spades"
+        },
+        {
+          "rank": "J",
+          "suit": "hearts"
+        },
+        {
+          "rank": "4",
+          "suit": "clubs"
+        }
+      ],
+      "3a214221-830e-45b5-92da-9c0cf8ce192c": [
+        {
+          "rank": "8",
+          "suit": "diamonds"
+        },
+        {
+          "rank": "6",
+          "suit": "clubs"
+        },
+        {
+          "rank": "8",
+          "suit": "spades"
+        },
+        {
+          "rank": "2",
+          "suit": "diamonds"
+        },
+        {
+          "rank": "3",
+          "suit": "diamonds"
+        }
+      ],
+      "631a3049-dbb7-4668-8d52-c36efdb395d5": [
+        {
+          "rank": "7",
+          "suit": "hearts"
+        },
+        {
+          "rank": "K",
+          "suit": "clubs"
+        },
+        {
+          "rank": "A",
+          "suit": "clubs"
+        },
+        {
+          "rank": "3",
+          "suit": "hearts"
+        },
+        {
+          "rank": "A",
+          "suit": "diamonds"
+        }
+      ],
+      "edd28444-0a9a-4eb4-acb1-4136f6d71af2": [
+        {
+          "rank": "2",
+          "suit": "spades"
+        },
+        {
+          "rank": "4",
+          "suit": "hearts"
+        },
+        {
+          "rank": "A",
+          "suit": "hearts"
+        },
+        {
+          "rank": "T",
+          "suit": "hearts"
+        },
+        {
+          "rank": "K",
+          "suit": "spades"
+        }
+      ]
+    },
+    "players": [
+      {
+        "isHorse": true,
+        "seat": 1,
+        "userId": "3a214221-830e-45b5-92da-9c0cf8ce192c"
+      },
+      {
+        "isHorse": true,
+        "seat": 2,
+        "userId": "edd28444-0a9a-4eb4-acb1-4136f6d71af2"
+      },
+      {
+        "isHorse": false,
+        "seat": 3,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "isHorse": true,
+        "seat": 4,
+        "userId": "631a3049-dbb7-4668-8d52-c36efdb395d5"
+      },
+      {
+        "isHorse": true,
+        "seat": 5,
+        "userId": "14fe7a32-6ce4-4166-b61e-943ad6ab4f9f"
+      },
+      {
+        "isHorse": true,
+        "seat": 6,
+        "userId": "01bd8786-371e-4ba2-85d6-baab469bba07"
+      }
+    ],
+    "results": [
+      {
+        "net": -6,
+        "netBb": -3,
+        "position": "CO",
+        "seat": 1,
+        "userId": "3a214221-830e-45b5-92da-9c0cf8ce192c"
+      },
+      {
+        "net": 418.5,
+        "netBb": 209.25,
+        "position": "BTN",
+        "seat": 2,
+        "userId": "edd28444-0a9a-4eb4-acb1-4136f6d71af2"
+      },
+      {
+        "net": -400,
+        "netBb": -200,
+        "position": "SB",
+        "seat": 3,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "net": -6,
+        "netBb": -3,
+        "position": "BB",
+        "seat": 4,
+        "userId": "631a3049-dbb7-4668-8d52-c36efdb395d5"
+      },
+      {
+        "net": -6,
+        "netBb": -3,
+        "position": "UTG",
+        "seat": 5,
+        "userId": "14fe7a32-6ce4-4166-b61e-943ad6ab4f9f"
+      },
+      {
+        "net": -6,
+        "netBb": -3,
+        "position": "HJ",
+        "seat": 6,
+        "userId": "01bd8786-371e-4ba2-85d6-baab469bba07"
+      }
+    ],
+    "runItTwice": true,
+    "smallBlind": 1,
+    "startedAt": "2026-11-27T02:22:13.167+00:00",
+    "tableId": "6d9b0dd4-99f3-4a12-b9ab-b5210b373a92",
+    "tournamentId": null,
+    "variant": "plo5"
+  },
+  {
+    "actions": [
+      {
+        "action": "bomb_ante",
+        "amount": 6,
+        "dead": true,
+        "ord": 1,
+        "origin": "forced",
+        "seat": 1,
+        "stage": "preflop",
+        "timestamp": 1795921724029,
+        "userId": "710c13a2-68e6-4530-a9a1-9f9f1274e9d5"
+      },
+      {
+        "action": "bomb_ante",
+        "amount": 6,
+        "dead": true,
+        "ord": 2,
+        "origin": "forced",
+        "seat": 2,
+        "stage": "preflop",
+        "timestamp": 1795921724029,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "action": "bomb_ante",
+        "amount": 6,
+        "dead": true,
+        "ord": 3,
+        "origin": "forced",
+        "seat": 3,
+        "stage": "preflop",
+        "timestamp": 1795921724029,
+        "userId": "db36a469-0b7f-4b43-9df9-9a9b4ad492d3"
+      },
+      {
+        "action": "bomb_ante",
+        "amount": 6,
+        "dead": true,
+        "ord": 4,
+        "origin": "forced",
+        "seat": 4,
+        "stage": "preflop",
+        "timestamp": 1795921724029,
+        "userId": "59318ead-b66f-4beb-a217-85ecd64aee98"
+      },
+      {
+        "action": "bomb_ante",
+        "amount": 6,
+        "dead": true,
+        "ord": 5,
+        "origin": "forced",
+        "seat": 5,
+        "stage": "preflop",
+        "timestamp": 1795921724029,
+        "userId": "e5769114-c1fe-4980-978d-1f18e85fe65c"
+      },
+      {
+        "action": "bomb_ante",
+        "amount": 6,
+        "dead": true,
+        "ord": 6,
+        "origin": "forced",
+        "seat": 6,
+        "stage": "preflop",
+        "timestamp": 1795921724029,
+        "userId": "93e59b77-4237-4130-a1d3-2d9ced856e0e"
+      },
+      {
+        "action": "bet",
+        "amount": 36,
+        "isFullRaise": true,
+        "ord": 7,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 5,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h", "5sTcJc"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 0,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "check", "bet", "all_in"],
+          "maxRaiseTo": 36,
+          "minRaiseTo": 2,
+          "mode": "cash",
+          "pot": 36,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 0],
+            [2, 2924.65, 0, 6, 0, 0, 0],
+            [3, 394, 0, 6, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 0],
+            [5, 374, 0, 6, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 0]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "flop",
+          "structure": "pot_limit",
+          "toCall": 0,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 5,
+        "stage": "flop",
+        "timestamp": 1795921725629,
+        "userId": "e5769114-c1fe-4980-978d-1f18e85fe65c"
+      },
+      {
+        "action": "fold",
+        "amount": 0,
+        "ord": 8,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 6,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h", "5sTcJc"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 36,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 144,
+          "minRaiseTo": 72,
+          "mode": "cash",
+          "pot": 72,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 0],
+            [2, 2924.65, 0, 6, 0, 0, 0],
+            [3, 394, 0, 6, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 0],
+            [5, 338, 36, 42, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 0]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "flop",
+          "structure": "pot_limit",
+          "toCall": 36,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 6,
+        "stage": "flop",
+        "timestamp": 1795921740355,
+        "userId": "93e59b77-4237-4130-a1d3-2d9ced856e0e"
+      },
+      {
+        "action": "fold",
+        "amount": 0,
+        "ord": 9,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 1,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h", "5sTcJc"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 36,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 144,
+          "minRaiseTo": 72,
+          "mode": "cash",
+          "pot": 72,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 0],
+            [2, 2924.65, 0, 6, 0, 0, 0],
+            [3, 394, 0, 6, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 0],
+            [5, 338, 36, 42, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "flop",
+          "structure": "pot_limit",
+          "toCall": 36,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 1,
+        "stage": "flop",
+        "timestamp": 1795921746881,
+        "userId": "710c13a2-68e6-4530-a9a1-9f9f1274e9d5"
+      },
+      {
+        "action": "call",
+        "amount": 36,
+        "ord": 10,
+        "origin": "player",
+        "publicNode": {
+          "actorSeat": 2,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h", "5sTcJc"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 36,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 144,
+          "minRaiseTo": 72,
+          "mode": "cash",
+          "pot": 72,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 1],
+            [2, 2924.65, 0, 6, 0, 0, 0],
+            [3, 394, 0, 6, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 0],
+            [5, 338, 36, 42, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "flop",
+          "structure": "pot_limit",
+          "toCall": 36,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "wagersCapped": false
+        },
+        "seat": 2,
+        "stage": "flop",
+        "timestamp": 1795921747994,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "action": "call",
+        "amount": 36,
+        "ord": 11,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 3,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h", "5sTcJc"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 36,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 180,
+          "minRaiseTo": 72,
+          "mode": "cash",
+          "pot": 108,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 1],
+            [2, 2888.65, 36, 42, 0, 0, 0],
+            [3, 394, 0, 6, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 0],
+            [5, 338, 36, 42, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "flop",
+          "structure": "pot_limit",
+          "toCall": 36,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 3,
+        "stage": "flop",
+        "timestamp": 1795921750547,
+        "userId": "db36a469-0b7f-4b43-9df9-9a9b4ad492d3"
+      },
+      {
+        "action": "fold",
+        "amount": 0,
+        "ord": 12,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 4,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h", "5sTcJc"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 36,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 216,
+          "minRaiseTo": 72,
+          "mode": "cash",
+          "pot": 144,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 1],
+            [2, 2888.65, 36, 42, 0, 0, 0],
+            [3, 358, 36, 42, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 0],
+            [5, 338, 36, 42, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "flop",
+          "structure": "pot_limit",
+          "toCall": 36,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 4,
+        "stage": "flop",
+        "timestamp": 1795921755069,
+        "userId": "59318ead-b66f-4beb-a217-85ecd64aee98"
+      },
+      {
+        "action": "bet",
+        "amount": 57,
+        "isFullRaise": true,
+        "ord": 13,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 5,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h7s", "5sTcJcQh"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 0,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "check", "bet", "all_in"],
+          "maxRaiseTo": 144,
+          "minRaiseTo": 2,
+          "mode": "cash",
+          "pot": 144,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 1],
+            [2, 2888.65, 0, 42, 0, 0, 0],
+            [3, 358, 0, 42, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 1],
+            [5, 338, 0, 42, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "turn",
+          "structure": "pot_limit",
+          "toCall": 0,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 5,
+        "stage": "turn",
+        "timestamp": 1795921758226,
+        "userId": "e5769114-c1fe-4980-978d-1f18e85fe65c"
+      },
+      {
+        "action": "call",
+        "amount": 57,
+        "ord": 14,
+        "origin": "player",
+        "publicNode": {
+          "actorSeat": 2,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h7s", "5sTcJcQh"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 57,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 315,
+          "minRaiseTo": 114,
+          "mode": "cash",
+          "pot": 201,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 1],
+            [2, 2888.65, 0, 42, 0, 0, 0],
+            [3, 358, 0, 42, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 1],
+            [5, 281, 57, 99, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "turn",
+          "structure": "pot_limit",
+          "toCall": 57,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "wagersCapped": false
+        },
+        "seat": 2,
+        "stage": "turn",
+        "timestamp": 1795921764938,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "action": "raise",
+        "amount": 285,
+        "isFullRaise": true,
+        "ord": 15,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 3,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h7s", "5sTcJcQh"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 57,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 358,
+          "minRaiseTo": 114,
+          "mode": "cash",
+          "pot": 258,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 1],
+            [2, 2831.65, 57, 99, 0, 0, 0],
+            [3, 358, 0, 42, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 1],
+            [5, 281, 57, 99, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "turn",
+          "structure": "pot_limit",
+          "toCall": 57,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 3,
+        "stage": "turn",
+        "timestamp": 1795921766881,
+        "userId": "db36a469-0b7f-4b43-9df9-9a9b4ad492d3"
+      },
+      {
+        "action": "call",
+        "amount": 228,
+        "ord": 16,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 5,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h7s", "5sTcJcQh"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 285,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "all_in"],
+          "maxRaiseTo": null,
+          "minRaiseTo": null,
+          "mode": "cash",
+          "pot": 543,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 1],
+            [2, 2831.65, 57, 99, 0, 0, 0],
+            [3, 73, 285, 327, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 1],
+            [5, 281, 57, 99, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "turn",
+          "structure": "pot_limit",
+          "toCall": 228,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 5,
+        "stage": "turn",
+        "timestamp": 1795921778508,
+        "userId": "e5769114-c1fe-4980-978d-1f18e85fe65c"
+      },
+      {
+        "action": "fold",
+        "amount": 0,
+        "ord": 17,
+        "origin": "pre_action",
+        "publicNode": {
+          "actorSeat": 2,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h7s", "5sTcJcQh"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 285,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "raise", "all_in"],
+          "maxRaiseTo": 1284,
+          "minRaiseTo": 513,
+          "mode": "cash",
+          "pot": 771,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 1],
+            [2, 2831.65, 57, 99, 0, 0, 0],
+            [3, 73, 285, 327, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 1],
+            [5, 53, 285, 327, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "turn",
+          "structure": "pot_limit",
+          "toCall": 228,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "wagersCapped": false
+        },
+        "seat": 2,
+        "stage": "turn",
+        "timestamp": 1795921778761,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "action": "check",
+        "amount": 0,
+        "ord": 18,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 5,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h7s4h", "5sTcJcQh8s"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 0,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "check", "bet", "all_in"],
+          "maxRaiseTo": 53,
+          "minRaiseTo": 2,
+          "mode": "cash",
+          "pot": 771,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 1],
+            [2, 2831.65, 0, 99, 0, 0, 1],
+            [3, 73, 0, 327, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 1],
+            [5, 53, 0, 327, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "river",
+          "structure": "pot_limit",
+          "toCall": 0,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 5,
+        "stage": "river",
+        "timestamp": 1795921779786,
+        "userId": "e5769114-c1fe-4980-978d-1f18e85fe65c"
+      },
+      {
+        "action": "all_in",
+        "amount": 73,
+        "isFullRaise": true,
+        "ord": 19,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 3,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h7s4h", "5sTcJcQh8s"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 0,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "check", "bet", "all_in"],
+          "maxRaiseTo": 73,
+          "minRaiseTo": 2,
+          "mode": "cash",
+          "pot": 771,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 1],
+            [2, 2831.65, 0, 99, 0, 0, 1],
+            [3, 73, 0, 327, 0, 0, 0],
+            [4, 394, 0, 6, 0, 0, 1],
+            [5, 53, 0, 327, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "river",
+          "structure": "pot_limit",
+          "toCall": 0,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 3,
+        "stage": "river",
+        "timestamp": 1795921782993,
+        "userId": "db36a469-0b7f-4b43-9df9-9a9b4ad492d3"
+      },
+      {
+        "action": "all_in",
+        "amount": 53,
+        "ord": 20,
+        "origin": "horse_policy",
+        "publicNode": {
+          "actorSeat": 5,
+          "allInOrFold": false,
+          "ante": 2,
+          "anteType": "big_blind",
+          "asset": "chips",
+          "bigBlind": 2,
+          "boardCount": 2,
+          "boards": ["Kh4d9h7s4h", "5sTcJcQh8s"],
+          "bombPot": true,
+          "chipUnit": 0.01,
+          "currentBet": 73,
+          "dealerSeat": 4,
+          "deductions": {
+            "bbj": {
+              "enabled": true,
+              "feeBB": 0.25,
+              "minPlayersDealt": 3,
+              "minPotBB": 10
+            },
+            "rake": {
+              "cap": 5,
+              "noFlopNoDrop": true,
+              "percent": 10,
+              "playerCountCaps": [
+                [2, 2.5],
+                [3, 5],
+                [4, 5]
+              ]
+            },
+            "rules": "controller-rake-bbj-v1",
+            "status": "captured",
+            "version": 1
+          },
+          "fixedBetSize": null,
+          "legalActions": ["fold", "call", "all_in"],
+          "maxRaiseTo": null,
+          "minRaiseTo": null,
+          "mode": "cash",
+          "pot": 844,
+          "seats": [
+            [1, 2919.3, 0, 6, 0, 0, 1],
+            [2, 2831.65, 0, 99, 0, 0, 1],
+            [3, 0, 73, 400, 0, 0, 2],
+            [4, 394, 0, 6, 0, 0, 1],
+            [5, 53, 0, 327, 0, 0, 0],
+            [6, 813.6, 0, 6, 0, 0, 1]
+          ],
+          "smallBlind": 1,
+          "status": "captured",
+          "street": "river",
+          "structure": "pot_limit",
+          "toCall": 73,
+          "tournamentStage": {
+            "status": "not_applicable",
+            "version": 1
+          },
+          "variant": "plo5",
+          "version": 1,
+          "vpipFloor": 40,
+          "vpipWindowHands": 30,
+          "wagersCapped": false
+        },
+        "seat": 5,
+        "stage": "river",
+        "timestamp": 1795921795638,
+        "userId": "e5769114-c1fe-4980-978d-1f18e85fe65c"
+      },
+      {
+        "action": "return",
+        "amount": 20,
+        "historyEvent": "uncalled_bet_returned",
+        "ord": 21,
+        "seat": 3,
+        "stage": "showdown",
+        "timestamp": 1795921795639,
+        "userId": "db36a469-0b7f-4b43-9df9-9a9b4ad492d3"
+      }
+    ],
+    "bigBlind": 2,
+    "board": ["Khearts", "4diamonds", "9hearts", "7spades", "4hearts"],
+    "bombPot": true,
+    "buttonSeat": 4,
+    "createdAt": "2026-11-29T03:09:55.957987+00:00",
+    "endedAt": "2026-11-29T03:09:55.642+00:00",
+    "handId": "c79d7342-f988-40d0-8981-8e7817ff94fe",
+    "handNumber": 61327572,
+    "hasHuman": true,
+    "horseHoleCards": {
+      "59318ead-b66f-4beb-a217-85ecd64aee98": [
+        {
+          "rank": "5",
+          "suit": "diamonds"
+        },
+        {
+          "rank": "7",
+          "suit": "diamonds"
+        },
+        {
+          "rank": "3",
+          "suit": "clubs"
+        },
+        {
+          "rank": "A",
+          "suit": "spades"
+        },
+        {
+          "rank": "7",
+          "suit": "hearts"
+        }
+      ],
+      "710c13a2-68e6-4530-a9a1-9f9f1274e9d5": [
+        {
+          "rank": "3",
+          "suit": "diamonds"
+        },
+        {
+          "rank": "2",
+          "suit": "clubs"
+        },
+        {
+          "rank": "2",
+          "suit": "spades"
+        },
+        {
+          "rank": "8",
+          "suit": "clubs"
+        },
+        {
+          "rank": "6",
+          "suit": "spades"
+        }
+      ],
+      "93e59b77-4237-4130-a1d3-2d9ced856e0e": [
+        {
+          "rank": "9",
+          "suit": "clubs"
+        },
+        {
+          "rank": "5",
+          "suit": "clubs"
+        },
+        {
+          "rank": "K",
+          "suit": "diamonds"
+        },
+        {
+          "rank": "2",
+          "suit": "hearts"
+        },
+        {
+          "rank": "T",
+          "suit": "diamonds"
+        }
+      ],
+      "db36a469-0b7f-4b43-9df9-9a9b4ad492d3": [
+        {
+          "rank": "K",
+          "suit": "clubs"
+        },
+        {
+          "rank": "A",
+          "suit": "hearts"
+        },
+        {
+          "rank": "6",
+          "suit": "clubs"
+        },
+        {
+          "rank": "K",
+          "suit": "spades"
+        },
+        {
+          "rank": "4",
+          "suit": "spades"
+        }
+      ],
+      "e5769114-c1fe-4980-978d-1f18e85fe65c": [
+        {
+          "rank": "6",
+          "suit": "hearts"
+        },
+        {
+          "rank": "A",
+          "suit": "diamonds"
+        },
+        {
+          "rank": "T",
+          "suit": "spades"
+        },
+        {
+          "rank": "T",
+          "suit": "hearts"
+        },
+        {
+          "rank": "3",
+          "suit": "spades"
+        }
+      ]
+    },
+    "players": [
+      {
+        "isHorse": true,
+        "seat": 1,
+        "userId": "710c13a2-68e6-4530-a9a1-9f9f1274e9d5"
+      },
+      {
+        "isHorse": false,
+        "seat": 2,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "isHorse": true,
+        "seat": 3,
+        "userId": "db36a469-0b7f-4b43-9df9-9a9b4ad492d3"
+      },
+      {
+        "isHorse": true,
+        "seat": 4,
+        "userId": "59318ead-b66f-4beb-a217-85ecd64aee98"
+      },
+      {
+        "isHorse": true,
+        "seat": 5,
+        "userId": "e5769114-c1fe-4980-978d-1f18e85fe65c"
+      },
+      {
+        "isHorse": true,
+        "seat": 6,
+        "userId": "93e59b77-4237-4130-a1d3-2d9ced856e0e"
+      }
+    ],
+    "results": [
+      {
+        "net": -6,
+        "netBb": -3,
+        "position": "UTG",
+        "seat": 1,
+        "userId": "710c13a2-68e6-4530-a9a1-9f9f1274e9d5"
+      },
+      {
+        "net": -99,
+        "netBb": -49.5,
+        "position": "HJ",
+        "seat": 2,
+        "userId": "69f2cefa-017d-49f3-ac3e-61505633747c"
+      },
+      {
+        "net": 491.5,
+        "netBb": 245.75,
+        "position": "CO",
+        "seat": 3,
+        "userId": "db36a469-0b7f-4b43-9df9-9a9b4ad492d3"
+      },
+      {
+        "net": -6,
+        "netBb": -3,
+        "position": "BTN",
+        "seat": 4,
+        "userId": "59318ead-b66f-4beb-a217-85ecd64aee98"
+      },
+      {
+        "net": -380,
+        "netBb": -190,
+        "position": "SB",
+        "seat": 5,
+        "userId": "e5769114-c1fe-4980-978d-1f18e85fe65c"
+      },
+      {
+        "net": -6,
+        "netBb": -3,
+        "position": "BB",
+        "seat": 6,
+        "userId": "93e59b77-4237-4130-a1d3-2d9ced856e0e"
+      }
+    ],
+    "runItTwice": true,
+    "smallBlind": 1,
+    "startedAt": "2026-11-29T03:08:44.028+00:00",
+    "tableId": "626be85d-6c69-4de5-a0ed-ea00597bdcbf",
+    "tournamentId": null,
+    "variant": "plo5"
+  }
+]

@@ -146,10 +146,22 @@ const LEDGER: ReadonlyArray<{ owner: string; kind: string; proof: string }> = [
       "holdemRiverFacingBetPriorIsPeopleMeasured (default OFF): river only, heads-up NLH cash, facing the river's first bet; returns the decision it was given unless the option is on, the decision is a fold and the call clears its error (aHoldemRiverFacingBetPriorIsPeopleMeasured.law.test.ts)",
   },
   {
+    owner: 'holdemFacingBetTwoSided',
+    kind: 'postflop',
+    proof:
+      'holdemFacingBetIsTwoSidedAndRecencyPriced (default OFF): turn and river only, heads-up NLH cash, facing a wager or raise; returns the decision it was given unless the option is on and the two-sided EV verdict calls or folds (aHoldemCashBurlsParityIsPriced.law.test.ts)',
+  },
+  {
     owner: 'holdemTournamentBluffPriced',
     kind: 'postflop',
     proof:
       'holdemTournamentRiverBluffIsPriced / holdemTournamentTurnBluffIsPriced (default OFF): postflop only, heads-up NLH tournaments, not facing a wager; returns the decision it was given unless an option is on and a bluff prices above the check (HorseHoldemTournamentLateIsPriced.law.test.ts)',
+  },
+  {
+    owner: 'holdemTournamentPostflopParity',
+    kind: 'postflop',
+    proof:
+      'holdemTournamentPostflopParityIsPriced (default OFF): postflop only, heads-up single-board NLH tournaments (no preflop receipt exists postflop); two-sided turn/river facing-bet & raise EV, Wave-2 small-bet range protection, and elasticity/OOP first-bet parity (aHoldemTournamentParityIsPriced.law.test.ts)',
   },
   { owner: 'maniacCallDown', kind: 'post_route', proof: 'maniacCallDown' },
   { owner: 'maniacShortStackJam', kind: 'post_route', proof: 'acts on a raise only' },
@@ -165,6 +177,12 @@ const LEDGER: ReadonlyArray<{ owner: string; kind: string; proof: string }> = [
     kind: 'post_route',
     proof:
       'holdemTournamentHeadsUpBigBlindDefenceIsPriced / holdemTournamentBlindDefenceIsPriced / holdemTournamentCommittedRaiseIsPriced (default OFF): preflop only, facing one non-all-in raise in a heads-up pot; it returns a fold, a call of the exact amount or an all-in, and resets any chart_open_jam, chart_bb_defend or variant_price route to the active preflop reference owner (intent_engine under V7, legacy_preflop otherwise) whenever it prices the spot; off it returns the decision it was given (AHoldemTournamentRaiseDefenceIsPriced.law.test.ts checks every priced decision against horseDecisionReceiptRefusal and the route)',
+  },
+  {
+    owner: 'holdemShortStackAllSeatReference',
+    kind: 'post_route',
+    proof:
+      'holdemTournamentShortStackAndBountyIsPriced (default OFF): preflop only, <=25bb facing a non-all-in raise across blind and non-blind seats; returns legalized fold, call, or all_in and resets any chart_open_jam, chart_bb_defend, or variant_price route to the active preflop reference owner whenever it changes the decision (aHoldemTournamentParityIsPriced.law.test.ts)',
   },
 ];
 

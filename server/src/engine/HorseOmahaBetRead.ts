@@ -62,6 +62,8 @@ import type { Card } from '../types.js';
 import {
   keyedRecord,
   noteRecordRead,
+  peopleKeyOfRecordKey,
+  withOwnReference,
   noteRecordWrite,
   recordCensusOn,
   recordKeyOf,
@@ -1409,7 +1411,9 @@ export function omahaOwnRecordKeyOf(p: {
  */
 export function omahaOwnRecordOf(
   userId: string | null | undefined,
-  key: RecordKey | null
+  key: RecordKey | null,
+  /** omahaRecordReadsItsOwnCell (default off): carry people's share in this record's own cell (ownReference) */
+  ownCell = false
 ): KeyedRecord<{ shown: number; value: number; window?: OpponentRecordWindow }> | null {
   if (!userId || !key || key.store !== 'omahaBetRead') return null;
   const line = key.line;
@@ -1421,6 +1425,14 @@ export function omahaOwnRecordOf(
   const c = familyOf(me, line)[key.street][key.band as OmahaBetReadBucket];
   const fullShown = c.shown + (key.counts === 'shownAndHidden' ? c.hidden : 0);
   const fullValue = c.value;
+  let rec = keyedRecord(
+    {
+      shown: fullShown,
+      value: fullValue,
+      ...windowStatement(),
+    },
+    key
+  );
   if (activeRecency) {
     const fme = fastRows.get(rk);
     if (fme) {
@@ -1537,7 +1549,7 @@ export function omahaOwnRecordOf(
             : 0;
         const outShown = baseShown + spiral.pseudoNonValue + impliedValueMass;
         const outValue = baseValue + impliedValueMass;
-        return keyedRecord(
+        rec = keyedRecord(
           {
             shown: outShown,
             value: Math.min(outShown, outValue),
@@ -1548,14 +1560,41 @@ export function omahaOwnRecordOf(
       }
     }
   }
-  return keyedRecord(
-    {
-      shown: fullShown,
-      value: fullValue,
-      ...windowStatement(),
-    },
-    key
+  if (!ownCell) return rec;
+  // omahaRecordReadsItsOwnCell: people's not-value share in THIS cell (the population row: every person but him, the
+  // same game, line, band and hidden counting); null below OMAHA_BET_READ_POP_MIN_SHOWN shown bets (then no record is
+  // compared at all: a record is never read against a reference of another cell)
+  const pop = rowGet(`*|${key.game}`);
+  const pc = pop ? familyOf(pop, line)[key.street][key.band as OmahaBetReadBucket] : cell0();
+  const inPop = inPopulation(rowKey(userId, key.game));
+  const hid = key.counts === 'shownAndHidden';
+  const sh = Math.max(
+    0,
+    pc.shown + (hid ? pc.hidden : 0) - (inPop ? c.shown + (hid ? c.hidden : 0) : 0)
   );
+  const val = Math.max(0, Math.min(sh, pc.value - (inPop ? c.value : 0)));
+  const nt = sh >= OMAHA_BET_READ_POP_MIN_SHOWN ? 1 - val / sh : null;
+  omahaRecordOwnCellReadPending = true;
+  return withOwnReference(rec, {
+    value: nt !== null && nt > 0 && nt < 1 ? nt : null,
+    key: peopleKeyOfRecordKey(key),
+  });
+}
+
+/**
+ * omahaRecordReadsItsOwnCell PER-HAND RECEIPT (PLO-OWNER lead-14 worker OWNCELL 2026-12-03, measurement only): set when a
+ * price of the decision read a bettor's record through the option (omahaOwnRecordOf with ownCell: the record's own cell,
+ * the learner's barrel and hidden-counting key, and people's share in that cell). Every change the option makes flows
+ * through such a read, so HorseLogic names the decision it left (omaha_record_own_cell_decided, before none: the
+ * option is an input of every record comparison of the decision and its off answer is not computed). Taken (and
+ * cleared) by HorseLogic at each decide; no decision reads it.
+ */
+let omahaRecordOwnCellReadPending = false;
+/** Whether a price read a record through omahaRecordReadsItsOwnCell since the last take; clears it. */
+export function takeOmahaRecordOwnCellRead(): boolean {
+  const read = omahaRecordOwnCellReadPending;
+  omahaRecordOwnCellReadPending = false;
+  return read;
 }
 
 /**

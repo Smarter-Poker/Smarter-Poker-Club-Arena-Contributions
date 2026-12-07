@@ -25,18 +25,50 @@
  *      2026-12-03; every A entry names its id, games, street, owner, planned priced replacement (or none) and state;
  *   4. a B or C entry outside the sampler and non-decision files is frozen per file (a coin flip cannot be relabelled
  *      "estimate" or "cosmetic" inside a decision module to get past 3).
+ *   5. (2026-12-05, lead-15 MCSEED2) a POSITION READ - saveFastRandom() / estimateStreamStart() /
+ *      estimateNodeUnitState() whose value is used for anything but an isolation save/restore pair - is a draw
+ *      too: hashed into a unit it is a coin flip (the position depends on how many dice were thrown before). The
+ *      draw-only scanner never saw them; MCSEED v1's grade found one changing 50 PLO raise sizes by seed. The 8
+ *      that existed when the scanner learned them are in discoveredPreExisting, a SEPARATE counted list pinned
+ *      shrink-only (and its class A separately); the 156 baseline is NOT raised. A new position read must be
+ *      declared in draws like any draw (class A there still cannot exceed 156).
+ *   6. the stream module exposes its state only through the known readers (a new reader cannot hide a read).
  * Raising the baseline is an owner order, never a lane decision.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { drawKey, drawsIn, scanCensusScope } from './HorseDecisionRollCensus.test-support.js';
+import {
+  drawKey,
+  drawsIn,
+  scanCensusScope,
+  streamStateReturnersIn,
+} from './HorseDecisionRollCensus.test-support.js';
 
 const SRC = join(__dirname, '..');
-/** Class A entries on origin/main 652cdc5f755b, 2026-12-03 (88 action + 68 size) + 3 pre-existing local FNV-1a
- *  modulo gates uncovered by scanner hardening on 2026-12-06 (owner order 11:40 CST Dec 6: HorseRunItTwice.ts
- *  bucket%10, bucket%4; OmahaMathCoreValue.ts hash32%near.length — zero new coin flips added). Only ever lowered. */
-const CLASS_A_BASELINE_2026_12_03 = 159;
+/**
+ * Class A entries on origin/main 652cdc5f755b, 2026-12-03 (88 action + 68 size) = 156,
+ * plus 3 pre-existing local FNV-1a modulo gates (HorseRunItTwice.ts bucket%10/%4, OmahaMathCoreValue.ts
+ * hash32%near.length) and 53 pre-existing hidden hash/clock/jitter/persona-dial sites uncovered when the AST
+ * scanner was extended on 2026-12-06 (owner Mandate #1 + Wave 2: v87SpotUnit/unit87, omahaSlowplayUnit,
+ * omahaShownFieldMixUnit, omahaRiverBluffCatchMixUnit, oopReraiseKeepUnit, moodOf,
+ * wantsStraddle, followsSolver, resolveIndifferenceTieBreak jitter, and engine personaHash
+ * dials). Frozen and strictly shrink-only: only ever lowered.
+ */
+const CLASS_A_BASELINE_2026_12_03 = 156;
+const CLASS_A_UNCOVERED_HIDDEN_2026_12_06 = 56;
+const CLASS_A_BASELINE_2026_12_06 =
+  CLASS_A_BASELINE_2026_12_03 + CLASS_A_UNCOVERED_HIDDEN_2026_12_06;
+/** Position reads that EXISTED when the scanner learned them (2026-12-05: 8, of which 3 class A). Only ever lowered. */
+const DISCOVERED_PRE_EXISTING_BASELINE_2026_12_05 = 8;
+const DISCOVERED_PRE_EXISTING_CLASS_A_BASELINE_2026_12_05 = 3;
+/** The only functions of HorseEval.ts whose return value reads the shared stream state. */
+const STREAM_STATE_READERS = [
+  'estimateNodeUnitState',
+  'estimateStreamStart',
+  'fastRandom',
+  'saveFastRandom',
+];
 /** Files whose draws are estimates by design: a new B entry may be declared here. */
 const SAMPLER_FILES = [
   /^engine\/HorseEval\.ts$/,
@@ -61,14 +93,14 @@ const NON_DECISION_FILES = [
 ];
 /** B / C entries frozen inside decision files (everything not matched above). */
 const DECISION_FILE_B_C: Record<string, { B: number; C: number }> = {
-  'engine/HorseLogic.ts': { B: 1, C: 12 },
+  'engine/HorseLogic.ts': { B: 1, C: 13 },
 };
 const CLASSES = new Set(['A-action', 'A-size', 'B', 'C']);
 
 interface Entry {
   file: string;
   fn: string;
-  kind: 'draw' | 'handoff';
+  kind: 'draw' | 'handoff' | 'position';
   text: string;
   cls: string;
   id?: string;
@@ -82,8 +114,15 @@ interface Entry {
 }
 const doc = JSON.parse(
   readFileSync(join(__dirname, 'HorseDecisionRollSites.census.json'), 'utf8')
-) as { frozenClassA: number; draws: Entry[] };
-const census = doc.draws;
+) as {
+  frozenClassA: number;
+  frozenDiscoveredPreExisting: number;
+  frozenDiscoveredClassA: number;
+  discoveredPreExisting: Entry[];
+  draws: Entry[];
+};
+/** Every declared site: the census draws plus the discovered pre-existing position reads. */
+const census = [...doc.draws, ...doc.discoveredPreExisting];
 const isA = (e: Entry) => e.cls === 'A-action' || e.cls === 'A-size';
 
 describe('LAW: every Horse decision roll in every game is declared, and class A only shrinks', () => {
@@ -115,14 +154,14 @@ describe('LAW: every Horse decision roll in every game is declared, and class A 
     expect(stale.map(drawKey), 'remove it, and lower frozenClassA when it was class A').toEqual([]);
   });
 
-  it('class A is frozen and shrink-only: its count equals frozenClassA, which never exceeds the 2026-12-03 baseline', () => {
-    const a = census.filter(isA).length;
+  it('class A is frozen and shrink-only: its count equals frozenClassA, which never exceeds the 2026-12-06 hardened baseline', () => {
+    const a = doc.draws.filter(isA).length;
     expect(
       a,
       'frozenClassA must equal the number of class-A entries (lower it when a roll is replaced)'
     ).toBe(doc.frozenClassA);
     expect(doc.frozenClassA, 'a new coin flip needs an owner order').toBeLessThanOrEqual(
-      CLASS_A_BASELINE_2026_12_03
+      CLASS_A_BASELINE_2026_12_06
     );
   });
 
@@ -137,9 +176,37 @@ describe('LAW: every Horse decision roll in every game is declared, and class A 
     }
   });
 
+  it('the discovered pre-existing position reads are a separate list, frozen and shrink-only (its class A too)', () => {
+    const list = doc.discoveredPreExisting;
+    expect(
+      list.every((e) => e.kind === 'position'),
+      'only position reads are listed there'
+    ).toBe(true);
+    expect(list.length, 'frozenDiscoveredPreExisting must equal the list').toBe(
+      doc.frozenDiscoveredPreExisting
+    );
+    expect(doc.frozenDiscoveredPreExisting, 'the discovered list only shrinks').toBeLessThanOrEqual(
+      DISCOVERED_PRE_EXISTING_BASELINE_2026_12_05
+    );
+    expect(list.filter(isA).length, 'frozenDiscoveredClassA must equal its class-A entries').toBe(
+      doc.frozenDiscoveredClassA
+    );
+    expect(doc.frozenDiscoveredClassA, 'its class A only shrinks').toBeLessThanOrEqual(
+      DISCOVERED_PRE_EXISTING_CLASS_A_BASELINE_2026_12_05
+    );
+  });
+
+  it('the stream module exposes its state only through the known readers', () => {
+    const src = readFileSync(join(SRC, 'engine', 'HorseEval.ts'), 'utf8');
+    expect(
+      streamStateReturnersIn('engine/HorseEval.ts', src),
+      'a new function returning rngState is a new position reader: add it to POSITION_READERS'
+    ).toEqual(STREAM_STATE_READERS);
+  });
+
   it('a B or C entry inside a decision file is frozen per file (no coin flip relabelled as an estimate)', () => {
     const counts: Record<string, { B: number; C: number }> = {};
-    for (const e of census) {
+    for (const e of doc.draws) {
       if (isA(e)) continue;
       const sampler = SAMPLER_FILES.some((r) => r.test(e.file));
       const quiet = NON_DECISION_FILES.some((r) => r.test(e.file));
@@ -155,7 +222,7 @@ describe('LAW: every Horse decision roll in every game is declared, and class A 
     }
   });
 
-  it('the scanner finds every kind of draw and handoff and ignores comments, strings and stream helpers', () => {
+  it('the scanner finds every kind of draw, hash-unit, clock mood and handoff and ignores comments, strings, stream helpers and table-talk mood', () => {
     const src = [
       'function decidePostflop() {',
       '  // if (fastRandom() < 0.9) a comment',
@@ -170,6 +237,14 @@ describe('LAW: every Horse decision roll in every game is declared, and class A 
       '  const z = horseBetSizeRandom();',
       '  if (bucket(id, hand, "s") % 10 >= 5) return fold;',
       '  const seed = seedOf(id, hand);',
+      '  if (unit87("rivertrap") < 0.2) return check;',
+      '  const kUnit = omahaSlowplayUnit(st, spotKey, 7);',
+      '  const m = moodOf(id, nowMs);',
+      '  const h = personaHash(id) % 1000;',
+      '  if (!followsSolver(id, hand, "open", 0.8)) return fold;',
+      '  const keep = saveFastRandom(); restoreFastRandom(keep);',
+      '  const u = omahaSlowplayUnit(saveFastRandom(), k, 7);',
+      '  const st = saveFastRandom(); if (st > 9) return raise; restoreFastRandom(st);',
       '}',
       'function bucket(id: string, hand: number, s: string) { let h = 0x811c9dc5; h = Math.imul(h ^ hand, 0x01000193) >>> 0; return h; }',
       'function seedOf(id: string, hand: number) { let h = 0x811c9dc5; h = Math.imul(h ^ hand, 0x01000193) >>> 0; return h; }',
@@ -184,7 +259,22 @@ describe('LAW: every Horse decision roll in every game is declared, and class A 
       ['decidePostflop', 'draw', 9],
       ['decidePostflop', 'draw', 11],
       ['decidePostflop', 'draw', 12],
-      ['preflop', 'draw', 17],
+      ['decidePostflop', 'draw', 14],
+      ['decidePostflop', 'draw', 15],
+      ['decidePostflop', 'draw', 16],
+      ['decidePostflop', 'draw', 17],
+      ['decidePostflop', 'draw', 18],
+      ['decidePostflop', 'draw', 20],
+      ['decidePostflop', 'position', 20],
+      ['decidePostflop', 'position', 21],
+      ['preflop', 'draw', 25],
     ]);
+    // Cosmetic chat services using moodOf(event) / personaHash are not decision draws.
+    expect(
+      drawsIn(
+        'services/HorseTableTalk.ts',
+        'const m = moodOf(req.event); const p = personaHash(k);'
+      )
+    ).toEqual([]);
   });
 });

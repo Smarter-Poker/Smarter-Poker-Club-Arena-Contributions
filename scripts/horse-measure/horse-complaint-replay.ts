@@ -206,7 +206,7 @@ export function main(argv: string[]): number {
   const a = parseArgs(argv);
   if (typeof a.extract !== 'string') {
     console.error(
-      'usage: horse-complaint-replay.ts --extract FILE [--complaint TEXT] [--ord N,N] [--seeds N] [--scorecard FILE] [--json] [--emit-law SLUG --forbid ORD:KIND,... --title TEXT [--control k=v] [--out-dir DIR]]'
+      'usage: horse-complaint-replay.ts --extract FILE [--complaint TEXT] [--ord N,N] [--seeds N] [--scorecard FILE] [--json] [--forbid ORD:KIND,... [--with k=v]] [--emit-law SLUG --forbid ORD:KIND,... --title TEXT [--control k=v] [--out-dir DIR]]'
     );
     return 2;
   }
@@ -274,7 +274,9 @@ export function main(argv: string[]): number {
       complaint,
       forbidden: parseForbid(a.forbid),
     });
-    const hits = complaintPathHits(fx);
+    // --with k=v[,k=v]: the decide() options the check runs with (a default-off option's fix, checked before it is on)
+    const withOpts = parseControl(typeof a.with === 'string' ? a.with : undefined) ?? {};
+    const hits = complaintPathHits(fx, withOpts);
     console.log(
       `Forbidden path (${fx.forbidden.map((s) => `${s.kind} at decision ${s.ord}`).join(', then ')}): ` +
         (hits.length ? `STILL taken by ${hits.join(', ')}` : 'taken by no profile at any seed')

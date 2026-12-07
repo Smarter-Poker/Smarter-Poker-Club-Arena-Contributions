@@ -198,8 +198,10 @@ export function followsSolver(
   horseId: string,
   handNumber: number,
   spot: string,
-  adherence: number
+  adherence: number,
+  deterministicEv?: boolean
 ): boolean {
+  if (deterministicEv === true) return true;
   if (adherence >= 1) return true;
   const h = personaHash(`${horseId}|gto|${Math.max(0, Math.floor(handNumber))}|${spot}`);
   return (h % 1000) / 1000 < Math.max(0, Math.min(1, adherence));
@@ -271,6 +273,12 @@ export interface IndifferenceSpotContext {
    * when the pressure style plays in position. Absent: the band as it is.
    */
   bandMul?: number;
+  /**
+   * horseCoreEvIsDeterministic (default off): removes the +/-0.02 BB
+   * per-(handKey, street) hash jitter so indifference tie-breaks never drift
+   * on arbitrary hash bits. Absent/false: byte-identical to today.
+   */
+  deterministicEv?: boolean;
 }
 
 export function resolveIndifferenceTieBreak(
@@ -290,7 +298,11 @@ export function resolveIndifferenceTieBreak(
   if (evGapBB > effectiveBand) return true;
   if (evGapBB < -effectiveBand) return false;
   let jitter = 0;
-  if (spot && (spot.handKey !== undefined || spot.street !== undefined)) {
+  if (
+    spot &&
+    spot.deterministicEv !== true &&
+    (spot.handKey !== undefined || spot.street !== undefined)
+  ) {
     const h = personaHash(`${String(spot.handKey ?? 0)}|${spot.street ?? ''}|indiff`);
     jitter =
       (((h % 401) - 200) / 10000) * Math.min(1, effectiveBand / HORSE_INDIFFERENCE_EV_BAND_BB);

@@ -31,6 +31,7 @@
  *
  * Identity never enters: the same arithmetic for every bettor; only the population data is people-only.
  */
+import { ownReferenceOf } from './HorseRecordKey.js';
 import type { OmahaPeoplePriorHiddenKey } from './HorseOmahaPeoplePriorHidden.js';
 import type { Card, SeatPlayer } from '../types.js';
 import type { HorseGameStateV2 } from './HorseLogic.js';
@@ -121,11 +122,13 @@ export function omahaFlopPressureCapRegion(
   if (!(valueShare > floor) || !record) return valueShare;
   const shown = Number.isFinite(record.shown) && record.shown > 0 ? record.shown : 0;
   if (!(shown > 0)) return valueShare;
-  const pNT = omahaPeopleFlopCell(potFrac, false, false, hidden).nonTop20;
+  // omahaRecordReadsItsOwnCell: the record's own-cell reference when it carries one
+  const own = ownReferenceOf(record);
+  const pNT = own ? own.value : omahaPeopleFlopCell(potFrac, false, false, hidden).nonTop20;
   if (pNT === null) return valueShare;
   const { ratio: r } = omahaPeoplePriorRecordRatio(
     record,
-    { value: pNT, key: omahaPeopleCellKeyOf('flop', potFrac, false, false, hidden) },
+    own ?? { value: pNT, key: omahaPeopleCellKeyOf('flop', potFrac, false, false, hidden) },
     undefined,
     'flopPressureCapRegion'
   );

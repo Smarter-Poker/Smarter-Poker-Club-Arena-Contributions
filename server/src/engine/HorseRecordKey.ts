@@ -174,6 +174,26 @@ export function keyedRecord<T extends object>(rec: T, key: RecordKey): KeyedReco
   Object.defineProperty(rec, 'key', { value: key, enumerable: false, writable: false });
   return rec as KeyedRecord<T>;
 }
+/**
+ * omahaRecordReadsItsOwnCell: the people reference measured in the record's OWN key (the bet-read learner's
+ * population row of the same cell: every person but him, the same game, street, line, band and hidden counting).
+ * Attached to a record by its reader only while the option is on; the one ratio then reads it instead of the price's
+ * reference, so the record is compared like with like. Not enumerable.
+ */
+export function withOwnReference<T extends object>(rec: T, ref: KeyedReference): T {
+  Object.defineProperty(rec, 'ownReference', { value: ref, enumerable: false, writable: false });
+  return rec;
+}
+/** The own-cell reference a record carries (omahaRecordReadsItsOwnCell on), or null. */
+export function ownReferenceOf(rec: object | null | undefined): KeyedReference | null {
+  const r = rec ? (rec as { ownReference?: unknown }).ownReference : undefined;
+  return r && typeof r === 'object' && 'key' in (r as object) ? (r as KeyedReference) : null;
+}
+/** The people key of a record key: the same cell, measured on people (the reference of the record's own unit). */
+export function peopleKeyOfRecordKey(k: RecordKey): RecordKey {
+  return recordKeyOf({ ...k, store: 'people' });
+}
+
 /** The key a record carries, or null (a record that bypassed the key constructor). */
 export function recordKeyOfRecord(rec: object | null | undefined): RecordKey | null {
   const k = rec ? (rec as { key?: unknown }).key : undefined;
@@ -190,6 +210,8 @@ export interface RecordComparison {
   /** null: the record reached the comparison without a key (bypassed the constructor) */
   record: RecordKey | null;
   reference: RecordKey;
+  /** omahaRecordReadsItsOwnCell: the record carried its own-cell reference */
+  own?: boolean;
 }
 export type RecordComparisonSite =
   | 'peoplePrior'
@@ -228,7 +250,12 @@ export function noteRecordComparison(
   reference: RecordKey
 ): void {
   if (census === null || !record) return;
-  census.comparisons.push({ site, record: recordKeyOfRecord(record), reference });
+  census.comparisons.push({
+    site,
+    record: recordKeyOfRecord(record),
+    reference,
+    ...(ownReferenceOf(record) !== null ? { own: true } : {}),
+  });
 }
 /** True while a census is installed (the writer builds its keys only then). */
 export function recordCensusOn(): boolean {

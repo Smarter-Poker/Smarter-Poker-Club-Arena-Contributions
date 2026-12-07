@@ -141,6 +141,10 @@ export interface TournamentUtilityInput {
    *  utility sensitivity to hero's showdown share (never more than the whole-pool margin it replaces), not the
    *  standard error times the whole payout pool. Absent, every margin is what it was. */
   stackScaledMargin?: boolean;
+  /** OPTION holdemTournamentIcmCacheIsTableShared (Step 3, default OFF; only an explicit true engages):
+   *  shares one Plackett-Luce clock population across all seats on the same table (omits heroIdx from clock seed
+   *  and cache key). Absent or false, every seat keeps its own hero-seeded population, bit-identical to OFF. */
+  tableSharedIcmCache?: boolean;
   /** Explicit Phase 8 counterfactual. Absent preserves Phase 7 exactly. */
   continuation?: {
     dealerSeat: number;
@@ -2177,7 +2181,8 @@ function evaluateWithWorkspace(
       [...field.localIndex.values()],
       boundedFuture ? FUTURE_HAND_POLICY.maxIcmTrials : undefined,
       // The seat this population serves: sizes the shared cache, never enters a value.
-      input.hero.user_id
+      input.hero.user_id,
+      input.tableSharedIcmCache === true
     );
   if (work) work.icmMethod = actionIcm.method;
   let operationBudgetHit = false;

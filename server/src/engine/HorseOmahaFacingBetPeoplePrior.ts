@@ -33,9 +33,11 @@
  *  the middle : bottom split.
  * Identity never enters: the same arithmetic for every bettor; only the data is people-only.
  */
+import { noteFire } from './BrainTelemetry.js';
 import { omahaRiverPotCell, type OmahaRiverPotKey } from './HorseOmahaRiverPotPrior.js';
 import {
   noteRecordComparison,
+  ownReferenceOf,
   potFraction,
   priceBandOf,
   recordKeyOf,
@@ -280,8 +282,12 @@ export function omahaPeoplePriorRecordRatio(
   priorMean?: number,
   site: RecordComparisonSite = 'peoplePrior'
 ): { ratio: number; shown: number } {
-  const pNT = ref.value;
-  if (rec && pNT !== null) noteRecordComparison(site, rec, ref.key);
+  // omahaRecordReadsItsOwnCell: a record that carries people's share in its own cell is read against that share
+  const own = ownReferenceOf(rec);
+  const r = own ?? ref;
+  const pNT = r.value;
+  if (rec && pNT !== null) noteRecordComparison(site, rec, r.key);
+  if (own && pNT !== null) noteFire('omaha_record_own_cell_read');
   const shown = rec && pNT !== null && Number.isFinite(rec.shown) && rec.shown > 0 ? rec.shown : 0;
   // omahaRiverBetPriorReadsHisFrequency: the prior mean of his record is his frequency's share, not people's
   const m = priorMean !== undefined && pNT !== null ? priorMean : pNT;
@@ -350,15 +356,20 @@ export function omahaPeoplePriorShare(input: OmahaPeoplePriorInput): OmahaPeople
   // omahaTurnBetPriorIsPotTypeSplit: his record (pot-blind, shown only, the learner's own cell and size bucket) is read
   // against people's share in that same unit, never against the price's line-blind heads-up cell
   const turnPotRef = !!input.turnPot && input.street === 'turn' && !input.isRaise;
-  const ref: KeyedReference = turnPotRef
-    ? omahaTurnPotRecordReferenceKeyed(input.potFrac, input.turnPot!.barrel)
-    : omahaPeopleNonTop20Reference(
-        input.street,
-        input.potFrac,
-        input.isRaise,
-        input.multiway,
-        input.hidden
-      );
+  // omahaRecordReadsItsOwnCell: his record's own-cell reference, when it carries one, is the reference throughout
+  // (his frequency and line priors are read in the same unit)
+  const own = input.isRaise ? null : ownReferenceOf(input.record);
+  const ref: KeyedReference = own
+    ? own
+    : turnPotRef
+      ? omahaTurnPotRecordReferenceKeyed(input.potFrac, input.turnPot!.barrel)
+      : omahaPeopleNonTop20Reference(
+          input.street,
+          input.potFrac,
+          input.isRaise,
+          input.multiway,
+          input.hidden
+        );
   const pNT = ref.value;
   const freq =
     input.frequency && input.street === 'river' && !input.isRaise

@@ -58,6 +58,9 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   holdem_river_people_bluff_bet: 'holdemRiverBluffIsPricedOnPeople',
   holdem_turn_people_bluff_bet: 'holdemTurnBluffIsPricedOnPeople',
   holdem_tourney_first_bet_priced_bet: 'holdemTournamentFirstBetIsPricedOnPeople',
+  horse_slowplay_priced_checked: 'horseSlowplayIsPriced',
+  horse_slowplay_priced_bet: 'horseSlowplayIsPriced',
+  omaha_token_call_equity_node_keyed: 'omahaCheapCallEquityIsNodeKeyed',
   holdem_river_people_prior_call: 'holdemRiverFacingBetPriorIsPeopleMeasured',
   omaha_thin_value_priced_bet: 'omahaThinValueBetIsPricedOnContinuingRange',
   omaha_thin_value_priced_check: 'omahaThinValueBetIsPricedOnContinuingRange',
@@ -70,6 +73,10 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   // receipt (docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P17). The four whose option-off answer is a random draw (the
   // V38 mix, the bluff rolls) name the action they decided in place of the draw with `before` none.
   omaha_reraised_flop_fold_priced_call: 'omahaReraisedFlopFoldIsPriced',
+  omaha_bomb_pot_priced_call: 'omahaBombPotFacingBetIsPriced',
+  omaha_bomb_pot_priced_fold: 'omahaBombPotFacingBetIsPriced',
+  omaha_bomb_pot_priced_fixed_raise: 'omahaBombPotFacingBetIsPriced',
+  omaha_bomb_pot_priced_fixed_call: 'omahaBombPotFacingBetIsPriced',
   omaha_turn_pot_prior_call: 'omahaTurnBetPriorIsPotTypeSplit',
   omaha_raise_fold_people_measured_changed: 'omahaRaiseFoldIsPeopleMeasured',
   omaha_flop_turn_line_priced_decided: 'omahaFlopTurnBluffIsLinePriced',
@@ -78,6 +85,9 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   omaha_barrel_plan_roll_priced_decided: 'omahaBarrelPlanRollIsPriced',
   // lead-14 RECEIPTS 2026-12-03: #12514 merged ON-capable without one (refused by the registry law on the merge result)
   omaha_raised_own_bet_record_call: 'omahaRaisedOwnBetReadsRaiserRecord',
+  // lead-14 OWNCELL 2026-12-03: an input of every record comparison; names the action of each decision in which a price
+  // read a record through it (before none, like the options that decide in place of a draw)
+  omaha_record_own_cell_decided: 'omahaRecordReadsItsOwnCell',
   // 2026-12-06 horse-recency: per-hand receipts for the three recency & regime-shift adaptation options
   omaha_own_record_recency_changed: 'omahaOwnRecordIsRecencyWeighted',
   omaha_river_freq_recency_changed: 'omahaRiverFreqIsRecencyBlended',
@@ -88,6 +98,24 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   omaha_deep_turn_realization_changed: 'omahaDeepTurnRealizationIsDynamic',
   omaha_bet_size_elasticity_changed: 'omahaBetSizeReadsFoldElasticity',
   omaha_seat_relative_aggression_changed: 'omahaSeatRelativeAggressionIsPriced',
+  // lead-15 FIND15 2026-12-05: the one-size premium 4-bet (switchable since the preflop hold was lifted by name)
+  holdem_premium_four_bet_one_size: 'holdemPremiumFourBetIsOneSize',
+  // 2026-12-06 NLH cash Burls / Wave-2 parity: per-hand receipts for two-sided facing-bet/raise defence & adaptation parity
+  holdem_facing_bet_two_sided_fold: 'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  holdem_facing_bet_two_sided_call: 'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  holdem_cash_adaptation_parity_preflop_changed: 'holdemCashAdaptationParityIsPriced',
+  holdem_cash_adaptation_parity_turn_bluff_bet: 'holdemCashAdaptationParityIsPriced',
+  holdem_cash_adaptation_parity_opening_changed: 'holdemCashAdaptationParityIsPriced',
+  holdem_cash_adaptation_parity_small_bet_changed: 'holdemCashAdaptationParityIsPriced',
+  // 2026-12-06 NLH tournament Burls & Wave-2 parity + short-stack/PKO + ICM table-shared cache + aggression registration
+  holdem_tourney_postflop_parity_changed: 'holdemTournamentPostflopParityIsPriced',
+  holdem_tourney_short_stack_bounty_changed: 'holdemTournamentShortStackAndBountyIsPriced',
+  holdem_tourney_icm_cache_table_shared_used: 'holdemTournamentIcmCacheIsTableShared',
+  holdem_tourney_aggro_priced_decided: 'holdemTournamentAggressionIsPriced',
+  // 2026-12-06 Mandate #1: per-hand receipt for deterministic core EV resolution
+  horse_core_ev_deterministic_decided: 'horseCoreEvIsDeterministic',
+  // PLO-OWNER lead-14 lane MCSEED 2026-12-04: the decision rested on a node-seeded estimate (before: none; off draws its sample)
+  horse_estimates_seeded_decided: 'horseEstimatesAreSeededPerNode',
 } as const;
 
 export const HAND_OPTION_RECEIPT_OPTIONS = [
@@ -114,10 +142,13 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'holdemRiverBluffIsPricedOnPeople',
   'holdemTurnBluffIsPricedOnPeople',
   'holdemTournamentFirstBetIsPricedOnPeople',
+  'horseSlowplayIsPriced',
+  'omahaCheapCallEquityIsNodeKeyed',
   'holdemRiverFacingBetPriorIsPeopleMeasured',
   'omahaThinValueBetIsPricedOnContinuingRange',
   'omahaValueRollIsPriced',
   'omahaReraisedFlopFoldIsPriced',
+  'omahaBombPotFacingBetIsPriced',
   'omahaTurnBetPriorIsPotTypeSplit',
   'omahaRaiseFoldIsPeopleMeasured',
   'omahaFlopTurnBluffIsLinePriced',
@@ -125,6 +156,7 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'omahaFlopTurnBluffRollIsPriced',
   'omahaBarrelPlanRollIsPriced',
   'omahaRaisedOwnBetReadsRaiserRecord',
+  'omahaRecordReadsItsOwnCell',
   'omahaOwnRecordIsRecencyWeighted',
   'omahaRiverFreqIsRecencyBlended',
   'omahaRiverOpeningIsRecencyAndRaisePriced',
@@ -133,6 +165,15 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'omahaDeepTurnRealizationIsDynamic',
   'omahaBetSizeReadsFoldElasticity',
   'omahaSeatRelativeAggressionIsPriced',
+  'holdemPremiumFourBetIsOneSize',
+  'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  'holdemCashAdaptationParityIsPriced',
+  'holdemTournamentPostflopParityIsPriced',
+  'holdemTournamentShortStackAndBountyIsPriced',
+  'holdemTournamentIcmCacheIsTableShared',
+  'holdemTournamentAggressionIsPriced',
+  'horseCoreEvIsDeterministic',
+  'horseEstimatesAreSeededPerNode',
 ] as const;
 export type HandOptionReceiptOption = (typeof HAND_OPTION_RECEIPT_OPTIONS)[number];
 

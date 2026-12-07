@@ -717,6 +717,24 @@
       "unlessOn": [],
       "reason": "release default on: in shadow the acted decision runs it, so its receipts fire by design"
     },
+    "holdemTournamentAggressionIsPriced": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": [
+        "holdem_tourney_aggro_priced_barrel_bet_seen",
+        "holdem_tourney_aggro_priced_barrel_check_seen",
+        "holdem_tourney_aggro_priced_low_spr_bet_seen",
+        "holdem_tourney_aggro_priced_low_spr_check_seen",
+        "holdem_tourney_aggro_priced_low_spr_jam_seen",
+        "holdem_tourney_aggro_priced_one_card_flush_call_seen",
+        "holdem_tourney_aggro_priced_one_card_flush_fold_seen",
+        "holdem_tourney_aggro_priced_plan_no_seen",
+        "holdem_tourney_aggro_priced_plan_yes_seen",
+        "holdem_tourney_aggro_priced_turn_cell_skip_seen"
+      ],
+      "prefixes": [],
+      "unlessOn": []
+    },
     "v61RiverOnePairShade": {
       "releaseDefault": "on",
       "source": "not_applicable",
@@ -1269,6 +1287,13 @@
         "omahaFlopRealizationIsPriced"
       ]
     },
+    "omahaBombPotFacingBetIsPriced": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_bomb_pot_priced_"],
+      "unlessOn": []
+    },
     "omahaReraisedFlopFoldIsRealisedPrice": {
       "releaseDefault": "off",
       "source": "declared",
@@ -1288,6 +1313,13 @@
       "source": "declared",
       "keys": [],
       "prefixes": ["omaha_flop_people_priced_equity"],
+      "unlessOn": []
+    },
+    "omahaCheapCallEquityIsNodeKeyed": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": ["omaha_token_call_equity_node_keyed"],
+      "prefixes": ["omaha_token_call_equity_node_keyed"],
       "unlessOn": []
     },
     "omahaFlopPressureCapIsPriced": {
@@ -1409,6 +1441,19 @@
       "prefixes": ["omaha_seat_relative_aggression_"],
       "unlessOn": []
     },
+    "horseCoreEvIsDeterministic": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [
+        "horse_core_ev_deterministic_decided",
+        "horse_core_ev_deterministic_mix_resolved",
+        "horse_core_ev_deterministic_omaha_size_applied",
+        "horse_core_ev_deterministic_preflop_band_resolved",
+        "horse_core_ev_deterministic_river_band_resolved"
+      ],
+      "prefixes": ["horse_core_ev_deterministic_"],
+      "unlessOn": []
+    },
     "omahaRiverCheckedTurnBetReadsHisLineFrequency": {
       "releaseDefault": "off",
       "source": "declared",
@@ -1449,6 +1494,13 @@
       "source": "declared",
       "keys": [],
       "prefixes": ["omaha_turn_pot_"],
+      "unlessOn": []
+    },
+    "omahaRecordReadsItsOwnCell": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": ["omaha_record_own_cell_read"],
+      "prefixes": [],
       "unlessOn": []
     },
     "omahaMultiwayCallNeedsNutShare": {
@@ -1633,6 +1685,13 @@
       "source": "declared",
       "keys": [],
       "prefixes": ["omaha_raised_own_bet_record_"],
+      "unlessOn": []
+    },
+    "horseEstimatesAreSeededPerNode": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": ["horse_estimates_seeded_decided"],
+      "prefixes": [],
       "unlessOn": []
     },
     "omahaBarrelPlanRollIsPriced": {
@@ -2692,6 +2751,13 @@
       "prefixes": [],
       "unlessOn": []
     },
+    "horseSlowplayIsPriced": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": ["horse_slowplay_priced_bet", "horse_slowplay_priced_checked"],
+      "prefixes": [],
+      "unlessOn": []
+    },
     "holdemValueAndCallsArePriced": {
       "releaseDefault": "off",
       "source": "ledger",
@@ -2816,6 +2882,36 @@
         "holdem_turn_people_bluff_no_edge"
       ],
       "prefixes": [],
+      "unlessOn": []
+    },
+    "holdemFacingBetIsTwoSidedAndRecencyPriced": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [
+        "holdem_facing_bet_two_sided_call",
+        "holdem_facing_bet_two_sided_fold",
+        "holdem_facing_bet_two_sided_own_record_read",
+        "holdem_facing_bet_two_sided_size_honesty",
+        "holdem_facing_bet_two_sided_stands",
+        "holdem_facing_bet_two_sided_unpriced"
+      ],
+      "prefixes": ["holdem_facing_bet_two_sided_"],
+      "unlessOn": []
+    },
+    "holdemCashAdaptationParityIsPriced": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [
+        "holdem_cash_adaptation_parity_opening_changed",
+        "holdem_cash_adaptation_parity_seat_rel_call",
+        "holdem_cash_adaptation_parity_seat_rel_open",
+        "holdem_cash_adaptation_parity_small_bet_changed",
+        "holdem_cash_adaptation_parity_small_bet_trapped",
+        "holdem_cash_adaptation_parity_small_bet_upsized",
+        "holdem_cash_adaptation_parity_three_bet",
+        "holdem_cash_adaptation_parity_turn_bluff_bet"
+      ],
+      "prefixes": ["holdem_cash_adaptation_parity_"],
       "unlessOn": []
     },
     "cashDefenceTrimColdCalls": {
@@ -3021,6 +3117,13 @@
       "prefixes": [],
       "unlessOn": []
     },
+    "holdemPremiumFourBetIsOneSize": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["holdem_premium_four_bet_one_size"],
+      "unlessOn": []
+    },
     "holdemTournamentTurnBluffIsPriced": {
       "releaseDefault": "off",
       "source": "ledger",
@@ -3033,6 +3136,40 @@
       ],
       "prefixes": [],
       "unlessOn": ["holdemTournamentRiverBluffIsPriced"]
+    },
+    "holdemTournamentPostflopParityIsPriced": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": [
+        "holdem_tourney_pko_style_unblock_seen",
+        "holdem_tourney_postflop_parity_bluffer_call_seen",
+        "holdem_tourney_postflop_parity_first_bet_seen",
+        "holdem_tourney_postflop_parity_honest_fold_seen",
+        "holdem_tourney_postflop_parity_small_bet_trapped_seen",
+        "holdem_tourney_postflop_parity_small_bet_upsized_seen"
+      ],
+      "prefixes": [],
+      "unlessOn": []
+    },
+    "holdemTournamentShortStackAndBountyIsPriced": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": [
+        "holdem_tourney_light_three_bet_vs_tight_seen",
+        "holdem_tourney_short_stack_all_seat_defence_seen",
+        "holdem_tourney_short_stack_bounty_all_in_seen",
+        "holdem_tourney_short_stack_bounty_reversal_refused_seen",
+        "holdem_tourney_short_stack_bounty_tight_jammer_seen"
+      ],
+      "prefixes": [],
+      "unlessOn": []
+    },
+    "holdemTournamentIcmCacheIsTableShared": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": ["holdem_tourney_icm_cache_table_shared_seen"],
+      "prefixes": [],
+      "unlessOn": []
     },
     "fixedLimitReadIgnoresProbes": {
       "releaseDefault": "off",

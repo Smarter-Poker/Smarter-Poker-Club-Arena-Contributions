@@ -28,25 +28,29 @@
  *   4. End-to-end `HorseLogic.decide` with `horseSlowplayIsPriced: true` is deterministic across
  *      RNG seeds on the check-vs-bet decision and emits `horse_slowplay_priced_checked` on a
  *      priced slowplay check and `horse_slowplay_priced_bet` on a priced value bet.
- *   5. `horseSlowplayIsPriced` stays strictly dark in `OPTION_SWITCH_REFUSED` (never registered
- *      in `OPTION_SWITCH_NAMES`, zero SQL migrations).
+ *   5. `horseSlowplayIsPriced` is registered default OFF in `OPTION_SWITCH_NAMES` (removed from
+ *      `OPTION_SWITCH_REFUSED` 2026-12-06), emits per-hand option receipts naming
+ *      `horseSlowplayIsPriced`, and proves bounded relative decision cost (`measureRelativeCost`).
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { drainFires, enableBrainTelemetry } from './BrainTelemetry.js';
+import { drainFires, enableBrainTelemetry, withDecisionFireScope } from './BrainTelemetry.js';
 import { _clearGtoPostflop } from './GtoPostflop.js';
 import { _clearGtoPostflopV31 } from './GtoPostflopV31.js';
 import { fastRandom, seedFastRandom } from './HorseEval.js';
+import { handOptionReceiptsOf } from './HorseHandOptionReceipts.js';
 import { HorseLogic, type HorseDecideOpts } from './HorseLogic.js';
 import { HorseMind } from './HorseMind.js';
 import { freshExploitCounters } from './HorseOpponentExploit.js';
 import {
   OPTION_SWITCH_NAMES,
   OPTION_SWITCH_REFUSED,
+  OPTION_SWITCH_REGISTRY,
   optionSwitchRefusal,
 } from './HorseOptionSwitch.js';
+import { measureRelativeCost } from '../testing/relativeCost.js';
 import { NLH_REFERENCE_CONTINUATION_SHARPNESS } from './HorseShortDeckMultiwayPriced.js';
 import {
   classifyHoldemFlopTexture,
@@ -807,11 +811,161 @@ describe('LAW: horseSlowplayIsPriced (H4 Monster Slowplay Mix Priced Replacement
     });
   });
 
-  describe('zero-migration OPTION_SWITCH_REFUSED governance', () => {
-    it('keeps horseSlowplayIsPriced refused and unregistered in the SQL switch', () => {
-      expect(Object.hasOwn(OPTION_SWITCH_REFUSED, 'horseSlowplayIsPriced')).toBe(true);
-      expect(optionSwitchRefusal('horseSlowplayIsPriced')).toBeTruthy();
-      expect(OPTION_SWITCH_NAMES).not.toContain('horseSlowplayIsPriced');
+  describe('registered default-OFF option switch, per-hand receipt, and relative cost governance', () => {
+    it('registers horseSlowplayIsPriced as default OFF in the SQL switch (no longer refused)', () => {
+      expect(Object.hasOwn(OPTION_SWITCH_REFUSED, 'horseSlowplayIsPriced')).toBe(false);
+      expect(optionSwitchRefusal('horseSlowplayIsPriced')).toBeNull();
+      expect(OPTION_SWITCH_NAMES).toContain('horseSlowplayIsPriced');
+      const entry = OPTION_SWITCH_REGISTRY.find((e) => e.name === 'horseSlowplayIsPriced');
+      expect(entry?.releaseDefault).toBe('off');
+    });
+
+    it('emits per-hand option receipts naming horseSlowplayIsPriced on priced check and bet (and none when OFF)', () => {
+      const oppTrapId = '10000000-0000-4000-8000-0000000000d1';
+      const oppValueId = '10000000-0000-4000-8000-0000000000d2';
+      HorseMind.importDurableOpponentProfiles([
+        {
+          user_id: oppTrapId,
+          variant: 'nlh',
+          mode: 'cash',
+          size: 'hu',
+          observed_hands: 80,
+          initialized: true,
+          counters: {
+            ...freshExploitCounters(),
+            hands: 80,
+            vpip: 40,
+            pfr: 24,
+            foldToBetOpp: 60,
+            foldToBet: 55,
+            betCheckedToOpp: 60,
+            betCheckedTo: 54,
+          },
+        },
+        {
+          user_id: oppValueId,
+          variant: 'nlh',
+          mode: 'cash',
+          size: 'hu',
+          observed_hands: 80,
+          initialized: true,
+          counters: {
+            ...freshExploitCounters(),
+            hands: 80,
+            vpip: 60,
+            pfr: 10,
+            foldToBetOpp: 60,
+            foldToBet: 6,
+            betCheckedToOpp: 60,
+            betCheckedTo: 6,
+          },
+        },
+      ]);
+      const baseOpts: HorseDecideOpts = {
+        telemetry: true,
+        observeMind: false,
+        v38Ev: false,
+        v29GtoFlop: false,
+        v30GtoTurnRiver: false,
+      };
+      const trapSpot = monsterFlopState({
+        variant: 'nlh',
+        street: 'turn',
+        heroHole: '7h7c',
+        board: 'Ks7d2c9h',
+        oppId: oppTrapId,
+        heroOop: true,
+      });
+      const valueSpot = monsterFlopState({
+        variant: 'nlh',
+        street: 'turn',
+        heroHole: '7h7c',
+        board: 'Ks7d2c9h',
+        oppId: oppValueId,
+      });
+
+      const trapScope = withDecisionFireScope(() => {
+        seedFastRandom(7);
+        HorseLogic.decide(trapSpot.hero, trapSpot.gs as never, 'balanced', undefined, {
+          ...baseOpts,
+          horseSlowplayIsPriced: true,
+        });
+      });
+      expect(handOptionReceiptsOf(trapScope.ruleReceipts) ?? []).toEqual([
+        { option: 'horseSlowplayIsPriced', before: null, after: 'check' },
+      ]);
+
+      const valueScope = withDecisionFireScope(() => {
+        seedFastRandom(7);
+        HorseLogic.decide(valueSpot.hero, valueSpot.gs as never, 'balanced', undefined, {
+          ...baseOpts,
+          horseSlowplayIsPriced: true,
+        });
+      });
+      const valueReceipts = (handOptionReceiptsOf(valueScope.ruleReceipts) ?? []).filter(
+        (r) => r.option === 'horseSlowplayIsPriced'
+      );
+      expect(valueReceipts).toHaveLength(1);
+      expect(valueReceipts[0]?.before).toBeNull();
+      expect(['bet', 'all_in']).toContain(valueReceipts[0]?.after);
+
+      const offScope = withDecisionFireScope(() => {
+        seedFastRandom(7);
+        HorseLogic.decide(trapSpot.hero, trapSpot.gs as never, 'balanced', undefined, {
+          ...baseOpts,
+          horseSlowplayIsPriced: false,
+        });
+      });
+      expect(
+        (handOptionReceiptsOf(offScope.ruleReceipts) ?? []).filter(
+          (r) => r.option === 'horseSlowplayIsPriced'
+        )
+      ).toEqual([]);
+    });
+
+    it('on costs less than 2x off on in-scope monster flop/turn spots (measureRelativeCost)', () => {
+      const oppId = '10000000-0000-4000-8000-0000000000d3';
+      const spots = [
+        monsterFlopState({
+          variant: 'nlh',
+          street: 'flop',
+          heroHole: '7h7c',
+          board: 'Ks7d2c',
+          oppId,
+          heroOop: true,
+        }),
+        monsterFlopState({
+          variant: 'nlh',
+          street: 'turn',
+          heroHole: '7h7c',
+          board: 'Ks7d2c9h',
+          oppId,
+          heroOop: true,
+        }),
+      ];
+      const offOpts: HorseDecideOpts = {
+        telemetry: false,
+        mind: true,
+        v29GtoFlop: false,
+        v30GtoTurnRiver: false,
+        horseSlowplayIsPriced: false,
+      };
+      const onOpts: HorseDecideOpts = { ...offOpts, horseSlowplayIsPriced: true };
+      const cost = measureRelativeCost(
+        () => {
+          for (const s of spots) {
+            seedFastRandom(42);
+            HorseLogic.decide(s.hero, s.gs as never, 'balanced', undefined, onOpts);
+          }
+        },
+        () => {
+          for (const s of spots) {
+            seedFastRandom(42);
+            HorseLogic.decide(s.hero, s.gs as never, 'balanced', undefined, offOpts);
+          }
+        }
+      );
+      expect(cost.ratio).toBeLessThan(2);
     });
   });
 });

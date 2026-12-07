@@ -488,6 +488,8 @@ export interface AllInCallScenario {
   probability: number;
   equity: number;
   winnable: number;
+  /** Optional PKO/bounty chip-equivalent overlay won on knockout (default 0; used only when holdemTournamentShortStackAndBountyIsPriced is ON). */
+  bountyChipValue?: number;
 }
 
 export interface AllInCallPrice {
@@ -521,12 +523,25 @@ export function priceAllInCall(args: {
   for (const s of scenarios) {
     if (!(s.probability > 0)) continue;
     const eq = Math.max(0, Math.min(1, s.equity));
-    ev += s.probability * (eq * s.winnable - bf * (1 - eq) * call);
+    const bounty =
+      typeof s.bountyChipValue === 'number' &&
+      Number.isFinite(s.bountyChipValue) &&
+      s.bountyChipValue > 0
+        ? s.bountyChipValue
+        : 0;
+    ev += s.probability * (eq * (s.winnable + bounty) - bf * (1 - eq) * call);
     mass += s.probability;
   }
   if (!(mass > 0)) return null;
   ev /= mass;
-  const scale = first.winnable + bf * call;
+  const firstBounty =
+    typeof first.bountyChipValue === 'number' &&
+    Number.isFinite(first.bountyChipValue) &&
+    first.bountyChipValue > 0
+      ? first.bountyChipValue
+      : 0;
+  const effectiveWinnable = first.winnable + firstBounty;
+  const scale = effectiveWinnable + bf * call;
   const margin = ev / scale;
   return {
     equity: first.equity,
@@ -535,7 +550,7 @@ export function priceAllInCall(args: {
     ev,
     margin,
     call,
-    winnable: first.winnable,
+    winnable: effectiveWinnable,
     verdict: margin > 0 ? 'call' : 'fold',
   };
 }

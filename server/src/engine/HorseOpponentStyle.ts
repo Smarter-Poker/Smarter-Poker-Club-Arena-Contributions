@@ -2075,6 +2075,9 @@ export function isValueBettor(style: OpponentStyleRead | null | undefined): bool
   );
 }
 
+/** Minimum pot fraction for continuous size-conditioned honesty under holdemFacingBetIsTwoSidedAndRecencyPriced. */
+export const HOLDEM_CONTINUOUS_HONESTY_MIN_POT_FRACTION = 0.4;
+
 export interface BigBetSpot {
   street: 'flop' | 'turn' | 'river';
   /** the wager as a share of the pot before it */
@@ -2083,6 +2086,12 @@ export interface BigBetSpot {
   isRaise: boolean;
   /** hero holds a blocker to the value hands (blocker context at the decision) */
   heroHasBlocker?: boolean;
+  /**
+   * holdemFacingBetIsTwoSidedAndRecencyPriced (default OFF): when supplied (e.g. 0.40), replaces the hard
+   * 0.66-pot floor with continuous size-conditioned scaling from `continuousMinPotFraction` (0.60x) up to
+   * `bigBetMinPotFraction` (1.00x), and includes turn raises. Absent: 100% byte-identical with OFF.
+   */
+  continuousMinPotFraction?: number;
 }
 
 /**
@@ -2104,23 +2113,47 @@ export function bigBetRespect(
   if (!actionable(style) || style.bettingRange.side !== 'value-weighted') return 0;
   const T = STYLE_THRESHOLDS;
   const e = style.bettingRange.evidence;
-  const large = num(spot.potFraction) >= T.bigBetMinPotFraction;
+  const frac = num(spot.potFraction);
+  const continuousMin =
+    typeof spot.continuousMinPotFraction === 'number' &&
+    Number.isFinite(spot.continuousMinPotFraction) &&
+    spot.continuousMinPotFraction > 0 &&
+    spot.continuousMinPotFraction < T.bigBetMinPotFraction
+      ? spot.continuousMinPotFraction
+      : null;
+  const large = frac >= T.bigBetMinPotFraction;
+  const continuousQualifies = continuousMin !== null && frac >= continuousMin;
+  const sizeScale = large
+    ? 1
+    : continuousQualifies
+      ? 0.6 +
+        0.4 *
+          clamp(
+            (frac - (continuousMin as number)) /
+              Math.max(1e-6, T.bigBetMinPotFraction - (continuousMin as number)),
+            0,
+            1
+          )
+      : 0;
   let share: number;
   let basis: number;
   if (spot.street === 'river' && spot.isRaise) {
     share = T.bigBetNonRiverBetShare;
-    basis = e.frequencyValue;
-  } else if (spot.street === 'river' && large) {
-    share = 1;
+    basis = continuousMin !== null ? noisyOr([e.shownValue, e.frequencyValue]) : e.frequencyValue;
+  } else if (spot.street === 'river' && (large || continuousQualifies)) {
+    share = sizeScale;
     basis = noisyOr([e.shownValue, e.frequencyValue]);
-  } else if (spot.street === 'turn' && !spot.isRaise && large) {
+  } else if (spot.street === 'turn' && spot.isRaise && continuousMin !== null) {
     share = T.bigBetNonRiverBetShare;
-    basis = e.frequencyValue;
+    basis = noisyOr([e.shownValue, e.frequencyValue]);
+  } else if (spot.street === 'turn' && !spot.isRaise && (large || continuousQualifies)) {
+    share = T.bigBetNonRiverBetShare * sizeScale;
+    basis = continuousMin !== null ? noisyOr([e.shownValue, e.frequencyValue]) : e.frequencyValue;
   } else return 0;
   // A2 SIZING: on the river, what his called bets of THIS size showed decides first. Bluff-weighted at this size:
   // no respect; value-weighted at this size: that evidence (shown-vs-unshown discounted) joins the basis.
   if (spot.street === 'river') {
-    const sized = style.signals.shownBySize[sizeBucketOf(num(spot.potFraction))];
+    const sized = style.signals.shownBySize[sizeBucketOf(frac)];
     if (sized.side === 'bluff') return 0;
     if (sized.side === 'value')
       basis = noisyOr([basis, sized.magnitude * sized.discount * style.confidenceCap]);

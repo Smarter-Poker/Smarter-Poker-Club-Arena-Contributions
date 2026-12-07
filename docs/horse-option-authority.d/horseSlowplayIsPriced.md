@@ -1,6 +1,6 @@
-# horseSlowplayIsPriced: authority for the live switch (unregistered / dark)
+# horseSlowplayIsPriced: authority for the live switch
 
-**State: OFF in source (read `=== true`), held in `OPTION_SWITCH_REFUSED` (zero SQL migrations, zero switch rows), not yet registered in the SQL option switch (registration rides the switch-list route and rename to `horseSlowplayIsPriced.md`). Evidence NOT MET.** Rows of `docs/HORSE-DECISION-CHANGE-EVIDENCE.md` met: mechanism, scope, receipts-designed, tests, off-identity, and HVH48 D+E hard-safety replay (`0` illegal / `0` refusals / `0` errors); activation-evidence sample size on people-only changed decisions is below the declared `n >= 20` bar (`n = 13` incl. resizes; `1` action-kind change); no live evidence.
+**State: OFF** (default OFF in source, read `=== true`; registered in the SQL option switch via `supabase/migrations/20261206235958_horse_option_register_slowplay_priced.sql`, no switch row; staged in `OPTION_SHADOW_STAGE` for `nlh_cash`, `nlh_lightning`, `nlh_tournament` flop/turn). **Evidence NOT MET.** Rows of `docs/HORSE-DECISION-CHANGE-EVIDENCE.md` met: mechanism (removes live `V2-slowplay` coin flip per Owner Ruling 2026-12-03), scope, per-hand and acted receipts (`horse_slowplay_priced_checked`, `horse_slowplay_priced_bet`), tests + relative-cost proof (`AHorseSlowplayIsPriced.law.test.ts`), off-identity (0/28,000), HVH48 D+E hard-safety replay (`0` illegal / `0` refusals / `0` errors), and Look 1 people-only replay 2026-12-05 (reach leg met: `n = 20` changed people-only decisions across 12 people, top person 3/20; real-card EV leg met: `+3.13 ± 0.81 bb` per changed decision, total `+62.69 bb`; without top person `n = 17`, `+3.09 ± 0.94 bb`). Evidence remains NOT MET overall until the live shadow trial passes its watch-only bars and the audited-verdict leg (not evaluated on Look 1 un-audited hands) is closed.
 
 Criteria declared before build or replay: `/Volumes/SmarterWork/agent-work/extreme-capacity/hd-abe2654e/criteria/CRITERIA-H4-SLOWPLAY-PRICED.md` (sha256 `5791476db747bfe945f0ef3dab049059c9fa0e78ad63c00e25084d55246bc693`, HORSE DECISIONS lane 2026-11-22).
 
@@ -19,6 +19,13 @@ Unowned blanket random coin flip `H4` (`HorseLogic.ts`: `!isRiver && wetness < 0
 - r2b (2026-11-24, addendum `hd-01BNteGZ/sp/CRITERIA-H4-SLOWPLAY-PRICED-R2B-ADDENDUM.md`, sha256 `3212ee024a3551d6aee14481518468d462a5c8381c764bff1ac15e23ceafef12`): in position the Horse acts last on the street with no bet faced, so its check closes the street: stab probability `B = 0` and `EV(check) = e * P`. Out of position unchanged.
 - r2c (2026-11-24, addendum `hd-01BNteGZ/sp/CRITERIA-H4-SLOWPLAY-PRICED-R2C-ADDENDUM.md`, sha256 `837667b1545af55dbbe4355968b01a4ae133db9b01e1c9e0fa4f6a2be1103a0c`, after audit `hd-01BNteGZ/aud/AUDIT.md`): replaces the r2b position rule. A stab is charged only by opponents who act after the Horse on this street and are live and not all-in (`canStab`, from dealer-relative seat order with the V17 players-behind predicate, independent of the street-IQ switch); none can stab: `B = 0`, `EV(check) = e * P`. Called equity `e_c = e ^ (1 + kappa * meanG)`, `meanG` = mean over opponents of `F_i / (1 - F_i)` (per-opponent, as `kappa` was measured; an all-in seat enters with `g = 0`). Heads-up equal to r2.
 
+## Prior anchor
+
+- Baseline: equilibrium fold / stab response anchored by the measured NLH empirical priors in `server/src/engine/holdemEmpiricalPriors.ts` (`estimateHoldemFlopCbetFold`, `estimateHoldemTurnBetFold`, `estimateHoldemBetWhenCheckedTo`) and conditioned called equity `e_c = e ^ (1 + kappa * meanG)` with `NLH_REFERENCE_CONTINUATION_SHARPNESS` (`kappa` flop `0.3151`, turn `0.4068`), combined with `EV(bet)` vs `EV(check)` utility under `heroBubbleFactor`.
+- Population weight: smooth Empirical-Bayes shrinkage blends the measured NLH pool prior (`holdemEmpiricalPriors.ts`, flop/turn fold-to-bet and bet-when-checked-to) with the opponent's own counts; because the measured stab pot fraction (flop `0.5009`, turn `0.6185`) is currently dominated by Horse bets (known limitation S3), its influence is bounded to the check-branch stab term and reduced whenever an opponent's own record is observed or when no live opponent can act behind (`B = 0`, `EV(check) = e * P`).
+- Own record: each live opponent's own `HorseMind` `ExploitCounters` (`foldToBet`, `betCheckedTo`) dominate the shrunk fold and stab rates as that opponent's observed opportunity count grows.
+- No unshown cards: only public table state, the deciding Horse's own hole cards and equity, `heroBubbleFactor`, and each live opponent's public `ExploitCounters` are read; zero unshown opponent hole cards are ever read to fit or evaluate any input.
+
 ## Known limitations (activation blockers)
 
 - S2, continuation sharpness not converged: the measured `kappa` rises with the number of villain-strength samples K (NLH turn 0.326 at K 14, 0.372 at K 40, 0.4068 at K 120; flop 0.295 / 0.327 / 0.3151), so the pinned turn value is likely still low; its +/- SE is bootstrap over spots and omits this bias. It was fit on uniform-random hero and villain hands (0.02 < e < 0.98), not on monster hands or real ranges.
@@ -30,8 +37,17 @@ Unowned blanket random coin flip `H4` (`HorseLogic.ts`: `!isRiver && wetness < 0
 
 ## Receipts & Tests
 
-- Receipts (`HorseDataLedger.ts`): `horse_slowplay_priced_checked`, `horse_slowplay_priced_bet`.
-- Dedicated law (`docs/laws.d/server-src-engine-AHorseSlowplayIsPriced.md`): `server/src/engine/AHorseSlowplayIsPriced.law.test.ts` (r2c: 22/22 passing).
+- Acted & per-hand receipts (`HorseDataLedger.ts`, `HorseHandOptionReceipts.ts`, `scripts/ops/horse-option-acted-receipts.json`): `horse_slowplay_priced_checked`, `horse_slowplay_priced_bet` (per-hand rule receipts recorded with `before: null` because option-off is the `V2-slowplay` random coin flip).
+- Dedicated law & relative-cost proof (`docs/laws.d/server-src-engine-AHorseSlowplayIsPriced.md`, `HorseOptionCostProof.ts`): `server/src/engine/AHorseSlowplayIsPriced.law.test.ts` (r2c + registration + per-hand receipts + `measureRelativeCost` < 2x).
+- Shadow stage (`HorseOptionShadowStage.ts`): staged for `nlh_cash`, `nlh_lightning`, `nlh_tournament` on `flop` and `turn`.
+
+## Proposed Rollback Rule
+
+- Immediate rollback (set switch row back to `off` via audited `fn_ca_horse_option_switch_set`) if any of the following occurs in shadow or live play:
+  1. Hard safety: any illegal action, refusal, or brain exception attributable to `horseSlowplayIsPriced` (`> 0`).
+  2. Latency / breaker: worker latency breaker trips (`> 150 ms` single re-decision or 3 of 20 `> 50 ms` net of major GC) or `gc_rate_above_live` flags DIRTY in `horse-option-shadow-watch`.
+  3. Acted leak in shadow: any `horse_slowplay_priced_checked` or `horse_slowplay_priced_bet` acted counter fires while the switch row is `shadow`.
+  4. Direction / live EV harm: in live play (`on`), per-hand realized EV across people-present hands carrying `horseSlowplayIsPriced` receipts drops below `0` by more than `2 SE` (with `n >= 20` changed people-only decisions), or unexpected direction changes occur outside monster flop/turn check-vs-bet spots (e.g. any fold or out-of-scope Omaha / Fixed-Limit receipt).
 
 ## Replay
 
@@ -115,4 +131,4 @@ Owner, 2026-12-03: "there are never to be random coin flips in Horse decisions; 
 - With this option ON, inside its scope (not Omaha, not fixed limit): the arm that holds that draw is not reached, no random number is consumed for the check-or-bet choice, and the choice is the comparison of EV(check) and EV(bet) in `priceMonsterSlowplay`. `HorseSlowplayPriced.ts` holds no draw of any kind; `HorseRunItTwicePriced.test.ts` ("the five priced modules of this lane draw nothing") pins that with the census's own scanner.
 - What still draws in the same spot with this option ON, and is not this option's: when the priced answer is a bet, the size of that bet still carries the monster size jitter (census id `MONSTER-size2`, `fastRandom() * 0.1` or `* 0.2` of pot) and the snap jitter of every snapped size (`V9-snap`, plus or minus 4% of pot). Both are class A-size and belong to the sizing lane. This option prices the check against the bet at the mean of that jitter (`+ 0.05` and `+ 0.4` in `horseSlowplayPricedDecision`), so the action is decided by math and the size is not yet.
 - Outside its scope (Omaha, fixed limit) the old draw still runs with this option ON; its replacement there belongs to the PLO owners.
-- This section records what the code does. It changes no evidence and no state: the option is OFF, unregistered and has no switch row.
+- This section records what the code does. The option is now registered default OFF via `supabase/migrations/20261206235958_horse_option_register_slowplay_priced.sql` with no switch row; it stays OFF in production until shadow verification and the remaining switch-gate criteria are satisfied.

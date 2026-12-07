@@ -18,6 +18,14 @@
  *  (b) The first draw after harnessStreamSeed is uniform over 10,000 nodes for every harness seed index, and the
  *      raw scheme it replaced is not (the check can fail).
  *  (c) The scripts' copy (scripts/ops/horse-decision-crossbuild-replay-lib.mjs) equals the engine's on 10,000 keys.
+ *  (d) (2026-12-05, FIND15) A LAW TEST THAT REPLAYS RECORDED HANDS is a measuring harness too. (a) reads only the
+ *      harness roots and skips every `*.test.ts`, so the Phase 3 law (HorseFourBetThenFoldRealHands, 83 real hands)
+ *      reseeded the stream raw by itself, never through replayAt, and passed only because the first raw draw put the
+ *      strength jitter at ~0 (on 200 node-mixed streams it found 13 hand-styles taking the path). So every
+ *      `seedFastRandom(...)` in a `*.law.test.ts` under server/src that imports a `.fixture.json` or is named
+ *      realHands goes through harnessStreamSeed / harnessStreamSeedFor (a regression pin says so with
+ *      pinnedRawSeeds). The raw calls of 2026-12-05 are listed by exact call (a ratchet: an entry that no longer
+ *      exists fails, so a law moved onto the helper leaves the list); a new or edited raw call fails.
  *
  * Root cause record: docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md, "A replay harness seeds the strategy stream
  * through one mixer".
@@ -182,9 +190,90 @@ const HARNESS_SEED_INDICES = [1, 7, 42, 99, 2026, 3, 11, 17, 23, 31, 20261122];
 /** 1% two-sided KS critical value for n = 10,000. */
 const KS_CRIT = 1.63 / Math.sqrt(10_000);
 
+const REAL_HAND_LAW_RAW_20261205: readonly string[] = Object.freeze([
+  'server/src/engine/AHoldemAllInCallReferenceReceiptIsValid.law.test.ts|seedFastRandom(1)',
+  'server/src/engine/AHoldemAllInCallReferenceReceiptIsValid.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/AHoldemTournamentAllInCallIsPriced.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/HoldemHotpathLatencyBitIdentical.law.test.ts|seedFastRandom(12345)',
+  'server/src/engine/HoldemHotpathLatencyBitIdentical.law.test.ts|seedFastRandom(2026)',
+  'server/src/engine/HoldemHotpathLatencyBitIdentical.law.test.ts|seedFastRandom(777)',
+  'server/src/engine/HoldemValueAndCallsArePriced.law.test.ts|seedFastRandom(4242)',
+  'server/src/engine/HorseOmahaBlanketRowsOffInPlo45Cash.law.test.ts|seedFastRandom(1)',
+  'server/src/engine/HorseOmahaCheckedToBetMeasuredResponse.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/HorseOmahaNoBlanketRule.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/HorseOmahaNoCategoricalRules.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/HorseOmahaOptionGameScope.law.test.ts|seedFastRandom(1)',
+  'server/src/engine/HorseOmahaPreflopReraiseDefence.realHands.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/HorseOmahaReraisedPositionVsEveryone.realHands.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/HorseOmahaReraisedPotPriced.realHands.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/HorseOmahaRiverBetCheckRecord.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/HorseOmahaRiverBetFoldRecord.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/HorseOmahaRiverCheckedToBet.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/HorseOmahaRiverFirstToActBet.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/HorsePlayStyles.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/HorseWagerRuleStageReceipts.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/aVpipFloorLimpFoldsToARaise.law.test.ts|seedFastRandom(7)',
+  'server/src/engine/aVpipFloorLimpFoldsToARaise.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/anOmahaOpenerFacingThreeBetRealisedPrice.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/anOmahaReraisedPotFoldReraiseIsPriced.realHands.law.test.ts|seedFastRandom(seed)',
+  'server/src/engine/omahaMathCore/OmahaMathCoreNoCategoricalRules.law.test.ts|seedFastRandom(1)',
+  'server/src/engine/omahaMathCore/OmahaMathCoreNoCategoricalRulesFallback.law.test.ts|seedFastRandom(1)',
+]);
+
+/** The law tests that replay recorded hands: a `*.law.test.ts` under server/src importing a `.fixture.json`, or named
+ *  realHands. */
+function realHandLawFiles(): string[] {
+  const all: string[] = [];
+  const walkAll = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      if (name === 'node_modules' || name.startsWith('.')) continue;
+      const full = join(dir, name);
+      if (statSync(full).isDirectory()) walkAll(full);
+      else if (name.endsWith('.law.test.ts')) all.push(full);
+    }
+  };
+  walkAll(join(ROOT, 'server/src'));
+  return all.filter(
+    (full) =>
+      /realHands/i.test(full) || /from\s+'[^']*\.fixture\.json'/.test(readFileSync(full, 'utf8'))
+  );
+}
+
+/** The raw stream seeds of the real-hand law tests, as `<file>|seedFastRandom(<arg>)`. */
+function realHandLawRawSeeds(): string[] {
+  const out: string[] = [];
+  for (const full of realHandLawFiles()) {
+    const rel = relative(ROOT, full).split('\\').join('/');
+    const src = readFileSync(full, 'utf8');
+    for (const arg of streamSeedCalls(src))
+      if (!seedIsMixed(arg, src)) out.push(`${rel}|seedFastRandom(${arg})`);
+  }
+  return [...new Set(out)].sort();
+}
+
 describe('a measuring harness seeds the strategy stream through one mixer', () => {
   it('(a) every stream seed in a benchmark, replay or script goes through harnessStreamSeed', () => {
     expect(violations()).toEqual([]);
+  });
+
+  it('(d) a real-hand law test seeds the stream through the helper; only the listed raw calls of 2026-12-05 remain', () => {
+    const raw = realHandLawRawSeeds();
+    expect(raw.filter((k) => !REAL_HAND_LAW_RAW_20261205.includes(k))).toEqual([]);
+    // ratchet: a listed call that is gone (moved onto the helper) leaves the list
+    expect(REAL_HAND_LAW_RAW_20261205.filter((k) => !raw.includes(k))).toEqual([]);
+  });
+
+  it('(d) the Phase 3 law (83 real 4-bet-then-fold hands) is a real-hand law and is on the helper', () => {
+    const f = 'server/src/engine/HorseFourBetThenFoldRealHands.law.test.ts';
+    expect(realHandLawFiles().map((x) => relative(ROOT, x).split('\\').join('/'))).toContain(f);
+    const src = readFileSync(join(ROOT, f), 'utf8');
+    expect(streamSeedCalls(src)).toEqual(['harnessStreamSeedFor(seeds, nodeKey, seed)']);
+    // the scan can fail: the raw scheme it replaced is caught
+    expect(
+      streamSeedCalls('seedFastRandom(mixed ? harnessStreamSeed(k, seed) : seed);').map((c) =>
+        seedIsMixed(c, '')
+      )
+    ).toEqual([false]);
   });
 
   it('(a) only a test file pins the raw stream (pinnedRawSeeds)', () => {

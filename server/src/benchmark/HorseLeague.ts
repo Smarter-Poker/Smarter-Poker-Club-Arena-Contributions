@@ -3607,6 +3607,31 @@ const PLO_MULTIWAY_RIVER_BLUFF_GRADE_CARDS: LeagueMatchup[] = (['plo4', 'plo5'] 
     }))
 );
 export const DEVELOPMENT_LEAGUE_CARDS: readonly LeagueMatchup[] = Object.freeze([
+  // 2026-12-05 lead-15 FIND15 (holdemPremiumFourBetIsOneSize, default OFF, dark): a premium facing exactly a 3-bet
+  // 4-bets at the one rule-2 size or flats; a switches it on, b is today's brain. Graded by the lane's real-node
+  // replay and the audited replay (docs/horse-option-authority.d/holdemPremiumFourBetIsOneSize.md).
+  {
+    name: 'cash6_holdem_premium_four_bet_is_one_size',
+    seats: 6,
+    pairs: 6000,
+    hybridBaseline: true,
+    moodClock: 'deal_seed',
+    handIdentity: 'deal_seed',
+    a: { holdemPremiumFourBetIsOneSize: true },
+    b: {},
+  },
+  // 2026-12-05 lead-15 FIND15 (omahaCheapCallEquityIsNodeKeyed, default OFF, dark, PLO4/PLO5 only): the token-price
+  // call priced on a node-keyed equity estimate; a adds the option to the live Omaha set, b is the live set. Graded by
+  // the lane's real-node replay and the audited replay (docs/horse-option-authority.d/omahaCheapCallEquityIsNodeKeyed.md).
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_cheap_call_equity_is_node_keyed_6max`,
+    variant,
+    seats: 6,
+    pairs: 6000,
+    productionStyles: true,
+    a: { ...OMAHA_LIVE_OPTIONS_20261126, omahaCheapCallEquityIsNodeKeyed: true },
+    b: { ...OMAHA_LIVE_OPTIONS_20261126 },
+  })),
   ...PLO_RIVER_OPENING_GRADE_CARDS,
   ...PLO_OPENING_BLUFF_GRADE_CARDS,
   ...PLO_MULTIWAY_RIVER_BLUFF_GRADE_CARDS,
@@ -3900,6 +3925,47 @@ export const DEVELOPMENT_LEAGUE_CARDS: readonly LeagueMatchup[] = Object.freeze(
     a: { v67RiverBetRaisedOnePair: true, v67RiverBetRaisedOnePairIsPriced: true },
     b: { v67RiverBetRaisedOnePair: true },
   },
+  // 2026-12-06 NLH tournament Burls & Wave-2 parity + short-stack/PKO + table-shared ICM cache cards
+  // (default OFF, registered at shadow cap; declared in DEVELOPMENT_LEAGUE_CARDS).
+  {
+    name: 'mtt6_holdem_tournament_postflop_parity_is_priced',
+    variant: 'nlh',
+    seats: 6,
+    stackBB: 30,
+    context: bigBlindAnteMttContext(6, 30),
+    pairs: 6000,
+    hybridBaseline: true,
+    moodClock: 'deal_seed',
+    handIdentity: 'deal_seed',
+    a: { holdemTournamentPostflopParityIsPriced: true },
+    b: {},
+  },
+  {
+    name: 'mtt6_holdem_tournament_short_stack_and_bounty_is_priced',
+    variant: 'nlh',
+    seats: 6,
+    stackBB: 20,
+    context: bigBlindAnteMttContext(6, 20),
+    pairs: 6000,
+    hybridBaseline: true,
+    moodClock: 'deal_seed',
+    handIdentity: 'deal_seed',
+    a: { holdemTournamentShortStackAndBountyIsPriced: true },
+    b: {},
+  },
+  {
+    name: 'mtt6_holdem_tournament_icm_cache_is_table_shared',
+    variant: 'nlh',
+    seats: 6,
+    stackBB: 25,
+    context: bigBlindAnteMttContext(6, 25),
+    pairs: 6000,
+    hybridBaseline: true,
+    moodClock: 'deal_seed',
+    handIdentity: 'deal_seed',
+    a: { holdemTournamentIcmCacheIsTableShared: true },
+    b: {},
+  },
 ]);
 export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
   { name: 'v11_leak_fixes', a: {}, b: { v11: false } },
@@ -4130,9 +4196,9 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     a: { holdemDangerBoardEquityIsPriced: true },
     b: {},
   },
-  // 2026-11-22 HORSE DECISIONS lane (horseSlowplayIsPriced, default OFF, Evidence NOT MET on HVH48 D+E n=13 < 20):
-  // replaces the H4 monster slowplay coin flip with deterministic EV pricing against empirical fold/stab priors,
-  // continuous free-card erosion, and heroBubbleFactor. Declared dark card; OPTION_SWITCH_REFUSED (0 migrations).
+  // 2026-11-22 HORSE DECISIONS lane (horseSlowplayIsPriced, default OFF; registered 2026-12-06 after Look 1 +3.13 +/- 0.81 bb n=20):
+  // replaces the H4 (V2-slowplay) monster slowplay coin flip with deterministic EV pricing against measured NLH fold/stab priors,
+  // conditioned called equity, and heroBubbleFactor. Declared in DEVELOPMENT_LEAGUE_CARDS.
   {
     name: 'nlh_horse_slowplay_is_priced',
     variant: 'nlh',
@@ -4159,6 +4225,18 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     a: { v17PosIsPriced: true },
     b: {},
   },
+  // 2026-12-04 PLO-OWNER lead-14 lane MCSEED (horseEstimatesAreSeededPerNode, default OFF): every postflop Monte Carlo
+  // estimate seeded by the node (HorseEval ESTIMATE_SITE), PLO4 / PLO5 / NLH, six-max mirror.
+  ...(['plo4', 'plo5', 'nlh'] as const).map((variant) => ({
+    name: `${variant}_horse_estimates_are_seeded_per_node`,
+    variant,
+    seats: 6,
+    stackBB: 100,
+    pairs: 6000,
+    productionStyles: true,
+    a: { horseEstimatesAreSeededPerNode: true },
+    b: {},
+  })),
   {
     name: 'nlh_mtt_v17_pos_is_priced',
     variant: 'nlh',
@@ -5403,6 +5481,18 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     a: { omahaOpponentLifetimeHudDecides: true, omahaSeatRelativeAggressionIsPriced: true },
     b: { omahaOpponentLifetimeHudDecides: true },
   })),
+  // 2026-12-06 horseCoreEvIsDeterministic (default OFF): deterministic argmax EV (V38-mix, river/preflop call
+  // bands), neutral mood/jitter/tie-break, deterministic v87SpotUnit and Omaha value-size/slowplay/priced-mix units.
+  ...(['plo4', 'plo5', 'nlh'] as const).map((variant) => ({
+    name: `${variant}_horse_core_ev_is_deterministic`,
+    variant,
+    seats: 6,
+    stackBB: 100,
+    pairs: 6000,
+    productionStyles: true,
+    a: { horseCoreEvIsDeterministic: true },
+    b: {},
+  })),
   // 2026-11-29 PLO-OWNER lead-11 lane LINEREC (default OFF, PLO4/PLO5 cash): the heads-up river bettor's own record on
   // the checked-turn line as the prior of his shown record, on top of the people-measured facing-bet prior.
   ...(['plo4', 'plo5'] as const).map((variant) => ({
@@ -5805,6 +5895,24 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     a: { holdemTurnBluffIsPricedOnPeople: true },
     b: {},
   },
+  // 2026-12-06 NLH cash Burls / Wave-2 parity (default OFF): two-sided facing-bet & facing-raise defence with
+  // 12h/72h recency, pooled shift, fold-spiral breaker, continuous 0.40-pot honesty, and lifetime+7d HUD prior.
+  {
+    name: 'nlh_holdem_facing_bet_is_two_sided_and_recency_priced',
+    variant: 'nlh',
+    pairs: 6000,
+    a: { holdemFacingBetIsTwoSidedAndRecencyPriced: true },
+    b: {},
+  },
+  // 2026-12-06 NLH cash Wave-2 adaptation parity (default OFF): all-lines turn bluffs, deterministic EV light
+  // 3-bets/squeezes replacing !tightOpener, sizing elasticity, small-bet protection, deep turn realization, IP/OOP.
+  {
+    name: 'nlh_holdem_cash_adaptation_parity_is_priced',
+    variant: 'nlh',
+    pairs: 6000,
+    a: { holdemCashAdaptationParityIsPriced: true },
+    b: {},
+  },
   // 2026-12-04 lead-14 MTTBET (default OFF): the Hold'em tournament first bet priced on people's measured fold, in the
   // six-max MTT far from the money (30bb) and on the three-left Sit & Go bubble (bubble factor priced from the stacks);
   // a switches it on, b is today's brain.
@@ -5994,6 +6102,16 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     pairs: 6000,
     productionStyles: true,
     a: { ...OMAHA_LIVE_OPTIONS_20261118, omahaOpenerFacingThreeBetRealisedPrice: true },
+    b: { ...OMAHA_LIVE_OPTIONS_20261118 },
+  })),
+  // 2026-12-03 PLO-OWNER lead-13 worker KEYTYPE (default OFF, PLO4/PLO5 cash only): omahaRecordReadsItsOwnCell
+  // (a price that reads the bettor's own record compares it with people of the record's own learner cell).
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_record_reads_its_own_cell`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: { ...OMAHA_LIVE_OPTIONS_20261118, omahaRecordReadsItsOwnCell: true },
     b: { ...OMAHA_LIVE_OPTIONS_20261118 },
   })),
   // 2026-11-20 EMERG lane PREFLOP-2 (default OFF, PLO4/PLO5 cash only): omahaReraiseRangeIsMeasured (a final call
@@ -9347,6 +9465,20 @@ export const UNMEASURABLE_MATCHUPS: readonly UnmeasurableMatchup[] = Object.free
       'server/src/engine/AMultiBoardFreerollIsPriced.law.test.ts and via dedicated paired ' +
       'multi-board NLH/PLO4 bomb-pot evaluation. What would change this: extending HorseLeague ' +
       'to deal double-board bomb-pot hands.',
+  },
+  {
+    name: 'omaha_bomb_pot_facing_bet_is_priced',
+    variant: 'plo5',
+    a: { omahaBombPotFacingBetIsPriced: true },
+    b: {},
+    reason:
+      'HorseLeague deals single-board hands without bomb pots (no bombPot flag, no communityCards2), whereas ' +
+      'omahaBombPotFacingBetIsPriced (DEFAULT OFF) acts only in PLO5 cash bomb pots dealt on two boards, facing a ' +
+      'wager, and returns its input everywhere else, so 0 of 6,000 pairs can ever diverge in this league harness. ' +
+      'What was measured instead: the real people-present PLO5 two-board bomb pots of a held-out week (realised chips ' +
+      'from the node on) and a two-board bomb-pot guard harness against a value-only bettor and a bluffer ' +
+      '(plo-lead7-01TLQer8/l14-bombpot), pinned in server/src/engine/anOmahaBombPotFacingBetIsPriced.law.test.ts. ' +
+      'What would change this: extending HorseLeague to deal two-board bomb-pot hands.',
   },
   {
     name: 'multiboard_non_freeroll_is_priced',

@@ -1,7 +1,7 @@
 import type { Card, SeatPlayer } from '../../types.js';
 import type { HorseGameStateV2 } from '../HorseLogic.js';
 import { RANKS, RANK_VALUES, SUITS } from '../PokerEngine.js';
-import { saveFastRandom, type HorseEquityOutcomeSample } from '../HorseEval.js';
+import { estimateStreamStart, ESTIMATE_SITE, type HorseEquityOutcomeSample } from '../HorseEval.js';
 import { horsePolicyDealtPlayers } from '../multiway/DealtSeatCensus.js';
 import {
   omahaVariantEquityFromShowdowns,
@@ -290,7 +290,8 @@ export function sampleOmahaVariantEquity(
   );
   if (!active.length || dealt.length * pack.holes + 5 - state.communityCards.length > deck.length)
     return null;
-  let stream = saveFastRandom() ^ 0x51a7e11;
+  // horseEstimatesAreSeededPerNode: inside a node frame the start is the site's node seed (HorseEval ESTIMATE_SITE).
+  let stream = estimateStreamStart(ESTIMATE_SITE.OVAR) ^ 0x51a7e11;
   for (const card of hero.cards)
     for (const char of `${card.rank}:${card.suit}`)
       stream = Math.imul(stream ^ char.charCodeAt(0), 16777619);

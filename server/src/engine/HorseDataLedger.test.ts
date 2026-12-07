@@ -121,6 +121,10 @@ const BRAIN_SOURCE = BRAIN_FILES.map(read).join('\n');
 // their own receipt where they act. These files are read for telemetry keys
 // only; they read no HorseDecideOpts control and no game-state field.
 const RECEIPT_ONLY_FILES = [
+  // omahaRecordReadsItsOwnCell (2026-12-03): the one ratio and the measured range count an own-cell record read where
+  // it is made (they read the reference the record carries, never an option)
+  'engine/HorseOmahaFacingBetPeoplePrior.ts',
+  'engine/HorseOmahaMeasuredBettorRange.ts',
   'engine/ServerTableEngineBase.ts',
   'engine/horseDecision/ownPublicHistory.ts',
   'services/HorseExactOpponentMemory.ts',
@@ -175,6 +179,8 @@ const RECEIPT_ONLY_FILES = [
   // PLO-OWNER lead-12 RR-FLOP 2026-12-01 (default off): the re-raised flop fold price fires its call and fold
   // receipts where it answers (HorseLogic only hands it the fold).
   'engine/HorseOmahaReraisedFlopFoldPriced.ts',
+  // PLO-OWNER lead-14 BOMBPOT 2026-12-03 (default off): the bomb-pot facing-bet price fires its receipts where it answers.
+  'engine/HorseOmahaBombPotFacingBetPriced.ts',
   // PLO-OWNER lead-13 FLOP3B 2026-12-03 (default off): the re-raised flop realised price fires its call and fold
   // receipts where it answers (HorseLogic only hands it the fold).
   'engine/HorseOmahaReraisedFlopRealisedPrice.ts',

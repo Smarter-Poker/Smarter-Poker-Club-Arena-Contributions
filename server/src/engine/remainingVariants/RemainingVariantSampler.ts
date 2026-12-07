@@ -2,7 +2,8 @@ import type { Card, SeatPlayer } from '../../types.js';
 import type { HorseGameStateV2 } from '../HorseLogic.js';
 import { RANK_VALUES, RANKS, SUITS } from '../PokerEngine.js';
 import {
-  saveFastRandom,
+  estimateStreamStart,
+  ESTIMATE_SITE,
   scoreHoldem,
   scoreOmahaLow,
   type HorseEquityOutcomeSample,
@@ -564,7 +565,8 @@ export function sampleRemainingVariantEquity(
   ).filter((c) => !known.has(c.rank + ':' + c.suit));
   if (!active.length || dealt.length * pack.holes + 5 - state.communityCards.length > deck.length)
     return null;
-  let stream = saveFastRandom() ^ 0x51a7e12;
+  // horseEstimatesAreSeededPerNode: inside a node frame the start is the site's node seed (HorseEval ESTIMATE_SITE).
+  let stream = estimateStreamStart(ESTIMATE_SITE.RVAR) ^ 0x51a7e12;
   for (const card of knownCards)
     for (const char of card.rank + ':' + card.suit)
       stream = Math.imul(stream ^ char.charCodeAt(0), 16777619);

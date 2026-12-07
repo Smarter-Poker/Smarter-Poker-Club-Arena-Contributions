@@ -49,6 +49,8 @@ const COVERED = [
   // 2026-12-02 (hardening audit of the 2026-12-01 merges, P17): every option section is listed here
   'omahaTurnBetPriorIsPotTypeSplit',
   'omahaReraisedFlopFoldIsPriced',
+  // 2026-12-03 lead-14 BOMBPOT
+  'omahaBombPotFacingBetIsPriced',
   // 2026-12-03 lead-13 FLOP3B
   'omahaReraisedFlopFoldIsRealisedPrice',
   'omahaRaiseFoldIsPeopleMeasured',
@@ -60,6 +62,8 @@ const COVERED = [
   // 2026-12-02: #12507 added this section while #12579 added the rule that every section is listed; both merged.
   'omahaOwnRecordReadsLongWindow',
   'holdemOwnRecordReadsLongWindow',
+  // 2026-12-04 lead-14 lane MCSEED
+  'horseEstimatesAreSeededPerNode',
   'omahaThinValueBetIsPricedOnContinuingRange',
   'omahaValueRollIsPriced',
   // 2026-12-04 lead-14 MTTBET (P24)
@@ -74,6 +78,20 @@ const COVERED = [
   'omahaDeepTurnRealizationIsDynamic',
   'omahaBetSizeReadsFoldElasticity',
   'omahaSeatRelativeAggressionIsPriced',
+  // 2026-12-05 lead-15 FIND15 (P30)
+  'holdemPremiumFourBetIsOneSize',
+  // 2026-12-05 lead-15 FIND15 (P31)
+  'omahaCheapCallEquityIsNodeKeyed',
+  // 2026-12-06 nlh-cash-burls-parity
+  'holdemFacingBetIsTwoSidedAndRecencyPriced',
+  'holdemCashAdaptationParityIsPriced',
+  // 2026-12-06 NLH tournament Burls & Wave-2 parity + short-stack/PKO + ICM table-shared cache + aggression registration
+  'holdemTournamentPostflopParityIsPriced',
+  'holdemTournamentShortStackAndBountyIsPriced',
+  'holdemTournamentIcmCacheIsTableShared',
+  'holdemTournamentAggressionIsPriced',
+  // 2026-12-06 Mandate #1 math-core determinism
+  'horseCoreEvIsDeterministic',
 ];
 
 /** Where a bare test file name is looked up. */
@@ -126,7 +144,7 @@ describe('LAW: the Horse option root-cause record keeps its method and names onl
     const headings = [...text.matchAll(/^### (.+)$/gm)].map((m) => m[1]!);
     const inHeadings = new Set(
       headings.flatMap((h) =>
-        [...h.matchAll(/\b((?:omaha|holdem|vpip)[A-Z][A-Za-z]+)\b/g)].map((m) => m[1]!)
+        [...h.matchAll(/\b((?:omaha|holdem|vpip|horse)[A-Z][A-Za-z]+)\b/g)].map((m) => m[1]!)
       )
     );
     expect(COVERED.filter((o) => !inHeadings.has(o))).toEqual([]);

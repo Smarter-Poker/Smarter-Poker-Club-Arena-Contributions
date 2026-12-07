@@ -153,6 +153,8 @@ describe('UNMEASURABLE_MATCHUPS', () => {
         // 2026-11-22 (HORSE DECISIONS lane): HorseLeague never runs ServerTableEngineRunout RIT offers,
         // while horseRunItTwiceIsPriced acts strictly on main-thread all-in RIT choices.
         'horse_run_it_twice_is_priced',
+        // 2026-12-03 lead-14 BOMBPOT: the league deals no bomb pots
+        'omaha_bomb_pot_facing_bet_is_priced',
       ].sort()
     );
     const card = new Set(LEAGUE_MATCHUPS.map((m) => m.name));

@@ -24,16 +24,33 @@ import { describe, expect, it } from 'vitest';
 const serverRoot = fileURLToPath(new URL('../../', import.meta.url));
 const srcRoot = join(serverRoot, 'src');
 
+const RUNTIME_EXCLUDED_EXACT = new Set(
+  (
+    (
+      JSON.parse(readFileSync(join(serverRoot, 'tsconfig.runtime.json'), 'utf8')) as {
+        exclude?: string[];
+      }
+    ).exclude ?? []
+  )
+    .filter((p) => p.startsWith('src/') && !p.includes('*'))
+    .map((p) => p.slice('src/'.length))
+);
+
 /** The runtime build excludes exactly these (tsconfig.runtime.json + server/.dockerignore). */
 const isRuntimeSource = (relFromSrc: string): boolean => {
   if (!/\.(ts|mts|cts|tsx)$/.test(relFromSrc) || relFromSrc.endsWith('.d.ts')) return false;
   if (/\.(test|spec)\.(ts|mts|cts|tsx)$/.test(relFromSrc)) return false;
   if (/\.test-support\./.test(relFromSrc)) return false;
-  if (relFromSrc.startsWith('testing/') || relFromSrc.startsWith('engine/testing/')) return false;
+  if (
+    relFromSrc.startsWith('testing/') ||
+    relFromSrc.startsWith('engine/testing/') ||
+    relFromSrc.startsWith('testHelpers/')
+  )
+    return false;
   if (
     relFromSrc.startsWith('benchmark/fixtures/') ||
     /^benchmark\/Sparring[^/]*\.ts$/.test(relFromSrc) ||
-    relFromSrc === 'benchmark/sparringRun.ts'
+    RUNTIME_EXCLUDED_EXACT.has(relFromSrc)
   ) {
     return false;
   }

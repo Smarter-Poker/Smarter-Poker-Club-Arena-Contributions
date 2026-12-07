@@ -23,7 +23,7 @@ import type { HorseDecision, SeatPlayer } from '../types.js';
 import { omahaHeroActsLastPostflop, omahaPreflopRaisesOf } from './HorseOmahaPeopleRaiseFold.js';
 import type { HorseDecideOpts, HorseGameStateV2 } from './HorseLogic.js';
 import { noteFire, telemetryOn } from './BrainTelemetry.js';
-import { saveFastRandom } from './HorseEval.js';
+import { estimateNodeUnitState } from './HorseEval.js';
 import { HorseMind } from './HorseMind.js';
 import { hudLifetimeCountOf, hudStat } from './opponentHud/OpponentHud.js';
 import { exploitEnvelopeFor } from './HorseOpponentExploit.js';
@@ -306,11 +306,13 @@ function mixTakesLower(
   gap: number,
   uncertainty: number
 ): boolean {
+  if (opts.horseCoreEvIsDeterministic === true) return false;
   if (opts.omahaPricedMix !== true) return false;
   const p = omahaPricedMixProbability(Math.abs(gap), uncertainty);
   if (!(p > 0)) return false;
+  // horseEstimatesAreSeededPerNode v2: inside a node frame the unit hashes the node, never the live position.
   const unit = omahaSlowplayUnit(
-    saveFastRandom(),
+    estimateNodeUnitState(OMAHA_PRICED_MIX_SALT),
     omahaPricedPublicSpotKey(player, gs),
     OMAHA_PRICED_MIX_SALT
   );

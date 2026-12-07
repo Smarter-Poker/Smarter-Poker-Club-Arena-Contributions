@@ -407,7 +407,7 @@
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
       "anchor": "originalValueRaise",
-      "text": "fastRandom() < Math.max(",
+      "text": ": fastRandom() < Math.max(",
       "cls": "value-class",
       "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V8 value raise facing a wager: PLO5 33.1 / 28.7, PLO4 6.0 / 4.8, NLH 3.2 / 2.3; PLO5 turn raise - call +102.6 +/- 42.2 (25/9). Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
     },
@@ -415,7 +415,7 @@
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
       "anchor": "v86NearNutValueRaise",
-      "text": "v86Hash01(v86SeedKey, 8638) < 0.88;",
+      "text": "(fixed8 !== null ? fixed8 : v86Hash01(v86SeedKey, 8638) < 0.88);",
       "cls": "value-class",
       "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V8n V86 near-nut raise hash: 0 reach with people (PLO4 Horse-only 3/day). Heads-up: decided by the V8 price when omahaValueRollIsPriced is on (the hash is not drawn)."
     },
@@ -423,7 +423,7 @@
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
       "anchor": "raised",
-      "text": "v86Hash01(v86SeedKey, 8639) < 0.85",
+      "text": "(bombPotFixedRaiseOf(player, gs, opts) ?? v86Hash01(v86SeedKey, 8639) < 0.85)",
       "cls": "value-class",
       "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V8s V86 small-pot near-nut raise hash: never reached (retire list). Unreached: retire list."
     },

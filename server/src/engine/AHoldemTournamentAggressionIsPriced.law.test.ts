@@ -42,7 +42,11 @@ import {
 } from './HorseHoldemTournamentAggressionPriced.js';
 import { HorseLogic, type HorseDecideOpts, type HorseGameStateV2 } from './HorseLogic.js';
 import { HorseMind } from './HorseMind.js';
-import { OPTION_SWITCH_REFUSED, OPTION_SWITCH_RELEASE_DEFAULT_ON } from './HorseOptionSwitch.js';
+import {
+  OPTION_SWITCH_REFUSED,
+  OPTION_SWITCH_RELEASE_DEFAULT_OFF,
+  OPTION_SWITCH_RELEASE_DEFAULT_ON,
+} from './HorseOptionSwitch.js';
 import { HORSE_REFERENCE_DECISION_SOURCE_REASONS } from './HorseReferenceDecisionSources.js';
 import { drainFires, enableBrainTelemetry } from './BrainTelemetry.js';
 import { horsePlanHandKey } from './HorseDecisionEffects.js';
@@ -473,8 +477,9 @@ describe('holdemTournamentAggressionIsPriced: static hygiene, registry, and deco
     expect(src).not.toMatch(/from\s+['"][^'"]*opponentHud\//);
   });
 
-  it('is dark in OPTION_SWITCH_REFUSED, absent from default-ON, registered in ledger + reference sources + dev league cards only', () => {
-    expect(OPTION_SWITCH_REFUSED.holdemTournamentAggressionIsPriced).toBeTruthy();
+  it('is registered default-OFF (not refused, absent from default-ON), registered in ledger + reference sources + dev league cards only', () => {
+    expect(OPTION_SWITCH_REFUSED.holdemTournamentAggressionIsPriced).toBeUndefined();
+    expect(OPTION_SWITCH_RELEASE_DEFAULT_OFF).toContain('holdemTournamentAggressionIsPriced');
     expect(OPTION_SWITCH_RELEASE_DEFAULT_ON).not.toContain('holdemTournamentAggressionIsPriced');
     expect(
       HORSE_REFERENCE_DECISION_SOURCE_REASONS['src/engine/HorseHoldemTournamentAggressionPriced.ts']

@@ -84,12 +84,20 @@ describe('complaint replay CLI', () => {
     expect(r.status, r.err).toBe(0);
     expect(r.out).toContain('4-bet-then-fold nlh cash on 2026-11-04: 130 of 1059');
     expect(r.out).toContain('Decision 9 (seat 2, preflop)');
+    // Today's default brain on the node-mixed stream: the balanced style's 4-bet-or-flat is a coin flip (strength
+    // jitter x 4-bet size draw), so it can 4-bet here and the unchained replay of decision 12 (the recorded 2.3x
+    // 4-bet) folds. holdemPremiumFourBetIsOneSize (FIND15) prices and makes the one rule-2 size: no profile 4-bets.
     const path = cli('--forbid', '9:raise,12:fold');
-    // FINDING 2026-12-05 (docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md P25): on the node-mixed stream the balanced
-    // style still takes this path; it read "no profile" only while the replay seeded the stream raw. The same
-    // finding is the shrink-only list of qq-big-blind-four-bet-then-fold-to-the-deeper-opener.law.test.ts.
     expect(path.status).not.toBe(0);
     expect(path.out).toContain('STILL taken by balanced');
+    const fixed = cli(
+      '--forbid',
+      '9:raise,12:fold',
+      '--with',
+      'holdemPremiumFourBetIsOneSize=true'
+    );
+    expect(fixed.status, fixed.err).toBe(0);
+    expect(fixed.out).toContain('taken by no profile at any seed');
     expect(cli('--forbid', '9:raise,12:call').status).not.toBe(0);
   }, 60_000);
 

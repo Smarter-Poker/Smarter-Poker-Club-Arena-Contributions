@@ -129,7 +129,8 @@ export type HoldemPremiumRule =
   | 'premium_postflop_bet'
   | 'no_four_bet_bluff'
   | 'premium_flat_deep_three_bet'
-  | 'four_bettor_continues';
+  | 'four_bettor_continues'
+  | 'premium_four_bet_one_size';
 
 export interface HoldemPremiumDecision {
   action: string;
@@ -186,6 +187,11 @@ export interface HoldemPremiumInput {
   chipUnit?: number;
   /** False skips rule 1 (the commit-time recheck has no opponent reads). */
   dominatedFold?: boolean;
+  /**
+   * holdemPremiumFourBetIsOneSize (FIND15, default OFF): a sized premium 4-bet over a 3-bet is priced by rule 4a
+   * AND made at the one rule-2 size (FOUR_BET_MULTIPLE x the 3-bet + one per caller), whichever layer proposed it.
+   */
+  fourBetIsOneSize?: boolean;
   /** Tournament chips: rule 4's call price carries the bust premium. */
   tournament?: boolean;
   /**
@@ -651,6 +657,22 @@ function preflopVerdict(
   ) {
     if (!isPremium(h)) {
       return { rule: 'no_four_bet_bluff', decision: keepThink(decision, { action: 'call' }) };
+    }
+    // FIND15 holdemPremiumFourBetIsOneSize: the brain's own 4-bet size is a draw (PF-4bet-size, 2.2-2.6x) and its
+    // wish to 4-bet rather than flat rides the preflop strength jitter (V7-strength-jitter); rule 4a priced that
+    // drawn size, so whether a premium 4-bet or flatted the same 3-bet was a coin flip (the QQ complaint law, on a
+    // mixed stream). With the option the 4-bet over a 3-bet is the one rule-2 size, priced here exactly as made:
+    // the same node always 4-bets (when that size commits against every jammer) or always flats.
+    if (i.fourBetIsOneSize === true && read.raises === 2 && read.heroRaiseLevel < 3) {
+      const one = FOUR_BET_MULTIPLE * read.level + read.callersSinceLastRaise * read.level;
+      if (!fourBetCommitsAgainstEveryJammer(i, h, read, one)) {
+        return {
+          rule: 'premium_four_bet_one_size',
+          decision: keepThink(decision, { action: 'call' }),
+        };
+      }
+      const sized = wager(i, one, 'raise');
+      if (sized) return { rule: 'premium_four_bet_one_size', decision: keepThink(decision, sized) };
     }
     const to = Number.isFinite(decision.amount)
       ? (decision.amount as number)

@@ -55,6 +55,12 @@ class OriginalBuildResourceEvidenceTests(unittest.TestCase):
         config = json.loads((root / 'tsconfig.emit.json').read_text())
         self.assertTrue(config['compilerOptions']['noResolve'])
         selected = {(root / name).resolve() for name in config.get('files', [])}
+        runtime_cfg = json.loads((root / 'tsconfig.runtime.json').read_text())
+        excluded_exact = {
+            p[len('src/'):]
+            for p in runtime_cfg.get('exclude', [])
+            if p.startswith('src/') and '*' not in p
+        }
         imported = set()
         for source in (root / 'src').rglob('*.ts'):
             rel = source.relative_to(root / 'src').as_posix()
@@ -62,9 +68,9 @@ class OriginalBuildResourceEvidenceTests(unittest.TestCase):
                 source.name.endswith(('.test.ts', '.spec.ts'))
                 or '.test-support.' in source.name
                 or '__tests__' in source.parts
-                or rel.startswith(('testing/', 'engine/testing/', 'benchmark/fixtures/'))
+                or rel.startswith(('testing/', 'engine/testing/', 'testHelpers/', 'benchmark/fixtures/'))
                 or (rel.startswith('benchmark/Sparring') and rel.endswith('.ts'))
-                or rel == 'benchmark/sparringRun.ts'
+                or rel in excluded_exact
             ):
                 continue
             for name in re.findall(r'''\bfrom\s+['"]([^'"]+\.json)['"]''', source.read_text()):

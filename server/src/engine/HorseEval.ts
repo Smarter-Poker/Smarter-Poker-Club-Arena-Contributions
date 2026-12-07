@@ -41,6 +41,12 @@ import {
 } from './VariantRules.js';
 import { isPotLimitVariant, isFixedLimitVariant } from './BettingStructure.js';
 import { equityGovernor, governedIterations } from './EquityLoadGovernor.js';
+import {
+  OMAHA_FAST_TRIPLE_STRIDE,
+  omahaFastBestPre,
+  omahaFastCard,
+  omahaFastPairsInto,
+} from './HorseOmahaFastScore.js';
 import { isPlo45High } from './HorsePlo45High.js';
 
 /**
@@ -83,6 +89,12 @@ let rngState = FAST_RNG_SEED >>> 0 || 1;
 
 /** Pin the strategy/Monte-Carlo stream. Exported for tests and for replaying a decision. */
 export function seedFastRandom(seed: number): void {
+  // horseEstimatesAreSeededPerNode v2: a caller that pins the stream itself inside a node frame (outside a seeded
+  // entry) opens a CALLER PIN: its own seed governs its sample until it restores the stream it saved.
+  if (estimateFrameSeed !== 0 && estimateEntryDepth === 0 && !estimateCallerPinOpen) {
+    estimateCallerPinOpen = true;
+    estimateCallerPinState = rngState;
+  }
   rngState = seed >>> 0 || 1;
 }
 
@@ -103,6 +115,211 @@ export function saveFastRandom(): number {
 
 export function restoreFastRandom(state: number): void {
   rngState = state >>> 0 || 1;
+  // horseEstimatesAreSeededPerNode v2: putting back the stream saved before a caller pin closes the pin.
+  if (estimateCallerPinOpen && rngState === estimateCallerPinState) estimateCallerPinOpen = false;
+}
+
+/**
+ * ═══ SEEDED ESTIMATES (horseEstimatesAreSeededPerNode, default OFF; PLO-OWNER lead-14 lane MCSEED, 2026-12-04) ═══
+ * Owner 2026-12-03: "the same spot must be decided the same way every time". `rngState` above is ONE stream shared
+ * by the class-A dice and the Monte Carlo estimates, time-seeded per process: the same node priced its equity on a
+ * different sample on every run, so even a fully priced decision could flip near its threshold.
+ *
+ * With the option on, HorseLogic.decide opens ONE estimate frame per postflop node (openEstimateFrame, the node
+ * seed from HorseEstimateNodeSeed.ts). Inside it every class-B entry point (simulateEquity, the correlated
+ * multi-board equity, the V32 defence sampler, the joint / variant range samplers) draws from a stream seeded by
+ * hash(node seed, site, the call's own inputs), and the live stream is saved before and put back after, so the
+ * class-A dice see the live stream exactly as if no Monte Carlo had run. A call nested in a seeded call does not
+ * re-seed (it is already deterministic). Sample counts are unchanged. preflopEquity's cache is filled by earlier
+ * decisions on the live stream, so inside a frame it reads a separate cache whose values are seeded by the call's
+ * inputs alone (the same in every process). Off (every production decision today): the frame is never opened and
+ * every entry point takes its old path (one comparison).
+ */
+export const ESTIMATE_SEED_SCHEME_VERSION = 1;
+/** Census site ids of the class-B entry points the frame seeds (HorseDecisionRollCensus class B). */
+export const ESTIMATE_SITE = Object.freeze({
+  SIM: 0x51,
+  MULTI: 0x52,
+  PFEQ: 0x53,
+  GTO32: 0x54,
+  JOINT: 0x55,
+  OVAR: 0x56,
+  RVAR: 0x57,
+});
+/** The open frame's node seed; 0 = no frame. */
+let estimateFrameSeed = 0;
+/** > 0 while a seeded (or traced) entry call runs: nested entry points do not re-seed. */
+let estimateEntryDepth = 0;
+/**
+ * v2 CALLER PIN: true while a caller inside the frame has pinned the stream itself with seedFastRandom (e.g.
+ * HorseOmahaOopChecks omahaBareOverpairFlopFacingBetVerdict seeds by its cards): its estimates are ALREADY
+ * deterministic, so the frame leaves them on the caller's own sample (identical ON and OFF). Closed by
+ * restoreFastRandom(the state saved before the pin) and, in any case, when the frame closes.
+ */
+let estimateCallerPinOpen = false;
+let estimateCallerPinState = 0;
+export function estimateCallerPinIsOpen(): boolean {
+  return estimateCallerPinOpen;
+}
+/** Test / grading hook: when set, every top-level entry call appends {site, key, value}. Null in production. */
+export interface SeededEstimateTraceEntry {
+  site: number;
+  key: number;
+  value: number;
+  seeded: boolean;
+}
+let estimateTrace: SeededEstimateTraceEntry[] | null = null;
+/** Seeded entry calls made since the process started (a decision reads the difference: the per-hand receipt). */
+let estimateSeededCalls = 0;
+export function estimateSeededCallCount(): number {
+  return estimateSeededCalls;
+}
+export function setSeededEstimateTrace(trace: SeededEstimateTraceEntry[] | null): void {
+  estimateTrace = trace;
+}
+/** Open the node's estimate frame; returns the previous frame seed for closeEstimateFrame. */
+export function openEstimateFrame(nodeSeed: number): number {
+  const previous = estimateFrameSeed;
+  estimateFrameSeed = nodeSeed >>> 0 || 1;
+  estimateCallerPinOpen = false;
+  return previous;
+}
+export function closeEstimateFrame(previous: number): void {
+  estimateFrameSeed = previous >>> 0;
+  // v2: a caller pin never outlives its node (the next decision is seeded by its own node).
+  estimateCallerPinOpen = false;
+}
+export function estimateFrameIsOpen(): boolean {
+  return estimateFrameSeed !== 0;
+}
+export function estimateSeedMix(h: number, x: number): number {
+  h = Math.imul((h ^ (x >>> 0)) >>> 0, 0x01000193) >>> 0;
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  return (h ^ (h >>> 13)) >>> 0;
+}
+function estimateSeedMixNumber(h: number, n: number): number {
+  if (!Number.isFinite(n))
+    return estimateSeedMix(h, n > 0 ? 0x7f800000 : n < 0 ? 0xff800000 : 0x7fc00000);
+  if (Number.isInteger(n) && Math.abs(n) < 0x80000000)
+    return estimateSeedMix(estimateSeedMix(h, 0x1d), n | 0);
+  const scaled = Math.round(n * 1e6);
+  return estimateSeedMix(estimateSeedMix(h, Math.floor(scaled / 0x100000000) | 0), scaled >>> 0);
+}
+export function estimateSeedMixString(h: number, s: string): number {
+  h = estimateSeedMix(h, s.length);
+  for (let i = 0; i < s.length; i++) h = estimateSeedMix(h, s.charCodeAt(i));
+  return h;
+}
+/** Hash of a call's inputs: primitives, arrays and plain objects of primitives (depth <= 4). Functions, typed
+ *  arrays, maps and sets (collectors, scratch) are skipped: they are outputs, not inputs. */
+function estimateSeedMixValue(h: number, v: unknown, depth: number): number {
+  if (v === null || v === undefined) return estimateSeedMix(h, v === null ? 0x6e : 0x75);
+  switch (typeof v) {
+    case 'number':
+      return estimateSeedMixNumber(h, v);
+    case 'string':
+      return estimateSeedMixString(h, v);
+    case 'boolean':
+      return estimateSeedMix(h, v ? 0x74 : 0x66);
+    case 'object': {
+      if (depth >= 4) return estimateSeedMix(h, 0x2e);
+      if (Array.isArray(v)) {
+        h = estimateSeedMix(h, 0x5b ^ (v.length << 8));
+        for (const x of v) h = estimateSeedMixValue(h, x, depth + 1);
+        return h;
+      }
+      const proto = Object.getPrototypeOf(v);
+      if (proto !== Object.prototype && proto !== null) return estimateSeedMix(h, 0x3f);
+      h = estimateSeedMix(h, 0x7b);
+      for (const k of Object.keys(v as object)) {
+        const x = (v as Record<string, unknown>)[k];
+        if (typeof x === 'function') continue;
+        h = estimateSeedMixString(h, k);
+        h = estimateSeedMixValue(h, x, depth + 1);
+      }
+      return h;
+    }
+    default:
+      return estimateSeedMix(h, 0x21);
+  }
+}
+export function estimateInputKey(parts: readonly unknown[]): number {
+  return estimateSeedMixValue(0x9e3779b9, parts, 0);
+}
+/** The stream seed of one entry call: the node, the site and the call's inputs (never the call's position). */
+function estimateCallSeed(site: number, key: number): number {
+  return estimateSeedMix(estimateSeedMix(estimateFrameSeed, site), key) || 1;
+}
+/** True when an entry point must go through estimateEntry (a frame or a trace is open, and not nested). */
+function estimateEntryWanted(): boolean {
+  return (estimateFrameSeed !== 0 || estimateTrace !== null) && estimateEntryDepth === 0;
+}
+function estimateEntry<T>(
+  site: number,
+  parts: readonly unknown[],
+  run: () => T,
+  valueOf: (r: T) => number
+): T {
+  const key = estimateInputKey(parts);
+  // v2: under a caller pin the caller's own seed governs the sample (not re-seeded by the frame).
+  const seeded = estimateFrameSeed !== 0 && !estimateCallerPinOpen;
+  const saved = rngState;
+  if (seeded) {
+    rngState = estimateCallSeed(site, key);
+    estimateSeededCalls++;
+  }
+  estimateEntryDepth++;
+  try {
+    const r = run();
+    if (estimateTrace !== null) estimateTrace.push({ site, key, value: valueOf(r), seeded });
+    return r;
+  } finally {
+    estimateEntryDepth--;
+    if (seeded) rngState = saved;
+  }
+}
+/**
+ * The start of a sampler's own stream (JointRangeSampler, OmahaVariantSampler, RemainingVariantSampler read the
+ * live stream position with saveFastRandom()). Inside a frame (and not nested in a seeded call): the site's seed
+ * from the node; otherwise the live position, exactly as before.
+ */
+export function estimateStreamStart(site: number): number {
+  if (estimateFrameSeed === 0 || estimateEntryDepth > 0 || estimateCallerPinOpen) return rngState;
+  estimateSeededCalls++;
+  return estimateCallSeed(site, 0);
+}
+/** Census site id of the node unit (v2): the stream state a decision unit hashes instead of the live position. */
+export const ESTIMATE_UNIT_SITE = 0x58;
+/**
+ * v2 POSITION READERS (horseEstimatesAreSeededPerNode). A few decision units (omahaValueSizeIsUnreadable's size
+ * band, omahaStrongHandSlowplayMix, omahaPricedMix) hash the live stream POSITION through omahaSlowplayUnit
+ * without drawing: the position depends on how many dice were thrown before, so the same node got a different
+ * size or action by run (class A, invisible to a draw-only census). Inside a frame the state they hash is the
+ * node seed mixed with the site's salt: the unit is a function of the node alone. This makes them reproducible,
+ * NOT priced (pricing them is the sizing / slowplay lanes' work). Outside a frame (option off): the live
+ * position, exactly as saveFastRandom() returned it.
+ */
+export function estimateNodeUnitState(salt: number): number {
+  if (estimateFrameSeed === 0) return rngState;
+  estimateSeededCalls++;
+  return estimateSeedMix(estimateSeedMix(estimateFrameSeed, ESTIMATE_UNIT_SITE), salt) || 1;
+}
+/**
+ * A sampler handed a draw function (the V32 defence sampler): inside a frame (not nested), a local stream seeded
+ * by (node, site, inputs); otherwise null and the caller keeps fastRandom. The live stream is never touched.
+ */
+export function estimateStreamFor(site: number, parts: readonly unknown[]): (() => number) | null {
+  if (estimateFrameSeed === 0 || estimateEntryDepth > 0 || estimateCallerPinOpen) return null;
+  estimateSeededCalls++;
+  let state = estimateCallSeed(site, estimateInputKey(parts));
+  return () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    state >>>= 0;
+    return state / 0x100000000;
+  };
 }
 
 export function fastRandom(): number {
@@ -4074,6 +4291,49 @@ export function omahaPreflopPercentile(cards: Card[], isHiLo: boolean): number {
   return clamp01((lower + lo2) / 2 / n);
 }
 
+/**
+ * omahaBombPotFacingBetIsPriced: draws from the same distribution placeOmahaBandCombo places into a window (uniform
+ * over the reservoir hands of the band whose cards are all in deck[0..n)), many times over one fixed deck, without
+ * moving the deck: the availability is read once. Returns null when the band is empty or illegal.
+ */
+function omahaBandDrawer(
+  deck: readonly Card[],
+  n: number,
+  band: [number, number],
+  holeCount: number,
+  isHiLo: boolean
+): ((out: Card[]) => boolean) | null {
+  if (band[0] > 1 || band[1] < 0 || band[1] <= band[0]) return null;
+  const key = `${holeCount}${isHiLo ? 'h' : ''}`;
+  let rv = omahaReservoirs.get(key);
+  if (!rv) {
+    rv = buildOmahaReservoir(holeCount, isHiLo);
+    omahaReservoirs.set(key, rv);
+  }
+  const res = rv;
+  const size = res.scores.length;
+  const lo = Math.max(0, Math.min(size - 1, Math.floor(clamp01(band[0]) * size)));
+  const hi = Math.max(lo + 1, Math.min(size, Math.ceil(clamp01(band[1]) * size)));
+  const span = hi - lo;
+  const byId: Array<Card | undefined> = new Array(64);
+  for (let i = 0; i < n; i++) byId[cardId(deck[i])] = deck[i];
+  return (out: Card[]) => {
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const idBase = (lo + Math.floor(fastRandom() * span)) * res.holeCount;
+      let ok = true;
+      for (let k = 0; k < res.holeCount; k++)
+        if (!byId[res.cardIds[idBase + k]]) {
+          ok = false;
+          break;
+        }
+      if (!ok) continue;
+      for (let k = 0; k < res.holeCount; k++) out[k] = byId[res.cardIds[idBase + k]]!;
+      return true;
+    }
+    return false;
+  };
+}
+
 export function placeOmahaBandCombo(
   deck: Card[],
   windowStart: number,
@@ -4962,6 +5222,39 @@ export function simulateEquity(
   knownDeadCards: readonly Card[] = [],
   rangeUse?: HorseRangeSampleUse
 ): number {
+  // horseEstimatesAreSeededPerNode: inside a node frame the sample is seeded by (node, site, inputs); the
+  // accumulators (splitOut, outcomeOut, rangeUse) are outputs, not inputs. Off: not entered.
+  if (estimateEntryWanted())
+    return estimateEntry(
+      ESTIMATE_SITE.SIM,
+      [
+        holeCards,
+        boardCards,
+        numOpponents,
+        vi,
+        iterations,
+        oppBands,
+        adaptive,
+        oppReads,
+        knownDeadCards,
+      ],
+      () =>
+        simulateEquity(
+          holeCards,
+          boardCards,
+          numOpponents,
+          vi,
+          iterations,
+          oppBands,
+          adaptive,
+          splitOut,
+          oppReads,
+          outcomeOut,
+          knownDeadCards,
+          rangeUse
+        ),
+      (e) => e
+    );
   // V3 perf: banded Omaha sampling adds rejection-scoring cost; trim the
   // iteration count to stay inside the per-decision millisecond budget.
   // 2026-09-04 EQUITY LOAD GOVERNOR: the one choke point every Monte Carlo
@@ -5631,6 +5924,8 @@ function finalizeSplit(
 
 // Small bounded cache for preflop equities (variant|opps|canonical-combo).
 const preflopEquityCache = new Map<string, number>();
+/** horseEstimatesAreSeededPerNode: preflopEquity values seeded by their inputs alone, read inside a node frame. */
+const preflopEquitySeededCache = new Map<string, number>();
 const PREFLOP_CACHE_MAX = 50_000;
 
 function canonicalCombo(cards: Card[]): string {
@@ -5656,6 +5951,38 @@ export function preflopEquity(
 ): number {
   const opps = Math.max(1, Math.min(numOpponents, 3));
   const key = `${variant}|${opps}|${canonicalCombo(holeCards)}`;
+  // horseEstimatesAreSeededPerNode: inside a node frame the shared cache (filled by earlier decisions on the live
+  // stream) is not read; a separate cache holds values seeded by the call's inputs alone (the same in every
+  // process). Off: not entered.
+  if (estimateFrameSeed !== 0 && estimateEntryDepth === 0 && !estimateCallerPinOpen) {
+    estimateSeededCalls++;
+    const hit = preflopEquitySeededCache.get(key);
+    if (hit !== undefined) return hit;
+    const saved = rngState;
+    rngState =
+      estimateSeedMix(
+        estimateSeedMixString(ESTIMATE_SITE.PFEQ, key),
+        ESTIMATE_SEED_SCHEME_VERSION
+      ) || 1;
+    estimateEntryDepth++;
+    let seeded: number;
+    try {
+      seeded = simulateEquity(holeCards, [], opps, vi, vi.isOmaha ? 220 : 500);
+    } finally {
+      estimateEntryDepth--;
+      rngState = saved;
+    }
+    if (estimateTrace !== null)
+      estimateTrace.push({
+        site: ESTIMATE_SITE.PFEQ,
+        key: estimateSeedMixString(0, key),
+        value: seeded,
+        seeded: true,
+      });
+    if (preflopEquitySeededCache.size >= PREFLOP_CACHE_MAX) preflopEquitySeededCache.clear();
+    preflopEquitySeededCache.set(key, seeded);
+    return seeded;
+  }
   const cached = preflopEquityCache.get(key);
   if (cached !== undefined) return cached;
   // Higher iteration count preflop — it is cached, so the cost amortizes to ~0.
@@ -6537,6 +6864,149 @@ export interface CorrelatedMultiBoardEquity {
   pZero: number;
   /** Executed iteration count. */
   samples: number;
+  /**
+   * Only with `extra.prefix`: pot-share equity against the first m opponents (index m = 0..numOpponents; index 0 is 1)
+   * from the same deals, so one read prices every number of further callers.
+   */
+  prefixEquity?: number[];
+  /** Only with `extra.prefix` and a tight gate: the same, over the deals whose gated opponent also passed it. */
+  tightPrefixEquity?: number[];
+  /** Deals counted in `tightPrefixEquity`. */
+  tightSamples?: number;
+  /** Distinct gated-opponent hands those deals were drawn from. */
+  tightHands?: number;
+  /** Only with a `cont` gate: the same over the deals whose gated hand continues facing a raise, its deals and hands,
+   *  and over the continuing deals that are not in `tight` (he calls the raise). */
+  contPrefixEquity?: number[];
+  contSamples?: number;
+  contHands?: number;
+  callPrefixEquity?: number[];
+  callSamples?: number;
+  /** Whether a gate was applied (its pool held enough hands). */
+  gated?: boolean;
+}
+
+/**
+ * A strength gate on one sampled opponent (omahaBombPotFacingBetIsPriced, PLO-OWNER lead-14 BOMBPOT2): the
+ * opponent holds a hand only from the top `fraction` of what he could hold (his band), ranked on the CURRENT boards
+ * by the sum over boards of omahaQuickCategory plus one half for omahaStrongDrawShape before the river. `tight`
+ * marks the deals whose hand is also in his top `tight` fraction (counted separately).
+ */
+export interface MultiBoardOppGate {
+  fraction: number;
+  tight?: number;
+  /** v3 (BOMBPOT3): a WEIGHTED range. The hands below his top `fraction` join the pool at this weight relative to
+   *  the top (0..1), thinned deterministically over the drawn order (no draw of its own). Absent: the hard cut. */
+  below?: number;
+  /** v3 (BOMBPOT3): the top `cont` share of the POOL (by the same score) continues facing a raise; the deals whose
+   *  gated hand is in it are counted separately (contPrefixEquity), and those of them not in `tight` (callPrefixEquity). */
+  cont?: number;
+}
+
+/** Optional extras of the correlated multi-board read; absent, the read is exactly as before. */
+export interface CorrelatedMultiBoardExtra {
+  prefix?: boolean;
+  /** the first gate in opponent order applies (one gated opponent per read) */
+  gates?: ReadonlyArray<MultiBoardOppGate | null>;
+  /** a band covering the whole range is no band: the deal is already uniform (no reservoir placement); a read's
+   *  redraw is then a uniform redraw */
+  fullBandIsRandom?: boolean;
+  /** after `after` deals, stop when `clear` says the answer can no longer move (a sequential read) */
+  stopEarly?: {
+    after: number;
+    clear: (
+      prefix: number[],
+      samples: number,
+      tightPrefix: number[],
+      tightSamples: number,
+      tightHands: number
+    ) => boolean;
+  };
+  /** told the size of the gated opponent's pool when one is applied */
+  onPool?: (size: number) => void;
+  /** v3 (BOMBPOT3): told the running continuing read (a `cont` gate) just before each stopEarly test */
+  onCont?: (c: {
+    cont: number[];
+    contN: number;
+    contHands: number;
+    call: number[];
+    callN: number;
+  }) => void;
+}
+
+/** Pool of a gated opponent's hands: about GATE_POOL_TARGET kept, from at least / at most these many draws. */
+const GATE_POOL_TARGET = 120;
+const GATE_POOL_MIN_DRAWS = 96;
+const GATE_POOL_MAX_DRAWS = 800;
+const GATE_POOL_MIN_HANDS = 12;
+
+const gateSuitB = new Int32Array(4);
+const gateSuitH = new Int32Array(4);
+const gateBoardR = new Int32Array(5);
+
+/** omahaStrongDrawShape without allocating (same answer; the gate calls it on every deal it tries). */
+function strongDrawShapeNoAlloc(hole: Card[], board: Card[]): boolean {
+  gateSuitB.fill(0);
+  gateSuitH.fill(0);
+  for (const c of board) gateSuitB[SUIT_INDEX[c.suit]]++;
+  for (const c of hole) gateSuitH[SUIT_INDEX[c.suit]]++;
+  for (let si = 0; si < 4; si++) if (gateSuitB[si] === 2 && gateSuitH[si] >= 2) return true;
+  const nb = Math.min(5, board.length);
+  for (let i = 0; i < nb; i++) gateBoardR[i] = RANK_VALUES[board[i].rank];
+  let window = false;
+  for (let i = 0; i < nb && !window; i++)
+    for (let j = i + 1; j < nb; j++)
+      if (gateBoardR[i] !== gateBoardR[j] && Math.abs(gateBoardR[i] - gateBoardR[j]) <= 3) {
+        window = true;
+        break;
+      }
+  if (!window) return false;
+  let near = 0;
+  let seen = 0;
+  for (const c of hole) {
+    const r = RANK_VALUES[c.rank];
+    if (seen & (1 << r)) continue;
+    let onBoard = false;
+    for (let i = 0; i < nb; i++) if (gateBoardR[i] === r) onBoard = true;
+    if (onBoard) continue;
+    seen |= 1 << r;
+    for (let i = 0; i < nb; i++) {
+      if (Math.abs(r - gateBoardR[i]) <= 2) {
+        near++;
+        break;
+      }
+    }
+  }
+  return near >= 3;
+}
+
+/** The gate's strength of a hand on the current boards (exported for the law). */
+export function multiBoardGateScore(hand: Card[], boards: Card[][]): number {
+  let s = 0;
+  for (const b of boards) {
+    s += omahaQuickCategory(hand, b);
+    if (b.length < 5 && strongDrawShapeNoAlloc(hand, b)) s += 0.5;
+  }
+  return s;
+}
+/** Exported for the law: the allocation-free twin of omahaStrongDrawShape. */
+export const strongDrawShapeForGate = strongDrawShapeNoAlloc;
+const gateScore = multiBoardGateScore;
+
+/** Score cut for the top `fraction` of `scores` (descending): above `cut` always, at `cut` with probability `pAt`. */
+function gateCut(scores: number[], fraction: number): { cut: number; pAt: number } {
+  const m = scores.length;
+  const want = Math.max(0, Math.min(m, fraction * m));
+  if (m === 0 || want >= m) return { cut: -Infinity, pAt: 1 };
+  const idx = Math.min(m - 1, Math.floor(want));
+  const cut = scores[idx];
+  let above = 0;
+  let at = 0;
+  for (const x of scores) {
+    if (x > cut) above++;
+    else if (x === cut) at++;
+  }
+  return { cut, pAt: at > 0 ? Math.max(0, Math.min(1, (want - above) / at)) : 0 };
 }
 
 export function simulateCorrelatedMultiBoardEquity(
@@ -6547,8 +7017,27 @@ export function simulateCorrelatedMultiBoardEquity(
   iterations: number,
   oppBands?: Array<[number, number] | null>,
   knownDeadCards: readonly Card[] = [],
-  oppReads?: Array<OppPostflopRead | null>
+  oppReads?: Array<OppPostflopRead | null>,
+  extra?: CorrelatedMultiBoardExtra
 ): CorrelatedMultiBoardEquity {
+  // horseEstimatesAreSeededPerNode (see ESTIMATE_SITE): seeded by (node, site, inputs) inside a frame.
+  if (estimateEntryWanted())
+    return estimateEntry(
+      ESTIMATE_SITE.MULTI,
+      [holeCards, boards, numOpponents, vi, iterations, oppBands, knownDeadCards, oppReads],
+      () =>
+        simulateCorrelatedMultiBoardEquity(
+          holeCards,
+          boards,
+          numOpponents,
+          vi,
+          iterations,
+          oppBands,
+          knownDeadCards,
+          oppReads
+        ),
+      (r) => r.meanEquity
+    );
   const validBoards = boards.filter((b) => Array.isArray(b) && b.length > 0);
   const kBoards = validBoards.length;
   if (kBoards === 0 || holeCards.length < 2) {
@@ -6562,7 +7051,7 @@ export function simulateCorrelatedMultiBoardEquity(
       samples: 0,
     };
   }
-  if (kBoards === 1) {
+  if (kBoards === 1 && !extra) {
     const eq = simulateEquity(
       holeCards,
       validBoards[0],
@@ -6637,10 +7126,185 @@ export function simulateCorrelatedMultiBoardEquity(
   let quartered = 0;
   let zeros = 0;
 
+  // omahaBombPotFacingBetIsPriced extras (absent: nothing below runs, no extra random draw is made and `nLive`
+  // stays `n`, so the read is exactly as before).
+  const wantPrefix = extra?.prefix === true && !vi.isHiLo;
+  const prefixSums = wantPrefix ? new Float64Array(opps + 1) : null;
+  const tightSums = wantPrefix ? new Float64Array(opps + 1) : null;
+  const iterPrefix = wantPrefix ? new Float64Array(opps + 1) : null;
+  let tightN = 0;
+  const contSums = wantPrefix ? new Float64Array(opps + 1) : null;
+  const callSums = wantPrefix ? new Float64Array(opps + 1) : null;
+  let contN = 0;
+  let callN = 0;
+  const fullBand = (band: [number, number] | null | undefined) =>
+    extra?.fullBandIsRandom === true && band != null && band[0] <= 0 && band[1] >= 1;
+  let nLive = n;
+  /** draw `hand` into deck[at..] uniformly from deck[at..nLive), then into his band unless the band is full */
+  const redeal = (at: number, hand: Card[], band: [number, number] | null) => {
+    for (let c = 0; c < oppHole; c++) {
+      const j = at + c + Math.floor(fastRandom() * (nLive - at - c));
+      const tmp = deck[at + c];
+      deck[at + c] = deck[j];
+      deck[j] = tmp;
+    }
+    if (band && vi.isOmaha && !(band[0] <= 0 && band[1] >= 1))
+      placeOmahaBandCombo(deck, at, nLive, band, oppHole, vi.isHiLo);
+    for (let c = 0; c < oppHole; c++) hand[c] = deck[at + c];
+  };
+  // A gated opponent's hands: drawn once per read from his band, ranked on the current boards, the top `fraction`
+  // kept as a pool each deal picks from (no per-deal rejection); `tight` marks the pool hands in his top `tight`.
+  let gatedSlot = -1;
+  let pool: Card[][] = [];
+  let poolTight: boolean[] = [];
+  let poolTightDistinct = 0;
+  let poolCont: boolean[] | null = null;
+  let poolContDistinct = 0;
+  const gates = extra?.gates;
+  if (gates && vi.isOmaha) {
+    for (let o = 0; o < opps && gatedSlot < 0; o++) {
+      const g = gates[o];
+      if (!g || !(g.fraction > 0) || g.fraction >= 1) continue;
+      const band = oppBands ? oppBands[o] : null;
+      const m = Math.max(
+        GATE_POOL_MIN_DRAWS,
+        Math.min(GATE_POOL_MAX_DRAWS, Math.ceil(GATE_POOL_TARGET / g.fraction))
+      );
+      const drawn: Array<{ h: Card[]; s: number }> = [];
+      const probe = new Array<Card>(oppHole);
+      const partial = band != null && !(band[0] <= 0 && band[1] >= 1);
+      const fromBand = partial ? omahaBandDrawer(deck, n, band, oppHole, vi.isHiLo) : null;
+      for (let t = 0; t < m; t++) {
+        // his band as placeOmahaBandCombo reads it (a uniform deal when it is full or cannot be placed)
+        if (!(fromBand && fromBand(probe))) redeal(0, probe, null);
+        drawn.push({ h: probe.slice(), s: gateScore(probe, validBoards) });
+      }
+      const scores = drawn.map((x) => x.s).sort((x, y) => y - x);
+      const main = gateCut(scores, g.fraction);
+      const tf = g.tight != null && g.tight > 0 ? Math.min(g.tight, g.fraction) : 0;
+      const tc = tf > 0 ? gateCut(scores, tf) : { cut: Infinity, pAt: 0 };
+      const passes = (sc: number, cut: number, pAt: number) =>
+        sc > cut || (sc === cut && fastRandom() < pAt);
+      const below = g.below != null && g.below > 0 ? Math.min(1, g.below) : 0;
+      let thin = 0;
+      const poolScores: number[] = [];
+      for (const x of drawn) {
+        if (!passes(x.s, main.cut, main.pAt)) {
+          // v3 weighted range: a hand below the cut joins at weight `below` (Bresenham thinning, no draw)
+          if (!(below > 0)) continue;
+          thin += below;
+          if (thin < 1 - 1e-12) continue;
+          thin -= 1;
+        }
+        pool.push(x.h);
+        poolScores.push(x.s);
+        const t = tf > 0 && passes(x.s, tc.cut, tc.pAt);
+        poolTight.push(t);
+        if (t) poolTightDistinct++;
+      }
+      if (pool.length >= GATE_POOL_MIN_HANDS && g.cont != null && g.cont > 0) {
+        const cc = gateCut(
+          poolScores.slice().sort((x, y) => y - x),
+          Math.min(1, g.cont)
+        );
+        poolCont = poolScores.map((sc) => passes(sc, cc.cut, cc.pAt));
+        poolContDistinct = poolCont.filter(Boolean).length;
+      }
+      if (pool.length >= GATE_POOL_MIN_HANDS) {
+        gatedSlot = o;
+        extra?.onPool?.(pool.length);
+      } else {
+        pool = [];
+        poolTight = [];
+        poolTightDistinct = 0;
+        poolCont = null;
+        poolContDistinct = 0;
+      }
+    }
+  }
+  const stopAt = extra?.stopEarly ? Math.min(iters, extra.stopEarly.after) : Infinity;
+  let done = 0;
+  // With the extras the showdowns are scored on the integer fast score (HorseOmahaFastScore: the same ORDER as
+  // scoreOmahaHi, equal hands equal; only order is compared here), the hero's pairs once per read.
+  const fast = wantPrefix && vi.isOmaha && holeCards.length <= 6 && oppHole <= 6;
+  const fastTri = fast ? new Int32Array(10 * OMAHA_FAST_TRIPLE_STRIDE) : null;
+  const fastBoard = fast ? new Int32Array(5) : null;
+  const fastCards = fast ? new Int32Array(6) : null;
+  const fastHero = fast ? new Int32Array(15 * 3) : null;
+  const fastOpp = fast ? new Int32Array(opps * 15 * 3) : null;
+  const fastOppN = fast ? new Int32Array(opps) : null;
+  let fastHeroN = 0;
+  if (fast && fastCards && fastHero) {
+    for (let c = 0; c < holeCards.length; c++) fastCards[c] = omahaFastCard(holeCards[c]);
+    fastHeroN = omahaFastPairsInto(fastCards, 0, holeCards.length, fastHero, 0);
+  }
+  const fastTriples = (tb: Card[], fastTri: Int32Array | null) => {
+    if (!fastBoard || !fastTri) return;
+    for (let i = 0; i < 5; i++) fastBoard[i] = omahaFastCard(tb[i]);
+    let w = 0;
+    for (let x = 0; x < 5; x++)
+      for (let y = x + 1; y < 5; y++)
+        for (let z = y + 1; z < 5; z++) {
+          let a = fastBoard[x] >> 2;
+          let b2 = fastBoard[y] >> 2;
+          let c2 = fastBoard[z] >> 2;
+          let t: number;
+          if (a < b2) {
+            t = a;
+            a = b2;
+            b2 = t;
+          }
+          if (b2 < c2) {
+            t = b2;
+            b2 = c2;
+            c2 = t;
+          }
+          if (a < b2) {
+            t = a;
+            a = b2;
+            b2 = t;
+          }
+          fastTri[w] = a;
+          fastTri[w + 1] = b2;
+          fastTri[w + 2] = c2;
+          const su = fastBoard[x] & 3;
+          fastTri[w + 3] = (fastBoard[y] & 3) === su && (fastBoard[z] & 3) === su ? su : -1;
+          w += OMAHA_FAST_TRIPLE_STRIDE;
+        }
+  };
+  // a board already complete has the same triples and the same hero score on every deal
+  const fastFixedTri: Array<Int32Array | null> = validBoards.map((vb) =>
+    fast && vb.length >= 5 ? new Int32Array(10 * OMAHA_FAST_TRIPLE_STRIDE) : null
+  );
+  const fastFixedHero: number[] = validBoards.map((vb, b) => {
+    const ft = fastFixedTri[b];
+    if (!ft || !fastHero) return 0;
+    fastTriples(vb, ft);
+    return omahaFastBestPre(fastHero, 0, fastHeroN, ft);
+  });
+
   for (let iter = 0; iter < iters; iter++) {
+    let iterTight = false;
+    let iterCont = false;
+    nLive = n;
+    let poolHand: Card[] | null = null;
+    if (gatedSlot >= 0) {
+      // the gated opponent's hand leaves the deck first; the runouts and the others are dealt from the rest
+      const pi = Math.floor(fastRandom() * pool.length);
+      poolHand = pool[pi];
+      iterTight = poolTight[pi];
+      iterCont = poolCont !== null && poolCont[pi] === true;
+      for (const c of poolHand) {
+        const at = deck.indexOf(c);
+        nLive--;
+        const tmp = deck[nLive];
+        deck[nLive] = deck[at];
+        deck[at] = tmp;
+      }
+    }
     // 1. Shuffle `cardsNeeded` cards from the single shared deck:
     for (let i = 0; i < cardsNeeded; i++) {
-      const j = i + Math.floor(fastRandom() * (n - i));
+      const j = i + Math.floor(fastRandom() * (nLive - i));
       const tmp = deck[i];
       deck[i] = deck[j];
       deck[j] = tmp;
@@ -6658,17 +7322,22 @@ export function simulateCorrelatedMultiBoardEquity(
     for (let o = 0; o < opps; o++) {
       const windowStart = dealIdx;
       const hand = oppHands[o];
+      if (o === gatedSlot && poolHand) {
+        for (let c = 0; c < oppHole; c++) hand[c] = poolHand[c];
+        continue;
+      }
       for (let c = 0; c < oppHole; c++) hand[c] = deck[dealIdx++];
       const band = oppBands ? oppBands[o] : null;
-      if (band) {
+      const full = fullBand(band);
+      if (band && !full) {
         if (!vi.isOmaha && oppHole === 2) {
-          if (placeBandCombo(deck, windowStart, n, band, vi.isShortDeck)) {
+          if (placeBandCombo(deck, windowStart, nLive, band, vi.isShortDeck)) {
             hand[0] = deck[windowStart];
             hand[1] = deck[windowStart + 1];
           }
         } else if (
           vi.isOmaha &&
-          placeOmahaBandCombo(deck, windowStart, n, band, oppHole, vi.isHiLo)
+          placeOmahaBandCombo(deck, windowStart, nLive, band, oppHole, vi.isHiLo)
         ) {
           for (let c = 0; c < oppHole; c++) hand[c] = deck[windowStart + c];
         }
@@ -6684,7 +7353,11 @@ export function simulateCorrelatedMultiBoardEquity(
             }
           }
           if (anyStrong || fastRandom() >= 0.72) break;
-          if (band != null && placeOmahaBandCombo(deck, windowStart, n, band, oppHole, vi.isHiLo)) {
+          if (full) redeal(windowStart, hand, null);
+          else if (
+            band != null &&
+            placeOmahaBandCombo(deck, windowStart, nLive, band, oppHole, vi.isHiLo)
+          ) {
             for (let c = 0; c < oppHole; c++) hand[c] = deck[windowStart + c];
           }
         }
@@ -6692,11 +7365,25 @@ export function simulateCorrelatedMultiBoardEquity(
     }
 
     // 3. Score every board on the exact same opponent holdings:
+    if (fast && fastCards && fastOpp && fastOppN) {
+      for (let o = 0; o < opps; o++) {
+        const hand = oppHands[o];
+        for (let c = 0; c < oppHole; c++) fastCards[c] = omahaFastCard(hand[c]);
+        fastOppN[o] = omahaFastPairsInto(fastCards, 0, oppHole, fastOpp, o * 45);
+      }
+    }
     let iterPotShare = 0;
     for (let b = 0; b < kBoards; b++) {
       const tb = trialBoards[b];
       let heroHi: number;
-      if (vi.isOmaha) {
+      const triB = fast ? (fastFixedTri[b] ?? fastTri) : null;
+      if (fast && fastHero && triB) {
+        if (fastFixedTri[b]) heroHi = fastFixedHero[b];
+        else {
+          fastTriples(tb, triB);
+          heroHi = omahaFastBestPre(fastHero, 0, fastHeroN, triB);
+        }
+      } else if (vi.isOmaha) {
         populateBoardTripleCache(tb);
         heroHi = scoreOmahaHiCachedBoard(holeCards, tb);
       } else if (holeCards.length === 3) {
@@ -6709,6 +7396,7 @@ export function simulateCorrelatedMultiBoardEquity(
 
       let heroBestHi = true;
       let hiTies = 1;
+      if (iterPrefix) iterPrefix[0] += 1 / kBoards;
       let bestLow = heroLow;
       let heroBestLow = heroLow !== Infinity;
       let lowTies = 1;
@@ -6717,7 +7405,9 @@ export function simulateCorrelatedMultiBoardEquity(
       for (let o = 0; o < opps; o++) {
         const hand = oppHands[o];
         let oppHi: number;
-        if (vi.isOmaha) {
+        if (fast && fastOpp && fastOppN && triB) {
+          oppHi = omahaFastBestPre(fastOpp, o * 45, fastOppN[o], triB);
+        } else if (vi.isOmaha) {
           oppHi = scoreOmahaHiCachedBoard(hand, tb);
         } else if (oppHole === 3) {
           oppHi = scoreBestTwoOfThree(hand, tb, vi.isShortDeck);
@@ -6727,6 +7417,7 @@ export function simulateCorrelatedMultiBoardEquity(
         }
         if (oppHi > heroHi) heroBestHi = false;
         else if (oppHi === heroHi) hiTies++;
+        if (iterPrefix && heroBestHi) iterPrefix[o + 1] += 1 / hiTies / kBoards;
 
         if (vi.isHiLo) {
           const oppLow = scoreOmahaLow(hand, tb);
@@ -6755,6 +7446,37 @@ export function simulateCorrelatedMultiBoardEquity(
     }
 
     totalShareSum += iterPotShare;
+    done++;
+    if (iterPrefix && prefixSums && tightSums) {
+      for (let m = 0; m <= opps; m++) {
+        prefixSums[m] += iterPrefix[m];
+        if (iterTight) tightSums[m] += iterPrefix[m];
+        if (iterCont && contSums && callSums) {
+          contSums[m] += iterPrefix[m];
+          if (!iterTight) callSums[m] += iterPrefix[m];
+        }
+        iterPrefix[m] = 0;
+      }
+      if (iterTight) tightN++;
+      if (iterCont) {
+        contN++;
+        if (!iterTight) callN++;
+      }
+    }
+    if (done === stopAt && prefixSums && tightSums && extra?.stopEarly) {
+      const pre = Array.from(prefixSums, (x) => x / done);
+      const tight = Array.from(tightSums, (x) => (tightN > 0 ? x / tightN : 0));
+      if (extra.onCont && poolCont !== null && contSums && callSums)
+        extra.onCont({
+          cont: Array.from(contSums, (x) => (contN > 0 ? x / contN : 0)),
+          contN,
+          contHands: poolContDistinct,
+          call: Array.from(callSums, (x) => (callN > 0 ? x / callN : 0)),
+          callN,
+        });
+      if (extra.stopEarly.clear(pre, done, tight, tightN, gatedSlot >= 0 ? poolTightDistinct : 0))
+        break;
+    }
     if (iterPotShare >= 0.85) scoops++;
     if (iterPotShare >= 0.48) halfPlus++;
     const quarterCeil = kBoards >= 3 ? 0.35 : 0.28;
@@ -6762,7 +7484,7 @@ export function simulateCorrelatedMultiBoardEquity(
     if (iterPotShare <= 0.001) zeros++;
   }
 
-  const inv = 1 / Math.max(1, iters);
+  const inv = 1 / Math.max(1, done);
   const boardEquities: number[] = new Array(kBoards);
   for (let b = 0; b < kBoards; b++) boardEquities[b] = boardSums[b] * inv;
 
@@ -6773,6 +7495,24 @@ export function simulateCorrelatedMultiBoardEquity(
     pHalfOrBetter: halfPlus * inv,
     pQuarteredOrWorse: quartered * inv,
     pZero: zeros * inv,
-    samples: iters,
+    samples: done,
+    ...(prefixSums && tightSums
+      ? {
+          prefixEquity: Array.from(prefixSums, (x) => x * inv),
+          tightPrefixEquity: Array.from(tightSums, (x) => (tightN > 0 ? x / tightN : 0)),
+          tightSamples: tightN,
+          tightHands: gatedSlot >= 0 ? poolTightDistinct : 0,
+          gated: gatedSlot >= 0,
+          ...(poolCont !== null && contSums && callSums
+            ? {
+                contPrefixEquity: Array.from(contSums, (x) => (contN > 0 ? x / contN : 0)),
+                contSamples: contN,
+                contHands: poolContDistinct,
+                callPrefixEquity: Array.from(callSums, (x) => (callN > 0 ? x / callN : 0)),
+                callSamples: callN,
+              }
+            : {}),
+        }
+      : {}),
   };
 }

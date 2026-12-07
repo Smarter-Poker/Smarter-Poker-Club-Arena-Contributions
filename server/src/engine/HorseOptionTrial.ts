@@ -77,6 +77,8 @@ export const OPTION_TRIAL_KINDS = Object.freeze([
 export type OptionTrialKind = (typeof OPTION_TRIAL_KINDS)[number] | 'other';
 /** The declared change that admits a stack-off change (an all-in, or a wager of a third of the stack or more). */
 export const OPTION_TRIAL_STACKOFF_DECLARATION = 'stackoff';
+/** Position side for side-scoped trial declarations (`ip:<from>><to>` / `oop:<from>><to>`). */
+export type OptionTrialSide = 'ip' | 'oop';
 
 /**
  * Options that can never be in a trial: the main thread's response validation reads their value from the switch
@@ -127,7 +129,8 @@ export interface OptionTrial {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const KIND_SET: ReadonlySet<string> = new Set(OPTION_TRIAL_KINDS);
-const DECLARED = /^(fold|check|call|bet|raise|allin)>(fold|check|call|bet|raise|allin)$/;
+const DECLARED =
+  /^(?:(?:ip|oop):)?(fold|check|call|bet|raise|allin)>(fold|check|call|bet|raise|allin)$/;
 const ENTRY_KEYS = 'declared_changes,expires_at,game,option,share_bp,starts_at,trial_id';
 
 /** True when `option` may be in a trial at all: a registered plain option that takes `on`, not off-only, not refused. */
@@ -330,23 +333,99 @@ export interface OptionTrialReceipt {
 
 type Acted = { readonly action?: unknown; readonly amount?: unknown } | null | undefined;
 
+/** Postflop action order relative to the dealer button: SB acts first (lowest), BTN acts last (highest). */
+function postflopOrder(seat: number, dealerSeat: number): number {
+  const d = seat - dealerSeat;
+  return d <= 0 ? d + 1024 : d;
+}
+
+/**
+ * Pure IP/OOP side of the deciding Horse from public seat/dealer/action state only, or null when
+ * unreadable (fail-closed for side-scoped declarations). Facing a wager on the current street:
+ * compares hero's postflop order against the last aggressor on that street. Otherwise: compares
+ * hero's postflop order against all other live (non-folded, non-sitting-out-or-all-in) seats.
+ */
+export function optionTrialSideOf(
+  player: { seat?: unknown } | null | undefined,
+  gameState:
+    | {
+        stage?: unknown;
+        dealerSeat?: unknown;
+        players?: readonly {
+          seat?: unknown;
+          is_folded?: unknown;
+          is_sitting_out?: unknown;
+          is_all_in?: unknown;
+        }[];
+        actionHistory?: readonly { stage?: unknown; seat?: unknown; action?: unknown }[];
+      }
+    | null
+    | undefined
+): OptionTrialSide | null {
+  try {
+    const heroSeat = Number(player?.seat);
+    const dealerSeat = Number(gameState?.dealerSeat);
+    if (!Number.isInteger(heroSeat) || !Number.isInteger(dealerSeat)) return null;
+    const heroOrd = postflopOrder(heroSeat, dealerSeat);
+    const stage = String(gameState?.stage ?? '').toLowerCase();
+    let aggressorSeat: number | null = null;
+    if (Array.isArray(gameState?.actionHistory)) {
+      for (const a of gameState.actionHistory) {
+        if (String(a?.stage ?? '').toLowerCase() !== stage) continue;
+        const s = Number(a?.seat);
+        if (!Number.isInteger(s) || s === heroSeat) continue;
+        const act = String(a?.action ?? '').toLowerCase();
+        if (act === 'bet' || act === 'raise' || act === 'all_in' || act === 'all-in') {
+          aggressorSeat = s;
+        }
+      }
+    }
+    if (aggressorSeat !== null) {
+      return heroOrd > postflopOrder(aggressorSeat, dealerSeat) ? 'ip' : 'oop';
+    }
+    if (!Array.isArray(gameState?.players)) return null;
+    let sawLiveOpp = false;
+    let actsAfterAll = true;
+    for (const p of gameState.players) {
+      const s = Number(p?.seat);
+      if (!Number.isInteger(s) || s === heroSeat) continue;
+      if (p?.is_folded === true) continue;
+      if (p?.is_sitting_out === true && p?.is_all_in !== true) continue;
+      sawLiveOpp = true;
+      if (!(heroOrd > postflopOrder(s, dealerSeat))) actsAfterAll = false;
+    }
+    if (!sawLiveOpp) return null;
+    return actsAfterAll ? 'ip' : 'oop';
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The screen an ON-arm change must pass before it is applied: null when it passes, else the trip reason
  * (`undeclared` or `stackoff`). An unchanged verdict always passes.
+ *
+ * Supports both bare declarations (`call>fold`, matching either side) and side-scoped declarations
+ * (`ip:call>fold`, `oop:fold>call`, matching ONLY when `side` equals that side; unreadable `side`
+ * fails closed as `undeclared` when only side-scoped declarations are present).
  */
 export function optionTrialScreen(
   trial: OptionTrial,
   before: Acted,
   after: Acted,
-  ownStack: number
+  ownStack: number,
+  side?: OptionTrialSide | null
 ): 'undeclared' | 'stackoff' | null {
   const b = optionTrialKindOf(before?.action);
   const a = optionTrialKindOf(after?.action);
   const bAmt = Number(before?.amount ?? 0) || 0;
   const aAmt = Number(after?.amount ?? 0) || 0;
   if (b === a && bAmt === aAmt) return null;
-  if (b !== a && !trial.declaredChanges.includes(`${b}>${a}`)) return 'undeclared';
-  if (b === a && !trial.declaredChanges.includes(`${b}>${a}`)) return 'undeclared';
+  const transition = `${b}>${a}`;
+  const hasBare = trial.declaredChanges.includes(transition);
+  const hasSideScoped =
+    (side === 'ip' || side === 'oop') && trial.declaredChanges.includes(`${side}:${transition}`);
+  if (!hasBare && !hasSideScoped) return 'undeclared';
   const stack = Number(ownStack);
   const stackOff = a === 'allin' || !(Number.isFinite(stack) && stack > 0) || aAmt * 3 >= stack;
   if (

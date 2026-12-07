@@ -243,6 +243,18 @@ export function armsOf(
   return { style, arms, dropped };
 }
 
+/** The brain options of one arm for one deciding Horse, exactly as replayJob builds them (laws and cost laws). */
+export function armDecisionOpts(
+  rows: readonly SwitchRow[],
+  armSpecs: Readonly<Record<string, readonly string[]>>
+): (arm: string, horseId: string) => Record<string, unknown> {
+  const { style, arms } = armsOf(rows, armSpecs);
+  return (arm, horseId) => ({
+    ...styleSwitchBrainOpts(styleSwitchDecisionOpts(style as never, horseId, false)),
+    ...optionSwitchDecisionOpts(optionSwitchStatesFrom(arms[arm]!)!),
+  });
+}
+
 /**
  * Replays every node of the job, in decision-time order, on every arm: the memories learn up to each decision first.
  * Calls `onLine` per node. Returns the meta line every output begins with.

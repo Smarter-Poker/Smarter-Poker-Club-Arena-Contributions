@@ -164,6 +164,30 @@ function validHoldemIncrements(v: unknown): v is HoldemBetReadHandIncrements {
     return false;
   const b = o.barrel as Record<string, unknown> | null;
   if (b && (!isStr(b.userId) || typeof b.barrel !== 'boolean')) return false;
+  if (o.turnLine !== undefined && o.turnLine !== null) {
+    if (typeof o.turnLine !== 'object') return false;
+    const tl = o.turnLine as Record<string, unknown>;
+    if (
+      !isStr(tl.userId) ||
+      (tl.line !== 'b' && tl.line !== 'c') ||
+      !finiteNonNeg(tl.size) ||
+      !finiteNonNeg(tl.region)
+    )
+      return false;
+    if (tl.spread !== undefined && (!Array.isArray(tl.spread) || !tl.spread.every(finiteNonNeg)))
+      return false;
+  }
+  if (o.raises !== undefined && o.raises !== null) {
+    if (!Array.isArray(o.raises)) return false;
+    for (const raw of o.raises) {
+      if (!raw || typeof raw !== 'object') return false;
+      const x = raw as Record<string, unknown>;
+      if (!isStr(x.userId) || (x.street !== 0 && x.street !== 1) || !finiteNonNeg(x.region))
+        return false;
+      if (x.spread !== undefined && (!Array.isArray(x.spread) || !x.spread.every(finiteNonNeg)))
+        return false;
+    }
+  }
   return true;
 }
 
@@ -178,7 +202,8 @@ export function ownRecordRowOf(
   if (!isStr(handKey) || !Number.isFinite(atMs)) return null;
   if (family === 'nlh') {
     const h = incs as HoldemBetReadHandIncrements;
-    if (!h.river && !h.turn && !h.barrel) return null;
+    if (!h.river && !h.turn && !h.barrel && !h.turnLine && !(h.raises && h.raises.length > 0))
+      return null;
     return {
       hand_key: handKey,
       family,
