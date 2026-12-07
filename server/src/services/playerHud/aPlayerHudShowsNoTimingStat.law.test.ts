@@ -52,6 +52,8 @@ const STAT_MODULES = [
   'services/playerHud/PlayerHudVersusProfile.ts',
   'services/playerHud/PlayerHudGames.ts',
   'services/playerHud/PlayerHudFamilies.ts',
+  'services/playerHud/PlayerHudPositionToday.ts',
+  'services/playerHud/PlayerHudPositionTodayBuilder.ts',
 ];
 const CLIENT_TYPES = join(
   SERVER_SRC,

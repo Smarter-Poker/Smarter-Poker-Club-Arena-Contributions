@@ -1,0 +1,63 @@
+/* THE SMARTER HUD: Today and By Position (wave 3 lane D). Compact tables in the sheet's own ink and type; 375px first. */
+.hud-pt__panel {
+  gap: 14px;
+  padding-bottom: 8px;
+}
+.hud-pt__line {
+  margin: 0;
+  padding: 0 3px;
+  color: var(--hud-ink-soft);
+  font: 700 14px/1.25 var(--hud-type);
+}
+.hud-pt__table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0 4px;
+  table-layout: fixed;
+  color: var(--hud-ink);
+  font-family: var(--hud-type);
+}
+.hud-pt__table th {
+  padding: 0 4px;
+  color: var(--hud-ink-soft);
+  font: 700 13px/1.15 var(--hud-type);
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+.hud-pt__table tbody th {
+  width: 30%;
+  text-align: left;
+  color: var(--hud-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-pt__cell {
+  padding: 5px 2px;
+  border-top: 1px solid #253e57;
+  border-bottom: 1px solid #253e57;
+  background: linear-gradient(155deg, #12273b, #07111c 70%);
+  text-align: center;
+  vertical-align: middle;
+}
+.hud-pt__rate {
+  display: block;
+  font: 800 19px/1.05 var(--hud-type);
+  font-variant-numeric: tabular-nums;
+}
+.hud-pt__unit {
+  margin-left: 1px;
+  font-size: 12px;
+  color: var(--hud-ink-soft);
+}
+.hud-pt__n {
+  display: block;
+  color: var(--hud-ink-soft);
+  font: 600 11.5px/1.2 var(--hud-type);
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 600px) {
+  .hud-pt__rate {
+    font-size: 22px;
+  }
+}

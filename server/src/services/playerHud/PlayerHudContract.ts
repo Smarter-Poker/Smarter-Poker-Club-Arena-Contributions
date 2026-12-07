@@ -83,6 +83,42 @@ export interface PlayerHudGroup {
   stats: PlayerHudStat[];
 }
 
+/**
+ * A compact rate (wave 3: by position and today). `pct` is the raw rate in percent, one decimal, from the full
+ * sample, and null below the builder's minimum sample; `n` is the opportunities behind it, capped at
+ * PLAYER_HUD_SAMPLE_SHOWN_CAP (200, the shared sample band) so the client prints "200+" there.
+ */
+export interface PlayerHudRate {
+  pct: number | null;
+  n: number;
+}
+
+/**
+ * By position (wave 3): one row per position group, in the order Early, Middle, Cutoff, Button, Small Blind, Big
+ * Blind, counted from public actions only by the same formula for every seat. The client names the groups.
+ */
+export type PlayerHudPositionId = 'EP' | 'MP' | 'CO' | 'BTN' | 'SB' | 'BB';
+export interface PlayerHudPositionRow {
+  id: PlayerHudPositionId;
+  vpip: PlayerHudRate;
+  pfr: PlayerHudRate;
+  threeBet: PlayerHudRate;
+}
+
+/**
+ * Today (wave 3): the headline statistics since 00:00 America/Chicago, so the sheet can show Today beside Lifetime.
+ * `hands` is capped at PLAYER_HUD_HANDS_SHOWN_CAP (500, the shared sample band).
+ */
+export interface PlayerHudToday {
+  /** the Chicago calendar day, 'YYYY-MM-DD' */
+  day: string;
+  hands: number;
+  vpip: PlayerHudRate;
+  pfr: PlayerHudRate;
+  threeBet: PlayerHudRate;
+  wtsd: PlayerHudRate;
+}
+
 /** the popup: one opponent in depth */
 export interface PlayerHudPlayerPacket {
   v: typeof PLAYER_HUD_PACKET_VERSION;
@@ -93,4 +129,8 @@ export interface PlayerHudPlayerPacket {
   hands: number;
   confidence: 0 | 1 | 2 | 3;
   groups: PlayerHudGroup[];
+  /** by position (wave 3); absent while the position profile is not loaded or holds no hand with a position */
+  byPosition?: PlayerHudPositionRow[];
+  /** today (wave 3); absent while the today profile is not loaded */
+  today?: PlayerHudToday;
 }

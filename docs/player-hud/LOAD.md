@@ -39,6 +39,26 @@ has it was not checked from here, so the raw figure is the one budgeted).
 The gzip figures flatter: the fixture's nine profiles are nearly identical, so their plates compress better than
 real, varied players' will. Expect real compressed plates nearer 600 to 900 bytes.
 
+## Measured again with By Position and Today (2026-12-06, wave 3 lane D, same container and method)
+
+The recorder now also counts every dealt player's by-position and today profiles (`PlayerHudPositionToday.ts`, nine
+more of each per hand, no second parse: the same deltas the format profile reads), and every popup carries the
+compact `byPosition` (six rows of three rates) and `today` (four rates and the hands) blocks.
+
+| format     | viewers | recorder ms/hand | plates ms/viewer/hand | popup ms | plates bytes (gzip) | popup bytes (gzip) |
+| ---------- | ------- | ---------------- | --------------------- | -------- | ------------------- | ------------------ |
+| cash       | 1       | 0.50             | 0.16                  | 0.14     | 3,342 (292)         | 4,425 (1,021)      |
+| cash       | 5       | 0.55             | 0.07                  | 0.11     | 3,342 (292)         | 4,427 (1,021)      |
+| cash       | 9       | 0.53             | 0.06                  | 0.12     | 3,342 (292)         | 4,219 (1,021)      |
+| tournament | 1       | 0.36             | 0.16                  | 0.13     | 3,412 (364)         | 5,202 (1,164)      |
+| tournament | 5       | 0.50             | 0.13                  | 0.15     | 3,412 (364)         | 5,203 (1,164)      |
+| tournament | 9       | 0.58             | 0.12                  | 0.13     | 3,412 (364)         | 4,994 (1,164)      |
+
+Every figure stays inside the unchanged budgets below. The recorder costs about 0.2 ms more per hand (still under
+half its budget); the plates are unchanged (the new blocks are popup-only); a popup grows by about 740 bytes raw and
+170 gzip. The two new profile kinds are saved on the same 30-minute timer and graceful stop as the format profiles,
+one batched call per kind per save.
+
 ## What it means
 
 - **Engine.** The worst table (nine viewers, tournament) costs about 0.37 ms to record a hand (nine format

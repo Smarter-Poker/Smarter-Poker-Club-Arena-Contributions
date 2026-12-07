@@ -69,6 +69,13 @@
  * step) raise the injected `alert` (production: the lifetime store's Production Alerts sink, the one its own
  * tickAlerts conditions use); the first clean save resolves it.
  *
+ * BY POSITION AND TODAY (wave 3 lane D, 2026-12-06). Two more tables of the same kind (PlayerHudPositionToday.ts),
+ * kept only when the deps carry `extra`: counted from the same hand and the same deltas, loaded at the same warm,
+ * saved by the same save (one batched call per kind), read back by the same catch-up. A today profile carries its
+ * Chicago day; its table never adds or subtracts across two days (TableSpec.period). Both are OPTIONAL tables: while
+ * their database functions are missing they hold nothing and never make a save unclean, fail it or hold back the
+ * sync point.
+ *
  * The database is reached only through the injected deps, so tests run on fakes.
  */
 import { randomUUID } from 'node:crypto';
@@ -129,6 +136,23 @@ import {
   validPlayerHudVersusProfile,
   type PlayerHudVersusProfile,
 } from './PlayerHudVersusProfile.js';
+import {
+  applyPlayerHudPositionHand,
+  applyPlayerHudTodayHand,
+  emptyPlayerHudPositionProfile,
+  emptyPlayerHudTodayProfile,
+  extractPlayerHudPositionTodayCounts,
+  playerHudChicagoDay,
+  playerHudPositionCountRows,
+  playerHudPositionKey,
+  playerHudTodayCountRows,
+  playerHudTodayKey,
+  validPlayerHudPositionProfile,
+  validPlayerHudTodayProfile,
+  type PlayerHudPositionProfile,
+  type PlayerHudTodayProfile,
+  type PlayerHudTodayRows,
+} from './PlayerHudPositionToday.js';
 
 /** The timing constants mirror services/OpponentHudStore.ts (PlayerHudFormatStore.test.ts pins them equal). */
 export const PLAYER_HUD_DB_TIMEOUT_MS = 2_000;
@@ -179,6 +203,8 @@ export const PLAYER_HUD_SYNC_RECHECK_MS = 30_000;
 export const PLAYER_HUD_READ_BATCH = 100;
 export const PLAYER_HUD_FORMAT_CACHE_MAX = 18_000;
 export const PLAYER_HUD_VERSUS_CACHE_MAX = 20_000;
+/** the by-position and today profiles (wave 3): one each per player and family, the format cache's ceiling each */
+export const PLAYER_HUD_EXTRA_CACHE_MAX = 18_000;
 /** hands of tournaments whose format is not known yet: at most this many wait, and this many per tournament */
 export const PLAYER_HUD_PENDING_MAX = 2_000;
 export const PLAYER_HUD_PENDING_PER_TOURNAMENT = 200;
@@ -220,6 +246,11 @@ export type PlayerHudTournamentGroup = Exclude<PlayerHudFormatGroup, 'cash'>;
 export interface PlayerHudFormatStoreDeps {
   format: PlayerHudTableDeps;
   versus: PlayerHudTableDeps;
+  /**
+   * the by-position and today profiles' table (wave 3, player_hud_extra_profiles; keys 'position|family|user' and
+   * 'today|family|user'). Absent: neither is kept, and nothing else changes.
+   */
+  extra?: PlayerHudTableDeps;
   /** the tournament's format group without IO (the engine's own tournament row); null when it does not hold it */
   peekTournamentGroup?(tournamentId: string): PlayerHudTournamentGroup | null;
   /**
@@ -251,7 +282,7 @@ export interface PlayerHudFormatStoreDeps {
   /** a fresh save token (tests inject a counter); absent, a random uuid */
   token?(): string;
   /** cache ceilings (tests); absent, PLAYER_HUD_FORMAT_CACHE_MAX and PLAYER_HUD_VERSUS_CACHE_MAX */
-  cacheMax?: { format?: number; versus?: number };
+  cacheMax?: { format?: number; versus?: number; extra?: number };
 }
 
 const USER_ID = /^[0-9a-f-]{8,64}$/i;
@@ -299,6 +330,18 @@ interface TableSpec<P extends PlayerHudCounters> {
   max: number;
   /** a stored profile whose newest hand is older than this is not read into memory (absent: kept for ever) */
   retainMs?: number;
+  /**
+   * The period a profile counts (the today profiles: its Chicago day; absent: one period for ever). Two profiles of
+   * different periods are never added or subtracted: a stored row of an earlier period than this process's unsaved
+   * hands is replaced whole, and unsaved hands of an earlier period than the stored row are let go.
+   */
+  period?(p: P): string;
+  /**
+   * An optional table (by position and today, wave 3): when its database functions are not installed it drops what
+   * it holds and counts nothing for the pause, so a missing migration never holds unsaved work, never fails a save
+   * and never holds back the sync point of the format profiles.
+   */
+  optional?: boolean;
 }
 
 /** One stored table's cache: load, count, save, merge, evict. */
@@ -454,8 +497,14 @@ class CounterTable<P extends PlayerHudCounters> {
       this.counters.loads += 1;
     } catch (error) {
       const now = this.deps.now();
-      if (error instanceof Error && error.message === PLAYER_HUD_SCHEMA_MISSING)
+      if (error instanceof Error && error.message === PLAYER_HUD_SCHEMA_MISSING) {
         this.disabledUntil = now + 10 * 60_000;
+        if (this.spec.optional) {
+          this.cache.clear();
+          this.counters.loadFailed += 1;
+          return;
+        }
+      }
       for (const k of keys) {
         const e = this.cache.get(k);
         if (!e || e.state === 'ready') continue;
@@ -495,9 +544,29 @@ class CounterTable<P extends PlayerHudCounters> {
       if (e.gapWm === null || stored.wm > e.gapWm) e.gapWm = stored.wm;
       if (this.keepGapIds) e.gapIds = [...new Set([...(e.gapIds ?? []), ...stored.ids])];
     } else if (e.gapWm === null) e.gapWm = -1;
+    // periods (the today profiles): what is unsaved and the stored row must count the same day to be added
+    const period = this.spec.period;
+    if (period && e.unsaved) {
+      const mine = period(e.unsaved);
+      const theirs = period(stored);
+      if (mine > theirs) {
+        // the stored row is of an earlier day: this process's day replaces it whole
+        stored = blank(e.unsaved);
+        e.unknown.clear();
+      } else if (mine < theirs) {
+        // another writer has already started a later day: the unsaved hands of the earlier one no longer show
+        e.unsaved = null;
+        e.unknown.clear();
+      }
+    }
     // a save of ours whose outcome was unknown: the stored row's tokens say whether it landed
     for (const [token, carried] of e.unknown)
-      if (stored.sv?.includes(token) && e.unsaved) subtractPlayerHudCounters(e.unsaved, carried);
+      if (
+        stored.sv?.includes(token) &&
+        e.unsaved &&
+        (!period || period(carried) === period(e.unsaved))
+      )
+        subtractPlayerHudCounters(e.unsaved, carried);
     e.unknown.clear();
     if (e.unsaved && playerHudCountersEmpty(e.unsaved)) e.unsaved = null;
     if (e.unsaved) addPlayerHudCounters(stored, e.unsaved);
@@ -592,7 +661,11 @@ class CounterTable<P extends PlayerHudCounters> {
             notePlayerHudSaveToken(x.e.view, x.token);
             // a save built on the stored revision was written, so no earlier save of ours can have landed
             x.e.unknown.clear();
-            if (x.e.unsaved) {
+            // a day that began while the save was in flight: what is unsaved is the new day, and none of it was sent
+            if (
+              x.e.unsaved &&
+              (!this.spec.period || this.spec.period(x.e.unsaved) === this.spec.period(x.carried))
+            ) {
               subtractPlayerHudCounters(x.e.unsaved, x.carried);
               if (playerHudCountersEmpty(x.e.unsaved)) x.e.unsaved = null;
               // hands that arrived while the save was in flight wait from now
@@ -710,6 +783,11 @@ class CounterTable<P extends PlayerHudCounters> {
     return this.cache.size > Math.ceil(this.spec.max * PLAYER_HUD_EARLY_SAVE_FACTOR);
   }
 
+  /** The database functions are known to be missing (for the pause after a read said so). */
+  isDisabled(): boolean {
+    return this.deps.now() < this.disabledUntil;
+  }
+
   ready(k: string): P | null {
     const e = this.cache.get(k);
     return e?.state === 'ready' ? e.view : null;
@@ -769,6 +847,9 @@ const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 export class PlayerHudFormatStore {
   private readonly formats: CounterTable<PlayerHudFormatProfile>;
   private readonly pairs: CounterTable<PlayerHudVersusProfile>;
+  /** by position and today (wave 3): null when the deps carry no table for them */
+  private readonly positions: CounterTable<PlayerHudPositionProfile> | null;
+  private readonly todays: CounterTable<PlayerHudTodayProfile> | null;
   private armedState = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private stepsTimer: ReturnType<typeof setInterval> | null = null;
@@ -849,6 +930,40 @@ export class PlayerHudFormatStore {
       deps.versus,
       deps
     );
+    const extra = deps.extra;
+    this.positions = extra
+      ? new CounterTable(
+          {
+            valid: validPlayerHudPositionProfile,
+            keyOf: (p) => playerHudPositionKey(p.family, p.user),
+            max: deps.cacheMax?.extra ?? PLAYER_HUD_EXTRA_CACHE_MAX,
+            optional: true,
+          },
+          extra,
+          deps
+        )
+      : null;
+    this.todays = extra
+      ? new CounterTable(
+          {
+            valid: validPlayerHudTodayProfile,
+            keyOf: (p) => playerHudTodayKey(p.family, p.user),
+            max: deps.cacheMax?.extra ?? PLAYER_HUD_EXTRA_CACHE_MAX,
+            period: (p) => p.day,
+            optional: true,
+          },
+          extra,
+          deps
+        )
+      : null;
+  }
+
+  /** The by-position and today tables that are kept and not paused for a missing schema. */
+  private extras(): CounterTable<PlayerHudPositionProfile | PlayerHudTodayProfile>[] {
+    const out: CounterTable<PlayerHudPositionProfile | PlayerHudTodayProfile>[] = [];
+    for (const t of [this.positions, this.todays])
+      if (t) out.push(t as CounterTable<PlayerHudPositionProfile | PlayerHudTodayProfile>);
+    return out;
   }
 
   armed(): boolean {
@@ -893,6 +1008,10 @@ export class PlayerHudFormatStore {
       this.formats.gapCeiling = this.armedAt;
       // the stored rows' hand ids are kept only while a catch-up can still need them
       this.formats.keepGapIds = typeof this.deps.handsPage === 'function';
+      for (const t of this.extras()) {
+        t.gapCeiling = this.armedAt;
+        t.keepGapIds = this.formats.keepGapIds;
+      }
       if (!this.timer) {
         this.timer = setInterval(
           bindToProcessRoot(() => void this.persist()),
@@ -914,6 +1033,7 @@ export class PlayerHudFormatStore {
       if (this.armedState) return;
       this.formats.cache.clear();
       this.pairs.cache.clear();
+      for (const t of this.extras()) t.cache.clear();
       this.pending.clear();
       this.pendingCount = 0;
       this.viewers.clear();
@@ -1164,12 +1284,47 @@ export class PlayerHudFormatStore {
         if (this.pairs.count(e, (p) => applyPlayerHudVersusHand(p, versusRec, pair) === null))
           changed += 1;
       }
+    changed += this.recordExtras(rec, hand);
     this.counters.hands += 1;
     this.formats.flush();
     this.pairs.flush();
-    if (this.formats.wantsEarlySave() || this.pairs.wantsEarlySave()) {
+    for (const t of this.extras()) t.flush();
+    if (
+      this.formats.wantsEarlySave() ||
+      this.pairs.wantsEarlySave() ||
+      this.extras().some((t) => t.wantsEarlySave())
+    ) {
       if (!this.persistRun) this.counters.earlySaves += 1;
       void this.persist();
+    }
+    return changed;
+  }
+
+  /**
+   * By position and today (wave 3): one hand into each dealt player's two profiles. Same input for every seat; the
+   * base statistics are the deltas the format profile just read (no second parse). Returns the profiles changed.
+   */
+  private recordExtras(rec: PlayerHudHandRecord, hand?: readonly HudHandDelta[]): number {
+    const positions = this.positions && !this.positions.isDisabled() ? this.positions : null;
+    const todays = this.todays && !this.todays.isDisabled() ? this.todays : null;
+    if (!positions && !todays) return 0;
+    const counts = extractPlayerHudPositionTodayCounts(rec, hand);
+    const day = playerHudChicagoDay(rec.at);
+    let changed = 0;
+    for (const user of counts.today.keys()) {
+      if (!USER_ID.test(user)) continue;
+      if (positions) {
+        const e = positions.ensure(playerHudPositionKey(rec.family, user), () =>
+          emptyPlayerHudPositionProfile(user, rec.family)
+        );
+        if (positions.count(e, (p) => applyPlayerHudPositionHand(p, rec, counts))) changed += 1;
+      }
+      if (todays) {
+        const e = todays.ensure(playerHudTodayKey(rec.family, user), () =>
+          emptyPlayerHudTodayProfile(user, rec.family, day)
+        );
+        if (todays.count(e, (p) => applyPlayerHudTodayHand(p, rec, day, counts))) changed += 1;
+      }
     }
     return changed;
   }
@@ -1192,6 +1347,18 @@ export class PlayerHudFormatStore {
         this.formats.ensure(formatKey(family, group, user), () =>
           emptyPlayerHudFormatProfile(user, family, group)
         );
+      const day = playerHudChicagoDay(this.deps.now());
+      for (const user of users) {
+        if (this.positions && !this.positions.isDisabled())
+          this.positions.ensure(playerHudPositionKey(family, user), () =>
+            emptyPlayerHudPositionProfile(user, family)
+          );
+        if (this.todays && !this.todays.isDisabled())
+          this.todays.ensure(playerHudTodayKey(family, user), () =>
+            emptyPlayerHudTodayProfile(user, family, day)
+          );
+      }
+      for (const t of this.extras()) t.flush();
       // no versus pair for a format-only family (see record)
       for (const viewer of isHudFamily(family) ? new Set(viewerIds) : new Set<string>()) {
         if (typeof viewer !== 'string' || !USER_ID.test(viewer) || !this.viewerEntitled(viewer))
@@ -1242,6 +1409,23 @@ export class PlayerHudFormatStore {
   ): number | null {
     const p = this.formatProfile(userId, family, format);
     return p ? Math.max(0, Math.round(p.hands)) : null;
+  }
+
+  /** One player's VPIP, PFR and 3-Bet counts by position group; null while not loaded (or not kept). */
+  positionStats(userId: string, family: PlayerHudFamily): PlayerHudCountRow[] | null {
+    if (!this.armedState || !this.positions) return null;
+    const p = this.positions.ready(playerHudPositionKey(family, userId));
+    return p ? playerHudPositionCountRows(p) : null;
+  }
+
+  /**
+   * One player's counts of the current America/Chicago day; null while not loaded (or not kept). A profile of an
+   * earlier day reads as no hand today.
+   */
+  todayStats(userId: string, family: PlayerHudFamily): PlayerHudTodayRows | null {
+    if (!this.armedState || !this.todays) return null;
+    const p = this.todays.ready(playerHudTodayKey(family, userId));
+    return p ? playerHudTodayCountRows(p, playerHudChicagoDay(this.deps.now())) : null;
   }
 
   versusProfile(
@@ -1311,10 +1495,20 @@ export class PlayerHudFormatStore {
 
   /** Both profile tables at once. True when nothing stayed unsaved and no tournament hand is still waiting. */
   private async saveProfiles(): Promise<{ clean: boolean; failed: boolean }> {
-    const before = this.formats.counters.saveFailed + this.pairs.counters.saveFailed;
-    const [a, b] = await Promise.all([this.formats.persist(), this.pairs.persist()]);
-    const after = this.formats.counters.saveFailed + this.pairs.counters.saveFailed;
-    return { clean: a && b && this.pendingCount === 0, failed: after > before };
+    const failures = () =>
+      this.formats.counters.saveFailed +
+      this.pairs.counters.saveFailed +
+      this.extras().reduce((n, t) => n + t.counters.saveFailed, 0);
+    const before = failures();
+    const extras = this.extras();
+    const [a, b, ...rest] = await Promise.all([
+      this.formats.persist(),
+      this.pairs.persist(),
+      ...extras.map((t) => t.persist()),
+    ]);
+    // an optional table whose functions are not installed holds nothing and never makes a save unclean
+    const extrasClean = rest.every((ok, i) => ok || extras[i].isDisabled());
+    return { clean: a && b && extrasClean && this.pendingCount === 0, failed: failures() > before };
   }
 
   /**
@@ -1338,7 +1532,12 @@ export class PlayerHudFormatStore {
         if (this.catchUp === 'pending' && !this.catchUpRunning && !close) this.startCatchUp();
         const startedAt = this.deps.now();
         // a closing save has no later save to leave anything to: profiles still loading are read first
-        if (close) await Promise.all([this.formats.settleLoads(), this.pairs.settleLoads()]);
+        if (close)
+          await Promise.all([
+            this.formats.settleLoads(),
+            this.pairs.settleLoads(),
+            ...this.extras().map((t) => t.settleLoads()),
+          ]);
         const saved = await this.saveProfiles();
         if (saved.failed) {
           failed = true;
@@ -1511,6 +1710,10 @@ export class PlayerHudFormatStore {
     this.catchUp = 'done';
     this.formats.keepGapIds = false;
     for (const e of this.formats.cache.values()) e.gapIds = null;
+    for (const t of this.extras()) {
+      t.keepGapIds = false;
+      for (const e of t.cache.values()) e.gapIds = null;
+    }
     if (!this.armedState) return;
     if (saveNow) void this.persist();
     else void this.writeSync(this.armedAt);
@@ -1564,6 +1767,7 @@ export class PlayerHudFormatStore {
       // family's hands cut off by a stop are not read back (docs/changelog/2026-12-03-smarter-hud-engine-games.md)
       const hands: { rec: HudHandRecord; group: PlayerHudFormatGroup }[] = [];
       const keys = new Set<string>();
+      const extraKeys = { positions: new Set<string>(), todays: new Set<string>() };
       for (const row of rows) {
         const rec = handRecordFromRow(row);
         if (typeof rec === 'string') continue;
@@ -1579,10 +1783,25 @@ export class PlayerHudFormatStore {
           const k = formatKey(rec.family, group, seat.userId);
           keys.add(k);
           this.formats.ensure(k, () => emptyPlayerHudFormatProfile(seat.userId, rec.family, group));
+          // by position and today: read back by the same rules; their loads never fail the catch-up
+          if (this.positions && !this.positions.isDisabled()) {
+            const pk = playerHudPositionKey(rec.family, seat.userId);
+            extraKeys.positions.add(pk);
+            this.positions.ensure(pk, () => emptyPlayerHudPositionProfile(seat.userId, rec.family));
+          }
+          if (this.todays && !this.todays.isDisabled()) {
+            const tk = playerHudTodayKey(rec.family, seat.userId);
+            extraKeys.todays.add(tk);
+            const day = playerHudChicagoDay(rec.at);
+            this.todays.ensure(tk, () => emptyPlayerHudTodayProfile(seat.userId, rec.family, day));
+          }
         }
       }
       if (!(await this.formats.loadNow([...keys])))
         throw new Error('player hud catch-up: a profile could not be loaded');
+      if (this.positions && extraKeys.positions.size)
+        await this.positions.loadNow([...extraKeys.positions]);
+      if (this.todays && extraKeys.todays.size) await this.todays.loadNow([...extraKeys.todays]);
       let n = 0;
       for (const { rec, group } of hands) {
         if (!this.armedState) return 'done';
@@ -1600,12 +1819,30 @@ export class PlayerHudFormatStore {
           )
             this.counters.catchUpApplied += 1;
         }
+        this.catchUpExtras(rec, idKey);
         if (++n % PLAYER_HUD_CATCHUP_APPLY_SLICE === 0) await this.pause(0);
       }
       const last = rows[rows.length - 1];
       afterAt = last.created_at;
       afterId = last.id;
       if (rows.length < PLAYER_HUD_CATCHUP_PAGE_ROWS) return 'done';
+    }
+  }
+
+  /** One caught-up hand into the by-position and today profiles, with the format profile's three refusals. */
+  private catchUpExtras(rec: HudHandRecord, idKey: string): void {
+    if (!this.positions && !this.todays) return;
+    const counts = extractPlayerHudPositionTodayCounts(rec);
+    const day = playerHudChicagoDay(rec.at);
+    const fresh = (e: { gapWm: number | null; gapIds: string[] | null }) =>
+      rec.at > (e.gapWm ?? -1) - PLAYER_HUD_CATCHUP_SKEW_MS && !e.gapIds?.includes(idKey);
+    for (const user of counts.today.keys()) {
+      const pe = this.positions?.cache.get(playerHudPositionKey(rec.family, user));
+      if (pe && pe.state === 'ready' && fresh(pe))
+        this.positions!.count(pe, (p) => applyPlayerHudPositionHand(p, rec, counts));
+      const te = this.todays?.cache.get(playerHudTodayKey(rec.family, user));
+      if (te && te.state === 'ready' && fresh(te))
+        this.todays!.count(te, (p) => applyPlayerHudTodayHand(p, rec, day, counts));
     }
   }
 
@@ -1632,6 +1869,14 @@ export class PlayerHudFormatStore {
       versusDropped: this.pairs.counters.dropped,
       versusExpired: this.pairs.counters.expired,
       versusPruned: this.pairs.counters.pruned,
+      positionProfiles: this.positions?.cache.size ?? 0,
+      positionUnsaved: this.positions?.unsavedCount() ?? 0,
+      positionSaves: this.positions?.counters.saves ?? 0,
+      positionSaveFailed: this.positions?.counters.saveFailed ?? 0,
+      todayProfiles: this.todays?.cache.size ?? 0,
+      todayUnsaved: this.todays?.unsavedCount() ?? 0,
+      todaySaves: this.todays?.counters.saves ?? 0,
+      todaySaveFailed: this.todays?.counters.saveFailed ?? 0,
       pendingHands: this.pendingCount,
       failingSaves: this.failingSaves,
       catchUpDone: this.catchUp === 'done' ? 1 : 0,
@@ -1810,6 +2055,26 @@ export function formatHands(
   }
 }
 
+/** One seat's counts by position group (wave 3); null while not loaded or the option is off. Never throws. */
+export function positionStats(userId: string, family: PlayerHudFamily): PlayerHudCountRow[] | null {
+  if (!recorderOn()) return null;
+  try {
+    return shared?.positionStats(userId, family) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** One seat's counts of the current Chicago day (wave 3); null while not loaded or off. Never throws. */
+export function todayStats(userId: string, family: PlayerHudFamily): PlayerHudTodayRows | null {
+  if (!recorderOn()) return null;
+  try {
+    return shared?.todayStats(userId, family) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** How the opponent has played against this viewer; null while not loaded or the option is off. Never throws. */
 export function versusStats(
   viewerId: string,
@@ -1907,7 +2172,7 @@ export function supabasePlayerHudDeps(clientForTest?: unknown): PlayerHudFormatS
     clientForTest !== undefined
       ? (clientForTest as DbClient)
       : ((await import('../supabase.js')).supabase as unknown as DbClient);
-  const table = (name: 'format' | 'versus'): PlayerHudTableDeps => ({
+  const table = (name: 'format' | 'versus' | 'extra'): PlayerHudTableDeps => ({
     read: bindToProcessRoot(async (keys: string[], signal: AbortSignal) => {
       const { data, error } = await (await client())
         .rpc(`fn_player_hud_${name}_profiles_read`, { p_keys: keys })
@@ -1946,6 +2211,7 @@ export function supabasePlayerHudDeps(clientForTest?: unknown): PlayerHudFormatS
   return {
     format: table('format'),
     versus: table('versus'),
+    extra: table('extra'),
     peekTournamentGroup(tournamentId) {
       if (clientForTest !== undefined) return null;
       try {

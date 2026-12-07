@@ -51,15 +51,16 @@ import type { PlayerHudTableRecord } from '../services/playerHud/PlayerHudTable.
  * fails here.
  */
 const LOAD_BUDGET = {
-  /** recorder CPU per accepted hand (measured worst 0.37 ms, nine viewers: 72 versus pairs, nine format profiles) */
+  /** recorder CPU per accepted hand (measured worst 0.58 ms since wave 3, nine viewers: 72 versus pairs, nine format, nine position and
+   *  nine today profiles; 0.37 ms before them) */
   recorderMsPerHand: 1.2,
   /** plates CPU per hand, per viewer (measured worst 0.17 ms) */
   platesMsPerViewer: 0.5,
-  /** one popup (measured worst 0.13 ms) */
+  /** one popup (measured worst 0.15 ms with By Position and Today) */
   popupMs: 0.4,
   /** bytes of one /hud/table answer, eight opponents with four plate statistics each (measured 3,412) */
   platesBytes: 4_300,
-  /** bytes of one /hud/player answer, every group with Versus You (measured 4,463) */
+  /** bytes of one /hud/player answer, every group with Versus You, By Position and Today (measured 5,203) */
   popupBytes: 5_600,
 } as const;
 
@@ -158,6 +159,8 @@ function bench(viewerCount: number, format: 'cash' | 'tournament'): Bench {
   const store = new PlayerHudFormatStore({
     format: new MemTable().deps,
     versus: new MemTable().deps,
+    // by position and today (wave 3): counted on every hand and served in every popup
+    extra: new MemTable().deps,
     now: () => NOW,
     peekTournamentGroup: () => 'tournament',
   });
@@ -192,6 +195,8 @@ function bench(viewerCount: number, format: 'cash' | 'tournament'): Bench {
       formatSeatStats: (u, f, fmt, size) => store.formatSeatStats(u, f, fmt, size),
       formatHands: (u, f, fmt) => store.formatHands(u, f, fmt),
       versusStats: (v, o, f) => store.versusStats(v, o, f),
+      positionStats: (u, f) => store.positionStats(u, f),
+      todayStats: (u, f) => store.todayStats(u, f),
     },
     rollout: () => 2,
     betaList: { has: async () => true },
@@ -319,7 +324,11 @@ describe('the Smarter HUD under a busy nine-seat table', () => {
       it(`${format}, ${viewers} viewer(s): CPU per hand and bytes per viewer stay inside the budget`, async () => {
         const m = await measure(viewers, format);
         const plates = JSON.parse(m.last.plates) as { seats: Record<string, unknown> };
-        const popup = JSON.parse(m.last.popup) as { groups: { id: string }[] };
+        const popup = JSON.parse(m.last.popup) as {
+          groups: { id: string }[];
+          byPosition?: unknown[];
+          today?: { hands: number };
+        };
         const gz = (s: string) => gzipSync(Buffer.from(s)).length;
         // the line LOAD.md was written from
         console.log(
@@ -330,6 +339,9 @@ describe('the Smarter HUD under a busy nine-seat table', () => {
         // every opponent is served (the loads settled), never the viewer, and Versus You is in the popup
         expect(Object.keys(plates.seats)).toHaveLength(SEATS - 1);
         expect(popup.groups.map((g) => g.id)).toContain('versusYou');
+        // and By Position and Today (wave 3) are in it, under the same byte budget
+        expect(popup.byPosition).toHaveLength(6);
+        expect(popup.today?.hands).toBeGreaterThan(0);
         expect(m.recorderMsPerHand).toBeLessThan(LOAD_BUDGET.recorderMsPerHand);
         expect(m.platesMsPerViewer).toBeLessThan(LOAD_BUDGET.platesMsPerViewer);
         expect(m.popupMs).toBeLessThan(LOAD_BUDGET.popupMs);

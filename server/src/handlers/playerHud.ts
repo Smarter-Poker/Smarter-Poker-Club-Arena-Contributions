@@ -141,6 +141,14 @@ import {
 } from '../services/playerHud/PlayerHudTableSwitch.js';
 import type { PlayerHudCountRow } from '../services/playerHud/PlayerHudFormatCounters.js';
 import {
+  playerHudChicagoDay,
+  type PlayerHudTodayRows,
+} from '../services/playerHud/PlayerHudPositionToday.js';
+import {
+  buildPlayerHudPositionRows,
+  buildPlayerHudToday,
+} from '../services/playerHud/PlayerHudPositionTodayBuilder.js';
+import {
   playerHudSpinSize,
   type PlayerHudSpinSize,
 } from '../services/playerHud/PlayerHudFormatProfile.js';
@@ -218,6 +226,10 @@ export interface PlayerHudDeps {
       opponentId: string,
       family: HudFamily
     ): PlayerHudCountRow[] | null;
+    /** by position (wave 3): the seat's VPIP, PFR and 3-Bet counts per position group; null while not loaded */
+    positionStats?(userId: string, family: PlayerHudFamily): PlayerHudCountRow[] | null;
+    /** today (wave 3): the seat's counts of the current Chicago day; null while not loaded */
+    todayStats?(userId: string, family: PlayerHudFamily): PlayerHudTodayRows | null;
   };
   /**
    * the club's table switch (services/playerHud/PlayerHudTableSwitch.ts): true off, false on, null could not tell.
@@ -513,6 +525,25 @@ export async function handlePlayerHudTable(
   }
 }
 
+/**
+ * By position and today (wave 3): added to a packet that already carries its groups, for the same player and family,
+ * by the same rule for every seat. Each is left out while its profile is not loaded.
+ */
+function addPositionAndToday(
+  deps: PlayerHudDeps,
+  packet: PlayerHudPlayerPacket,
+  userId: string,
+  family: PlayerHudFamily
+): void {
+  const byPosition = buildPlayerHudPositionRows(deps.formats.positionStats?.(userId, family));
+  if (byPosition) packet.byPosition = byPosition;
+  const today = buildPlayerHudToday(
+    deps.formats.todayStats?.(userId, family),
+    playerHudChicagoDay(deps.now())
+  );
+  if (today) packet.today = today;
+}
+
 function playerPacket(
   deps: PlayerHudDeps,
   userId: string,
@@ -542,6 +573,7 @@ function playerPacket(
     packet.hands = Math.max(0, Math.round(deps.formats.formatHands?.(userId, family, format) ?? 0));
     packet.confidence = playerHudConfidence(packet.hands);
     packet.groups = buildPlayerHudFormatOnlyGroups(format, rows);
+    addPositionAndToday(deps, packet, userId, family);
     return packet;
   }
   const profile = deps.store.profile(userId, family);
@@ -559,6 +591,7 @@ function playerPacket(
     format === 'cash' ? null : deps.formats.formatSeatStats(userId, family, format, extra.size),
     extra.versusViewer ? deps.formats.versusStats(extra.versusViewer, userId, family) : null
   );
+  addPositionAndToday(deps, packet, userId, family);
   return packet;
 }
 
@@ -740,6 +773,8 @@ export async function playerHudProductionDeps(
         formatSeatStats: formatStore.formatSeatStats,
         formatHands: formatStore.formatHands,
         versusStats: formatStore.versusStats,
+        positionStats: formatStore.positionStats,
+        todayStats: formatStore.todayStats,
       },
       // the club's table switch: its own two reads (PlayerHudTableSwitch.ts), only when a seated caller asks
       tableSwitch: new PlayerHudTableSwitches(
