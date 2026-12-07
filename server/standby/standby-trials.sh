@@ -596,11 +596,144 @@ ensure_rig_auth() {
   return 1
 }
 
+# THE WITNESS SITS AT THE TABLE THAT IS DEALING MOST STEADILY (2026-12-07).
+# The pick used to be the first horse seat by table id among tables that dealt
+# in the last five minutes. On run 47763676598 that was a cash table the fleet
+# closed about a minute later, and the witness waited 50 minutes for a seat
+# that no longer existed. The pick now leaves out a table the database already
+# marks closed, breaking or deleted, and prefers the table with the most hands
+# in the last five minutes, then the most recent hand, then table and seat for
+# a stable answer. This lowers the odds; it cannot see a closure the fleet has
+# not decided yet, which is what await_player_witness below is for. The horse
+# flag only identifies an account the rig may sign in as (CLAUDE.md 10.5).
+player_witness_pick() {
+  psql_db -At <<'SQL_WITNESS_PICK'
+\set QUIET on
+SET statement_timeout='10s';
+select s.table_id, s.user_id, s.seat_number
+  from public.table_seats s
+  join public.profiles p on p.id = s.user_id
+  join public.tables t on t.id = s.table_id
+  join lateral (
+    select count(*) as hands, max(h.created_at) as last_hand
+      from public.hand_history h
+     where h.table_id = s.table_id and h.created_at > now() - interval '5 minutes'
+  ) dealt on dealt.hands > 0
+ where p.is_horse and s.left_at is null
+   and t.status is distinct from 'closed'
+   and t.is_deleted is not true
+   and coalesce(t.lifecycle, 'live') not in ('breaking', 'closed')
+ order by dealt.hands desc, dealt.last_hand desc, s.table_id, s.seat_number
+ limit 1;
+SQL_WITNESS_PICK
+}
+
+# Is the witness's exact seat still held? One read, three answers
+# (CLAUDE.md 10.86): "held", "left", or "unknown" when the copy's database
+# could not be read or answered anything but a count. Unknown is never
+# folded into either of the other two.
+witness_seat_status() {  # table user seat
+  local n
+  [[ "$1" =~ ^[a-f0-9-]{36}$ && "$2" =~ ^[a-f0-9-]{36}$ && "$3" =~ ^[0-9]+$ ]] || { echo unknown; return 0; }
+  n=$(psql_db -At -v witness_table="$1" -v witness_user="$2" -v witness_seat="$3" 2>/dev/null <<'SQL_WITNESS_SEAT'
+\set QUIET on
+SET statement_timeout='5s';
+select count(*) from public.table_seats
+ where table_id = :'witness_table'::uuid and user_id = :'witness_user'::uuid
+   and seat_number = :'witness_seat'::int and left_at is null;
+SQL_WITNESS_SEAT
+  ) || { echo unknown; return 0; }
+  case "$n" in
+    0) echo left ;;
+    [1-9]|[1-9][0-9]) echo held ;;
+    *) echo unknown ;;
+  esac
+}
+
+# A WITNESS WHOSE SEAT LEFT IS NOT A FAILED BUILD (2026-12-07, run 47763676598).
+# Called once the swap itself has passed. While the witness is still running,
+# its exact seat is read from the copy. "left" on WITNESS_SEAT_CONFIRM_READS
+# reads in a row ends the wait: the witness can never see that seat again, so
+# it is stopped and the trial names "witness_seat_left". A "held" read starts
+# the count again; an "unknown" read changes nothing and the witness is simply
+# waited for, exactly as before this check existed.
+#   0  the witness passed      1  the witness failed      2  its seat left
+WITNESS_SEAT_POLL_SECONDS=${WITNESS_SEAT_POLL_SECONDS:-5}
+WITNESS_SEAT_CONFIRM_READS=${WITNESS_SEAT_CONFIRM_READS:-3}
+await_player_witness() {
+  local left_reads=0 status
+  [ -n "${witness_pid:-}" ] || return 1
+  if [ -n "${witness_table:-}" ]; then
+    while kill -0 "$witness_pid" 2>/dev/null; do
+      status=$(witness_seat_status "$witness_table" "$witness_user" "$witness_seat") || status=unknown
+      case "$status" in
+        left) left_reads=$((left_reads + 1)) ;;
+        held) left_reads=0 ;;
+        *) ;;
+      esac
+      if [ "$left_reads" -ge "$WITNESS_SEAT_CONFIRM_READS" ]; then
+        # A witness that finished in the meantime is judged on its own answer.
+        kill -0 "$witness_pid" 2>/dev/null || break
+        docker rm -f "$witness_name" >/dev/null 2>&1 || true
+        kill "$witness_pid" 2>/dev/null || true
+        wait "$witness_pid" 2>/dev/null || true
+        return 2
+      fi
+      sleep "$WITNESS_SEAT_POLL_SECONDS"
+    done
+  fi
+  wait "$witness_pid"
+}
+
+# The swap passed and its witness did not: one verdict line that says so. The
+# passed line is kept whole (seats, timings) with the verdict turned to fail and
+# the cause named, so rehearsal_failure_detail reads one coherent last line.
+# The witness's own words are carried only when they are its named failure.
+witness_failure_verdict() {  # reason, swap stdout file, witness verdict file
+  python3 - "$1" "$2" "$3" "${witness_seat:-}" <<'PY_WITNESS_VERDICT'
+import json, sys, time
+reason, swap_path, witness_path, seat = sys.argv[1:5]
+passed = None
+others = []
+try:
+    lines = open(swap_path).read().splitlines()
+except OSError:
+    lines = []
+for line in lines:
+    if line.strip().startswith('{"trial":"swap"'):
+        try:
+            passed = json.loads(line)
+            continue
+        except ValueError:
+            pass
+    others.append(line)
+verdict = {"trial": "swap"}
+verdict.update(passed if isinstance(passed, dict) else {})
+verdict["verdict"] = "fail"
+verdict["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+verdict["reason"] = reason
+verdict["swapItself"] = "pass" if isinstance(passed, dict) and passed.get("verdict") == "pass" else "unread"
+if seat.isdigit():
+    verdict["witnessSeat"] = int(seat)
+try:
+    said = json.loads(open(witness_path).read().strip().splitlines()[-1]).get("witnessFailed")
+except Exception:
+    said = None
+if isinstance(said, str) and said:
+    verdict["witness"] = said[:200]
+for line in others:
+    print(line)
+print(json.dumps(verdict, separators=(",", ":")))
+PY_WITNESS_VERDICT
+}
+
 start_player_witness() {
   local from=$1 to=$2 row table user seat script=/usr/local/share/club-arena-standby/player-reconnect.mjs
-  row=$(psql_db -Atc "select s.table_id,s.user_id,s.seat_number from public.table_seats s join public.profiles p on p.id=s.user_id where p.is_horse and s.left_at is null and exists (select from public.hand_history h where h.table_id=s.table_id and h.created_at > now()-interval '5 minutes') order by s.table_id,s.seat_number limit 1") || return 1
+  row=$(player_witness_pick) || return 1
   IFS='|' read -r table user seat <<< "$row"
   [[ "$table" =~ ^[a-f0-9-]{36}$ && "$user" =~ ^[a-f0-9-]{36}$ && "$seat" =~ ^[0-9]+$ ]] || return 1
+  # certified_player_swap reads these to know whose seat to keep an eye on.
+  witness_table=$table; witness_user=$user; witness_seat=$seat
   # The signer stays inside the current isolated engine. Its client's only
   # credential is the normal player session passed over stdin.
   (
@@ -655,6 +788,7 @@ _run_saved_swap_trap() {
 
 certified_player_swap() {
   local witness_dir witness_name witness_pid='' conn_sampler_pid='' result=1
+  local witness_table='' witness_user='' witness_seat='' witness_rc=0 witness_outcome=''
   local baseline_conn='' post_conn='' conn_rc=0
   local prev_trap_exit prev_trap_int prev_trap_term
   SWAP_PEAK_DB_CONNECTIONS=null
@@ -693,9 +827,24 @@ certified_player_swap() {
   ) </dev/null >/dev/null 2>&1 &
   conn_sampler_pid=$!
   _SWAP_CLEANUP_SAMPLER_PID="$conn_sampler_pid"
-  if trial_swap "$1" "$2" && wait "$witness_pid"; then
-    cat "$witness_dir/verdict" >&2
-    result=0
+  # The swap's stdout is held in a file (not $(...): trial_swap sets
+  # SWAP_ADOPTION_SECONDS in this shell) so that a swap that passed with a
+  # witness that did not ends as ONE verdict line naming the witness.
+  if trial_swap "$1" "$2" > "$witness_dir/swap.out"; then
+    witness_rc=0
+    await_player_witness || witness_rc=$?
+    cat "$witness_dir/verdict" >&2 2>/dev/null || true
+    case "$witness_rc" in
+      0) cat "$witness_dir/swap.out"; result=0 ;;
+      2) witness_outcome=witness_seat_left ;;
+      *) witness_outcome=player_witness_failed ;;
+    esac
+    if [ "$result" -ne 0 ]; then
+      witness_failure_verdict "$witness_outcome" "$witness_dir/swap.out" "$witness_dir/verdict" \
+        | tee -a "$STATE_DIR/trials.jsonl" || true
+    fi
+  else
+    cat "$witness_dir/swap.out"
   fi
   if [ -n "$conn_sampler_pid" ]; then
     _SWAP_CLEANUP_SAMPLER_PID=''

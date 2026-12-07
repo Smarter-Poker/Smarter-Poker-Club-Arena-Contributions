@@ -2251,11 +2251,46 @@ if verdict is not None:
     cause = verdict.get("reason") or verdict.get("reasons") or ("unparsed" if "unparsed" in verdict else "unnamed")
     detail["cause"] = cause
     for key in ("from", "to", "seats", "secondsToFreeze", "secondsBootToLive", "secondsFrozenTotal",
-                "rejectedSeatObservation", "unparsed", "at"):
+                "rejectedSeatObservation", "unparsed", "at", "swapItself", "witness", "witnessSeat"):
         if key in verdict:
             detail[key] = verdict[key]
 print(json.dumps(detail, sort_keys=True))
 PY_REHEARSAL
+}
+
+# A WITNESS WHOSE SEAT LEFT IS NOT A FAILED BUILD (2026-12-07, run 47763676598).
+# The forward swap passed, and the rehearsal was refused 43 minutes later with
+# the cause "unnamed": the one player the witness was signed in as no longer
+# held the seat (the fleet had closed that table), so no snapshot could ever
+# show it there. The next build with the same change certified both ways.
+# certified_player_swap now reads that seat and names "witness_seat_left". That
+# outcome says nothing about the build and it is not a pass either, so the
+# direction is rehearsed ONE more time with a freshly picked witness. There is
+# no loop: a second failure of any kind, this one included, refuses the build
+# exactly as before. Any other cause, or a database connection breach on the
+# first attempt, is a real failure and is never rehearsed again.
+rehearsal_only_lost_its_witness() {  # trial stdout
+  local cause
+  cause=$(rehearsal_failure_detail any "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("cause"))') || return 1
+  [ "$cause" = witness_seat_left ] || return 1
+  # The swap ran: its connection evidence counts. A breach is a real failure.
+  if printf '%s' "${SWAP_PEAK_DB_CONNECTIONS:-null}" | python3 -c 'import json,sys
+try: d=json.load(sys.stdin)
+except ValueError: d=None
+sys.exit(0 if isinstance(d,dict) and d.get("status")=="fail" else 1)' 2>/dev/null; then
+    return 1
+  fi
+}
+rehearse_once_more_with_a_new_witness() {  # direction, from, to, trial stdout file
+  local direction="$1" from="$2" to="$3" out="$4"
+  rehearsal_only_lost_its_witness "$(cat "$out")" || return 1
+  log "certify: the $direction swap (${from:0:12} -> ${to:0:12}) passed, but the witness player's seat left its table, which is not evidence about the build; rehearsing the $direction once more with a new witness (the only extra attempt)"
+  log "certify: database connections of the $direction attempt whose witness left: ${SWAP_PEAK_DB_CONNECTIONS:-null}"
+  # The engine now serving is stopped the way a release stops it (SIGTERM, hands
+  # parked at a boundary); certified_player_swap then boots $from, waits for it
+  # to deal and picks a new witness.
+  docker stop -t 60 "$CONTAINER" >/dev/null 2>&1 || true
+  certified_player_swap "$from" "$to" >"$out"
 }
 
 # The engine still running after a failed swap is the one that hung: on
@@ -3345,8 +3380,18 @@ cmd_certify() {
         # next run restores it and a reuse is refused at once.
         # A file, not $(...): the swap sets SWAP_ADOPTION_SECONDS in this shell.
         local swap_out rb_t0 fw_t0; swap_out=$(mktemp) || return 1
+        # A WITNESS WHOSE SEAT LEFT IS NOT A FAILED BUILD (2026-12-07): each
+        # direction gets exactly one more rehearsal, and only for that cause
+        # (rehearse_once_more_with_a_new_witness). Everything below reads the
+        # attempt that passed.
+        local rollback_ok=false forward_ok=false
         rb_t0=$(date +%s)
         if certified_player_swap "$sha" "$serving" >"$swap_out"; then
+          rollback_ok=true
+        elif rehearse_once_more_with_a_new_witness rollback "$sha" "$serving" "$swap_out"; then
+          rollback_ok=true
+        fi
+        if [ "$rollback_ok" = true ]; then
           rollback_db_conns=${SWAP_PEAK_DB_CONNECTIONS:-null}
           rollback_seconds=$SWAP_ADOPTION_SECONDS
           log "certify $sha: rollback rehearsal ($sha -> $serving) ok in $(( $(date +%s) - rb_t0 ))s (adopt=${rollback_seconds}s)"
@@ -3355,6 +3400,11 @@ cmd_certify() {
           fi
           fw_t0=$(date +%s)
           if certified_player_swap "$serving" "$sha" >"$swap_out"; then
+            forward_ok=true
+          elif rehearse_once_more_with_a_new_witness forward "$serving" "$sha" "$swap_out"; then
+            forward_ok=true
+          fi
+          if [ "$forward_ok" = true ]; then
             forward_db_conns=${SWAP_PEAK_DB_CONNECTIONS:-null}
             forward_seconds=$SWAP_ADOPTION_SECONDS
             player_reconnect=true

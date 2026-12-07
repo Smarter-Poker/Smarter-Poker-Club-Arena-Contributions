@@ -77,16 +77,65 @@ async function identity() {
   return (await health.json()).releaseSha;
 }
 
+// THE WITNESS NAMES WHAT IT SAW (2026-12-07, run 47763676598). The swap had
+// passed and the witness sat until its budget ran out, then said only "player
+// snapshot deadline". Nothing told the rehearsal whether the successor never
+// answered, the table stopped dealing, or the witness player had left the seat.
+// The deadline now names its case from counts alone. Per the first line of this
+// file it never carries a bearer, a snapshot, a table id or a user id.
+export function deadlineCase({
+  predecessor,
+  proved,
+  tableSnapshots,
+  seatedSnapshots,
+  lastSeated,
+  deltas = 0,
+}) {
+  const prefix = 'player snapshot deadline: ';
+  const engine = predecessor ? 'predecessor' : 'successor';
+  const seen = '(' + seatedSnapshots + ' of ' + tableSnapshots + ' snapshots)';
+  if (tableSnapshots === 0) return prefix + engine + ' sent no snapshot for the table';
+  if (!proved) return prefix + 'the player was not at the seat on the ' + engine + ' ' + seen;
+  if (predecessor) return prefix + 'seat seen on the predecessor, its connection never closed';
+  if (!lastSeated)
+    return prefix + 'seat recovered, then the player was no longer at the seat ' + seen;
+  const updates = deltas > 0 ? ', the table kept sending updates' : ', the table sent no update';
+  return prefix + 'seat recovered, the table dealt no further hand ' + seen + updates;
+}
+
+// Only these messages leave the witness. Anything else (a parse error can
+// quote the frame it choked on) is reduced to the error's class name.
+const NAMED_FAILURES = [
+  'player snapshot deadline',
+  'Backup table socket error',
+  'socket closed before player snapshot',
+  'predecessor unavailable',
+  'successor unavailable',
+  'successor changed during snapshot',
+];
+export function namedFailure(error) {
+  const message = String(error?.message ?? '');
+  if (NAMED_FAILURES.some((known) => message.startsWith(known))) return message.slice(0, 200);
+  return (
+    'unexpected ' +
+    String(error?.name || 'Error')
+      .replace(/[^A-Za-z]/g, '')
+      .slice(0, 40)
+  );
+}
+
 export async function observe({ url, token, predecessor, table, user, seat, connected, deadline }) {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url, ['bearer', token]);
     let proved = false;
     let firstHand;
     let lastResync = 0;
+    // Counts only: what the deadline needs to name its case.
+    const seen = { tableSnapshots: 0, seatedSnapshots: 0, lastSeated: false, deltas: 0 };
     // One budget for the whole witness: a per-phase cap shorter than the
     // rehearsal's own waits refuses a swap that is still inside them.
     const timer = setTimeout(
-      () => finish(Error('player snapshot deadline')),
+      () => finish(Error(deadlineCase({ predecessor, proved, ...seen }))),
       Math.max(0, deadline - Date.now())
     );
     function finish(error) {
@@ -100,6 +149,7 @@ export async function observe({ url, token, predecessor, table, user, seat, conn
       try {
         const frame = JSON.parse(data);
         if (frame.type === 'PING') socket.send(JSON.stringify({ type: 'PONG', ts: frame.ts }));
+        if (frame.type === 'DELTA' && frame.tableId === table) seen.deltas++;
         if (
           !predecessor &&
           proved &&
@@ -111,6 +161,8 @@ export async function observe({ url, token, predecessor, table, user, seat, conn
           socket.send(JSON.stringify({ type: 'RESYNC' }));
         }
         if ((predecessor && proved) || frame.type !== 'SNAPSHOT' || frame.tableId !== table) return;
+        seen.tableSnapshots++;
+        seen.lastSeated = false;
         const players = frame.state?.players;
         if (!Array.isArray(players)) return;
         const matching = players.filter(
@@ -119,6 +171,8 @@ export async function observe({ url, token, predecessor, table, user, seat, conn
         if (matching.length !== 1 || !Number.isFinite(matching[0].stack)) return;
         const hand = frame.state.hand_number;
         if (!Number.isSafeInteger(hand) || hand < 0) return;
+        seen.seatedSnapshots++;
+        seen.lastSeated = true;
         const nextHand = proved && hand > firstHand;
         if (!proved) firstHand = hand;
         proved = true;
@@ -175,6 +229,15 @@ if (
   (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
 ) {
   if (mode === 'session') await session();
-  else if (mode === 'witness') await witness();
-  else throw Error('unknown qualification mode');
+  else if (mode === 'witness') {
+    try {
+      await witness();
+    } catch (error) {
+      // One line for the rehearsal's verdict, one for the job log; both named.
+      const witnessFailed = namedFailure(error);
+      console.log(JSON.stringify({ from, to, witnessFailed }));
+      console.error('Error: ' + witnessFailed);
+      process.exit(1);
+    }
+  } else throw Error('unknown qualification mode');
 }
