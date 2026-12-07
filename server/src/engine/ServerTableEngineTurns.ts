@@ -5617,6 +5617,20 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
               // omahaMathCore: the core's applied EV choice is final; the
               // commit-door wager rules never re-decide it.
               const mathCoreOwned = omahaMathCoreOwns(decision);
+              const commitHoldemFourBetOneSize =
+                decisionSnapshot.opts?.holdemPremiumFourBetIsOneSize === true ||
+                (Array.isArray(pendingOptionReceipts) &&
+                  pendingOptionReceipts.some(
+                    (r) =>
+                      r !== null &&
+                      typeof r === 'object' &&
+                      (r as { option?: unknown }).option === 'holdemPremiumFourBetIsOneSize'
+                  )) ||
+                (pendingTrialReceipt !== null &&
+                  typeof pendingTrialReceipt === 'object' &&
+                  (pendingTrialReceipt as { option?: unknown }).option ===
+                    'holdemPremiumFourBetIsOneSize' &&
+                  (pendingTrialReceipt as { applied?: unknown }).applied === true);
               const wagerGuarded =
                 safeWorkerFallback ||
                 decision.policyFallback === 'brain_exception' ||
@@ -5628,6 +5642,9 @@ export abstract class ServerTableEngineTurns extends ServerTableEngineSeating {
                         tournamentShoveDiscipline(
                           holdemPremiumAggression(decision, privateHero, commitState, {
                             holdemDominatedFold: false,
+                            ...(commitHoldemFourBetOneSize
+                              ? { holdemPremiumFourBetIsOneSize: true }
+                              : {}),
                           }),
                           privateHero,
                           commitState

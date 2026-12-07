@@ -49,9 +49,23 @@ export function tokenCallEquityIsNodeKeyedApplies(scope: {
 const card = (c: Card): string => `${c.rank}${String(c.suit)[0]}`;
 const cents = (v: number): number => (Number.isFinite(v) ? Math.round(v * 100) : 0);
 
-/** The node's stream seed: FNV-1a over the node's public state and own cards, then the lowbias32 finaliser.
- * Pure; never reads the shared stream. Seats are [seat, behind, street bet, folded] from the public table. */
-export function tokenCallNodeSeed(node: {
+function mixU32(h: number, x: number): number {
+  return Math.imul((h ^ (x >>> 0)) >>> 0, 0x01000193) >>> 0;
+}
+function mixStr(h: number, s: string): number {
+  h = mixU32(h, s.length);
+  for (let i = 0; i < s.length; i++) h = Math.imul((h ^ s.charCodeAt(i)) >>> 0, 0x01000193) >>> 0;
+  return h;
+}
+
+export interface TokenCallNodeSeedAction {
+  stage?: string;
+  seat?: number;
+  action?: string;
+  amount?: number;
+}
+
+export interface TokenCallNodeSeedInput {
   variant: string;
   street: string;
   hole: readonly Card[];
@@ -59,21 +73,56 @@ export function tokenCallNodeSeed(node: {
   pot: number;
   toCall: number;
   opponents: number;
-  seats: readonly (readonly [number, number, number, boolean])[];
-}): number {
-  const key = JSON.stringify([
-    'token-call-equity-v1',
-    node.variant,
-    node.street,
-    node.hole.map(card).sort(),
-    node.board.map(card),
-    cents(node.pot),
-    cents(node.toCall),
-    node.opponents,
-    node.seats.map(([s, b, sb, f]) => [s, cents(b), cents(sb), f ? 1 : 0]),
-  ]);
+  /** Public seat tuples: `[seat, behind, streetBet, folded, isAllIn?, isSittingOut?]`. */
+  seats: readonly (readonly [number, number, number, boolean, boolean?, boolean?])[];
+  dealerSeat?: number;
+  bigBlind?: number;
+  knownDeadCards?: readonly Card[];
+  actionHistory?: readonly TokenCallNodeSeedAction[];
+}
+
+/** The node's stream seed: direct FNV-1a over the node's public state and own cards, then the lowbias32 finaliser.
+ * Pure; never reads the shared stream. Includes dealerSeat, bigBlind, all-in/sitting-out flags, knownDeadCards, and
+ * full public action history so distinct spots never collide on the same sample. */
+export function tokenCallNodeSeed(node: TokenCallNodeSeedInput): number {
   let h = 0x811c9dc5;
-  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
+  h = mixStr(h, 'token-call-equity-v2');
+  h = mixStr(h, node.variant);
+  h = mixStr(h, node.street);
+  h = mixU32(h, node.hole.length);
+  const sortedHole = node.hole.map(card).sort();
+  for (let i = 0; i < sortedHole.length; i++) h = mixStr(h, sortedHole[i]!);
+  h = mixU32(h, node.board.length);
+  for (let i = 0; i < node.board.length; i++) h = mixStr(h, card(node.board[i]!));
+  if (node.knownDeadCards && node.knownDeadCards.length > 0) {
+    h = mixU32(h, 0xdc ^ (node.knownDeadCards.length << 8));
+    const sortedDead = node.knownDeadCards.map(card).sort();
+    for (let i = 0; i < sortedDead.length; i++) h = mixStr(h, sortedDead[i]!);
+  }
+  h = mixU32(h, cents(node.pot));
+  h = mixU32(h, cents(node.toCall));
+  h = mixU32(h, node.opponents);
+  h = mixU32(h, node.dealerSeat ?? 0);
+  h = mixU32(h, cents(node.bigBlind ?? 0));
+  h = mixU32(h, node.seats.length);
+  for (let i = 0; i < node.seats.length; i++) {
+    const [s, b, sb, f, allIn, sittingOut] = node.seats[i]!;
+    h = mixU32(h, s);
+    h = mixU32(h, cents(b));
+    h = mixU32(h, cents(sb));
+    h = mixU32(h, (f ? 1 : 0) | (allIn ? 2 : 0) | (sittingOut ? 4 : 0));
+  }
+  const hist = node.actionHistory;
+  h = mixU32(h, hist ? hist.length : 0);
+  if (hist) {
+    for (let i = 0; i < hist.length; i++) {
+      const a = hist[i]!;
+      h = mixStr(h, String(a.stage ?? ''));
+      h = mixU32(h, a.seat ?? 0);
+      h = mixStr(h, String(a.action ?? ''));
+      h = mixU32(h, cents(a.amount ?? 0));
+    }
+  }
   h ^= h >>> 16;
   h = Math.imul(h, 0x7feb352d);
   h ^= h >>> 15;

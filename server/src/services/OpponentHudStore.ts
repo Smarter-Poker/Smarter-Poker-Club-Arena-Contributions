@@ -146,6 +146,36 @@ export const HUD_NLH_TURN_CONSUMERS: readonly string[] = [
  * opponent's packet. Nothing else changes.
  */
 export const HUD_NLH_FLOP_CONSUMERS: readonly string[] = ['holdemCashAdaptationParityIsPriced'];
+/**
+ * NLH cash preflop & multiway adaptation parity consumers (N-C1, X-C4): while any of these options is active
+ * (on, shadow, on_shadow, or an active split trial), NLH cash decisions on preflop and multiway flop/turn/river
+ * (live seats >= 2) carry the opponents' HUD packet. When off, nothing attaches (byte-identical {}).
+ */
+export const HUD_NLH_PREFLOP_CONSUMERS: readonly string[] = ['holdemCashAdaptationParityIsPriced'];
+/**
+ * NLH tournament consumers (N-C1, X-C4): while any of these options is active (on, shadow, on_shadow, or an
+ * active split trial), NLH tournament decisions on preflop/flop/turn/river (live seats >= 2) carry the opponents'
+ * HUD packet. When off, nothing attaches (byte-identical {}).
+ */
+export const HUD_NLH_TOURNAMENT_CONSUMERS: readonly string[] = [
+  'holdemTournamentPostflopParityIsPriced',
+  'holdemTournamentShortStackAndBountyIsPriced',
+];
+/**
+ * Omaha lifetime HUD consumers (X-C4): while any of these options is active (on, shadow, on_shadow, or an active
+ * split trial), the store arms and attaches PLO4/PLO5 cash packets.
+ */
+export const HUD_OMAHA_CONSUMERS: readonly string[] = [
+  OPPONENT_HUD_OPTION,
+  'omahaOpponentLifetimeHudDecides',
+  'omahaHudReadsAreRecencyBlended',
+  'omahaRiverFreqIsRecencyBlended',
+  'omahaRiverOpeningIsRecencyAndRaisePriced',
+  'omahaSmallBetRangeIsProtected',
+  'omahaDeepTurnRealizationIsDynamic',
+  'omahaBetSizeReadsFoldElasticity',
+  'omahaSeatRelativeAggressionIsPriced',
+];
 export const HUD_CATCHUP_PAUSE_MS = 200;
 export const HUD_CATCHUP_SLOW_MS = 1_000;
 export const HUD_CATCHUP_MAX_PAUSE_MS = 10_000;
@@ -377,6 +407,15 @@ export class OpponentHudStore {
   private armedState = false;
   private horseArmedState = false;
   private playerHudArmedState = false;
+  /** Omaha HUD consumer flag (null = legacy default true while horseArmedState is true, explicit boolean when set by armOpponentHudFromSwitch). */
+  private omahaConsumerState: boolean | null = null;
+  setOmahaConsumer(on: boolean | null): void {
+    this.omahaConsumerState = on === null ? null : on === true;
+  }
+  /** True while armed and an Omaha HUD consumer is active: PLO4/PLO5 cash decisions then carry a packet. */
+  omahaConsumer(): boolean {
+    return this.horseArmedState && (this.omahaConsumerState ?? true);
+  }
   /** an NLH river consumer (HUD_NLH_RIVER_CONSUMERS) has a switch row that is not off */
   private nlhRiverConsumerState = false;
   setNlhRiverConsumer(on: boolean): void {
@@ -403,6 +442,35 @@ export class OpponentHudStore {
   /** True while armed and an NLH flop consumer is switched: heads-up NLH cash flop decisions then carry a packet. */
   nlhFlopConsumer(): boolean {
     return this.horseArmedState && this.nlhFlopConsumerState;
+  }
+  /** an NLH preflop / multiway cash consumer (HUD_NLH_PREFLOP_CONSUMERS) is active */
+  private nlhPreflopConsumerState = false;
+  setNlhPreflopConsumer(on: boolean): void {
+    this.nlhPreflopConsumerState = on === true;
+  }
+  /** True while armed and an NLH preflop/adaptation consumer is active (preflop + multiway flop/turn/river NLH cash). */
+  nlhPreflopConsumer(): boolean {
+    return this.horseArmedState && this.nlhPreflopConsumerState;
+  }
+  /** an NLH tournament consumer (HUD_NLH_TOURNAMENT_CONSUMERS) is active */
+  private nlhTournamentConsumerState = false;
+  setNlhTournamentConsumer(on: boolean): void {
+    this.nlhTournamentConsumerState = on === true;
+  }
+  /** True while armed and an NLH tournament HUD consumer is active (preflop/flop/turn/river NLH tournaments). */
+  nlhTournamentConsumer(): boolean {
+    return this.horseArmedState && this.nlhTournamentConsumerState;
+  }
+  /** True while armed and any NLH HUD consumer (cash or tournament) is active. */
+  anyNlhConsumer(): boolean {
+    return (
+      this.horseArmedState &&
+      (this.nlhRiverConsumerState ||
+        this.nlhTurnConsumerState ||
+        this.nlhFlopConsumerState ||
+        this.nlhPreflopConsumerState ||
+        this.nlhTournamentConsumerState)
+    );
   }
   /** the migration is not installed: nothing is read or written until this time (re-probed every 10 minutes) */
   private disabledUntil = 0;
@@ -1313,7 +1381,10 @@ export class OpponentHudStore {
     if (!this.armedState) return 0;
     let n = 0;
     const since = new Date(this.deps.now() - HUD_BOOT_WINDOW_MS).toISOString();
-    for (const family of HUD_LIVE_SNAPSHOT_FAMILIES) {
+    const families: readonly HudFamily[] = this.anyNlhConsumer()
+      ? [...HUD_LIVE_SNAPSHOT_FAMILIES, 'nlh']
+      : HUD_LIVE_SNAPSHOT_FAMILIES;
+    for (const family of families) {
       let after: string | null = null;
       for (let page = 0; page < 40; page++) {
         const ac = new AbortController();
@@ -1832,6 +1903,9 @@ export class OpponentHudStore {
 export { OPPONENT_HUD_OPTION };
 
 let shared: OpponentHudStore | null = null;
+let lastSwitchStates: Record<string, unknown> | null = null;
+let lastOmahaOptOn = false;
+let lastTrialOption: string | null = null;
 type HudAlertSink = (name: HudAlertName, firing: boolean, summary: string) => void;
 let alertSink: HudAlertSink | null = null;
 /** index.ts wires the Production Alerts route (engine_alerts, page false) here, in the main process. */
@@ -1862,10 +1936,10 @@ export function warmOpponentHudSeats(
   }
 }
 
-/** The decision snapshot field (ServerTableEngineTurns, LightningHorse): `{ opponentHud }` while armed for a PLO4/PLO5
- *  cash decision, and for a heads-up NLH cash river (turn) decision while an NLH river (turn) consumer is switched
- *  (HUD_NLH_RIVER_CONSUMERS, HUD_NLH_TURN_CONSUMERS); `{}` otherwise (then the snapshot is byte-identical). Never
- *  throws. */
+/** The decision snapshot field (ServerTableEngineTurns, LightningHorse): `{ opponentHud }` while armed for an active
+ *  Omaha consumer on PLO4/PLO5 cash, an active NLH cash consumer (heads-up flop/turn/river or preflop + multiway
+ *  flop/turn/river when an NLH preflop/adaptation consumer is active), or an active NLH tournament consumer on
+ *  preflop/flop/turn/river; `{}` otherwise (then the snapshot is byte-identical). Never throws. */
 export function opponentHudSnapshotField(
   gs: {
     gameVariant?: unknown;
@@ -1885,26 +1959,39 @@ export function opponentHudSnapshotField(
 ): { opponentHud?: OpponentHudPacket } {
   try {
     if (!shared || !shared.armed()) return {};
-    // AUDIT-24H P1-2: attach live IPC packets ONLY for PLO4/PLO5 cash (never bloat 57% NLH
-    // or tournament decisions/journals before an NLH/tournament consumer explicitly opts in).
+    // AUDIT-24H P1-2 + N-C1/X-C4: attach live IPC packets ONLY when an explicit consumer for that
+    // game family/mode/street is active (zero IPC bloat when default-OFF options are off).
     const family = familyOf(gs.gameVariant);
     const cash = gs.gameMode !== 'tournament' && !gs.tournament;
-    if (!family || !cash) return {};
+    if (!family) return {};
     const stage = String(gs.stage ?? 'preflop');
-    if (!HUD_LIVE_SNAPSHOT_FAMILIES.includes(family)) {
-      // NLH cash: the heads-up river decision only, and only while an NLH river consumer is switched; the
-      // heads-up turn decision only while an NLH turn consumer is switched
+    if (!cash) {
+      if (family !== 'nlh' || !shared.nlhTournamentConsumer()) return {};
+      if (stage !== 'preflop' && stage !== 'flop' && stage !== 'turn' && stage !== 'river')
+        return {};
+      const live = (gs.players ?? []).filter(
+        (p) => p && p.is_folded !== true && !(p.is_sitting_out === true && p.is_all_in !== true)
+      );
+      if (live.length < 2) return {};
+    } else if (HUD_LIVE_SNAPSHOT_FAMILIES.includes(family)) {
+      if (!shared.omahaConsumer()) return {};
+    } else {
+      // NLH cash: preflop + multiway flop/turn/river when an NLH preflop/adaptation consumer is active;
+      // otherwise heads-up river/turn/flop only when the respective consumer is active.
       if (family !== 'nlh') return {};
+      const preflopConsumer = shared.nlhPreflopConsumer();
       const consumed =
+        (preflopConsumer &&
+          (stage === 'preflop' || stage === 'flop' || stage === 'turn' || stage === 'river')) ||
         (stage === 'river' && shared.nlhRiverConsumer()) ||
         (stage === 'turn' && shared.nlhTurnConsumer()) ||
         (stage === 'flop' && shared.nlhFlopConsumer());
       if (!consumed) return {};
-      // two players live in the hand (a seat sitting out that is not all in holds no cards)
+      // live players in the hand (a seat sitting out that is not all in holds no cards)
       const live = (gs.players ?? []).filter(
         (p) => p && p.is_folded !== true && !(p.is_sitting_out === true && p.is_all_in !== true)
       );
-      if (live.length !== 2) return {};
+      if (preflopConsumer ? live.length < 2 : live.length !== 2) return {};
     }
     const street: HudStreet =
       stage === 'flop' || stage === 'turn' || stage === 'river' ? stage : 'preflop';
@@ -1924,43 +2011,80 @@ export function opponentHudSnapshotField(
   }
 }
 
-/** Arm or disarm from the switch reading the workers get (lane.ts): armed exactly while the option reads on. */
-export function armOpponentHudFromSwitch(message: { status?: unknown; config?: unknown }): void {
+function isHudConsumerActive(
+  states: Record<string, unknown> | null,
+  names: readonly string[],
+  trialOpt: string | null
+): boolean {
+  return names.some((name) => {
+    if (trialOpt === name) return true;
+    const state = states?.[name];
+    return state === 'on' || state === 'shadow' || state === 'on_shadow';
+  });
+}
+
+function applyHudConsumerFlags(
+  store: OpponentHudStore,
+  states: Record<string, unknown> | null,
+  omahaOptOn: boolean,
+  trialOpt: string | null
+): void {
+  const omahaOn = omahaOptOn || isHudConsumerActive(states, HUD_OMAHA_CONSUMERS, trialOpt);
+  const nlhRiverOn = isHudConsumerActive(states, HUD_NLH_RIVER_CONSUMERS, trialOpt);
+  const nlhTurnOn = isHudConsumerActive(states, HUD_NLH_TURN_CONSUMERS, trialOpt);
+  const nlhFlopOn = isHudConsumerActive(states, HUD_NLH_FLOP_CONSUMERS, trialOpt);
+  const nlhPreflopOn = isHudConsumerActive(states, HUD_NLH_PREFLOP_CONSUMERS, trialOpt);
+  const nlhTourneyOn = isHudConsumerActive(states, HUD_NLH_TOURNAMENT_CONSUMERS, trialOpt);
+  // Set every consumer flag BEFORE setArmed so activation prewarmProfiles immediately sees anyNlhConsumer().
+  store.setOmahaConsumer(omahaOn);
+  store.setNlhRiverConsumer(nlhRiverOn);
+  store.setNlhTurnConsumer(nlhTurnOn);
+  store.setNlhFlopConsumer(nlhFlopOn);
+  store.setNlhPreflopConsumer(nlhPreflopOn);
+  store.setNlhTournamentConsumer(nlhTourneyOn);
+  store.setArmed(omahaOn || nlhRiverOn || nlhTurnOn || nlhFlopOn || nlhPreflopOn || nlhTourneyOn);
+}
+
+/** Arm or disarm from the switch reading the workers get (lane.ts) and optional active split-trial option: armed
+ *  whenever ANY Omaha OR NLH HUD consumer is on / shadow / on_shadow (or active in a split trial). */
+export function armOpponentHudFromSwitch(
+  message: { status?: unknown; config?: unknown },
+  activeTrialOption?: string | null
+): void {
   try {
+    if (activeTrialOption !== undefined) {
+      lastTrialOption =
+        typeof activeTrialOption === 'string' && activeTrialOption ? activeTrialOption : null;
+    }
     if (!shared) return;
     // an unreadable reading keeps the last state (the workers turn every option off on their own; flapping the
     // store would drop and re-load every profile)
     if (message.status !== 'ok') return;
     const parsed = parseOptionSwitchConfig(message.config);
-    shared.setArmed(
-      parsed.ok && optionSwitchDecisionOpts(parsed.states).omahaOpponentLifetimeHud === true
-    );
-    shared.setNlhRiverConsumer(
-      parsed.ok &&
-        HUD_NLH_RIVER_CONSUMERS.some((name) => {
-          const state = parsed.states[name];
-          return state === 'on' || state === 'shadow' || state === 'on_shadow';
-        })
-    );
-    shared.setNlhTurnConsumer(
-      parsed.ok &&
-        HUD_NLH_TURN_CONSUMERS.some((name) => {
-          const state = parsed.states[name];
-          return state === 'on' || state === 'shadow' || state === 'on_shadow';
-        })
-    );
-    shared.setNlhFlopConsumer(
-      parsed.ok &&
-        HUD_NLH_FLOP_CONSUMERS.some((name) => {
-          const state = parsed.states[name];
-          return state === 'on' || state === 'shadow' || state === 'on_shadow';
-        })
-    );
+    lastSwitchStates = parsed.ok ? (parsed.states as Record<string, unknown>) : null;
+    lastOmahaOptOn =
+      parsed.ok && optionSwitchDecisionOpts(parsed.states).omahaOpponentLifetimeHud === true;
+    applyHudConsumerFlags(shared, lastSwitchStates, lastOmahaOptOn, lastTrialOption);
   } catch {
-    shared?.setArmed(false);
+    shared?.setOmahaConsumer(false);
     shared?.setNlhRiverConsumer(false);
     shared?.setNlhTurnConsumer(false);
     shared?.setNlhFlopConsumer(false);
+    shared?.setNlhPreflopConsumer(false);
+    shared?.setNlhTournamentConsumer(false);
+    shared?.setArmed(false);
+  }
+}
+
+/** Update the active split-trial option so NLH/Omaha trials arm the HUD store even when their switch row is off. */
+export function armOpponentHudFromTrial(activeTrialOption: string | null): void {
+  try {
+    lastTrialOption =
+      typeof activeTrialOption === 'string' && activeTrialOption ? activeTrialOption : null;
+    if (!shared) return;
+    applyHudConsumerFlags(shared, lastSwitchStates, lastOmahaOptOn, lastTrialOption);
+  } catch {
+    /* never into a trial delivery path */
   }
 }
 
@@ -2060,6 +2184,9 @@ export function opponentHudStore(): OpponentHudStore {
 /** Test hook. */
 export function setOpponentHudStoreForTest(store: OpponentHudStore | null): void {
   shared = store;
+  lastSwitchStates = null;
+  lastOmahaOptOn = false;
+  lastTrialOption = null;
 }
 
 /** PostgREST (PGRST202) and Postgres (42883) both say "no such function" when the migration is not installed. */

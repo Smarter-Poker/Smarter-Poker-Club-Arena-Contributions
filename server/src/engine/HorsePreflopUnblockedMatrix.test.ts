@@ -791,7 +791,7 @@ describe('Asymmetric Cover ICM, Satellite Cliffs, Bounty Chip Equivalence & Phas
 
   it('converts PKO / KO / active Mystery bounties into exact chip & BB overlays', () => {
     // $100 PKO ($50 regular + $50 bounty), 10,000 starting stack, BB = 100
-    // Collectible bounty = $25 = 50% of $50 regular buy-in = 5,000 chips (50 BB) at start!
+    // N-C5: Collectible bounty = $25 divided by total $100/10,000 = $0.01/chip -> 2,500 chips (25 BB, 0.25 starting stacks) at start!
     const pko = bountyChipEquivalence({
       headBountyCents: 5_000,
       isPko: true,
@@ -801,8 +801,34 @@ describe('Asymmetric Cover ICM, Satellite Cliffs, Bounty Chip Equivalence & Phas
       heroCoversTarget: true,
     });
     expect(pko.collectibleCents).toBe(2_500);
-    expect(pko.bountyOverlayChips).toBeCloseTo(5_000, 6);
-    expect(pko.bountyOverlayBB).toBeCloseTo(50, 6);
+    expect(pko.bountyOverlayChips).toBeCloseTo(2_500, 6);
+    expect(pko.bountyOverlayBB).toBeCloseTo(25, 6);
+    // Live pool at level 1 (50% regular + 50% bounty pool) matches buy-in fallback continuously (0.25 starting stacks)
+    const pkoLiveStart = bountyChipEquivalence({
+      headBountyCents: 5_000,
+      isPko: true,
+      buyInCents: 10_000,
+      prizePoolCents: 500_000,
+      bountyPoolCents: 500_000,
+      totalChipsInPlay: 1_000_000,
+      startingStackChips: 10_000,
+      bigBlind: 100,
+      heroCoversTarget: true,
+    });
+    expect(pkoLiveStart.bountyOverlayChips).toBeCloseTo(2_500, 6);
+    // Mid-tournament when half the bounty pool has been knocked out -> ~0.333 starting stacks
+    const pkoMid = bountyChipEquivalence({
+      headBountyCents: 5_000,
+      isPko: true,
+      buyInCents: 10_000,
+      prizePoolCents: 500_000,
+      bountyPoolCents: 250_000,
+      totalChipsInPlay: 1_000_000,
+      startingStackChips: 10_000,
+      bigBlind: 100,
+      heroCoversTarget: true,
+    });
+    expect(pkoMid.bountyOverlayChips).toBeCloseTo(10_000 / 3, 4);
 
     // Pending mystery bounty before ITM gives 0 overlay; active mystery bounty gives mean envelope
     expect(

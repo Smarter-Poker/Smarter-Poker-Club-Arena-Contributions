@@ -80,7 +80,10 @@ import {
   omahaPricedRealizationCap,
 } from './HorseOmahaPricedMode.js';
 import { OMAHA_RUNOUT_ROW, omahaRunoutRealization } from './HorseOmahaRunoutRealization.js';
-import { omahaDeepTurnRealization } from './HorseOmahaDeepTurnRealization.js';
+import {
+  OMAHA_DEEP_TURN_MIN_REALIZATION,
+  omahaDeepTurnRealization,
+} from './HorseOmahaDeepTurnRealization.js';
 
 export const OMAHA_FACING_BET_EV_VARIANTS: ReadonlySet<string> = new Set(['plo4', 'plo5']);
 
@@ -1794,19 +1797,53 @@ export function omahaFacingBetEvVerdict(
       );
       runoutRobustShare = r ? r.robustShare : null;
     }
+    const boardIsPaired = new Set(board.map((c) => c.rank)).size < board.length;
     const draw = omahaDrawQuality(hole, board, false);
-    const nutRedrawOuts = (draw.nutFlushDraw ? 9 : 0) + draw.nutStraightOuts;
-    const dyn = omahaDeepTurnRealization({
-      inPosition: ctx.deepTurnRealization.inPosition,
-      sprAfterCall: ctx.deepTurnRealization.sprAfterCall,
-      riverBetCkDelta: ctx.deepTurnRealization.riverBetCkDelta,
-      riverRaiseDelta: ctx.deepTurnRealization.riverRaiseDelta,
-      nutRedrawOuts,
-      robustShare: runoutRobustShare,
-      baseRealization:
-        runoutRealization ?? (Number.isFinite(ctx.realization) ? ctx.realization : undefined),
-    });
-    realization = dyn.realization;
+    const nutRedrawOuts = (!boardIsPaired && draw.nutFlushDraw ? 9 : 0) + draw.nutStraightOuts;
+    const flatBase = ctx.deepTurnRealization.inPosition ? 0.92 : 0.85;
+    const priorRealization =
+      runoutRealization ?? (Number.isFinite(ctx.realization) ? ctx.realization! : flatBase);
+    const alreadyDiscounted =
+      runoutRealization !== undefined ||
+      (Number.isFinite(ctx.realization) && (ctx.realization as number) < flatBase - 1e-6);
+    if (alreadyDiscounted) {
+      // Runout realization or mode-split turn realization already discounted baseline OOP / robustShare drag;
+      // apply only the incremental SPR, river-aggression, and nut-redraw delta relative to baseline (SPR 1.5,
+      // neutral opponent river aggression, 0 nut redraw outs) so robustShare is never double-discounted to 0.35.
+      const dynActual = omahaDeepTurnRealization({
+        inPosition: ctx.deepTurnRealization.inPosition,
+        sprAfterCall: ctx.deepTurnRealization.sprAfterCall,
+        riverBetCkDelta: ctx.deepTurnRealization.riverBetCkDelta,
+        riverRaiseDelta: ctx.deepTurnRealization.riverRaiseDelta,
+        nutRedrawOuts,
+        robustShare: runoutRobustShare,
+        baseRealization: flatBase,
+      });
+      const dynBaseline = omahaDeepTurnRealization({
+        inPosition: ctx.deepTurnRealization.inPosition,
+        sprAfterCall: 1.5,
+        riverBetCkDelta: 0,
+        riverRaiseDelta: 0,
+        nutRedrawOuts: 0,
+        robustShare: runoutRobustShare,
+        baseRealization: flatBase,
+      });
+      realization = Math.max(
+        OMAHA_DEEP_TURN_MIN_REALIZATION,
+        Math.min(1, priorRealization + (dynActual.realization - dynBaseline.realization))
+      );
+    } else {
+      const dyn = omahaDeepTurnRealization({
+        inPosition: ctx.deepTurnRealization.inPosition,
+        sprAfterCall: ctx.deepTurnRealization.sprAfterCall,
+        riverBetCkDelta: ctx.deepTurnRealization.riverBetCkDelta,
+        riverRaiseDelta: ctx.deepTurnRealization.riverRaiseDelta,
+        nutRedrawOuts,
+        robustShare: runoutRobustShare,
+        baseRealization: Number.isFinite(ctx.realization) ? ctx.realization : undefined,
+      });
+      realization = dyn.realization;
+    }
   }
   if (!spot.final && spot.behind > 0) realization = Math.min(realization, 0.85);
   // omahaFacingBetRangeIsContinuous (default off): the two size lines below are weights, not steps.

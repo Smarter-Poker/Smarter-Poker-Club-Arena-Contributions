@@ -15,9 +15,9 @@ const RANKS = '23456789TJQKA';
 export const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 export function validateGames(games) {
-  const list = [...new Set((games ?? DEFAULT_GAMES).map((g) => String(g).trim().toLowerCase()))].filter(
-    Boolean
-  );
+  const list = [
+    ...new Set((games ?? DEFAULT_GAMES).map((g) => String(g).trim().toLowerCase())),
+  ].filter(Boolean);
   if (!list.length) throw new Error('at least one game variant is required');
   for (const g of list) {
     if (!VALID_GAMES.has(g)) throw new Error(`unsupported game variant: ${g}`);
@@ -46,7 +46,9 @@ export function cardRankIndex(card) {
     typeof card === 'string'
       ? card.trim().toUpperCase()
       : card && typeof card === 'object'
-        ? String(card.rank ?? '').trim().toUpperCase()
+        ? String(card.rank ?? '')
+            .trim()
+            .toUpperCase()
         : '';
   if (!raw) return -1;
   const r = raw.startsWith('10') ? 'T' : raw[0];
@@ -54,7 +56,12 @@ export function cardRankIndex(card) {
 }
 
 /** Read-only SQL: 48h human cohort with |net_bb| >= threshold joined with opponent_hud_profiles (no hole_cards). */
-export function buildCohortSql({ sinceMs, untilMs, games = DEFAULT_GAMES, netThresholdBb = DEFAULT_NET_THRESHOLD_BB }) {
+export function buildCohortSql({
+  sinceMs,
+  untilMs,
+  games = DEFAULT_GAMES,
+  netThresholdBb = DEFAULT_NET_THRESHOLD_BB,
+}) {
   if (!Number.isFinite(sinceMs) || !Number.isFinite(untilMs) || !(sinceMs < untilMs)) {
     throw new Error('sinceMs must be before untilMs');
   }
@@ -77,7 +84,7 @@ dealt AS (
   WHERE h.created_at >= ${a} AND h.created_at < ${b}
     AND h.has_human = true
     AND h.tournament_id IS NULL
-    AND h.bomb_pot IS NULL
+    AND (h.bomb_pot IS NULL OR jsonb_typeof(h.bomb_pot) = 'null')
     AND h.community_cards2 IS NULL
     AND lower(coalesce(h.game_variant, 'nlh')) IN (${gSql})
     AND coalesce(h.big_blind, 0) > 0
@@ -153,13 +160,12 @@ SELECT h.id, h.created_at, lower(coalesce(h.game_variant, 'nlh')) AS game,
          'userId', coalesce(s->>'user_id', s->>'userId'),
          'handName', CASE WHEN coalesce((s->>'mucked')::boolean, false) THEN null ELSE coalesce(s->>'hand_name', s->>'handName') END
        )), '[]'::jsonb)
-        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(h.showdown) = 'array' THEN h.showdown ELSE '[]'::jsonb END) s
-        WHERE coalesce((s->>'mucked')::boolean, false) = false) AS showdown
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(h.showdown) = 'array' THEN h.showdown ELSE '[]'::jsonb END) s) AS showdown
 FROM public.hand_history h
 WHERE h.created_at >= ${a} AND h.created_at < ${b}
   AND h.has_human = true
   AND h.tournament_id IS NULL
-  AND h.bomb_pot IS NULL
+  AND (h.bomb_pot IS NULL OR jsonb_typeof(h.bomb_pot) = 'null')
   AND h.community_cards2 IS NULL
   AND lower(coalesce(h.game_variant, 'nlh')) IN (${gSql})
   AND jsonb_typeof(h.players) = 'array'
@@ -205,7 +211,9 @@ function readHudStat(map, key, decay = 1) {
   if (!Array.isArray(c) || c.length < 2) return { n: 0, h: 0 };
   const n = Number(c[0]) * decay;
   const h = Number(c[1]) * decay;
-  return Number.isFinite(n) && n > 0 && Number.isFinite(h) ? { n, h: Math.min(n, Math.max(0, h)) } : { n: 0, h: 0 };
+  return Number.isFinite(n) && n > 0 && Number.isFinite(h)
+    ? { n, h: Math.min(n, Math.max(0, h)) }
+    : { n: 0, h: 0 };
 }
 
 function readHudPooled(map, keys, decay = 1) {
@@ -266,7 +274,8 @@ export function analyzeHands(hands) {
     a &&
     a.origin !== 'forced' &&
     ['fold', 'check', 'call', 'bet', 'raise', 'all_in', 'allin'].includes(a.action);
-  const isWager = (a) => a.action === 'bet' || a.action === 'raise' || a.action === 'all_in' || a.action === 'allin';
+  const isWager = (a) =>
+    a.action === 'bet' || a.action === 'raise' || a.action === 'all_in' || a.action === 'allin';
 
   for (const h of hands ?? []) {
     const game = String(h.game ?? 'plo5').toLowerCase();
@@ -279,8 +288,10 @@ export function analyzeHands(hands) {
       horseByUid.set(String(p.userId), Boolean(p.isHorse));
       if (Number.isFinite(p.seat)) uidBySeat.set(Number(p.seat), String(p.userId));
     }
+    const showdownList = Array.isArray(h.showdown) ? h.showdown : [];
+    const reachedShowdown = showdownList.length >= 2;
     const sdClassByUid = new Map();
-    for (const s of Array.isArray(h.showdown) ? h.showdown : []) {
+    for (const s of showdownList) {
       if (s && s.userId && s.handName) {
         const cls = handClassOfName(s.handName);
         if (cls >= 0) sdClassByUid.set(String(s.userId), cls);
@@ -288,32 +299,78 @@ export function analyzeHands(hands) {
     }
 
     const board = Array.isArray(h.board) ? h.board : [];
-    const flopRanks = board.slice(0, 3).map(cardRankIndex).filter((r) => r >= 0);
+    const flopRanks = board
+      .slice(0, 3)
+      .map(cardRankIndex)
+      .filter((r) => r >= 0);
     const flopMaxRank = flopRanks.length === 3 ? Math.max(...flopRanks) : -1;
     const isLowBoard = flopMaxRank >= 0 && flopMaxRank <= 7; // 9-high or lower (index 7 = '9')
     const isHighBoard = flopMaxRank >= 10; // Q-high or higher
 
-    const actions = (Array.isArray(h.actions) ? h.actions : []).filter(isVol);
+    const rawActions = Array.isArray(h.actions) ? h.actions : [];
+    const actions = rawActions.filter(isVol);
 
-    // 1. Preflop stats (vpip / pfr / 3bet)
+    // 1. Preflop stats (vpip / pfr / 3bet) — track currentBet & per-seat streetCommitted so short all-in calls
+    //    do NOT increment pfRaises / pf.pfr / pf.3bet.
     const pfSeen = new Set();
     const pfVpip = new Set();
     const pfPfr = new Set();
     const pfFacedOpen = new Set();
     const pfThreeBet = new Set();
+    const pfStreetCommitted = new Map();
+    let pfCurrentBet = Number.isFinite(Number(h.bb)) && Number(h.bb) > 0 ? Number(h.bb) : 0;
+    for (const a of rawActions) {
+      if (!a || a.stage !== 'preflop') continue;
+      if (
+        a.origin === 'forced' ||
+        a.action === 'post_sb' ||
+        a.action === 'post_bb' ||
+        a.action === 'post_straddle' ||
+        a.action === 'sb' ||
+        a.action === 'bb'
+      ) {
+        const uid = String(a.userId ?? uidBySeat.get(a.seat) ?? '');
+        const amt = Number.isFinite(Number(a.amount)) ? Math.max(0, Number(a.amount)) : 0;
+        if (uid && amt > 0 && a.action !== 'post_ante' && a.action !== 'ante') {
+          const prev = pfStreetCommitted.get(uid) ?? 0;
+          const next = Math.max(prev, amt);
+          pfStreetCommitted.set(uid, next);
+          if (next > pfCurrentBet) pfCurrentBet = next;
+        }
+      }
+    }
     let pfRaises = 0;
     for (const a of actions) {
       if (a.stage !== 'preflop') continue;
       const uid = String(a.userId ?? uidBySeat.get(a.seat) ?? '');
       if (!uid) continue;
+      const committedBefore = pfStreetCommitted.get(uid) ?? 0;
+      const amt = Number.isFinite(Number(a.amount)) ? Math.max(0, Number(a.amount)) : 0;
+      const toCallNode =
+        a.toCall !== null && a.toCall !== undefined && Number.isFinite(Number(a.toCall))
+          ? Math.max(0, Number(a.toCall))
+          : null;
+      const betBefore = Math.max(
+        pfCurrentBet,
+        toCallNode !== null ? committedBefore + toCallNode : 0
+      );
+      let isAgg = false;
+      if (a.action === 'call') {
+        pfStreetCommitted.set(uid, Math.max(committedBefore + amt, amt));
+      } else if (isWager(a)) {
+        const raiseTo = amt;
+        isAgg = raiseTo > betBefore + 1e-9;
+        if (raiseTo > committedBefore) pfStreetCommitted.set(uid, raiseTo);
+        if (isAgg) pfCurrentBet = raiseTo;
+      }
       pfSeen.add(uid);
       if (a.action === 'call' || isWager(a)) pfVpip.add(uid);
-      if (isWager(a)) pfPfr.add(uid);
+      if (isAgg) pfPfr.add(uid);
       if (pfRaises === 1 && !pfFacedOpen.has(uid)) {
         pfFacedOpen.add(uid);
-        if (isWager(a)) pfThreeBet.add(uid);
+        if (isAgg) pfThreeBet.add(uid);
       }
-      if (isWager(a)) pfRaises++;
+      if (isAgg) pfRaises++;
     }
     for (const uid of pfSeen) {
       if (horseByUid.get(uid)) continue;
@@ -323,15 +380,17 @@ export function analyzeHands(hands) {
       if (pfFacedOpen.has(uid)) addPair(ps['pf.3bet'], pfThreeBet.has(uid));
     }
 
-    // 2. Postflop street analysis
+    // 2. Postflop street analysis — track currentBet & streetCommitted so short all-in calls are not raises and
+    //    river raise pot-fraction is (raiseTo - betBefore) / (pot + toCall).
     let turnCheckedThrough = false;
     let turnLastCheckerUid = null;
     for (const street of ['flop', 'turn', 'river']) {
       const sa = actions.filter((a) => a.stage === street);
       if (!sa.length) continue;
+      let currentBet = 0;
+      const streetCommitted = new Map();
       let wagerCount = 0;
       let firstBettorUid = null;
-      let firstBetFrac = null;
       let firstBetRaised = false;
       let checksOnStreet = 0;
       const facedFirstBet = new Set();
@@ -341,31 +400,53 @@ export function analyzeHands(hands) {
         const uid = String(a.userId ?? uidBySeat.get(a.seat) ?? '');
         if (!uid) continue;
         const side = horseByUid.get(uid) ? 'horse' : 'person';
-        if (street === 'river' && isWager(a)) riverAggressors.add(uid);
         const pot = Number(a.pot);
-        const amt = Number(a.amount);
-        const frac = Number.isFinite(pot) && pot > 0 && Number.isFinite(amt) && amt > 0 ? amt / pot : null;
+        const amt = Number.isFinite(Number(a.amount)) ? Math.max(0, Number(a.amount)) : 0;
+        const committedBefore = streetCommitted.get(uid) ?? 0;
+        const toCallNode =
+          a.toCall !== null && a.toCall !== undefined && Number.isFinite(Number(a.toCall))
+            ? Math.max(0, Number(a.toCall))
+            : null;
+        const toCall = toCallNode !== null ? toCallNode : Math.max(0, currentBet - committedBefore);
+        const betBefore = Math.max(currentBet, committedBefore + toCall);
+        let isAgg = false;
+        let raiseTo = committedBefore;
+        if (a.action === 'call') {
+          streetCommitted.set(uid, Math.max(committedBefore + amt, Math.min(betBefore, amt)));
+        } else if (isWager(a)) {
+          raiseTo = amt;
+          isAgg = raiseTo > betBefore + 1e-9;
+          if (raiseTo > committedBefore) streetCommitted.set(uid, raiseTo);
+          if (isAgg) currentBet = raiseTo;
+        }
+        if (street === 'river' && isAgg) riverAggressors.add(uid);
+        const raiseOver = raiseTo - betBefore;
+        const frac =
+          isAgg && Number.isFinite(pot) && pot + toCall > 0 && raiseOver > 0
+            ? raiseOver / (pot + toCall)
+            : null;
 
         if (wagerCount === 0) {
           // Unopened action
           if (street === 'river' && side === 'person') {
-            addPair(getP(game, uid)['r.betCk'], isWager(a));
+            addPair(getP(game, uid)['r.betCk'], isAgg);
           }
           if (street === 'flop' && isLowBoard) {
-            addPair(tells.lowBoardFlopBet[side], isWager(a));
+            addPair(tells.lowBoardFlopBet[side], isAgg);
           }
-          if (isWager(a)) {
+          if (isAgg) {
             wagerCount = 1;
             firstBettorUid = uid;
-            firstBetFrac = frac;
             const sdCls = sdClassByUid.get(uid);
             if (sdCls !== undefined && frac !== null) {
               if (street === 'flop' || street === 'turn') {
                 if (frac < 0.45) addPair(tells.smallBetStrong[side], sdCls >= 3);
                 else if (frac >= 0.75) addPair(tells.bigBetStrong[side], sdCls >= 3);
               }
-              if (street === 'flop' && isLowBoard) addPair(tells.lowBoardFlopStrong[side], sdCls >= 3);
-              if (street === 'flop' && isHighBoard) addPair(tells.highBoardFlopStrong[side], sdCls >= 3);
+              if (street === 'flop' && isLowBoard)
+                addPair(tells.lowBoardFlopStrong[side], sdCls >= 3);
+              if (street === 'flop' && isHighBoard)
+                addPair(tells.highBoardFlopStrong[side], sdCls >= 3);
               if (street === 'river' && frac >= 0.9) {
                 addPair(tells.potRiverBluffNonStrong[side], sdCls < 4);
                 addPair(tells.potRiverBluffAir[side], sdCls <= 1);
@@ -386,7 +467,7 @@ export function analyzeHands(hands) {
               addPair(tells.turnCheckBackRiverFold[side], a.action === 'fold');
             }
           }
-          if (isWager(a)) {
+          if (isAgg) {
             wagerCount = 2;
             firstBetRaised = true;
             if (street === 'river' && frac !== null && frac >= 0.9) {
@@ -397,7 +478,13 @@ export function analyzeHands(hands) {
               }
             }
           }
-        } else if (wagerCount === 2 && firstBetRaised && uid === firstBettorUid && street === 'flop' && isLowBoard) {
+        } else if (
+          wagerCount === 2 &&
+          firstBetRaised &&
+          uid === firstBettorUid &&
+          street === 'flop' &&
+          isLowBoard
+        ) {
           addPair(tells.lowBoardFlopFoldToRaise[side], a.action === 'fold');
           firstBetRaised = false;
         }
@@ -405,9 +492,9 @@ export function analyzeHands(hands) {
       if (street === 'turn' && wagerCount === 0 && checksOnStreet >= 2) {
         turnCheckedThrough = true;
       }
-      if (street === 'river') {
+      if (street === 'river' && reachedShowdown) {
         for (const [uid, cls] of sdClassByUid.entries()) {
-          // Match OpponentHudProfile `sd.strong.r` definition strictly: shown river bets/raises only (not passive calls/check-downs).
+          // Match OpponentHudProfile `sd.strong.r` definition strictly: shown river bets/raises at real 2+ player showdown.
           if (!horseByUid.get(uid) && riverAggressors.has(uid)) {
             addPair(getP(game, uid)['sd.strong.r'], cls >= 4);
           }
@@ -435,7 +522,15 @@ export function buildRegimeAndTellReport({
   const cohort = (cohortRows ?? []).map((row) => {
     const uid = String(row.uid);
     const game = String(row.game).toLowerCase();
-    const recAtMs = row.rec_at ? Date.parse(String(row.rec_at)) : NaN;
+    const rawRecAt = row.rec_at;
+    const numRecAt =
+      rawRecAt !== null && rawRecAt !== undefined && rawRecAt !== '' ? Number(rawRecAt) : NaN;
+    const recAtMs =
+      Number.isFinite(numRecAt) && numRecAt > 1e11
+        ? numRecAt
+        : rawRecAt
+          ? Date.parse(String(rawRecAt))
+          : NaN;
     const recDecay =
       Number.isFinite(recAtMs) && untilMs > recAtMs
         ? Math.pow(0.5, (untilMs - recAtMs) / HUD_RECENCY_HALF_LIFE_MS)
@@ -444,8 +539,12 @@ export function buildRegimeAndTellReport({
     const metrics = {};
     const shifts = [];
     for (const sk of statsKeys) {
-      const life = sk === 'r.fb' ? readHudPooled(row.life, RIVER_FB_KEYS, 1) : readHudStat(row.life, sk, 1);
-      const rec7 = sk === 'r.fb' ? readHudPooled(row.rec, RIVER_FB_KEYS, recDecay) : readHudStat(row.rec, sk, recDecay);
+      const life =
+        sk === 'r.fb' ? readHudPooled(row.life, RIVER_FB_KEYS, 1) : readHudStat(row.life, sk, 1);
+      const rec7 =
+        sk === 'r.fb'
+          ? readHudPooled(row.rec, RIVER_FB_KEYS, recDecay)
+          : readHudStat(row.rec, sk, recDecay);
       const w48 = p48[sk] ?? emptyPair();
       const rLife = rateOf(life.n, life.h);
       const r7 = rateOf(rec7.n, rec7.h);
@@ -533,7 +632,8 @@ export function buildRegimeAndTellReport({
 }
 
 const pct = (v) => (v === null || v === undefined ? '-' : `${(v * 100).toFixed(1)}%`);
-const dpct = (v) => (v === null || v === undefined ? '-' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}pp`);
+const dpct = (v) =>
+  v === null || v === undefined ? '-' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}pp`;
 
 export function formatRegimeAndTellMarkdown(report) {
   const L = [
@@ -547,7 +647,9 @@ export function formatRegimeAndTellMarkdown(report) {
   if (!report.cohort.length) {
     L.push(`No human crossed |net| >= ${report.netThresholdBb} bb in this window.`);
   } else {
-    L.push('| Player | Game | 48h Hands | 48h Net bb | Shifts (|z|>=2) | vpip (life/7d/48h) | r.betCk (life/7d/48h) | r.fb (life/7d/48h) | sd.strong.r (life/7d/48h) |');
+    L.push(
+      '| Player | Game | 48h Hands | 48h Net bb | Shifts (|z|>=2) | vpip (life/7d/48h) | r.betCk (life/7d/48h) | r.fb (life/7d/48h) | sd.strong.r (life/7d/48h) |'
+    );
     L.push('| --- | --- | ---: | ---: | --- | --- | --- | --- | --- |');
     for (const c of report.cohort) {
       const fmt = (k) => {
@@ -573,7 +675,11 @@ export function formatRegimeAndTellMarkdown(report) {
           `| ${label} | ${pct(r.horse.rate)} (${r.horse.n}) | ${pct(r.person.rate)} (${r.person.n}) | ${note || (r.zHorseVsPerson === null ? '-' : `z ${r.zHorseVsPerson.toFixed(2)}`)} |`
         );
       addRow('Flop/turn small bet (<0.45p) trips+ %', t.smallBetStrong);
-      addRow('Flop/turn big bet (>=0.75p) trips+ %', t.bigBetStrong, `Horse size-tell gap: ${dpct(t.horseSizeTellGap)}`);
+      addRow(
+        'Flop/turn big bet (>=0.75p) trips+ %',
+        t.bigBetStrong,
+        `Horse size-tell gap: ${dpct(t.horseSizeTellGap)}`
+      );
       addRow('Turn check-back -> river fold %', t.turnCheckBackRiverFold);
       addRow('Pot-river bet (>=0.90p) non-strong (<str) %', t.potRiverBluffNonStrong);
       addRow('Pot-river bet (>=0.90p) air (<=1pr) %', t.potRiverBluffAir);

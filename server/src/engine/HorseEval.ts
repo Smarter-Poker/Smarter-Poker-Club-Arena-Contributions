@@ -91,9 +91,12 @@ let rngState = FAST_RNG_SEED >>> 0 || 1;
 export function seedFastRandom(seed: number): void {
   // horseEstimatesAreSeededPerNode v2: a caller that pins the stream itself inside a node frame (outside a seeded
   // entry) opens a CALLER PIN: its own seed governs its sample until it restores the stream it saved.
-  if (estimateFrameSeed !== 0 && estimateEntryDepth === 0 && !estimateCallerPinOpen) {
-    estimateCallerPinOpen = true;
-    estimateCallerPinState = rngState;
+  if (estimateFrameSeed !== 0 && estimateEntryDepth === 0) {
+    if (!estimateCallerPinOpen) {
+      estimateCallerPinOpen = true;
+      estimateCallerPinState = rngState;
+    }
+    estimateCallerPinDepth++;
   }
   rngState = seed >>> 0 || 1;
 }
@@ -110,13 +113,45 @@ export function seedFastRandom(seed: number): void {
  * property the boot-time seed at the top of this file exists to prevent.
  */
 export function saveFastRandom(): number {
+  if (estimateFrameSeed !== 0 && estimateEntryDepth === 0) {
+    if (estimateCallerPinStack.length >= ESTIMATE_CALLER_PIN_STACK_MAX) {
+      estimateCallerPinStack.shift();
+    }
+    estimateCallerPinStack.push({
+      state: rngState,
+      wasPinned: estimateCallerPinOpen,
+      pinState: estimateCallerPinState,
+      pinDepth: estimateCallerPinDepth,
+    });
+  }
   return rngState;
 }
 
 export function restoreFastRandom(state: number): void {
   rngState = state >>> 0 || 1;
-  // horseEstimatesAreSeededPerNode v2: putting back the stream saved before a caller pin closes the pin.
-  if (estimateCallerPinOpen && rngState === estimateCallerPinState) estimateCallerPinOpen = false;
+  // horseEstimatesAreSeededPerNode v2: putting back a stream saved inside the frame restores the caller-pin state
+  // that was in force at save time (even if draws occurred between saveFastRandom and seedFastRandom, or pins were
+  // nested). Falls back to matching estimateCallerPinState when saveFastRandom ran before openEstimateFrame.
+  if (estimateFrameSeed !== 0 && estimateEntryDepth === 0) {
+    for (let i = estimateCallerPinStack.length - 1; i >= 0; i--) {
+      if (estimateCallerPinStack[i]!.state === rngState) {
+        const entry = estimateCallerPinStack[i]!;
+        if (estimateCallerPinOpen) {
+          estimateCallerPinOpen = entry.wasPinned;
+          estimateCallerPinState = entry.pinState;
+          estimateCallerPinDepth = entry.pinDepth;
+          estimateCallerPinStack.length = i;
+        } else {
+          estimateCallerPinStack.splice(i, 1);
+        }
+        return;
+      }
+    }
+    if (estimateCallerPinOpen && rngState === estimateCallerPinState) {
+      estimateCallerPinOpen = false;
+      estimateCallerPinDepth = 0;
+    }
+  }
 }
 
 /**
@@ -156,8 +191,25 @@ let estimateEntryDepth = 0;
  * deterministic, so the frame leaves them on the caller's own sample (identical ON and OFF). Closed by
  * restoreFastRandom(the state saved before the pin) and, in any case, when the frame closes.
  */
+interface EstimateCallerPinSave {
+  state: number;
+  wasPinned: boolean;
+  pinState: number;
+  pinDepth: number;
+}
+interface EstimateFrameSaved {
+  frameSeed: number;
+  callerPinOpen: boolean;
+  callerPinState: number;
+  callerPinDepth: number;
+  callerPinStack: EstimateCallerPinSave[];
+}
+const ESTIMATE_CALLER_PIN_STACK_MAX = 64;
 let estimateCallerPinOpen = false;
 let estimateCallerPinState = 0;
+let estimateCallerPinDepth = 0;
+let estimateCallerPinStack: EstimateCallerPinSave[] = [];
+const estimateFrameStack: EstimateFrameSaved[] = [];
 export function estimateCallerPinIsOpen(): boolean {
   return estimateCallerPinOpen;
 }
@@ -180,14 +232,37 @@ export function setSeededEstimateTrace(trace: SeededEstimateTraceEntry[] | null)
 /** Open the node's estimate frame; returns the previous frame seed for closeEstimateFrame. */
 export function openEstimateFrame(nodeSeed: number): number {
   const previous = estimateFrameSeed;
+  estimateFrameStack.push({
+    frameSeed: previous,
+    callerPinOpen: estimateCallerPinOpen,
+    callerPinState: estimateCallerPinState,
+    callerPinDepth: estimateCallerPinDepth,
+    callerPinStack: estimateCallerPinStack,
+  });
   estimateFrameSeed = nodeSeed >>> 0 || 1;
   estimateCallerPinOpen = false;
+  estimateCallerPinState = 0;
+  estimateCallerPinDepth = 0;
+  estimateCallerPinStack = [];
   return previous;
 }
 export function closeEstimateFrame(previous: number): void {
-  estimateFrameSeed = previous >>> 0;
-  // v2: a caller pin never outlives its node (the next decision is seeded by its own node).
-  estimateCallerPinOpen = false;
+  const nextSeed = previous >>> 0;
+  estimateFrameSeed = nextSeed;
+  const popped = estimateFrameStack.pop();
+  if (nextSeed !== 0 && popped && popped.frameSeed === nextSeed) {
+    estimateCallerPinOpen = popped.callerPinOpen;
+    estimateCallerPinState = popped.callerPinState;
+    estimateCallerPinDepth = popped.callerPinDepth;
+    estimateCallerPinStack = popped.callerPinStack;
+  } else {
+    // v2: a caller pin never outlives its node (the next decision is seeded by its own node).
+    if (nextSeed === 0) estimateFrameStack.length = 0;
+    estimateCallerPinOpen = false;
+    estimateCallerPinState = 0;
+    estimateCallerPinDepth = 0;
+    estimateCallerPinStack = [];
+  }
 }
 export function estimateFrameIsOpen(): boolean {
   return estimateFrameSeed !== 0;
@@ -282,12 +357,14 @@ function estimateEntry<T>(
 /**
  * The start of a sampler's own stream (JointRangeSampler, OmahaVariantSampler, RemainingVariantSampler read the
  * live stream position with saveFastRandom()). Inside a frame (and not nested in a seeded call): the site's seed
- * from the node; otherwise the live position, exactly as before.
+ * from the node (optionally keyed by call inputs `parts` so repeated calls on distinct inputs get distinct streams);
+ * otherwise the live position, exactly as before.
  */
-export function estimateStreamStart(site: number): number {
+export function estimateStreamStart(site: number, parts?: unknown): number {
   if (estimateFrameSeed === 0 || estimateEntryDepth > 0 || estimateCallerPinOpen) return rngState;
   estimateSeededCalls++;
-  return estimateCallSeed(site, 0);
+  const key = parts === undefined ? 0 : estimateInputKey(Array.isArray(parts) ? parts : [parts]);
+  return estimateCallSeed(site, key);
 }
 /** Census site id of the node unit (v2): the stream state a decision unit hashes instead of the live position. */
 export const ESTIMATE_UNIT_SITE = 0x58;
@@ -5264,9 +5341,11 @@ export function simulateEquity(
   // EquityLoadGovernor.ts for the measurement and the scale table.
   // V44: the second look multiplies BEFORE the governor, so a saturated
   // loop still wins; the governor's floor is the governor's floor.
-  if (equityDepth > 1) iterations = Math.floor(iterations * equityDepth);
-  const govScale = equityGovernor.current();
-  iterations = governedIterations(iterations, govScale);
+  // Seeded preflop cache misses run at canonical baseIterations (bypassing transient depth/governor scaling)
+  // so the process-lifetime cache is never polluted by load spikes or deep second looks.
+  if (!preflopCanonicalBudget && equityDepth > 1) iterations = Math.floor(iterations * equityDepth);
+  const govScale = preflopCanonicalBudget ? 1 : equityGovernor.current();
+  if (!preflopCanonicalBudget) iterations = governedIterations(iterations, govScale);
   if (oppBands && vi.isOmaha) {
     // V13: the trim was HALVING the sample in exactly the spots that matter
     // most — multiway banded pots — and the measured cost was severe. Run to
@@ -5926,6 +6005,11 @@ function finalizeSplit(
 const preflopEquityCache = new Map<string, number>();
 /** horseEstimatesAreSeededPerNode: preflopEquity values seeded by their inputs alone, read inside a node frame. */
 const preflopEquitySeededCache = new Map<string, number>();
+let preflopCanonicalBudget = false;
+/** Test seam: clear the seeded preflop equity cache. */
+export function clearPreflopEquitySeededCache(): void {
+  preflopEquitySeededCache.clear();
+}
 const PREFLOP_CACHE_MAX = 50_000;
 
 function canonicalCombo(cards: Card[]): string {
@@ -5959,16 +6043,19 @@ export function preflopEquity(
     const hit = preflopEquitySeededCache.get(key);
     if (hit !== undefined) return hit;
     const saved = rngState;
+    const prevCanonical = preflopCanonicalBudget;
     rngState =
       estimateSeedMix(
         estimateSeedMixString(ESTIMATE_SITE.PFEQ, key),
         ESTIMATE_SEED_SCHEME_VERSION
       ) || 1;
     estimateEntryDepth++;
+    preflopCanonicalBudget = true;
     let seeded: number;
     try {
       seeded = simulateEquity(holeCards, [], opps, vi, vi.isOmaha ? 220 : 500);
     } finally {
+      preflopCanonicalBudget = prevCanonical;
       estimateEntryDepth--;
       rngState = saved;
     }
@@ -7024,7 +7111,25 @@ export function simulateCorrelatedMultiBoardEquity(
   if (estimateEntryWanted())
     return estimateEntry(
       ESTIMATE_SITE.MULTI,
-      [holeCards, boards, numOpponents, vi, iterations, oppBands, knownDeadCards, oppReads],
+      [
+        holeCards,
+        boards,
+        numOpponents,
+        vi,
+        iterations,
+        oppBands,
+        knownDeadCards,
+        oppReads,
+        extra
+          ? [
+              Boolean(extra.prefix),
+              Boolean(extra.fullBandIsRandom),
+              extra.gates?.map((g) =>
+                g ? [g.fraction, g.below ?? 0, g.tight ?? 0, g.cont ?? 0] : null
+              ) ?? null,
+            ]
+          : null,
+      ],
       () =>
         simulateCorrelatedMultiBoardEquity(
           holeCards,
@@ -7034,7 +7139,8 @@ export function simulateCorrelatedMultiBoardEquity(
           iterations,
           oppBands,
           knownDeadCards,
-          oppReads
+          oppReads,
+          extra
         ),
       (r) => r.meanEquity
     );
@@ -7302,8 +7408,10 @@ export function simulateCorrelatedMultiBoardEquity(
         deck[at] = tmp;
       }
     }
-    // 1. Shuffle `cardsNeeded` cards from the single shared deck:
-    for (let i = 0; i < cardsNeeded; i++) {
+    // 1. Shuffle `drawCards` cards from the single shared deck (when gatedSlot >= 0, oppHole cards were
+    //    already removed from deck[0..nLive) and gatedSlot is not dealt from deck):
+    const drawCards = Math.min(nLive, gatedSlot >= 0 ? cardsNeeded - oppHole : cardsNeeded);
+    for (let i = 0; i < drawCards; i++) {
       const j = i + Math.floor(fastRandom() * (nLive - i));
       const tmp = deck[i];
       deck[i] = deck[j];

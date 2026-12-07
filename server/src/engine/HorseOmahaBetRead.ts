@@ -75,6 +75,7 @@ import {
 import { scoreOmahaHiPartial } from './HorseEval.js';
 import {
   OMAHA_BET_READ_FAST_DECAY,
+  OMAHA_RECENCY_SPIRAL_MAX_PSEUDO,
   omahaBlendRecencyCell,
   omahaFastTimeDecay,
   omahaFoldSpiralPseudoNonValue,
@@ -252,6 +253,17 @@ export function omahaBetReadNewStore(): OmahaBetReadStore {
 export function omahaBetReadCloneStore(store: OmahaBetReadStore): OmahaBetReadStore {
   return structuredClone(store as unknown as StoreState) as unknown as OmahaBetReadStore;
 }
+/** Monotonically increasing mutation epoch incremented on learn, reset, store swap, and long-window changes. */
+let betReadEpoch = 0;
+/** Current store mutation epoch (cache invalidation key for consumers such as HorseOmahaBombPotFacingBetPriced). */
+export function omahaBetReadEpoch(): number {
+  return betReadEpoch;
+}
+/** Cache-key version token combining store mutation epoch and active read-window state. */
+export function omahaBetReadVersion(): string {
+  return `${betReadEpoch}|${activeLong ? 1 : 0}|${activeRecency ? 1 : 0}|${activeRecencyAtMs}`;
+}
+
 /** Install `store` as the one every learn/read uses; returns the store that was installed before. */
 export function omahaBetReadUseStore(store: OmahaBetReadStore): OmahaBetReadStore {
   const before: StoreState = { rows, fastRows, mePerson, handsSeen };
@@ -260,6 +272,7 @@ export function omahaBetReadUseStore(store: OmahaBetReadStore): OmahaBetReadStor
   fastRows = st.fastRows;
   mePerson = st.mePerson;
   handsSeen = st.handsSeen;
+  betReadEpoch++;
   return before as unknown as OmahaBetReadStore;
 }
 const HANDS_SEEN_MAX = 50000;
@@ -389,6 +402,7 @@ export function omahaBetReadLongBuilder(window: {
         hands,
       });
       longLayer = { baseRows, long, window: w };
+      betReadEpoch++;
       return w;
     },
   };
@@ -464,6 +478,7 @@ export function omahaBetReadActiveWindow(): OpponentRecordWindow | null {
 export function omahaBetReadDropLong(): void {
   longLayer = null;
   activeLong = null;
+  betReadEpoch++;
 }
 
 const sumCell = (a: Cell, b: Cell): Cell => ({
@@ -857,6 +872,7 @@ export function omahaBetReadLearn(
     const incs = omahaBetReadIncrementsOf(hand);
     const speed = omahaBetReadSpeedOf(hand.speed);
     omahaBetReadApply(incs, variant, speed, 1, omahaBetReadHandTimeMs(hand));
+    betReadEpoch++;
     if (sink)
       try {
         sink(incs, speed);
@@ -1345,10 +1361,12 @@ export function omahaBetReadReset(): void {
   activeRecency = false;
   activeRecencyAtMs = 0;
   recencyRowsBlended = 0;
+  omahaRecordOwnCellReadPending = false;
   rows.clear();
   fastRows.clear();
   handsSeen.clear();
   mePerson.clear();
+  betReadEpoch++;
 }
 
 /** Diagnostics: how many rows are held. */
@@ -1499,30 +1517,40 @@ export function omahaOwnRecordOf(
       let refSeen = 0;
       let refStreetBets = 0;
       let popValShare = 0.55;
+      const pop = rowGet(`*|${key.game}`);
+      const isMePerson = inPopulation(rk);
+      if (pop) {
+        const popFamSt = familyOf(pop, line)[st];
+        const popBk = popFamSt[bk];
+        const myShownBk = c.shown + (countsHidden ? c.hidden : 0);
+        const popShownBk = Math.max(
+          0,
+          popBk.shown + (countsHidden ? popBk.hidden : 0) - (isMePerson ? myShownBk : 0)
+        );
+        const popValBk = Math.max(
+          0,
+          Math.min(popShownBk, popBk.value - (isMePerson ? c.value : 0))
+        );
+        if (popShownBk >= 5) {
+          popValShare = Math.max(0.15, Math.min(0.85, popValBk / popShownBk));
+        }
+      }
       if (oldSeenLine >= 15) {
         refSeen = oldSeenLine;
         refStreetBets = oldStreetBets;
-      } else {
-        const pop = rowGet(`*|${key.game}`);
-        if (pop) {
-          const isMePerson = mePerson.has(rk) || activeLong?.long.mePerson.has(rk) === true;
-          const popSeenLine = Math.max(0, seenAt(pop, line)[st] - (isMePerson ? fullSeenLine : 0));
-          const popFamSt = familyOf(pop, line)[st];
-          const popBetsLine = Math.max(
-            0,
-            popFamSt.small.bets +
-              popFamSt.mid.bets +
-              popFamSt.big.bets -
-              (isMePerson ? fullStreetBets : 0)
-          );
-          const popShownBk = popFamSt[bk].shown + (countsHidden ? popFamSt[bk].hidden : 0);
-          if (popShownBk >= 5) {
-            popValShare = Math.max(0.15, Math.min(0.85, popFamSt[bk].value / popShownBk));
-          }
-          if (popSeenLine >= 30) {
-            refSeen = popSeenLine;
-            refStreetBets = popBetsLine;
-          }
+      } else if (pop) {
+        const popSeenLine = Math.max(0, seenAt(pop, line)[st] - (isMePerson ? fullSeenLine : 0));
+        const popFamSt = familyOf(pop, line)[st];
+        const popBetsLine = Math.max(
+          0,
+          popFamSt.small.bets +
+            popFamSt.mid.bets +
+            popFamSt.big.bets -
+            (isMePerson ? fullStreetBets : 0)
+        );
+        if (popSeenLine >= 30) {
+          refSeen = popSeenLine;
+          refStreetBets = popBetsLine;
         }
       }
       const unshownFastBets = Math.max(0, fc.bets - (fc.shown + fc.hidden)) * rd;
@@ -1538,17 +1566,20 @@ export function omahaOwnRecordOf(
         recencyRowsBlended++;
         const baseShown = blended.blended ? blended.shown : fullShown;
         const baseValue = blended.blended ? blended.value : fullValue;
-        // When an opponent has very few or zero shown bets (`baseShown < 2`), avoid creating a 0%-value cell:
-        // preserve the Bayes-implied baseline value share `(1 - excessFrac) * popValShare` alongside the excess non-value mass.
-        const impliedValueMass =
-          spiral.pseudoNonValue > 0 && baseShown < 2 && spiral.excessFrac > 0.05
-            ? spiral.pseudoNonValue *
-              ((1 - spiral.excessFrac) / Math.max(0.15, spiral.excessFrac)) *
-              popValShare *
-              ((2 - baseShown) / 2)
+        // When an opponent has very few or zero shown bets (`baseShown < 2`), include BOTH baseline value and
+        // baseline non-value mass (`impliedBaseTotal`) alongside `spiral.pseudoNonValue` so the synthetic cell
+        // has value share `(1 - excessFrac) * popValShare < popValShare` for every `excessFrac > 0`, and cap
+        // total synthetic mass at `OMAHA_RECENCY_SPIRAL_MAX_PSEUDO`.
+        const baseBlend = baseShown < 2 ? (2 - baseShown) / 2 : 0;
+        const impliedBaseTotal =
+          spiral.pseudoNonValue > 0 && baseBlend > 0 && spiral.excessFrac > 1e-6
+            ? spiral.pseudoNonValue * ((1 - spiral.excessFrac) / spiral.excessFrac) * baseBlend
             : 0;
-        const outShown = baseShown + spiral.pseudoNonValue + impliedValueMass;
-        const outValue = baseValue + impliedValueMass;
+        const rawSyn = spiral.pseudoNonValue + impliedBaseTotal;
+        const synScale =
+          rawSyn > OMAHA_RECENCY_SPIRAL_MAX_PSEUDO ? OMAHA_RECENCY_SPIRAL_MAX_PSEUDO / rawSyn : 1;
+        const outShown = baseShown + rawSyn * synScale;
+        const outValue = baseValue + impliedBaseTotal * popValShare * synScale;
         rec = keyedRecord(
           {
             shown: outShown,
@@ -1574,9 +1605,10 @@ export function omahaOwnRecordOf(
   );
   const val = Math.max(0, Math.min(sh, pc.value - (inPop ? c.value : 0)));
   const nt = sh >= OMAHA_BET_READ_POP_MIN_SHOWN ? 1 - val / sh : null;
-  omahaRecordOwnCellReadPending = true;
+  const ownRefVal = nt !== null && nt > 0 && nt < 1 ? nt : null;
+  if (rec.shown > 0 && ownRefVal !== null) omahaRecordOwnCellReadPending = true;
   return withOwnReference(rec, {
-    value: nt !== null && nt > 0 && nt < 1 ? nt : null,
+    value: ownRefVal,
     key: peopleKeyOfRecordKey(key),
   });
 }

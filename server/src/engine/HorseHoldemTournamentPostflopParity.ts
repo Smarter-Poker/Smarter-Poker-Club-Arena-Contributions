@@ -57,6 +57,9 @@ export const HOLDEM_TOURNEY_RAISE_BLUFF_RATIO = 0.42;
 export const HOLDEM_TOURNEY_BLUFF_CATCH_VALUE_CEILING = 0.45;
 export const HOLDEM_TOURNEY_MIN_HONESTY_SHOWN = 3;
 export const HOLDEM_TOURNEY_MIN_BLUFFER_SHOWN = 4;
+/** In OpponentHudProfile, `sd.strong.*` / `vs.*` count straight+ (`STRONG_MIN = 4`), whose NLH baseline is ~0.22 (N-C2). */
+export const HOLDEM_TOURNEY_HUD_STRAIGHT_PLUS_BASE = 0.22;
+export const HOLDEM_TOURNEY_HUD_STRAIGHT_PLUS_PRIOR_K = 14;
 
 /** Sizing fold elasticity constants (NLH tournament parity with HorseOmahaSizingElasticity). */
 export const HOLDEM_TOURNEY_ELASTICITY_PRIOR_K = 20;
@@ -211,16 +214,174 @@ export function holdemTourneyRecencyBlendCount(input: {
 
 // ── 2. Two-Sided Tournament Turn / River Facing-Bet & Raise Pricing ─────────────────────────────────
 
+export interface HoldemTourneyHudStraightPlus {
+  /** Total showdowns observed for this street/action bucket (`sd.strong.*` / `vs.*` denominator). */
+  readonly opps: number;
+  /** Straight+ (`STRONG_MIN = 4`) hits observed (`sd.strong.*` / `vs.*` numerator; NLH baseline ~0.22). */
+  readonly hits: number;
+  /** Optional raise-specific straight+ showdown denominator. */
+  readonly raiseOpps?: number;
+  /** Optional raise-specific straight+ hits. */
+  readonly raiseHits?: number;
+}
+
 export interface HoldemTourneyVillainHonesty {
-  /** Shown bets (turn/river big or general bets) & value count (strong made hands). */
+  /** Hold'em shown bets (turn/river big or general bets) & Hold'em strong-value count (baseline ~0.75). */
   readonly shownCount: number;
   readonly valueCount: number;
-  /** Optional shown raises & value raise count (when available separately). */
+  /** Optional Hold'em shown raises & strong-value raise count (when available separately). */
   readonly raiseShownCount?: number;
   readonly raiseValueCount?: number;
-  /** Optional shown river-specific bets & value count. */
+  /** Optional Hold'em shown river-specific bets & strong-value count. */
   readonly riverShownCount?: number;
   readonly riverValueCount?: number;
+  /**
+   * Optional OpponentHud `STRONG_MIN = 4` (straight+) showdown counts (NLH baseline ~0.22), kept strictly
+   * separate from Hold'em strong-value `shownCount/valueCount` (N-C2) so a 0.22 straight+ rate is mapped via
+   * excess over 0.22 rather than plugged directly into 0.70-0.85 `effTop`!
+   */
+  readonly hudStraightPlus?: HoldemTourneyHudStraightPlus | null;
+}
+
+/**
+ * Map OpponentHud `STRONG_MIN = 4` (straight+, NLH baseline ~0.22) showdown counts into a prior shift on
+ * `baseTop` strictly via excess over 0.22 (N-C2, matching `HorseHoldemFacingBetTwoSided.ts:461-499`).
+ * At the normal 0.22 NLH straight+ baseline, `effTop === baseTop` (zero unit-inversion distortion).
+ */
+export function holdemTourneyHudStraightPlusShift(
+  hud: HoldemTourneyHudStraightPlus | null | undefined,
+  isRaise: boolean,
+  baseTop: number
+): {
+  readonly effTop: number;
+  readonly pseudoN: number;
+  readonly shrunkStraightPlus: number;
+  readonly valueHeavy: boolean;
+  readonly looseBluffer: boolean;
+} {
+  const base = HOLDEM_TOURNEY_HUD_STRAIGHT_PLUS_BASE;
+  const k = HOLDEM_TOURNEY_HUD_STRAIGHT_PLUS_PRIOR_K;
+  if (!hud) {
+    return {
+      effTop: baseTop,
+      pseudoN: 0,
+      shrunkStraightPlus: base,
+      valueHeavy: false,
+      looseBluffer: false,
+    };
+  }
+  const useRaise = isRaise && fin(hud.raiseOpps) && hud.raiseOpps! >= 4;
+  const opps = useRaise ? hud.raiseOpps! : fin(hud.opps) && hud.opps > 0 ? hud.opps : 0;
+  const rawHits = useRaise ? (hud.raiseHits ?? 0) : hud.hits;
+  if (!(opps >= 4)) {
+    return {
+      effTop: baseTop,
+      pseudoN: 0,
+      shrunkStraightPlus: base,
+      valueHeavy: false,
+      looseBluffer: false,
+    };
+  }
+  const hits = clamp(fin(rawHits) ? rawHits : 0, 0, opps);
+  const shrunk = (hits + k * base) / (opps + k);
+  const notTop0 = clamp(1 - baseTop, 0.04, 0.75);
+  let notTop1 = notTop0;
+  let valueHeavy = false;
+  let looseBluffer = false;
+  if (shrunk > base + 0.02) {
+    // High straight+ share (> 0.24): tight/value-heavy opponent -> shrink non-value share cleanly.
+    const highScore = clamp((shrunk - base) / 0.34, 0, 1);
+    notTop1 = clamp(notTop0 * (1 - 0.65 * highScore), 0.03, notTop0);
+    valueHeavy = shrunk >= 0.29;
+  } else if (shrunk < base - 0.02) {
+    // Low straight+ share (< 0.20): looser/bluff-heavier opponent -> modestly increase non-value share.
+    const lowScore = clamp((base - shrunk) / 0.18, 0, 1);
+    notTop1 = clamp(notTop0 + 0.16 * lowScore, notTop0, 0.72);
+    looseBluffer = shrunk <= 0.14;
+  }
+  return {
+    effTop: clamp(1 - notTop1, 0.08, 0.97),
+    pseudoN: clamp(opps * 0.5, 0, 14),
+    shrunkStraightPlus: shrunk,
+    valueHeavy,
+    looseBluffer,
+  };
+}
+
+const RANK_VAL_TOURNEY: Readonly<Record<string, number>> = Object.freeze({
+  '2': 2,
+  '3': 3,
+  '4': 4,
+  '5': 5,
+  '6': 6,
+  '7': 7,
+  '8': 8,
+  '9': 9,
+  T: 10,
+  '10': 10,
+  J: 11,
+  Q: 12,
+  K: 13,
+  A: 14,
+});
+
+/** Detect TPTK (top pair with >= T kicker) or overpair for turn single-pair `eqVsVal` differentiation (N-M5). */
+function isHeroTptkOrOverpair(hero: readonly Card[], board: readonly Card[]): boolean {
+  if (hero.length !== 2 || board.length < 3) return false;
+  const h0 = RANK_VAL_TOURNEY[hero[0]!.rank] ?? 0;
+  const h1 = RANK_VAL_TOURNEY[hero[1]!.rank] ?? 0;
+  if (!(h0 > 0) || !(h1 > 0)) return false;
+  let maxBoard = 0;
+  for (const c of board) {
+    const v = RANK_VAL_TOURNEY[c.rank] ?? 0;
+    if (v > maxBoard) maxBoard = v;
+  }
+  if (!(maxBoard > 0)) return false;
+  // Overpair
+  if (h0 === h1 && h0 > maxBoard) return true;
+  // Top pair with good kicker (T/J/Q/K/A)
+  if (h0 === maxBoard && h1 >= 10) return true;
+  if (h1 === maxBoard && h0 >= 10) return true;
+  return false;
+}
+
+/**
+ * Exact 0-based board rank-multiplicity category (matching `HorseLogic.ts` `Math.max(0, cat - 1)`):
+ * 0=HC, 1=1P, 2=2P, 3=Trips, 6=FH, 7=Quads (N-C7: prevents air on board trips/quads from qualifying as `isStrong`).
+ */
+export function holdemBoardCategory0Based(board: readonly Card[]): number {
+  const rankCounts = new Map<string, number>();
+  for (const c of board) rankCounts.set(c.rank, (rankCounts.get(c.rank) ?? 0) + 1);
+  let maxMult = 0;
+  let pairs = 0;
+  for (const cnt of rankCounts.values()) {
+    if (cnt > maxMult) maxMult = cnt;
+    if (cnt === 2) pairs++;
+  }
+  if (maxMult >= 4) return 7;
+  if (maxMult === 3 && pairs >= 1) return 6;
+  if (maxMult === 3) return 3;
+  if (pairs >= 2) return 2;
+  if (maxMult === 2) return 1;
+  return 0;
+}
+
+/** Strip stale `amount` whenever a snapped decision transitions to `'all_in'` (N-m6). */
+export function applySnappedTourneyBetDecision(
+  base: HorseDecision,
+  snappedAction: string,
+  snappedAmount?: number
+): HorseDecision {
+  if (snappedAction === 'all_in') {
+    const out: HorseDecision = { ...base, action: 'all_in' };
+    delete out.amount;
+    return out;
+  }
+  return {
+    ...base,
+    action: snappedAction as HorseDecision['action'],
+    ...(snappedAmount !== undefined ? { amount: snappedAmount } : {}),
+  };
 }
 
 export interface HoldemTourneyFacingBetInput {
@@ -233,6 +394,12 @@ export interface HoldemTourneyFacingBetInput {
   /** Winnable chips already in the pot (capped at hero's matchable contribution). */
   readonly winnable: number;
   readonly toCall: number;
+  /** Optional villain bet size as fraction of `potBeforeBet` (`villainIn / potBeforeBet`), separate from hero's capped `toCall` (N-M5). */
+  readonly betPotFrac?: number;
+  /** Optional flag indicating an all-in turn call (`toCall >= heroStack` or villain all-in) so realization is 1.00 (N-M5). */
+  readonly isAllInCall?: boolean;
+  /** Optional hint differentiating TPTK/overpair from weak single pairs in turn `eqVsVal` (N-M5; auto-detected from cards when omitted). */
+  readonly isTopPairGoodKickerOrOverpair?: boolean;
   readonly isRaise: boolean;
   readonly line: HoldemFacingBetLine;
   readonly potType: HoldemFacingBetPot;
@@ -321,7 +488,13 @@ export function priceHoldemTourneyFacingBetTwoSided(
   const denom = winPot + bf * input.toCall;
   if (!(denom > 0)) return null;
   const requiredEquity = (bf * input.toCall) / denom;
-  const ratio = clamp(input.toCall / input.potBeforeBet, 0.05, 5);
+  // N-M5: use villain's actual bet-to-pot fraction (`betPotFrac`) for bucket lookup when supplied,
+  // separate from hero's stack-capped `toCall`.
+  const rawRatio =
+    fin(input.betPotFrac) && input.betPotFrac > 0
+      ? input.betPotFrac
+      : input.toCall / input.potBeforeBet;
+  const ratio = clamp(rawRatio, 0.05, 5);
 
   const hon = input.villainHonesty ?? null;
 
@@ -365,14 +538,23 @@ export function priceHoldemTourneyFacingBetTwoSided(
       }
     }
 
+    // N-C2: map OpponentHud STRONG_MIN=4 (straight+, NLH baseline ~0.22) strictly via excess over 0.22
+    // BEFORE shrinking Hold'em strong-value counts (baseline ~0.75) onto the prior.
+    const hudShift = holdemTourneyHudStraightPlusShift(
+      hon?.hudStraightPlus,
+      input.isRaise,
+      actionBaseTop
+    );
+    const priorTop = hudShift.effTop;
+
     const kHon = input.isRaise
       ? HOLDEM_TOURNEY_HONESTY_PRIOR_RAISE
       : HOLDEM_TOURNEY_HONESTY_PRIOR_BET;
-    let effTop = actionBaseTop;
-    let effN = ownShares.n;
+    let effTop = priorTop;
+    let effN = ownShares.n + hudShift.pseudoN;
     if (shownN >= HOLDEM_TOURNEY_MIN_HONESTY_SHOWN) {
-      effTop = clamp((shownV + kHon * actionBaseTop) / (shownN + kHon), 0.08, 0.97);
-      effN = ownShares.n + shownN;
+      effTop = clamp((shownV + kHon * priorTop) / (shownN + kHon), 0.08, 0.97);
+      effN += shownN;
     }
     const share = shiftRegionShares(ownShares.share, effTop);
 
@@ -394,6 +576,7 @@ export function priceHoldemTourneyFacingBetTwoSided(
     const hasHonestEvidence =
       input.isRaise ||
       (shownN >= HOLDEM_TOURNEY_MIN_HONESTY_SHOWN && effTop > baseTop + 0.04) ||
+      (hudShift.valueHeavy && effTop > baseTop + 0.04) ||
       (ownShares.shown >= HOLDEM_TOURNEY_MIN_HONESTY_SHOWN && baseTop > 0.72) ||
       bf > 1.15;
     const isBluffCatcher = winsTop < HOLDEM_TOURNEY_BLUFF_CATCH_VALUE_CEILING;
@@ -416,7 +599,8 @@ export function priceHoldemTourneyFacingBetTwoSided(
     const callMargin = input.isRaise ? error * 1.25 : error;
     const hasBlufferEvidence =
       !input.isRaise ||
-      (shownN >= HOLDEM_TOURNEY_MIN_BLUFFER_SHOWN && effTop < actionBaseTop - 0.08);
+      (shownN >= HOLDEM_TOURNEY_MIN_BLUFFER_SHOWN && effTop < actionBaseTop - 0.08) ||
+      (hudShift.looseBluffer && effTop < actionBaseTop - 0.08);
     if (input.action === 'fold' && hasBlufferEvidence && evCall > callMargin) {
       return {
         action: 'call',
@@ -470,27 +654,50 @@ export function priceHoldemTourneyFacingBetTwoSided(
       shownV = clamp(hon.valueCount, 0, shownN);
     }
   }
+  // N-C2: map HUD STRONG_MIN=4 (straight+, baseline 0.22) strictly via excess over 0.22 onto turn bluff prior.
+  const turnHudShift = holdemTourneyHudStraightPlusShift(
+    hon?.hudStraightPlus,
+    input.isRaise,
+    1 - baseBluff
+  );
+  const hudBaseBluff = clamp(1 - turnHudShift.effTop, 0.03, 0.78);
   const kHon = input.isRaise
     ? HOLDEM_TOURNEY_HONESTY_PRIOR_RAISE
     : HOLDEM_TOURNEY_HONESTY_PRIOR_BET;
   const airCount = Math.max(0, shownN - shownV);
   const pBluff =
     shownN >= HOLDEM_TOURNEY_MIN_HONESTY_SHOWN
-      ? clamp((airCount + kHon * baseBluff) / (shownN + kHon), 0.03, 0.78)
-      : baseBluff;
-  const effN = shownN + kHon;
+      ? clamp((airCount + kHon * hudBaseBluff) / (shownN + kHon), 0.03, 0.78)
+      : hudBaseBluff;
+  const effN = shownN + turnHudShift.pseudoN + kHon;
   const seBluff = Math.sqrt((pBluff * (1 - pBluff)) / Math.max(1, effN));
   const valueShare = 1 - pBluff;
-  const real = input.hasStrongDraw ? 0.95 : input.inPosition ? 0.92 : 0.82;
+  // N-M5: all-in turn calls realize 1.00 equity with zero river fold/bluff drag.
+  const real =
+    input.isAllInCall === true ? 1 : input.hasStrongDraw ? 0.95 : input.inPosition ? 0.92 : 0.82;
 
   // Side A: Fold marginal bluff-catchers facing honest turn bets or value-heavy turn raises.
   const isTurnBluffCatcher = input.handCategory <= 2 && !input.hasStrongDraw;
   const turnHonestEvidence =
     input.isRaise ||
     (shownN >= HOLDEM_TOURNEY_MIN_HONESTY_SHOWN && pBluff < baseBluff - 0.05) ||
+    (turnHudShift.valueHeavy && pBluff < baseBluff - 0.05) ||
     bf > 1.25;
   if (input.action === 'call' && isTurnBluffCatcher && turnHonestEvidence) {
-    const eqVsVal = input.handCategory <= 1 ? 0.14 : 0.28;
+    // N-M5: differentiate high-card air (0.08), weak/medium single pair (0.14), TPTK/overpair (0.25), and two pair (0.28).
+    const isTptkOrOverpair =
+      input.handCategory === 1 &&
+      (input.isTopPairGoodKickerOrOverpair === true ||
+        (input.isTopPairGoodKickerOrOverpair === undefined &&
+          isHeroTptkOrOverpair(input.hero, input.board)));
+    const eqVsVal =
+      input.handCategory <= 0
+        ? 0.08
+        : input.handCategory === 1
+          ? isTptkOrOverpair
+            ? 0.25
+            : 0.14
+          : 0.28;
     const eqVsAir = 0.84;
     const adjEq = Math.min(brainEq, pBluff * eqVsAir + (1 - pBluff) * eqVsVal);
     const realEq = clamp01(adjEq * real);
@@ -526,7 +733,7 @@ export function priceHoldemTourneyFacingBetTwoSided(
 
   // Side B: Call turn bets against evidenced over-bluffers (never turn folds vs raises without strong bluff evidence).
   const turnBlufferEvidence =
-    shownN >= HOLDEM_TOURNEY_MIN_BLUFFER_SHOWN &&
+    (shownN >= HOLDEM_TOURNEY_MIN_BLUFFER_SHOWN || turnHudShift.looseBluffer) &&
     pBluff > baseBluff + (input.isRaise ? 0.12 : 0.07);
   if (input.action === 'fold' && turnBlufferEvidence) {
     const excessAir = pBluff - baseBluff;
@@ -783,6 +990,8 @@ export interface HoldemTourneySmallBetProtectInput {
   readonly bigBlind: number;
   readonly inPosition: boolean;
   readonly handCategory: number;
+  /** Optional board cards (3 or 4 cards) to detect board trips/quads so air on `7-7-7` / `7-7-7-7` is never `isStrong` (N-C7). */
+  readonly board?: readonly Card[];
   readonly brainEquity: number;
   readonly boardWetness: number;
   readonly bubbleFactor: number;
@@ -855,8 +1064,13 @@ export function holdemTourneySmallBetRangeProtection(
   const fracOrig = bOrig / input.pot;
   const spr = input.effStack / input.pot;
   const bf = fin(input.bubbleFactor) && input.bubbleFactor >= 1 ? input.bubbleFactor : 1;
+  // N-C7: exact board rank-multiplicity check (0-based) so air on board trips/quads never qualifies as `isStrong`.
+  const boardCat =
+    input.board && input.board.length >= 3 ? holdemBoardCategory0Based(input.board) : -1;
+  const beatsBoard = input.handCategory > boardCat;
   const isStrong =
-    input.handCategory >= 3 || (input.handCategory >= 2 && input.brainEquity >= 0.82);
+    beatsBoard &&
+    (input.handCategory >= 3 || (input.handCategory >= 2 && input.brainEquity >= 0.82));
 
   const sharesOf = (band: HoldemTourneySmallBetBand) =>
     holdemTourneySmallBetAnswerShares({
@@ -894,7 +1108,10 @@ export function holdemTourneySmallBetRangeProtection(
     );
     const margin = Math.hypot(origEval.se, altEval.se);
     if (altEval.ev - origEval.ev > margin) {
-      return { decision: { ...input.decision, action: 'bet', amount: bAlt }, changed: 'upsized' };
+      return {
+        decision: applySnappedTourneyBetDecision(input.decision, legal.action, bAlt),
+        changed: 'upsized',
+      };
     }
     return same;
   }
@@ -937,7 +1154,10 @@ export function holdemTourneySmallBetRangeProtection(
     );
     const margin = Math.hypot(origEval.se, altEval.se);
     if (altEval.ev - origEval.ev > margin) {
-      return { decision: { ...input.decision, action: 'bet', amount: bAlt }, changed: 'trapped' };
+      return {
+        decision: applySnappedTourneyBetDecision(input.decision, legal.action, bAlt),
+        changed: 'trapped',
+      };
     }
   }
   return same;

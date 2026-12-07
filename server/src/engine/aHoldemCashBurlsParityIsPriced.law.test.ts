@@ -38,7 +38,9 @@ import {
   type HoldemBetReadHand,
 } from './HorseHoldemBetRead.js';
 import {
+  applySnappedHoldemBetDecision,
   holdemBlendFoldRecencyRecord,
+  holdemBoardCategory1Based,
   holdemDeepTurnRealization,
   holdemPreflopLightThreeBetEv,
   holdemSeatRelativeAdjustment,
@@ -50,6 +52,7 @@ import {
 import {
   HOLDEM_BET_READ_FAST_TIME_HALF_LIFE_MS,
   holdemBlendRecencyRegions,
+  holdemFacingBetRealized,
   holdemFacingBetTwoSidedVerdict,
   holdemFacingRaisePeopleShares,
   holdemFastTimeDecay,
@@ -1329,5 +1332,168 @@ describe('Option 2: holdemCashAdaptationParityIsPriced', () => {
         T0
       )
     ).toEqual({});
+  });
+
+  it('N-C10, N-C7, N-M9, N-m6, N-C6: fixes preflop EV callAdd, board trips/quads category, all-in turn realization, board-only straight outs, nut wins[0] shield, all_in amount strip, and baseline GTO 3-bet bluff preservation', () => {
+    // N-C10: BB (invested 1) facing BTN open to 3 (toCall = 2, pot = 4.5), 3-betting to 10 -> risk = 9, callAdd = 7 (NOT 9).
+    const resZeroFold = holdemPreflopLightThreeBetEv({
+      pot: 4.5,
+      toCall: 2,
+      heroInvested: 1,
+      threeBetTo: 10,
+      effectiveStack: 100,
+      callers: 0,
+      inPosition: false,
+      handStrength: 0.6,
+      hasBlocker: true,
+      raiserFoldTo3Bet: 0.0,
+      raiserFoldTo3BetOpps: 1000,
+      raiserFourBetRate: 0.0,
+      raiserFourBetOpps: 1000,
+    });
+    // With ~0 fold and ~0 4-bet, final pot on call = 4.5 + 9 + 7 = 20.5 (vs buggy 4.5 + 18 = 22.5 -> EV strictly lower).
+    expect(resZeroFold.ev).toBeLessThan(0.78 * 0.38 * 22.5 - 9);
+    expect(resZeroFold.evidencedLowFoldVeto).toBe(true);
+
+    // N-C7: 9-high air on 7-7-7 (flop) and 7-7-7-7 (turn) MUST NOT qualify as strong / very strong.
+    expect(holdemBoardCategory1Based(cards('7s7h7d'))).toBe(4);
+    expect(holdemBoardCategory1Based(cards('7s7h7d7c'))).toBe(8);
+    const trapHudNC7 = {
+      stat: (_uid: string, key: string, fallback?: number | null) => {
+        if (key === 'f.fBet.s') return { p: 0.08, n: 120, k: 12 };
+        if (key === 'f.rBet.s') return { p: 0.45, n: 120, k: 12 };
+        if (key === 'f.fBet.l') return { p: 0.8, n: 120, k: 12 };
+        if (key === 'f.rBet.l') return { p: 0.02, n: 120, k: 12 };
+        return { p: fallback ?? null, n: 0, k: 12 };
+      },
+    };
+    const mkBoardGs = (boardStr: string, stage: 'flop' | 'turn'): HorseGameStateV2 =>
+      ({
+        gameVariant: 'nlh',
+        gameMode: 'cash',
+        stage,
+        pot: 20,
+        currentBet: 0,
+        bigBlind: 2,
+        communityCards: cards(boardStr),
+        players: [
+          { seat: 1, user_id: 'hero', stack: 200, bet: 0, cards: cards('9c8d') },
+          { seat: 2, user_id: 'vil', stack: 200, bet: 0 },
+        ],
+      }) as unknown as HorseGameStateV2;
+    const origBet: HorseDecision = { action: 'bet', amount: 12, thinkTime: 0 };
+    const onTrips = holdemSmallBetRangeProtectionRule(
+      origBet,
+      { seat: 1, user_id: 'hero', stack: 200, bet: 0, cards: cards('9c8d') } as SeatPlayer,
+      mkBoardGs('7s7h7d', 'flop'),
+      {
+        mindOn: true,
+        inPosition: true,
+        rake: 0.05,
+        hud: trapHudNC7,
+        snapLegal: (amt) => ({ action: 'bet', amount: amt }),
+      }
+    );
+    expect(onTrips.changed).toBeUndefined();
+    const onQuads = holdemSmallBetRangeProtectionRule(
+      origBet,
+      { seat: 1, user_id: 'hero', stack: 200, bet: 0, cards: cards('9c8d') } as SeatPlayer,
+      mkBoardGs('7s7h7d7c', 'turn'),
+      {
+        mindOn: true,
+        inPosition: true,
+        rake: 0.05,
+        hud: trapHudNC7,
+        snapLegal: (amt) => ({ action: 'bet', amount: amt }),
+      }
+    );
+    expect(onQuads.changed).toBeUndefined();
+
+    // N-M9 (a): All-in turn call (`sprAfterCall <= 1e-6`) realizes 1.00 immediately.
+    const allInTurn = holdemDeepTurnRealization({
+      sprAfterCall: 0,
+      inPosition: false,
+      riverBetCkDelta: 0.3,
+      riverRaiseDelta: 0.2,
+      drawOuts: 0,
+    });
+    expect(allInTurn.realization).toBe(1);
+
+    // N-M9 (b): K-2 on 5-6-7-8 gets 0 straight outs (board-only straight), whereas 9-2 gets 4 (hero's 9 completes 6-7-8-9-T).
+    expect(holdemTurnDrawOuts(cards('Kd2c'), cards('5s6h7d8c'))).toBe(0);
+    expect(holdemTurnDrawOuts(cards('9d2c'), cards('5s6h7d8c'))).toBe(4);
+
+    // N-M9 (c): holdemFacingBetRealized NEVER haircuts nut equity wins[0] or made-nut regions below 1.0.
+    const nutRealized = holdemFacingBetRealized([1, 1, 1, 1, 1, 1], 0.72);
+    expect(nutRealized[0]).toBe(1);
+    expect(nutRealized.every((v) => v === 1)).toBe(true);
+    const catcherRealized = holdemFacingBetRealized([0.05, 0.25, 0.6, 0.85, 0.95, 1], 0.72);
+    expect(catcherRealized[0]).toBe(0.05);
+    expect(catcherRealized[2]).toBeCloseTo(0.6 * 0.72, 6);
+
+    // N-m6: strip stale amount when snapped action is all_in.
+    const stripped = applySnappedHoldemBetDecision(
+      { action: 'bet', amount: 12, thinkTime: 0 },
+      'all_in'
+    );
+    expect(stripped.action).toBe('all_in');
+    expect('amount' in stripped).toBe(false);
+
+    // N-C6: Against an unread opener (`f3bN < 4`), holdemCashAdaptationParityIsPriced preserves baseline V74/V7 blocker 3-bet bluffs;
+    // against an evidenced calling station (`f3bN >= 4, f3b = 0.15`), it suppresses them!
+    const mkPreflopCtx = (
+      parity: { raiserFoldTo3Bet: number | null; raiserFoldTo3BetOpps: number } | undefined
+    ): PreflopCtx => ({
+      strength: 0.58,
+      position: 'late',
+      raiserPosition: 'late',
+      raises: 1,
+      limpers: 0,
+      callers: 0,
+      oppsLeft: 2,
+      toCall: 6,
+      currentBet: 6,
+      pot: 9,
+      bigBlind: 2,
+      stack: 200,
+      stackBB: 100,
+      tightness: 1.0,
+      bluffFreq: 0.3,
+      aggression: 1.0,
+      slowplayFreq: 0.1,
+      sizingMultiplier: 1.0,
+      isOmaha: false,
+      isPotLimit: false,
+      riskAdd: 0,
+      mode: 'cash',
+      format: 'cash',
+      holdsAce: true,
+      holdsKing: false,
+      rand: () => 0.01,
+      ...(parity
+        ? {
+            holdemCashAdaptationParity: {
+              lightThreeBet: {
+                heroInvested: 0,
+                raiserFoldTo3Bet: parity.raiserFoldTo3Bet,
+                raiserFoldTo3BetOpps: parity.raiserFoldTo3BetOpps,
+                raiserFourBetRate: null,
+                raiserFourBetOpps: 0,
+                isTightOpener: false,
+              },
+            },
+          }
+        : {}),
+    });
+    const baseline = decidePreflopV7(mkPreflopCtx(undefined));
+    const unreadParity = decidePreflopV7(
+      mkPreflopCtx({ raiserFoldTo3Bet: null, raiserFoldTo3BetOpps: 0 })
+    );
+    const stationParity = decidePreflopV7(
+      mkPreflopCtx({ raiserFoldTo3Bet: 0.15, raiserFoldTo3BetOpps: 20 })
+    );
+    expect(baseline.a).toBe('raiseTo');
+    expect(unreadParity.a).toBe('raiseTo');
+    expect(stationParity.a).not.toBe('raiseTo');
   });
 });

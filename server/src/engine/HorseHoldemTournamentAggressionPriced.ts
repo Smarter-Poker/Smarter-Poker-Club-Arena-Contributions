@@ -550,8 +550,45 @@ export function priceHoldemTournamentLowSprDecision(
       heroStack,
       input.bountyCoverDiscount
     );
-    const ev =
-      pFoldAll * pot + (1 - pFoldAll) * (eqCalled * (pot + w) - (1 - eqCalled) * w * icmLossMult);
+    const remBehind = Math.max(0, effBehind - w);
+    let ev: number;
+    if (remBehind <= EPS) {
+      // All-in jam sees every remaining board card with 1.00 showdown realization and zero raise-back risk.
+      ev =
+        pFoldAll * pot + (1 - pFoldAll) * (eqCalled * (pot + w) - (1 - eqCalled) * w * icmLossMult);
+    } else {
+      // N-M6: Non-all-in low-SPR bet (`0.40x` pot) leaves chips behind, so it incurs both post-call
+      // realization drag (comparable to checkReal, shielded only for made nut-strength hands) AND
+      // jam-back / raise-back risk from continuing opponents.
+      const remSpr = remBehind / Math.max(EPS, pot + 2 * w);
+      const remSprWeight = clamp(remSpr / 0.6, 0, 1);
+      const baseCallReal = 1 - (1 - checkReal) * (0.45 + 0.55 * remSprWeight);
+      const nutShield = clamp((eqCalled - 0.72) / 0.2, 0, 1);
+      const callReal = clamp(baseCallReal + (1 - baseCallReal) * nutShield, checkReal, 1);
+      const eqReal = clamp(eqCalled * callReal, 0, 1);
+      const evCalled = eqReal * (pot + w) - (1 - eqReal) * w * icmLossMult;
+
+      const baseRaiseShare =
+        (input.street === 'flop' ? 0.16 : 0.12) *
+        (1 + 0.25 * Math.min(2, oppCount - 1)) *
+        (input.inPosition ? 0.88 : 1.12);
+      const pRaise = (1 - pFoldAll) * clamp(baseRaiseShare, 0.06, 0.32);
+      const pCall = Math.max(0, 1 - pFoldAll - pRaise);
+
+      const eqVsRaise = truncateCalledEquity(eqCalled, 0.45, input.street, input.drawsLive);
+      const jamIcmLossMult = computeTournamentIcmLossMult(
+        input.icmRisk,
+        effBehind,
+        heroStack,
+        input.bountyCoverDiscount
+      );
+      const evFoldToRaise = -w * icmLossMult;
+      const evCallRaise =
+        eqVsRaise * (pot + effBehind) - (1 - eqVsRaise) * effBehind * jamIcmLossMult;
+      const evRaised = Math.max(evFoldToRaise, evCallRaise);
+
+      ev = pFoldAll * pot + pCall * evCalled + pRaise * evRaised;
+    }
     return { w, frac, ev, pFoldAll, eqCalled, icmLossMult };
   };
 

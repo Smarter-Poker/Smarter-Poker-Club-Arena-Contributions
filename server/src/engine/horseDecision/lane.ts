@@ -4,8 +4,10 @@ import {
 } from './requestRetentionBudget.js';
 import {
   armOpponentHudFromSwitch,
+  armOpponentHudFromTrial,
   startOpponentHudStore,
 } from '../../services/OpponentHudStore.js';
+import { parseOptionTrialConfig } from '../HorseOptionTrial.js';
 import { markHorseDecisionRejection } from './fallbackReason.js';
 import type { V31ControlRequest, V31ControlAck } from './v31ReloadControl.js';
 import {
@@ -617,6 +619,11 @@ export class LiveHorseDecisionWorkerPool implements LiveHorseDecisionLane {
   /** THE TRIAL'S OWN DELIVERY (2026-12-03): one trial reading to every shard. A shard that misses it (a replacement
    * included, until the next read within 30 s) has no trial, which is the safe side. */
   broadcastOptionTrial(message: OptionTrialStateMessage): void {
+    const activeTrialOption =
+      message.status === 'ok'
+        ? (parseOptionTrialConfig(message.config, Date.now()).trial?.option ?? null)
+        : null;
+    armOpponentHudFromTrial(activeTrialOption);
     for (const client of this.clients) client.postOptionTrial(message);
   }
   private shard(fence: string): LiveHorseDecisionWorkerClient {

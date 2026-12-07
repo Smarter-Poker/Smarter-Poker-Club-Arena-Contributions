@@ -259,6 +259,9 @@ export function priceMonsterSlowplay(input: PriceMonsterSlowplayInput): PriceMon
   let noneStabProb = 1;
   let sumG = 0;
   let nG = 0;
+  const oppFoldProbs: number[] = [];
+  const oppGs: number[] = [];
+  const oppCanRespond: boolean[] = [];
 
   for (let i = 0; i < opps; i++) {
     const opp = input.opponents?.[i];
@@ -267,6 +270,9 @@ export function priceMonsterSlowplay(input: PriceMonsterSlowplayInput): PriceMon
       // whole range continues (g = 0).
       allFoldProb = 0;
       nG++;
+      oppFoldProbs.push(0);
+      oppGs.push(0);
+      oppCanRespond.push(false);
       continue;
     }
     const foldEst =
@@ -294,10 +300,14 @@ export function priceMonsterSlowplay(input: PriceMonsterSlowplayInput): PriceMon
     const stabEst = estimateHoldemBetWhenCheckedTo(input.street, opp?.hudOpp, opp?.exploitCounters);
     const fi = clamp01(foldEst.mean);
     allFoldProb *= fi;
+    const gi = fi < 1 ? fi / (1 - fi) : 0;
     if (fi < 1) {
-      sumG += fi / (1 - fi);
+      sumG += gi;
       nG++;
     }
+    oppFoldProbs.push(fi);
+    oppGs.push(gi);
+    oppCanRespond.push(true);
     // Only an opponent still to act after the Horse on this street can stab its check.
     if (opp?.canStab !== false) noneStabProb *= 1 - clamp01(stabEst.mean);
   }
@@ -307,8 +317,50 @@ export function priceMonsterSlowplay(input: PriceMonsterSlowplayInput): PriceMon
   const meanG = nG > 0 ? sumG / nG : 0;
 
   const calledEquity = slowplayCalledEquity(e, meanG, input.street);
-  const evBet =
-    foldProb * pot + (1 - foldProb) * riskAdjustedCallUtility(calledEquity, pot, effectiveBet, bf);
+  let evBet: number;
+  if (opps === 2) {
+    const f0 = oppFoldProbs[0]!;
+    const f1 = oppFoldProbs[1]!;
+    const c0 = 1 - f0;
+    const c1 = 1 - f1;
+    const live0 = oppCanRespond[0]!;
+    const live1 = oppCanRespond[1]!;
+    // Under independent-opponent factorization of 2-opponent equity `e`, single-opponent equity is `sqrt(e)`
+    // and conditioning each caller by its own odds `g_i` satisfies `eCall0 * eCall1 === slowplayCalledEquity(e, (g0+g1)/2)`.
+    const e1 = Math.sqrt(e);
+    const eCall0 = slowplayCalledEquity(e1, oppGs[0]!, input.street);
+    const eCall1 = slowplayCalledEquity(e1, oppGs[1]!, input.street);
+    const eCallBoth = eCall0 * eCall1;
+
+    // 1. Both fold (prob f0 * f1): hero wins current pot uncontested.
+    const evBothFold = f0 * f1 * pot;
+    // 2. Only opponent 0 continues (prob c0 * f1): heads-up vs opp 0 (or uncalled vs all-in opp 0).
+    const uOnly0 = live0 ? riskAdjustedCallUtility(eCall0, pot, effectiveBet, bf) : eCall0 * pot;
+    const evOnly0 = c0 * f1 * uOnly0;
+    // 3. Only opponent 1 continues (prob f0 * c1): heads-up vs opp 1 (or uncalled vs all-in opp 1).
+    const uOnly1 = live1 ? riskAdjustedCallUtility(eCall1, pot, effectiveBet, bf) : eCall1 * pot;
+    const evOnly1 = f0 * c1 * uOnly1;
+    // 4. Both continue (prob c0 * c1):
+    //    - Both live: 2-caller pot (pot + 2 * effectiveBet), hero risks effectiveBet (scaled by bf on loss).
+    //    - One all-in + one live: main pot `pot` contested 3-way (eCallBoth), side wager `effectiveBet` contested HU vs the live caller.
+    //    - Both all-in: uncalled, contest `pot` 3-way at `e`.
+    let uBoth: number;
+    if (live0 && live1) {
+      uBoth = eCallBoth * (pot + 2 * effectiveBet) - (1 - eCallBoth) * bf * effectiveBet;
+    } else if (live0) {
+      uBoth = eCallBoth * pot + riskAdjustedCallUtility(eCall0, 0, effectiveBet, bf);
+    } else if (live1) {
+      uBoth = eCallBoth * pot + riskAdjustedCallUtility(eCall1, 0, effectiveBet, bf);
+    } else {
+      uBoth = e * pot;
+    }
+    const evBothCall = c0 * c1 * uBoth;
+    evBet = evBothFold + evOnly0 + evOnly1 + evBothCall;
+  } else {
+    evBet =
+      foldProb * pot +
+      (1 - foldProb) * riskAdjustedCallUtility(calledEquity, pot, effectiveBet, bf);
+  }
   const evCheck =
     stabProb > 0
       ? stabProb * riskAdjustedCallUtility(e, pot, stabSize, bf) + (1 - stabProb) * e * pot

@@ -935,6 +935,7 @@ import {
   omahaPeopleRaiseFoldReadCount,
 } from './HorseOmahaPricedWiring.js';
 import {
+  decisionHudOpponent,
   hudRecencyBlendActive,
   hudRecencyBlendMark,
   hudRecentFirstWagerFoldRecord,
@@ -943,6 +944,7 @@ import {
   hudSessionFirstWagerFoldRecord,
   hudStat,
   hudStatIn,
+  hudStatWithExplicitPrior,
   withHudRecencyBlend,
 } from './opponentHud/OpponentHud.js';
 import {
@@ -1053,6 +1055,7 @@ import {
   bountyChipEquivalence,
   bubbleFactor,
   icmEstimatorCacheStats,
+  icmTableSharedCacheReadOnly,
   premiumFromBubbleFactor,
   withIcmBustPaysPlace,
   withIcmTableSharedCache,
@@ -1073,6 +1076,7 @@ import {
   noteHorseTelemetryOpportunity,
   telemetryOn,
   withBrainTelemetrySuspended,
+  withOncePerDecisionReceiptsSuppressed,
 } from './BrainTelemetry.js';
 // V27 (Dan 2026-08-29): the PioSolver push/fold charts, preloaded in memory
 // by GtoChartLoader so the synchronous decision can read them at zero I/O.
@@ -3119,6 +3123,29 @@ function realIcmInputs(
  * hero's identity: the caller then plays chip EV. A bust is valued at the
  * place hero finishes (IcmModel bubbleFactor since 2026-11-15).
  */
+function tableLocalMutableIndicesOf(
+  gs: HorseGameStateV2,
+  explicit: NonNullable<HorseGameStateV2['tournament']>
+): number[] | undefined {
+  if (!Array.isArray(explicit.stacks) || explicit.stacks.length < 2) return undefined;
+  if (!(explicit.schemaVersion === 1 || explicit.stackByUser)) return undefined;
+  const byUser = explicit.stackByUser;
+  if (!byUser) return undefined;
+  const used = new Set<number>();
+  for (const p of gs.players ?? []) {
+    if (!p?.user_id || !Object.hasOwn(byUser, p.user_id)) continue;
+    const obs = byUser[p.user_id];
+    if (typeof obs !== 'number' || !Number.isFinite(obs) || obs <= 0) continue;
+    for (let i = 0; i < explicit.stacks.length; i++) {
+      if (!used.has(i) && Math.abs(explicit.stacks[i]! - obs) <= 0.005) {
+        used.add(i);
+        break;
+      }
+    }
+  }
+  return used.size > 0 ? [...used].sort((a, b) => a - b) : undefined;
+}
+
 function heroBubbleFactor(
   gs: HorseGameStateV2,
   stackBB: number,
@@ -3146,7 +3173,14 @@ function heroBubbleFactor(
       typeof riskCapChips === 'number' && riskCapChips > 0
         ? Math.max(1, Math.min(inputs.riskChips, riskCapChips))
         : inputs.riskChips;
-    const bf = bubbleFactor(inputs.stacks, inputs.payouts, inputs.heroIdx, risk);
+    const bf = bubbleFactor(
+      inputs.stacks,
+      inputs.payouts,
+      inputs.heroIdx,
+      risk,
+      tableLocalMutableIndicesOf(gs, explicit),
+      heroUserId
+    );
     return Number.isFinite(bf) ? bf : null;
   } catch {
     return null;
@@ -9961,7 +9995,8 @@ function horseSlowplayPricedDecision(
   weakMade40: boolean,
   dominated21: boolean,
   useMind: boolean,
-  tele: boolean
+  tele: boolean,
+  sizingMultiplier = 1
 ): boolean {
   try {
     const heroStack = Number.isFinite(player.stack) ? Math.max(0, player.stack) : 0;
@@ -9975,7 +10010,11 @@ function horseSlowplayPricedDecision(
     let candidateFrac = geomFrac > 0 ? Math.max(sizeBase + 0.2, geomFrac) + 0.05 : sizeBase + 0.4;
     if (weakMade40 && street !== 'flop' && candidateFrac > 0.5) candidateFrac = 0.5;
     if (dominated21) candidateFrac = Math.min(candidateFrac, 0.5);
-    const candidateBet = pot * candidateFrac * exploitValueSize;
+    const candidateBet =
+      pot *
+      candidateFrac *
+      exploitValueSize *
+      (Number.isFinite(sizingMultiplier) && sizingMultiplier > 0 ? sizingMultiplier : 1);
     const effectiveBet = Math.min(effectiveStack, Math.max(0, candidateBet));
 
     const variant = String(gs.gameVariant ?? '').toLowerCase();
@@ -10580,6 +10619,7 @@ let omahaPricedInPlacePending = 0;
 // horseSlowplayIsPriced (default off): the priced action decided in place of the V2-slowplay draw; flushed as a
 // per-hand option receipt right after decidePostflop returns (telemetry only). Reset per decide.
 let horseSlowplayPricedPending: 'check' | 'bet' | null = null;
+let holdemTourneyAggroPricedCheckPending = false;
 /** FIND15 (omahaCheapCallEquityIsNodeKeyed): the postflop decision priced a node-keyed token-price estimate. */
 let nodeKeyedTokenEquityPending = false;
 // holdemTournamentFirstBetIsPricedOnPeople (lead-14 MTTBET, default off): the brain's own equity of this postflop
@@ -10606,6 +10646,14 @@ let holdemShortStackAllSeatPending: {
   action: 'fold' | 'call' | 'jam';
   allInTo: number;
 } | null = null;
+// Reuse preflop short-stack evaluation between decidePreflopV7Glue and holdemShortStackAllSeatReference (N-C8).
+let holdemShortStackPreflopCache: {
+  gs: HorseGameStateV2;
+  seat: number;
+  verdict: ReturnType<typeof priceHoldemTourneyShortStackRaiseDefence>;
+} | null = null;
+// Track whether table-shared ICM snapshot actually pinned or hit in this decision (N-M13).
+let icmTableSharedSnapshotUsedPending = false;
 
 // ICM Cache Step 2 (holdemTournamentIcmCacheIsTableShared, default OFF): bounded per-hand remote field snapshot LRU.
 const HAND_REMOTE_FIELD_SNAPSHOT_MAX = 512;
@@ -10615,6 +10663,12 @@ interface HandRemoteFieldSnapshot {
   playersLeft: number;
   spotsPaid: number;
   payoutPct: number[];
+  inMoney?: boolean;
+  nearBubble?: boolean;
+  handForHand?: boolean;
+  handForHandExpected?: boolean;
+  prizePoolCents?: number;
+  bountyPoolCents?: number;
 }
 const handRemoteFieldSnapshots = new Map<string, HandRemoteFieldSnapshot>();
 export function resetHandRemoteFieldSnapshotCacheForTest(): void {
@@ -10641,12 +10695,15 @@ function resolveHandRemoteFieldSnapshot(
   if (!Array.isArray(t.stacks) || t.stacks.length < 2) return gs;
   const key = tournamentHandSnapshotKey(gs, opts);
   if (!key) return gs;
+  const readOnly = icmTableSharedCacheReadOnly();
   const cached = handRemoteFieldSnapshots.get(key);
   if (cached) {
-    const tableIds = new Set(gs.players.map((p) => p.user_id));
-    const keysMatchTable = Object.keys(cached.stackByUser).every((uid) => tableIds.has(uid));
+    const hasUsers = Object.keys(cached.stackByUser).length > 0;
+    // N-C4: In multi-table tournaments stackByUser contains remote tables too; validate local table players ONLY.
+    const localAnchorOk =
+      !hasUsers || gs.players.some((p) => Object.hasOwn(cached.stackByUser, p.user_id));
     const compatible =
-      keysMatchTable &&
+      localAnchorOk &&
       gs.players.every((p) => {
         const obs = cached.stackByUser[p.user_id];
         if (typeof obs !== 'number' || !Number.isFinite(obs) || obs <= 0) return true;
@@ -10656,8 +10713,11 @@ function resolveHandRemoteFieldSnapshot(
         return Math.abs(obs - total) <= 1;
       });
     if (compatible) {
-      handRemoteFieldSnapshots.delete(key);
-      handRemoteFieldSnapshots.set(key, cached);
+      if (!readOnly) {
+        handRemoteFieldSnapshots.delete(key);
+        handRemoteFieldSnapshots.set(key, cached);
+      }
+      icmTableSharedSnapshotUsedPending = true;
       return {
         ...gs,
         tournament: {
@@ -10667,22 +10727,43 @@ function resolveHandRemoteFieldSnapshot(
           playersLeft: cached.playersLeft,
           spotsPaid: cached.spotsPaid,
           payoutPct: cached.payoutPct,
+          ...(cached.inMoney !== undefined ? { inMoney: cached.inMoney } : {}),
+          ...(cached.nearBubble !== undefined ? { nearBubble: cached.nearBubble } : {}),
+          ...(cached.handForHand !== undefined ? { handForHand: cached.handForHand } : {}),
+          ...(cached.handForHandExpected !== undefined
+            ? { handForHandExpected: cached.handForHandExpected }
+            : {}),
+          ...(cached.prizePoolCents !== undefined ? { prizePoolCents: cached.prizePoolCents } : {}),
+          ...(cached.bountyPoolCents !== undefined
+            ? { bountyPoolCents: cached.bountyPoolCents }
+            : {}),
         },
       };
     }
   }
-  const snap: HandRemoteFieldSnapshot = {
-    stacks: t.stacks.slice(),
-    stackByUser: t.stackByUser ? { ...t.stackByUser } : {},
-    playersLeft: t.playersLeft ?? t.stacks.length,
-    spotsPaid: t.spotsPaid ?? 0,
-    payoutPct: Array.isArray(t.payoutPct) ? t.payoutPct.slice() : [],
-  };
-  handRemoteFieldSnapshots.set(key, snap);
-  while (handRemoteFieldSnapshots.size > HAND_REMOTE_FIELD_SNAPSHOT_MAX) {
-    const oldest = handRemoteFieldSnapshots.keys().next().value;
-    if (oldest === undefined) break;
-    handRemoteFieldSnapshots.delete(oldest);
+  if (!readOnly) {
+    const snap: HandRemoteFieldSnapshot = {
+      stacks: t.stacks.slice(),
+      stackByUser: t.stackByUser ? { ...t.stackByUser } : {},
+      playersLeft: t.playersLeft ?? t.stacks.length,
+      spotsPaid: t.spotsPaid ?? 0,
+      payoutPct: Array.isArray(t.payoutPct) ? t.payoutPct.slice() : [],
+      ...(t.inMoney !== undefined ? { inMoney: t.inMoney } : {}),
+      ...(t.nearBubble !== undefined ? { nearBubble: t.nearBubble } : {}),
+      ...(t.handForHand !== undefined ? { handForHand: t.handForHand } : {}),
+      ...(t.handForHandExpected !== undefined
+        ? { handForHandExpected: t.handForHandExpected }
+        : {}),
+      ...(t.prizePoolCents !== undefined ? { prizePoolCents: t.prizePoolCents } : {}),
+      ...(t.bountyPoolCents !== undefined ? { bountyPoolCents: t.bountyPoolCents } : {}),
+    };
+    handRemoteFieldSnapshots.set(key, snap);
+    while (handRemoteFieldSnapshots.size > HAND_REMOTE_FIELD_SNAPSHOT_MAX) {
+      const oldest = handRemoteFieldSnapshots.keys().next().value;
+      if (oldest === undefined) break;
+      handRemoteFieldSnapshots.delete(oldest);
+    }
+    icmTableSharedSnapshotUsedPending = true;
   }
   return gs;
 }
@@ -10719,6 +10800,9 @@ function readHoldemTourneyVillainHonesty(
     const style = HorseMind.styleReadUncounted(oppId);
     const sk = street === 'river' ? 'r' : 't';
     const szKey = potFrac > 0.7 ? 'bg' : 'sm';
+    // N-C2: OpponentHud `sd.strong.*` / `vs.*` count straight+ (`STRONG_MIN = 4`, NLH baseline ~0.22),
+    // kept strictly separate from Hold'em strong-value `style.signals.shownStrength` (~0.75 baseline)
+    // via `hudStraightPlus` so an honest river bettor with 0.22 straight+ is never misread as 49% bluffs.
     const hudStrong = hudStat(oppId, 'nlh', `sd.strong.${sk}`, null, false);
     const hudStrongBig = hudStat(oppId, 'nlh', `sd.strongBig.${sk}`, null, false);
     const hudRaise = hudStat(oppId, 'nlh', `vs.${sk}.raise.${szKey}`, null, false);
@@ -10728,36 +10812,32 @@ function readHoldemTourneyVillainHonesty(
       style && style.signals.shownStrength.shown > 0
         ? { hits: style.signals.shownStrength.strong, opps: style.signals.shownStrength.shown }
         : null;
-    const lifePoolSrc = hudStrongBig.n >= 3 ? hudStrongBig : hudStrong.n > 0 ? hudStrong : hudStab;
-    const lifePool = lifePoolSrc.n > 0 ? { hits: lifePoolSrc.hits, opps: lifePoolSrc.n } : null;
     const blendedPool = holdemTourneyRecencyBlendCount({
       recent: recentPool,
-      lifetime: lifePool,
+      lifetime: null,
       decisionTimeMs: opts.decisionTimeMs,
     });
 
     const bucket = style?.signals.shownBySize[sizeBucketOf(potFrac)];
     const recentRiver =
       bucket && bucket.shown > 0 ? { hits: bucket.strong, opps: bucket.shown } : null;
-    const lifeRiverSrc = hudStab.n > 0 ? hudStab : hudStrong;
-    const lifeRiver =
-      street === 'river' && lifeRiverSrc.n > 0
-        ? { hits: lifeRiverSrc.hits, opps: lifeRiverSrc.n }
-        : null;
     const blendedRiver = holdemTourneyRecencyBlendCount({
       recent: recentRiver,
-      lifetime: lifeRiver,
+      lifetime: null,
       decisionTimeMs: opts.decisionTimeMs,
     });
 
-    const raiseShownCount = hudRaise.n > 0 ? hudRaise.n : undefined;
-    const raiseValueCount = hudRaise.n > 0 ? hudRaise.hits : undefined;
+    const hudSrc = hudStrongBig.n >= 4 ? hudStrongBig : hudStrong.n >= 4 ? hudStrong : hudStab;
+    const hudStraightPlus =
+      hudSrc.n > 0 || hudRaise.n > 0
+        ? {
+            opps: hudSrc.n > 0 ? hudSrc.n : 0,
+            hits: hudSrc.n > 0 ? hudSrc.hits : 0,
+            ...(hudRaise.n > 0 ? { raiseOpps: hudRaise.n, raiseHits: hudRaise.hits } : {}),
+          }
+        : null;
 
-    if (
-      !(blendedPool.opps > 0) &&
-      !(blendedRiver.opps > 0) &&
-      !(raiseShownCount && raiseShownCount > 0)
-    ) {
+    if (!(blendedPool.opps > 0) && !(blendedRiver.opps > 0) && !hudStraightPlus) {
       return null;
     }
     return {
@@ -10766,9 +10846,7 @@ function readHoldemTourneyVillainHonesty(
       ...(blendedRiver.opps > 0
         ? { riverShownCount: blendedRiver.opps, riverValueCount: blendedRiver.hits }
         : {}),
-      ...(raiseShownCount && raiseShownCount > 0
-        ? { raiseShownCount, raiseValueCount: raiseValueCount ?? 0 }
-        : {}),
+      ...(hudStraightPlus ? { hudStraightPlus } : {}),
     };
   } catch {
     return null;
@@ -11825,6 +11903,8 @@ export function holdemPremiumAggression(
       epLimpTrap:
         opts.v87HoldemOverhaul !== false &&
         input.preflopAuthority?.events.some((e) => e.branch === 'v87_ep_limp_trap') === true,
+      slowplayPricedCheck:
+        horseSlowplayPricedPending === 'check' || holdemTourneyAggroPricedCheckPending,
     });
   } catch {
     return decision;
@@ -14853,8 +14933,27 @@ function omahaProposeReceipt(
  * off answer is not computed). The decision is returned untouched.
  */
 function omahaRecordOwnCellDecided(final: HorseDecision, opts: HorseDecideOpts): HorseDecision {
-  if (omahaDecideDepth === 1 && takeOmahaRecordOwnCellRead() && telemetryOn(opts))
+  if (omahaDecideDepth === 1 && horseSlowplayPricedPending !== null) {
+    const spAction = horseSlowplayPricedPending;
+    horseSlowplayPricedPending = null;
+    if (telemetryOn(opts)) {
+      const held =
+        spAction === 'check'
+          ? final.action === 'check'
+          : final.action === 'bet' || final.action === 'all_in' || final.action === 'raise';
+      if (held) {
+        noteDecisionRuleReceipt(
+          spAction === 'check' ? 'horse_slowplay_priced_checked' : 'horse_slowplay_priced_bet',
+          null,
+          final
+        );
+      }
+    }
+  }
+  if (omahaDecideDepth === 1 && takeOmahaRecordOwnCellRead() && telemetryOn(opts)) {
+    noteFire('omaha_record_own_cell_read');
     noteDecisionRuleReceipt('omaha_record_own_cell_decided', null, final);
+  }
   return final;
 }
 function omahaSettleReceipts(final: HorseDecision): HorseDecision {
@@ -16063,9 +16162,15 @@ function bombPotFixedRaiseOf(
   return bombPotFixedRaiseHolds(player, gs, bombPotPriceInputOf(player, gs, opts)).holds;
 }
 
-function noteBombPotFixed(opts: HorseDecideOpts, decision: HorseDecision): HorseDecision {
+function noteBombPotFixed(
+  opts: HorseDecideOpts,
+  decision: HorseDecision,
+  stack = Infinity,
+  toCall = 0
+): HorseDecision {
   if (telemetryOn(opts)) {
-    const raised = decision.action === 'raise' || decision.action === 'all_in';
+    const raised =
+      decision.action === 'raise' || (decision.action === 'all_in' && stack > toCall + 0.005);
     if (raised) noteFire('omaha_bomb_pot_priced_fixed_raise');
     else noteFire('omaha_bomb_pot_priced_fixed_call');
     noteDecisionRuleReceipt(
@@ -16146,18 +16251,35 @@ function omahaReraisedFlopPricedAfterRules(
   // calls (HorseOmahaReraisedFlopFoldPriced.ts). Fold -> call only.
   if (opts.omahaReraisedFlopFoldIsPriced !== true || gs.stage !== 'flop' || ruled.action !== 'fold')
     return ruled;
-  return omahaReraisedFlopFoldRule(ruled, player, gs, {
-    mind: opts.mind !== false,
-    telemetry: telemetryOn(opts),
-    tournament: isTournamentMode(gs),
-    rake: isTournamentMode(gs)
-      ? 0
-      : rakeDrag(gs.pot, gs.bigBlind, gs.rakeConfig, dealtHorseTableSize(gs, player.seat)),
-    inPosition: actsLastPostflop(player.seat, gs.dealerSeat, gs.players ?? []),
-    bareOverpairContinuation: opts.omahaBareOverpairOopFlopCheck === true,
-    recordOwnCell: opts.omahaRecordReadsItsOwnCell === true,
-    headsUpOnly: opts.omahaReraisedFlopFoldField === 1,
-  });
+  const recencyOn = opts.omahaOwnRecordIsRecencyWeighted === true;
+  const mark0 = recencyOn ? omahaBetReadRecencyBlendedMark() : 0;
+  const runRule = (useRecency: boolean, tele: boolean): HorseDecision =>
+    omahaBetReadWithRecency(
+      useRecency,
+      () =>
+        omahaReraisedFlopFoldRule(ruled, player, gs, {
+          mind: opts.mind !== false,
+          telemetry: tele,
+          tournament: isTournamentMode(gs),
+          rake: isTournamentMode(gs)
+            ? 0
+            : rakeDrag(gs.pot, gs.bigBlind, gs.rakeConfig, dealtHorseTableSize(gs, player.seat)),
+          inPosition: actsLastPostflop(player.seat, gs.dealerSeat, gs.players ?? []),
+          bareOverpairContinuation: opts.omahaBareOverpairOopFlopCheck === true,
+          recordOwnCell: opts.omahaRecordReadsItsOwnCell === true,
+          headsUpOnly: opts.omahaReraisedFlopFoldField === 1,
+        }),
+      useRecency ? omahaDecisionAtMs(gs, opts.decisionTimeMs) : 0
+    );
+  const out = runRule(recencyOn, telemetryOn(opts));
+  if (recencyOn && telemetryOn(opts) && omahaBetReadRecencyBlendedMark() !== mark0) {
+    const offOut = withBrainTelemetrySuspended(() => runRule(false, false));
+    if (offOut.action !== out.action || (offOut.amount ?? null) !== (out.amount ?? null)) {
+      noteFire('omaha_own_record_recency_changed');
+      noteDecisionRuleReceipt('omaha_own_record_recency_changed', offOut, out);
+    }
+  }
+  return out;
 }
 
 function omahaRaisedOwnBetAfterRules(
@@ -16218,38 +16340,78 @@ function omahaFacingBetEvRule(
   // omahaFlopRealizationIsPriced (default off): the flop tree on measured ranges decides where it prices; where it
   // does not (null), the flop is decided as with the option off.
   if (opts.omahaFlopRealizationIsPriced === true && gs.stage === 'flop') {
-    const priced = omahaFlopCallTreeRule(decision, player, gs, {
-      mind: opts.mind !== false,
-      telemetry: telemetryOn(opts),
-      rake: isTournamentMode(gs)
-        ? 0
-        : rakeDrag(gs.pot, gs.bigBlind, gs.rakeConfig, dealtHorseTableSize(gs, player.seat)),
-      bareOverpairContinuation: opts.omahaBareOverpairOopFlopCheck === true,
-      recordOwnCell: opts.omahaRecordReadsItsOwnCell === true,
-      minDefence: opts.omahaFacingBetMinimumDefencePrior === true,
-      indifference: opts.omahaFacingBetIndifferenceCalls === true,
-      nutShare: opts.omahaMultiwayCallNeedsNutShare === true,
-    });
-    if (priced !== null) return priced;
+    const recencyOn = opts.omahaOwnRecordIsRecencyWeighted === true;
+    const mark0 = recencyOn ? omahaBetReadRecencyBlendedMark() : 0;
+    const runTree = (useRecency: boolean, tele: boolean): HorseDecision | null =>
+      omahaBetReadWithRecency(
+        useRecency,
+        () =>
+          omahaFlopCallTreeRule(decision, player, gs, {
+            mind: opts.mind !== false,
+            telemetry: tele,
+            rake: isTournamentMode(gs)
+              ? 0
+              : rakeDrag(gs.pot, gs.bigBlind, gs.rakeConfig, dealtHorseTableSize(gs, player.seat)),
+            bareOverpairContinuation: opts.omahaBareOverpairOopFlopCheck === true,
+            recordOwnCell: opts.omahaRecordReadsItsOwnCell === true,
+            minDefence: opts.omahaFacingBetMinimumDefencePrior === true,
+            indifference: opts.omahaFacingBetIndifferenceCalls === true,
+            nutShare: opts.omahaMultiwayCallNeedsNutShare === true,
+          }),
+        useRecency ? omahaDecisionAtMs(gs, opts.decisionTimeMs) : 0
+      );
+    const priced = runTree(recencyOn, telemetryOn(opts));
+    if (priced !== null) {
+      if (recencyOn && telemetryOn(opts) && omahaBetReadRecencyBlendedMark() !== mark0) {
+        const offPriced = withBrainTelemetrySuspended(() => runTree(false, false)) ?? decision;
+        if (
+          offPriced.action !== priced.action ||
+          (offPriced.amount ?? null) !== (priced.amount ?? null)
+        ) {
+          noteFire('omaha_own_record_recency_changed');
+          noteDecisionRuleReceipt('omaha_own_record_recency_changed', offPriced, priced);
+        }
+      }
+      return priced;
+    }
   }
-  if ((flopVerdictOn || opts.omahaFlopDefenceIsPriced === true) && gs.stage === 'flop')
-    return omahaFlopFacingBetEvRule(decision, player, gs, {
-      mind: opts.mind !== false,
-      telemetry: telemetryOn(opts),
-      rake: isTournamentMode(gs)
-        ? 0
-        : rakeDrag(gs.pot, gs.bigBlind, gs.rakeConfig, dealtHorseTableSize(gs, player.seat)),
-      inPosition: actsLastPostflop(player.seat, gs.dealerSeat, gs.players ?? []),
-      bareOverpairContinuation: opts.omahaBareOverpairOopFlopCheck === true,
-      recordOwnCell: opts.omahaRecordReadsItsOwnCell === true,
-      ...(opts.omahaFlopDefenceIsPriced === true ? { flopDefenceTree: true } : {}),
-      ...(!flopVerdictOn ? { flopDefenceOnly: true } : {}),
-      readsTheBettor: opts.omahaFlopVerdictReadsTheBettor === true || valueShareMeasured,
-      ...(opts.omahaFlopBetIsPricedOnHisResponse === true && omahaPricedInScope(player, gs, opts)
-        ? { hudRaiserStabResponse: true }
-        : {}),
-      ...(opts.omahaCbetRaiseIsPriced === true ? { cbetRaisePriced: true } : {}),
-    });
+  if ((flopVerdictOn || opts.omahaFlopDefenceIsPriced === true) && gs.stage === 'flop') {
+    const recencyOn = opts.omahaOwnRecordIsRecencyWeighted === true;
+    const mark0 = recencyOn ? omahaBetReadRecencyBlendedMark() : 0;
+    const runFlopEv = (useRecency: boolean, tele: boolean): HorseDecision =>
+      omahaBetReadWithRecency(
+        useRecency,
+        () =>
+          omahaFlopFacingBetEvRule(decision, player, gs, {
+            mind: opts.mind !== false,
+            telemetry: tele,
+            rake: isTournamentMode(gs)
+              ? 0
+              : rakeDrag(gs.pot, gs.bigBlind, gs.rakeConfig, dealtHorseTableSize(gs, player.seat)),
+            inPosition: actsLastPostflop(player.seat, gs.dealerSeat, gs.players ?? []),
+            bareOverpairContinuation: opts.omahaBareOverpairOopFlopCheck === true,
+            recordOwnCell: opts.omahaRecordReadsItsOwnCell === true,
+            ...(opts.omahaFlopDefenceIsPriced === true ? { flopDefenceTree: true } : {}),
+            ...(!flopVerdictOn ? { flopDefenceOnly: true } : {}),
+            readsTheBettor: opts.omahaFlopVerdictReadsTheBettor === true || valueShareMeasured,
+            ...(opts.omahaFlopBetIsPricedOnHisResponse === true &&
+            omahaPricedInScope(player, gs, opts)
+              ? { hudRaiserStabResponse: true }
+              : {}),
+            ...(opts.omahaCbetRaiseIsPriced === true ? { cbetRaisePriced: true } : {}),
+          }),
+        useRecency ? omahaDecisionAtMs(gs, opts.decisionTimeMs) : 0
+      );
+    const out = runFlopEv(recencyOn, telemetryOn(opts));
+    if (recencyOn && telemetryOn(opts) && omahaBetReadRecencyBlendedMark() !== mark0) {
+      const offOut = withBrainTelemetrySuspended(() => runFlopEv(false, false));
+      if (offOut.action !== out.action || (offOut.amount ?? null) !== (out.amount ?? null)) {
+        noteFire('omaha_own_record_recency_changed');
+        noteDecisionRuleReceipt('omaha_own_record_recency_changed', offOut, out);
+      }
+    }
+    return out;
+  }
   if (!omahaFacingBetEvOn(opts)) return decision;
   try {
     const stack = Number.isFinite(player.stack) ? Math.max(0, player.stack) : 0;
@@ -16334,21 +16496,25 @@ function omahaFacingBetEvRule(
         if (ev.priced.bounded) noteFire('omaha_priced_facing_bet_min_defence_bounded');
         if (ev.pricedChanged) noteFire('omaha_priced_facing_bet_changed');
       }
-      if (ev.recencyOwnRecord?.changed) noteFire('omaha_own_record_recency_changed');
-      if (ev.deepTurnRealization?.changed) noteFire('omaha_deep_turn_realization_changed');
+      if (ev.recencyOwnRecord?.changed && evCall !== ev.recencyOwnRecord.offCall)
+        noteFire('omaha_own_record_recency_changed');
+      if (ev.riverFreqRecency?.changed && evCall !== ev.riverFreqRecency.offCall)
+        noteFire('omaha_river_freq_recency_changed');
+      if (ev.deepTurnRealization?.changed && evCall !== ev.deepTurnRealization.offCall)
+        noteFire('omaha_deep_turn_realization_changed');
     }
     if (evCall === legacyCall) {
       // PER-HAND OPTION RECEIPT (telemetry only): omahaTurnBetPriorIsPotTypeSplit kept a call the verdict without its
       // re-raised pot's turn read folds (fold -> call only: that verdict would have folded this call).
       if (tele && evCall && ev.turnPot?.called)
         noteDecisionRuleReceipt('omaha_turn_pot_prior_call', { action: 'fold' }, decision);
-      if (tele && ev.recencyOwnRecord?.changed)
+      if (tele && ev.recencyOwnRecord?.changed && evCall !== ev.recencyOwnRecord.offCall)
         noteDecisionRuleReceipt(
           'omaha_own_record_recency_changed',
           ev.recencyOwnRecord.offCall ? { action: 'call' } : { action: 'fold' },
           decision
         );
-      if (tele && ev.riverFreqRecency?.changed)
+      if (tele && ev.riverFreqRecency?.changed && evCall !== ev.riverFreqRecency.offCall)
         noteDecisionRuleReceipt(
           'omaha_river_freq_recency_changed',
           ev.riverFreqRecency.offCall ? { action: 'call' } : { action: 'fold' },
@@ -16381,11 +16547,11 @@ function omahaFacingBetEvRule(
     // this change is named, so the hand records which option acted (HorseHandOptionReceipts). The most specific input
     // first; one receipt per change keeps the receipt chain exact.
     if (tele) {
-      if (ev.recencyOwnRecord?.changed)
+      if (ev.recencyOwnRecord?.changed && evCall !== ev.recencyOwnRecord.offCall)
         noteDecisionRuleReceipt('omaha_own_record_recency_changed', decision, changedTo);
-      if (ev.riverFreqRecency?.changed)
+      if (ev.riverFreqRecency?.changed && evCall !== ev.riverFreqRecency.offCall)
         noteDecisionRuleReceipt('omaha_river_freq_recency_changed', decision, changedTo);
-      if (ev.deepTurnRealization?.changed)
+      if (ev.deepTurnRealization?.changed && evCall !== ev.deepTurnRealization.offCall)
         noteDecisionRuleReceipt('omaha_deep_turn_realization_changed', decision, changedTo);
       const by =
         ev.turnPot?.called && evCall
@@ -17103,6 +17269,7 @@ function omahaFacingBetEvCount(
                       )
                     : null,
                 turnPot: turnPotKey,
+                telemetry: telemetryOn(opts),
               });
               if (!anchored) return;
               turnPotRead = {
@@ -17209,6 +17376,7 @@ function omahaFacingBetEvCount(
                           opts.omahaRecordReadsItsOwnCell === true
                         )
                     : null,
+                telemetry: telemetryOn(opts),
               };
               const anchored = omahaPeoplePriorShare(priorInput);
               if (anchored) {
@@ -17418,6 +17586,7 @@ function omahaFacingBetEvCount(
                   winnable: spot.winnable,
                   rake: omahaFacingBetDeduction(player, gs, opts),
                   twoStreet: false,
+                  telemetry: telemetryOn(opts),
                   record:
                     mind && bettor
                       ? omahaOwnRecordOf(
@@ -17484,9 +17653,14 @@ function omahaFacingBetEvCount(
             const inPosition = actsLastPostflop(player.seat, gs.dealerSeat, gs.players ?? []);
             const bettor = (gs.players ?? []).find((p) => p.seat === spot.bettorSeat);
             const heroBehind = Math.max(0, (player.stack ?? 0) - spot.paid);
+            const curBet = Math.max(0, gs.currentBet ?? 0);
             const liveOppsBehind = (gs.players ?? [])
               .filter((p) => p.seat !== player.seat && !p.is_folded && !p.is_sitting_out)
-              .map((p) => Math.max(0, p.stack ?? 0));
+              .map((p) => {
+                const oppOwed =
+                  p.seat === spot.bettorSeat ? 0 : Math.max(0, curBet - Math.max(0, p.bet ?? 0));
+                return Math.max(0, (p.stack ?? 0) - oppOwed);
+              });
             const oppBehind =
               liveOppsBehind.length > 0
                 ? Math.max(...liveOppsBehind)
@@ -17500,7 +17674,7 @@ function omahaFacingBetEvCount(
             let riverRaiseDelta = 0;
             if (mind && bettor?.user_id) {
               const fam = (player.cards ?? []).length === 5 ? 'plo5' : 'plo4';
-              const rBetCk = hudStat(bettor.user_id, fam, 'r.betCk', 0.35, false);
+              const rBetCk = hudStatWithExplicitPrior(bettor.user_id, fam, 'r.betCk', 0.35, false);
               const rBetCkBase =
                 typeof rBetCk.prior === 'number' && Number.isFinite(rBetCk.prior)
                   ? rBetCk.prior
@@ -17508,8 +17682,9 @@ function omahaFacingBetEvCount(
               if (rBetCk.n > 0 && typeof rBetCk.p === 'number' && Number.isFinite(rBetCk.p)) {
                 riverBetCkDelta = rBetCk.p - rBetCkBase;
               }
-              const rRaiseKey = spot.callers + spot.behind === 0 ? 'r.rBet.hu' : 'r.rBet.mw';
-              const rRaise = hudStat(bettor.user_id, fam, rRaiseKey, 0.08, false);
+              const rRaiseKey =
+                spot.callers + spot.allIns + spot.behind === 0 ? 'r.rBet.hu' : 'r.rBet.mw';
+              const rRaise = hudStatWithExplicitPrior(bettor.user_id, fam, rRaiseKey, 0.08, false);
               const rRaiseBase =
                 typeof rRaise.prior === 'number' && Number.isFinite(rRaise.prior)
                   ? rRaise.prior
@@ -17581,14 +17756,16 @@ function omahaFacingBetEvCount(
           let riverFreqRecencyAnswer: { changed: boolean; offCall: boolean } | null = null;
           let deepTurnRealizationAnswer: { changed: boolean; offCall: boolean } | null = null;
           let verdict = verdictOf(spot, read);
-          if (deepTurnCtx && verdict) {
-            const offDeep = verdictOf(spot, read, false, undefined, true);
+          if (telemetryOn(opts) && deepTurnCtx && verdict) {
+            const offDeep = withBrainTelemetrySuspended(() =>
+              verdictOf(spot, read, false, undefined, true)
+            );
             if (offDeep && offDeep.call !== verdict.call) {
               deepTurnRealizationAnswer = { changed: true, offCall: offDeep.call };
             }
           }
-          // omahaRiverBetPriorReadsHisFrequency (default off): fold -> call only
-          if (riverFreqRead && verdict && !verdict.call) {
+          // omahaRiverBetPriorReadsHisFrequency (default off): fold -> call only; skipped when two-way recency replaces it.
+          if (riverFreqRead && !riverFreqRecencyRead && verdict && !verdict.call) {
             const withFreq = verdictOf(spot, riverFreqRead);
             if (withFreq?.call) {
               verdict = withFreq;
@@ -17605,7 +17782,6 @@ function omahaFacingBetEvCount(
               if (withRecFreq.call !== offCall) {
                 riverFreqRecencyAnswer = { changed: true, offCall };
                 riverFreqCalled = false;
-                if (telemetryOn(opts)) noteFire('omaha_river_freq_recency_changed');
               }
             }
           }
@@ -17635,8 +17811,14 @@ function omahaFacingBetEvCount(
               }
             }
           }
-          // omahaRiverCheckedTurnBetReadsHisLineFrequency (default off): fold -> call only
-          if (riverLineRead && verdict && !verdict.call) {
+          // omahaRiverCheckedTurnBetReadsHisLineFrequency (default off): fold -> call only;
+          // never let an undecayed lifetime line read undo a two-way recency-tightened fold.
+          if (
+            riverLineRead &&
+            verdict &&
+            !verdict.call &&
+            !(riverFreqRecencyAnswer?.changed && riverFreqRecencyAnswer.offCall)
+          ) {
             const withLine = verdictOf(spot, riverLineRead);
             if (withLine?.call) {
               verdict = withLine;
@@ -17875,11 +18057,13 @@ function omahaFacingBetEvCount(
     return inner;
   };
   let answer = computeInner(opts, recencyOwnRecord, recencyOwnRecord);
-  if (recencyOwnRecord && blendedBox.hit && answer) {
-    const offAnswer = computeInner(
-      { ...opts, telemetry: false, omahaOwnRecordIsRecencyWeighted: false },
-      false,
-      false
+  if (telemetryOn(opts) && recencyOwnRecord && blendedBox.hit && answer) {
+    const offAnswer = withBrainTelemetrySuspended(() =>
+      computeInner(
+        { ...opts, telemetry: false, omahaOwnRecordIsRecencyWeighted: false },
+        false,
+        false
+      )
     );
     if (offAnswer !== null && offAnswer.verdict.call !== answer.verdict.call) {
       answer = {
@@ -19187,18 +19371,17 @@ function omahaValueSizeIsUnreadableRule(
       (gs as { allInOrFold?: boolean }).allInOrFold === true
     )
       return decision;
-    let draws: { keepUnit: number; bandUnit: number };
-    if (opts.horseCoreEvIsDeterministic === true) {
-      draws = { keepUnit: 0.5, bandUnit: 0.5 };
-    } else {
-      // horseEstimatesAreSeededPerNode v2: inside a node frame the unit hashes the node, never the live position.
-      const stream = estimateNodeUnitState(OMAHA_VALUE_SIZE_KEEP_SALT);
-      const spotKey = omahaSlowplaySpotKey(player, gs);
-      draws = {
-        keepUnit: omahaSlowplayUnit(stream, spotKey, OMAHA_VALUE_SIZE_KEEP_SALT),
-        bandUnit: omahaSlowplayUnit(stream, spotKey, OMAHA_VALUE_SIZE_BAND_SALT),
-      };
-    }
+    // horseCoreEvIsDeterministic: node-seeded deterministic unit preserves calibrated value-size mix with zero RNG drift.
+    // horseEstimatesAreSeededPerNode v2: inside a node frame the unit hashes the node, never the live position.
+    const stream =
+      opts.horseCoreEvIsDeterministic === true
+        ? estimateNodeSeed(player, gs)
+        : estimateNodeUnitState(OMAHA_VALUE_SIZE_KEEP_SALT);
+    const spotKey = omahaSlowplaySpotKey(player, gs);
+    const draws = {
+      keepUnit: omahaSlowplayUnit(stream, spotKey, OMAHA_VALUE_SIZE_KEEP_SALT),
+      bandUnit: omahaSlowplayUnit(stream, spotKey, OMAHA_VALUE_SIZE_BAND_SALT),
+    };
     const result = omahaValueSizeBand(
       decision,
       player,
@@ -19244,33 +19427,34 @@ function omahaStrongHandSlowplayMixRule(
       }
     };
     const readOf = (seat: number): OmahaSlowplayRead => omahaSlowplayReadOf(conditional(seat));
-    const detCore = opts.horseCoreEvIsDeterministic === true;
-    // horseEstimatesAreSeededPerNode v2: inside a node frame the unit hashes the node, never the live position.
-    const stream = detCore ? 0 : estimateNodeUnitState(OMAHA_SLOWPLAY_CHECK_SALT);
-    const spotKey = detCore ? '' : omahaSlowplaySpotKey(player, gs);
     // omahaSlowplayMixInLightning (default off): the mix's game includes the Lightning pools.
     const lightning = opts.omahaSlowplayMixInLightning === true;
+    const scopeCheck =
+      decision.action === 'bet'
+        ? omahaSlowplayCheckScope(player, gs, lightning)
+        : omahaSlowplayCallScope(player, gs, lightning);
+    if (scopeCheck === null) return decision;
+    const detCore = opts.horseCoreEvIsDeterministic === true;
+    // horseCoreEvIsDeterministic: node-seeded deterministic unit preserves calibrated slowplay frequency with zero RNG drift.
+    // horseEstimatesAreSeededPerNode v2: inside a node frame the unit hashes the node, never the live position.
+    const stream = detCore
+      ? estimateNodeSeed(player, gs)
+      : estimateNodeUnitState(OMAHA_SLOWPLAY_CHECK_SALT);
+    const spotKey = omahaSlowplaySpotKey(player, gs);
     // Once per decision (BrainTelemetry ONCE_PER_DECISION_RECEIPTS): the mix's public spot held in a Lightning
     // pool because that option opened it.
-    if (
-      lightning &&
-      telemetryOn(opts) &&
-      gs.publicMemoryDomain?.speed === 'lightning' &&
-      (decision.action === 'bet'
-        ? omahaSlowplayCheckScope(player, gs, true)
-        : omahaSlowplayCallScope(player, gs, true)) !== null
-    )
+    if (lightning && telemetryOn(opts) && gs.publicMemoryDomain?.speed === 'lightning')
       noteFire('omaha_slowplay_mix_in_lightning_scope_seen');
     const result =
       decision.action === 'bet'
         ? omahaSlowplayCheckDecision(decision, player, gs, {
-            unit: detCore ? 0.5 : omahaSlowplayUnit(stream, spotKey, OMAHA_SLOWPLAY_CHECK_SALT),
+            unit: omahaSlowplayUnit(stream, spotKey, OMAHA_SLOWPLAY_CHECK_SALT),
             read: readOf,
             lightning,
           })
         : omahaSlowplayCallDecision(decision, player, gs, {
             lightning,
-            unit: detCore ? 0.5 : omahaSlowplayUnit(stream, spotKey, OMAHA_SLOWPLAY_CALL_SALT),
+            unit: omahaSlowplayUnit(stream, spotKey, OMAHA_SLOWPLAY_CALL_SALT),
             read: omahaSlowplayReadMost(
               (gs.players ?? [])
                 .filter((p) => p.seat !== player.seat && !p.is_folded && !p.is_sitting_out)
@@ -20983,16 +21167,21 @@ export class HorseLogic {
       );
       if (telemetryOn(opts) && hudRecencyBlendMark() !== markBeforeHudRec) {
         const streamAfterHudRec = saveFastRandom();
+        const vpipBeforeOffHudRec = vpipFloorLimpMadePending;
         restoreFastRandom(streamBeforeHudRec);
         try {
-          const offHudRec = withStyleRecordsKept(() =>
-            withBrainTelemetrySuspended(() =>
-              HorseLogic.decide(player, gameState, style, mods, {
-                ...opts,
-                omahaHudReadsAreRecencyBlended: false,
-                observeMind: false,
-                telemetry: false,
-              })
+          const offHudRec = HorseMind.withDecisionEffectsDiscarded(() =>
+            withOncePerDecisionReceiptsSuppressed(() =>
+              withStyleRecordsKept(() =>
+                withBrainTelemetrySuspended(() =>
+                  HorseLogic.decide(player, gameState, style, mods, {
+                    ...opts,
+                    omahaHudReadsAreRecencyBlended: false,
+                    observeMind: false,
+                    telemetry: false,
+                  })
+                )
+              )
             )
           );
           if (
@@ -21005,6 +21194,7 @@ export class HorseLogic {
         } catch {
           // counterfactual receipt is best-effort
         } finally {
+          vpipFloorLimpMadePending = vpipBeforeOffHudRec;
           restoreFastRandom(streamAfterHudRec);
         }
       }
@@ -21099,8 +21289,10 @@ export class HorseLogic {
         () => {
           // Step 2 (holdemTournamentIcmCacheIsTableShared, default OFF): pin the hand's remote field stacks
           // across streets so mid-hand remote table settlements do not invalidate ICM cache entries mid-hand.
+          icmTableSharedSnapshotUsedPending = false;
           const effectiveGs =
-            opts.holdemTournamentIcmCacheIsTableShared === true
+            opts.holdemTournamentIcmCacheIsTableShared === true &&
+            String(gameState.gameVariant ?? '').toLowerCase() === 'nlh'
               ? resolveHandRemoteFieldSnapshot(gameState, opts)
               : gameState;
           // omahaReadIsByStreetAndTexture (default off): the per-street read mode of this decision and,
@@ -21434,10 +21626,14 @@ export class HorseLogic {
       barrelOutlookAppliedPending = false;
       omahaPricedInPlacePending = 0;
       horseSlowplayPricedPending = null;
+      holdemTourneyAggroPricedCheckPending = false;
+      nodeKeyedTokenEquityPending = false;
       if (omahaDecideDepth === 0) takeOmahaRecordOwnCellRead();
       holdemTourneyFirstBetEquityPending = null;
       holdemTourneyPostflopParityPending = null;
       holdemShortStackAllSeatPending = null;
+      holdemShortStackPreflopCache = null;
+      icmTableSharedSnapshotUsedPending = false;
       phase7EquityEvidence = null;
       phase10EquityEvidence = null;
       phase11DecisionEquityCeiling = null;
@@ -21876,6 +22072,7 @@ export class HorseLogic {
         if (tele) noteFire('decide_postflop');
         classCapFloorHeldPending = false;
         horseSlowplayPricedPending = null;
+        holdemTourneyAggroPricedCheckPending = false;
         nodeKeyedTokenEquityPending = false;
         decision = this.decidePostflop(
           player,
@@ -21890,18 +22087,6 @@ export class HorseLogic {
           rangeCapture,
           planReadCapture
         );
-        if (horseSlowplayPricedPending !== null) {
-          const spAction = horseSlowplayPricedPending;
-          horseSlowplayPricedPending = null;
-          // PER-HAND OPTION RECEIPT (telemetry only): the option-off answer is the V2-slowplay random draw, so the
-          // receipt names the action decided by priceMonsterSlowplay in its place (before: none).
-          if (tele)
-            noteDecisionRuleReceipt(
-              spAction === 'check' ? 'horse_slowplay_priced_checked' : 'horse_slowplay_priced_bet',
-              null,
-              decision
-            );
-        }
         if (nodeKeyedTokenEquityPending) {
           nodeKeyedTokenEquityPending = false;
           // PER-HAND OPTION RECEIPT (telemetry only): the option-off estimate is a draw on the shared stream, so the
@@ -21958,7 +22143,10 @@ export class HorseLogic {
         // after a checked flop, and facing that bettor's river bet after the call, priced with the river played to a plan.
         if (opts.holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced === true)
           decision = this.holdemTurnRiverPlanOnPeople(decision, player, gs, vi, opts);
-        if (opts.holdemRiverFacingBetPriorIsPeopleMeasured === true)
+        if (
+          opts.holdemRiverFacingBetPriorIsPeopleMeasured === true &&
+          opts.holdemFacingBetIsTwoSidedAndRecencyPriced !== true
+        )
           decision = this.holdemRiverFacingBetOnPeople(decision, player, gs, vi, opts);
         // holdemFacingBetIsTwoSidedAndRecencyPriced (default off): two-sided facing-bet & facing-raise pricing
         // with 12h recency, pooled regime-shift, fold-spiral breaker, and lifetime/7d HUD integration.
@@ -22551,8 +22739,20 @@ export class HorseLogic {
       }
       return { decision };
     }).decision;
-    if (icmCacheBefore) noteIcmEstimatorCacheUse(icmCacheBefore, icmEstimatorCacheStats());
-    if (tele && opts.holdemTournamentIcmCacheIsTableShared === true && isTournamentMode(gs)) {
+    const icmCacheAfter = icmCacheBefore ? icmEstimatorCacheStats() : null;
+    if (icmCacheBefore && icmCacheAfter) noteIcmEstimatorCacheUse(icmCacheBefore, icmCacheAfter);
+    const icmCacheTouched =
+      icmTableSharedSnapshotUsedPending ||
+      (icmCacheBefore !== null &&
+        icmCacheAfter !== null &&
+        (icmCacheAfter.hits > icmCacheBefore.hits || icmCacheAfter.builds > icmCacheBefore.builds));
+    if (
+      tele &&
+      opts.holdemTournamentIcmCacheIsTableShared === true &&
+      isTournamentMode(gs) &&
+      String(gs.gameVariant ?? '').toLowerCase() === 'nlh' &&
+      icmCacheTouched
+    ) {
       noteFire('holdem_tourney_icm_cache_table_shared_seen');
       noteDecisionRuleReceipt('holdem_tourney_icm_cache_table_shared_used', null, decision);
     }
@@ -23612,6 +23812,7 @@ export class HorseLogic {
           ? { recencyAndRaise: true }
           : {}),
         ...(opts.omahaBetSizeReadsFoldElasticity === true ? { elasticity: true } : {}),
+        telemetry: tele,
       };
       const openingAtMs =
         openingOn.recencyAndRaise === true ? omahaDecisionAtMs(gs, opts.decisionTimeMs) : 0;
@@ -23848,8 +24049,8 @@ export class HorseLogic {
         tele
       );
       const offFlopRaiseRecency =
-        flopRaiseOn && flopRaiseRecencyBlended
-          ? (() => {
+        tele && flopRaiseOn && flopRaiseRecencyBlended
+          ? withBrainTelemetrySuspended(() => {
               const bettor = (gs.players ?? []).find(
                 (p) => p.seat !== player.seat && !p.is_folded && !p.is_sitting_out
               );
@@ -23892,7 +24093,7 @@ export class HorseLogic {
                   : null,
                 false
               );
-            })()
+            })
           : null;
       if (
         tele &&
@@ -25294,7 +25495,9 @@ export class HorseLogic {
                 : advice!.action === 'push'
                   ? advice!.freq
                   : 1 - advice!.freq;
-            if (fastRandom() < pushProb) {
+            if (
+              opts.horseCoreEvIsDeterministic === true ? pushProb >= 0.5 : fastRandom() < pushProb
+            ) {
               notePhase6Route('solver', 'chart_open_jam');
               return { action: 'all_in', thinkTime: 0 };
             }
@@ -25336,7 +25539,9 @@ export class HorseLogic {
           if (advice) {
             if (telemetryOn(opts)) noteFire('v27_gto_bb_defend');
             const callProb = advice.action === 'call' ? advice.freq : 1 - advice.freq;
-            if (fastRandom() < callProb) {
+            if (
+              opts.horseCoreEvIsDeterministic === true ? callProb >= 0.5 : fastRandom() < callProb
+            ) {
               notePhase6Route('solver', 'chart_bb_defend');
               return { action: 'call', amount: Math.min(toCall, player.stack), thinkTime: 0 };
             }
@@ -27064,8 +27269,7 @@ export class HorseLogic {
               ) ?? 1;
             const dealtN = dealtHorseTableSize(gs, player.seat);
             const raiserBeh = preflopPlayersBehind(raiserP.seat, gs, opts.v13 !== false) ?? 1;
-            const heroBeh = preflopPlayersBehind(player.seat, gs, opts.v13 !== false) ?? 0;
-            const heroIp = heroBeh > 0 && heroBeh < raiserBeh;
+            const heroIp = actsAfterPostflop(player.seat, raiserP.seat, gs.dealerSeat);
 
             // (A) Retire static jamCallThresh <= 25bb across all seats with exact EV(fold, call, jam).
             if (
@@ -27073,13 +27277,6 @@ export class HorseLogic {
               effBB <= SHORT_STACK_ALL_SEAT_DEFENCE_MAX_BB &&
               toCall < player.stack
             ) {
-              const actedSet = new Set(
-                history
-                  .filter(
-                    (a) => a.action === 'call' || a.action === 'raise' || a.action === 'all_in'
-                  )
-                  .map((a) => a.seat)
-              );
               const behindList = gs.players
                 .filter(
                   (p) =>
@@ -27088,7 +27285,7 @@ export class HorseLogic {
                     !p.is_folded &&
                     !p.is_all_in &&
                     p.is_sitting_out !== true &&
-                    !actedSet.has(p.seat)
+                    p.bet < gs.currentBet - 1e-9
                 )
                 .map((p) => ({ total: p.stack + p.bet, bet: p.bet }));
               const bounty = holdemTourneyBountyChipOverlay({
@@ -27134,7 +27331,10 @@ export class HorseLogic {
                 canCall,
                 canJam,
               });
-              if (vd) outFields.tourneyShortStackPricedDefence = { action: vd.action };
+              if (vd) {
+                holdemShortStackPreflopCache = { gs, seat: player.seat, verdict: vd };
+                outFields.tourneyShortStackPricedDefence = { action: vd.action };
+              }
             }
 
             // (B) Replace hard !tightOpener block with EV-priced light 3-bet / squeeze vs tight high-fold openers.
@@ -28046,16 +28246,29 @@ export class HorseLogic {
             if (p.seat === lastRaiserSeat && heroIsBlind && pActsAfterPostflop) isIp = true;
             else if (
               pActsAfterPostflop &&
-              pPos !== 'sb' &&
-              pPos !== 'bb' &&
-              !history.some((a) => a.seat === p.seat && MANIAC_VOLUNTARY.has(a.action))
+              (p.bet >= gs.currentBet - 0.005 ||
+                (pPos !== 'sb' &&
+                  pPos !== 'bb' &&
+                  !history.some((a) => a.seat === p.seat && MANIAC_VOLUNTARY.has(a.action))))
             )
               isIp = true;
           }
           if (!isIp || !p.user_id) continue;
-          const s3b = hudStat(p.user_id, fam, 'pf.3bet', OMAHA_SEAT_REL_PRIOR_3BET, false);
-          const sStab = hudStat(p.user_id, fam, 'f.stab.hu', OMAHA_SEAT_REL_PRIOR_FLOP_STAB, false);
-          const sRaise = hudStat(
+          const s3b = hudStatWithExplicitPrior(
+            p.user_id,
+            fam,
+            'pf.3bet',
+            OMAHA_SEAT_REL_PRIOR_3BET,
+            false
+          );
+          const sStab = hudStatWithExplicitPrior(
+            p.user_id,
+            fam,
+            'f.stab.hu',
+            OMAHA_SEAT_REL_PRIOR_FLOP_STAB,
+            false
+          );
+          const sRaise = hudStatWithExplicitPrior(
             p.user_id,
             fam,
             'f.rBet.hu',
@@ -29675,15 +29888,29 @@ export class HorseLogic {
             toCall,
             opponents: mcOpps,
             seats: (gs.players ?? []).map(
-              (p) => [p.seat, p.stack, p.bet, p.is_folded === true] as const
+              (p) =>
+                [
+                  p.seat,
+                  p.stack,
+                  p.bet,
+                  p.is_folded === true,
+                  p.is_all_in === true,
+                  p.is_sitting_out === true,
+                ] as const
             ),
+            dealerSeat: gs.dealerSeat,
+            bigBlind: gs.bigBlind,
+            knownDeadCards: player.knownDeadCards,
+            actionHistory: gs.actionHistory,
           })
         );
         try {
-          equity = runTokenEquitySim(
-            vi.iterations * NODE_KEYED_TOKEN_EQUITY_BUDGET_MULTIPLE,
-            false
+          const depthScale = Math.max(1, currentEquityDepth());
+          const tokenIters = Math.max(
+            vi.iterations,
+            Math.ceil((vi.iterations * NODE_KEYED_TOKEN_EQUITY_BUDGET_MULTIPLE) / depthScale)
           );
+          equity = runTokenEquitySim(tokenIters, false);
         } finally {
           restoreFastRandom(streamBeforeTokenEquity);
         }
@@ -30481,8 +30708,8 @@ export class HorseLogic {
     /** The monster tier's own size: geometric when it is known. */
     const poundFrac = (): number =>
       geomFrac > 0
-        ? Math.max(sizeBase + 0.2, geomFrac) + fastRandom() * 0.1
-        : sizeBase + 0.3 + fastRandom() * 0.2;
+        ? Math.max(sizeBase + 0.2, geomFrac) + (detCoreEv ? 0.05 : fastRandom() * 0.1)
+        : sizeBase + 0.3 + (detCoreEv ? 0.1 : fastRandom() * 0.2);
 
     // V10 RANGE-ADVANTAGE c-bet read: a high-card, dry, unpaired board smashes
     // the preflop/betting aggressor's range (AK, AQ, big pairs) far harder than
@@ -31027,6 +31254,7 @@ export class HorseLogic {
         const styleSizeShown =
           bucketV && bucketV.shown > 0 ? { shown: bucketV.shown, strong: bucketV.strong } : null;
         return {
+          hudOpp: decisionHudOpponent(villainId, 'nlh') ?? null,
           exploitCounters: countersV ?? null,
           styleSizeShown,
           riverFoldRate: rfrV,
@@ -31559,10 +31787,9 @@ export class HorseLogic {
     const blocker87 = isV87Nlh ? v87HoldemBlockerScore(player.cards, board) : 0;
     const tptk87 = isV87Nlh && v87IsTptkOrOverpair(player.cards, board, cat);
     const premiumLocked87 = isV87Nlh && isPremiumMadeHand(player.cards, board);
+    const v87UserId = detCoreEv ? '' : player.user_id;
     const unit87 = (tag: string): number =>
-      detCoreEv
-        ? 0.5
-        : v87SpotUnit(tag, player.user_id, player.cards, board, gs.pot, street, player.seat);
+      v87SpotUnit(tag, v87UserId, player.cards, board, gs.pot, street, player.seat);
     const bb87 = gs.bigBlind > 0 ? gs.bigBlind : 1;
     const invested87 = Math.max(
       0,
@@ -32130,14 +32357,14 @@ export class HorseLogic {
           ...(detCoreEv ? { deterministicEv: true } : {}),
           rand: fastRandom,
         });
-        if (detCoreEv && remainder.deterministicMixResolved && tele15) {
-          noteFire('horse_core_ev_deterministic_mix_resolved');
-          noteFire('horse_core_ev_deterministic_decided');
-          noteDecisionRuleReceipt('horse_core_ev_deterministic_decided', null, {
-            action: remainder.pick.kind,
-          });
-        }
         if (remainder.best.kind === 'bet') {
+          if (detCoreEv && remainder.deterministicMixResolved && tele15) {
+            noteFire('horse_core_ev_deterministic_mix_resolved');
+            noteFire('horse_core_ev_deterministic_decided');
+            noteDecisionRuleReceipt('horse_core_ev_deterministic_decided', null, {
+              action: remainder.pick.kind,
+            });
+          }
           if (tele15) noteFire('horse_continuation_terminal_flop_value');
           return { action: 'bet', amount: remainder.best.amount, thinkTime: 0 };
         }
@@ -32245,6 +32472,7 @@ export class HorseLogic {
             return betAggro;
           }
           const chkAggro = { action: 'check' as const, thinkTime: 0 };
+          holdemTourneyAggroPricedCheckPending = true;
           if (tele15) {
             noteFire('holdem_tourney_aggro_priced_low_spr_check_seen');
             noteDecisionRuleReceipt('holdem_tourney_aggro_priced_decided', null, chkAggro);
@@ -34056,6 +34284,10 @@ export class HorseLogic {
         if (valueRollMemo === undefined) {
           let d: HorseDecision | null = null;
           if (isRiver) {
+            const valOpeningAtMs =
+              opts.omahaRiverOpeningIsRecencyAndRaisePriced === true
+                ? omahaDecisionAtMs(gs, opts.decisionTimeMs)
+                : 0;
             const v = omahaRiverOpeningPeopleVerdict(
               player,
               gs,
@@ -34073,7 +34305,21 @@ export class HorseLogic {
                   String(gs.gameVariant ?? ''),
                   'river',
                   1
-                )
+                ),
+              opts.omahaRiverOpeningIsRecencyAndRaisePriced === true ||
+                opts.omahaBetSizeReadsFoldElasticity === true
+                ? {
+                    recencyAndRaise: opts.omahaRiverOpeningIsRecencyAndRaisePriced === true,
+                    elasticity: opts.omahaBetSizeReadsFoldElasticity === true,
+                    recentRecordOf: (opponent) =>
+                      HorseMind.omahaRecentRiverOpeningRecordsOf(
+                        opponent.user_id,
+                        String(gs.gameVariant ?? ''),
+                        1,
+                        valOpeningAtMs
+                      ),
+                  }
+                : undefined
             );
             if (v) {
               if (v.best) {
@@ -34289,7 +34535,17 @@ export class HorseLogic {
           !isRiver && wetness < 0.5 && !scare.any && !vulnerable && !turnSetPound && oppCount <= 2
             ? valueRollPriced('v2')
             : null;
-        if (opts.horseSlowplayIsPriced === true && !vi.isOmaha && !vi.isFixedLimit) {
+        if (
+          opts.horseSlowplayIsPriced === true &&
+          String(gs.gameVariant ?? '').toLowerCase() === 'nlh' &&
+          !vi.isOmaha &&
+          !vi.isFixedLimit &&
+          !vi.isShortDeck &&
+          vi.holeCount === 2 &&
+          gs.bombPot !== true &&
+          gs.allInOrFold !== true &&
+          !multiBoard36
+        ) {
           if (
             !isRiver &&
             (street === 'flop' || street === 'turn') &&
@@ -34317,7 +34573,8 @@ export class HorseLogic {
               useV40 && made40 != null && made40.weak,
               useV21 && dominated21,
               useMind,
-              tele15
+              tele15,
+              params.sizingMultiplier
             )
           ) {
             return { action: 'check', thinkTime: 0 };
@@ -34393,8 +34650,8 @@ export class HorseLogic {
         }
         let monsterFrac =
           geomFrac > 0
-            ? Math.max(sizeBase + 0.2, geomFrac) + fastRandom() * 0.1
-            : sizeBase + 0.3 + fastRandom() * 0.2;
+            ? Math.max(sizeBase + 0.2, geomFrac) + (detCoreEv ? 0.05 : fastRandom() * 0.1)
+            : sizeBase + 0.3 + (detCoreEv ? 0.1 : fastRandom() * 0.2);
         // V15: a "monster" by MC equity that is NOT nut-class (a dominated
         // flush multiway reads over 0.8 more often than it should) sizes
         // down in plo5/plo6 — small ball until the hand really is the nuts.
@@ -35249,14 +35506,14 @@ export class HorseLogic {
           const ipStats: OmahaIpAggressorStats[] = [];
           for (const opp of opponents) {
             if (!opp?.user_id || !actsAfterPostflop(opp.seat, player.seat, gs.dealerSeat)) continue;
-            const sStab = hudStat(
+            const sStab = hudStatWithExplicitPrior(
               opp.user_id,
               fam,
               'f.stab.hu',
               OMAHA_SEAT_REL_PRIOR_FLOP_STAB,
               false
             );
-            const sRaise = hudStat(
+            const sRaise = hudStatWithExplicitPrior(
               opp.user_id,
               fam,
               'f.rBet.hu',
@@ -35280,16 +35537,21 @@ export class HorseLogic {
           }
           if (ipStats.length === 0) return null;
           const adj = omahaSeatRelativeAdjustment(ipStats);
-          return adj.oopFlopRealizationDrop > 0 || adj.oopFlopCbetMult < 1 ? adj : null;
+          return adj.oopFlopRealizationDrop > 0 || adj.oopFlopRaiseBackPenalty > 0 ? adj : null;
         })();
         const baseRealization38 = realizationFactor({
           street: street === 'turn' ? 'turn' : 'flop',
           inPosition: ip,
           drawy: drawy38,
         });
-        const effRealization38 = seatRelFlop38
-          ? Math.max(0.45, baseRealization38 - seatRelFlop38.oopFlopRealizationDrop)
-          : baseRealization38;
+        const betRealization38 =
+          seatRelFlop38 && seatRelFlop38.oopFlopRealizationDrop > 0
+            ? Math.max(0.45, baseRealization38 - seatRelFlop38.oopFlopRealizationDrop)
+            : undefined;
+        const betRaiseBackPenalty38 =
+          seatRelFlop38 && seatRelFlop38.oopFlopRaiseBackPenalty > 0
+            ? seatRelFlop38.oopFlopRaiseBackPenalty
+            : undefined;
         const spot38Base = {
           indifference: indifference38,
           // Price the same snapped, scaled and legalized wager betSize would send.
@@ -35320,7 +35582,11 @@ export class HorseLogic {
           inPosition: ip,
           opponents: oppCount,
           models: models38,
-          realization: effRealization38,
+          realization: baseRealization38,
+          ...(betRealization38 !== undefined ? { betRealization: betRealization38 } : {}),
+          ...(betRaiseBackPenalty38 !== undefined
+            ? { betRaiseBackPenalty: betRaiseBackPenalty38 }
+            : {}),
           rakeMarg:
             useRake10 && !isTournamentMode(gs)
               ? rakeDrag(pot, gs.bigBlind, gs.rakeConfig, dealtHorseTableSize(gs, player.seat))
@@ -35407,7 +35673,8 @@ export class HorseLogic {
               restoreFastRandom(rngBeforeV38);
               const offSrV38 = evaluateSpot({
                 ...spot38Base,
-                realization: baseRealization38,
+                betRealization: undefined,
+                betRaiseBackPenalty: undefined,
               });
               const srChanged =
                 offSrV38.pick.kind !== verdict38.pick.kind ||
@@ -35435,18 +35702,18 @@ export class HorseLogic {
         } else {
           verdict38 = evaluateSpot(spot38Base);
         }
-        if (detCoreEv && verdict38.deterministicMixResolved && tele15) {
-          noteFire('horse_core_ev_deterministic_mix_resolved');
-          noteFire('horse_core_ev_deterministic_decided');
-          noteDecisionRuleReceipt('horse_core_ev_deterministic_decided', null, {
-            action: verdict38.pick.kind,
-          });
-        }
         if (raiseBranch38?.kind === 'priced' && tele15) {
           noteFire('omaha_flop_bet_raise_branch_priced');
           noteFire(`omaha_flop_bet_raise_branch_${omahaFlopBetRaiseBranchChange(verdict38)}`);
         }
         if (verdict38.pick.kind === 'bet') {
+          if (detCoreEv && verdict38.deterministicMixResolved && tele15) {
+            noteFire('horse_core_ev_deterministic_mix_resolved');
+            noteFire('horse_core_ev_deterministic_decided');
+            noteDecisionRuleReceipt('horse_core_ev_deterministic_decided', null, {
+              action: verdict38.pick.kind,
+            });
+          }
           if (tele15) {
             noteFire('v38_ev_bet');
             if (turnScareBlocker86) noteFire('v86_scare_blocker_probe');
@@ -35463,6 +35730,34 @@ export class HorseLogic {
             indifference38 ? false : useSizing
           );
         }
+        const flushV38Check = (): void => {
+          if (tele15) {
+            if (detCoreEv && verdict38.deterministicMixResolved) {
+              noteFire('horse_core_ev_deterministic_mix_resolved');
+              noteFire('horse_core_ev_deterministic_decided');
+              noteDecisionRuleReceipt('horse_core_ev_deterministic_decided', null, {
+                action: 'check',
+              });
+            }
+            noteFire('v38_ev_check');
+            if (pendingV38Receipts.el) {
+              noteFire('omaha_bet_size_elasticity_changed');
+              noteDecisionRuleReceipt(
+                'omaha_bet_size_elasticity_changed',
+                { action: pendingV38Receipts.el.before },
+                { action: pendingV38Receipts.el.after }
+              );
+            }
+            if (pendingV38Receipts.sr) {
+              noteFire('omaha_seat_relative_aggression_changed');
+              noteDecisionRuleReceipt(
+                'omaha_seat_relative_aggression_changed',
+                { action: pendingV38Receipts.sr.before },
+                { action: pendingV38Receipts.sr.after }
+              );
+            }
+          }
+        };
         if (
           v86 &&
           barrelPlan !== true &&
@@ -35521,7 +35816,7 @@ export class HorseLogic {
             }
           }
         }
-        if (tele15) noteFire('v38_ev_check');
+        flushV38Check();
         return { action: 'check', thinkTime: 0 };
       }
       // V4 CONTINUATION BET: the preflop/prior-street aggressor keeps the
@@ -35695,22 +35990,6 @@ export class HorseLogic {
           useSizing
         );
       }
-      if (pendingV38Receipts.el) {
-        noteFire('omaha_bet_size_elasticity_changed');
-        noteDecisionRuleReceipt(
-          'omaha_bet_size_elasticity_changed',
-          { action: pendingV38Receipts.el.before },
-          { action: pendingV38Receipts.el.after }
-        );
-      }
-      if (pendingV38Receipts.sr) {
-        noteFire('omaha_seat_relative_aggression_changed');
-        noteDecisionRuleReceipt(
-          'omaha_seat_relative_aggression_changed',
-          { action: pendingV38Receipts.sr.before },
-          { action: pendingV38Receipts.sr.after }
-        );
-      }
       return { action: 'check', thinkTime: 0 };
     }
 
@@ -35782,9 +36061,14 @@ export class HorseLogic {
         if (fixed36 && (lockShare36 >= 1 || unlockedEq36 >= 0.2)) {
           const raised36 = this.raiseTo(planHandKey, bombPotPotRaiseTo(player, gs), player, gs, vi);
           if (raised36.action === 'raise' || raised36.action === 'all_in')
-            return noteBombPotFixed(opts, raised36);
+            return noteBombPotFixed(opts, raised36, stack, toCall);
         }
-        return noteBombPotFixed(opts, { action: 'call', amount: toCall, thinkTime: 0 });
+        return noteBombPotFixed(
+          opts,
+          { action: 'call', amount: toCall, thinkTime: 0 },
+          stack,
+          toCall
+        );
       }
       const raiseFreeroll =
         lockShare36 < 1 ? unlockedEq36 >= 0.2 && fastRandom() < 0.85 : fastRandom() < 0.9;
@@ -35875,7 +36159,7 @@ export class HorseLogic {
       ) {
         const raised86f = this.raiseTo(planHandKey, bombPotPotRaiseTo(player, gs), player, gs, vi);
         if (raised86f.action === 'raise' || raised86f.action === 'all_in')
-          return noteBombPotFixed(opts, raised86f);
+          return noteBombPotFixed(opts, raised86f, stack, toCall);
       }
     }
     applyDeferredMultiBoardBluffTrim();
@@ -37557,7 +37841,12 @@ export class HorseLogic {
               }
               return flushFoldAggro;
             }
-            const flushCallAggro: HorseDecision = { action: 'call', amount: toCall, thinkTime: 0 };
+            const flushCallAggro: HorseDecision = this.legalize(
+              { action: 'call', amount: toCall, thinkTime: 0 },
+              player,
+              gs,
+              vi
+            );
             if (tele15) {
               noteFire('holdem_tourney_aggro_priced_one_card_flush_call_seen');
               noteDecisionRuleReceipt('holdem_tourney_aggro_priced_decided', null, flushCallAggro);
@@ -38157,32 +38446,34 @@ export class HorseLogic {
             if (r8.verdict) {
               priced8 = r8.decision;
               const offR8Recency =
-                r8RecBlended && opts.mind !== false && mine8 <= 0
-                  ? omahaFlopRaisePricedRule(
-                      probe8,
-                      player,
-                      gs,
-                      true,
-                      omahaPricedDeps(player, gs).rake,
-                      realizationFactor({ street: 'flop', inPosition: heroActsLast8 }),
-                      (d) => this.legalize(d, player, gs, vi),
-                      omahaBetReadWithRecency(
-                        false,
-                        () =>
-                          omahaOwnRecordOf(
-                            opponents[0].user_id,
-                            omahaOwnRecordKeyOf({
-                              game: String(gs.gameVariant ?? ''),
-                              street: 'flop',
-                              size: potFraction(his8 / Math.max((gs.pot ?? 0) - his8, 1e-9)),
-                              line: 'any',
-                              countsHidden: false,
-                            }),
-                            opts.omahaRecordReadsItsOwnCell === true
-                          ),
-                        0
-                      ),
-                      { heroActsLast: heroActsLast8 }
+                tele15 && r8RecBlended && opts.mind !== false && mine8 <= 0
+                  ? withBrainTelemetrySuspended(() =>
+                      omahaFlopRaisePricedRule(
+                        probe8,
+                        player,
+                        gs,
+                        true,
+                        omahaPricedDeps(player, gs).rake,
+                        realizationFactor({ street: 'flop', inPosition: heroActsLast8 }),
+                        (d) => this.legalize(d, player, gs, vi),
+                        omahaBetReadWithRecency(
+                          false,
+                          () =>
+                            omahaOwnRecordOf(
+                              opponents[0].user_id,
+                              omahaOwnRecordKeyOf({
+                                game: String(gs.gameVariant ?? ''),
+                                street: 'flop',
+                                size: potFraction(his8 / Math.max((gs.pot ?? 0) - his8, 1e-9)),
+                                line: 'any',
+                                countsHidden: false,
+                              }),
+                              opts.omahaRecordReadsItsOwnCell === true
+                            ),
+                          0
+                        ),
+                        { heroActsLast: heroActsLast8 }
+                      )
                     )
                   : null;
               if (
@@ -38289,7 +38580,7 @@ export class HorseLogic {
           );
           if (nearNutValueRaise && raisedFixed8.action === 'raise')
             nearNutChosenRaises.add(raisedFixed8);
-          return noteBombPotFixed(opts, raisedFixed8);
+          return noteBombPotFixed(opts, raisedFixed8, stack, toCall);
         }
         // V18 EXPLOIT SIZING: on the river, a station (valueThinMod > 1)
         // pays a bigger raise; a nit calls only what a smaller one asks.
@@ -38320,7 +38611,12 @@ export class HorseLogic {
         return raised;
       }
       if (fixed8 !== null)
-        return noteBombPotFixed(opts, { action: 'call', amount: toCall, thinkTime: 0 });
+        return noteBombPotFixed(
+          opts,
+          { action: 'call', amount: toCall, thinkTime: 0 },
+          stack,
+          toCall
+        );
       return { action: 'call', amount: toCall, thinkTime: 0 };
     } else if (
       v86SmallPotNearNut &&
@@ -38345,7 +38641,7 @@ export class HorseLogic {
         gs,
         vi
       );
-      if (fixed8s) return noteBombPotFixed(opts, raised86);
+      if (fixed8s) return noteBombPotFixed(opts, raised86, stack, toCall);
       if (tele15 && raised86.action === 'raise') noteFire('v86_small_pot_near_nut_raise');
       return raised86;
     }
@@ -38684,11 +38980,20 @@ export class HorseLogic {
         )
       ) {
         if (bombPotFixedRaiseOf(player, gs, opts) === true && !drawRaiseBarred('v53')) {
-          planBarrel(equity);
-          return noteBombPotFixed(
-            opts,
-            this.raiseTo(planHandKey, bombPotPotRaiseTo(player, gs), player, gs, vi)
+          const raisedBp53 = this.raiseTo(
+            planHandKey,
+            bombPotPotRaiseTo(player, gs),
+            player,
+            gs,
+            vi
           );
+          if (
+            raisedBp53.action === 'raise' ||
+            (raisedBp53.action === 'all_in' && stack > toCall + 0.005)
+          ) {
+            planBarrel(equity);
+          }
+          return noteBombPotFixed(opts, raisedBp53, stack, toCall);
         }
       } else if (
         fastRandom() <
@@ -39009,8 +39314,10 @@ export class HorseLogic {
               : undefined;
           const bbBounty = styleBountyContext(trustedTournament);
           const bbPkoUnblock = opts.holdemTournamentPostflopParityIsPriced === true;
+          const contSmallMedOnly =
+            contMinBb !== undefined && potFrac < STYLE_THRESHOLDS.bigBetMinPotFraction;
           if (
-            (armBb !== null || contMinBb !== undefined) &&
+            (armBb !== null || contSmallMedOnly) &&
             !vi.isOmaha &&
             (isRiver || street === 'turn') &&
             (!bbBounty || bbPkoUnblock)
@@ -39030,7 +39337,7 @@ export class HorseLogic {
                 v16TellAdd -
                 koRespectCredit
             );
-            if (styleAdd > 0 && armBb === 'shadow' && contMinBb === undefined)
+            if (styleAdd > 0 && armBb === 'shadow' && !contSmallMedOnly)
               noteStyleShadowEngaged('styleBigBetHonesty', bbStyle.confidenceCap);
             else if (styleAdd > 0) {
               if (armBb === 'on') {
@@ -39039,7 +39346,7 @@ export class HorseLogic {
                 if (telemetryOn(opts)) noteFire('style_big_bet_honesty_seen');
               }
               respect += styleAdd;
-              if (contMinBb !== undefined && potFrac < STYLE_THRESHOLDS.bigBetMinPotFraction) {
+              if (contSmallMedOnly) {
                 if (telemetryOn(opts)) noteFire('holdem_facing_bet_two_sided_size_honesty');
               }
               if (telemetryOn(opts) && bbBounty && bbPkoUnblock) {
@@ -39633,13 +39940,6 @@ export class HorseLogic {
         rand: fastRandom,
         ...(bombPotInScope38 ? { deterministicEv: true } : {}),
       });
-      if (detCoreEv && verdict38.deterministicMixResolved && tele15) {
-        noteFire('horse_core_ev_deterministic_mix_resolved');
-        noteFire('horse_core_ev_deterministic_decided');
-        noteDecisionRuleReceipt('horse_core_ev_deterministic_decided', null, {
-          action: verdict38.pick.kind,
-        });
-      }
       const callEv = verdict38.candidates.find((a) => a.kind === 'call');
       if (
         comboRaise38 &&
@@ -39659,9 +39959,14 @@ export class HorseLogic {
             );
             planBarrel(equity);
             if (tele15) noteFire('combo_draw_pressure_raise');
-            return noteBombPotFixed(opts, decision38);
+            return noteBombPotFixed(opts, decision38, stack, toCall);
           }
-          return noteBombPotFixed(opts, { action: 'call', amount: toCall, thinkTime: 0 });
+          return noteBombPotFixed(
+            opts,
+            { action: 'call', amount: toCall, thinkTime: 0 },
+            stack,
+            toCall
+          );
         }
         const pricedTo = currentBet + verdict38.pick.amount;
         const legal = this.legalize(
@@ -39680,6 +39985,11 @@ export class HorseLogic {
         ) {
           const decision = this.raiseTo(planHandKey, pricedTo, player, gs, vi);
           planBarrel(equity);
+          if (detCoreEv && verdict38.deterministicMixResolved && tele15) {
+            noteFire('horse_core_ev_deterministic_mix_resolved');
+            noteFire('horse_core_ev_deterministic_decided');
+            noteDecisionRuleReceipt('horse_core_ev_deterministic_decided', null, decision);
+          }
           if (tele15) noteFire('combo_draw_pressure_raise');
           return decision;
         }
@@ -39777,8 +40087,22 @@ export class HorseLogic {
         noteDecisionRuleReceipt('omaha_flop_people_priced_equity_call', null, { action: 'call' });
       }
       if (takeCall38) {
+        if (detCoreEv && verdict38.deterministicMixResolved && tele15) {
+          noteFire('horse_core_ev_deterministic_mix_resolved');
+          noteFire('horse_core_ev_deterministic_decided');
+          noteDecisionRuleReceipt('horse_core_ev_deterministic_decided', null, {
+            action: 'call',
+          });
+        }
         if (tele15) noteFire('v38_ev_call');
         return { action: 'call', amount: toCall, thinkTime: 0 };
+      }
+      if (detCoreEv && verdict38.deterministicMixResolved && tele15) {
+        noteFire('horse_core_ev_deterministic_mix_resolved');
+        noteFire('horse_core_ev_deterministic_decided');
+        noteDecisionRuleReceipt('horse_core_ev_deterministic_decided', null, {
+          action: 'fold',
+        });
       }
       if (tele15) noteFire('v38_ev_fold');
       return {
@@ -40567,6 +40891,8 @@ export class HorseLogic {
     // 0.31 against 0.51 in the fit; v1 graded NOT MET there): the river first bet stays the v57 coin flip.
     if (street !== 'flop' && street !== 'turn') return decision;
     if (decision.action !== 'check') return decision;
+    if (horseSlowplayPricedPending === 'check' || holdemTourneyAggroPricedCheckPending)
+      return decision;
     if (
       String(gs.gameVariant ?? '').toLowerCase() !== 'nlh' ||
       vi.isOmaha ||
@@ -41035,6 +41361,15 @@ export class HorseLogic {
         const winnable = pot - (owed - toCall);
         const potBeforeBet = pot - villainIn;
         if (!(toCall > 0) || !(winnable > 0) || !(potBeforeBet > 0)) return decision;
+        const isAllInCall = toCall >= heroStack - 0.005 || opp.is_all_in === true;
+        // N-M5: Defer closing all-in calls to holdemAllInCallReference when it is active so one owner decides.
+        if (
+          opp.is_all_in === true &&
+          isAllInCall &&
+          opts.holdemTournamentAllInCallIsPriced === true
+        ) {
+          return decision;
+        }
         const streetWagers = (gs.actionHistory ?? []).filter(
           (x) =>
             x.stage === street &&
@@ -41059,7 +41394,7 @@ export class HorseLogic {
         const honesty = readHoldemTourneyVillainHonesty(opp.user_id, street, potFrac, opts);
         const ownRiverRecord =
           street === 'river' && opts.mind !== false
-            ? holdemBetReadOf(opp.user_id, line, potFrac)
+            ? holdemBetReadOf(opp.user_id, line, potFrac, 'tournament')
             : null;
         const matchPending =
           pending && pending.gs === gs && pending.seat === player.seat ? pending : null;
@@ -41071,6 +41406,13 @@ export class HorseLogic {
           potBeforeBet,
           winnable,
           toCall,
+          betPotFrac: potFrac,
+          isAllInCall,
+          isTopPairGoodKickerOrOverpair: v87IsTptkOrOverpair(
+            player.cards,
+            board,
+            (matchPending?.cat ?? 1) + 1
+          ),
           isRaise,
           line,
           potType,
@@ -41106,19 +41448,124 @@ export class HorseLogic {
         return out;
       }
 
+      // (C) Wave-2 elasticity + seat-relative OOP first-bet parity on HU flop/turn checks
+      // when holdemTournamentFirstBetIsPricedOnPeople is not already handling the spot.
+      // Runs BEFORE Part (B) so a newly selected small first bet is also range-protected (N-C9).
+      // Never overrides a priced check owned by horseSlowplayIsPriced or holdemTournamentAggressionIsPriced.
+      let workingDecision = decision;
+      let firstBetChanged = false;
+      if (
+        (street === 'flop' || street === 'turn') &&
+        owed === 0 &&
+        workingDecision.action === 'check' &&
+        opts.holdemTournamentFirstBetIsPricedOnPeople !== true &&
+        horseSlowplayPricedPending !== 'check' &&
+        !holdemTourneyAggroPricedCheckPending &&
+        villainStack > 0 &&
+        trustedTournamentContext(gs)?.satellite !== true &&
+        payout !== 'unknown' &&
+        (payout === 'chips' || (gs.tournament?.stacks?.length ?? 0) <= icmFieldMax)
+      ) {
+        const matchPending =
+          pending && pending.gs === gs && pending.seat === player.seat ? pending : null;
+        if (matchPending) {
+          const canWager = !Array.isArray(gs.legalActions)
+            ? true
+            : gs.legalActions.some((x) => x === 'raise' || x === 'bet' || x === 'all_in');
+          if (canWager) {
+            const fc = readHoldemTourneyFoldCounts(opp.user_id, street, player.seat, gs, opts);
+            const seatRel = !inPosition
+              ? holdemTourneySeatRelativeAdjustment(
+                  readHoldemTourneyIpAggressors(player.seat, [opp], gs, opts)
+                )
+              : null;
+            const spot = {
+              street: street as 'flop' | 'turn',
+              pot,
+              currentBet,
+              heroIn,
+              villainIn,
+              heroStack,
+              villainStack,
+              inPosition,
+              villainToAct: false,
+              foldAtReference: HOLDEM_OPENING_FOLD_ANCHOR,
+              betWhenCheckedTo: HOLDEM_OPENING_BET_SHARE_ANCHOR,
+              bluffShare: 0,
+              heroMade: true,
+            };
+            const legal = new Map<number, HorseDecision>();
+            const candidates: HoldemTourneyCandidate[] = [];
+            for (const target of holdemPricedWagerTargets(spot)) {
+              const d = this.legalize(
+                { action: 'bet', amount: target, thinkTime: 0 },
+                player,
+                gs,
+                vi
+              );
+              const to =
+                d.action === 'raise' || d.action === 'bet'
+                  ? Number(d.amount)
+                  : d.action === 'all_in'
+                    ? heroIn + heroStack
+                    : NaN;
+              if (!Number.isFinite(to) || !(to > heroIn) || legal.has(to)) continue;
+              legal.set(to, d);
+              const add = Math.min(to - heroIn, heroStack);
+              const bet = Math.max(0, Math.min(add, villainIn + villainStack - heroIn));
+              if (bet > 0) candidates.push({ to, bet });
+            }
+            if (candidates.length > 0) {
+              let maxRisk = 0;
+              for (const c of candidates) maxRisk = Math.max(maxRisk, c.bet);
+              const bf = bubbleFactorFor(maxRisk);
+              const { pick } = holdemTourneyFirstBetPrice(
+                street,
+                pot,
+                matchPending.equity,
+                candidates,
+                fc.own,
+                bf,
+                {
+                  foldTiltOf:
+                    fc.foldSmall || fc.foldBig
+                      ? (b, p) =>
+                          holdemTourneySizingFoldElasticity({
+                            street,
+                            potFrac: b / Math.max(1e-6, p),
+                            foldSmall: fc.foldSmall,
+                            foldBig: fc.foldBig,
+                          }).relativeTilt
+                      : undefined,
+                  oopRealizationDrop: seatRel?.oopRealizationDrop ?? 0,
+                }
+              );
+              if (pick) {
+                const thinkTime = decision.thinkTime ?? 0;
+                workingDecision = {
+                  ...(legal.get(pick.to) as HorseDecision),
+                  thinkTime,
+                };
+                firstBetChanged = true;
+              }
+            }
+          }
+        }
+      }
+
       // (B) Wave-2 small-bet range protection on HU flop / turn bets (not facing a bet).
       if (
         (street === 'flop' || street === 'turn') &&
         owed === 0 &&
-        decision.action === 'bet' &&
+        workingDecision.action === 'bet' &&
         villainStack > 0
       ) {
         const matchPending =
           pending && pending.gs === gs && pending.seat === player.seat ? pending : null;
         const effStack = Math.min(heroStack, villainStack);
-        const bf = bubbleFactorFor(Math.min(effStack, Number(decision.amount ?? 0)));
+        const bf = bubbleFactorFor(Math.min(effStack, Number(workingDecision.amount ?? 0)));
         const prot = holdemTourneySmallBetRangeProtection({
-          decision,
+          decision: workingDecision,
           street,
           pot,
           effStack,
@@ -41128,6 +41575,7 @@ export class HorseLogic {
           handCategory: matchPending?.cat ?? 1,
           brainEquity: matchPending?.equity ?? 0.5,
           boardWetness: matchPending?.wetness ?? 0.35,
+          board,
           bubbleFactor: bf,
           opponentId: opp.user_id,
           hud: opts.mind !== false ? { stat: hudStat } : null,
@@ -41136,115 +41584,30 @@ export class HorseLogic {
         });
         if (prot.changed) {
           if (telemetryOn(opts)) {
+            if (firstBetChanged) noteFire('holdem_tourney_postflop_parity_first_bet_seen');
             // Literal keys: the ledger contract finds each receipt by its noteFire call.
             if (prot.changed === 'upsized')
               noteFire('holdem_tourney_postflop_parity_small_bet_upsized_seen');
             else noteFire('holdem_tourney_postflop_parity_small_bet_trapped_seen');
             noteDecisionRuleReceipt(
               'holdem_tourney_postflop_parity_changed',
-              { action: decision.action },
-              { action: prot.decision.action }
+              decision,
+              prot.decision
             );
           }
           return prot.decision;
         }
-        return decision;
       }
-
-      // (C) Wave-2 elasticity + seat-relative OOP first-bet parity on HU flop/turn checks
-      // when holdemTournamentFirstBetIsPricedOnPeople is not already handling the spot.
-      if (
-        (street === 'flop' || street === 'turn') &&
-        owed === 0 &&
-        decision.action === 'check' &&
-        opts.holdemTournamentFirstBetIsPricedOnPeople !== true &&
-        villainStack > 0 &&
-        trustedTournamentContext(gs)?.satellite !== true
-      ) {
-        const matchPending =
-          pending && pending.gs === gs && pending.seat === player.seat ? pending : null;
-        if (!matchPending) return decision;
-        const canWager = !Array.isArray(gs.legalActions)
-          ? true
-          : gs.legalActions.some((x) => x === 'raise' || x === 'bet' || x === 'all_in');
-        if (!canWager) return decision;
-        const fc = readHoldemTourneyFoldCounts(opp.user_id, street, player.seat, gs, opts);
-        const seatRel = !inPosition
-          ? holdemTourneySeatRelativeAdjustment(
-              readHoldemTourneyIpAggressors(player.seat, [opp], gs, opts)
-            )
-          : null;
-        const spot = {
-          street: street as 'flop' | 'turn',
-          pot,
-          currentBet,
-          heroIn,
-          villainIn,
-          heroStack,
-          villainStack,
-          inPosition,
-          villainToAct: false,
-          foldAtReference: HOLDEM_OPENING_FOLD_ANCHOR,
-          betWhenCheckedTo: HOLDEM_OPENING_BET_SHARE_ANCHOR,
-          bluffShare: 0,
-          heroMade: true,
-        };
-        const legal = new Map<number, HorseDecision>();
-        const candidates: HoldemTourneyCandidate[] = [];
-        for (const target of holdemPricedWagerTargets(spot)) {
-          const d = this.legalize({ action: 'bet', amount: target, thinkTime: 0 }, player, gs, vi);
-          const to =
-            d.action === 'raise' || d.action === 'bet'
-              ? Number(d.amount)
-              : d.action === 'all_in'
-                ? heroIn + heroStack
-                : NaN;
-          if (!Number.isFinite(to) || !(to > heroIn) || legal.has(to)) continue;
-          legal.set(to, d);
-          const add = Math.min(to - heroIn, heroStack);
-          const bet = Math.max(0, Math.min(add, villainIn + villainStack - heroIn));
-          if (bet > 0) candidates.push({ to, bet });
-        }
-        if (candidates.length === 0) return decision;
-        let maxRisk = 0;
-        for (const c of candidates) maxRisk = Math.max(maxRisk, c.bet);
-        const bf = bubbleFactorFor(maxRisk);
-        const { pick } = holdemTourneyFirstBetPrice(
-          street,
-          pot,
-          matchPending.equity,
-          candidates,
-          fc.own,
-          bf,
-          {
-            foldTiltOf:
-              fc.foldSmall || fc.foldBig
-                ? (b, p) =>
-                    holdemTourneySizingFoldElasticity({
-                      street,
-                      potFrac: b / Math.max(1e-6, p),
-                      foldSmall: fc.foldSmall,
-                      foldBig: fc.foldBig,
-                    }).relativeTilt
-                : undefined,
-            oopRealizationDrop: seatRel?.oopRealizationDrop ?? 0,
-          }
-        );
-        if (!pick) return decision;
-        const thinkTime = decision.thinkTime ?? 0;
-        const out: HorseDecision = {
-          ...(legal.get(pick.to) as HorseDecision),
-          thinkTime,
-        };
+      if (firstBetChanged) {
         if (telemetryOn(opts)) {
           noteFire('holdem_tourney_postflop_parity_first_bet_seen');
           noteDecisionRuleReceipt(
             'holdem_tourney_postflop_parity_changed',
-            { action: decision.action },
-            { action: out.action }
+            decision,
+            workingDecision
           );
         }
-        return out;
+        return workingDecision;
       }
       return decision;
     } catch {
@@ -41268,6 +41631,8 @@ export class HorseLogic {
   ): HorseDecision {
     if (opts.holdemTournamentShortStackAndBountyIsPriced !== true) return decision;
     if (gs.stage !== 'preflop' || holdemShortStackAllSeatPending !== null) return decision;
+    // N-C8: Never clobber a deliberate non-all-in 3-bet/squeeze (e.g. 18-25bb light 3-bet or AA/KK 3-bet).
+    if (decision.action === 'raise') return decision;
     if (
       !holdemAllInCallScope(player, gs, vi) ||
       gs.allInOrFold === true ||
@@ -41304,34 +41669,6 @@ export class HorseLogic {
       const raiserTotal = raiser.stack + raiser.bet;
       const effBB = Math.min(heroTotal, raiserTotal) / bb;
       if (!(effBB > 0) || effBB > SHORT_STACK_ALL_SEAT_DEFENCE_MAX_BB) return decision;
-      const actedSet = new Set(
-        history
-          .filter((a) => a.action === 'call' || a.action === 'raise' || a.action === 'all_in')
-          .map((a) => a.seat)
-      );
-      const behindList = gs.players
-        .filter(
-          (p) =>
-            p.seat !== player.seat &&
-            p.seat !== raiser.seat &&
-            !p.is_folded &&
-            !p.is_all_in &&
-            p.is_sitting_out !== true &&
-            !actedSet.has(p.seat)
-        )
-        .map((p) => ({ total: p.stack + p.bet, bet: p.bet }));
-      const dealtN = dealtHorseTableSize(gs, player.seat);
-      const raiserBeh = preflopPlayersBehind(raiser.seat, gs, opts.v13 !== false) ?? 1;
-      const heroBeh = preflopPlayersBehind(player.seat, gs, opts.v13 !== false) ?? 0;
-      const heroIp = heroBeh > 0 && heroBeh < raiserBeh;
-      const bf =
-        payJumpBubbleFactor(
-          gs,
-          player.stack / bb,
-          player.user_id,
-          Math.min(heroTotal, raiserTotal),
-          true
-        ) ?? 1;
       const bounty = holdemTourneyBountyChipOverlay({
         tournament: trustedTournamentContext(gs),
         targetUserId: raiser.user_id,
@@ -41339,41 +41676,78 @@ export class HorseLogic {
         targetTotalChips: raiserTotal,
         bigBlind: bb,
       });
-      const tw = readHoldemTourneyTightJammerWidth(raiser.user_id, gs, opts);
-      const f3bRead = readHoldemTourneyFoldTo3Bet(raiser.user_id, player.seat, gs, opts);
-      const baseOpenW = openRaiseWidth(Math.max(1, raiserBeh));
-      const widthScale =
-        tw && tw.sampleN >= 6 && baseOpenW > 0
-          ? Math.max(0.4, Math.min(2, tw.observedWidth / baseOpenW))
+      // N-C8: When blind-only holdemRaiseDefenceReference already owns <=12bb without a PKO bounty overlay,
+      // respect its precedence instead of fighting over the same spot.
+      if (holdemRaiseDefenceOwns(decision, false) && !(bounty > 0)) return decision;
+      const cachedPreflop =
+        holdemShortStackPreflopCache &&
+        holdemShortStackPreflopCache.gs === gs &&
+        holdemShortStackPreflopCache.seat === player.seat
+          ? holdemShortStackPreflopCache.verdict
           : null;
-      const foldScale =
-        f3bRead.rate !== null && f3bRead.opps >= 4
-          ? Math.max(0.4, Math.min(2, f3bRead.rate / 0.55))
-          : null;
-      const legal = gs.legalActions;
-      const canCall = !Array.isArray(legal) || legal.includes('call');
-      const canJam = !Array.isArray(legal) || legal.includes('all_in') || legal.includes('raise');
-      const verdict = priceHoldemTourneyShortStackRaiseDefence({
-        hero: player.cards,
-        bb,
-        pot: gs.pot,
-        heroStack: player.stack,
-        heroBet: player.bet,
-        raiserStack: raiser.stack,
-        raiserBet: raiser.bet,
-        raiserBehind: Math.max(1, raiserBeh),
-        dealt: dealtN,
-        raises,
-        callers,
-        heroInPosition: heroIp,
-        behind: behindList,
-        bubbleFactor: bf,
-        bountyChipOverlay: bounty,
-        widthScale,
-        foldScale,
-        canCall,
-        canJam,
-      });
+      holdemShortStackPreflopCache = null;
+      const verdict =
+        cachedPreflop ??
+        (() => {
+          const behindList = gs.players
+            .filter(
+              (p) =>
+                p.seat !== player.seat &&
+                p.seat !== raiser.seat &&
+                !p.is_folded &&
+                !p.is_all_in &&
+                p.is_sitting_out !== true &&
+                p.bet < gs.currentBet - 1e-9
+            )
+            .map((p) => ({ total: p.stack + p.bet, bet: p.bet }));
+          const dealtN = dealtHorseTableSize(gs, player.seat);
+          const raiserBeh = preflopPlayersBehind(raiser.seat, gs, opts.v13 !== false) ?? 1;
+          const heroIp = actsAfterPostflop(player.seat, raiser.seat, gs.dealerSeat);
+          const bf =
+            payJumpBubbleFactor(
+              gs,
+              player.stack / bb,
+              player.user_id,
+              Math.min(heroTotal, raiserTotal),
+              true
+            ) ?? 1;
+          const tw = readHoldemTourneyTightJammerWidth(raiser.user_id, gs, opts);
+          const f3bRead = readHoldemTourneyFoldTo3Bet(raiser.user_id, player.seat, gs, opts);
+          const baseOpenW = openRaiseWidth(Math.max(1, raiserBeh));
+          const widthScale =
+            tw && tw.sampleN >= 6 && baseOpenW > 0
+              ? Math.max(0.4, Math.min(2, tw.observedWidth / baseOpenW))
+              : null;
+          const foldScale =
+            f3bRead.rate !== null && f3bRead.opps >= 4
+              ? Math.max(0.4, Math.min(2, f3bRead.rate / 0.55))
+              : null;
+          const legal = gs.legalActions;
+          const canCall = !Array.isArray(legal) || legal.includes('call');
+          const canJam =
+            !Array.isArray(legal) || legal.includes('all_in') || legal.includes('raise');
+          return priceHoldemTourneyShortStackRaiseDefence({
+            hero: player.cards,
+            bb,
+            pot: gs.pot,
+            heroStack: player.stack,
+            heroBet: player.bet,
+            raiserStack: raiser.stack,
+            raiserBet: raiser.bet,
+            raiserBehind: Math.max(1, raiserBeh),
+            dealt: dealtN,
+            raises,
+            callers,
+            heroInPosition: heroIp,
+            behind: behindList,
+            bubbleFactor: bf,
+            bountyChipOverlay: bounty,
+            widthScale,
+            foldScale,
+            canCall,
+            canJam,
+          });
+        })();
       if (!verdict) return decision;
       holdemShortStackAllSeatPending = { action: verdict.action, allInTo: heroTotal };
       const thinkTime = decision.thinkTime ?? 0;
@@ -41696,33 +42070,37 @@ export class HorseLogic {
           0,
           Math.min(heroStack - toCall, Math.max(0, Number(opp.stack ?? 0)))
         );
-        const sprAfterCall = effBehind / Math.max(1e-9, pot + toCall);
-        const inPos = !actsAfterPostflop(opp.seat, player.seat, gs.dealerSeat);
-        const rBetCk =
-          mind && opp.user_id ? hudStat(opp.user_id, 'nlh', 'r.betCk', 0.34, false) : null;
-        const rRaiseRec =
-          mind && opp.user_id ? hudRecentRiverRaiseRecord(opp.user_id, 'nlh', 'hu') : null;
-        const rBetDelta =
-          rBetCk && rBetCk.n > 0 && rBetCk.p !== null && rBetCk.prior !== null
-            ? rBetCk.p - rBetCk.prior
-            : 0;
-        const rRaisePrior = 0.09;
-        const rRaiseShrunk =
-          rRaiseRec && rRaiseRec.opps > 0
-            ? (rRaiseRec.raises + 20 * rRaisePrior) / (rRaiseRec.opps + 20)
-            : rRaisePrior;
-        const deepReal = holdemDeepTurnRealization({
-          inPosition: inPos,
-          sprAfterCall,
-          riverBetCkDelta: rBetDelta,
-          riverRaiseDelta: rRaiseShrunk - rRaisePrior,
-          drawOuts: holdemTurnDrawOuts(player.cards, board),
-          madeShield: (rawWins.wins[1] as number) >= 0.65 ? 0.85 : 0,
-        });
-        winsToPrice = holdemFacingBetRealized(rawWins.wins, deepReal.realization);
+        const sprAfterCall = effBehind / Math.max(1e-9, winnable + toCall);
+        const isAllInTurnCall =
+          sprAfterCall <= 1e-6 || toCall >= heroStack - 0.005 || opp.is_all_in === true;
+        if (!isAllInTurnCall) {
+          const inPos = !actsAfterPostflop(opp.seat, player.seat, gs.dealerSeat);
+          const rBetCk =
+            mind && opp.user_id ? hudStat(opp.user_id, 'nlh', 'r.betCk', 0.34, false) : null;
+          const rRaiseRec =
+            mind && opp.user_id ? hudRecentRiverRaiseRecord(opp.user_id, 'nlh', 'hu') : null;
+          const rBetDelta =
+            rBetCk && rBetCk.n > 0 && rBetCk.p !== null && rBetCk.prior !== null
+              ? rBetCk.p - rBetCk.prior
+              : 0;
+          const rRaisePrior = 0.09;
+          const rRaiseShrunk =
+            rRaiseRec && rRaiseRec.opps > 0
+              ? (rRaiseRec.raises + 20 * rRaisePrior) / (rRaiseRec.opps + 20)
+              : rRaisePrior;
+          const deepReal = holdemDeepTurnRealization({
+            inPosition: inPos,
+            sprAfterCall,
+            riverBetCkDelta: rBetDelta,
+            riverRaiseDelta: rRaiseShrunk - rRaisePrior,
+            drawOuts: holdemTurnDrawOuts(player.cards, board),
+            madeShield: (rawWins.wins[1] as number) >= 0.65 ? 0.85 : 0,
+          });
+          winsToPrice = holdemFacingBetRealized(rawWins.wins, deepReal.realization);
+        }
       }
 
-      const shares = holdemBetReadWithLongWindow(true, () =>
+      const shares = holdemBetReadWithLongWindow(opts.holdemOwnRecordReadsLongWindow === true, () =>
         holdemBetReadWithRecency(
           true,
           () => {
@@ -41764,7 +42142,12 @@ export class HorseLogic {
         shares,
         winnable,
         toCall,
-        rakeDrag(pot, gs.bigBlind, gs.rakeConfig, dealtHorseTableSize(gs, player.seat))
+        rakeDrag(
+          winnable + toCall,
+          gs.bigBlind,
+          gs.rakeConfig,
+          dealtHorseTableSize(gs, player.seat)
+        )
       );
       const verdict = holdemFacingBetTwoSidedVerdict(price, {
         shown: shares.shown,
@@ -42020,7 +42403,7 @@ export class HorseLogic {
       !bluffOn &&
       !(peopleOn && street === 'river') &&
       !(turnPeopleOn && street === 'turn') &&
-      !(parityOn && street === 'turn')
+      !parityOn
     )
       return decision;
     if (
@@ -42038,9 +42421,9 @@ export class HorseLogic {
     )
       return decision;
     const a = decision.action;
-    const resizeTurn = valueOn && street === 'turn' && a === 'bet';
+    const resizeTurn = (valueOn || parityOn) && street === 'turn' && a === 'bet';
     if (a !== 'check' && !resizeTurn) return decision;
-    if (a === 'check' && !valueOn && street === 'flop') return decision;
+    if (a === 'check' && !valueOn && !parityOn && street === 'flop') return decision;
     const live = gs.players.filter(
       (p) => p.seat !== player.seat && !p.is_folded && (!p.is_sitting_out || p.is_all_in)
     );
@@ -42236,7 +42619,7 @@ export class HorseLogic {
             sortedTos
           );
       const pricedBase =
-        parityAltered && (valueOn || resizeTurn)
+        parityAltered && (valueOn || resizeTurn || parityOn)
           ? holdemOpeningPrice(
               { pot, heroIn, villainIn, heroStack, villainStack, foldRef, r: baseR },
               range,
@@ -42249,10 +42632,19 @@ export class HorseLogic {
       const valueBase = priced === pricedBase ? value : holdemOpeningBest(pricedBase.bets, true);
       if (resizeTurn) {
         const mine = priced.bets.find((b) => Math.abs(b.to - Number(decision.amount)) <= 1e-9);
-        if (value && mine && mine.value && value.ev > mine.ev + 1e-9 && value.to !== mine.to) {
+        const allowParityResize =
+          valueOn || (parityAltered && (!valueBase || valueBase.to !== value?.to));
+        if (
+          allowParityResize &&
+          value &&
+          mine &&
+          mine.value &&
+          value.ev > mine.ev + 1e-9 &&
+          value.to !== mine.to
+        ) {
           const resized: HorseDecision = { ...(legal.get(value.to) as HorseDecision), thinkTime };
           if (tele) {
-            noteFire('holdem_opening_value_resized');
+            if (valueOn) noteFire('holdem_opening_value_resized');
             if (parityOn && (!valueBase || valueBase.to !== value.to)) {
               noteFire('holdem_cash_adaptation_parity_opening_changed');
               noteDecisionRuleReceipt(
@@ -42266,10 +42658,14 @@ export class HorseLogic {
         }
         return decision;
       }
-      if (valueOn && value && value.ev > priced.check + 1e-9) {
+      if (
+        (valueOn || (parityAltered && (!valueBase || valueBase.ev <= pricedBase.check + 1e-9))) &&
+        value &&
+        value.ev > priced.check + 1e-9
+      ) {
         const vBet: HorseDecision = { ...(legal.get(value.to) as HorseDecision), thinkTime };
         if (tele) {
-          noteFire('holdem_opening_value_bet');
+          if (valueOn) noteFire('holdem_opening_value_bet');
           if (
             parityOn &&
             (!valueBase || valueBase.ev <= pricedBase.check + 1e-9 || valueBase.to !== value.to)

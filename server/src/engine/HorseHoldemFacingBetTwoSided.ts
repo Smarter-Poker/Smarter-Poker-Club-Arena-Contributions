@@ -787,3 +787,5 @@ export function holdemTurnFacingWagerRegionEquities(
     wins[r] = (cnt[r] as number) > 0 ? (win[r] as number) / (cnt[r] as number) : 0;
   return { wins, holdings: n };
 }
+
+export { holdemFacingBetRealized } from './HorseHoldemFacingBetPeoplePrior.js';

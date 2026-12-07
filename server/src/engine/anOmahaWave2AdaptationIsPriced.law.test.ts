@@ -687,25 +687,39 @@ describe('LAW: Omaha Wave 2 adaptation options are priced, public-only, and byte
     expect(elBig.fold).toBeGreaterThan(pooledBig.fold);
   });
 
-  it('P3-A3 omahaSeatRelativeAggressionIsPriced tightens smoothly vs IP aggressors, is identity when unread, and is identity-independent', () => {
+  it('P3-A3 omahaSeatRelativeAggressionIsPriced tightens smoothly vs IP aggressors, separates raise vs stab, is identity when unread, and is identity-independent', () => {
     const unread = omahaSeatRelativeAdjustment([]);
     expect(unread.openBump).toBe(0);
     expect(unread.oopCallBump).toBe(0);
     expect(unread.oopFlopRealizationDrop).toBe(0);
+    expect(unread.oopFlopRaiseBackPenalty).toBe(0);
     expect(unread.oopFlopCbetMult).toBe(1);
 
     const passive = omahaSeatRelativeAdjustment([
       { threeBetP: 0.05, flopStabP: 0.3, flopRaiseBetP: 0.08 },
     ]);
     expect(passive.openBump).toBe(0);
+    expect(passive.oopFlopRealizationDrop).toBe(0);
+    expect(passive.oopFlopRaiseBackPenalty).toBe(0);
     expect(passive.oopFlopCbetMult).toBe(1);
+
+    // W1-C2: pure IP flop raiser penalizes ONLY bet branch (oopFlopRaiseBackPenalty), NEVER checkEV realization
+    const pureRaiser = omahaSeatRelativeAdjustment([{ flopStabP: 0.42, flopRaiseBetP: 0.28 }]);
+    expect(pureRaiser.oopFlopRaiseBackPenalty).toBeCloseTo(0.14, 6);
+    expect(pureRaiser.oopFlopRealizationDrop).toBe(0);
+
+    // Pure IP flop stabber affects ONLY check-back/stab realization drop, NEVER raise-back penalty
+    const pureStabber = omahaSeatRelativeAdjustment([{ flopStabP: 0.84, flopRaiseBetP: 0.14 }]);
+    expect(pureStabber.oopFlopRealizationDrop).toBeCloseTo(0.08, 6);
+    expect(pureStabber.oopFlopRaiseBackPenalty).toBe(0);
 
     const agg = omahaSeatRelativeAdjustment([
       { threeBetP: 0.22, flopStabP: 0.68, flopRaiseBetP: 0.3 },
     ]);
     expect(agg.openBump).toBeGreaterThan(0.04);
     expect(agg.oopCallBump).toBeGreaterThan(0.025);
-    expect(agg.oopFlopRealizationDrop).toBeGreaterThan(0.05);
+    expect(agg.oopFlopRealizationDrop).toBeGreaterThan(0.045);
+    expect(agg.oopFlopRaiseBackPenalty).toBeCloseTo(0.14, 6);
     expect(agg.oopFlopCbetMult).toBeLessThan(0.85);
 
     // Identity independence through HorseLogic.decide

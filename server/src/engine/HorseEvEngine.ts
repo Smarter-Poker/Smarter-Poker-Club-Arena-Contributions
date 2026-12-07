@@ -214,6 +214,17 @@ export interface EvSpot {
    */
   deterministicEv?: boolean;
   /**
+   * omahaSeatRelativeAggressionIsPriced (W1-C2): optional bet-branch-only realization override
+   * (applied strictly to called/raised bet continuation, never to checkEV). Absent: equals `realization`.
+   */
+  betRealization?: number;
+  /**
+   * omahaSeatRelativeAggressionIsPriced (W1-C2): optional excess IP flop raise-back probability
+   * penalty [0..0.5] applied strictly to the bet branch when not facing a bet (never to checkEV).
+   * Absent/0: unchanged.
+   */
+  betRaiseBackPenalty?: number;
+  /**
    * omahaFlopBetPricesTheRaise (default off; HorseOmahaFlopBetRaiseBranch):
    * the third answer to a bet facing no bet, heads-up. For the wager `s` it
    * gives the share of his WHOLE range that raises it (taken from the top of
@@ -420,6 +431,12 @@ const compareDeterministicEv = (a: EvAction, b: EvAction): number => {
 
 export function evaluateSpot(spot: EvSpot): EvVerdict {
   const r = clamp(spot.realization > 0 ? spot.realization : 1, 0.3, 1);
+  const betR =
+    spot.betRealization !== undefined &&
+    Number.isFinite(spot.betRealization) &&
+    spot.betRealization > 0
+      ? clamp(spot.betRealization, 0.3, 1)
+      : r;
   const rake = clamp(spot.rakeMarg ?? 0, 0, 0.5);
   const risk = clamp(spot.riskPremium ?? 0, 0, 0.15);
   const P = Math.max(0.01, spot.pot);
@@ -427,6 +444,13 @@ export function evaluateSpot(spot: EvSpot): EvVerdict {
   const effectivePotWin = P + sideBonus;
   const c = Math.max(0, Math.min(spot.toCall, spot.stack));
   const facing = c > 0;
+  const betRaiseBackPenalty =
+    !facing &&
+    spot.betRaiseBackPenalty !== undefined &&
+    Number.isFinite(spot.betRaiseBackPenalty) &&
+    spot.betRaiseBackPenalty > 0
+      ? clamp(spot.betRaiseBackPenalty, 0, 0.5)
+      : 0;
   const stack = Math.max(0, spot.stack);
   const eff = Math.max(0, Math.min(stack, spot.effectiveStack > 0 ? spot.effectiveStack : stack));
   const eq = clamp(spot.equity, 0, 1);
@@ -568,7 +592,8 @@ export function evaluateSpot(spot: EvSpot): EvVerdict {
     const realizedCont = clamp(
       // Putting the effective stack in ends future betting. Discounting
       // this equity for later folds made short-stack value jams check instead.
-      eqCont * wagerRealization(r, c + s, eff) * (1 - rake) - risk * Math.sqrt(clamp(share, 0, 1)),
+      eqCont * wagerRealization(betR, c + s, eff) * (1 - rake) -
+        risk * Math.sqrt(clamp(share, 0, 1)),
       0,
       1
     );
@@ -624,7 +649,7 @@ export function evaluateSpot(spot: EvSpot): EvVerdict {
             ? clamp((cont * eqCont - rho * clamp(rb.equityRaise, 0, 1)) / (cont - rho), 0, 1)
             : eqCont;
         const realizedBand = clamp(
-          eqBand * wagerRealization(r, c + s, eff) * (1 - rake) -
+          eqBand * wagerRealization(betR, c + s, eff) * (1 - rake) -
             risk * Math.sqrt(clamp(share, 0, 1)),
           0,
           1
@@ -653,6 +678,9 @@ export function evaluateSpot(spot: EvSpot): EvVerdict {
         raiseShare = rho;
         evWithoutRaise = foldAll * effectivePotWin + (1 - foldAll) * evCalled;
       }
+    }
+    if (betRaiseBackPenalty > 0) {
+      ev -= betRaiseBackPenalty * Math.max(0, ev + c + s);
     }
     candidates.push({
       kind: facing ? 'raise' : 'bet',

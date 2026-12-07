@@ -31,10 +31,13 @@ import type { Card, SeatPlayer } from '../types.js';
 import { drainFires, enableBrainTelemetry, withDecisionFireScope } from './BrainTelemetry.js';
 import { seedFastRandom } from './HorseEval.js';
 import {
+  applySnappedTourneyBetDecision,
+  holdemBoardCategory0Based,
   holdemTourneyActsAfterPostflop,
   holdemTourneyBountyBluffDiscount,
   holdemTourneyFastTimeDecay,
   holdemTourneyHeroCoveredBy,
+  holdemTourneyHudStraightPlusShift,
   holdemTourneyRecencyBlendCount,
   holdemTourneySeatRelativeAdjustment,
   holdemTourneySizingFoldElasticity,
@@ -42,6 +45,7 @@ import {
   priceHoldemTourneyFacingBetTwoSided,
 } from './HorseHoldemTournamentPostflopParity.js';
 import {
+  correlatedThreeWayEquity,
   holdemTourneyBountyChipOverlay,
   priceHoldemTourneyLightThreeBetVsTightOpener,
   priceHoldemTourneyShortStackRaiseDefence,
@@ -75,10 +79,12 @@ import {
   OPTION_SWITCH_RELEASE_DEFAULT_ON,
 } from './HorseOptionSwitch.js';
 import {
+  bubbleFactor,
   createIcmEquityEstimator,
   icmEstimatorCacheStats,
   resetIcmEstimatorCacheForTest,
   withIcmTableSharedCache,
+  withIcmTableSharedCacheReadOnly,
 } from './IcmModel.js';
 import {
   clearDecisionHud,
@@ -993,5 +999,179 @@ describe('Byte-identical OFF invariant across all 4 options', () => {
         expect(explicitOff).toEqual(unset);
       }
     }
+  });
+
+  it('N-C2, N-C7, N-M5, N-m6, N-m4, N-M12, N-m5: verifies HUD straight+ baseline separation, board trips/quads guard, betPotFrac/isAllInCall/TPTK eqVsVal, correlated 3-way equity + wake bounty, and ICM memo bytes/read-only cache/seatOwner', () => {
+    // N-C2: normal 22% straight+ HUD rate (`STRONG_MIN = 4`) leaves Hold'em effTop unchanged (never collapses 0.75 -> 0.22).
+    const normalHud = holdemTourneyHudStraightPlusShift({ opps: 40, hits: 9 }, false, 0.75);
+    expect(normalHud.effTop).toBeCloseTo(0.75, 2);
+    expect(normalHud.valueHeavy).toBe(false);
+    expect(normalHud.looseBluffer).toBe(false);
+    const nitHud = holdemTourneyHudStraightPlusShift({ opps: 40, hits: 22 }, false, 0.75);
+    expect(nitHud.effTop).toBeGreaterThan(0.8);
+    expect(nitHud.valueHeavy).toBe(true);
+
+    // N-C7: 0-based board trips (3) / quads (7) never qualify as `isStrong` in holdemTourneySmallBetRangeProtection.
+    expect(
+      holdemBoardCategory0Based([c('7', 'spades'), c('7', 'hearts'), c('7', 'diamonds')])
+    ).toBe(3);
+    expect(
+      holdemBoardCategory0Based([
+        c('7', 'spades'),
+        c('7', 'hearts'),
+        c('7', 'diamonds'),
+        c('7', 'clubs'),
+      ])
+    ).toBe(7);
+    const aggHud = {
+      stat: (_id: string, _fam: 'nlh', stat: string) => {
+        if (stat === 'f.rBet.s') return { p: 0.45, n: 120, k: 20 };
+        if (stat === 'f.fBet.s') return { p: 0.08, n: 120, k: 20 };
+        if (stat === 'f.rBet.l') return { p: 0.02, n: 120, k: 20 };
+        if (stat === 'f.fBet.l') return { p: 0.8, n: 120, k: 20 };
+        return { p: null, n: 0, k: 20 };
+      },
+    };
+    const trapAttemptTrips = holdemTourneySmallBetRangeProtection({
+      decision: { action: 'bet', amount: 1200, thinkTime: 0 },
+      street: 'flop',
+      pot: 2000,
+      effStack: 20000,
+      heroStack: 20000,
+      bigBlind: 100,
+      inPosition: true,
+      handCategory: 3,
+      board: [c('7', 'spades'), c('7', 'hearts'), c('7', 'diamonds')],
+      brainEquity: 0.5,
+      boardWetness: 0.2,
+      bubbleFactor: 1,
+      opponentId: 'v1',
+      hud: aggHud,
+      snapLegal: (amt) => ({ action: 'bet', amount: amt }),
+    });
+    expect(trapAttemptTrips.changed).toBeUndefined();
+
+    // N-M5: betPotFrac separate from capped toCall, isAllInCall => real = 1.0, and TPTK > weak pair in eqVsVal.
+    const turnBase = {
+      street: 'turn' as const,
+      action: 'call' as const,
+      board: [c('K', 'spades'), c('8', 'diamonds'), c('4', 'clubs'), c('2', 'hearts')],
+      potBeforeBet: 1000,
+      winnable: 1200,
+      toCall: 200,
+      betPotFrac: 1.0,
+      isRaise: true,
+      line: 'b' as const,
+      potType: 'single' as const,
+      bubbleFactor: 1.0,
+      bountyChipOverlay: 0,
+      brainEquity: 0.55,
+      handCategory: 1,
+      hasStrongDraw: false,
+      inPosition: false,
+      villainHonesty: { shownCount: 15, valueCount: 14 },
+    };
+    const weakPairNonAllIn = priceHoldemTourneyFacingBetTwoSided({
+      ...turnBase,
+      hero: [c('8', 'clubs'), c('5', 'hearts')],
+      isAllInCall: false,
+    })!;
+    const tptkAllIn = priceHoldemTourneyFacingBetTwoSided({
+      ...turnBase,
+      hero: [c('A', 'clubs'), c('K', 'hearts')],
+      isAllInCall: true,
+    })!;
+    expect(tptkAllIn.equity).toBeGreaterThan(weakPairNonAllIn.equity + 0.1);
+
+    // N-m6: strip stale amount on all_in.
+    const stripped = applySnappedTourneyBetDecision(
+      { action: 'bet', amount: 1200, thinkTime: 0 },
+      'all_in'
+    );
+    expect(stripped.action).toBe('all_in');
+    expect('amount' in stripped).toBe(false);
+
+    // N-m4: correlated 3-way equity avoids 0.25 collapse (`0.50/0.50 -> 1/3`), and covered wake-up player bounty lifts evJam.
+    expect(correlatedThreeWayEquity(0.5, 0.5)).toBeCloseTo(1 / 3, 6);
+    const wakeBase = {
+      hero: [c('A', 'spades'), c('J', 'clubs')],
+      bb: 100,
+      pot: 450,
+      heroStack: 1800,
+      heroBet: 0,
+      raiserStack: 2000,
+      raiserBet: 250,
+      raiserBehind: 4,
+      dealt: 6,
+      raises: 1,
+      callers: 0,
+      heroInPosition: true,
+      bubbleFactor: 1,
+      bountyChipOverlay: 0,
+      canCall: true,
+      canJam: true,
+    };
+    const noWakeBounty = priceHoldemTourneyShortStackRaiseDefence({
+      ...wakeBase,
+      behind: [{ total: 1000, bet: 100, bountyChipOverlay: 0 }],
+    })!;
+    const withWakeBounty = priceHoldemTourneyShortStackRaiseDefence({
+      ...wakeBase,
+      behind: [{ total: 1000, bet: 100, bountyChipOverlay: 800 }],
+    })!;
+    expect(withWakeBounty.evJam!).toBeGreaterThan(noWakeBounty.evJam!);
+
+    // N-M12 + N-m5: estimateMemo updates bytes, read-only cache never mutates cache stats/entries, and bubbleFactor forwards seatOwner.
+    resetIcmEstimatorCacheForTest();
+    const stacks = Array.from({ length: 18 }, (_, i) => 2000 + i * 200);
+    const payouts = [500, 300, 200, 100];
+    withIcmTableSharedCache(true, () => {
+      const est = createIcmEquityEstimator(stacks, payouts, 0, [0, 1], 400, 'seat-a', true);
+      const bytesBeforeMemo = icmEstimatorCacheStats().bytes;
+      est.estimate(stacks);
+      const v2 = stacks.slice();
+      v2[0] += 300;
+      v2[1] -= 300;
+      est.estimate(v2);
+      expect(icmEstimatorCacheStats().bytes).toBeGreaterThan(bytesBeforeMemo);
+
+      // bubbleFactor forwards seatOwner into mcSeatsServed
+      const seatsBefore = icmEstimatorCacheStats().seats;
+      bubbleFactor(stacks, payouts, 2, 400, [0, 1, 2], 'seat-bf');
+      expect(icmEstimatorCacheStats().seats).toBe(seatsBefore + 1);
+
+      // Read-only cache wrapper (shadow/second-look): zero mutation to stats on both hit AND miss!
+      const snap = icmEstimatorCacheStats();
+      withIcmTableSharedCacheReadOnly(() => {
+        // Cache hit
+        const hitEst = createIcmEquityEstimator(
+          stacks,
+          payouts,
+          0,
+          [0, 1],
+          400,
+          'shadow-seat',
+          true
+        );
+        const v3 = stacks.slice();
+        v3[0] += 500;
+        v3[1] -= 500;
+        hitEst.estimate(v3);
+        // Cache miss (distinct stacks)
+        const missStacks = stacks.map((s) => s + 17);
+        const missEst = createIcmEquityEstimator(
+          missStacks,
+          payouts,
+          0,
+          [0, 1],
+          400,
+          'shadow-miss',
+          true
+        );
+        missEst.estimate(missStacks);
+      });
+      expect(icmEstimatorCacheStats()).toEqual(snap);
+    });
+    resetIcmEstimatorCacheForTest();
   });
 });

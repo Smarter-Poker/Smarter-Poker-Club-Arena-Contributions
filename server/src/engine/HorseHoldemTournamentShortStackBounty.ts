@@ -151,6 +151,7 @@ export function holdemTourneyBountyChipOverlay(input: {
       mysteryMeanCents: t.mysteryMeanCents ?? 0,
       buyInCents,
       prizePoolCents: t.prizePoolCents,
+      bountyPoolCents: t.bountyPoolCents,
       totalChipsInPlay: totalChipsInPlay > 0 ? totalChipsInPlay : undefined,
       startingStackChips: startStack,
       bigBlind: input.bigBlind > 0 ? input.bigBlind : 1,
@@ -248,6 +249,23 @@ export function shrinkTightJammerRange(input: TightJammerShrinkInput): TightJamm
 
 // ── 3. All-Seat Short-Stack (<=25 bb) Raise Defence (Retires jamCallThresh) ──────────────────────────
 
+/**
+ * Correlated 3-way showdown equity from pairwise equities against two independent opponent ranges (N-m4).
+ * Avoids the naive `eq * eqOc` collapse (which gives 0.25 instead of ~1/3 at 0.50/0.50).
+ */
+export function correlatedThreeWayEquity(eqVsA: number, eqVsB: number): number {
+  const a = clamp01(eqVsA);
+  const b = clamp01(eqVsB);
+  const num = a * b;
+  const den = num + (1 - a) * (1 - b) + 0.5 * (a * (1 - b) + (1 - a) * b);
+  return den > 1e-12 ? clamp01(num / den) : 0;
+}
+
+export interface ShortStackBehindPlayer extends BehindPlayer {
+  /** Optional PKO/bounty chip overlay collectible if hero covers and knocks out this player on a wake-up jam (N-m4). */
+  readonly bountyChipOverlay?: number;
+}
+
 export interface ShortStackAllSeatDefenceSpot {
   readonly hero: readonly Card[];
   readonly bb: number;
@@ -261,7 +279,7 @@ export interface ShortStackAllSeatDefenceSpot {
   readonly raises: number;
   readonly callers: number;
   readonly heroInPosition: boolean;
-  readonly behind: readonly BehindPlayer[];
+  readonly behind: readonly ShortStackBehindPlayer[];
   /** Live ICM / PKO-weighted bubble factor (>= 1). */
   readonly bubbleFactor: number;
   /** Exact PKO bounty chip overlay when hero covers the raiser (0 otherwise). */
@@ -358,22 +376,31 @@ export function priceHoldemTourneyShortStackRaiseDefence(
   const PR = HOLDEM_TOURNAMENT_RAISE_DEFENCE_PRIORS;
   let noSqueeze = 1;
   let noOvercall = 1;
-  let overcaller: { width: number; call: number } | null = null;
+  let overcaller: { oc: number; width: number; call: number } | null = null;
   let nobodyWake = 1;
-  let widestWake: { width: number; total: number; bet: number } | null = null;
+  let widestWake: { width: number; total: number; bet: number; bountyOverlay: number } | null =
+    null;
   for (const p of spot.behind) {
     const depth = Math.min(p.total, heroTotal) / bb;
     const sq = clamp01(priorAt(PR.squeeze as readonly PriorCell[], depth));
     const oc = clamp01(priorAt(PR.overcall as readonly PriorCell[], depth));
     noSqueeze *= 1 - sq;
     noOvercall *= 1 - oc;
-    if (!overcaller || oc > overcaller.width) {
-      overcaller = { width: Math.min(1, sq + oc), call: Math.max(0, spot.raiserBet - p.bet) };
+    if (!overcaller || oc > overcaller.oc) {
+      overcaller = { oc, width: Math.min(1, sq + oc), call: Math.max(0, spot.raiserBet - p.bet) };
     }
     const w = clamp01(rejamWidth(depth) * OVERCALL_SHARE);
     nobodyWake *= 1 - w;
     if (!widestWake || w > widestWake.width) {
-      widestWake = { width: w, total: p.total, bet: p.bet };
+      const coversWake = heroTotal >= p.total - 1e-9;
+      const wakeBountyOverlay = coversWake
+        ? fin(p.bountyChipOverlay) && p.bountyChipOverlay > 0
+          ? p.bountyChipOverlay
+          : bounty > 0
+            ? Math.min(bounty, p.total * BOUNTY_OVERLAY_MAX_TARGET_MULT)
+            : 0
+        : 0;
+      widestWake = { width: w, total: p.total, bet: p.bet, bountyOverlay: wakeBountyOverlay };
     }
   }
   const squeezeP = 1 - noSqueeze;
@@ -386,7 +413,10 @@ export function priceHoldemTourneyShortStackRaiseDefence(
     const mW = Math.min(heroTotal, widestWake.total);
     const AhW = Math.max(0, mW - spot.heroBet);
     const AwW = Math.max(0, mW - widestWake.bet);
-    if (eqWake !== null) evWake = eqWake * (P + AwW) - bf * (1 - eqWake) * AhW;
+    if (eqWake !== null) {
+      // N-m4: include covered wake-up player's bounty overlay in evWake.
+      evWake = eqWake * (P + AwW + widestWake.bountyOverlay) - bf * (1 - eqWake) * AhW;
+    }
   }
 
   // Showdown EV when all-in vs raiser includes PKO bounty chip overlay when hero covers the raiser.
@@ -413,7 +443,8 @@ export function priceHoldemTourneyShortStackRaiseDefence(
       if (overcaller && overcallP > 0) {
         const eqOc = equityVsRange(spot.hero, holdemTopRange(overcaller.width));
         if (eqOc !== null) {
-          const e3 = eq * eqOc;
+          // N-m4: correlated 3-way equity (~0.33 for 0.50/0.50) instead of naive `eq * eqOc = 0.25`.
+          const e3 = correlatedThreeWayEquity(eq, eqOc);
           const r3 = clamp01(realisation(spr, spot.heroInPosition, e3, 1 / 3) * e3);
           ev3Way = r3 * (P + overcaller.call + callBountyCredit) - bf * (1 - r3) * C;
         }

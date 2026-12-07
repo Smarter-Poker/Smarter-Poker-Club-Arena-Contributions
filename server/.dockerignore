@@ -26,6 +26,9 @@ src/**/*.spec.js
 src/**/*.spec.mjs
 src/**/*.spec.cjs
 src/**/*.test-support.*
+src/**/*.fixture.json
+src/**/*.fixture.json.gz
+src/**/*.ndjson.gz
 src/**/__tests__
 src/**/__tests__/**
 src/testing

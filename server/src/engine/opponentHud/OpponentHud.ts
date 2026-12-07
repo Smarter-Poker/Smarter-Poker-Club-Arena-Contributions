@@ -244,6 +244,18 @@ export function decisionHudCounts(
   return installed && installed.family === family ? installed.opp[opponentId]?.eff : undefined;
 }
 
+/** The installed packet opponent entry (`eff` + `lc`) for empirical-prior consumers (N-M6), or undefined. */
+export function decisionHudOpponent(
+  opponentId: string,
+  family: HudFamily
+):
+  | { eff?: Readonly<Record<string, HudCount>>; lc?: Readonly<Record<string, HudCount>> }
+  | undefined {
+  if (!installed || installed.family !== family) return undefined;
+  const o = installed.opp[opponentId];
+  return o ? { eff: o.eff, lc: o.lc } : undefined;
+}
+
 export interface HudRead {
   stat: string;
   family: HudFamily;
@@ -272,26 +284,33 @@ export function hudStat(
   family: HudFamily,
   stat: string,
   prior?: number | null,
-  receipt = true
+  receipt = true,
+  respectExplicitPrior = false
 ): HudRead {
   try {
     const pk = installed && installed.family === family ? installed : null;
     const pri = pk?.pri[stat];
     // THE EQUILIBRIUM ANCHOR (2026-11-26, HorseEquilibriumAnchor.ts): while an anchored reader is on, the
     // read shrinks toward the anchor (never the population row, never a caller's measured cell) with k >= 20.
+    // Callers supplying an explicit people-only / Omaha equilibrium prior pass `respectExplicitPrior = true`
+    // (or use `hudStatWithExplicitPrior`) so `hudAnchorMode()` never clobbers their prior on n = 0.
     const anchored = hudAnchorMode();
+    const hasExplicitPrior = typeof prior === 'number' && Number.isFinite(prior);
     const k = anchored
       ? Math.max(HUD_ANCHOR_K_FLOOR, pri ? Math.min(HUD_K_MAX, pri[1]) : HUD_ANCHOR_K_FLOOR)
       : pri
         ? Math.min(HUD_K_MAX, Math.max(HUD_K_MIN, pri[1]))
         : HUD_DEFAULT_K;
-    const pr = anchored
-      ? hudAnchorOf(stat)
-      : typeof prior === 'number' && Number.isFinite(prior)
+    const pr =
+      respectExplicitPrior && hasExplicitPrior
         ? Math.min(1, Math.max(0, prior))
-        : pri
-          ? pri[0]
-          : null;
+        : anchored
+          ? hudAnchorOf(stat)
+          : hasExplicitPrior
+            ? Math.min(1, Math.max(0, prior))
+            : pri
+              ? pri[0]
+              : null;
     const o = hudStatIsRegistered(stat) ? pk?.opp[opponentId] : undefined;
     const c0 = o?.eff[stat];
     const c = c0 && hudRecencyBlendActive() ? blendEffWithSessionFold(o!, stat, c0) : c0;
@@ -318,6 +337,20 @@ export function hudStat(
       hands: 0,
     };
   }
+}
+
+/**
+ * `hudStat` preserving an explicit caller-supplied numeric `prior` even when `hudAnchorMode()` is active
+ * (e.g., people-only `OMAHA_THIN_VALUE_PEOPLE` or Omaha equilibrium priors on n = 0).
+ */
+export function hudStatWithExplicitPrior(
+  opponentId: string,
+  family: HudFamily,
+  stat: string,
+  prior?: number | null,
+  receipt = true
+): HudRead {
+  return hudStat(opponentId, family, stat, prior, receipt, true);
 }
 
 export interface HudSpot {
@@ -905,8 +938,21 @@ function hudRecencyContextPair(
   if (!hudRecencyActive || !o) return undefined;
   const eff = o.eff[stat];
   if (!eff || !Number.isFinite(eff[0]) || !(eff[0] > 0)) return undefined;
-  hudRecencyHits++;
-  return blendEffWithSessionFold(o, stat, eff);
+  const blended = blendEffWithSessionFold(o, stat, eff);
+  if (blended === eff) {
+    const lc = o.lc?.[stat];
+    const effHits = Math.min(eff[0], Number.isFinite(eff[1]) ? eff[1] : 0);
+    const lcHits =
+      lc && Number.isFinite(lc[0]) && Number.isFinite(lc[1]) ? Math.min(lc[0], lc[1]) : NaN;
+    const differsFromLc =
+      !lc ||
+      !Number.isFinite(lc[0]) ||
+      !Number.isFinite(lcHits) ||
+      Math.abs(eff[0] - lc[0]) > 1e-6 ||
+      Math.abs(effHits - lcHits) > 1e-6;
+    if (differsFromLc) hudRecencyHits++;
+  }
+  return blended;
 }
 /** hudStat for a context alias; an unknown alias or context reads as no evidence (the prior). */
 export function hudStatIn(

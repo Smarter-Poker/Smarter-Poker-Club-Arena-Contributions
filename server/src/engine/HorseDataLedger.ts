@@ -1478,7 +1478,7 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   ),
   flag(
     'omahaBetSizeReadsFoldElasticity',
-    "2026-12-06 horse-recency-wave2 (HorseOmahaSizingElasticity.ts + HorseOmahaRiverOpeningBet.ts). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. Keeps small (< 0.50 pot) and big (>= 0.50 pot) opponent fold records independent across candidate bet sizes in HU river opening and HU flop/turn v38 opening bets instead of pooling them into one scalar. Public actions only; no identity input.",
+    "2026-12-06 horse-recency-wave2 (HorseOmahaSizingElasticity.ts + HorseOmahaRiverOpeningBet.ts). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. Keeps small (<= 0.70 pot, anchored at 0.45 pot) and big (> 0.70 pot, anchored at 0.95 pot) opponent fold records independent across candidate bet sizes in HU river opening and HU flop/turn v38 opening bets instead of pooling them into one scalar. Public actions only; no identity input.",
     'V94'
   ),
   flag(
@@ -6901,25 +6901,25 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   ),
   receipt(
     'omaha_bomb_pot_priced_call',
-    'HorseLogic omahaBombPotPricedAfterRules (HorseOmahaBombPotFacingBetPriced)',
+    'HorseLogic omahaBombPotPricedAfterRules (omahaBombPotFacingBetIsPriced)',
     'the price of a PLO5 two-board bomb-pot wager says call: the Horse calls (omahaBombPotFacingBetIsPriced)',
     'V94'
   ),
   receipt(
     'omaha_bomb_pot_priced_fold',
-    'HorseLogic omahaBombPotPricedAfterRules (HorseOmahaBombPotFacingBetPriced)',
+    'HorseLogic omahaBombPotPricedAfterRules (omahaBombPotFacingBetIsPriced)',
     'the price of a PLO5 two-board bomb-pot wager says fold (the call loses beyond its error): the Horse folds (omahaBombPotFacingBetIsPriced)',
     'V94'
   ),
   receipt(
     'omaha_bomb_pot_priced_fixed_raise',
-    'HorseLogic bombPotFixedRaiseOf (HorseOmahaBombPotFacingBetPriced bombPotFixedRaiseHolds)',
+    'HorseLogic bombPotFixedRaiseOf (omahaBombPotFacingBetIsPriced)',
     "in a PLO5 two-board bomb pot a facing-bet raise rule that rolled (V36 freeroll, V86 multi-board, V8 value raise) raises by the fixed rule: its own strength condition and at least half the equity against the bettor's weighted range; the pot raise, no roll (omahaBombPotFacingBetIsPriced v4, deterministic, unpriced)",
     'V94'
   ),
   receipt(
     'omaha_bomb_pot_priced_fixed_call',
-    'HorseLogic bombPotFixedRaiseOf (HorseOmahaBombPotFacingBetPriced bombPotFixedRaiseHolds)',
+    'HorseLogic bombPotFixedRaiseOf (omahaBombPotFacingBetIsPriced)',
     "in a PLO5 two-board bomb pot a facing-bet raise rule that rolled calls by the fixed rule (less than half the equity against the bettor's weighted range, or its own condition fails), no roll (omahaBombPotFacingBetIsPriced v4)",
     'V94'
   ),
@@ -7015,67 +7015,67 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   ),
   receipt(
     'omaha_own_record_recency_changed',
-    'HorseLogic omahaFacingBetEvRule (HorseOmahaOwnRecordRecency)',
+    'HorseLogic omahaFacingBetEvRule (omahaOwnRecordIsRecencyWeighted)',
     'the two-window regime-shift recency blend on the per-opponent bet record changed the facing-bet verdict (omahaOwnRecordIsRecencyWeighted)',
     'V94'
   ),
   receipt(
     'omaha_river_freq_recency_read',
-    'HorseLogic omahaFacingBetEvRule (HorseOmahaRiverFrequencyPrior)',
+    'HorseLogic omahaFacingBetEvRule (omahaRiverFreqIsRecencyBlended)',
     "the heads-up river bettor's 7-day recency-blended river first-wager frequency was read for two-way pricing (omahaRiverFreqIsRecencyBlended)",
     'V94'
   ),
   receipt(
     'omaha_river_freq_recency_changed',
-    'HorseLogic omahaFacingBetEvRule (HorseOmahaRiverFrequencyPrior)',
+    'HorseLogic omahaFacingBetEvRule (omahaRiverFreqIsRecencyBlended)',
     'the 7-day recency-blended two-way river frequency prior changed the river facing-bet verdict (omahaRiverFreqIsRecencyBlended)',
     'V94'
   ),
   receipt(
     'omaha_river_opening_recency_changed',
-    'HorseLogic decideInternal (HorseOmahaRiverOpeningBet)',
+    'HorseLogic decideInternal (omahaRiverOpeningIsRecencyAndRaisePriced)',
     'recency/session river fold blending and river raise-back pricing changed the heads-up river opening decision (omahaRiverOpeningIsRecencyAndRaisePriced)',
     'V94'
   ),
   receipt(
     'omaha_small_bet_range_protected_upsized',
-    'HorseLogic wagerRulesNode (HorseOmahaSmallBetRangeProtection)',
+    'HorseLogic wagerRulesNode (omahaSmallBetRangeIsProtected)',
     'small-bet size-tell protection priced up-sizing an exposed weak small flop/turn bet to half-pot (omahaSmallBetRangeIsProtected)',
     'V94'
   ),
   receipt(
     'omaha_small_bet_range_protected_trapped',
-    'HorseLogic wagerRulesNode (HorseOmahaSmallBetRangeProtection)',
+    'HorseLogic wagerRulesNode (omahaSmallBetRangeIsProtected)',
     'small-bet size-tell protection priced protecting small bets with a non-vulnerable strong hand against an aggressive small-bet raiser (omahaSmallBetRangeIsProtected)',
     'V94'
   ),
   receipt(
     'omaha_small_bet_range_protected_changed',
-    'HorseLogic wagerRulesNode (HorseOmahaSmallBetRangeProtection)',
+    'HorseLogic wagerRulesNode (omahaSmallBetRangeIsProtected)',
     'small-bet size-tell protection changed the heads-up flop/turn bet size (omahaSmallBetRangeIsProtected)',
     'V94'
   ),
   receipt(
     'omaha_hud_recency_changed',
-    'HorseLogic decide (OpponentHud)',
+    'HorseLogic decide (omahaHudReadsAreRecencyBlended)',
     'unified 7-day recency + live-session HUD blending changed the decision (omahaHudReadsAreRecencyBlended)',
     'V94'
   ),
   receipt(
     'omaha_deep_turn_realization_changed',
-    'HorseLogic omahaFacingBetEvRule (HorseOmahaDeepTurnRealization)',
+    'HorseLogic omahaFacingBetEvRule (omahaDeepTurnRealizationIsDynamic)',
     'dynamic SPR + nut-redraw + river-aggression turn realization changed the turn facing-bet verdict (omahaDeepTurnRealizationIsDynamic)',
     'V94'
   ),
   receipt(
     'omaha_bet_size_elasticity_changed',
-    'HorseLogic decidePostflop (HorseOmahaSizingElasticity)',
+    'HorseLogic decidePostflop (omahaBetSizeReadsFoldElasticity)',
     'size-specific small-vs-big opponent fold elasticity changed the HU opening bet decision (omahaBetSizeReadsFoldElasticity)',
     'V94'
   ),
   receipt(
     'omaha_seat_relative_aggression_changed',
-    'HorseLogic decidePreflop / decidePostflop (HorseOmahaSeatRelativeAggression)',
+    'HorseLogic decidePreflop / decidePostflop (omahaSeatRelativeAggressionIsPriced)',
     'seat-relative in-position aggressor pricing changed the preflop or OOP flop c-bet decision (omahaSeatRelativeAggressionIsPriced)',
     'V94'
   ),
@@ -9141,7 +9141,7 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   ),
   receipt(
     'holdem_premium_four_bet_one_size',
-    'HorseLogic.decide (HorseHoldemPremiumAggression)',
+    'HorseLogic.decide (HorseHoldemPremiumAggression, holdemPremiumFourBetIsOneSize)',
     'default-off holdemPremiumFourBetIsOneSize: an NLH premium facing exactly a 3-bet was priced by rule 4a at the one rule-2 4-bet size and 4-bet at that size or flatted, whatever the strength jitter and the 4-bet size draw said',
     'Hold em premium aggression'
   ),
@@ -11756,7 +11756,7 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   receipt(
     'holdem_cash_adaptation_parity_small_bet_trapped',
     'HorseLogic.wagerRulesNode (holdemCashAdaptationParityIsPriced)',
-    'NLH cash small-bet range protection checked a strong nut/very-strong hand to protect the checking range against aggressive villains',
+    'NLH cash small-bet range protection downsized a strong bet to a 0.33-pot trap to induce raises from aggressive small-bet raisers',
     "Hold'em Strategy"
   ),
   receipt(
@@ -12339,26 +12339,12 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaTurnBetPriorIsPotTypeSplit: { prefixes: ['omaha_turn_pot_'] },
   // the people-priced flop facing-bet equity names its own receipts in their descriptions; declared by prefix
   omahaFlopFacingBetEquityIsPeoplePriced: { prefixes: ['omaha_flop_people_priced_equity'] },
-  // FIND15: the one-size premium 4-bet names its own receipt; declared by prefix
-  holdemPremiumFourBetIsOneSize: { prefixes: ['holdem_premium_four_bet_one_size'] },
   // FIND15: the node-keyed token-price estimate names its own receipt; declared by prefix
   omahaCheapCallEquityIsNodeKeyed: { prefixes: ['omaha_token_call_equity_node_keyed'] },
   // the re-raised flop fold price names its own receipts in their descriptions; declared by prefix
   omahaReraisedFlopFoldIsPriced: { prefixes: ['omaha_reraised_flop_fold_priced'] },
-  // the bomb-pot facing-bet price names its own receipts in their descriptions; declared by prefix
-  omahaBombPotFacingBetIsPriced: { prefixes: ['omaha_bomb_pot_priced_'] },
   // the re-raised flop fold at its realised price names its own receipts in their descriptions; declared by prefix
   omahaReraisedFlopFoldIsRealisedPrice: { prefixes: ['omaha_reraised_flop_realised'] },
-  // 2026-12-06 horse-recency: each option names its own receipts in their descriptions; declared by prefix
-  omahaOwnRecordIsRecencyWeighted: { prefixes: ['omaha_own_record_recency_'] },
-  omahaRiverFreqIsRecencyBlended: { prefixes: ['omaha_river_freq_recency_'] },
-  omahaRiverOpeningIsRecencyAndRaisePriced: { prefixes: ['omaha_river_opening_recency_'] },
-  // 2026-12-06 horse-recency-wave2: each option names its own receipts by prefix
-  omahaSmallBetRangeIsProtected: { prefixes: ['omaha_small_bet_range_protected_'] },
-  omahaHudReadsAreRecencyBlended: { prefixes: ['omaha_hud_recency_'] },
-  omahaDeepTurnRealizationIsDynamic: { prefixes: ['omaha_deep_turn_realization_'] },
-  omahaBetSizeReadsFoldElasticity: { prefixes: ['omaha_bet_size_elasticity_'] },
-  omahaSeatRelativeAggressionIsPriced: { prefixes: ['omaha_seat_relative_aggression_'] },
   // 2026-12-06 NLH cash Burls / Wave-2 parity: each option names its own receipts by prefix
   holdemFacingBetIsTwoSidedAndRecencyPriced: { prefixes: ['holdem_facing_bet_two_sided_'] },
   holdemCashAdaptationParityIsPriced: { prefixes: ['holdem_cash_adaptation_parity_'] },

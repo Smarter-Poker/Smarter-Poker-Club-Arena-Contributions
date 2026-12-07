@@ -3861,6 +3861,10 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       noLimitHoldem && !ctx.isPotLimit && ctx.mode === 'cash'
         ? ctx.holdemCashAdaptationParity?.lightThreeBet
         : undefined;
+    // N-C6: Only suppress baseline V74/V7 balanced 3-bet/squeeze bluffs when parityLight3b had
+    // evidenced fold-to-3-bet sample (`f3bN >= 4` and villain calls too much) or a tight-opener veto.
+    // Against unread (`f3bN < 4`) or equilibrium openers, preserve baseline GTO blocker bluffs!
+    let suppressBaselineLight3b = false;
     if (
       parityLight3b !== undefined &&
       !heroLimpedEarlier &&
@@ -3905,6 +3909,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
           receipt: 'holdem_cash_adaptation_parity_three_bet',
         };
       }
+      suppressBaselineLight3b = evRes.evidencedLowFoldVeto || effTight;
     }
 
     // V7 SQUEEZE BLUFF: raiser + caller(s) — attack the capped caller range.
@@ -3912,7 +3917,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
     const omahaSqueezeAllowed =
       unblocked86 && (ctx.holdsAce === true || (ctx.omahaNutSuits ?? 0) >= 1);
     if (
-      parityLight3b === undefined &&
+      !suppressBaselineLight3b &&
       callers >= 1 &&
       !def85 &&
       !heroLimpedEarlier &&
@@ -3986,7 +3991,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
         (cAggro ? 1.3 : 1)
       : 0;
     if (
-      parityLight3b === undefined &&
+      !suppressBaselineLight3b &&
       // V85: the squeeze bluffs are the same chart classes, at the squeeze width.
       (callers === 0 || def85) &&
       !heroLimpedEarlier &&

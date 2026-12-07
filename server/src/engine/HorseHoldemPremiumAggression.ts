@@ -210,6 +210,13 @@ export interface HoldemPremiumInput {
    * (`read.raises >= 1`) still triggers a mandatory limp-3-bet.
    */
   epLimpTrap?: boolean;
+  /**
+   * True when an explicit priced slowplay / tournament-aggression option
+   * (`horseSlowplayIsPriced` or `holdemTournamentAggressionIsPriced`) priced
+   * this postflop `check`. Rule 3 (`postflopVerdict`) respects an explicitly
+   * priced check instead of flipping it back into a bet. Default false.
+   */
+  slowplayPricedCheck?: boolean;
 }
 
 export interface HoldemPremiumVerdict<D extends HoldemPremiumDecision = HoldemPremiumDecision> {
@@ -602,10 +609,20 @@ function preflopVerdict(
 ): HoldemPremiumVerdict | null {
   const read = readPreflop(i);
   const toCall = toCallOf(i);
+  const callAmt = Math.min(Math.max(0, finite(i.hero.stack)), Math.max(0, toCall));
   const { legal } = legalMenu(i);
-  const bb = finite(i.bigBlind);
 
-  const deepEnough = effectiveBB(i, read.lastRaiserSeat) > PUSH_FOLD_EFFECTIVE_BB;
+  // Match Rule 2 & fourBetCommitsAgainstEveryJammer when holdemPremiumFourBetIsOneSize is ON:
+  // deep enough if ANY live opponent is above push/fold depth. When OFF, preserve the exact legacy
+  // last-raiser depth check and bare call decision shape for 100% flag-off byte-identity.
+  const deepEnough =
+    i.fourBetIsOneSize === true
+      ? effectiveBB(i, null) > PUSH_FOLD_EFFECTIVE_BB
+      : effectiveBB(i, read.lastRaiserSeat) > PUSH_FOLD_EFFECTIVE_BB;
+  const callDecision =
+    i.fourBetIsOneSize === true
+      ? { action: 'call' as const, amount: callAmt }
+      : { action: 'call' as const };
 
   // 4b. A horse whose 4-bet was re-raised never folds: it calls, and AA/KK
   // continue into rule 2 below and put the rest in.
@@ -616,7 +633,7 @@ function preflopVerdict(
     heroFourBetWasReRaised(read) &&
     fourBetCommits(i, h, read, finite(i.hero.bet)).commits
   ) {
-    if (legal.has('call')) continued = keepThink(decision, { action: 'call' });
+    if (legal.has('call')) continued = keepThink(decision, callDecision);
     else if (legal.has('all_in')) continued = keepThink(decision, { action: 'all_in' });
   }
   if (continued) {
@@ -648,6 +665,30 @@ function preflopVerdict(
   // 4a. A sized re-raise over a 3-bet or more is made only with QQ+/AK that
   // can call the jam it invites. Every other hand calls instead, and QQ/AK
   // too deep for the price flat, so no 4-bet is ever made to fold.
+  // FIND15 holdemPremiumFourBetIsOneSize: also normalizes a premium all-in over a 3-bet
+  // when deepEnough and the one rule-2 size is a legal non-all-in raise (eliminating jam-vs-4bet flips).
+  if (
+    i.fourBetIsOneSize === true &&
+    decision.action === 'all_in' &&
+    read.raises === 2 &&
+    read.heroRaiseLevel < 3 &&
+    toCall > 0.005 &&
+    legal.has('call') &&
+    deepEnough &&
+    isPremium(h)
+  ) {
+    const one = FOUR_BET_MULTIPLE * read.level + read.callersSinceLastRaise * read.level;
+    const sized = wager(i, one, 'raise');
+    if (sized && sized.action === 'raise') {
+      if (!fourBetCommitsAgainstEveryJammer(i, h, read, one)) {
+        return {
+          rule: 'premium_four_bet_one_size',
+          decision: keepThink(decision, { action: 'call', amount: callAmt }),
+        };
+      }
+      return { rule: 'premium_four_bet_one_size', decision: keepThink(decision, sized) };
+    }
+  }
   if (
     decision.action === 'raise' &&
     read.raises >= 2 &&
@@ -656,7 +697,10 @@ function preflopVerdict(
     deepEnough
   ) {
     if (!isPremium(h)) {
-      return { rule: 'no_four_bet_bluff', decision: keepThink(decision, { action: 'call' }) };
+      return {
+        rule: 'no_four_bet_bluff',
+        decision: keepThink(decision, callDecision),
+      };
     }
     // FIND15 holdemPremiumFourBetIsOneSize: the brain's own 4-bet size is a draw (PF-4bet-size, 2.2-2.6x) and its
     // wish to 4-bet rather than flat rides the preflop strength jitter (V7-strength-jitter); rule 4a priced that
@@ -668,7 +712,7 @@ function preflopVerdict(
       if (!fourBetCommitsAgainstEveryJammer(i, h, read, one)) {
         return {
           rule: 'premium_four_bet_one_size',
-          decision: keepThink(decision, { action: 'call' }),
+          decision: keepThink(decision, { action: 'call', amount: callAmt }),
         };
       }
       const sized = wager(i, one, 'raise');
@@ -680,7 +724,7 @@ function preflopVerdict(
     if (!fourBetCommitsAgainstEveryJammer(i, h, read, to)) {
       return {
         rule: 'premium_flat_deep_three_bet',
-        decision: keepThink(decision, { action: 'call' }),
+        decision: keepThink(decision, callDecision),
       };
     }
   }
@@ -739,6 +783,7 @@ function postflopVerdict(
   i: HoldemPremiumInput
 ): HoldemPremiumVerdict | null {
   if (decision.action !== 'check') return null;
+  if (i.slowplayPricedCheck === true) return null;
   if (toCallOf(i) > 0.005) return null;
   const cards = i.hero.cards;
   if (!isPremiumMadeHand(cards, i.board)) return null;

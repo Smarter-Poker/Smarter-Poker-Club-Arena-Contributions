@@ -53,7 +53,7 @@ Unowned blanket random coin flip `H4` (`HorseLogic.ts`: `!isRiver && wetness < 0
 
 The `- Replay:` rows below are the r1 rows (scorer-written, r1 code). r2 results follow in their own section.
 
-HVH48 `D` (NLH cash, 3,891 audited / 2,734 replayed) + `E` (NLH tournament, 10,937 audited / 5,356 replayed), AsOf opponent memory (76,098 settled `has_human` hands), seeds `1, 7, 42`, base switch `prod-switch-20261120T2115Z.json`, deduplicated on `(hand, seat, decision time, toCall, currentBet)` (0 duplicates). Note: because `horseSlowplayIsPriced` is `OPTION_SWITCH_REFUSED`, the replay runner injects `horseSlowplayIsPriced: true` on top of the sanitized base switch set and passes `--allow-unchanged h4_priced` to `audited-decision-replay.ts` for zero-change splits.
+HVH48 `D` (NLH cash, 3,891 audited / 2,734 replayed) + `E` (NLH tournament, 10,937 audited / 5,356 replayed), AsOf opponent memory (76,098 settled `has_human` hands), seeds `1, 7, 42`, base switch `prod-switch-20261120T2115Z.json`, deduplicated on `(hand, seat, decision time, toCall, currentBet)` (0 duplicates). Note (historical, 2026-11-22): at the time of this r1 run before its 2026-12-06 switch registration, the replay runner injected `horseSlowplayIsPriced: true` on top of the sanitized base switch set and passed `--allow-unchanged h4_priced` to `audited-decision-replay.ts` for zero-change splits.
 
 - Replay: fixed 0; newlyWrong 0; changed 2; unchanged 2732; unjudged 2; set hvh48-D-nlh-cash-asof; scorer 5302af2ab3e; source placed verdict-only; arm h4_priced vs off; replayed 2734 of 3891
 - Replay: fixed 0; newlyWrong 0; changed 2; unchanged 5354; unjudged 2; set hvh48-E-nlh-tourney-asof; scorer 5302af2ab3e; source placed verdict-only; arm h4_priced vs off; replayed 5356 of 10937
@@ -75,7 +75,7 @@ HVH48 `D` (NLH cash, 3,891 audited / 2,734 replayed) + `E` (NLH tournament, 10,9
 
 Receipts across D + E: `horse_slowplay_priced_bet` fired 77 times (`45` D, `32` E); `horse_slowplay_priced_checked` fired `0` times. Resized-only rows (`33` D, `22` E) arise solely from eliminating the `fastRandom() < params.slowplayFreq` coin flip ahead of downstream `monsterFrac` sizing jitter.
 
-Verdict: **Hard safety PASS** (`0` illegal / `0` refusals / `0` errors across 8,090 replayed nodes), action-only real-card EV delta is `+2.477 +/- 0.584 bb` (`n=4`), and pooled people-only real-card EV delta is `+0.313 +/- 0.279 bb` (`n=13`, `+0.352 +/- 0.454 bb` without top person), **but `n = 13 < 20` on people-only changed decisions -> `Evidence NOT MET` -> stays strictly dark (`OPTION_SWITCH_REFUSED`, zero SQL migrations).**
+Verdict (r1, 2026-11-22): **Hard safety PASS** (`0` illegal / `0` refusals / `0` errors across 8,090 replayed nodes), action-only real-card EV delta is `+2.477 +/- 0.584 bb` (`n=4`), and pooled people-only real-card EV delta is `+0.313 +/- 0.279 bb` (`n=13`, `+0.352 +/- 0.454 bb` without top person), **but `n = 13 < 20` on people-only changed decisions -> `Evidence NOT MET` -> stays strictly dark (OFF).**
 
 ## r2, r2b and r2c replay (2026-11-24, measured inputs; r2b = no stab in position; r2c = stab only by players acting after, per-opponent conditioning)
 
@@ -90,7 +90,7 @@ Same material as r1: r1 harness copied and repointed only (`hd-01BNteGZ/sp/repla
 | E people               | 681      | 1 (1 / 0) / 6 / 0-0-1  | 1 (1 / 0) / 6 / 0-0-1  | 1 (1 / 0) / 6 / 0-0-1  |
 | E people, top excluded | 317      | 0 / 2 / 0-0-0          | 0 / 2 / 0-0-0          | 0 / 2 / 0-0-0          |
 
-Receipts: r2 `horse_slowplay_priced_bet` 76 / `horse_slowplay_priced_checked` 1; r2b and r2c 77 / 0. The single r2 priced check (E, Horse-only, in position, turn; scored newly wrong) is a bet under r2b and r2c. The base arm is identical across r2, r2b and r2c on every node; r2c equals r2b on every decision, and on nodes where the base arm is unchanged from r1, r2c equals r1 on every decision (action and amount). No scorer-written Replay row: the committed scorer refuses to write an authority row from this harness because its rows declare no option set. Real-card EV leg not run (r1 grading cards no longer exist; hole cards not selected). Verdict: hard safety PASS; **Evidence NOT MET** (people-only changed decisions n = 1; real-card leg not run; known limitations above). Stays dark (`OPTION_SWITCH_REFUSED`).
+Receipts: r2 `horse_slowplay_priced_bet` 76 / `horse_slowplay_priced_checked` 1; r2b and r2c 77 / 0. The single r2 priced check (E, Horse-only, in position, turn; scored newly wrong) is a bet under r2b and r2c. The base arm is identical across r2, r2b and r2c on every node; r2c equals r2b on every decision, and on nodes where the base arm is unchanged from r1, r2c equals r1 on every decision (action and amount). No scorer-written Replay row: the committed scorer refuses to write an authority row from this harness because its rows declare no option set. Real-card EV leg not run (r1 grading cards no longer exist; hole cards not selected). Verdict (r2/r2b/r2c, 2026-11-24): hard safety PASS; **Evidence NOT MET** (people-only changed decisions n = 1; real-card leg not run; known limitations above). Stays dark (OFF).
 
 ## Graded 2026-11-28: Stays OFF On Main's Pricing
 
@@ -120,8 +120,8 @@ The 2026-11-28 people-only replay ended at 12 changed decisions against the bar 
 - Every change is an old coin-flip check made a bet (flop 12, turn 8). No priced check against people. A further 175 decisions kept their action and changed size only; they do not count toward the 20.
 - Real cards: +3.13 ± 0.81 bb per changed decision (total +62.69 bb). Without the most frequent person: 17 decisions, +3.09 ± 0.94 bb. Cash +6.38 ± 2.08 (6), tournament +1.74 ± 0.38 (14). Sizes included: 194 graded decisions, +0.35 ± 0.14 bb.
 - By the declared rule the reach leg and the real-card leg are met and the second look is not taken. The "fixed at least as many as newly wrong" leg cannot be evaluated on these hands (they carry no audit verdicts), so the whole bar is not declared met by this lane.
-- What this does not show: nothing live. The option is unregistered, has no switch row and has never decided a real hand. Limitations S2, S3, S4 and S6 above stand, and in practice the option is close to "bet the monster when someone can still act behind" against people.
-- Next step belongs to the switch lane: registration, a shadow stage and a rollback rule. The option stays OFF in source until then.
+- What this does not show (as of 2026-12-05): nothing live yet (no switch row and never decided a real hand). Limitations S2, S3, S4 and S6 above stand, and in practice the option is close to "bet the monster when someone can still act behind" against people.
+- Registration status (updated 2026-12-06): registered default OFF via `supabase/migrations/20261206235958_horse_option_register_slowplay_priced.sql` with shadow stage entry and rollback rule above; remains OFF in production pending shadow verification and the remaining switch-gate criteria.
 
 ## The Coin Flip It Removes (Owner Ruling 2026-12-03)
 

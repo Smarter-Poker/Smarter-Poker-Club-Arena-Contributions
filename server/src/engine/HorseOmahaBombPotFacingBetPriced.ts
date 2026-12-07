@@ -48,11 +48,23 @@ import {
 } from './HorseEval.js';
 import { realizationFactor } from './GtoFacingDefenseV32.js';
 import {
+  OMAHA_BET_READ_MIN_SHOWN,
+  OMAHA_BET_READ_Q_MAX,
+  OMAHA_BET_READ_Q_MIN,
   omahaBetReadBluffShare,
   omahaBetReadIsLaterBarrel,
   omahaBetReadOf,
+  omahaOwnRecordKeyOf,
+  omahaOwnRecordOf,
   type OmahaBetRead,
 } from './HorseOmahaBetRead.js';
+import {
+  omahaPeopleCellKeyOf,
+  omahaPeopleFlopCell,
+  omahaPeopleNonTop20Reference,
+  omahaPeoplePriorRecordRatio,
+} from './HorseOmahaFacingBetPeoplePrior.js';
+import { potFraction } from './HorseRecordKey.js';
 import { noteFire } from './BrainTelemetry.js';
 
 /** People's answers to a wager in PLO5 bomb pots (call or raise = continue), FIT window 2026-11-19T23:30Z to
@@ -311,11 +323,14 @@ function nodeKey(player: SeatPlayer, gs: HorseGameStateV2, street: string): stri
     )
     .join(',');
   const hist = (gs.actionHistory ?? [])
-    .map((a) => `${a.stage[0]}${a.seat}${a.action}${a.amount ?? 0}`)
+    .map(
+      (a) => `${a.stage[0]}${a.seat}${a.action}${a.amount ?? 0}${a.isFullRaise === true ? 'R' : ''}`
+    )
     .join(';');
   return [
     street,
     player.seat,
+    gs.dealerSeat ?? 0,
     cardsKey(player.cards),
     cardsKey(player.knownDeadCards),
     cardsKey(gs.communityCards),
@@ -351,6 +366,10 @@ const CLEAR_MARGIN = 3;
 interface ReadShape {
   inn: number;
   yet: number;
+  /** Expected main-pot addition per continuing player still to act (capped by each player's call and Hero's cap). */
+  meanYetCall: number;
+  /** True when Hero's call puts Hero all-in (100% equity realization on flop/turn). */
+  allInCall: boolean;
   bettor: { seat: number; raised: boolean; top: number; potFrac: number } | null;
   pool: number;
   betShare: number;
@@ -372,14 +391,14 @@ function priceFrom(
 ): BombPotPrice {
   const cont = BOMB_POT_PEOPLE_CONTINUE[street];
   const c = cont.k / cont.n;
-  const R = realizationFactor({ street, inPosition: inp.inPosition });
+  const R = shape.allInCall ? 1 : realizationFactor({ street, inPosition: inp.inPosition });
   const pay = Math.max(0, 1 - inp.deduction);
   let ev = -toCall;
   let se = 0;
   for (let k = 0; k <= shape.yet; k++) {
     const w = binom(shape.yet, k, c);
     const e = prefix[shape.inn + k];
-    const scale = w * R * (pot + toCall * (1 + k)) * pay;
+    const scale = w * R * (pot + toCall + k * shape.meanYetCall) * pay;
     ev += scale * e;
     // one sample prices every k, so the errors add (fully correlated), never in quadrature
     se += scale * seOf(e, samples, shape.pool);
@@ -430,15 +449,89 @@ export function bombPotFacingBetPrice(
   const street = streetOf(gs);
   if (street === null) return null;
   const stack = Math.max(0, player.stack ?? 0);
-  const toCall = Math.min(stack, Math.max(0, (gs.currentBet ?? 0) - (player.bet ?? 0)));
+  const heroBet = Math.max(0, player.bet ?? 0);
+  const cur = gs.currentBet ?? 0;
+  const rawToCall = Math.max(0, cur - heroBet);
+  const toCall = Math.min(stack, rawToCall);
   if (!(toCall > 0)) return null;
-  const pot = Math.max(0, gs.pot ?? 0);
-  const node = nodeKey(player, gs, street);
-  const key = `${node}|${inp.inPosition ? 1 : 0}|${inp.deduction}|${inp.ownRecord === true ? 1 : 0}`;
-  if (priceCache.has(key)) return priceCache.get(key) ?? null;
+  const heroCap = heroBet + stack;
+  let excessOnStreet = 0;
+  for (const p of gs.players) {
+    if (p.seat === player.seat) continue;
+    const pb = Math.max(0, p.bet ?? 0);
+    if (pb > heroCap) excessOnStreet += pb - heroCap;
+  }
+  const uncallable = Math.max(Math.max(0, rawToCall - stack), excessOnStreet);
+  const pot = Math.max(0, (gs.pot ?? 0) - uncallable);
+  const allInCall = toCall >= stack - 1e-9;
   const live = gs.players.filter(
     (p) => p.seat !== player.seat && !p.is_folded && (!p.is_sitting_out || p.is_all_in)
   );
+  const node = nodeKey(player, gs, street);
+  const bettor = live.length > 0 ? bombPotBettorRead(player.seat, gs, street) : null;
+  // v3: his range is WEIGHTED (top F at 1 - q, below at qF / (1 - F)); F and q from people, moved by his own record
+  // Resolved BEFORE checking priceCache so different bettors or mutated opponent records never return stale prices.
+  const bettorP = bettor ? gs.players.find((p) => p.seat === bettor.seat) : undefined;
+  let read: OmahaBetRead | null = null;
+  let ownRec: { shown: number; value: number } | null = null;
+  if (bettor && !bettor.raised && inp.ownRecord === true && bettorP?.user_id) {
+    try {
+      const laterBarrel = omahaBetReadIsLaterBarrel(gs.actionHistory, street, bettor.seat);
+      read = omahaBetReadOf(bettorP.user_id, 'plo5', street, bettor.potFrac, false, laterBarrel);
+      if (read === null && (street === 'flop' || street === 'turn')) {
+        const rec = omahaOwnRecordOf(
+          bettorP.user_id,
+          omahaOwnRecordKeyOf({
+            game: 'plo5',
+            street,
+            size: potFraction(bettor.potFrac),
+            line: 'any',
+            countsHidden: false,
+          })
+        );
+        if (rec && rec.shown >= OMAHA_BET_READ_MIN_SHOWN - 1e-9) {
+          ownRec = rec;
+        }
+      }
+    } catch {
+      read = null;
+      ownRec = null;
+    }
+  }
+  const F = bettor ? (bettor.raised ? bettor.top : bombPotBetFrequency(bettor.top, read)) : 1;
+  let q = bettor && !bettor.raised ? bombPotBluffShare(street, bettor.potFrac, read) : 0;
+  let hasOwnRecord = read !== null && read.source === 'person';
+  if (bettor && !bettor.raised && read === null && ownRec !== null) {
+    const multiway = live.length > 1;
+    const ref =
+      street === 'flop'
+        ? {
+            value: omahaPeopleFlopCell(bettor.potFrac, false, multiway).nonTop20,
+            key: omahaPeopleCellKeyOf('flop', bettor.potFrac, false, multiway),
+          }
+        : omahaPeopleNonTop20Reference('turn', bettor.potFrac, false, multiway);
+    const { ratio, shown } = omahaPeoplePriorRecordRatio(
+      ownRec,
+      ref,
+      undefined,
+      street === 'flop' ? 'flopPeoplePrior' : 'peoplePrior'
+    );
+    if (shown >= OMAHA_BET_READ_MIN_SHOWN - 1e-9) {
+      q = Math.max(OMAHA_BET_READ_Q_MIN, Math.min(OMAHA_BET_READ_Q_MAX, q * ratio));
+      hasOwnRecord = true;
+    }
+  }
+  const key = [
+    node,
+    inp.inPosition ? 1 : 0,
+    inp.deduction,
+    inp.ownRecord === true ? 1 : 0,
+    bettorP?.user_id ?? '',
+    F.toFixed(6),
+    q.toFixed(6),
+    hasOwnRecord ? 1 : 0,
+  ].join('|');
+  if (priceCache.has(key)) return priceCache.get(key) ?? null;
   let out: BombPotPrice | null = null;
   if (live.length > 0) {
     const reads: Array<OppPostflopRead | null> = [];
@@ -457,8 +550,6 @@ export function bombPotFacingBetPrice(
     } catch {
       bands = live.map(() => null);
     }
-    const cur = gs.currentBet ?? 0;
-    const bettor = bombPotBettorRead(player.seat, gs, street);
     const order = live.map((p, i) => ({ p, i }));
     const isIn = (p: SeatPlayer) => p.is_all_in || (p.bet ?? 0) >= cur - 1e-9;
     const inn = order
@@ -466,25 +557,13 @@ export function bombPotFacingBetPrice(
       .sort((a, b) => (a.p.seat === bettor?.seat ? -1 : b.p.seat === bettor?.seat ? 1 : 0));
     const yet = order.filter((x) => !isIn(x.p));
     const sorted = [...inn, ...yet];
-    // v3: his range is WEIGHTED (top F at 1 - q, below at qF / (1 - F)); F and q from people, moved by his own record
-    const bettorP = bettor ? gs.players.find((p) => p.seat === bettor.seat) : undefined;
-    let read: OmahaBetRead | null = null;
-    if (bettor && !bettor.raised && inp.ownRecord === true && bettorP?.user_id) {
-      try {
-        read = omahaBetReadOf(
-          bettorP.user_id,
-          'plo5',
-          street,
-          bettor.potFrac,
-          false,
-          omahaBetReadIsLaterBarrel(gs.actionHistory, street, bettor.seat)
-        );
-      } catch {
-        read = null;
-      }
-    }
-    const F = bettor ? (bettor.raised ? bettor.top : bombPotBetFrequency(bettor.top, read)) : 1;
-    const q = bettor && !bettor.raised ? bombPotBluffShare(street, bettor.potFrac, read) : 0;
+    const yetContribSum = yet.reduce((sum, x) => {
+      const pBet = Math.max(0, x.p.bet ?? 0);
+      const pStack = Math.max(0, x.p.stack ?? 0);
+      const pNewTotal = Math.min(cur, pBet + pStack);
+      return sum + Math.max(0, Math.min(pNewTotal, heroCap) - Math.min(pBet, heroCap));
+    }, 0);
+    const meanYetCall = yet.length > 0 ? yetContribSum / yet.length : 0;
     const below = bombPotBelowWeight(F, q);
     const bettorF = bettor ? { ...bettor, top: F } : null;
     const gates: Array<MultiBoardOppGate | null> = sorted.map((x) =>
@@ -499,11 +578,13 @@ export function bombPotFacingBetPrice(
     const shape: ReadShape = {
       inn: inn.length,
       yet: yet.length,
+      meanYetCall,
+      allInCall,
       bettor: bettorF,
       pool: Infinity,
       betShare: F,
       bluffShare: q,
-      ownRecord: read !== null && read.source === 'person',
+      ownRecord: hasOwnRecord,
     };
     const rng = saveFastRandom();
     try {
@@ -548,7 +629,7 @@ export function bombPotFacingBetPrice(
       if (r.prefixEquity && r.prefixEquity.length === sorted.length + 1) {
         const sh: ReadShape = {
           ...shape,
-          bettor: r.gated ? bettor : null,
+          bettor: r.gated ? bettorF : null,
           pool: r.gated ? poolSize : Infinity,
         };
         out = priceFrom(
@@ -643,16 +724,18 @@ export function omahaBombPotFacingBetRule(
   if (price === null) return ruled;
   const want = bombPotPricedKind(price, was);
   const stack = Math.max(0, player.stack ?? 0);
+  const decisive = Math.abs(price.evCall) > price.se;
   if (want === 'fold') {
-    if (inp.telemetry) noteFire('omaha_bomb_pot_priced_fold');
+    if (inp.telemetry && decisive) noteFire('omaha_bomb_pot_priced_fold');
     return was === 'fold' ? ruled : { ...ruled, action: 'fold', amount: undefined };
   }
   if (want === 'call') {
-    if (inp.telemetry) noteFire('omaha_bomb_pot_priced_call');
+    if (inp.telemetry && decisive) noteFire('omaha_bomb_pot_priced_call');
     if (was === 'call') return ruled;
+    const { continuationGuard: _staleGuard, ...clean } = ruled;
     return price.toCall >= stack - 1e-9
-      ? { ...ruled, action: 'all_in', amount: undefined }
-      : { ...ruled, action: 'call', amount: price.toCall };
+      ? { ...clean, action: 'all_in', amount: undefined }
+      : { ...clean, action: 'call', amount: price.toCall };
   }
   return ruled;
 }

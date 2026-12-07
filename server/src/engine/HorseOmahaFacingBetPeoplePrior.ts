@@ -109,6 +109,8 @@ export interface OmahaPeoplePriorInput {
    *  that line (HorseMind.omahaCheckedLineRecordOf); the non-value share it allows replaces people's as the prior mean
    *  of his shown record. Read only when `frequency` is absent (the caller prices the two separately). */
   lineFrequency?: { bets: number; opps: number } | null;
+  /** Emit `omaha_record_own_cell_read` telemetry only when explicitly opted in (`telemetry === true`). Default false. */
+  telemetry?: boolean;
 }
 export interface OmahaPeoplePriorShare {
   /** the non-value share priced */
@@ -128,6 +130,8 @@ export interface OmahaPeoplePriorShare {
    *  bets of the cell, the balanced share behind a thin cell as the river's bottom region takes it, moved by his own
    *  record with the rest of the share); absent when not asked or not measured */
   giveUp?: number;
+  /** true when his record was read against its own-cell population reference (omahaRecordReadsItsOwnCell) */
+  ownCellRead?: boolean;
 }
 
 type Cell = { n: number; share: number | null };
@@ -280,18 +284,21 @@ export function omahaPeoplePriorRecordRatio(
   rec: { shown: number; value: number } | null,
   ref: KeyedReference,
   priorMean?: number,
-  site: RecordComparisonSite = 'peoplePrior'
-): { ratio: number; shown: number } {
+  site: RecordComparisonSite = 'peoplePrior',
+  telemetry = false
+): { ratio: number; shown: number; ownCellRead: boolean } {
   // omahaRecordReadsItsOwnCell: a record that carries people's share in its own cell is read against that share
   const own = ownReferenceOf(rec);
   const r = own ?? ref;
   const pNT = r.value;
   if (rec && pNT !== null) noteRecordComparison(site, rec, r.key);
-  if (own && pNT !== null) noteFire('omaha_record_own_cell_read');
   const shown = rec && pNT !== null && Number.isFinite(rec.shown) && rec.shown > 0 ? rec.shown : 0;
+  const ownCellRead = Boolean(own && pNT !== null && (shown > 0 || priorMean !== undefined));
+  if (ownCellRead && telemetry === true) noteFire('omaha_record_own_cell_read');
   // omahaRiverBetPriorReadsHisFrequency: the prior mean of his record is his frequency's share, not people's
   const m = priorMean !== undefined && pNT !== null ? priorMean : pNT;
-  if (!(shown > 0)) return { ratio: m !== null && pNT !== null ? m / pNT : 1, shown: 0 };
+  if (!(shown > 0))
+    return { ratio: m !== null && pNT !== null ? m / pNT : 1, shown: 0, ownCellRead };
   const value = Math.max(0, Math.min(shown, Number.isFinite(rec!.value) ? rec!.value : 0));
   return {
     ratio:
@@ -299,6 +306,7 @@ export function omahaPeoplePriorRecordRatio(
       (OMAHA_PEOPLE_PRIOR_RECORD_BETS + shown) /
       pNT!,
     shown,
+    ownCellRead,
   };
 }
 
@@ -356,37 +364,40 @@ export function omahaPeoplePriorShare(input: OmahaPeoplePriorInput): OmahaPeople
   // omahaTurnBetPriorIsPotTypeSplit: his record (pot-blind, shown only, the learner's own cell and size bucket) is read
   // against people's share in that same unit, never against the price's line-blind heads-up cell
   const turnPotRef = !!input.turnPot && input.street === 'turn' && !input.isRaise;
-  // omahaRecordReadsItsOwnCell: his record's own-cell reference, when it carries one, is the reference throughout
-  // (his frequency and line priors are read in the same unit)
+  // omahaRecordReadsItsOwnCell: his record's own-cell reference, when it carries one, is the reference for his shown
+  // record. When his own cell is thin (< 12 population shown, own.value === null), keep the shown-record ratio gated
+  // off (never comparing his shown record against a mismatched people cell), while falling back `freqPnt` to the
+  // people cell so river frequency and line-frequency priors are never silently killed by thin own cells.
+  const peopleRef: KeyedReference = turnPotRef
+    ? omahaTurnPotRecordReferenceKeyed(input.potFrac, input.turnPot!.barrel)
+    : omahaPeopleNonTop20Reference(
+        input.street,
+        input.potFrac,
+        input.isRaise,
+        input.multiway,
+        input.hidden
+      );
   const own = input.isRaise ? null : ownReferenceOf(input.record);
-  const ref: KeyedReference = own
-    ? own
-    : turnPotRef
-      ? omahaTurnPotRecordReferenceKeyed(input.potFrac, input.turnPot!.barrel)
-      : omahaPeopleNonTop20Reference(
-          input.street,
-          input.potFrac,
-          input.isRaise,
-          input.multiway,
-          input.hidden
-        );
-  const pNT = ref.value;
+  const ownThin = own !== null && own.value === null;
+  const ref: KeyedReference = own ?? peopleRef;
+  const freqPnt = ownThin ? peopleRef.value : ref.value;
   const freq =
     input.frequency && input.street === 'river' && !input.isRaise
       ? input.frequencyTwoWay === true
-        ? omahaRiverFrequencyPriorTwoWay(input.frequency, pNT)
-        : omahaRiverFrequencyPrior(input.frequency, pNT)
+        ? omahaRiverFrequencyPriorTwoWay(input.frequency, freqPnt)
+        : omahaRiverFrequencyPrior(input.frequency, freqPnt)
       : null;
   const line =
     !freq && input.lineFrequency && input.street === 'river' && !input.isRaise
-      ? omahaRiverLinePrior(input.lineFrequency, pNT)
+      ? omahaRiverLinePrior(input.lineFrequency, freqPnt)
       : null;
   const priorMean = freq ? freq.nonValue : line ? line.nonValue : undefined;
-  const { ratio, shown } = omahaPeoplePriorRecordRatio(
-    rec,
-    ref,
+  const { ratio, shown, ownCellRead } = omahaPeoplePriorRecordRatio(
+    ownThin ? null : rec,
+    ownThin ? peopleRef : ref,
     priorMean,
-    turnPotRef ? 'peoplePriorTurnPot' : 'peoplePrior'
+    turnPotRef ? 'peoplePriorTurnPot' : 'peoplePrior',
+    input.telemetry === true
   );
   const share = clamp(prior * ratio);
   let regions: { core: number; middle: number; bottom: number } | null = null;
@@ -424,6 +435,7 @@ export function omahaPeoplePriorShare(input: OmahaPeoplePriorInput): OmahaPeople
     shown,
     regions,
     ...(giveUp !== undefined ? { giveUp } : {}),
+    ...(ownCellRead ? { ownCellRead: true } : {}),
   };
 }
 
@@ -479,6 +491,8 @@ export interface OmahaFlopPeoplePriorInput {
   record: { shown: number; value: number } | null;
   /** omahaPeoplePriorCountsHiddenBets: the game and pot type whose hidden-corrected flop cell replaces the pooled one */
   hidden?: OmahaPeoplePriorHiddenKey | null;
+  /** Emit `omaha_record_own_cell_read` telemetry only when explicitly opted in (`telemetry === true`). Default false. */
+  telemetry?: boolean;
 }
 
 /** The balanced non-value share of a flop bet: one street on a final call, three otherwise. */
@@ -502,14 +516,15 @@ export function omahaFlopPeoplePriorShare(
   if (balanced === null) return null;
   const cell = omahaPeopleFlopCell(input.potFrac, input.isRaise, input.multiway, input.hidden);
   const prior = omahaPeoplePriorBlend({ n: cell.n, share: cell.share }, balanced);
-  const { ratio, shown } = omahaPeoplePriorRecordRatio(
+  const { ratio, shown, ownCellRead } = omahaPeoplePriorRecordRatio(
     input.isRaise ? null : input.record,
     {
       value: cell.nonTop20,
       key: omahaPeopleCellKeyOf('flop', input.potFrac, input.isRaise, input.multiway, input.hidden),
     },
     undefined,
-    'flopPeoplePrior'
+    'flopPeoplePrior',
+    input.telemetry === true
   );
   return {
     share: clamp(prior * ratio),
@@ -519,5 +534,6 @@ export function omahaFlopPeoplePriorShare(
     prior,
     shown,
     regions: null,
+    ...(ownCellRead ? { ownCellRead: true } : {}),
   };
 }

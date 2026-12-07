@@ -1203,4 +1203,27 @@ describe('holdemTournamentAggressionIsPriced: HorseLogic.decide end-to-end invar
     });
     expect(v58Disabled.fires.v58_made_hand_cell_skip).toBeUndefined();
   });
+
+  it('N-M6: discounts non-all-in low-SPR 0.40x bet for post-call realization and raise-back risk instead of assuming 1.00 realization', () => {
+    // Marginal pair OOP multiway at SPR ~0.785 under bubble ICM: previously the 0.40x non-all-in bet
+    // got 1.00 realization and 0 raise-back risk vs checkReal < 1, falsely outranking check.
+    const marginalOop = priceHoldemTournamentLowSprDecision({
+      street: 'flop',
+      equity: 0.45,
+      cat: 2,
+      pot: 60_000,
+      heroStack: 48_000,
+      effBehind: 48_000,
+      minBet: 10_000,
+      inPosition: false,
+      oppCount: 2,
+      wetness: 0.45,
+      texture: 'unpaired_nonmono',
+      drawsLive: true,
+      icmRisk: 0.24,
+      bubblePressure: 0,
+      ownBountyScale: 1,
+    });
+    expect(marginalOop.action).toBe('check');
+  });
 });

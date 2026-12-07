@@ -486,20 +486,50 @@ const MC_ESTIMATE_MEMO_MAX = 1_024;
  * When OFF (default false), every key, seed, object, and value is 100% bit-identical.
  */
 let icmTableSharedCacheActive = false;
+/**
+ * Read-only cache mode for shadow / second-look evaluations (N-M12): cache lookups still reuse warm
+ * populations, but NEVER insert, evict, reorder LRU, increment hit/build/eviction stats, mutate
+ * `mcSeatsServed`, or write to `estimateMemo`.
+ */
+let icmTableSharedCacheReadOnlyActive = false;
 
-export function withIcmTableSharedCache<T>(on: boolean, fn: () => T): T {
-  const previous = icmTableSharedCacheActive;
+export function withIcmTableSharedCache<T>(
+  on: boolean,
+  fn: () => T,
+  readOnlyCache: boolean = false
+): T {
+  const prevOn = icmTableSharedCacheActive;
+  const prevRo = icmTableSharedCacheReadOnlyActive;
   icmTableSharedCacheActive = on;
+  icmTableSharedCacheReadOnlyActive = prevRo || readOnlyCache;
   try {
     return fn();
   } finally {
-    icmTableSharedCacheActive = previous;
+    icmTableSharedCacheActive = prevOn;
+    icmTableSharedCacheReadOnlyActive = prevRo;
+  }
+}
+
+export function withIcmTableSharedCacheReadOnly<T>(fn: () => T): T {
+  const prevRo = icmTableSharedCacheReadOnlyActive;
+  icmTableSharedCacheReadOnlyActive = true;
+  try {
+    return fn();
+  } finally {
+    icmTableSharedCacheReadOnlyActive = prevRo;
   }
 }
 
 export function icmTableSharedCacheOn(): boolean {
   return icmTableSharedCacheActive;
 }
+
+export function icmTableSharedCacheReadOnly(): boolean {
+  return icmTableSharedCacheReadOnlyActive;
+}
+
+/** Conservative per-entry memory estimate for `estimateMemo` (string key + result object + Map overhead, N-M12). */
+const MC_ESTIMATE_MEMO_ENTRY_BYTES = 256;
 
 interface SharedMcPopulation {
   reference: number[];
@@ -518,6 +548,8 @@ interface SharedMcPopulation {
   prefixErrorBounds: Map<number, number>;
   estimateMemo: Map<string, { equity: number; errorBound: number; standardError: number }>;
   bytes: number;
+  /** Back-reference to the live cache entry while resident so `estimateMemo` growth updates cache byte accounting (N-M12). */
+  cachedEntry?: { bytes: number } | null;
 }
 
 type CachedMcEntry =
@@ -641,11 +673,18 @@ function evictMcEstimatorCacheIfNeeded(): void {
     const evicted = mcEstimatorCache.get(oldestKey);
     mcEstimatorCache.delete(oldestKey);
     mcEstimatorCacheEvictions++;
-    if (evicted) mcEstimatorCacheBytes -= evicted.bytes;
+    if (evicted) {
+      mcEstimatorCacheBytes = Math.max(0, mcEstimatorCacheBytes - evicted.bytes);
+      if (evicted.kind === 'shared') evicted.population.cachedEntry = null;
+    }
   }
 }
 
-function bindSharedHeroEstimator(pop: SharedMcPopulation, heroIdx: number): IcmEquityEstimator {
+function bindSharedHeroEstimator(
+  pop: SharedMcPopulation,
+  heroIdx: number,
+  readOnly: boolean = false
+): IcmEquityEstimator {
   const heroSlot = pop.mutableSlot.get(heroIdx);
   if (heroSlot === undefined) throw new Error('ICM estimator requires a mutable hero index');
   const {
@@ -717,12 +756,15 @@ function bindSharedHeroEstimator(pop: SharedMcPopulation, heroIdx: number): IcmE
         };
       }
 
+      const isRo = readOnly || icmTableSharedCacheReadOnlyActive;
       let memoKey = `${heroSlot}|${sampleTrials}|${localStacks[0]}`;
       for (let slot = 1; slot < mutableCount; slot++) memoKey += `,${localStacks[slot]}`;
       const memoized = estimateMemo.get(memoKey);
       if (memoized !== undefined) {
-        estimateMemo.delete(memoKey);
-        estimateMemo.set(memoKey, memoized);
+        if (!isRo) {
+          estimateMemo.delete(memoKey);
+          estimateMemo.set(memoKey, memoized);
+        }
         return {
           equity: memoized.equity,
           errorBound: memoized.errorBound,
@@ -786,13 +828,26 @@ function bindSharedHeroEstimator(pop: SharedMcPopulation, heroIdx: number): IcmE
       let prefixErrorBound = prefixErrorBounds.get(sampleTrials);
       if (prefixErrorBound === undefined) {
         prefixErrorBound = maximum * Math.sqrt(Math.log(2 / MC_ERROR_ALPHA) / (2 * sampleTrials));
-        prefixErrorBounds.set(sampleTrials, prefixErrorBound);
+        if (!isRo) prefixErrorBounds.set(sampleTrials, prefixErrorBound);
       }
       const standardError = Math.sqrt(Math.max(0, variance) / sampleTrials);
-      estimateMemo.set(memoKey, { equity: mean, errorBound: prefixErrorBound, standardError });
-      if (estimateMemo.size > MC_ESTIMATE_MEMO_MAX * 4) {
-        const oldest = estimateMemo.keys().next().value;
-        if (oldest !== undefined) estimateMemo.delete(oldest);
+      if (!isRo) {
+        const sizeBefore = estimateMemo.size;
+        estimateMemo.set(memoKey, { equity: mean, errorBound: prefixErrorBound, standardError });
+        if (estimateMemo.size > MC_ESTIMATE_MEMO_MAX * 4) {
+          const oldest = estimateMemo.keys().next().value;
+          if (oldest !== undefined) estimateMemo.delete(oldest);
+        }
+        const deltaEntries = estimateMemo.size - sizeBefore;
+        if (deltaEntries > 0) {
+          const addedBytes = deltaEntries * MC_ESTIMATE_MEMO_ENTRY_BYTES;
+          pop.bytes += addedBytes;
+          if (pop.cachedEntry != null) {
+            pop.cachedEntry.bytes += addedBytes;
+            mcEstimatorCacheBytes += addedBytes;
+            evictMcEstimatorCacheIfNeeded();
+          }
+        }
       }
       return {
         equity: mean,
@@ -895,29 +950,39 @@ function sharedMonteCarloEquityEstimator(
   seatOwner?: string,
   tableShared: boolean = false
 ): IcmEquityEstimator {
-  noteSeatServed(seatOwner);
+  const readOnly = icmTableSharedCacheReadOnlyActive;
+  if (!readOnly) noteSeatServed(seatOwner);
   if (tableShared) {
     const key = monteCarloTableSharedKey(reference, prizes, mutable, maximumTrials);
     const cached = mcEstimatorCache.get(key);
     if (cached && cached.kind === 'shared') {
-      mcEstimatorCacheHits++;
-      mcEstimatorCache.delete(key);
-      mcEstimatorCache.set(key, cached);
-      return bindSharedHeroEstimator(cached.population, heroIdx);
+      if (!readOnly) {
+        mcEstimatorCacheHits++;
+        mcEstimatorCache.delete(key);
+        mcEstimatorCache.set(key, cached);
+      }
+      return bindSharedHeroEstimator(cached.population, heroIdx, readOnly);
     }
     const population = createSharedMcPopulation(reference, prizes, mutable, maximumTrials);
+    if (readOnly) {
+      return bindSharedHeroEstimator(population, heroIdx, true);
+    }
     mcEstimatorCacheBuilds++;
-    mcEstimatorCache.set(key, { kind: 'shared', population, bytes: population.bytes });
+    const entry: CachedMcEntry = { kind: 'shared', population, bytes: population.bytes };
+    population.cachedEntry = entry;
+    mcEstimatorCache.set(key, entry);
     mcEstimatorCacheBytes += population.bytes;
     evictMcEstimatorCacheIfNeeded();
-    return bindSharedHeroEstimator(population, heroIdx);
+    return bindSharedHeroEstimator(population, heroIdx, false);
   }
   const key = monteCarloEstimatorKey(reference, prizes, heroIdx, mutable, maximumTrials);
   const cached = mcEstimatorCache.get(key);
   if (cached && cached.kind === 'hero') {
-    mcEstimatorCacheHits++;
-    mcEstimatorCache.delete(key);
-    mcEstimatorCache.set(key, cached);
+    if (!readOnly) {
+      mcEstimatorCacheHits++;
+      mcEstimatorCache.delete(key);
+      mcEstimatorCache.set(key, cached);
+    }
     return cached.estimator;
   }
   const built = createMonteCarloEquityEstimatorWithSize(
@@ -927,6 +992,7 @@ function sharedMonteCarloEquityEstimator(
     mutable,
     maximumTrials
   );
+  if (readOnly) return built.estimator;
   mcEstimatorCacheBuilds++;
   mcEstimatorCache.set(key, { kind: 'hero', estimator: built.estimator, bytes: built.bytes });
   mcEstimatorCacheBytes += built.bytes;
@@ -955,6 +1021,9 @@ export function icmEstimatorCacheStats(): {
 
 /** Tests and benchmarks only: forget every cached clock population. */
 export function resetIcmEstimatorCacheForTest(): void {
+  for (const entry of mcEstimatorCache.values()) {
+    if (entry.kind === 'shared') entry.population.cachedEntry = null;
+  }
   mcEstimatorCache.clear();
   mcEstimatorCacheBytes = 0;
   mcEstimatorCacheHits = 0;
@@ -1510,7 +1579,8 @@ export function bubbleFactor(
   payouts: number[],
   heroIdx: number,
   riskChips: number,
-  mutableIndices?: number[]
+  mutableIndices?: number[],
+  seatOwner?: string
 ): number {
   if (riskChips <= 0) return 1;
   const hero = stacks[heroIdx] ?? 0;
@@ -1545,7 +1615,7 @@ export function bubbleFactor(
       heroIdx,
       mut,
       MC_MAX_TRIALS,
-      undefined,
+      seatOwner,
       true
     );
     const now = est.estimate(stacks).equity;
@@ -1585,7 +1655,8 @@ export function pairwiseBubbleFactor(
   payouts: number[],
   actorIdx: number,
   counterpartyIdx: number,
-  riskChips: number
+  riskChips: number,
+  seatOwner?: string
 ): number {
   if (
     riskChips <= 0 ||
@@ -1620,7 +1691,7 @@ export function pairwiseBubbleFactor(
       actorIdx,
       [actorIdx, counterpartyIdx],
       MC_MAX_TRIALS,
-      undefined,
+      seatOwner,
       true
     );
     const now = est.estimate(stacks).equity;
@@ -1716,6 +1787,8 @@ export function bountyChipEquivalence(input: {
   mysteryMeanCents?: number;
   buyInCents: number;
   prizePoolCents?: number;
+  /** Remaining bounty prize pool in cents (N-C5: combined with `prizePoolCents` so total equity backs total chips). */
+  bountyPoolCents?: number;
   totalChipsInPlay?: number;
   startingStackChips: number;
   bigBlind: number;
@@ -1734,13 +1807,19 @@ export function bountyChipEquivalence(input: {
   if (collectibleCents <= 0 || input.startingStackChips <= 0) {
     return { collectibleCents: 0, bountyOverlayChips: 0, bountyOverlayBB: 0 };
   }
-  // Cents of regular prize pool backing each chip currently in play; falls back
-  // to starting-stack buy-in density when live pool totals are absent.
-  const regularBuyInCents = Math.max(1, input.buyInCents * (input.isPko ? 0.5 : 1));
+  // N-C5: Total remaining equity (regular prize pool + remaining bounty pool) backs chips in play;
+  // fallback uses total buyInCents / startingStackChips (NOT regularBuyInCents) so a level-1 50/50 PKO
+  // head continuously yields ~0.25-0.33 starting stacks instead of a 2x overcount.
+  const remainingBountyPoolCents =
+    (input.bountyPoolCents ?? 0) > 0
+      ? input.bountyPoolCents!
+      : input.isPko && (input.prizePoolCents ?? 0) > 0
+        ? input.prizePoolCents!
+        : 0;
   const centsPerChip =
     (input.prizePoolCents ?? 0) > 0 && (input.totalChipsInPlay ?? 0) > 0
-      ? input.prizePoolCents! / input.totalChipsInPlay!
-      : regularBuyInCents / input.startingStackChips;
+      ? (input.prizePoolCents! + remainingBountyPoolCents) / input.totalChipsInPlay!
+      : Math.max(1, input.buyInCents) / input.startingStackChips;
   const bountyOverlayChips = centsPerChip > 0 ? collectibleCents / centsPerChip : 0;
   const bb = input.bigBlind > 0 ? input.bigBlind : 1;
   return {

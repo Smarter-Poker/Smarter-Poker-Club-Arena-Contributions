@@ -152,7 +152,11 @@ export const HORSE_REFERENCE_DECISION_SOURCE_REASONS: Readonly<Record<string, st
     'src/engine/HorseOmahaDeepTurnRealization.ts':
       'the default-off dynamic deep-stack turn realization (2026-12-06, omahaDeepTurnRealizationIsDynamic): pure arithmetic conditioning turn call equity realization on effective river SPR after call, nut redraw outs / already-computed runout robustness, and public river aggression; zero extra Monte Carlo, no clock, no identity, no random draw',
     'src/engine/HorseOmahaSizingElasticity.ts':
-      'the default-off bet-sizing fold elasticity curve (2026-12-06, omahaBetSizeReadsFoldElasticity): pure arithmetic keeping small (<0.50 pot) and big (>=0.50 pot) opponent fold records independent across candidate bet sizes; zero extra Monte Carlo, no clock, no identity, no random draw',
+      'the default-off bet-sizing fold elasticity curve (2026-12-06, omahaBetSizeReadsFoldElasticity): pure arithmetic keeping small (<=0.70 pot, anchored at 0.45 pot) and big (>0.70 pot, anchored at 0.95 pot) opponent fold records independent across candidate bet sizes; zero extra Monte Carlo, no clock, no identity, no random draw',
+    'src/engine/HorseOmahaLifetimeHudAdapter.ts':
+      'lifetime-HUD decision-packet adapter (OPPONENT-HUD / horse-recency): reads injected OpponentHudPacket fields (7-day recency-blended eff + live-session ss.st + lifetime lc counters) into Omaha preflop/postflop decision records; pure read-only adapter over public packet data, no I/O, no clock, no identity, no random draw',
+    'src/engine/opponentHud/OmahaTurn4bHudProviders.ts':
+      'typed opponent-HUD provider helpers for Omaha turn/river/4-bet decision reads (OPPONENT-HUD / horse-recency): extracts shrunk public HUD cells (including 7-day recency-blended river first-wager and fold rates) from injected OpponentHudPacket; pure read-only helpers, no I/O, no clock, no identity, no random draw',
     'src/engine/HorseOmahaSeatRelativeAggression.ts':
       "the default-off seat-relative in-position aggressor adjustment (2026-12-06, omahaSeatRelativeAggressionIsPriced): pure arithmetic computing continuous shrunk open/OOP-call/OOP-cbet adjustments from IP opponents' public pf.3bet / f.stab.hu / f.rBet.hu stats; zero extra Monte Carlo, no clock, no identity, no random draw",
     'src/engine/HorseOmahaRiverLineFrequencyPrior.ts':

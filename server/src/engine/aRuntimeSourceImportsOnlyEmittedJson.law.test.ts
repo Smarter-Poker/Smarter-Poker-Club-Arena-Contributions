@@ -24,35 +24,49 @@ import { describe, expect, it } from 'vitest';
 const serverRoot = fileURLToPath(new URL('../../', import.meta.url));
 const srcRoot = join(serverRoot, 'src');
 
-const RUNTIME_EXCLUDED_EXACT = new Set(
-  (
-    (
-      JSON.parse(readFileSync(join(serverRoot, 'tsconfig.runtime.json'), 'utf8')) as {
-        exclude?: string[];
-      }
-    ).exclude ?? []
-  )
-    .filter((p) => p.startsWith('src/') && !p.includes('*'))
-    .map((p) => p.slice('src/'.length))
-);
+function compilePositiveGlob(rule: string): RegExp {
+  const norm = rule
+    .replace(/^(\.\/)+/, '')
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\/+/g, '/');
+  const segs = norm.split('/');
+  const parts: string[] = [];
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i]!;
+    if (seg === '**') {
+      if (i === segs.length - 1) parts.push(parts.length ? '(?:/.*)?' : '.*');
+      else parts.push(parts.length ? '/(?:.+/)?' : '(?:.+/)?');
+    } else {
+      if (parts.length && !parts[parts.length - 1]!.endsWith('/)?')) parts.push('/');
+      parts.push(
+        seg
+          .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+          .replace(/\*/g, '[^/]*')
+          .replace(/\?/g, '[^/]')
+      );
+    }
+  }
+  return new RegExp(`^${parts.join('')}$`);
+}
 
-/** The runtime build excludes exactly these (tsconfig.runtime.json + server/.dockerignore). */
+const RUNTIME_EXCLUDES_RAW = (
+  (
+    JSON.parse(readFileSync(join(serverRoot, 'tsconfig.runtime.json'), 'utf8')) as {
+      exclude?: string[];
+    }
+  ).exclude ?? []
+).filter((p) => p.startsWith('src/'));
+
+const RUNTIME_EXCLUDE_REGEXES = RUNTIME_EXCLUDES_RAW.map(compilePositiveGlob);
+
+/** The runtime build excludes every pattern in server/tsconfig.runtime.json "exclude" (X-M5). */
 const isRuntimeSource = (relFromSrc: string): boolean => {
   if (!/\.(ts|mts|cts|tsx)$/.test(relFromSrc) || relFromSrc.endsWith('.d.ts')) return false;
-  if (/\.(test|spec)\.(ts|mts|cts|tsx)$/.test(relFromSrc)) return false;
-  if (/\.test-support\./.test(relFromSrc)) return false;
-  if (
-    relFromSrc.startsWith('testing/') ||
-    relFromSrc.startsWith('engine/testing/') ||
-    relFromSrc.startsWith('testHelpers/')
-  )
-    return false;
-  if (
-    relFromSrc.startsWith('benchmark/fixtures/') ||
-    /^benchmark\/Sparring[^/]*\.ts$/.test(relFromSrc) ||
-    RUNTIME_EXCLUDED_EXACT.has(relFromSrc)
-  ) {
-    return false;
+  const serverRel = `src/${relFromSrc}`;
+  const parts = serverRel.split('/');
+  for (let end = 1; end <= parts.length; end++) {
+    const prefix = parts.slice(0, end).join('/');
+    if (RUNTIME_EXCLUDE_REGEXES.some((rx) => rx.test(prefix))) return false;
   }
   return true;
 };
@@ -133,6 +147,20 @@ describe('LAW: a runtime engine source imports JSON only when the engine image c
     expect(
       emitted.filter((f) => !imported.has(f)),
       'tsconfig.emit.json emits a JSON file no runtime source imports: remove it from "files"'
+    ).toEqual([]);
+  });
+
+  it('server/tsconfig.runtime.json src/ excludes match server/.dockerignore symmetrically (X-M5)', () => {
+    const dockerRules = new Set(
+      readFileSync(join(serverRoot, '.dockerignore'), 'utf8')
+        .split('\n')
+        .map((l) => l.replace(/\r$/, '').trim())
+        .filter((l) => l !== '' && !l.startsWith('#'))
+    );
+    const missingInDockerignore = RUNTIME_EXCLUDES_RAW.filter((r) => !dockerRules.has(r));
+    expect(
+      missingInDockerignore,
+      'every src/ pattern in server/tsconfig.runtime.json "exclude" must also be in server/.dockerignore'
     ).toEqual([]);
   });
 });

@@ -22,6 +22,7 @@ interface SeedPlayer {
   stack?: number;
   bet?: number;
   cards?: ReadonlyArray<Card>;
+  knownDeadCards?: ReadonlyArray<Card>;
 }
 interface SeedState {
   stage?: string;
@@ -40,6 +41,7 @@ interface SeedState {
     bet?: number;
     is_folded?: boolean;
     is_all_in?: boolean;
+    is_sitting_out?: boolean;
   }>;
   actionHistory?: ReadonlyArray<{
     stage?: string;
@@ -87,13 +89,21 @@ export function estimateNodeSeed(player: SeedPlayer, gs: SeedState): number {
     h = estimateSeedMix(h, p.seat ?? 0);
     h = estimateSeedMix(h, cents(p.stack));
     h = estimateSeedMix(h, cents(p.bet));
-    h = estimateSeedMix(h, (p.is_folded ? 1 : 0) | (p.is_all_in ? 2 : 0));
+    h = estimateSeedMix(
+      h,
+      (p.is_folded ? 1 : 0) | (p.is_all_in ? 2 : 0) | (p.is_sitting_out ? 4 : 0)
+    );
   }
   for (const a of gs.actionHistory ?? []) {
     h = estimateSeedMixString(h, String(a.stage ?? ''));
     h = estimateSeedMix(h, a.seat ?? 0);
     h = estimateSeedMixString(h, String(a.action ?? ''));
     h = estimateSeedMix(h, cents(a.amount));
+  }
+  if (player.knownDeadCards && player.knownDeadCards.length > 0) {
+    h = estimateSeedMix(h, 0xdc ^ (player.knownDeadCards.length << 8));
+    const deadKeys = player.knownDeadCards.map((c) => `${c.rank}${String(c.suit)[0]}`).sort();
+    for (const dk of deadKeys) h = estimateSeedMixString(h, dk);
   }
   return h >>> 0 || 1;
 }

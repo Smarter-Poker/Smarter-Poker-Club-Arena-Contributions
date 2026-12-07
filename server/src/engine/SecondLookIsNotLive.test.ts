@@ -494,8 +494,12 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
       ],
       withHorseDeepDiveCapture: [2, 'detaches the deep-dive collector for a counterfactual'],
       withBrainTelemetrySuspended: [
-        2,
-        'pauses the counters for the tight-read and omahaHudReadsAreRecencyBlended counterfactuals',
+        7,
+        'pauses the counters for telemetry-only counterfactual receipts (tight-read, omahaHudReadsAreRecencyBlended, omahaDeepTurnRealizationIsDynamic, omahaOwnRecordIsRecencyWeighted facing-bet & flop rules)',
+      ],
+      withOncePerDecisionReceiptsSuppressed: [
+        1,
+        'suppresses once-per-decision receipt dedup state during the omahaHudReadsAreRecencyBlended rewound counterfactual receipt',
       ],
       withStyleRecordsKept: [
         1,
@@ -503,8 +507,24 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
       ],
       inSecondLookCapture: [1, 'the live test itself'],
       verdictOf: [
+        2,
+        'omahaTurnStabDefenceIsPriced & omahaDeepTurnRealizationIsDynamic receipts: pure facing-bet verdict on the unadjusted spot, compared only to name a receipt; the decision is the same either way',
+      ],
+      computeInner: [
         1,
-        'omahaTurnStabDefenceIsPriced receipt: the pure facing-bet verdict (omahaFacingBetEvVerdict: no random draw, no telemetry, no memory) on the unadjusted spot, compared to name a receipt; the decision is the same either way',
+        'omahaOwnRecordIsRecencyWeighted facing-bet counterfactual receipt (pure verdict with recency off, wrapped in withBrainTelemetrySuspended); never alters the decision',
+      ],
+      runRule: [
+        1,
+        'omahaReraisedFlopFoldIsPriced + omahaOwnRecordIsRecencyWeighted counterfactual receipt (pure verdict with recency off, wrapped in withBrainTelemetrySuspended); never alters the decision',
+      ],
+      runTree: [
+        1,
+        'omahaFlopRealizationIsPriced + omahaOwnRecordIsRecencyWeighted counterfactual receipt (pure verdict with recency off, wrapped in withBrainTelemetrySuspended); never alters the decision',
+      ],
+      runFlopEv: [
+        1,
+        'omahaFlopFacingBetEv + omahaOwnRecordIsRecencyWeighted counterfactual receipt (pure verdict with recency off, wrapped in withBrainTelemetrySuspended); never alters the decision',
       ],
       omahaBetReadBluffShare: [
         1,
@@ -536,8 +556,24 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         1,
         'omahaHudReadsAreRecencyBlended rewound counterfactual receipt (observeMind: false, telemetry: false, RNG restored in finally, style records kept); never alters the returned decision',
       ],
+      'HorseMind.withDecisionEffectsDiscarded': [
+        1,
+        'discards any HorseMind plan/outlook mutations during the omahaHudReadsAreRecencyBlended rewound counterfactual receipt',
+      ],
     },
     assigns: {
+      answer: [
+        1,
+        'attaches telemetry-only recencyOwnRecord changed metadata onto the already-computed facing-bet answer object; never alters verdict.call',
+      ],
+      deepTurnRealizationAnswer: [
+        1,
+        'records telemetry-only omahaDeepTurnRealizationIsDynamic counterfactual change metadata; never alters verdict.call',
+      ],
+      vpipFloorLimpMadePending: [
+        1,
+        'restores vpipFloorLimpMadePending in finally after the omahaHudReadsAreRecencyBlended counterfactual so the counterfactual cannot corrupt live floor-limp state',
+      ],
       tightOff: [
         2,
         'the tight-read counterfactual result (a local), read only to choose a receipt',
@@ -616,7 +652,43 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
       ],
       'telemetry: telemetryOn(opts),': [
         12,
-        'passes the gate to a module that counts with it (2026-11-24: also omahaMultiwayValueBetRule and omahaFlopCallTreeRule, which only noteFire with it; and the re-raised pot price rule; 2026-12-01: omahaReraisedFlopFoldRule and omahaRaisedOwnBetRule, which only noteFire with it; 2026-12-03: omahaReraisedFlopRealisedRule, which only noteFire with it; omahaBombPotFacingBetRule, which only noteFire with it)',
+        'passes the gate to a module that counts with it (omahaMultiwayValueBetRule, omahaRaisedOwnBetRule, omahaReraisedFlopRealisedRule, omahaBombPotFacingBetRule, and omahaPeoplePriorShare own-cell read telemetry)',
+      ],
+      'telemetry: tele,': [
+        4,
+        'passes the gate to omahaRiverOpeningBetRule and flop recency counterfactual wrappers (omahaReraisedFlopFoldRule, omahaFlopCallTreeRule, omahaFlopFacingBetEvRule) strictly for telemetry/counterfactual gating',
+      ],
+      'const out = runRule(recencyOn, telemetryOn(opts));': [
+        1,
+        'passes telemetryOn(opts) into local wrapper for omahaReraisedFlopFoldRule which only counts with it',
+      ],
+      'const priced = runTree(recencyOn, telemetryOn(opts));': [
+        1,
+        'passes telemetryOn(opts) into local wrapper for omahaFlopCallTreeRule which only counts with it',
+      ],
+      'const out = runFlopEv(recencyOn, telemetryOn(opts));': [
+        1,
+        'passes telemetryOn(opts) into local wrapper for omahaFlopFacingBetEvRule which only counts with it',
+      ],
+      'const runRule = (useRecency: boolean, tele: boolean): HorseDecision =>': [
+        1,
+        'local wrapper parameter forwarding telemetry gate into omahaReraisedFlopFoldRule for counting only',
+      ],
+      'const runTree = (useRecency: boolean, tele: boolean): HorseDecision | null =>': [
+        1,
+        'local wrapper parameter forwarding telemetry gate into omahaFlopCallTreeRule for counting only',
+      ],
+      'const runFlopEv = (useRecency: boolean, tele: boolean): HorseDecision =>': [
+        1,
+        'local wrapper parameter forwarding telemetry gate into omahaFlopFacingBetEvRule for counting only',
+      ],
+      'tele && flopRaiseOn && flopRaiseRecencyBlended': [
+        1,
+        'gates the omahaOwnRecordIsRecencyWeighted flop-raise counterfactual receipt strictly on telemetry being enabled',
+      ],
+      'tele15 && r8RecBlended && opts.mind !== false && mine8 <= 0': [
+        1,
+        'gates the omahaOwnRecordIsRecencyWeighted value-roll flop-raise counterfactual receipt strictly on telemetry being enabled',
       ],
       'telemetryOn(opts) &&': [
         2,
@@ -651,8 +723,8 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         'the gate passed as an argument to a module that counts with it (and to omahaValueSizeIsUnreadableRule, which only counts with it; 2026-12-03: +1 omahaFlopRaisePricedRule, which with it also prices the equilibrium fold share beside its answer for the omahaRaiseFoldIsPeopleMeasured per-hand receipt: arithmetic on the same equity bins, read by no decision)',
       ],
       'tele: boolean': [
-        6,
-        'the gate as the parameter of omahaBetSizeByPublicStateRule, omahaValueSizeIsUnreadableRule, holdemRiverBoatLeadPriced, riverNoBlockerBetRule, holdemAllInCallReference and horseSlowplayPricedDecision, read there only to count',
+        5,
+        'the gate as the parameter of omahaBetSizeByPublicStateRule, omahaValueSizeIsUnreadableRule, holdemRiverBoatLeadPriced, riverNoBlockerBetRule, and holdemAllInCallReference, read there only to count',
       ],
       'readonly tele: boolean;': [
         1,
@@ -663,8 +735,8 @@ describe('source law: telemetry-gated code in HorseLogic.ts only counts', () => 
         'the gate passed in the v78 priced context (v78NoCommittingBluffRaiseIsPriced), read there only to count',
       ],
       'tele: boolean,': [
-        1,
-        'the gate as the parameter of receiptWagerRuleStage (LEAKMAP), read there only to name a stage receipt; the stage runs the same either way',
+        2,
+        'the gate as the parameter of receiptWagerRuleStage (LEAKMAP) and horseSlowplayPricedDecision, read there only to name a receipt; the decision runs the same either way',
       ],
       'receiptWagerRuleStage(tele, stage, before, run);': [
         1,

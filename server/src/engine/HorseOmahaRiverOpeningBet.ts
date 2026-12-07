@@ -670,10 +670,16 @@ export interface OmahaRiverOpeningOptions {
    */
   recencyAndRaise?: boolean;
   /**
-   * omahaBetSizeReadsFoldElasticity (default off; 2026-12-06): keeps small (<0.5 pot) and big (>=0.5 pot)
-   * opponent fold records independent across candidate bet sizes instead of pooling them into one scalar.
+   * omahaBetSizeReadsFoldElasticity (default off; 2026-12-06): keeps small (<= 0.70 pot, anchored at 0.45 pot)
+   * and big (> 0.70 pot, anchored at 0.95 pot) opponent fold records independent across candidate bet sizes
+   * instead of pooling them into one scalar.
    */
   elasticity?: boolean;
+  /**
+   * When true, compute counterfactual `recencyChanged`/`offDecision` and `elasticityChanged`/`elasticityOffDecision`
+   * receipts for telemetry. Default false — skips all counterfactual `evaluate(...)` runs on silent decisions.
+   */
+  telemetry?: boolean;
 }
 export interface OmahaRiverOpeningResult {
   decision: HorseDecision;
@@ -865,10 +871,9 @@ export function omahaRiverOpeningBetRule(
       }
       return { ...same, verdict };
     };
-    const baseResult = evaluate(record, null, false);
     const useRecency = on.recencyAndRaise === true;
     const useElasticity = on.elasticity === true;
-    if (!useRecency && !useElasticity) return baseResult;
+    if (!useRecency && !useElasticity) return evaluate(record, null, false);
     let activeRecord: OmahaRiverOpeningFoldRecord | null = record;
     let raiseBack: OmahaRiverOpeningRaiseBack | null = null;
     if (useRecency) {
@@ -881,23 +886,33 @@ export function omahaRiverOpeningBetRule(
       activeRecord = omahaRiverOpeningBlendFoldRecord(recencyRecs, record);
       raiseBack = omahaRiverOpeningRaiseBack(variant, recencyRecs?.recentRaise);
     }
-    const recOnlyResult = useRecency ? evaluate(activeRecord, raiseBack, false) : baseResult;
-    const elOnlyResult = useRecency && useElasticity ? evaluate(record, null, true) : baseResult;
-    const finalResult = useElasticity ? evaluate(activeRecord, raiseBack, true) : recOnlyResult;
-    const recOffRef = useElasticity ? elOnlyResult.decision : baseResult.decision;
-    const recDiffers =
-      useRecency &&
-      (finalResult.decision.action !== recOffRef.action ||
-        (finalResult.decision.amount ?? 0) !== (recOffRef.amount ?? 0));
-    const elDiffers =
-      useElasticity &&
-      (finalResult.decision.action !== recOnlyResult.decision.action ||
-        (finalResult.decision.amount ?? 0) !== (recOnlyResult.decision.amount ?? 0));
+    const finalResult = evaluate(activeRecord, raiseBack, useElasticity);
+    if (on.telemetry !== true) return finalResult;
+    const differs = (a: HorseDecision, b: HorseDecision): boolean =>
+      a.action !== b.action || (a.amount ?? 0) !== (b.amount ?? 0);
+    let recDiffers = false;
+    let recOffRef: HorseDecision | undefined;
+    if (useRecency) {
+      const recOff = evaluate(record, null, useElasticity);
+      if (differs(finalResult.decision, recOff.decision)) {
+        recDiffers = true;
+        recOffRef = recOff.decision;
+      }
+    }
+    let elDiffers = false;
+    let elOffRef: HorseDecision | undefined;
+    if (useElasticity) {
+      const elOff = evaluate(activeRecord, raiseBack, false);
+      if (differs(finalResult.decision, elOff.decision)) {
+        elDiffers = true;
+        elOffRef = elOff.decision;
+      }
+    }
     return {
       ...finalResult,
-      ...(recDiffers ? { recencyChanged: true, offDecision: recOffRef } : {}),
-      ...(elDiffers
-        ? { elasticityChanged: true, elasticityOffDecision: recOnlyResult.decision }
+      ...(recDiffers && recOffRef ? { recencyChanged: true, offDecision: recOffRef } : {}),
+      ...(elDiffers && elOffRef
+        ? { elasticityChanged: true, elasticityOffDecision: elOffRef }
         : {}),
     };
   } catch {
@@ -914,12 +929,22 @@ export function omahaRiverOpeningBetRule(
  * that beats the check by more than its margin is returned, whatever its kind; none: the check. The size is never
  * filtered by a share of the pot: the price alone picks it. Null when the spot cannot be priced. Pure, no draw.
  */
+export interface OmahaRiverOpeningPeopleVerdictOptions {
+  /** omahaRiverOpeningIsRecencyAndRaisePriced: blend 7d-recency + live-session folds & price river raise-back rate */
+  recencyAndRaise?: boolean;
+  /** omahaBetSizeReadsFoldElasticity: keep small (<= 0.70 pot, 0.45 anchor) and big (> 0.70 pot, 0.95 anchor) fold records independent */
+  elasticity?: boolean;
+  /** Reader for recency + live-session river fold counts & recent river raise record (used when recencyAndRaise is true) */
+  recentRecordOf?: (opponent: SeatPlayer) => OmahaRiverOpeningRecencyRecords | null;
+}
+
 export function omahaRiverOpeningPeopleVerdict(
   hero: SeatPlayer,
   gs: HorseGameStateV2,
   rake: number,
   recordOf: (opponent: SeatPlayer) => OmahaRiverOpeningFoldRecord | null,
-  betRecordOf: (opponent: SeatPlayer) => { bets: number; opps: number } | null = () => null
+  betRecordOf: (opponent: SeatPlayer) => { bets: number; opps: number } | null = () => null,
+  opts?: OmahaRiverOpeningPeopleVerdictOptions
 ): OmahaRiverOpeningVerdict | null {
   try {
     const spot = omahaRiverOpeningSpot(hero, gs);
@@ -955,18 +980,50 @@ export function omahaRiverOpeningPeopleVerdict(
           betRecord
         ) ?? cell.hist;
     }
+    const useRecency = opts?.recencyAndRaise === true;
+    const useElasticity = opts?.elasticity === true;
+    let activeRecord: OmahaRiverOpeningFoldRecord | null = record;
+    let raiseBack: OmahaRiverOpeningRaiseBack | null = null;
+    if (useRecency) {
+      let recencyRecs: OmahaRiverOpeningRecencyRecords | null = null;
+      if (opts?.recentRecordOf) {
+        try {
+          recencyRecs = opts.recentRecordOf(spot.opponent);
+        } catch {
+          recencyRecs = null;
+        }
+      }
+      activeRecord = omahaRiverOpeningBlendFoldRecord(recencyRecs, record);
+      raiseBack = omahaRiverOpeningRaiseBack(variant, recencyRecs?.recentRaise);
+    }
     const line = omahaPeopleFoldLineOf(gs.actionHistory, 'river', hero.seat);
     const k = OMAHA_STRONG_HAND_CHECK_FOLD_PRIOR_OPPS.river;
-    const foldAt = (B: number) =>
-      omahaFoldMultiplierOnPeople(
+    const smallPopM = useElasticity ? omahaPeopleFoldMultiplier(variant, 'river', line, 0.45).m : 1;
+    const bigPopM = useElasticity ? omahaPeopleFoldMultiplier(variant, 'river', line, 0.95).m : 1;
+    const foldAt = (B: number) => {
+      const popM = omahaPeopleFoldMultiplier(variant, 'river', line, B / gs.pot).m;
+      if (useElasticity) {
+        const el = omahaSizingFoldElasticity({
+          street: 'river',
+          potFrac: B / gs.pot,
+          foldSmall: activeRecord?.foldSmall,
+          foldBig: activeRecord?.foldBig,
+          smallPrior: OMAHA_RIVER_OPENING_EQ_FOLD.small * smallPopM,
+          bigPrior: OMAHA_RIVER_OPENING_EQ_FOLD.big * bigPopM,
+          k,
+        });
+        return { m: popM * el.multiplier, n: el.nEff };
+      }
+      return omahaFoldMultiplierOnPeople(
         [
-          { cell: record?.foldSmall, eq: OMAHA_RIVER_OPENING_EQ_FOLD.small },
-          { cell: record?.foldBig, eq: OMAHA_RIVER_OPENING_EQ_FOLD.big },
+          { cell: activeRecord?.foldSmall, eq: OMAHA_RIVER_OPENING_EQ_FOLD.small },
+          { cell: activeRecord?.foldBig, eq: OMAHA_RIVER_OPENING_EQ_FOLD.big },
         ],
-        omahaPeopleFoldMultiplier(variant, 'river', line, B / gs.pot).m,
+        popM,
         OMAHA_RIVER_OPENING_EQ_FOLD.mean,
         k
       );
+    };
     return omahaRiverOpeningPrice(
       hist,
       bins,
@@ -975,7 +1032,8 @@ export function omahaRiverOpeningPeopleVerdict(
       rake,
       foldAt(amounts[amounts.length - 1]),
       spot.position,
-      foldAt
+      foldAt,
+      raiseBack
     );
   } catch {
     return null;

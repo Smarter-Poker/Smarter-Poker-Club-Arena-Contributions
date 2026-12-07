@@ -33,13 +33,19 @@ export interface OmahaIpAggressorStats {
 export interface OmahaSeatRelativeAdjustment {
   readonly pfExcess: number;
   readonly postExcess: number;
+  /** Excess IP flop stab aggression (`f.stab.hu` over Omaha prior, in `[0, 1]`). */
+  readonly stabExcess: number;
+  /** Excess IP flop raise-vs-bet aggression (`f.rBet.hu` over Omaha prior, in `[0, 1]`). */
+  readonly raiseExcess: number;
   /** Additive open threshold bump for non-elite preflop opens with IP aggressor behind (`[0, 0.06]`). */
   readonly openBump: number;
   /** Additive OOP preflop call threshold bump facing a raise with IP aggression (`[0, 0.035]`). */
   readonly oopCallBump: number;
-  /** Realization discount subtracted on OOP flop c-bets (`[0, 0.08]`). */
+  /** Realization discount tied solely to IP check-back/stab pressure (`f.stab.hu`, `[0, 0.08]`). */
   readonly oopFlopRealizationDrop: number;
-  /** C-bet frequency multiplier on OOP flop c-bets (`[0.75, 1.0]`). */
+  /** Bet-branch penalty derived solely from excess IP flop raise-vs-bet aggression (`f.rBet.hu`, `[0, 0.14]`). */
+  readonly oopFlopRaiseBackPenalty: number;
+  /** @deprecated Use `oopFlopRaiseBackPenalty` strictly on the bet branch; retained for backwards compatibility (`[0.75, 1.0]`). */
   readonly oopFlopCbetMult: number;
 }
 
@@ -49,6 +55,7 @@ export const OMAHA_SEAT_REL_PRIOR_FLOP_RAISE = 0.14;
 export const OMAHA_SEAT_REL_MAX_OPEN_BUMP = 0.06;
 export const OMAHA_SEAT_REL_MAX_OOP_CALL_BUMP = 0.035;
 export const OMAHA_SEAT_REL_MAX_REALIZATION_DROP = 0.08;
+export const OMAHA_SEAT_REL_MAX_RAISE_BACK_PENALTY = 0.14;
 export const OMAHA_SEAT_REL_MAX_CBET_TRIM = 0.25;
 
 const clamp = (x: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, x));
@@ -68,6 +75,8 @@ export function omahaSeatRelativeAdjustment(
   ipOpponents: readonly OmahaIpAggressorStats[]
 ): OmahaSeatRelativeAdjustment {
   let maxPf = 0;
+  let maxStab = 0;
+  let maxRaise = 0;
   let maxPost = 0;
   for (const opp of ipOpponents) {
     const e3b = relExcess(opp.threeBetP, opp.threeBetPrior, OMAHA_SEAT_REL_PRIOR_3BET);
@@ -78,13 +87,19 @@ export function omahaSeatRelativeAdjustment(
       OMAHA_SEAT_REL_PRIOR_FLOP_RAISE
     );
     const pf = clamp(0.55 * e3b + 0.45 * eStab, 0, 1);
+    const stab = clamp(eStab, 0, 1);
+    const raise = clamp(eRaise, 0, 1);
     const post = clamp(0.6 * eRaise + 0.4 * eStab, 0, 1);
     if (pf > maxPf) maxPf = pf;
+    if (stab > maxStab) maxStab = stab;
+    if (raise > maxRaise) maxRaise = raise;
     if (post > maxPost) maxPost = post;
   }
   return {
     pfExcess: maxPf,
     postExcess: maxPost,
+    stabExcess: maxStab,
+    raiseExcess: maxRaise,
     openBump: clamp(maxPf * OMAHA_SEAT_REL_MAX_OPEN_BUMP, 0, OMAHA_SEAT_REL_MAX_OPEN_BUMP),
     oopCallBump: clamp(
       maxPf * OMAHA_SEAT_REL_MAX_OOP_CALL_BUMP,
@@ -92,12 +107,17 @@ export function omahaSeatRelativeAdjustment(
       OMAHA_SEAT_REL_MAX_OOP_CALL_BUMP
     ),
     oopFlopRealizationDrop: clamp(
-      maxPost * OMAHA_SEAT_REL_MAX_REALIZATION_DROP,
+      maxStab * OMAHA_SEAT_REL_MAX_REALIZATION_DROP,
       0,
       OMAHA_SEAT_REL_MAX_REALIZATION_DROP
     ),
+    oopFlopRaiseBackPenalty: clamp(
+      maxRaise * OMAHA_SEAT_REL_MAX_RAISE_BACK_PENALTY,
+      0,
+      OMAHA_SEAT_REL_MAX_RAISE_BACK_PENALTY
+    ),
     oopFlopCbetMult: clamp(
-      1 - OMAHA_SEAT_REL_MAX_CBET_TRIM * maxPost,
+      1 - OMAHA_SEAT_REL_MAX_CBET_TRIM * maxRaise,
       1 - OMAHA_SEAT_REL_MAX_CBET_TRIM,
       1
     ),

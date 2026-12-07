@@ -13,6 +13,9 @@ import {
   OPTION_SHADOW_STAGE,
   OPTION_SHADOW_STAGE_UNSTAGED,
   holdemStage,
+  optionShadowStageCompanions,
+  optionShadowStageGameCode,
+  optionShadowStageGameOf,
   optionShadowStageRegistrationGaps,
 } from './HorseOptionShadowStage.js';
 import { OPTION_SWITCH_REGISTRY } from './HorseOptionSwitch.js';
@@ -80,5 +83,54 @@ describe('a priced option declares a shadow stage entry or states why it cannot 
       expect(Object.hasOwn(OPTION_SHADOW_STAGE, name), name).toBe(true);
       expect(Object.hasOwn(OPTION_SHADOW_STAGE_UNSTAGED, name), name).toBe(false);
     }
+  });
+
+  it('X-C1 / M-C2 / X-M1 / W1-M8: stages PLO5 2-board bomb pots cleanly and wires exact recency/HUD companions', () => {
+    const p5 = { cards: [1, 2, 3, 4, 5] };
+    const p2 = { cards: [1, 2] };
+    const plo5Bomb = {
+      gameVariant: 'plo5',
+      gameMode: 'cash',
+      bombPot: true,
+      boardCount: 2,
+      communityCards: [1, 2, 3],
+      communityCards2: [4, 5, 6],
+    };
+    const plo5Normal = {
+      gameVariant: 'plo5',
+      gameMode: 'cash',
+      bombPot: false,
+      boardCount: 1,
+      communityCards: [1, 2, 3],
+    };
+    const nlhBomb = {
+      gameVariant: 'nlh',
+      gameMode: 'cash',
+      bombPot: true,
+      boardCount: 2,
+      communityCards: [1, 2, 3],
+      communityCards2: [4, 5, 6],
+    };
+    expect(optionShadowStageGameOf(p5, plo5Bomb)).toBe('plo5_bomb_pot');
+    expect(optionShadowStageGameCode('plo5_bomb_pot')).toBe('plo5_bomb_pot');
+    expect(optionShadowStageGameOf(p5, plo5Normal)).toBe(5);
+    expect(optionShadowStageGameOf(p2, nlhBomb)).toBeNull();
+    expect(OPTION_SHADOW_STAGE.omahaBombPotFacingBetIsPriced!.games).toEqual(['plo5_bomb_pot']);
+
+    expect(OPTION_SHADOW_STAGE.omahaRiverFreqIsRecencyBlended!.companions).toEqual([
+      'omahaFacingBetEv',
+      'omahaFacingBetPriorIsPeopleMeasured',
+    ]);
+    expect(OPTION_SHADOW_STAGE.omahaRiverOpeningIsRecencyAndRaisePriced!.companions).toEqual([
+      'omahaRiverValueBetInPositionIsPriced',
+      'omahaRiverBluffIsPricedOnBlockers',
+      'omahaRiverBluffIsPricedOnPeopleFolds',
+    ]);
+    expect(OPTION_SHADOW_STAGE.omahaHudReadsAreRecencyBlended!.companions).toEqual([
+      'omahaOpponentLifetimeHud',
+    ]);
+    expect(optionShadowStageCompanions('omahaHudReadsAreRecencyBlended', true, {})).toEqual({
+      omahaOpponentLifetimeHud: true,
+    });
   });
 });

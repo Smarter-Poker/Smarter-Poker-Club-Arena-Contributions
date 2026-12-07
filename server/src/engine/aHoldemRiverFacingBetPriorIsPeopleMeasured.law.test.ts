@@ -42,14 +42,18 @@ import {
 import {
   HOLDEM_BET_READ_MUCKED_REGION,
   holdemBetReadBeatsShare,
+  holdemBetReadDropLong,
+  holdemBetReadFreqOf,
   holdemBetReadIncrementOf,
   holdemBetReadLearn,
+  holdemBetReadLongBuilder,
   holdemBetReadNewStore,
   holdemBetReadNote,
   holdemBetReadOf,
   holdemBetReadRegionOf,
   holdemBetReadRowCount,
   holdemBetReadUseStore,
+  holdemBetReadWithLongWindow,
 } from './HorseHoldemBetRead.js';
 import {
   replayAt,
@@ -570,16 +574,64 @@ describe('the record: what his called river bets were shown to be, public only',
         ],
       });
       expect(holdemBetReadIncrementOf(threeWay as never)).toBeNull();
-      // only NLH cash, one board, no bomb pot is learned
+      // only NLH cash or tournament (isolated partitions, N-M1), one board, no bomb pot is learned
       for (const over of [
         { variant: 'plo5' },
-        { mode: 'tournament' },
         { bombPot: true },
         { boardCount: 2 },
         { handKey: '' },
       ])
         expect(holdemBetReadLearn(hand(over) as never)).toBe(false);
-      expect(holdemBetReadRowCount()).toBe(0);
+      expect(holdemBetReadRowCount('cash')).toBe(0);
+      expect(holdemBetReadRowCount('tournament')).toBe(0);
+      // N-M1: NLH tournament hands learn ONLY into the isolated 'tournament' partition, never cash or durable sink
+      let sinkCalls = 0;
+      expect(
+        holdemBetReadLearn(
+          hand({ mode: 'tournament', handKey: 'tourn-isolated-1' }) as never,
+          () => {
+            sinkCalls++;
+          }
+        )
+      ).toBe(true);
+      expect(sinkCalls).toBe(0);
+      expect(holdemBetReadRowCount('cash')).toBe(0);
+      expect(holdemBetReadOf(A, 'x', 0.75, 'cash')).toBeNull();
+      expect(holdemBetReadRowCount('tournament')).toBe(1);
+      expect(holdemBetReadOf(A, 'x', 0.75, 'tournament')).not.toBeNull();
+      // N-M11: holdemBetReadLongBuilder.add() swaps freqRows cleanly and holdemBetReadFreqOf merges activeLong.long.freqRows
+      const nowMs = Date.UTC(2026, 11, 7, 12, 0, 0);
+      const lb = holdemBetReadLongBuilder({
+        longDays: 30,
+        halfLifeDays: 14,
+        throughMs: nowMs,
+        nowMs,
+      });
+      lb.add([
+        {
+          handKey: 'long-freq-1',
+          atMs: nowMs - 86_400_000,
+          incs: {
+            river: null,
+            turn: null,
+            barrel: null,
+            freqs: [
+              { userId: A, street: 1, acted: true, firstBet: true, facedBet: false, raised: false },
+            ],
+          },
+        },
+      ]);
+      // Adding to long builder MUST NOT pollute live freqRows before commit/window activation
+      expect(holdemBetReadFreqOf(A, 'cash')).toBeNull();
+      lb.commit();
+      expect(holdemBetReadFreqOf(A, 'cash')).toBeNull();
+      holdemBetReadWithLongWindow(true, () => {
+        const merged = holdemBetReadFreqOf(A, 'cash');
+        expect(merged).not.toBeNull();
+        expect(merged!.riverSeen).toBeGreaterThan(0);
+        expect(merged!.riverBets).toBeGreaterThan(0);
+      });
+      holdemBetReadDropLong();
       // the module and its callers take cards only from the showdown reveal
       const src = readFileSync(new URL('./HorseHoldemBetRead.ts', import.meta.url), 'utf8');
       expect(src).toMatch(/if \(!sd\) return null;/);

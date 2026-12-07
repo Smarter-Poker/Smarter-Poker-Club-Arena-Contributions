@@ -348,7 +348,10 @@ describe('horse-regime-and-tell-report (observation-only diagnostic)', () => {
             toCall: 20,
           },
         ],
-        showdown: [{ userId: 'human-m8', handName: 'Flush' }],
+        showdown: [
+          { userId: 'human-m8', handName: 'Flush' },
+          { userId: 'horse-m8', handName: null },
+        ],
       },
     ];
     const r = buildRegimeAndTellReport({
@@ -375,5 +378,251 @@ describe('horse-regime-and-tell-report (observation-only diagnostic)', () => {
     expect(r.cohort[0].metrics['sd.strong.r'].win48h.n).toBe(1);
     expect(r.cohort[0].metrics['sd.strong.r'].win48h.rate).toBe(1);
     expect(formatRegimeAndTellMarkdown(r)).toContain('TRUNCATED at limit 2');
+  });
+
+  it('W1-M2 regression: numeric epoch-ms rec_at decays properly, short all-ins do not inflate pfr/3bet, river min-raise is not >=0.90p, sd.strong.r requires 2+ showdown entries, and SQL handles JSONB null bomb_pot', () => {
+    // 1. SQL handles JSONB 'null'::jsonb bomb_pot
+    const cohortSql = buildCohortSql({ sinceMs, untilMs, games: ['plo5'], netThresholdBb: 500 });
+    const handsSql = buildHandsSql({ sinceMs, untilMs, games: ['plo5'] });
+    expect(cohortSql).toContain("(h.bomb_pot IS NULL OR jsonb_typeof(h.bomb_pot) = 'null')");
+    expect(handsSql).toContain("(h.bomb_pot IS NULL OR jsonb_typeof(h.bomb_pot) = 'null')");
+
+    // 2. Numeric epoch-ms rec_at string (7 days before untilMs -> exact 0.5 decay)
+    const sevenDaysMs = 7 * 86_400_000;
+    const hands = [
+      // Preflop: UTG raises to 7, short-stacked CO goes all_in for 5 (short call, NOT a raise/3bet!),
+      // BTN 3-bets to 22 (still pfRaises === 1 -> counts as 3bet!).
+      // River: pot=40 before bet; UTG bets 40 (pot=80, toCall=40), BTN min-raises to 80 ->
+      // raiseFrac = (80 - 40) / (80 + 40) = 0.333 (< 0.90 -> NOT potRiverBluff!).
+      {
+        id: 'h-w1m2-minraise',
+        game: 'plo5',
+        bb: 2,
+        btn: 3,
+        board: ['Ah', 'Kd', '7c', '4s', '2h'],
+        players: [
+          { seat: 1, userId: 'human-opener', isHorse: false },
+          { seat: 2, userId: 'human-short', isHorse: false },
+          { seat: 3, userId: 'horse-btn', isHorse: true },
+        ],
+        actions: [
+          {
+            seat: 1,
+            userId: 'human-opener',
+            stage: 'preflop',
+            action: 'raise',
+            amount: 7,
+            origin: 'player',
+            pot: 3,
+            toCall: 2,
+          },
+          {
+            seat: 2,
+            userId: 'human-short',
+            stage: 'preflop',
+            action: 'all_in',
+            amount: 5,
+            origin: 'player',
+            pot: 10,
+            toCall: 7,
+          },
+          {
+            seat: 3,
+            userId: 'horse-btn',
+            stage: 'preflop',
+            action: 'raise',
+            amount: 22,
+            origin: 'horse',
+            pot: 15,
+            toCall: 7,
+          },
+          {
+            seat: 1,
+            userId: 'human-opener',
+            stage: 'preflop',
+            action: 'call',
+            amount: 15,
+            origin: 'player',
+            pot: 37,
+            toCall: 15,
+          },
+          // River: opener bets 40 into 40, horse min-raises to 80 (frac = 40/120 = 0.333 < 0.90)
+          {
+            seat: 1,
+            userId: 'human-opener',
+            stage: 'river',
+            action: 'bet',
+            amount: 40,
+            origin: 'player',
+            pot: 40,
+            toCall: 0,
+          },
+          {
+            seat: 3,
+            userId: 'horse-btn',
+            stage: 'river',
+            action: 'raise',
+            amount: 80,
+            origin: 'horse',
+            pot: 80,
+            toCall: 40,
+          },
+          {
+            seat: 1,
+            userId: 'human-opener',
+            stage: 'river',
+            action: 'call',
+            amount: 40,
+            origin: 'player',
+            pot: 160,
+            toCall: 40,
+          },
+        ],
+        showdown: [
+          { userId: 'human-opener', handName: 'Two Pair' },
+          { userId: 'horse-btn', handName: 'One Pair' },
+        ],
+      },
+      // True river pot-sized raise: pot=40, opener bets 40 (pot=80, toCall=40), horse pot-raises to 160 ->
+      // raiseFrac = (160 - 40) / (80 + 40) = 1.00 (>= 0.90 -> DOES count in potRiverBluff!)
+      {
+        id: 'h-w1m2-potraise',
+        game: 'plo5',
+        bb: 2,
+        btn: 2,
+        board: ['Ah', 'Kd', '7c', '4s', '2h'],
+        players: [
+          { seat: 1, userId: 'human-opener', isHorse: false },
+          { seat: 2, userId: 'horse-btn', isHorse: true },
+        ],
+        actions: [
+          {
+            seat: 1,
+            userId: 'human-opener',
+            stage: 'river',
+            action: 'bet',
+            amount: 40,
+            origin: 'player',
+            pot: 40,
+            toCall: 0,
+          },
+          {
+            seat: 2,
+            userId: 'horse-btn',
+            stage: 'river',
+            action: 'raise',
+            amount: 160,
+            origin: 'horse',
+            pot: 80,
+            toCall: 40,
+          },
+          {
+            seat: 1,
+            userId: 'human-opener',
+            stage: 'river',
+            action: 'call',
+            amount: 120,
+            origin: 'player',
+            pot: 240,
+            toCall: 120,
+          },
+        ],
+        showdown: [
+          { userId: 'human-opener', handName: 'Flush' },
+          { userId: 'horse-btn', handName: 'One Pair' },
+        ],
+      },
+      // Single-entry showdown (uncontested show, showdown.length === 1) must NOT enter sd.strong.r
+      {
+        id: 'h-w1m2-single-sd',
+        game: 'plo5',
+        bb: 2,
+        btn: 1,
+        board: ['Ah', 'Kd', '7c', '4s', '2h'],
+        players: [
+          { seat: 1, userId: 'human-short', isHorse: false },
+          { seat: 2, userId: 'horse-btn', isHorse: true },
+        ],
+        actions: [
+          {
+            seat: 1,
+            userId: 'human-short',
+            stage: 'river',
+            action: 'bet',
+            amount: 20,
+            origin: 'player',
+            pot: 20,
+            toCall: 0,
+          },
+          {
+            seat: 2,
+            userId: 'horse-btn',
+            stage: 'river',
+            action: 'fold',
+            amount: 0,
+            origin: 'horse',
+            pot: 40,
+            toCall: 20,
+          },
+        ],
+        showdown: [{ userId: 'human-short', handName: 'One Pair' }],
+      },
+    ];
+
+    const report = buildRegimeAndTellReport({
+      sinceMs,
+      untilMs,
+      games: ['plo5'],
+      netThresholdBb: 100,
+      cohortRows: [
+        {
+          uid: 'human-short',
+          game: 'plo5',
+          hands_window: 2,
+          net_bb_window: 200,
+          life_hands: 100,
+          rec_at: String(untilMs - sevenDaysMs),
+          life: {
+            'pf.vpip': [100, 50],
+            'pf.pfr': [100, 20],
+            'pf.3bet': [50, 5],
+            'sd.strong.r': [40, 20],
+          },
+          rec: {
+            'pf.vpip': [40, 20],
+            'pf.pfr': [40, 8],
+            'pf.3bet': [20, 2],
+            'sd.strong.r': [20, 10],
+          },
+        },
+        {
+          uid: 'human-opener',
+          game: 'plo5',
+          hands_window: 2,
+          net_bb_window: 150,
+          life_hands: 100,
+          rec_at: String(untilMs - sevenDaysMs),
+          life: { 'pf.vpip': [100, 50], 'sd.strong.r': [40, 20] },
+          rec: { 'pf.vpip': [40, 20], 'sd.strong.r': [20, 10] },
+        },
+      ],
+      hands,
+    });
+
+    const shortRow = report.cohort.find((c) => c.playerTag === 'P-human-sh')!;
+    // Numeric epoch-ms rec_at (7d old) decayed rec7d.n from 40 -> 20
+    expect(shortRow.metrics['pf.vpip'].rec7d.n).toBe(20);
+    // Short all-in call: VPIP = 1/1, PFR = 0/1, 3bet = 0/1
+    expect(shortRow.metrics['pf.vpip'].win48h).toEqual({ n: 1, rate: 1 });
+    expect(shortRow.metrics['pf.pfr'].win48h).toEqual({ n: 1, rate: 0 });
+    expect(shortRow.metrics['pf.3bet'].win48h).toEqual({ n: 1, rate: 0 });
+    // Single-entry showdown did NOT increment sd.strong.r
+    expect(shortRow.metrics['sd.strong.r'].win48h.n).toBe(0);
+
+    // Horse river min-raise (0.333p) excluded; ONLY the true pot-sized raise (1.00p) counted!
+    expect(report.tells.plo5.potRiverBluffNonStrong.horse.n).toBe(1);
+    expect(report.tells.plo5.potRiverBluffNonStrong.horse.hits).toBe(1);
+    expect(report.tells.plo5.potRiverBluffAir.horse.n).toBe(1);
+    expect(report.tells.plo5.potRiverBluffAir.horse.hits).toBe(1);
   });
 });

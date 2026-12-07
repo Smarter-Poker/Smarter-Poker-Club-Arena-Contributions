@@ -70,11 +70,17 @@ import type { HorseGameStateV2 } from './HorseLogic.js';
 
 /** A hold'em game of the stage: no-limit hold'em cash table, cash Lightning, or a tournament. */
 export type OptionShadowStageHoldemGame = 'nlh_cash' | 'nlh_lightning' | 'nlh_tournament';
-/** A game of the stage: 4 = PLO4 cash, 5 = PLO5 cash (table and Lightning), or a hold'em game. */
-export type OptionShadowStageGame = OmahaOptionGame | OptionShadowStageHoldemGame;
+/** A bomb-pot game of the stage: PLO5 cash two-board bomb pot (X-C1). */
+export type OptionShadowStageBombPotGame = 'plo5_bomb_pot';
+/** A game of the stage: 4 = PLO4 cash, 5 = PLO5 cash (table and Lightning), PLO5 2-board bomb pot, or a hold'em game. */
+export type OptionShadowStageGame =
+  | OmahaOptionGame
+  | OptionShadowStageBombPotGame
+  | OptionShadowStageHoldemGame;
 export const OPTION_SHADOW_STAGE_GAMES: readonly OptionShadowStageGame[] = Object.freeze([
   4,
   5,
+  'plo5_bomb_pot',
   'nlh_cash',
   'nlh_lightning',
   'nlh_tournament',
@@ -269,9 +275,9 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['flop']),
   }),
-  // lead-14 BOMBPOT 2026-12-03: PLO5 two-board bomb pots, facing a wager on every street
+  // lead-14 BOMBPOT 2026-12-03 + X-C1: PLO5 two-board cash bomb pots, facing a wager on every street
   omahaBombPotFacingBetIsPriced: Object.freeze({
-    games: Object.freeze([5] as const),
+    games: Object.freeze(['plo5_bomb_pot'] as const),
     streets: Object.freeze(['flop', 'turn', 'river']),
   }),
   omahaReraisedFlopFoldIsPriced: Object.freeze({
@@ -324,10 +330,16 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   omahaRiverFreqIsRecencyBlended: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),
+    companions: Object.freeze(['omahaFacingBetEv', 'omahaFacingBetPriorIsPeopleMeasured']),
   }),
   omahaRiverOpeningIsRecencyAndRaisePriced: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),
+    companions: Object.freeze([
+      'omahaRiverValueBetInPositionIsPriced',
+      'omahaRiverBluffIsPricedOnBlockers',
+      'omahaRiverBluffIsPricedOnPeopleFolds',
+    ]),
   }),
   // 2026-12-06 horse-recency-wave2: PLO4/PLO5 cash size-tell, HUD recency, realization, elasticity, seat-rel
   omahaSmallBetRangeIsProtected: Object.freeze({
@@ -337,7 +349,7 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   omahaHudReadsAreRecencyBlended: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['preflop', 'flop', 'turn', 'river']),
-    companions: Object.freeze(['omahaOpponentLifetimeHud', 'omahaOpponentLifetimeHudDecides']),
+    companions: Object.freeze(['omahaOpponentLifetimeHud']),
   }),
   omahaDeepTurnRealizationIsDynamic: Object.freeze({
     games: Object.freeze([4, 5] as const),
@@ -951,11 +963,41 @@ export function optionShadowStageHoldemGameOf(
   }
 }
 
-/** The stage game of a decision: PLO4/PLO5 cash exactly as omahaOptionGameOf reads it, else its hold'em game. */
+/**
+ * PLO5 two-board cash bomb pot game detector (X-C1): checked BEFORE `omahaOptionGameOf` (which rejects bomb pots
+ * and multi-board hands) so `omahaBombPotFacingBetIsPriced` can actually be re-decided in shadow and split trials.
+ * Reads hole card COUNT and public game metadata only. Never throws.
+ */
+export function optionShadowStagePlo5BombPotGameOf(
+  player: unknown,
+  gameState: unknown
+): OptionShadowStageBombPotGame | null {
+  try {
+    const gs = gameState as StageGameState | null;
+    if (!gs || gs.bombPot !== true) return null;
+    if (String(gs.gameVariant ?? '').toLowerCase() !== 'plo5') return null;
+    const cards = (player as { cards?: unknown } | null)?.cards;
+    if (!Array.isArray(cards) || cards.length !== 5) return null;
+    const tournament = gs.gameMode
+      ? gs.gameMode === 'tournament'
+      : gs.tournament != null || Number(gs.bigBlind ?? 0) >= 10;
+    if (tournament) return null;
+    const hasBoard3 = Number(gs.boardCount ?? 0) > 2 || (gs.communityCards3?.length ?? 0) > 0;
+    if (hasBoard3) return null;
+    const isTwoBoard = Number(gs.boardCount ?? 0) === 2 || (gs.communityCards2?.length ?? 0) >= 3;
+    return isTwoBoard ? 'plo5_bomb_pot' : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The stage game of a decision: PLO5 2-board cash bomb pot first (X-C1), else PLO4/PLO5 cash via omahaOptionGameOf, else hold'em. */
 export function optionShadowStageGameOf(
   player: unknown,
   gameState: unknown
 ): OptionShadowStageGame | null {
+  const bombPotGame = optionShadowStagePlo5BombPotGameOf(player, gameState);
+  if (bombPotGame !== null) return bombPotGame;
   let game: OptionShadowStageGame | null = null;
   try {
     game = omahaOptionGameOf(

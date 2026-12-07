@@ -460,13 +460,22 @@ export function holdemTurnFacingBetRegionEquities(
   return { wins, holdings: n };
 }
 
-/** `wins` scaled by the share of its equity a call before the river realizes. */
+/**
+ * `wins` scaled by the share of its equity a call before the river realizes (N-M9).
+ * Nut/top-region equity (`wins[0]`) is never haircutted via uniform scalar multiplication when
+ * `realization < 1`; made nut/near-nut hands (`wins[0] > 0.5`) smoothly shield equity realization
+ * toward 1.0, while vulnerable bluff-catchers and draws (`wins[0] <= 0.5`) take the realization haircut.
+ */
 export function holdemFacingBetRealized(
   wins: HoldemFacingBetRegions,
   realization: number
 ): HoldemFacingBetRegions {
   const r = fin(realization) && realization > 0 && realization < 1 ? realization : 1;
-  return wins.map((w) => w * r);
+  if (r === 1) return [...wins];
+  const topWin = fin(wins[0]) ? Math.max(0, Math.min(1, wins[0] as number)) : 0;
+  const nutShield = Math.max(0, Math.min(1, (topWin - 0.5) / 0.35));
+  const effR = r + (1 - r) * nutShield;
+  return wins.map((w, idx) => (idx === 0 ? w : w * effR));
 }
 
 /** Whether nobody wagered on the flop (and the flop was acted on). */

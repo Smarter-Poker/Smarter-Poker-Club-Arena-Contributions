@@ -343,8 +343,10 @@ describe('the stage table', () => {
       expect(/plo6|plo8/i.test(name), name).toBe(false);
       expect(entry.games.length, name).toBeGreaterThan(0);
       if (name.startsWith('omaha')) {
-        // an Omaha option is staged in PLO4/PLO5 cash only, exactly as before 2026-11-24
-        for (const g of entry.games) expect([4, 5], name).toContain(g);
+        // an Omaha option is staged in PLO4/PLO5 cash, or 'plo5_bomb_pot' for PLO5 2-board bomb-pot options
+        const allowedGames: readonly (4 | 5 | 'plo5_bomb_pot')[] =
+          name === 'omahaBombPotFacingBetIsPriced' ? ['plo5_bomb_pot'] : [4, 5];
+        for (const g of entry.games) expect(allowedGames, name).toContain(g);
         for (const c of entry.companions ?? []) expect(c.startsWith('omaha'), c).toBe(true);
       } else if (name.startsWith('horse')) {
         // GAME-AGNOSTIC (2026-12-05/06, MCSEED + Math-Core): a 'horse' option acts in every game it is scoped to

@@ -56,24 +56,54 @@ class OriginalBuildResourceEvidenceTests(unittest.TestCase):
         self.assertTrue(config['compilerOptions']['noResolve'])
         selected = {(root / name).resolve() for name in config.get('files', [])}
         runtime_cfg = json.loads((root / 'tsconfig.runtime.json').read_text())
-        excluded_exact = {
-            p[len('src/'):]
-            for p in runtime_cfg.get('exclude', [])
-            if p.startswith('src/') and '*' not in p
+        src_excludes = [p for p in runtime_cfg.get('exclude', []) if p.startswith('src/')]
+        docker_rules = {
+            line.strip()
+            for line in (root / '.dockerignore').read_text().splitlines()
+            if line.strip() and not line.strip().startswith('#')
         }
+        # Two-way symmetry: every src/ exclude in tsconfig.runtime.json must exist in .dockerignore.
+        self.assertLessEqual(set(src_excludes), docker_rules)
+
+        def compile_glob(rule: str) -> re.Pattern:
+            norm = re.sub(r'/+', '/', rule.strip().lstrip('./').strip('/'))
+            segs = norm.split('/')
+            parts = []
+            for idx, seg in enumerate(segs):
+                if seg == '**':
+                    if idx == len(segs) - 1:
+                        parts.append('(?:/.*)?' if parts else '.*')
+                    else:
+                        parts.append('/(?:.+/)?' if parts else '(?:.+/)?')
+                else:
+                    if parts and not parts[-1].endswith('/)?'):
+                        parts.append('/')
+                    escaped = re.escape(seg).replace(r'\*', '[^/]*').replace(r'\?', '[^/]')
+                    parts.append(escaped)
+            return re.compile('^' + ''.join(parts) + '$')
+
+        compiled_excludes = [compile_glob(rule) for rule in src_excludes]
+
+        def is_excluded(server_rel: str) -> bool:
+            segs = server_rel.split('/')
+            for end in range(1, len(segs) + 1):
+                prefix = '/'.join(segs[:end])
+                if any(rx.match(prefix) for rx in compiled_excludes):
+                    return True
+            return False
+
+        json_import_re = re.compile(
+            r'''(?:\bfrom\s+|(?:^|[;\n])\s*import\s+|\bimport\s*\(|\brequire\s*\()\s*['"]([^'"]+\.json)['"]''',
+            re.MULTILINE,
+        )
         imported = set()
         for source in (root / 'src').rglob('*.ts'):
-            rel = source.relative_to(root / 'src').as_posix()
-            if (
-                source.name.endswith(('.test.ts', '.spec.ts'))
-                or '.test-support.' in source.name
-                or '__tests__' in source.parts
-                or rel.startswith(('testing/', 'engine/testing/', 'testHelpers/', 'benchmark/fixtures/'))
-                or (rel.startswith('benchmark/Sparring') and rel.endswith('.ts'))
-                or rel in excluded_exact
-            ):
+            if source.name.endswith('.d.ts'):
                 continue
-            for name in re.findall(r'''\bfrom\s+['"]([^'"]+\.json)['"]''', source.read_text()):
+            server_rel = source.relative_to(root).as_posix()
+            if is_excluded(server_rel):
+                continue
+            for name in json_import_re.findall(source.read_text()):
                 if name.startswith('.'):
                     dependency = (source.parent / name).resolve()
                     self.assertTrue(dependency.is_file(), str(dependency))

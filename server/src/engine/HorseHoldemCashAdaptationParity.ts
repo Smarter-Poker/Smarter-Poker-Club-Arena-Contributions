@@ -196,6 +196,10 @@ export interface HoldemPreflopLightThreeBetResult {
   readonly f3bShrunk: number;
   readonly fAllFold: number;
   readonly threeBetTo: number;
+  /** Effective fold-to-3-bet sample size observed for the opener (0 when unread). */
+  readonly f3bN: number;
+  /** True when the opener has evidenced low fold-to-3-bet frequency (f3bN >= 4 and villain calls too much). */
+  readonly evidencedLowFoldVeto: boolean;
 }
 
 /**
@@ -209,27 +213,6 @@ export interface HoldemPreflopLightThreeBetResult {
 export function holdemPreflopLightThreeBetEv(
   input: HoldemPreflopLightThreeBetInput
 ): HoldemPreflopLightThreeBetResult {
-  const zero: HoldemPreflopLightThreeBetResult = {
-    shouldRaise: false,
-    ev: 0,
-    margin: 0,
-    f3bShrunk: HOLDEM_PREFLOP_F3B_ANCHOR,
-    fAllFold: 0,
-    threeBetTo: input.threeBetTo,
-  };
-  const pot = fin(input.pot) && input.pot > 0 ? input.pot : 0;
-  const risk = Math.max(
-    0,
-    (fin(input.threeBetTo) ? input.threeBetTo : 0) - Math.max(0, input.heroInvested)
-  );
-  const effStack = fin(input.effectiveStack) && input.effectiveStack > 0 ? input.effectiveStack : 0;
-  if (!(pot > 0) || !(risk > 0) || !(effStack > risk * 1.4)) return zero;
-
-  const strength = clamp01(fin(input.handStrength) ? input.handStrength : 0);
-  // Playability floor: even against high fold-to-3-bet, light 3-bets require playable equity/blockers.
-  const minStrength = (input.inPosition ? 0.44 : 0.48) - (input.hasBlocker ? 0.03 : 0);
-  if (strength < minStrength) return zero;
-
   const f3bN =
     fin(input.raiserFoldTo3BetOpps) && (input.raiserFoldTo3BetOpps as number) > 0
       ? (input.raiserFoldTo3BetOpps as number)
@@ -244,6 +227,34 @@ export function holdemPreflopLightThreeBetEv(
     f3bN > 0
       ? (f3bRaw * f3bN + kF3b * HOLDEM_PREFLOP_F3B_ANCHOR) / (f3bN + kF3b)
       : HOLDEM_PREFLOP_F3B_ANCHOR;
+  const evidencedLowFoldVeto = f3bN >= 4 && f3bShrunk < HOLDEM_PREFLOP_F3B_ANCHOR - 0.05;
+
+  const zero: HoldemPreflopLightThreeBetResult = {
+    shouldRaise: false,
+    ev: 0,
+    margin: 0,
+    f3bShrunk,
+    fAllFold: 0,
+    threeBetTo: input.threeBetTo,
+    f3bN,
+    evidencedLowFoldVeto,
+  };
+  const pot = fin(input.pot) && input.pot > 0 ? input.pot : 0;
+  const heroInvested = Math.max(0, fin(input.heroInvested) ? input.heroInvested : 0);
+  const toCall = Math.max(0, fin(input.toCall) ? input.toCall : 0);
+  const currentBet = heroInvested + toCall;
+  const threeBetTo = fin(input.threeBetTo) ? input.threeBetTo : 0;
+  const risk = Math.max(0, threeBetTo - heroInvested);
+  // N-C10: villain's additional call amount is (threeBetTo - currentBet), NOT risk (avoids double-counting opener's bet).
+  const callAdd = Math.max(0, threeBetTo - currentBet);
+  const effStack = fin(input.effectiveStack) && input.effectiveStack > 0 ? input.effectiveStack : 0;
+  if (!(pot > 0) || !(risk > 0) || !(effStack > risk * 1.4)) return zero;
+
+  const strength = clamp01(fin(input.handStrength) ? input.handStrength : 0);
+  // Playability floor: even against high fold-to-3-bet, light 3-bets require playable equity/blockers.
+  const minStrength = (input.inPosition ? 0.44 : 0.48) - (input.hasBlocker ? 0.03 : 0);
+  if (strength < minStrength) return zero;
+
   const seF3b = Math.sqrt((f3bShrunk * (1 - f3bShrunk)) / (f3bN + kF3b));
 
   const callers = Math.max(0, Math.floor(fin(input.callers) ? input.callers : 0));
@@ -278,7 +289,7 @@ export function holdemPreflopLightThreeBetEv(
   const real = clamp((input.inPosition ? 0.92 : 0.78) - Math.min(0.12, callers * 0.06), 0.6, 0.96);
 
   const evFold = pot;
-  const evCall = real * eqCalled * (pot + 2 * risk) - risk;
+  const evCall = real * eqCalled * (pot + risk + callAdd) - risk;
   const ev4bet = -risk;
   const ev = fAllFold * evFold + pCall * evCall + p4b * ev4bet;
   const slope = Math.max(0, evFold - evCall);
@@ -294,6 +305,8 @@ export function holdemPreflopLightThreeBetEv(
     f3bShrunk,
     fAllFold,
     threeBetTo: input.threeBetTo,
+    f3bN,
+    evidencedLowFoldVeto: !shouldRaise && evidencedLowFoldVeto,
   };
 }
 
@@ -558,6 +571,56 @@ function holdemBoardIsThreatening(board: readonly Card[]): boolean {
 }
 
 /**
+ * Exact 1-based board rank-multiplicity category (matching `Math.floor(scoreHoldem(...) / 0x100000)`):
+ * 1=HC, 2=1P, 3=2P, 4=Trips, 7=FH, 8=Quads (N-C7: works on 3- and 4-card boards, never treating air
+ * on `7-7-7` or `7-7-7-7` as hero trips/quads).
+ */
+export function holdemBoardCategory1Based(board: readonly Card[]): number {
+  const rankCounts = new Map<string, number>();
+  for (const c of board) rankCounts.set(c.rank, (rankCounts.get(c.rank) ?? 0) + 1);
+  let maxMult = 0;
+  let pairs = 0;
+  for (const cnt of rankCounts.values()) {
+    if (cnt > maxMult) maxMult = cnt;
+    if (cnt === 2) pairs++;
+  }
+  const multCat =
+    maxMult >= 4
+      ? 8
+      : maxMult === 3 && pairs >= 1
+        ? 7
+        : maxMult === 3
+          ? 4
+          : pairs >= 2
+            ? 3
+            : maxMult === 2
+              ? 2
+              : 1;
+  if (board.length >= 5) {
+    return Math.max(multCat, Math.floor(scoreHoldem([...board], board.length, false) / 0x100000));
+  }
+  return multCat;
+}
+
+/** Strip stale `amount` whenever a snapped decision transitions to `'all_in'` (N-m6). */
+export function applySnappedHoldemBetDecision(
+  base: HorseDecision,
+  snappedAction: string,
+  snappedAmount?: number
+): HorseDecision {
+  if (snappedAction === 'all_in') {
+    const out: HorseDecision = { ...base, action: 'all_in' };
+    delete out.amount;
+    return out;
+  }
+  return {
+    ...base,
+    action: snappedAction as HorseDecision['action'],
+    ...(snappedAmount !== undefined ? { amount: snappedAmount } : {}),
+  };
+}
+
+/**
  * Small-bet size-tell protection for NLH cash (guarded by `effStack` and `deps.mindOn`):
  *   - Leg 1: Up-sizes exposed weak small bets (< 0.40 pot, below two pair) to half-pot when facing
  *     aggressive small-bet raising & low small-bet fold equity makes half-pot strictly higher EV.
@@ -616,12 +679,12 @@ export function holdemSmallBetRangeProtectionRule(
     const all = [...hole, ...board];
     const score = scoreHoldem(all, all.length, false);
     const cat = Math.floor(score / 0x100000);
-    // Board-only category ensures hero actually contributes to trips/full-house rather than playing a paired board.
-    const boardCat =
-      board.length >= 5 ? Math.floor(scoreHoldem([...board], board.length, false) / 0x100000) : 0;
+    // N-C7: exact board rank-multiplicity category (1-based) on 3- and 4-card boards so hero must
+    // strictly beat the board's own trips/quads to qualify as strong / very strong.
+    const boardCat = holdemBoardCategory1Based(board);
     const isStrong = cat >= 4 && cat > boardCat;
     const isVeryStrong =
-      cat >= 7 || (cat >= 4 && cat > boardCat && !holdemBoardIsThreatening(board));
+      cat > boardCat && (cat >= 7 || (cat >= 4 && !holdemBoardIsThreatening(board)));
 
     const sharesOf = (band: HoldemSmallBetBand) =>
       holdemSmallBetBandShares({
@@ -660,7 +723,10 @@ export function holdemSmallBetRangeProtectionRule(
       );
       const margin = Math.hypot(origEval.se, altEval.se);
       if (altEval.ev - origEval.ev > margin) {
-        return { decision: { ...decision, action: 'bet', amount: bAlt }, changed: 'upsized' };
+        return {
+          decision: applySnappedHoldemBetDecision(decision, legal.action, bAlt),
+          changed: 'upsized',
+        };
       }
       return same;
     }
@@ -697,7 +763,10 @@ export function holdemSmallBetRangeProtectionRule(
       );
       const margin = Math.hypot(origEval.se, altEval.se);
       if (altEval.ev - origEval.ev > margin) {
-        return { decision: { ...decision, action: 'bet', amount: bAlt }, changed: 'trapped' };
+        return {
+          decision: applySnappedHoldemBetDecision(decision, legal.action, bAlt),
+          changed: 'trapped',
+        };
       }
     }
     return same;
@@ -753,37 +822,53 @@ export function holdemTurnDrawOuts(hole: readonly Card[], board: readonly Card[]
       break;
     }
   }
-  const rankMask = new Set<number>();
-  for (const c of all) {
+  const boardRankMask = new Set<number>();
+  for (const c of board) {
     const v = RANK_VAL[c.rank] ?? 0;
     if (v > 0) {
-      rankMask.add(v);
-      if (v === 14) rankMask.add(1);
+      boardRankMask.add(v);
+      if (v === 14) boardRankMask.add(1);
     }
   }
-  // Count distinct missing ranks that complete a 5-card straight with hero contributing at least one card.
+  // N-M9: hole cards must contribute at least 1 rank NOT already on the board to count straight outs
+  // (so K-2 on 5-6-7-8 does NOT get credited with 8 board-straight outs).
+  const holeOnlyRanks = new Set<number>();
+  for (const c of hole) {
+    const v = RANK_VAL[c.rank] ?? 0;
+    if (v > 0 && !boardRankMask.has(v)) {
+      holeOnlyRanks.add(v);
+      if (v === 14) holeOnlyRanks.add(1);
+    }
+  }
+  const rankMask = new Set<number>(boardRankMask);
+  for (const r of holeOnlyRanks) rankMask.add(r);
+  // Count distinct missing ranks that complete a 5-card straight with hero contributing >= 1 non-board rank.
   let straightRankCompletions = 0;
-  for (let cand = 2; cand <= 14; cand++) {
-    if (rankMask.has(cand)) continue;
-    let makes = false;
-    for (let hi = 5; hi <= 14; hi++) {
-      let have = 0;
-      let usesCand = false;
-      for (let r = hi - 4; r <= hi; r++) {
-        const key = r === 1 ? 14 : r;
-        if (key === cand) {
-          have++;
-          usesCand = true;
-        } else if (rankMask.has(r)) {
-          have++;
+  if (holeOnlyRanks.size > 0) {
+    for (let cand = 2; cand <= 14; cand++) {
+      if (rankMask.has(cand)) continue;
+      let makes = false;
+      for (let hi = 5; hi <= 14; hi++) {
+        let have = 0;
+        let usesCand = false;
+        let usesHoleOnly = false;
+        for (let r = hi - 4; r <= hi; r++) {
+          const key = r === 1 ? 14 : r;
+          if (key === cand) {
+            have++;
+            usesCand = true;
+          } else if (rankMask.has(r)) {
+            have++;
+            if (holeOnlyRanks.has(r)) usesHoleOnly = true;
+          }
+        }
+        if (have === 5 && usesCand && usesHoleOnly) {
+          makes = true;
+          break;
         }
       }
-      if (have === 5 && usesCand) {
-        makes = true;
-        break;
-      }
+      if (makes) straightRankCompletions++;
     }
-    if (makes) straightRankCompletions++;
   }
   const straightOuts = Math.min(8, straightRankCompletions * 4);
   // Avoid double-counting overlapping flush+straight outs.
@@ -793,12 +878,16 @@ export function holdemTurnDrawOuts(hole: readonly Card[], board: readonly Card[]
 /**
  * Dynamic SPR-scaled turn call realization for NLH deep cash pots (O(1) arithmetic; zero MC).
  * Deep SPR OOP against aggressive river bettors reduces realization for vulnerable bluff-catchers,
- * while strong draws IP realize implied-odds upside.
+ * while strong draws IP realize implied-odds upside. All-in calls (`sprAfterCall <= 1e-6`) realize 1.00.
  */
 export function holdemDeepTurnRealization(
   input: HoldemDeepTurnRealizationInput
 ): HoldemDeepTurnRealizationResult {
   const spr = fin(input.sprAfterCall) && input.sprAfterCall > 0 ? input.sprAfterCall : 0;
+  // N-M9: all-in turn call sees the river card with zero further betting, realizing 100% of equity.
+  if (spr <= 1e-6) {
+    return { realization: 1, depthFactor: 0, aggExcess: 0, redrawShield: 0, drag: 0 };
+  }
   const depthFactor = clamp01((spr - HOLDEM_DEEP_TURN_SPR_FLOOR) / HOLDEM_DEEP_TURN_SPR_SPAN);
   const betDelta = fin(input.riverBetCkDelta) ? input.riverBetCkDelta : 0;
   const raiseDelta = fin(input.riverRaiseDelta) ? input.riverRaiseDelta : 0;

@@ -496,10 +496,10 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
   omahaBetSizeReadsFoldElasticity: {
     kind: 'priced',
     range:
-      'independent small (<0.50 pot) and big (>=0.50 pot) opponent fold buckets shrunk to people/MDF priors',
+      'independent small (<=0.50 pot on flop/turn, <=0.70 pot on river) and big (>0.50 / >0.70 pot) opponent fold buckets shrunk to people/MDF priors',
     equity: 'exact card-removed equity (river opening) or V38 street equity (flop/turn opening)',
     realization:
-      'size-indexed fold elasticity multiplier linearly interpolated between 0.35 pot and 0.85 pot',
+      'size-indexed fold elasticity multiplier linearly interpolated between 0.33 pot and 0.90 pot (0.45 to 0.95 on river)',
     price:
       'each candidate bet size is priced against its own size-specific fold share instead of a pooled scalar',
   },
@@ -509,9 +509,9 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
       "in-position opponents' shrunk public aggression excess (pf.3bet, f.stab.hu, f.rBet.hu) over population priors",
     equity: 'existing preflop hand strength / V38 flop equity',
     realization:
-      'continuous shrunk OOP realization discount and OOP c-bet trim against aggressive in-position seats',
+      'continuous shrunk OOP bet-branch realization discount (from IP stab pressure) and bet-branch raise-back EV penalty (from IP flop raise excess) against aggressive in-position seats',
     price:
-      'continuous shrunk preflop open/OOP-call threshold bumps and OOP flop realization drop; zero effect when unread',
+      'continuous shrunk preflop open/OOP-call threshold bumps and strictly bet-branch OOP flop EV penalties (never penalizing checkEV); zero effect when unread',
   },
   omahaFlopTurnBluffRollIsPriced: {
     kind: 'priced',

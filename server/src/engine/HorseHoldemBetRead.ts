@@ -125,11 +125,36 @@ const turnSlot = (size: number, region: number): number =>
 const slot = (line: number, size: number, region: number): number =>
   (line * HOLDEM_BET_READ_SIZES.length + size) * HOLDEM_BET_READ_REGIONS + region;
 
+export type HoldemBetReadMode = 'cash' | 'tournament';
+interface ModePartition {
+  rows: Map<string, Row>;
+  fastRows: Map<string, FastRow>;
+  freqRows: Map<string, Row>;
+  handsSeen: Set<string>;
+}
+const newPartition = (): ModePartition => ({
+  rows: new Map(),
+  fastRows: new Map(),
+  freqRows: new Map(),
+  handsSeen: new Set(),
+});
+
 let rows = new Map<string, Row>();
 let fastRows = new Map<string, FastRow>();
 /** Slow-window HU street frequency counters isolated from `rows` so callers who never bet/raise never create a row. */
 let freqRows = new Map<string, Row>();
 let handsSeen = new Set<string>();
+/** Isolated NLH tournament partition (N-M1): zero cross-contamination with cash rows, fastRows, freqRows, or long window. */
+let tourneyPartition: ModePartition = newPartition();
+
+const rowsMap = (mode: HoldemBetReadMode = 'cash'): Map<string, Row> =>
+  mode === 'tournament' ? tourneyPartition.rows : rows;
+const fastRowsMap = (mode: HoldemBetReadMode = 'cash'): Map<string, FastRow> =>
+  mode === 'tournament' ? tourneyPartition.fastRows : fastRows;
+const freqRowsMap = (mode: HoldemBetReadMode = 'cash'): Map<string, Row> =>
+  mode === 'tournament' ? tourneyPartition.freqRows : freqRows;
+const handsSeenSet = (mode: HoldemBetReadMode = 'cash'): Set<string> =>
+  mode === 'tournament' ? tourneyPartition.handsSeen : handsSeen;
 
 /**
  * GRADING SEAM (no production caller; the grading harness and offline replays only): the learner's whole state as
@@ -141,8 +166,9 @@ export interface HoldemBetReadStore {
 interface StoreState {
   rows: Map<string, Row>;
   fastRows: Map<string, FastRow>;
-  freqRows?: Map<string, Row>;
+  freqRows: Map<string, Row>;
   handsSeen: Set<string>;
+  tournament?: ModePartition;
 }
 export function holdemBetReadNewStore(): HoldemBetReadStore {
   const st: StoreState = {
@@ -150,6 +176,7 @@ export function holdemBetReadNewStore(): HoldemBetReadStore {
     fastRows: new Map(),
     freqRows: new Map(),
     handsSeen: new Set(),
+    tournament: newPartition(),
   };
   return st as unknown as HoldemBetReadStore;
 }
@@ -158,12 +185,19 @@ export function holdemBetReadCloneStore(store: HoldemBetReadStore): HoldemBetRea
 }
 /** Install `store` as the one every learn/read uses; returns the store that was installed before. */
 export function holdemBetReadUseStore(store: HoldemBetReadStore): HoldemBetReadStore {
-  const before: StoreState = { rows, fastRows, freqRows, handsSeen };
-  const st = store as unknown as StoreState;
-  rows = st.rows;
+  const before: StoreState = {
+    rows,
+    fastRows,
+    freqRows,
+    handsSeen,
+    tournament: tourneyPartition,
+  };
+  const st = store as unknown as Partial<StoreState>;
+  rows = st.rows ?? new Map();
   fastRows = st.fastRows ?? new Map();
   freqRows = st.freqRows ?? new Map();
-  handsSeen = st.handsSeen;
+  handsSeen = st.handsSeen ?? new Set();
+  tourneyPartition = st.tournament ?? newPartition();
   return before as unknown as HoldemBetReadStore;
 }
 export function holdemBetReadReset(): void {
@@ -176,9 +210,10 @@ export function holdemBetReadReset(): void {
   fastRows = new Map();
   freqRows = new Map();
   handsSeen = new Set();
+  tourneyPartition = newPartition();
 }
-export function holdemBetReadRowCount(): number {
-  return rows.size;
+export function holdemBetReadRowCount(mode: HoldemBetReadMode = 'cash'): number {
+  return rowsMap(mode).size;
 }
 
 /**
@@ -699,23 +734,25 @@ export function holdemBetReadBarrelIncrementOf(
   return null;
 }
 
-function rowOf(k: string): Row {
-  let r = rows.get(k);
-  if (r) rows.delete(k);
+function rowOf(k: string, mode: HoldemBetReadMode = 'cash'): Row {
+  const map = rowsMap(mode);
+  let r = map.get(k);
+  if (r) map.delete(k);
   else r = new Array<number>(SLOTS).fill(0);
   if (r.length < SLOTS) while (r.length < SLOTS) r.push(0);
-  rows.set(k, r);
-  while (rows.size > HOLDEM_BET_READ_MAX_ROWS) rows.delete(rows.keys().next().value!);
+  map.set(k, r);
+  while (map.size > HOLDEM_BET_READ_MAX_ROWS) map.delete(map.keys().next().value!);
   return r;
 }
 
-function fastRowOf(k: string): FastRow {
-  let fr = fastRows.get(k);
-  if (fr) fastRows.delete(k);
+function fastRowOf(k: string, mode: HoldemBetReadMode = 'cash'): FastRow {
+  const map = fastRowsMap(mode);
+  let fr = map.get(k);
+  if (fr) map.delete(k);
   else fr = { counts: new Array<number>(SLOTS).fill(0), lastAtMs: [0, 0] };
   if (fr.counts.length < SLOTS) while (fr.counts.length < SLOTS) fr.counts.push(0);
-  fastRows.set(k, fr);
-  while (fastRows.size > HOLDEM_BET_READ_MAX_ROWS) fastRows.delete(fastRows.keys().next().value!);
+  map.set(k, fr);
+  while (map.size > HOLDEM_BET_READ_MAX_ROWS) map.delete(map.keys().next().value!);
   return fr;
 }
 
@@ -777,21 +814,28 @@ export function holdemBetReadNote(
   size: number,
   region: number,
   /** OPPONENT RECORD LONG WINDOW: the hand's age weight (1 for a learned hand: the arithmetic of before) */
-  w = 1
+  w = 1,
+  mode: HoldemBetReadMode = 'cash'
 ): void {
   const l = HOLDEM_BET_READ_LINES.indexOf(line);
   if (l < 0 || !(size >= 0 && size < HOLDEM_BET_READ_SIZES.length)) return;
   if (!(region >= 0 && region < HOLDEM_BET_READ_REGIONS)) return;
-  const r = rowOf(userId.toLowerCase());
+  const r = rowOf(userId.toLowerCase(), mode);
   const i = slot(l, size, region);
   r[i] = (r[i] as number) + w;
 }
 
 /** Add one turn stab of `userId` (the first bet of a heads-up turn after a checked flop) to his record. */
-export function holdemBetReadNoteTurn(userId: string, size: number, region: number, w = 1): void {
+export function holdemBetReadNoteTurn(
+  userId: string,
+  size: number,
+  region: number,
+  w = 1,
+  mode: HoldemBetReadMode = 'cash'
+): void {
   if (!(size >= 0 && size < HOLDEM_BET_READ_SIZES.length)) return;
   if (!(region >= 0 && region < HOLDEM_BET_READ_REGIONS)) return;
-  const r = rowOf(userId.toLowerCase());
+  const r = rowOf(userId.toLowerCase(), mode);
   const i = turnSlot(size, region);
   r[i] = (r[i] as number) + w;
 }
@@ -801,11 +845,12 @@ export function holdemBetReadNoteTurnSpread(
   userId: string,
   size: number,
   spread: readonly number[],
-  w = 1
+  w = 1,
+  mode: HoldemBetReadMode = 'cash'
 ): void {
   if (!(size >= 0 && size < HOLDEM_BET_READ_SIZES.length)) return;
   if (spread.length !== HOLDEM_BET_READ_REGIONS) return;
-  const r = rowOf(userId.toLowerCase());
+  const r = rowOf(userId.toLowerCase(), mode);
   for (let g = 0; g < HOLDEM_BET_READ_REGIONS; g++) {
     const v = spread[g] as number;
     if (Number.isFinite(v) && v > 0)
@@ -814,8 +859,13 @@ export function holdemBetReadNoteTurnSpread(
 }
 
 /** Add his river after a called turn stab: a barrel or a check. */
-export function holdemBetReadNoteBarrel(userId: string, barrel: boolean, w = 1): void {
-  const r = rowOf(userId.toLowerCase());
+export function holdemBetReadNoteBarrel(
+  userId: string,
+  barrel: boolean,
+  w = 1,
+  mode: HoldemBetReadMode = 'cash'
+): void {
+  const r = rowOf(userId.toLowerCase(), mode);
   r[BARREL_SLOT] = (r[BARREL_SLOT] as number) + w;
   if (barrel) r[BARREL_SLOT + 1] = (r[BARREL_SLOT + 1] as number) + w;
 }
@@ -827,11 +877,12 @@ export function holdemBetReadNoteTurnLine(
   size: number,
   region: number,
   spread?: readonly number[] | null,
-  w = 1
+  w = 1,
+  mode: HoldemBetReadMode = 'cash'
 ): void {
   const l = line === 'b' ? 0 : line === 'c' ? 1 : -1;
   if (l < 0 || !(size >= 0 && size < HOLDEM_BET_READ_SIZES.length)) return;
-  const r = rowOf(userId.toLowerCase());
+  const r = rowOf(userId.toLowerCase(), mode);
   if (spread && spread.length === HOLDEM_BET_READ_REGIONS) {
     for (let g = 0; g < HOLDEM_BET_READ_REGIONS; g++) {
       const v = spread[g] as number;
@@ -850,10 +901,11 @@ export function holdemBetReadNoteRaise(
   street: number,
   region: number,
   spread?: readonly number[] | null,
-  w = 1
+  w = 1,
+  mode: HoldemBetReadMode = 'cash'
 ): void {
   if (street !== 0 && street !== 1) return;
-  const r = rowOf(userId.toLowerCase());
+  const r = rowOf(userId.toLowerCase(), mode);
   if (spread && spread.length === HOLDEM_BET_READ_REGIONS) {
     for (let g = 0; g < HOLDEM_BET_READ_REGIONS; g++) {
       const v = spread[g] as number;
@@ -866,20 +918,24 @@ export function holdemBetReadNoteRaise(
   r[raiseSlot(street, region)] = (r[raiseSlot(street, region)] as number) + w;
 }
 
-function freqRowOf(uid: string): Row {
-  let r = freqRows.get(uid);
+function freqRowOf(uid: string, mode: HoldemBetReadMode = 'cash'): Row {
+  const map = freqRowsMap(mode);
+  let r = map.get(uid);
   if (!r) {
-    while (freqRows.size >= HOLDEM_BET_READ_MAX_ROWS)
-      freqRows.delete(freqRows.keys().next().value!);
+    while (map.size >= HOLDEM_BET_READ_MAX_ROWS) map.delete(map.keys().next().value!);
     r = new Array<number>(8).fill(0);
-    freqRows.set(uid, r);
+    map.set(uid, r);
   }
   return r;
 }
 
 /** Add public HU turn/river action frequency counts for `userId` (isolated from `rows`). */
-export function holdemBetReadNoteFreq(inc: HoldemBetReadFreqIncrement, w = 1): void {
-  const r = freqRowOf(inc.userId.toLowerCase());
+export function holdemBetReadNoteFreq(
+  inc: HoldemBetReadFreqIncrement,
+  w = 1,
+  mode: HoldemBetReadMode = 'cash'
+): void {
+  const r = freqRowOf(inc.userId.toLowerCase(), mode);
   if (inc.street === 0) {
     if (inc.acted) r[0] = (r[0] as number) + w;
     if (inc.firstBet) r[1] = (r[1] as number) + w;
@@ -907,12 +963,16 @@ export interface HoldemBetReadHandIncrements {
 }
 
 /** Apply chronological hand increments (`w === 1`) into the parallel fast-decay recency layer. */
-function holdemBetReadApplyFast(incs: HoldemBetReadHandIncrements, atMs: number): void {
+function holdemBetReadApplyFast(
+  incs: HoldemBetReadHandIncrements,
+  atMs: number,
+  mode: HoldemBetReadMode = 'cash'
+): void {
   const streetAddW = new Map<string, number>();
   const ensure = (uid: string, st: 0 | 1): { fr: FastRow; addW: number } => {
     const low = uid.toLowerCase();
     const key = `${low}|${st}`;
-    const fr = fastRowOf(low);
+    const fr = fastRowOf(low, mode);
     let w = streetAddW.get(key);
     if (w === undefined) {
       w = advanceFastStreet(fr, st, atMs);
@@ -1003,14 +1063,19 @@ function holdemBetReadApplyFast(incs: HoldemBetReadHandIncrements, atMs: number)
 }
 
 /** One hand's increments into the INSTALLED store with weight `w` (1: the learner's arithmetic of before). */
-function holdemBetReadApply(incs: HoldemBetReadHandIncrements, w: number, atMs = 0): void {
+function holdemBetReadApply(
+  incs: HoldemBetReadHandIncrements,
+  w: number,
+  atMs = 0,
+  mode: HoldemBetReadMode = 'cash'
+): void {
   const { river, turn, barrel, turnLine, raises, freqs } = incs;
-  if (river) holdemBetReadNote(river.userId, river.line, river.size, river.region, w);
+  if (river) holdemBetReadNote(river.userId, river.line, river.size, river.region, w, mode);
   if (turn) {
-    if (turn.spread) holdemBetReadNoteTurnSpread(turn.userId, turn.size, turn.spread, w);
-    else holdemBetReadNoteTurn(turn.userId, turn.size, turn.region, w);
+    if (turn.spread) holdemBetReadNoteTurnSpread(turn.userId, turn.size, turn.spread, w, mode);
+    else holdemBetReadNoteTurn(turn.userId, turn.size, turn.region, w, mode);
   }
-  if (barrel) holdemBetReadNoteBarrel(barrel.userId, barrel.barrel, w);
+  if (barrel) holdemBetReadNoteBarrel(barrel.userId, barrel.barrel, w, mode);
   if (turnLine)
     holdemBetReadNoteTurnLine(
       turnLine.userId,
@@ -1018,13 +1083,14 @@ function holdemBetReadApply(incs: HoldemBetReadHandIncrements, w: number, atMs =
       turnLine.size,
       turnLine.region,
       turnLine.spread ?? null,
-      w
+      w,
+      mode
     );
   if (Array.isArray(raises))
     for (const x of raises)
-      holdemBetReadNoteRaise(x.userId, x.street, x.region, x.spread ?? null, w);
-  if (Array.isArray(freqs)) for (const f of freqs) holdemBetReadNoteFreq(f, w);
-  if (w === 1) holdemBetReadApplyFast(incs, atMs);
+      holdemBetReadNoteRaise(x.userId, x.street, x.region, x.spread ?? null, w, mode);
+  if (Array.isArray(freqs)) for (const f of freqs) holdemBetReadNoteFreq(f, w, mode);
+  if (w === 1) holdemBetReadApplyFast(incs, atMs, mode);
 }
 
 /**
@@ -1054,14 +1120,20 @@ export function holdemBetReadLongBuilder(window: {
 }): { add(hands: readonly HoldemBetReadStoredHand[]): number; commit(): OpponentRecordWindow } {
   const baseRows = rows;
   const baseSeen = handsSeen;
-  const long: StoreState = { rows: new Map(), fastRows: new Map(), handsSeen: new Set() };
+  const long: StoreState = {
+    rows: new Map(),
+    fastRows: new Map(),
+    freqRows: new Map(),
+    handsSeen: new Set(),
+  };
   let hands = 0;
   return {
     add(list) {
       let added = 0;
-      const before: StoreState = { rows, fastRows, handsSeen };
+      const before: StoreState = { rows, fastRows, freqRows, handsSeen };
       rows = long.rows;
       fastRows = long.fastRows;
+      freqRows = long.freqRows;
       handsSeen = long.handsSeen;
       try {
         for (const h of list) {
@@ -1076,6 +1148,7 @@ export function holdemBetReadLongBuilder(window: {
       } finally {
         rows = before.rows;
         fastRows = before.fastRows;
+        freqRows = before.freqRows;
         handsSeen = before.handsSeen;
       }
       hands += added;
@@ -1120,15 +1193,28 @@ export function holdemBetReadDropLong(): void {
   longLayer = null;
   activeLong = null;
 }
-/** A read's row: the recent store's, plus the active long layer's (a new array; neither is touched). */
-function rowGet(k: string): Row | undefined {
-  const a = rows.get(k);
-  if (!activeLong) return a;
+/** A read's row: the recent store's, plus the active long layer's (cash only; a new array; neither is touched). */
+function rowGet(k: string, mode: HoldemBetReadMode = 'cash'): Row | undefined {
+  const a = rowsMap(mode).get(k);
+  if (mode !== 'cash' || !activeLong) return a;
   const b = activeLong.long.rows.get(k);
   if (!b) return a;
   longRowsTaken++;
   if (!a) return b;
   const len = Math.max(a.length, b.length, SLOTS);
+  const out = new Array<number>(len).fill(0);
+  for (let i = 0; i < len; i++) out[i] = ((a[i] as number) ?? 0) + ((b[i] as number) ?? 0);
+  return out;
+}
+
+/** A read's frequency row: the recent partition's, plus activeLong.long.freqRows for cash (N-M11). */
+function freqRowGet(k: string, mode: HoldemBetReadMode = 'cash'): Row | undefined {
+  const a = freqRowsMap(mode).get(k);
+  if (mode !== 'cash' || !activeLong) return a;
+  const b = activeLong.long.freqRows.get(k);
+  if (!b) return a;
+  if (!a) return b;
+  const len = Math.max(a.length, b.length, 8);
   const out = new Array<number>(len).fill(0);
   for (let i = 0; i < len; i++) out[i] = ((a[i] as number) ?? 0) + ((b[i] as number) ?? 0);
   return out;
@@ -1223,10 +1309,11 @@ function applyRecencyToCell(
   fastExtract: (fc: Row) => number[],
   st: 0 | 1,
   isBig: boolean,
-  isRaise: boolean
+  isRaise: boolean,
+  mode: HoldemBetReadMode = 'cash'
 ): number[] {
   if (!activeRecency) return fullCell;
-  const fme = fastRows.get(lowUid);
+  const fme = fastRowsMap(mode).get(lowUid);
   if (!fme) return fullCell;
   const readDecay = (s: 0 | 1): number => {
     if (!(activeRecencyAtMs > 0)) return 1;
@@ -1236,7 +1323,7 @@ function applyRecencyToCell(
   const rdTurn = readDecay(0);
   const rdRiver = readDecay(1);
   const rd = st === 0 ? rdTurn : rdRiver;
-  const fSlow = freqRows.get(lowUid);
+  const fSlow = freqRowGet(lowUid, mode);
   const fullPool = summarizeFullRowForPool(fullRow, fSlow);
   const fastPool = summarizeRowForPool(fme.counts, rdTurn, rdRiver);
   const pooledZ2 = holdemPooledShiftZ2(fullPool, fastPool);
@@ -1307,18 +1394,21 @@ function applyRecencyToCell(
   return out;
 }
 
-/** Learn one completed hand (idempotent per handKey). Only NLH cash, one board, no bomb pot. Never throws. */
+/** Learn one completed hand (idempotent per handKey). NLH cash or tournament (isolated mode partitions, N-M1), one board, no bomb pot. Never throws. */
 export function holdemBetReadLearn(
   hand: HoldemBetReadHand,
-  /** OPPONENT RECORD LONG WINDOW: told the hand's increments once learned (the durable record's writer) */
+  /** OPPONENT RECORD LONG WINDOW: told the hand's increments once learned (cash durable record's writer only) */
   sink?: (incs: HoldemBetReadHandIncrements) => void
 ): boolean {
   try {
-    if (String(hand.variant ?? '').toLowerCase() !== 'nlh' || hand.mode !== 'cash') return false;
+    if (String(hand.variant ?? '').toLowerCase() !== 'nlh') return false;
+    if (hand.mode !== 'cash' && hand.mode !== 'tournament') return false;
+    const mode: HoldemBetReadMode = hand.mode;
     if (hand.bombPot === true || (hand.boardCount ?? 1) !== 1) return false;
-    if (!hand.handKey || handsSeen.has(hand.handKey)) return false;
-    handsSeen.add(hand.handKey);
-    while (handsSeen.size > HANDS_SEEN_MAX) handsSeen.delete(handsSeen.values().next().value!);
+    const seen = handsSeenSet(mode);
+    if (!hand.handKey || seen.has(hand.handKey)) return false;
+    seen.add(hand.handKey);
+    while (seen.size > HANDS_SEEN_MAX) seen.delete(seen.values().next().value!);
     const incs: HoldemBetReadHandIncrements = {
       river: holdemBetReadIncrementOf(hand),
       turn: holdemBetReadTurnIncrementOf(hand),
@@ -1327,8 +1417,9 @@ export function holdemBetReadLearn(
       raises: holdemBetReadRaiseIncrementsOf(hand),
       freqs: holdemBetReadFreqIncrementsOf(hand),
     };
-    holdemBetReadApply(incs, 1, holdemBetReadHandTimeMs(hand));
-    if (sink)
+    holdemBetReadApply(incs, 1, holdemBetReadHandTimeMs(hand), mode);
+    // Persist ONLY cash increments to the durable cash long-window store (never contaminate cash with tournament).
+    if (mode === 'cash' && sink)
       try {
         // Persist shown/mucked/giveUp increments to the durable long-window store (excluding transient memory-only freqs).
         sink({
@@ -1349,8 +1440,8 @@ export function holdemBetReadLearn(
 
 /** A record cell: counts by region; read with the long layer it also STATES ITS WINDOW (a property JSON does not carry). */
 export type HoldemBetReadCell = number[] & { window?: OpponentRecordWindow };
-function stated(cell: number[]): HoldemBetReadCell {
-  return activeLong ? Object.assign(cell, { window: activeLong.window }) : cell;
+function stated(cell: number[], mode: HoldemBetReadMode = 'cash'): HoldemBetReadCell {
+  return mode === 'cash' && activeLong ? Object.assign(cell, { window: activeLong.window }) : cell;
 }
 
 /**
@@ -1360,11 +1451,12 @@ function stated(cell: number[]): HoldemBetReadCell {
 export function holdemBetReadOf(
   userId: string | null | undefined,
   line: HoldemBetReadLine,
-  ratio: number
+  ratio: number,
+  mode: HoldemBetReadMode = 'cash'
 ): HoldemBetReadCell | null {
   if (!userId) return null;
   const low = userId.toLowerCase();
-  const r = rowGet(low);
+  const r = rowGet(low, mode);
   if (!r) return null;
   const l = HOLDEM_BET_READ_LINES.indexOf(line);
   if (l < 0) return null;
@@ -1374,8 +1466,8 @@ export function holdemBetReadOf(
     for (let g = 0; g < HOLDEM_BET_READ_REGIONS; g++) out[g] = (row[slot(l, s, g)] as number) ?? 0;
     return out;
   };
-  const cell = applyRecencyToCell(low, r, extract(r), extract, 1, s >= 2, false);
-  return stated(cell);
+  const cell = applyRecencyToCell(low, r, extract(r), extract, 1, s >= 2, false, mode);
+  return stated(cell, mode);
 }
 
 /**
@@ -1384,11 +1476,12 @@ export function holdemBetReadOf(
  */
 export function holdemBetReadTurnOf(
   userId: string | null | undefined,
-  ratio: number
+  ratio: number,
+  mode: HoldemBetReadMode = 'cash'
 ): HoldemBetReadCell | null {
   if (!userId) return null;
   const low = userId.toLowerCase();
-  const r = rowGet(low);
+  const r = rowGet(low, mode);
   if (!r) return null;
   const s = holdemBetReadSizeIndex(ratio);
   const extract = (row: Row): number[] => {
@@ -1396,8 +1489,8 @@ export function holdemBetReadTurnOf(
     for (let g = 0; g < HOLDEM_BET_READ_REGIONS; g++) out[g] = (row[turnSlot(s, g)] as number) ?? 0;
     return out;
   };
-  const cell = applyRecencyToCell(low, r, extract(r), extract, 0, s >= 2, false);
-  return stated(cell);
+  const cell = applyRecencyToCell(low, r, extract(r), extract, 0, s >= 2, false, mode);
+  return stated(cell, mode);
 }
 
 /**
@@ -1407,11 +1500,12 @@ export function holdemBetReadTurnOf(
 export function holdemBetReadTurnLineOf(
   userId: string | null | undefined,
   line: 'b' | 'c',
-  ratio: number
+  ratio: number,
+  mode: HoldemBetReadMode = 'cash'
 ): HoldemBetReadCell | null {
   if (!userId) return null;
   const low = userId.toLowerCase();
-  const r = rowGet(low);
+  const r = rowGet(low, mode);
   if (!r) return null;
   const l = line === 'b' ? 0 : 1;
   const s = holdemBetReadSizeIndex(ratio);
@@ -1421,8 +1515,8 @@ export function holdemBetReadTurnLineOf(
       out[g] = (row[turnLineSlot(l, s, g)] as number) ?? 0;
     return out;
   };
-  const cell = applyRecencyToCell(low, r, extract(r), extract, 0, s >= 2, false);
-  return stated(cell);
+  const cell = applyRecencyToCell(low, r, extract(r), extract, 0, s >= 2, false, mode);
+  return stated(cell, mode);
 }
 
 /**
@@ -1431,11 +1525,12 @@ export function holdemBetReadTurnLineOf(
  */
 export function holdemBetReadRaiseOf(
   userId: string | null | undefined,
-  street: 'turn' | 'river'
+  street: 'turn' | 'river',
+  mode: HoldemBetReadMode = 'cash'
 ): HoldemBetReadCell | null {
   if (!userId) return null;
   const low = userId.toLowerCase();
-  const r = rowGet(low);
+  const r = rowGet(low, mode);
   if (!r) return null;
   const st: 0 | 1 = street === 'turn' ? 0 : 1;
   const extract = (row: Row): number[] => {
@@ -1444,20 +1539,53 @@ export function holdemBetReadRaiseOf(
       out[g] = (row[raiseSlot(st, g)] as number) ?? 0;
     return out;
   };
-  const cell = applyRecencyToCell(low, r, extract(r), extract, st, true, true);
-  return stated(cell);
+  const cell = applyRecencyToCell(low, r, extract(r), extract, st, true, true, mode);
+  return stated(cell, mode);
 }
 
 /** His river after his called turn stabs on a checked flop: spots and barrels; null when he has no row. */
 export function holdemBetReadBarrelOf(
-  userId: string | null | undefined
+  userId: string | null | undefined,
+  mode: HoldemBetReadMode = 'cash'
 ): { spots: number; barrels: number; window?: OpponentRecordWindow } | null {
   if (!userId) return null;
-  const r = rowGet(userId.toLowerCase());
+  const r = rowGet(userId.toLowerCase(), mode);
   if (!r) return null;
   return {
     spots: r[BARREL_SLOT] as number,
     barrels: r[BARREL_SLOT + 1] as number,
-    ...(activeLong ? { window: activeLong.window } : {}),
+    ...(mode === 'cash' && activeLong ? { window: activeLong.window } : {}),
+  };
+}
+
+/** Public HU turn/river action frequency counters for `userId` (merges activeLong.long.freqRows for cash, N-M11). */
+export interface HoldemBetReadFreqCounts {
+  turnSeen: number;
+  turnBets: number;
+  riverSeen: number;
+  riverBets: number;
+  turnRaiseSeen: number;
+  turnRaises: number;
+  riverRaiseSeen: number;
+  riverRaises: number;
+  window?: OpponentRecordWindow;
+}
+export function holdemBetReadFreqOf(
+  userId: string | null | undefined,
+  mode: HoldemBetReadMode = 'cash'
+): HoldemBetReadFreqCounts | null {
+  if (!userId) return null;
+  const f = freqRowGet(userId.toLowerCase(), mode);
+  if (!f) return null;
+  return {
+    turnSeen: (f[0] as number) ?? 0,
+    turnBets: (f[1] as number) ?? 0,
+    riverSeen: (f[2] as number) ?? 0,
+    riverBets: (f[3] as number) ?? 0,
+    turnRaiseSeen: (f[4] as number) ?? 0,
+    turnRaises: (f[5] as number) ?? 0,
+    riverRaiseSeen: (f[6] as number) ?? 0,
+    riverRaises: (f[7] as number) ?? 0,
+    ...(mode === 'cash' && activeLong ? { window: activeLong.window } : {}),
   };
 }

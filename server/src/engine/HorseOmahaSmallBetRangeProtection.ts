@@ -45,7 +45,8 @@ export interface OmahaSmallBetProtectHud {
     family: 'plo4' | 'plo5',
     stat: string,
     prior?: number | null,
-    receipt?: boolean
+    receipt?: boolean,
+    respectExplicitPrior?: boolean
   ) => { p: number | null; n: number; k: number };
 }
 
@@ -123,12 +124,15 @@ export function omahaSmallBetBandAnswerShares(params: {
   let raiseSe = popRSe;
   const sk = params.street === 'flop' ? 'f' : 't';
   if (params.opponentId) {
+    // Pass `respectExplicitPrior = true` so `hudAnchorMode()` never clobbers our people-only
+    // `OMAHA_THIN_VALUE_PEOPLE` prior (`popF` / `popR`) on `n = 0`.
     const hf = params.hud.stat(
       params.opponentId,
       params.game,
       `${sk}.fBet.${params.band}`,
       popF,
-      params.telemetry
+      params.telemetry,
+      true
     );
     if (fin(hf.p)) {
       f = clamp(hf.p, 0.02, 0.92);
@@ -143,7 +147,8 @@ export function omahaSmallBetBandAnswerShares(params: {
       params.game,
       `${sk}.rBet.${params.band}`,
       popR,
-      params.telemetry
+      params.telemetry,
+      true
     );
     if (fin(hr.p)) {
       r = clamp(hr.p, 0.01, 0.55);
@@ -261,6 +266,12 @@ export function omahaSmallBetRangeProtectionRule(
     const beaten = omahaBeatenByBoard(hole, board);
     const isStrong = isNutClass || (status.category >= 4 && !beaten);
 
+    const resizedBet = (bAlt: number): HorseDecision => {
+      // Changing the wager size voids stale size-specific metadata (`valueSize`, `continuationGuard`).
+      const { valueSize: _valueSize, continuationGuard: _continuationGuard, ...rest } = decision;
+      return { ...rest, action: 'bet', amount: bAlt };
+    };
+
     const sharesOf = (band: OmahaSmallBetProtectBand) =>
       omahaSmallBetBandAnswerShares({
         game: variant,
@@ -308,7 +319,7 @@ export function omahaSmallBetRangeProtectionRule(
       );
       const margin = Math.hypot(origEval.se, altEval.se);
       if (altEval.ev - origEval.ev > margin) {
-        return { decision: { ...decision, action: 'bet', amount: bAlt }, changed: 'upsized' };
+        return { decision: resizedBet(bAlt), changed: 'upsized' };
       }
       return same;
     }
@@ -350,7 +361,7 @@ export function omahaSmallBetRangeProtectionRule(
       );
       const margin = Math.hypot(origEval.se, altEval.se);
       if (altEval.ev - origEval.ev > margin) {
-        return { decision: { ...decision, action: 'bet', amount: bAlt }, changed: 'trapped' };
+        return { decision: resizedBet(bAlt), changed: 'trapped' };
       }
     }
     return same;

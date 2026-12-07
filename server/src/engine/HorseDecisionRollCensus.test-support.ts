@@ -73,7 +73,76 @@ function isPositionCall(c: ts.CallExpression): boolean {
   return false;
 }
 
-/** `const s = saveFastRandom()` whose every use is `restoreFastRandom(s)`: an isolation pair, not a read. */
+/** True when `node` lies inside a `finally` block of the same function. */
+function isInsideFinallyBlock(node: ts.Node): boolean {
+  for (let p: ts.Node | undefined = node.parent; p; p = p.parent) {
+    if (ts.isFunctionLike(p)) return false;
+    if (p.parent && ts.isTryStatement(p.parent) && p.parent.finallyBlock === p) return true;
+  }
+  return false;
+}
+
+/** True when a block contains a `restoreFastRandom(...)` call (excluding nested functions). */
+function blockRestoresFastRandom(block: ts.Block): boolean {
+  let found = false;
+  const walk = (n: ts.Node) => {
+    if (found) return;
+    if (n !== block && ts.isFunctionLike(n)) return;
+    if (
+      ts.isCallExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      n.expression.text === 'restoreFastRandom' &&
+      n.arguments.length === 1
+    ) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(n, walk);
+  };
+  walk(block);
+  return found;
+}
+
+/**
+ * True when `restoreCall` (`restoreFastRandom(saved)`) is a counterfactual rewind whose surrounding
+ * or immediately following `try { ... } finally { restoreFastRandom(...); }` guarantees stream restoration.
+ */
+function isCounterfactualRewindUnderFinally(restoreCall: ts.CallExpression): boolean {
+  // Case 1: inside a `try` body whose own `finally` block calls `restoreFastRandom(...)`.
+  for (let p: ts.Node | undefined = restoreCall.parent; p; p = p.parent) {
+    if (ts.isFunctionLike(p)) break;
+    if (
+      p.parent &&
+      ts.isTryStatement(p.parent) &&
+      p.parent.tryBlock === p &&
+      p.parent.finallyBlock &&
+      blockRestoresFastRandom(p.parent.finallyBlock)
+    ) {
+      return true;
+    }
+  }
+  // Case 2: `restoreFastRandom(before); try { ... } finally { restoreFastRandom(after); }`
+  const stmt = restoreCall.parent;
+  if (stmt && ts.isExpressionStatement(stmt) && stmt.parent && ts.isBlock(stmt.parent)) {
+    const stmts = stmt.parent.statements;
+    const idx = stmts.indexOf(stmt);
+    const next = idx >= 0 ? stmts[idx + 1] : undefined;
+    if (
+      next &&
+      ts.isTryStatement(next) &&
+      next.finallyBlock &&
+      blockRestoresFastRandom(next.finallyBlock)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * `const s = saveFastRandom()` whose every use is `restoreFastRandom(s)` inside a `finally` block
+ * (or a counterfactual rewind guarded by a paired `finally { restoreFastRandom(...); }`): an isolation pair, not a read.
+ */
 function isIsolationSave(c: ts.CallExpression): boolean {
   const p = c.parent;
   if (p && ts.isExpressionStatement(p)) return true; // value discarded: reads nothing
@@ -84,6 +153,7 @@ function isIsolationSave(c: ts.CallExpression): boolean {
   while (scope.parent && !ts.isFunctionLike(scope) && !ts.isSourceFile(scope)) scope = scope.parent;
   let uses = 0;
   let restoreOnly = true;
+  let hasGuardedRestore = false;
   const walk = (n: ts.Node) => {
     if (ts.isIdentifier(n) && n.text === name && n !== p.name) {
       const q = n.parent;
@@ -96,13 +166,19 @@ function isIsolationSave(c: ts.CallExpression): boolean {
           q.expression.text === 'restoreFastRandom' &&
           q.arguments.length === 1 &&
           q.arguments[0] === n;
-        if (!restored) restoreOnly = false;
+        if (!restored) {
+          restoreOnly = false;
+        } else if (isInsideFinallyBlock(q) || isCounterfactualRewindUnderFinally(q)) {
+          hasGuardedRestore = true;
+        } else {
+          restoreOnly = false;
+        }
       }
     }
     ts.forEachChild(n, walk);
   };
   walk(scope);
-  return uses > 0 && restoreOnly;
+  return uses > 0 && restoreOnly && hasGuardedRestore;
 }
 
 /** Names of the functions in a source whose return value reads `rngState` (the stream's own module). */
@@ -123,26 +199,24 @@ const FNV_OFFSET_RE = /\b(?:0x811c9dc5|2166136261)\b/i;
 const FNV_PRIME_RE = /\b(?:0x01000193|16777619)\b/i;
 
 /**
- * Collects file-local (non-exported) functions whose body implements an FNV-1a hash loop.
+ * Collects functions (both file-local and exported) whose body implements an FNV-1a hash loop.
  * Seed-only helpers (`seedOf`, `hashSeed`, etc.) are never flagged on their own — a call is only flagged
- * as a draw when its result is immediately bucketed with `%` (e.g. `bucket(...) % 10`) or the helper name
- * ends in `bucket` / `Bucket`. This closes the blind spot where local-name hash gates like `HorseRunItTwice.ts`
- * slipped past name-only draw matching while keeping zero false positives on RNG seeders and static personas.
+ * as a draw when its result is bucketed with `%` (directly or via an intermediate variable in decision-root files,
+ * e.g. `const h = hash(...); h % 10`) or the helper name ends in `bucket` / `Bucket`. This closes the blind spot
+ * where local or exported hash gates slipped past name-only draw matching while keeping zero false positives on RNG
+ * seeders and static personas.
  */
 function collectLocalFnvHelpers(sf: ts.SourceFile): Set<string> {
   const out = new Set<string>();
-  const isExported = (n: ts.Node): boolean =>
-    ts.canHaveModifiers(n) &&
-    (ts.getModifiers(n)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false);
   const checkBody = (name: string, body: ts.Node | undefined) => {
     if (!body) return;
     const txt = body.getText(sf);
     if (FNV_OFFSET_RE.test(txt) && FNV_PRIME_RE.test(txt)) out.add(name);
   };
   const walk = (n: ts.Node) => {
-    if (ts.isFunctionDeclaration(n) && n.name && !isExported(n)) {
+    if (ts.isFunctionDeclaration(n) && n.name) {
       checkBody(n.name.text, n.body);
-    } else if (ts.isVariableStatement(n) && !isExported(n)) {
+    } else if (ts.isVariableStatement(n)) {
       for (const d of n.declarationList.declarations) {
         if (
           ts.isIdentifier(d.name) &&
@@ -159,11 +233,8 @@ function collectLocalFnvHelpers(sf: ts.SourceFile): Set<string> {
   return out;
 }
 
-function isLocalFnvBucketDraw(c: ts.CallExpression, localFnv: ReadonlySet<string>): boolean {
-  if (!ts.isIdentifier(c.expression) || !localFnv.has(c.expression.text)) return false;
-  const nm = c.expression.text;
-  if (/(?:bucket|Bucket)$/.test(nm)) return true;
-  let cur: ts.Node = c;
+function isModuloBucketedExpr(node: ts.Node): boolean {
+  let cur: ts.Node = node;
   while (cur.parent) {
     const p = cur.parent;
     if (ts.isParenthesizedExpression(p)) {
@@ -184,6 +255,65 @@ function isLocalFnvBucketDraw(c: ts.CallExpression, localFnv: ReadonlySet<string
       p.operatorToken.kind === ts.SyntaxKind.PercentToken
     ) {
       return true;
+    }
+    break;
+  }
+  return false;
+}
+
+function isLocalFnvBucketDraw(
+  c: ts.CallExpression,
+  localFnv: ReadonlySet<string>,
+  file: string
+): boolean {
+  if (!ts.isIdentifier(c.expression) || !localFnv.has(c.expression.text)) return false;
+  const nm = c.expression.text;
+  if (/(?:bucket|Bucket)$/.test(nm)) return true;
+  if (isModuloBucketedExpr(c)) return true;
+  if (!isDecisionRootFile(file)) return false;
+  // Also catch intermediate variable hash draws in decision files: `const h = hash(...); h % ...`
+  let cur: ts.Node = c;
+  while (cur.parent) {
+    const p = cur.parent;
+    if (ts.isParenthesizedExpression(p)) {
+      cur = p;
+      continue;
+    }
+    if (
+      ts.isBinaryExpression(p) &&
+      p.left === cur &&
+      p.operatorToken.kind === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken
+    ) {
+      cur = p;
+      continue;
+    }
+    if (ts.isVariableDeclaration(p) && p.initializer === cur && ts.isIdentifier(p.name)) {
+      const varName = p.name.text;
+      let scope: ts.Node = p;
+      while (
+        scope.parent &&
+        !ts.isBlock(scope) &&
+        !ts.isFunctionLike(scope) &&
+        !ts.isSourceFile(scope)
+      ) {
+        scope = scope.parent;
+      }
+      let bucketed = false;
+      const scanVar = (n: ts.Node) => {
+        if (bucketed) return;
+        if (ts.isIdentifier(n) && n.text === varName && n !== p.name) {
+          const q = n.parent;
+          if (!(q && ts.isPropertyAccessExpression(q) && q.name === n)) {
+            if (isModuloBucketedExpr(n)) {
+              bucketed = true;
+              return;
+            }
+          }
+        }
+        ts.forEachChild(n, scanVar);
+      };
+      scanVar(scope);
+      return bucketed;
     }
     break;
   }
@@ -258,7 +388,8 @@ export function drawsIn(file: string, source: string): FoundDraw[] {
   };
   const visit = (n: ts.Node) => {
     if (
-      (ts.isCallExpression(n) && (isDrawCall(n, file) || isLocalFnvBucketDraw(n, localFnv))) ||
+      (ts.isCallExpression(n) &&
+        (isDrawCall(n, file) || isLocalFnvBucketDraw(n, localFnv, file))) ||
       (ts.isNewExpression(n) &&
         ts.isIdentifier(n.expression) &&
         n.expression.text === 'SeededRandom')

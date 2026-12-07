@@ -229,7 +229,7 @@ function readShRate(
       typeof base.prior === 'number' && Number.isFinite(base.prior) ? base.prior : priorOrBase;
     const pSh = clamp((h + HUD_DEFAULT_K * prior) / (n + HUD_DEFAULT_K), 0.01, 0.99);
     // omahaHudReadsAreRecencyBlended: when active, blend 6-max lifetime `sh` rate with 7-day recency `eff` rate
-    // on sample size and Laplace-smoothed divergence ONLY when `eff` is not HU-contaminated (`shShare >= 0.8`),
+    // on sample size and Laplace-smoothed divergence ONLY when `eff` is not HU/FR-contaminated (`shShare >= 0.8`),
     // and increment the recency hit counter so preflop flips emit `omaha_hud_recency_changed`.
     if (
       hudRecencyBlendActive() &&
@@ -242,7 +242,10 @@ function readShRate(
       const huSplit = hudPreflopExactCounts(userId, family, stat, 'hu');
       const huOpps =
         huSplit && Number.isFinite(huSplit.opps) && huSplit.opps > 0 ? huSplit.opps : 0;
-      const shShare = n / Math.max(1, n + huOpps);
+      const frSplit = hudPreflopExactCounts(userId, family, stat, 'fr');
+      const frOpps =
+        frSplit && Number.isFinite(frSplit.opps) && frSplit.opps > 0 ? frSplit.opps : 0;
+      const shShare = n / Math.max(1, n + huOpps + frOpps);
       if (shShare >= 0.8) {
         const pRawSh = h / n;
         const pPool = (h + base.hits + 1) / (n + base.n + 2);

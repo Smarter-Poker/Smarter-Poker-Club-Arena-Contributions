@@ -13,17 +13,17 @@
       "file": "HorseLogic.ts",
       "fn": "decidePreflopV7Glue",
       "anchor": "pushProb",
-      "text": "if (fastRandom() < pushProb) {",
+      "text": "opts.horseCoreEvIsDeterministic === true ? pushProb >= 0.5 : fastRandom() < pushProb",
       "cls": "preflop",
-      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it"
+      "note": "a preflop draw; deterministic under horseCoreEvIsDeterministic, legacy draw when off"
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePreflopV7Glue",
       "anchor": "callProb",
-      "text": "if (fastRandom() < callProb) {",
+      "text": "opts.horseCoreEvIsDeterministic === true ? callProb >= 0.5 : fastRandom() < callProb",
       "cls": "preflop",
-      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it"
+      "note": "a preflop draw; deterministic under horseCoreEvIsDeterministic, legacy draw when off"
     },
     {
       "file": "HorseLogic.ts",
@@ -439,7 +439,7 @@
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "-",
+      "anchor": "raisedBp53",
       "text": "fastRandom() < Math.min(",
       "cls": "declared-unpriced-raise-roll",
       "audit": "R8gen",

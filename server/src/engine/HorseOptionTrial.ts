@@ -357,7 +357,12 @@ export function optionTrialSideOf(
           is_sitting_out?: unknown;
           is_all_in?: unknown;
         }[];
-        actionHistory?: readonly { stage?: unknown; seat?: unknown; action?: unknown }[];
+        actionHistory?: readonly {
+          stage?: unknown;
+          seat?: unknown;
+          action?: unknown;
+          amount?: unknown;
+        }[];
       }
     | null
     | undefined
@@ -369,14 +374,41 @@ export function optionTrialSideOf(
     const heroOrd = postflopOrder(heroSeat, dealerSeat);
     const stage = String(gameState?.stage ?? '').toLowerCase();
     let aggressorSeat: number | null = null;
+    let streetMaxBet = 0;
     if (Array.isArray(gameState?.actionHistory)) {
       for (const a of gameState.actionHistory) {
         if (String(a?.stage ?? '').toLowerCase() !== stage) continue;
         const s = Number(a?.seat);
-        if (!Number.isInteger(s) || s === heroSeat) continue;
-        const act = String(a?.action ?? '').toLowerCase();
-        if (act === 'bet' || act === 'raise' || act === 'all_in' || act === 'all-in') {
-          aggressorSeat = s;
+        if (!Number.isInteger(s)) continue;
+        const kind = optionTrialKindOf(a?.action);
+        const rawAmt = Number(a?.amount);
+        const hasAmt = Number.isFinite(rawAmt) && rawAmt > 0;
+        if (kind === 'bet' || kind === 'raise') {
+          if (hasAmt && rawAmt > streetMaxBet) streetMaxBet = rawAmt;
+          if (s !== heroSeat) aggressorSeat = s;
+        } else if (kind === 'allin') {
+          // A short all-in call (amount <= streetMaxBet) does not raise and must not steal aggressorSeat.
+          if (!hasAmt) {
+            if (streetMaxBet === 0 && s !== heroSeat) aggressorSeat = s;
+          } else if (rawAmt > streetMaxBet + 1e-9) {
+            streetMaxBet = rawAmt;
+            if (s !== heroSeat) aggressorSeat = s;
+          }
+        } else if (kind === 'call') {
+          if (hasAmt && rawAmt > streetMaxBet) streetMaxBet = rawAmt;
+        } else {
+          const rawAct = String(a?.action ?? '').toLowerCase();
+          if (
+            hasAmt &&
+            (rawAct === 'sb' ||
+              rawAct === 'bb' ||
+              rawAct === 'post_sb' ||
+              rawAct === 'post_bb' ||
+              rawAct === 'straddle') &&
+            rawAmt > streetMaxBet
+          ) {
+            streetMaxBet = rawAmt;
+          }
         }
       }
     }
@@ -390,7 +422,8 @@ export function optionTrialSideOf(
       const s = Number(p?.seat);
       if (!Number.isInteger(s) || s === heroSeat) continue;
       if (p?.is_folded === true) continue;
-      if (p?.is_sitting_out === true && p?.is_all_in !== true) continue;
+      if (p?.is_sitting_out === true) continue;
+      if (p?.is_all_in === true) continue;
       sawLiveOpp = true;
       if (!(heroOrd > postflopOrder(s, dealerSeat))) actsAfterAll = false;
     }
@@ -408,26 +441,53 @@ export function optionTrialSideOf(
  * Supports both bare declarations (`call>fold`, matching either side) and side-scoped declarations
  * (`ip:call>fold`, `oop:fold>call`, matching ONLY when `side` equals that side; unreadable `side`
  * fails closed as `undeclared` when only side-scoped declarations are present).
+ *
+ * Optional `toCall` resolves a `call` whose `amount` was omitted so it neither falsely trips `call>call`
+ * nor bypasses the `stackoff` check (an unresolved `call` without `amount` or `toCall` fails closed on `stackoff`).
  */
 export function optionTrialScreen(
   trial: OptionTrial,
   before: Acted,
   after: Acted,
   ownStack: number,
-  side?: OptionTrialSide | null
+  side?: OptionTrialSide | null,
+  toCall?: number
 ): 'undeclared' | 'stackoff' | null {
   const b = optionTrialKindOf(before?.action);
   const a = optionTrialKindOf(after?.action);
-  const bAmt = Number(before?.amount ?? 0) || 0;
-  const aAmt = Number(after?.amount ?? 0) || 0;
+  const stack = Number(ownStack);
+  const resolvedCall =
+    typeof toCall === 'number' && Number.isFinite(toCall) && toCall > 0
+      ? Number.isFinite(stack) && stack > 0
+        ? Math.min(stack, toCall)
+        : toCall
+      : 0;
+  const amountOf = (kind: OptionTrialKind, d: Acted): number => {
+    const raw = Number(d?.amount);
+    if (Number.isFinite(raw) && raw > 0) return raw;
+    if (kind === 'call' && resolvedCall > 0) return resolvedCall;
+    return 0;
+  };
+  const bAmt = amountOf(b, before);
+  const aAmt = amountOf(a, after);
   if (b === a && bAmt === aAmt) return null;
+  // On a single decision node, a `call` always matches the same wager; missing `amount` on one side is not `call>call`.
+  if (
+    b === 'call' &&
+    a === 'call' &&
+    (!(Number(before?.amount) > 0) || !(Number(after?.amount) > 0))
+  )
+    return null;
   const transition = `${b}>${a}`;
   const hasBare = trial.declaredChanges.includes(transition);
   const hasSideScoped =
     (side === 'ip' || side === 'oop') && trial.declaredChanges.includes(`${side}:${transition}`);
   if (!hasBare && !hasSideScoped) return 'undeclared';
-  const stack = Number(ownStack);
-  const stackOff = a === 'allin' || !(Number.isFinite(stack) && stack > 0) || aAmt * 3 >= stack;
+  const stackOff =
+    a === 'allin' ||
+    !(Number.isFinite(stack) && stack > 0) ||
+    (a === 'call' && !(aAmt > 0)) ||
+    aAmt * 3 >= stack;
   if (
     stackOff &&
     (a === 'call' || a === 'bet' || a === 'raise' || a === 'allin') &&

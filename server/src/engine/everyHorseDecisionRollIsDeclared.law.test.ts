@@ -242,7 +242,7 @@ describe('LAW: every Horse decision roll in every game is declared, and class A 
       '  const m = moodOf(id, nowMs);',
       '  const h = personaHash(id) % 1000;',
       '  if (!followsSolver(id, hand, "open", 0.8)) return fold;',
-      '  const keep = saveFastRandom(); restoreFastRandom(keep);',
+      '  const keep = saveFastRandom(); try { } finally { restoreFastRandom(keep); }',
       '  const u = omahaSlowplayUnit(saveFastRandom(), k, 7);',
       '  const st = saveFastRandom(); if (st > 9) return raise; restoreFastRandom(st);',
       '}',

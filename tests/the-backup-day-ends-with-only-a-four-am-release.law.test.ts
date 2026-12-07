@@ -1562,15 +1562,25 @@ gh() {
           return false;
         };
 
-        // Every TypeScript-relevant .dockerignore pattern must also be in tsconfig.runtime.json exclude.
+        // Two-way symmetry between server/.dockerignore and server/tsconfig.runtime.json "exclude" (X-M5):
+        // (1) Every TypeScript-relevant .dockerignore pattern must also be in tsconfig.runtime.json exclude.
+        const dockerignoreRuleSet = new Set(rawRules);
         for (const rule of rawRules) {
-          if (/\.(js|mjs|cjs)$/.test(rule)) continue;
+          if (/\.(js|mjs|cjs|gz)$/.test(rule) || /\.fixture\.json$/.test(rule)) continue;
           const expectedTsExclude =
             !rule.includes('*') && !/\.[a-z]+$/i.test(rule) ? `${rule}/**` : rule;
           const dirFormCovered = rule.endsWith('/__tests__') && tsconfigExcludes.has(`${rule}/**`);
           expect(
             tsconfigExcludes.has(expectedTsExclude) || dirFormCovered,
             `server/tsconfig.runtime.json "exclude" is missing ${expectedTsExclude} (from server/.dockerignore rule ${rule})`
+          ).toBe(true);
+        }
+        // (2) Reverse check: every src/ exclude in server/tsconfig.runtime.json must also be ignored in server/.dockerignore.
+        for (const tsRule of tsconfigExcludes) {
+          if (!tsRule.startsWith('src/')) continue;
+          expect(
+            dockerignoreRuleSet.has(tsRule),
+            `server/.dockerignore is missing ${tsRule} (from server/tsconfig.runtime.json "exclude")`
           ).toBe(true);
         }
 
@@ -1593,11 +1603,15 @@ gh() {
           'src/benchmark/SparringLeague.ts',
           'src/benchmark/sparringRun.ts',
           'src/benchmark/fixtures/sparring-live-switches-20261120.json',
+          'src/engine/HorseOmahaCheckedToBet.fixture.json',
+          'src/engine/sample.fixture.json.gz',
+          'src/engine/HorseOptionTailCost.states.ndjson.gz',
         ]) {
           expect(isIgnored(mustIgnore), `${mustIgnore} must be ignored`).toBe(true);
         }
 
-        // Walk every non-ignored TypeScript runtime source and prove ZERO relative imports target an ignored path.
+        // Walk every non-ignored TypeScript runtime source and prove ZERO relative imports (including side-effect
+        // `import './foo.js'`) target an ignored path (X-m5).
         const walk = (dir: string, out: string[] = []): string[] => {
           for (const entry of readdirSync(dir, { withFileTypes: true })) {
             if (entry.name === 'node_modules' || entry.name === 'dist') continue;
@@ -1607,7 +1621,14 @@ gh() {
           }
           return out;
         };
-        const importRe = /(?:from\s+|import\s*\(|require\s*\()\s*['"]([^'"]+)['"]/g;
+        const importRe =
+          /(?:from\s+|import\s*\(|require\s*\(|(?:^|[;\n])\s*import\s+)\s*['"]([^'"]+)['"]/gm;
+        // Self-check: importRe must capture side-effect `import './foo.js'` as well as from/import()/require().
+        expect(
+          [..."import './sideEffect.js';\nexport { a } from './b.js';\n".matchAll(importRe)].map(
+            (m) => m[1]
+          )
+        ).toEqual(['./sideEffect.js', './b.js']);
         const violations: string[] = [];
         for (const full of walk(join(serverRoot, 'src'))) {
           const rel = relative(serverRoot, full).split(sep).join('/');

@@ -1289,9 +1289,14 @@
     },
     "omahaBombPotFacingBetIsPriced": {
       "releaseDefault": "off",
-      "source": "declared",
-      "keys": [],
-      "prefixes": ["omaha_bomb_pot_priced_"],
+      "source": "ledger",
+      "keys": [
+        "omaha_bomb_pot_priced_call",
+        "omaha_bomb_pot_priced_fixed_call",
+        "omaha_bomb_pot_priced_fixed_raise",
+        "omaha_bomb_pot_priced_fold"
+      ],
+      "prefixes": [],
       "unlessOn": []
     },
     "omahaReraisedFlopFoldIsRealisedPrice": {
@@ -1387,58 +1392,62 @@
     },
     "omahaOwnRecordIsRecencyWeighted": {
       "releaseDefault": "off",
-      "source": "declared",
-      "keys": [],
-      "prefixes": ["omaha_own_record_recency_"],
+      "source": "ledger",
+      "keys": ["omaha_own_record_recency_changed"],
+      "prefixes": [],
       "unlessOn": []
     },
     "omahaRiverFreqIsRecencyBlended": {
       "releaseDefault": "off",
-      "source": "declared",
-      "keys": [],
-      "prefixes": ["omaha_river_freq_recency_"],
+      "source": "ledger",
+      "keys": ["omaha_river_freq_recency_changed", "omaha_river_freq_recency_read"],
+      "prefixes": [],
       "unlessOn": []
     },
     "omahaRiverOpeningIsRecencyAndRaisePriced": {
       "releaseDefault": "off",
-      "source": "declared",
-      "keys": [],
-      "prefixes": ["omaha_river_opening_recency_"],
+      "source": "ledger",
+      "keys": ["omaha_river_opening_recency_changed"],
+      "prefixes": [],
       "unlessOn": []
     },
     "omahaSmallBetRangeIsProtected": {
       "releaseDefault": "off",
-      "source": "declared",
-      "keys": [],
-      "prefixes": ["omaha_small_bet_range_protected_"],
+      "source": "ledger",
+      "keys": [
+        "omaha_small_bet_range_protected_changed",
+        "omaha_small_bet_range_protected_trapped",
+        "omaha_small_bet_range_protected_upsized"
+      ],
+      "prefixes": [],
       "unlessOn": []
     },
     "omahaHudReadsAreRecencyBlended": {
       "releaseDefault": "off",
-      "source": "declared",
-      "keys": [],
-      "prefixes": ["omaha_hud_recency_"],
+      "source": "ledger",
+      "keys": ["omaha_hud_recency_changed"],
+      "prefixes": [],
       "unlessOn": []
     },
     "omahaDeepTurnRealizationIsDynamic": {
       "releaseDefault": "off",
-      "source": "declared",
-      "keys": [],
-      "prefixes": ["omaha_deep_turn_realization_"],
+      "source": "ledger",
+      "keys": ["omaha_deep_turn_realization_changed"],
+      "prefixes": [],
       "unlessOn": []
     },
     "omahaBetSizeReadsFoldElasticity": {
       "releaseDefault": "off",
-      "source": "declared",
-      "keys": [],
-      "prefixes": ["omaha_bet_size_elasticity_"],
+      "source": "ledger",
+      "keys": ["omaha_bet_size_elasticity_changed"],
+      "prefixes": [],
       "unlessOn": []
     },
     "omahaSeatRelativeAggressionIsPriced": {
       "releaseDefault": "off",
-      "source": "declared",
-      "keys": [],
-      "prefixes": ["omaha_seat_relative_aggression_"],
+      "source": "ledger",
+      "keys": ["omaha_seat_relative_aggression_changed"],
+      "prefixes": [],
       "unlessOn": []
     },
     "horseCoreEvIsDeterministic": {
@@ -3119,9 +3128,9 @@
     },
     "holdemPremiumFourBetIsOneSize": {
       "releaseDefault": "off",
-      "source": "declared",
-      "keys": [],
-      "prefixes": ["holdem_premium_four_bet_one_size"],
+      "source": "ledger",
+      "keys": ["holdem_premium_four_bet_one_size"],
+      "prefixes": [],
       "unlessOn": []
     },
     "holdemTournamentTurnBluffIsPriced": {

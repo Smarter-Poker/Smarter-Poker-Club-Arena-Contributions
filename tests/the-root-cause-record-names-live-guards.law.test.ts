@@ -79,15 +79,28 @@ export function sectionOffenders(root: string, sections: Section[], legacy: Lega
       out.push(`${s.file}: legacy-id differs from the frozen manifest`);
     if (typeof s.meta.group !== 'string' || !s.meta.group) out.push(`${s.file}: no group`);
     const options = arr('options');
+    const allHeadings = [...s.body.matchAll(/^#+ .+$/gm)].map((m) => m[0]);
+    const optionH3Headings = [...s.body.matchAll(/^### .+$/gm)]
+      .map((m) => m[0])
+      .filter((h) => [...h.matchAll(RC.OPTION_RE)].length > 0);
+    if (optionH3Headings.length > 1)
+      out.push(
+        `${s.file}: multiple option-bearing ### headings in one file (${optionH3Headings.length}); split each option into its own file`
+      );
     if (!options) out.push(`${s.file}: no options list`);
     else {
       if (options.length === 0 && s.meta.kind !== 'process')
         out.push(`${s.file}: names no option and is not kind: process`);
       for (const o of options)
         if (!registry.includes(`'${o}'`)) out.push(`${s.file}: option ${o} is not registered`);
-      for (const m of heading.matchAll(RC.OPTION_RE))
-        if (!options.includes(m[1])) out.push(`${s.file}: heading names ${m[1]}, options does not`);
+      for (const h of allHeadings) {
+        for (const m of h.matchAll(RC.OPTION_RE))
+          if (!options.includes(m[1]))
+            out.push(`${s.file}: heading names ${m[1]}, options does not`);
+      }
     }
+    if (/^(?:<{7}|\|{7}|={7}|>{7})(?:\s|$)/m.test(s.body))
+      out.push(`${s.file}: contains a git conflict marker`);
     const guards = arr('guards');
     if (!guards || guards.length === 0) out.push(`${s.file}: no guards`);
     else if (guards.length === 1 && guards[0] === 'none') {
@@ -188,6 +201,21 @@ describe('LAW: the Horse option root-cause record keeps its method and names onl
         '\n'
       )
     ).toMatch(/duplicate id/);
+    expect(
+      run({
+        body: '### omahaRiverBluffRollIsPriced first\n\n### horseCoreEvIsDeterministic second\n',
+      })
+    ).toMatch(/multiple option-bearing ### headings/);
+    expect(
+      run({
+        body: '### horseCoreEvIsDeterministic unlisted\n',
+      })
+    ).toMatch(/heading names horseCoreEvIsDeterministic, options does not/);
+    expect(
+      run({
+        body: '### omahaRiverBluffRollIsPriced conflict\n\n||||||| deadbeef\n',
+      })
+    ).toMatch(/git conflict marker/);
   });
 
   it('no hard-coded count comes back where the count is derived (SecondLookIsNotLive copy-only writers)', () => {

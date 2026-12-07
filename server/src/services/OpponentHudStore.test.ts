@@ -8,13 +8,16 @@ import {
   HUD_CATCHUP_MAX_PAUSE_MS,
   HUD_CATCHUP_PAGE_ROWS,
   HUD_CATCHUP_PAUSE_MS,
+  HUD_NLH_PREFLOP_CONSUMERS,
   HUD_NLH_RIVER_CONSUMERS,
+  HUD_NLH_TOURNAMENT_CONSUMERS,
   HUD_NLH_TURN_CONSUMERS,
   HUD_READY_DEADLINE_MS,
   HUD_RECONCILE_PAGE_ROWS,
   HUD_RING_MS,
   OpponentHudStore,
   armOpponentHudFromSwitch,
+  armOpponentHudFromTrial,
   opponentHudSnapshotField,
   setOpponentHudStoreForTest,
   supabaseHudDeps,
@@ -1535,5 +1538,193 @@ describe('OpponentHudStore: the nightly verification waits for the catch-up of t
       0
     );
     store.stop();
+  });
+
+  it('N-C1 / X-C4: arms independently for NLH cash preflop/multiway, NLH tournaments, and split trials without leaking into PLO4/PLO5 when omahaOpponentLifetimeHud is off', async () => {
+    expect(HUD_NLH_PREFLOP_CONSUMERS).toContain('holdemCashAdaptationParityIsPriced');
+    expect(HUD_NLH_TOURNAMENT_CONSUMERS).toContain('holdemTournamentPostflopParityIsPriced');
+    expect(HUD_NLH_TOURNAMENT_CONSUMERS).toContain('holdemTournamentShortStackAndBountyIsPriced');
+
+    const stored = new Map<string, HudStoredRow>([
+      [
+        `nlh|${U(3)}`,
+        {
+          user_id: U(3),
+          family: 'nlh',
+          version: 1,
+          hands: 0,
+          wm_ms: -1,
+          rev: 1,
+          profile: emptyHudProfile(U(3), 'nlh'),
+        },
+      ],
+    ]);
+    const prewarmFamilies: string[] = [];
+    const deps = fakeDeps(stored);
+    const baseRecent = deps.recent;
+    deps.recent = async (family, sinceIso, afterUser, limit, signal) => {
+      prewarmFamilies.push(family);
+      return baseRecent(family, sinceIso, afterUser, limit, signal);
+    };
+    const store = new OpponentHudStore(deps);
+    setOpponentHudStoreForTest(store);
+    try {
+      const three = [{ user_id: U(1) }, { user_id: U(2) }, { user_id: U(3) }];
+
+      // 1. All OFF: disarmed, byte-identical {} everywhere.
+      armOpponentHudFromSwitch({
+        status: 'ok',
+        config: {
+          version: 2,
+          style: { version: 1, options: {} },
+          options: { omahaOpponentLifetimeHud: 'off' },
+        },
+      });
+      expect(store.armed()).toBe(false);
+      expect(
+        opponentHudSnapshotField(
+          { gameVariant: 'nlh', gameMode: 'cash', stage: 'preflop', players: three, bigBlind: 2 },
+          U(1),
+          T0
+        )
+      ).toEqual({});
+      expect(
+        opponentHudSnapshotField(
+          {
+            gameVariant: 'nlh',
+            gameMode: 'tournament',
+            stage: 'flop',
+            players: three,
+            bigBlind: 200,
+          },
+          U(1),
+          T0
+        )
+      ).toEqual({});
+
+      // 2. NLH cash adaptation parity ON while omahaOpponentLifetimeHud is OFF:
+      // arms store, prewarms 'nlh', attaches NLH cash preflop + multiway postflop, NEVER attaches PLO4/PLO5 cash or NLH tournament!
+      armOpponentHudFromSwitch({
+        status: 'ok',
+        config: {
+          version: 2,
+          style: { version: 1, options: {} },
+          options: {
+            omahaOpponentLifetimeHud: 'off',
+            holdemCashAdaptationParityIsPriced: 'shadow',
+          },
+        },
+      });
+      await flush();
+      expect(store.armed()).toBe(true);
+      expect(prewarmFamilies).toContain('nlh');
+      for (const stage of ['preflop', 'flop', 'turn', 'river']) {
+        expect(
+          opponentHudSnapshotField(
+            { gameVariant: 'nlh', gameMode: 'cash', stage, players: three, bigBlind: 2 },
+            U(1),
+            T0
+          ).opponentHud?.family,
+          stage
+        ).toBe('nlh');
+      }
+      expect(
+        opponentHudSnapshotField(
+          { gameVariant: 'plo5', gameMode: 'cash', stage: 'flop', players: three, bigBlind: 2 },
+          U(1),
+          T0
+        )
+      ).toEqual({});
+      expect(
+        opponentHudSnapshotField(
+          {
+            gameVariant: 'nlh',
+            gameMode: 'tournament',
+            stage: 'flop',
+            players: three,
+            bigBlind: 200,
+          },
+          U(1),
+          T0
+        )
+      ).toEqual({});
+
+      // 3. NLH tournament consumer active: attaches NLH tournament preflop/flop/turn/river (never PLO tournament or NLH cash).
+      armOpponentHudFromSwitch({
+        status: 'ok',
+        config: {
+          version: 2,
+          style: { version: 1, options: {} },
+          options: {
+            omahaOpponentLifetimeHud: 'off',
+            holdemTournamentPostflopParityIsPriced: 'on_shadow',
+          },
+        },
+      });
+      expect(store.armed()).toBe(true);
+      expect(store.nlhTournamentConsumer()).toBe(true);
+      for (const stage of ['preflop', 'flop', 'turn', 'river']) {
+        expect(
+          opponentHudSnapshotField(
+            { gameVariant: 'nlh', gameMode: 'tournament', stage, players: three, bigBlind: 200 },
+            U(1),
+            T0
+          ).opponentHud?.family,
+          `tourney-${stage}`
+        ).toBe('nlh');
+      }
+      expect(
+        opponentHudSnapshotField(
+          {
+            gameVariant: 'plo5',
+            gameMode: 'tournament',
+            stage: 'flop',
+            players: three,
+            bigBlind: 200,
+          },
+          U(1),
+          T0
+        )
+      ).toEqual({});
+      expect(
+        opponentHudSnapshotField(
+          { gameVariant: 'nlh', gameMode: 'cash', stage: 'flop', players: three, bigBlind: 2 },
+          U(1),
+          T0
+        )
+      ).toEqual({});
+
+      // 4. Active split trial arms NLH tournament HUD even when switch row is 'off', and disarms when trial clears.
+      armOpponentHudFromSwitch({
+        status: 'ok',
+        config: {
+          version: 2,
+          style: { version: 1, options: {} },
+          options: { omahaOpponentLifetimeHud: 'off' },
+        },
+      });
+      expect(store.armed()).toBe(false);
+      armOpponentHudFromTrial('holdemTournamentShortStackAndBountyIsPriced');
+      expect(store.armed()).toBe(true);
+      expect(store.nlhTournamentConsumer()).toBe(true);
+      expect(
+        opponentHudSnapshotField(
+          {
+            gameVariant: 'nlh',
+            gameMode: 'tournament',
+            stage: 'preflop',
+            players: three,
+            bigBlind: 200,
+          },
+          U(1),
+          T0
+        ).opponentHud?.family
+      ).toBe('nlh');
+      armOpponentHudFromTrial(null);
+      expect(store.armed()).toBe(false);
+    } finally {
+      setOpponentHudStoreForTest(null);
+      store.stop();
+    }
   });
 });

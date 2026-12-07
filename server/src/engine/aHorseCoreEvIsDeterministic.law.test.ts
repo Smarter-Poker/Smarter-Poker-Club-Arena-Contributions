@@ -514,9 +514,28 @@ describe('LAW: horseCoreEvIsDeterministic eliminates stochastic EV mixing, hash 
       onSizes.add(dOn.amount ?? 0);
     }
     expect(offSizes.size).toBeGreaterThan(1); // FNV hash over saveFastRandom() varies across stream states when OFF
-    expect(onSizes.size).toBe(1); // 100% identical deterministic size when ON
-    // River keep share = 0.469, deterministic keepUnit = 0.5 >= 0.469, bandUnit = 0.5 => 0.875 * 60 = 52.5
-    expect([...onSizes][0]).toBe(52.5);
+    expect(onSizes.size).toBe(1); // 100% identical deterministic size when ON across all 50 seeds
+    const singleDetSize = [...onSizes][0]!;
+    expect(singleDetSize).toBeGreaterThanOrEqual(45);
+    expect(singleDetSize).toBeLessThanOrEqual(60);
+
+    // M-C5 regression guard: across distinct river nut spots, horseCoreEvIsDeterministic preserves the
+    // calibrated full-pot vs 0.75..1.0 band mix (does NOT collapse every river nut hand to a 0.875x tell).
+    const distinctSpotSizes = new Set<number>();
+    const pots = [40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150];
+    for (const potAmt of pots) {
+      const gVar = structuredClone(gsPlo);
+      gVar.pot = potAmt;
+      gVar.maxRaiseTo = potAmt;
+      const dVar = HorseLogic.decide(structuredClone(heroPlo), gVar, 'grinder', UNIT_MODS, {
+        ...baseOpts,
+        horseCoreEvIsDeterministic: true,
+      });
+      if (dVar.amount !== undefined)
+        distinctSpotSizes.add(Math.round((dVar.amount / potAmt) * 1000));
+    }
+    expect(distinctSpotSizes.has(1000)).toBe(true); // full-pot kept on some nodes
+    expect([...distinctSpotSizes].some((r) => r >= 750 && r < 1000)).toBe(true); // band sizes on others
 
     // Per-hand receipt & telemetry neutrality in BOTH fast look and second look
     enableBrainTelemetry();
