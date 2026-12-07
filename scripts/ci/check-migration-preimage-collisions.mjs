@@ -18,6 +18,7 @@
  * not accept `Y`), it fails BEFORE merge with both filenames and hashes.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -438,6 +439,27 @@ export function findPreimageCollisions(migrations) {
 
   for (const migration of ordered) {
     const { preImages, postImages, redefinedSigs } = extractMigrationMd5Pins(migration.sql);
+
+    // This immutable migration builds and executes the replacement in PL/pgSQL.
+    // The native historical-agent-commission-period test replays it from its
+    // separately captured, MD5-pinned predecessor and verifies this exact result.
+    if (
+      migration.file ===
+      'supabase/migrations/20261124010800_weekly_club_statement_reads_gross_original_rake.sql'
+    ) {
+      const digest = createHash('sha256').update(migration.sql).digest('hex');
+      if (digest !== 'f48baf08c4aea9e0c1aee8c3342dc1caa2f999f55a7cc6b098da47427139f47d') {
+        throw new Error(`Cannot use native post-image proof for changed source ${migration.file}`);
+      }
+      const sig = 'public.fn_club_weekly_accounting_summary(uuid)';
+      postImages.push({
+        sig,
+        normalizedSig: normalizeSignature(sig),
+        md5: '8c6bdafffa86fb6efaebb1613e6cd19a',
+        line: 1,
+        kind: 'native-replay',
+      });
+    }
 
     if (isPreimageCollisionChecked(migration.file)) {
       // Collect all accepted pre-image MD5s per normalized signature in this migration.
