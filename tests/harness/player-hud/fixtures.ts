@@ -122,6 +122,18 @@ export function fixtureSeat(index: number, format: PlayerHudFormat = 'cash'): Pl
   };
 }
 
+/**
+ * A statistic the seat box asks for that the default plate does not carry (cbetFlop, wtsd, ...): the field's
+ * middle pushed up or down by the seat's style, so the box shows every tone.
+ */
+export function fixtureExtraStat(id: string, index: number): PlayerHudStat {
+  const hands = STYLES[index % STYLES.length][4];
+  const field = FIELD[id];
+  const swing = [0, 2.2, -1.6, 1.1, -2.4, 0.4][index % 6];
+  const pct = field ? field[0] + swing * field[1] : 30;
+  return stat(id, id.toUpperCase(), hands < 30 ? null : pct, hands * 0.4);
+}
+
 export function fixtureTablePacket(
   access: PlayerHudAccess,
   seatCount: number,

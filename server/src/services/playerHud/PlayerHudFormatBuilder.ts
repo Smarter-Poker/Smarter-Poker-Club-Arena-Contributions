@@ -430,7 +430,12 @@ export function buildPlayerHudFormatOnlyGroups(
  * rate, as on the default plate; the short-stack ids are raw rates under the minimum-sample rule; every other id is
  * his lifetime figure.
  */
-export const PLAYER_HUD_PLATE_MAX = 4;
+/**
+ * Six since 2026-12-07: the plate picker still sends at most four, and the HUD seat box (owner request, December 7,
+ * 2026; shown to the owner's account first) asks for six: VPIP, PFR, 3-Bet, Aggression, Flop C-Bet and Went To
+ * Showdown where the game keeps them. A seventh id is still refused whole.
+ */
+export const PLAYER_HUD_PLATE_MAX = 6;
 const LIFETIME_PLATE_IDS = [
   'vpip',
   'pfr',

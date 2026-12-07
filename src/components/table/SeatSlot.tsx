@@ -1,6 +1,7 @@
 import { SharedSeatObserver } from '../../lib/sharedSeatPresentation';
 import { TableAnimationClock } from './tableAnimationClock';
 import { HudSeatPlate } from '../hud/HudSeatPlate';
+import { HudSeatBox, useHudSeatBoxSeat } from '../hud/HudSeatBox';
 /**
  * ♠ CLUB ARENA — Seat Slot Component
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -1015,6 +1016,9 @@ export const SeatSlot = memo(
     } = props;
     const getAnimationSpeed = React.useContext(TableAnimationClock);
     const observePaint = React.useContext(SharedSeatObserver);
+    // The Smarter HUD seat box (2026-12-07): for a viewer on its list, an opponent's numbers stand where the
+    // portrait stood. Null for everyone else, and the seat draws exactly as before.
+    const hudBoxSeat = useHudSeatBoxSeat(player && !player.isHero ? player.id : null);
     const wagerFmt = (n: number) => formatSeatWager(n, showStackInBB, bigBlind);
 
     /**
@@ -2532,6 +2536,7 @@ export const SeatSlot = memo(
         if (lastAction === 'fold' && player.status !== 'folded') cls.push('seat--folded');
         if (allinShake) cls.push('seat--allin-shake');
         if (stackGlow) cls.push('seat--stack-glow');
+        if (hudBoxSeat) cls.push('seat--hud-box');
         // Timer urgency classes for color transitions
         if (isActingNow && timerProgress !== undefined) {
           if (timerProgress <= 20) cls.push('seat--timer-critical');
@@ -2550,6 +2555,7 @@ export const SeatSlot = memo(
       stackGlow,
       timeBankArmed,
       isTimeBankActive,
+      hudBoxSeat,
     ]);
 
     // ─── EMPTY SEAT ────────────────────────────────────────────────────────
@@ -3724,9 +3730,16 @@ export const SeatSlot = memo(
 
         {/* The Smarter HUD plate (2026-12-03): renders nothing unless the engine answered this
             viewer 'vip' or 'trial'. Docked under the name plate; it never touches the portrait. */}
-        {!player.isHero && (
-          <HudSeatPlate playerId={player.id} playerName={player.name?.trim() ?? ''} />
-        )}
+        {!player.isHero &&
+          (hudBoxSeat ? (
+            <HudSeatBox
+              playerId={player.id}
+              playerName={player.name?.trim() ?? ''}
+              seat={hudBoxSeat}
+            />
+          ) : (
+            <HudSeatPlate playerId={player.id} playerName={player.name?.trim() ?? ''} />
+          ))}
 
         {/* Hero Hole Cards — large, premium style beside avatar.
          *  After the hero folds, keep the cards visible but dim them so the

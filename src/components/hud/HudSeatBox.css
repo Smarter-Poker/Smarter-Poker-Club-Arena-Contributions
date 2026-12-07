@@ -1,0 +1,189 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   THE SMARTER HUD SEAT BOX (owner request, 2026-12-07). See HudSeatBox.tsx.
+
+   Every size is N box units (--hud-box-u, the box's width over 92), so the
+   proportions measured clean in the approved mockup hold on every table:
+   at the mockup's 92px width a unit is exactly 1px. Every cell is a fixed
+   share of the box and clips what it holds, and the box clips its cells: no
+   number can paint outside the frame.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.hud-box {
+  --hud-box-u: calc(var(--hud-box-w, 92px) / 92);
+  --hud-box-low: #5cc8ff;
+  --hud-box-high: #ff9d3c;
+  --hud-box-ink: #f2f4f7;
+  --hud-box-thin: #7c8796;
+  --hud-box-rule: rgb(154 169 186 / 32%);
+  appearance: none;
+  position: absolute;
+  left: 50%;
+  bottom: var(--hud-box-bottom, 100%);
+  z-index: 3;
+  box-sizing: border-box;
+  width: var(--hud-box-w, 92px);
+  margin: 0;
+  padding: calc(var(--hud-box-u) * 3) calc(var(--hud-box-u) * 2) calc(var(--hud-box-u) * 4);
+  overflow: hidden;
+  transform: translateX(calc(-50% + var(--hud-box-nudge, 0px)));
+  border: calc(var(--hud-box-u) * 1) solid #9aa9ba;
+  border-radius: calc(var(--hud-box-u) * 7);
+  background: linear-gradient(180deg, #13233a, #080f1a);
+  box-shadow:
+    inset 0 calc(var(--hud-box-u) * 1) 0 rgb(255 255 255 / 18%),
+    0 calc(var(--hud-box-u) * 2) calc(var(--hud-box-u) * 6) rgb(0 0 0 / 60%);
+  color: var(--hud-box-ink);
+  font-family: 'Inter', 'Roboto Condensed', 'Arial Narrow', Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.hud-box:focus-visible {
+  outline: calc(var(--hud-box-u) * 2) solid var(--hud-box-low);
+  outline-offset: calc(var(--hud-box-u) * 2);
+}
+.hud-box[data-stale='true'] {
+  opacity: 0.55;
+}
+
+/* The seat on the clock: the box carries the turn as well as the name plate's ring. */
+.seat--active > .hud-box {
+  border-color: var(--hud-box-low);
+  box-shadow:
+    0 0 0 calc(var(--hud-box-u) * 1) var(--hud-box-low),
+    0 0 calc(var(--hud-box-u) * 8) rgb(92 200 255 / 80%);
+}
+
+.hud-box__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: calc(var(--hud-box-u) * 16);
+  margin-bottom: calc(var(--hud-box-u) * 2);
+  padding: 0 calc(var(--hud-box-u) * 1);
+  white-space: nowrap;
+}
+.hud-box__type {
+  padding: calc(var(--hud-box-u) * 2) calc(var(--hud-box-u) * 4);
+  border-radius: calc(var(--hud-box-u) * 4);
+  background: #8a96a6;
+  color: #06101c;
+  font-size: calc(var(--hud-box-u) * 9.5);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+.hud-box[data-type='NIT'] .hud-box__type {
+  background: #5cc8ff;
+}
+.hud-box[data-type='TAG'] .hud-box__type {
+  background: #7fd6b4;
+}
+.hud-box[data-type='LAG'] .hud-box__type {
+  background: #ffb547;
+}
+.hud-box[data-type='FISH'] .hud-box__type {
+  background: #c9a7ff;
+}
+.hud-box__hands {
+  overflow: hidden;
+  color: #a9b6c6;
+  font-size: calc(var(--hud-box-u) * 9.5);
+  font-weight: 700;
+}
+.hud-box:has(.hud-box__note) .hud-box__hands {
+  margin-right: calc(var(--hud-box-u) * 8);
+}
+.hud-box__note {
+  position: absolute;
+  top: calc(var(--hud-box-u) * 3);
+  right: calc(var(--hud-box-u) * 3);
+  width: calc(var(--hud-box-u) * 6);
+  height: calc(var(--hud-box-u) * 6);
+  border-radius: 50%;
+  background: #ff9a2e;
+}
+
+.hud-box__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.hud-box[data-columns='2'] .hud-box__grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.hud-box__cell {
+  display: flex;
+  min-width: 0;
+  height: calc(var(--hud-box-u) * 27);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-top: calc(var(--hud-box-u) * 1) solid var(--hud-box-rule);
+  white-space: nowrap;
+}
+.hud-box[data-columns='3'] .hud-box__cell:not(:nth-child(3n + 1)),
+.hud-box[data-columns='2'] .hud-box__cell:not(:nth-child(2n + 1)) {
+  border-left: calc(var(--hud-box-u) * 1) solid var(--hud-box-rule);
+}
+.hud-box__label {
+  display: flex;
+  align-items: center;
+  margin-bottom: calc(var(--hud-box-u) * 2);
+  color: #9db0c4;
+  font-size: calc(var(--hud-box-u) * 7);
+  font-weight: 700;
+  letter-spacing: -0.05em;
+}
+.hud-box__arrow {
+  display: none;
+  width: calc(var(--hud-box-u) * 4.5);
+  height: calc(var(--hud-box-u) * 4);
+  margin-left: calc(var(--hud-box-u) * 0.75);
+  background: currentcolor;
+}
+.hud-box__cell[data-tone='low'] .hud-box__arrow {
+  display: inline-block;
+  color: var(--hud-box-low);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.hud-box__cell[data-tone='high'] .hud-box__arrow {
+  display: inline-block;
+  color: var(--hud-box-high);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.hud-box__num {
+  color: var(--hud-box-ink);
+  font-size: calc(var(--hud-box-u) * 13);
+  font-weight: 800;
+}
+.hud-box__cell[data-tone='low'] .hud-box__num {
+  color: var(--hud-box-low);
+}
+.hud-box__cell[data-tone='high'] .hud-box__num {
+  color: var(--hud-box-high);
+}
+.hud-box[data-thin='true'] .hud-box__num {
+  color: var(--hud-box-thin);
+}
+
+/* A tag, a sitting-out badge or the disconnected notice reads in the top line while it shows. */
+.hud-box[data-notice='true'] .hud-box__top > * {
+  visibility: hidden;
+}
+
+/* The portrait gives way to the box: hidden, never resized (CLAUDE.md 10.7c). Its wrap keeps its size, so
+   every seat's geometry is exactly what it is with the HUD off. The wrap's own badges paint above the box,
+   where HudSeatBox.tsx moves them clear of every number. */
+.seat--hud-box .seat__avatar {
+  visibility: hidden;
+}
+.seat--hud-box > .seat__avatar-wrap {
+  z-index: 4;
+}
+
+/* A showdown: the cards a player shows are the seat's news; the box steps aside until the next hand. */
+.seat--hud-box:has(> .seat__cards--revealed) > .hud-box {
+  visibility: hidden;
+}

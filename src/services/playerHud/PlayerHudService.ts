@@ -27,6 +27,7 @@
  * ENTITLEMENT is decided by the engine. `playerHudRenders` is presentation only: it reads the access the
  * engine sent and nothing else.
  */
+import { hudSeatBoxFor, hudSeatBoxIdsFrom } from './hudSeatBox';
 import { __resetHudStreamHiddenForTests } from './hudStreamerHide';
 import {
   PLAYER_HUD_PACKET_VERSION,
@@ -385,11 +386,14 @@ export function requestPlayerHudTable(viewerId: string | null, tableId: string |
   const known = entry.state.packet;
   const wasFirstPacket = known === null;
   const group = known ? playerHudPlateGroup(known.format) : null;
-  const plate = known ? playerHudPlatePayload(known.family, known.format) : undefined;
+  const seatBox = hudSeatBoxFor(viewerId);
+  const plate = known ? playerHudTablePlate(viewerId, known.family, known.format) : undefined;
   void fetchPlayerHudTable(tableId, storeDeps, {
     plate,
     onPlateRefused: () => {
-      if (group) writePlayerHudPlateChoice(group, []);
+      // The seat box's six are not the viewer's saved choice: an engine that refuses them (one released before
+      // 2026-12-07) costs this read the box's extra numbers, never the viewer's own plate choice.
+      if (group && !seatBox) writePlayerHudPlateChoice(group, []);
     },
   }).then((result) => {
     entry.inFlight = false;
@@ -402,7 +406,7 @@ export function requestPlayerHudTable(viewerId: string | null, tableId: string |
       publish(entry, { status: 'ok', packet: result.packet });
       if (
         wasFirstPacket &&
-        (playerHudPlatePayload(result.packet.family, result.packet.format)?.length ?? 0) > 0
+        (playerHudTablePlate(viewerId, result.packet.family, result.packet.format)?.length ?? 0) > 0
       ) {
         refreshPlayerHudTable(viewerId, tableId);
       }
@@ -690,6 +694,20 @@ export function playerHudPlatePayload(
   const allowed = new Set(playerHudPlateAllowed(family, format));
   const ids = readPlayerHudPlateChoice(playerHudPlateGroup(format)).filter((id) => allowed.has(id));
   return ids.length ? ids : undefined;
+}
+
+/**
+ * The plate a table read asks for: the seat box's six for a viewer who sees the box (hudSeatBox.ts), the
+ * viewer's own saved choice otherwise.
+ */
+export function playerHudTablePlate(
+  viewerId: string | null | undefined,
+  family: string,
+  format: PlayerHudFormat
+): string[] | undefined {
+  return hudSeatBoxFor(viewerId)
+    ? hudSeatBoxIdsFrom(playerHudPlateAllowed(family, format))
+    : playerHudPlatePayload(family, format);
 }
 
 /* ── the one-time hint ─────────────────────────────────────────────────────── */

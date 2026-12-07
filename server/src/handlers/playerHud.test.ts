@@ -1491,7 +1491,7 @@ describe('lane ENGINE-GAMES: every game, the club switch and the plate choice', 
     }
   });
 
-  it('the plate choice: allowed ids in order, at most four; anything else is a 400; nothing is stored', async () => {
+  it('the plate choice: allowed ids in order, at most six; anything else is a 400; nothing is stored', async () => {
     const w = world();
     w.membership.is_vip = true;
     const r = await call(handlePlayerHudTable, w.deps, { tableId: 't1', plate: ['wtsd', 'vpip'] });
@@ -1503,7 +1503,11 @@ describe('lane ENGINE-GAMES: every game, the club switch and the plate choice', 
       'threeBet',
       'af',
     ]);
-    for (const plate of [['vpip', 'pfr', 'af', 'wtsd', 'wsd'], ['shove'], ['vpip', 'vpip'], 'vpip'])
+    // The HUD seat box asks for six (2026-12-07).
+    const six = ['vpip', 'pfr', 'threeBet', 'af', 'cbetFlop', 'wtsd'];
+    const box = await call(handlePlayerHudTable, w.deps, { tableId: 't1', plate: six });
+    expect(box.json.seats[P1].plate.map((s: { id: string }) => s.id)).toEqual(six);
+    for (const plate of [[...six, 'wsd'], ['shove'], ['vpip', 'vpip'], 'vpip'])
       expect((await call(handlePlayerHudTable, w.deps, { tableId: 't1', plate })).status).toBe(400);
     w.table.tournament = true;
     const t = await call(handlePlayerHudTable, w.deps, { tableId: 't1', plate: ['shove', 'af'] });

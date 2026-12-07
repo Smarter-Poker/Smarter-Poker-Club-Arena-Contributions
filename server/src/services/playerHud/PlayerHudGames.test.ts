@@ -322,17 +322,25 @@ describe('the plate and popup of a format-only family', () => {
 });
 
 describe('the plate choice', () => {
-  it('absent, null or empty is the default; at most four distinct allowed ids; anything else is refused whole', () => {
+  it('absent, null or empty is the default; at most six distinct allowed ids; anything else is refused whole', () => {
     expect(playerHudPlateChoice(undefined, 'nlh', 'cash')).toEqual({ ok: true, ids: null });
     expect(playerHudPlateChoice([], 'nlh', 'cash')).toEqual({ ok: true, ids: null });
     expect(playerHudPlateChoice(['wtsd', 'vpip'], 'nlh', 'cash')).toEqual({
       ok: true,
       ids: ['wtsd', 'vpip'],
     });
-    expect(PLAYER_HUD_PLATE_MAX).toBe(4);
-    expect(playerHudPlateChoice(['vpip', 'pfr', 'af', 'wtsd', 'wsd'], 'nlh', 'cash')).toMatchObject(
-      { ok: false }
-    );
+    expect(PLAYER_HUD_PLATE_MAX).toBe(6);
+    // The HUD seat box asks for six (2026-12-07); a seventh is refused whole.
+    expect(
+      playerHudPlateChoice(['vpip', 'pfr', 'threeBet', 'af', 'cbetFlop', 'wtsd'], 'nlh', 'cash')
+    ).toEqual({ ok: true, ids: ['vpip', 'pfr', 'threeBet', 'af', 'cbetFlop', 'wtsd'] });
+    expect(
+      playerHudPlateChoice(
+        ['vpip', 'pfr', 'threeBet', 'af', 'cbetFlop', 'wtsd', 'wsd'],
+        'nlh',
+        'cash'
+      )
+    ).toMatchObject({ ok: false });
     expect(playerHudPlateChoice(['vpip', 'vpip'], 'nlh', 'cash')).toMatchObject({ ok: false });
     expect(playerHudPlateChoice(['shove'], 'nlh', 'cash')).toMatchObject({ ok: false });
     expect(playerHudPlateChoice(['shove'], 'nlh', 'tournament')).toMatchObject({ ok: true });

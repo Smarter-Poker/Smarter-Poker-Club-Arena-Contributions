@@ -2,7 +2,7 @@
  * THE SMARTER HUD: the engine's read endpoints (2026-12-03, lane ENGINE-READ).
  *
  *   POST /hud/table   { tableId, plate? }   the seat plates of everyone else at the caller's table; `plate` (lane
- *                     ENGINE-GAMES) is an optional list of at most four statistic ids for the plates, checked
+ *                     ENGINE-GAMES) is an optional list of at most six statistic ids for the plates, checked
  *                     against PlayerHudFormatBuilder.playerHudPlateAllowList; nothing is stored
  *   POST /hud/player  { tableId, userId }   one other player at the caller's table, in depth (the popup)
  *   POST /hud/me      { tableId } | { format, family? }   the caller's own profile in the popup shape, free for
@@ -33,7 +33,7 @@
  *        for this game" is never mistaken for "still loading"
  *   403  /hud/table and /hud/player only: the club turned the HUD off at this table or its tournament
  *        (`HUD Is Off At This Table`, services/playerHud/PlayerHudTableSwitch.ts); 503 when that could not be told
- *   400  /hud/table only: a `plate` choice that is not a list of at most four allowed, distinct ids
+ *   400  /hud/table only: a `plate` choice that is not a list of at most six allowed, distinct ids
  *   404  /hud/player only: the named player is not seated at that table
  *
  * WHAT IS SENT

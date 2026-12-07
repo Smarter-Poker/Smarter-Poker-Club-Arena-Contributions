@@ -267,7 +267,7 @@ export function useProtectedCardLayout(
         const box = bet.getBoundingClientRect();
         const blockers = Array.from(
           scaler.querySelectorAll(
-            '.seat__avatar-img,.seat__info,.seat__hand-name,.seat__mucked-label,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,.seat__cards .seat__card,.seat__bet-chips,.table-brand,.community-area,.pot-display,.pot-display__pile,.dealer-button'
+            '.seat__avatar-img,.hud-box,.seat__info,.seat__hand-name,.seat__mucked-label,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,.seat__cards .seat__card,.seat__bet-chips,.table-brand,.community-area,.pot-display,.pot-display__pile,.dealer-button'
           )
         )
           .filter((e) => e !== bet)
@@ -360,9 +360,15 @@ export function useProtectedCardLayout(
         noteCleared.delete(wager);
       };
       for (const wager of placed) {
-        const marker = wager.closest('.seat')?.querySelector('.seat__note-marker');
+        // The post-it, and since 2026-12-07 the Smarter HUD seat box that stands where the portrait stood:
+        // a wager slides clear of each the same way (the box first, as the larger).
+        const seat = wager.closest('.seat');
+        const keepOff = [
+          seat?.querySelector(':scope > .hud-box'),
+          seat?.querySelector('.seat__note-marker'),
+        ].filter((element): element is Element => !!element);
         const live = boxOf(wager);
-        if (!marker || !live.width || !live.height) {
+        if (!keepOff.length || !live.width || !live.height) {
           release(wager);
           continue;
         }
@@ -376,15 +382,25 @@ export function useProtectedCardLayout(
           left: live.left - ((parseFloat(own.getPropertyValue(names[0])) || 0) - base[0]) * scale,
           top: live.top - ((parseFloat(own.getPropertyValue(names[1])) || 0) - base[1]) * scale,
         };
-        const blockers = Array.from(
+        const others = Array.from(
           page.querySelectorAll(
-            '.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,.seat__cards .seat__card,.seat__bet-chips,.community-area,.pot-display,.pot-display__pile,.dealer-button,.table-brand'
+            '.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,.hud-box,.seat__cards .seat__card,.seat__bet-chips,.community-area,.pot-display,.pot-display__pile,.dealer-button,.table-brand'
           )
-        )
-          .filter((element) => element !== marker && !wager.contains(element))
-          .map(boxOf)
-          .filter((box) => box.width > 0 && box.height > 0);
-        const slide = slideClearOfNoteMarker(rest, boxOf(marker), blockers);
+        ).filter((element) => !wager.contains(element));
+        const slide = { dx: 0, dy: 0 };
+        for (const marker of keepOff) {
+          const blockers = others
+            .filter((element) => element !== marker)
+            .map(boxOf)
+            .filter((box) => box.width > 0 && box.height > 0);
+          const step = slideClearOfNoteMarker(
+            { ...rest, left: rest.left + slide.dx, top: rest.top + slide.dy },
+            boxOf(marker),
+            blockers
+          );
+          slide.dx += step.dx;
+          slide.dy += step.dy;
+        }
         if (!slide.dx && !slide.dy) {
           release(wager);
           continue;
@@ -396,6 +412,55 @@ export function useProtectedCardLayout(
         names.forEach((name, index) => wager.style.setProperty(name, `${next[index]}px`));
         noteCleared.add(wager);
       }
+    };
+    /* THE DEALER BUTTON OFF THE PHONE KEEPS CLEAR OF A SMARTER HUD SEAT BOX (2026-12-07). The box stands where
+       a portrait stood but is wider, and a desktop button resting beside a bottom chair can touch it. The
+       button slides clear the shortest straight way that touches no plate, tag, board or wager, from its own
+       rest point on every pass (so it never compounds); with no box near it, nothing moves. */
+    let dealerHudSlide: string | null = null;
+    const clearDealerOfHudBoxes = () => {
+      const dealer = scaler.querySelector<HTMLElement>('.dealer-button');
+      if (!dealer) return;
+      if (dealerHudSlide !== null && dealer.style.translate === dealerHudSlide) {
+        dealer.style.removeProperty('translate');
+      }
+      dealerHudSlide = null;
+      const boxOf = (element: Element) => {
+        const r = element.getBoundingClientRect();
+        return { left: r.left, top: r.top, width: r.width, height: r.height };
+      };
+      const rest = boxOf(dealer);
+      if (!rest.width || !rest.height) return;
+      const boxes = Array.from(scaler.querySelectorAll('.hud-box')).map(boxOf);
+      const others = Array.from(
+        page.querySelectorAll(
+          '.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__cards .seat__card,.seat__bet-chips,.community-area,.pot-display,.pot-display__pile,.table-brand,.hud-box'
+        )
+      )
+        .map(boxOf)
+        .filter((box) => box.width > 0 && box.height > 0);
+      const slide = { dx: 0, dy: 0 };
+      for (const target of boxes) {
+        if (!target.width || !target.height) continue;
+        const step = slideClearOfNoteMarker(
+          { ...rest, left: rest.left + slide.dx, top: rest.top + slide.dy },
+          target,
+          others.filter(
+            (other) =>
+              !(
+                other.left === target.left &&
+                other.top === target.top &&
+                other.width === target.width
+              )
+          )
+        );
+        slide.dx += step.dx;
+        slide.dy += step.dy;
+      }
+      if (!slide.dx && !slide.dy) return;
+      const scale = tableRenderScale(scaler);
+      dealerHudSlide = `${(slide.dx / scale).toFixed(1)}px ${(slide.dy / scale).toFixed(1)}px`;
+      dealer.style.translate = dealerHudSlide;
     };
     const hasPendingCardMotion = (rows: HTMLElement[]) => {
       const entering = rows
@@ -455,7 +520,9 @@ export function useProtectedCardLayout(
       const protectedEntries = Array.from(
         page.querySelectorAll(
           (withMarkers ? '.seat__bet-chips, ' : '') +
-            '.community-area, .table-brand, .seat__avatar-img, .pot-area, .pot-display, .seat__info, .seat__strength, .seat__action, .seat__bounty, .seat__position-badge, .pot-display__pile, .action-panel, .bbj-widget, .bbj-mini-plate, .cch-column, .chat-collapsed'
+            // .hud-box: the Smarter HUD seat box stands where its portrait stood (2026-12-07); a wager or a
+            // shown hand keeps clear of it as of the portrait.
+            '.community-area, .table-brand, .seat__avatar-img, .hud-box, .pot-area, .pot-display, .seat__info, .seat__strength, .seat__action, .seat__bounty, .seat__position-badge, .pot-display__pile, .action-panel, .bbj-widget, .bbj-mini-plate, .cch-column, .chat-collapsed'
         )
       ).flatMap((element) => {
         // Transparent canvas is not a foreign character. Retain the same
@@ -584,7 +651,7 @@ export function useProtectedCardLayout(
               ({ element }) =>
                 seat?.contains(element) &&
                 element.matches(
-                  '.seat__avatar-img, .seat__action, .seat__bounty, .seat__position-badge'
+                  '.seat__avatar-img, .hud-box, .seat__action, .seat__bounty, .seat__position-badge'
                 )
             )
             .map(({ box }) => box)
@@ -1412,7 +1479,7 @@ export function useProtectedCardLayout(
           (!classicGreen || insideClassicGreen(box, canvas, 8 * scale));
         const obstacles = Array.from(
           page.querySelectorAll(
-            `.community-area, .table-brand, .pot-display, .pot-display__pile, .seat__avatar-img, .seat__info, .seat__action, .seat__bounty, .seat__position-badge, .seat__note-marker, ${markerCards}, .bbj-widget, .bbj-mini-plate, .chat-collapsed, .mtp-lobby-btn`
+            `.community-area, .table-brand, .pot-display, .pot-display__pile, .seat__avatar-img, .hud-box, .seat__info, .seat__action, .seat__bounty, .seat__position-badge, .seat__note-marker, ${markerCards}, .bbj-widget, .bbj-mini-plate, .chat-collapsed, .mtp-lobby-btn`
           )
         )
           .map(visibleBox)
@@ -1556,7 +1623,7 @@ export function useProtectedCardLayout(
           ...(reservedDealer ? [reservedDealer] : []),
           ...Array.from(
             page.querySelectorAll(
-              `.community-area,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
+              `.community-area,.seat__avatar-img,.hud-box,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
             )
           )
             .map(visibleBox)
@@ -1577,7 +1644,7 @@ export function useProtectedCardLayout(
           const obstacles = trial
             ? Array.from(
                 page.querySelectorAll(
-                  `.community-area,.table-brand,.pot-display,.pot-display__pile,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
+                  `.community-area,.table-brand,.pot-display,.pot-display__pile,.seat__avatar-img,.hud-box,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
                 )
               )
                 .map(visibleBox)
@@ -2045,7 +2112,7 @@ export function useProtectedCardLayout(
                 (seat) => {
                   const parts = Array.from(
                     seat.querySelectorAll(
-                      '.seat__avatar-img,:scope > .seat__info,:scope > .seat__action,:scope > .seat__bounty,.seat__position-badge,.seat__note-marker'
+                      '.seat__avatar-img,.hud-box,:scope > .seat__info,:scope > .seat__action,:scope > .seat__bounty,.seat__position-badge,.seat__note-marker'
                     )
                   )
                     .map(visibleBox)
@@ -2110,7 +2177,7 @@ export function useProtectedCardLayout(
               });
               const keepouts = Array.from(
                 page.querySelectorAll(
-                  `.community-area,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed`
+                  `.community-area,.seat__avatar-img,.hud-box,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed`
                 )
               )
                 .map(visibleBox)
@@ -2238,7 +2305,7 @@ export function useProtectedCardLayout(
             }
             const ownParts = Array.from(
               seat.querySelectorAll(
-                '.seat__avatar-img,:scope > .seat__info,:scope > .seat__action,:scope > .seat__bounty,.seat__position-badge,.seat__note-marker'
+                '.seat__avatar-img,.hud-box,:scope > .seat__info,:scope > .seat__action,:scope > .seat__bounty,.seat__position-badge,.seat__note-marker'
               )
             )
               .map(visibleBox)
@@ -2250,7 +2317,7 @@ export function useProtectedCardLayout(
               : 0;
             const contacts = Array.from(
               page.querySelectorAll(
-                '.community-area,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker'
+                '.community-area,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.seat__avatar-img,.hud-box,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker'
               )
             )
               .concat(artwork.anchorCards())
@@ -2469,7 +2536,7 @@ export function useProtectedCardLayout(
                 (seat) => {
                   const parts = Array.from(
                     seat.querySelectorAll(
-                      '.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker'
+                      '.seat__avatar-img,.hud-box,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker'
                     )
                   )
                     .map(visibleBox)
@@ -2699,7 +2766,7 @@ export function useProtectedCardLayout(
               >();
               const proposalObstacles = Array.from(
                 page.querySelectorAll(
-                  `.community-area,.table-brand,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
+                  `.community-area,.table-brand,.seat__avatar-img,.hud-box,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
                 )
               )
                 .filter((element) => !compactNine || !element.matches('.table-brand'))
@@ -2811,7 +2878,7 @@ export function useProtectedCardLayout(
                     return false;
                   const keepouts = Array.from(
                     page.querySelectorAll(
-                      `.community-area,.table-brand,.seat__avatar-img,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
+                      `.community-area,.table-brand,.seat__avatar-img,.hud-box,.seat__info,.seat__action,.seat__bounty,.seat__position-badge,.seat__note-marker,${markerCards},.pot-display,.pot-display__pile,.bbj-widget,.bbj-mini-plate,.chat-collapsed,.mtp-lobby-btn`
                     )
                   )
                     .filter((element) => !compactNine || !element.matches('.table-brand'))
@@ -2998,8 +3065,10 @@ export function useProtectedCardLayout(
           window.innerWidth <= PORTRAIT_CARD_LANE_MAX_VIEWPORT_PX &&
           window.innerHeight > window.innerWidth
         )
-      )
+      ) {
         clearWagersOfNoteMarkers();
+        clearDealerOfHudBoxes();
+      }
       if (
         paintReady &&
         !hasPendingCardMotion(Array.from(scaler.querySelectorAll<HTMLElement>('.seat__cards')))

@@ -144,6 +144,7 @@ async function openOnce({
   hole = 2,
   trialLeft = 12,
   connected = 'true',
+  box = false,
 }) {
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 2 });
   const file = (path) => (route) => {
@@ -303,7 +304,7 @@ async function openOnce({
     route.fulfill({
       contentType: 'text/html',
       body:
-        `<html data-seats="${seats}" data-hud="${hud}" data-spectator="${spectator}" data-jackpot="${jackpot}" data-actions="${actions}" data-dealer="${dealer}" data-hint="${hint}" data-format="${format}" data-hole="${hole}" data-trial-left="${trialLeft}" data-connected="${connected}">` +
+        `<html data-seats="${seats}" data-hud="${hud}" data-spectator="${spectator}" data-jackpot="${jackpot}" data-actions="${actions}" data-dealer="${dealer}" data-hint="${hint}" data-format="${format}" data-hole="${hole}" data-trial-left="${trialLeft}" data-connected="${connected}" data-box="${box}">` +
         `<head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">` +
         `<style>${fontCss}\n${css}</style></head><body><div id="root"></div></body></html>`,
     })
@@ -350,7 +351,7 @@ async function openOnce({
     .catch(() => console.log('note: a portrait did not finish decoding; shooting anyway'));
   await page.evaluate(() => document.fonts.ready);
   if (hud === 'vip' || hud === 'trial')
-    await page.waitForSelector('.hud-plate', { timeout: 15000 });
+    await page.waitForSelector(box ? '.hud-box' : '.hud-plate', { timeout: 15000 });
   if (hud === 'locked') await page.waitForSelector('.hud-key', { timeout: 15000 });
   // Portraits decode, the seats settle, then each plate takes its place; a plate that stepped aside
   // while the table was still settling returns to its lane two and a half seconds after it is free.
@@ -675,6 +676,194 @@ const VIEWS = [
 ];
 const only = process.env.HUD_VIEWS ? process.env.HUD_VIEWS.split(',') : null;
 const noSweep = !!process.env.HUD_NO_SWEEP;
+
+/*
+ * THE SEAT BOX (2026-12-07, HUD_BOX=1). For the owner's account an opponent's portrait gives way to a box of
+ * numbers (src/components/hud/HudSeatBox.tsx). Every box is measured: each name and number must sit inside its
+ * own cell with half a pixel to spare and not be cut short, every cell inside the box, and the box must touch
+ * nothing on the table: no name plate (its own included), tag, bet, card, button, board, pot, corner tile,
+ * other box or a portrait still on show.
+ */
+async function boxAudit(page, label) {
+  const found = await page.evaluate(() => {
+    const box = (el) => el.getBoundingClientRect();
+    const hit = (a, b) =>
+      a.width > 0 &&
+      a.height > 0 &&
+      b.width > 0 &&
+      b.height > 0 &&
+      a.left < b.right - 0.5 &&
+      b.left < a.right - 0.5 &&
+      a.top < b.bottom - 0.5 &&
+      b.top < a.bottom - 0.5;
+    const inside = (a, b, spare) =>
+      a.left >= b.left + spare &&
+      a.right <= b.right - spare &&
+      a.top >= b.top + spare &&
+      a.bottom <= b.bottom - spare;
+    const guards = [
+      ['cards', '.seat__card'],
+      ['name plate', '.seat__info'],
+      ['action tag', '.seat__action'],
+      ['bet chips', '.seat__bet-chips'],
+      ['dealer button', '.dealer-button'],
+      ['blind tag', '.seat__position-badge'],
+      ['board', '.community-cards__card'],
+      ['pot', '.pot-area > *'],
+      ['another box', '.hud-box'],
+      ['corner tile', '.prev-hand-card, .tbc-widget, .chat-collapsed'],
+      ['the top bar', '.table-tab-bar, .mtp-lobby-btn'],
+      ['the jackpot banner', '.bbj-widget'],
+      ['HUD key', '.hud-key'],
+      ['the hint', '.hud-hint'],
+      ['sitting-out badge', '.seat__sitout-badge'],
+    ];
+    const out = [];
+    const boxes = [...document.querySelectorAll('.hud-box')];
+    const sizes = [];
+    for (const el of boxes) {
+      const who = el.getAttribute('aria-label')?.split(' Smarter HUD')[0];
+      const frame = box(el);
+      sizes.push(`${Math.round(frame.width)}x${Math.round(frame.height)}`);
+      if (frame.left < -0.5 || frame.right > innerWidth + 0.5 || frame.top < -0.5)
+        out.push(`${who}: box off the screen`);
+      for (const text of el.querySelectorAll('.hud-box__type, .hud-box__hands')) {
+        if (!inside(box(text), frame, 0.5))
+          out.push(`${who}: "${text.textContent}" outside the box`);
+        if (text.scrollWidth > text.clientWidth + 0.5)
+          out.push(`${who}: "${text.textContent}" cut short`);
+      }
+      for (const cell of el.querySelectorAll('.hud-box__cell')) {
+        const c = box(cell);
+        if (!inside(c, frame, 0)) out.push(`${who}: a cell outside the box`);
+        for (const text of cell.querySelectorAll('.hud-box__label, .hud-box__num')) {
+          if (!inside(box(text), c, 0.5))
+            out.push(
+              `${who}: "${text.textContent}" outside its cell (${box(text).width.toFixed(1)} in ${c.width.toFixed(1)})`
+            );
+        }
+      }
+      // The seat's own tag reads in the box's top line by design: it must stay above the grid of numbers.
+      const grid = el.querySelector('.hud-box__grid');
+      const gridBox = grid ? box(grid) : frame;
+      for (const [what, selector] of guards) {
+        for (const other of document.querySelectorAll(selector)) {
+          if (other === el || el.contains(other)) continue;
+          if (getComputedStyle(other).visibility === 'hidden') continue;
+          const own = other.closest('.seat') === el.closest('.seat');
+          if (own && other.matches('.seat__action, .seat__sitout-badge, .seat__card')) {
+            if (hit(gridBox, box(other))) out.push(`${who}: its own ${what} covers the numbers`);
+            continue;
+          }
+          if (hit(frame, box(other))) out.push(`${who}: box overlaps ${what}`);
+        }
+      }
+      for (const bust of document.querySelectorAll('.seat__avatar-img')) {
+        if (bust.closest('.seat--hud-box')) continue;
+        const b = box(bust);
+        const painted = new DOMRect(
+          b.left + b.width * 0.2,
+          b.top + b.height * 0.14,
+          b.width * 0.6,
+          b.height * 0.86
+        );
+        if (hit(frame, painted)) out.push(`${who}: box overlaps a portrait`);
+      }
+    }
+    const hiddenPortraits = [...document.querySelectorAll('.seat--hud-box .seat__avatar')].filter(
+      (a) => getComputedStyle(a).visibility !== 'hidden'
+    ).length;
+    if (hiddenPortraits) out.push(`${hiddenPortraits} portrait(s) still showing behind a box`);
+    return { count: boxes.length, sizes: [...new Set(sizes)], out };
+  });
+  console.log(
+    `box ${label}: ${found.count} boxes (${found.sizes.join(', ')}), ${found.out.length ? `PROBLEMS: ${found.out.join('; ')}` : 'clean'}`
+  );
+  for (const line of found.out) failures.push(`${label}: ${line}`);
+  return found;
+}
+
+if (process.env.HUD_BOX === '1') {
+  const views = [
+    { key: '375x812-6max', width: 375, height: 812, seats: 6 },
+    { key: '375x812-9max', width: 375, height: 812, seats: 9 },
+    { key: '360x740-6max', width: 360, height: 740, seats: 6 },
+    { key: '360x740-9max', width: 360, height: 740, seats: 9 },
+    { key: '390x844-9max', width: 390, height: 844, seats: 9 },
+    { key: '375x667-9max', width: 375, height: 667, seats: 9 },
+    { key: '375x812-9max-omaha5', width: 375, height: 812, seats: 9, hole: 5 },
+    { key: '768x1024', width: 768, height: 1024, seats: 9 },
+    { key: '1440x900', width: 1440, height: 900, seats: 9 },
+  ];
+  for (const view of views) {
+    if (only && !only.includes(view.key)) continue;
+    const page = await open({ ...view, hud: 'vip', box: true });
+    await page.waitForTimeout(800);
+    // The fixture deals its bets before the boxes come up, and a landed bet keeps its place for the street.
+    // Clear them and deal again, as the next street of a real hand would, before the measure and the picture.
+    for (const actions of ['none', 'some']) {
+      await page.evaluate((a) => {
+        document.documentElement.dataset.actions = a;
+        document.documentElement.dataset.dealer = '0';
+        window.dispatchEvent(new Event('hud-scene'));
+      }, actions);
+      await page.waitForTimeout(900);
+    }
+    await boxAudit(page, `${view.key}`);
+    await shot(page, `${view.key}-box`);
+    if (!noSweep) {
+      let states = 0;
+      let clean = 0;
+      let shotOne = false;
+      // 'none' first: the fixture's bets were placed before the boxes came up, and a landed bet keeps its
+      // place for the street. Cleared and dealt again, every bet is placed with the boxes on the table, as a
+      // real hand's bets are.
+      for (const actions of ['none', 'some', 'all']) {
+        for (let dealer = 0; dealer < view.seats; dealer++) {
+          await page.evaluate(
+            ([a, d]) => {
+              document.documentElement.dataset.actions = a;
+              document.documentElement.dataset.dealer = String(d);
+              window.dispatchEvent(new Event('hud-scene'));
+            },
+            [actions, dealer]
+          );
+          await page.waitForTimeout(900);
+          const before = failures.length;
+          const found = await page.evaluate(() => document.querySelectorAll('.hud-box').length);
+          await boxAudit(page, `${view.key} [tags ${actions}, button at chair ${dealer}]`);
+          states += 1;
+          if (failures.length === before && found > 0) clean += 1;
+          else if (!shotOne) {
+            shotOne = true;
+            await shot(page, `${view.key}-box-problem-${actions}-${dealer}`);
+          }
+        }
+      }
+      console.log(`sweep ${view.key}: ${clean} of ${states} table states clean`);
+    }
+    // HUD off: every portrait comes back, no box remains.
+    await page.locator('.hud-key').click();
+    await page.waitForTimeout(400);
+    const left = await page.evaluate(
+      () => document.querySelectorAll('.hud-box, .seat--hud-box').length
+    );
+    console.log(`box ${view.key} HUD off: ${left} boxes left`);
+    if (left) failures.push(`${view.key}: a box stayed after the HUD was switched off`);
+    await shot(page, `${view.key}-box-hud-off`);
+    await page.close();
+  }
+  await browser.close();
+  if (failures.length) {
+    console.log(`\nFAILED: ${failures.length} problem(s)`);
+    for (const line of [...new Set(failures)].slice(0, 80)) console.log(`  ${line}`);
+    process.exit(1);
+  }
+  console.log(
+    '\nPASSED: every box holds its numbers and touches nothing, in every view and state.'
+  );
+  process.exit(0);
+}
 
 for (const view of VIEWS) {
   if (only && !only.includes(view.key)) continue;
