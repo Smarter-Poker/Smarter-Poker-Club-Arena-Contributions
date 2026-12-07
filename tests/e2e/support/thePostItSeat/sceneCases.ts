@@ -130,93 +130,112 @@ async function mount(page: Page, scene: Partial<SeatScene>, vp: { width: number;
  * wagers and cards mid-entrance (2026-12-03). Bounded: a scene that never
  * settles fails with that sentence instead of measuring a moving frame.
  */
+/** How long portraits may take to receive their size before motion is judged. */
+const SETTLE_PORTRAIT_BUDGET_MS = 20_000;
+
 export async function settle(page: Page, budgetMs = 8000) {
-  const settled: true | string = await page.evaluate(async (budget) => {
-    // A frame, or 50 ms where a background page throttles its frames.
-    const frame = () =>
-      Promise.race([
-        new Promise((r) => requestAnimationFrame(() => r(undefined))),
-        new Promise((r) => setTimeout(r, 50)),
-      ]);
-    const MEASURED =
-      '.seat__bet-chips, .seat__wager-group, .seat__note-marker, .seat__card, .seat__info';
-    const blockers = new Set<string>();
-    const describe = (a: Animation) => {
-      const t = a.effect?.getComputedTiming();
-      const el = (a.effect as KeyframeEffect | null)?.target as Element | null;
-      return `${(a as CSSAnimation).animationName ?? a.constructor.name} on ${
-        el?.className ?? '?'
-      } (${t?.duration}ms x ${t?.iterations})`;
-    };
-    /* Only an entrance that moves what is measured holds the measurement: a
+  const settled: true | string = await page.evaluate(
+    async ([budget, PORTRAIT_BUDGET_MS]) => {
+      // A frame, or 50 ms where a background page throttles its frames.
+      const frame = () =>
+        Promise.race([
+          new Promise((r) => requestAnimationFrame(() => r(undefined))),
+          new Promise((r) => setTimeout(r, 50)),
+        ]);
+      const MEASURED =
+        '.seat__bet-chips, .seat__wager-group, .seat__note-marker, .seat__card, .seat__info';
+      const blockers = new Set<string>();
+      const describe = (a: Animation) => {
+        const t = a.effect?.getComputedTiming();
+        const el = (a.effect as KeyframeEffect | null)?.target as Element | null;
+        return `${(a as CSSAnimation).animationName ?? a.constructor.name} on ${
+          el?.className ?? '?'
+        } (${t?.duration}ms x ${t?.iterations})`;
+      };
+      /* Only an entrance that moves what is measured holds the measurement: a
        finite animation of at most three seconds on a wager, post-it, card or
        plate (or inside one). A clock or a glow elsewhere on the table does
        not, and in WebKit some never report themselves finished. */
-    const finite = () =>
-      document.getAnimations().filter((a) => {
-        const timing = a.effect?.getComputedTiming();
-        const target = (a.effect as KeyframeEffect | null)?.target;
-        if (!(target instanceof Element) || !target.closest(MEASURED)) return false;
-        const duration = Number(timing?.duration) || 0;
-        return (
-          a.playState === 'running' &&
-          !!timing &&
-          timing.iterations !== Infinity &&
-          !!timing.iterations &&
-          duration <= 3000
-        );
-      });
-    /* A portrait that has loaded but has not been given its size yet. The
+      const finite = () =>
+        document.getAnimations().filter((a) => {
+          const timing = a.effect?.getComputedTiming();
+          const target = (a.effect as KeyframeEffect | null)?.target;
+          if (!(target instanceof Element) || !target.closest(MEASURED)) return false;
+          const duration = Number(timing?.duration) || 0;
+          return (
+            a.playState === 'running' &&
+            !!timing &&
+            timing.iterations !== Infinity &&
+            !!timing.iterations &&
+            duration <= 3000
+          );
+        });
+      /* A portrait that has loaded but has not been given its size yet. The
        table sizes every opponent's portrait from the art's own painted
        pixels (opponentAvatarLayout `--sp-opponent-art-scale`), which it reads
        after the image arrives, and the portrait's rise then moves the top
        chair (`--sp-art-rise`, `--sp-top-seat-shift`). Until that read lands
        the table is at rest in a place it will not stay: two quiet frames
        there are not a settled scene (WebKit on a loaded runner, 2026-12-05). */
-    const unsizedPortraits = () =>
-      Array.from(
-        document.querySelectorAll<HTMLImageElement>('.seat:not(.seat--hero) .seat__avatar-img')
-      ).filter(
-        (image) =>
-          image.complete &&
-          image.naturalWidth > 0 &&
-          !image
-            .closest<HTMLElement>('.seat__avatar')
-            ?.style.getPropertyValue('--sp-opponent-art-scale')
-      ).length;
-    const snapshot = () =>
-      Array.from(document.querySelectorAll(MEASURED), (el) => {
-        const r = el.getBoundingClientRect();
-        return `${r.left.toFixed(1)},${r.top.toFixed(1)},${r.width.toFixed(1)},${r.height.toFixed(1)},${getComputedStyle(el).opacity}`;
-      }).join('|');
-    const deadline = performance.now() + budget;
-    let last = '';
-    let quiet = 0;
-    while (performance.now() < deadline) {
-      const running = finite();
-      for (const a of running) blockers.add(describe(a));
-      if (running.length) await new Promise((r) => setTimeout(r, 50));
-      await frame();
-      await frame();
-      const now = snapshot();
-      quiet = now === last && !finite().length && !unsizedPortraits() ? quiet + 1 : 0;
-      last = now;
-      if (quiet >= 2) return true;
-    }
-    const moving = [...finite().map(describe), ...[...blockers].map((b) => `seen: ${b}`)];
-    const prev = last.split('|');
-    const cur = snapshot().split('|');
-    const els = Array.from(document.querySelectorAll(MEASURED));
-    const shifted = cur
-      .map((v, i) => (v !== prev[i] ? `${els[i]?.className}: ${prev[i]} -> ${v}` : ''))
-      .filter(Boolean)
-      .slice(0, 6);
-    return JSON.stringify({
-      moving: moving.slice(0, 6),
-      shifted,
-      unsizedPortraits: unsizedPortraits(),
-    });
-  }, budgetMs);
+      const unsizedPortraits = () =>
+        Array.from(
+          document.querySelectorAll<HTMLImageElement>('.seat:not(.seat--hero) .seat__avatar-img')
+        ).filter(
+          (image) =>
+            image.complete &&
+            image.naturalWidth > 0 &&
+            !image
+              .closest<HTMLElement>('.seat__avatar')
+              ?.style.getPropertyValue('--sp-opponent-art-scale')
+        ).length;
+      const snapshot = () =>
+        Array.from(document.querySelectorAll(MEASURED), (el) => {
+          const r = el.getBoundingClientRect();
+          return `${r.left.toFixed(1)},${r.top.toFixed(1)},${r.width.toFixed(1)},${r.height.toFixed(1)},${getComputedStyle(el).opacity}`;
+        }).join('|');
+      /* Portrait sizing is its own wait, not part of the motion budget. Each
+       opponent's art is read pixel by pixel once (opponentAvatarLayout alpha);
+       on a loaded WebKit runner eight reads outlasted the whole 8 s motion
+       budget (CI, 2026-12-06: unsizedPortraits 5 and 8, nothing else moving),
+       which failed a scene that was correct, only slow. A portrait that never
+       gets its size still fails, and says so. */
+      const portraitDeadline = performance.now() + PORTRAIT_BUDGET_MS;
+      while (unsizedPortraits() && performance.now() < portraitDeadline) await frame();
+      if (unsizedPortraits())
+        return JSON.stringify({
+          portraitsNeverSized: unsizedPortraits(),
+          withinMs: PORTRAIT_BUDGET_MS,
+        });
+      const deadline = performance.now() + budget;
+      let last = '';
+      let quiet = 0;
+      while (performance.now() < deadline) {
+        const running = finite();
+        for (const a of running) blockers.add(describe(a));
+        if (running.length) await new Promise((r) => setTimeout(r, 50));
+        await frame();
+        await frame();
+        const now = snapshot();
+        quiet = now === last && !finite().length && !unsizedPortraits() ? quiet + 1 : 0;
+        last = now;
+        if (quiet >= 2) return true;
+      }
+      const moving = [...finite().map(describe), ...[...blockers].map((b) => `seen: ${b}`)];
+      const prev = last.split('|');
+      const cur = snapshot().split('|');
+      const els = Array.from(document.querySelectorAll(MEASURED));
+      const shifted = cur
+        .map((v, i) => (v !== prev[i] ? `${els[i]?.className}: ${prev[i]} -> ${v}` : ''))
+        .filter(Boolean)
+        .slice(0, 6);
+      return JSON.stringify({
+        moving: moving.slice(0, 6),
+        shifted,
+        unsizedPortraits: unsizedPortraits(),
+      });
+    },
+    [budgetMs, SETTLE_PORTRAIT_BUDGET_MS] as const
+  );
   expect(settled, `the scene stopped moving within ${budgetMs} ms`).toBe(true);
 }
 
@@ -755,6 +774,7 @@ export function registerSeatNoteSceneCases(_test: typeof test, _expect: typeof e
       test(`${vp.label}, ${heroCards} hole cards: the note at the decision covers and moves nothing`, async ({
         page,
       }) => {
+        test.setTimeout(60_000);
         const rects = () =>
           page.evaluate(() => {
             const all = (selector: string) =>

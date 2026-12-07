@@ -267,9 +267,8 @@ import {
   shouldRecoverMissedHandStartPresentation,
 } from '../services/EngineStateClient';
 import { SeatSlot } from '../components/table/SeatSlot';
-import { PlayerHudProvider } from '../components/hud/PlayerHudContext';
+import { TableHud, followTableHud } from '../components/hud/TableHud';
 import { PlayerHudDock } from '../components/hud/PlayerHudDock';
-import { moveHudSessionRecap } from '../services/playerHud/hudSessionRecap';
 import { PotDisplay } from '../components/table/PotDisplay';
 import { tableHudControl } from '../components/table/tableHudControl';
 import { ClusterWaitlistCallToAction } from '../components/table/ClusterWaitlistCallToAction';
@@ -2782,7 +2781,7 @@ function LiveTablePage({
     follow: (destination) => {
       if (tableId) {
         sessionStatsService.moveSession(tableId, destination, userId);
-        moveHudSessionRecap(userId, tableId, destination);
+        followTableHud(userId, tableId, destination);
       }
       if (embeddedTableId) {
         onTableInfoUpdate?.({ movedToTableId: destination });
@@ -35512,14 +35511,15 @@ function LiveTablePage({
   return (
     <FaceDeckContext.Provider value={v8Theme.faceDeckId}>
       <TableScalerContext.Provider value={sharedScalerSize}>
-        <PlayerHudProvider
+        <TableHud
           tableId={tableId}
-          viewerId={tableState.heroSeat > 0 ? userId : null}
+          userId={userId}
+          heroSeat={tableState.heroSeat}
           handNumber={tableState.handNumber}
           active={isActive}
         >
           {tablePage}
-        </PlayerHudProvider>
+        </TableHud>
       </TableScalerContext.Provider>
     </FaceDeckContext.Provider>
   );

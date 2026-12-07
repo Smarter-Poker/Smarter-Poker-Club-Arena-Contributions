@@ -10,6 +10,7 @@
  *   6. AddChipsRequest cold-wallet upline agent lookup & LobbyPlayerWalletRow
  *      club-scoped balance display.
  */
+import { tableHudViewerId } from '../../src/components/hud/TableHud';
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -51,7 +52,12 @@ afterEach(() => {
 describe('Smarter HUD wiring & lifecycle hardening', () => {
   it('TablePage gates PlayerHudProvider viewerId on heroSeat > 0 so unseated observers never trigger 403 backoff', () => {
     const tablePage = readFileSync(resolve(ROOT, 'src/pages/TablePage.tsx'), 'utf8');
-    expect(tablePage).toContain('viewerId={tableState.heroSeat > 0 ? userId : null}');
+    expect(tablePage).toContain('heroSeat={tableState.heroSeat}');
+    expect(tablePage).not.toContain('<PlayerHudProvider');
+    expect(tableHudViewerId('viewer-1', 0)).toBeNull();
+    expect(tableHudViewerId('viewer-1', -1)).toBeNull();
+    expect(tableHudViewerId('viewer-1', 3)).toBe('viewer-1');
+    expect(tableHudViewerId(null, 3)).toBeNull();
   });
 
   it('clears any prior 403 backoff when a viewer newly mounts usePlayerHud on seat acquisition', async () => {
