@@ -255,6 +255,7 @@ import {
 } from '../components/lobby/advancedFilterSpec';
 import { cashBoardComparator } from '../components/lobby/cashBoardOrder';
 import { cashBoardVisible, cashVariantVisible } from '../components/lobby/cashBoardVisibility';
+import { pickQuickSeatTable } from '../components/lobby/quickSeatPicker';
 import { orderForHeading } from '../components/lobby/lobbySortBridge';
 import { IconShareLink } from '../components/icons/LobbyIcons';
 import { CLUB_HOME_CACHE_PREFIX } from '../utils/clearUserCaches';
@@ -4368,6 +4369,13 @@ function ClubHomePageContent({
      ceiling of 42 live tables in any club, nobody is asking. */
   const [countsCapped, setCountsCapped] = useState(false);
   const [seatedTableIds, setSeatedTableIds] = useState<Set<string>>(new Set());
+  const quickSeatTarget = useMemo(
+    () =>
+      showsCash
+        ? pickQuickSeatTable(filteredTables as unknown as LobbyTableRow[], seatedTableIds)
+        : null,
+    [showsCash, filteredTables, seatedTableIds]
+  );
   const [registeredTournamentIds, setRegisteredTournamentIds] = useState<Set<string>>(new Set());
   /* FAVORITES FOLLOW THE GAME, NOT THE ROW (Dan 2026-11-05). A star is kept
      server-side against the schedule / named game (player_lobby_favorites),
@@ -6445,6 +6453,19 @@ function ClubHomePageContent({
                           >
                             <LobbyFilterLabel>All Games</LobbyFilterLabel>
                           </button>
+                          {!arenaSeatsClosedLabel && quickSeatTarget && (
+                            <button
+                              type="button"
+                              className="quickprefs__chip is-on"
+                              disabled={preparingCashScope === gameEntryScope}
+                              onClick={() => {
+                                haptic.selection();
+                                void handleJoinTable(quickSeatTarget.id);
+                              }}
+                            >
+                              <LobbyFilterLabel>Quick Seat</LobbyFilterLabel>
+                            </button>
+                          )}
                         </>
                       )}
                       <span className="lobby-sortline__rule" aria-hidden="true" />
