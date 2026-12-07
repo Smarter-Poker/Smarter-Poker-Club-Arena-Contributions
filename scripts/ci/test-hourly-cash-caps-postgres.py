@@ -38,6 +38,8 @@ subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-lightning-pool-i
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-the-tick-never-breaks-a-table-inside-its-human-wait-postgres.py')],check=True)
 # 20261201152918: a new table holds its slot for thirty minutes (Dan 2026-12-01). Its own disposable PostgreSQL.
 subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci/test-a-new-table-holds-its-slot-for-thirty-minutes-postgres.py')],check=True)
+# 20261207180428: every cash seat request ends exactly once, and the wait is measured. Its own disposable PostgreSQL.
+subprocess.run(['node','--test',str(ROOT/'scripts/ci/test-cash-seat-receipts-postgres.mjs')],check=True,env={**os.environ,'PG_BIN':str(PG)})
 try:
  run([PG/'initdb','-D',w/'d','-U','postgres','-A','trust','--no-locale','-E','UTF8'])
  run([PG/'pg_ctl','-D',w/'d','-l',w/'pg.log','-o',f"-h '' -k {sock}",'-w','start'])

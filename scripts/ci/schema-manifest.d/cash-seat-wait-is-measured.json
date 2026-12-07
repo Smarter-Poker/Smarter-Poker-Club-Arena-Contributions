@@ -1,0 +1,12 @@
+{
+  "_owner": "20261207180428_cash_seat_wait_is_measured.sql (branch claude/human-seat-wait-is-measured). PROMISED, not yet observed: installed through apply-merged-migration after the protected merge. The seat-wait receipt table, its recorders, the device receipt door and the owner's seat-service report.",
+  "tables": ["smarter_private.cash_seat_receipts"],
+  "functions": [
+    "fn_cash_seat_receipt",
+    "fn_cash_seat_service_report",
+    "smarter_private.fn_cash_seat_receipts_immutable",
+    "smarter_private.fn_cash_seat_offer_end_reason",
+    "smarter_private.fn_cash_seat_receipts_from_offer",
+    "smarter_private.fn_cash_seat_receipts_from_request"
+  ]
+}

@@ -101,6 +101,9 @@ function fixture() {
     isDeadSessionRefusal,
     isCashBuyInStorageFailure,
     clearLightningEntryIntent: vi.fn(),
+    // Seat-wait receipts (20261207180428): measurement only, never part of the buy-in outcome.
+    cashSeatReceipts: { liveOfferFor: vi.fn(() => null), record: vi.fn() },
+    cashSeatRefusalKind: vi.fn(() => 'other'),
     cashoutMinBuyIn: 0,
     askToSignInAgain: vi.fn(),
     applyBalanceDelta: vi.fn(),

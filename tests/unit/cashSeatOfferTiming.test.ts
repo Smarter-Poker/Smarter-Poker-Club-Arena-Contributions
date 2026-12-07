@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const state = vi.hoisted(() => ({ capture: vi.fn() }));
+const state = vi.hoisted(() => ({ capture: vi.fn(), record: vi.fn() }));
 vi.mock('../../src/lib/analytics', () => state);
+vi.mock('../../src/lib/cashSeatReceipts', () => ({ cashSeatReceipts: { record: state.record } }));
 import { recordCashSeatOfferStage } from '../../src/lib/cashSeatOfferTiming';
 const offer = {
   id: 'timing-offer',
@@ -11,6 +12,16 @@ const offer = {
 };
 beforeEach(() => {
   state.capture.mockReset();
+  state.record.mockReset();
+});
+describe('the durable receipt', () => {
+  it('records delivered once on receipt and never on the buy-in sheet', () => {
+    const o = { ...offer, id: 'durable-receipt' };
+    recordCashSeatOfferStage(o, 'received');
+    recordCashSeatOfferStage(o, 'received');
+    recordCashSeatOfferStage(o, 'buy_in_opened');
+    expect(state.record).toHaveBeenCalledExactlyOnceWith(o, 'delivered', undefined);
+  });
 });
 describe('cash offer timing observes each explicit stage once', () => {
   it('retains bounded first-party timing when analytics is unavailable', () => {

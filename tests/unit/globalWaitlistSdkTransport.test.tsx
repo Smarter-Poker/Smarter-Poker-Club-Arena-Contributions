@@ -10,7 +10,11 @@ const state = vi.hoisted(() => ({
   client: null as SupabaseClient | null,
   user: { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
   toast: { success: vi.fn() },
+  receipt: vi.fn(),
 }));
+// The seat-wait receipt (2026-12-07) is a measurement RPC, not a queue write:
+// observed here so the queue's own "no writes" assertions keep their meaning.
+vi.mock('../../src/lib/cashSeatReceipts', () => ({ cashSeatReceipts: { record: state.receipt } }));
 vi.mock('../../src/lib/supabase', () => ({
   get supabase() {
     return state.client;
@@ -372,6 +376,7 @@ it('delivers real SDK row updates through the mounted listener, bus, service and
 }, 15_000);
 
 it('recovers a valid offer after a malformed legacy deadline on the actual SDK channel', async () => {
+  state.receipt.mockClear();
   const queue = await localQueue();
   masterBus.reset();
   const mounted = render(<MountedQueue />);
@@ -391,6 +396,13 @@ it('recovers a valid offer after a malformed legacy deadline on the actual SDK c
     });
     await expect.poll(() => screen.getByTestId('offer-id').textContent).toBe(rowId);
     expect(queue.writes).toEqual([]);
+    await expect
+      .poll(
+        () =>
+          state.receipt.mock.calls.filter(([o, stage]) => o.id === rowId && stage === 'delivered')
+            .length
+      )
+      .toBe(1);
   } finally {
     mounted.unmount();
     cleanup();

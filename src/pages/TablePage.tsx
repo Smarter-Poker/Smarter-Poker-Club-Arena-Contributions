@@ -803,6 +803,7 @@ import { TournamentLobbyModal } from '../components/table/TournamentLobbyModal';
 import { useCashSeatEntry } from '../components/table/useCashSeatEntry';
 import { cashSeatOfferKey, liveCashSeatOffer } from '../components/common/waitlistSeatOffer';
 import { recordCashSeatOfferStage } from '../lib/cashSeatOfferTiming';
+import { cashSeatReceipts, cashSeatRefusalKind } from '../lib/cashSeatReceipts';
 import { MustMoveLobbyModal } from '../components/table/MustMoveLobbyModal';
 import { CashClusterHUD } from '../components/table/CashClusterHUD';
 import TournamentInfoPanel from '../components/tournament/TournamentInfoPanel';
@@ -5265,6 +5266,10 @@ function LiveTablePage({
     // that may have returned waitlisted or been refused by a guard.
     const arrival = liveCashSeatOffer(location.state?.cashSeatOffer, tableId, userId);
     if (arrival) recordCashSeatOfferStage(arrival, 'buy_in_opened');
+    // Seen means on a visible screen while the hold is live; a background tab
+    // or a sleeping Home Screen app records it when it comes back, if ever.
+    const shown = arrival ?? cashSeatReceipts.liveOfferFor(tableId);
+    return shown ? cashSeatReceipts.markDisplayedWhenVisible(shown) : undefined;
   }, [showBuyInModal, location.state, tableId, userId]);
 
   /**
@@ -34976,6 +34981,8 @@ function LiveTablePage({
               return false;
             }
             buyInRequestStarted = true;
+            const seatOffer = cashSeatReceipts.liveOfferFor(tableId);
+            if (seatOffer) cashSeatReceipts.record(seatOffer, 'buy_in_submitted');
             const outcome = await executeCashBuyIn(attempt, recovered, undefined, stillCurrent);
             if (outcome.kind !== 'unknown') {
               // Cleanup failure leaves a safely replayable receipt, never a new
@@ -35012,6 +35019,12 @@ function LiveTablePage({
             setCashBuyInRecovery(null);
             if (outcome.kind === 'rejected') {
               reportError(outcome.error, 'TablePage.atomic_table_buyin_returned_failure');
+              if (seatOffer)
+                cashSeatReceipts.record(
+                  seatOffer,
+                  'buy_in_refused',
+                  cashSeatRefusalKind(outcome.error)
+                );
               /* No seat was bought: there is no room for this tab to follow. */
               if (anchorLightningClusterId) clearLightningEntryIntent(tableId);
               const message =
