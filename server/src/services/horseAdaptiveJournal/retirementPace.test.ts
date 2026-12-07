@@ -197,7 +197,8 @@ describe('horse journal retirement pace', () => {
       },
       () => gap
     );
-    vi.useFakeTimers();
+    // A set clock (tests/server-test-determinism.law.test.ts): the same at any hour of the day.
+    vi.useFakeTimers({ now: new Date('2026-01-05T18:00:00Z') });
     try {
       owner.start();
       expect(children[0]!.postMessage.mock.calls).toEqual([
