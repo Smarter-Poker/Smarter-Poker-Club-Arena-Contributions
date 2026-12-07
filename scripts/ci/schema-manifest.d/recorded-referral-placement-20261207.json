@@ -1,0 +1,4 @@
+{
+  "_owner": "Every club join reads the recorded referral first (Dan 2026-12-07).",
+  "functions": ["fn_club_recorded_upline", "fn_club_new_member_is_unplaced"]
+}

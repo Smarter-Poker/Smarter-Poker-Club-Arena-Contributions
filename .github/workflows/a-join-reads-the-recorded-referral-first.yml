@@ -1,0 +1,36 @@
+name: A join reads the recorded referral first
+
+# Runs scripts/ci/test-recorded-referral-placement.py against a throwaway
+# PostgreSQL 17, never production: it reproduces the 2026-12-07 defect on the
+# installed function bodies, installs the real migration, and proves every door
+# that creates a club member and both orders of the claim/join race.
+# Pull requests only; no timer.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - supabase/migrations/20261207180824_every_club_join_reads_the_recorded_referral_first.sql
+      - scripts/ci/test-recorded-referral-placement.py
+      - scripts/ci/fixtures/replacement-boarding/**
+      - .github/workflows/a-join-reads-the-recorded-referral-first.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a-join-reads-the-recorded-referral-first-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recorded-referral-placement:
+    name: A join reads the recorded referral first
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install PostgreSQL 17 from the signed PGDG source only
+        uses: ./.github/actions/install-postgres-17
+      - name: Every door, both race orders, and what must not change
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+        run: python3 scripts/ci/test-recorded-referral-placement.py
