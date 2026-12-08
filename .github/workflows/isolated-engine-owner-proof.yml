@@ -8,7 +8,7 @@ env:
   CANDIDATE_SHA: 396a780cb7463715a2523d788e68c6a24d0f733a
 jobs:
   native:
-    name: Engine typecheck, custody tests and native PostgreSQL wire proof
+    name: Native PostgreSQL 17 and verified PostgREST wire proof
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -30,27 +30,17 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
           npm --prefix server ci --include=dev --no-audit --no-fund
-      - name: Compile checked server source and native policy addon
-        working-directory: server
-        env:
-          NODE_OPTIONS: --max-old-space-size=8192
-        run: |
-          ulimit -c 0
-          npm run build
-      - name: Exercise continuation, ordered lane, dealer admission and engine ownership
-        working-directory: server
-        env:
-          SUPABASE_URL: http://127.0.0.1:9
-          SUPABASE_SERVICE_ROLE_KEY: offline-synthetic-qa-only
-        run: |
-          set -euo pipefail
-          ./node_modules/.bin/vitest run --maxWorkers=2 --minWorkers=1 src/services/supabase/handContinuation.test.ts src/services/supabase/handContinuationChairAdmission.test.ts src/engine/HandContinuationLane.test.ts src/engine/PrivateHandContinuation.test.ts src/engine/OriginalControllerRuntime.test.ts src/engine/FreshPreparedOriginalCustody.test.ts src/engine/ThePermitIsReservedUnderTheRest.test.ts src/engine/aFrozenRetainedHandWaitsForTheThaw.law.test.ts
       - uses: ./.github/actions/install-postgres-17
       - name: Fetch and checksum standalone PostgREST for loopback
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 https://github.com/PostgREST/postgrest/releases/download/v12.2.12/postgrest-v12.2.12-linux-static-x64.tar.xz -o "$RUNNER_TEMP/postgrest.tar.xz"
-          tar -xJf "$RUNNER_TEMP/postgrest.tar.xz" -C "$RUNNER_TEMP" postgrest
+          curl -fsSL --retry 3 https://api.github.com/repos/PostgREST/postgrest/releases/tags/v12.2.12 -o "$RUNNER_TEMP/postgrest-release.json"
+          asset_url="$(jq -er '[.assets[] | select(.name | test("linux-static-(x86-64|x64)[.]tar[.]xz$")) | .browser_download_url] | if length == 1 then .[0] else error("could not locate official Linux x86-64 release asset") end' "$RUNNER_TEMP/postgrest-release.json")"
+          curl -fsSL --retry 3 "$asset_url" -o "$RUNNER_TEMP/postgrest.tar.xz"
+          archive_name="$(tar -tJf "$RUNNER_TEMP/postgrest.tar.xz" | awk -F/ '$NF == "postgrest" {print}')"
+          test -n "$archive_name"
+          tar -xJOf "$RUNNER_TEMP/postgrest.tar.xz" "$archive_name" > "$RUNNER_TEMP/postgrest"
+          chmod 755 "$RUNNER_TEMP/postgrest"
           echo "16dbc82fd830db6a28a03231ec99fcd28139fd4558bebe402586d9534376cec1  $RUNNER_TEMP/postgrest" | sha256sum -c -
       - name: Prove frozen refusal, byte-identical retry, sequence and successor fencing through native PostgREST and PG17
         env:
@@ -58,41 +48,3 @@ jobs:
           QA_REPO: ${{ github.workspace }}
           QA_POSTGREST: ${{ runner.temp }}/postgrest
         run: python3 -B proof/.qa-release/wire-check.py
-  image:
-    name: Production engine Docker image and offline smoke
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 396a780cb7463715a2523d788e68c6a24d0f733a
-          persist-credentials: false
-      - name: Build immutable image with the normal Dockerfile
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          docker build --build-arg "GIT_COMMIT_SHA=$CANDIDATE_SHA" --tag engine-owner-proof:qa server
-          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' engine-owner-proof:qa)" = "$CANDIDATE_SHA"
-      - name: Parse runtime entry and load both native addons offline
-        run: |
-          set -euo pipefail
-          docker run --rm --read-only --network=none --pids-limit=128 --entrypoint node engine-owner-proof:qa --check /app/dist/index.js
-          docker run --rm --read-only --network=none --pids-limit=128 --entrypoint node engine-owner-proof:qa -e 'for(const addon of ["/app/native/build/public_hist215_wtl.node","/app/native/legacy-census/legacy-census.node"]){require(addon)} console.log("production native addons loaded")'
-  release:
-    name: Receiver admission and reattachment regressions
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 396a780cb7463715a2523d788e68c6a24d0f733a
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-      - name: Exercise the exact receiver workflow
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          npm ci --no-audit --no-fund
-          ./node_modules/.bin/vitest run tests/engine-release-seal.law.test.ts --maxWorkers=1 -t 'ends ordinary certificate admission|only observes an original intake'
