@@ -5097,39 +5097,44 @@ function ClubHomePageContent({
    * dozen cells each costs a great deal more. Keyed by id, and rebuilt from
    * the current lists each pass so a departed row cannot leak.
    */
-  /**
-   * How many players are waiting at each FULL table, so the card can say
-   * "Waitlist 3" instead of a flat "Full". One `in` query for the whole board,
-   * refreshed when the list of full tables changes rather than on every tick —
-   * a badge is not worth a request per row per second.
-   */
+  // Standalone tables keep their own queue even if a seat opens before the
+  // next player takes it. Cluster rows use the separate game-wide list below.
   const [waitlistCounts, setWaitlistCounts] = useState<Map<string, number>>(new Map());
-  const fullTableKey = useMemo(
+  const standaloneTableKey = useMemo(
     () =>
-      tables
-        .filter((t) => (t.max_players || 0) > 0 && (t.current_players || 0) >= (t.max_players || 0))
+      filteredTables
+        .filter((t) => !(t as unknown as LobbyTableRow).cluster_id)
         .map((t) => t.id)
         .sort()
         .join(','),
-    [tables]
+    [filteredTables]
   );
   useEffect(() => {
-    const ids = fullTableKey ? fullTableKey.split(',') : [];
-    if (!ids.length) {
+    if (!standaloneTableKey) {
       setWaitlistCounts((prev) => (prev.size === 0 ? prev : new Map()));
       return;
     }
+    const ids = standaloneTableKey.split(',');
     let cancelled = false;
-    void waitlistService.countsFor(ids).then((counts) => {
-      // null = the read FAILED. Keep the previous counts — stale beats
-      // wrong-empty, which badged a queued-up full table as plain 'Full'
-      // (ITEM E audit, 2026-08-26).
+    let loading = false;
+    const load = async () => {
+      if (loading || document.visibilityState === 'hidden') return;
+      loading = true;
+      const counts = await waitlistService.countsFor(ids);
+      loading = false;
       if (!cancelled && counts !== null) setWaitlistCounts(counts);
-    });
+    };
+    void load();
+    const timer = window.setInterval(load, 60_000);
+    const unsubscribe = masterBus.subscribeDebounced('WAITLIST_CHANGED', load, 300);
+    document.addEventListener('visibilitychange', load);
     return () => {
       cancelled = true;
+      unsubscribe();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', load);
     };
-  }, [fullTableKey]);
+  }, [standaloneTableKey]);
 
   /**
    * How many people are on each must-move GAME's list (Dan 2026-11-06: "IT
@@ -5177,8 +5182,8 @@ function ClubHomePageContent({
   const waitingFor = useCallback(
     (row: { id: string; cluster_id?: string | null }) =>
       row.cluster_id
-        ? (gameWaitCounts.get(row.cluster_id) ?? 0)
-        : (waitlistCounts.get(row.id) ?? 0),
+        ? (gameWaitCounts.get(row.cluster_id) ?? null)
+        : (waitlistCounts.get(row.id) ?? null),
     [gameWaitCounts, waitlistCounts]
   );
 

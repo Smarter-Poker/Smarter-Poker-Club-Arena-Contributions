@@ -729,38 +729,88 @@
   overflow: visible;
   -webkit-line-clamp: unset;
 }
-.has-premium-chassis tbody tr[data-id] .premium-cash-style {
-  display: flex;
-  font-size: clamp(12px, 2.6cqw, 22px);
-  flex-direction: column;
-  align-items: center;
-  gap: 0;
-  width: 100%;
-  line-height: 0.9;
+/* The cash row has six fields inside the painted steel rail. Refinish only
+   the glass face to cover the four dividers baked into the old five-field art. */
+.has-premium-chassis tbody tr[data-id][data-kind='cash'] {
+  grid-template-columns: 24% 14% 15% 14% 9% 24%;
 }
-.has-premium-chassis tbody tr[data-id] .premium-cash-style > span {
-  display: block;
-  width: 100%;
-  font-size: calc(clamp(12px, 2.6cqw, 22px) * var(--fit, 1));
-  white-space: nowrap;
+.has-premium-chassis tbody tr[data-id][data-kind='cash'] > td.lt-col-name::after,
+.compact-lobby.has-premium-chassis tbody tr[data-id][data-kind='cash'] > td:first-child::after {
+  position: absolute;
+  z-index: -1;
+  content: '';
+  left: 6.9%;
+  right: 6.9%;
+  top: 9%;
+  bottom: 21%;
+  background: linear-gradient(175deg, #111315, #08090a 55%, #090b0c);
+  pointer-events: none;
 }
-/* Dan 2026-11-08: "IF ITS JUST 'CLASSIC' CLASSIC SHOULD FIT IN THAT WHOLE
-   SPACE." One word prints at the value size of the bays beside it; the fitter
-   shrinks it only if the glass is narrower than the word. */
-.has-premium-chassis tbody tr[data-id] .premium-cash-style--single > span {
-  font-size: calc(clamp(14px, 4.6cqw, 34px) * var(--fit, 1));
-  line-height: 1;
+.has-premium-chassis tbody tr[data-id][data-kind='cash'] > td[data-label='Stakes'] {
+  grid-column: 3;
 }
-/* The native glass is shorter than the full raster crop (which includes
-   its lower rim). Center three readable lines in that glass, not the crop. */
+.has-premium-chassis tbody tr[data-id][data-kind='cash'] > td[data-label='Players'] {
+  grid-column: 4;
+}
+.has-premium-chassis tbody tr[data-id][data-kind='cash'] > td.lt-col-fav {
+  grid-column: 5;
+}
+.compact-lobby.has-premium-chassis tbody tr[data-id][data-kind='cash'] > td:first-child > .lt-fav {
+  left: 66%;
+  width: 11%;
+}
+.has-premium-chassis tbody tr[data-id][data-kind='cash'] > td[data-label='Status'] {
+  grid-column: 6;
+  padding-left: 0 !important;
+}
+
 .has-premium-chassis tbody tr[data-id] .lt-name--cash {
   position: static;
 }
-.has-premium-chassis tbody tr[data-id] .premium-cash-style {
+.has-premium-chassis tbody tr[data-id] .premium-cash-style,
+.has-premium-chassis tbody tr[data-id] .premium-cash-waiting {
   position: absolute;
-  inset: 0.4cqw auto 1.6cqw 6.5cqw;
-  width: 21.9%;
+  top: 0.3cqw;
+  bottom: calc(var(--premium-card-body-height) - 10.2cqw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
+  line-height: 1;
+}
+.has-premium-chassis tbody tr[data-id] .premium-cash-style {
+  left: 6.1%;
+  width: 17.8%;
+}
+.has-premium-chassis tbody tr[data-id] .premium-cash-style--single > span {
+  display: block;
+  max-width: 100%;
+  font-size: calc(clamp(15px, 4.9cqw, 36px) * var(--fit, 1));
+  line-height: 1;
+  letter-spacing: -0.025em;
+  white-space: nowrap;
+  color: #fff;
+}
+.has-premium-chassis tbody tr[data-id] .premium-cash-waiting {
+  left: 24%;
+  width: 14%;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  padding-bottom: 2.2cqw;
+  color: #f4f6f8;
+  font:
+    700 clamp(12px, 4cqw, 28px)/1.05 'Roboto Condensed',
+    Inter,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.premium-cash-waiting__label {
+  margin-bottom: 0.7cqw;
+  font-size: clamp(9px, 2.6cqw, 17px);
+  font-weight: 500;
+  color: #c4d0db;
+  text-transform: uppercase;
 }
 .has-premium-chassis tbody tr[data-id] .lt-name--seatfirst {
   display: flex;

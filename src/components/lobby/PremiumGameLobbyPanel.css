@@ -17,7 +17,7 @@
   overflow: hidden;
   color: #eef3f8;
   font-family: 'Roboto Condensed', 'Rajdhani', var(--font-sans, system-ui, sans-serif);
-  /* Black page, no drawer chassis: the game card is the one frame. */
+  /* The unframed surface is shared by the header and scroll area. */
   background: #000;
   border: 0;
   box-shadow: -28px 0 70px rgb(0 0 0 / 88%);
@@ -66,7 +66,7 @@
 
 .glp--cash .glp__close {
   width: 46px;
-  height: 40px;
+  height: 44px;
   border: 0;
   border-radius: 0;
   color: #dfe8ef;
@@ -387,11 +387,7 @@
 }
 
 @media (max-width: 640px) {
-  /* On a phone the panel is the page, not a drawer: the big chassis bitmap
-     stretched to the page's height put a second set of side rails behind the
-     sections' own rails and turned its bottom chip into an oval (Dan
-     2026-09-03: "the side frames are stacked and doubled ... the bottom chip
-     isn't a circle ... remove all the backgrounds"). Plain black. */
+  /* Keep the artwork at its natural scale on phones. */
   .glp--cash {
     width: 100%;
     padding: max(8px, env(safe-area-inset-top, 0px)) 0 0;
@@ -410,7 +406,7 @@
 
   .glp--cash .glp__close {
     width: 44px;
-    height: 38px;
+    height: 44px;
   }
 
   .glp--cash .glp__scroll {
@@ -448,9 +444,41 @@
   }
 }
 
-/* One continuous black exterior around the alpha-cut game card. */
+/* Reuse the header's seamless leather tile; a full frame image would repeat
+   its rails behind the game card. Keep the light behind the art and the
+   backing opaque, including the exposed corners beside the global footer. */
+.glp-backdrop.glp-backdrop--cash {
+  background: radial-gradient(ellipse at 50% 28%, #152939, #050b10 68%, #05090d) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body:has(.glp-backdrop--cash) nav[aria-label='Poker Arena'][data-footer-hidden] {
+  background-color: #05090d;
+}
 .glp.glp--cash {
-  background: #000;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow:
+    inset 1px 0 rgb(147 206 246 / 21%),
+    inset -1px 0 rgb(147 206 246 / 21%) !important;
+  background-color: #0a121a;
+  background-image:
+    radial-gradient(ellipse at 50% 28%, rgb(42 114 160 / 31%), transparent 58%),
+    linear-gradient(112deg, rgb(14 31 45 / 23%), rgb(5 12 18 / 38%) 62%, rgb(22 50 65 / 25%)),
+    url('/images/global-header/quilted-leather.370c7d78b5.webp');
+  background-size:
+    auto,
+    auto,
+    224px 224px;
+}
+.glp.glp--cash > .glp__head {
+  background: linear-gradient(100deg, #101b25eb, #182f40ed 70%, #101c27e6) !important;
+  border: 0 !important;
+  border-bottom: 1px solid rgb(135 209 254 / 39%) !important;
+  box-shadow: none !important;
+}
+.glp--cash .glp__invite-bar + p {
+  color: #e9f2fa;
 }
 .glp--cash .glp__h {
   text-align: center;

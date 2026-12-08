@@ -997,11 +997,17 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
   // The page can establish a stacking context below the global header.
   // Keep the modal at the body layer so its close control stays reachable.
   return createPortal(
-    <div ref={backdropRef} className="glp-backdrop" onClick={onClose} role="presentation">
+    <div
+      ref={backdropRef}
+      className={`glp-backdrop${isCash ? ' glp-backdrop--cash' : ''}`}
+      onClick={onClose}
+      role="presentation"
+    >
       {privateInvite.element}
       <aside
         ref={panelRef}
         className={`glp${isCash ? ' glp--cash' : ''}`}
+        data-popup-chassis={isCash ? 'none' : undefined}
         role="dialog"
         aria-modal="true"
         aria-label={`${entry.name} Lobby`}
