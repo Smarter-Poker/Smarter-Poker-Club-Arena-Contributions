@@ -91,6 +91,14 @@ export function applyPlayerHudCounts(
   if (at > p.wm) p.wm = at;
   p.ids.push(key);
   if (p.ids.length > PLAYER_HUD_RECENT_IDS) p.ids.splice(0, p.ids.length - PLAYER_HUD_RECENT_IDS);
+  addPlayerHudCountValues(p, counts);
+  return true;
+}
+
+export function addPlayerHudCountValues(
+  p: PlayerHudCounters,
+  counts: ReadonlyMap<string, PlayerHudCount>
+): void {
   for (const [k, [n, h]] of counts) {
     if (n <= 0) continue;
     const c = p.c[k];
@@ -99,7 +107,6 @@ export function applyPlayerHudCounts(
       c[1] += h;
     } else p.c[k] = [n, h];
   }
-  return true;
 }
 
 /** into += delta (counters, hands, the newest time, the id ring). `delta` is not changed. */

@@ -1179,7 +1179,10 @@ export async function logHandHistory(params: {
   // versus profiles (public fields only). Behind the runtime setting playerHud.rollout (0 off, 1 beta list, 2
   // every entitled seated player; the env PLAYER_VIP_HUD=off is a hard off): off, the call returns at its first line
   // and nothing is copied, parsed, read or written. It never throws and nothing here waits on it.
-  playerHudOnAcceptedHand(row, handId, endedAtIso);
+  // The public/RLS roster may include non-dealt chairs. Supply only authoritative dealt IDs, never cards.
+  playerHudOnAcceptedHand(row, handId, endedAtIso, () =>
+    params.anonymous === false ? params.holeCardsAll?.keys() : undefined
+  );
 
   // Observe only after the authoritative transaction accepts the hand above.
   // ROOT-CAUSE CAPACITY FIX (2026-09-08): HorseMind now lives beside

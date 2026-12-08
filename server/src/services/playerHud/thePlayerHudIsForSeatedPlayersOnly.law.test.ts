@@ -10,6 +10,7 @@
  * tournament player in the hand being dealt. A refused caller learns nothing about the table (not its game, not
  * whether its HUD is off). The seat-holder list comes from the engine's memory, never from the client.
  */
+import { observedPacketFixture } from './_playerHudObservedFixture.js';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -68,6 +69,7 @@ function deps(table: PlayerHudTableRecord, rollout: PlayerHudRollout = 2, hudOff
       noteServed: () => undefined,
     },
     formats: {
+      observedProfile: observedPacketFixture(300, NOW, (u) => emptyHudProfile(u, 'nlh')),
       noteEntitledViewer: () => undefined,
       warm: () => undefined,
       formatSeatStats: () => null,

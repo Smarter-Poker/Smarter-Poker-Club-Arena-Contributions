@@ -94,6 +94,8 @@ export interface LightningSettleArgs {
   leaseInstance: string;
   leaseGeneration: string;
   results: LightningSettleResult[];
+  /** Known visibility of the dealt hand; absent historical callers cannot contribute HUD samples. */
+  anonymous?: boolean;
   rake: number;
   bbj: number;
   handRow: Record<string, unknown>;
@@ -513,7 +515,13 @@ export function createSupabaseLightningHandBackend(): LightningHandBackend {
       // PLAYER_VIP_HUD=off is a hard off): off, the call returns at its first line and the row is not copied, parsed
       // or read. Not awaited, and nothing it does can reach this settlement answer.
       try {
-        playerHudOnAcceptedHand(a.handRow, id);
+        playerHudOnAcceptedHand(
+          a.handRow,
+          id,
+          undefined,
+          () => (a.anonymous === false ? a.results.map((r) => r.playerId) : undefined),
+          a.handId
+        );
       } catch {
         /* never into settlement */
       }

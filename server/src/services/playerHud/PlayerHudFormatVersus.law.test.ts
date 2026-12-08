@@ -191,8 +191,11 @@ describe('default off, one call site', () => {
   it('the engine hands the accepted hand over exactly once, after the authoritative commit', () => {
     const calls = source.match(/playerHudOnAcceptedHand\(/g) ?? [];
     expect(calls).toHaveLength(1);
-    expect(source.indexOf('playerHudOnAcceptedHand(row, handId, endedAtIso);')).toBeGreaterThan(
+    expect(source.indexOf('playerHudOnAcceptedHand(row, handId, endedAtIso,')).toBeGreaterThan(
       source.indexOf('const inserted = await insertHandHistoryRow(')
+    );
+    expect(source).toContain(
+      'params.anonymous === false ? params.holeCardsAll?.keys() : undefined'
     );
     // a plain statement: not awaited, so settlement never waits on it
     expect(source).not.toMatch(/await\s+playerHudOnAcceptedHand/);
@@ -221,7 +224,9 @@ describe('default off, one call site', () => {
       'utf8'
     );
     expect(lightning.match(/playerHudOnAcceptedHand\(/g) ?? []).toHaveLength(1);
-    expect(lightning).toMatch(/try \{\s*playerHudOnAcceptedHand\(a\.handRow, id\);\s*\} catch \{/);
+    expect(lightning).toMatch(
+      /try \{\s*playerHudOnAcceptedHand\(\s*a\.handRow,\s*id,[\s\S]*?a\.anonymous === false \? a\.results\.map\(\(r\) => r\.playerId\) : undefined[\s\S]*?a\.handId\s*\);\s*\} catch \{/
+    );
     expect(lightning).not.toMatch(/await\s+playerHudOnAcceptedHand/);
     // and nowhere else in the engine: the two doors a finished hand is accepted through
     const callers: string[] = [];

@@ -44,7 +44,8 @@ export function playerHudShownSample(n: number): number {
 }
 
 export function playerHudShownStat(stat: PlayerHudStat): PlayerHudStat {
-  return { ...stat, n: playerHudShownSample(stat.n) };
+  // Empty optional population comparisons carry no information in a shared-hand packet.
+  return { ...stat, n: playerHudShownSample(stat.n), mid: stat.mid ?? undefined };
 }
 
 export function playerHudShownSeat(seat: PlayerHudSeat): PlayerHudSeat {

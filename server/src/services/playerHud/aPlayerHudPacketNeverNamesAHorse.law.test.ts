@@ -11,6 +11,7 @@
  *    plus rows of raw counts), for the Short Stack and Versus You groups of a served packet on every format, and
  *    for the usage meter.
  */
+import { observedPacketFixture } from './_playerHudObservedFixture.js';
 import { describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import {
@@ -286,6 +287,7 @@ describe('LAW: a player HUD packet never names a Horse', () => {
         }),
       },
       formats: {
+        observedProfile: observedPacketFixture(320, 1_800_000_500_000, profile),
         noteEntitledViewer: vi.fn(),
         warm: vi.fn(),
         formatSeatStats: (u: string, _f: string, format: string, size?: '3h' | 'hu') =>

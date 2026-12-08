@@ -51,6 +51,15 @@ import {
   type OpponentHudProfile,
 } from '../engine/opponentHud/OpponentHudProfile.js';
 
+import {
+  emptyObservedProfile,
+  observedKey,
+  type ObservedProfile,
+  type ObservedIdentity,
+} from '../services/playerHud/PlayerHudObserved.js';
+import { playerHudFormatGroup } from '../services/playerHud/PlayerHudFormatProfile.js';
+import type { PlayerHudFormat } from '../services/playerHud/PlayerHudContract.js';
+
 const ME = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const P1 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const P2 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
@@ -69,6 +78,7 @@ interface World {
   deps: PlayerHudDeps;
   table: PlayerHudTableRecord;
   profiles: Map<string, OpponentHudProfile>;
+  pairs: Map<string, ObservedProfile>;
   warm: ReturnType<typeof vi.fn>;
   membership: { is_vip: boolean; vip_tier?: string; vip_expires_at?: string | null; role?: string };
   /** `on` false is rollout 0; `rollout` set wins over it */
@@ -99,6 +109,44 @@ const row = (id: string, n: number, hits: number, label = id): PlayerHudCountRow
   hits,
 });
 
+function pairIdentity(
+  format: PlayerHudFormat = 'cash',
+  opponent = P1,
+  family: ObservedIdentity['family'] = 'nlh',
+  viewer = ME
+): ObservedIdentity {
+  return { viewer, opponent, family, format: playerHudFormatGroup(format) };
+}
+
+function pair(
+  w: Pick<World, 'pairs'>,
+  format: PlayerHudFormat = 'cash',
+  opponent = P1,
+  family: ObservedIdentity['family'] = 'nlh',
+  viewer = ME
+): ObservedProfile {
+  const id = pairIdentity(format, opponent, family, viewer);
+  const key = observedKey(id);
+  const existing = w.pairs.get(key);
+  if (existing) return existing;
+  const p = emptyObservedProfile(id);
+  w.pairs.set(key, p);
+  return p;
+}
+
+function formatCounts(p: ObservedProfile, rows: readonly PlayerHudCountRow[], split?: '3h' | 'hu') {
+  const suffix = split ? '#' + split : '';
+  for (const key of Object.keys(p.c)) {
+    if (key.startsWith('f:') && (split ? key.endsWith(suffix) : !key.includes('#')))
+      delete p.c[key];
+  }
+  for (const r of rows) p.c['f:' + r.id.replace('.', '@') + suffix] = [r.n, r.hits];
+}
+
+function directCounts(p: ObservedProfile, rows: readonly PlayerHudCountRow[]) {
+  for (const r of rows) p.c['v:' + r.id.slice(3)] = [r.n, r.hits];
+}
+
 function world(over: { trialAllowance?: number } = {}): World {
   const table: PlayerHudTableRecord = {
     variant: 'nlh',
@@ -112,6 +160,25 @@ function world(over: { trialAllowance?: number } = {}): World {
     [`nlh|${P2}`, profile(P2, 'nlh', 40)],
     [`nlh|${ME}`, profile(ME, 'nlh', 700)],
   ]);
+  const pairs: World['pairs'] = new Map();
+  for (const format of ['cash', 'tournament', 'spin'] as const) {
+    for (const [opponent, hands] of [
+      [P1, 250],
+      [P2, 40],
+    ] as const) {
+      const p = pair({ pairs }, format, opponent);
+      p.hands = hands;
+      p.c =
+        opponent === P1
+          ? {
+              's:pf.vpip': [100, 30],
+              's:pf.pfr': [100, 20],
+              's:pf.3bet': [40, 4],
+              's:sd.wtsd': [60, 18],
+            }
+          : { 's:pf.vpip': [40, 12], 's:pf.pfr': [40, 8], 's:pf.3bet': [20, 2] };
+    }
+  }
   const warm = vi.fn();
   const membership = { is_vip: false } as World['membership'];
   const option: World['option'] = { on: true };
@@ -152,6 +219,7 @@ function world(over: { trialAllowance?: number } = {}): World {
     },
     entitlement,
     formats: {
+      observedProfile: (v, o, f, fmt) => pairs.get(observedKey(pairIdentity(fmt, o, f, v))) ?? null,
       noteEntitledViewer: entitled,
       warm: warmFormats,
       formatSeatStats: (u, f, format, size) => {
@@ -177,6 +245,7 @@ function world(over: { trialAllowance?: number } = {}): World {
     deps,
     table,
     profiles,
+    pairs,
     warm,
     membership,
     option,
@@ -277,18 +346,47 @@ describe('POST /hud/table', () => {
     });
     expect('trialHandsLeft' in r.json).toBe(false);
     expect(Object.keys(r.json.seats).sort()).toEqual([P1, P2]);
+    expect(r.json).toMatchObject({ viewerId: ME, opponentSampleScope: 'shared_dealt_hands' });
     expect(r.json.seats[P1].hands).toBe(250);
     expect(r.json.seats[P1].confidence).toBe(2);
     expect(r.json.seats[P2].confidence).toBe(1);
-    // VPIP 30 of 100 lifetime: (30 + 20 x 0.25) / 120 = 29.2. PFR and 3-Bet have no population prior here: the raw
-    // lifetime rate (20 / 100, 4 / 40), never a shrink toward 50%
+    // All three rates use this viewer's observed opportunities.
     expect(r.json.seats[P1].plate.map((s: { id: string; pct: number }) => [s.id, s.pct])).toEqual([
-      ['vpip', 29.2],
+      ['vpip', 30],
       ['pfr', 20],
       ['threeBet', 10],
       ['af', null],
     ]);
     expect(w.warm).not.toHaveBeenCalled();
+  });
+
+  it('sends exactly ten shared hands despite a 4,000-hand opponent and a much larger sample for another viewer', async () => {
+    const w = world();
+    w.membership.is_vip = true;
+    const ten = pair(w);
+    ten.hands = 10;
+    ten.c = { 's:pf.vpip': [10, 9] };
+    w.profiles.set(`nlh|${P1}`, profile(P1, 'nlh', 4000));
+    pair(w, 'cash', P1, 'nlh', P2).hands = 750;
+    const ownProfile = vi.spyOn(w.deps.store, 'profile');
+    const priors = vi.spyOn(w.deps.store, 'familyPriors');
+    const body = { tableId: 't1', userId: P1, viewerId: P2 };
+    const plates = await call(handlePlayerHudTable, w.deps, body);
+    const detail = await call(handlePlayerHudPlayer, w.deps, body);
+    for (const packet of [plates, detail]) {
+      expect(packet.status).toBe(200);
+      expect(packet.json).toMatchObject({
+        viewerId: ME,
+        opponentSampleScope: 'shared_dealt_hands',
+      });
+    }
+    expect(plates.json.seats[P1]).toMatchObject({ hands: 10, confidence: 1 });
+    expect(plates.json.seats[P1].plate[0]).toMatchObject({ id: 'vpip', pct: null, n: 10 });
+    expect(detail.json).toMatchObject({ hands: 10, confidence: 1 });
+    expect(detail.json.groups[0].stats[0]).toMatchObject({ id: 'vpip', pct: null, n: 10 });
+    expect(detail.json.groups[0].stats[0]).not.toHaveProperty('mid');
+    expect(ownProfile).not.toHaveBeenCalled();
+    expect(priors).not.toHaveBeenCalled();
   });
 
   it('locked: access locked and an EMPTY seats map; nothing is warmed or built', async () => {
@@ -424,7 +522,7 @@ describe('POST /hud/table', () => {
 
   it('a trial hand is not spent when no seat could be served', async () => {
     const w = world({ trialAllowance: 3 });
-    w.profiles.clear();
+    w.pairs.clear();
     const r = await call(handlePlayerHudTable, w.deps, { tableId: 't1' });
     expect(r.json).toMatchObject({ access: 'trial', trialHandsLeft: 3, seats: {} });
     // nothing was served, so the hands he is dealt spend nothing; nor does the popup with no groups
@@ -436,22 +534,24 @@ describe('POST /hud/table', () => {
   it('a seat with no ready profile is left out and warmed; never an error', async () => {
     const w = world();
     w.membership.is_vip = true;
-    w.profiles.delete(`nlh|${P2}`);
+    w.pairs.delete(observedKey(pairIdentity('cash', P2)));
     const r = await call(handlePlayerHudTable, w.deps, { tableId: 't1' });
     expect(r.status).toBe(200);
     expect(Object.keys(r.json.seats)).toEqual([P1]);
-    expect(w.warm).toHaveBeenCalledTimes(1);
-    // the HUD's own event name: never a Horse seat event (review M5)
-    expect(w.warm).toHaveBeenCalledWith([P2], 'nlh', 'hud');
+    expect(w.warm).not.toHaveBeenCalled();
+    expect(w.warmFormats).toHaveBeenCalledWith([ME, P1, P2], 'nlh', 'cash', [ME]);
   });
 
   it('a profile of zero hands is served with confidence 0', async () => {
     const w = world();
     w.membership.is_vip = true;
-    w.profiles.set(`nlh|${P2}`, emptyHudProfile(P2, 'nlh'));
+    w.pairs.set(
+      observedKey(pairIdentity('cash', P2)),
+      emptyObservedProfile(pairIdentity('cash', P2))
+    );
     const r = await call(handlePlayerHudTable, w.deps, { tableId: 't1' });
     expect(r.json.seats[P2]).toMatchObject({ hands: 0, confidence: 0 });
-    expect(r.json.seats[P2].plate[0]).toMatchObject({ id: 'vpip', pct: 25, n: 0, tone: null });
+    expect(r.json.seats[P2].plate[0]).toMatchObject({ id: 'vpip', pct: null, n: 0, tone: null });
   });
 
   it('a game the engine does not deal: one refusal on all three routes, never an empty "vip" packet', async () => {
@@ -496,7 +596,7 @@ describe('POST /hud/table', () => {
     const w = world();
     w.membership.is_vip = true;
     w.table.variant = 'plo5';
-    w.profiles.set(`plo5|${P1}`, profile(P1, 'plo5', 600));
+    for (const fmt of ['tournament', 'spin'] as const) pair(w, fmt, P1, 'plo5').hands = 600;
     const format = async (row: Record<string, unknown> | null) => {
       w.table.tournament = true;
       w.table.tournamentRow = row;
@@ -557,7 +657,7 @@ describe('POST /hud/table', () => {
 
   it('a fault inside the read path is a 500 with a plain message, never a thrown request', async () => {
     const w = world();
-    w.deps.store.profile = () => {
+    w.deps.formats.observedProfile = () => {
       throw new Error('boom');
     };
     w.membership.is_vip = true;
@@ -588,13 +688,13 @@ describe('POST /hud/table: format plates, the entitled viewer and metering (lane
   const plate = (seat: { plate: Stat[] }) =>
     seat.plate.map((s) => [s.id, s.pct, s.n, s.tone, s.mid ?? null]);
 
-  it('a cash plate is the lifetime four, carries mid, and the format profile is not read for it', async () => {
+  it('a cash plate uses the shared hand counters and excludes population comparisons', async () => {
     const w = world();
     vip(w);
     w.formatRows.set(`nlh|cash|${P1}|`, [row('vpip', 500, 400)]);
     const r = await call(handlePlayerHudTable, w.deps, { tableId: 't1' });
     expect(plate(r.json.seats[P1])).toEqual([
-      ['vpip', 29.2, 100, 'mid', 25],
+      ['vpip', 30, 100, null, null],
       ['pfr', 20, 100, null, null],
       ['threeBet', 10, 40, null, null],
       ['af', null, 0, null, null],
@@ -605,11 +705,11 @@ describe('POST /hud/table: format plates, the entitled viewer and metering (lane
     expect(w.warmFormats).toHaveBeenCalledWith([ME, P1, P2], 'nlh', 'cash', [ME]);
   });
 
-  it('a tournament plate: format counts shrunk toward his OWN lifetime rate, lifetime where the format has none, and the open-shove rate fourth', async () => {
+  it('a tournament plate uses only shared evidence for its format adjustments and open-shove rate', async () => {
     const w = world();
     vip(w);
     tournament(w, 'mtt-v2');
-    w.formatRows.set(`nlh|tournament|${P1}|`, [
+    formatCounts(pair(w, 'tournament'), [
       row('vpip', 200, 50),
       row('pfr', 0, 0),
       row('threeBet', 50, 10),
@@ -620,29 +720,28 @@ describe('POST /hud/table: format plates, the entitled viewer and metering (lane
     const r = await call(handlePlayerHudTable, w.deps, { tableId: 't1' });
     expect(r.json.format).toBe('tournament');
     expect(plate(r.json.seats[P1])).toEqual([
-      // his lifetime rate L = (30 + 20 x 0.25) / 120 = 0.2917; the format counts shrunk toward it:
-      // (50 + 20 x 0.2917) / (200 + 20) = 25.4, tone against the population's 25
-      ['vpip', 25.4, 200, 'mid', 25],
-      // no format evidence: the lifetime number stands, unchanged (never the two added together)
+      // With the pair's base rate of 30%, (50 + 20 × 0.30) / 220 = 25.5%.
+      ['vpip', 25.5, 200, null, null],
+      // No format opportunity, so the base rate from the same pair stands.
       ['pfr', 20, 100, null, null],
-      // no population prior: his lifetime rate is the raw 4 / 40 = 0.10; (10 + 20 x 0.10) / (50 + 20) = 17.1
+      // The pair has four three-bets in 40 base opportunities.
       ['threeBet', 17.1, 50, null, null],
       // the open-shove total, raw: 10 / 40
       ['shove', 25, 40, null, null],
     ]);
     expect(r.json.seats[P1].plate[3].label).toBe('Shove');
     expect(r.json.seats[P1].plate.every((s: { trend: unknown }) => s.trend === null)).toBe(true);
-    // lifetime hands and the sample meter are unchanged
+    // Confidence is based on the number of shared hands.
     expect(r.json.seats[P1]).toMatchObject({ hands: 250, confidence: 2 });
-    // P2's format profile is not loaded: the lifetime three stand and the shove rate is unknown, in four places
+    // This pair has base evidence but no short-stack opportunities.
     expect(plate(r.json.seats[P2])).toEqual([
-      ['vpip', 29.2, 100, 'mid', 25],
-      ['pfr', 20, 100, null, null],
-      ['threeBet', 10, 40, null, null],
+      ['vpip', 30, 40, null, null],
+      ['pfr', 20, 40, null, null],
+      ['threeBet', 10, 20, null, null],
       ['shove', null, 0, null, null],
     ]);
     expect(w.warmFormats).toHaveBeenCalledWith([ME, P1, P2], 'nlh', 'tournament', [ME]);
-    expect(w.formatAsked).toEqual([`nlh|tournament|${P1}|`, `nlh|tournament|${P2}|`]);
+    expect(w.formatAsked).toEqual([]);
   });
 
   it('sit and go and satellite tables read the same format group under their own format name', async () => {
@@ -653,7 +752,7 @@ describe('POST /hud/table: format plates, the entitled viewer and metering (lane
       const w = world();
       vip(w);
       tournament(w, contract);
-      w.formatRows.set(`nlh|${format}|${P1}|`, [row('openShove', 40, 16)]);
+      formatCounts(pair(w, format), [row('openShove', 40, 16)]);
       const r = await call(handlePlayerHudTable, w.deps, { tableId: 't1' });
       expect(r.json.format).toBe(format);
       expect(plate(r.json.seats[P1])[3]).toEqual(['shove', 40, 40, null, null]);
@@ -664,20 +763,20 @@ describe('POST /hud/table: format plates, the entitled viewer and metering (lane
     const w = world();
     vip(w);
     tournament(w, 'spin-v1');
-    w.formatRows.set(`nlh|spin|${P1}|3h`, [row('vpip', 100, 40), row('openShove', 20, 5)]);
-    w.formatRows.set(`nlh|spin|${P1}|hu`, [row('vpip', 60, 45), row('openShove', 30, 18)]);
+    formatCounts(pair(w, 'spin'), [row('vpip', 100, 40), row('openShove', 20, 5)], '3h');
+    formatCounts(pair(w, 'spin'), [row('vpip', 60, 45), row('openShove', 30, 18)], 'hu');
     const three = await call(handlePlayerHudTable, w.deps, { tableId: 't1' });
     expect(three.json.format).toBe('spin');
-    // toward his own lifetime 0.2917: (40 + 5.83) / 120 = 38.2, 13 points over the population's 25
-    expect(plate(three.json.seats[P1])[0]).toEqual(['vpip', 38.2, 100, 'high', 25]);
+    // Three-handed observed VPIP blends with the same pair's 30% base rate.
+    expect(plate(three.json.seats[P1])[0]).toEqual(['vpip', 38.3, 100, null, null]);
     expect(plate(three.json.seats[P1])[3]).toEqual(['shove', 25, 20, null, null]);
     w.table.seatedUserIds = [ME, P1];
     w.table.handCount = 11;
     const two = await call(handlePlayerHudTable, w.deps, { tableId: 't1' });
-    // (45 + 5.83) / 80 = 63.5; the printed sample is his lifetime 100, of which the heads-up 60 are a part
-    expect(plate(two.json.seats[P1])[0]).toEqual(['vpip', 63.5, 100, 'high', 25]);
+    // Sixty of the pair's hundred opportunities were heads-up.
+    expect(plate(two.json.seats[P1])[0]).toEqual(['vpip', 63.8, 100, null, null]);
     expect(plate(two.json.seats[P1])[3]).toEqual(['shove', 60, 30, null, null]);
-    expect(w.formatAsked).toEqual([`nlh|spin|${P1}|3h`, `nlh|spin|${P2}|3h`, `nlh|spin|${P1}|hu`]);
+    expect(w.formatAsked).toEqual([]);
   });
 
   it('usage and the trial are metered per accepted hand dealt while served, for vip and trial, and written only by a flush', async () => {
@@ -718,7 +817,7 @@ describe('POST /hud/table: format plates, the entitled viewer and metering (lane
   it('no seat served: nothing is metered', async () => {
     const w = world();
     vip(w);
-    w.profiles.clear();
+    w.pairs.clear();
     await call(handlePlayerHudTable, w.deps, { tableId: 't1' });
     dealt(w);
     expect(w.meter.stats().noted).toBe(0);
@@ -734,6 +833,8 @@ describe('POST /hud/player', () => {
     expect(r.json).toMatchObject({
       v: 1,
       userId: P1,
+      viewerId: ME,
+      opponentSampleScope: 'shared_dealt_hands',
       family: 'nlh',
       format: 'cash',
       access: 'vip',
@@ -748,11 +849,10 @@ describe('POST /hud/player', () => {
     expect(r.json.groups[0].stats[0]).toEqual({
       id: 'vpip',
       label: 'VPIP',
-      pct: 29.2,
+      pct: 30,
       n: 100,
-      tone: 'mid',
+      tone: null,
       trend: null,
-      mid: 25,
     });
   });
 
@@ -796,11 +896,12 @@ describe('POST /hud/player', () => {
   it('a player with no ready profile: confidence 0, no groups, warmed', async () => {
     const w = world();
     w.membership.is_vip = true;
-    w.profiles.delete(`nlh|${P1}`);
+    w.pairs.delete(observedKey(pairIdentity()));
     const r = await call(handlePlayerHudPlayer, w.deps, { tableId: 't1', userId: P1 });
     expect(r.status).toBe(200);
     expect(r.json).toMatchObject({ hands: 0, confidence: 0, groups: [] });
-    expect(w.warm).toHaveBeenCalledWith([P1], 'nlh', 'hud');
+    expect(w.warm).not.toHaveBeenCalled();
+    expect(w.warmFormats).toHaveBeenCalledWith([ME, P1, P2], 'nlh', 'cash', [ME]);
   });
 });
 
@@ -818,24 +919,20 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
     }[];
   };
   const group = (json: { groups: Group[] }, id: string) => json.groups.find((g) => g.id === id);
-  const short = (user: string, split = '') =>
-    [
-      `nlh|tournament|${user}|${split}`,
-      [
-        row('vpip', 300, 90, 'VPIP'),
-        row('pfr', 300, 60, 'PFR'),
-        row('threeBet', 0, 0, '3-Bet'),
-        row('foldTo3Bet', 20, 12, 'Fold To 3-Bet'),
-        row('openShove', 50, 20, 'Open Shove'),
-        row('openShove.b10', 20, 15, 'Open Shove Under 10 BB'),
-        row('openShove.b15', 0, 0, 'Open Shove 10-15 BB'),
-        row('openShove.b40p', 30, 5, 'Open Shove 40+ BB'),
-        row('callShove', 10, 3, 'Call Shove'),
-        row('callShove.b25', 10, 3, 'Call Shove 15-25 BB'),
-        row('restealShove', 0, 0, 'Resteal Shove'),
-        row('foldBbToRaise', 40, 30, 'Fold BB To Raise'),
-      ],
-    ] as const;
+  const short = () => [
+    row('vpip', 300, 90, 'VPIP'),
+    row('pfr', 300, 60, 'PFR'),
+    row('threeBet', 0, 0, '3-Bet'),
+    row('foldTo3Bet', 20, 12, 'Fold To 3-Bet'),
+    row('openShove', 50, 20, 'Open Shove'),
+    row('openShove.b10', 20, 15, 'Open Shove Under 10 BB'),
+    row('openShove.b15', 0, 0, 'Open Shove 10-15 BB'),
+    row('openShove.b40p', 30, 5, 'Open Shove 40+ BB'),
+    row('callShove', 10, 3, 'Call Shove'),
+    row('callShove.b25', 10, 3, 'Call Shove 15-25 BB'),
+    row('restealShove', 0, 0, 'Resteal Shove'),
+    row('foldBbToRaise', 40, 30, 'Fold BB To Raise'),
+  ];
   const versus = (hands: number) => [
     row('vs.hands', hands, Math.min(hands, 12), 'Hands Together'),
     row('vs.threeBet', 10, 4, '3-Bet Your Open'),
@@ -849,7 +946,8 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
     const w = world(over);
     w.table.tournament = true;
     w.table.tournamentRow = { format_contract: 'mtt-v2' };
-    w.formatRows.set(...(short(P1) as unknown as [string, PlayerHudCountRow[]]));
+    formatCounts(pair(w, 'tournament'), short());
+    pair(w, 'tournament').hands = 350;
     return w;
   };
 
@@ -861,19 +959,18 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
     expect(r.json.groups.map((g: Group) => g.id).slice(0, 2)).toEqual(['preflop', 'shortStack']);
     const pre = group(r.json, 'preflop')!;
     const byId = new Map(pre.stats.map((s) => [s.id, s]));
-    // toward his own lifetime 0.2917: (90 + 5.83) / 320 = 29.9; the 3-Bet has no format evidence and stays lifetime
-    // the sample is 300; it is sent banded at 200 (contract rule 6), the rate still from all 300
-    expect(byId.get('vpip')).toMatchObject({ pct: 29.9, n: 200, label: 'VPIP', mid: 25 });
-    // his lifetime PFR is the raw 0.20 (no population prior): (60 + 20 x 0.20) / 320 = 20.0
+    // The pair's 300 VPIP opportunities are shown as 200+; the rate uses all 300.
+    expect(byId.get('vpip')).toMatchObject({ pct: 30, n: 200, label: 'VPIP' });
+    // The pair's PFR is 20% in both sources.
     expect(byId.get('pfr')).toMatchObject({ pct: 20, n: 200, tone: null });
     expect(byId.get('threeBet')).toMatchObject({ pct: 10, n: 40 });
-    // no lifetime rate at all for it (no prior, no lifetime opportunity): the format's raw rate, at its floor of 20
+    // With no base opportunity, the pair's twenty format opportunities supply the raw rate.
     expect(byId.get('foldTo3Bet')).toMatchObject({ pct: 60, n: 20, label: 'Fold To 3-Bet' });
     expect(group(r.json, 'shortStack')).toEqual({
       id: 'shortStack',
       label: 'Short Stack',
       stats: [
-        { id: 'shove', label: 'Open Shove', pct: 40, n: 50, tone: null, trend: null, mid: null },
+        { id: 'shove', label: 'Open Shove', pct: 40, n: 50, tone: null, trend: null },
         {
           id: 'shoveUnder10',
           label: 'Open Shove Under 10 BB',
@@ -881,7 +978,6 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
           n: 20,
           tone: null,
           trend: null,
-          mid: null,
         },
         {
           id: 'shove40Plus',
@@ -890,7 +986,6 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
           n: 30,
           tone: null,
           trend: null,
-          mid: null,
         },
         // ten opportunities: under the floor of 20, so no rate is printed and the sample still is (review L1)
         {
@@ -900,7 +995,6 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
           n: 10,
           tone: null,
           trend: null,
-          mid: null,
         },
         {
           id: 'callShove15To25',
@@ -909,7 +1003,6 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
           n: 10,
           tone: null,
           trend: null,
-          mid: null,
         },
         // a total with no opportunity yet is shown as unknown, never as zero percent
         {
@@ -919,7 +1012,6 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
           n: 0,
           tone: null,
           trend: null,
-          mid: null,
         },
         {
           id: 'foldBbToRaise',
@@ -928,7 +1020,6 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
           n: 40,
           tone: null,
           trend: null,
-          mid: null,
         },
       ],
     });
@@ -940,13 +1031,13 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
   it('Short Stack is left out on a cash table, and when he has had no short-stack opportunity', async () => {
     const cash = world();
     cash.membership.is_vip = true;
-    cash.formatRows.set(`nlh|cash|${P1}|`, [row('openShove', 9, 9)]);
+    formatCounts(pair(cash, 'cash'), [row('openShove', 9, 9)]);
     const c = await call(handlePlayerHudPlayer, cash.deps, { tableId: 't1', userId: P1 });
     expect(group(c.json, 'shortStack')).toBeUndefined();
     expect(cash.formatAsked).toEqual([]);
     const w = tournamentWorld();
     w.membership.is_vip = true;
-    w.formatRows.set(`nlh|tournament|${P1}|`, [row('vpip', 5, 1), row('openShove', 0, 0)]);
+    formatCounts(pair(w, 'tournament'), [row('vpip', 5, 1), row('openShove', 0, 0)]);
     const r = await call(handlePlayerHudPlayer, w.deps, { tableId: 't1', userId: P1 });
     expect(group(r.json, 'shortStack')).toBeUndefined();
   });
@@ -957,18 +1048,18 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
     w.table.tournament = true;
     w.table.tournamentRow = { format_contract: 'spin-v1' };
     w.table.seatedUserIds = [ME, P1];
-    w.formatRows.set(`nlh|spin|${P1}|hu`, [row('openShove', 28, 21, 'Open Shove')]);
-    w.formatRows.set(`nlh|spin|${P1}|3h`, [row('openShove', 80, 8, 'Open Shove')]);
+    formatCounts(pair(w, 'spin'), [row('openShove', 28, 21, 'Open Shove')], 'hu');
+    formatCounts(pair(w, 'spin'), [row('openShove', 80, 8, 'Open Shove')], '3h');
     const r = await call(handlePlayerHudPlayer, w.deps, { tableId: 't1', userId: P1 });
     expect(group(r.json, 'shortStack')!.stats[0]).toMatchObject({ id: 'shove', pct: 75, n: 28 });
   });
 
-  it('Versus You: for a vip and for a trial viewer, on any table, shrunk where the population has a prior', async () => {
+  it('Versus You uses shared opportunities for both VIP and trial viewers, even when a population prior exists', async () => {
     for (const access of ['vip', 'trial'] as const) {
       const w = world({ trialAllowance: 5 });
       if (access === 'vip') w.membership.is_vip = true;
       w.deps.store.familyPriors = () => ({ 'pf.vpip': [0.25, 20], 'pf.3bet': [0.1, 10] });
-      w.versusRows.set(`${ME}|${P1}`, versus(42));
+      directCounts(pair(w), versus(42));
       const r = await call(handlePlayerHudPlayer, w.deps, { tableId: 't1', userId: P1 });
       expect(r.json.access).toBe(access);
       expect(r.json.groups.at(-1)).toEqual({
@@ -983,17 +1074,15 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
             n: 42,
             tone: null,
             trend: null,
-            mid: null,
           },
-          // (4 + 10 x 0.1) / (10 + 10) = 25.0 against a population of 10: high
+          // Ten observed three-bet opportunities cannot produce a displayed rate.
           {
             id: 'vsThreeBet',
             label: '3-Bet Your Open',
-            pct: 25,
+            pct: null,
             n: 10,
-            tone: 'high',
+            tone: null,
             trend: null,
-            mid: 10,
           },
           // no population prior and fewer than 20 opportunities: the sample, and no rate (never "100%" from one)
           {
@@ -1003,7 +1092,6 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
             n: 8,
             tone: null,
             trend: null,
-            mid: null,
           },
           {
             id: 'vsFoldToCbet',
@@ -1012,7 +1100,6 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
             n: 5,
             tone: null,
             trend: null,
-            mid: null,
           },
           {
             id: 'vsShowdownWon',
@@ -1021,7 +1108,6 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
             n: 6,
             tone: null,
             trend: null,
-            mid: null,
           },
           {
             id: 'vsShowdownLost',
@@ -1030,7 +1116,6 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
             n: 6,
             tone: null,
             trend: null,
-            mid: null,
           },
         ],
       });
@@ -1040,9 +1125,9 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
   it('Versus You is left out with no hands together, when the pair is not loaded, and for the other pair', async () => {
     const w = world();
     w.membership.is_vip = true;
-    w.versusRows.set(`${ME}|${P1}`, versus(0));
+    directCounts(pair(w), versus(0));
     // the rows of ANOTHER viewer against P2 are never this viewer's
-    w.versusRows.set(`${P1}|${P2}`, versus(30));
+    directCounts(pair(w, 'cash', P2, 'nlh', P1), versus(30));
     for (const userId of [P1, P2]) {
       const r = await call(handlePlayerHudPlayer, w.deps, { tableId: 't1', userId });
       expect(r.json.groups.length).toBeGreaterThan(0);
@@ -1052,7 +1137,7 @@ describe('POST /hud/player: Short Stack and Versus You (lane ENGINE-INTEGRATE)',
 
   it('a locked viewer: no groups, no Versus You, not noted as entitled, nothing asked of the format store', async () => {
     const w = tournamentWorld({ trialAllowance: 0 });
-    w.versusRows.set(`${ME}|${P1}`, versus(42));
+    directCounts(pair(w), versus(42));
     const r = await call(handlePlayerHudPlayer, w.deps, { tableId: 't1', userId: P1 });
     expect(r.json).toMatchObject({ access: 'locked', groups: [], hands: 0 });
     expect(w.entitled).not.toHaveBeenCalled();
@@ -1414,16 +1499,16 @@ describe('THE ROLLOUT GATE: 0 off, 1 beta list only, 2 every entitled seated pla
 });
 
 describe('lane ENGINE-GAMES: every game, the club switch and the plate choice', () => {
-  it('a PLO6 table is served from the format profiles alone: raw rates, no tone, format hand count', async () => {
+  it('a PLO6 table uses shared format evidence for its rates, hands and confidence', async () => {
     const w = world();
     w.membership.is_vip = true;
     w.table.variant = 'plo6';
-    w.formatRows.set(`plo6|cash|${P1}|`, [
+    formatCounts(pair(w, 'cash', P1, 'plo6'), [
       row('vpip', 40, 10),
       row('pfr', 40, 8),
       row('threeBet', 10, 1),
     ]);
-    w.deps.formats.formatHands = (u) => (u === P1 ? 120 : null);
+    pair(w, 'cash', P1, 'plo6').hands = 120;
     const r = await call(handlePlayerHudTable, w.deps, { tableId: 't1' });
     expect(r.status).toBe(200);
     expect(r.json).toMatchObject({ family: 'plo6', format: 'cash', access: 'vip' });
@@ -1436,7 +1521,7 @@ describe('lane ENGINE-GAMES: every game, the club switch and the plate choice', 
       'threeBet',
       'foldTo3Bet',
     ]);
-    expect(r.json.seats[P1].plate[0]).toMatchObject({ pct: 25, n: 40, tone: null, mid: null });
+    expect(r.json.seats[P1].plate[0]).toMatchObject({ pct: 25, n: 40, tone: null });
     expect(r.json.seats[P1].plate[2]).toMatchObject({ pct: null, n: 10 });
     // the lifetime store is never asked for a game it does not keep
     expect(w.warm).not.toHaveBeenCalled();
@@ -1533,9 +1618,18 @@ describe('POST /hud/player and /hud/me: By Position and Today (wave 3 lane D)', 
     const w = world();
     w.membership.is_vip = true;
     const asked = withExtras(w);
+    const p = pair(w);
+    p.hands = 2400;
+    Object.assign(p.c, {
+      'p:vpip@BTN': [600, 300],
+      'p:pfr@BTN': [600, 120],
+      'd:2027-01-15:hands': [2000, 2000],
+      'd:2027-01-15:vpip': [40, 10],
+      'd:2027-01-15:wtsd': [5, 2],
+    });
     const r = await call(handlePlayerHudPlayer, w.deps, { tableId: 't1', userId: P1 });
     expect(r.status).toBe(200);
-    expect(asked).toEqual([`position|nlh|${P1}`, `today|nlh|${P1}`]);
+    expect(asked).toEqual([]);
     expect(r.json.byPosition.map((p: { id: string }) => p.id)).toEqual([
       'EP',
       'MP',
@@ -1569,15 +1663,13 @@ describe('POST /hud/player and /hud/me: By Position and Today (wave 3 lane D)', 
     expect(asked).toEqual([]);
   });
 
-  it('not loaded yet: the blocks are left out and the rest of the popup stands', async () => {
+  it('a loaded pair with no observations today shows zero today and omits position splits', async () => {
     const w = world();
     w.membership.is_vip = true;
-    w.deps.formats.positionStats = () => null;
-    w.deps.formats.todayStats = () => null;
     const r = await call(handlePlayerHudPlayer, w.deps, { tableId: 't1', userId: P1 });
     expect(r.json.groups.length).toBeGreaterThan(0);
     expect('byPosition' in r.json).toBe(false);
-    expect('today' in r.json).toBe(false);
+    expect(r.json.today.hands).toBe(0);
   });
 
   it('a player sees his own By Position and Today on /hud/me, with true counts', async () => {

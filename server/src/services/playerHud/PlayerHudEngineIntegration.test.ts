@@ -1006,6 +1006,16 @@ describe('Lightning hands and the graceful stop', () => {
     await settle();
   });
 
+  it('wires both authenticated opponent routes to the directed observation cache and its service-only database adapter', () => {
+    const handler = readFileSync(join(SERVER_SRC, 'handlers', 'playerHud.ts'), 'utf8');
+    expect(handler).toContain('observedProfile: formatStore.observedProfile');
+    expect(handler).toContain('admitObservedHand: formatStore.admitPlayerHudObservedHand');
+    const store = readFileSync(
+      join(SERVER_SRC, 'services', 'playerHud', 'PlayerHudFormatStore.ts'),
+      'utf8'
+    );
+    expect(store).toContain("observed: table('observed')");
+  });
   it('the Lightning call site: one guarded call, after the settlement answered, never awaited', () => {
     const source = readFileSync(join(SERVER_SRC, 'lightning', 'LightningHandBackend.ts'), 'utf8');
     expect(source.match(/playerHudOnAcceptedHand\(/g)).toHaveLength(1);
@@ -1013,10 +1023,10 @@ describe('Lightning hands and the graceful stop', () => {
       "import { playerHudOnAcceptedHand } from '../services/playerHud/PlayerHudFormatStore.js';"
     );
     expect(source).toMatch(
-      /try \{\s*playerHudOnAcceptedHand\(a\.handRow, id\);\s*\} catch \{[^}]*\}/
+      /try \{\s*playerHudOnAcceptedHand\(\s*a\.handRow,\s*id,\s*undefined,\s*\(\) =>[\s\S]*?a\.anonymous === false \? a\.results\.map\(\(r\) => r\.playerId\) : undefined[\s\S]*?a\.handId\s*\);\s*\} catch \{/
     );
     expect(source).not.toMatch(/await\s+playerHudOnAcceptedHand/);
-    const at = source.indexOf('playerHudOnAcceptedHand(a.handRow, id);');
+    const at = source.indexOf('playerHudOnAcceptedHand(');
     expect(at).toBeGreaterThan(source.indexOf("okCall('fn_lightning_settle_hand'"));
     expect(at).toBeGreaterThan(source.indexOf('opponentHudOnAcceptedHand({ ...a.handRow, id });'));
     expect(at).toBeLessThan(source.indexOf('async postCommit('));

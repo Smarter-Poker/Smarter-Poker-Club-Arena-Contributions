@@ -3,9 +3,8 @@
  * regressions; the method and the measured numbers are in docs/player-hud/LOAD.md.
  *
  * A busy nine-seat table, played hand after hand, with 1, 5 and 9 seated viewers who hold HUD access, in cash and in
- * tournament. Per hand it measures, through the REAL code (the format and versus recorder of
- * services/playerHud/PlayerHudFormatStore.ts and the request handlers of handlers/playerHud.ts; only the database,
- * the session and the request body are stood in for):
+ * tournament. Every viewer requests the current deal before its authoritative settlement. The benchmark uses the
+ * real recorder and request handlers with an in-memory database and authenticated fixture sessions.
  *
  *   recorder   the engine CPU to count one accepted hand into every format profile and every (viewer, opponent)
  *              versus pair;
@@ -13,10 +12,8 @@
  *              the bytes of each answer (what a phone downloads per hand);
  *   popup      the engine CPU and bytes of one POST /hud/player (a tap on a seat).
  *
- * The CPU budgets are about three times what was measured on the build box and the byte budgets a quarter over the
- * measured (deterministic) sizes (LOAD.md), so a real regression (a second parse per hand, a packet that grows by a
- * third, a pass over every pair per request) fails here and ordinary machine noise does not. Each figure is the best of several rounds, which is what the machine can do rather than what a busy
- * neighbour left it.
+ * At nine viewers the recorder also updates 72 directed shared-hand profiles. The same table,
+ * rounds and process-CPU method ran on the preceding revision. Results and budgets are in LOAD.md.
  */
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -36,7 +33,12 @@ import {
 } from '../engine/opponentHud/OpponentHudProfile.js';
 import type { HudPriors } from '../engine/opponentHud/OpponentHud.js';
 import { PlayerHudEntitlement } from '../services/playerHud/PlayerHudEntitlement.js';
-import { fixtureRow, U, type FixtureAct } from '../services/playerHud/PlayerHudFormatFixtures.js';
+import {
+  fixtureRow,
+  T,
+  U,
+  type FixtureAct,
+} from '../services/playerHud/PlayerHudFormatFixtures.js';
 import {
   PlayerHudFormatStore,
   type PlayerHudSaveRow,
@@ -44,16 +46,12 @@ import {
 } from '../services/playerHud/PlayerHudFormatStore.js';
 import type { PlayerHudTableRecord } from '../services/playerHud/PlayerHudTable.js';
 
-/**
- * The budgets (docs/player-hud/LOAD.md). CPU: about three times the worst figure measured on the build box, so a
- * slower runner passes and a real regression does not. Bytes are deterministic (the same fixture gives the same
- * answer on every machine), so their budget is the measured size plus a quarter: a packet that grows by a third
- * fails here.
- */
+/** CPU times are process milliseconds. Byte ceilings apply to the maximum raw response over the run. */
 const LOAD_BUDGET = {
-  /** recorder CPU per accepted hand (measured worst 0.58 ms since wave 3, nine viewers: 72 versus pairs, nine format, nine position and
-   *  nine today profiles; 0.37 ms before them) */
-  recorderMsPerHand: 1.2,
+  /** One viewer writes eight directed shared-hand samples. Keep the single-account rollout guard. */
+  singleViewerRecorderMsPerHand: 1.2,
+  /** Five or nine viewers write 40 or 72 directed samples. Peak measured after optimization: 2.34 ms. */
+  multiViewerRecorderMsPerHand: 2.7,
   /** plates CPU per hand, per viewer (measured worst 0.17 ms) */
   platesMsPerViewer: 0.5,
   /** one popup (measured worst 0.15 ms with By Position and Today) */
@@ -65,6 +63,10 @@ const LOAD_BUDGET = {
 } as const;
 
 const SEATS = 9;
+const TABLE_ID = T(99);
+const WARMUP_HANDS = 40;
+const ROUNDS = 5;
+const HANDS_PER_ROUND = 60;
 const NOW = 1_800_000_000_000;
 
 /** a seasoned regular: every registered statistic has evidence, lifetime and recent */
@@ -145,6 +147,7 @@ interface Bench {
   deps: PlayerHudDeps;
   table: PlayerHudTableRecord;
   viewers: string[];
+  dealtUserIds: ReadonlySet<string>;
 }
 
 let open: PlayerHudFormatStore[] = [];
@@ -159,6 +162,7 @@ function bench(viewerCount: number, format: 'cash' | 'tournament'): Bench {
   const store = new PlayerHudFormatStore({
     format: new MemTable().deps,
     versus: new MemTable().deps,
+    observed: new MemTable().deps,
     // by position and today (wave 3): counted on every hand and served in every popup
     extra: new MemTable().deps,
     now: () => NOW,
@@ -182,7 +186,7 @@ function bench(viewerCount: number, format: 'cash' | 'tournament'): Bench {
     meterUsage: () => undefined,
   });
   const deps: PlayerHudDeps = {
-    gameServer: { playerHudTable: (id) => (id === 't1' ? table : null) },
+    gameServer: { playerHudTable: (id) => (id === TABLE_ID ? table : null) },
     store: {
       warm: () => undefined,
       profile: (u) => profiles.get(u) ?? null,
@@ -190,6 +194,8 @@ function bench(viewerCount: number, format: 'cash' | 'tournament'): Bench {
     },
     entitlement,
     formats: {
+      admitObservedHand: (...args) => store.admitObservedHand(...args),
+      observedProfile: (...args) => store.observedProfile(...args),
       noteEntitledViewer: (v) => store.noteEntitledViewer(v),
       warm: (u, f, fmt, v) => store.warm(u, f, fmt, v),
       formatSeatStats: (u, f, fmt, size) => store.formatSeatStats(u, f, fmt, size),
@@ -204,7 +210,7 @@ function bench(viewerCount: number, format: 'cash' | 'tournament'): Bench {
     rateLimit: () => true,
     now: () => NOW,
   };
-  return { store, deps, table, viewers };
+  return { store, deps, table, viewers, dealtUserIds: new Set(users) };
 }
 
 async function ask(
@@ -246,18 +252,19 @@ async function play(b: Bench, format: 'cash' | 'tournament', hands: number, from
   let popupBytes = 0;
   let last: Measured['last'];
   for (let h = from; h < from + hands; h++) {
-    const row = nineHanded(h, format === 'tournament' ? 1 : null);
-    let t = cpuMs();
-    b.store.onAcceptedHand(row);
-    recorder += cpuMs() - t;
+    const row = {
+      ...nineHanded(h, format === 'tournament' ? 1 : null),
+      table_id: TABLE_ID,
+      hand_number: h,
+    };
     b.table.handCount = h;
     // let any started load settle before the requests (a real table has seconds between hands)
     await Promise.resolve();
-    t = cpuMs();
+    let t = cpuMs();
     for (const viewer of b.viewers)
       platesBytes = Math.max(
         platesBytes,
-        Buffer.byteLength(await ask(handlePlayerHudTable, b.deps, viewer, { tableId: 't1' }))
+        Buffer.byteLength(await ask(handlePlayerHudTable, b.deps, viewer, { tableId: TABLE_ID }))
       );
     plates += cpuMs() - t;
     // one viewer taps one other seat (rotating through both)
@@ -268,15 +275,19 @@ async function play(b: Bench, format: 'cash' | 'tournament', hands: number, from
     popupBytes = Math.max(
       popupBytes,
       Buffer.byteLength(
-        await ask(handlePlayerHudPlayer, b.deps, viewer, { tableId: 't1', userId: target })
+        await ask(handlePlayerHudPlayer, b.deps, viewer, { tableId: TABLE_ID, userId: target })
       )
     );
     popup += cpuMs() - t;
+    // Each viewer requested this hand through the route before its authoritative settlement.
+    t = cpuMs();
+    b.store.onAcceptedHand(row, null, b.dealtUserIds);
+    recorder += cpuMs() - t;
   }
   // the last hand's answers, read once more outside the timing: what a phone receives
-  const shown = await ask(handlePlayerHudTable, b.deps, b.viewers[0], { tableId: 't1' });
+  const shown = await ask(handlePlayerHudTable, b.deps, b.viewers[0], { tableId: TABLE_ID });
   const tapped = await ask(handlePlayerHudPlayer, b.deps, b.viewers[0], {
-    tableId: 't1',
+    tableId: TABLE_ID,
     userId: b.viewers[0] === U(SEATS) ? U(1) : U(SEATS),
   });
   last = { plates: shown, popup: tapped };
@@ -291,19 +302,14 @@ async function play(b: Bench, format: 'cash' | 'tournament', hands: number, from
 }
 
 /** Best of `rounds` rounds of `hands` hands each, after a warm-up (the JIT and the profile loads). */
-async function measure(
-  viewers: number,
-  format: 'cash' | 'tournament',
-  rounds = 5,
-  hands = 60
-): Promise<Measured> {
+async function measure(viewers: number, format: 'cash' | 'tournament'): Promise<Measured> {
   const b = bench(viewers, format);
   // warm-up: loads settle, the JIT compiles the hot paths
-  await play(b, format, 40, 1);
+  await play(b, format, WARMUP_HANDS, 1);
   await new Promise((r) => setTimeout(r, 0));
   let best: Measured | null = null;
-  for (let r = 0; r < rounds; r++) {
-    const m = await play(b, format, hands, 100 + r * hands);
+  for (let r = 0; r < ROUNDS; r++) {
+    const m = await play(b, format, HANDS_PER_ROUND, 100 + r * HANDS_PER_ROUND);
     best = best
       ? {
           recorderMsPerHand: Math.min(best.recorderMsPerHand, m.recorderMsPerHand),
@@ -323,7 +329,11 @@ describe('the Smarter HUD under a busy nine-seat table', () => {
     for (const viewers of [1, 5, 9])
       it(`${format}, ${viewers} viewer(s): CPU per hand and bytes per viewer stay inside the budget`, async () => {
         const m = await measure(viewers, format);
-        const plates = JSON.parse(m.last.plates) as { seats: Record<string, unknown> };
+        const plates = JSON.parse(m.last.plates) as {
+          viewerId: string;
+          opponentSampleScope: string;
+          seats: Record<string, { hands: number }>;
+        };
         const popup = JSON.parse(m.last.popup) as {
           groups: { id: string }[];
           byPosition?: unknown[];
@@ -337,12 +347,20 @@ describe('the Smarter HUD under a busy nine-seat table', () => {
             `platesBytes=${m.platesBytes} (gzip ${gz(m.last.plates)}) popupBytes=${m.popupBytes} (gzip ${gz(m.last.popup)})`
         );
         // every opponent is served (the loads settled), never the viewer, and Versus You is in the popup
+        expect(plates).toMatchObject({ viewerId: U(1), opponentSampleScope: 'shared_dealt_hands' });
         expect(Object.keys(plates.seats)).toHaveLength(SEATS - 1);
+        expect(Object.values(plates.seats).map((seat) => seat.hands)).toEqual(
+          Array(SEATS - 1).fill(WARMUP_HANDS + ROUNDS * HANDS_PER_ROUND)
+        );
         expect(popup.groups.map((g) => g.id)).toContain('versusYou');
         // and By Position and Today (wave 3) are in it, under the same byte budget
         expect(popup.byPosition).toHaveLength(6);
         expect(popup.today?.hands).toBeGreaterThan(0);
-        expect(m.recorderMsPerHand).toBeLessThan(LOAD_BUDGET.recorderMsPerHand);
+        expect(m.recorderMsPerHand).toBeLessThan(
+          viewers === 1
+            ? LOAD_BUDGET.singleViewerRecorderMsPerHand
+            : LOAD_BUDGET.multiViewerRecorderMsPerHand
+        );
         expect(m.platesMsPerViewer).toBeLessThan(LOAD_BUDGET.platesMsPerViewer);
         expect(m.popupMs).toBeLessThan(LOAD_BUDGET.popupMs);
         expect(m.platesBytes).toBeLessThan(LOAD_BUDGET.platesBytes);

@@ -1,5 +1,14 @@
 # Smarter HUD: Authoritative Root-Cause Autopsy and Anti-Regression Registry (2026-12-06)
 
+## Opponent hand counts and percentages
+
+An opponent plate used to read the target player's aggregate profile. An authenticated viewer could consequently see a 500+ hand band after playing only a few hands with that opponent.
+
+Both opponent routes now read a directed profile indexed by authenticated viewer, opponent, game family and format group. The server records a finished deal only when it admitted that viewer at that table for that particular hand and the settlement proves both players received cards. Sitting out, spectating, anonymous games, and a public roster alone provide no observation. For a Lightning room the server uses the host's current hand UUID. Denial for a deal closes that viewer's admission for the deal. The all-time personal HUD remains available through the separate self route.
+
+A shared-hand count grows from zero. Rates use opportunities in the recorded shared hands. Raw percentages require twenty opportunities. Historical public data does not prove the viewer's past entitlement or the table’s HUD policy and cannot seed the sample. Counts from saved observations survive restarts. Dirty pairs checkpoint together after five seconds and drain at graceful shutdown. An abrupt stop before a successful save, a sustained persistence failure, or an event arriving outside the last 128 certified receipts can leave a smaller sample. The recorder bounds each pair's unsaved journal at 1,024 and exposes dropped observations in its store statistics.
+
+
 This document records the authoritative root-cause analysis and permanent regression guards across the Smarter HUD initial build (2026-12-03), Wave 1 (2026-12-04 to 2026-12-05), and Wave 2 hardening (2026-12-06), spanning **Engine**, **Database**, **Privacy**, **Integrity**, **Client**, **Leaks**, **Multi-Table**, and **Mobile UI**.
 
 Every fix recorded below is a permanent, hard-coded source, schema, or contract fix paired with automated regression and law tests.

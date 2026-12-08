@@ -44,9 +44,8 @@
  *   seats map (the popup: no groups). The decision is made here, never by the client. A viewer platform staff
  *   revoked (services/playerHud/PlayerHudRevokedList.ts) is that same viewer, byte for byte.
  * - The caller's own seat is never in `seats`; /hud/player refuses the caller's own id (that is /hud/me).
- * - A seat whose profile is not ready in the store is LEFT OUT and asked for (the lifetime store's own `warm`,
- *   under the HUD's own event name, never a Horse readiness event), so it is there on a later request. It is never
- *   an error.
+ * - A cold directed (viewer, opponent, family, format group) profile is loaded asynchronously and omitted
+ *   from the first table packet. Once loaded, an empty pair reports zero recorded hands.
  * - Nothing here reads a hand in progress: a profile changes only when a finished hand is accepted.
  *
  * THE TRIAL AND THE USAGE COUNT ARE NOT SPENT HERE (lane ENGINE-FIX, review H1 and M1). Both routes that show
@@ -56,29 +55,22 @@
  * is being served to him. So the popup route alone cannot run a trial for ever, and asking once a session does not
  * buy a session for one hand. /hud/me spends nothing: a player's own numbers are free.
  *
- * GAMES WITHOUT A LIFETIME PROFILE (lane ENGINE-GAMES). PLO6, PLO8, fixed-limit Hold'em, fixed-limit Omaha hi-lo,
- * pineapple and short deck are served from the format profiles alone (PlayerHudFormatBuilder.ts
- * buildPlayerHudFormatOnlySeat / buildPlayerHudFormatOnlyGroups): raw rates under the minimum-sample rule, no tone,
- * confidence from the format profile's hand count, no Versus You group. The lifetime store is never asked for them.
- *
- * LIGHTNING. A Lightning room (pool_session_id) is served: GameServer.playerHudTable answers the hand the room is
- * being shown, and the caller is "seated" when he is one of its players. Between two hands the room has no hand
- * and answers `Table Not Ready`.
- *
- * THREE SOURCES, ONE PACKET (lane ENGINE-INTEGRATE). The lifetime public profile (services/OpponentHudStore.ts)
- * makes the cash plate and the lifetime popup groups. On a tournament, sit and go, satellite or spin table the
- * format profile (services/playerHud/PlayerHudFormatStore.ts) supplies VPIP, PFR, 3-Bet and Fold To 3-Bet where it
- * has evidence, the open-shove rate as the fourth plate statistic and the popup group `shortStack`; a spin reads
- * the three-handed or heads-up split that matches the number of players at the table. The popup of another player
- * gains the group `versusYou` (the versus profile of this viewer against that player) for a viewer with access.
- * The joining is services/playerHud/PlayerHudFormatBuilder.ts. Before building, a viewer with access is noted as
- * entitled (so his versus pairs are counted from now on) and the table's format and versus profiles are asked for;
- * a profile that is not loaded yet is simply not used on this request.
+ * OPPONENT SAMPLES. Every opponent count, opportunity and optional group comes from a single directed
+ * observed profile. The recorder accepts a finished deal only when the server admitted this viewer for
+ * this hand and the settlement proves both players were dealt. Legacy public, format and versus aggregates
+ * cannot establish that history. The caller's own /hud/me continues to use the existing personal profiles.
+ * Lightning rooms identify their actual shared hand by the host hand UUID.
  *
  * THE READ PATH WRITES NOTHING ITSELF. No database write, no broadcast. Its database reads are the viewer's
  * membership row (is_vip, vip_tier, vip_expires_at, role), at most once a minute per viewer and one at a time, and
  * (inside the entitlement) the viewer's stored trial count, once per engine process.
  */
+import {
+  observedFor,
+  observedSeat,
+  addObservedDetail,
+  type ObservedProfile,
+} from '../services/playerHud/PlayerHudObserved.js';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { sendJSON } from '../http/respond.js';
 import { authenticateRequest } from '../http/auth.js';
@@ -118,8 +110,6 @@ import {
 import {
   buildPlayerHudFormatGroups,
   buildPlayerHudFormatOnlyGroups,
-  buildPlayerHudFormatOnlySeat,
-  buildPlayerHudFormatSeat,
   playerHudPlateChoice,
 } from '../services/playerHud/PlayerHudFormatBuilder.js';
 import {
@@ -207,6 +197,18 @@ export interface PlayerHudDeps {
    */
   formats: {
     noteEntitledViewer(viewerId: string): void;
+    admitObservedHand?(
+      viewerId: string,
+      tableId: string,
+      hand: number | string,
+      allowed?: boolean
+    ): void;
+    observedProfile?(
+      viewer: string,
+      opponent: string,
+      family: PlayerHudFamily,
+      format: PlayerHudFormat
+    ): ObservedProfile | null;
     warm(
       userIds: readonly string[],
       family: PlayerHudFamily,
@@ -367,18 +369,12 @@ function splitOf(
 }
 
 /**
- * A viewer with access is about to be served this table: note him as entitled (his versus pairs are counted from
- * now on) and ask for the format profile of everyone seated and his versus profile against each of them.
+ * Register this authenticated viewer for the current deal and request their directed observations for occupied seats.
  */
-function prepare(
-  deps: PlayerHudDeps,
-  viewer: string,
-  seated: readonly string[],
-  family: PlayerHudFamily,
-  format: PlayerHudFormat
-): void {
+function prepare(deps: PlayerHudDeps, viewer: string, at: SeatedAt): void {
   deps.formats.noteEntitledViewer(viewer);
-  deps.formats.warm([...new Set(seated)], family, format, [viewer]);
+  deps.formats.admitObservedHand?.(viewer, at.tableId, at.hand);
+  deps.formats.warm([...new Set(at.record.seatedUserIds)], at.family, at.format, [viewer]);
 }
 
 /** The table named in the body, with the caller proven seated at it; null when the request was answered. */
@@ -452,7 +448,10 @@ export async function handlePlayerHudTable(
     if (!admitted) return;
     const at = seatedTable(res, deps, admitted);
     if (!at) return;
-    if (await switchedOff(res, deps, at)) return;
+    if (await switchedOff(res, deps, at)) {
+      deps.formats.admitObservedHand?.(admitted.viewer, at.tableId, at.hand, false);
+      return;
+    }
     const choice = playerHudPlateChoice(admitted.body.plate, at.family, at.format);
     if (!choice.ok) return refuse(res, 400, choice.error);
     const decision = await deps.entitlement.access(admitted.viewer, {
@@ -467,56 +466,28 @@ export async function handlePlayerHudTable(
       access: decision.access,
       seats: {},
     };
-    if (decision.access !== 'locked' && !isHudFamily(at.family)) {
-      // a format-only family: the format profiles alone (no lifetime profile exists for it)
-      const family = at.family;
-      prepare(deps, admitted.viewer, at.record.seatedUserIds, family, at.format);
-      const size = splitOf(at.format, at.record);
-      for (const userId of [...new Set(at.record.seatedUserIds)]) {
-        if (userId === admitted.viewer) continue;
-        const rows = deps.formats.formatSeatStats(userId, family, at.format, size);
-        // not loaded yet: left out and asked for (prepare), there on a later request
-        if (rows === null) continue;
-        packet.seats[userId] = buildPlayerHudFormatOnlySeat(
-          at.format,
-          rows,
-          deps.formats.formatHands?.(userId, family, at.format) ?? null,
-          choice.ids
-        );
+    if (decision.access !== 'locked') {
+      const viewer = admitted.viewer;
+      packet.opponentSampleScope = 'shared_dealt_hands';
+      packet.viewerId = viewer;
+      prepare(deps, viewer, at);
+      for (const opponent of new Set(at.record.seatedUserIds)) {
+        if (opponent === viewer) continue;
+        const pair = deps.formats.observedProfile?.(viewer, opponent, at.family, at.format);
+        if (observedFor(pair, viewer, opponent, at.family, at.format))
+          packet.seats[opponent] = observedSeat(
+            pair,
+            at.format,
+            deps.now(),
+            choice.ids,
+            splitOf(at.format, at.record)
+          );
       }
-      if (Object.keys(packet.seats).length > 0)
-        deps.entitlement.noteServed(admitted.viewer, decision.access);
-    } else if (decision.access !== 'locked' && isHudFamily(at.family)) {
-      const family: HudFamily = at.family;
-      const others = [...new Set(at.record.seatedUserIds)].filter((u) => u !== admitted.viewer);
-      prepare(deps, admitted.viewer, at.record.seatedUserIds, family, at.format);
-      const priors = deps.store.familyPriors(family);
-      const now = deps.now();
-      const size = splitOf(at.format, at.record);
-      const notReady: string[] = [];
-      for (const userId of others) {
-        const profile = deps.store.profile(userId, family);
-        if (!profile) {
-          notReady.push(userId);
-          continue;
-        }
-        const seat: PlayerHudSeat = buildPlayerHudFormatSeat(
-          profile,
-          priors,
-          at.format,
-          now,
-          at.format === 'cash'
-            ? null
-            : deps.formats.formatSeatStats(userId, family, at.format, size),
-          choice.ids
-        );
-        packet.seats[userId] = seat;
-      }
-      if (notReady.length) deps.store.warm(notReady, family, 'hud');
-      // the HUD is being served to him: the hands he is dealt from here are metered where they are accepted
-      if (Object.keys(packet.seats).length > 0)
-        deps.entitlement.noteServed(admitted.viewer, decision.access);
+      if (Object.values(packet.seats).some((seat) => seat.hands > 0))
+        deps.entitlement.noteServed(viewer, decision.access);
     }
+    if (decision.access === 'locked')
+      deps.formats.admitObservedHand?.(admitted.viewer, at.tableId, at.hand, false);
     if (decision.access === 'trial') packet.trialHandsLeft = decision.trialHandsLeft;
     // contract rule 6: every count banded, every seat alike (PlayerHudSampleBands.ts)
     return sendJSON(res, 200, playerHudShownTablePacket(packet));
@@ -552,8 +523,7 @@ function playerPacket(
   format: PlayerHudFormat,
   access: PlayerHudAccessDecision['access'],
   withGroups: boolean,
-  /** the spin split to read; and the viewer whose versus rows are added (absent: no Versus You group) */
-  extra: { size?: PlayerHudSpinSize; versusViewer?: string } = {}
+  extra: { size?: PlayerHudSpinSize } = {}
 ): PlayerHudPlayerPacket {
   const packet: PlayerHudPlayerPacket = {
     v: PLAYER_HUD_PACKET_VERSION,
@@ -589,7 +559,7 @@ function playerPacket(
     format,
     deps.now(),
     format === 'cash' ? null : deps.formats.formatSeatStats(userId, family, format, extra.size),
-    extra.versusViewer ? deps.formats.versusStats(extra.versusViewer, userId, family) : null
+    null
   );
   addPositionAndToday(deps, packet, userId, family);
   return packet;
@@ -607,7 +577,10 @@ export async function handlePlayerHudPlayer(
     if (!target) return refuse(res, 400, 'Missing userId');
     const at = seatedTable(res, deps, admitted);
     if (!at) return;
-    if (await switchedOff(res, deps, at)) return;
+    if (await switchedOff(res, deps, at)) {
+      deps.formats.admitObservedHand?.(admitted.viewer, at.tableId, at.hand, false);
+      return;
+    }
     if (target === admitted.viewer || !playerHudCallerIsSeated(at.record, target))
       return refuse(res, 404, 'Player Not At This Table');
     const decision = await deps.entitlement.access(admitted.viewer, {
@@ -615,18 +588,25 @@ export async function handlePlayerHudPlayer(
       handNumber: at.hand,
     });
     const entitled = decision.access !== 'locked';
-    if (entitled) prepare(deps, admitted.viewer, at.record.seatedUserIds, at.family, at.format);
-    const packet = playerPacket(
-      deps,
-      target,
-      at.family,
-      at.family,
-      at.format,
-      decision.access,
-      entitled,
-      // Versus You only for a viewer with access: a locked viewer is sent no groups at all
-      entitled ? { size: splitOf(at.format, at.record), versusViewer: admitted.viewer } : {}
-    );
+    if (entitled) prepare(deps, admitted.viewer, at);
+    else deps.formats.admitObservedHand?.(admitted.viewer, at.tableId, at.hand, false);
+    const packet: PlayerHudPlayerPacket = {
+      v: PLAYER_HUD_PACKET_VERSION,
+      userId: target,
+      family: at.family,
+      format: at.format,
+      access: decision.access,
+      hands: 0,
+      confidence: 0,
+      groups: [],
+    };
+    if (entitled) {
+      packet.opponentSampleScope = 'shared_dealt_hands';
+      packet.viewerId = admitted.viewer;
+      const pair = deps.formats.observedProfile?.(admitted.viewer, target, at.family, at.format);
+      if (observedFor(pair, admitted.viewer, target, at.family, at.format))
+        addObservedDetail(packet, pair, deps.now(), splitOf(at.format, at.record));
+    }
     // the popup is the HUD too (review H1): a packet with groups means it is being served to him
     if (decision.access !== 'locked' && packet.groups.length > 0)
       deps.entitlement.noteServed(admitted.viewer, decision.access);
@@ -769,10 +749,12 @@ export async function playerHudProductionDeps(
       entitlement,
       formats: {
         noteEntitledViewer: (viewerId) => formatStore.notePlayerHudEntitledViewer(viewerId),
+        admitObservedHand: formatStore.admitPlayerHudObservedHand,
         warm: formatStore.warmPlayerHudSeats,
         formatSeatStats: formatStore.formatSeatStats,
         formatHands: formatStore.formatHands,
         versusStats: formatStore.versusStats,
+        observedProfile: formatStore.observedProfile,
         positionStats: formatStore.positionStats,
         todayStats: formatStore.todayStats,
       },

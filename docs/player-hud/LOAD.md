@@ -3,7 +3,24 @@
 Lane 1, 2026-12-05. What the HUD costs the engine per hand, and what it costs a phone per hand, on a busy table.
 The guard is `server/src/handlers/playerHudLoad.test.ts`; it fails when a figure leaves its budget.
 
-## Method
+## Shared dealt hands, December 7, 2026
+
+Each authorized viewer now requests the current table hand, then the recorder receives the settled hand and its dealt roster. Every opponent starts the benchmark with 4,000 hands of independent player history. After 40 warm-up hands and five rounds of 60, every one of the eight opponent plates reports exactly 340 shared hands. Each request uses the authenticated viewer’s directed pair records. A table with one, five or nine active viewers writes eight, 40 or 72 such records per hand. These timings use an in-memory persistence adapter and measure engine process CPU. They exclude real database and network latency.
+
+Both implementations ran on the same machine with the same nine-seat cash and tournament action histories, viewer counts, round lengths and Node dependencies. The baseline is `9572bb38`. Plate CPU is per viewer per hand. Popup CPU is per request. The byte columns show the largest raw response across the five rounds.
+
+| Game | Viewers | Baseline record ms | Shared record ms | Plates ms | Popup ms | Plates bytes | Popup bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cash | 1 | 0.427 | 0.693 | 0.301 | 0.175 | 3,159 | 4,708 |
+| Cash | 5 | 0.579 | 1.432 | 0.192 | 0.177 | 3,159 | 4,709 |
+| Cash | 9 | 0.902 | 2.339 | 0.218 | 0.193 | 3,159 | 4,521 |
+| Tournament | 1 | 0.479 | 0.669 | 0.458 | 0.209 | 3,194 | 5,401 |
+| Tournament | 5 | 0.596 | 1.574 | 0.298 | 0.221 | 3,194 | 5,402 |
+| Tournament | 9 | 0.621 | 2.125 | 0.319 | 0.189 | 3,194 | 5,218 |
+
+The recorder guard allows 1.2 ms with one viewer and 2.7 ms for the 40- and 72-pair cases. The plate and popup limits are 0.5 ms and 0.4 ms, with raw wire limits of 4,300 and 5,600 bytes. A pair with no population comparison omits the optional `mid` field. The final tournament popup in this run compressed to 1,125 bytes with gzip.
+
+## December 5 method
 
 A nine-seat No Limit Hold'em table, played hand after hand with a rotating button: blinds, an open, a three-bet
 (even hands) or a call (odd hands), a flop continuation bet that is called or folded to, and a showdown on two
@@ -74,7 +91,7 @@ one batched call per kind per save.
   than a change-tracking protocol, which would need a client change and a second code path to keep in step. If a
   later change makes the packet grow, the byte budget below fails first.
 
-## Budgets (the guard)
+## December 5 budgets
 
 | figure                | budget | why                                |
 | --------------------- | ------ | ---------------------------------- |

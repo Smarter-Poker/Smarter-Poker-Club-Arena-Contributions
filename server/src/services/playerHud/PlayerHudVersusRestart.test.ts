@@ -23,11 +23,21 @@ import {
   handRecordFromRow,
   type HudHandRecord,
 } from '../../engine/opponentHud/OpponentHudProfile.js';
-import { fixtureRow, U } from './PlayerHudFormatFixtures.js';
+import {
+  observedSeat,
+  addObservedDetail,
+  observedFor,
+  applyObservedCounts,
+  emptyObservedProfile,
+  validObservedProfile,
+} from './PlayerHudObserved.js';
+import type { PlayerHudPlayerPacket } from './PlayerHudContract.js';
+import { fixtureRow, U, H } from './PlayerHudFormatFixtures.js';
 import { setPlayerHudOptionForTest } from './PlayerHudOption.js';
 import {
   PLAYER_HUD_PERSIST_MS,
   PlayerHudFormatStore,
+  PLAYER_HUD_OBSERVATION_FLUSH_MS,
   notePlayerHudEntitledViewer,
   persistPlayerHudBeforeExit,
   playerHudOnAcceptedHand,
@@ -258,5 +268,265 @@ describe('Horse decision inputs', () => {
     expect(row(s.versusStats(VIEWER, U(1), 'nlh'), 'vs.hands')).toMatchObject({ n: 3 });
     expect(row(s.versusStats(U(1), VIEWER, 'nlh'), 'vs.hands')).toMatchObject({ n: 3 });
     s.setArmed(false);
+  });
+});
+
+describe('opponent HUD samples only the hands accepted for this directed, actually-dealt pair', () => {
+  const all = new Set([U(1), U(2), VIEWER]);
+  function processFor(observed: FakeTable) {
+    const s = new PlayerHudFormatStore({ ...deps(db()), observed: observed.deps });
+    s.setArmed(true);
+    s.noteEntitledViewer(VIEWER);
+    return s;
+  }
+  const table = U(111);
+  const dealtRow = (id: number) => ({ ...shove(id), table_id: table, hand_number: id });
+  const observe = (s: PlayerHudFormatStore, id: number) => {
+    s.admitObservedHand(VIEWER, table, id);
+    s.onAcceptedHand(dealtRow(id), null, all);
+  };
+  const read = (s: PlayerHudFormatStore) => s.observedProfile(VIEWER, U(1), 'nlh', 'cash');
+
+  it('500 unrelated hands, a non-dealt chair and an unproved historical roster cannot enter the ten-hand sample', async () => {
+    const d = new FakeTable();
+    const s = processFor(d);
+    for (let id = 1; id <= 10; id++) observe(s, id);
+    const otherDealt = new Set([U(1), U(2)]);
+    for (let id = 11; id <= 510; id++) {
+      s.admitObservedHand(VIEWER, table, id);
+      s.onAcceptedHand(dealtRow(id), null, otherDealt);
+    }
+    s.admitObservedHand(VIEWER, table, 511);
+    s.onAcceptedHand(dealtRow(511)); // no authoritative participant evidence
+    s.admitObservedHand(VIEWER, table, 512);
+    s.onAcceptedHand(dealtRow(512), null, new Set([...all, U(99)])); // true participants could not all be resolved
+    await settle();
+    const p = read(s)!;
+    expect(p.hands).toBe(10);
+    const seat = observedSeat(p, 'cash', Date.now(), [
+      'vpip',
+      'pfr',
+      'threeBet',
+      'af',
+      'cbetFlop',
+      'wtsd',
+    ]);
+    expect(seat.hands).toBe(10);
+    expect(seat.plate[0]).toMatchObject({
+      id: 'vpip',
+      n: 10,
+      pct: null,
+      tone: null,
+      trend: null,
+      mid: null,
+    });
+    expect(seat.plate.map((x) => x.id)).toEqual([
+      'vpip',
+      'pfr',
+      'threeBet',
+      'af',
+      'cbetFlop',
+      'wtsd',
+    ]);
+    const packet: PlayerHudPlayerPacket = {
+      v: 1,
+      userId: U(1),
+      family: 'nlh',
+      format: 'cash',
+      access: 'vip',
+      hands: 0,
+      confidence: 0,
+      groups: [],
+    };
+    addObservedDetail(packet, p, Date.parse(String(shove(10).created_at)));
+    expect(packet.hands).toBe(10);
+    expect(packet.groups.find((g) => g.id === 'versusYou')?.stats[0].n).toBe(10);
+    expect(packet.today?.hands).toBe(10);
+    expect(
+      packet.groups.flatMap((g) => g.stats).every((v) => v.mid === null && v.trend === null)
+    ).toBe(true);
+    expect(observedFor(p, U(2), U(1), 'nlh', 'cash')).toBe(false);
+    expect(observedFor(p, VIEWER, U(1), 'nlh', 'spin')).toBe(false);
+    expect(s.observedProfile(VIEWER, U(99), 'nlh', 'cash')).toBeNull();
+    expect(s.observedProfile(U(1), VIEWER, 'nlh', 'cash')).toBeNull();
+    await s.persist(true);
+    const next = processFor(d);
+    next.warm([VIEWER, U(1)], 'nlh', 'cash', [VIEWER]);
+    await settle();
+    expect(read(next)?.c).toEqual(p.c);
+    s.setArmed(false);
+    next.setArmed(false);
+  });
+
+  it('binds access to the specific deal and freezes it before deferred tournament classification', async () => {
+    const d = new FakeTable();
+    let resolve!: (group: 'tournament') => void;
+    const s = new PlayerHudFormatStore({
+      ...deps(db()),
+      observed: d.deps,
+      tournamentGroup: () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    });
+    s.setArmed(true);
+    s.noteEntitledViewer(VIEWER);
+    const tourney = (id: number) => ({ ...dealtRow(id), tournament_id: U(222) });
+    // One global legacy note cannot enroll either table or the next hand in the new sample.
+    s.admitObservedHand(VIEWER, U(77), 1);
+    s.onAcceptedHand(tourney(1), null, all);
+    s.admitObservedHand(VIEWER, table, 1); // accepted already, must never count retrospectively
+    s.admitObservedHand(VIEWER, table, 2);
+    s.onAcceptedHand(tourney(2), null, all);
+    s.onAcceptedHand(tourney(3), null, all);
+    s.admitObservedHand(VIEWER, table, 4);
+    s.admitObservedHand(VIEWER, table, 4, false); // explicit denial while the hand is active
+    s.admitObservedHand(VIEWER, table, 4); // a previously outstanding successful request
+    s.onAcceptedHand(tourney(4), null, all);
+    s.admitObservedHand(U(2), table, 3);
+    resolve('tournament');
+    await settle();
+    expect(s.observedProfile(VIEWER, U(1), 'nlh', 'tournament')?.hands).toBe(1);
+    expect(s.observedProfile(U(2), U(1), 'nlh', 'tournament')).toBeNull();
+    // Lightning viewers have different room IDs. The common certified match is the host's current hand UUID.
+    s.admitObservedHand(VIEWER, U(77), H(11));
+    s.onAcceptedHand(dealtRow(20), null, all, H(12));
+    s.onAcceptedHand(dealtRow(21), null, all, H(11));
+    await settle();
+    expect(read(s)?.hands).toBe(1);
+    s.setArmed(false);
+  });
+
+  it('accepts distinct late and simultaneous committed IDs inside the exact retained window and preserves raw rates', () => {
+    const p = emptyObservedProfile({
+      viewer: VIEWER,
+      opponent: U(1),
+      family: 'nlh',
+      format: 'cash',
+    });
+    const counts = new Map<string, [number, number]>([['s:pf.vpip', [1, 1]]]);
+    const base = 1_800_000_000_000;
+    for (let i = 1; i <= 132; i++)
+      expect(applyObservedCounts(p, H(i), base + 10 * i, { common: counts })).toBe(true);
+    expect(applyObservedCounts(p, H(9), base + 90, { common: counts })).toBe(false);
+    expect(applyObservedCounts(p, H(1), base + 10, { common: counts })).toBe(false);
+    expect(applyObservedCounts(p, H(200), base + 95, { common: counts })).toBe(true);
+    expect(applyObservedCounts(p, H(201), base + 95, { common: counts })).toBe(true);
+    const colliding = '40000000-0000-4000-8000-000000000201';
+    expect(applyObservedCounts(p, colliding, base + 95, { common: counts })).toBe(true);
+    expect(validObservedProfile(p)).toBe(true);
+    expect(p.hands).toBe(135);
+    expect(p.receipts).toHaveLength(128);
+    expect(observedSeat(p, 'cash', base, ['vpip']).plate[0]).toMatchObject({
+      id: 'vpip',
+      pct: 100,
+      n: 135,
+    });
+  });
+
+  it('checkpoints a batch in five seconds and a graceful stop waits for an in-flight observation write', async () => {
+    const d = new FakeTable(),
+      s = processFor(d);
+    const upsert = d.deps.upsert;
+    let done!: () => void;
+    d.deps.upsert = async (rows) => {
+      await new Promise<void>((r) => {
+        done = r;
+      });
+      return upsert(rows);
+    };
+    observe(s, 1);
+    observe(s, 2);
+    await settle();
+    expect(d.writes).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(PLAYER_HUD_OBSERVATION_FLUSH_MS);
+    expect(typeof done).toBe('function');
+    observe(s, 3);
+    const exit = s.flushForExit();
+    d.deps.upsert = upsert;
+    done();
+    await exit;
+    expect([...d.rows.values()].map((r) => (r.profile as { hands: number }).hands)).toEqual([3, 3]);
+    expect(d.writes).toHaveLength(2);
+    s.setArmed(false);
+  });
+
+  it('reads only this pair for format-only families and keeps the current Chicago day separate from earlier shared deals', async () => {
+    const s = processFor(new FakeTable());
+    const first = Date.UTC(2026, 11, 8, 5, 59, 0);
+    const later = Date.UTC(2026, 11, 8, 6, 1, 0);
+    for (const [id, at] of [
+      [1, first],
+      [2, later],
+      [3, later + 1000],
+    ]) {
+      s.admitObservedHand(VIEWER, table, id);
+      const row = {
+        ...dealtRow(id),
+        game_variant: 'plo6',
+        created_at: new Date(at).toISOString(),
+        ended_at: new Date(at).toISOString(),
+      };
+      s.onAcceptedHand(row, null, all);
+    }
+    await settle();
+    const p = s.observedProfile(VIEWER, U(1), 'plo6', 'cash')!;
+    expect(p.hands).toBe(3);
+    const popup: PlayerHudPlayerPacket = {
+      v: 1,
+      userId: U(1),
+      family: 'plo6',
+      format: 'cash',
+      access: 'vip',
+      hands: 0,
+      confidence: 0,
+      groups: [],
+    };
+    addObservedDetail(popup, p, later);
+    expect(popup.today?.hands).toBe(2);
+    expect(
+      Object.keys(p.c)
+        .filter((k) => k.startsWith('d:'))
+        .every((k) => k.includes('2026-12-08'))
+    ).toBe(true);
+    s.setArmed(false);
+  });
+
+  it('reloads a cold or overlapping pair by replaying individual unique hands, including an unknown write outcome', async () => {
+    const d = new FakeTable();
+    const a = processFor(d),
+      b = processFor(d);
+    observe(a, 1);
+    observe(a, 2);
+    observe(b, 2);
+    observe(b, 3);
+    await settle();
+    await a.persist(true);
+    await b.persist(true);
+    expect(read(b)?.hands).toBe(3);
+    expect(read(b)?.c['s:pf.vpip']).toEqual([3, 3]);
+    const cold = processFor(d);
+    observe(cold, 3);
+    observe(cold, 4);
+    await settle();
+    expect(read(cold)?.hands).toBe(4);
+    const original = d.deps.upsert;
+    let fail = true;
+    d.deps.upsert = async (rows) => {
+      const refused = await original(rows);
+      if (fail) {
+        fail = false;
+        throw new Error('lost save acknowledgment');
+      }
+      return refused;
+    };
+    await cold.persist(true);
+    observe(cold, 5);
+    await cold.persist(true);
+    expect(read(cold)?.hands).toBe(5);
+    expect(read(cold)?.c['s:pf.vpip']).toEqual([5, 5]);
+    const rows = d.rows.get('nlh|cash|' + VIEWER + '|' + U(1))?.profile as { hands: number };
+    expect(rows.hands).toBe(5);
+    for (const s of [a, b, cold]) s.setArmed(false);
   });
 });

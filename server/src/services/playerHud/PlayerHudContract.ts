@@ -26,7 +26,7 @@
 export const PLAYER_HUD_PACKET_VERSION = 1 as const;
 /** engine option switch; default OFF until the owner has verified the build */
 export const PLAYER_HUD_OPTION = 'playerVipHud' as const;
-/** rule 6: the most lifetime hands any packet field says (the client prints a value at the cap as "500+") */
+/** rule 6: the most recorded shared hands an opponent packet displays (the client prints a value at the cap as "500+") */
 export const PLAYER_HUD_HANDS_SHOWN_CAP = 500;
 /** rule 6: the most opportunities any statistic's `n` says (the client prints a value at the cap as "200+") */
 export const PLAYER_HUD_SAMPLE_SHOWN_CAP = 200;
@@ -56,7 +56,7 @@ export interface PlayerHudStat {
 }
 
 export interface PlayerHudSeat {
-  /** lifetime hands in this game family */
+  /** Recorded hands dealt to both the authenticated viewer and this opponent in the family/format group. */
   hands: number;
   /** 0 none, 1 thin, 2 fair, 3 solid: drives the sample meter */
   confidence: 0 | 1 | 2 | 3;
@@ -65,6 +65,9 @@ export interface PlayerHudSeat {
 }
 
 export interface PlayerHudTablePacket {
+  /** Authenticated viewer binding for allowed opponent responses. Own and locked responses omit this marker. */
+  opponentSampleScope?: 'shared_dealt_hands';
+  viewerId?: string;
   v: typeof PLAYER_HUD_PACKET_VERSION;
   tableId: string;
   family: string;
@@ -107,7 +110,7 @@ export interface PlayerHudPositionRow {
 }
 
 /**
- * Today (wave 3): the headline statistics since 00:00 America/Chicago, so the sheet can show Today beside Lifetime.
+ * Headline statistics since 00:00 America/Chicago. An opponent sheet uses only this viewer’s recorded shared deals.
  * `hands` is capped at PLAYER_HUD_HANDS_SHOWN_CAP (500, the shared sample band) on the opponent routes; /hud/me
  * sends the viewer's true count.
  */
@@ -123,6 +126,9 @@ export interface PlayerHudToday {
 
 /** the popup: one opponent in depth */
 export interface PlayerHudPlayerPacket {
+  /** Authenticated viewer binding for allowed opponent responses. Own and locked responses omit this marker. */
+  opponentSampleScope?: 'shared_dealt_hands';
+  viewerId?: string;
   v: typeof PLAYER_HUD_PACKET_VERSION;
   userId: string;
   family: string;

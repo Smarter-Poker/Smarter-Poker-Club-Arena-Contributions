@@ -13,6 +13,7 @@
  * The wave 3 popup blocks By Position and Today (lane D) are held to the same band on the opponent routes and sent
  * true on /hud/me: they are built from full counts and banded at the same send point.
  */
+import { observedPacketFixture } from './_playerHudObservedFixture.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -137,6 +138,7 @@ async function serveEverything(size: number): Promise<Served> {
       }),
     },
     formats: {
+      observedProfile: observedPacketFixture(size, AT, (u) => profile(u, size)),
       noteEntitledViewer: vi.fn(),
       warm: vi.fn(),
       formatSeatStats: (u: string, _f: string, format: string, sz?: '3h' | 'hu') =>
@@ -257,8 +259,8 @@ describe('LAW: a HUD count a client receives never passes its band', () => {
     expect(big.seats.p1.confidence).toBe(3);
     // every rate equals the unbanded builder's, to the decimal
     const raw = buildPlayerHudFormatSeat(profile('p1', 7_902), {}, 'cash', AT, null);
-    expect(big.seats.p1.plate.map((s) => [s.id, s.pct, s.tone, s.trend, s.mid])).toEqual(
-      raw.plate.map((s) => [s.id, s.pct, s.tone, s.trend, s.mid])
+    expect(big.seats.p1.plate.map((s) => [s.id, s.pct, s.tone, s.trend, s.mid ?? null])).toEqual(
+      raw.plate.map((s) => [s.id, s.pct, s.tone, s.trend, s.mid ?? null])
     );
     expect(raw.hands).toBe(7_902);
   });

@@ -3823,6 +3823,7 @@ export class LightningHandHost {
         hostTableId: this.hostTableId,
         leaseInstance: lease.instance,
         leaseGeneration: lease.generation,
+        anonymous: this.isAnonymous,
         results,
         rake,
         bbj,
