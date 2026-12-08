@@ -22,7 +22,17 @@
 --     which is the question the cost programme asks.
 --
 -- Every hand_history read is bounded by created_at; tournaments by start_time.
-SET statement_timeout = '120s';
+--
+-- COST (measured on production 2026-12-07, EXPLAIN ANALYZE, read-only): every
+-- part runs in about 1-2 s except all_table_time, which reads 7 days of every
+-- hand (cash and tournament: the only index on the way is created_at) to keep
+-- the cash ones: about 690,000 rows, 683,000 buffers of which about 90,000
+-- (700 MB) from disk, 55 s on one backend. That is about one fifth more disk
+-- reads than the database's own rate (7,700 blocks/s measured the same hour)
+-- for one minute: fine for a manual weekly run, not for a dashboard or a cron.
+-- Under EXPLAIN ANALYZE the whole statement passed 120 s once, so the budget
+-- is 300 s. Drop all_table_time (and its column) if you need it fast.
+SET statement_timeout = '300s';
 WITH days AS (
   SELECT d::date AS day,
          (d::timestamp AT TIME ZONE 'America/Chicago') AS t0,

@@ -36,7 +36,8 @@
  *   tournamentSupply.mttNoHumanFieldFraction  0.1 .. 1                          compiled 0.5
  *   tournamentSupply.guaranteedMttWaitsForHuman  0 off, 1 cancel at the start, 2 hold through late registration
  *                                                 (rule C below)               compiled 0
- * With both switches at 0 every function here returns its input unchanged.
+ *   tournamentSupply.spinWaitsForHuman           0 off, 1 on (rule D below)   compiled 0
+ * With every switch at 0 every function here returns its input unchanged.
  *
  *  C. A GUARANTEED MTT NOBODY HAS ENTERED IS NOT DEALT (2026-12-07, BUILT AND SWITCHED OFF). Rule B does little for
  *     a guaranteed event: 195 of 198 ordinary paid MTTs a week carry a guarantee and horses are what cover it.
@@ -72,6 +73,23 @@ export const MTT_NO_HUMAN_FIELD_FRACTION_SETTING =
   'tournamentSupply.mttNoHumanFieldFraction' as const;
 export const GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING =
   'tournamentSupply.guaranteedMttWaitsForHuman' as const;
+export const SPIN_WAITS_FOR_HUMAN_SETTING = 'tournamentSupply.spinWaitsForHuman' as const;
+
+/**
+ *  D. A SPIN NOBODY HAS SAT AT GETS NO HORSE (2026-12-07, BUILT AND SWITCHED OFF). Today (the owner's seat-first
+ *     ladder, 2026-11-08, sized by the 2026-12-03 ruling: four horse-seeded Spins at a time) one horse opens a Spin,
+ *     a second sits after 60-80 minutes with no person, a third after another 30-60 and the horses play it out.
+ *     Measured 2026-11-30 .. 2026-12-06 (tournaments, tournament_players, hand_history): 481 of 504 Spins that
+ *     dealt had no person in them; since the 2026-12-03 ruling about 36 horse-only Spins and about 1,350 of the
+ *     Spin hands a day. With rule D on, the Spin board mirrors rule A: no horse is the first to sit at a Spin, so
+ *     every Spin waits at 0/3 for a person, and the moment a person sits the existing human path fills the field in
+ *     3-7 minutes (seatFirstLadder.ts, HUMAN_ARRIVAL_*). A Spin that already holds a seat when the switch is turned
+ *     on (a horse opened it earlier) is never stranded: it keeps its ladder and plays, exactly as rule A fills a
+ *     satellite that already holds entrants. Heads-Up Sit & Gos and every satellite feeder are not touched.
+ *     The decision is spinWaitsForHuman below; it is read by the Spin seeding budget (TournamentRecurringService
+ *     checkAndLaunchSpins) and by the shared horse top-up for a seat-first board with no live seat
+ *     (topUpWithHorses).
+ */
 
 /** Compiled defaults: A on, B on for events with no guarantee, half field. */
 export const SATELLITE_WAITS_FOR_HUMAN_COMPILED = 1 as const;
@@ -79,6 +97,8 @@ export const MTT_NO_HUMAN_FIELD_SCOPE_COMPILED = 1 as const;
 export const MTT_NO_HUMAN_FIELD_FRACTION_COMPILED = 0.5 as const;
 /** Rule C ships OFF: it is switched on by publishing the setting, never by a deploy. */
 export const GUARANTEED_MTT_WAITS_FOR_HUMAN_COMPILED = 0 as const;
+/** Rule D ships OFF: today's Spin ladder byte for byte until the setting is published as 1. */
+export const SPIN_WAITS_FOR_HUMAN_COMPILED = 0 as const;
 /** The published value that cancels at the start (the 2026-12-07 rule, unchanged). */
 export const GUARANTEED_MTT_WAITS_FOR_HUMAN_CANCEL_AT_START = 1 as const;
 /** The published value that holds the event open through its late registration period. */
@@ -96,6 +116,8 @@ export interface HumanDemandSupplySettings {
   mttNoHumanFieldFraction: number;
   /** Rule C: an ordinary guaranteed MTT with no person entered at its start is cancelled, not dealt. */
   guaranteedMttWaitsForHuman: boolean;
+  /** Rule D: no horse is the first to sit at a Spin; a Spin waits at 0/3 for a person. */
+  spinWaitsForHuman: boolean;
   /**
    * Rule C, value 2: instead of cancelling at the start, the event is held undealt through its late
    * registration period, started the moment a person enters, and cancelled only when that period closes.
@@ -109,6 +131,7 @@ export const HUMAN_DEMAND_SUPPLY_OFF: HumanDemandSupplySettings = Object.freeze(
   mttNoHumanFieldScope: 0,
   mttNoHumanFieldFraction: 1,
   guaranteedMttWaitsForHuman: false,
+  spinWaitsForHuman: false,
   guaranteedMttHoldsThroughLateRegistration: false,
 });
 
@@ -138,6 +161,8 @@ export function humanDemandSupplySettingsFrom(
       v[GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING] === GUARANTEED_MTT_WAITS_FOR_HUMAN_HOLD,
     guaranteedMttHoldsThroughLateRegistration:
       v[GUARANTEED_MTT_WAITS_FOR_HUMAN_SETTING] === GUARANTEED_MTT_WAITS_FOR_HUMAN_HOLD,
+    // Rule D, the same reading: exactly 1 is on, anything else is today's Spin ladder.
+    spinWaitsForHuman: v[SPIN_WAITS_FOR_HUMAN_SETTING] === 1,
   });
 }
 
@@ -545,4 +570,45 @@ export function rosterHasHuman(
   horseIds: ReadonlySet<string>
 ): boolean {
   return entrantIds.some((id) => !horseIds.has(id));
+}
+
+/** The columns rule D reads: the board's own row. */
+export interface SpinSupplyBoard {
+  variant?: unknown;
+  satellite_target_id?: unknown;
+  satellite_target?: unknown;
+}
+
+/** A Spin on the open board: variant spin and no satellite target. Never a Heads-Up or a feeder. */
+export function isOpenBoardSpin(board: SpinSupplyBoard): boolean {
+  if (board.variant !== 'spin') return false;
+  return !hasSatelliteTarget(board as HumanDemandSupplyEvent);
+}
+
+/**
+ * RULE D. True only when the switch is on, the board is an open-board Spin and a COMPLETE read found no live seat
+ * on it (`liveSeats === 0`). Then no horse may be the first to sit. A board with any seat sold (a person, or a horse
+ * seated before the switch was turned on) is always filled exactly as today, and an unreadable count (null, NaN)
+ * never holds a horse back (CLAUDE.md 10.86).
+ */
+export function spinWaitsForHuman(
+  settings: HumanDemandSupplySettings,
+  board: SpinSupplyBoard,
+  liveSeats: number | null
+): boolean {
+  return (
+    settings.spinWaitsForHuman === true &&
+    isOpenBoardSpin(board) &&
+    typeof liveSeats === 'number' &&
+    liveSeats === 0
+  );
+}
+
+/**
+ * RULE D on the Spin seeding budget: how many Spins may receive an OPENING horse this tick. With the switch on the
+ * answer is zero, so no Spin is horse-seeded and every Spin stays open at 0/3 for a person. With it off the budget
+ * is returned unchanged (today's four horse-seeded Spins, seatFirstLadder.ts SPIN_BOARD_OPEN_TARGET).
+ */
+export function spinOpeningSeedBudget(settings: HumanDemandSupplySettings, budget: number): number {
+  return settings.spinWaitsForHuman === true ? 0 : budget;
 }

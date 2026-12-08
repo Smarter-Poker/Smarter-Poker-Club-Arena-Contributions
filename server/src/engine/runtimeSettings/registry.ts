@@ -320,6 +320,18 @@ export const RUNTIME_SETTINGS_REGISTRY: readonly RuntimeSettingSpec[] = Object.f
       description:
         'Ordinary Guaranteed MTTs With No Person Entered Are Not Dealt (0 = Off, 1 = Cancelled And Refunded At The Start, 2 = Held Open Through Late Registration, Started When A Person Enters, Cancelled And Refunded When It Closes)',
     },
+    {
+      key: 'tournamentSupply.spinWaitsForHuman',
+      kind: 'integer',
+      min: 0,
+      max: 1,
+      compiledDefault: 0,
+      consumer: 'tournament_horse_supply',
+      source:
+        'humanDemandHorseSupply.ts SPIN_WAITS_FOR_HUMAN_COMPILED (0 is off: one horse opens a Spin and the seat-first ladder fills it with horses after its waits)',
+      description:
+        'Spins: No Horse Is The First To Sit, Every Spin Waits At 0/3 For A Person (0 = Off, 1 = On)',
+    },
     // ---- Lightning operator events (lightning/LightningOperatorEvents.ts): read when the change feed has been
     // down for its grace period ----
     {

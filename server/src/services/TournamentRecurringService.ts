@@ -13,6 +13,8 @@ import {
   humanDemandSupplySettingsFrom,
   satelliteWaitsForHuman,
   smallerFieldApplies,
+  spinOpeningSeedBudget,
+  spinWaitsForHuman,
 } from './humanDemandHorseSupply.js';
 import { HUMAN_ENTRY_ABSENT_TTL_MS, tournamentEntryState } from './tournamentHumanEntry.js';
 import { engineRuntimeSettings } from '../engine/runtimeSettings/index.js';
@@ -4762,8 +4764,17 @@ export class TournamentRecurringService {
          Fail closed ONLY on `room === null` (unreadable occupancy). */
       const room = await this.seatFirstBoardRoom('spin');
       if (room === null) return;
+      /* A SPIN NOBODY HAS SAT AT GETS NO HORSE, WHEN SWITCHED ON (rule D,
+         humanDemandHorseSupply.ts, tournamentSupply.spinWaitsForHuman, compiled
+         0). On: no Spin is horse-seeded, so the whole catalogue waits at 0/3 for
+         a person; the empty boards below are still created and kept open. Off:
+         the budget is returned unchanged, today's ladder byte for byte. */
       const seedBudget = { left: Math.min(room, boardBudgetShares(1)) };
       const budget = { left: boardBudgetShares(1) };
+      seedBudget.left = spinOpeningSeedBudget(
+        humanDemandSupplySettingsFrom(engineRuntimeSettings().current()),
+        seedBudget.left
+      );
       for (const board of this.boardOpenOrder(owners)) {
         if (budget.left <= 0 && seedBudget.left <= 0) break;
         const configs =
@@ -7154,6 +7165,8 @@ export class TournamentRecurringService {
           seat_number?: number | null;
           joined_at?: string | null;
         }> = [];
+        /* True only after a COMPLETE read of the board's live seats (rule D reads it). */
+        let seatFirstSeatsRead = false;
         if (seatFirst) {
           const { data: primaryId, error: primErr } = await supabase.rpc(
             'fn_tournament_primary_table',
@@ -7190,6 +7203,7 @@ export class TournamentRecurringService {
             }
             liveSeatRows = (seatRows ?? []) as typeof liveSeatRows;
             liveCount = liveSeatRows.length;
+            seatFirstSeatsRead = true;
           }
         } else {
           const { count: regCount, error: countErr } = await supabase
@@ -7199,6 +7213,27 @@ export class TournamentRecurringService {
             .in('status', ['registered', 'playing']);
           if (countErr) return 0;
           liveCount = regCount || 0;
+        }
+
+        /* A SPIN NOBODY HAS SAT AT GETS NO HORSE, WHEN SWITCHED ON (rule D,
+           humanDemandHorseSupply.ts, tournamentSupply.spinWaitsForHuman,
+           compiled 0). Every horse that would be the FIRST to sit at a Spin
+           passes here (the past-start walk, the overlay guard, discovery), so
+           with the switch on and a complete read showing no live seat, nobody
+           is seated and the Spin keeps waiting at 0/3 for a person. A Spin
+           holding any seat (a person, or a horse seated before the switch) is
+           filled exactly as today, and an unread seat count never holds a
+           horse back. Off: this is never true. */
+        if (
+          seatFirst &&
+          spinWaitsForHuman(
+            humanDemandSupplySettingsFrom(engineRuntimeSettings().current()),
+            tRow as { variant?: unknown },
+            seatFirstSeatsRead ? liveCount : null
+          )
+        ) {
+          this.noteDemandWait(tournamentId, 'Spin waits at 0/3 for a person to sit');
+          return 0;
         }
 
         /**
