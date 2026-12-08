@@ -32,9 +32,16 @@ jobs:
           npm --prefix server ci --include=dev --no-audit --no-fund
       - name: Compile checked server source and native policy addon
         working-directory: server
-        run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          ulimit -c 0
+          npm run build
       - name: Exercise continuation, ordered lane, dealer admission and engine ownership
         working-directory: server
+        env:
+          SUPABASE_URL: http://127.0.0.1:9
+          SUPABASE_SERVICE_ROLE_KEY: offline-synthetic-qa-only
         run: |
           set -euo pipefail
           ./node_modules/.bin/vitest run --maxWorkers=2 --minWorkers=1 src/services/supabase/handContinuation.test.ts src/services/supabase/handContinuationChairAdmission.test.ts src/engine/HandContinuationLane.test.ts src/engine/PrivateHandContinuation.test.ts src/engine/OriginalControllerRuntime.test.ts src/engine/FreshPreparedOriginalCustody.test.ts src/engine/ThePermitIsReservedUnderTheRest.test.ts src/engine/aFrozenRetainedHandWaitsForTheThaw.law.test.ts
