@@ -130,7 +130,7 @@ export const HORSE_REFERENCE_DECISION_SOURCE_REASONS: Readonly<Record<string, st
     'src/engine/HorseOmahaFacingBetPeoplePrior.ts':
       "the default-off people-measured bettor prior (PLO-OWNER lead-7 2026-11-26, omahaFacingBetPriorIsPeopleMeasured): inside omahaFacingBetEv in PLO4/PLO5 cash, heads-up, a turn or river bet or raise priced on people-only measured shares (river: three regions), moved by the bettor's own shown bets",
     'src/engine/HorseOmahaPeoplePriorHidden.ts':
-      "the default-off hidden-bet people cells (lead-8 lane OFA 2026-11-27, omahaPeoplePriorCountsHiddenBets): inside omahaFacingBetEv (turn) and the priced flop pressure cap (flop) in PLO4/PLO5 cash, the people-only cell per game and split counts people's hidden bets (folded later, mucked) as non-value; public events only",
+      "the default-off hidden-bet people cells (lead-8 lane OFA 2026-11-27, omahaPeoplePriorCountsHiddenBets): inside omahaFacingBetEv (turn) and the priced flop pressure cap (flop) in PLO4/PLO5 cash, the people-only cell per game and split counts people's hidden bets (folded later, mucked) as non-value; public events only; and the default-off river record read (lead-9 lane RV 2026-11-27, omahaRiverRecordCountsMuckedBets): the bettor's own river record counts the river bets he had called and mucked as not value",
     'src/engine/HorseOmahaPeoplePriorHidden.data.ts':
       'the generated hidden-bet split cells read by HorseOmahaPeoplePriorHidden.ts (people-only export, same fit as HorseOmahaFacingBetPeoplePrior.data.ts)',
     'src/engine/HorseOmahaRiverPotPrior.ts':
@@ -227,6 +227,10 @@ export const HORSE_REFERENCE_DECISION_SOURCE_REASONS: Readonly<Record<string, st
       'the people-only heads-up flop/turn fold table behind HorseOmahaV38PeopleFold.ts (answers by people only, public actions only; scripts/ops/omaha-v38-people-fold-fit.mjs)',
     'src/engine/HorseOwnRecordLongWindow.ts':
       "the default-off own-record long window frame (PLO-OWNER lead-12 lane INFRA 2026-12-01, omahaOwnRecordReadsLongWindow / holdemOwnRecordReadsLongWindow): settings parse, the frame that makes the per-opponent bet records' reads add their long layer, the receipts' read counters and the durable row codec; inert with both options off or no layer loaded; no I/O, no random stream",
+    'src/engine/HorsePreflopDeterministic.ts':
+      'the default-off preflop draw replacements (PLO-OWNER lead-14 lane PREFLOPROLL 2026-12-04, preflopDecisionIsDeterministic): in PLO4/PLO5/NLH cash preflop, the node seed of the stream frame, the share rule (deterministic, not a price), the elite-class quantile, the tie rule and the refusing sentinel; inert with the option off; no I/O',
+    'src/engine/HorsePreflopEliteClassQuantiles.data.ts':
+      'the generated strength quantiles of each Omaha elite class behind preflopDecisionIsDeterministic (server/scripts/preflop-elite-class-quantiles.ts, uniformly dealt hands, fixed generator; no person data)',
     'src/engine/HorseOmahaBluffRollIsPriced.ts':
       'the default-off bluff-roll yield (PLO-OWNER lead-11 lane bluff 2026-11-29, omahaRiverBluffRollIsPriced / omahaFlopTurnBluffRollIsPriced): in PLO4/PLO5 cash with nothing to call, an unpriced bluff roll does not roll and the priced decision (the V38 EV engine on the heads-up flop and turn, the priced river bluff rules on the river) decides',
     'src/engine/HorseOmahaValueRollIsPriced.ts':
@@ -307,6 +311,14 @@ export const HORSE_REFERENCE_DECISION_SOURCE_REASONS: Readonly<Record<string, st
       "the default-off people-measured Hold'em river fold (lead-8 2026-11-27, holdemRiverBluffIsPricedOnPeople): his fold to a heads-up NLH cash river first bet read size by size, his own lifetime river record of that size shrunk to people's measured fold for the Horse's line and that size, shrunk to equilibrium; off never runs",
     'src/engine/HorseHoldemPeopleRiverFoldTables.json':
       'the people-only river fold table behind HorseHoldemPeopleRiverFold.ts (answers by people only; scripts/ops/holdem-people-river-fold-fit.mjs)',
+    'src/engine/HorseHoldemBluffRollOnPeople.ts':
+      "the default-off hold'em bluff-roll price on people (PLO-OWNER lead-14 VALUE-RANDVAL 2026-12-03, holdemBluffRollIsPricedOnPeople): people's flop fold table read, the turn/river people fold modules, the lower-bound gain and its scope",
+    'src/engine/HorseHoldemPeopleFlopFoldTables.json':
+      "people's measured fold to a heads-up NLH cash flop first wager by preflop line and size (scripts/ops/holdem-people-flop-fold-fit.mjs), read by holdemBluffRollIsPricedOnPeople",
+    'src/engine/HorseHoldemFlopFirstBet.ts':
+      "the default-off NLH cash heads-up flop first-bet price (PLO-OWNER lead-14 NLHFLOP 2026-12-03, holdemFlopFirstBetIsPriced): his fold from his record, people's flop table and equilibrium, the Horse's equity and value share when called, the outs floor and its scope; off never runs it",
+    'src/engine/HorseHoldemFlopFirstBetPeopleFold.json':
+      "people's measured fold and raise to a heads-up NLH cash flop first wager by preflop line and size band (a copy of the table fitted for holdemBluffRollIsPricedOnPeople, Oct 1 - Nov 22), read by holdemFlopFirstBetIsPriced",
     'src/engine/HorseHoldemPeopleTurnFold.ts':
       "the default-off people-measured Hold'em turn fold (lead-9 2026-11-27, holdemTurnBluffIsPricedOnPeople): his fold to a heads-up NLH cash turn first bet read size by size, his own lifetime turn record of that size shrunk to people's measured fold for the Horse's line and that size, shrunk to equilibrium; off never runs it and the reference decision does not consume it",
     'src/engine/HorseHoldemPeopleTurnFoldTables.json':

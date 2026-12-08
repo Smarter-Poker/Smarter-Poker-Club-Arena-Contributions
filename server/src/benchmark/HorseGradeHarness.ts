@@ -215,18 +215,19 @@ export class GradeWorld {
         if (!this.learnBetRead || !(OMAHA_BET_READ_VARIANTS.has(variant) || holdem)) return;
         const shown = new Map<string, Card[]>();
         const showdown: Array<{ user_id: string; mucked: boolean }> = [];
+        // A seat the caller reports as mucked at the showdown is listed as production lists it (mucked: true,
+        // no cards), so a hidden/mucked bet enters the bet read by its public outcome (Hold'em and Omaha).
+        const mucked = (e as { muckedSeats?: readonly number[] }).muckedSeats;
+        const muckedSet =
+          !e.endedByFolds && Array.isArray(mucked) && mucked.length > 0 ? new Set(mucked) : null;
         if (!e.endedByFolds)
           e.folded.forEach((f, i) => {
-            if (!f) {
+            if (!f && !muckedSet?.has(i)) {
               shown.set(uid(i), e.cards[i]!);
               showdown.push({ user_id: uid(i), mucked: false });
             }
           });
-        // Hold'em: a seat the caller reports as mucked at the showdown is listed as production lists it (mucked: true,
-        // no cards), so a hidden bet enters the Hold'em read by its public outcome
-        const mucked = (e as { muckedSeats?: readonly number[] }).muckedSeats;
-        if (holdem && !e.endedByFolds && Array.isArray(mucked))
-          for (const i of mucked) showdown.push({ user_id: uid(i), mucked: true });
+        if (muckedSet) for (const i of muckedSet) showdown.push({ user_id: uid(i), mucked: true });
         (holdem ? holdemBetReadLearn : omahaBetReadLearn)({
           handKey: `${this.tag}-${++GradeWorld.handNo}`,
           variant,

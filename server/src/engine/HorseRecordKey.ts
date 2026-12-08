@@ -243,6 +243,17 @@ export function withRecordCensus<T>(fn: () => T): { result: T; census: RecordCen
     census = prev;
   }
 }
+/** Suspends an active census during a telemetry-only counterfactual (production: one null check). */
+export function withRecordCensusSuspended<T>(fn: () => T): T {
+  if (census === null) return fn();
+  const prev = census;
+  census = null;
+  try {
+    return fn();
+  } finally {
+    census = prev;
+  }
+}
 /** A record compared with a reference (called by the one ratio function). */
 export function noteRecordComparison(
   site: RecordComparisonSite,

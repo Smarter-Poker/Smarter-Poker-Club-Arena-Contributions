@@ -152,8 +152,14 @@ describe('vpipFloorCallDown', () => {
     const end = src.indexOf("graph.run('reference_legality'");
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
+    // preflopDecisionIsDeterministic (default OFF) routes the draw through vpipFloorCallRand(), which is the live
+    // stream itself whenever the option's frame is not open (every production decision with the option off).
     expect(src.slice(start, end)).toMatch(
-      /decision = vpipFloorCallDown\(decision, player, gs, fastRandom\);/
+      /decision = vpipFloorCallDown\(decision, player, gs, vpipFloorCallRand\(\)\);/
+    );
+    const helper = src.slice(src.indexOf('function vpipFloorCallRand()'));
+    expect(helper).toMatch(
+      /^function vpipFloorCallRand\(\): \(\) => number \{\n  if \(!preflopDeterministicFrame\) return fastRandom;/
     );
   });
 });

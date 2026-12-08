@@ -57,6 +57,10 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   omaha_reraised_flop_realised_call: 'omahaReraisedFlopFoldIsRealisedPrice',
   holdem_river_people_bluff_bet: 'holdemRiverBluffIsPricedOnPeople',
   holdem_turn_people_bluff_bet: 'holdemTurnBluffIsPricedOnPeople',
+  holdem_bluff_roll_people_bet: 'holdemBluffRollIsPricedOnPeople',
+  holdem_bluff_roll_people_check: 'holdemBluffRollIsPricedOnPeople',
+  holdem_flop_first_bet_priced_bet: 'holdemFlopFirstBetIsPriced',
+  holdem_flop_first_bet_priced_check: 'holdemFlopFirstBetIsPriced',
   holdem_tourney_first_bet_priced_bet: 'holdemTournamentFirstBetIsPricedOnPeople',
   horse_slowplay_priced_checked: 'horseSlowplayIsPriced',
   horse_slowplay_priced_bet: 'horseSlowplayIsPriced',
@@ -85,6 +89,8 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   omaha_barrel_plan_roll_priced_decided: 'omahaBarrelPlanRollIsPriced',
   // lead-14 RECEIPTS 2026-12-03: #12514 merged ON-capable without one (refused by the registry law on the merge result)
   omaha_raised_own_bet_record_call: 'omahaRaisedOwnBetReadsRaiserRecord',
+  // PLO-OWNER lead-14 lane PREFLOPROLL 2026-12-04: the preflop draws decided in place (before: none; the off answer is a draw)
+  preflop_deterministic_decided: 'preflopDecisionIsDeterministic',
   // lead-14 OWNCELL 2026-12-03: an input of every record comparison; names the action of each decision in which a price
   // read a record through it (before none, like the options that decide in place of a draw)
   omaha_record_own_cell_decided: 'omahaRecordReadsItsOwnCell',
@@ -116,6 +122,8 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   horse_core_ev_deterministic_decided: 'horseCoreEvIsDeterministic',
   // PLO-OWNER lead-14 lane MCSEED 2026-12-04: the decision rested on a node-seeded estimate (before: none; off draws its sample)
   horse_estimates_seeded_decided: 'horseEstimatesAreSeededPerNode',
+  // PLO-OWNER lead-9 lane RV (ported & hardened 2026-12-07): counting called-and-mucked river bets changed the river verdict
+  omaha_river_mucked_bets_record_changed: 'omahaRiverRecordCountsMuckedBets',
 } as const;
 
 export const HAND_OPTION_RECEIPT_OPTIONS = [
@@ -141,6 +149,8 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'omahaReraisedFlopFoldIsRealisedPrice',
   'holdemRiverBluffIsPricedOnPeople',
   'holdemTurnBluffIsPricedOnPeople',
+  'holdemBluffRollIsPricedOnPeople',
+  'holdemFlopFirstBetIsPriced',
   'holdemTournamentFirstBetIsPricedOnPeople',
   'horseSlowplayIsPriced',
   'omahaCheapCallEquityIsNodeKeyed',
@@ -156,6 +166,7 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'omahaFlopTurnBluffRollIsPriced',
   'omahaBarrelPlanRollIsPriced',
   'omahaRaisedOwnBetReadsRaiserRecord',
+  'preflopDecisionIsDeterministic',
   'omahaRecordReadsItsOwnCell',
   'omahaOwnRecordIsRecencyWeighted',
   'omahaRiverFreqIsRecencyBlended',
@@ -174,6 +185,7 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'holdemTournamentAggressionIsPriced',
   'horseCoreEvIsDeterministic',
   'horseEstimatesAreSeededPerNode',
+  'omahaRiverRecordCountsMuckedBets',
 ] as const;
 export type HandOptionReceiptOption = (typeof HAND_OPTION_RECEIPT_OPTIONS)[number];
 

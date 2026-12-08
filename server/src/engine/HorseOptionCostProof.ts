@@ -56,6 +56,8 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   omahaMultiwayFieldIsPeopleMeasured: 'engine/anOmahaMultiwayPeopleFieldIsFast.law.test.ts',
   // the hidden-bet people cells (2026-11-27): one keyed lookup and one preflop / flop history scan where it prices
   omahaPeoplePriorCountsHiddenBets: 'engine/anOmahaPeoplePriorHiddenIsFast.law.test.ts',
+  // the river record's mucked bets (2026-11-27): one preflop history scan on the river (no extra record read)
+  omahaRiverRecordCountsMuckedBets: 'engine/anOmahaRiverRecordMuckedBetsIsFast.law.test.ts',
   // the give-up pricing inside the turn facing-bet price (2026-11-27): one more threshold and three more exact
   // counts per river card (the weakest pool), only where the hidden-bets prior prices a heads-up turn bet
   omahaHiddenBetsArePricedAsGiveUps: 'engine/anOmahaHiddenGiveUpPriceIsFast.law.test.ts',
@@ -142,6 +144,8 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   omahaFlopTurnBluffRollIsPriced: 'engine/anOmahaBluffRollIsPricedIsFast.law.test.ts',
   // 2026-12-01 lane random: the same scope check at the persona and plan sites
   omahaBarrelPlanRollIsPriced: 'engine/anOmahaBarrelPlanRollIsPricedIsFast.law.test.ts',
+  // 2026-12-04 lane PREFLOPROLL: one node hash and the replaced draws, inside the preflop decision that already runs
+  preflopDecisionIsDeterministic: 'engine/aPreflopDecisionIsDeterministicIsFast.law.test.ts',
   // 2026-12-04 lane MCSEED: one node hash per decision, one input hash and a stream save / seed / restore per estimate
   horseEstimatesAreSeededPerNode: 'engine/horseEstimatesAreSeededPerNodeIsFast.law.test.ts',
   omahaRaisedOwnBetReadsRaiserRecord: 'engine/anOmahaRaisedOwnBetRecordIsFast.law.test.ts',
@@ -173,6 +177,10 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   holdemRiverFacingBetMarginIsPeopleMeanError:
     'engine/aHoldemRiverFacingBetMarginIsPeopleMeanError.law.test.ts',
   holdemTurnBluffIsPricedOnPeople: 'engine/aHoldemTurnBluffIsPricedOnPeople.law.test.ts',
+  // 2026-12-03 lead-14 VALUE-RANDVAL: a few people-table lookups per decision where a bluff roll was reached
+  holdemBluffRollIsPricedOnPeople: 'engine/aHoldemBluffRollIsPricedOnPeopleIsFast.law.test.ts',
+  // 2026-12-03 lead-14 NLHFLOP: table lookups and one 47-card outs count where a flop coin flip was reached
+  holdemFlopFirstBetIsPriced: 'engine/aHoldemFlopFirstBetIsPricedIsFast.law.test.ts',
   holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced:
     'engine/aHoldemTurnFacingBetAfterCheckedFlopIsPeoplePriced.law.test.ts',
   holdemTournamentRiverBluffIsPriced: 'engine/aHoldemTournamentBluffPriceIsFast.law.test.ts',

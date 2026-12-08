@@ -1,0 +1,142 @@
+{
+  "version": "nlh-flop-people-20261001-20261122",
+  "window": {
+    "from": "2026-10-01 18:52:24.067106+00",
+    "to": "2026-11-21 08:04:13.362705+00"
+  },
+  "answers": 1056,
+  "cells": {
+    "flop|agg|a<40": {
+      "n": 465,
+      "fold": 164,
+      "raise": 44,
+      "eq": 101.4168
+    },
+    "flop|agg|all": {
+      "n": 869,
+      "fold": 353,
+      "raise": 72,
+      "eq": 259.3867
+    },
+    "flop|all|a<40": {
+      "n": 473,
+      "fold": 167,
+      "raise": 44,
+      "eq": 103.4088
+    },
+    "flop|all|all": {
+      "n": 1056,
+      "fold": 428,
+      "raise": 80,
+      "eq": 325.7691
+    },
+    "flop|all|sm": {
+      "n": 916,
+      "fold": 350,
+      "raise": 76,
+      "eq": 261.0173
+    },
+    "flop|chk|b40-70": {
+      "n": 134,
+      "fold": 48,
+      "raise": 6,
+      "eq": 44.7462
+    },
+    "flop|chk|all": {
+      "n": 163,
+      "fold": 62,
+      "raise": 7,
+      "eq": 57.8791
+    },
+    "flop|all|b40-70": {
+      "n": 441,
+      "fold": 182,
+      "raise": 32,
+      "eq": 156.7849
+    },
+    "flop|chk|c70-110": {
+      "n": 21,
+      "fold": 9,
+      "raise": 1,
+      "eq": 9.8642
+    },
+    "flop|all|c70-110": {
+      "n": 135,
+      "fold": 75,
+      "raise": 3,
+      "eq": 61.2315
+    },
+    "flop|all|bg": {
+      "n": 140,
+      "fold": 78,
+      "raise": 4,
+      "eq": 64.7518
+    },
+    "flop|agg|b40-70": {
+      "n": 292,
+      "fold": 125,
+      "raise": 25,
+      "eq": 106.8288
+    },
+    "flop|agg|d>110": {
+      "n": 2,
+      "fold": 0,
+      "raise": 1,
+      "eq": 1.5253
+    },
+    "flop|all|d>110": {
+      "n": 7,
+      "fold": 4,
+      "raise": 1,
+      "eq": 4.3439
+    },
+    "flop|agg|c70-110": {
+      "n": 110,
+      "fold": 64,
+      "raise": 2,
+      "eq": 49.6158
+    },
+    "flop|chk|d>110": {
+      "n": 4,
+      "fold": 3,
+      "raise": 0,
+      "eq": 2.2391
+    },
+    "flop|vsAgg|b40-70": {
+      "n": 15,
+      "fold": 9,
+      "raise": 1,
+      "eq": 5.2099
+    },
+    "flop|vsAgg|all": {
+      "n": 24,
+      "fold": 13,
+      "raise": 1,
+      "eq": 8.5033
+    },
+    "flop|vsAgg|c70-110": {
+      "n": 4,
+      "fold": 2,
+      "raise": 0,
+      "eq": 1.7515
+    },
+    "flop|vsAgg|d>110": {
+      "n": 1,
+      "fold": 1,
+      "raise": 0,
+      "eq": 0.5796
+    },
+    "flop|vsAgg|a<40": {
+      "n": 4,
+      "fold": 1,
+      "raise": 0,
+      "eq": 0.9623
+    },
+    "flop|chk|a<40": {
+      "n": 4,
+      "fold": 2,
+      "raise": 0,
+      "eq": 1.0296
+    }
+  }
+}

@@ -1348,6 +1348,13 @@
       "prefixes": ["omaha_hidden_bets_prior_"],
       "unlessOn": []
     },
+    "omahaRiverRecordCountsMuckedBets": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": ["omaha_river_mucked_bets_record_changed", "omaha_river_mucked_bets_record_read"],
+      "prefixes": ["omaha_river_mucked_bets_record_"],
+      "unlessOn": []
+    },
     "omahaMultiwayFieldIsPeopleMeasured": {
       "releaseDefault": "off",
       "source": "declared",
@@ -1701,6 +1708,32 @@
       "source": "ledger",
       "keys": ["horse_estimates_seeded_decided"],
       "prefixes": [],
+      "unlessOn": []
+    },
+    "preflopDecisionIsDeterministic": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [
+        "preflop_deterministic_priced_call_band",
+        "preflop_deterministic_size_four_bet",
+        "preflop_deterministic_size_open",
+        "preflop_deterministic_size_pot",
+        "preflop_deterministic_size_three_bet",
+        "preflop_deterministic_tie",
+        "preflop_deterministic_unjittered_strength",
+        "preflop_deterministic_unpriced_bvb_limp",
+        "preflop_deterministic_unpriced_four_bet_bluff",
+        "preflop_deterministic_unpriced_limp_behind",
+        "preflop_deterministic_unpriced_limp_trap",
+        "preflop_deterministic_unpriced_persona_unit",
+        "preflop_deterministic_unpriced_plo_three_bet_mix",
+        "preflop_deterministic_unpriced_refused_draw",
+        "preflop_deterministic_unpriced_slowplay_flat",
+        "preflop_deterministic_unpriced_squeeze_bluff",
+        "preflop_deterministic_unpriced_three_bet_bluff",
+        "preflop_deterministic_unpriced_vpip_floor_call"
+      ],
+      "prefixes": ["preflop_deterministic_"],
       "unlessOn": []
     },
     "omahaBarrelPlanRollIsPriced": {
@@ -2880,6 +2913,40 @@
         "holdem_turn_plan_unpriced"
       ],
       "prefixes": [],
+      "unlessOn": []
+    },
+    "holdemBluffRollIsPricedOnPeople": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [
+        "holdem_bluff_roll_people_bet",
+        "holdem_bluff_roll_people_cbet_bet",
+        "holdem_bluff_roll_people_cbet_check",
+        "holdem_bluff_roll_people_check",
+        "holdem_bluff_roll_people_purebluff_bet",
+        "holdem_bluff_roll_people_purebluff_check"
+      ],
+      "prefixes": ["holdem_bluff_roll_people_"],
+      "unlessOn": []
+    },
+    "holdemFlopFirstBetIsPriced": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [
+        "holdem_flop_first_bet_cbet_bet",
+        "holdem_flop_first_bet_cbet_check",
+        "holdem_flop_first_bet_priced_bet",
+        "holdem_flop_first_bet_priced_check",
+        "holdem_flop_first_bet_purebluff_bet",
+        "holdem_flop_first_bet_purebluff_check",
+        "holdem_flop_first_bet_r1_bet",
+        "holdem_flop_first_bet_r1_check",
+        "holdem_flop_first_bet_semibluff_bet",
+        "holdem_flop_first_bet_semibluff_check",
+        "holdem_flop_first_bet_thin_bet",
+        "holdem_flop_first_bet_thin_check"
+      ],
+      "prefixes": ["holdem_flop_first_bet_"],
       "unlessOn": []
     },
     "holdemTurnBluffIsPricedOnPeople": {

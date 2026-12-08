@@ -348,7 +348,7 @@ describe('the stage table', () => {
           name === 'omahaBombPotFacingBetIsPriced' ? ['plo5_bomb_pot'] : [4, 5];
         for (const g of entry.games) expect(allowedGames, name).toContain(g);
         for (const c of entry.companions ?? []) expect(c.startsWith('omaha'), c).toBe(true);
-      } else if (name.startsWith('horse')) {
+      } else if (name.startsWith('horse') || name === 'preflopDecisionIsDeterministic') {
         // GAME-AGNOSTIC (2026-12-05/06, MCSEED + Math-Core): a 'horse' option acts in every game it is scoped to
         // (PLO4/PLO5 and hold'em), so it may be staged in both families; the stage reads entry.games.includes(game)
         // per decision. Still no companion.

@@ -4246,6 +4246,18 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     a: { v17PosIsPriced: true },
     b: {},
   },
+  // 2026-12-04 PLO-OWNER lead-14 lane PREFLOPROLL (preflopDecisionIsDeterministic, default OFF): no preflop coin
+  // flips (HorsePreflopDeterministic.ts), PLO4 / PLO5 / NLH cash, six-max mirror.
+  ...(['plo4', 'plo5', 'nlh'] as const).map((variant) => ({
+    name: `${variant}_preflop_decision_is_deterministic`,
+    variant,
+    seats: 6,
+    stackBB: 100,
+    pairs: 6000,
+    productionStyles: true,
+    a: { preflopDecisionIsDeterministic: true },
+    b: {},
+  })),
   // 2026-11-21 Hold'em Strategy lane (cashDefenceTrimColdCalls, default OFF):
   // trims V85+V87 non-BTN IP cold-call and multiway double-stacking flatting
   // bloat on NLH cash tables while preserving 3-bet widths, single-raised
@@ -5299,6 +5311,19 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
       omahaFlopPressureCapIsPriced: true,
     },
   })),
+  // 2026-11-27 lead-9 lane RV (default OFF, PLO4/PLO5 cash): the bettor's river record counts his mucked called bets
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_river_record_counts_mucked_bets`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: {
+      omahaFacingBetEv: true,
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaRiverRecordCountsMuckedBets: true,
+    },
+    b: { omahaFacingBetEv: true, omahaFacingBetPriorIsPeopleMeasured: true },
+  })),
   ...(['plo4', 'plo5'] as const).map((variant) => ({
     name: `${variant}_omaha_multiway_field_is_people_measured`,
     variant,
@@ -5884,6 +5909,23 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     variant: 'nlh',
     pairs: 6000,
     a: { holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced: true },
+    b: {},
+  },
+  // 2026-12-03 lead-14 VALUE-RANDVAL (default OFF): the NLH flop c-bet and pure-bluff rolls priced on people's fold; a switches it on, b is today's brain.
+  {
+    name: 'nlh_holdem_bluff_roll_is_priced_on_people',
+    variant: 'nlh',
+    pairs: 6000,
+    a: { holdemBluffRollIsPricedOnPeople: true },
+    b: {},
+  },
+  // 2026-12-03 lead-14 NLHFLOP (default OFF): the NLH cash heads-up flop first bet priced in place of five flop coin
+  // flips; a switches it on, b is today's brain.
+  {
+    name: 'nlh_holdem_flop_first_bet_is_priced',
+    variant: 'nlh',
+    pairs: 6000,
+    a: { holdemFlopFirstBetIsPriced: true },
     b: {},
   },
   // 2026-11-27 lead-9 (default OFF): the NLH cash heads-up turn bluff priced on people's turn fold; a switches it

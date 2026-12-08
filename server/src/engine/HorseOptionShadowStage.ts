@@ -305,6 +305,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['flop', 'turn']),
   }),
+  omahaRiverRecordCountsMuckedBets: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['river']),
+    companions: Object.freeze(['omahaFacingBetEv', 'omahaFacingBetPriorIsPeopleMeasured']),
+  }),
   omahaHiddenBetsArePricedAsGiveUps: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['turn']),
@@ -367,6 +372,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   // 2026-12-06 Mandate #1: game-agnostic core math-EV determinism across PLO4/PLO5 cash and NLH cash/Lightning/tournaments
   horseCoreEvIsDeterministic: Object.freeze({
     games: Object.freeze([4, 5, 'nlh_cash', 'nlh_lightning', 'nlh_tournament'] as const),
+  }),
+  // 2026-12-04 lead-14 PREFLOPROLL: no preflop coin flips in PLO4/PLO5/NLH cash (tables and Lightning), preflop only
+  preflopDecisionIsDeterministic: Object.freeze({
+    games: Object.freeze([4, 5, 'nlh_cash', 'nlh_lightning'] as const),
+    streets: Object.freeze(['preflop']),
   }),
   omahaRiverCheckedTurnBetReadsHisLineFrequency: Object.freeze({
     games: Object.freeze([4, 5] as const),
@@ -607,6 +617,13 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   ),
   // lead-9 2026-11-27: the NLH cash heads-up turn bluff after a checked flop priced on people's turn fold (turn only)
   holdemTurnBluffIsPricedOnPeople: holdemStage(['nlh_cash', 'nlh_lightning'], ['turn']),
+  // 2026-12-03 lead-14 VALUE-RANDVAL: the flop c-bet roll and the heads-up pure-bluff roll, every street (NLH cash only)
+  holdemBluffRollIsPricedOnPeople: holdemStage(
+    ['nlh_cash', 'nlh_lightning'],
+    ['flop', 'turn', 'river']
+  ),
+  // 2026-12-03 lead-14 NLHFLOP: the NLH cash heads-up flop first bet (five flop coin flips) priced; flop only
+  holdemFlopFirstBetIsPriced: holdemStage(['nlh_cash', 'nlh_lightning'], ['flop']),
   // lead-10 2026-11-28: a fold facing a heads-up NLH cash turn stab after a checked flop priced with a river plan, and
   // the plan's river call facing that bettor's river bet
   holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced: holdemStage(

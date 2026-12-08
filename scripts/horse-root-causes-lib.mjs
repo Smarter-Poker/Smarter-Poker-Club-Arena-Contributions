@@ -20,7 +20,7 @@ export const TEST_DIRS = [
   'tests/operations',
   'tests/unit',
 ];
-export const OPTION_RE = /\b((?:omaha|holdem|vpip|horse)[A-Z][A-Za-z]+)\b/g;
+export const OPTION_RE = /\b((?:omaha|holdem|vpip|horse|preflop)[A-Z][A-Za-z]+)\b/g;
 export const TEST_NAME_RE = /`([A-Za-z0-9_./-]+\.test\.(?:ts|py|mjs))`/g;
 
 export const sha256 = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
@@ -104,7 +104,7 @@ export function slugOf(heading) {
  */
 export function splitMonolith(text) {
   const lines = text.split('\n');
-  const isUnitHeading = (h) => /^### ((P|PR)\d+\.|.*\b(?:omaha|holdem|vpip|horse)[A-Z])/.test(h);
+  const isUnitHeading = (h) => /^### ((P|PR)\d+\.|.*\b(?:omaha|holdem|vpip|horse|preflop)[A-Z])/.test(h);
   const units = [];
   let group = null,
     cur = null,

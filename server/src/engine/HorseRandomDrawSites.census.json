@@ -5,33 +5,33 @@
       "file": "HorseLogic.ts",
       "fn": "decidePreflopV7Glue",
       "anchor": "adjusted",
-      "text": "if (fastRandom() < nashCall) {",
+      "text": ": fastRandom() < nashCall",
       "cls": "preflop",
-      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it"
+      "note": "a preflop draw; deterministic under horseCoreEvIsDeterministic or preflopDecisionIsDeterministic (NLH cash), legacy draw when off"
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePreflopV7Glue",
       "anchor": "pushProb",
-      "text": "opts.horseCoreEvIsDeterministic === true ? pushProb >= 0.5 : fastRandom() < pushProb",
+      "text": ": fastRandom() < pushProb",
       "cls": "preflop",
-      "note": "a preflop draw; deterministic under horseCoreEvIsDeterministic, legacy draw when off"
+      "note": "a preflop draw; deterministic under horseCoreEvIsDeterministic or preflopDecisionIsDeterministic (NLH cash), legacy draw when off"
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePreflopV7Glue",
       "anchor": "callProb",
-      "text": "opts.horseCoreEvIsDeterministic === true ? callProb >= 0.5 : fastRandom() < callProb",
+      "text": ": fastRandom() < callProb",
       "cls": "preflop",
-      "note": "a preflop draw; deterministic under horseCoreEvIsDeterministic, legacy draw when off"
+      "note": "a preflop draw; deterministic under horseCoreEvIsDeterministic or preflopDecisionIsDeterministic (NLH cash), legacy draw when off"
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePreflopV7Glue",
       "anchor": "callIt",
-      "text": "const callIt = Math.abs(gap38) <= 0.015 ? fastRandom() < 0.5 + gap38 / 0.03 : gap38 > 0;",
+      "text": "? fastRandom() < 0.5 + gap38 / 0.03",
       "cls": "preflop",
-      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it"
+      "note": "a preflop draw; the Omaha postflop bet/raise rule does not cover it. The off arm only: with preflopDecisionIsDeterministic (PLO4/PLO5/NLH cash, default OFF) or horseCoreEvIsDeterministic on, the V38 call band is PRICED (call iff the price is met), no coin"
     },
     {
       "file": "HorseLogic.ts",
@@ -73,7 +73,7 @@
       "cls": "bluff-roll-site",
       "site": "barrel_plan",
       "audit": "R6p",
-      "note": "the V7 barrel-plan intent roll (HorseMind.notePlan); still drawn with omahaBarrelPlanRollIsPriced on (it feeds the river story the river options price), but the turn continuation/give-up rolls and the V38 scare-blocker read no longer depend on it | lead-14 MTTBET 2026-12-04: in NLH TOURNAMENTS (v57 tourneyAggro: 0.50 / 0.66 turn, 0.42 river / 0.65) holdemTournamentFirstBetIsPricedOnPeople (default OFF) prices the heads-up FLOP and TURN check left at the end of the wager rules; this roll still draws, and on the RIVER the tournament first bet stays a coin flip under the option (v1 graded NOT MET there: 16 held-out answers)"
+      "note": "the V7 barrel-plan intent roll (HorseMind.notePlan); still drawn with omahaBarrelPlanRollIsPriced on (it feeds the river story the river options price), but the turn continuation/give-up rolls and the V38 scare-blocker read no longer depend on it | lead-14 NLHFLOP 2026-12-03: decides no FLOP action (drawn inside planBarrel after a bet is chosen); under holdemFlopFirstBetIsPriced it is drawn exactly where the replaced flop site drew it, so it stays a live TURN coin flip (the turn's stored plan): next site to replace in a turn build | lead-14 MTTBET 2026-12-04: in NLH TOURNAMENTS (v57 tourneyAggro: 0.50 / 0.66 turn, 0.42 river / 0.65) holdemTournamentFirstBetIsPricedOnPeople (default OFF) prices the heads-up FLOP and TURN check left at the end of the wager rules; this roll still draws, and on the RIVER the tournament first bet stays a coin flip under the option (v1 graded NOT MET there: 16 held-out answers)"
     },
     {
       "file": "HorseLogic.ts",
@@ -167,7 +167,7 @@
       "cls": "bluff-roll-site",
       "site": "flop_turn_table",
       "audit": "R1",
-      "note": "flop/turn semi-bluff table"
+      "note": "flop/turn semi-bluff table | lead-14 NLHFLOP 2026-12-03: holdemFlopFirstBetIsPriced (default OFF) prices this roll on the NLH cash heads-up flop with nothing to call (no draw at the site when on; multiway, turn and river roll as before)"
     },
     {
       "file": "HorseLogic.ts",
@@ -245,7 +245,7 @@
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
       "anchor": "t3",
-      "text": "fastRandom() < 0.35",
+      "text": "(detCoreEv ? (nutClass15 || cat >= 7) && equity >= 0.92 : fastRandom() < 0.35)",
       "cls": "not-pot-limit",
       "note": "gated !vi.isPotLimit: never reached in PLO"
     },
@@ -292,10 +292,10 @@
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "v7Priced",
+      "anchor": "pricedThin",
       "text": "if (vulnerable || fastRandom() < thinFreq) {",
       "cls": "value-class",
-      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit). Memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V7 thin value unpriced; PLO5 FLOP the rolled bet loses to the check vs people -33.35 +/- 14.67 bb (-0.67 +/- 0.23 pot, n 242/94, IPW); river bet +69.96 +/- 36.04 (n 19/30); turn no difference. Yields under omahaThinValueBetIsPricedOnContinuingRange (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped; lead-12/13 VALUE2): the roll and its size roll give way to the price (HorseOmahaThinValueContinuingRange.ts), no draw is taken there when the option is on; multiway and the river still roll. Evidence NOT MET for PLO5 and PLO4 (bars B2, B5 turn) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V7 thin value after VALUE2: PLO4 11.9 / 7.6, PLO5 25.8 / 16.4 (heads-up river and multiway), NLH 20.5 / 13.1. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price)."
+      "note": "a value / protection / trap mix of a hand that is not a bluff (value-class roll of the R audit). Memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V7 thin value unpriced; PLO5 FLOP the rolled bet loses to the check vs people -33.35 +/- 14.67 bb (-0.67 +/- 0.23 pot, n 242/94, IPW); river bet +69.96 +/- 36.04 (n 19/30); turn no difference. Yields under omahaThinValueBetIsPricedOnContinuingRange (heads-up PLO4/PLO5 cash flop/turn, default OFF, game-scoped; lead-12/13 VALUE2): the roll and its size roll give way to the price (HorseOmahaThinValueContinuingRange.ts), no draw is taken there when the option is on; multiway and the river still roll. Evidence NOT MET for PLO5 and PLO4 (bars B2, B5 turn) | RANDVAL lead-13 2026-12-03 (l13-randval/out/census-plo.md, census-nlh.md; memory-ON replay, people-present Nov 24 - Dec 1, NLH Nov 22-29; decisions/day reached / went the rolled way): V7 thin value after VALUE2: PLO4 11.9 / 7.6, PLO5 25.8 / 16.4 (heads-up river and multiway), NLH 20.5 / 13.1. Heads-up PLO4/PLO5 cash: priced by omahaValueRollIsPriced (default OFF; HorseOmahaValueRollIsPriced.ts): no roll where the option acts. Multiway: still a roll (follow-up after the multiway value price). | lead-14 NLHFLOP 2026-12-03: holdemFlopFirstBetIsPriced (default OFF) prices this roll on the NLH cash heads-up flop with nothing to call (no draw at the site when on; multiway, turn and river roll as before)"
     },
     {
       "file": "HorseLogic.ts",
@@ -311,7 +311,7 @@
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
       "anchor": "lb53",
-      "text": "if (freq53 > 0 && fastRandom() < freq53) {",
+      "text": "if (freq53 > 0 && (detCoreEv ? freq53 >= 0.5 : fastRandom() < freq53)) {",
       "cls": "unattributed",
       "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V53 river bluff roll (freq53): a bluff roll; reached 0.9/1.8 a day with people (PLO4/PLO5), realised n 6/13 THIN; open for the river bluff lanes (C+R)"
     },
@@ -361,23 +361,23 @@
       "anchor": "cbetSize",
       "text": "fastRandom() < (oppCount === 1 ? 0.6 : 0.35) *",
       "cls": "unattributed",
-      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): generic c-bet roll: NOT REACHED in PLO4/PLO5 cash (the PLO sites above return first). Production 2026-11-19..12-02: REACHED in other games (v16_reads_cbet, fired just before this roll, 4,185 times, Lightning 1,189): not dead (lead-13 RETIRE, K1)"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): generic c-bet roll: NOT REACHED in PLO4/PLO5 cash (the PLO sites above return first). Production 2026-11-19..12-02: REACHED in other games (v16_reads_cbet, fired just before this roll, 4,185 times, Lightning 1,189): not dead (lead-13 RETIRE, K1) | lead-14 VALUE-RANDVAL 2026-12-03: holdemBluffRollIsPricedOnPeople (default OFF) prices this roll on the NLH cash heads-up flop (no draw when on) | lead-14 NLHFLOP 2026-12-03: holdemFlopFirstBetIsPriced (default OFF) prices this roll on the NLH cash heads-up flop with nothing to call (takes priority over holdemBluffRollIsPricedOnPeople on the flop when both are on; multiway, turn and river roll as before)"
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "cbetSize",
+      "anchor": "pricedSemi",
       "text": "fastRandom() < params.bluffFreq *",
       "cls": "unattributed",
-      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): generic semi-bluff roll: NOT REACHED in PLO4/PLO5 cash (the PLO sites above return first). Production 2026-11-19..12-02: REACHED in other games (v16_reads_cbet, fired just before this roll, 4,185 times, Lightning 1,189): not dead (lead-13 RETIRE, K1)"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): generic semi-bluff roll: NOT REACHED in PLO4/PLO5 cash (the PLO sites above return first). Production 2026-11-19..12-02: REACHED in other games (v16_reads_cbet, fired just before this roll, 4,185 times, Lightning 1,189): not dead (lead-13 RETIRE, K1) | lead-14 NLHFLOP 2026-12-03: holdemFlopFirstBetIsPriced (default OFF) prices this roll on the NLH cash heads-up flop with nothing to call (no draw at the site when on; multiway, turn and river roll as before)"
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "tightCheckedTo",
+      "anchor": "pureOnPeople",
       "text": "fastRandom() < params.bluffFreq *",
       "cls": "unattributed",
-      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): heads-up pure-bluff roll: reached 1.6/2.3 a day with people, almost never passes (0.0 bets a day with people); realised n 1/38 THIN; a bluff roll, open for the bluff lanes"
+      "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): heads-up pure-bluff roll: reached 1.6/2.3 a day with people, almost never passes (0.0 bets a day with people); realised n 1/38 THIN; a bluff roll, open for the bluff lanes | lead-14 VALUE-RANDVAL 2026-12-03: holdemBluffRollIsPricedOnPeople (default OFF) prices this heads-up NLH cash pure-bluff roll on people's measured fold (no draw when on) | lead-14 NLHFLOP 2026-12-03: holdemFlopFirstBetIsPriced (default OFF) prices this roll on the NLH cash heads-up flop with nothing to call (takes priority over holdemBluffRollIsPricedOnPeople on the flop when both are on; turn/river handled by holdemBluffRollIsPricedOnPeople when on)"
     },
     {
       "file": "HorseLogic.ts",
@@ -431,7 +431,7 @@
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
       "anchor": "rFr86",
-      "text": "if (fastRandom() < pFr && !drawRaiseBarred('ft')) {",
+      "text": "if ((detCoreEv ? pFr >= 0.5 : fastRandom() < pFr) && !drawRaiseBarred('ft')) {",
       "cls": "declared-unpriced-raise-roll",
       "audit": "R8ft",
       "note": "flop/turn semi-bluff raise roll; the priced option (omahaFlopDrawRaiseRollIsPriced) was removed by lead ruling 2026-12-01 (failed both games): open"
@@ -440,7 +440,7 @@
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
       "anchor": "raisedBp53",
-      "text": "fastRandom() < Math.min(",
+      "text": ": fastRandom() < Math.min(",
       "cls": "declared-unpriced-raise-roll",
       "audit": "R8gen",
       "note": "V53 generic semi-bluff raise roll: open"
@@ -448,16 +448,16 @@
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "raiseToAmt",
-      "text": "fastRandom() < params.bluffFreq * params.aggression * 0.25 * Math.min(1.2, bluffScale)",
+      "anchor": "-",
+      "text": ": fastRandom() < params.bluffFreq * params.aggression * 0.25 * Math.min(1.2, bluffScale))",
       "cls": "unattributed",
       "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V8 check-raise bluff roll: NOT REACHED in PLO4/PLO5 cash. Hold'em-only by its gate (useNlhX = v8Nlh && !isOmaha); its post-roll receipts are shared, so production reach is not shown: kept (lead-13 RETIRE, K2)"
     },
     {
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
-      "anchor": "raiseToAmt",
-      "text": "fastRandom() < params.bluffFreq * 0.35 * Math.min(1.2, bluffScale)",
+      "anchor": "-",
+      "text": ": fastRandom() < params.bluffFreq * 0.35 * Math.min(1.2, bluffScale))",
       "cls": "unattributed",
       "note": "memory-on replay lead-12 VALUE 2026-12-01 (l12-value/out/VERDICTS-P2.md, people nodes Nov 24-Dec 1 + Horse-only sample): V28 river bluff-raise roll: NOT REACHED in PLO4/PLO5 cash. Hold'em-only by its gate (useNlhX = v8Nlh && !isOmaha); its post-roll receipts are shared, so production reach is not shown: kept (lead-13 RETIRE, K2)"
     },
@@ -465,7 +465,7 @@
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
       "anchor": "pumpAggro86",
-      "text": "v86Hash01(v86SeedKey, 8632) < pumpAggro86 && !drawRaiseBarred('v86')",
+      "text": "(detCoreEv ? pumpAggro86 >= 0.5 : v86Hash01(v86SeedKey, 8632) < pumpAggro86) && !drawRaiseBarred('v86')",
       "cls": "declared-unpriced-raise-roll",
       "audit": "R8pump",
       "note": "V86 combo-draw pump raise (hashed): open"
@@ -474,7 +474,7 @@
       "file": "HorseLogic.ts",
       "fn": "decidePostflop",
       "anchor": "catchScale",
-      "text": "fastRandom() < catchScale * exploit.callDownMod",
+      "text": ": fastRandom() < catchScale * exploit.callDownMod)",
       "cls": "call",
       "note": "a river call-down mix: selects a call, not a bet or raise"
     },

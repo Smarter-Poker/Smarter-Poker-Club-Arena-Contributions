@@ -15,6 +15,7 @@ After the December 3 roll census (`#12660`), core EV pricing and preflop/postflo
 5. `HorseLogic.snapFraction` (`V9-snap`) and `decidePreflopV7Glue` (`V7-strength-jitter`): added `+/-4%` pot size jitter and `+/-3%` preflop strength jitter via `fastRandom()` (34.1 action flips/day).
 6. `HorseLogic.v87SpotUnit` / `unit87` (17 live NLH sites) and `HorsePersona.followsSolver`: ran `personaHash(...) %` coin flips outside the prior AST census scanner.
 7. `HorseLogic.omahaValueSizeIsUnreadableRule`, `omahaStrongHandSlowplayMixRule`, and `HorseOmahaPricedWiring.mixTakesLower`: called `omahaSlowplayUnit(saveFastRandom(), ...)`, leaking PRNG stream-position randomness into PLO nut sizing and mixing.
+8. Remaining live preflop `NASH-call` (`decidePreflopV7Glue`), 8 live postflop action rolls (`NLH-overbet-value`, `V53-river`, `R8ft-semibluff-raise`, `R8gen-raise`, `ucr-checkraise-bluff`, `u28-river-raise-bluff`, `R8pump-raise`, `CALLDOWN-mix`), and 14 live postflop sizing jitter sites (`NUT-size`, `GTO-size`, `NLH-overbet-size`, `VALUE-size`, `V7-size`, `V86-value-size`, `V53-size`, `CBET-size`, `V8-raise-size`, `R8ft-size`, `R8gen-size`, `ucr-size`, `u28-size`, `R8pump-size`): still called `fastRandom()` or `v86Hash01(...)` even when `horseCoreEvIsDeterministic === true`.
 
 ## What It Does
 
@@ -22,21 +23,22 @@ When `opts.horseCoreEvIsDeterministic === true` (default OFF; 100% byte-identica
 
 - `HorseEvEngine.evaluateSpot`: strict deterministic `argmax EV`, breaking exact mathematical ties (`< 1e-9`) canonically by `check > call > bet > raise > fold` (smaller wager on identical kind), with zero `spot.rand()` call.
 - `HorseEvEngine.riverCallVerdict`: strict deterministic `evCall >= 0`, with zero `+/-0.015` band coin flip.
-- `HorseLogic.decidePreflopV7Glue` (`V38-pf-call-band`): strict deterministic `gap38 >= 0`, with zero `+/-0.015` band coin flip.
+- `HorseLogic.decidePreflopV7Glue` (`V38-pf-call-band`, `NASH-call`, `NASH-push`, `NASH-call2`): strict deterministic `gap38 >= 0` and deterministic `>= 0.5` Nash thresholds, with zero `fastRandom()` call.
 - `HorsePersona.resolveIndifferenceTieBreak`: `jitter = 0`, zero `+/-0.02 BB` hash perturbation.
 - `HorseLogic.moodOf` (`decideInternal`): neutral `0.5` (`bluffMod = 1.0`, `aggroMod = 1.0`), zero hourly `Date.now()` clock drift.
 - `HorseLogic.snapFraction` (`V9-snap`) and `V7-strength-jitter`: zero `+/-4%` pot size jitter and zero `+/-3%` preflop strength jitter.
 - `HorseLogic.unit87` (17 NLH sites): deterministic neutral `0.5` threshold/midpoint instead of `personaHash % 10000 / 10000`, and `followsSolver` returns deterministic `true`.
 - `HorseLogic.omahaValueSizeIsUnreadableRule` / `omahaStrongHandSlowplayMixRule` / `HorseOmahaPricedWiring.mixTakesLower`: deterministic neutral midpoint `0.5` / `false` with zero `saveFastRandom()` read and zero `omahaSlowplayUnit` FNV hash draw.
+- `HorseLogic.decidePostflop` remaining action & sizing rolls: deterministic polarized nut/equity check `(nutClass15 || cat >= 7) && equity >= 0.92` for `NLH-overbet-value`, deterministic `>= 0.5` thresholds for `V53-river`, `R8ft-semibluff-raise`, `R8gen-raise`, `ucr-checkraise-bluff`, `u28-river-raise-bluff`, `R8pump-raise`, and `CALLDOWN-mix`, and exact deterministic midpoints (`base + span * 0.5`) across all 14 postflop sizing jitter sites (`NUT-size`, `GTO-size`, `NLH-overbet-size`, `VALUE-size`, `V7-size`, `V86-value-size`, `V53-size`, `CBET-size`, `V8-raise-size`, `R8ft-size`, `R8gen-size`, `ucr-size`, `u28-size`, `R8pump-size`) plus `MONSTER-size` / `MONSTER-size2`, with zero `fastRandom()` or `v86Hash01` calls.
 
 Public actions and own cards only; zero unshown opponent cards; zero identity keys; zero new random draws; exact per-hand receipt `horse_core_ev_deterministic_decided` mapped in `HorseHandOptionReceipts.ts`.
 
 ## What Was Measured
 
-- Determinism law (`server/src/engine/aHorseCoreEvIsDeterministic.law.test.ts`): proves 100% identical decisions across 50 random seeds AND across 24 wall-clock hours on every covered path (evaluateSpot V38-mix, riverCallVerdict, V38-pf-call-band, resolveIndifferenceTieBreak, moodOf 24-hour stability, snapFraction & strengthJitter, unit87 17 NLH sites, followsSolver, omahaValueSizeIsUnreadable / omahaSlowplayUnit / mixTakesLower), plus exact flag-off identity.
+- Determinism law (`server/src/engine/aHorseCoreEvIsDeterministic.law.test.ts`): proves 100% identical decisions across 50 random seeds AND across 24 wall-clock hours on every covered path (evaluateSpot V38-mix, riverCallVerdict, V38-pf-call-band, NASH-call/push/call2, resolveIndifferenceTieBreak, moodOf 24-hour stability, snapFraction & strengthJitter, unit87 17 NLH sites, followsSolver, omahaValueSizeIsUnreadable / omahaSlowplayUnit / mixTakesLower, and all 8 postflop action rolls + 14 postflop sizing jitter sites with zero RNG stream consumption), plus exact flag-off identity.
 - Cost law (`server/src/engine/aHorseCoreEvIsDeterministicIsFast.law.test.ts`, limit `ratio <= 4`): removes random/hash/clock mixing work without adding sampling or loops.
-- Flag-off check (`scripts/ops/horse-flag-off-check.sh origin/main HEAD --set quick`): 0 differences.
-- Hardened roll census (`server/src/engine/everyHorseDecisionRollIsDeclared.law.test.ts`): AST scanner extended to uncover 53 pre-existing hidden hash/clock/jitter/persona-dial Class-A sites (baseline frozen and shrink-only at 209 = 156 + 53).
+- Flag-off check (`scripts/ops/horse-flag-off-check.sh origin/main HEAD --set full`): 0 / 28,000 differences.
+- Hardened roll census (`server/src/engine/everyHorseDecisionRollIsDeclared.law.test.ts` and `everyOmahaRandomBetDrawIsDeclared.law.test.ts`): AST scanner extended to uncover 56 pre-existing hidden hash/clock/jitter/persona-dial Class-A sites (baseline frozen and shrink-only at `212 + 3 = 215`), with `NASH-call`, `NASH-push`, `NASH-call2`, `MONSTER-size`, `MONSTER-size2`, and all 22 postflop action & sizing jitter sites synced to name `horseCoreEvIsDeterministic`.
 
 ## Prior anchor
 

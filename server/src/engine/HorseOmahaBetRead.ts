@@ -940,7 +940,9 @@ function omahaBetReadApply(
           if (inc.bet.hidden === true) c.hidden += w;
           if (recordCensusOn()) {
             noteRecordWrite(cellKeyOf(variant, inc.street, line, inc.bet.bucket, 'shown'));
-            if (inc.bet.hidden === true)
+            // shownAndHidden reads c.shown + c.hidden, so any shown or hidden bet writes into it
+            // (including river bets in production where called river bettors are tabled and hidden === false).
+            if (inc.bet.shown || inc.bet.hidden === true)
               noteRecordWrite(
                 cellKeyOf(variant, inc.street, line, inc.bet.bucket, 'shownAndHidden')
               );
@@ -1423,6 +1425,13 @@ export function omahaOwnRecordKeyOf(p: {
   );
 }
 
+const RECORD_HIDDEN_INCLUDED = Symbol('omahaRecordHiddenIncluded');
+
+/** Whether a record returned by omahaOwnRecordOf actually included hidden/mucked bets (non-enumerable tag). */
+export function omahaOwnRecordIncludedHidden(rec: object | null | undefined): boolean {
+  return Boolean(rec && (rec as Record<symbol, unknown>)[RECORD_HIDDEN_INCLUDED] === true);
+}
+
 /**
  * HIS OWN RECORD by its key (omahaOwnRecordKeyOf): his shown bets of the cell and how many were value (his hidden bets
  * added to the shown when the key counts them), carrying the key. Null with no key, no user or no row. Pure read.
@@ -1440,10 +1449,11 @@ export function omahaOwnRecordOf(
   const rk = rowKey(userId, key.game);
   const me = rowGet(rk);
   if (!me) return null;
+  const countsHidden = key.counts === 'shownAndHidden';
   const c = familyOf(me, line)[key.street][key.band as OmahaBetReadBucket];
-  const fullShown = c.shown + (key.counts === 'shownAndHidden' ? c.hidden : 0);
+  const fullShown = c.shown + (countsHidden ? c.hidden : 0);
   const fullValue = c.value;
-  let rec = keyedRecord(
+  const baseRec = keyedRecord(
     {
       shown: fullShown,
       value: fullValue,
@@ -1451,10 +1461,12 @@ export function omahaOwnRecordOf(
     },
     key
   );
+  let rec = baseRec;
+  let fastHidden = 0;
+  let riverPoolHidden = 0;
   if (activeRecency) {
     const fme = fastRows.get(rk);
     if (fme) {
-      const countsHidden = key.counts === 'shownAndHidden';
       const readDecayOf = (st: OmahaBetReadStreet): number => {
         if (!(activeRecencyAtMs > 0)) return 1;
         const last = fme.lastAtMs?.[st] ?? 0;
@@ -1462,7 +1474,10 @@ export function omahaOwnRecordOf(
           ? omahaFastTimeDecay(activeRecencyAtMs - last)
           : 1;
       };
-      // O(1) pooled 3x3 cross-street summary for regime-shift detection
+      // O(1) pooled 3x3 cross-street summary for regime-shift detection.
+      // Street-scope hidden counting so a river mucked-bets read never pulls flop/turn hidden bets into river
+      // pooledZ2 (leaving river decisions byte-identical when a bettor has 0 mucked river bets), and a flop/turn
+      // hidden read never pulls un-opted-in river mucked bets.
       let fullPoolSeen = 0,
         fullPoolBets = 0,
         fullPoolShown = 0,
@@ -1475,17 +1490,22 @@ export function omahaOwnRecordOf(
       const fastAny = familyOf(fme, 'any');
       for (const st of OMAHA_BET_READ_STREETS) {
         const rd = readDecayOf(st);
+        const usePoolHidden =
+          countsHidden && (key.street === 'river' ? st === 'river' : st !== 'river');
         fullPoolSeen += seenAt(me, 'any')[st];
         fastPoolSeen += seenAt(fme, 'any')[st] * rd;
         for (const bk of OMAHA_BET_READ_BUCKETS) {
           const mc = fullAny[st][bk];
           const fmc = fastAny[st][bk];
           fullPoolBets += mc.bets;
-          fullPoolShown += mc.shown + (countsHidden ? mc.hidden : 0);
+          fullPoolShown += mc.shown + (usePoolHidden ? mc.hidden : 0);
           fullPoolVal += mc.value;
           fastPoolBets += fmc.bets * rd;
-          fastPoolShown += (fmc.shown + (countsHidden ? fmc.hidden : 0)) * rd;
+          fastPoolShown += (fmc.shown + (usePoolHidden ? fmc.hidden : 0)) * rd;
           fastPoolVal += fmc.value * rd;
+          if (usePoolHidden && st === 'river') {
+            riverPoolHidden += mc.hidden + fmc.hidden * rd;
+          }
         }
       }
       const pooledZ2 = omahaPooledShiftZ2(
@@ -1496,6 +1516,7 @@ export function omahaOwnRecordOf(
       const bk = key.band as OmahaBetReadBucket;
       const rd = readDecayOf(st);
       const fc = familyOf(fme, line)[st][bk];
+      if (countsHidden) fastHidden = fc.hidden * rd;
       const blended = omahaBlendRecencyCell(
         { shown: fullShown, value: fullValue },
         {
@@ -1590,6 +1611,18 @@ export function omahaOwnRecordOf(
         );
       }
     }
+  }
+  if (
+    countsHidden &&
+    (c.hidden > 0 ||
+      fastHidden > 0 ||
+      (key.street === 'river' && riverPoolHidden > 0 && rec !== baseRec))
+  ) {
+    Object.defineProperty(rec, RECORD_HIDDEN_INCLUDED, {
+      value: true,
+      enumerable: false,
+      writable: false,
+    });
   }
   if (!ownCell) return rec;
   // omahaRecordReadsItsOwnCell: people's not-value share in THIS cell (the population row: every person but him, the

@@ -55,6 +55,14 @@ import { nlhOpenRaiseTo, nlhOpenSeat } from './HorseNlhOpenSize.js';
 import type { HeroPriorPreflopAction } from './HorsePreflopOrbitState.js';
 import { cashNlhThreeBetRaiseTo } from './HorseCashThreeBetSize.js';
 import {
+  PREFLOP_DETERMINISTIC_MEASURED_TIE,
+  preflopBandQuantile,
+  preflopEliteMixFires,
+  preflopUnpricedShareFires,
+  type PreflopDeterministicNote,
+  type PreflopDeterministicSite,
+} from './HorsePreflopDeterministic.js';
+import {
   huBbRequiredEquity,
   huBbUnreadRequiredEquity,
   huLimpRequiredEquity,
@@ -844,6 +852,14 @@ export interface PreflopCtx {
   gtoVs3Bet?: { strength: number; continueBar: number };
   /** PRNG supplied by the caller (fast xorshift) */
   rand: () => number;
+  /**
+   * preflopDecisionIsDeterministic (HorsePreflopDeterministic.ts; default OFF): set only with the option on and the
+   * decision in its scope. Every class-A draw below takes its deterministic replacement and names its site through
+   * `note`; `rand` is then a refusing sentinel that never decides.
+   */
+  deterministic?: { note: (site: PreflopDeterministicNote) => void };
+  /** With `deterministic`: the hand's place inside its own Omaha elite class (replaces the plo3BetRoll hash). */
+  plo3BetQuantile?: number;
   /**
    * V34 (2026-09-02): hero is ON THE BUTTON. classifyPosition folds the
    * cutoff and the button into one 'late' bucket, and the two seats opened
@@ -1830,6 +1846,48 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
     stackBB,
     rand,
   } = ctx;
+  // preflopDecisionIsDeterministic (default OFF): with `det` set, no draw below decides. UNPRICED sites (the share
+  // rule: deterministic, not a price) give their own share p of the strength band to its top; sizes take their priced
+  // value (the pot under pot limit, the centre of a no-limit band). Off: `det` is undefined and every line is as before.
+  const det = ctx.deterministic;
+  const share = (
+    site: PreflopDeterministicSite,
+    s0: number,
+    lo: number,
+    hi: number,
+    p0: number
+  ): boolean => {
+    det!.note(site);
+    return preflopUnpricedShareFires(s0, lo, hi, p0, PREFLOP_DETERMINISTIC_MEASURED_TIE[site], () =>
+      det!.note('tie')
+    );
+  };
+  const unitOf = (site: PreflopDeterministicSite, s0: number, lo: number, hi: number): number => {
+    det!.note(site);
+    return 1 - preflopBandQuantile(s0, lo, hi);
+  };
+  const sz = (site: PreflopDeterministicSite): number => {
+    if (!det) return rand();
+    det.note(site);
+    return 0.5;
+  };
+  const sizeRand = (site: PreflopDeterministicSite): (() => number) =>
+    det
+      ? () => {
+          det.note(site);
+          return 0.5;
+        }
+      : rand;
+  const ploMixFires = (mix: number): boolean => {
+    if (!det) return (ctx.plo3BetRoll ?? 0.4) < mix;
+    det.note('PLO-3bet-hash');
+    return preflopEliteMixFires(ctx.plo3BetQuantile ?? 0, mix, () => det.note('tie'));
+  };
+  const ploTo = (floorTo = 0): number => {
+    if (!det) return ploRaiseTo(ctx.sizingMultiplier, potRaiseTo, rand, floorTo);
+    det.note('PLO-pf-raise-size');
+    return potRaiseTo;
+  };
   const raises =
     unblocked86 && typeof ctx.effectiveRaises === 'number' ? ctx.effectiveRaises : ctx.raises;
   const pricePot = Number.isFinite(ctx.contestablePot)
@@ -2637,7 +2695,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
             openTo: currentBet,
             bigBlind: bb,
             callers,
-            rand,
+            rand: sizeRand('NLH-3bet-size'),
           }),
         };
       }
@@ -3139,7 +3197,9 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       if (
         limpers >= 1 &&
         strength > 0.93 &&
-        rand() < ctx.slowplayFreq * 0.4 &&
+        (det
+          ? share('PF-limp-trap', strength, 0.93, 1, ctx.slowplayFreq * 0.4)
+          : rand() < ctx.slowplayFreq * 0.4) &&
         !(unblocked86 && ctx.isOmaha) &&
         (!unblocked86 || position === 'late' || ctx.isButton === true) &&
         toCall <= openUnit
@@ -3157,7 +3217,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       if (ctx.isPotLimit) {
         return {
           a: 'raiseTo',
-          to: ploRaiseTo(ctx.sizingMultiplier, potRaiseTo, rand, PLO_MIN_OPEN_BB * openUnit),
+          to: ploTo(PLO_MIN_OPEN_BB * openUnit),
         };
       }
       // ═══ NLH OPEN SIZES (Dan 2026-10-31, BINDING) ═══ "OPENING RANGES
@@ -3174,13 +3234,13 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       if (ctx.nlhOpenSizes === false) {
         // The explicit off arm: the V28 ladder exactly as it stood, kept only
         // so the recorded corpora keep meaning what they meant.
-        let baseOpen = 2.2 + rand() * 0.8;
-        if (ctx.anteInPlay) baseOpen = 2.05 + rand() * 0.35;
-        else if (stackBB <= 25) baseOpen = 2.0 + rand() * 0.4;
-        else if (ctx.mode === 'cash' && stackBB > 150) baseOpen = 2.5 + rand() * 0.8;
+        let baseOpen = 2.2 + sz('PF-open-size') * 0.8;
+        if (ctx.anteInPlay) baseOpen = 2.05 + sz('PF-open-size') * 0.35;
+        else if (stackBB <= 25) baseOpen = 2.0 + sz('PF-open-size') * 0.4;
+        else if (ctx.mode === 'cash' && stackBB > 150) baseOpen = 2.5 + sz('PF-open-size') * 0.8;
         if (position === 'late') baseOpen -= 0.15;
         else if (v70Open && bvb && !trueHu && !ctx.anteInPlay && stackBB > 25) {
-          baseOpen = 2.8 + rand() * 0.4;
+          baseOpen = 2.8 + sz('PF-open-size') * 0.4;
         }
         return { a: 'raiseTo', to: (baseOpen + limpers * 1.0) * ctx.sizingMultiplier * openUnit };
       }
@@ -3200,14 +3260,20 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
           bigBlind: bb,
           limpers,
           sizingMultiplier: ctx.sizingMultiplier,
-          rand,
+          rand: sizeRand('NLH-open-size'),
         }),
       };
     }
     // BvB limp mix from the SB with playable-but-not-open hands.
     // V70: the band is read on the small blind's own order, down to its floor.
     const sbLimpFloor = v70Open ? ctx.gtoOpen!.sbLimpFloor : 0.22;
-    if (bvb && toCall > 0 && toCall <= openUnit && openStrength >= sbLimpFloor && rand() < 0.75) {
+    if (
+      bvb &&
+      toCall > 0 &&
+      toCall <= openUnit &&
+      openStrength >= sbLimpFloor &&
+      (det ? share('PF-bvb-limp', openStrength, sbLimpFloor, openThresh, 0.75) : rand() < 0.75)
+    ) {
       return { a: 'call' };
     }
     if (toCall === 0) return { a: 'check' };
@@ -3254,7 +3320,20 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
     // like any other.
     const sbCompletable =
       position === 'sb' && strength >= openThresh - (omahaLimpDiscipline87 ? 0.14 : 0.22);
-    if (canLimpBehind && toCall <= openUnit && (limpable || sbCompletable) && rand() < 0.7) {
+    if (
+      canLimpBehind &&
+      toCall <= openUnit &&
+      (limpable || sbCompletable) &&
+      (det
+        ? share(
+            'PF-limp-behind',
+            strength,
+            phase6CapBar(LIMP_BEHIND_MIN + omahaLimpTighten87 + phase6Shift('call')),
+            openThresh,
+            0.7
+          )
+        : rand() < 0.7)
+    ) {
       return { a: 'call' };
     }
     if (
@@ -3661,7 +3740,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
           openTo: currentBet,
           bigBlind: bb,
           callers,
-          rand,
+          rand: sizeRand('NLH-3bet-size'),
         }),
       };
     };
@@ -3710,7 +3789,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       elite !== undefined &&
       elite.canThreeBet &&
       allowEliteVsRaiser &&
-      (elite.cls === 'aa_ds' || elite.cls === 'plo8_scoop' || (ctx.plo3BetRoll ?? 0.4) < effPloMix);
+      (elite.cls === 'aa_ds' || elite.cls === 'plo8_scoop' || ploMixFires(effPloMix));
     if (ploElite3BetActive && elite) {
       const bonus =
         elite.cls === 'aa_ds' || elite.cls === 'plo8_scoop'
@@ -3798,7 +3877,9 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       }
       if (
         strength > 0.95 &&
-        rand() < ctx.slowplayFreq * 0.5 &&
+        (det
+          ? share('PF-slowplay-flat', strength, 0.95, 1, ctx.slowplayFreq * 0.5)
+          : rand() < ctx.slowplayFreq * 0.5) &&
         callers === 0 &&
         !(unblocked86 && ctx.isOmaha) &&
         (!unblocked86 || position === 'late' || ctx.isButton === true)
@@ -3820,7 +3901,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       if (ctx.isPotLimit) {
         return {
           a: 'raiseTo',
-          to: ploRaiseTo(ctx.sizingMultiplier, potRaiseTo, rand),
+          to: ploTo(),
           ...(ploElite3BetActive && ctx.omahaAA !== true
             ? { receipt: 'v86_plo_elite_three_bet' as const }
             : {}),
@@ -3828,7 +3909,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       }
       const cashSize = cashThreeBet();
       if (cashSize) return cashSize;
-      const mult = (ip ? 3.0 : 3.8) - tourney3betTrim + callers * 1.0 + rand() * 0.4;
+      const mult = (ip ? 3.0 : 3.8) - tourney3betTrim + callers * 1.0 + sz('PF-3bet-size') * 0.4;
       return { a: 'raiseTo', to: currentBet * mult * ctx.sizingMultiplier };
     }
 
@@ -3845,12 +3926,12 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       !tightOpener &&
       (pressure !== undefined ||
         (noBluff3 && linearElite3Bet) ||
-        (ctx.plo3BetRoll ?? 0.4) < Math.min(0.9, basePloMix + (ipVsOpen ? 0.2 : 0.1)))
+        ploMixFires(Math.min(0.9, basePloMix + (ipVsOpen ? 0.2 : 0.1))))
     ) {
       noteAuthority('squeeze_bluff');
       return {
         a: 'raiseTo',
-        to: ploRaiseTo(ctx.sizingMultiplier, potRaiseTo, rand),
+        to: ploTo(),
         receipt: 'v86_plo_squeeze',
       };
     }
@@ -3930,10 +4011,20 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       // Persona re-raise mix (default OFF): the draw is consumed here either
       // way; with the persona present it is discarded for the Horse's unit.
       (personaReRaise === undefined
-        ? rand() < bluffBudget * (ctx.isOmaha ? 0.22 : 0.3) * blockerMult
+        ? det
+          ? share(
+              'PF-3bet-bluff',
+              strength,
+              t(ctx.isOmaha ? 0.62 : 0.55),
+              threeBetThresh,
+              bluffBudget * (ctx.isOmaha ? 0.22 : 0.3) * blockerMult
+            )
+          : rand() < bluffBudget * (ctx.isOmaha ? 0.22 : 0.3) * blockerMult
         : personaBluffFires(
             personaReRaise,
-            rand(),
+            det
+              ? unitOf('PF-persona-unit', strength, t(ctx.isOmaha ? 0.62 : 0.55), threeBetThresh)
+              : rand(),
             bluffBudget * (ctx.isOmaha ? 0.22 : 0.3) * blockerMult,
             'squeeze'
           )) &&
@@ -3942,7 +4033,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
     ) {
       noteAuthority('squeeze_bluff');
       if (ctx.isPotLimit) {
-        return { a: 'raiseTo', to: ploRaiseTo(ctx.sizingMultiplier, potRaiseTo, rand) };
+        return { a: 'raiseTo', to: ploTo() };
       }
       // V28 AUDIT FIX: the bluff squeeze was sized 4.0-5.5x with no IP/OOP
       // split while the VALUE squeeze was 3.0-4.2x — the bluff was strictly
@@ -3952,7 +4043,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       const ipSq = position === 'late';
       const cashSize = cashThreeBet();
       if (cashSize) return cashSize;
-      const mult = (ipSq ? 2.9 : 3.7) - tourney3betTrim + callers * 1.0 + rand() * 0.4;
+      const mult = (ipSq ? 2.9 : 3.7) - tourney3betTrim + callers * 1.0 + sz('PF-3bet-size') * 0.4;
       return { a: 'raiseTo', to: currentBet * mult * ctx.sizingMultiplier };
     }
 
@@ -4005,10 +4096,20 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       // way; with the persona present it is discarded for the Horse's unit
       // (the squeeze unit when this block is the V85 squeeze, callers >= 1).
       (personaReRaise === undefined
-        ? rand() < (def72 ? bluff72 : bluffFreqHere)
+        ? det
+          ? share(
+              'PF-squeeze-bluff',
+              strength,
+              t53(bluffFloor, 'threeBet'),
+              threeBetThresh,
+              def72 ? bluff72 : bluffFreqHere
+            )
+          : rand() < (def72 ? bluff72 : bluffFreqHere)
         : personaBluffFires(
             personaReRaise,
-            rand(),
+            det
+              ? unitOf('PF-persona-unit', strength, t53(bluffFloor, 'threeBet'), threeBetThresh)
+              : rand(),
             def72 ? bluff72 : bluffFreqHere,
             callers >= 1 ? 'squeeze' : 'three_bet'
           )) &&
@@ -4017,12 +4118,12 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
     ) {
       noteAuthority('three_bet_bluff');
       if (ctx.isPotLimit) {
-        return { a: 'raiseTo', to: ploRaiseTo(ctx.sizingMultiplier, potRaiseTo, rand) };
+        return { a: 'raiseTo', to: ploTo() };
       }
       const ip = position === 'late';
       const cashSize = cashThreeBet();
       if (cashSize) return cashSize;
-      const mult = (ip ? 3.0 : 3.8) - tourney3betTrim + rand() * 0.4;
+      const mult = (ip ? 3.0 : 3.8) - tourney3betTrim + sz('PF-3bet-size') * 0.4;
       return { a: 'raiseTo', to: currentBet * mult * ctx.sizingMultiplier };
     }
 
@@ -4474,7 +4575,7 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
     ) {
       return {
         a: 'raiseTo',
-        to: ploRaiseTo(ctx.sizingMultiplier, potRaiseTo, rand),
+        to: ploTo(),
         receipt: 'plo_suited_aces_four_bet',
       };
     }
@@ -4554,11 +4655,11 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       ctx.maniacNoBluff !== true &&
       ctx.omahaElite?.canFourBetShallow === true &&
       strength >= Math.max(0.62, fourBetThresh - 0.14) &&
-      (ctx.plo3BetRoll ?? 0.4) < Math.min(0.85, (ctx.ploPersona3BetMix ?? 0.55) + 0.15)
+      ploMixFires(Math.min(0.85, (ctx.ploPersona3BetMix ?? 0.55) + 0.15))
     ) {
       return {
         a: 'raiseTo',
-        to: ploRaiseTo(ctx.sizingMultiplier, potRaiseTo, rand),
+        to: ploTo(),
         receipt: 'v86_plo_shallow_four_bet',
       };
     }
@@ -4579,9 +4680,9 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       }
       // Pot limit: the 4-bet is a pot raise for the same reason the 3-bet is.
       if (ctx.isPotLimit) {
-        return { a: 'raiseTo', to: ploRaiseTo(ctx.sizingMultiplier, potRaiseTo, rand) };
+        return { a: 'raiseTo', to: ploTo() };
       }
-      const mult = 2.2 + rand() * 0.4;
+      const mult = 2.2 + sz('PF-4bet-size') * 0.4;
       return { a: 'raiseTo', to: currentBet * mult * ctx.sizingMultiplier };
     }
 
@@ -4612,10 +4713,18 @@ function decidePreflopV7Core(ctx: PreflopCtx): PreflopIntent {
       strength >= t(0.72) &&
       strength < fourBetThresh &&
       currentBet * 2.3 < stack * 0.35 &&
-      rand() < bluffBudget * 0.22 * blockerMult * (aggro3 ? 1.5 : cash3 ? 1.4 : 1)
+      (det
+        ? share(
+            'PF-4bet-bluff',
+            strength,
+            t(0.72),
+            fourBetThresh,
+            bluffBudget * 0.22 * blockerMult * (aggro3 ? 1.5 : cash3 ? 1.4 : 1)
+          )
+        : rand() < bluffBudget * 0.22 * blockerMult * (aggro3 ? 1.5 : cash3 ? 1.4 : 1))
     ) {
       if (ctx.retireFourBetBluffBand !== true) {
-        const mult = 2.2 + rand() * 0.2;
+        const mult = 2.2 + sz('PF-4bet-bluff-size') * 0.2;
         return { a: 'raiseTo', to: currentBet * mult * ctx.sizingMultiplier };
       }
       // V76: the band rolled and is retired. Record it for the caller and

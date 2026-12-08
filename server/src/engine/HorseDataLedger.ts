@@ -1417,6 +1417,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaRiverRecordCountsMuckedBets',
+    "PLO-OWNER lead-9 lane RV 2026-11-27 (plo-lead7-01TLQer8/l9-river/BUILD.md). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. inside the people-measured heads-up river price the bettor's own river record also counts the river bets he had called and then mucked at the showdown as not value (a bet only, never in a re-raised pot); the people cell is unchanged; public events only.",
+    'V94'
+  ),
+  flag(
     'omahaMultiwayFieldIsPeopleMeasured',
     "PLO-OWNER lead-7 2026-11-27 (plo-lead7-01TLQer8/plo4-audit/FINDINGS.md). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. a multiway turn or river call is priced with each caller holding the PEOPLE-measured caller width and each player still to act continuing at the PEOPLE-measured multiway continue rate, both anchored to equilibrium; heads-up untouched; Horse play never enters. HorseOmahaMultiwayPeopleField.ts, HorseOmahaFacingBetPeoplePrior.data.ts",
     'V94'
@@ -1812,6 +1817,119 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'horse_estimates_seeded_decided',
     'HorseLogic.decide (horseEstimatesAreSeededPerNode frame)',
     'the decision rested on at least one node-seeded Monte Carlo estimate; it names the action decided (before: none, the option-off answer draws its sample from the shared stream) (horseEstimatesAreSeededPerNode)',
+    '2026-12-04'
+  ),
+  flag(
+    'preflopDecisionIsDeterministic',
+    'PLO-OWNER lead-14 lane PREFLOPROLL 2026-12-04 (plo-lead7-01TLQer8/l14-pfroll/BUILD.md). PLO4/PLO5 cash (high only, one board, no bomb pot) and NLH cash, tables and Lightning, preflop; default off (read === true). Owner 2026-12-03: never random coin flips. The decision is asked in a frame whose strategy stream is seeded by the node (own cards and public state) and put back; every class-A preflop draw takes its deterministic replacement: PRICED (the V38 call band calls iff the price is met), UNJITTERED (strength), SIZE (pot under pot limit, band centre in no-limit), UNPRICED (deterministic, not a price: the share rule for the bluff, limp, trap and PLO 3-bet mix sites) (HorsePreflopDeterministic.ts).',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_unjittered_strength',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'UNJITTERED: the V7 preflop strength jitter (+/-0.03) is 0 (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_priced_call_band',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'PRICED: facing a raise inside the V38 1.5-point band, call iff the variant price is met (gap >= 0), no coin (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_unpriced_plo_three_bet_mix',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'UNPRICED (deterministic, not a price): the PLO 3-bet / squeeze / shallow 4-bet persona mix goes to the top share of the hand own elite class (no player-id hash) (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_unpriced_refused_draw',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'a HorsePreflop draw reached the refusing sentinel under the option (must never fire; the law requires 0) (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_unpriced_limp_trap',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'UNPRICED (deterministic, not a price): the monster over-limp trap share goes to the top of [0.93, 1] (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_unpriced_bvb_limp',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'UNPRICED (deterministic, not a price): the blind-vs-blind small blind limp share goes to the top of its band (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_unpriced_limp_behind',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'UNPRICED (deterministic, not a price): the limp-behind / complete share goes to the top of its band (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_unpriced_slowplay_flat',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'UNPRICED (deterministic, not a price): the premium slowplay flat share goes to the top of [0.95, 1] (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_unpriced_squeeze_bluff',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'UNPRICED (deterministic, not a price): the V7 squeeze bluff share goes to the top of its strength band (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_unpriced_three_bet_bluff',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'UNPRICED (deterministic, not a price): the V7 3-bet bluff (and V85 squeeze) share goes to the top of its strength band (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_unpriced_persona_unit',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'UNPRICED (deterministic, not a price): the persona re-raise unit is the hand place in the band (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_unpriced_four_bet_bluff',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'UNPRICED (deterministic, not a price): the NLH 4-bet bluff share goes to the top of its strength band (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_unpriced_vpip_floor_call',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'UNPRICED (deterministic, not a price): the VPIP-floor call is made iff its share q >= 0.5 (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_size_open',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'SIZE: the open is the centre of its band (no draw, nearest chip step) (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_size_three_bet',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'SIZE: the 3-bet is the centre of its band (no draw) (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_size_four_bet',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'SIZE: the 4-bet multiplier is the centre of its band (no draw) (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_size_pot',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'SIZE: the pot-limit raise is the pot (no shade draw) (preflopDecisionIsDeterministic)',
+    '2026-12-04'
+  ),
+  receipt(
+    'preflop_deterministic_tie',
+    'HorseLogic.decide (preflopDecisionIsDeterministic frame) / HorsePreflop (HorsePreflopDeterministic)',
+    'an exact tie decided by the fixed tie rule (the measured branch, else the equilibrium action) (preflopDecisionIsDeterministic)',
     '2026-12-04'
   ),
   flag(
@@ -3410,6 +3528,16 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
   flag(
     'holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced',
     "PLO-OWNER lead-10 2026-11-28 (lane nlt; owner: 'all overfolding fixes for PLO4, PLO5 and No Limit'; owner rule: floating a street is right only when the Horse will continue later, calling and then folding to every later barrel must stop; 30 days of NLH cash against people: the first bet of a heads-up turn after a checked-through flop folded the Horse 57.8% of the time against a pure-bluff break-even of 36.3%, +2.26 bb per bet). Default off (read === true), Evidence in docs/horse-option-authority.d. No-limit hold'em cash (table and Lightning), one board, heads-up, the flop checked through, limped and single-raised pots: facing the turn's first bet the brain's fold becomes a call when the call is worth more than the fold with the river played to a plan (HorseHoldemTurnRiverPlan: his turn range from his own turn stabs, then people's measured turn bets with the hidden bets counted, then equilibrium; on every river card his barrel is the part of that range whose make-up matches his river bets after his own turn bet, his own shown river bets, then people's, then equilibrium; the Horse calls it where the river price calls); facing that bettor's first river bet after the call, the brain's fold becomes a call where the same plan calls. Never folds a call, never raises.",
+    "Hold'em Strategy"
+  ),
+  flag(
+    'holdemBluffRollIsPricedOnPeople',
+    "PLO-OWNER lead-14 worker VALUE-RANDVAL 2026-12-03 (plo-lead7-01TLQer8/l14-hbr2/BUILD.md; v2 of holdemBluffRollIsPriced). NLH cash (table and Lightning), one board, two cards, no limit, heads-up, nothing to call: at the generic c-bet roll on the flop and the heads-up pure-bluff roll on every street, no roll; the size whose lower-bound gain over the check on PEOPLE's measured fold to a first wager (flop: HorseHoldemPeopleFlopFoldTables.json; turn and river: the people turn/river fold modules), scaled by his own record, clears the fold's error is bet, else the site checks. Reads the site's own equity, no range or equity fill. Default OFF.",
+    "Hold'em Strategy"
+  ),
+  flag(
+    'holdemFlopFirstBetIsPriced',
+    "PLO-OWNER lead-14 worker NLHFLOP 2026-12-03 (plo-lead7-01TLQer8/l14-nlhflop/BUILD.md; owner 5:49 PM CST Dec 3: never coin flips). NLH cash (table and Lightning), one board, two cards, no limit, heads-up, the FLOP, nothing to call: at the first of the five flop coin flips a node reaches (flop/turn bluff table, thin value roll, generic c-bet roll, semi-bluff roll, heads-up pure-bluff roll) no roll; the size in {0.33, 0.5, 0.75} pot whose gain over the check clears its uncertainty is bet, else check, final for the brain. His fold: his decayed fold-to-bet record shrunk to people's measured flop table (HorseHoldemFlopFirstBetPeopleFold.json) shrunk to equilibrium; his raise share from the table; the Horse's own equity (already measured) and its share when called (floored by its own outs). No range read, no equity fill, no draw. Turn and river never read it. Default OFF.",
     "Hold'em Strategy"
   ),
   flag(
@@ -6981,6 +7109,18 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'omaha_hidden_bets_prior_read',
     'HorseLogic omahaFacingBetEvRule / omahaFlopPressureCapIsPriced (HorseOmahaPeoplePriorHidden)',
     'the flop or turn people cell was read from the hidden-bet split cells and the record counted his hidden bets (omahaPeoplePriorCountsHiddenBets)',
+    'V94'
+  ),
+  receipt(
+    'omaha_river_mucked_bets_record_read',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaPeoplePriorHidden omahaRiverRecordCountsMuckedBets)',
+    "the bettor's river record held river bets he had called and mucked and the river price counted them as not value (omahaRiverRecordCountsMuckedBets)",
+    'V94'
+  ),
+  receipt(
+    'omaha_river_mucked_bets_record_changed',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaPeoplePriorHidden omahaRiverRecordCountsMuckedBets)',
+    "counting the bettor's called-and-mucked river bets as not value changed the river facing-bet verdict (omahaRiverRecordCountsMuckedBets)",
     'V94'
   ),
   receipt(
@@ -11664,6 +11804,114 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     "Hold'em Strategy"
   ),
   receipt(
+    'holdem_bluff_roll_people_cbet_bet',
+    'HorseLogic.decidePostflop (holdemBluffRollIsPricedOnPeople)',
+    "the flop c-bet roll did not roll: a size cleared the check on people's measured fold (holdemBluffRollIsPricedOnPeople)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_bluff_roll_people_cbet_check',
+    'HorseLogic.decidePostflop (holdemBluffRollIsPricedOnPeople)',
+    "the flop c-bet roll did not roll: no size cleared the check on people's measured fold (holdemBluffRollIsPricedOnPeople)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_bluff_roll_people_purebluff_bet',
+    'HorseLogic.decidePostflop (holdemBluffRollIsPricedOnPeople)',
+    "the heads-up pure-bluff roll did not roll: a size cleared the check on people's measured fold (holdemBluffRollIsPricedOnPeople)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_bluff_roll_people_purebluff_check',
+    'HorseLogic.decidePostflop (holdemBluffRollIsPricedOnPeople)',
+    "the heads-up pure-bluff roll did not roll: no size cleared the check on people's measured fold (holdemBluffRollIsPricedOnPeople)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_bluff_roll_people_bet',
+    'HorseLogic.decidePostflop (holdemBluffRollIsPricedOnPeople)',
+    'per-hand acted receipt: the priced bet at a bluff-roll site (holdemBluffRollIsPricedOnPeople)',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_bluff_roll_people_check',
+    'HorseLogic.decidePostflop (holdemBluffRollIsPricedOnPeople)',
+    'per-hand acted receipt: the priced check at a bluff-roll site (holdemBluffRollIsPricedOnPeople)',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_flop_first_bet_r1_bet',
+    'HorseLogic.decidePostflop (holdemFlopFirstBetIsPriced)',
+    "the flop/turn bluff table did not roll on the flop: a size cleared the check on his fold, the Horse's equity and its share when called (holdemFlopFirstBetIsPriced)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_flop_first_bet_r1_check',
+    'HorseLogic.decidePostflop (holdemFlopFirstBetIsPriced)',
+    "the flop/turn bluff table did not roll on the flop: no size cleared the check on his fold, the Horse's equity and its share when called (holdemFlopFirstBetIsPriced)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_flop_first_bet_thin_bet',
+    'HorseLogic.decidePostflop (holdemFlopFirstBetIsPriced)',
+    "the thin value roll did not roll on the flop: a size cleared the check on his fold, the Horse's equity and its share when called (holdemFlopFirstBetIsPriced)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_flop_first_bet_thin_check',
+    'HorseLogic.decidePostflop (holdemFlopFirstBetIsPriced)',
+    "the thin value roll did not roll on the flop: no size cleared the check on his fold, the Horse's equity and its share when called (holdemFlopFirstBetIsPriced)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_flop_first_bet_cbet_bet',
+    'HorseLogic.decidePostflop (holdemFlopFirstBetIsPriced)',
+    "the generic c-bet roll did not roll on the flop: a size cleared the check on his fold, the Horse's equity and its share when called (holdemFlopFirstBetIsPriced)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_flop_first_bet_cbet_check',
+    'HorseLogic.decidePostflop (holdemFlopFirstBetIsPriced)',
+    "the generic c-bet roll did not roll on the flop: no size cleared the check on his fold, the Horse's equity and its share when called (holdemFlopFirstBetIsPriced)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_flop_first_bet_semibluff_bet',
+    'HorseLogic.decidePostflop (holdemFlopFirstBetIsPriced)',
+    "the semi-bluff roll did not roll on the flop: a size cleared the check on his fold, the Horse's equity and its share when called (holdemFlopFirstBetIsPriced)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_flop_first_bet_semibluff_check',
+    'HorseLogic.decidePostflop (holdemFlopFirstBetIsPriced)',
+    "the semi-bluff roll did not roll on the flop: no size cleared the check on his fold, the Horse's equity and its share when called (holdemFlopFirstBetIsPriced)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_flop_first_bet_purebluff_bet',
+    'HorseLogic.decidePostflop (holdemFlopFirstBetIsPriced)',
+    "the heads-up pure-bluff roll did not roll on the flop: a size cleared the check on his fold, the Horse's equity and its share when called (holdemFlopFirstBetIsPriced)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_flop_first_bet_purebluff_check',
+    'HorseLogic.decidePostflop (holdemFlopFirstBetIsPriced)',
+    "the heads-up pure-bluff roll did not roll on the flop: no size cleared the check on his fold, the Horse's equity and its share when called (holdemFlopFirstBetIsPriced)",
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_flop_first_bet_priced_bet',
+    'HorseLogic.decidePostflop (holdemFlopFirstBetIsPriced)',
+    'per-hand acted receipt: the priced flop first bet in place of a flop coin flip (holdemFlopFirstBetIsPriced)',
+    "Hold'em Strategy"
+  ),
+  receipt(
+    'holdem_flop_first_bet_priced_check',
+    'HorseLogic.decidePostflop (holdemFlopFirstBetIsPriced)',
+    'per-hand acted receipt: the priced flop first check in place of a flop coin flip (holdemFlopFirstBetIsPriced)',
+    "Hold'em Strategy"
+  ),
+  receipt(
     'holdem_turn_people_bluff_bet',
     'HorseLogic.holdemOpeningPriced (holdemTurnBluffIsPricedOnPeople)',
     "not facing a wager heads-up (NLH cash), turn after a checked-through flop, a check became a bluff: priced on his own turn record by size and people's measured turn fold for the Horse's line and the bet's size it clears the check by more than the error of his fold, and the Horse's cards block his calling part or its range outscores his",
@@ -12242,6 +12490,10 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
 > = Object.freeze({
   // the people-measured raise fold leg moves prices; its receipts are named by prefix (the priced raise options name the changes)
   omahaRaiseFoldIsPeopleMeasured: { prefixes: ['omaha_raise_fold_people_measured_'] },
+  // the hold'em bluff-roll price on people names its answers by prefix (lead-14 VALUE-RANDVAL)
+  holdemBluffRollIsPricedOnPeople: { prefixes: ['holdem_bluff_roll_people_'] },
+  // the NLH flop first-bet price names its answers by prefix (lead-14 NLHFLOP)
+  holdemFlopFirstBetIsPriced: { prefixes: ['holdem_flop_first_bet_'] },
   // the street flag acts only through the math core; its receipts are the core's, legitimate while the core is on
   omahaMathCorePlo5Flop: { prefixes: ['omaha_math_core_'], unlessOn: ['omahaMathCore'] },
   horseActionTimeIsPublicOnly: NO_OWN_RECEIPT(
@@ -12320,6 +12572,8 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaMultiwayFieldIsPeopleMeasured: { prefixes: ['omaha_mw_people_field_'] },
   // the hidden-bet people cells name their own receipt in its description
   omahaPeoplePriorCountsHiddenBets: { prefixes: ['omaha_hidden_bets_prior_'] },
+  // the river record's mucked bets name their own receipts in their descriptions; declared by prefix
+  omahaRiverRecordCountsMuckedBets: { prefixes: ['omaha_river_mucked_bets_record_'] },
   // the give-up pricing names its own receipts in their descriptions; declared by prefix
   omahaHiddenBetsArePricedAsGiveUps: { prefixes: ['omaha_hidden_give_up_'] },
   // the pot-type river cell names its own receipt in its description; declared by prefix
@@ -12356,6 +12610,8 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaBarrelPlanRollIsPriced: { prefixes: ['omaha_bluff_roll_priced_'] },
   // the V7 thin-value price names its two answers by prefix
   omahaThinValueBetIsPricedOnContinuingRange: { prefixes: ['omaha_thin_value_priced_'] },
+  // the preflop draw replacements name their receipts per kind and site (preflop_deterministic_<kind>_<site>)
+  preflopDecisionIsDeterministic: { prefixes: ['preflop_deterministic_'] },
   // the value-roll price names its answers by prefix (priced and unpriced, per site)
   omahaValueRollIsPriced: { prefixes: ['omaha_value_roll_priced_', 'omaha_value_roll_unpriced_'] },
   // the raised-own-bet record price names its own receipts in their descriptions; declared by prefix

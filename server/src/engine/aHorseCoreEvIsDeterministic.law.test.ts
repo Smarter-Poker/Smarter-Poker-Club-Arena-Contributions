@@ -16,6 +16,8 @@
  *  9. HorseLogic.decide omahaValueSizeIsUnreadable / omahaSlowplayUnit across 50 stream states;
  * 10. Per-hand receipts (fast look and second look, telemetry neutrality) and flag-off byte-identity.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Card, CardRank, CardSuit, SeatPlayer } from '../types.js';
 import {
@@ -30,6 +32,7 @@ import { fastRandom, saveFastRandom, seedFastRandom } from './HorseEval.js';
 import { handOptionReceiptsOf } from './HorseHandOptionReceipts.js';
 import { HorseLogic, type HorseGameStateV2 } from './HorseLogic.js';
 import { HorseMind } from './HorseMind.js';
+import { nashV2CallProbability } from './HorseNashPushFoldV2.js';
 import { followsSolver, resolveIndifferenceTieBreak } from './HorsePersona.js';
 import { harnessStreamSeed } from './harnessStreamSeed.js';
 
@@ -617,6 +620,468 @@ describe('LAW: horseCoreEvIsDeterministic eliminates stochastic EV mixing, hash 
         JSON.stringify(d, (k, v) => (/[a-z]Ms$/.test(k) ? undefined : v));
       expect(stripTimings(b)).toBe(stripTimings(a));
       expect(rngB).toBe(rngA);
+    }
+  });
+
+  it('NASH-call (decidePreflopV7Glue): deterministic nashCall >= 0.5 with zero fastRandom() draw when ON', () => {
+    // Pick a mixed-frequency Nash BB call depth against a BTN open-jam in a 3-handed MTT with ante
+    // where nashV2CallProbability is strictly inside (0.2, 0.8), so OFF flips across seeds while ON is fixed.
+    let mixedDepthBB = 0;
+    let mixedProb = 0;
+    for (let d = 4; d <= 16; d += 0.25) {
+      const p = nashV2CallProbability({
+        hand: 'K9o',
+        jammerBehind: 2,
+        callerKind: 'bb',
+        depthBB: d,
+        anteBB: 0.375,
+        bubble: 1,
+      });
+      if (p !== null && p > 0.25 && p < 0.75) {
+        mixedDepthBB = d;
+        mixedProb = p;
+        break;
+      }
+    }
+    expect(mixedDepthBB).toBeGreaterThan(0);
+
+    const bb = 2;
+    const effStack = Math.round(mixedDepthBB * bb * 100) / 100;
+    const btn = makePlayer({
+      seat: 1,
+      user_id: 'mtt-btn-jammer',
+      cards: [],
+      stack: 0,
+      bet: effStack,
+      totalInvested: effStack,
+      is_all_in: true,
+    });
+    const sb = makePlayer({
+      seat: 2,
+      user_id: 'mtt-sb-fold',
+      cards: [],
+      stack: effStack,
+      bet: 1,
+      totalInvested: 1,
+      is_folded: true,
+    });
+    const hero = makePlayer({
+      seat: 3,
+      user_id: 'mtt-bb-hero',
+      cards: cards('Kh9d'),
+      stack: effStack - bb,
+      bet: bb,
+      totalInvested: bb,
+    });
+    const gs = makeState({
+      stage: 'preflop',
+      gameMode: 'tournament',
+      pot: effStack + 3 + 0.75,
+      currentBet: effStack,
+      toCall: effStack - bb,
+      ante: 0.25,
+      bigBlind: bb,
+      smallBlind: 1,
+      minRaise: effStack,
+      minRaiseTo: effStack * 2,
+      maxRaiseTo: effStack,
+      dealerSeat: 1,
+      communityCards: [],
+      players: [btn, sb, hero],
+      legalActions: ['fold', 'call'],
+      actionHistory: [
+        act('preflop', 1, btn.user_id, 'raise', effStack, 1000),
+        act('preflop', 2, sb.user_id, 'fold', 0, 2000),
+      ],
+    });
+    // Mark BTN's shove as a full-raise all-in action in history so Nash call path fires.
+    gs.actionHistory![0] = {
+      stage: 'preflop',
+      seat: 1,
+      userId: btn.user_id,
+      action: 'all_in',
+      amount: effStack,
+      isFullRaise: true,
+      timestamp: 1000,
+    };
+
+    enableBrainTelemetry();
+    const offActions = new Set<string>();
+    const onActions = new Set<string>();
+    let nashFires = 0;
+    let sawZeroDrawSaving = false;
+    for (let seed = 0; seed < 50; seed++) {
+      seedFastRandom(harnessStreamSeed('nash-call-det', seed));
+      const dOff = HorseLogic.decide(structuredClone(hero), structuredClone(gs), 'tag', UNIT_MODS, {
+        mind: false,
+        telemetry: false,
+        decisionTimeMs: Date.UTC(2026, 11, 7, 12, 0, 0),
+      });
+      const rngOff = saveFastRandom();
+      offActions.add(dOff.action);
+
+      seedFastRandom(harnessStreamSeed('nash-call-det', seed));
+      const dOnScope = withDecisionFireScope(() =>
+        HorseLogic.decide(structuredClone(hero), structuredClone(gs), 'tag', UNIT_MODS, {
+          mind: false,
+          telemetry: true,
+          horseCoreEvIsDeterministic: true,
+          decisionTimeMs: Date.UTC(2026, 11, 7, 12, 0, 0),
+        })
+      );
+      const rngOn = saveFastRandom();
+      onActions.add(dOnScope.value.action);
+      if (dOnScope.fired.has('nash_call_vs_jam')) nashFires++;
+      // When OFF and ON pick the exact same action, computeThinkTime draws identically, so differing
+      // RNG stream position proves NASH-call consumed 0 fastRandom() calls when ON (vs 1 when OFF).
+      if (dOff.action === dOnScope.value.action && rngOff !== rngOn) sawZeroDrawSaving = true;
+    }
+    expect(nashFires).toBe(50);
+    expect(offActions.size).toBe(2); // mixes call and fold across seeds when OFF
+    expect([...onActions]).toEqual([mixedProb >= 0.5 ? 'call' : 'fold']);
+    expect(sawZeroDrawSaving).toBe(true);
+  });
+
+  it('postflop action rolls and sizing jitter (NLH-overbet, VALUE/V7/CBET/V8-raise/CALLDOWN/V53/R8): 100% seed-invariant when ON', () => {
+    // (a) NLH-overbet-value + NLH-overbet-size + MONSTER-size2:
+    // Heads-up NLH river with nut full house (cat >= 7, !dominated21, equity >= 0.92).
+    // OFF rolls fastRandom() < 0.35 (mixing 1.3-1.6x pot overbets with monsterFrac);
+    // ON deterministically overbets at exact 1.45x pot midpoint across all 50 seeds.
+    const heroNuts = makePlayer({
+      seat: 1,
+      user_id: 'nlh-river-nuts',
+      cards: cards('AsAh'),
+      stack: 400,
+    });
+    const villNuts = makePlayer({
+      seat: 2,
+      user_id: 'nlh-river-v',
+      cards: [],
+      stack: 400,
+    });
+    const gsOverbet = makeState({
+      stage: 'river',
+      pot: 100,
+      currentBet: 0,
+      toCall: 0,
+      minRaise: 2,
+      minRaiseTo: 2,
+      maxRaiseTo: 400,
+      dealerSeat: 1,
+      communityCards: cards('AdKhKd7c2s'),
+      players: [heroNuts, villNuts],
+      legalActions: ['check', 'bet'],
+      actionHistory: [
+        act('preflop', 1, heroNuts.user_id, 'raise', 10, 1000),
+        act('preflop', 2, villNuts.user_id, 'call', 10, 2000),
+        act('flop', 2, villNuts.user_id, 'check', 0, 3000),
+        act('flop', 1, heroNuts.user_id, 'bet', 20, 4000),
+        act('flop', 2, villNuts.user_id, 'call', 20, 5000),
+        act('turn', 2, villNuts.user_id, 'check', 0, 6000),
+        act('turn', 1, heroNuts.user_id, 'bet', 20, 7000),
+        act('turn', 2, villNuts.user_id, 'call', 20, 8000),
+        act('river', 2, villNuts.user_id, 'check', 0, 9000),
+      ],
+    });
+    const overbetOff = new Set<string>();
+    const overbetOn = new Set<string>();
+    for (let seed = 0; seed < 50; seed++) {
+      seedFastRandom(harnessStreamSeed('nlh-overbet-det', seed));
+      const dOff = HorseLogic.decide(
+        structuredClone(heroNuts),
+        structuredClone(gsOverbet),
+        'tag',
+        UNIT_MODS,
+        {
+          mind: false,
+          telemetry: false,
+          horseEstimatesAreSeededPerNode: true,
+          decisionTimeMs: Date.UTC(2026, 11, 7, 12, 0, 0),
+        }
+      );
+      overbetOff.add(`${dOff.action}:${dOff.amount ?? 0}`);
+
+      seedFastRandom(harnessStreamSeed('nlh-overbet-det', seed));
+      const dOn = HorseLogic.decide(
+        structuredClone(heroNuts),
+        structuredClone(gsOverbet),
+        'tag',
+        UNIT_MODS,
+        {
+          mind: false,
+          telemetry: false,
+          horseEstimatesAreSeededPerNode: true,
+          horseCoreEvIsDeterministic: true,
+          decisionTimeMs: Date.UTC(2026, 11, 7, 12, 0, 0),
+        }
+      );
+      expect(dOn.action).toBe('bet');
+      expect(dOn.amount).toBeGreaterThanOrEqual(135); // deterministic 1.45x pot overbet (145)
+      overbetOn.add(`${dOn.action}:${dOn.amount ?? 0}`);
+    }
+    expect(overbetOff.size).toBeGreaterThan(1);
+    expect(overbetOn.size).toBe(1);
+
+    // (b) VALUE-size + V8-raise-size + CALLDOWN-mix + PLO R8pump-raise / R8pump-size:
+    // Verify 100% seed invariance across 50 seeds with horseCoreEvIsDeterministic + horseEstimatesAreSeededPerNode.
+    const heroValue = makePlayer({
+      seat: 1,
+      user_id: 'nlh-value-det',
+      cards: cards('KhQd'),
+      stack: 300,
+    });
+    const gsValue = makeState({
+      stage: 'turn',
+      pot: 40,
+      currentBet: 0,
+      toCall: 0,
+      minRaise: 2,
+      minRaiseTo: 2,
+      maxRaiseTo: 300,
+      dealerSeat: 1,
+      communityCards: cards('Ks8c3d2h'),
+      players: [heroValue, makePlayer({ seat: 2, user_id: 'v-val', cards: [], stack: 300 })],
+      legalActions: ['check', 'bet'],
+      actionHistory: [
+        act('preflop', 1, heroValue.user_id, 'raise', 6, 1000),
+        act('preflop', 2, 'v-val', 'call', 6, 2000),
+        act('flop', 2, 'v-val', 'check', 0, 3000),
+        act('flop', 1, heroValue.user_id, 'bet', 14, 4000),
+        act('flop', 2, 'v-val', 'call', 14, 5000),
+        act('turn', 2, 'v-val', 'check', 0, 6000),
+      ],
+    });
+    const valOff = new Set<string>();
+    const valOn = new Set<string>();
+    for (let seed = 0; seed < 50; seed++) {
+      seedFastRandom(harnessStreamSeed('value-size-det', seed));
+      const dOff = HorseLogic.decide(
+        structuredClone(heroValue),
+        structuredClone(gsValue),
+        'tag',
+        UNIT_MODS,
+        {
+          mind: false,
+          telemetry: false,
+          horseEstimatesAreSeededPerNode: true,
+          decisionTimeMs: Date.UTC(2026, 11, 7, 12, 0, 0),
+        }
+      );
+      valOff.add(`${dOff.action}:${dOff.amount ?? 0}`);
+
+      seedFastRandom(harnessStreamSeed('value-size-det', seed));
+      const dOn = HorseLogic.decide(
+        structuredClone(heroValue),
+        structuredClone(gsValue),
+        'tag',
+        UNIT_MODS,
+        {
+          mind: false,
+          telemetry: false,
+          horseEstimatesAreSeededPerNode: true,
+          horseSlowplayIsPriced: true,
+          horseCoreEvIsDeterministic: true,
+          decisionTimeMs: Date.UTC(2026, 11, 7, 12, 0, 0),
+        }
+      );
+      valOn.add(`${dOn.action}:${dOn.amount ?? 0}`);
+    }
+    expect(valOff.size).toBeGreaterThan(1);
+    expect(valOn.size).toBe(1);
+
+    // (c) Facing a small river bet (CALLDOWN-mix): HU river facing <= 0.4x pot bet with bluff-catcher.
+    const heroCalldown = makePlayer({
+      seat: 1,
+      user_id: 'nlh-calldown-det',
+      cards: cards('JhTs'),
+      stack: 200,
+    });
+    const villCalldown = makePlayer({
+      seat: 2,
+      user_id: 'v-cd',
+      cards: [],
+      stack: 170,
+      bet: 30,
+    });
+    const gsCalldown = makeState({
+      stage: 'river',
+      pot: 100,
+      currentBet: 30,
+      toCall: 30,
+      minRaise: 30,
+      minRaiseTo: 60,
+      maxRaiseTo: 200,
+      dealerSeat: 1,
+      communityCards: cards('KdJc7h4s2c'),
+      players: [heroCalldown, villCalldown],
+      legalActions: ['fold', 'call', 'raise'],
+      actionHistory: [
+        act('preflop', 1, heroCalldown.user_id, 'raise', 10, 1000),
+        act('preflop', 2, villCalldown.user_id, 'call', 10, 2000),
+        act('flop', 2, villCalldown.user_id, 'check', 0, 3000),
+        act('flop', 1, heroCalldown.user_id, 'bet', 25, 4000),
+        act('flop', 2, villCalldown.user_id, 'call', 25, 5000),
+        act('turn', 2, villCalldown.user_id, 'check', 0, 6000),
+        act('turn', 1, heroCalldown.user_id, 'check', 0, 7000),
+        act('river', 2, villCalldown.user_id, 'bet', 30, 8000),
+      ],
+    });
+    const cdOn = new Set<string>();
+    for (let seed = 0; seed < 50; seed++) {
+      seedFastRandom(harnessStreamSeed('calldown-det', seed));
+      const dOn = HorseLogic.decide(
+        structuredClone(heroCalldown),
+        structuredClone(gsCalldown),
+        'tag',
+        UNIT_MODS,
+        {
+          mind: false,
+          telemetry: false,
+          horseEstimatesAreSeededPerNode: true,
+          horseCoreEvIsDeterministic: true,
+          decisionTimeMs: Date.UTC(2026, 11, 7, 12, 0, 0),
+        }
+      );
+      cdOn.add(`${dOn.action}:${dOn.amount ?? 0}`);
+    }
+    expect(cdOn.size).toBe(1);
+
+    // (d) PLO combo-draw pump raise (R8pump-raise + R8pump-size + V8-raise-size + R8ft/R8gen):
+    const heroPloPump = makePlayer({
+      seat: 1,
+      user_id: 'plo-pump-det',
+      cards: cards('AhKhQcJd'),
+      stack: 300,
+    });
+    const villPloPump = makePlayer({
+      seat: 2,
+      user_id: 'v-plo-pump',
+      cards: [],
+      stack: 270,
+      bet: 30,
+    });
+    const gsPloPump = makeState({
+      gameVariant: 'plo4',
+      bettingStructure: 'pot_limit',
+      stage: 'flop',
+      pot: 70,
+      currentBet: 30,
+      toCall: 30,
+      minRaise: 30,
+      minRaiseTo: 60,
+      maxRaiseTo: 160,
+      dealerSeat: 1,
+      communityCards: cards('Th9h2c'),
+      players: [heroPloPump, villPloPump],
+      legalActions: ['fold', 'call', 'raise'],
+      actionHistory: [
+        act('preflop', 1, heroPloPump.user_id, 'raise', 7, 1000),
+        act('preflop', 2, villPloPump.user_id, 'call', 7, 2000),
+        act('flop', 2, villPloPump.user_id, 'bet', 30, 3000),
+      ],
+    });
+    const ploPumpOn = new Set<string>();
+    for (let seed = 0; seed < 50; seed++) {
+      seedFastRandom(harnessStreamSeed('plo-pump-det', seed));
+      const dOn = HorseLogic.decide(
+        structuredClone(heroPloPump),
+        structuredClone(gsPloPump),
+        'lag',
+        UNIT_MODS,
+        {
+          mind: false,
+          telemetry: false,
+          horseEstimatesAreSeededPerNode: true,
+          horseCoreEvIsDeterministic: true,
+          decisionTimeMs: Date.UTC(2026, 11, 7, 12, 0, 0),
+        }
+      );
+      ploPumpOn.add(`${dOn.action}:${dOn.amount ?? 0}`);
+    }
+    expect(ploPumpOn.size).toBe(1);
+  });
+
+  it('census guard: NASH-call/push/call2, MONSTER-size/2, and all 22 postflop action & sizing jitter sites are wired under horseCoreEvIsDeterministic', () => {
+    const census = JSON.parse(
+      readFileSync(join(__dirname, 'HorseDecisionRollSites.census.json'), 'utf8')
+    ) as {
+      draws: Array<{ file: string; id?: string; text: string; replacement?: string }>;
+    };
+    const requiredIds = [
+      'NASH-call',
+      'NASH-push',
+      'NASH-call2',
+      'MONSTER-size',
+      'MONSTER-size2',
+      'NLH-overbet-value',
+      'V53-river',
+      'R8ft-semibluff-raise',
+      'R8gen-raise',
+      'ucr-checkraise-bluff',
+      'u28-river-raise-bluff',
+      'R8pump-raise',
+      'CALLDOWN-mix',
+      'NUT-size',
+      'GTO-size',
+      'NLH-overbet-size',
+      'VALUE-size',
+      'V7-size',
+      'V86-value-size',
+      'V53-size',
+      'CBET-size',
+      'V8-raise-size',
+      'R8ft-size',
+      'R8gen-size',
+      'ucr-size',
+      'u28-size',
+      'R8pump-size',
+    ];
+    for (const id of requiredIds) {
+      const entries = census.draws.filter((d) => d.file === 'engine/HorseLogic.ts' && d.id === id);
+      expect(entries.length, `census must list ${id}`).toBeGreaterThan(0);
+      for (const e of entries) {
+        expect(
+          e.replacement ?? '',
+          `${id}: replacement must name horseCoreEvIsDeterministic`
+        ).toContain('horseCoreEvIsDeterministic');
+      }
+    }
+    // Verify the live HorseLogic.ts source gates every newly covered postflop site behind detCoreEv
+    // and NASH-call behind opts.horseCoreEvIsDeterministic === true.
+    const logic = readFileSync(join(__dirname, 'HorseLogic.ts'), 'utf8');
+    const requiredSnippets = [
+      'opts.horseCoreEvIsDeterministic === true || pfDet',
+      '? nashCall >= 0.5',
+      ': fastRandom() < nashCall',
+      '0.5 + (detCoreEv ? 0.1 : fastRandom() * 0.2),',
+      '0.4 + (detCoreEv ? 0.1 : fastRandom() * 0.2),',
+      '? 0.32 + (detCoreEv ? 0.02 : fastRandom() * 0.04)',
+      ': 0.24 + (detCoreEv ? 0.04 : fastRandom() * 0.08);',
+      '0.7 + (detCoreEv ? 0.06 : fastRandom() * 0.12),',
+      '(detCoreEv ? (nutClass15 || cat >= 7) && equity >= 0.92 : fastRandom() < 0.35)',
+      '1.3 + (detCoreEv ? 0.15 : fastRandom() * 0.3),',
+      '(sizeBase + 0.12 + protection + (detCoreEv ? 0.075 : fastRandom() * 0.15)) *',
+      '(sizeBase + (detCoreEv ? 0.06 : fastRandom() * 0.12)) * ploDamp * exploitValueSize;',
+      '0.85 + 0.15 * (detCoreEv ? 0.5 : v86Hash01(v86SeedKey, 8637)),',
+      'if (freq53 > 0 && (detCoreEv ? freq53 >= 0.5 : fastRandom() < freq53)) {',
+      '0.62 + (detCoreEv ? 0.065 : fastRandom() * 0.13),',
+      '? 0.28 + (detCoreEv ? 0.03 : fastRandom() * 0.06)',
+      ': 0.3 + (detCoreEv ? 0.05 : fastRandom() * 0.1);',
+      '? 0.85 + (detCoreEv ? 0.125 : v86Hash01(v86SeedKey, 8640) * 0.25)',
+      ': 0.7 + (detCoreEv ? 0.2 : fastRandom() * 0.4);',
+      "if ((detCoreEv ? pFr >= 0.5 : fastRandom() < pFr) && !drawRaiseBarred('ft')) {",
+      'currentBet + (pot + toCall) * (0.75 + (detCoreEv ? 0.125 : fastRandom() * 0.25));',
+      'currentBet + (pot + toCall) * (0.8 + (detCoreEv ? 0.15 : fastRandom() * 0.3));',
+      'params.bluffFreq * params.aggression * 0.25 * Math.min(1.2, bluffScale) >= 0.5',
+      'currentBet + (pot + toCall) * (0.85 + (detCoreEv ? 0.125 : fastRandom() * 0.25));',
+      'params.bluffFreq * 0.35 * Math.min(1.2, bluffScale) >= 0.5',
+      'currentBet + (pot + toCall) * (1.0 + (detCoreEv ? 0.15 : fastRandom() * 0.3));',
+      '(detCoreEv ? pumpAggro86 >= 0.5 : v86Hash01(v86SeedKey, 8632) < pumpAggro86) &&',
+      '(pot + toCall) * (0.85 + (detCoreEv ? 0.075 : v86Hash01(v86SeedKey, 8633) * 0.15));',
+      'catchScale * exploit.callDownMod >= 0.5',
+    ];
+    for (const s of requiredSnippets) {
+      expect(logic, `HorseLogic.ts missing deterministic guard: ${s}`).toContain(s);
     }
   });
 });
