@@ -199,6 +199,8 @@ describe('Every rebuy tournament includes an add-on (owner 2026-12-07 hardening 
     expect(reduction).toContain("IS DISTINCT FROM '4d3f67afc86d1ad3a0736e32038eaf51'");
     expect(reduction).not.toContain("IS DISTINCT FROM 'e5aceb097afae77a6890e460e3c1d0e1'");
     expect(reduction).toContain('MIDWAY_CATALOG_REBUY_ADDON_REGRESSION');
+    expect(reduction).toContain('SELECT $midway_cat$');
+    expect(reduction).toContain('s.active IS DISTINCT FROM c.active');
   });
 });
 
