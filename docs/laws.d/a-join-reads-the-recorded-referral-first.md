@@ -1,3 +1,5 @@
 # tests/a-join-reads-the-recorded-referral-first.law.test.ts
 
 Dan, 2026-12-07: "WHY WOULD THEY BE UNDER ME IF THEY SIGNED UP WITH THE AGENTS PROMO CODE?!" The law pins that every database function that makes a club member asks `fn_club_recorded_upline` (the claimed club invite, else the recorded referrer) before falling back to the club owner, that a join with no code redeems the invite the player already claimed, and that the claim and the join take the same per-player lock. A later migration that adds a member-creating function or redefines one of these without asking fails. It also pins that phone verification counts an invite whether the player verified before or after joining.
+
+When a same-phone refusal arrives after a join, the database may undo an automatic placement only if it has a matching record of the original assignment. The guard follows the membership creator, invite redemption, referral insertion and phone verification. The native PostgreSQL test also exercises a different inviter with the same upline, staff choices, superseded placements and overlapping claim, join and verification transactions.

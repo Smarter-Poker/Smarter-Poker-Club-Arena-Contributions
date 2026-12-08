@@ -112,6 +112,26 @@ describe('a join reads the recorded referral before the owner fallback', () => {
     expect(found).toEqual([]);
   });
 
+  it('later definitions retain the automatic placement receipt and late refusal', () => {
+    const introduction = '20261207224942_connect_blocked_invites_to_their_automatic_placements.sql';
+    const perFunction: Record<string, string[]> = {
+      fn_join_club_membership_impl: ['remember_club_referral('],
+      fn_ca_signup_bonus: ['remember_club_referral('],
+      fn_sp_grant_promo_signup_chips: ['remember_club_referral('],
+      fn_redeem_club_invite_code: ['remember_club_referral('],
+      tr_referral_recorded_settles_referral: ['remember_club_referral('],
+      fn_club_invite_mark_verified: ['remove_blocked_invite_placement(', 'fn_club_membership_lock('],
+    };
+    const changed = readdirSync(DIR).filter((f) => /^\d{14}_.*\.sql$/.test(f) && f > introduction);
+    for (const file of changed) {
+      for (const definition of readFileSync(resolve(DIR, file), 'utf8').matchAll(FUNCTION)) {
+        for (const requirement of perFunction[definition[1].toLowerCase()] ?? []) {
+          expect(strip(definition[3]), `${file} ${definition[1]}`).toContain(requirement);
+        }
+      }
+    }
+  });
+
   it('the rule itself refuses the shape that broke', () => {
     const door = (name: string, agent: string) =>
       `CREATE OR REPLACE FUNCTION public.${name}(p uuid) RETURNS void LANGUAGE plpgsql AS $f$

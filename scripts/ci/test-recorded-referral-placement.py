@@ -71,15 +71,19 @@ OWNER, AGENT, AGENT2, FRIEND, LOOSE = uid(1), uid(2), uid(3), uid(4), uid(5)
 
 SCHEMA = f'''
 CREATE SCHEMA auth; CREATE SCHEMA extensions; CREATE SCHEMA smarter_private;
+CREATE SCHEMA supabase_migrations;
+CREATE TABLE supabase_migrations.schema_migrations(version text PRIMARY KEY,name text);
+CREATE TABLE ca_declared_money_triggers(table_name text,trigger_name text,note text,PRIMARY KEY(table_name,trigger_name));
+CREATE TABLE accounting_agreement_history(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,entity_type text,entity_key text,event_type text,observed_at timestamptz DEFAULT clock_timestamp(),transaction_id bigint,actor_id uuid,before_terms jsonb,after_terms jsonb);
 CREATE ROLE authenticated; CREATE ROLE anon; CREATE ROLE service_role;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
 CREATE TABLE auth.users(id uuid PRIMARY KEY, email text, created_at timestamptz DEFAULT clock_timestamp(), email_confirmed_at timestamptz DEFAULT now(), raw_app_meta_data jsonb DEFAULT '{{}}');
-CREATE TABLE profiles(id uuid PRIMARY KEY, username text, alias text, player_number text, phone text, phone_verified boolean DEFAULT false, email_verified boolean DEFAULT false, referred_by uuid, created_at timestamptz DEFAULT clock_timestamp());
-CREATE TABLE clubs(id uuid PRIMARY KEY, club_id int, slug text, name text, owner_id uuid, requires_approval bool DEFAULT false, lifecycle_status text DEFAULT 'active', logo_url text, avatar_url text);
+CREATE TABLE profiles(id uuid PRIMARY KEY, username text, alias text, player_number text, phone text, phone_verified boolean DEFAULT false, email_verified boolean DEFAULT false, is_horse boolean DEFAULT false, referred_by uuid, created_at timestamptz DEFAULT clock_timestamp());
+CREATE TABLE clubs(id uuid PRIMARY KEY, club_id int, slug text, name text, owner_id uuid, requires_approval bool DEFAULT false, asset text DEFAULT 'chips', lifecycle_status text DEFAULT 'active', logo_url text, avatar_url text);
 CREATE TABLE club_members(club_id uuid, user_id uuid, role text DEFAULT 'player', status text, tier text, rank_level int, orange_ball_status text, chip_balance numeric DEFAULT 0, promo_balance numeric DEFAULT 0, agent_id uuid, invited_by uuid, is_active bool DEFAULT true, membership_lifecycle_status text DEFAULT 'active', departed_at timestamptz, departed_by uuid, departure_reason text, joined_at timestamptz DEFAULT now(), created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(), PRIMARY KEY(club_id,user_id));
 CREATE TABLE club_assignment_operations(id uuid PRIMARY KEY, club_id uuid, actor_id uuid, destination_user_id uuid, source_user_id uuid, member_user_ids uuid[], created_at timestamptz DEFAULT now());
 CREATE TABLE club_entry_feature_flags(key text, enabled bool, rollout_percent int);
-CREATE TABLE club_join_idempotency(user_id uuid, request_id uuid, club_id uuid, result jsonb, PRIMARY KEY(user_id,request_id));
+CREATE TABLE club_join_idempotency(user_id uuid, request_id uuid, club_id uuid, result jsonb, created_at timestamptz DEFAULT now(), PRIMARY KEY(user_id,request_id));
 CREATE TABLE rate_limits(user_id uuid, action text, created_at timestamptz DEFAULT now());
 CREATE TABLE agents(id uuid DEFAULT gen_random_uuid(), user_id uuid, club_id uuid, status text, total_players int, active_player_count int, updated_at timestamptz);
 CREATE TABLE club_invite_links(code text PRIMARY KEY, club_id uuid, inviter_id uuid, inviter_device_id text, created_at timestamptz DEFAULT now());
@@ -334,6 +338,117 @@ try:
     p = player('samephone', AGENT)
     claim(p, 'AGENTAA'); join(p); verify(p, '312-555-0100')
     check('the same-phone check reads a joined invite too', invite(p) == 'blocked' and not verified_at(p))
+
+    check('BEFORE: a blocked late invite still has a commission upline', member(p)['agent_id'] == AGENT)
+    legacy = player('legacy-proof')
+    claim(legacy,'AGENTAA')
+    as_user(legacy, f"BEGIN; SELECT fn_join_club_atomic('25450',gen_random_uuid(),NULL); "
+            f"INSERT INTO accounting_agreement_history(entity_type,entity_key,event_type,transaction_id,actor_id,before_terms,after_terms) "
+            f"VALUES('club_members','{KINGS}:{legacy}','UPDATE',txid_current(),'{legacy}',"
+            f"jsonb_build_object('role','player','agent_id','{OWNER}'),jsonb_build_object('role','player','agent_id','{AGENT}')); COMMIT;")
+    ambiguous = player('legacy-unproven'); claim(ambiguous, 'AGENTAA'); join(ambiguous)
+    q((MIG / '20261207224828_prepare_automatic_referral_placement_receipts.sql').read_text())
+    window_source = (MIG / '20261207224942_connect_blocked_invites_to_their_automatic_placements.sql').read_text()
+    # The native production-schema rehearsal omits Supabase's private deploy history.
+    q('CREATE DATABASE referral_snapshot TEMPLATE postgres')
+    snapshot = PSQL[:-1] + ['referral_snapshot']
+    run(snapshot, 'DROP SCHEMA supabase_migrations CASCADE')
+    run(snapshot, window_source)
+    check('the unmodified window migration installs without deployment history', run(snapshot, "SELECT convalidated FROM pg_constraint WHERE conname='club_referral_placements_membership_fkey'") == 't')
+    q(window_source)
+    check('the membership trigger has a purpose in the money-trigger register', q("SELECT count(*) FROM ca_declared_money_triggers WHERE table_name='club_members' AND trigger_name='forget_replaced_referral' AND length(note)>30") == '1')
+
+
+    def receipt(u, club=KINGS):
+        return q(f"SELECT referrer_id FROM smarter_private.club_referral_placements WHERE club_id='{club}' AND user_id='{u}'")
+
+    def staff_assign(u, agent):
+        q(f"UPDATE club_members SET agent_id='{agent}' WHERE user_id='{u}' AND club_id='{KINGS}';"
+          f"INSERT INTO club_assignment_operations VALUES(gen_random_uuid(),'{KINGS}','{OWNER}','{agent}',NULL,ARRAY['{u}']::uuid[])")
+
+    def invited(name, code='AGENTAA'):
+        u = player(name)
+        claim(u, code); join(u)
+        return u
+
+    check('a legacy join with matching transaction evidence is seeded', receipt(legacy) == AGENT)
+    check('a legacy member without positive proof is never guessed', not receipt(ambiguous))
+    verify(legacy, '3125550100')
+    check('a proven historical placement is revoked if the phone is refused', member(legacy)['agent_id'] == OWNER)
+    p = invited('changed-away-and-back')
+    q(f"UPDATE club_members SET agent_id='{AGENT2}' WHERE club_id='{KINGS}' AND user_id='{p}'; UPDATE club_members SET agent_id='{AGENT}' WHERE club_id='{KINGS}' AND user_id='{p}'")
+    verify(p,'3125550100')
+    check('a superseded receipt cannot move an independently restored upline', not receipt(p) and member(p)['agent_id'] == AGENT)
+    p = invited('late-refusal')
+    check('automatic assignment records its source', receipt(p) == AGENT)
+    before = member(p)
+    verify(p, '3125550100')
+    after = member(p)
+    check('late refusal removes the refused automatic agent', invite(p) == 'blocked' and after['agent_id'] == OWNER and after['invited_by'] is None and not receipt(p))
+    check('the membership and chip balances survive refusal', all(before[k] == after[k] for k in ('status', 'role', 'joined_at', 'chip_balance', 'promo_balance')))
+    verify(p, '3125550100')
+    check('a repeated verification makes no further change', member(p) == after)
+
+    p = player('early-refusal')
+    claim(p, 'AGENTAA'); verify(p, '3125550100'); join(p)
+    check('a prejoin refusal produces the same upline', invite(p) == 'blocked' and member(p)['agent_id'] == OWNER and not receipt(p))
+    for agent in (AGENT, AGENT2, OWNER):
+        p = invited('staff-' + str(agent[-1]))
+        staff_assign(p, agent); verify(p, '3125550100')
+        check('explicit staff destination survives, including the same agent: ' + str(agent[-1]), member(p)['agent_id'] == agent)
+
+    q(f"UPDATE profiles SET phone='3125550155' WHERE id='{FRIEND}'")
+    p = invited('invited-by-player', 'FRNDCCC')
+    check('ordinary inviter is recorded independently from their upline', member(p)['agent_id'] == AGENT and receipt(p) == FRIEND)
+    verify(p, '3125550155')
+    check('refusal also removes an ordinary inviter’s inherited upline', member(p)['agent_id'] == OWNER)
+
+    p = player('independent-referral', AGENT2)
+    join(p, ref='1004114'); verify(p, '3125550100')
+    check('an independent referral supplies the replacement agent', member(p)['agent_id'] == AGENT2 and receipt(p) == AGENT2)
+    p = player('independent-same-upline', FRIEND)
+    join(p, ref='1004114'); verify(p, '3125550100')
+    check('an independent referral to the same agent keeps that agent under its own source', member(p)['agent_id'] == AGENT and receipt(p) == FRIEND)
+
+    p = invited('promoted')
+    q(f"UPDATE club_members SET role='super_agent' WHERE club_id='{KINGS}' AND user_id='{p}'")
+    verify(p, '3125550100')
+    check('verification cannot restructure a promoted agent', member(p)['agent_id'] == AGENT)
+
+    p = invited('exempt')
+    q(f"CREATE OR REPLACE FUNCTION fn_club_invite_is_exempt(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT $1='{p}'::uuid $$")
+    verify(p, '3125550100')
+    check('the existing exemption still counts a verified invitation', invite(p) == 'joined' and verified_at(p) and member(p)['agent_id'] == AGENT)
+    p = invited('distinct-phone'); verify(p,'3125550177')
+    check('a distinct phone keeps the original automatic assignment', invite(p) == 'joined' and receipt(p) == AGENT and member(p)['agent_id'] == AGENT)
+
+    for name, door in [('signup', 'fn_ca_signup_bonus'), ('promo', 'fn_sp_grant_promo_signup_chips')]:
+        p = player('placement-' + name, AGENT, verified=True)
+        payout = q(f"UPDATE profiles SET phone_verified=true WHERE id='{p}'; SELECT {door}('{p}'" + (',NULL)' if name == 'promo' else ')'))
+        check('an actual ' + name + ' membership insert records its source', receipt(p) == AGENT, payout)
+        join(p, ref='1004114')
+        verify(p, '3125550100')
+        check('the ' + name + ' membership loses only the refused upline', member(p)['agent_id'] == OWNER)
+    p = player('late-record'); join(p); claim(p,'AGENTAA')
+    verify(p,'3125550100')
+    check('a referral claim arriving after the join also releases its placement', member(p)['agent_id'] == OWNER)
+    for first, second in (('join','verify'), ('verify','join'), ('claim','verify'), ('verify','claim')):
+        p = player('overlap-' + first + second)
+        if 'join' in (first,second):
+            claim(p,'AGENTAA')
+        ops = {'join': "SELECT fn_join_club_atomic('25450',gen_random_uuid(),NULL);",
+               'claim': "SELECT fn_club_invite_claim('AGENTAA',NULL,now()-interval '2 minutes');",
+               'verify': f"UPDATE profiles SET phone='3125550100',phone_verified=true WHERE id='{p}'; SELECT fn_club_invite_mark_verified('{p}');"}
+        process = subprocess.Popen(PSQL,stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True,env=env)
+        process.stdin.write(f"SET request.jwt.claim.sub='{p}'; BEGIN; {ops[first]} SELECT pg_sleep(1.5); COMMIT;")
+        process.stdin.close(); time.sleep(0.6)
+        as_user(p, ops[second])
+        if process.wait(30) != 0:
+            raise RuntimeError(process.stderr.read())
+        if 'claim' in (first,second):
+            join(p)
+        check(f'{second} overlapping an uncommitted {first} preserves a same-phone block and owner fallback', invite(p)=='blocked' and member(p)['agent_id']==OWNER)
+    check('browser roles cannot read or write automatic placement receipts', q("SELECT has_table_privilege('authenticated','smarter_private.club_referral_placements','SELECT,INSERT,UPDATE,DELETE') OR has_table_privilege('anon','smarter_private.club_referral_placements','SELECT,INSERT,UPDATE,DELETE')") == 'f')
 
     bad = run(PSQL + ['-c', "SELECT count(*) FROM club_members m JOIN clubs c ON c.id=m.club_id WHERE m.agent_id=m.user_id"])
     check('nobody is their own upline', bad == '0')
