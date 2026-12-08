@@ -151,6 +151,8 @@ export const OMAHA_OPTION_GAME_SCOPE_OPTIONS: readonly string[] = Object.freeze(
   'omahaSeatRelativeAggressionIsPriced',
   // PLO-OWNER lead-11 lane LINEREC 2026-11-29: PLO4/PLO5 cash, default OFF
   'omahaRiverCheckedTurnBetReadsHisLineFrequency',
+  // lead-16 regime-read 2026-12-08 (lead-15 PLO2SIDE design): PLO4/PLO5 cash, default OFF
+  'omahaFacingBetOwnRecordPricesBothWays',
   // PLO-OWNER lead-7 2026-11-26: PLO4/PLO5 cash, default OFF
   'omahaFlopPressureCapIsPriced',
   // lead-9 lane HU2 2026-11-27: PLO4/PLO5 cash, default OFF

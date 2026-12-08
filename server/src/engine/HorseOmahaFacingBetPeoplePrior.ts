@@ -114,6 +114,9 @@ export interface OmahaPeoplePriorInput {
   twoStreet: boolean;
   /** his own shown bets of this street, size and line, or null (always null for a raise) */
   record: { shown: number; value: number } | null;
+  /** omahaFacingBetOwnRecordPricesBothWays: the count record's ratio is multiplied by this (one edge of his
+   *  recent-record band over his whole-record ratio, HorseOmahaOwnRecordBothWays), for a bet; absent: unchanged */
+  ratioScale?: number;
   /** omahaPeoplePriorCountsHiddenBets: the game and split whose hidden-corrected cell replaces the pooled one (turn
    *  only; null / absent: today's cells, unchanged). The caller then passes a record that counts his hidden bets. */
   hidden?: OmahaPeoplePriorHiddenKey | null;
@@ -429,13 +432,21 @@ export function omahaPeoplePriorShare(input: OmahaPeoplePriorInput): OmahaPeople
       : undefined;
   const priorMean =
     owf !== undefined ? owf : freq ? freq.nonValue : line ? line.nonValue : undefined;
-  const { ratio, shown, ownCellRead } = omahaPeoplePriorRecordRatio(
+  const {
+    ratio: recordRatio,
+    shown,
+    ownCellRead,
+  } = omahaPeoplePriorRecordRatio(
     ownThin ? null : rec,
     ownThin ? peopleRef : ref,
     priorMean,
     turnPotRef ? 'peoplePriorTurnPot' : 'peoplePrior',
     input.telemetry === true
   );
+  const ratio =
+    input.ratioScale !== undefined && Number.isFinite(input.ratioScale) && !input.isRaise
+      ? recordRatio * Math.max(0, input.ratioScale)
+      : recordRatio;
   const share = clamp(prior * ratio);
   let regions: { core: number; middle: number; bottom: number } | null = null;
   if (base) {

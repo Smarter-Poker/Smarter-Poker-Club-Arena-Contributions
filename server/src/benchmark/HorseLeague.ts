@@ -5491,6 +5491,22 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     },
     b: { omahaFacingBetEv: true, omahaFacingBetPriorIsPeopleMeasured: true },
   })),
+  // 2026-12-08 PLO lead-16 worker regime-read (omahaFacingBetOwnRecordPricesBothWays, default OFF, PLO4/PLO5 cash):
+  // his recent shown turn/river record against his older one gives a band; the served heads-up call folds only at the
+  // band's top, the served fold calls only at its bottom. Graded once: changed 0 real and 0 simulated decisions
+  // (docs/horse-option-authority.d/omahaFacingBetOwnRecordPricesBothWays.md); a switches it on, b is the price it sits in.
+  ...(['plo4', 'plo5'] as const).map((variant) => ({
+    name: `${variant}_omaha_facing_bet_own_record_prices_both_ways`,
+    variant,
+    pairs: 6000,
+    productionStyles: true,
+    a: {
+      omahaFacingBetEv: true,
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaFacingBetOwnRecordPricesBothWays: true,
+    },
+    b: { omahaFacingBetEv: true, omahaFacingBetPriorIsPeopleMeasured: true },
+  })),
   ...(['plo4', 'plo5'] as const).map((variant) => ({
     name: `${variant}_omaha_river_freq_is_recency_blended`,
     variant,

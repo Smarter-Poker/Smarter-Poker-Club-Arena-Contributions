@@ -1,0 +1,3 @@
+# server/src/engine/anOmahaOwnRecordBothWaysIsFast.law.test.ts
+
+`omahaFacingBetOwnRecordPricesBothWays` (PLO4/PLO5 cash, a bettor's heads-up first turn or river wager) adds one read of his six turn/river record cells, one band, one people-prior share at the band edge and, only where that edge lies beyond the served share, one re-run of the served price (source-checked). On committed real states where the option reads the record, with the record that re-runs the most, `HorseLogic.decide` with the option ON costs at most 3 times OFF, telemetry off and on, measured with `src/testing/relativeCost.ts` (paired rounds, never a raw wall-clock bound).

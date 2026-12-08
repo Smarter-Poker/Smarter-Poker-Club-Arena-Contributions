@@ -1,0 +1,3 @@
+# server/src/engine/anOmahaFacingBetReadIsTwoWayOrDeclared.law.test.ts
+
+Every per-opponent read in the PLO4/PLO5 turn/river facing-bet price (`omahaFacingBetEvCount` in `HorseLogic.ts`) is two-way or declares why not: a read gated to act only on a fold, or built only when it raises the bettor's share, must be named in `OMAHA_FACING_BET_ONE_WAY_READS` (`HorseOmahaOwnRecordBothWays.ts`) with its reason, every declared entry must still name a gate in the source, and the two-way price of the bettor's own record (`omahaFacingBetOwnRecordPricesBothWays`) must be present. Mutation-checked in the test (PLO2SIDE15 lead-15 2026-12-06; lead-16 2026-12-08).

@@ -1570,6 +1570,80 @@ export function omahaOwnRecordKeyOf(p: {
   );
 }
 
+/** One turn/river first-bet cell of a bettor read twice: the row every price reads, and the recent layer. */
+export interface OmahaOwnRecentCell {
+  readonly street: 'turn' | 'river';
+  readonly bucket: OmahaBetReadBucket;
+  /** his shown bets of the cell and how many were value, in the row every price reads (the 72-hour row, or his one
+   *  record's row when the one record is installed) */
+  readonly full: { readonly shown: number; readonly value: number };
+  /** the same cell in the recent layer (fastRows), aged to the decision's own time */
+  readonly recent: { readonly shown: number; readonly value: number };
+}
+
+/**
+ * HIS RECENT RECORD BESIDE HIS WHOLE RECORD (omahaFacingBetOwnRecordPricesBothWays, default OFF; the ONE accessor that
+ * option reads): his first-bet cells on the turn and river (every first bet of the street, three sizes, shown bets
+ * only), each from the row every price reads (recordOrStoreRow: the one record's row when installed) and from the
+ * recent layer this store already keeps (fastRows), aged by the layer's own half-life to `decisionAtMs` (the hand's
+ * own time; 0: not aged). No new store, no clock, no identity. Null with no user, another game or no row. Pure read.
+ */
+export function omahaOwnRecentRecordOf(
+  userId: string | null | undefined,
+  game: string,
+  decisionAtMs = 0
+): OmahaOwnRecentCell[] | null {
+  const v = String(game ?? '').toLowerCase();
+  if (!userId || !OMAHA_BET_READ_VARIANTS.has(v)) return null;
+  const rk = rowKey(userId, v);
+  const me = recordOrStoreRow(rk);
+  if (!me) return null;
+  const fme = fastRows.get(rk);
+  const out: OmahaOwnRecentCell[] = [];
+  for (const st of ['turn', 'river'] as const) {
+    const last = fme?.lastAtMs?.[st] ?? 0;
+    const rd =
+      fme && decisionAtMs > 0 && last > 0 && decisionAtMs > last
+        ? omahaFastTimeDecay(decisionAtMs - last)
+        : 1;
+    for (const bk of OMAHA_BET_READ_BUCKETS) {
+      noteRecordRead(cellKeyOf(v, st, 'any', bk, 'shown'));
+      const c = familyOf(me, 'any')[st][bk];
+      const f = fme ? familyOf(fme, 'any')[st][bk] : null;
+      out.push({
+        street: st,
+        bucket: bk,
+        full: { shown: c.shown, value: c.value },
+        recent: { shown: f ? f.shown * rd : 0, value: f ? f.value * rd : 0 },
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * GRADING / TEST SEAM (no production caller): a bettor's turn/river first-bet cells set outright in the INSTALLED
+ * store, the row every price reads and the recent layer (aged no further when read: no hand time is set).
+ */
+export function omahaOwnRecentRecordSeed(
+  userId: string,
+  game: string,
+  cells: readonly OmahaOwnRecentCell[]
+): void {
+  const rk = rowKey(userId, String(game).toLowerCase());
+  const me = rowOf(rk);
+  const fme = fastRowOf(rk);
+  for (const c of cells) {
+    const full = familyOf(me, 'any')[c.street][c.bucket];
+    full.bets = full.shown = c.full.shown;
+    full.value = c.full.value;
+    const rec = familyOf(fme, 'any')[c.street][c.bucket];
+    rec.bets = rec.shown = c.recent.shown;
+    rec.value = c.recent.value;
+  }
+  betReadEpoch++;
+}
+
 const RECORD_HIDDEN_INCLUDED = Symbol('omahaRecordHiddenIncluded');
 
 /** Whether a record returned by omahaOwnRecordOf actually included hidden/mucked bets (non-enumerable tag). */

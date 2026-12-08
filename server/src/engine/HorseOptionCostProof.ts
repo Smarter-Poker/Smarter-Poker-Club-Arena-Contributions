@@ -81,6 +81,9 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   // the checked-turn river line prior (2026-11-29): one lifetime-record lookup, one history scan and a second people-prior price where the people prior prices a heads-up river bet after a checked turn
   omahaRiverCheckedTurnBetReadsHisLineFrequency:
     'engine/anOmahaRiverLineFrequencyPriorIsFast.law.test.ts',
+  // the recent own record both ways (2026-12-08): six cells read, one band, one people-prior share and at most ONE
+  // re-run of the served price, only where the band excludes his whole-record ratio
+  omahaFacingBetOwnRecordPricesBothWays: 'engine/anOmahaOwnRecordBothWaysIsFast.law.test.ts',
   // the priced flop pressure cap: one sampled flop count where the V40 cap prices a weak made hand (2026-11-26)
   omahaFlopPressureCapIsPriced: 'engine/anOmahaFlopPressureCapPriceIsFast.law.test.ts',
   // the people-priced bare-overpair continuation (2026-11-27): one sampled flop count (the flop pressure cap's own,

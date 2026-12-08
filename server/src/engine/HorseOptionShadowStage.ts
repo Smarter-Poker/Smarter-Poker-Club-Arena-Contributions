@@ -413,6 +413,10 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5, 'nlh_cash', 'nlh_lightning'] as const),
     streets: Object.freeze(['turn', 'river']),
   }),
+  omahaFacingBetOwnRecordPricesBothWays: Object.freeze({
+    games: Object.freeze([4, 5] as const),
+    streets: Object.freeze(['turn', 'river']),
+  }),
   omahaMultiwayCallNeedsNutShare: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['flop', 'turn', 'river']),

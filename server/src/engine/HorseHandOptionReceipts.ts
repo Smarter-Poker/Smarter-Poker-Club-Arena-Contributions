@@ -98,6 +98,9 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   omaha_own_record_recency_changed: 'omahaOwnRecordIsRecencyWeighted',
   omaha_river_freq_recency_changed: 'omahaRiverFreqIsRecencyBlended',
   omaha_river_opening_recency_changed: 'omahaRiverOpeningIsRecencyAndRaisePriced',
+  // 2026-12-08 lead-16 regime-read: the recent-record band turned the served heads-up turn/river call or fold
+  omaha_own_record_both_ways_called: 'omahaFacingBetOwnRecordPricesBothWays',
+  omaha_own_record_both_ways_folded: 'omahaFacingBetOwnRecordPricesBothWays',
   // 2026-12-06 horse-recency-wave2: per-hand receipts for the five wave 2 adaptation options
   omaha_small_bet_range_protected_changed: 'omahaSmallBetRangeIsProtected',
   omaha_hud_recency_changed: 'omahaHudReadsAreRecencyBlended',
@@ -178,6 +181,8 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'omahaOwnRecordIsRecencyWeighted',
   'omahaRiverFreqIsRecencyBlended',
   'omahaRiverOpeningIsRecencyAndRaisePriced',
+  // 2026-12-08 lead-16 regime-read: the recent-record band's call or fold
+  'omahaFacingBetOwnRecordPricesBothWays',
   'omahaSmallBetRangeIsProtected',
   'omahaHudReadsAreRecencyBlended',
   'omahaDeepTurnRealizationIsDynamic',

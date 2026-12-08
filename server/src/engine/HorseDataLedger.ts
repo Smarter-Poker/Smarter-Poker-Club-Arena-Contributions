@@ -1502,6 +1502,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'omahaFacingBetOwnRecordPricesBothWays',
+    "PLO2SIDE15 lead-15 2026-12-06 design (plo-lead7-01TLQer8/l15-plo2side), built on the recent layer by lead-16 worker regime-read 2026-12-08 (plo-lead16-01BNteGa/regime-read). PLO4/PLO5 cash, heads-up, a bettor's first turn or river wager: his recent shown turn/river bets beside his older ones (the bet-read store's own recent layer; Gamma k 8 at people's O/E 1.092; a change / no-change mixture) give a band around the ratio his whole record gives; the served call becomes a fold only where the whole price still folds at the band's top, the served fold a call only where it calls at the band's bottom; otherwise unchanged; never a raise; default OFF",
+    'V94'
+  ),
+  flag(
     'omahaFacingBetFieldIsJoint',
     "PLO-OWNER lead-6 2026-11-24 (plo-overfold/PLO-OVERFOLD-ROOT-CAUSE.md section 4; multiway/MULTIWAY-AUDIT-AND-PLAN.md section 5). PLO4/PLO5 cash (table and Lightning, one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. a multiway turn or river call is priced with the bettor, the callers, the earlier all-ins and the players behind (at their measured continue rate) dealt on the same cards from measured ranges (default OFF; PLO-OWNER lead-6 2026-11-24). HorseOmahaFacingBetPriced, HorseOmahaPricedJointSample.ts",
     'V94'
@@ -7282,6 +7287,24 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   receipt(
+    'omaha_own_record_both_ways_read',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaOwnRecordBothWays)',
+    "a bettor's recent shown record gave a band for the heads-up turn/river facing-bet price (omahaFacingBetOwnRecordPricesBothWays)",
+    'V94'
+  ),
+  receipt(
+    'omaha_own_record_both_ways_folded',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaOwnRecordBothWays)',
+    "his recent shown record's band turned the served call into a fold (omahaFacingBetOwnRecordPricesBothWays)",
+    'V94'
+  ),
+  receipt(
+    'omaha_own_record_both_ways_called',
+    'HorseLogic omahaFacingBetEvRule (HorseOmahaOwnRecordBothWays)',
+    "his recent shown record's band turned the served fold into a call (omahaFacingBetOwnRecordPricesBothWays)",
+    'V94'
+  ),
+  receipt(
     'omaha_mw_people_field_priced',
     'HorseLogic omahaFacingBetEvRule (HorseOmahaMultiwayPeopleField)',
     'the facing-bet verdict priced a multiway turn or river call on the people-measured caller width and multiway continue rate (omahaMultiwayFieldIsPeopleMeasured)',
@@ -12758,6 +12781,7 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaRiverBetPriorReadsHisFrequency: { prefixes: ['omaha_river_frequency_prior_'] },
   // the checked-turn river line prior names its own receipts in its description; declared by prefix
   omahaRiverCheckedTurnBetReadsHisLineFrequency: { prefixes: ['omaha_river_line_frequency_'] },
+  omahaFacingBetOwnRecordPricesBothWays: { prefixes: ['omaha_own_record_both_ways_'] },
   omahaFlopPressureCapIsPriced: { prefixes: ['omaha_flop_pressure_cap_priced'] },
   // the people-priced bare-overpair continuation names its own receipts in their descriptions; declared by prefix
   omahaBareOverpairContinuationIsPeoplePriced: { prefixes: ['omaha_bare_overpair_people_priced'] },

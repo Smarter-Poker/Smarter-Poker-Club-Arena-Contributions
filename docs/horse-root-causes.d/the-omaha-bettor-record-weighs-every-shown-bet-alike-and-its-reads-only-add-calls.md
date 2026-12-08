@@ -1,0 +1,21 @@
+---
+group: Over-Folding In PLO
+options: [omahaFacingBetOwnRecordPricesBothWays]
+guards:
+  [
+    HorseOmahaOwnRecordBothWays.test.ts,
+    anOmahaFacingBetReadIsTwoWayOrDeclared.law.test.ts,
+    anOmahaOwnRecordBothWaysIsFast.law.test.ts,
+  ]
+---
+
+### omahaFacingBetOwnRecordPricesBothWays (the bettor who changed kept being paid off)
+
+- Symptom: a frequent PLO5 player bluffed through Dec 3 and bet for value on Dec 5. In the 72 hours before 2026-12-04 23:56Z his shown turn and river first bets were not value 61% of the time (n 90); on Dec 5, 35% (n 54). The Horses' heads-up call rate against him did not fall, and between Dec 4 23:00Z and Dec 6 01:00Z they made 26 losing calls after his 20th shown bet of that window.
+- Why and how: (1) `HorseOmahaBetRead` weighs every shown bet of the row alike (`OMAHA_BET_READ_DECAY = 1`: 72 hours at weight 1; under the one record, his lifetime), so `omahaPeoplePriorRecordRatio` priced him on a week of bluffs. (2) Every per-bettor read added to `omahaFacingBetEvCount` on Nov 27 to 30 was a fold repair under the over-fold order: it is built only above the base share and applied only to a fold (`riverFreqRead`, `riverLineRead`, the turn pot read), and each passed a bar that asked only whether the folds it turned into calls won. Nothing in the price could turn a call into a fold on what he showed lately. (3) The pooled people cells are mostly this one player's older bets (51 to 73%, lead-15 PEOPLECELL), which compounds (1).
+- Fix (built, default OFF, Evidence NOT MET): one accessor reads his turn and river cells from the row every price reads and from the store's recent layer; a change / no-change mixture gives a band around his whole-record ratio; the served call folds only where the whole served price still folds at the band's top, the served fold calls only where it calls at the bottom (`HorseOmahaOwnRecordBothWays.ts`; wiring at the end of `omahaFacingBetEvCount`).
+- Guard: `HorseOmahaOwnRecordBothWays.test.ts` (a bettor who turned value-only is read below his whole record with the whole band; calls become folds and folds become calls on 1,081 real states; a bettor who did not change changes nothing; no strategy-stream draw), `anOmahaFacingBetReadIsTwoWayOrDeclared.law.test.ts` (a new fold-only gate, or the two-way price removed, fails), `anOmahaOwnRecordBothWaysIsFast.law.test.ts` (cost, and at most one re-run of the price). Each was shown to fail with the fix removed: six mutants (the block switched off, every bet weighed alike, the fold direction off, the call direction off, the scale not applied, the two-way price deleted), six caught.
+- How it was tested, and what the test taught: bars written and hashed before the build; graded once. The option changed no real or simulated decision. The store's recent layer held a median of 13 effective shown bets of the frequent bettor (6 to 18), and his change is 2.5 standard errors only after 40 shown bets at full weight, so an honest band never left 1. Two source laws refused the first push (a rule keyed on person against Horse; an undeclared read of the stream position): the pre-push laws are part of the build, so run them before the grade, not after. A replay whose pull read the Horses' cards from `hand_history.hole_cards` silently dropped every decision where the Horse folded (those cards are in `ca_hand_facts`); the grade was re-run once on the corrected pull and both runs are on record.
+- Gap (open): the defect stands. The recent side must keep his last 40 to 60 shown bets at full weight before a two-way read with honest uncertainty can act; that needs dated bets in the one record, or a slower recent layer.
+- Gap (open): a simulated heads-up bettor shows 1 to 4 turn or river bets per 150 deals, so no read of shown bets can meet a bar that asks for a reaction inside 150 heads-up deals. That bar needs a read of how often he bets, which this option does not make.
+- Gap (open): the memory-on replay CLI (`server/scripts/horse-memory-replay.ts`, `AsOfBetRead`) feeds the bet-read learner two days late and without hand times; an option that reads the recent layer is graded wrong by it (the losing added calls reported for `omahaOwnRecordIsRecencyWeighted` on 2026-12-07 came from that feed).

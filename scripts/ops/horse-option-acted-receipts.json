@@ -1477,6 +1477,13 @@
       "prefixes": ["omaha_river_line_frequency_"],
       "unlessOn": []
     },
+    "omahaFacingBetOwnRecordPricesBothWays": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": [],
+      "prefixes": ["omaha_own_record_both_ways_"],
+      "unlessOn": []
+    },
     "omahaFacingBetFieldIsJoint": {
       "releaseDefault": "off",
       "source": "declared",
