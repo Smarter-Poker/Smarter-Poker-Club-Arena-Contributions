@@ -176,7 +176,9 @@ describe('a migration merges only inside its install window', () => {
     const src = read('scripts/ci/migration-merge-window.mjs');
     expect(src).toContain('export async function keep({ repo, number = null,');
     expect(src).toContain('prepared = read({ repo, number });');
-    expect(src).toContain('clean = passClean(write(prepared, { repo, now, cadence, targetUrl, log }));');
+    expect(src).toContain(
+      'clean = passClean(write(prepared, { repo, now, cadence, targetUrl, log }));'
+    );
     expect(src).toContain('if (t >= closes && clean) {');
     expect(src).toContain(
       'if (t - started > (KEEPER_MAX_MINUTES + KEEPER_CLOSE_GRACE_MINUTES) * MINUTE) {'
@@ -245,6 +247,7 @@ describe('a migration merges only inside its install window', () => {
       'pull_request_target',
       'push',
       'schedule',
+      'workflow_run',
       'workflow_dispatch',
     ]);
     expect(wf.on.push.branches).toEqual(['main']);
@@ -279,6 +282,38 @@ describe('a migration merges only inside its install window', () => {
     // GitHub's schedule drops most ticks here: a pull request event holds its own window.
     expect(run).toContain('node scripts/ci/migration-merge-window.mjs keep --pr "$PR_NUMBER"');
     expect(MERGE_WINDOW_CONTEXT).toBe('Migration merge window');
+  });
+});
+
+describe('the window wakes on Stage completion without depending on the Mac (2026-12-08)', () => {
+  const raw = read('.github/workflows/migration-merge-window.yml');
+  const wf = parse(raw) as Record<string, any>;
+
+  it('Stage completing on main starts the keeper in on-cycle mode, bound to stage-engine-release.yml', () => {
+    const stage = parse(read('.github/workflows/stage-engine-release.yml')) as Record<string, any>;
+    expect(wf.on.workflow_run).toEqual({
+      workflows: [stage.name],
+      types: ['completed'],
+      branches: ['main'],
+    });
+    const run = wf.jobs['merge-window'].steps.slice(-1)[0].run as string;
+    expect(run).toContain('workflow_run) node scripts/ci/migration-merge-window.mjs on-cycle ;;');
+    const bound =
+      "(github.event.workflow_run.path == '.github/workflows/stage-engine-release.yml' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch'))";
+    expect(wf.jobs['merge-window'].if).toBe(`github.event_name != 'workflow_run' || ${bound}`);
+    expect(
+      String(wf.jobs.watch.if).endsWith(` && (github.event_name != 'workflow_run' || ${bound})`)
+    ).toBe(true);
+    expect(raw).not.toMatch(/workflow_run\.head_sha|workflow_run\.head_branch/);
+  });
+
+  it('joins the one keeper group and cancels nobody', () => {
+    expect(wf.concurrency.group).toBe(
+      "migration-merge-window-${{ github.event_name == 'pull_request_target' && github.event.pull_request.number || 'keeper' }}"
+    );
+    expect(wf.concurrency['cancel-in-progress']).toBe(
+      "${{ github.event_name == 'pull_request_target' }}"
+    );
   });
 });
 
@@ -472,7 +507,11 @@ describe('a missed merge window is paged (2026-11-26)', () => {
       'missed'
     );
     const watch = read('scripts/ci/merge-window-watch.mjs');
-    expect(/^(Install window open|Migrations merge|Release controls merge|Outage override)/.test(DRAFT_HELD)).toBe(false);
+    expect(
+      /^(Install window open|Migrations merge|Release controls merge|Outage override)/.test(
+        DRAFT_HELD
+      )
+    ).toBe(false);
     expect(watch).toContain('nodes{ number isDraft updatedAt commits(last:1)');
     expect(watch).toContain('.filter((n) => !n.isDraft && n.commit && MIGRATION_STATUS.test(');
     expect(watch).toContain('orderBy:{field:UPDATED_AT,direction:DESC}');
@@ -792,7 +831,8 @@ describe('one GitHub hiccup never ends a pass or leaves a window open (2026-11-2
           const n = passes.length + 1;
           // A read within the prefetch lead of the close feeds the first closing write.
           const closingRead = clock >= CLOSES - PREFETCH_LEAD_MS;
-          failing = n === 2 || (closingRead && !passes.some((p) => p.at >= CLOSES - PREFETCH_LEAD_MS));
+          failing =
+            n === 2 || (closingRead && !passes.some((p) => p.at >= CLOSES - PREFETCH_LEAD_MS));
           passes.push({ at: clock, failed: failing });
           return prepare(opts);
         },
@@ -827,7 +867,13 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
     Object.assign(new Error(`Command failed: gh\n${msg}`), { stderr: msg });
 
   type Head = { sha: string; status: { state: string; description: string } | null };
-  type Fixture = { number: number; isDraft?: boolean; updatedAt?: string; migration?: boolean; head: Head };
+  type Fixture = {
+    number: number;
+    isDraft?: boolean;
+    updatedAt?: string;
+    migration?: boolean;
+    head: Head;
+  };
   const head = (tag: string, status: Head['status'] = null): Head => ({
     sha: `${tag}${'0'.repeat(40)}`.slice(0, 40),
     status,
@@ -862,7 +908,13 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
             commit: {
               status: {
                 contexts: f.head.status
-                  ? [{ context: MERGE_WINDOW_CONTEXT, state: f.head.status.state, description: f.head.status.description }]
+                  ? [
+                      {
+                        context: MERGE_WINDOW_CONTEXT,
+                        state: f.head.status.state,
+                        description: f.head.status.description,
+                      },
+                    ]
                   : [],
               },
             },
@@ -876,7 +928,10 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
         return JSON.stringify({
           data: {
             repository: {
-              pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: w.prs.map(node) },
+              pullRequests: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: w.prs.map(node),
+              },
             },
           },
         });
@@ -886,11 +941,19 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
         const value = (key: string) =>
           (args.find((a) => a.startsWith(`${key}=`)) ?? '').slice(key.length + 1);
         const refused = w.refuse?.(w.writes.length + 1) ?? null;
-        w.writes.push({ at: w.clock, sha, state: value('state'), description: value('description') });
+        w.writes.push({
+          at: w.clock,
+          sha,
+          state: value('state'),
+          description: value('description'),
+        });
         if (refused) throw fail(refused);
         for (const f of w.prs)
           if (f.head.sha === sha)
-            f.head.status = { state: value('state').toUpperCase(), description: value('description') };
+            f.head.status = {
+              state: value('state').toUpperCase(),
+              description: value('description'),
+            };
         return '{}';
       }
       if (args.some((a) => /\/pulls\/\d+\/files/.test(a)))
@@ -939,7 +1002,11 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
     const kept = await run(() => keep(clocked));
     expect(kept).toBe(true);
     expect(w.logs.join('\n')).not.toContain('one sweep');
-    expect(w.writes[0]).toMatchObject({ at: LAST_MINUTE, state: 'success', description: OPEN_TEXT });
+    expect(w.writes[0]).toMatchObject({
+      at: LAST_MINUTE,
+      state: 'success',
+      description: OPEN_TEXT,
+    });
     const last = w.writes[w.writes.length - 1];
     expect(last.state).toBe('failure');
     expect(last.at).toBeGreaterThanOrEqual(CLOSES);
@@ -999,7 +1066,11 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
   it('takes each verdict at its own write time at the CLOSE: a pass crossing 1:27:00 never writes green', async () => {
     const green = { state: 'SUCCESS', description: OPEN_TEXT };
     const first: Fixture = { number: 45, updatedAt: '2026-11-26T19:00:00Z', head: head('45a') };
-    const second: Fixture = { number: 44, updatedAt: '2026-11-26T18:00:00Z', head: head('44a', { ...green }) };
+    const second: Fixture = {
+      number: 44,
+      updatedAt: '2026-11-26T18:00:00Z',
+      head: head('44a', { ...green }),
+    };
     const { w, run } = world(CLOSES - 1_000, [first, second]);
     await run(() => {
       const prepared = prepare({ repo: REPO });
@@ -1046,13 +1117,20 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
     w.refuse = (n) => (n >= 2 ? 'HTTP 403: You have exceeded a secondary rate limit' : null);
     const logs: string[] = [];
     const results = (await run(() =>
-      sweep({ repo: REPO, nowMs: CLOSES + 1_000, cadence: C, log: (l: string) => void logs.push(l) })
+      sweep({
+        repo: REPO,
+        nowMs: CLOSES + 1_000,
+        cadence: C,
+        log: (l: string) => void logs.push(l),
+      })
     )) as { number: number; writeFailed: boolean }[];
     expect(w.writes).toHaveLength(2); // the refused one, then nothing
     expect(w.pauses).toEqual([]); // no 2 + 5 + 12 s per refused write
     expect(results.map((r) => r.writeFailed)).toEqual([false, true, true, true, true]);
     expect(passClean(results)).toBe(false);
-    expect(logs.join('\n')).toContain('PASS STOPPED EARLY: GitHub refused a status write as rate-limited; 3 changed');
+    expect(logs.join('\n')).toContain(
+      'PASS STOPPED EARLY: GitHub refused a status write as rate-limited; 3 changed'
+    );
   });
 
   it('a pass stops writing at its deadline, and a gh call cannot hang', async () => {
@@ -1065,7 +1143,13 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
     const results = (await run(() => {
       const prepared = prepare({ repo: REPO });
       const now = () => CLOSES + 1_000 + w.writes.length * 60_000;
-      return publish(prepared, { repo: REPO, now, cadence: C, log: () => {}, deadline: CLOSES + 100_000 });
+      return publish(prepared, {
+        repo: REPO,
+        now,
+        cadence: C,
+        log: () => {},
+        deadline: CLOSES + 100_000,
+      });
     })) as { writeFailed: boolean }[];
     expect(w.writes).toHaveLength(2);
     expect(results.map((r) => r.writeFailed)).toEqual([false, false, true]);
@@ -1080,7 +1164,10 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
     const unaffected: Fixture = {
       number: 71,
       migration: false,
-      head: head('71a', { state: 'SUCCESS', description: 'No ordinary migration in this pull request' }),
+      head: head('71a', {
+        state: 'SUCCESS',
+        description: 'No ordinary migration in this pull request',
+      }),
     };
     // A draft cannot merge: it is held with one text that names no time, so it is written once, ever.
     const draft: Fixture = {
@@ -1130,19 +1217,36 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
     const inactiveAt = iso(OPENS - (ACTIVE_PR_DAYS + 1) * DAY);
     const sixDays = iso(OPENS - 6 * DAY);
     const verdictAt = (nowMs: number, updatedAt: string, labels: string[] = [], body = '') =>
-      mergeWindowVerdict({ nowMs, cadence: C, baseRef: 'main', files: [mig(ORDINARY)], labels, body, updatedAt });
+      mergeWindowVerdict({
+        nowMs,
+        cadence: C,
+        baseRef: 'main',
+        files: [mig(ORDINARY)],
+        labels,
+        body,
+        updatedAt,
+      });
 
     it('an inactive held pull request is never opened, and its one text is the same at every boundary', () => {
       for (const nowMs of [OPENS - 1_000, OPENS, CLOSES - 1, CLOSES, at('2026-11-26T22:10:00Z')])
-        expect(verdictAt(nowMs, inactiveAt)).toEqual({ state: 'failure', description: INACTIVE_HELD });
+        expect(verdictAt(nowMs, inactiveAt)).toEqual({
+          state: 'failure',
+          description: INACTIVE_HELD,
+        });
       expect(INACTIVE_HELD.length).toBeLessThanOrEqual(140);
       expect(INACTIVE_HELD).toMatch(/push or edit the PR/);
       // It is not a text the missed-window watch samples.
-      expect(/^(Install window open|Migrations merge|Release controls merge|Outage override)/.test(INACTIVE_HELD)).toBe(false);
+      expect(
+        /^(Install window open|Migrations merge|Release controls merge|Outage override)/.test(
+          INACTIVE_HELD
+        )
+      ).toBe(false);
       // A pull request updated 6 days ago is opened; the outage override still applies to an inactive one.
       expect(verdictAt(OPENS, sixDays).state).toBe('success');
       const why = 'Outage override: engine cannot seat players since 12:40 PM';
-      expect(verdictAt(OPENS - 60 * 60_000, inactiveAt, [MERGE_WINDOW_OVERRIDE_LABEL], why)).toEqual({
+      expect(
+        verdictAt(OPENS - 60 * 60_000, inactiveAt, [MERGE_WINDOW_OVERRIDE_LABEL], why)
+      ).toEqual({
         state: 'success',
         description: why,
       });
@@ -1152,11 +1256,18 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
     });
 
     it('writes per boundary: only active held pull requests flip; an inactive one is written once, ever', async () => {
-      const inactiveDone: Fixture = { number: 81, updatedAt: inactiveAt, head: head('81a', { state: 'FAILURE', description: INACTIVE_HELD }) };
+      const inactiveDone: Fixture = {
+        number: 81,
+        updatedAt: inactiveAt,
+        head: head('81a', { state: 'FAILURE', description: INACTIVE_HELD }),
+      };
       const inactiveOld: Fixture = {
         number: 82,
         updatedAt: inactiveAt,
-        head: head('82a', { state: 'FAILURE', description: 'Migrations merge 10-27 min after a cycle or 4:15-4:27 AM; next 1:10 PM CST' }),
+        head: head('82a', {
+          state: 'FAILURE',
+          description: 'Migrations merge 10-27 min after a cycle or 4:15-4:27 AM; next 1:10 PM CST',
+        }),
       };
       const active: Fixture = { number: 83, updatedAt: sixDays, head: head('83a') };
       const { w, run } = world(OPENS, [inactiveDone, inactiveOld, active]);
@@ -1168,11 +1279,18 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
           return w.writes.slice(before).map((x) => [x.sha, x.state, x.description]);
         });
       // First pass after the change: the stale text becomes INACTIVE_HELD once; the active one is written.
-      expect((await writesAt(OPENS - 1_000)).map((x) => x[0])).toEqual([active.head.sha, inactiveOld.head.sha]);
+      expect((await writesAt(OPENS - 1_000)).map((x) => x[0])).toEqual([
+        active.head.sha,
+        inactiveOld.head.sha,
+      ]);
       // Open: one write (the active one). Close: one write. Neither inactive pull request is touched.
-      expect(await writesAt(OPENS)).toEqual([[active.head.sha, 'success', 'Install window open: merge before 1:27 PM CST']]);
+      expect(await writesAt(OPENS)).toEqual([
+        [active.head.sha, 'success', 'Install window open: merge before 1:27 PM CST'],
+      ]);
       expect(await writesAt(CLOSES - 1)).toEqual([]);
-      expect((await writesAt(CLOSES)).map((x) => [x[0], x[1]])).toEqual([[active.head.sha, 'failure']]);
+      expect((await writesAt(CLOSES)).map((x) => [x[0], x[1]])).toEqual([
+        [active.head.sha, 'failure'],
+      ]);
       expect(await writesAt(at('2026-11-26T22:10:00Z'))).toEqual([
         [active.head.sha, 'success', 'Install window open: merge before 4:27 PM CST'],
       ]);
@@ -1181,7 +1299,11 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
     });
 
     it('an inactive pull request that receives an event is opened in the same window', async () => {
-      const f: Fixture = { number: 84, updatedAt: inactiveAt, head: head('84a', { state: 'FAILURE', description: INACTIVE_HELD }) };
+      const f: Fixture = {
+        number: 84,
+        updatedAt: inactiveAt,
+        head: head('84a', { state: 'FAILURE', description: INACTIVE_HELD }),
+      };
       const { w, run } = world(OPENS, [f]);
       await run(() => {
         w.clock = OPENS + 60_000;
@@ -1197,24 +1319,45 @@ describe('a one-shot sweep never opens a window (2026-11-27)', () => {
 
     it('the missed-window watch samples only pull requests the keeper was due to open', () => {
       const win = { open: OPENS, close: CLOSES };
-      const st = (state: string, description: string, ms: number) => ({ state, description, created_at: iso(ms) });
-      const heldBefore = st('failure', 'Migrations merge 10-27 min after a cycle or 4:15-4:27 AM; next 1:10 PM CST', OPENS - 3 * 60 * 60_000);
+      const st = (state: string, description: string, ms: number) => ({
+        state,
+        description,
+        created_at: iso(ms),
+      });
+      const heldBefore = st(
+        'failure',
+        'Migrations merge 10-27 min after a cycle or 4:15-4:27 AM; next 1:10 PM CST',
+        OPENS - 3 * 60 * 60_000
+      );
       const inactiveBefore = st('failure', INACTIVE_HELD, OPENS - 3 * 60 * 60_000);
       const opened = st('success', 'Install window open: merge before 1:27 PM CST', OPENS + 12_000);
-      const inactive = [81, 82, 83].map((number) => ({ number, isDraft: false, updatedAt: inactiveAt, statuses: [inactiveBefore] }));
+      const inactive = [81, 82, 83].map((number) => ({
+        number,
+        isDraft: false,
+        updatedAt: inactiveAt,
+        statuses: [inactiveBefore],
+      }));
       // Only inactive pull requests: nothing was due to open, so not needed (never missed).
       expect(windowVerdict(win, inactive)).toBe('not-needed');
       // An active, ready one that stayed held through the window is still a missed window.
       const stayedHeld = { number: 90, isDraft: false, updatedAt: sixDays, statuses: [heldBefore] };
       expect(windowVerdict(win, [...inactive, stayedHeld])).toBe('missed');
-      expect(windowVerdict(win, [...inactive, { ...stayedHeld, statuses: [opened, heldBefore] }])).toBe('held');
+      expect(
+        windowVerdict(win, [...inactive, { ...stayedHeld, statuses: [opened, heldBefore] }])
+      ).toBe('held');
       // One that crossed ACTIVE_PR_DAYS during the window was not due to open for all of it.
       const crossed = { ...stayedHeld, updatedAt: iso(CLOSES - ACTIVE_PR_DAYS * DAY - 60_000) };
       expect(activeThroughWindow(win, crossed)).toBe(false);
       // Updated only after the window (a comment, a label): judged from its statuses.
       const touchedAfter = { number: 91, isDraft: false, updatedAt: iso(CLOSES + 10 * 60_000) };
-      expect(windowVerdict(win, [{ ...touchedAfter, statuses: [inactiveBefore] }])).toBe('not-needed');
-      expect(windowVerdict(win, [{ ...touchedAfter, statuses: [st('failure', INACTIVE_HELD, OPENS), heldBefore] }])).toBe('not-needed');
+      expect(windowVerdict(win, [{ ...touchedAfter, statuses: [inactiveBefore] }])).toBe(
+        'not-needed'
+      );
+      expect(
+        windowVerdict(win, [
+          { ...touchedAfter, statuses: [st('failure', INACTIVE_HELD, OPENS), heldBefore] },
+        ])
+      ).toBe('not-needed');
       expect(windowVerdict(win, [{ ...touchedAfter, statuses: [heldBefore] }])).toBe('missed');
       // A draft is still never a witness.
       expect(activeThroughWindow(win, { ...stayedHeld, isDraft: true })).toBe(false);

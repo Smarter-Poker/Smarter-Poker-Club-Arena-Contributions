@@ -20,12 +20,14 @@
 --     when tables with people fill the cap (20261207060332). How often, and for
 --     how long, did the horse-only cash floor run above its hourly cap? Rebuilt
 --     from hand_history in 5-minute buckets: a horse-only table is one that
---     dealt in the bucket and dealt no hand with a person in the 30 minutes
---     before it (the same 30-minute human dwell fn_cash_hourly_table_census
---     uses). The cap is fn_cash_hourly_table_range at the bucket's midpoint
---     (STABLE, read-only). This is a reconstruction from hands, not the live
---     census: a table that held seats without dealing is not counted, and a
---     table handed over inside one bucket is counted twice.
+--     dealt in the bucket and neither had a person in the table's actual
+--     30-60 minute departure dwell (fn_cash_human_departure_dwell(table_id))
+--     nor shared a Lightning cluster with any human or human-dwell table
+--     (matching fn_cash_hourly_table_census). The cap is
+--     fn_cash_hourly_table_range at the bucket's midpoint (STABLE, read-only).
+--     This is a reconstruction from hands, not the live census: a table that
+--     held seats without dealing is not counted, and a table handed over inside
+--     one bucket is counted twice.
 --
 --  C. (not SQL) The alert rules that read cash volume or table counts are in
 --     infra/monitoring/alert-rules.yml. HorseFleetThroughputRelativeDrop only
@@ -101,16 +103,44 @@ hh AS MATERIALIZED (
   SELECT h.table_id, h.created_at, h.has_human,
          to_timestamp(floor(extract(epoch FROM h.created_at) / 300) * 300) AS b
     FROM public.hand_history h, win
-   WHERE h.tournament_id IS NULL AND h.created_at >= win.t0 - interval '35 minutes'
+   WHERE h.tournament_id IS NULL AND h.created_at >= win.t0 - interval '65 minutes'
 ),
-tb AS (SELECT b, table_id, bool_or(has_human) AS hum FROM hh GROUP BY 1, 2),
+tb_meta AS MATERIALIZED (
+  SELECT t.id AS table_id,
+         t.cluster_id,
+         (g.cluster_mode = 'lightning') AS is_lightning,
+         public.fn_cash_human_departure_dwell(t.id) AS dwell
+    FROM (SELECT DISTINCT table_id FROM hh) ids
+    JOIN public.tables t ON t.id = ids.table_id
+    LEFT JOIN public.cash_games g ON g.id = t.cluster_id
+),
+tb AS (
+  SELECT h.b, h.table_id, m.cluster_id, m.is_lightning, m.dwell, bool_or(h.has_human) AS hum
+    FROM hh h
+    JOIN tb_meta m ON m.table_id = h.table_id
+   GROUP BY 1, 2, 3, 4, 5
+),
+tb_protected AS (
+  SELECT tb.b, tb.table_id, tb.cluster_id, tb.is_lightning, tb.hum,
+         (tb.hum OR EXISTS (
+           SELECT 1 FROM hh l
+            WHERE l.has_human AND l.table_id = tb.table_id
+              AND l.created_at > tb.b - tb.dwell
+              AND l.created_at < tb.b + interval '5 minutes'
+         )) AS direct_protected
+    FROM tb
+),
+tb_effective AS (
+  SELECT p.b, p.table_id, p.hum,
+         (p.direct_protected OR (
+           p.is_lightning
+           AND p.cluster_id IS NOT NULL
+           AND bool_or(p.direct_protected) OVER (PARTITION BY p.b, p.cluster_id)
+         )) AS protected
+    FROM tb_protected p
+),
 horse_only AS (
-  SELECT tb.b, tb.table_id FROM tb
-   WHERE NOT tb.hum
-     AND NOT EXISTS (SELECT 1 FROM hh l
-                      WHERE l.has_human AND l.table_id = tb.table_id
-                        AND l.created_at > tb.b - interval '30 minutes'
-                        AND l.created_at < tb.b + interval '5 minutes')
+  SELECT b, table_id FROM tb_effective WHERE NOT protected
 ),
 per_bucket AS (
   SELECT b.b,

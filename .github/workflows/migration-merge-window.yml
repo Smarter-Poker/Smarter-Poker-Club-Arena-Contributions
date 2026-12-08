@@ -47,6 +47,10 @@ on:
   schedule:
     - cron: '10 * * * *'
     - cron: '40 * * * *'
+  workflow_run:
+    workflows: ['Stage Exact Club Arena Engine Release']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       mode:
@@ -76,6 +80,10 @@ concurrency:
 jobs:
   merge-window:
     name: Keep the migration merge window status
+    # Bound to Stage's exact file and this repository: Stage is triggered by
+    # schedule/app/human (never the job token, unlike auto-deploy-hetzner.yml),
+    # so GitHub actually fires workflow_run when Stage completes after cutover.
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.path == '.github/workflows/stage-engine-release.yml' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -106,6 +114,7 @@ jobs:
               if [ "$SCHEDULE" = '10 * * * *' ]; then node scripts/ci/migration-merge-window.mjs keep
               else node scripts/ci/migration-merge-window.mjs sweep; fi ;;
             push) node scripts/ci/migration-merge-window.mjs on-push ;;
+            workflow_run) node scripts/ci/migration-merge-window.mjs on-cycle ;;
             workflow_dispatch) node scripts/ci/migration-merge-window.mjs "${MODE:-sweep}" ;;
             *) echo "unexpected event $EVENT"; exit 1 ;;
           esac
@@ -117,7 +126,7 @@ jobs:
   # schedule, never the OpenClaw host it watches.
   watch:
     name: A missed merge window is paged
-    if: github.event_name != 'pull_request_target' && !((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
+    if: github.event_name != 'pull_request_target' && !((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]') && (github.event_name != 'workflow_run' || (github.event.workflow_run.path == '.github/workflows/stage-engine-release.yml' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-latest
     environment: ci-main
     timeout-minutes: 6
