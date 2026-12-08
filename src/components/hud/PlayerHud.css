@@ -1508,3 +1508,11 @@
     opacity: 1;
   }
 }
+
+.hud-report__preview {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 26vh;
+  object-fit: contain;
+}

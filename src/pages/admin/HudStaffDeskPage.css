@@ -81,3 +81,10 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+
+.hud-desk__screenshot {
+  display: block;
+  max-width: 100%;
+  max-height: 75vh;
+  object-fit: contain;
+}

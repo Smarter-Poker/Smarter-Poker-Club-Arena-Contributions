@@ -6,7 +6,7 @@
  * on, and a small context object: the app build, the viewport size, the format and the game. Nothing about
  * who any seat is goes with it; the staff page reads the report beside the table and hand.
  */
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import './PlayerHud.css';
 import { useOptionalToast } from '../common/Toast';
 import {
@@ -15,6 +15,8 @@ import {
   hudReportContext,
   sendHudProblemReport,
 } from '../../services/playerHud/hudRolloutService';
+import { uuid } from '../../utils/uuid';
+import { prepareHudReportImage } from '../../services/playerHud/hudReportImage';
 import type { PlayerHudFormat } from '../../services/playerHud/playerHudTypes';
 
 export interface HudReportProblemProps {
@@ -38,16 +40,39 @@ export function HudReportProblem({
   const fieldId = useId();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
+  const requestId = useRef<string | null>(null);
+  const [reportHand, setReportHand] = useState(handNumber);
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
+  const attach = async (file: File) => {
+    setPreparing(true);
+    setPreview(null);
+    setStatus(null);
+    requestId.current = null;
+    try {
+      setPreview(await prepareHudReportImage(file));
+    } catch {
+      setStatus({
+        text: 'Choose A PNG, JPG Or WebP Image Under 8 MB. Crop It To The HUD If Needed.',
+        error: true,
+      });
+    } finally {
+      setPreparing(false);
+    }
+  };
   const trimmed = message.trim();
 
   const send = async () => {
-    if (busy || !trimmed) return;
+    if (busy || preparing || !trimmed) return;
     setBusy(true);
     setStatus(null);
+    if (preview) requestId.current ??= uuid();
     const answer = await sendHudProblemReport({
       tableId,
-      handNumber,
+      handNumber: reportHand,
+      ...(preview &&
+        requestId.current && { attachment: { preview, requestId: requestId.current } }),
       opponentId,
       message: trimmed,
       context: hudReportContext(format, family),
@@ -55,6 +80,9 @@ export function HudReportProblem({
     setBusy(false);
     if (answer.ok) {
       setMessage('');
+      setReportHand(handNumber);
+      setPreview(null);
+      requestId.current = null;
       setStatus({ text: HUD_REPORT_SENT, error: false });
       toast?.success(HUD_REPORT_SENT);
     } else {
@@ -76,11 +104,51 @@ export function HudReportProblem({
         maxLength={HUD_REPORT_MAX_CHARS}
         rows={4}
         placeholder="A Number, A Plate Or Anything Else"
-        onChange={(event) => setMessage(event.target.value)}
+        disabled={busy}
+        onChange={(event) => {
+          setMessage(event.target.value);
+          requestId.current = null;
+        }}
       />
       <p className="hud-report__count" aria-live="polite">
         {`${message.length.toLocaleString('en-US')} / ${HUD_REPORT_MAX_CHARS.toLocaleString('en-US')}`}
       </p>
+      <label className="hud-notes__label" htmlFor={`${fieldId}-image`}>
+        Attach A Screenshot (Optional)
+      </label>
+      <input
+        id={`${fieldId}-image`}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        disabled={busy || preparing}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void attach(file);
+        }}
+      />
+      {preparing && <p role="status">Preparing Screenshot</p>}
+      {preview && (
+        <>
+          <img
+            className="hud-report__preview"
+            src={preview}
+            alt="Screenshot To Send To HUD Staff"
+          />
+          <p>Staff Will See This Image. Crop Out Anything Private Before Sending.</p>
+          <button
+            type="button"
+            className="hud-key-button"
+            disabled={busy}
+            onClick={() => {
+              setPreview(null);
+              requestId.current = null;
+            }}
+          >
+            Remove Screenshot
+          </button>
+        </>
+      )}
       {status && (
         <p className="hud-notes__message" role={status.error ? 'alert' : 'status'}>
           {status.text}
@@ -94,7 +162,7 @@ export function HudReportProblem({
           type="button"
           className="hud-key-button hud-key-button--primary"
           onClick={() => void send()}
-          disabled={busy || !trimmed}
+          disabled={busy || preparing || !trimmed}
         >
           {busy ? 'Sending' : 'Send'}
         </button>

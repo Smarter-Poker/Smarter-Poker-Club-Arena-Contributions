@@ -16,6 +16,7 @@ import {
   PLAYER_HUD_HINT_STORAGE_KEY,
   PLAYER_HUD_SWITCH_STORAGE_KEY,
 } from '../../src/services/playerHud/PlayerHudService';
+import * as hudReportImage from '../../src/services/playerHud/hudReportImage';
 import { HUD_STAT_EXPLANATIONS } from '../../src/services/playerHud/hudStatExplanations';
 import { hudExplain } from '../../src/services/playerHud/playerHudText';
 import {
@@ -32,6 +33,8 @@ import { PLAYER_HUD_OWNER_NOTICE } from '../../src/services/PlayerHudTableSwitch
 import { OPPONENT_ID, standInEngine, TABLE_ID } from '../helpers/playerHudTestKit';
 import { HudHarness } from '../helpers/PlayerHudTestHarness';
 
+const picture =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOYtuLBfwAHFAMe7dD7PwAAAABJRU5ErkJggg==';
 const root = join(__dirname, '..', '..');
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
 
@@ -148,6 +151,63 @@ describe('Report A HUD Problem', () => {
     expect(context).toMatchObject({ format: 'cash', game: 'nlh' });
   });
 
+  it('previews locally, retries the same private attachment, and releases it after acknowledgement', async () => {
+    standInEngine('vip');
+    let calls = 0;
+    rpc.mockImplementation((async (name: string) =>
+      name === 'fn_player_hud_report_with_screenshot' && ++calls === 1
+        ? { data: null, error: { message: 'lost' } }
+        : { data: { ok: true, id: 7 }, error: null }) as never);
+    const prepare = vi
+      .spyOn(hudReportImage, 'prepareHudReportImage')
+      .mockResolvedValue(hudReportImage.HUD_REPORT_PNG_PREFIX + picture);
+    try {
+      render(<Table />);
+      await waitForPlate();
+      fireEvent.click(plate()!);
+      fireEvent.click(await screen.findByRole('button', { name: 'Report A HUD Problem' }));
+      fireEvent.change(screen.getByLabelText('What Looks Wrong?'), {
+        target: { value: 'Please check this box' },
+      });
+      const file = new File(['pixels'], 'chosen.png', { type: 'image/png' });
+      const choose = () =>
+        fireEvent.change(screen.getByLabelText('Attach A Screenshot (Optional)'), {
+          target: { files: [file] },
+        });
+      choose();
+      expect(await screen.findByAltText('Screenshot To Send To HUD Staff')).toHaveAttribute(
+        'src',
+        hudReportImage.HUD_REPORT_PNG_PREFIX + picture
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Screenshot' }));
+      expect(screen.queryByAltText('Screenshot To Send To HUD Staff')).toBeNull();
+      choose();
+      await screen.findByAltText('Screenshot To Send To HUD Staff');
+      expect(
+        rpc.mock.calls.filter(([name]) => name === 'fn_player_hud_report_with_screenshot')
+      ).toHaveLength(0);
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await screen.findByRole('alert');
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await screen.findByText('Thanks. Your HUD Report Was Sent');
+      const attempts = rpc.mock.calls.filter(
+        ([name]) => name === 'fn_player_hud_report_with_screenshot'
+      );
+      expect(attempts).toHaveLength(2);
+      expect(attempts[0][1]).toMatchObject({
+        p_table_id: TABLE_ID,
+        p_hand_number: 1,
+        p_opponent_id: OPPONENT_ID,
+        p_png: picture,
+        p_request_id: expect.any(String),
+      });
+      expect(attempts[1][1]).toEqual(attempts[0][1]);
+      expect(screen.queryByAltText('Screenshot To Send To HUD Staff')).toBeNull();
+    } finally {
+      prepare.mockRestore();
+    }
+  });
+
   it('says plainly when the report was refused', async () => {
     rpc.mockImplementation((async () => ({
       data: { ok: false, reason: 'rate_limited' },
@@ -218,6 +278,7 @@ describe('the Staff HUD Desk', () => {
               reports: [
                 {
                   id: 7,
+                  has_screenshot: true,
                   user_id: 'u-beta',
                   username: 'BetaPlayer',
                   table_id: TABLE_ID,
@@ -236,6 +297,8 @@ describe('the Staff HUD Desk', () => {
             },
             error: null,
           };
+        case 'fn_player_hud_staff_report_screenshot':
+          return { data: { ok: true, png: picture }, error: null };
         case 'fn_player_hud_staff_find_player':
           return {
             data: { ok: true, players: [{ user_id: 'u-new', username: 'NewPlayer' }] },
@@ -268,6 +331,24 @@ describe('the Staff HUD Desk', () => {
     const reports = await screen.findByRole('list', { name: 'Problem Reports' });
     expect(within(reports).getByText('Plate covers my cards')).toBeTruthy();
     expect(within(reports).getByText(/Hand 42/)).toBeTruthy();
+  });
+
+  it('staff requests only the selected image on demand and can close it', async () => {
+    staffDatabase();
+    render(<HudStaffDeskPage />);
+    const open = await screen.findByRole('button', { name: 'View Screenshot' });
+    expect(rpc).not.toHaveBeenCalledWith(
+      'fn_player_hud_staff_report_screenshot',
+      expect.anything()
+    );
+    fireEvent.click(open);
+    expect(await screen.findByAltText('Screenshot Attached To This HUD Report')).toHaveAttribute(
+      'src',
+      hudReportImage.HUD_REPORT_PNG_PREFIX + picture
+    );
+    expect(rpc).toHaveBeenCalledWith('fn_player_hud_staff_report_screenshot', { p_report_id: '7' });
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Screenshot' }));
+    expect(screen.queryByAltText('Screenshot Attached To This HUD Report')).toBeNull();
   });
 
   it('finds a player and adds them to the beta', async () => {

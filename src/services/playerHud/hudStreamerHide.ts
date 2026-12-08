@@ -14,32 +14,21 @@
  *
  * It is read when the HUD first needs it, again every STREAM_RECHECK_MS while a table with an entitled HUD
  * is open, and again when the tab comes back into view. One read serves every table of the tab. A read that
- * fails keeps the last answer it had: it never flips a hidden HUD back on because the network blinked.
+ * fails keeps the last answer for that viewer. Opponent numbers stay hidden until the first successful read.
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import { supabase } from '../../lib/supabase';
 
 export const HUD_STREAM_RECHECK_MS = 60_000;
 
-interface StreamState {
-  viewerId: string | null;
-  live: boolean;
-  checkedAt: number;
-}
+type StreamStatus = 'unknown' | 'live' | 'offline';
 
-let state: StreamState = { viewerId: null, live: false, checkedAt: 0 };
-let inFlight: Promise<void> | null = null;
+const answers = new Map<string, { status: StreamStatus; checkedAt: number }>();
+const pending = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
 
-function publish(next: StreamState): void {
-  const changed = next.viewerId !== state.viewerId || next.live !== state.live;
-  state = next;
-  if (changed) for (const listener of [...listeners]) listener();
-}
-
-/** True while this viewer's own Smarter.Poker live stream is on. */
-export function readHudStreamHidden(viewerId: string | null): boolean {
-  return !!viewerId && state.viewerId === viewerId && state.live;
+export function readHudStreamStatus(viewerId: string | null): StreamStatus {
+  return (viewerId && answers.get(viewerId)?.status) || 'unknown';
 }
 
 export function subscribeHudStreamHidden(listener: () => void): () => void {
@@ -49,54 +38,57 @@ export function subscribeHudStreamHidden(listener: () => void): () => void {
   };
 }
 
-/** Ask the database once; a second ask inside the recheck gap, or while one is in flight, is ignored. */
+/** Reuse this viewer’s recent answer or pending request across their open tables. */
 export function checkHudStreamHidden(
   viewerId: string | null,
   { force = false, now = Date.now() }: { force?: boolean; now?: number } = {}
 ): Promise<void> {
   if (!viewerId) return Promise.resolve();
-  if (inFlight) return inFlight;
-  if (!force && state.viewerId === viewerId && now - state.checkedAt < HUD_STREAM_RECHECK_MS) {
+  const existing = pending.get(viewerId);
+  if (existing) return existing;
+  const answer = answers.get(viewerId);
+  if (!force && answer && now - answer.checkedAt < HUD_STREAM_RECHECK_MS) {
     return Promise.resolve();
   }
-  inFlight = (async () => {
-    try {
-      const { data, error } = await supabase
-        .from('live_streams')
-        .select('id')
-        .eq('broadcaster_id', viewerId)
-        .eq('status', 'live')
-        .is('ended_at', null)
-        .limit(1);
-      if (error || !Array.isArray(data)) {
-        // Could not tell: keep what we knew for this viewer; a new viewer starts from "not streaming".
-        if (state.viewerId !== viewerId) publish({ viewerId, live: false, checkedAt: 0 });
-        return;
-      }
-      publish({ viewerId, live: data.length > 0, checkedAt: Date.now() });
-    } catch {
-      if (state.viewerId !== viewerId) publish({ viewerId, live: false, checkedAt: 0 });
-    } finally {
-      inFlight = null;
-    }
-  })();
-  return inFlight;
+  const check = async () => {
+    const { data, error } = await supabase
+      .from('live_streams')
+      .select('id')
+      .eq('broadcaster_id', viewerId)
+      .eq('status', 'live')
+      .is('ended_at', null)
+      .limit(1);
+    if (error || !Array.isArray(data)) return;
+    const status = data.length > 0 ? 'live' : 'offline';
+    const previous = readHudStreamStatus(viewerId);
+    answers.set(viewerId, { status, checkedAt: Date.now() });
+    if (status !== previous) for (const listener of [...listeners]) listener();
+  };
+  const request = check()
+    .catch(() => {
+      /* A failed read keeps this viewer's last answer, including unknown. */
+    })
+    .finally(() => pending.delete(viewerId));
+  pending.set(viewerId, request);
+  return request;
 }
 
 /**
  * Whether the HUD hides for a live stream. `watching` is true while the HUD could draw something (an
  * entitled viewer); while it is false nothing is read.
  */
-export function useHudStreamHidden(viewerId: string | null, watching: boolean): boolean {
-  const hidden = useSyncExternalStore(
+export function useHudStreamStatus(viewerId: string | null, watching: boolean): StreamStatus {
+  const status = useSyncExternalStore(
     subscribeHudStreamHidden,
-    () => readHudStreamHidden(viewerId),
-    () => readHudStreamHidden(viewerId)
+    () => readHudStreamStatus(viewerId),
+    () => readHudStreamStatus(viewerId)
   );
   useEffect(() => {
     if (!viewerId || !watching) return undefined;
     void checkHudStreamHidden(viewerId);
     const timer = setInterval(() => void checkHudStreamHidden(viewerId), HUD_STREAM_RECHECK_MS);
+    const onOnline = () => void checkHudStreamHidden(viewerId, { force: true });
+    window.addEventListener('online', onOnline);
     const onVisible = () => {
       if (document.visibilityState === 'visible')
         void checkHudStreamHidden(viewerId, { force: true });
@@ -104,13 +96,14 @@ export function useHudStreamHidden(viewerId: string | null, watching: boolean): 
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       clearInterval(timer);
+      window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [viewerId, watching]);
-  return hidden;
+  return status;
 }
 
 export function __resetHudStreamHiddenForTests(): void {
-  state = { viewerId: null, live: false, checkedAt: 0 };
-  inFlight = null;
+  answers.clear();
+  pending.clear();
 }

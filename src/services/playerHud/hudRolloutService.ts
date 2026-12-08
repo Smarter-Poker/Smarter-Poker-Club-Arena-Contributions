@@ -17,6 +17,7 @@
  */
 import { supabase } from '../../lib/supabase';
 import { runningBuildId } from '../../lib/buildIdentity';
+import { HUD_REPORT_MAX_PNG_CHARS, HUD_REPORT_PNG_PREFIX } from './hudReportImage';
 import type { PlayerHudFormat } from './playerHudTypes';
 
 export const HUD_STAFF_OVERVIEW_RPC = 'fn_player_hud_staff_overview' as const;
@@ -48,6 +49,7 @@ export interface HudStaffPlayer {
   username: string;
 }
 export interface HudStaffReport {
+  hasScreenshot: boolean;
   id: string;
   userId: string | null;
   username: string;
@@ -67,6 +69,9 @@ const MESSAGES: Record<string, string> = {
   rate_limited: 'Too Many Reports. Try Again In An Hour',
   too_long: 'That Is Too Long. Keep It Under 1,000 Characters',
   not_found: 'That Player Was Not Found',
+  missing_attachment: 'This Report Has No Screenshot',
+  invalid_screenshot: 'Choose A Valid Screenshot',
+  beta_only: 'Screenshot Reports Are Available To Active HUD Testers',
   invalid_request: 'That Request Was Not Valid',
   reason_required: 'Write A Short Reason',
   unreadable: 'Could Not Read The Answer',
@@ -181,6 +186,7 @@ export async function fetchHudStaffReports(limit = 50): Promise<HudAnswer<HudSta
     r.id !== undefined && r.id !== null
       ? {
           id: String(r.id),
+          hasScreenshot: r.has_screenshot === true,
           userId: textOrNull(r.user_id),
           username: text(r.username, 'Player'),
           tableId: textOrNull(r.table_id),
@@ -198,7 +204,22 @@ export async function fetchHudStaffReports(limit = 50): Promise<HudAnswer<HudSta
   return reports ? { ok: true, value: reports } : refused('unreadable');
 }
 
+export async function fetchHudReportImage(reportId: string): Promise<HudAnswer<string>> {
+  const result = await call('fn_player_hud_staff_report_screenshot', { p_report_id: reportId });
+  if (!result.ok) return result;
+  const png = result.value.png;
+  if (
+    typeof png !== 'string' ||
+    !png.startsWith('iVBORw0KGgo') ||
+    png.length > HUD_REPORT_MAX_PNG_CHARS ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(png)
+  )
+    return refused('unreadable');
+  return { ok: true, value: HUD_REPORT_PNG_PREFIX + png };
+}
+
 export interface HudProblemReport {
+  attachment?: { preview: string; requestId: string };
   tableId: string;
   handNumber: number | null;
   opponentId: string | null;
@@ -212,16 +233,31 @@ export async function sendHudProblemReport(
   const message = report.message.trim();
   if (!message) return refused('invalid_request');
   if (message.length > HUD_REPORT_MAX_CHARS) return refused('too_long');
-  const answer = await call(HUD_REPORT_PROBLEM_RPC, {
-    p_table_id: report.tableId,
-    p_hand_number:
-      typeof report.handNumber === 'number' && Number.isFinite(report.handNumber)
-        ? Math.trunc(report.handNumber)
-        : null,
-    p_opponent_id: report.opponentId,
-    p_message: message,
-    p_context: report.context,
-  });
+  const attachment = report.attachment;
+  if (
+    attachment &&
+    (!attachment.preview.startsWith(HUD_REPORT_PNG_PREFIX) ||
+      attachment.preview.length - HUD_REPORT_PNG_PREFIX.length > HUD_REPORT_MAX_PNG_CHARS)
+  ) {
+    return refused('invalid_screenshot');
+  }
+  const answer = await call(
+    attachment ? 'fn_player_hud_report_with_screenshot' : HUD_REPORT_PROBLEM_RPC,
+    {
+      ...(attachment && {
+        p_png: attachment.preview.slice(HUD_REPORT_PNG_PREFIX.length),
+        p_request_id: attachment.requestId,
+      }),
+      p_table_id: report.tableId,
+      p_hand_number:
+        typeof report.handNumber === 'number' && Number.isFinite(report.handNumber)
+          ? Math.trunc(report.handNumber)
+          : null,
+      p_opponent_id: report.opponentId,
+      p_message: message,
+      p_context: report.context,
+    }
+  );
   if (!answer.ok) return answer;
   return { ok: true, value: { id: answer.value.id != null ? String(answer.value.id) : null } };
 }

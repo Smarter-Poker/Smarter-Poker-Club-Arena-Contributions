@@ -141,29 +141,36 @@ export function isPlayerHudPlayerPacket(value: unknown): value is PlayerHudPlaye
 /**
  * The engine answers 404 for three things it deliberately does not tell apart: the option is off, it does
  * not hold that table (yet), or the named player has left. So a 404 is never taken as "off for good": the
- * table's own reads pause, one minute at first and doubling to ten while the answer stays 404, and the
+ * viewer's reads at that table pause, one minute at first and doubling to ten while the answer stays 404, and the
  * first packet that arrives clears the pause.
  */
 const backOff = new Map<string, { until: number; step: number }>();
 
-export function playerHudIsBackedOff(tableId: string, now: number = Date.now()): boolean {
-  return now < (backOff.get(tableId)?.until ?? 0);
+const backoffKey = (tableId: string, viewerId?: string): string =>
+  viewerId ? tableKey(viewerId, tableId) : tableId;
+
+export function playerHudIsBackedOff(
+  tableId: string,
+  now: number = Date.now(),
+  viewerId?: string
+): boolean {
+  return now < (backOff.get(backoffKey(tableId, viewerId))?.until ?? 0);
 }
 
-export function clearPlayerHudBackoff(tableId: string | null | undefined): void {
-  if (tableId) backOff.delete(tableId);
+export function clearPlayerHudBackoff(tableId: string | null | undefined, viewerId?: string): void {
+  if (tableId) backOff.delete(backoffKey(tableId, viewerId));
 }
 
-function noteTableAnswer(tableId: string, found: boolean, now: number): void {
+function noteTableAnswer(scope: string, found: boolean, now: number): void {
   if (found) {
-    backOff.delete(tableId);
+    backOff.delete(scope);
     return;
   }
   const step = Math.min(
-    (backOff.get(tableId)?.step ?? PLAYER_HUD_UNAVAILABLE_FIRST_BACKOFF_MS / 2) * 2,
+    (backOff.get(scope)?.step ?? PLAYER_HUD_UNAVAILABLE_FIRST_BACKOFF_MS / 2) * 2,
     PLAYER_HUD_UNAVAILABLE_BACKOFF_MS
   );
-  backOff.set(tableId, { until: now + step, step });
+  backOff.set(scope, { until: now + step, step });
 }
 
 /** The engine's 403 bodies that mean this viewer has no HUD at this table (not a fault). */
@@ -223,6 +230,8 @@ async function post<T>(
 }
 
 export interface PlayerHudTableRequest {
+  /** A beta refusal applies only to the authenticated viewer whose read triggered it. */
+  viewerId?: string;
   /** The viewer's chosen plate statistics, already checked against PLAYER_HUD_PLATE_ALLOWED. */
   plate?: string[];
   /** Called once when the engine refuses the plate choice (400), before the retry with the default. */
@@ -235,7 +244,7 @@ export async function fetchPlayerHudTable(
   request: PlayerHudTableRequest = {}
 ): Promise<PlayerHudResult<PlayerHudTablePacket>> {
   const now = deps.now ?? Date.now;
-  if (playerHudIsBackedOff(tableId, now())) return { status: 'unavailable' };
+  if (playerHudIsBackedOff(tableId, now(), request.viewerId)) return { status: 'unavailable' };
   const plate = request.plate?.length ? request.plate : undefined;
   let result = await post(
     '/hud/table',
@@ -249,7 +258,8 @@ export async function fetchPlayerHudTable(
     result = await post('/hud/table', { tableId }, isPlayerHudTablePacket, deps);
   }
   if (result.status === 'refused') return { status: 'unknown' };
-  if (result.status !== 'unknown') noteTableAnswer(tableId, result.status === 'ok', now());
+  if (result.status !== 'unknown')
+    noteTableAnswer(backoffKey(tableId, request.viewerId), result.status === 'ok', now());
   return result;
 }
 
@@ -361,7 +371,7 @@ export function requestPlayerHudTable(viewerId: string | null, tableId: string |
   const now = storeDeps.now ?? Date.now;
   const key = tableKey(viewerId, tableId);
   const entry = entryFor(key);
-  if (playerHudIsBackedOff(tableId, now())) {
+  if (playerHudIsBackedOff(tableId, now(), viewerId)) {
     if (entry.state.status !== 'unavailable')
       publish(entry, { status: 'unavailable', packet: null });
     return;
@@ -389,6 +399,7 @@ export function requestPlayerHudTable(viewerId: string | null, tableId: string |
   const seatBox = hudSeatBoxFor(viewerId);
   const plate = known ? playerHudTablePlate(viewerId, known.family, known.format) : undefined;
   void fetchPlayerHudTable(tableId, storeDeps, {
+    viewerId,
     plate,
     onPlateRefused: () => {
       // The seat box's six are not the viewer's saved choice: an engine that refuses them (one released before

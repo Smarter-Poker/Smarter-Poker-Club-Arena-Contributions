@@ -28,7 +28,7 @@ import {
   refreshPlayerHudTable,
   subscribePlayerHudPlateChoice,
 } from '../services/playerHud/PlayerHudService';
-import { useHudStreamHidden } from '../services/playerHud/hudStreamerHide';
+import { useHudStreamStatus } from '../services/playerHud/hudStreamerHide';
 import type {
   PlayerHudAccess,
   PlayerHudSeat,
@@ -116,7 +116,7 @@ export function usePlayerHud(
     // Switched off: the first answer is enough until the viewer switches it on again.
     if (!first && !switchedOn) return undefined;
     const timer = setTimeout(() => {
-      if (first) clearPlayerHudBackoff(table);
+      if (first) clearPlayerHudBackoff(table, viewerId);
       asked.current = scope;
       requestPlayerHudTable(viewerId, table);
     }, PLAYER_HUD_SETTLE_MS);
@@ -143,17 +143,20 @@ export function usePlayerHud(
   const packet = state.packet;
   const access = packet?.access ?? null;
   const entitled = playerHudRenders(access);
-  const streamHidden = useHudStreamHidden(viewerId, entitled);
+  const streamStatus = useHudStreamStatus(viewerId, entitled);
+  const streamHidden = streamStatus === 'live';
+  // Withhold opponent numbers until this viewer receives their own broadcast status.
+  const streamChecked = streamStatus !== 'unknown';
   const seatFor = useCallback(
     (userId: string | null | undefined): PlayerHudSeat | null => {
       // Hidden means nothing: a streaming viewer's seats answer no numbers at all.
       if (streamHidden) return null;
-      if (!userId || !packet || !playerHudRenders(packet.access)) return null;
+      if (!streamChecked || !userId || !packet || !playerHudRenders(packet.access)) return null;
       return Object.prototype.hasOwnProperty.call(packet.seats, userId)
         ? (packet.seats[userId] ?? null)
         : null;
     },
-    [packet, streamHidden]
+    [packet, streamHidden, streamChecked]
   );
 
   const trialHandsLeft =
@@ -173,10 +176,21 @@ export function usePlayerHud(
       switchedOn,
       setSwitchedOn: writePlayerHudSwitch,
       streamHidden,
-      showPlates: entitled && switchedOn && !streamHidden,
+      showPlates: entitled && switchedOn && !streamHidden && streamChecked,
       trialHandsLeft,
       seatFor,
     }),
-    [live, status, packet, access, entitled, switchedOn, streamHidden, trialHandsLeft, seatFor]
+    [
+      live,
+      status,
+      packet,
+      access,
+      entitled,
+      switchedOn,
+      streamHidden,
+      streamChecked,
+      trialHandsLeft,
+      seatFor,
+    ]
   );
 }

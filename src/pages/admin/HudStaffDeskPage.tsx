@@ -19,6 +19,7 @@ import '../../components/ops/ArenaOps.css';
 import './HudStaffDeskPage.css';
 import {
   fetchHudStaffOverview,
+  fetchHudReportImage,
   fetchHudStaffReports,
   findHudStaffPlayers,
   HUD_FIND_MIN_CHARS,
@@ -51,6 +52,45 @@ const when = (iso: string | null): string => {
         minute: '2-digit',
       });
 };
+
+function ReportScreenshot({ reportId }: { reportId: string }) {
+  const [image, setImage] = useState<Load<string> | null>(null);
+  const read = async () => {
+    setImage({ phase: 'loading' });
+    const result = await fetchHudReportImage(reportId);
+    setImage(
+      result.ok
+        ? { phase: 'ready', value: result.value }
+        : { phase: 'failed', message: result.message }
+    );
+  };
+  return (
+    <div>
+      {image?.phase === 'ready' && (
+        <img
+          className="hud-desk__screenshot"
+          alt="Screenshot Attached To This HUD Report"
+          src={image.value}
+          onError={() =>
+            setImage({ phase: 'failed', message: 'This Screenshot Could Not Be Displayed' })
+          }
+        />
+      )}
+      {image?.phase === 'failed' && <p role="alert">{image.message}</p>}
+      <button
+        type="button"
+        disabled={image?.phase === 'loading'}
+        onClick={() => (image?.phase === 'ready' ? setImage(null) : void read())}
+      >
+        {image?.phase === 'ready'
+          ? 'Hide Screenshot'
+          : image?.phase === 'loading'
+            ? 'Loading Screenshot'
+            : 'View Screenshot'}
+      </button>
+    </div>
+  );
+}
 
 export default function HudStaffDeskPage() {
   const toast = useOptionalToast();
@@ -387,6 +427,7 @@ export default function HudStaffDeskPage() {
                     .join(' · ')}
                 </span>
                 <p className="hud-desk__message">{report.message}</p>
+                {report.hasScreenshot && <ReportScreenshot reportId={report.id} />}
                 {hudReportContextLine(report.context) && (
                   <span className="hud-desk__meta">{hudReportContextLine(report.context)}</span>
                 )}

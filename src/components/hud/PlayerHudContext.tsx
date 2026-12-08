@@ -101,17 +101,21 @@ export function PlayerHudProvider({
     }
   }, [viewerId, tableId, platesVisible, hud.access, hud.trialHandsLeft]);
 
-  const [sheet, setSheet] = useState<HudSheetTarget | null>(null);
+  const [sheet, setSheet] = useState<{
+    viewerId: string;
+    tableId: string;
+    target: HudSheetTarget;
+  } | null>(null);
   const access = hud.access;
   const openSheet = useCallback(
     (target: HudSheetTarget) => {
-      if (!active) return;
-      setSheet(target);
+      if (!active || !hud.showPlates || !realViewer || !tableId) return;
+      setSheet({ viewerId: realViewer, tableId, target });
       for (const step of hudFunnelStepsForSheet(access)) {
         void recordHudFunnelEvent(viewerId, step, { access, tableId, handNumber });
       }
     },
-    [active, access, viewerId, tableId, handNumber]
+    [active, access, hud.showPlates, realViewer, viewerId, tableId, handNumber]
   );
   const closeSheet = useCallback(() => setSheet(null), []);
   // A sheet belongs to the table and viewer it was opened for.
@@ -121,7 +125,11 @@ export function PlayerHudProvider({
     if (!hud.showPlates || !active) setSheet(null);
   }, [hud.showPlates, active]);
 
-  const activeSheet = active ? sheet : null;
+  // Effects close the old sheet after commit; its target must be private during that commit too.
+  const activeSheet =
+    active && hud.showPlates && sheet && sheet.viewerId === realViewer && sheet.tableId === tableId
+      ? sheet.target
+      : null;
   const value = useMemo<PlayerHudContextValue | null>(
     () =>
       tableId && viewerId && viewerId !== 'guest'

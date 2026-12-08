@@ -23,7 +23,7 @@ function canvasBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
 }
 
 /** Keep the ordinary image decoder available in browsers without bitmap decoding. */
-async function decodeLogo(file: File): Promise<{
+export async function decodeLocalImage(file: File): Promise<{
   image: CanvasImageSource;
   width: number;
   height: number;
@@ -72,7 +72,7 @@ export async function optimizeClubLogo(file: File): Promise<string> {
     throw new Error('The source image must be 5MB or smaller.');
   }
 
-  const decoded = await decodeLogo(file);
+  const decoded = await decodeLocalImage(file);
   const canvas = document.createElement('canvas');
   canvas.width = OUTPUT_EDGE;
   canvas.height = OUTPUT_EDGE;
