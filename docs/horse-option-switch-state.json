@@ -1,7 +1,7 @@
 {
   "schema": "horse-option-switch-state/v1",
-  "asOfUtc": "2026-12-08T18:09:22.846Z",
-  "auditMax": 284,
+  "asOfUtc": "2026-12-08T20:07:23.414Z",
+  "auditMax": 285,
   "rows": {
     "cashDefenceTrimColdCalls": {
       "state": "on",
@@ -322,6 +322,11 @@
       "state": "on",
       "auditId": 198,
       "changedAt": "2026-11-24T18:09:58.496Z"
+    },
+    "omahaRecordReadsItsOwnCell": {
+      "state": "shadow",
+      "auditId": 285,
+      "changedAt": "2026-12-08T20:07:21.985Z"
     },
     "omahaReraiseRangeEarlyPosition": {
       "state": "on",
