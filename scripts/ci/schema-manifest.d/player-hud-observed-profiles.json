@@ -1,0 +1,12 @@
+{
+  "_owner": "Player HUD. Private, per-viewer observation profiles for accepted shared deals.",
+  "tables": [
+    "player_hud_observed_profiles"
+  ],
+  "functions": [
+    "fn_player_hud_observed_profiles_prune",
+    "fn_player_hud_observed_profiles_read",
+    "fn_player_hud_observed_profiles_upsert"
+  ],
+  "columns": {}
+}
