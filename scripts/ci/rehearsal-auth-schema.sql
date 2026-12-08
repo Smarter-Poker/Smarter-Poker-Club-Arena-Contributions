@@ -105,6 +105,34 @@ BEGIN
   END IF;
 END $realtime_send$;
 
+-- realtime.messages and realtime.topic() as production has them (read
+-- read-only on 2026-12-08), so a migration that adds a realtime.messages policy
+-- (private broadcast and presence topics) installs on the copy as it does on
+-- production. Production's table is partitioned by inserted_at; the copy holds
+-- no rows, so a plain table with the same columns and RLS stands in for it.
+-- The image's own wins if present.
+CREATE TABLE IF NOT EXISTS realtime.messages (
+  topic text NOT NULL,
+  extension text NOT NULL,
+  payload jsonb,
+  event text,
+  private boolean DEFAULT false,
+  updated_at timestamp without time zone NOT NULL DEFAULT timezone('utc'::text, clock_timestamp()),
+  inserted_at timestamp without time zone NOT NULL DEFAULT timezone('utc'::text, clock_timestamp()),
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  binary_payload bytea,
+  skip_broadcast boolean NOT NULL DEFAULT false,
+  expires_at timestamp without time zone
+);
+ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
+DO $realtime_topic$
+BEGIN
+  IF to_regprocedure('realtime.topic()') IS NULL THEN
+    CREATE FUNCTION realtime.topic() RETURNS text LANGUAGE sql STABLE
+      AS $body$ select nullif(current_setting('realtime.topic', true), '')::text; $body$;
+  END IF;
+END $realtime_topic$;
+
 -- auth.sessions as production has it (read read-only on 2026-11-26), less the
 -- aal column, whose auth.aal_level type the image may not carry and no
 -- application object reads. fn_ca_live_session_id and ca_claim_active_login read
