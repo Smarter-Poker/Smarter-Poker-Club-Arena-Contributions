@@ -91,7 +91,7 @@ export function createCashSeatReceiptRecorder(deps: {
       sent.set(key, stages);
     }
     stages.add(stage);
-    if (stage === 'delivered') {
+    if (stage === 'delivered' || stage === 'buyin_opened') {
       if (latestByTable.size >= MAX_REMEMBERED)
         latestByTable.delete(latestByTable.keys().next().value!);
       latestByTable.set(offer.tableId, offer);

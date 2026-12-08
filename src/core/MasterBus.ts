@@ -81,6 +81,7 @@ export type BusEventType =
   | 'WAITLIST_CHANGED'
   | 'WAITLIST_SEAT_OFFERED'
   | 'WAITLIST_SEAT_DEFERRED'
+  | 'WAITLIST_SEAT_DEFERRED_CLEARED'
   | 'OPEN_WAITLIST_SEAT_TAB'
   | 'WAITLIST_TRANSFER_LEAVE_TABLE'
   | 'SESSION_SUMMARY_DISMISSED'
@@ -496,6 +497,9 @@ export interface BusPayloadMap {
       notifiedAt: string;
       holdExpiresAt: string;
     };
+  };
+  WAITLIST_SEAT_DEFERRED_CLEARED: {
+    tableId?: string;
   };
   OPEN_WAITLIST_SEAT_TAB: {
     tableId: string;
@@ -1521,6 +1525,7 @@ class MasterBusCore {
     'OPEN_OBSERVE_TABLE',
     'OPEN_WAITLIST_SEAT_TAB',
     'WAITLIST_SEAT_DEFERRED',
+    'WAITLIST_SEAT_DEFERRED_CLEARED',
     'WAITLIST_TRANSFER_LEAVE_TABLE',
     'OPEN_MUST_MOVE_LOBBY',
     'OPEN_TOURNAMENT_LOBBY',

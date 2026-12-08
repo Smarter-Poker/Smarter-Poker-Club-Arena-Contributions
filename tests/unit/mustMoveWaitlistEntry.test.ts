@@ -189,6 +189,6 @@ describe('a club game join belongs to its opening', () => {
     expect(sliceCall(home, 'useEffect(() => {\n    gameEntryScope.active = true;')).toContain(
       'gameEntryScope.active = false'
     );
-    expect(handler).toContain('[navigate, toast, gameEntryScope]');
+    expect(handler).toContain('[navigate, toast, gameEntryScope, clubMemberBalance]');
   });
 });

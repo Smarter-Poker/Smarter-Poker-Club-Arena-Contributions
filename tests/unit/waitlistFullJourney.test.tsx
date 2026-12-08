@@ -10,7 +10,7 @@
  *  5. Multi-table safety & active-hand deferral ("Seat Open At Table - Xs" + "Go To Seat"
  *     + auto-navigate on HAND_COMPLETED; OPEN_WAITLIST_SEAT_TAB in multi-table mode)
  *  6. buyin_opened / seated receipt telemetry + Pass Seat instant release via
- *     fn_decline_cash_seat_offer (p_reason: 'user_cancelled_buyin')
+ *     fn_decline_cash_seat_offer (p_reason: 'declined')
  *  7. Expired-seat toast 1-tap "Re-Join List" action re-queues the player
  *  8. 2-minute waitlist heartbeat calls fn_cash_waitlist_heartbeat while waiting
  *  9. Per-stake preferred buy-in BB persistence (ca_preferred_buyin_bb:<stake>)
@@ -128,6 +128,7 @@ describe('Waitlist full client UX journey', () => {
     state.joinWaitlist.mockClear();
     state.capture.mockClear();
     setTableActiveHand('table-a', false);
+    setTableActiveHand('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
     setMultiTableMounted(false);
     localStorage.clear();
   });
@@ -136,6 +137,7 @@ describe('Waitlist full client UX journey', () => {
     cleanup();
     vi.useRealTimers();
     setTableActiveHand('table-a', false);
+    setTableActiveHand('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
     setMultiTableMounted(false);
   });
 
@@ -275,11 +277,11 @@ describe('Waitlist full client UX journey', () => {
     // 3. Cancel / Pass Seat immediately releases seat via fn_decline_cash_seat_offer
     await state.rpc('fn_decline_cash_seat_offer', {
       p_table_id: tableId,
-      p_reason: 'user_cancelled_buyin',
+      p_reason: 'declined',
     });
     expect(state.rpc).toHaveBeenCalledWith('fn_decline_cash_seat_offer', {
       p_table_id: tableId,
-      p_reason: 'user_cancelled_buyin',
+      p_reason: 'declined',
     });
 
     // 4. Held seat expires -> toast includes 1-tap "Re-Join List" button that re-queues
@@ -346,12 +348,13 @@ describe('Waitlist full client UX journey', () => {
     );
     expect(screen.getByTestId('waitlist-go-to-seat-btn').textContent).toBe('Go To Seat');
 
-    // Hand finishes on Table A -> auto-navigates to Table B with ?buyin=1
+    // Hand finishes on Table A -> auto-navigates to Table B with ?buyin=1 and clears deferred banner
     await act(async () => {
       masterBus.emit('HAND_COMPLETED', { tableId: tableA, handNumber: 1, pot: 10, winners: [] });
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(screen.getByTestId('loc').textContent).toBe(`/table/${tableB}?buyin=1`);
+    expect(screen.queryByTestId('waitlist-deferred-offer-banner')).toBeNull();
   });
 
   it('opens waitlist seat in a new multi-table tab when multi-table mode is active', async () => {

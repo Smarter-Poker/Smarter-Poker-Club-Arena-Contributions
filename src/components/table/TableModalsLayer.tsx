@@ -409,6 +409,7 @@ export interface TableModalsLayerProps {
   isWaitlistSeatOffer?: boolean;
   cashBuyInRecovery?: { p_amount: number; p_seat_number: number } | null;
   onCloseBuyInModal: () => void;
+  onPassSeat?: () => void;
   onConfirmBuyIn: (amount: number, autoRebuy?: boolean) => Promise<BuyInConfirmation>;
 
   // Rabbit Hunt
@@ -732,6 +733,7 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
     selectedSeat,
     heroAvatarUrl,
     onCloseBuyInModal,
+    onPassSeat,
     onConfirmBuyIn,
     // Rabbit Hunt
 
@@ -1324,6 +1326,7 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
         isOpen={showBuyInModal}
         currency={arenaAsset === 'diamonds' ? 'diamonds' : ''}
         onClose={onCloseBuyInModal}
+        onPassSeat={onPassSeat}
         onConfirm={onConfirmBuyIn}
         recovery={
           cashBuyInRecovery

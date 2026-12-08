@@ -4875,7 +4875,7 @@ function ClubHomePageContent({
         });
       }, 0);
     },
-    [navigate, toast, gameEntryScope]
+    [navigate, toast, gameEntryScope, clubMemberBalance]
   );
 
   const handleLobbyWaitlistToggle = useCallback(

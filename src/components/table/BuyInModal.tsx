@@ -32,6 +32,7 @@ import { reportError } from '../../utils/errorReporter';
 import DiamondsToChipsButton from '../games/DiamondsToChipsButton';
 import { gameTypeLongName } from '../../utils/handFormat';
 import { formatRejoinFloorCountdown } from '../../lib/cashBuyIn';
+import { getAutoBuyInOnWaitlistSeat } from '../../lib/waitlistUx';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -92,6 +93,12 @@ export interface BuyInModalProps {
    * Labels the cancel plate "Pass Seat" so cancelling releases the hold immediately.
    */
   isWaitlistSeatOffer?: boolean;
+  /**
+   * Called ONLY when the player explicitly taps the "Pass Seat" button on a
+   * waitlist seat offer. Clicking X, pressing Escape, or tapping the backdrop
+   * calls onClose instead so the player's 60s seat hold is preserved.
+   */
+  onPassSeat?: () => void;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -139,6 +146,7 @@ export function BuyInModal({
   onRetryBalance,
   onLeave,
   isWaitlistSeatOffer = false,
+  onPassSeat,
 }: BuyInModalProps) {
   const rebuyDialogRef = useFocusTrap(isOpen && purchaseKind === 'rebuy', '#buy-in-modal-title');
   const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
@@ -177,6 +185,7 @@ export function BuyInModal({
   const isProcessing = internalProcessing || externalProcessing;
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const confirmInFlightRef = useRef(false);
+  const autoBuyInSubmittedRef = useRef(false);
 
   // The sheet stays mounted between seats; a previous refusal belongs only
   // to the opening that produced it. Durable purchase recovery is a parent prop.
@@ -336,36 +345,122 @@ export function BuyInModal({
   );
 
   // Handle confirm
-  const handleConfirm = useCallback(async () => {
-    if (!canConfirm || isProcessing) return;
-    if (confirmInFlightRef.current) return;
-    confirmInFlightRef.current = true;
-    setConfirmError(null);
-    setIsProcessing(true);
-    try {
+  const handleConfirm = useCallback(
+    async (amountOverride?: number) => {
+      const submitAmount =
+        typeof amountOverride === 'number' && Number.isFinite(amountOverride) && amountOverride > 0
+          ? amountOverride
+          : clampedBuyIn;
+      const canSubmit =
+        typeof amountOverride === 'number'
+          ? (!!recovery ||
+              (balanceKnown &&
+                accountBalance >= submitAmount &&
+                submitAmount >= effectiveMinBuyIn &&
+                (!unlimitedBuyIn || minimumKnown))) &&
+            (!wholeDiamonds || Number.isSafeInteger(submitAmount))
+          : canConfirm;
+      if (!canSubmit || isProcessing) return;
+      if (confirmInFlightRef.current) return;
+      confirmInFlightRef.current = true;
+      setConfirmError(null);
+      setIsProcessing(true);
       try {
-        soundService.playBuyInConfirm();
-      } catch (audioError) {
-        reportError(audioError, 'BuyInModal.confirm_sound_failed');
+        try {
+          soundService.playBuyInConfirm();
+        } catch (audioError) {
+          reportError(audioError, 'BuyInModal.confirm_sound_failed');
+        }
+        const confirmed = await onConfirm(submitAmount, autoRebuy);
+        if (confirmed && typeof confirmed === 'object' && confirmed.status === 'rejected') {
+          /* A frozen door says when it opens (Dan 2026-11-07). */
+          setConfirmError(await withFreezeTime(confirmed.message));
+        } else if (confirmed === false) {
+          setConfirmError('Buy-In Not Yet Confirmed.');
+          reportError(new Error('Buy-In Not Yet Confirmed.'), 'BuyInModal.buy_in_not_confirmed', {
+            code: 'BUY_IN_NOT_CONFIRMED',
+          });
+        }
+      } catch (err) {
+        reportError(err, 'BuyInModal.onConfirm_threw', { code: 'BUY_IN_CONFIRM_FAILED' });
+        setConfirmError(
+          'Unable To Confirm Your Buy-In. Please Check Your Connection And Try Again.'
+        );
+      } finally {
+        confirmInFlightRef.current = false;
+        setIsProcessing(false);
       }
-      const confirmed = await onConfirm(clampedBuyIn, autoRebuy);
-      if (confirmed && typeof confirmed === 'object' && confirmed.status === 'rejected') {
-        /* A frozen door says when it opens (Dan 2026-11-07). */
-        setConfirmError(await withFreezeTime(confirmed.message));
-      } else if (confirmed === false) {
-        setConfirmError('Buy-In Not Yet Confirmed.');
-        reportError(new Error('Buy-In Not Yet Confirmed.'), 'BuyInModal.buy_in_not_confirmed', {
-          code: 'BUY_IN_NOT_CONFIRMED',
-        });
-      }
-    } catch (err) {
-      reportError(err, 'BuyInModal.onConfirm_threw', { code: 'BUY_IN_CONFIRM_FAILED' });
-      setConfirmError('Unable To Confirm Your Buy-In. Please Check Your Connection And Try Again.');
-    } finally {
-      confirmInFlightRef.current = false;
-      setIsProcessing(false);
+    },
+    [
+      clampedBuyIn,
+      autoRebuy,
+      canConfirm,
+      isProcessing,
+      onConfirm,
+      recovery,
+      balanceKnown,
+      accountBalance,
+      effectiveMinBuyIn,
+      unlimitedBuyIn,
+      minimumKnown,
+      wholeDiamonds,
+    ]
+  );
+
+  // Opt-in Auto-Buy-In On Waitlist Seat: fires once per modal open with the
+  // clamped preferred BB buy-in when balance covers the effective minimum.
+  // Fail-soft: if confirmation fails, the ref stays latched so the modal stays
+  // open for manual confirmation without looping.
+  useEffect(() => {
+    if (!isOpen) {
+      autoBuyInSubmittedRef.current = false;
+      return;
     }
-  }, [clampedBuyIn, autoRebuy, canConfirm, isProcessing, onConfirm]);
+    if (
+      !isWaitlistSeatOffer ||
+      recovery ||
+      isProcessing ||
+      autoBuyInSubmittedRef.current ||
+      !getAutoBuyInOnWaitlistSeat() ||
+      !balanceKnown ||
+      accountBalance < effectiveMinBuyIn ||
+      (unlimitedBuyIn && !minimumKnown)
+    ) {
+      return;
+    }
+    const preferredRaw =
+      defaultBuyIn && defaultBuyIn > 0
+        ? Math.max(effectiveMinBuyIn, Math.min(maxBuyIn, defaultBuyIn))
+        : Math.max(effectiveMinBuyIn, Math.min(maxBuyIn, accountBalance));
+    const affordableRaw = Math.max(effectiveMinBuyIn, Math.min(preferredRaw, accountBalance));
+    const targetAmount = wholeDiamonds
+      ? Math.round(affordableRaw)
+      : Math.round(affordableRaw * 100) / 100;
+    if (
+      !Number.isFinite(targetAmount) ||
+      targetAmount < effectiveMinBuyIn ||
+      targetAmount > accountBalance ||
+      (wholeDiamonds && !Number.isSafeInteger(targetAmount))
+    ) {
+      return;
+    }
+    autoBuyInSubmittedRef.current = true;
+    void handleConfirm(targetAmount);
+  }, [
+    isOpen,
+    isWaitlistSeatOffer,
+    recovery,
+    isProcessing,
+    balanceKnown,
+    accountBalance,
+    effectiveMinBuyIn,
+    maxBuyIn,
+    defaultBuyIn,
+    unlimitedBuyIn,
+    minimumKnown,
+    wholeDiamonds,
+    handleConfirm,
+  ]);
 
   if (!isOpen) return null;
 
@@ -475,7 +570,7 @@ export function BuyInModal({
                 : canConfirm
                   ? `Rebuy ${formatAmount(clampedBuyIn, currency)}`
                   : primaryLabel,
-              onClick: handleConfirm,
+              onClick: () => void handleConfirm(),
               disabled: !canConfirm || isProcessing,
             }}
             onClose={closeRebuy}
@@ -773,7 +868,10 @@ export function BuyInModal({
                 label="Pass Seat"
                 disabled={isProcessing}
                 onClick={() => {
-                  if (!confirmInFlightRef.current && !isProcessing) onClose();
+                  if (!confirmInFlightRef.current && !isProcessing) {
+                    if (onPassSeat) onPassSeat();
+                    else onClose();
+                  }
                 }}
                 aria-label="Pass Seat"
               />
@@ -795,7 +893,7 @@ export function BuyInModal({
               label={primaryLabel}
               ink={canConfirm ? 'white' : 'red'}
               className={`buy-in-modal__confirm ${primaryLabel.length > 12 ? 'buy-in-modal__confirm--long' : ''} ${!canConfirm ? 'buy-in-modal__confirm--disabled' : ''} ${isConfirmPulsing ? 'buy-in-modal__confirm--pulse' : ''} ${isProcessing ? 'buy-in-modal__confirm--processing' : ''}`}
-              onClick={handleConfirm}
+              onClick={() => void handleConfirm()}
               disabled={!canConfirm || isProcessing}
             />
           </div>

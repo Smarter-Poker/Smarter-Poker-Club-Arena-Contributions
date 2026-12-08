@@ -488,7 +488,13 @@ export async function joinCashGame(gameId: string): Promise<CashGameJoinResult> 
     const { data, error } = await supabase.rpc('fn_cash_game_join', { p_game_id: gameId });
     if (error) throw error;
     if (data?.ok !== true) {
-      throw new Error(String(data?.reason ?? data?.action ?? 'Game admission was not confirmed'));
+      const refusalErr = new Error(
+        String(data?.reason ?? data?.error ?? data?.action ?? 'Game admission was not confirmed')
+      ) as Error & { cooldownSeconds?: number };
+      if (typeof data?.cooldown_seconds === 'number' && Number.isFinite(data.cooldown_seconds)) {
+        refusalErr.cooldownSeconds = data.cooldown_seconds;
+      }
+      throw refusalErr;
     }
     if (
       !['seat', 'seated', 'waitlisted'].includes(data.action) ||
@@ -566,6 +572,21 @@ export function joinGameRefusalText(err: unknown): string {
   }
   if (code === 'diamond_debt_requires_settlement')
     return 'Settle Your Outstanding Diamonds Before Joining This Game.';
+  if (code === 'waitlist_cooldown' || code === 'WAITLIST_COOLDOWN') {
+    const secsFromProp =
+      (err as { cooldownSeconds?: unknown })?.cooldownSeconds ??
+      (err as { cooldown_seconds?: unknown })?.cooldown_seconds;
+    const secsFromMsg = Number(msg.split(':')[1]);
+    const secs =
+      typeof secsFromProp === 'number' && Number.isFinite(secsFromProp) && secsFromProp > 0
+        ? Math.ceil(secsFromProp)
+        : Number.isFinite(secsFromMsg) && secsFromMsg > 0
+          ? Math.ceil(secsFromMsg)
+          : null;
+    return secs !== null
+      ? `Please Wait ${secs}s Before Re-Joining The Waitlist.`
+      : 'Please Wait Before Re-Joining The Waitlist.';
+  }
   if (code === 'SESSION_REVOKED') return 'Your Session Has Ended. Sign In Again To Join This Game.';
   return 'The Game Could Not Seat You Right Now.';
 }

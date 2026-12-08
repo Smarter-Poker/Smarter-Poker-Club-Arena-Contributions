@@ -23,6 +23,7 @@ interface WaitlistInfo {
 interface DeferredSeatOffer {
   tableId: string;
   tableName?: string;
+  sourceTableId?: string;
   expiresAtMs: number;
   offer: Record<string, unknown>;
 }
@@ -74,10 +75,26 @@ export default function WaitlistBanner() {
     setDeferredOffer({
       tableId: payload.tableId,
       tableName: payload.tableName,
+      sourceTableId: payload.sourceTableId,
       expiresAtMs: payload.expiresAtMs,
       offer: payload.offer,
     });
     setNowMs(Date.now());
+  });
+
+  useMasterBusSubscription('WAITLIST_SEAT_DEFERRED_CLEARED', () => {
+    setDeferredOffer(null);
+  });
+
+  useMasterBusSubscription('HAND_COMPLETED', (payload) => {
+    setDeferredOffer((prev) => {
+      if (!prev) return null;
+      const completedTableId = payload?.tableId;
+      if (completedTableId && prev.sourceTableId && completedTableId !== prev.sourceTableId) {
+        return prev;
+      }
+      return null;
+    });
   });
 
   useMasterBusSubscription('TABLE_SEATED', (payload) => {
@@ -208,6 +225,7 @@ export default function WaitlistBanner() {
             onClick={() => {
               const target = activeDeferred;
               setDeferredOffer(null);
+              masterBus.emit('WAITLIST_SEAT_DEFERRED_CLEARED', { tableId: target.tableId });
               navigate(`/table/${target.tableId}?buyin=1`, {
                 state: { cashSeatOffer: target.offer },
               });

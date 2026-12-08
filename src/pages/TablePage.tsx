@@ -808,6 +808,7 @@ import {
   checkWaitlistChipBalance,
   computePreferredBuyInAmount,
   consumeWaitlistTransferSource,
+  recordWaitlistTransferSource,
   setPreferredBuyInBb,
   setTableActiveHand,
 } from '../lib/waitlistUx';
@@ -30864,6 +30865,9 @@ function LiveTablePage({
                           setAcceptedChair((count) => count + 1);
                           return;
                         }
+                        if (heroSeatedOnTable) {
+                          recordWaitlistTransferSource(dest, tableId);
+                        }
                         if (embeddedTableId) {
                           onTableInfoUpdate?.({ movedToTableId: dest, buyInRequested: true });
                           return;
@@ -34806,6 +34810,9 @@ function LiveTablePage({
               const r = await joinCashGame(tableState.clusterId);
               if (buyInScopeRef.current !== scope) return;
               if (r.action === 'waitlisted') {
+                if (heroSeatedOnTable) {
+                  recordWaitlistTransferSource(tableState.clusterId, tableId);
+                }
                 masterBus.emit('WAITLIST_CHANGED', undefined);
                 toast.info(
                   r.position && r.position > 0
@@ -34822,6 +34829,9 @@ function LiveTablePage({
                   autoBuyInFiredRef.current = false;
                   setAcceptedChair((count) => count + 1);
                 } else {
+                  if (heroSeatedOnTable) {
+                    recordWaitlistTransferSource(r.table_id, tableId);
+                  }
                   navigate(`/table/${r.table_id}?buyin=1`);
                 }
                 return;
@@ -34829,7 +34839,7 @@ function LiveTablePage({
             } catch (err) {
               if (buyInScopeRef.current !== scope) return;
               reportError(err, 'TablePage.onJoinWaitList.cluster');
-              toast.error('Could Not Join The List. Please Try Again.');
+              toast.error(joinGameRefusalText(err));
               return;
             }
           }
@@ -35004,8 +35014,7 @@ function LiveTablePage({
         buyInSecondsLeft={buyInSecondsLeft}
         isWaitlistSeatOffer={Boolean(
           liveCashSeatOffer(location.state?.cashSeatOffer, tableId, userId) ||
-          cashSeatReceipts.liveOfferFor(tableId) ||
-          new URLSearchParams(location.search).get('buyin') === '1'
+          cashSeatReceipts.liveOfferFor(tableId)
         )}
         buyInDefaultAmount={
           computePreferredBuyInAmount({
@@ -35018,19 +35027,23 @@ function LiveTablePage({
         }
         cashBuyInRecovery={cashBuyInRecovery?.payload ?? null}
         onCloseBuyInModal={() => {
-          // Releasing the modal must release the optimistic seat too, or the
-          // player is locked out of every seat at the table by their own
-          // abandoned reservation.
+          // Dismissing via X / Escape / backdrop preserves any active 60s
+          // waitlist seat hold; only the explicit "Pass Seat" button declines.
+          setShowBuyInModal(false);
+          setPendingSeat(null);
+          setSelectedSeat(null);
+          // Closing the sheet does not cancel a request that may have committed.
+          // Its durable payload and operation ID remain available for recovery.
+        }}
+        onPassSeat={() => {
           const activeOffer =
             liveCashSeatOffer(location.state?.cashSeatOffer, tableId, userId) ??
             cashSeatReceipts.liveOfferFor(tableId);
-          const openedViaWaitlist =
-            Boolean(activeOffer) || new URLSearchParams(location.search).get('buyin') === '1';
-          if (openedViaWaitlist && tableId && typeof supabase.rpc === 'function') {
+          if (activeOffer && tableId && typeof supabase.rpc === 'function') {
             void Promise.resolve(
               supabase.rpc('fn_decline_cash_seat_offer', {
                 p_table_id: tableId,
-                p_reason: 'user_cancelled_buyin',
+                p_reason: 'declined',
               })
             ).catch(() => {
               /* Fail-soft if decline RPC is not yet deployed. */
@@ -35039,8 +35052,6 @@ function LiveTablePage({
           setShowBuyInModal(false);
           setPendingSeat(null);
           setSelectedSeat(null);
-          // Closing the sheet does not cancel a request that may have committed.
-          // Its durable payload and operation ID remain available for recovery.
         }}
         onConfirmBuyIn={async (amount, autoRebuy) => {
           if (
@@ -35106,7 +35117,18 @@ function LiveTablePage({
               return false;
             }
             buyInRequestStarted = true;
-            const seatOffer = cashSeatReceipts.liveOfferFor(tableId);
+            const seatOffer =
+              cashSeatReceipts.liveOfferFor(tableId) ??
+              (typeof liveCashSeatOffer === 'function' &&
+              typeof location !== 'undefined' &&
+              location !== null &&
+              'state' in location
+                ? liveCashSeatOffer(
+                    (location as { state?: { cashSeatOffer?: unknown } }).state?.cashSeatOffer,
+                    tableId,
+                    userId
+                  )
+                : null);
             if (seatOffer) cashSeatReceipts.record(seatOffer, 'buy_in_submitted');
             const outcome = await executeCashBuyIn(attempt, recovered, undefined, stillCurrent);
             if (outcome.kind !== 'unknown') {
@@ -35600,6 +35622,9 @@ function LiveTablePage({
             autoBuyInFiredRef.current = false;
             setAcceptedChair((count) => count + 1);
             return;
+          }
+          if (heroSeatedOnTable) {
+            recordWaitlistTransferSource(dest, tableId);
           }
           if (embeddedTableId) {
             onTableInfoUpdate?.({ movedToTableId: dest, buyInRequested: true });

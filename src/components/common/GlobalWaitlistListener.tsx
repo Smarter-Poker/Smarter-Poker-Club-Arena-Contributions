@@ -131,19 +131,19 @@ export default function GlobalWaitlistListener() {
                 __CA_MULTI_TABLE_ACTIVE__?: boolean;
               })
             : null;
-        if (g?.__CA_MULTI_TABLE_ACTIVE__ === true) {
-          masterBus.emit('OPEN_WAITLIST_SEAT_TAB', {
-            tableId: offer.tableId,
-            offer,
-          });
-          return;
-        }
         if (g?.__CA_ACTIVE_HAND_TABLES__?.has?.(otherTableId)) {
           deferredOfferRef.current = { offer, sourceTableId: otherTableId };
           masterBus.emit('WAITLIST_SEAT_DEFERRED', {
             tableId: offer.tableId,
             expiresAtMs: Date.parse(offer.holdExpiresAt),
             sourceTableId: otherTableId,
+            offer,
+          });
+          return;
+        }
+        if (g?.__CA_MULTI_TABLE_ACTIVE__ === true) {
+          masterBus.emit('OPEN_WAITLIST_SEAT_TAB', {
+            tableId: offer.tableId,
             offer,
           });
           return;
@@ -466,7 +466,27 @@ export default function GlobalWaitlistListener() {
           notified_at?: string | null;
         };
         const rows = (data || []) as WatchedRow[];
-        hasActiveWaitingRef.current = rows.some((r) => r.status === 'waiting');
+        let hasActiveWaiting = rows.some((r) => r.status === 'waiting');
+        if (!hasActiveWaiting) {
+          try {
+            const cgQuery = supabase
+              .from('cash_game_waitlist')
+              .select('id')
+              .eq('user_id', user.id)
+              .eq('status', 'waiting');
+            const { data: cgRows } =
+              typeof (cgQuery as { limit?: unknown }).limit === 'function'
+                ? await cgQuery.limit(1)
+                : await cgQuery;
+            if (cleanedUpRef.current || activeUserIdRef.current !== user.id) return;
+            if (Array.isArray(cgRows) && cgRows.length > 0) {
+              hasActiveWaiting = true;
+            }
+          } catch {
+            /* Fail-soft if cash_game_waitlist query is unavailable. */
+          }
+        }
+        hasActiveWaitingRef.current = hasActiveWaiting;
 
         /* SEED THE OFFER MEMORY FROM THE AUTHORITATIVE READ.
          Two things depend on this. A player who reloads mid-hold gets the
@@ -621,11 +641,25 @@ export default function GlobalWaitlistListener() {
                   onAction: () => {
                     void import('../../services/WaitlistService')
                       .then(({ waitlistService }) => waitlistService.joinWaitlist(expiredTableId))
-                      .then(() => {
+                      .then((entry) => {
+                        if (!entry) {
+                          masterBus.emit('SHOW_TOAST', {
+                            severity: 'critical',
+                            message: 'Could Not Re-Join Waitlist. Please Try Again.',
+                            source: 'GlobalWaitlistListener',
+                            durationMs: 5000,
+                          });
+                          return;
+                        }
                         masterBus.emit('WAITLIST_CHANGED', undefined);
                       })
                       .catch(() => {
-                        /* Re-join failure is surfaced by WaitlistService or ignored fail-soft. */
+                        masterBus.emit('SHOW_TOAST', {
+                          severity: 'critical',
+                          message: 'Could Not Re-Join Waitlist. Please Try Again.',
+                          source: 'GlobalWaitlistListener',
+                          durationMs: 5000,
+                        });
                       });
                   },
                 });
@@ -747,6 +781,24 @@ export default function GlobalWaitlistListener() {
       void refreshWatchedTables();
     });
 
+    // Mirror any deferred seat offer emitted by MultiTablePage (e.g. when
+    // MAX_TABLES is reached) so HAND_COMPLETED auto-navigates cleanly.
+    const unsubSeatDeferred = masterBus.subscribe('WAITLIST_SEAT_DEFERRED', (event) => {
+      if (cleanedUpRef.current || activeUserIdRef.current !== user?.id) return;
+      const payload = event?.payload as
+        | { offer?: CashSeatOfferArrival; sourceTableId?: string }
+        | undefined;
+      if (!payload?.offer) return;
+      deferredOfferRef.current = {
+        offer: payload.offer,
+        sourceTableId: payload.sourceTableId ?? '',
+      };
+    });
+
+    const unsubSeatDeferredCleared = masterBus.subscribe('WAITLIST_SEAT_DEFERRED_CLEARED', () => {
+      deferredOfferRef.current = null;
+    });
+
     // When hero finishes a hand at their current table, immediately auto-navigate
     // to any deferred waitlist seat offer whose hold is still live.
     const unsubHandCompleted = masterBus.subscribe('HAND_COMPLETED', (event) => {
@@ -754,7 +806,8 @@ export default function GlobalWaitlistListener() {
       const pending = deferredOfferRef.current;
       if (!pending) return;
       const completedTableId = (event?.payload as { tableId?: string } | undefined)?.tableId;
-      if (completedTableId && completedTableId !== pending.sourceTableId) return;
+      if (completedTableId && pending.sourceTableId && completedTableId !== pending.sourceTableId)
+        return;
       deferredOfferRef.current = null;
       const live = liveCashSeatOffer(pending.offer, pending.offer.tableId, activeUserIdRef.current);
       if (!live) return;
@@ -813,6 +866,8 @@ export default function GlobalWaitlistListener() {
       stopFallbackPoll();
       unsubNotif();
       unsubWaitlistChanged();
+      unsubSeatDeferred();
+      unsubSeatDeferredCleared();
       unsubHandCompleted();
       stopHeartbeat?.();
       if (bc) {
