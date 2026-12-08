@@ -179,6 +179,8 @@ Run `node scripts/ops/release-plan.mjs` at any time (an authenticated GitHub tok
 
 ### Select and activate the daily release
 
+The receiver binds an ordinary release to the cutoff in its verified Stage selection. The host stops waiting for a restart certificate when that selected five-minute break closes. A later cycle requires its own selection.
+
 The existing Stage workflow can reserve a Chicago date up to five elapsed hours
 before 03:30. One original run owns that date and waits once until the unchanged
 03:30 cutoff; it refreshes protected main before selecting. Later commits are

@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
 
 // Subprocess contract suite: these tests drive REAL child processes, so their
 // wall time scales with machine load, not with the code under test. vitest's
@@ -2760,6 +2761,98 @@ describe('every host mutation path obeys the durable release authority', () => {
       /timeout --signal=TERM --kill-after=1s "\$\{(?:proof_timeout|DB_TIMEOUT)\}s"/m
     );
     expect(workflow).toContain('timeout --signal=TERM --kill-after=1s 62s');
+  });
+
+  it('ends ordinary certificate admission at the original selected close, including after queue or retry', () => {
+    const { preflight, deploy } = parse(workflow).jobs;
+    const step = deploy.steps.find((item: { id?: string }) => item.id === 'deadline');
+    expect(step.env.SELECTION_WINDOW).toBe('${{ needs.preflight.outputs.selection_window }}');
+    expect(preflight.outputs.selection_window).toBe(
+      '${{ steps.preparation.outputs.selection_window }}'
+    );
+    const verify = preflight.steps.find((item: { id?: string }) => item.id === 'preparation').run;
+    expect(verify.indexOf('echo "selection_window=$cutoff"')).toBeGreaterThan(
+      verify.indexOf('receipt="$(python3 -B "$reader"')
+    );
+    const cutoff = Date.parse('2026-12-08T06:30:00Z') / 1000;
+    const close = cutoff + 35 * 60;
+    const hostReserve = Number(transaction.match(/^CERTIFICATE_RESERVE_SECONDS=(\d+)$/m)?.[1]);
+    const run = (window: string, now: number) =>
+      spawnSync(
+        'bash',
+        [
+          '-c',
+          [
+            'GITHUB_ENV=$(mktemp)',
+            `trap 'rm -f -- "$GITHUB_ENV"' EXIT`,
+            'date() { echo "$TEST_NOW"; }',
+            step.run,
+            'cat "$GITHUB_ENV"',
+          ].join('\n'),
+        ],
+        {
+          env: { ...process.env, SELECTION_WINDOW: window, TEST_NOW: String(now) },
+          encoding: 'utf8',
+        }
+      );
+    for (const now of [cutoff + 120, cutoff + 900, close - 1]) {
+      const result = run(String(cutoff), now);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('SELECTED_BREAK_CLOSE=' + close);
+      expect(result.stdout).toContain('RELEASE_DISPATCH_DEADLINE_EPOCH=' + (close + hostReserve));
+      expect(result.stdout).toContain('RELEASE_JOB_DEADLINE_EPOCH=' + (now + 12000));
+    }
+    expect(transaction).toContain(
+      'CERTIFICATE_DEADLINE=$((MUTATION_DEADLINE_EPOCH - CERTIFICATE_RESERVE_SECONDS))'
+    );
+    for (const now of [close, close + 3600, close + 10800]) {
+      expect(run(String(cutoff), now).status).toBe(1);
+    }
+    for (const invalid of ['', '0', 'next-cycle', '1+1']) {
+      expect(run(invalid, cutoff).status).toBe(1);
+    }
+    const owner = run('owner-window', cutoff);
+    expect(owner.status).toBe(0);
+    expect(owner.stdout).toContain('SELECTED_BREAK_CLOSE=0');
+    expect(owner.stdout).toContain('RELEASE_DISPATCH_DEADLINE_EPOCH=' + (cutoff + 11400));
+  });
+
+  it('only observes an original intake when the transport reattaches after the selected close', () => {
+    const jobs = parse(workflow).jobs;
+    const release = jobs.deploy.steps.find((item: { id?: string }) => item.id === 'release').run;
+    const remote = release.match(
+      /NOT_AFTER_EPOCH='[^']+' SELECTED_BREAK_CLOSE='[^']+'[^\n]*<<'REMOTE'\n([\s\S]*?)\nREMOTE\n/
+    )?.[1];
+    expect(remote).toBeTruthy();
+    // Run the workflow's real remote script with inert substitutes for its two host commands.
+    const check = remote
+      .replace(/python3 "\$STAGE[^\n]*\\\n[^\n]*/, 'true')
+      .replace('"$STAGE/server/scripts/install-engine-intake.sh"', 'echo admitted');
+    for (const [now, close, admits] of [
+      [99, 100, true],
+      [100, 100, false],
+      [101, 100, false],
+      [101, 0, true],
+    ] as const) {
+      const result = spawnSync('bash', ['-c', 'date() { echo "$TEST_NOW"; }\n' + check], {
+        env: {
+          ...process.env,
+          TEST_NOW: String(now),
+          SELECTED_BREAK_CLOSE: String(close),
+          RUN_KEY: '1-1',
+          TARGET_SHA: A_SHA,
+          CONTROL_SHA: B_SHA,
+          NOT_AFTER_EPOCH: '820',
+          ACTOR_B64: 'YWN0b3I=',
+        },
+        encoding: 'utf8',
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.startsWith('admitted')).toBe(admits);
+    }
+    expect(release).toMatch(
+      /run_remote_intake[\s\S]*?if \[ "\$SSH_RC" -eq 0 \]; then[\s\S]*?observe_remote_release/
+    );
   });
 
   it('immediately repeats the idempotent intake after an uncertain transport handoff', () => {

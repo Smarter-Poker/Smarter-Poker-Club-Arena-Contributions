@@ -170,6 +170,7 @@ jobs:
       image_id: ${{ steps.preparation.outputs.image_id }}
       rollback_image_id: ${{ steps.preparation.outputs.rollback_image_id }}
       selected_serving_sha: ${{ steps.preparation.outputs.selected_serving_sha }}
+      selection_window: ${{ steps.preparation.outputs.selection_window }}
     steps:
       - name: Checkout the requested immutable commit
         uses: actions/checkout@v4
@@ -313,6 +314,13 @@ jobs:
             selection_args=(--owner-window "$OWNER_WINDOW_ID")
           fi
           receipt="$(python3 -B "$reader" --repo "$GITHUB_REPOSITORY" --target "$TARGET" --control "$SELECTED_CONTROL" --receiver-control "$GITHUB_SHA" --selection-run-id "$SELECTION_RUN" "${selection_args[@]}")"
+          # The reader verified the original Stage artifact, including its cutoff
+          # or named owner window. Never recalculate this from a queued job's clock.
+          if [ -n "$OWNER_WINDOW_ID" ]; then
+            echo 'selection_window=owner-window' >> "$GITHUB_OUTPUT"
+          else
+            echo "selection_window=$cutoff" >> "$GITHUB_OUTPUT"
+          fi
           echo "image_id=$(jq -er .imageId <<< "$receipt")" >> "$GITHUB_OUTPUT"
           echo "rollback_image_id=$(jq -er .rollbackImageId <<< "$receipt")" >> "$GITHUB_OUTPUT"
           echo "selected_serving_sha=$(jq -r '.servingSha // empty' <<< "$receipt")" >> "$GITHUB_OUTPUT"
@@ -655,6 +663,8 @@ jobs:
     steps:
       - name: Establish one absolute deploy-job deadline
         id: deadline
+        env:
+          SELECTION_WINDOW: ${{ needs.preflight.outputs.selection_window }}
         run: |
           set -euo pipefail
           # The Actions job is capped at 210 minutes. Our own clock stops ten
@@ -668,6 +678,20 @@ jobs:
           NOW_EPOCH="$(date +%s)"
           RELEASE_JOB_DEADLINE_EPOCH=$((NOW_EPOCH + DEPLOY_JOB_BUDGET_SECONDS))
           RELEASE_DISPATCH_DEADLINE_EPOCH=$((RELEASE_JOB_DEADLINE_EPOCH - POST_RELEASE_RESERVE_SECONDS))
+          SELECTED_BREAK_CLOSE=0
+          if [ "$SELECTION_WINDOW" != owner-window ]; then
+            [[ "$SELECTION_WINDOW" =~ ^[1-9][0-9]{0,9}$ ]] || { echo '::error::Missing verified selection cutoff'; exit 1; }
+            # Stage selects 30 minutes before the break. The host subtracts
+            # CERTIFICATE_RESERVE_SECONDS from the immutable request deadline
+            # before waiting for a certificate. Give it the full reserve, with
+            # certificate admission ending at the five-minute break close.
+            SELECTED_BREAK_CLOSE=$((SELECTION_WINDOW + 1800 + 300))
+            [ "$NOW_EPOCH" -lt "$SELECTED_BREAK_CLOSE" ] || { echo '::error::Selected engine release window has closed'; exit 1; }
+            SELECTED_REQUEST_DEADLINE=$((SELECTED_BREAK_CLOSE + 720))
+            if [ "$SELECTED_REQUEST_DEADLINE" -lt "$RELEASE_DISPATCH_DEADLINE_EPOCH" ]; then
+              RELEASE_DISPATCH_DEADLINE_EPOCH="$SELECTED_REQUEST_DEADLINE"
+            fi
+          fi
           RELEASE_PROOF_DEADLINE_EPOCH=$((RELEASE_JOB_DEADLINE_EPOCH - PROOF_RESERVE_AFTER_SECONDS))
           RELEASE_RECEIPT_DEADLINE_EPOCH=$((RELEASE_JOB_DEADLINE_EPOCH - RECEIPT_RESERVE_AFTER_SECONDS))
           RELEASE_REMOTE_CLEANUP_DEADLINE_EPOCH=$((RELEASE_JOB_DEADLINE_EPOCH - LOCAL_CLEANUP_RESERVE_SECONDS))
@@ -676,6 +700,7 @@ jobs:
           [ "$RELEASE_PROOF_DEADLINE_EPOCH" -lt "$RELEASE_RECEIPT_DEADLINE_EPOCH" ]
           [ "$RELEASE_RECEIPT_DEADLINE_EPOCH" -lt "$RELEASE_REMOTE_CLEANUP_DEADLINE_EPOCH" ]
           {
+            echo "SELECTED_BREAK_CLOSE=$SELECTED_BREAK_CLOSE"
             echo "RELEASE_JOB_DEADLINE_EPOCH=$RELEASE_JOB_DEADLINE_EPOCH"
             echo "RELEASE_DISPATCH_DEADLINE_EPOCH=$RELEASE_DISPATCH_DEADLINE_EPOCH"
             echo "RELEASE_PROOF_DEADLINE_EPOCH=$RELEASE_PROOF_DEADLINE_EPOCH"
@@ -1291,7 +1316,7 @@ jobs:
             transport_timeout=$((remaining - 5))
             [ "$transport_timeout" -le 360 ] || transport_timeout=360
             timeout --signal=TERM --kill-after=5s "${transport_timeout}s" \
-              "$HSSH" "TARGET_SHA='$SHA' CONTROL_SHA='$CONTROL_SHA' RUN_KEY='$RUN_KEY' ACTOR_B64='$ACTOR_B64' NOT_AFTER_EPOCH='$RELEASE_DISPATCH_DEADLINE_EPOCH' GIT_NO_REPLACE_OBJECTS=1 bash -se" <<'REMOTE'
+              "$HSSH" "TARGET_SHA='$SHA' CONTROL_SHA='$CONTROL_SHA' RUN_KEY='$RUN_KEY' ACTOR_B64='$ACTOR_B64' NOT_AFTER_EPOCH='$RELEASE_DISPATCH_DEADLINE_EPOCH' SELECTED_BREAK_CLOSE='$SELECTED_BREAK_CLOSE' GIT_NO_REPLACE_OBJECTS=1 bash -se" <<'REMOTE'
           set -euo pipefail
           export GIT_NO_REPLACE_OBJECTS=1
           STAGE="/var/lib/club-arena/control-staging/$RUN_KEY"
@@ -1299,6 +1324,12 @@ jobs:
           [[ "$NOT_AFTER_EPOCH" =~ ^[1-9][0-9]*$ ]]
           python3 "$STAGE/server/scripts/engine-release-activation-floor.py" admit \
             --repo /opt/club-arena --target "$TARGET_SHA" --control "$CONTROL_SHA" --deadline "$NOT_AFTER_EPOCH"
+          # A lost acknowledgement can reattach after closing. Observe the
+          # original run without creating a fresh intake in the recovery reserve.
+          if [ "$SELECTED_BREAK_CLOSE" -gt 0 ] && [ "$(date +%s)" -ge "$SELECTED_BREAK_CLOSE" ]; then
+            echo 'Selected engine release window has closed; checking the original run for its outcome.'
+            exit 0
+          fi
           "$STAGE/server/scripts/install-engine-intake.sh" \
             --target-sha "$TARGET_SHA" --control-sha "$CONTROL_SHA" \
             --run-id "$RUN_KEY" --actor "$ACTOR" \
