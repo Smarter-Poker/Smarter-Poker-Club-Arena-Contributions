@@ -187,6 +187,19 @@ describe('Every rebuy tournament includes an add-on (owner 2026-12-07 hardening 
     }
     expect(migration).toContain('every rebuy tournament must include an add-on');
   });
+
+  it('reconciles 20261208074455 Midway calendar reduction with installed 20261208055653 catalog preimage', () => {
+    const reduction = readFileSync(
+      resolve(
+        ROOT,
+        'supabase/migrations/20261208074455_midway_calendar_reduction_and_retired_spawn_guard.sql'
+      ),
+      'utf8'
+    );
+    expect(reduction).toContain("IS DISTINCT FROM '4d3f67afc86d1ad3a0736e32038eaf51'");
+    expect(reduction).not.toContain("IS DISTINCT FROM 'e5aceb097afae77a6890e460e3c1d0e1'");
+    expect(reduction).toContain('MIDWAY_CATALOG_REBUY_ADDON_REGRESSION');
+  });
 });
 
 const MIDWAY_UNION_ID_CONST = MIDWAY_FREE_BUY_UNION_ID;
