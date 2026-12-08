@@ -20,8 +20,11 @@ const migration = readFileSync(
   'supabase/migrations/20261107203405_the_critical_pager_scan_reads_promo_runway_by_index.sql',
   'utf8'
 );
+// The runway read lives in the newest definition of the watch: 20261105233756
+// until 2026-12-08, 20261208134440 since (same three leg shapes, one more
+// classification over to_label, which the index already INCLUDEs).
 const watch = readFileSync(
-  'supabase/migrations/20261105233756_the_midway_free_buy_watch_reads_the_schedule_not_event_ids.sql',
+  'supabase/migrations/20261208134440_the_midway_free_buy_watch_expects_the_addon_rule_and_project.sql',
   'utf8'
 );
 const flat = (s: string) => s.replace(/\s+/g, ' ');

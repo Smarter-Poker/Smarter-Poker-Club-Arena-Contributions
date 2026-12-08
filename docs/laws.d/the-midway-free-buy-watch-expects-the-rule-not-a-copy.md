@@ -1,0 +1,3 @@
+# tests/the-midway-free-buy-watch-expects-the-rule-not-a-copy.law.test.ts
+
+2026-12-08: the Midway Free Buy watch kept its own per-slot add-on expectation, so when the owner ruled on 2026-12-07 that every rebuy tournament includes an add-on it reported six correct events as wrong, and it projected a one-time 25,000 club promo allocation as recurring spend. The newest definition of the watch carries no per-slot add-on value (the expectation is the rule), leaves an event with entries on its posted add-on terms, and reports a club promo allocation without projecting it; the engine policy's four formats stay on the same add-on.
