@@ -16,6 +16,8 @@ import {
   __resetPlayerHudForTests,
   fetchPlayerHudTable,
   isPlayerHudTablePacket,
+  fetchPlayerHudPlayer,
+  fetchPlayerHudMe,
   isPlayerHudPlayerPacket,
   PLAYER_HUD_HINT_STORAGE_KEY,
   PLAYER_HUD_MIN_REQUEST_GAP_MS,
@@ -197,6 +199,55 @@ describe('the reader', () => {
     expect((await fetchPlayerHudTable(TABLE_ID, signedOut)).status).toBe('unavailable');
   });
 
+  it('accepts only the signed-in hero’s co-dealt sample on both opponent routes', async () => {
+    const sharedTable = tablePacket('vip');
+    sharedTable.seats[OPPONENT_ID].hands = 10;
+    const detail = { ...playerPacket(), hands: 10 };
+    const scoped = (body: unknown) => ({
+      getToken: async () => 'test-token',
+      fetchImpl: async () => new Response(JSON.stringify(body)),
+    });
+    expect(
+      await fetchPlayerHudTable(TABLE_ID, scoped(sharedTable), { viewerId: VIEWER_ID })
+    ).toMatchObject({ status: 'ok', packet: { seats: { [OPPONENT_ID]: { hands: 10 } } } });
+    expect(
+      await fetchPlayerHudPlayer(TABLE_ID, OPPONENT_ID, scoped(detail), VIEWER_ID)
+    ).toMatchObject({ status: 'ok', packet: { hands: 10 } });
+    for (const overrides of [{ opponentSampleScope: undefined }, { viewerId: 'another-hero' }]) {
+      expect(
+        await fetchPlayerHudTable(TABLE_ID, scoped({ ...sharedTable, ...overrides }), {
+          viewerId: VIEWER_ID,
+        })
+      ).toEqual({ status: 'unavailable' });
+      expect(
+        await fetchPlayerHudPlayer(
+          TABLE_ID,
+          OPPONENT_ID,
+          scoped({ ...detail, ...overrides }),
+          VIEWER_ID
+        )
+      ).toEqual({ status: 'unavailable' });
+    }
+    expect(
+      await fetchPlayerHudPlayer(TABLE_ID, 'another-opponent', scoped(detail), VIEWER_ID)
+    ).toEqual({ status: 'unavailable' });
+    expect(
+      await fetchPlayerHudTable('another-table', scoped(sharedTable), { viewerId: VIEWER_ID })
+    ).toEqual({ status: 'unavailable' });
+    expect(
+      await fetchPlayerHudMe(
+        { format: 'cash' },
+        scoped({
+          ...detail,
+          viewerId: undefined,
+          opponentSampleScope: undefined,
+          userId: VIEWER_ID,
+          hands: 735,
+        })
+      )
+    ).toMatchObject({ status: 'ok', packet: { hands: 735 } });
+  });
+
   it('refuses a packet of another version or with a malformed seat', () => {
     expect(isPlayerHudTablePacket(tablePacket('vip'))).toBe(true);
     expect(isPlayerHudTablePacket({ ...tablePacket('vip'), v: 2 })).toBe(false);
@@ -331,7 +382,7 @@ describe('the seat plate', () => {
     expect(element.querySelector('.hud-meter')?.getAttribute('data-confidence')).toBe('3');
     expect(element.querySelectorAll('.hud-meter__light')).toHaveLength(3);
     expect(element.getAttribute('aria-label')).toBe(
-      'RiverFox Smarter HUD. Opponent Stats: VPIP 32 Loose, PFR 9 Passive, 3-Bet 7 Normal, Aggression 41 Typical, 500+ Hands, Solid Sample. Open Player HUD'
+      'RiverFox Smarter HUD. Opponent Stats: VPIP 32 Loose, PFR 9 Passive, 3-Bet 7 Normal, Aggression 41 Typical, 500+ Hands Together, Solid Sample. Open Player HUD'
     );
   });
 

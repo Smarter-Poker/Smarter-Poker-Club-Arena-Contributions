@@ -131,7 +131,7 @@ describe('the session recap record', () => {
   });
 
   it('is filled by the table provider only while the engine grants access', async () => {
-    standInEngine('trial', { trialHandsLeft: 40 });
+    standInEngine('trial', { trialHandsLeft: 40, viewerId: 'owner' });
     render(
       <HudHarness handNumber={3} viewerId="owner">
         <HudSeatPlate playerId={OPPONENT_ID} playerName="RiverFox" />
@@ -395,7 +395,7 @@ describe('the conversion funnel', () => {
       handsPlayed: 0,
       lastSeen: null,
     });
-    standInEngine('trial', { trialHandsLeft: 30 });
+    standInEngine('trial', { trialHandsLeft: 30, viewerId: VIEWER_UUID });
     const first = render(
       <HudHarness handNumber={1} viewerId={VIEWER_UUID}>
         <HudSeatPlate playerId={OPPONENT_ID} playerName="RiverFox" />
@@ -406,7 +406,7 @@ describe('the conversion funnel', () => {
     });
     first.unmount();
 
-    standInEngine('vip', { playerAccess: 'vip' });
+    standInEngine('vip', { playerAccess: 'vip', viewerId: VIEWER_UUID });
     render(
       <HudHarness handNumber={2} viewerId={VIEWER_UUID}>
         <HudSeatPlate playerId={OPPONENT_ID} playerName="RiverFox" />
@@ -434,6 +434,8 @@ describe('the conversion funnel', () => {
   it('never burns trial_started when sitting alone at 1/9 or with HUD switched off, and still records trial_completed on lock', async () => {
     // 1. Sitting alone (empty seats map): trial_started must NOT fire.
     const emptyPacket = {
+      opponentSampleScope: 'shared_dealt_hands',
+      viewerId: VIEWER_UUID,
       v: 1 as const,
       tableId: TABLE_ID,
       family: 'nlh',
@@ -463,7 +465,7 @@ describe('the conversion funnel', () => {
 
     // 2. HUD switched off at an occupied table: trial_started must NOT fire.
     localStorage.setItem(PLAYER_HUD_SWITCH_STORAGE_KEY, '0');
-    const offEngine = standInEngine('trial', { trialHandsLeft: 25 });
+    const offEngine = standInEngine('trial', { trialHandsLeft: 25, viewerId: VIEWER_UUID });
     const switchedOff = render(
       <HudHarness handNumber={1} viewerId={VIEWER_UUID}>
         <HudSeatPlate playerId={OPPONENT_ID} playerName="RiverFox" />

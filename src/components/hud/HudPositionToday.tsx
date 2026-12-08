@@ -71,14 +71,15 @@ export function HudToday({ packet, own = false }: SectionProps) {
     <section className="hud-group hud-pt" aria-label="Today">
       <h3 className="hud-group__title">Today</h3>
       <p className="hud-pt__line">
-        {own ? hudCount(today.hands) : hudHandsShown(today.hands)} Hands Since Midnight Chicago Time
+        {own ? hudCount(today.hands) : hudHandsShown(today.hands)}{' '}
+        {own ? 'Hands' : 'Hands Together'} Since Midnight Chicago Time
       </p>
       <table className="hud-pt__table">
         <thead>
           <tr>
             <th scope="col" />
             <th scope="col">Today</th>
-            <th scope="col">Lifetime</th>
+            <th scope="col">{own ? 'Lifetime' : 'All Hands Together'}</th>
           </tr>
         </thead>
         <tbody>

@@ -106,7 +106,9 @@ describe('1b. bands are for opponents only: the viewer sees their own true count
         <HudStatBoard packet={big()} helpOpen={false} />
       </>
     );
-    expect(view.container.querySelector('.hud-sample__hands')?.textContent).toBe('500+ Hands');
+    expect(view.container.querySelector('.hud-sample__hands')?.textContent).toBe(
+      '500+ Hands Together'
+    );
     expect(view.container.querySelector('.hud-tile__chances')?.textContent).toBe('200+ Chances');
   });
 

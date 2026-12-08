@@ -33,6 +33,7 @@ import {
   PLAYER_HUD_PACKET_VERSION,
   type PlayerHudAccess,
   type PlayerHudFormat,
+  type PlayerHudOpponentScope,
   type PlayerHudPlayerPacket,
   type PlayerHudTablePacket,
 } from './playerHudTypes';
@@ -222,7 +223,18 @@ async function post<T>(
   }
 }
 
+function hasSharedHandScope(packet: PlayerHudOpponentScope, expectedViewer?: string): boolean {
+  return (
+    packet.opponentSampleScope === 'shared_dealt_hands' &&
+    typeof packet.viewerId === 'string' &&
+    packet.viewerId.length > 0 &&
+    (expectedViewer === undefined || packet.viewerId === expectedViewer)
+  );
+}
+
 export interface PlayerHudTableRequest {
+  /** Bind the authenticated response to the viewer whose store entry requested it. */
+  viewerId?: string;
   /** The viewer's chosen plate statistics, already checked against PLAYER_HUD_PLATE_ALLOWED. */
   plate?: string[];
   /** Called once when the engine refuses the plate choice (400), before the retry with the default. */
@@ -249,6 +261,15 @@ export async function fetchPlayerHudTable(
     result = await post('/hud/table', { tableId }, isPlayerHudTablePacket, deps);
   }
   if (result.status === 'refused') return { status: 'unknown' };
+  if (result.status === 'ok') {
+    const packet = result.packet;
+    const validScope =
+      packet.access === 'locked'
+        ? Object.keys(packet.seats).length === 0
+        : hasSharedHandScope(packet, request.viewerId);
+    // An older engine can return a valid lifetime packet. Clear any held numbers immediately.
+    if (packet.tableId !== tableId || !validScope) return { status: 'unavailable' };
+  }
   if (result.status !== 'unknown') noteTableAnswer(tableId, result.status === 'ok', now());
   return result;
 }
@@ -256,9 +277,21 @@ export async function fetchPlayerHudTable(
 export function fetchPlayerHudPlayer(
   tableId: string,
   userId: string,
-  deps: PlayerHudDeps = {}
+  deps: PlayerHudDeps = {},
+  viewerId?: string
 ): Promise<PlayerHudResult<PlayerHudPlayerPacket>> {
-  return post('/hud/player', { tableId, userId }, isPlayerHudPlayerPacket, deps).then(settled);
+  return post('/hud/player', { tableId, userId }, isPlayerHudPlayerPacket, deps).then((reply) => {
+    const result = settled(reply);
+    if (
+      result.status === 'ok' &&
+      (result.packet.userId !== userId ||
+        result.packet.access === 'locked' ||
+        !hasSharedHandScope(result.packet, viewerId))
+    ) {
+      return { status: 'unavailable' };
+    }
+    return result;
+  });
 }
 
 /** A 400 on a read with no choice in it is a could-not-tell. */
@@ -389,6 +422,7 @@ export function requestPlayerHudTable(viewerId: string | null, tableId: string |
   const seatBox = hudSeatBoxFor(viewerId);
   const plate = known ? playerHudTablePlate(viewerId, known.family, known.format) : undefined;
   void fetchPlayerHudTable(tableId, storeDeps, {
+    viewerId,
     plate,
     onPlateRefused: () => {
       // The seat box's six are not the viewer's saved choice: an engine that refuses them (one released before
@@ -436,7 +470,7 @@ export async function loadPlayerHudPlayer(
   const key = `${tableKey(viewerId, tableId)}:${userId}`;
   const held = players.get(key);
   if (held) return { status: 'ok', packet: held };
-  const result = await fetchPlayerHudPlayer(tableId, userId, storeDeps);
+  const result = await fetchPlayerHudPlayer(tableId, userId, storeDeps, viewerId);
   if (result.status === 'ok') players.set(key, result.packet);
   return result;
 }

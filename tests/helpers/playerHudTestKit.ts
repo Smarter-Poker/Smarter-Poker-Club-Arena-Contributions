@@ -32,6 +32,8 @@ export function tablePacket(
 ): PlayerHudTablePacket {
   return {
     v: 1,
+    opponentSampleScope: 'shared_dealt_hands',
+    viewerId: VIEWER_ID,
     tableId: TABLE_ID,
     family: 'nlh',
     format: 'cash',
@@ -58,6 +60,8 @@ export function tablePacket(
 export function playerPacket(access: PlayerHudAccess = 'vip'): PlayerHudPlayerPacket {
   return {
     v: 1,
+    opponentSampleScope: 'shared_dealt_hands',
+    viewerId: VIEWER_ID,
     userId: OPPONENT_ID,
     family: 'nlh',
     format: 'cash',
@@ -96,7 +100,7 @@ export interface StandInEngine {
 /** `answer` null stands for the engine with the option off: every HUD route answers 404. */
 export function standInEngine(
   answer: PlayerHudAccess | null,
-  options: { trialHandsLeft?: number; playerAccess?: PlayerHudAccess } = {}
+  options: { trialHandsLeft?: number; playerAccess?: PlayerHudAccess; viewerId?: string } = {}
 ): StandInEngine {
   const calls: StandInEngine['calls'] = [];
   const deps: PlayerHudDeps = {
@@ -106,8 +110,16 @@ export function standInEngine(
       const path = new URL(String(input)).pathname;
       calls.push({ path, body: JSON.parse(String(init?.body ?? '{}')) });
       if (answer === null) return json({ error: 'Not Found' }, 404);
-      if (path === '/hud/table') return json(tablePacket(answer, options.trialHandsLeft));
-      if (path === '/hud/player') return json(playerPacket(options.playerAccess ?? 'vip'));
+      if (path === '/hud/table')
+        return json({
+          ...tablePacket(answer, options.trialHandsLeft),
+          viewerId: options.viewerId ?? VIEWER_ID,
+        });
+      if (path === '/hud/player')
+        return json({
+          ...playerPacket(options.playerAccess ?? 'vip'),
+          viewerId: options.viewerId ?? VIEWER_ID,
+        });
       if (path === '/hud/me') return json({ ...playerPacket('vip'), userId: VIEWER_ID });
       return json({ error: 'Not Found' }, 404);
     },

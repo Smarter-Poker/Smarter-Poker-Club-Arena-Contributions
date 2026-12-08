@@ -396,8 +396,8 @@ export function HudSeatBox({ playerId, playerName, seat }: HudSeatBoxProps) {
   const stale = context.hud.live === false;
   const noteTags = context.noteTagsFor(playerId);
   const spoken = [
-    type === 'NEW' ? 'New Player' : `Type ${type}`,
-    `${hudHandsShown(seat.hands)} Hands`,
+    type === 'NEW' ? 'Small Shared Sample' : `Type ${type}`,
+    `${hudHandsShown(seat.hands)} Hands Together`,
     ...stats.map((stat) => {
       const { word } = hudStatBand(stat);
       return `${hudStatLabel(stat)} ${hudWhole(stat.pct)}${word ? ` ${word}` : ''}`;
@@ -423,7 +423,9 @@ export function HudSeatBox({ playerId, playerName, seat }: HudSeatBoxProps) {
     >
       <span className="hud-box__top" aria-hidden="true">
         <span className="hud-box__type">{type}</span>
-        <span className="hud-box__hands">{hudHandsShown(seat.hands)} H</span>
+        <span className="hud-box__hands" title="Hands Together">
+          {hudHandsShown(seat.hands)} H
+        </span>
       </span>
       <span className="hud-box__grid" aria-hidden="true">
         {stats.map((stat) => {

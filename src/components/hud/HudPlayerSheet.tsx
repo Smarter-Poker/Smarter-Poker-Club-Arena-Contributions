@@ -49,6 +49,17 @@ function notePresence(note: PlayerNote): { hasNote: boolean; dotColor: string | 
 
 export function HudPlayerSheet() {
   const context = usePlayerHudContext();
+  if (!context?.viewerId || !context.tableId || !context.sheet) return null;
+  // A different viewer, table or opponent must never paint the previous sheet's loaded data.
+  return (
+    <ScopedPlayerSheet
+      key={JSON.stringify([context.viewerId, context.tableId, context.sheet.userId])}
+    />
+  );
+}
+
+function ScopedPlayerSheet() {
+  const context = usePlayerHudContext();
   const target = context?.sheet ?? null;
   const tableId = context?.tableId ?? null;
   const viewerId = context?.viewerId ?? null;

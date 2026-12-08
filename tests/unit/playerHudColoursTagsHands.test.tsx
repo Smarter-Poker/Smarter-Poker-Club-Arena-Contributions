@@ -301,13 +301,23 @@ describe('Hands Vs You', () => {
     const { supabase } = await import('../../src/lib/supabase');
     const rows = [{ id: 'a', players: [{ userId: VIEWER_ID }, { userId: OPPONENT_ID }] }];
     const chain: Record<string, unknown> = {};
-    for (const name of ['select', 'contains', 'order']) chain[name] = vi.fn(() => chain);
-    chain.limit = vi.fn(async () => ({ data: rows, error: null }));
-    vi.spyOn(supabase, 'from').mockReturnValue(chain as never);
+    for (const name of ['select', 'contains', 'in']) chain[name] = vi.fn(() => chain);
+    chain.order = vi.fn(async () => ({ data: rows, error: null }));
+    const facts: Record<string, unknown> = {};
+    for (const method of ['select', 'eq', 'gte', 'lte', 'contains', 'order'])
+      facts[method] = vi.fn(() => facts);
+    facts.range = vi.fn(async () => ({
+      data: ['kept', 'anonymous', 'not-mine'].map((hand_id) => ({ hand_id })),
+      error: null,
+    }));
+    vi.spyOn(supabase, 'from').mockImplementation(
+      (relation: string) => (relation === 'ca_hand_facts' ? facts : chain) as never
+    );
     const authUtils = await import('../../src/lib/authUtils');
     vi.spyOn(authUtils, 'readLocalSession').mockReturnValue({ userId: VIEWER_ID } as never);
     const mapped = [
       hand({ id: 'kept' }),
+      hand({ id: 'only-at-the-table' }),
       hand({ id: 'anonymous', anonymous_table: true }),
       hand({ id: 'not-mine', players: [{ user_id: OPPONENT_ID }] as never }),
     ];
@@ -315,6 +325,10 @@ describe('Hands Vs You', () => {
     const hands = await handHistoryService.getHandsTogether(VIEWER_ID, OPPONENT_ID);
     expect(hands.map((h) => h.id)).toEqual(['kept']);
     expect(supabase.from).toHaveBeenCalledWith('hand_history');
+    expect(facts.eq).toHaveBeenCalledWith('user_id', VIEWER_ID);
+    expect(facts.gte).toHaveBeenCalledWith('seat', 1);
+    expect(facts.contains).toHaveBeenCalledWith('opponent_ids', [OPPONENT_ID]);
+    expect(chain.in).toHaveBeenCalledWith('id', ['kept', 'anonymous', 'not-mine']);
     expect(chain.contains).toHaveBeenCalledWith(
       'players',
       JSON.stringify([{ userId: VIEWER_ID }, { userId: OPPONENT_ID }])

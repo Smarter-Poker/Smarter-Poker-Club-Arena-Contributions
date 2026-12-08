@@ -80,7 +80,7 @@ describe('what the box asks the engine for', () => {
 
   it('an engine that refuses six never costs the owner his saved plate choice', async () => {
     writePlayerHudPlateChoice('cash', ['wtsd', 'vpip']);
-    const engine = standInEngine('vip');
+    const engine = standInEngine('vip', { viewerId: OWNER });
     const answer = engine.deps.fetchImpl!;
     __resetPlayerHudForTests({
       ...engine.deps,
@@ -159,7 +159,7 @@ function Seat({ id, name }: { id: string; name: string }) {
 
 describe('the table', () => {
   it("the owner sees a box in place of the opponent's portrait, every number in its own cell", async () => {
-    standInEngine('vip');
+    standInEngine('vip', { viewerId: OWNER });
     render(
       <HudHarness viewerId={OWNER}>
         <Seat id={OPPONENT_ID} name="RiverFox" />
@@ -197,7 +197,7 @@ describe('the table', () => {
 
   it('with the HUD switched off the portrait is back and no box is drawn', async () => {
     localStorage.setItem(PLAYER_HUD_SWITCH_STORAGE_KEY, '0');
-    const engine = standInEngine('vip');
+    const engine = standInEngine('vip', { viewerId: OWNER });
     render(
       <HudHarness viewerId={OWNER}>
         <Seat id={OPPONENT_ID} name="RiverFox" />

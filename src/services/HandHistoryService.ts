@@ -714,21 +714,52 @@ class HandHistoryServiceClass {
   async getHandsTogether(viewerId: string, opponentId: string, limit = 15): Promise<HandRecord[]> {
     if (!viewerId || !opponentId || viewerId === opponentId) return [];
     if (readLocalSession({ allowExpired: true })?.userId !== viewerId) return [];
+    const wanted = Math.max(1, Math.min(30, Math.floor(limit) || 15));
     const both = JSON.stringify([{ userId: viewerId }, { userId: opponentId }]);
-    const { data, error } = await supabase
-      .from('hand_history')
-      .select(HAND_HISTORY_COLUMNS)
-      .contains('players', both)
-      .order('hand_number', { ascending: false })
-      .limit(Math.max(1, Math.min(30, Math.floor(limit))));
-    if (error) throw error;
-    const hands = await this.mapPlayerHandRows((data ?? []) as any[]);
-    return hands.filter(
-      (hand) =>
-        !hand.anonymous_table &&
-        hand.players.some((player) => player.user_id === viewerId) &&
-        hand.players.some((player) => player.user_id === opponentId)
-    );
+    const hands: HandRecord[] = [];
+    const seen = new Set<string>();
+    // A roster includes sitting-out chairs. A valid seat in the viewer's own deal facts proves
+    // opponent_ids came from the actual deal. Select only IDs and keep both readers under RLS.
+    const batch = Math.max(30, wanted);
+    for (let start = 0; hands.length < wanted; start += batch) {
+      const facts = await supabase
+        .from('ca_hand_facts')
+        .select('hand_id')
+        .eq('user_id', viewerId)
+        .gte('seat', 1)
+        .lte('seat', 10)
+        .gte('players_dealt', 2)
+        .lte('players_dealt', 10)
+        .contains('opponent_ids', [opponentId])
+        .order('created_at', { ascending: false })
+        .order('hand_id', { ascending: false })
+        .range(start, start + batch - 1);
+      if (facts.error) throw facts.error;
+      const rows = facts.data ?? [];
+      const ids = rows.map((row) => row.hand_id).filter((id) => !seen.has(id));
+      for (const id of ids) seen.add(id);
+      if (ids.length) {
+        const { data, error } = await supabase
+          .from('hand_history')
+          .select(HAND_HISTORY_COLUMNS)
+          .in('id', ids)
+          .contains('players', both)
+          .order('hand_number', { ascending: false });
+        if (error) throw error;
+        const history = await this.mapPlayerHandRows(data ?? []);
+        for (const hand of history) {
+          if (
+            ids.includes(hand.id) &&
+            !hand.anonymous_table &&
+            hand.players.some((player) => player.user_id === viewerId) &&
+            hand.players.some((player) => player.user_id === opponentId)
+          )
+            hands.push(hand);
+        }
+      }
+      if (rows.length < batch) break;
+    }
+    return hands.sort((a, b) => b.hand_number - a.hand_number).slice(0, wanted);
   }
 
   /**

@@ -60,7 +60,7 @@ describe('Today and By Position', () => {
       />
     );
     const today = screen.getByRole('region', { name: 'Today' });
-    expect(within(today).getByText('500+ Hands Since Midnight Chicago Time')).toBeTruthy();
+    expect(within(today).getByText('500+ Hands Together Since Midnight Chicago Time')).toBeTruthy();
     const vpipRow = within(today).getByRole('row', { name: /VPIP/ });
     expect(vpipRow.textContent).toContain('30.0');
     expect(vpipRow.textContent).toContain('24.5');
@@ -91,7 +91,7 @@ describe('Today and By Position', () => {
         })}
       />
     );
-    expect(screen.getByText('0 Hands Since Midnight Chicago Time')).toBeTruthy();
+    expect(screen.getByText('0 Hands Together Since Midnight Chicago Time')).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'By Position' })).toBeNull();
   });
 

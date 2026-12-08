@@ -148,7 +148,7 @@ export function HudSampleLine({
       <span className="hud-sample__words">
         {hudSampleWord(confidence)}
         <span className="hud-sample__hands">
-          {own ? hudCount(hands) : hudHandsShown(hands)} Hands
+          {own ? hudCount(hands) : hudHandsShown(hands)} {own ? 'Hands' : 'Hands Together'}
         </span>
       </span>
     </p>

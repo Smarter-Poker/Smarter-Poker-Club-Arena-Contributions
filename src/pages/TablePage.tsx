@@ -881,6 +881,7 @@ import {
   normalizePotAwardWire,
   boardLabelFromAwards,
   isAllInShowdown,
+  tableShowsPublicHand,
   pendingStackHold,
   showdownHandNamesFrom,
   showdownWinnerLine,
@@ -35586,6 +35587,15 @@ function LiveTablePage({
           tableId={tableId}
           userId={userId}
           heroSeat={tableState.heroSeat}
+          showingPublicHand={tableShowsPublicHand({
+            stage: tableState.boardStage,
+            feltShowsNoHand,
+            winnerShowing: winnerBandActive,
+            publicRunout: allInEquities.some((e) =>
+              allInEquityHandMatches(tableState.handNumber ?? 0, e.handNumber)
+            ),
+            players: tableState.players,
+          })}
           handNumber={tableState.handNumber}
           active={isActive}
           connected={engineWsStatus === 'connected'}

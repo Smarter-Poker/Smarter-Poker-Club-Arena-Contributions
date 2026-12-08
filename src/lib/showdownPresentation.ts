@@ -306,3 +306,40 @@ export function showdownHandNamesFrom(
   }
   return out;
 }
+
+/** The live table yields its HUD for the whole public reveal, including the result hold.
+ * An opponent's real face-up card can precede the showdown stage or arrive on reconnect.
+ * The hero always sees their own hand, so their ordinary private cards never trigger this.
+ */
+export function tableShowsPublicHand({
+  stage,
+  feltShowsNoHand,
+  winnerShowing,
+  publicRunout,
+  players,
+}: {
+  stage: string;
+  feltShowsNoHand: boolean;
+  winnerShowing: boolean;
+  publicRunout: boolean;
+  players: readonly ({
+    isHero: boolean;
+    showCards: boolean;
+    status: string;
+    isMucked?: boolean;
+    holeCards?: readonly unknown[];
+  } | null)[];
+}): boolean {
+  if (feltShowsNoHand) return false;
+  if (stage === 'showdown' || publicRunout) return true;
+  return players.some((player) => {
+    if (!player?.holeCards?.some((card) => card != null)) return false;
+    if (!player.isHero) return player.showCards;
+    // Match the hero's public fan in SeatSlot. Folded or mucked hero cards remain private.
+    return (
+      !player.isMucked &&
+      player.status !== 'folded' &&
+      (winnerShowing || player.status === 'all_in')
+    );
+  });
+}

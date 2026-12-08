@@ -19,7 +19,7 @@ export const PLAYER_HUD_PACKET_VERSION = 1 as const;
 /** engine option switch; default OFF until the owner has verified the build */
 export const PLAYER_HUD_OPTION = 'playerVipHud' as const;
 /**
- * Sample bands (server contract rule 6): the engine never sends a lifetime hand count above this, for any seat;
+ * Sample bands (server contract rule 6): the engine never sends a shared opponent hand count above this, for any seat;
  * a value at the cap prints as "500+".
  */
 export const PLAYER_HUD_HANDS_SHOWN_CAP = 500;
@@ -51,7 +51,7 @@ export interface PlayerHudStat {
 }
 
 export interface PlayerHudSeat {
-  /** lifetime hands in this game family */
+  /** Completed hands in this game sample in which the viewer and opponent were both dealt in. */
   hands: number;
   /** 0 none, 1 thin, 2 fair, 3 solid: drives the sample meter */
   confidence: 0 | 1 | 2 | 3;
@@ -59,7 +59,13 @@ export interface PlayerHudSeat {
   plate: PlayerHudStat[];
 }
 
-export interface PlayerHudTablePacket {
+export interface PlayerHudOpponentScope {
+  /** The engine sets these together after binding the sample to its authenticated viewer. */
+  opponentSampleScope?: 'shared_dealt_hands';
+  viewerId?: string;
+}
+
+export interface PlayerHudTablePacket extends PlayerHudOpponentScope {
   v: typeof PLAYER_HUD_PACKET_VERSION;
   tableId: string;
   family: string;
@@ -104,7 +110,7 @@ export interface PlayerHudToday {
   wtsd: PlayerHudRate;
 }
 
-export interface PlayerHudPlayerPacket {
+export interface PlayerHudPlayerPacket extends PlayerHudOpponentScope {
   v: typeof PLAYER_HUD_PACKET_VERSION;
   userId: string;
   family: string;

@@ -61,11 +61,15 @@ __resetPlayerHudForTests({
           );
         }
       }
-      return json(packet);
+      return json({ ...packet, opponentSampleScope: 'shared_dealt_hands', viewerId });
     }
     if (url.endsWith('/hud/player')) {
       const index = Number(String(body.userId ?? 'p1').replace(/\D/g, '')) || 1;
-      return json(fixturePlayerPacket(index, String(body.userId), format));
+      return json({
+        ...fixturePlayerPacket(index, String(body.userId), format),
+        opponentSampleScope: 'shared_dealt_hands',
+        viewerId,
+      });
     }
     if (url.endsWith('/hud/me')) return json(fixturePlayerPacket(0, FIXTURE_VIEWER_ID, format));
     return json({ error: 'Not Found' }, 404);

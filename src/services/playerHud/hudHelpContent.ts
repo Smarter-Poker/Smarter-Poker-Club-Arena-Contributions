@@ -53,10 +53,10 @@ export function hudHelpStats(): Array<{ id: string; label: string; line: string 
 }
 
 export const HUD_HELP_SECTIONS = {
-  what: 'The Smarter HUD Shows How Each Player At Your Table Has Played, Right On Their Seat. Every Number Is A Percentage Of The Times That Player Had The Chance, And More Chances Means A Steadier Number. It Shows What A Player Has Done, Never What You Should Do.',
+  what: 'Each Opponent’s Hand Count And Stats Come From Completed Hands The HUD Recorded While You Were Both Dealt Into This Game. Folding Still Counts. Sitting Out Or Watching Does Not. A Dash Means There Is No Recorded Opportunity For That Stat Yet.',
   who: 'Your Numbers Are Shown Only To Players Seated With You At The Same Table Who Have The HUD. Spectators, Observers, Replays And Pages Away From The Table Never Show Anyone Else Your Numbers.',
   mine: 'Your Own Stats Are Always Free For Everyone, With Or Without VIP. Open My Stats From The HUD Key, Or Player Stats From The Menu.',
   notes:
     'Notes And Tags You Write On A Player Are Private. Only You Can See Them, And The Player Is Never Told.',
-  hide: 'Tap Hide HUD Above The HUD Key To Hide Every Seat Number In One Tap, And Show HUD To Bring Them Back. While You Are Live On Smarter.Poker The HUD Hides Itself, So Your Viewers Never See It. A Club Can Also Switch The HUD Off For Its Tables And Tournaments.',
+  hide: 'Tap Hide HUD Above The HUD Key To Hide Every Seat Number In One Tap, And Show HUD To Bring Them Back. When A Hand Is Shown, Every HUD Box Disappears Until The Shown Cards Clear. While You Are Live On Smarter.Poker The HUD Hides Itself, So Your Viewers Never See It. A Club Can Also Switch The HUD Off For Its Tables And Tournaments.',
 } as const;

@@ -34,6 +34,8 @@ export interface PlayerHudProviderProps {
   active?: boolean;
   /** False while the table's socket is reconnecting: the plates keep their numbers, marked not live. */
   connected?: boolean;
+  /** Suppress all HUD surfaces while the table is presenting a public hand. */
+  showingPublicHand?: boolean;
   children: ReactNode;
 }
 
@@ -43,6 +45,7 @@ export function PlayerHudProvider({
   handNumber,
   active = true,
   connected = true,
+  showingPublicHand = false,
   children,
 }: PlayerHudProviderProps) {
   const [seated, setSeated] = useState<Record<string, number>>({});
@@ -60,9 +63,10 @@ export function PlayerHudProvider({
   }, []);
   const seatKey = useMemo(() => Object.keys(seated).sort().join(','), [seated]);
   const hud = usePlayerHud(tableId, { viewerId, seatKey, handNumber, connected });
+  const showingStats = hud.showPlates && !showingPublicHand;
   const realViewer = viewerId && viewerId !== 'guest' ? viewerId : null;
   // The viewer's own note tags, read only while the plates may draw (an entitled viewer, switched on).
-  const noteTagsFor = useHudNoteTags(realViewer, seatKey, hud.showPlates);
+  const noteTagsFor = useHudNoteTags(realViewer, seatKey, showingStats);
   // The plate choice saved on the account (wave 3): read once per session, the first time an entitled
   // viewer sees a table. The account copy wins over this device's copy when they differ.
   useEffect(() => {
@@ -75,18 +79,18 @@ export function PlayerHudProvider({
       viewerId,
       tableId,
       access: hud.access,
-      showing: hud.showPlates,
+      showing: showingStats,
       seatIds: hud.packet ? Object.keys(hud.packet.seats) : [],
       handNumber,
       trialHandsLeft: hud.trialHandsLeft,
     });
-  }, [viewerId, tableId, hud.access, hud.showPlates, hud.packet, handNumber, hud.trialHandsLeft]);
+  }, [viewerId, tableId, hud.access, showingStats, hud.packet, handNumber, hud.trialHandsLeft]);
 
   // The conversion funnel (src/services/playerHud/hudFunnel.ts): steps the engine's answer reaches.
   // Gate trial_started / vip_access_seen on at least one opponent plate actually showing so sitting alone
   // at 1/9 or keeping the HUD switched off never burns trial_started, while preserving trial_completed on
   // a 'trial' -> 'locked' transition.
-  const platesVisible = hud.showPlates && !!hud.packet && Object.keys(hud.packet.seats).length > 0;
+  const platesVisible = showingStats && !!hud.packet && Object.keys(hud.packet.seats).length > 0;
   const lastAccess = useRef<{ scope: string; access: PlayerHudAccess | null }>({
     scope: '',
     access: null,
@@ -118,13 +122,13 @@ export function PlayerHudProvider({
   useEffect(() => setSheet(null), [tableId, viewerId]);
   // Losing access, switching the HUD off, or leaving this table's tab closes any portaled sheet.
   useEffect(() => {
-    if (!hud.showPlates || !active) setSheet(null);
-  }, [hud.showPlates, active]);
+    if (!showingStats || !active) setSheet(null);
+  }, [showingStats, active]);
 
   const activeSheet = active ? sheet : null;
   const value = useMemo<PlayerHudContextValue | null>(
     () =>
-      tableId && viewerId && viewerId !== 'guest'
+      !showingPublicHand && tableId && viewerId && viewerId !== 'guest'
         ? {
             tableId,
             viewerId,
@@ -139,6 +143,7 @@ export function PlayerHudProvider({
           }
         : null,
     [
+      showingPublicHand,
       tableId,
       viewerId,
       handNumber,

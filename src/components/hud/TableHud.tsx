@@ -22,6 +22,7 @@ export interface TableHudProps {
   userId: string | null | undefined;
   /** The viewer's seat number at this table; 0 or less when not seated. */
   heroSeat: number;
+  showingPublicHand: boolean;
   handNumber?: number | null;
   /** True while this table is the foreground tab. */
   active: boolean;
@@ -45,6 +46,7 @@ export function TableHud({
   tableId,
   userId,
   heroSeat,
+  showingPublicHand,
   handNumber,
   active,
   connected = true,
@@ -57,6 +59,7 @@ export function TableHud({
       handNumber={handNumber}
       active={active}
       connected={connected}
+      showingPublicHand={showingPublicHand}
     >
       {children}
     </PlayerHudProvider>

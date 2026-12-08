@@ -483,7 +483,7 @@ export function HudSeatPlate({ playerId, playerName }: HudSeatPlateProps) {
       const { word } = hudStatBand(stat);
       return `${hudStatLabel(stat)} ${hudWhole(stat.pct)}${word ? ` ${word}` : ''}`;
     }),
-    `${hudHandsShown(seat.hands)} Hands`,
+    `${hudHandsShown(seat.hands)} Hands Together`,
     hudSampleWord(seat.confidence),
     ...(stale ? ['Not Live'] : []),
     ...(noteTags.length > 0 ? [`Your Tags: ${noteTags.join(', ')}`] : []),
