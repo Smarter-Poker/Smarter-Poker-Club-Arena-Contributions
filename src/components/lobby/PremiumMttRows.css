@@ -8,6 +8,7 @@
   margin-inline: auto;
 }
 .has-premium-chassis {
+  --cash-card-columns: [game] 24% [waiting] 14% [price] 15% [players] 14% [actions] 9% [status] 24%;
   width: 100%;
   border: 0 !important;
   border-spacing: 0 !important;
@@ -673,7 +674,10 @@
 }
 .club-home table.has-premium-chassis thead tr {
   display: grid;
-  grid-template-columns: 29.5% 13.7% 15.4% 41.4%;
+  grid-template-columns: var(
+    --browse-columns,
+    [game] 29.5% [price] 13.7% [players] 15.4% [actions] 41.4%
+  );
   box-sizing: border-box;
   border: 1px solid rgb(217 222 229 / 35%);
 }
@@ -695,16 +699,16 @@
   text-align: center;
 }
 .club-home table.has-premium-chassis thead th:first-child {
-  grid-column: 1;
+  grid-column: game / price;
 }
 .club-home table.has-premium-chassis thead th:nth-child(2) {
-  grid-column: 2;
+  grid-column: price / players;
 }
 .club-home table.has-premium-chassis thead th:nth-child(3) {
-  grid-column: 3;
+  grid-column: players / actions;
 }
 .club-home table.has-premium-chassis thead th:nth-child(4) {
-  grid-column: 4;
+  grid-column: actions / -1;
   border-right: 0;
 }
 
@@ -731,8 +735,16 @@
 }
 /* The cash row has six fields inside the painted steel rail. Refinish only
    the glass face to cover the four dividers baked into the old five-field art. */
+/* The Cash Games and Tournaments boards can both be called "All". Use the
+   displayed rows to keep their four header groups over their own card grid.
+   The Game heading covers the style and waiting fields on a cash card. */
+.has-premium-chassis:has(> tbody > tr[data-id][data-kind='cash']):not(
+    :has(> tbody > tr[data-id]:not([data-kind='cash']))
+  ) {
+  --browse-columns: var(--cash-card-columns);
+}
 .has-premium-chassis tbody tr[data-id][data-kind='cash'] {
-  grid-template-columns: 24% 14% 15% 14% 9% 24%;
+  grid-template-columns: var(--cash-card-columns);
 }
 .has-premium-chassis tbody tr[data-id][data-kind='cash'] > td.lt-col-name::after,
 .compact-lobby.has-premium-chassis tbody tr[data-id][data-kind='cash'] > td:first-child::after {
