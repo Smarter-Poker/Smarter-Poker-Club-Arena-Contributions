@@ -73,4 +73,23 @@ describe('waitlist auto-seat hardening (Dan 2026-12-07)', () => {
     expect(lobby).toContain("masterBus.emit('WAITLIST_CHANGED', undefined)");
     expect(modal).toContain("masterBus.emit('WAITLIST_CHANGED', undefined)");
   });
+
+  it('pre-warms the table, plays chime + haptic, deduplicates across tabs, and surfaces expiry notice', () => {
+    const listener = read('src/components/common/GlobalWaitlistListener.tsx');
+    const timing = read('src/lib/cashSeatOfferTiming.ts');
+    expect(listener).toContain("import('../../services/tableWarmup')");
+    expect(listener).toContain('warmTable(offer.tableId)');
+    expect(listener).toContain("import('../../services/SoundService')");
+    expect(listener).toContain('soundService.playSeatTaken()');
+    expect(listener).toContain('haptic.medium()');
+    expect(listener).toContain('OFFER_BROADCAST_CHANNEL');
+    expect(listener).toContain("masterBus.emit('SHOW_TOAST'");
+    expect(timing).toContain('delivery_source');
+  });
+
+  it('TablePage routes clustered table WaitListModal joins through joinCashGame so they count toward 3-player auto-start', () => {
+    const tablePage = read('src/pages/TablePage.tsx');
+    expect(tablePage).toContain('if (tableState.clusterId)');
+    expect(tablePage).toContain('const r = await joinCashGame(tableState.clusterId);');
+  });
 });

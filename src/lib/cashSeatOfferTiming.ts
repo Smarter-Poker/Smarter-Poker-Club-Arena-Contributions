@@ -5,12 +5,15 @@ import {
 } from '../components/common/waitlistSeatOffer';
 import { cashSeatReceipts } from './cashSeatReceipts';
 
+export type CashSeatOfferDeliverySource = 'realtime' | 'notification' | 'fallback_poll' | 'sync';
+
 const recorded = new Map<string, Set<string>>();
 /** Observes explicit offer/visible buy-in events only; never retries admission. */
 export function recordCashSeatOfferStage(
   offer: CashSeatOfferArrival,
   stage: 'received' | 'buy_in_opened',
-  now = Date.now()
+  now = Date.now(),
+  deliverySource?: CashSeatOfferDeliverySource
 ): void {
   const reservedAt = Date.parse(offer.notifiedAt);
   const expiresAt = Date.parse(offer.holdExpiresAt);
@@ -35,6 +38,7 @@ export function recordCashSeatOfferStage(
     reservation_to_stage_ms: Math.max(0, now - reservedAt),
     remaining_hold_ms: Math.max(0, expiresAt - now),
     clock_ahead: reservedAt > now,
+    ...(deliverySource ? { delivery_source: deliverySource } : {}),
   };
   try {
     // First-party browser evidence remains inspectable when optional analytics

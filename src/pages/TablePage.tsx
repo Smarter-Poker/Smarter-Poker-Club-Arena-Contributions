@@ -34737,6 +34737,42 @@ function LiveTablePage({
         onJoinWaitList={async () => {
           if (!tableId) return;
           const scope = `${userId}:${tableId}`;
+          // Clustered cash games share one game-level waiting list
+          // (`cash_game_waitlist`) so joining from inside a full table counts
+          // toward the 3-player 2nd-table auto-start rule and receives offers
+          // on any table in the game (including a newly opened 2nd table).
+          if (tableState.clusterId) {
+            try {
+              const r = await joinCashGame(tableState.clusterId);
+              if (buyInScopeRef.current !== scope) return;
+              if (r.action === 'waitlisted') {
+                masterBus.emit('WAITLIST_CHANGED', undefined);
+                toast.info(
+                  r.position && r.position > 0
+                    ? `You Are Number ${r.position} On The Waiting List.`
+                    : 'You Have Joined The Waiting List. Your Seat Offer Will Appear When Ready.'
+                );
+                setShowWaitList(false);
+                await loadWaitlist();
+                return;
+              }
+              if (r.table_id) {
+                setShowWaitList(false);
+                if (r.table_id === tableId) {
+                  autoBuyInFiredRef.current = false;
+                  setAcceptedChair((count) => count + 1);
+                } else {
+                  navigate(`/table/${r.table_id}?buyin=1`);
+                }
+                return;
+              }
+            } catch (err) {
+              if (buyInScopeRef.current !== scope) return;
+              reportError(err, 'TablePage.onJoinWaitList.cluster');
+              toast.error('Could Not Join The List. Please Try Again.');
+              return;
+            }
+          }
           const entry = await waitlistService.joinWaitlist(tableId);
           if (buyInScopeRef.current !== scope) return;
           if (!entry) {

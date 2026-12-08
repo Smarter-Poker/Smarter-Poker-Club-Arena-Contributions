@@ -20,6 +20,7 @@ import { useAuthUser } from '../../hooks/useAuthUser';
 import { masterBus } from '../../core/MasterBus';
 import { reportError } from '../../utils/errorReporter';
 import type { RealtimeAwarePoll } from '../../lib/realtimeAwarePoll';
+import type { CashSeatOfferDeliverySource } from '../../lib/cashSeatOfferTiming';
 import {
   cashSeatOfferKey,
   decideSeatOffer,
@@ -36,6 +37,7 @@ const WAITLIST_SEAT_NOTIFICATION_TYPES = new Set([
 ]);
 const WAITLIST_FALLBACK_POLL_MS = 5000;
 const WAITLIST_FALLBACK_WINDOW_MS = 180_000;
+const OFFER_BROADCAST_CHANNEL = 'ca-waitlist-seat-offer-v1';
 
 const MAX_RETRIES = 5;
 const BACKOFF_DELAYS = [1000, 2000, 4000, 8000, 16000, 30000]; // Exponential backoff, capped at 30s
@@ -48,15 +50,19 @@ export default function GlobalWaitlistListener() {
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
   const openedOffersRef = useRef(new Set<string>());
+  const offerBroadcastRef = useRef<BroadcastChannel | null>(null);
   // A committed offer finishes the player's earlier Join action. It opens
   // the purchase door, never purchases chips or follows a turn clock.
   const openOfferedSeat = useCallback(
-    (row: {
-      id?: string;
-      table_id?: string | number;
-      notified_at?: string | null;
-      hold_expires_at?: string | null;
-    }) => {
+    (
+      row: {
+        id?: string;
+        table_id?: string | number;
+        notified_at?: string | null;
+        hold_expires_at?: string | null;
+      },
+      deliverySource: CashSeatOfferDeliverySource = 'sync'
+    ) => {
       const deadline = holdDeadline(row);
       const offer = liveCashSeatOffer(
         {
@@ -73,13 +79,37 @@ export default function GlobalWaitlistListener() {
       const key = cashSeatOfferKey(offer);
       if (openedOffersRef.current.has(key)) return;
       openedOffersRef.current.add(key);
+      // Coordinate across sibling browser tabs so two tabs never fight over
+      // the same buy-in modal.
+      try {
+        offerBroadcastRef.current?.postMessage({ key, tableId: offer.tableId });
+      } catch {
+        /* BroadcastChannel may be unavailable or closed in restricted contexts. */
+      }
       const receivedAt = Date.now();
       void import('../../lib/cashSeatOfferTiming')
         .then(({ recordCashSeatOfferStage }) =>
-          recordCashSeatOfferStage(offer, 'received', receivedAt)
+          recordCashSeatOfferStage(offer, 'received', receivedAt, deliverySource)
         )
         .catch(() => {
           /* Optional diagnostics cannot refuse or delay a seat offer. */
+        });
+      // Pre-warm the table metadata + state before navigation to cut
+      // delivered -> displayed latency.
+      void import('../../services/tableWarmup')
+        .then(({ warmTable }) => warmTable(offer.tableId))
+        .catch(() => {
+          /* Pre-warm is best-effort and never blocks navigation. */
+        });
+      // Audible chime + haptic cue so the player immediately notices their
+      // seat opened and does not time out on the 60s hold.
+      void import('../../services/SoundService')
+        .then(({ soundService, haptic }) => {
+          soundService.playSeatTaken();
+          haptic.medium();
+        })
+        .catch(() => {
+          /* Audio/haptic cue is best-effort and never blocks navigation. */
         });
       const destination = `/table/${row.table_id}`;
       // A mounted spectator may have spent its first buy-in attempt on the
@@ -374,76 +404,79 @@ export default function GlobalWaitlistListener() {
    * person, not a platform-wide feed, so this listener is cheap in exactly the
    * way the old one was not.
    */
-  const refreshWatchedTables = useCallback(async () => {
-    if (!user?.id || cleanedUpRef.current) return;
-    try {
-      // ACTIVE rows only (2026-08-26): left/seated/cleared/expired rows kept
-      // dead tables in the watched set — and kept "You Are Waitlisted" alive
-      // for queues the player was no longer in.
-      const { data, error } = await supabase
-        .from('table_waitlist')
-        .select('id, table_id, status, hold_expires_at, notified_at')
-        .eq('user_id', user.id)
-        .in('status', ['waiting', 'notified']);
-      if (error) {
-        reportError(error, 'GlobalWaitlistListener.refreshWatchedTables');
-        return;
-      }
-      if (cleanedUpRef.current || activeUserIdRef.current !== user.id) return;
-      type WatchedRow = {
-        id: string;
-        table_id: string;
-        status?: string | null;
-        hold_expires_at?: string | null;
-        notified_at?: string | null;
-      };
-      const rows = (data || []) as WatchedRow[];
+  const refreshWatchedTables = useCallback(
+    async (deliverySource: CashSeatOfferDeliverySource = 'sync') => {
+      if (!user?.id || cleanedUpRef.current) return;
+      try {
+        // ACTIVE rows only (2026-08-26): left/seated/cleared/expired rows kept
+        // dead tables in the watched set — and kept "You Are Waitlisted" alive
+        // for queues the player was no longer in.
+        const { data, error } = await supabase
+          .from('table_waitlist')
+          .select('id, table_id, status, hold_expires_at, notified_at')
+          .eq('user_id', user.id)
+          .in('status', ['waiting', 'notified']);
+        if (error) {
+          reportError(error, 'GlobalWaitlistListener.refreshWatchedTables');
+          return;
+        }
+        if (cleanedUpRef.current || activeUserIdRef.current !== user.id) return;
+        type WatchedRow = {
+          id: string;
+          table_id: string;
+          status?: string | null;
+          hold_expires_at?: string | null;
+          notified_at?: string | null;
+        };
+        const rows = (data || []) as WatchedRow[];
 
-      /* SEED THE OFFER MEMORY FROM THE AUTHORITATIVE READ.
+        /* SEED THE OFFER MEMORY FROM THE AUTHORITATIVE READ.
          Two things depend on this. A player who reloads mid-hold gets the
          banner back with the real remaining time, instead of nothing until the
          next UPDATE happens to arrive. And a hold we have already recorded will
          not toast again when the thaw moves its deadline: the handler re-emits
          for the banner and stays quiet, which is what the 2026-09-01 thaw fix
          intended before old.status silently disabled it. */
-      for (const row of rows) {
-        if (!row.table_id || row.status !== 'notified') continue;
-        const tableId = String(row.table_id);
-        const deadline = holdDeadline(row);
-        if (offeredHoldsRef.current.get(tableId) === (deadline ?? '')) continue;
-        offeredHoldsRef.current.set(tableId, deadline ?? '');
-        masterBus.emit('WAITLIST_SEAT_OFFERED', {
-          tableId,
-          tableName: '',
-          holdExpiresAt: deadline,
-        });
-        if (fallbackPollRef.current) {
-          fallbackPollRef.current.stop();
-          fallbackPollRef.current = null;
-          fallbackUntilRef.current = 0;
+        for (const row of rows) {
+          if (!row.table_id || row.status !== 'notified') continue;
+          const tableId = String(row.table_id);
+          const deadline = holdDeadline(row);
+          if (offeredHoldsRef.current.get(tableId) === (deadline ?? '')) continue;
+          offeredHoldsRef.current.set(tableId, deadline ?? '');
+          masterBus.emit('WAITLIST_SEAT_OFFERED', {
+            tableId,
+            tableName: '',
+            holdExpiresAt: deadline,
+          });
+          if (fallbackPollRef.current) {
+            fallbackPollRef.current.stop();
+            fallbackPollRef.current = null;
+            fallbackUntilRef.current = 0;
+          }
+          openOfferedSeat(row, deliverySource);
         }
-        openOfferedSeat(row);
-      }
-      /* A row that is no longer notified must forget its offer, or a genuine
+        /* A row that is no longer notified must forget its offer, or a genuine
          later re-offer on the same table would be deduped into silence. */
-      const stillNotified = new Set(
-        rows.filter((r) => r.status === 'notified').map((r) => String(r.table_id))
-      );
-      for (const tableId of [...offeredHoldsRef.current.keys()]) {
-        if (!stillNotified.has(tableId)) offeredHoldsRef.current.delete(tableId);
-      }
+        const stillNotified = new Set(
+          rows.filter((r) => r.status === 'notified').map((r) => String(r.table_id))
+        );
+        for (const tableId of [...offeredHoldsRef.current.keys()]) {
+          if (!stillNotified.has(tableId)) offeredHoldsRef.current.delete(tableId);
+        }
 
-      const next = Array.from(new Set(rows.map((r) => r.table_id).filter(Boolean))).sort();
-      const prev = watchedTableIdsRef.current;
-      const changed = next.length !== prev.length || next.some((id, i) => id !== prev[i]);
-      if (!changed) return;
-      watchedTableIdsRef.current = next;
-      retryCountRef.current = 0;
-      setupChannel();
-    } catch (err) {
-      reportError(err, 'GlobalWaitlistListener.refreshWatchedTables');
-    }
-  }, [user?.id, setupChannel, openOfferedSeat]);
+        const next = Array.from(new Set(rows.map((r) => r.table_id).filter(Boolean))).sort();
+        const prev = watchedTableIdsRef.current;
+        const changed = next.length !== prev.length || next.some((id, i) => id !== prev[i]);
+        if (!changed) return;
+        watchedTableIdsRef.current = next;
+        retryCountRef.current = 0;
+        setupChannel();
+      } catch (err) {
+        reportError(err, 'GlobalWaitlistListener.refreshWatchedTables');
+      }
+    },
+    [user?.id, setupChannel, openOfferedSeat]
+  );
 
   const stopFallbackPoll = useCallback(() => {
     if (fallbackPollRef.current) {
@@ -471,7 +504,7 @@ export default function GlobalWaitlistListener() {
               return;
             }
             if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-            void refreshWatchedTables();
+            void refreshWatchedTables('fallback_poll');
           },
           {
             fastMs: WAITLIST_FALLBACK_POLL_MS,
@@ -537,7 +570,16 @@ export default function GlobalWaitlistListener() {
             });
 
             if (decision.action === 'forget') {
+              const hadLiveHold = offeredHoldsRef.current.has(decision.tableId);
               offeredHoldsRef.current.delete(decision.tableId);
+              if (hadLiveHold && newRow?.status === 'expired') {
+                masterBus.emit('SHOW_TOAST', {
+                  severity: 'warning',
+                  message: 'Your Held Seat Expired. Return To The Lobby To Rejoin.',
+                  source: 'GlobalWaitlistListener',
+                  durationMs: 6000,
+                });
+              }
             } else if (decision.action === 'offer' || decision.action === 'reseed') {
               const offeredTableId = decision.tableId;
               const deadline = decision.deadline;
@@ -549,7 +591,7 @@ export default function GlobalWaitlistListener() {
               });
               if (newRow) {
                 stopFallbackPoll();
-                openOfferedSeat(newRow);
+                openOfferedSeat(newRow, 'realtime');
               }
             }
             void refreshWatchedTables();
@@ -610,6 +652,21 @@ export default function GlobalWaitlistListener() {
     void refreshWatchedTables();
     setupWatchChannel();
 
+    // Cross-tab BroadcastChannel dedup so sibling browser tabs do not fight
+    // over the same seat offer buy-in modal.
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel(OFFER_BROADCAST_CHANNEL);
+        bc.onmessage = (ev: MessageEvent<{ key?: string }>) => {
+          if (ev.data?.key) openedOffersRef.current.add(ev.data.key);
+        };
+        offerBroadcastRef.current = bc;
+      } catch {
+        bc = null;
+      }
+    }
+
     // Independent wakeup path: if the `notifications` realtime channel delivers
     // a `waitlist_seat_open` notice (e.g. while `table_waitlist` realtime is
     // reconnecting), read the authoritative `table_waitlist` hold immediately
@@ -619,7 +676,7 @@ export default function GlobalWaitlistListener() {
       const notif = (event?.payload as { notification?: { type?: string } } | undefined)
         ?.notification;
       if (notif?.type && WAITLIST_SEAT_NOTIFICATION_TYPES.has(String(notif.type))) {
-        void refreshWatchedTables();
+        void refreshWatchedTables('notification');
       }
     });
 
@@ -669,6 +726,14 @@ export default function GlobalWaitlistListener() {
       stopFallbackPoll();
       unsubNotif();
       unsubWaitlistChanged();
+      if (bc) {
+        try {
+          bc.close();
+        } catch {
+          /* ignore */
+        }
+        if (offerBroadcastRef.current === bc) offerBroadcastRef.current = null;
+      }
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', handleWakeOrOnline);
         window.removeEventListener('focus', handleWakeOrOnline);
