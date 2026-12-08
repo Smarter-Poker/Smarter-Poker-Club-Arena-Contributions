@@ -1,0 +1,60 @@
+# WireGuard Encrypted Mesh Template (Path A: OVHcloud Vint Hill, VA <-> Hetzner Ashburn, VA)
+# Mesh CIDR: 10.10.0.0/24 | UDP Port: 51820 | PersistentKeepalive: 25
+#
+# Topology:
+#   sp-db-primary  (OVHcloud Vint Hill, VA Bare-Metal) : 10.10.0.1/24
+#   sp-db-standby  (OVHcloud Vint Hill, VA Bare-Metal) : 10.10.0.2/24
+#   sp-db-witness  (Hetzner Cloud Ashburn, VA cpx11)   : 10.10.0.3/24
+#   ca-engine      (Hetzner Ashburn Production Engine) : 10.10.0.10/24
+#   ca-backup      (Hetzner Ashburn Isolated Backup)   : 10.10.0.11/24
+#
+# Render with envsubst on each host into /etc/wireguard/wg0.conf (chmod 0600).
+# Omit the [Peer] block matching the local host during per-node rendering.
+# Never commit real keys; supply all values via secret environment variables.
+
+[Interface]
+Address = ${WG_NODE_ADDRESS}
+ListenPort = 51820
+PrivateKey = ${WG_NODE_PRIVATE_KEY}
+MTU = 1420
+SaveConfig = false
+
+# Peer: sp-db-primary (OVHcloud Vint Hill, VA Bare-Metal Primary)
+[Peer]
+PublicKey = ${WG_PRIMARY_PUBLIC_KEY}
+PresharedKey = ${WG_MESH_PSK_PRIMARY}
+Endpoint = ${WG_PRIMARY_PUBLIC_IP}:51820
+AllowedIPs = 10.10.0.1/32
+PersistentKeepalive = 25
+
+# Peer: sp-db-standby (OVHcloud Vint Hill, VA Bare-Metal Hot-Standby)
+[Peer]
+PublicKey = ${WG_STANDBY_PUBLIC_KEY}
+PresharedKey = ${WG_MESH_PSK_STANDBY}
+Endpoint = ${WG_STANDBY_PUBLIC_IP}:51820
+AllowedIPs = 10.10.0.2/32
+PersistentKeepalive = 25
+
+# Peer: sp-db-witness (Hetzner Cloud Ashburn, VA cpx11 Patroni/etcd3 Witness)
+[Peer]
+PublicKey = ${WG_WITNESS_PUBLIC_KEY}
+PresharedKey = ${WG_MESH_PSK_WITNESS}
+Endpoint = ${WG_WITNESS_PUBLIC_IP}:51820
+AllowedIPs = 10.10.0.3/32
+PersistentKeepalive = 25
+
+# Peer: ca-engine (Hetzner Ashburn Production Club Arena Engine)
+[Peer]
+PublicKey = ${WG_CA_ENGINE_PUBLIC_KEY}
+PresharedKey = ${WG_MESH_PSK_CA_ENGINE}
+Endpoint = ${WG_CA_ENGINE_PUBLIC_IP}:51820
+AllowedIPs = 10.10.0.10/32
+PersistentKeepalive = 25
+
+# Peer: ca-backup (Hetzner Ashburn Isolated Backup / Shadow Validation Host)
+[Peer]
+PublicKey = ${WG_CA_BACKUP_PUBLIC_KEY}
+PresharedKey = ${WG_MESH_PSK_CA_BACKUP}
+Endpoint = ${WG_CA_BACKUP_PUBLIC_IP}:51820
+AllowedIPs = 10.10.0.11/32
+PersistentKeepalive = 25

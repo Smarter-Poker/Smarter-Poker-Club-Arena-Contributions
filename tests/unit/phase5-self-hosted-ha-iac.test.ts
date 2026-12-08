@@ -8,6 +8,8 @@ const read = (relPath: string) => readFileSync(join(ROOT, relPath), 'utf8');
 
 const ALL_DELIVERABLES = [
   'infra/self-hosted-db/provision-hetzner-ha.mjs',
+  'infra/self-hosted-db/bootstrap-node.sh',
+  'infra/self-hosted-db/wireguard-mesh.conf.tmpl',
   'infra/self-hosted-db/patroni.yml.tmpl',
   'infra/self-hosted-db/haproxy.cfg.tmpl',
   'infra/self-hosted-db/pgbouncer.ini.tmpl',
@@ -99,6 +101,96 @@ describe('Phase 5 Stream 3: Self-Hosted Hetzner HA + Cloudflare R2 IaC Suite', (
       });
       expect(res.status).not.toBe(0);
       expect(res.stderr).toContain('HCLOUD_TOKEN');
+    });
+
+    it('--witness-only --dry-run --json plans ONLY sp-db-witness + WireGuard UDP 51820 rule and zero DB VMs/volumes', () => {
+      const res = spawnSync(
+        process.execPath,
+        [scriptPath, '--witness-only', '--dry-run', '--json'],
+        {
+          encoding: 'utf8',
+          env: { PATH: process.env.PATH || '' },
+        }
+      );
+      expect(res.status, res.stderr).toBe(0);
+      const parsed = JSON.parse(res.stdout);
+      expect(parsed.mode).toBe('dry-run');
+      expect(parsed.apiCallsMade).toBe(0);
+      expect(parsed.plan.witnessOnly).toBe(true);
+      expect(parsed.plan.location).toBe('ash');
+      expect(parsed.plan.network.name).toBe('smarter-poker-internal');
+      expect(parsed.plan.network.cidr).toBe('10.0.0.0/16');
+
+      const serverNames = parsed.plan.servers.map((s: { name: string }) => s.name);
+      expect(serverNames).toEqual(['sp-db-witness']);
+      expect(parsed.plan.servers[0].server_type).toBe('cpx11');
+      expect(parsed.plan.volumes).toEqual([]);
+
+      const allRules = parsed.plan.firewalls.flatMap(
+        (fw: { rules: Array<{ protocol: string; port: string; source_ips: string[] }> }) => fw.rules
+      );
+      const wgRule = allRules.find(
+        (r: { protocol: string; port: string }) => r.protocol === 'udp' && r.port === '51820'
+      );
+      expect(wgRule, 'WireGuard UDP 51820 firewall rule must be planned').toBeDefined();
+      for (const fw of parsed.plan.firewalls) {
+        expect(fw.publicPort5432Blocked).toBe(true);
+      }
+    });
+  });
+
+  describe('Path A OVHcloud bare-metal bootstrap & WireGuard mesh', () => {
+    const bootstrapPath = join(ROOT, 'infra/self-hosted-db/bootstrap-node.sh');
+
+    it('bootstrap-node.sh passes bash -n, defaults to --dry-run, exits 0 on --role primary --dry-run, blocks public 5432, and installs required packages', () => {
+      expect(() => execFileSync('bash', ['-n', bootstrapPath], { stdio: 'pipe' })).not.toThrow();
+
+      const dryRunRes = spawnSync('bash', [bootstrapPath, '--role', 'primary', '--dry-run'], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH || '' },
+      });
+      expect(dryRunRes.status, dryRunRes.stderr).toBe(0);
+      expect(dryRunRes.stdout).toContain('Mode: dry-run');
+      expect(dryRunRes.stdout).toContain('ufw deny in proto tcp to any port 5432');
+      expect(dryRunRes.stdout).toContain('ufw allow in proto udp to any port 51820');
+      expect(dryRunRes.stdout).toContain('ufw allow in on wg0 from 10.10.0.0/24 to any port 5432');
+
+      const defaultDryRunRes = spawnSync('bash', [bootstrapPath, '--role', 'standby'], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH || '' },
+      });
+      expect(defaultDryRunRes.status, defaultDryRunRes.stderr).toBe(0);
+      expect(defaultDryRunRes.stdout).toContain('Mode: dry-run');
+
+      const content = read('infra/self-hosted-db/bootstrap-node.sh');
+      expect(content).toContain('postgresql-17');
+      expect(content).toContain('postgresql-17-cron');
+      expect(content).toContain('patroni');
+      expect(content).toContain('pgbackrest');
+      expect(content).toContain('wireguard');
+      expect(content).toContain('ufw deny in proto tcp to any port 5432');
+    });
+
+    it('wireguard-mesh.conf.tmpl uses ${VAR} placeholders only (zero real keys) and defines 10.10.0.0/24 mesh peers', () => {
+      const wg = read('infra/self-hosted-db/wireguard-mesh.conf.tmpl');
+      expect(wg).toContain('10.10.0.0/24');
+      expect(wg).toContain('ListenPort = 51820');
+      expect(wg).toContain('PersistentKeepalive = 25');
+      expect(wg).toContain('PrivateKey = ${WG_NODE_PRIVATE_KEY}');
+      expect(wg).toContain('AllowedIPs = 10.10.0.1/32');
+      expect(wg).toContain('AllowedIPs = 10.10.0.2/32');
+      expect(wg).toContain('AllowedIPs = 10.10.0.3/32');
+      expect(wg).toContain('AllowedIPs = 10.10.0.10/32');
+      expect(wg).toContain('AllowedIPs = 10.10.0.11/32');
+
+      // Ensure every key assignment uses a ${VAR} placeholder and never a real 44-char WireGuard base64 key.
+      const keyLines = wg
+        .split('\n')
+        .filter((line) => /^\s*(?:PrivateKey|PublicKey|PresharedKey)\s*=/.test(line));
+      expect(keyLines.length).toBeGreaterThanOrEqual(11);
+      for (const line of keyLines) {
+        expect(line).toMatch(/=\s*\$\{[A-Z0-9_]+\}\s*$/);
+      }
     });
   });
 
@@ -205,7 +297,65 @@ describe('Phase 5 Stream 3: Self-Hosted Hetzner HA + Cloudflare R2 IaC Suite', (
     });
   });
 
-  describe('Runbook path integrity', () => {
+  describe('Hard Rule: cutover validation receipt enforcement', () => {
+    it('validateCutoverReceipt() fails closed if ANY required check is missing, false, or non-boolean truthy, and passes ONLY when all checks are strictly true', async () => {
+      const mod =
+        await import('../../infra/self-hosted-db/scripts/cutover-verify-and-sync-sequences.mjs');
+      const { REQUIRED_VALIDATION_RECEIPT_CHECKS, validateCutoverReceipt } = mod;
+
+      const fullPass: Record<string, unknown> = {
+        failoverDrillPassed: true,
+        pitrRestoreDrillPassed: true,
+        r2ParityPassed: true,
+        authAndRlsParityPassed: true,
+        shadowEngineAndHorsesPassed: true,
+        shadowWorldHubPassed: true,
+        ledgerChecksumsMatched: true,
+      };
+
+      expect(validateCutoverReceipt(fullPass).valid).toBe(true);
+      expect(validateCutoverReceipt(fullPass).missingOrFailed).toEqual([]);
+
+      expect(validateCutoverReceipt(null).valid).toBe(false);
+      expect(validateCutoverReceipt(undefined).valid).toBe(false);
+      expect(validateCutoverReceipt([]).valid).toBe(false);
+
+      for (const check of REQUIRED_VALIDATION_RECEIPT_CHECKS) {
+        const missing = { ...fullPass };
+        delete missing[check];
+        const missingRes = validateCutoverReceipt(missing);
+        expect(missingRes.valid, `missing ${check} must fail closed`).toBe(false);
+        expect(missingRes.missingOrFailed).toContain(check);
+
+        const falsy = { ...fullPass, [check]: false };
+        const falsyRes = validateCutoverReceipt(falsy);
+        expect(falsyRes.valid, `false ${check} must fail closed`).toBe(false);
+        expect(falsyRes.missingOrFailed).toContain(check);
+
+        const stringTrue = { ...fullPass, [check]: 'true' };
+        const stringRes = validateCutoverReceipt(stringTrue);
+        expect(stringRes.valid, `non-boolean truthy ${check} must fail closed`).toBe(false);
+        expect(stringRes.missingOrFailed).toContain(check);
+      }
+
+      const cutoverPath = join(
+        ROOT,
+        'infra/self-hosted-db/scripts/cutover-verify-and-sync-sequences.mjs'
+      );
+      const noReceiptRes = spawnSync(process.execPath, [cutoverPath, '--execute'], {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH || '',
+          SOURCE_SUPABASE_DB_URL: 'postgres://placeholder',
+          TARGET_HETZNER_DB_URL: 'postgres://placeholder',
+        },
+      });
+      expect(noReceiptRes.status).not.toBe(0);
+      expect(noReceiptRes.stderr).toContain('--validation-receipt');
+    });
+  });
+
+  describe('Runbook path integrity & Hard Rule lock-in', () => {
     it('every backticked repo path cited in docs/OFF-SUPABASE-MIGRATION-RUNBOOK.md exists', () => {
       const runbook = read('docs/OFF-SUPABASE-MIGRATION-RUNBOOK.md');
       const pathRef = /`((?:infra|docs|scripts|tests|server|\.github)\/[^`\s]+)`/g;
@@ -215,6 +365,22 @@ describe('Phase 5 Stream 3: Self-Hosted Hetzner HA + Cloudflare R2 IaC Suite', (
         const cited = m[1].replace(/[),.;]+$/, '');
         expect(existsSync(join(ROOT, cited)), `Cited path ${cited} must exist`).toBe(true);
       }
+    });
+
+    it('docs/OFF-SUPABASE-MIGRATION-RUNBOOK.md locks in the Hard Rule section and Path A OVHcloud + WireGuard architecture', () => {
+      const runbook = read('docs/OFF-SUPABASE-MIGRATION-RUNBOOK.md');
+      expect(runbook).toContain(
+        '## Hard Rule: No Cutover or Supabase Shutoff Without Full Validation'
+      );
+      expect(runbook).toContain(
+        'Nothing is ever shut off or officially moved off of Supabase until it has been thoroughly tested and validated.'
+      );
+      expect(runbook).toContain('7 clean post-cutover days');
+      expect(runbook).toContain('OVHcloud Vint Hill');
+      expect(runbook).toContain('$1,521/mo');
+      expect(runbook).toContain('infra/self-hosted-db/bootstrap-node.sh');
+      expect(runbook).toContain('infra/self-hosted-db/wireguard-mesh.conf.tmpl');
+      expect(runbook).toContain('--witness-only');
     });
   });
 });

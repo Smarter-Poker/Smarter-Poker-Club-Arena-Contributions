@@ -35,6 +35,7 @@ export function parseArgs(argv) {
     execute: false,
     dryRun: true,
     json: false,
+    witnessOnly: false,
     location: DEFAULT_CONFIG.location,
     networkName: DEFAULT_CONFIG.networkName,
     networkCidr: DEFAULT_CONFIG.networkCidr,
@@ -54,6 +55,8 @@ export function parseArgs(argv) {
       opts.dryRun = true;
     } else if (arg === '--json') {
       opts.json = true;
+    } else if (arg === '--witness-only') {
+      opts.witnessOnly = true;
     } else if (arg === '--db-type' && argv[i + 1]) {
       opts.dbServerType = argv[++i];
     } else if (arg === '--witness-type' && argv[i + 1]) {
@@ -90,6 +93,88 @@ export function buildProvisionPlan(opts = DEFAULT_CONFIG) {
   const witnessServerType = opts.witnessServerType || DEFAULT_CONFIG.witnessServerType;
   const volumeSizeGb = opts.volumeSizeGb || DEFAULT_CONFIG.volumeSizeGb;
   const opsAdminCidr = opts.opsAdminCidr || DEFAULT_CONFIG.opsAdminCidr;
+  const witnessOnly = Boolean(opts.witnessOnly);
+
+  if (witnessOnly) {
+    const witnessFirewalls = [
+      {
+        name: 'sp-db-witness-wg-fw',
+        description:
+          'Path A Hetzner Ashburn Witness firewall: WireGuard UDP 51820 mesh + private VLAN only, zero public DB ports',
+        publicPort5432Blocked: true,
+        rules: [
+          {
+            direction: 'in',
+            protocol: 'udp',
+            port: '51820',
+            source_ips: ['0.0.0.0/0', '::/0'],
+            description: 'WireGuard encrypted mesh (OVHcloud Vint Hill <-> Hetzner Ashburn)',
+          },
+          {
+            direction: 'in',
+            protocol: 'tcp',
+            port: '2379-2380',
+            source_ips: [cidr, '10.10.0.0/24'],
+            description: 'etcd3 Raft quorum (private VLAN and WireGuard mesh only)',
+          },
+          {
+            direction: 'in',
+            protocol: 'tcp',
+            port: '9100',
+            source_ips: [cidr, '10.10.0.0/24'],
+            description: 'Prometheus node_exporter (private VLAN and WireGuard mesh only)',
+          },
+          {
+            direction: 'in',
+            protocol: 'tcp',
+            port: '22',
+            source_ips: [opsAdminCidr],
+            description: 'Ops SSH (restricted admin CIDR only, never 0.0.0.0/0)',
+          },
+        ],
+      },
+    ];
+
+    const witnessServers = [
+      {
+        name: 'sp-db-witness',
+        server_type: witnessServerType,
+        ram_gb: witnessServerType === 'cpx11' ? 2 : witnessServerType === 'cx23' ? 4 : null,
+        image: DEFAULT_CONFIG.image,
+        location,
+        private_ip: '10.0.10.13',
+        wireguard_ip: '10.10.0.3',
+        network: networkName,
+        firewall: 'sp-db-witness-wg-fw',
+        placement_group: 'sp-db-ha-spread',
+        labels: {
+          env: 'prod',
+          role: 'patroni-witness-prometheus',
+          cluster: 'smarter-poker-pg17-ha',
+          topology: 'path-a-ovh-baremetal',
+        },
+      },
+    ];
+
+    return {
+      provider: 'hetzner-cloud',
+      topology: 'path-a-ovh-baremetal-hetzner-witness',
+      witnessOnly: true,
+      location,
+      network: {
+        name: networkName,
+        cidr,
+        existingRequired: true,
+      },
+      placementGroup: {
+        name: 'sp-db-ha-spread',
+        type: 'spread',
+      },
+      firewalls: witnessFirewalls,
+      volumes: [],
+      servers: witnessServers,
+    };
+  }
 
   const firewalls = [
     {
@@ -404,6 +489,7 @@ function printHelp() {
 Options:
   --dry-run                Plan only, make zero API calls (default)
   --execute                Execute provisioning against Hetzner Cloud API (requires HCLOUD_TOKEN)
+  --witness-only           Path A mode: plan ONLY sp-db-witness (cpx11) + WireGuard UDP 51820 firewall (zero DB VMs/volumes)
   --db-type <type>         Hetzner server type for primary/standby (default: ccx53)
   --witness-type <type>    Hetzner server type for witness (default: cpx11, alternative: cx23)
   --location <loc>         Hetzner location (default: ash)

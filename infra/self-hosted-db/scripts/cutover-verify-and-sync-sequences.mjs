@@ -4,8 +4,9 @@
  *
  * Safety invariants:
  * - Defaults strictly to `--dry-run` (zero database connections or writes).
- * - Requires `--execute` AND both `SOURCE_SUPABASE_DB_URL` and `TARGET_HETZNER_DB_URL`
- *   environment variables to execute against live databases.
+ * - Requires `--execute`, `--validation-receipt <path>` (proving all pre-cutover
+ *   validation checks passed), AND both `SOURCE_SUPABASE_DB_URL` and
+ *   `TARGET_HETZNER_DB_URL` environment variables to execute against live databases.
  * - Verifies logical replication lag == 0 bytes before allowing cutover.
  * - Syncs all sequences across `public` and `auth` schemas via `setval`.
  * - Compares exact row counts and financial ledger checksums across `wallets`,
@@ -13,7 +14,43 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+
+export const REQUIRED_VALIDATION_RECEIPT_CHECKS = Object.freeze([
+  'failoverDrillPassed',
+  'pitrRestoreDrillPassed',
+  'r2ParityPassed',
+  'authAndRlsParityPassed',
+  'shadowEngineAndHorsesPassed',
+  'shadowWorldHubPassed',
+  'ledgerChecksumsMatched',
+]);
+
+export function validateCutoverReceipt(receipt) {
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+    return {
+      valid: false,
+      missingOrFailed: [...REQUIRED_VALIDATION_RECEIPT_CHECKS],
+      errors: ['Validation receipt must be a non-null JSON object.'],
+    };
+  }
+
+  const missingOrFailed = [];
+  const errors = [];
+  for (const key of REQUIRED_VALIDATION_RECEIPT_CHECKS) {
+    if (receipt[key] !== true) {
+      missingOrFailed.push(key);
+      errors.push(`Required validation check '${key}' must be strictly true (got ${JSON.stringify(receipt[key])}).`);
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    missingOrFailed,
+    errors,
+  };
+}
 
 export const CRITICAL_TABLES = Object.freeze([
   { schema: 'public', table: 'wallets', checksumExpr: "COALESCE(SUM(balance)::text, '0')" },
@@ -61,6 +98,7 @@ export function parseArgs(argv) {
     dryRun: true,
     json: false,
     slotName: 'sp_hetzner_cutover_sub',
+    validationReceiptPath: null,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -74,6 +112,8 @@ export function parseArgs(argv) {
       opts.json = true;
     } else if (arg === '--slot' && argv[i + 1]) {
       opts.slotName = argv[++i];
+    } else if (arg === '--validation-receipt' && argv[i + 1]) {
+      opts.validationReceiptPath = argv[++i];
     } else if (arg === '--help' || arg === '-h') {
       opts.help = true;
     } else {
@@ -88,6 +128,9 @@ export function buildCutoverPlan(opts) {
     mode: opts.dryRun ? 'dry-run' : 'execute',
     cutoverWindow: '04:00-04:05 America/Chicago',
     slotName: opts.slotName,
+    validationReceiptRequired: true,
+    validationReceiptPath: opts.validationReceiptPath || null,
+    requiredValidationChecks: REQUIRED_VALIDATION_RECEIPT_CHECKS,
     requiredEnvVars: ['SOURCE_SUPABASE_DB_URL', 'TARGET_HETZNER_DB_URL'],
     checks: {
       replicationLagZeroBytesSql: REPLICATION_LAG_SQL,
@@ -109,6 +152,31 @@ function runPsql(dbUrl, sql) {
 }
 
 function executeCutoverVerification(opts) {
+  if (!opts.validationReceiptPath) {
+    throw new Error(
+      'FAIL-CLOSED: --execute requires --validation-receipt <path> proving all pre-cutover validation checks passed.'
+    );
+  }
+  if (!existsSync(opts.validationReceiptPath)) {
+    throw new Error(
+      `FAIL-CLOSED: Validation receipt file not found at '${opts.validationReceiptPath}'.`
+    );
+  }
+  let receipt;
+  try {
+    receipt = JSON.parse(readFileSync(opts.validationReceiptPath, 'utf8'));
+  } catch (err) {
+    throw new Error(
+      `FAIL-CLOSED: Could not parse validation receipt JSON at '${opts.validationReceiptPath}': ${err.message}`
+    );
+  }
+  const receiptValidation = validateCutoverReceipt(receipt);
+  if (!receiptValidation.valid) {
+    throw new Error(
+      `FAIL-CLOSED: Validation receipt failed required checks (${receiptValidation.missingOrFailed.join(', ')}): ${receiptValidation.errors.join(' ')}`
+    );
+  }
+
   const srcUrl = process.env.SOURCE_SUPABASE_DB_URL;
   const dstUrl = process.env.TARGET_HETZNER_DB_URL;
   if (!srcUrl || !dstUrl) {
@@ -171,10 +239,11 @@ function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
     console.log(`Usage: node infra/self-hosted-db/scripts/cutover-verify-and-sync-sequences.mjs [options]
-  --dry-run       Emit cutover SQL plan and checks without connecting (default)
-  --execute       Run live lag check, sequence sync, and ledger checksum comparison
-  --slot <name>   Logical replication slot name
-  --json          Emit JSON output`);
+  --dry-run                    Emit cutover SQL plan and checks without connecting (default)
+  --execute                    Run live lag check, sequence sync, and ledger checksum comparison
+  --validation-receipt <path>  Required with --execute: JSON receipt proving all pre-cutover checks passed
+  --slot <name>                Logical replication slot name
+  --json                       Emit JSON output`);
     process.exit(0);
   }
 
