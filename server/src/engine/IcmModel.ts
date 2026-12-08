@@ -474,6 +474,9 @@ export const ICM_MC_ESTIMATOR_ENTRIES_PER_SEAT = 3;
 export const ICM_MC_ESTIMATOR_CACHE_MAX_ENTRIES = 1_024;
 export const ICM_MC_ESTIMATOR_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 export const ICM_MC_SEAT_WINDOW = 4_096;
+/** Isolated shadow/second-look cache caps: zero shared state with live `mcEstimatorCache`. */
+export const ICM_SHADOW_MC_ESTIMATOR_CACHE_MAX_ENTRIES = 16;
+export const ICM_SHADOW_MC_ESTIMATOR_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 /** @deprecated the floor of the seat-sized cap; kept for callers written against the constant cap. */
 export const ICM_MC_ESTIMATOR_CACHE_MAX = ICM_MC_ESTIMATOR_CACHE_MIN_ENTRIES;
 const MC_ESTIMATE_MEMO_MAX = 1_024;
@@ -550,6 +553,8 @@ interface SharedMcPopulation {
   bytes: number;
   /** Back-reference to the live cache entry while resident so `estimateMemo` growth updates cache byte accounting (N-M12). */
   cachedEntry?: { bytes: number } | null;
+  /** Back-reference to the isolated shadow cache entry while resident (never touches live cache stats or bytes). */
+  shadowEntry?: { bytes: number } | null;
 }
 
 type CachedMcEntry =
@@ -561,6 +566,22 @@ let mcEstimatorCacheBytes = 0;
 let mcEstimatorCacheHits = 0;
 let mcEstimatorCacheBuilds = 0;
 let mcEstimatorCacheEvictions = 0;
+/**
+ * Isolated read-only/shadow cache (2026-12-08, audit #277 root fix):
+ * Shadow re-decisions run inside `withIcmTableSharedCacheReadOnly` so they NEVER mutate live
+ * `mcEstimatorCache`, `mcSeatsServed`, live hit/build/eviction stats, or live `estimateMemo`.
+ * Without a shadow-local cache, `holdemTournamentIcmCacheIsTableShared` in shadow suffered 0%
+ * cache hit rate (acted calls only cached hero-keyed entries while shadow looked up table-shared
+ * keys and threw every build away), rebuilding Plackett-Luce populations 10-30x per decision
+ * (34.57ms avg / 129.52ms max -> self_disabled on 15/16 workers). This strictly separate,
+ * bounded shadow LRU lets shadow reuse its own builds across calls and seats with zero
+ * contamination of the acted path.
+ */
+const shadowMcEstimatorCache = new Map<string, CachedMcEntry>();
+let shadowMcEstimatorCacheBytes = 0;
+let shadowMcEstimatorCacheHits = 0;
+let shadowMcEstimatorCacheBuilds = 0;
+let shadowMcEstimatorCacheEvictions = 0;
 /** Seat -> sequence number of its latest request. Pruned inline, every 256 requests. */
 const mcSeatsServed = new Map<string, number>();
 let mcRequestSequence = 0;
@@ -680,10 +701,29 @@ function evictMcEstimatorCacheIfNeeded(): void {
   }
 }
 
+function evictShadowMcEstimatorCacheIfNeeded(): void {
+  while (
+    shadowMcEstimatorCache.size > ICM_SHADOW_MC_ESTIMATOR_CACHE_MAX_ENTRIES ||
+    (shadowMcEstimatorCacheBytes > ICM_SHADOW_MC_ESTIMATOR_CACHE_MAX_BYTES &&
+      shadowMcEstimatorCache.size > 1)
+  ) {
+    const oldestKey = shadowMcEstimatorCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = shadowMcEstimatorCache.get(oldestKey);
+    shadowMcEstimatorCache.delete(oldestKey);
+    shadowMcEstimatorCacheEvictions++;
+    if (evicted) {
+      shadowMcEstimatorCacheBytes = Math.max(0, shadowMcEstimatorCacheBytes - evicted.bytes);
+      if (evicted.kind === 'shared') evicted.population.shadowEntry = null;
+    }
+  }
+}
+
 function bindSharedHeroEstimator(
   pop: SharedMcPopulation,
   heroIdx: number,
-  readOnly: boolean = false
+  readOnly: boolean = false,
+  allowShadowMemo: boolean = false
 ): IcmEquityEstimator {
   const heroSlot = pop.mutableSlot.get(heroIdx);
   if (heroSlot === undefined) throw new Error('ICM estimator requires a mutable hero index');
@@ -756,7 +796,7 @@ function bindSharedHeroEstimator(
         };
       }
 
-      const isRo = readOnly || icmTableSharedCacheReadOnlyActive;
+      const isRo = !allowShadowMemo && (readOnly || icmTableSharedCacheReadOnlyActive);
       let memoKey = `${heroSlot}|${sampleTrials}|${localStacks[0]}`;
       for (let slot = 1; slot < mutableCount; slot++) memoKey += `,${localStacks[slot]}`;
       const memoized = estimateMemo.get(memoKey);
@@ -846,6 +886,10 @@ function bindSharedHeroEstimator(
             pop.cachedEntry.bytes += addedBytes;
             mcEstimatorCacheBytes += addedBytes;
             evictMcEstimatorCacheIfNeeded();
+          } else if (pop.shadowEntry != null) {
+            pop.shadowEntry.bytes += addedBytes;
+            shadowMcEstimatorCacheBytes += addedBytes;
+            evictShadowMcEstimatorCacheIfNeeded();
           }
         }
       }
@@ -961,19 +1005,33 @@ function sharedMonteCarloEquityEstimator(
         mcEstimatorCache.delete(key);
         mcEstimatorCache.set(key, cached);
       }
-      return bindSharedHeroEstimator(cached.population, heroIdx, readOnly);
+      return bindSharedHeroEstimator(cached.population, heroIdx, readOnly, false);
+    }
+    if (readOnly) {
+      const shadowCached = shadowMcEstimatorCache.get(key);
+      if (shadowCached && shadowCached.kind === 'shared') {
+        shadowMcEstimatorCacheHits++;
+        shadowMcEstimatorCache.delete(key);
+        shadowMcEstimatorCache.set(key, shadowCached);
+        return bindSharedHeroEstimator(shadowCached.population, heroIdx, false, true);
+      }
+      const population = createSharedMcPopulation(reference, prizes, mutable, maximumTrials);
+      shadowMcEstimatorCacheBuilds++;
+      const shadowEntry: CachedMcEntry = { kind: 'shared', population, bytes: population.bytes };
+      population.shadowEntry = shadowEntry;
+      shadowMcEstimatorCache.set(key, shadowEntry);
+      shadowMcEstimatorCacheBytes += population.bytes;
+      evictShadowMcEstimatorCacheIfNeeded();
+      return bindSharedHeroEstimator(population, heroIdx, false, true);
     }
     const population = createSharedMcPopulation(reference, prizes, mutable, maximumTrials);
-    if (readOnly) {
-      return bindSharedHeroEstimator(population, heroIdx, true);
-    }
     mcEstimatorCacheBuilds++;
     const entry: CachedMcEntry = { kind: 'shared', population, bytes: population.bytes };
     population.cachedEntry = entry;
     mcEstimatorCache.set(key, entry);
     mcEstimatorCacheBytes += population.bytes;
     evictMcEstimatorCacheIfNeeded();
-    return bindSharedHeroEstimator(population, heroIdx, false);
+    return bindSharedHeroEstimator(population, heroIdx, false, false);
   }
   const key = monteCarloEstimatorKey(reference, prizes, heroIdx, mutable, maximumTrials);
   const cached = mcEstimatorCache.get(key);
@@ -985,6 +1043,31 @@ function sharedMonteCarloEquityEstimator(
     }
     return cached.estimator;
   }
+  if (readOnly) {
+    const shadowCached = shadowMcEstimatorCache.get(key);
+    if (shadowCached && shadowCached.kind === 'hero') {
+      shadowMcEstimatorCacheHits++;
+      shadowMcEstimatorCache.delete(key);
+      shadowMcEstimatorCache.set(key, shadowCached);
+      return shadowCached.estimator;
+    }
+    const built = createMonteCarloEquityEstimatorWithSize(
+      reference,
+      prizes,
+      heroIdx,
+      mutable,
+      maximumTrials
+    );
+    shadowMcEstimatorCacheBuilds++;
+    shadowMcEstimatorCache.set(key, {
+      kind: 'hero',
+      estimator: built.estimator,
+      bytes: built.bytes,
+    });
+    shadowMcEstimatorCacheBytes += built.bytes;
+    evictShadowMcEstimatorCacheIfNeeded();
+    return built.estimator;
+  }
   const built = createMonteCarloEquityEstimatorWithSize(
     reference,
     prizes,
@@ -992,7 +1075,6 @@ function sharedMonteCarloEquityEstimator(
     mutable,
     maximumTrials
   );
-  if (readOnly) return built.estimator;
   mcEstimatorCacheBuilds++;
   mcEstimatorCache.set(key, { kind: 'hero', estimator: built.estimator, bytes: built.bytes });
   mcEstimatorCacheBytes += built.bytes;
@@ -1019,6 +1101,23 @@ export function icmEstimatorCacheStats(): {
   };
 }
 
+/** Reuse counters of the isolated shadow Monte Carlo cache (tests and diagnostics only). */
+export function icmShadowEstimatorCacheStatsForTest(): {
+  hits: number;
+  builds: number;
+  evictions: number;
+  size: number;
+  bytes: number;
+} {
+  return {
+    hits: shadowMcEstimatorCacheHits,
+    builds: shadowMcEstimatorCacheBuilds,
+    evictions: shadowMcEstimatorCacheEvictions,
+    size: shadowMcEstimatorCache.size,
+    bytes: shadowMcEstimatorCacheBytes,
+  };
+}
+
 /** Tests and benchmarks only: forget every cached clock population. */
 export function resetIcmEstimatorCacheForTest(): void {
   for (const entry of mcEstimatorCache.values()) {
@@ -1031,6 +1130,14 @@ export function resetIcmEstimatorCacheForTest(): void {
   mcEstimatorCacheEvictions = 0;
   mcSeatsServed.clear();
   mcRequestSequence = 0;
+  for (const entry of shadowMcEstimatorCache.values()) {
+    if (entry.kind === 'shared') entry.population.shadowEntry = null;
+  }
+  shadowMcEstimatorCache.clear();
+  shadowMcEstimatorCacheBytes = 0;
+  shadowMcEstimatorCacheHits = 0;
+  shadowMcEstimatorCacheBuilds = 0;
+  shadowMcEstimatorCacheEvictions = 0;
 }
 
 /** The uncached construction, for differential tests only. */

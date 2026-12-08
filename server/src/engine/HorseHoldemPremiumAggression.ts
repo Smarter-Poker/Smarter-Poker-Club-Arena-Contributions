@@ -803,6 +803,25 @@ function postflopVerdict(
 }
 
 /**
+ * Pure rare-spot predicate for `holdemPremiumFourBetIsOneSize` shadow admission:
+ * NLH, one board, non-bomb-pot, preflop, Horse holds QQ+/AK, faces a wager over
+ * exactly a 3-bet (`read.raises === 2` and `heroRaiseLevel < 3`). Reads only the
+ * deciding Horse's own cards and public preflop state — zero opponent memory,
+ * zero random draws, zero Monte Carlo, reusing this module's own `inScope`,
+ * `holeShape`, `isPremium`, `readPreflop`, and `toCallOf` so definitions never drift.
+ */
+export function isHoldemPremiumFacingThreeBetPreflop(i: HoldemPremiumInput): boolean {
+  if (!inScope(i)) return false;
+  if (String(i.stage) !== 'preflop') return false;
+  if (Array.isArray(i.board) && i.board.length > 0) return false;
+  const h = holeShape(i.hero.cards);
+  if (!h || !isPremium(h)) return false;
+  if (!(toCallOf(i) > 0.005)) return false;
+  const read = readPreflop(i);
+  return read.raises === 2 && read.heroRaiseLevel < 3;
+}
+
+/**
  * The verdict for this decision, or null when the brain's decision stands.
  * Pure: reads only its input.
  */

@@ -65,6 +65,7 @@ import {
   omahaAcesCommittedReraiseRule,
   omahaAcesFoldCommittedReraiseRule,
 } from './HorseOmahaAcesCommittedReraise.js';
+import { isHoldemPremiumFacingThreeBetPreflop } from './HorseHoldemPremiumAggression.js';
 import type { SeatPlayer } from '../types.js';
 import type { HorseGameStateV2 } from './HorseLogic.js';
 
@@ -173,6 +174,31 @@ function acesFoldEligible(
       true
     ) !== acted
   );
+}
+function premiumFourBetOneSizeEligible(
+  player: unknown,
+  gameState: unknown,
+  _acted: OptionShadowStageActed
+): boolean {
+  const p = player as SeatPlayer | null | undefined;
+  const gs = gameState as HorseGameStateV2 | null | undefined;
+  if (!p || !gs) return false;
+  return isHoldemPremiumFacingThreeBetPreflop({
+    gameVariant: gs.gameVariant,
+    bettingStructure: (gs as { bettingStructure?: string }).bettingStructure,
+    multiBoard: Boolean(
+      (gs.boardCount ?? 1) !== 1 || gs.communityCards2?.length || gs.communityCards3?.length
+    ),
+    bombPot: gs.bombPot === true,
+    stage: String(gs.stage ?? ''),
+    board: Array.isArray(gs.communityCards) ? gs.communityCards : [],
+    hero: p,
+    players: Array.isArray(gs.players) ? gs.players : [],
+    pot: Number(gs.pot ?? 0),
+    currentBet: Number(gs.currentBet ?? 0),
+    bigBlind: Number(gs.bigBlind ?? 0),
+    actionHistory: Array.isArray(gs.actionHistory) ? gs.actionHistory : [],
+  });
 }
 
 export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
@@ -571,11 +597,14 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
   holdemTournamentRiverBluffIsPriced: holdemStage(['nlh_tournament'], ['river']),
   // lead-14 MTTBET 2026-12-04: the NLH tournament first bet of every street priced on people's measured fold
   holdemTournamentFirstBetIsPricedOnPeople: holdemStage(['nlh_tournament'], ['flop', 'turn']),
-  // lead-15 FIND15 2026-12-05: NLH preflop premium 4-bet over a 3-bet at the one rule-2 size
-  holdemPremiumFourBetIsOneSize: holdemStage(
-    ['nlh_cash', 'nlh_lightning', 'nlh_tournament'],
-    ['preflop']
-  ),
+  // lead-15 FIND15 2026-12-05: NLH preflop premium 4-bet over a 3-bet at the one rule-2 size.
+  // RARE-SPOT ADMISSION (2026-12-08): ~0.13% of NLH preflop picks (QQ+/AK facing exactly a 3-bet), so admit ahead
+  // of Horse-only/backlog skips using HorseHoldemPremiumAggression's own pure predicate.
+  holdemPremiumFourBetIsOneSize: Object.freeze({
+    games: Object.freeze(['nlh_cash', 'nlh_lightning', 'nlh_tournament'] as const),
+    streets: Object.freeze(['preflop']),
+    eligible: premiumFourBetOneSizeEligible,
+  }),
   // 2026-12-06 registration: deterministic EV monster slowplay pricing replacing V2-slowplay coin flip (NLH flop/turn)
   horseSlowplayIsPriced: holdemStage(
     ['nlh_cash', 'nlh_lightning', 'nlh_tournament'],
