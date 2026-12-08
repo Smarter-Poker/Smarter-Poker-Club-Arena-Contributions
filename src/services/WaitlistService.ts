@@ -372,6 +372,7 @@ export const WaitlistService = {
         if (error) reportError(error, 'WaitlistService.gameCountsFor');
         return null;
       }
+      for (const id of gameIds.slice(0, 500)) counts.set(id, 0);
       for (const row of data as { game_id: string; waiting: number }[]) {
         if (row?.game_id) counts.set(row.game_id, Math.max(0, Number(row.waiting) || 0));
       }
@@ -395,6 +396,7 @@ export const WaitlistService = {
         if (error) reportError(error, 'WaitlistService.countsFor');
         return null;
       }
+      for (const id of tableIds) counts.set(id, 0);
       for (const row of data as { table_id: string }[]) {
         counts.set(row.table_id, (counts.get(row.table_id) ?? 0) + 1);
       }

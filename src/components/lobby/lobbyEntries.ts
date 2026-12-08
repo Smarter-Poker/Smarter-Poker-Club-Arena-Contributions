@@ -1530,7 +1530,7 @@ export function cashStyleKeyOf(t: StyleRuleRow): string | null {
   return historicalKey === 'action' ? 'madness' : historicalKey;
 }
 
-export function cashEntry(t: LobbyTableRow, waiting = 0): LobbyEntry {
+export function cashEntry(t: LobbyTableRow, waiting: number | null = 0): LobbyEntry {
   const v = variantDisplay(t.game_variant);
   const figures = t.cluster_id ? clusterFiguresOf(t) : null;
   /* LIGHTNING PHASE 6: a Cluster running as Lightning says so, with its pool. */
@@ -1605,9 +1605,9 @@ export function cashEntry(t: LobbyTableRow, waiting = 0): LobbyEntry {
       : modeClosedLabel
         ? { key: 'closed' as LobbyStatusKey, label: modeClosedLabel }
         : gamePlayers > 0
-          ? clusterRunningStatus(figures?.tables ?? 1, lightningStatus ? 0 : waiting)
+          ? clusterRunningStatus(figures?.tables ?? 1, lightningStatus ? 0 : (waiting ?? 0))
           : { key: 'open' as LobbyStatusKey, label: 'Seats Available' }
-    : cashStatus(t, waiting);
+    : cashStatus(t, waiting ?? 0);
   /* Dan 2026-08-25: the lobby used to print tables.max_buy_in raw, which on 42
      of 46 live tables is 200bb — a ceiling the table's own BuyInModal will not
      sell. cashBuyInRange reports what a player can actually bring. */
@@ -1651,7 +1651,7 @@ export function cashEntry(t: LobbyTableRow, waiting = 0): LobbyEntry {
         ? 0
         : t.current_players || 0,
     capacity: cluster ? 0 : t.max_players || 0,
-    waitingCount: waiting,
+    waitingCount: waiting ?? undefined,
     ...(cluster ? { game: cluster } : {}),
     startTime: null,
     startValue: Infinity,
@@ -2057,6 +2057,17 @@ export function cashTemplateLabel(template: string | null | undefined): string |
   return CASH_TEMPLATES.find((t) => t.id === cashTemplateKey(id))?.label ?? null;
 }
 
+/** Existing feeder-only games retain their stored Action or Madness name
+ * even though those template IDs now label eligible games as Lightning. */
+export function cashStyleLabel(entry: Pick<LobbyEntry, 'game'>): string | null {
+  const game = entry.game;
+  if (game?.style?.label) return game.style.label;
+  if (game?.noLightning && cashTemplateKey(game.template ?? '') === 'madness') {
+    return game.template?.toLowerCase() === 'action' ? 'Action' : 'Madness';
+  }
+  return cashTemplateLabel(game?.template);
+}
+
 /**
  * THE STAKES MENU COUNTS STYLES (Dan 2026-09-05). How many GAMES of each
  * style the board holds - one per cluster front (R10: a must-move game is one
@@ -2113,7 +2124,7 @@ export function cashTitleLines(entry: LobbyEntry): { headline: string; subtitle:
      parsed back out of a table name. Dan 2026-09-04: "UNDER ALL THE GAMES
      TITLES INSTEAD OF REPEATING THE STAKES AGAIN, SHOULD JUST SAY 'CLASSIC'
      'ACTION' OR 'MADNESS'." */
-  const templateLabel = entry.game?.style?.label ?? cashTemplateLabel(entry.game?.template);
+  const templateLabel = cashStyleLabel(entry);
   if (templateLabel) {
     const customName = customCashGameName(entry.name);
     return {

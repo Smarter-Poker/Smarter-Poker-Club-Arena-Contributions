@@ -2519,8 +2519,9 @@ export default function TournamentDetails({
               Number(tournament.late_reg_levels) > 0 &&
               `Late Reg Through Lv ${Math.trunc(Number(tournament.late_reg_levels))}`,
           ]
-            .filter(Boolean)
-            .join('　·　')}
+            .filter((term): term is string => typeof term === 'string')
+            .map((term) => term.replace(/ /g, '\u00a0'))
+            .join(' · ')}
           info={
             <>
               {shortDescription && <p className="tournament-blurb">{shortDescription}</p>}

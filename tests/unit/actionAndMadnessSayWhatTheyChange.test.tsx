@@ -196,6 +196,35 @@ describe('the desktop board prints the note after the style word', () => {
     favoriteIds: new Set<string>(),
   };
 
+  it('shows the current queue on both boards, including zero, unavailable and an active pool', () => {
+    const first = cashEntry(table({ id: 'classic' }), 2);
+    const board = (entry: typeof first) => (
+      <MemoryRouter>
+        <LobbyTable
+          entries={[entry]}
+          category="OMAHA"
+          selectedId={null}
+          onSelect={() => {}}
+          onActivate={() => {}}
+          ctx={ctx}
+        />
+      </MemoryRouter>
+    );
+    const { container, rerender } = render(board(first));
+    const counts = () =>
+      Array.from(container.querySelectorAll('.premium-cash-waiting'), (el) => el.textContent);
+    expect(counts()).toEqual(['Waiting2', 'Waiting2']);
+    rerender(board({ ...first, waitingCount: 0 }));
+    expect(counts()).toEqual(['Waiting0', 'Waiting0']);
+    rerender(board({ ...first, waitingCount: undefined }));
+    expect(counts()).toEqual(['Waiting…', 'Waiting…']);
+    const game = cashEntry(table({ cluster_id: 'g', cluster_template: 'madness' }), 3);
+    rerender(
+      board({ ...game, game: { ...game.game!, lightning: { players: 8, status: 'ACTIVE' } } })
+    );
+    expect(counts()).toEqual(['WaitingN/A', 'WaitingN/A']);
+  });
+
   it('Action and Madness rows say what they change; the Classic row does not', () => {
     render(
       <MemoryRouter>

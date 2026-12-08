@@ -92,7 +92,6 @@ import {
 import { spinMultiplierLabel } from '../../../utils/spinReveal';
 import RegistrationApprovalsPanel from '../RegistrationApprovalsPanel';
 import TournamentDealReview from '../TournamentDealReview';
-import SatelliteCard from './SatelliteCard';
 import { HandForHandBanner } from '../HandForHandBanner';
 import MultiDayStagePanel from './MultiDayStagePanel';
 import { isBaggedStatus } from '../../../utils/multiDaySchedule';
@@ -102,7 +101,6 @@ import {
   formatCents,
   topBountyCents,
 } from '../../../services/MysteryBountyService';
-import { useSatellites } from './useSatellites';
 import { useMyPlayers } from './useMyPlayers';
 import MyPlayersCard from './MyPlayersCard';
 import {
@@ -204,17 +202,6 @@ export default function DetailOverviewTab({
   onOpenTab,
   satelliteAwards: providedAwards,
 }: TournamentTabProps) {
-  /* Shared with SatellitesTab. This used to be a private copy of the fetch and
-     a byte-identical copy of the mapper, so both surfaces carried the same
-     three dead column reads, the same permanent-spinner guard and the same
-     one-query-per-card cost. See useSatellites for the full account. */
-  const {
-    cards: satellites,
-    registration: satRegistration,
-    loading: satLoading,
-    error: satError,
-    retry: satRetry,
-  } = useSatellites(tournament?.id, currentUserId);
   /* An agent's own players, on the first tab they land on (Dan 2026-11-08). */
   const myPlayers = useMyPlayers(
     tournament,
@@ -1401,71 +1388,28 @@ export default function DetailOverviewTab({
            It is all in DetailOverviewTab.css now, where the media queries can
            reach it. */}
       <div className="tl-panel dov-info tl-scroll dov-info--band">
-        <div className="dov-band">
-          {/* TOURNAMENT DETAILS */}
-          <div className="dov-band__section">
-            <h3 className="dov-band__title">Tournament Details</h3>
-            <dl className="dov-info__grid">
-              {info.map((item) => (
-                <div
-                  key={item.key}
-                  className={`dov-info__item${item.wide ? ' dov-info__item--wide' : ''}`}
-                >
-                  <dt className="dov-info__label">{item.label}</dt>
-                  <dd
-                    className={`dov-info__value${item.tone ? ` dov-info__value--${item.tone}` : ''}`}
-                  >
-                    {item.value}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            {Boolean(tournament.is_mystery_bounty) && onOpenTab && (
-              <button
-                type="button"
-                className="dov-ladder-link"
-                onClick={() => onOpenTab('bounties')}
+        <div className="dov-band__section">
+          <h3 className="dov-band__title">Tournament Details</h3>
+          <dl className="dov-info__grid">
+            {info.map((item) => (
+              <div
+                key={item.key}
+                className={`dov-info__item${item.wide ? ' dov-info__item--wide' : ''}`}
               >
-                Open The Full Mystery Ladder
-              </button>
-            )}
-          </div>
-
-          {/* SATELLITE DETAILS */}
-          <div className="dov-band__section">
-            <h3 className="dov-band__title">Satellite Details</h3>
-            {satLoading ? (
-              <div className="dov-band__note" role="status" aria-live="polite" aria-busy="true">
-                Loading Satellites...
+                <dt className="dov-info__label">{item.label}</dt>
+                <dd
+                  className={`dov-info__value${item.tone ? ` dov-info__value--${item.tone}` : ''}`}
+                >
+                  {item.value}
+                </dd>
               </div>
-            ) : satError ? (
-              /* There was no error branch at all: a failed fetch reported to
-                 error reporting and then rendered the empty state, telling the player
-                 as a fact that this event has no satellites. */
-              <div className="dov-band__note dov-band__note--error" role="alert">
-                <span>{satError}</span>
-                <button type="button" className="dov-band__retry" onClick={satRetry}>
-                  Try Again
-                </button>
-              </div>
-            ) : satellites.length === 0 ? (
-              /* Was "NO SATELITTES AVAILABLE FOR THIS TOURNAMENT" -- two
-                 misspellings, and shouted, against the Title Case rule this
-                 file follows everywhere else. */
-              <div className="dov-band__note">No Satellites Available For This Tournament</div>
-            ) : (
-              <div className="dov-band__sats">
-                {satellites.map((sat) => (
-                  <SatelliteCard
-                    key={sat.id}
-                    onRegistered={satRetry}
-                    tournament={sat}
-                    knownRegistration={satRegistration ? Boolean(satRegistration[sat.id]) : null}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
+            ))}
+          </dl>
+          {Boolean(tournament.is_mystery_bounty) && onOpenTab && (
+            <button type="button" className="dov-ladder-link" onClick={() => onOpenTab('bounties')}>
+              Open The Full Mystery Ladder
+            </button>
+          )}
         </div>
       </div>
     </section>

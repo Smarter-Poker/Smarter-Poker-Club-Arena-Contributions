@@ -1085,7 +1085,7 @@ function TournamentHeadingRow({
         : (entry.kind === 'spin' || entry.kind === 'sng') && entry.capacity > 0
           ? `${entry.capacity} Seats`
           : `${entry.buyInLabel} Buy-In`;
-  const freeBuyKind = freeBuyKindLabel(entry) ?? lightningTitleRules(entry);
+  const freeBuyKind = freeBuyKindLabel(entry) ?? cashTitleRules(entry);
   const titleRef = useFitText<HTMLSpanElement>(heading, 1, 0.5, { wrapBelow: 0.84, maxLines: 2 });
   const headingCellRef = useRef<HTMLTableCellElement>(null);
   useLayoutEffect(() => {
@@ -1169,7 +1169,7 @@ function TournamentHeadingRow({
             {/* Dan 2026-11-07: a free roll prints which event it is running
                 as a second title under the name (freeBuyKindLabel). Dan
                 2026-11-08: a Lightning game prints its rules there instead
-                (lightningTitleRules). */}
+                (cashTitleRules). */}
             {freeBuyKind && <span className="lt-tournament-heading__format">{freeBuyKind}</span>}
             {/* One line under the title for both (2026-12-05): the glass holds two
                 lines, so a pill and the post-its stacked would push the title out. */}
@@ -1221,13 +1221,10 @@ function CashStyleLine({ text, title = text }: { text: string; title?: string })
   );
 }
 
-/* Dan 2026-11-08: "FOR 'LIGHTNING GAMES' PUT JUST 'LIGHTNING' (LIKE CLASSIC
-   IS) BUT THEN PUT UNDER THE TITLE ... THE SECOND LINE SHOULD SAY 'BIG BLIND
-   ANTE - 40% MIN VPIP'." A Lightning card's style bay prints one word, and its
-   rules move to a second line under the title (lightningTitleRules). The floor
-   on that line is 25% since 2026-11-19 (LIGHTNING_RULES_SUMMARY). */
-function lightningTitleRules(entry: LobbyEntry): string | null {
-  if (!isLightningCashRow(entry)) return null;
+/* Keep rules under the game title so each style can use the full height
+   of its own field alongside the live queue. */
+function cashTitleRules(entry: LobbyEntry): string | null {
+  if (entry.kind !== 'cash') return null;
   const note = cashStyleNote(entry);
   if (!note) return null;
   return note
@@ -1237,29 +1234,35 @@ function lightningTitleRules(entry: LobbyEntry): string | null {
 }
 
 function CashStyleCopy({ entry }: { entry: LobbyEntry }) {
-  const lightning = isLightningCashRow(entry);
-  const titleSubtitle = cashTitleLines(entry).subtitle;
-  const subtitle = lightning
-    ? (titleSubtitle?.replace(/^Lightning Games\b/, 'Lightning') ?? 'Lightning')
-    : titleSubtitle;
-  const note = lightning ? null : cashStyleNote(entry);
-  const lines = [
-    ...(subtitle ? [{ text: subtitle, title: subtitle }] : []),
-    ...(note?.split(/,\s*/).map((part) => ({
-      text: part.replace(/\bMinimum\b/g, 'Min'),
-      title: part,
-    })) ?? []),
-  ];
-  /* Dan 2026-11-08: "IF ITS JUST 'CLASSIC' CLASSIC SHOULD FIT IN THAT WHOLE
-     SPACE." A single word takes the bay's full size; the fitter still shrinks
-     it to the glass width. */
+  const subtitle = cashTitleLines(entry).subtitle;
+  const style = isLightningCashRow(entry)
+    ? (subtitle?.replace(/^Lightning Games\b/, 'Lightning') ?? 'Lightning')
+    : subtitle;
+  if (!style) return null;
+  return (
+    <span className="premium-cash-style premium-cash-style--single">
+      <CashStyleLine text={style} />
+    </span>
+  );
+}
+
+function CashWaitingCount({ entry }: { entry: LobbyEntry }) {
+  // A live Lightning pool has no seat queue. Its player count is a separate figure.
+  const pool = Boolean(entry.game?.lightning);
+  const count = pool ? 'N/A' : (entry.waitingCount?.toLocaleString() ?? '…');
   return (
     <span
-      className={`premium-cash-style${lines.length === 1 ? ' premium-cash-style--single' : ''}`}
+      className="premium-cash-waiting"
+      title={
+        pool
+          ? 'Lightning Has No Waiting List'
+          : entry.waitingCount == null
+            ? 'Waiting Count Unavailable'
+            : undefined
+      }
     >
-      {lines.map((line, index) => (
-        <CashStyleLine key={index} text={line.text} title={line.title} />
-      ))}
+      <span className="premium-cash-waiting__label">Waiting</span>
+      <strong>{count}</strong>
     </span>
   );
 }
@@ -1304,6 +1307,7 @@ const COL_NAME: ColumnDef = {
             {headline}
           </span>
           <CashStyleCopy entry={e} />
+          <CashWaitingCount entry={e} />
           <LobbyFlagChips entry={e} />
           {/* The pill and the post-its print in this row's heading (2026-12-05). */}
         </span>
@@ -2948,6 +2952,7 @@ export default function LobbyTable({
                     }
                   >
                     <FavCell entry={entry} ctx={rowCtx} />
+                    {entry.kind === 'cash' && <CashWaitingCount entry={entry} />}
                     <button
                       type="button"
                       className="compact-lobby__open"

@@ -1,7 +1,7 @@
 import { customCashGameName } from '../../../utils/customCashGameName';
 import { compactChips } from '../../../utils/format';
 import {
-  cashTemplateLabel,
+  cashStyleLabel,
   cashTitleLines,
   cashStyleNote,
   levelSpeedLabel,
@@ -95,7 +95,7 @@ export function cashCardTitle(entry: LobbyEntry): { title: string; subtitle?: st
      shows one, rides after the style; the variant gives way to it, as it does
      on the desktop. The stakes and the player count are separate zones of the
      card and are never touched by this line. */
-  const style = entry.game?.style?.label ?? cashTemplateLabel(entry.game?.template);
+  const style = cashStyleLabel(entry);
   const titleSaysStyle = style ? normalizedWords(title).includes(style.toLowerCase()) : false;
   if (style && !titleSaysStyle) {
     const subtitle = [style, entry.clubLabel].filter(Boolean).join(', ');
@@ -168,7 +168,7 @@ export function arenaGameCardDataFromEntry(entry: LobbyEntry): ArenaGameCardData
 
   const customName =
     family === 'plo' && entry.kind === 'cash' ? customCashGameName(entry.name) : null;
-  const templateLabel = entry.game?.style?.label ?? cashTemplateLabel(entry.game?.template);
+  const templateLabel = cashStyleLabel(entry);
   const ordinaryStyleNote = entry.kind === 'cash' ? cashStyleNote(entry) : null;
   // The host name uses the existing wide, wrapping note zone. A PLO card's
   // narrow one-line subtitle cannot hold a complete custom name at its floor.

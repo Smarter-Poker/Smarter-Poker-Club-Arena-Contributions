@@ -5,8 +5,8 @@ import { sanitizePostgrestFilterValue } from '../../../utils/postgrestFilter';
  *  SATELLITES — one loader, one mapper, one registration query
  * ═══════════════════════════════════════════════════════════════════════════════
  *
- * Two surfaces show the satellites feeding a tournament: the Satellites tab and
- * Band 4 of the Detail tab. Until 2026-08-29 each had its own copy of the fetch
+ * The Satellites tab lists the events feeding a tournament. The former Details
+ * listing and this tab once had separate copies of the fetch
  * and its own byte-identical copy of the mapper, and every bug below was
  * therefore present twice.
  *

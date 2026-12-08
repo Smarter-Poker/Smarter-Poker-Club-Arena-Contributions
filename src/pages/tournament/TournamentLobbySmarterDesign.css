@@ -33,17 +33,41 @@
 /* ---- Header band: the event title stays the lobby's own plaque art; the
    meta row underneath reads as workspace controls. */
 .tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby .details-header {
+  --event-label-size: clamp(1rem, 3.6vw, 1.125rem);
   padding: 4px 6px 6px;
   border-bottom: 1px solid #253e57;
 }
+.tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby
+  .details-header
+  strong {
+  font-size: clamp(1.25rem, 4.8vw, 1.625rem);
+}
+.tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby
+  .event-title-guarantee {
+  color: #fff;
+  font-size: clamp(1.25rem, 4.4vw, 1.5rem);
+}
+.tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby
+  .mtt-price
+  .tournament-buyin {
+  color: #fff;
+  font-size: var(--event-label-size);
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby .mtt-meta {
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, 1.15fr) minmax(min-content, 1fr);
+}
 .tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby .mtt-meta > b {
+  overflow-wrap: normal;
+  word-break: normal;
   border: 5px solid transparent;
   border-image: var(--arena-stat) 11 / 6px stretch;
   border-radius: 0;
   background: var(--arena-tile);
-  color: #74dfff;
+  color: #fff;
   font:
-    700 12px/1.15 'Roboto Condensed',
+    700 var(--event-label-size)/1.15 'Roboto Condensed',
     'Arial Narrow',
     Arial,
     sans-serif;
@@ -58,19 +82,43 @@
   border-image: var(--arena-stat) 11 / 6px stretch;
   border-radius: 0;
   background: linear-gradient(#152639, #06111e 65%);
-  color: #dce5ef;
+  color: #fff;
   box-shadow: none;
   text-shadow: none;
   font:
-    700 12px/1.1 'Roboto Condensed',
+    700 var(--event-label-size)/1.1 'Roboto Condensed',
     'Arial Narrow',
     Arial,
     sans-serif;
 }
+.tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby .btn-invite-game {
+  width: 4.25rem;
+}
+.tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby
+  .btn-invite-game
+  .tournament-register-button__text {
+  font: inherit;
+  color: inherit;
+}
+.tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby .mtt-header-info,
+.tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby .details-header small,
 .tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby
   .mtt-header-info
   > summary {
-  color: #9fbacc;
+  color: #fff;
+  font-size: var(--event-label-size);
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby
+  .details-content
+  .dov
+  .tl-stat__value--accent,
+.tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby
+  .dov
+  .dov-info__value--accent {
+  color: #fff;
 }
 
 /* ---- The tab rail: an arena-switch. Steel chrome-stat keys, the selected
@@ -115,7 +163,7 @@
   text-shadow: none;
   color: #dce5ef;
   font:
-    700 13px/1.1 'Roboto Condensed',
+    700 1rem/1.1 'Roboto Condensed',
     'Arial Narrow',
     Arial,
     sans-serif;
@@ -467,10 +515,7 @@
   .sat-state__retry,
 .tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby
   .details-content
-  .un-retry,
-.tournament-details.arena-workspace.console-lobby.console-lobby.console-lobby
-  .details-content
-  .dov-band__retry {
+  .un-retry {
   box-sizing: border-box;
   min-height: 44px;
   border: 5px solid transparent;

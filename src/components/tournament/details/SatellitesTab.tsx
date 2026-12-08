@@ -3,9 +3,9 @@
  *  SATELLITES TAB — the events that feed this tournament
  * ═══════════════════════════════════════════════════════════════════════════════
  *
- * Everything that reads or maps a satellite row lives in `useSatellites`, which
- * this tab and Band 4 of the Detail tab now share. Before 2026-08-29 each had
- * its own copy of the fetch and a byte-identical copy of the mapper, so the
+ * Everything that reads or maps a satellite row lives in `useSatellites`,
+ * which runs when this tab is open. The original Details and Satellites tabs each had
+ * their own copy of the fetch and a byte-identical copy of the mapper, so the
  * mapper's three dead column reads were shipped twice. That file carries the
  * full account; the short version is that every satellite card in production
  * showed a prize pool of zero, no speed badge, a hardcoded "regular" structure
