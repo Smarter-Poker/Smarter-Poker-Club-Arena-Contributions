@@ -109,8 +109,28 @@ export function parseBonusGuarantee(
     g.plinko_table !== table ||
     (sealedWithFloor && g.paid_diamonds !== undefined && g.paid_diamonds !== paid) ||
     (game === 'crash' &&
-      version >= 6 &&
+      version === 6 &&
       (g.crash_floor_cents !== crashPointFloorCents(version) || g.crash_return_ppm != null)) ||
+    // Contract 7 states the floor and return its start will seal, from this
+    // award's own stake, minimum and wheel guarantee; they are the mirror's.
+    (game === 'crash' &&
+      version >= 7 &&
+      (g.crash_floor_cents !==
+        crashPointFloorCents(version, {
+          betChips,
+          minimumPayoutChips: floor,
+          guaranteeChips: earnedWheelMinimum({
+            ...g,
+            bonus: { base_diamonds: award.base_diamonds },
+          }),
+        }) ||
+        g.crash_return_ppm !==
+          crashReturnPpm(
+            betChips,
+            floor,
+            version,
+            earnedWheelMinimum({ ...g, bonus: { base_diamonds: award.base_diamonds } })
+          ))) ||
     (sealedWithFloor &&
       game === 'crash' &&
       g.cashout_floor_cents !== undefined &&

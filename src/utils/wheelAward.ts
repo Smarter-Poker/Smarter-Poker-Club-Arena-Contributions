@@ -65,7 +65,8 @@ export function assertWheelUpgradeTable(
 export function assertWheelAward(receipt: WheelSpinResult): void {
   const { outcome, bonus, secondary } = receipt;
   const version = receipt.contract_version;
-  const versioned = version === 2 || version === 3 || version === 4 || version === 5;
+  const versioned =
+    version === 2 || version === 3 || version === 4 || version === 5 || version === 6;
   // CONTRACT 4 (owner rulings 2026-09-21). Three things change shape here: the
   // published table no longer has to be what this one spin drew from, because
   // no prize may repeat (R12); the three item cards are chip cards for a VIP
@@ -78,7 +79,7 @@ export function assertWheelAward(receipt: WheelSpinResult): void {
   // item table a non-VIP was dealt before that. A sealed `vip: false` receipt
   // is replayed and recovered for as long as it exists, so it keeps verifying
   // against exactly the table it was drawn from.
-  const v4 = version === 4 || version === 5;
+  const v4 = version === 4 || version === 5 || version === 6;
   const vip = v4 && receipt.vip === true;
   if (v4 && (receipt.model !== `wheel-v${version}` || typeof receipt.vip !== 'boolean')) fail();
   if (
@@ -206,9 +207,9 @@ export function assertWheelAward(receipt: WheelSpinResult): void {
     return;
   }
   if (outcome.kind === 'upgrade') {
-    const count = version === 3 || version === 4 || version === 5 ? 8 : 4;
+    const count = version === 3 || version === 4 || version === 5 || version === 6 ? 8 : 4;
     if (!secondary || secondary.segments.length !== count) return fail();
-    if (version === 3 || version === 4 || version === 5) {
+    if (version === 3 || version === 4 || version === 5 || version === 6) {
       assertWheelUpgradeTable(
         secondary.segments,
         receipt.entry_value_diamonds!,
@@ -237,7 +238,7 @@ export function assertWheelAward(receipt: WheelSpinResult): void {
       selected.kind !== secondary.outcome.kind ||
       selected.game !== secondary.outcome.game ||
       selected.multiplier !== secondary.outcome.multiplier ||
-      ((version === 3 || version === 4 || version === 5) &&
+      ((version === 3 || version === 4 || version === 5 || version === 6) &&
         (selected.amount !== secondary.outcome.amount ||
           selected.value_chips !== secondary.outcome.value_chips ||
           selected.weight !== secondary.outcome.weight ||
@@ -275,7 +276,7 @@ export function assertWheelAward(receipt: WheelSpinResult): void {
     if (secondary.outcome.kind === 'chips') {
       // Instant chips are already credited by the spin transaction. They may
       // never masquerade as a funded game or require a second payout request.
-      if ((version !== 3 && version !== 4 && version !== 5) || bonus) fail();
+      if ((version !== 3 && version !== 4 && version !== 5 && version !== 6) || bonus) fail();
       return;
     }
   }
@@ -321,6 +322,22 @@ export function assertWheelAward(receipt: WheelSpinResult): void {
  * The half is the risk halved and rounded by the server's own sealed draw, so
  * on an odd risk both the floor and the ceiling are accepted and nothing else.
  */
+/**
+ * The halves a sealed card set may carry. Contract 6 rounds the half DOWN, so
+ * rounding can never lift a Diamonds prize above half, double and triple of
+ * what was risked; earlier sets keep the rule they were dealt under (the ceiling,
+ * and before payout rules 2 the server's own draw between floor and ceiling).
+ */
+export function wheelCardHalves(
+  pick: Pick<WheelCardPick, 'risk_diamonds' | 'payout_rules_version' | 'contract_version'>
+): number[] {
+  const risk = pick.risk_diamonds;
+  if ((pick.contract_version ?? 0) >= 6) return [Math.floor(risk / 2)];
+  return pick.payout_rules_version !== 2
+    ? [Math.ceil(risk / 2), Math.floor(risk / 2)]
+    : [Math.ceil(risk / 2)];
+}
+
 export function assertWheelCardPick(pick: WheelCardPick, awardId: string, card: number): void {
   const risk = pick.risk_diamonds;
   const sealed = [...pick.cards].sort((a, b) => a - b);
@@ -339,10 +356,7 @@ export function assertWheelCardPick(pick: WheelCardPick, awardId: string, card: 
     (!pick.replayed && pick.picked !== card) ||
     pick.cards.length !== 3 ||
     pick.cards.some((value) => !Number.isSafeInteger(value) || value < 0) ||
-    !(
-      sealsTo(Math.ceil(risk / 2)) ||
-      (pick.payout_rules_version !== 2 && sealsTo(Math.floor(risk / 2)))
-    ) ||
+    !wheelCardHalves(pick).some(sealsTo) ||
     pick.paid_diamonds !== pick.cards[pick.picked - 1] ||
     pick.fairness.domain !== 'wheel-v4-cards' ||
     !Number.isSafeInteger(pick.fairness.roll) ||

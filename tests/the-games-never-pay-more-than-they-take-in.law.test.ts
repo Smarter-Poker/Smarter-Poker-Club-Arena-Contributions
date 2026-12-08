@@ -632,7 +632,10 @@ describe('plinko returns exactly 80 percent or the table cannot be activated', (
    *   - NO SLOT PAYS NOTHING, and every slot pays at least the floor its table
    *     exists to carry (item 2).
    */
-  it('both live tables return exactly 0.80, top out at exactly 20x, and have no dead slot', () => {
+  // Retitled 2026-12-08: since 2026-11-10 (#10291) this loop has covered the
+  // RETIRED boards 4 and 6 while the live board is 7. The live board is proven
+  // in the test after this one, under the earned-game guarantee it plays with.
+  it('the retired tables 4 and 6 return exactly 0.80, top out at exactly 20x, and have no dead slot', () => {
     expect([...PLINKO_LIVE_TABLES]).toEqual([7]);
     for (const version of [4, 6]) {
       const table = PLINKO_TABLES[version];
@@ -668,7 +671,31 @@ describe('plinko returns exactly 80 percent or the table cannot be activated', (
    * every half floor on Super. Diamond's 0.08x could carry neither, which is
    * why it closed.
    */
-  it('each live table carries its floor through its multipliers, and the floor picks the table', () => {
+  /**
+   * THE LIVE BOARD UNDER THE 150% GUARANTEE (Dan, 2026-12-08). Board 7 pays at
+   * least 1x on every slot and 20x at the edges; an earned award pays the greater
+   * of its drops and the wheel guarantee, 1.5 times its funded base. That is
+   * worth most with one drop, by convexity: 1.5 + sum over slots of
+   * P(slot) x max(0, multiple - 1.5) = 1.5 + 269/65536 of the base, exactly the
+   * bound fn_diamond_spins_game_value('plinko') and the wheel law price Plinko at.
+   */
+  it('the live board is worth at most 1.5 + 269/65536 of an earned base under its guarantee', () => {
+    for (const version of PLINKO_LIVE_TABLES) {
+      const m = PLINKO_TABLES[version].multipliersCents;
+      expect(m.length).toBe(SLOTS);
+      let lift = 0n;
+      for (let k = 0; k < SLOTS; k++) {
+        expect(m[k], `board ${version} slot ${k}`).toBeGreaterThanOrEqual(CHIP_CENTS);
+        expect(m[k]).toBe(m[BOARD_ROWS - k]);
+        if (m[k] > 150) lift += WEIGHTS[k] * BigInt(m[k] - 150);
+      }
+      expect(Math.max(...m)).toBe(TOP_CENTS);
+      // In cents over 65,536 paths: 26,900 / (100 x 65,536) = 269 / 65,536.
+      expect(lift).toBe(26900n);
+    }
+  });
+
+  it('each retired table carries its floor through its multipliers, and the floor picks the table', () => {
     const halfCents = CHIP_CENTS / 2;
     const twoThirdsNum = 2;
     const twoThirdsDen = 3;
@@ -893,7 +920,7 @@ describe('the calibration: the live tables can actually be hit, and a game can a
    * out of a band is caught even where a rounded probability stays above its
    * bound, and each threshold is at most as easy as the last.
    */
-  it('a live game reaches 5x, 10x and 20x, and more often the more drops it plays', () => {
+  it('a game on the retired tables 4 and 6 reaches 5x, 10x and 20x, and more often the more drops it plays', () => {
     const expectations: Record<number, { five: bigint; ten: bigint; top: bigint }> = {
       4: { five: 1394n, ten: 274n, top: 34n },
       6: { five: 274n, ten: 274n, top: 34n },
@@ -941,7 +968,7 @@ describe('the calibration: the live tables can actually be hit, and a game can a
    * that bought pay frequency by shaving the edge is the faucet this law keeps
    * shut.
    */
-  it('an exact ten-drop game on each live table returns its entry often enough, and averages exactly 0.80', () => {
+  it('an exact ten-drop game on each retired table 4 and 6 returned its entry often enough, and averaged exactly 0.80', () => {
     const drops = REFERENCE_DROPS;
     expect(drops).toBeLessThanOrEqual(EXACTLY_MEASURABLE_DROPS);
     const bounds: Record<number, { back: number; twice: number }> = {
@@ -1274,7 +1301,7 @@ describe('one setting per game: nothing about the payout is a menu', () => {
     expect([...MINE_COUNTS]).toContain(Number(CHOICE_MODE.mines));
   });
 
-  it('a Plinko table is chosen by the floor, both live tables exist, and the closed ones stay readable', () => {
+  it('a retired Plinko table is chosen by the floor, both retired tables exist, and the closed ones stay readable', () => {
     for (const version of [4, 6]) {
       expect(PLINKO_TABLES[version], `live table ${version} is not in the mirror`).toBeTruthy();
       expect(PLINKO_TABLES[version].multipliersCents.length).toBe(SLOTS);
@@ -1531,7 +1558,8 @@ describe('crash under contract 5: never before 1.25x, up to 20x, averaging 2.9x,
   const ppmOf = (chips: number, floor: number) => crashReturnPpm(chips, floor, 5);
 
   it('the contract: 1.25x point, 1.26x cash-out, a per-round return in 0.95..1.20, 20x cap, contract 4 untouched', () => {
-    expect(CRASH_PAYOUT_VERSION).toBe(6);
+    // New rounds seal contract 7 (2026-12-08); this block proves sealed contract 5 rounds.
+    expect(CRASH_PAYOUT_VERSION).toBe(7);
     expect(crashPointFloorCents(5)).toBe(125);
     expect(crashCashoutFloorCents(5)).toBe(126);
     expect(crashPointFloorCents(4)).toBe(110);

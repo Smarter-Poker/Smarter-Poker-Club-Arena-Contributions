@@ -192,11 +192,11 @@ export function validBonusMinimum(value: Record<string, unknown>): boolean {
   }
   // Contract 5 keeps contract 4's floor: Mines and Donkey Cross from 2026-10-10,
   // Crash from 2026-10-12. Contract 6 (Donkey Cross's fair coin) keeps it too;
-  // only how a round reaches it changed.
+  // only how a round reaches it changed. Crash 6 and 7 keep it as well.
   if (
     version !== BONUS_PAYOUT_VERSION &&
     !(version === 5 && ['mines', 'crossing', 'crash'].includes(String(value.game))) &&
-    !(version === 6 && value.game === 'crash') &&
+    !((version === 6 || version === 7) && value.game === 'crash') &&
     !(version === 9 && value.game === 'mines') &&
     !((version === 6 || version === 7 || version === 8) && value.game === 'crossing')
   )
@@ -238,7 +238,13 @@ export function earnedWheelMinimum(value: Record<string, unknown>): number | nul
   ) {
     throw new Error('The Wheel Prize Guarantee Could Not Be Verified');
   }
-  const cents = (BigInt(base) * 150n + BigInt(rate) - 1n) / BigInt(rate);
+  // Contract 6 (Dan, 2026-12-08) seals the 150% rounded DOWN to the cent, so
+  // rounding never lifts a guarantee above 150%; earlier spins rounded it up.
+  const roundedDown =
+    typeof value.wheel_contract_version === 'number' && value.wheel_contract_version >= 6;
+  const cents = roundedDown
+    ? (BigInt(base) * 150n) / BigInt(rate)
+    : (BigInt(base) * 150n + BigInt(rate) - 1n) / BigInt(rate);
   const floor = Number(cents) / 100;
   if (!Number.isSafeInteger(Number(cents)) || value.wheel_minimum_payout_chips !== floor) {
     throw new Error('The Wheel Prize Guarantee Could Not Be Verified');

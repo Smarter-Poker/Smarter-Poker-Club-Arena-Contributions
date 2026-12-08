@@ -1,11 +1,19 @@
 import type { DiamondGame } from '../services/DiamondGamesService';
-import { crashFlightReach } from './diamondGamesFairness';
+import { CRASH_PAYOUT_VERSION, canonicalAwardTerms, crashReturnPpm } from './diamondGamesFairness';
 
 /** Historical table target when the operator response has no active table. */
 export const DESIGNED_RETURN = 0.8;
-/** Reference only: banking at 2.50× succeeds on every contract-6 flight.
- * Operators see realized payouts because other cash-out targets have different returns. */
-export const CRASH_DESIGNED_RETURN = 2.5 * crashFlightReach(250);
+/** What every cash-out target of an ordinary 100-diamond earned award is worth
+ * under the live Crash contract, as a share of its stake: the guarantee plus 5%
+ * (contract 7, Dan 2026-12-08). Read from the mirror, never typed. */
+const CANONICAL = canonicalAwardTerms(1, 100);
+export const CRASH_DESIGNED_RETURN =
+  crashReturnPpm(
+    CANONICAL.betChips,
+    CANONICAL.minimumPayoutChips,
+    CRASH_PAYOUT_VERSION,
+    CANONICAL.guaranteeChips
+  ) / 1e6;
 
 /**
  * What the game is built to return: the live Plinko table's own figure when

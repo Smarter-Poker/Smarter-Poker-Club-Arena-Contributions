@@ -213,7 +213,8 @@ describe('the wheel v4 law the client holds is the law production runs', () => {
       contract_version: 4,
     });
     rpc.mockReset();
-    rpc.mockResolvedValueOnce(answered(6));
+    // Contract 6 is supported from 2026-12-08; the first unknown one is 7.
+    rpc.mockResolvedValueOnce(answered(7));
     await expect(service.getStateV2('club', 100)).rejects.toThrow(
       'Diamond Spins Availability Could Not Be Confirmed'
     );

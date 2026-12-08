@@ -1263,6 +1263,8 @@ function DiamondCrashGame() {
           // point at 1.00x and disagrees with the sealed point on about half of
           // all real rolls, which reads to the player as "Did Not Verify".
           payoutVersion: r.payout_version,
+          // Contract 7 prices the point from the wheel guarantee that funded it.
+          guaranteeChips: r.wheel_minimum_payout_chips ?? 0,
         });
         if (r.status === 'cashed' && r.outcome?.cashout_cents) {
           const prize = await sealedChipPrize({

@@ -9,7 +9,7 @@ import {
   assertWheelUpgradeTable,
 } from '../utils/wheelAward';
 
-export type WheelContractVersion = 2 | 3 | 4 | 5;
+export type WheelContractVersion = 2 | 3 | 4 | 5 | 6;
 export type WheelDrawDomain =
   | 'wheel-v2'
   | 'wheel-v2-upgrade'
@@ -18,7 +18,9 @@ export type WheelDrawDomain =
   | 'wheel-v4'
   | 'wheel-v4-upgrade'
   | 'wheel-v5'
-  | 'wheel-v5-upgrade';
+  | 'wheel-v5-upgrade'
+  | 'wheel-v6'
+  | 'wheel-v6-upgrade';
 export const WHEEL_DRAW_DOMAINS: readonly WheelDrawDomain[] = [
   'wheel-v2',
   'wheel-v2-upgrade',
@@ -28,6 +30,8 @@ export const WHEEL_DRAW_DOMAINS: readonly WheelDrawDomain[] = [
   'wheel-v4-upgrade',
   'wheel-v5',
   'wheel-v5-upgrade',
+  'wheel-v6',
+  'wheel-v6-upgrade',
 ];
 
 /** Legacy receipts retain their original kind; new tables never include an empty prize. */
@@ -329,6 +333,8 @@ export type WheelCardPickAnswer = { ok: true; pick: WheelCardPick } | { ok: fals
 
 export interface WheelCardPick {
   payout_rules_version?: number;
+  /** Present from contract 6, whose half card is rounded down (never up). */
+  contract_version?: number;
   ok: boolean;
   error?: string;
   replayed?: boolean;
@@ -607,6 +613,7 @@ function normaliseCardPick(raw: Record<string, unknown>): WheelCardPick {
     cards: Array.isArray(raw.cards) ? raw.cards.map(num) : [],
     payout_rules_version:
       raw.payout_rules_version == null ? undefined : num(raw.payout_rules_version),
+    ...(raw.contract_version == null ? {} : { contract_version: num(raw.contract_version) }),
     paid_diamonds: num(raw.paid_diamonds),
     risk_diamonds: num(raw.risk_diamonds),
     ...(raw.value_chips == null ? {} : { value_chips: num(raw.value_chips) }),
@@ -646,7 +653,7 @@ function normaliseAutoRun(raw: unknown): WheelAutoRun | null {
 
 /** Only explicitly supported contracts: an unreadable version is never guessed at. */
 function contractVersion(raw: unknown): WheelContractVersion | undefined {
-  return raw === 2 || raw === 3 || raw === 4 || raw === 5 ? raw : undefined;
+  return raw === 2 || raw === 3 || raw === 4 || raw === 5 || raw === 6 ? raw : undefined;
 }
 
 function normaliseState(raw: Record<string, unknown>): WheelState {
@@ -1078,9 +1085,11 @@ const DiamondWheelService = {
     ticketId: string | null;
   }): Promise<WheelSpinResult> {
     const data = await sendSpin(
-      input.mode === 'paid' && input.contractVersion === 5
-        ? 'fn_wheel_spin_v5'
-        : 'fn_wheel_spin_v2',
+      input.mode === 'paid' && input.contractVersion === 6
+        ? 'fn_wheel_spin_v6'
+        : input.mode === 'paid' && input.contractVersion === 5
+          ? 'fn_wheel_spin_v5'
+          : 'fn_wheel_spin_v2',
       {
         p_club_id: input.clubId,
         p_commit_id: input.commitId,

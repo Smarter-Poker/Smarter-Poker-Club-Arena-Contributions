@@ -33,7 +33,20 @@ export function validateCrashSettlement(
   // what a round priced by the old rule would look like.
   const version = typeof value.payout_version === 'number' ? value.payout_version : undefined;
   const earnedFloor = earnedWheelMinimum(value) ?? 0;
-  const pointFloor = crashPointFloorCents(version);
+  // Contract 7 prices its floor from the round's own stake, minimum and guarantee.
+  let pointFloor: number;
+  try {
+    pointFloor =
+      (version ?? 0) >= 7
+        ? crashPointFloorCents(version, {
+            betChips: Number(value.bet_chips),
+            minimumPayoutChips: Number(value.minimum_payout_chips ?? 0),
+            guaranteeChips: earnedFloor,
+          })
+        : crashPointFloorCents(version);
+  } catch {
+    return reject();
+  }
   const cashoutFloor = crashCashoutFloorCents(version);
   const statesItsFloors =
     (version ?? 0) >= CRASH_FLOORED_VERSION
@@ -46,13 +59,22 @@ export function validateCrashSettlement(
   let statesItsReturn = false;
   try {
     statesItsReturn =
-      (version ?? 0) >= 6
-        ? value.crash_return_ppm == null
-        : (version ?? 0) >= 5
-          ? typeof value.bet_chips === 'number' &&
-            value.crash_return_ppm ===
-              crashReturnPpm(value.bet_chips, Number(value.minimum_payout_chips ?? 0), version)
-          : value.crash_return_ppm === undefined || value.crash_return_ppm === 800000;
+      (version ?? 0) >= 7
+        ? typeof value.bet_chips === 'number' &&
+          value.crash_return_ppm ===
+            crashReturnPpm(
+              value.bet_chips,
+              Number(value.minimum_payout_chips ?? 0),
+              version,
+              earnedFloor
+            )
+        : (version ?? 0) >= 6
+          ? value.crash_return_ppm == null
+          : (version ?? 0) >= 5
+            ? typeof value.bet_chips === 'number' &&
+              value.crash_return_ppm ===
+                crashReturnPpm(value.bet_chips, Number(value.minimum_payout_chips ?? 0), version)
+            : value.crash_return_ppm === undefined || value.crash_return_ppm === 800000;
   } catch {
     statesItsReturn = false;
   }

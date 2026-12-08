@@ -1,4 +1,6 @@
 import { wheelV5MainWeights, WHEEL_V5_WEIGHTS } from './wheelV5Model';
+import { wheelV6MainWeights, WHEEL_V6_WEIGHTS } from './wheelV6Model';
+import { wheelCardHalves } from './wheelAward';
 import type {
   WheelCardPick,
   WheelDrawDomain,
@@ -268,17 +270,26 @@ export async function verifyWheelReceiptFairness(
     receipt.fairness,
     receipt.segments ?? legacySegments,
     receipt.outcome.ord,
-    receipt.contract_version === 5 ? wheelV5MainWeights(previous) : wheelV4MainWeights(previous)
+    receipt.contract_version === 6
+      ? wheelV6MainWeights(previous)
+      : receipt.contract_version === 5
+        ? wheelV5MainWeights(previous)
+        : wheelV4MainWeights(previous)
   );
-  const publishedTable =
-    receipt.contract_version === 5
-      ? receipt.segments?.length === 12 &&
-        receipt.segments.every(
-          (s) => s.weight === WHEEL_V5_WEIGHTS[s.ord - 1] && s.probability === s.weight / 100000
-        )
-      : receipt.contract_version === 4
-        ? (receipt.segments ?? []).reduce((sum, s) => sum + s.weight, 0) === WHEEL_V4_TOTAL
-        : true;
+  const paidRow =
+    receipt.contract_version === 6
+      ? WHEEL_V6_WEIGHTS
+      : receipt.contract_version === 5
+        ? WHEEL_V5_WEIGHTS
+        : null;
+  const publishedTable = paidRow
+    ? receipt.segments?.length === 12 &&
+      receipt.segments.every(
+        (s) => s.weight === paidRow[s.ord - 1] && s.probability === s.weight / 100000
+      )
+    : receipt.contract_version === 4
+      ? (receipt.segments ?? []).reduce((sum, s) => sum + s.weight, 0) === WHEEL_V4_TOTAL
+      : true;
   if (!receipt.secondary)
     return publishedTable ? first : { ...first, lawMatches: false, fair: false };
   const second = await verify(
@@ -335,11 +346,8 @@ export async function verifyWheelCardPick(pick: WheelCardPick): Promise<WheelCar
   );
   const computedRoll = rollFromHmacHex(hmac);
   const computedPermutation = Number((BigInt(computedRoll) * 6n) / TWO_48);
-  const half = pick.cards.find(
-    (value) =>
-      value === Math.ceil(risk / 2) ||
-      (pick.payout_rules_version !== 2 && value === Math.floor(risk / 2))
-  );
+  const halves = wheelCardHalves(pick);
+  const half = pick.cards.find((value) => halves.includes(value));
   const computedCards =
     half === undefined
       ? null

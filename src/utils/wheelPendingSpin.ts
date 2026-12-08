@@ -34,7 +34,8 @@ function valid(a: WheelPendingSpin, userId: string, clubId: string): boolean {
       : (a.contractVersion === 2 ||
           a.contractVersion === 3 ||
           a.contractVersion === 4 ||
-          a.contractVersion === 5) &&
+          a.contractVersion === 5 ||
+          a.contractVersion === 6) &&
         Number.isSafeInteger(a.entryDiamonds) &&
         Number(a.entryDiamonds) >= 1 &&
         (a.mode === 'paid' || a.entryDiamonds === 100)) &&

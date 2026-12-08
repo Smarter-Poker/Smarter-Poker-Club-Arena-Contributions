@@ -59,16 +59,90 @@ import { MAX_DIAMOND_SPIN, MIN_DIAMOND_SPIN } from './bonusGameBudget';
 
 const TWO_48 = 281474976710656n;
 
-/** Contract 6 uses a 2.50× floor and independently priced flight bands. */
-export const CRASH_PAYOUT_VERSION = 6;
+/** Contract 6 used a 2.50× floor and independently priced flight bands.
+ * Contract 7 (Dan, 2026-12-08) plays every earned game's rule: see crashV7Terms. */
+export const CRASH_PAYOUT_VERSION = 7;
 /** The contract that first floored the point (1.10x) and stated its floors on every receipt. */
 export const CRASH_FLOORED_VERSION = 4;
 /** The lowest crash point a round of this contract can seal: 1.00x before
  * contract 4, 1.10x under it, 1.25x under contract 5 and 2.50x under contract 6. Mirrors the GREATEST in
  * fn_crash_point_cents (contract 4) and fn_crash_point_cents_v5. */
-export function crashPointFloorCents(payoutVersion?: number): number {
+export function crashPointFloorCents(payoutVersion?: number, terms?: CrashTerms): number {
   const v = payoutVersion ?? 0;
+  if (v >= 7) {
+    if (!terms) throw new Error('A Contract 7 Crash Floor Needs Its Terms');
+    const t = crashV7Terms(terms);
+    return Number((t.returnCents * 100n) / t.betCents);
+  }
   return v >= 6 ? 250 : v >= 5 ? 125 : v >= CRASH_FLOORED_VERSION ? 110 : 100;
+}
+
+/** What a contract 7 round is priced from: its stake, the minimum it sealed, and
+ * the wheel guarantee of the award that funded it (wheel_minimum_payout_chips). */
+export interface CrashTerms {
+  betChips: number;
+  minimumPayoutChips: number;
+  guaranteeChips?: number | null;
+}
+
+/**
+ * CONTRACT 7 (Dan, 2026-12-08: keep the 150% guarantee, never return more than is
+ * taken in). In whole cents: the stake b; the loss floor l, the greater of the
+ * sealed minimum (rounded up, as sealed) and the wheel guarantee (rounded down,
+ * as sealed); and the return r = max(floor(1.05 b), l + floor(0.05 b)), the same
+ * first prize Donkey Cross and Mines pay on an earned award. Byte for byte
+ * fn_crash_v7_terms in supabase/migrations/20261208213000.
+ */
+export function crashV7Terms(terms: CrashTerms): {
+  betCents: bigint;
+  lossCents: bigint;
+  returnCents: bigint;
+} {
+  const { betChips, minimumPayoutChips } = terms;
+  const guaranteeChips = terms.guaranteeChips ?? 0;
+  if (
+    !Number.isFinite(betChips) ||
+    betChips <= 0 ||
+    !Number.isFinite(minimumPayoutChips) ||
+    minimumPayoutChips < 0 ||
+    !Number.isFinite(guaranteeChips) ||
+    guaranteeChips < 0
+  )
+    throw new Error('Invalid Crash Terms');
+  const b = Math.round(betChips * 100);
+  if (Math.abs(betChips * 100 - b) > 1e-6) throw new Error('Invalid Crash Terms');
+  const betCents = BigInt(b);
+  const minimum = BigInt(Math.ceil(minimumPayoutChips * 100 - 1e-6));
+  const guarantee = BigInt(Math.floor(guaranteeChips * 100 + 1e-6));
+  const lossCents = minimum > guarantee ? minimum : guarantee;
+  const plain = (105n * betCents) / 100n;
+  const lifted = lossCents + (5n * betCents) / 100n;
+  return { betCents, lossCents, returnCents: plain > lifted ? plain : lifted };
+}
+
+/** Contract 7's sealed point: floor(100 (l u + (r - l) 2^48) / (b u)), u = roll + 1,
+ * at most the 20x cap. Mirrors fn_crash_point_cents_v7. */
+export function crashPointCentsV7(roll: number | bigint, terms: CrashTerms): number {
+  const raw = BigInt(roll);
+  if (raw < 0n || raw >= TWO_48) throw new Error('Invalid Crash Outcome');
+  const { betCents: b, lossCents: l, returnCents: r } = crashV7Terms(terms);
+  const u = raw + 1n;
+  const cents = ((l * u + (r - l) * TWO_48) * 100n) / (b * u);
+  return Number(cents > 2000n ? 2000n : cents);
+}
+
+/** How many of the 2^48 rolls seal a contract 7 point of at least `targetCents`:
+ * every roll at or under the loss multiple, else
+ * min(2^48, floor(100 (r - l) 2^48 / (t b - 100 l))). A cash-out at t is then
+ * worth l + reach (t b / 100 - l) / 2^48, which is at most r. */
+export function crashRollsReachingV7(targetCents: number, terms: CrashTerms): bigint {
+  if (!Number.isSafeInteger(targetCents) || targetCents < 0)
+    throw new Error('Invalid Crash Outcome');
+  const { betCents: b, lossCents: l, returnCents: r } = crashV7Terms(terms);
+  const t = BigInt(targetCents);
+  if (t * b <= 100n * l) return TWO_48;
+  const reach = (100n * (r - l) * TWO_48) / (t * b - 100n * l);
+  return reach > TWO_48 ? TWO_48 : reach;
 }
 /** The first multiplier a round of this contract may cash out at: 1.01x before
  * contract 4, 1.11x under it, 1.26x from contract 5. Mirrors fn_crash_decide and
@@ -149,8 +223,13 @@ function gcd(a: bigint, b: bigint): bigint {
 export function crashReturnPpm(
   betChips: number,
   minimumPayoutChips: number,
-  payoutVersion?: number
+  payoutVersion?: number,
+  guaranteeChips?: number | null
 ): number {
+  if ((payoutVersion ?? 0) >= 7) {
+    const t = crashV7Terms({ betChips, minimumPayoutChips, guaranteeChips });
+    return Number((t.returnCents * 1000000n) / t.betCents);
+  }
   if ((payoutVersion ?? 0) >= 6) throw new Error('This Crash Contract Has Target-Specific Returns');
   return (payoutVersion ?? 0) >= 5
     ? crashReturnPpmV5(betChips, minimumPayoutChips)
@@ -271,8 +350,11 @@ export function crashPointCentsForContract(
   roll: number | bigint,
   betChips: number,
   minimumPayoutChips: number,
-  payoutVersion?: number
+  payoutVersion?: number,
+  guaranteeChips?: number | null
 ): number {
+  if ((payoutVersion ?? 0) >= 7)
+    return crashPointCentsV7(roll, { betChips, minimumPayoutChips, guaranteeChips });
   if ((payoutVersion ?? 0) >= 6) return crashFlightFromRoll(roll);
   return crashPointCentsFromRoll(
     roll,
@@ -372,17 +454,27 @@ export function crashMissChance(
 export const crashInstantChance = (
   betChips: number,
   minimumPayoutChips: number,
-  payoutVersion?: number
+  payoutVersion?: number,
+  guaranteeChips?: number | null
 ): number =>
-  (payoutVersion ?? 0) >= 6
-    ? 0
-    : crashMissChance(
-        crashCashoutFloorCents(payoutVersion),
-        betChips,
-        minimumPayoutChips,
-        crashPointFloorCents(payoutVersion),
-        crashReturnPpm(betChips, minimumPayoutChips, payoutVersion)
-      );
+  (payoutVersion ?? 0) >= 7
+    ? Number(
+        TWO_48 -
+          crashRollsReachingV7(crashCashoutFloorCents(payoutVersion), {
+            betChips,
+            minimumPayoutChips,
+            guaranteeChips,
+          })
+      ) / Number(TWO_48)
+    : (payoutVersion ?? 0) >= 6
+      ? 0
+      : crashMissChance(
+          crashCashoutFloorCents(payoutVersion),
+          betChips,
+          minimumPayoutChips,
+          crashPointFloorCents(payoutVersion),
+          crashReturnPpm(betChips, minimumPayoutChips, payoutVersion)
+        );
 
 /**
  * THE AVERAGE CRASH (Dan, 2026-10-12: "MAKE SURE THAT PLAYERS ARE AWARE THAT
@@ -401,8 +493,24 @@ export function crashAverageMultiplier(
   betChips: number,
   minimumPayoutChips: number,
   payoutVersion: number | undefined,
-  capCents: number
+  capCents: number,
+  guaranteeChips?: number | null
 ): number {
+  if ((payoutVersion ?? 0) >= 7) {
+    if (!Number.isSafeInteger(capCents) || capCents < 100) throw new Error('Invalid Crash Outcome');
+    const terms = { betChips, minimumPayoutChips, guaranteeChips };
+    const t = crashV7Terms(terms);
+    const key = `v7:${t.betCents}:${t.lossCents}:${t.returnCents}:${capCents}`;
+    const known = AVERAGE_BY_TERMS.get(key);
+    if (known !== undefined) return known;
+    // E[min(point, cap)] in hundredths = the sum over t = 1..cap of P(point >= t).
+    let reached = 0n;
+    for (let target = 1; target <= Math.min(capCents, CRASH_CAP_CENTS); target++)
+      reached += crashRollsReachingV7(target, terms);
+    const average = Number((reached * 1000000n) / TWO_48) / 100000000;
+    AVERAGE_BY_TERMS.set(key, average);
+    return average;
+  }
   if (
     !Number.isFinite(betChips) ||
     !Number.isFinite(minimumPayoutChips) ||
@@ -528,6 +636,16 @@ export function awardInstantCrashChances(
 ): { most: number; least: number } {
   if (!Number.isFinite(diamondsPerChip) || diamondsPerChip <= 0)
     throw new Error('Invalid Crash Outcome');
+  if (payoutVersion >= 7) {
+    const terms = canonicalAwardTerms(boost, diamondsPerChip);
+    const chance = crashInstantChance(
+      terms.betChips,
+      terms.minimumPayoutChips,
+      payoutVersion,
+      terms.guaranteeChips
+    );
+    return { most: chance, least: chance };
+  }
   if (payoutVersion >= 6) return { most: 0, least: 0 };
   let most = 0;
   let least = 1;
@@ -565,6 +683,17 @@ export function awardAverageCrash(
 ): { low: number; high: number } {
   if (!Number.isFinite(diamondsPerChip) || diamondsPerChip <= 0)
     throw new Error('Invalid Crash Outcome');
+  if (payoutVersion >= 7) {
+    const terms = canonicalAwardTerms(boost, diamondsPerChip);
+    const mean = crashAverageMultiplier(
+      terms.betChips,
+      terms.minimumPayoutChips,
+      payoutVersion,
+      capCents,
+      terms.guaranteeChips
+    );
+    return { low: mean, high: mean };
+  }
   if (payoutVersion >= 6) {
     const mean = crashAverageMultiplier(1, 0.5, payoutVersion, capCents);
     return { low: mean, high: mean };
@@ -590,6 +719,20 @@ export function awardAverageCrash(
     }
   }
   return { low, high };
+}
+
+/** A 100-diamond award of this kind under contract 7: its stake, the minimum the
+ * start seals (fn_diamond_bonus_floor) and the 150% wheel guarantee rounded down
+ * to the cent, exactly as a contract 6 spin seals it. */
+export function canonicalAwardTerms(boost: 1 | 2, diamondsPerChip: number): Required<CrashTerms> {
+  const entry = 100;
+  const base = entry * boost;
+  const betChips = Math.round((base * 100) / diamondsPerChip) / 100;
+  return {
+    betChips,
+    minimumPayoutChips: diamondBonusFloor(betChips, boost, entry, diamondsPerChip),
+    guaranteeChips: Math.floor((base * 150) / diamondsPerChip) / 100,
+  };
 }
 
 /** "2.7x", or "2.2x To 2.6x" when the ends of a range read differently at one decimal. */
@@ -650,6 +793,8 @@ export interface CrashFairnessInput {
   minimumPayoutChips: number;
   /** The contract the round was sealed under; absent before 2026-09-19. */
   payoutVersion?: number;
+  /** Contract 7: the wheel guarantee the round was funded with (wheel_minimum_payout_chips). */
+  guaranteeChips?: number | null;
 }
 
 export interface CrashFairnessVerdict {
@@ -670,7 +815,8 @@ export async function verifyCrashRound(input: CrashFairnessInput): Promise<Crash
     computedRoll,
     input.betChips,
     input.minimumPayoutChips,
-    input.payoutVersion
+    input.payoutVersion,
+    input.guaranteeChips
   );
   const hashMatches = computedHash === input.serverSeedHash.toLowerCase();
   const rollMatches = computedRoll === input.roll;

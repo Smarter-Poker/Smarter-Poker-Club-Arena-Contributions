@@ -58,6 +58,8 @@ import {
   CRASH_FLOORED_VERSION,
   awardAverageCrash,
   awardInstantCrashChances,
+  canonicalAwardTerms,
+  crashPointFloorCents,
   averageRangeLabel,
   multiplierLabel,
   oneInRangeLabel,
@@ -473,7 +475,16 @@ export default function DiamondGamesPage() {
               meta="On An Ordinary Award"
             />
           ) : null}
-          {crashContract >= 6 ? (
+          {crashContract >= 7 && crashRate ? (
+            <Row
+              label="Earliest Crash"
+              value={`${(
+                crashPointFloorCents(crashContract, canonicalAwardTerms(1, crashRate)) / 100
+              ).toFixed(2)}×`}
+              ink="silver"
+              meta="On An Ordinary Award"
+            />
+          ) : crashContract === 6 ? (
             <Row label="Earliest Crash" value="2.50×" ink="silver" meta="Every Flight" />
           ) : crashOdds ? (
             <Row

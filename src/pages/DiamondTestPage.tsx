@@ -181,7 +181,14 @@ export default function DiamondTestPage() {
     } else if (game === 'crash')
       crash.current = Math.min(
         CRASH_CAP,
-        crashPointCentsForContract(fixedRoll ?? roll48(), chips, minimum, CRASH_PAYOUT_VERSION)
+        crashPointCentsForContract(
+          fixedRoll ?? roll48(),
+          chips,
+          minimum,
+          CRASH_PAYOUT_VERSION,
+          // An earned award is guaranteed 150% of its stake, rounded down.
+          Math.floor(chips * 150) / 100
+        )
       );
     // A fixed road for screenshots and demos: ?roll=0.07 seals the road at that
     // fraction of the draw space (0 crosses every street, 1 is hit on street 2).

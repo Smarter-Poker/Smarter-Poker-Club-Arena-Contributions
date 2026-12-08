@@ -6,7 +6,22 @@ import { WHEEL_V4_GAME_BY_ORD, WHEEL_V4_GAME_ORDS } from './wheelV4Model';
  * excluded by the existing no-repeat law, its 0.8% game mass moves to ordinary
  * games. Neither time, streak length, stake nor host changes these chances.
  */
+/** The non-game base of contract 5. Contract 6 moves only these weights. */
+export const WHEEL_V5_NON_GAME_BASE: readonly number[] = [
+  0, 29600, 6667, 0, 1200, 6666, 0, 240, 6667, 0, 160, 0,
+];
+
 export function wheelV5MainWeights(previous?: WheelPreviousOutcome | null): number[] {
+  return paidWheelMainWeights(WHEEL_V5_NON_GAME_BASE, previous);
+}
+
+/** The one paid-wheel draw law (contracts 5 and 6): 25% games, 1% Upgrade, no
+ * repeat, and the given non-game base shared by largest remainder. Both
+ * contracts call this, so their algorithms cannot drift apart. */
+export function paidWheelMainWeights(
+  nonGameBase: readonly number[],
+  previous?: WheelPreviousOutcome | null
+): number[] {
   const prev = previous?.ord;
   if (prev !== undefined && (!Number.isInteger(prev) || prev < 1 || prev > 12))
     throw new Error('The Previous Wheel Outcome Is Invalid');
@@ -25,7 +40,8 @@ export function wheelV5MainWeights(previous?: WheelPreviousOutcome | null): numb
   });
   // Preserve relative non-game odds, apart from the existing previous-prize
   // exclusion. Largest remainder makes the integer total exact, ties by ord.
-  const base = [0, 29600, 6667, 0, 1200, 6666, 0, 240, 6667, 0, 160, 0];
+  if (nonGameBase.length !== 12) throw new Error('The Paid Wheel Base Is Invalid');
+  const base = [...nonGameBase];
   if (prev !== undefined) base[prev - 1] = 0;
   const total = base.reduce((sum, weight) => sum + weight, 0);
   const budget = 100000 - gameBudget - weights[11];
