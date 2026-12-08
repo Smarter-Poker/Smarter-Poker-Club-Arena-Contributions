@@ -11,6 +11,22 @@ Claude desktop app crashed and every watcher it had started died with it.
 | com.smarter-poker.install-queue | Shared install queue for every agent: waits for each PR to merge, installs its migration through the protected apply-merged-migration workflow (dry then real, outside :44 to :04 UTC), then proves it: readback (every function in the merged file re-executed in a rolled-back transaction; unchanged = production equals the file) plus the migration's own @live-proof | Always on (KeepAlive; restarted within 30 s if it dies) |
 | com.smarter-poker.ops-heartbeat | Reports uptime, disk space, queue health and whether the Claude app runs to smarter_private.record_host_heartbeat('ops-mac-studio', ...). Silence over 15 minutes raises a critical Production Alert; a volume under 5% free warns daily                                                                                                                                   | Every 5 minutes                                         |
 
+The private heartbeat row for `ops-mac-studio` also carries
+`details.host_diagnostics`. Its `kernel_boot_utc` comes from `kern.boottime`.
+When the current boot can be dated, `pmu_boot_fault_info` records the native
+`IOPMUBootFaultInfo` tokens exposed by the power-management hardware. Some
+models or boots provide no tokens. The row’s `beat_at` timestamps the hardware
+reading. The hardware field supplies no independent date for a shutdown event,
+so an operator must correlate it with a separately dated event to attribute an
+outage. The same code can appear across multiple boots.
+
+`tournament_watcher` records whether launchd lists
+`poker.smarter.tournament-watch` as running, idle between runs, or absent from
+the heartbeat's user domain. `last_exit_status` is the value from launchd.
+Confirm individual engine-log checks using their own receipts on the Mac.
+A failed or unrecognized diagnostic returns an unavailable state; normal disk
+and queue reporting continues.
+
 ## Queue an install (every agent uses this, nothing else)
 
     ~/.smarter-poker/ops/submit-install.sh <PR number> <migration file name> [required prior version] [owner]

@@ -22,14 +22,23 @@ def disks():
         s=importlib.util.spec_from_file_location('disk_report',os.path.expanduser('~/.smarter-poker/ops/disk_report.py'))
         m=importlib.util.module_from_spec(s); s.loader.exec_module(m); return m.report()
     except Exception as e: return {"error": ("disk_report.py: "+str(e))[:120]}
-boot=subprocess.run(['sysctl','-n','kern.boottime'],capture_output=True,text=True).stdout
-try: up=int(time.time())-int(boot.split('sec =')[1].split(',')[0])
-except Exception: up=None
+try:
+    boot=subprocess.run(['/usr/sbin/sysctl','-n','kern.boottime'],capture_output=True,text=True,check=True,timeout=2).stdout
+    boot_epoch=int(boot.split('sec =')[1].split(',')[0])
+    if not 0 < boot_epoch <= time.time(): boot_epoch=None
+except (OSError, subprocess.SubprocessError, IndexError, ValueError): boot_epoch=None
+up=int(time.time())-boot_epoch if boot_epoch is not None else None
+try:
+    spec=importlib.util.spec_from_file_location('host_diagnostics', os.path.expanduser('~/.smarter-poker/ops/host_diagnostics.py'))
+    mod=importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    diagnostics=mod.report(boot_epoch)
+except Exception:
+    diagnostics={"state":"unavailable"}
 q=os.path.expanduser('~/.smarter-poker/install-queue')
 alive=subprocess.run(['pgrep','-f','install-queue.sh'],capture_output=True).returncode==0
 claude=subprocess.run(['pgrep','-x','Claude'],capture_output=True).returncode==0
 print(json.dumps({"uptime_s":up,"load":os.getloadavg()[0],
- "disks":disks(),
+ "disks":disks(),"host_diagnostics":diagnostics,
  "install_queue":{"service_alive":alive,"pending":len(glob.glob(q+'/pending/*.job')),"running":len(glob.glob(q+'/running/*.job'))},
  "claude_app_running":claude}))
 PY

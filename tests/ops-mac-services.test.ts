@@ -83,6 +83,12 @@ describe('operations Mac services', () => {
       expect(out[v]).not.toHaveProperty('free_pct');
     }
   });
+  it('installs the boot and watcher diagnostics used by the heartbeat', () => {
+    expect(read('setup.sh')).toContain('host_diagnostics.py');
+    expect(beat).toContain('diagnostics=mod.report(boot_epoch)');
+    expect(beat).toContain('"host_diagnostics":diagnostics');
+    execFileSync('python3', ['tests/fixtures/ops-mac-readback/test_host_diagnostics.py']);
+  });
   it('raises HostVolumeNotMounted instead of going quiet about an unmounted drive', () => {
     expect(beat).toContain('HostVolumeNotMounted');
     expect(beat).toContain('v.get("mounted") is False');
