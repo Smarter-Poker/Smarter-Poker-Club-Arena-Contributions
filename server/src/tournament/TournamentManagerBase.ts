@@ -11,6 +11,7 @@ import {
 import { F06HandPermit } from '../services/F06HandPermit.js';
 import {
   claimHandContinuation,
+  HandContinuationClaimFrozenError,
   claimLegacyRiverContinuation,
 } from '../services/supabase/handContinuation.js';
 import type { PrivateHandContinuation } from '../engine/PrivateHandContinuation.js';
@@ -67,6 +68,7 @@ import { ServerTableEngine } from '../engine/ServerTableEngine.js';
 import type { F06OwnReservedReconcileOutcome } from '../engine/ServerTableEngineBase.js';
 import { TableRestartBackoff } from '../engine/TableRestartBackoff.js';
 import { supabase, resumeRetainedHandSubmission } from '../services/supabase.js';
+import { RetainedHandSubmissionFrozenError } from '../services/supabase/handHistory.js';
 import { INSTANCE_ID } from '../services/tableLease.js';
 import { ChipRaceEngine } from '../engine/ChipRaceEngine.js';
 import { TableBalancer } from '../engine/TableBalancer.js';
@@ -3136,15 +3138,19 @@ export abstract class TournamentManagerBase {
     // (ready), or when the start ends without getting there; the gate's
     // horizon bounds both (awaitTableOpeningWave).
     const releaseOpeningSlot = () => this.releaseTableOpeningSlot(engine);
-    const operation = (async () => {
-      if (!lifecycle || !tableId || !this.tournamentLeaseGeneration)
+    const leaseGeneration = this.tournamentLeaseGeneration;
+    const current = () =>
+      !!lifecycle &&
+      !!tableId &&
+      this.lifecycleIsCurrent(lifecycle) &&
+      this.tournamentLeaseGeneration === leaseGeneration &&
+      this.tableEngines.get(tableId) === engine &&
+      this.gameServer.ownsTournamentTableEngine(tableId, engine);
+    let readingOriginal = true;
+    let deferredOriginal = false;
+    const start = async () => {
+      if (!lifecycle || !tableId || !leaseGeneration)
         throw new Error('f06_engine_admission_identity_missing');
-      const leaseGeneration = this.tournamentLeaseGeneration;
-      const current = () =>
-        this.lifecycleIsCurrent(lifecycle) &&
-        this.tournamentLeaseGeneration === leaseGeneration &&
-        this.tableEngines.get(tableId) === engine &&
-        this.gameServer.ownsTournamentTableEngine(tableId, engine);
       if (!current() || !this.gameServer.tournamentRetirementCustody.admissionAllowed(tableId))
         throw new Error('f06_engine_admission_fenced');
       /* THE OPENING BUDGET (Dan 2026-11-05, fix 4: wave starts for big
@@ -3219,6 +3225,7 @@ export abstract class TournamentManagerBase {
             throw new Error('f06_recovered_original_projection_unproven');
         }
       }
+      readingOriginal = false;
       if (
         current() &&
         !error &&
@@ -3617,6 +3624,44 @@ export abstract class TournamentManagerBase {
       }
       if (this.successorDrainRequested) this.prepareManagedTableEngineForPlay(engine);
       await engine.start();
+    };
+    const operation = (async () => {
+      let deadline: number | undefined;
+      for (;;) {
+        try {
+          return await start();
+        } catch (error) {
+          if (
+            !readingOriginal ||
+            !tableId ||
+            !lifecycle ||
+            !(
+              error instanceof HandContinuationClaimFrozenError ||
+              error instanceof RetainedHandSubmissionFrozenError
+            ) ||
+            error.tableId !== tableId
+          )
+            throw error;
+          // Neither RPC admits a successor while frozen. Return its opening
+          // slot now; the normal opening wave and every original proof run
+          // again from the beginning before this unstarted wrapper can play.
+          deferredOriginal = true;
+          releaseOpeningSlot();
+          deadline ??=
+            performance.now() + TournamentManagerBase.ABANDONED_GENERATION_FREEZE_CEILING_MS;
+          do {
+            if (!current() || lifecycle.signal.aborted) return;
+            if (!this.gameServer.tournamentRetirementCustody.admissionAllowed(tableId))
+              throw new Error('f06_engine_admission_fenced');
+            const remaining = deadline - performance.now();
+            if (remaining <= 0) throw error;
+            await this.waitForStageThaw(lifecycle, Math.min(remaining, 5_000));
+          } while (isMaintenanceFrozen());
+          if (!current() || lifecycle.signal.aborted) return;
+          if (performance.now() >= deadline) throw error;
+          deferredOriginal = false;
+        }
+      }
     })().catch(async (error) => {
       /* DIAMOND ARENA IS CLOSED ON PURPOSE (owner, 2026-10-31). A Diamond
          tournament table whose arena has tournaments_enabled=false is not a
@@ -3663,6 +3708,7 @@ export abstract class TournamentManagerBase {
     tableStart = readiness.finally(() => this.tableEngineStartJobs.delete(tableStart));
     this.tableEngineStartJobs.add(tableStart);
     void tableStart.catch((error) => {
+      if (deferredOriginal && (!current() || lifecycle?.signal.aborted)) return;
       // A closed Diamond arena is reported once, at info, by the start path.
       if (engine.getStartupTournamentPolicyRefusal?.()) return;
       reportError(error, 'Tournament.table_engine_never_ready', {
@@ -10458,20 +10504,26 @@ export abstract class TournamentManagerBase {
     await this.resumeLifecycle(lifecycle);
   }
 
-  /** Resolves when the platform is not frozen, or when this lifecycle ends. */
-  private waitForStageThaw(lifecycle: TournamentLifecycleToken): Promise<void> {
-    if (!isMaintenanceFrozen()) return Promise.resolve();
+  /** A database freeze can precede the local flag. A bounded read also wakes on timeout. */
+  private waitForStageThaw(lifecycle: TournamentLifecycleToken, recheckMs?: number): Promise<void> {
+    if (recheckMs === undefined && !isMaintenanceFrozen()) return Promise.resolve();
     return new Promise<void>((resolve) => {
       let unsubscribe: (() => void) | null = null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const done = () => {
         unsubscribe?.();
         unsubscribe = null;
+        if (timer !== undefined) clearTimeout(timer);
         lifecycle.signal.removeEventListener('abort', done);
         resolve();
       };
       unsubscribe = onMaintenanceThaw(done);
+      if (recheckMs !== undefined) {
+        timer = setTimeout(done, recheckMs);
+        timer.unref?.();
+      }
       lifecycle.signal.addEventListener('abort', done, { once: true });
-      if (!isMaintenanceFrozen() || lifecycle.signal.aborted) done();
+      if ((recheckMs === undefined && !isMaintenanceFrozen()) || lifecycle.signal.aborted) done();
     });
   }
 

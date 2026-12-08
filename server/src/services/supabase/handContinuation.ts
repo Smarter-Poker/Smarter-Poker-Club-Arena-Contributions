@@ -191,11 +191,7 @@ export async function retainHandContinuation(
       // This exact exception is raised before any continuation write, under the
       // database's maintenance lock. A live original keeps its ordered batch.
       // Other P0001 exceptions are distinct, final refusals.
-      if (
-        frozenOriginal &&
-        sqlstate === 'P0001' &&
-        (result.error as { message?: unknown }).message === 'PLATFORM_FROZEN'
-      ) {
+      if (frozenOriginal && platformFrozeContinuation(result.error)) {
         const now = performance.now();
         freezeDeadline ??= now + frozenOriginal.maxWaitMs;
         const remaining = freezeDeadline - now;
@@ -230,6 +226,18 @@ export async function retainHandContinuation(
   }
 }
 
+/** The successor has no writer custody until the database admits this exact table. */
+export class HandContinuationClaimFrozenError extends Error {
+  constructor(readonly tableId: string) {
+    super('Hand Continuation Claim Waits For Maintenance');
+  }
+}
+
+function platformFrozeContinuation(error: unknown): boolean {
+  const refusal = error as { code?: unknown; message?: unknown } | null;
+  return refusal?.code === 'P0001' && refusal.message === 'PLATFORM_FROZEN';
+}
+
 export async function claimHandContinuation(
   tournamentId: string,
   writerGeneration: string,
@@ -243,6 +251,8 @@ export async function claimHandContinuation(
     p_lease_generation: writerGeneration,
     p_table_id: tableId,
   });
+  if (current() && platformFrozeContinuation(result.error))
+    throw new HandContinuationClaimFrozenError(tableId);
   const row = result.data as Record<string, unknown> | null;
   if (
     !current() ||

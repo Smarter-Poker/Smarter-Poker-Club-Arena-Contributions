@@ -427,6 +427,6 @@ Full record: `docs/ops/cutover-fix-verification-and-hardening.md`, sections "Wav
 
 ## December 8, 2026 — selected-cycle ownership and frozen hand continuations
 
-Incident `1824c569-1d7b-4714-9cbd-8c5010f187e6` affected release `48002892425-1`. The receiver repair bounds routine certificate admission to the selected break. The engine repair retains the original hand continuation across the database maintenance freeze. The production checks track the Alertmanager resolution, the receiver's recorded deadline, the serving revision and later release cycles. Production verification is pending.
+Incident `1824c569-1d7b-4714-9cbd-8c5010f187e6` affected release `48002892425-1`. The receiver repair bounds routine certificate admission to the selected break. The engine repair retains the original hand continuation across the database maintenance freeze. A successor table refused by the same freeze gives its opening slot back during the wait and repeats ordinary admission after thaw. The production checks track the Alertmanager resolution, the receiver's recorded deadline, the serving revision and later release cycles. Production verification is pending.
 
 [Incident evidence, regression coverage and verification procedure](../ops/cutover-fix-verification-and-hardening.md)
