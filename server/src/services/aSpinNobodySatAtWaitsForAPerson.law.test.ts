@@ -159,6 +159,8 @@ describe('where it is read, and what it does not add', () => {
       'seatFirstSeatsRead ? liveCount : null'
     );
     expect(top).toMatch(/if \(\s*seatFirst &&\s*spinWaitsForHuman\(/);
+    // satellite_target_id and satellite_target MUST be selected so satellite feeders stay exempt.
+    expect(top).toContain('satellite_target_id, satellite_target');
     // the flag is set only right after the seat rows were read without error
     expect(top).toMatch(/liveCount = liveSeatRows\.length;\s*seatFirstSeatsRead = true;/);
   });

@@ -1898,6 +1898,15 @@ export class ScheduledTournamentService {
     if (!error) return true;
     const msg = error.message ?? '';
     if (error.code === '23505' || /duplicate key|unique constraint/i.test(msg)) return false;
+    if (/SCHEDULE_RETIRED/i.test(msg)) {
+      if (!this.retiredScheduleIds.has(scheduleId)) {
+        this.retiredScheduleIds.add(scheduleId);
+        console.log(
+          `[ScheduledTournaments] schedule ${scheduleId.slice(0, 8)} refused by DB retired-schedule guard - remaining dates stand down`
+        );
+      }
+      return false;
+    }
     /* A SCHEDULE DELETED MID-PASS IS RETIRED, NOT FAILED (2026-10-03).
        The pass reads every active schedule once, then walks them for minutes.
        A schedule deleted in between (club deletion, the welcome/certification

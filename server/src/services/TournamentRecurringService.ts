@@ -4291,8 +4291,11 @@ export class TournamentRecurringService {
        was, all night. The Midway Union's and the Diamond Arena's satellites
        are tournament_schedules rows on the :15 and :45 now, so the feeder
        stands down for them; it still serves every other club. */
+    /* AUTOMATIC 6- AND 9-SEAT MIDWAY SNG SATELLITE FEEDERS RETIRED (2026-12-08).
+       4-week audit (Nov 9 - Dec 6) recorded 110 starts and zero human entries.
+       Existing open feeders still settle normally; no new Midway fixed SNG
+       feeders are created automatically. */
     if (owner.clubId === MIDWAY_UNION_ID && owner.unionId === MIDWAY_UNION_ID) {
-      await this.ensureFixedSngSatellites(budgetLeft);
       return;
     }
     if (isFixedBoardClub(owner.clubId)) return;
@@ -7044,7 +7047,7 @@ export class TournamentRecurringService {
         const { data: tRow, error: tErr } = await supabase
           .from('tournaments')
           .select(
-            'variant, max_players, format_contract, club_id, start_time, created_at, prize_pool_finalized, current_players, status'
+            'variant, max_players, format_contract, club_id, start_time, created_at, prize_pool_finalized, current_players, status, satellite_target_id, satellite_target'
           )
           .eq('id', tournamentId)
           .maybeSingle();
@@ -7228,7 +7231,11 @@ export class TournamentRecurringService {
           seatFirst &&
           spinWaitsForHuman(
             humanDemandSupplySettingsFrom(engineRuntimeSettings().current()),
-            tRow as { variant?: unknown },
+            tRow as {
+              variant?: unknown;
+              satellite_target_id?: unknown;
+              satellite_target?: unknown;
+            },
             seatFirstSeatsRead ? liveCount : null
           )
         ) {
