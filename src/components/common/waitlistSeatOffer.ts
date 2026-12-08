@@ -114,7 +114,7 @@ export function decideSeatOffer(args: {
   const tableId = String(row.table_id);
 
   if (row.status !== 'notified') return { action: 'forget', tableId };
-  if (eventType !== 'UPDATE') return { action: 'ignore' };
+  if (eventType !== 'UPDATE' && eventType !== 'INSERT') return { action: 'ignore' };
 
   const deadline = holdDeadline(row);
   const key = deadline ?? '';

@@ -19,6 +19,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuthUser } from '../../hooks/useAuthUser';
 import { masterBus } from '../../core/MasterBus';
 import { reportError } from '../../utils/errorReporter';
+import type { RealtimeAwarePoll } from '../../lib/realtimeAwarePoll';
 import {
   cashSeatOfferKey,
   decideSeatOffer,
@@ -27,6 +28,14 @@ import {
 } from './waitlistSeatOffer';
 
 const WAITLIST_CHANNEL_KEY = 'global-waitlist-auto-seat';
+const WATCH_CHANNEL_KEY = `${WAITLIST_CHANNEL_KEY}-watch`;
+const WAITLIST_SEAT_NOTIFICATION_TYPES = new Set([
+  'waitlist_seat_open',
+  'seat_available',
+  'waitlist_ready',
+]);
+const WAITLIST_FALLBACK_POLL_MS = 5000;
+const WAITLIST_FALLBACK_WINDOW_MS = 180_000;
 
 const MAX_RETRIES = 5;
 const BACKOFF_DELAYS = [1000, 2000, 4000, 8000, 16000, 30000]; // Exponential backoff, capped at 30s
@@ -82,6 +91,13 @@ export default function GlobalWaitlistListener() {
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const waitlistChannelRef = useRef<ReturnType<typeof masterBus.getOrCreateChannel> | null>(null);
   const retryCountRef = useRef(0);
+  const watchReconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const watchChannelRef = useRef<ReturnType<typeof masterBus.getOrCreateChannel> | null>(null);
+  const watchRetryCountRef = useRef(0);
+  const watchChannelLiveRef = useRef(false);
+  const fallbackPollRef = useRef<RealtimeAwarePoll | null>(null);
+  const fallbackUntilRef = useRef(0);
+  const selfEmittingWaitlistChangedRef = useRef(false);
   const cleanedUpRef = useRef(false);
 
   /**
@@ -401,6 +417,11 @@ export default function GlobalWaitlistListener() {
           tableName: '',
           holdExpiresAt: deadline,
         });
+        if (fallbackPollRef.current) {
+          fallbackPollRef.current.stop();
+          fallbackPollRef.current = null;
+          fallbackUntilRef.current = 0;
+        }
         openOfferedSeat(row);
       }
       /* A row that is no longer notified must forget its offer, or a genuine
@@ -424,30 +445,61 @@ export default function GlobalWaitlistListener() {
     }
   }, [user?.id, setupChannel, openOfferedSeat]);
 
-  useEffect(() => {
-    cleanedUpRef.current = false;
-    retryCountRef.current = 0;
-    openedOffersRef.current.clear();
-    offeredHoldsRef.current.clear();
-    watchedTableIdsRef.current = [];
+  const stopFallbackPoll = useCallback(() => {
+    if (fallbackPollRef.current) {
+      fallbackPollRef.current.stop();
+      fallbackPollRef.current = null;
+    }
+    fallbackUntilRef.current = 0;
+  }, []);
 
-    // Register channel factory so MasterBus health monitor can auto-recover
-    masterBus.registerChannelFactory(WAITLIST_CHANNEL_KEY, () => {
-      retryCountRef.current = 0; // Reset retries on health-monitor recovery
-      setupChannel();
-    });
+  const armFallbackPoll = useCallback(() => {
+    if (cleanedUpRef.current || !activeUserIdRef.current) return;
+    fallbackUntilRef.current = Date.now() + WAITLIST_FALLBACK_WINDOW_MS;
+    if (fallbackPollRef.current) return;
+    void import('../../lib/realtimeAwarePoll')
+      .then(({ startRealtimeAwarePoll }) => {
+        if (cleanedUpRef.current || !activeUserIdRef.current || fallbackPollRef.current) return;
+        fallbackPollRef.current = startRealtimeAwarePoll(
+          () => {
+            if (cleanedUpRef.current || !activeUserIdRef.current) {
+              stopFallbackPoll();
+              return;
+            }
+            if (Date.now() > fallbackUntilRef.current) {
+              stopFallbackPoll();
+              return;
+            }
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            void refreshWatchedTables();
+          },
+          {
+            fastMs: WAITLIST_FALLBACK_POLL_MS,
+            slowMs: 15_000,
+            live: watchChannelLiveRef.current,
+          }
+        );
+      })
+      .catch(() => {
+        /* Fallback poll is optional; realtime channels remain active. */
+      });
+  }, [refreshWatchedTables, stopFallbackPoll]);
 
-    // Seed the watched set, then subscribe. setupChannel is a no-op until the
-    // set is known, so this ordering matters.
-    void refreshWatchedTables();
+  const setupWatchChannel = useCallback(() => {
+    if (cleanedUpRef.current) return;
+    if (watchReconnectTimeoutRef.current) {
+      clearTimeout(watchReconnectTimeoutRef.current);
+      watchReconnectTimeoutRef.current = null;
+    }
+    masterBus.forceRemoveRegisteredChannel(WATCH_CHANNEL_KEY);
+    watchChannelRef.current = null;
+    watchChannelLiveRef.current = false;
+    fallbackPollRef.current?.setLive(false);
 
-    // A user-scoped listener on their OWN waitlist rows: joining or leaving a
-    // queue re-scopes the seat listener above. Cheap - one person's rows.
-    const watchKey = `${WAITLIST_CHANNEL_KEY}-watch`;
-    let watchChannel: ReturnType<typeof masterBus.getOrCreateChannel> | null = null;
     if (user?.id) {
-      watchChannel = masterBus.getOrCreateChannel(watchKey);
-      watchChannel
+      const channel = masterBus.getOrCreateChannel(WATCH_CHANNEL_KEY);
+      watchChannelRef.current = channel;
+      channel
         .on(
           'postgres_changes',
           {
@@ -460,12 +512,10 @@ export default function GlobalWaitlistListener() {
             if (cleanedUpRef.current || activeUserIdRef.current !== user.id) return;
             /* ── THE SEAT OFFER (Dan 2026-08-26) ──────────────────────────
                The engine claims the queue head by flipping the row to
-               'notified' (notifyWaitlistSeatOpen). That UPDATE lands here on
-               the player's own realtime channel — the authoritative "your
-               seat is open" signal. Show a clickable popup that takes them
-               straight to their table; the push notification and the
-               notifications-page row are the out-of-app copies of the same
-               offer. */
+               'notified' (notifyWaitlistSeatOpen). That UPDATE (or direct INSERT
+               as 'notified') lands here on the player's own realtime channel —
+               the authoritative "your seat is open" signal. Auto-navigate the
+               player straight to the table with the buy-in sheet open. */
             type WaitlistPayload = {
               new?: {
                 id?: string;
@@ -478,25 +528,6 @@ export default function GlobalWaitlistListener() {
             };
             const newRow = (payload as WaitlistPayload).new;
 
-            /* ── THE SEAT OFFER, DECIDED WITHOUT THE OLD ROW ──────────────
-               The engine claims the queue head by flipping the row to
-               'notified' (notifyWaitlistSeatOpen). That UPDATE lands here on
-               the player's own realtime channel: the authoritative "your seat
-               is open" signal.
-
-               What decides NEW OFFER versus DEADLINE MOVED is now what we
-               remember showing, not `old.status`, which an RLS-enabled table
-               does not reliably send (see offeredHoldsRef). Three outcomes:
-
-                 nothing remembered      -> a new offer. Tell the bus once.
-                 remembered, new deadline -> the thaw moved the hold. Re-emit
-                                             with the new deadline.
-                 remembered, same deadline -> a duplicate or an unrelated touch
-                                             on the row. Ignored.
-
-               The third case is new protection: a redelivery, or any other
-               UPDATE that leaves the row notified with the same deadline, used
-               to reach the offer branch and announce it again. */
             const decision = decideSeatOffer({
               eventType: (payload as WaitlistPayload).eventType,
               row: newRow,
@@ -506,9 +537,6 @@ export default function GlobalWaitlistListener() {
             });
 
             if (decision.action === 'forget') {
-              /* The hold ended: seated, left, cleared or expired. Forget it so
-                 a genuine later re-offer on this table toasts again instead of
-                 being deduped into silence. */
               offeredHoldsRef.current.delete(decision.tableId);
             } else if (decision.action === 'offer' || decision.action === 'reseed') {
               const offeredTableId = decision.tableId;
@@ -519,31 +547,96 @@ export default function GlobalWaitlistListener() {
                 tableName: '',
                 holdExpiresAt: deadline,
               });
-              if (newRow) openOfferedSeat(newRow);
-
-              /* NO "SEAT HELD" POPUP (Dan 2026-10-12): "there is not point to
-                 have a pop up with 'This seat is reserved click to take it.'
-                 That's already assumed and doesn't need a pop up." The sixty
-                 second "A Seat Just Opened For You ... Tap Here To Take It"
-                 toast is gone, and so is the banner card it fed. The hold
-                 itself is untouched on the server; the buy-in sheet counts it
-                 down, and a player waiting elsewhere is told by the "Seat
-                 Open" notification fn_offer_open_seat writes (bell and push). */
+              if (newRow) {
+                stopFallbackPoll();
+                openOfferedSeat(newRow);
+              }
             }
             void refreshWatchedTables();
-            masterBus.emit('WAITLIST_CHANGED', undefined as void);
+            selfEmittingWaitlistChangedRef.current = true;
+            try {
+              masterBus.emit('WAITLIST_CHANGED', undefined);
+            } finally {
+              selfEmittingWaitlistChangedRef.current = false;
+            }
           }
         )
         .subscribe((status) => {
-          // Close the read/subscribe gap and recover a live offer on reconnect.
-          if (
-            status === 'SUBSCRIBED' &&
-            !cleanedUpRef.current &&
-            activeUserIdRef.current === user.id
-          )
+          if (cleanedUpRef.current || activeUserIdRef.current !== user.id) return;
+          const live = status === 'SUBSCRIBED';
+          watchChannelLiveRef.current = live;
+          fallbackPollRef.current?.setLive(live);
+          if (status === 'SUBSCRIBED') {
+            watchRetryCountRef.current = 0;
+            // Close the read/subscribe gap and recover a live offer on reconnect.
             void refreshWatchedTables();
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            if (watchRetryCountRef.current >= MAX_RETRIES) return;
+            const delay =
+              BACKOFF_DELAYS[Math.min(watchRetryCountRef.current, BACKOFF_DELAYS.length - 1)];
+            watchRetryCountRef.current++;
+            if (watchReconnectTimeoutRef.current) clearTimeout(watchReconnectTimeoutRef.current);
+            watchReconnectTimeoutRef.current = setTimeout(() => {
+              if (!cleanedUpRef.current && activeUserIdRef.current === user.id) {
+                setupWatchChannel();
+              }
+            }, delay);
+          }
         });
     }
+  }, [user?.id, refreshWatchedTables, openOfferedSeat, stopFallbackPoll]);
+
+  useEffect(() => {
+    cleanedUpRef.current = false;
+    retryCountRef.current = 0;
+    watchRetryCountRef.current = 0;
+    openedOffersRef.current.clear();
+    offeredHoldsRef.current.clear();
+    watchedTableIdsRef.current = [];
+
+    // Register channel factories so MasterBus health monitor can auto-recover
+    // BOTH the per-table queue channel AND the user's own seat-offer channel.
+    masterBus.registerChannelFactory(WAITLIST_CHANNEL_KEY, () => {
+      retryCountRef.current = 0; // Reset retries on health-monitor recovery
+      setupChannel();
+    });
+    masterBus.registerChannelFactory(WATCH_CHANNEL_KEY, () => {
+      watchRetryCountRef.current = 0;
+      setupWatchChannel();
+    });
+
+    // Seed the watched set, then subscribe. setupChannel is a no-op until the
+    // set is known, so this ordering matters.
+    void refreshWatchedTables();
+    setupWatchChannel();
+
+    // Independent wakeup path: if the `notifications` realtime channel delivers
+    // a `waitlist_seat_open` notice (e.g. while `table_waitlist` realtime is
+    // reconnecting), read the authoritative `table_waitlist` hold immediately
+    // and auto-navigate the player to their table.
+    const unsubNotif = masterBus.subscribe('NOTIFICATION_RECEIVED', (event) => {
+      if (cleanedUpRef.current || activeUserIdRef.current !== user?.id) return;
+      const notif = (event?.payload as { notification?: { type?: string } } | undefined)
+        ?.notification;
+      if (notif?.type && WAITLIST_SEAT_NOTIFICATION_TYPES.has(String(notif.type))) {
+        void refreshWatchedTables();
+      }
+    });
+
+    // When the player joins a game waitlist (`fn_cash_game_join` -> waitlisted),
+    // arm a bounded visible-tab fallback check in case both realtime channels
+    // drop silently without emitting a status error.
+    const unsubWaitlistChanged = masterBus.subscribe('WAITLIST_CHANGED', () => {
+      if (
+        cleanedUpRef.current ||
+        activeUserIdRef.current !== user?.id ||
+        selfEmittingWaitlistChangedRef.current
+      ) {
+        return;
+      }
+      armFallbackPoll();
+      void refreshWatchedTables();
+    });
 
     const handleWakeOrOnline = () => {
       if (cleanedUpRef.current || activeUserIdRef.current !== user?.id) return;
@@ -551,6 +644,10 @@ export default function GlobalWaitlistListener() {
       if (retryCountRef.current >= MAX_RETRIES) {
         retryCountRef.current = 0;
         setupChannel();
+      }
+      if (watchRetryCountRef.current >= MAX_RETRIES || !watchChannelRef.current) {
+        watchRetryCountRef.current = 0;
+        setupWatchChannel();
       }
       void refreshWatchedTables();
     };
@@ -569,6 +666,9 @@ export default function GlobalWaitlistListener() {
 
     return () => {
       cleanedUpRef.current = true;
+      stopFallbackPoll();
+      unsubNotif();
+      unsubWaitlistChanged();
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', handleWakeOrOnline);
         window.removeEventListener('focus', handleWakeOrOnline);
@@ -577,16 +677,29 @@ export default function GlobalWaitlistListener() {
         document.removeEventListener('visibilitychange', handleVisibility);
       }
       masterBus.removeChannelFactory(WAITLIST_CHANNEL_KEY);
+      masterBus.removeChannelFactory(WATCH_CHANNEL_KEY);
       if (waitlistChannelRef.current) {
         masterBus.removeRegisteredChannel(WAITLIST_CHANNEL_KEY, waitlistChannelRef.current);
         waitlistChannelRef.current = null;
       }
+      const watchKey = WATCH_CHANNEL_KEY;
+      const watchChannel = watchChannelRef.current;
       if (watchChannel) {
         masterBus.removeRegisteredChannel(watchKey, watchChannel);
+        watchChannelRef.current = null;
       }
       if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
+      if (watchReconnectTimeoutRef.current) clearTimeout(watchReconnectTimeoutRef.current);
     };
-  }, [setupChannel, refreshWatchedTables, user?.id, openOfferedSeat]);
+  }, [
+    setupChannel,
+    setupWatchChannel,
+    refreshWatchedTables,
+    user?.id,
+    openOfferedSeat,
+    armFallbackPoll,
+    stopFallbackPoll,
+  ]);
 
   return null; // Invisible global background listener
 }

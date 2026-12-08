@@ -685,10 +685,15 @@ export const useHeaderDataStore = create<HeaderDataState>()((set, get) => ({
             });
           }
           // This authenticated channel remains mounted on table routes too.
-          // Promo releases can change cashability without a balance event.
+          // Promo releases can change cashability without a balance event, and
+          // waitlist_seat_open / seat_available / waitlist_ready act as an
+          // independent realtime wakeup for GlobalWaitlistListener auto-seating.
           if (
             payload?.eventType === 'INSERT' &&
-            row?.type === 'promo_play_through' &&
+            (row?.type === 'promo_play_through' ||
+              row?.type === 'waitlist_seat_open' ||
+              row?.type === 'seat_available' ||
+              row?.type === 'waitlist_ready') &&
             row.user_id === userId &&
             !admission.signal.aborted &&
             get()._userId === userId &&

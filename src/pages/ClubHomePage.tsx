@@ -4808,6 +4808,7 @@ function ClubHomePageContent({
             const r = await joinCashGame(gameId);
             if (!gameEntryScope.active) return;
             if (r.action === 'waitlisted') {
+              masterBus.emit('WAITLIST_CHANGED', undefined);
               toast.info(waitlistedText(r));
               // Watch from Main 1 while the place is held; the Must Move box
               // on that table shows the list place and offers the chair when

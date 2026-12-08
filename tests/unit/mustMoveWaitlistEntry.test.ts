@@ -143,6 +143,7 @@ describe('a club game join belongs to its opening', () => {
       warmTable: vi.fn(),
       navigate: vi.fn(),
       toast: { info: vi.fn(), warning: vi.fn() },
+      masterBus: { emit: vi.fn() },
       waitlistedText: () => 'Queue Place',
       reportError: vi.fn(),
       joinGameRefusalText: () => 'Refused',
