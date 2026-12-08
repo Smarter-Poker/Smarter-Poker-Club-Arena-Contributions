@@ -31,23 +31,102 @@ const cpuMs = (): number => {
   return (u.user + u.system) / 1000;
 };
 
-/** Runs `fn` once and measures it (see TailSample). */
-export function measureOnce(fn: () => unknown): TailSample {
+const wallMs = (): number => Number(process.hrtime.bigint()) / 1e6;
+
+// A CPU CLOCK THAT TICKS IN WHOLE MILLISECONDS CANNOT TIME A 3 MS DECIDE (2026-12-07).
+// On the Mac the thread CPU clock moves in microseconds. On the hosted runners it moves in steps of about a
+// millisecond: the readings in Server Engine shard 4 of 2026-12-07 were whole numbers ("max ms on 10.0 off 5.0",
+// "5.0 off 5.0" 25 times), and a decide takes 3-6 ms, so one reading carried up to a third of its own size in
+// rounding. omahaMultiwayValueBetIsPriced, 1.28-1.51 on the Mac, then read 2.05 against its bar of 2 and failed a
+// pull request that did not touch it. The bar is not moved. When the CPU clock is that coarse, a decide is timed on
+// the nanosecond monotonic clock instead, and a reading the thread was descheduled during (wall time above CPU time
+// by more than the CPU clock can hide) is taken again, up to RETRIES times, keeping the least disturbed one. The
+// descheduled thread still costs nothing, which is what the CPU clock was chosen for.
+export const FINE_CPU_CLOCK_MS = 0.05;
+const RETRIES = 3;
+const DESCHEDULED_SLACK_MS = 0.5;
+
+/**
+ * The smallest step `clock` was seen to move in `budgetMs` of busy work (Infinity when it never moved twice). Pure in
+ * its clocks, so a test can hand it a coarse one.
+ */
+export function clockStepMs(
+  clock: () => number,
+  budgetMs = 25,
+  wall: () => number = wallMs
+): number {
+  const end = wall() + budgetMs;
+  let prev = clock();
+  let step = Infinity;
+  let moves = 0;
+  let sink = 0;
+  while (wall() < end) {
+    for (let i = 0; i < 200; i++) sink += i;
+    const now = clock();
+    if (now > prev) {
+      step = Math.min(step, now - prev);
+      moves += 1;
+      prev = now;
+    }
+  }
+  return sink >= 0 && moves >= 2 ? step : Infinity;
+}
+
+let cpuStep: number | undefined;
+/** The thread CPU clock's step on this machine, measured once. */
+export function cpuClockStepMs(): number {
+  if (cpuStep === undefined) cpuStep = clockStepMs(cpuMs);
+  return cpuStep;
+}
+
+/**
+ * One reading of a decide from its CPU and wall deltas: the CPU delta when that clock is fine, else the wall delta,
+ * flagged `descheduled` when wall time exceeds CPU time by more than one CPU step and the slack.
+ */
+export function readingOf(
+  cpuDeltaMs: number,
+  wallDeltaMs: number,
+  stepMs: number
+): { ms: number; descheduled: boolean } {
+  if (stepMs <= FINE_CPU_CLOCK_MS) return { ms: cpuDeltaMs, descheduled: false };
+  return {
+    ms: wallDeltaMs,
+    descheduled:
+      wallDeltaMs - cpuDeltaMs > (Number.isFinite(stepMs) ? stepMs : 0) + DESCHEDULED_SLACK_MS,
+  };
+}
+
+function measureAttempt(fn: () => unknown, step: number): TailSample & { descheduled: boolean } {
   const Profiler = (v8 as unknown as { GCProfiler: new () => { start(): void; stop(): unknown } })
     .GCProfiler;
   const used0 = v8.getHeapStatistics().used_heap_size;
   const p = new Profiler();
   p.start();
+  const w0 = wallMs();
   const c0 = cpuMs();
   fn();
   const c1 = cpuMs();
+  const w1 = wallMs();
   const r = p.stop() as { statistics?: Parameters<typeof optionShadowStageMajorGcMs>[0] };
   const used1 = v8.getHeapStatistics().used_heap_size;
   const gc = optionShadowStageMajorGcMs(r?.statistics ?? null);
+  const reading = readingOf(c1 - c0, w1 - w0, step);
   return {
-    ms: Math.max(0, c1 - c0 - (Number.isFinite(gc) ? gc : 0)),
+    ms: Math.max(0, reading.ms - (Number.isFinite(gc) ? gc : 0)),
     bytes: optionShadowStageAllocatedBytes(used0, used1, r?.statistics ?? null),
+    descheduled: reading.descheduled,
   };
+}
+
+/** Runs `fn` once (more on a coarse CPU clock when a reading was descheduled) and measures it (see TailSample). */
+export function measureOnce(fn: () => unknown): TailSample {
+  const step = cpuClockStepMs();
+  let best = measureAttempt(fn, step);
+  for (let i = 1; i < RETRIES && best.descheduled; i++) {
+    const next = measureAttempt(fn, step);
+    if (!next.descheduled || next.ms < best.ms) best = next;
+  }
+  return { ms: best.ms, bytes: best.bytes };
 }
 
 export interface TailCost {
