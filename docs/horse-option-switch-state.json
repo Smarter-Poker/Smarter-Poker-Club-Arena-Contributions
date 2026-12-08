@@ -1,7 +1,7 @@
 {
   "schema": "horse-option-switch-state/v1",
-  "asOfUtc": "2026-12-08T00:58:57.991Z",
-  "auditMax": 273,
+  "asOfUtc": "2026-12-08T01:27:12.098Z",
+  "auditMax": 274,
   "rows": {
     "cashDefenceTrimColdCalls": {
       "state": "on",
@@ -42,6 +42,11 @@
       "state": "off",
       "auditId": 75,
       "changedAt": "2026-11-19T01:12:24.137Z"
+    },
+    "holdemPremiumFourBetIsOneSize": {
+      "state": "shadow",
+      "auditId": 274,
+      "changedAt": "2026-12-08T01:25:49.596Z"
     },
     "holdemProfileCompletenessCap": {
       "state": "on",
