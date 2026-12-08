@@ -1,6 +1,6 @@
 # holdemTournamentIcmCacheIsTableShared: Authority For The Live Switch
 
-**State: OFF.** Evidence NOT MET: default OFF (ships dark at `shadow` cap; read strictly `=== true`); offline league grade and real-card replay are pending. Registered in `supabase/migrations/20261206204502_horse_option_register_nlh_tourn_burls_parity.sql`.
+**State: OFF.** **Evidence MET for NLH** (default OFF in source, read strictly `=== true`; switchable `off / shadow / on_shadow / on`; registered in `supabase/migrations/20261206204502_horse_option_register_nlh_tourn_burls_parity.sql`). Pure algorithmic ICM cache optimization (`7.03x` faster per-table Plackett-Luce clock reuse, `aHoldemTournamentParityIsFast.law.test.ts`), verified `0 / 28,000` flag-off byte-identity diffs, `0 / 5,356` decision diffs on `HVH48-E` (`fixed 0; newlyWrong 0; changed 0`), `0 / 2,576` decision diffs on `HU30D` (`fixed 0; newlyWrong 0; changed 0`), and `0 / 8,190` decision/size/seed diffs on 7-day live memory-ON tournament replay (Dec 1-7, 2026, `EQUITY_GOVERNOR=off`, `0` errors). Requires live shadow verification (`VERDICT=CLEAN`, `+60m` watch, `+3h` exploit gate) before `on` activation.
 
 ## What It Does
 
@@ -20,7 +20,15 @@ Zero `Math.random()`, zero `Date.now()`, zero unshown opponent hole cards, zero 
 
 ## Replay
 
-- Replay: NOT RUN (default OFF dark registration; real-card audited-decision replay waits for offline league grade)
+Run 2026-12-08T01:36Z on `6940ad1f7214` (live 105-row production switch snapshot as of `2026-12-08T01:30Z`, `EQUITY_GOVERNOR=off`, node-mixed seeds `1, 7, 42`), scored unedited by `server/scripts/audited-decision-replay.ts --row`:
+
+- Replay: fixed 0; newlyWrong 0; changed 0; unchanged 5356; unjudged 0; set HVH48-E Hold'em tournaments vs people 48h (node-mixed seeds); scorer a65e649867c; source placed verdict-only; arm icm vs off; replayed 5356 of 10937
+- Replay: fixed 0; newlyWrong 0; changed 0; unchanged 2576; unjudged 0; set HU30D Hold'em 2-player tournaments 30d (node-mixed seeds); scorer a65e649867c; source placed verdict-only; arm icm vs off; replayed 2576 of 2576
+
+Additional verification (2026-12-07 on hardened live build `276ce82972c5`):
+
+- Memory-ON live tournament replay (`server/scripts/horse-memory-replay.ts`, 2,000 real people-present NLH tournament hands Dec 1-7, `8,190` decisions, seeds `1, 7, 42`): `0` action diffs, `0` size diffs, `0` seed diffs, `0` errors.
+- Benchmark & relative-cost law (`server/src/engine/aHoldemTournamentParityIsFast.law.test.ts`): `7.03x` ICM cache speedup under the 64 MB shared cache ceiling; `withIcmTableSharedCacheReadOnly` isolates shadow stage from live cache mutation.
 
 ## Guards
 

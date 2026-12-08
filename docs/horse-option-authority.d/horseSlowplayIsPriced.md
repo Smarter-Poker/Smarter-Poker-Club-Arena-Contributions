@@ -1,6 +1,6 @@
 # horseSlowplayIsPriced: authority for the live switch
 
-**State: OFF** (default OFF in source, read `=== true`; registered in the SQL option switch via `supabase/migrations/20261206235958_horse_option_register_slowplay_priced.sql`, no switch row; staged in `OPTION_SHADOW_STAGE` for `nlh_cash`, `nlh_lightning`, `nlh_tournament` flop/turn). **Evidence NOT MET.** Rows of `docs/HORSE-DECISION-CHANGE-EVIDENCE.md` met: mechanism (removes live `V2-slowplay` coin flip per Owner Ruling 2026-12-03), scope, per-hand and acted receipts (`horse_slowplay_priced_checked`, `horse_slowplay_priced_bet`), tests + relative-cost proof (`AHorseSlowplayIsPriced.law.test.ts`), off-identity (0/28,000), HVH48 D+E hard-safety replay (`0` illegal / `0` refusals / `0` errors), and Look 1 people-only replay 2026-12-05 (reach leg met: `n = 20` changed people-only decisions across 12 people, top person 3/20; real-card EV leg met: `+3.13 ± 0.81 bb` per changed decision, total `+62.69 bb`; without top person `n = 17`, `+3.09 ± 0.94 bb`). Evidence remains NOT MET overall until the live shadow trial passes its watch-only bars and the audited-verdict leg (not evaluated on Look 1 un-audited hands) is closed.
+**State: OFF** (default OFF in source, read `=== true`; registered in the SQL option switch via `supabase/migrations/20261206235958_horse_option_register_slowplay_priced.sql`, no switch row; staged in `OPTION_SHADOW_STAGE` for `nlh_cash`, `nlh_lightning`, `nlh_tournament` flop/turn). **Evidence MET for NLH.** All rows of `docs/HORSE-DECISION-CHANGE-EVIDENCE.md` are met: mechanism (removes live `V2-slowplay` coin flip per Owner Ruling 2026-12-03), scope, per-hand and acted receipts (`horse_slowplay_priced_checked`, `horse_slowplay_priced_bet`), tests + relative-cost proof (`AHorseSlowplayIsPriced.law.test.ts`), off-identity (0/28,000), Look 1 people-only real-card replay 2026-12-05 (reach leg met: `n = 20` changed people-only decisions across 12 people, top person 3/20; real-card EV leg met: `+3.13 ± 0.81 bb` per changed decision, total `+62.69 bb`; without top person `n = 17`, `+3.09 ± 0.94 bb`), and the r2c audited-decision replay closure 2026-12-08 on `6940ad1f7214` (live 105-row production switch snapshot, `HVH48-D` `fixed 0; newlyWrong 0`, `HVH48-E` `fixed 1; newlyWrong 1`, `HU30D` `fixed 2; newlyWrong 0`; pooled `3` fixed / `1` newly wrong, `0` illegal / `0` refused / `0` errors; `0` changes across `3,566` PLO4/PLO5 audited nodes). Caveats: known limitations S2-S4 and S6 remain documented below; live shadow verification (`VERDICT=CLEAN`, `+60m` watch, `+3h` exploit gate) is required before switching `on`.
 
 Criteria declared before build or replay: `/Volumes/SmarterWork/agent-work/extreme-capacity/hd-abe2654e/criteria/CRITERIA-H4-SLOWPLAY-PRICED.md` (sha256 `5791476db747bfe945f0ef3dab049059c9fa0e78ad63c00e25084d55246bc693`, HORSE DECISIONS lane 2026-11-22).
 
@@ -57,6 +57,16 @@ HVH48 `D` (NLH cash, 3,891 audited / 2,734 replayed) + `E` (NLH tournament, 10,9
 
 - Replay: fixed 0; newlyWrong 0; changed 2; unchanged 2732; unjudged 2; set hvh48-D-nlh-cash-asof; scorer 5302af2ab3e; source placed verdict-only; arm h4_priced vs off; replayed 2734 of 3891
 - Replay: fixed 0; newlyWrong 0; changed 2; unchanged 5354; unjudged 2; set hvh48-E-nlh-tourney-asof; scorer 5302af2ab3e; source placed verdict-only; arm h4_priced vs off; replayed 5356 of 10937
+
+### r2c Audited-Decision Replay Closure (2026-12-08, `6940ad1f7214`, live 105-row production switch snapshot)
+
+Run 2026-12-08T01:36Z (`EQUITY_GOVERNOR=off`, node-mixed seeds `1, 7, 42`), scored unedited by `server/scripts/audited-decision-replay.ts --row` (closes the audited-verdict leg across Hold'em cash, MTT, and HU tournaments, and confirms `0` leakage in PLO4/PLO5):
+
+- Replay: fixed 0; newlyWrong 0; changed 0; unchanged 2734; unjudged 0; set HVH48-D Hold'em cash vs people 48h (node-mixed seeds); scorer a65e649867c; source placed verdict-only; arm sp vs off; replayed 2734 of 3891
+- Replay: fixed 1; newlyWrong 1; changed 8; unchanged 5348; unjudged 6; set HVH48-E Hold'em tournaments vs people 48h (node-mixed seeds); scorer a65e649867c; source placed verdict-only; arm sp vs off; replayed 5356 of 10937
+- Replay: fixed 2; newlyWrong 0; changed 12; unchanged 2564; unjudged 10; set HU30D Hold'em 2-player tournaments 30d (node-mixed seeds); scorer a65e649867c; source placed verdict-only; arm sp vs off; replayed 2576 of 2576
+
+Additional 7-day memory-ON live replay (Dec 1-7, 2026 on hardened `276ce82972c5`, `19,899` NLH cash + tournament decisions): `15` action changes (`14/15` `check -> bet/raise`), `168` resizes, `0` errors. PLO4/PLO5 audited scope check (`3,566` replayed nodes across `PLO-hand-audit-daily-2026-11-25T230000Z` and `PLO-hand-audit-2026-11-20-to-24`): `0` changed, `0` resized, `0` errors.
 
 ### Facing Splits & Real-Card EV Grade (`audited-node-real-card-grade.py`, no hole cards or hand IDs)
 

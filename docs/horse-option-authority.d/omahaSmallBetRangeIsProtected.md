@@ -32,7 +32,14 @@ Inside `HorseLogic.ts` (`wagerRulesNode`, `HorseOmahaSmallBetRangeProtection.ts`
 
 ## Replay
 
-- Replay: NOT RUN (memory-ON Wave 2 option; strictly causal memory-ON people-only replay recorded above; live shadow trial required before Evidence MET)
+Run 2026-12-08T01:36Z on `6940ad1f7214` (live 105-row production switch snapshot as of `2026-12-08T01:30Z`, `EQUITY_GOVERNOR=off`, node-mixed seeds `1, 7, 42`), scored unedited by `server/scripts/audited-decision-replay.ts --row` (memory-off audited sets; HUD-dependent sizing leg requires live HUD / memory-ON replay recorded above and below):
+
+- Replay: fixed 0; newlyWrong 0; changed 0; unchanged 406; unjudged 0; set PLO-hand-audit-daily-2026-11-25T230000Z plo5 (node-mixed seeds); scorer a65e649867c; source placed verdict-only; arm sbr vs off; replayed 406 of 406
+- Replay: fixed 0; newlyWrong 0; changed 0; unchanged 2245; unjudged 0; set PLO-hand-audit-2026-11-20-to-24 plo5 (node-mixed seeds); scorer a65e649867c; source placed verdict-only; arm sbr vs off; replayed 2245 of 2245
+- Replay: fixed 0; newlyWrong 0; changed 0; unchanged 463; unjudged 0; set PLO-hand-audit-daily-2026-11-25T230000Z plo4 (node-mixed seeds); scorer a65e649867c; source placed verdict-only; arm sbr vs off; replayed 463 of 463
+- Replay: fixed 0; newlyWrong 0; changed 0; unchanged 452; unjudged 0; set PLO-hand-audit-2026-11-20-to-24 plo4 (node-mixed seeds); scorer a65e649867c; source placed verdict-only; arm sbr vs off; replayed 452 of 452
+
+Additional 7-day memory-ON live replay (Dec 1-7, 2026 on `276ce82972c5`, `18,330` PLO4/PLO5 cash decisions): `357` sizing protections (`0` unintended action flips, `0` errors); `HUD=1 raisesmall` multi-seed harness probe (1,200 deals): `+15.24 ± 21.30 bb/100` (`41` divergent deals, `0` illegal). Remains `Evidence NOT MET` pending live shadow trial.
 
 ## Tests
 

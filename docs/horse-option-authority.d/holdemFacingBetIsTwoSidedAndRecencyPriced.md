@@ -30,7 +30,11 @@ Pure arithmetic, zero unshown opponent cards, zero identity checks, zero random 
 
 ## Replay
 
-- Replay: NOT RUN (new default-OFF option; live shadow trial and offline Burls/NLH cash replay required before Evidence MET)
+Run 2026-12-08T01:36Z on `6940ad1f7214` (live 105-row production switch snapshot as of `2026-12-08T01:30Z`, `EQUITY_GOVERNOR=off`, node-mixed seeds `1, 7, 42`), scored unedited by `server/scripts/audited-decision-replay.ts --row`:
+
+- Replay: fixed 1; newlyWrong 0; changed 11; unchanged 2723; unjudged 10; set HVH48-D Hold'em cash vs people 48h (node-mixed seeds); scorer a65e649867c; source placed verdict-only; arm fb2 vs off; replayed 2734 of 3891
+
+Unedited scorer line (`HVH48-D`): `arm fb2 changed 11 (1 more aggressive, 10 more passive), resized 0, illegal 0, refused 0, errors 0; fixed 1, newly wrong 0, still wrong 0, ok to ok 0, unjudged 10; per receipt: holdem_facing_bet_two_sided_call 1 changed / 1 fixed / 0 newly wrong; holdem_facing_bet_two_sided_fold 10 changed / 0 fixed / 0 newly wrong.` Additional 7-day memory-ON live NLH cash replay (Dec 1-7, 2026 on `276ce82972c5`, `11,709` decisions): `41` action changes (`turn:fold>call:37`, `turn:call>fold:2`, `river:call>fold:2`, `0` raises, `0` errors). Remains `Evidence NOT MET` pending real-card EV grading and live shadow trial.
 
 ## Tests
 
