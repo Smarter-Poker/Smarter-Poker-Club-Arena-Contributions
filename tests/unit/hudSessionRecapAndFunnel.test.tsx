@@ -18,7 +18,6 @@ vi.mock('../../src/stores/useUserStore', () => ({
   useUserStore: (selector: any) => selector({ user: { id: 'owner' }, currentClubId: null }),
 }));
 vi.mock('../../src/lib/authUtils', () => ({ readLocalSession: () => ({ userId: 'owner' }) }));
-vi.mock('../../src/lib/supabase', () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }));
 vi.mock('../../src/components/ads/HouseAdRotator', () => ({ default: () => null }));
 vi.mock('../../src/services/TableService', () => ({ tableService: {} }));
 vi.mock('../../src/hooks/useVipIntroEligibility', async (importOriginal) => {
