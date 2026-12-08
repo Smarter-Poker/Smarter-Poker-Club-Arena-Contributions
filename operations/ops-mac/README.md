@@ -35,6 +35,20 @@ and the pinned host keys; its `check` answer is the only valid reachability
 reading. Only the solver-round single writer named in HORSE-LANES-STATUS.md
 runs work on M1/M2; everyone else uses `check` only.
 
+## The agents' terminal on this Mac (Counselors `host_terminal`)
+
+The Counselors MCP server in `~/.config/counselors-mcp-server` is how a Cowork
+or cloud agent runs a command on this Mac. Its source is
+`operations/ops-mac/counselors-mcp-server/index.mjs`; `setup.sh` installs it as
+a real file. It needs only node and the MCP SDK already in that folder's
+`node_modules`, and it must never import, spawn or link to anything in an
+agent work folder: those folders are scratch and are deleted when a task ends
+or space is reclaimed. On 2026-11-14 `index.mjs` was replaced by a symlink into
+`/Volumes/SmarterWork/agent-work/extreme-capacity/cpu-memory-01a1d7f0/source`;
+the 2026-12-07 disk cleanup removed that folder and every terminal call failed
+until 2026-12-08. To change the terminal, change the tracked file and run
+`setup.sh`; the Claude desktop app loads it at its next start.
+
 ## Database access
 
 ~/.smarter-poker/ops/db.sh runs psql through the existing helper. The password
