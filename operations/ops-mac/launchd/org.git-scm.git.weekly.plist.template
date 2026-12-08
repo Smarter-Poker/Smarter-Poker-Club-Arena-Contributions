@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>org.git-scm.git.weekly</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__HOME__/Library/Application Support/SmarterPoker/git-maintenance-run.sh</string>
+    <string>weekly</string>
+  </array>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/smarter-git-maintenance-run.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/smarter-git-maintenance-run.log</string>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict>
+      <key>Hour</key>
+      <integer>0</integer>
+      <key>Minute</key>
+      <integer>37</integer>
+      <key>Weekday</key>
+      <integer>0</integer>
+    </dict>
+  </array>
+</dict>
+</plist>

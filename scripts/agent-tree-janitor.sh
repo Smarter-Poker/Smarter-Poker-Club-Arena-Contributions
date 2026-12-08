@@ -65,6 +65,20 @@ SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SAFE_PRUNE="$SELF_DIR/ops/safe-worktree-prune.mjs"
 STALE_PRUNER="$SELF_DIR/prune-stale-worktrees.sh"
 
+# EVERY DELETE GOES THROUGH THE GUARD (2026-12-08). "Idle" below means only
+# that no file changed for IDLE_DAYS, which is exactly how a folder looks when a
+# service is running from it: on 2026-12-07 a cleanup deleted the folder the
+# Counselors terminal server ran from (a symlink in ~/.config pointed into it).
+# Nothing here deletes a folder itself any more: operations/ops-mac/guarded-delete.py
+# deletes it only when no symlink, launchd job, running process or worktree
+# registration points into it, and logs every refusal with its reason. Without
+# the helper nothing is deleted or removed (fail closed).
+GUARDED_DELETE="${GUARDED_DELETE:-$SELF_DIR/../operations/ops-mac/guarded-delete.py}"
+GUARD_LOG="${GUARDED_DELETE_LOG:-$HOME/Library/Logs/smarter-guarded-delete.log}"
+# A pass runs git in every worktree: none may start a long-lived fsmonitor
+# daemon (95 were orphaned on 2026-12-07).
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false
+
 cd "$CLONE" || { echo "no clone at $CLONE" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
 human() { awk -v b="$1" 'BEGIN{ split("B KiB MiB GiB TiB",u," "); i=1; while(b>=1024 && i<5){b/=1024;i++} printf "%.1f %s", b, u[i] }'; }
@@ -90,7 +104,11 @@ say "clone: $CLONE"
 # bash 3.2 on macOS has no mapfile, and a pipe would put the loop in a subshell
 # where every counter it increments dies with it. A temp list keeps it here.
 TREE_LIST=$(mktemp "${TMPDIR:-/tmp}/catrees.XXXXXX")
-trap 'rm -f "$TREE_LIST"' EXIT
+JUNK_LIST=$(mktemp "${TMPDIR:-/tmp}/cajunk.XXXXXX")
+trap 'rm -f "$TREE_LIST" "$JUNK_LIST" "$JUNK_LIST.paths" "$JUNK_LIST.out"' EXIT
+GUARD_OK=0
+if [ -f "$GUARDED_DELETE" ] && command -v python3 >/dev/null 2>&1; then GUARD_OK=1; fi
+[ "$GUARD_OK" = 1 ] || say "  GUARD MISSING: $GUARDED_DELETE; nothing will be deleted or removed this run (fail closed)"
 git worktree list --porcelain | awk '/^worktree /{p=substr($0,10)} /^locked/{p=""} /^$/{ if (p != "") print p; p="" } END{ if (p != "") print p }' > "$TREE_LIST"
 
 while IFS= read -r T; do
@@ -113,7 +131,7 @@ while IFS= read -r T; do
   for JUNK in node_modules dist dist-native dist-diamond coverage playwright-report test-results .vite; do
     [ -e "$T/$JUNK" ] || continue
     SZ=$(du -sk "$T/$JUNK" 2>/dev/null | cut -f1); SZ=$(( ${SZ:-0} * 1024 ))
-    if [ "$APPLY" = 1 ]; then rm -rf "$T/$JUNK" && { FREED=$((FREED+SZ)); T1=$((T1+1)); say "  freed  $(human $SZ)  $T/$JUNK"; }
+    if [ "$APPLY" = 1 ]; then printf '%s\t%s\n' "$SZ" "$T/$JUNK" >> "$JUNK_LIST"
     else FREED=$((FREED+SZ)); T1=$((T1+1)); say "  would free  $(human $SZ)  $T/$JUNK"; fi
   done
 
@@ -152,7 +170,11 @@ while IFS= read -r T; do
             | tar -C "$T" --null -T - -czf "$DEST/untracked.tgz" 2>/dev/null
           [ "${AHEAD:-0}" != "0" ] && git -C "$T" bundle create "$DEST/branch.bundle" origin/main.."$BRANCH" >/dev/null 2>&1
           printf 'tree=%s\nbranch=%s\nahead=%s\ndirty=%s\narchived=%s\n' "$T" "$BRANCH" "$AHEAD" "$DIRTY" "$(date)" > "$DEST/README.txt"
-          if git worktree remove --force "$T" 2>/dev/null; then
+          if [ "$GUARD_OK" != 1 ]; then
+            say "  ARCHIVE KEPT (guard missing)  $T"
+          elif ! G=$(python3 "$GUARDED_DELETE" --check --allow-worktree --log "$GUARD_LOG" "$T" 2>/dev/null); then
+            say "  ARCHIVE KEPT (guard refused)  ${G#REFUSED }"
+          elif git worktree remove --force "$T" 2>/dev/null; then
             T3=$((T3+1)); say "  archived+removed  $T  -> $DEST"
           else
             say "  ARCHIVE KEPT (remove refused)  $T"
@@ -166,12 +188,31 @@ while IFS= read -r T; do
   fi
 done < "$TREE_LIST"
 
+# TIER 1, applied: one guarded call for every build folder found above.
+if [ "$APPLY" = 1 ] && [ -s "$JUNK_LIST" ]; then
+  if [ "$GUARD_OK" = 1 ]; then
+    cut -f2- "$JUNK_LIST" > "$JUNK_LIST.paths"
+    python3 "$GUARDED_DELETE" --log "$GUARD_LOG" --from-file "$JUNK_LIST.paths" > "$JUNK_LIST.out" 2>/dev/null
+    while IFS= read -r LINE; do
+      case "$LINE" in
+        "DELETED "*)
+          P=${LINE#DELETED }
+          SZ=$(awk -F'\t' -v p="$P" '$2 == p { print $1; exit }' "$JUNK_LIST")
+          FREED=$((FREED+${SZ:-0})); T1=$((T1+1)); say "  freed  $(human ${SZ:-0})  $P" ;;
+        "REFUSED "*) say "  KEPT (guard refused)  ${LINE#REFUSED }" ;;
+      esac
+    done < "$JUNK_LIST.out"
+  else
+    say "  KEPT $(wc -l < "$JUNK_LIST" | tr -d ' ') build folders: guard missing"
+  fi
+fi
+
 # TIER 2 — the repo's own pruner: clean, pushed and idle trees only.
 if [ "$APPLY" = 1 ]; then
   say "-- prune-stale-worktrees.sh"
   if [ -f "$STALE_PRUNER" ] && [ -f "$SAFE_PRUNE" ]; then
     # cwd is $CLONE: the pruner works on the repository it is run in.
-    IDLE_HOURS=$(( IDLE_DAYS * 24 )) bash "$STALE_PRUNER" 2>&1 | grep -E "^(PRUNE|SQUASHED|Removed|removed)" | sed 's/^/  /'
+    IDLE_HOURS=$(( IDLE_DAYS * 24 )) bash "$STALE_PRUNER" 2>&1 | grep -E "^(PRUNE|SQUASHED|Removed|removed|KEEP  \(guarded\)|KEEP  \(no guard\))" | sed 's/^/  /'
   else
     say "  SKIPPED: $STALE_PRUNER or $SAFE_PRUNE is missing; no tree removed and nothing pruned (fail closed)"
   fi

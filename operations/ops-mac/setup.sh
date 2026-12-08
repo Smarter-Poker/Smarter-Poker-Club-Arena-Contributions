@@ -35,3 +35,5 @@ for L in com.smarter-poker.install-queue com.smarter-poker.ops-heartbeat; do
   launchctl bootstrap gui/$(id -u) $LA/$L.plist
 done
 echo "installed; check: launchctl print gui/$(id -u)/com.smarter-poker.install-queue"
+# Housekeeping jobs (git maintenance runner and guard, guarded delete, janitor runner).
+$SRC/install-mac-housekeeping.sh

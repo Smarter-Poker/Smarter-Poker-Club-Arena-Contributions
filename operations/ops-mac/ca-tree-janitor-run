@@ -1,0 +1,115 @@
+#!/bin/bash
+# ─────────────────────────────────────────────────────────────────────────────
+# ca-tree-janitor-run — run the worktree janitor from CURRENT origin/main bytes.
+#
+# Installed 2026-11-26 (Antigravity Coordinator, push-line work; see the repo's
+# docs/ops/single-drive-loss.md, "The Scheduled Janitor Runs Current Main").
+# Tracked in the repository since 2026-12-08 at operations/ops-mac/ca-tree-janitor-run
+# and installed to ~/bin by operations/ops-mac/install-git-maintenance.sh.
+#
+# WHY. launchd (com.smarterpoker.agent-tree-janitor, 04:30 and 16:30) ran
+# ~/Documents/club-arena/scripts/agent-tree-janitor.sh straight from the shared
+# clone's checked-out working tree. That checkout was older than the safe
+# worktree pruner, so every scheduled run still reached a bare
+# `git worktree prune`, which deletes the registration of every worktree on an
+# unplugged drive (2026-11-22, SSD1). The shared checkout must not be switched
+# or reset (other agents rely on it), so this runner never touches it: it
+# fetches origin/main, extracts the janitor, prune-stale-worktrees.sh,
+# scripts/ops/ and the guarded delete helper with `git archive` into
+#   ~/Library/Application Support/ca-janitor/<sha>/
+# (internal disk on purpose: it must survive an external drive dropping),
+# verifies them, and runs the extracted janitor once per clone.
+#
+# EVERY DELETE GOES THROUGH THE GUARD (2026-12-08). The janitor deletes build
+# folders and removes worktrees only after
+# operations/ops-mac/guarded-delete.py says nothing depends on them (symlinks,
+# launchd jobs, running processes, worktree registrations). The helper is
+# extracted beside the janitor; a main without it refuses the run.
+#
+# FAIL CLOSED. If anything is missing, or the extracted janitor still resolves
+# its pruners from $CLONE (main before the fix), or any extracted script has a
+# bare prune, it runs NOTHING for that run and says so.
+#
+# Usage: ca-tree-janitor-run [janitor args]   (no args = report only; the
+#        launchd job passes --apply). CA_CLONE=<path> limits it to one clone.
+#        CA_JANITOR_REF=<ref> extracts another ref instead of origin/main: only
+#        for verifying an unmerged fix in report mode; the job never sets it.
+# ─────────────────────────────────────────────────────────────────────────────
+set -uo pipefail
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+# A janitor pass runs git in hundreds of worktrees: none of them may start a
+# long-lived fsmonitor daemon (95 were orphaned on 2026-12-07).
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false
+
+SHARED="$HOME/Documents/club-arena"
+BASE="$HOME/Library/Application Support/ca-janitor"
+KEEP_EXTRACTS=5
+CLONES="club-arena Smarter-Poker-Club-Arena Smarter-Poker-World-Hub smarter-poker-workers smarter-poker-commander identity-dna-engine Smarter-Poker-Social"
+
+log() { printf '%s [ca-tree-janitor-run] %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$*"; }
+refuse() { log "REFUSED: $*; nothing swept, nothing pruned."; exit 1; }
+
+mkdir -p "$BASE" || refuse "cannot create $BASE"
+if ! git -C "$SHARED" fetch -q origin main; then
+  log "WARNING: git fetch origin main failed; using the last fetched origin/main"
+fi
+REF=${CA_JANITOR_REF:-refs/remotes/origin/main}
+SHA=$(git -C "$SHARED" rev-parse --verify -q "$REF^{commit}") || refuse "$REF is unresolvable in $SHARED"
+SHORT=${SHA:0:12}
+DEST="$BASE/$SHORT"
+GUARD_REL="operations/ops-mac/guarded-delete.py"
+FILES="scripts/agent-tree-janitor.sh scripts/prune-stale-worktrees.sh scripts/ops/safe-worktree-prune.mjs scripts/ops/drive-loss-lib.mjs scripts/ops/fs-drive-probe.mjs $GUARD_REL"
+
+if [ ! -f "$DEST/.complete" ] || [ ! -f "$DEST/$GUARD_REL" ]; then
+  TMP=$(mktemp -d "$BASE/.extract.XXXXXX") || refuse "cannot create a scratch folder in $BASE"
+  if ! git -C "$SHARED" archive --format=tar "$SHA" scripts/agent-tree-janitor.sh scripts/prune-stale-worktrees.sh scripts/ops | tar -x -C "$TMP"; then
+    rm -rf "$TMP"
+    refuse "git archive of $SHORT failed"
+  fi
+  # The helper is new on 2026-12-08: a main from before it has no such path,
+  # and the check below then refuses the run.
+  git -C "$SHARED" archive --format=tar "$SHA" "$GUARD_REL" 2>/dev/null | tar -x -C "$TMP" 2>/dev/null
+  printf '%s\n' "$SHA" > "$TMP/.complete"
+  rm -rf "$DEST"
+  mv "$TMP" "$DEST" || refuse "cannot move the extract into $DEST"
+fi
+
+for f in $FILES; do
+  [ -s "$DEST/$f" ] || refuse "$f is missing from the origin/main extract $SHORT"
+done
+JANITOR="$DEST/scripts/agent-tree-janitor.sh"
+# Code lines only (comments may name the old paths to explain them).
+code() { grep -v '^[[:space:]]*#' "$1"; }
+if ! code "$JANITOR" | grep -qF 'SAFE_PRUNE="$SELF_DIR/ops/safe-worktree-prune.mjs"' ||
+  code "$JANITOR" | grep -qE '\$\{?CLONE\}?/scripts/'; then
+  refuse "origin/main $SHORT janitor still resolves its pruners from \$CLONE (the fix is not on main yet)"
+fi
+if ! code "$JANITOR" | grep -qF 'guarded-delete.py'; then
+  refuse "origin/main $SHORT janitor does not delete through operations/ops-mac/guarded-delete.py"
+fi
+for f in scripts/agent-tree-janitor.sh scripts/prune-stale-worktrees.sh; do
+  if code "$DEST/$f" | grep -qE '(^|[;&|[:space:]])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+worktree[[:space:]]+prune'; then
+    refuse "$f in $SHORT runs a bare git worktree prune"
+  fi
+done
+
+log "running the janitor from $REF $SHORT ($DEST) args: ${*:-<none: report only>}"
+if [ -n "${CA_CLONE:-}" ]; then
+  D=$CA_CLONE
+  echo "===== clone: $(basename "$D") ====="
+  CA_CLONE="$D" IDLE_DAYS="${IDLE_DAYS:-3}" /bin/bash "$JANITOR" "$@"
+else
+  for C in $CLONES; do
+    D="$HOME/Documents/$C"
+    [ -d "$D/.git" ] || continue
+    echo "===== clone: $C ====="
+    CA_CLONE="$D" IDLE_DAYS="${IDLE_DAYS:-3}" /bin/bash "$JANITOR" "$@"
+  done
+fi
+
+# Keep the newest few extracts; older ones are regenerable from git. These are
+# this runner's own folders on the internal disk, not anybody's work.
+ls -1t "$BASE" 2>/dev/null | grep -E '^[0-9a-f]{12}$' | tail -n +$((KEEP_EXTRACTS + 1)) | while read -r old; do
+  rm -rf "${BASE:?}/$old"
+done
+log "done"

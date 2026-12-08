@@ -49,6 +49,38 @@ the 2026-12-07 disk cleanup removed that folder and every terminal call failed
 until 2026-12-08. To change the terminal, change the tracked file and run
 `setup.sh`; the Claude desktop app loads it at its next start.
 
+## Deleting anything: only through `guarded-delete.py` (2026-12-08)
+
+Every cleanup on this Mac (the scheduled janitor, the stale worktree pruner, and
+any agent reclaiming space) deletes a folder only through
+
+    python3 ~/Library/Application\ Support/SmarterPoker/guarded-delete.py [--check] <folder>...
+
+It refuses, and logs the reason to `~/Library/Logs/smarter-guarded-delete.log`,
+when a symlink in `~/.config`, `~/bin`, `~/.local/bin`, `~/Library/LaunchAgents`
+or a home dotfolder points into the folder, a LaunchAgent or LaunchDaemon names
+it (Program, ProgramArguments, WorkingDirectory, StandardOutPath or
+StandardErrorPath), a running process has its cwd or an open file inside it, or
+a git worktree registration points into it (remove a worktree with `git worktree
+remove`, after `--check --allow-worktree` answers CLEAR). A check it cannot run
+refuses. Age and size never make a folder safe: on 2026-12-07 a cleanup that
+judged by them deleted the folder the Counselors terminal ran from.
+
+## Scheduled git maintenance (2026-12-08)
+
+`org.git-scm.git.hourly`, `.daily` and `.weekly` run
+`~/Library/Application Support/SmarterPoker/git-maintenance-run.sh <schedule>`
+with `/bin/bash`, which runs `git maintenance run` once per `maintenance.repo`:
+one instance at a time, each repository stopped (with its whole process group)
+after 1,500 seconds, missing repositories skipped, fsmonitor forced off. The git
+binary itself must never be the job's program: launchd's privacy protection
+refuses it `~/Documents`, and every run failed that way until 2026-12-08. Never
+run `git maintenance start` (it rewrites the plists to do exactly that); install
+with `operations/ops-mac/install-mac-housekeeping.sh`. Log:
+`~/Library/Logs/smarter-git-maintenance-run.log`. The hourly guard
+(`com.smarterpoker.git-maintenance-guard`) raises "Git Maintenance Not Keeping
+Up" above 400 pack files and resolves it when a repository is back under.
+
 ## Database access
 
 ~/.smarter-poker/ops/db.sh runs psql through the existing helper. The password

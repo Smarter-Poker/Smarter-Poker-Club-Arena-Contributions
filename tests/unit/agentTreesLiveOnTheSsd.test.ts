@@ -41,11 +41,15 @@ describe('the tree janitor only removes what can be made again', () => {
   const janitor = read('scripts/agent-tree-janitor.sh');
 
   it('deletes nothing but regenerable build folders', () => {
-    const removals = [...janitor.matchAll(/rm -rf "([^"]+)"/g)].map((m) => m[1]);
-    expect(removals.length).toBeGreaterThan(0);
-    for (const target of removals) {
-      expect(target).toBe('$T/$JUNK');
-    }
+    // Since 2026-12-08 the janitor never deletes itself: every build folder it
+    // finds is queued in JUNK_LIST and deleted only by guarded-delete.py
+    // (tests/every-cleanup-deletes-through-the-guard.law.test.ts).
+    expect(janitor).not.toMatch(/rm -rf/);
+    const queued = [
+      ...janitor.matchAll(/printf '%s\\t%s\\n' "\$SZ" "([^"]+)" >> "\$JUNK_LIST"/g),
+    ].map((m) => m[1]);
+    expect(queued).toEqual(['$T/$JUNK']);
+    expect(janitor).toContain('--from-file "$JUNK_LIST.paths"');
     const junk = janitor.match(/for JUNK in ([^;]+); do/)?.[1].split(/\s+/) ?? [];
     expect(junk).toEqual([
       'node_modules',
