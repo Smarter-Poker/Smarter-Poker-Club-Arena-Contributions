@@ -53,7 +53,7 @@ export function hudHelpStats(): Array<{ id: string; label: string; line: string 
 }
 
 export const HUD_HELP_SECTIONS = {
-  what: 'Each Opponent’s Hand Count And Stats Come From Completed Hands The HUD Recorded While You Were Both Dealt Into This Game. Folding Still Counts. Sitting Out Or Watching Does Not. A Dash Means There Is No Recorded Opportunity For That Stat Yet.',
+  what: 'Each Opponent’s Hand Count And Stats Come From Completed Hands The HUD Recorded While You Were Both Dealt Into This Game. Folding Still Counts. Sitting Out Or Watching Does Not. A Dash Means There Are Too Few Recorded Opportunities To Show That Percentage.',
   who: 'Your Numbers Are Shown Only To Players Seated With You At The Same Table Who Have The HUD. Spectators, Observers, Replays And Pages Away From The Table Never Show Anyone Else Your Numbers.',
   mine: 'Your Own Stats Are Always Free For Everyone, With Or Without VIP. Open My Stats From The HUD Key, Or Player Stats From The Menu.',
   notes:
