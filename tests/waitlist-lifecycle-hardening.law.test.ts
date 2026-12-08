@@ -26,6 +26,8 @@ import { migrationFiles, migrationNames } from './helpers/migrationCorpus';
 const ROOT = join(__dirname, '..');
 const MIG_NAME = '20261208072628_waitlist_heartbeat_decline_cooldown_telemetry.sql';
 const MIG = readFileSync(join(ROOT, 'supabase/migrations', MIG_NAME), 'utf8');
+const END_REASON_MIG_NAME = '20261208125040_waitlist_decline_end_reason.sql';
+const END_REASON_MIG = readFileSync(join(ROOT, 'supabase/migrations', END_REASON_MIG_NAME), 'utf8');
 
 describe('cash game waitlist lifecycle hardening (2026-12-08)', () => {
   it('1. adds last_heartbeat_at, fn_cash_waitlist_heartbeat, and 10m non-horse ghost pruning', () => {
@@ -124,6 +126,69 @@ describe('cash game waitlist lifecycle hardening (2026-12-08)', () => {
       }
       if (m.sql.includes('CREATE OR REPLACE FUNCTION public.fn_sweep_stale_waitlists(')) {
         expect(m.sql, m.name).toContain('last_heartbeat_at');
+      }
+    }
+  });
+
+  it('6. preserves decline/insufficient_* end reason across cash_game_waitlist cancellation trigger', () => {
+    expect(END_REASON_MIG).toContain(
+      "PERFORM set_config('app.cash_waitlist_end_reason', v_reason, true);"
+    );
+    expect(END_REASON_MIG).toContain(
+      "PERFORM set_config('app.cash_waitlist_end_reason', '', true);"
+    );
+    expect(END_REASON_MIG).toContain(
+      'CREATE OR REPLACE FUNCTION smarter_private.fn_cash_seat_receipts_from_request()'
+    );
+    expect(END_REASON_MIG).toContain(
+      "NULLIF(current_setting('app.cash_waitlist_end_reason', true), '')"
+    );
+    expect(END_REASON_MIG).toContain(
+      "v_guc_reason IN ('declined', 'insufficient_funds', 'insufficient_chips', 'cancelled_by_player')"
+    );
+    expect(END_REASON_MIG).toContain(
+      'REVOKE ALL ON FUNCTION public.fn_decline_cash_seat_offer(uuid, text) FROM PUBLIC, anon;'
+    );
+    expect(END_REASON_MIG).toContain(
+      'GRANT EXECUTE ON FUNCTION public.fn_decline_cash_seat_offer(uuid, text) TO authenticated, service_role;'
+    );
+    expect(END_REASON_MIG).toContain(
+      'REVOKE ALL ON FUNCTION smarter_private.fn_cash_seat_receipts_from_request() FROM PUBLIC, anon, authenticated;'
+    );
+    expect(END_REASON_MIG.match(/^BEGIN;$/gm)?.length).toBe(1);
+    expect(END_REASON_MIG.match(/^COMMIT;$/gm)?.length).toBe(1);
+    expect(END_REASON_MIG).toContain("SET LOCAL lock_timeout = '1s';");
+    expect(END_REASON_MIG).toContain("SET LOCAL statement_timeout = '8s';");
+    expect(END_REASON_MIG).toContain('-- @live-proof:');
+    expect(END_REASON_MIG).toContain('-- @probe-for: public.fn_decline_cash_seat_offer');
+    expect(END_REASON_MIG).not.toMatch(/[\u2013\u2014]/);
+    expect(END_REASON_MIG).not.toMatch(/chip_balance|fn_credit|fn_add_chips|chip_ledger/);
+
+    // Verify set_config(..., v_reason, true) precedes the cash_game_waitlist UPDATE
+    // and set_config(..., '', true) follows it so the GUC never leaks.
+    const setIdx = END_REASON_MIG.indexOf(
+      "PERFORM set_config('app.cash_waitlist_end_reason', v_reason, true);"
+    );
+    const updIdx = END_REASON_MIG.indexOf('UPDATE public.cash_game_waitlist');
+    const resetIdx = END_REASON_MIG.lastIndexOf(
+      "PERFORM set_config('app.cash_waitlist_end_reason', '', true);"
+    );
+    expect(setIdx).toBeGreaterThan(-1);
+    expect(updIdx).toBeGreaterThan(setIdx);
+    expect(resetIdx).toBeGreaterThan(updIdx);
+
+    // No later migration drops the GUC propagation from either function.
+    const later = migrationFiles(migrationNames().filter((n) => n > END_REASON_MIG_NAME));
+    for (const m of later) {
+      if (m.sql.includes('CREATE OR REPLACE FUNCTION public.fn_decline_cash_seat_offer(')) {
+        expect(m.sql, m.name).toContain('app.cash_waitlist_end_reason');
+      }
+      if (
+        m.sql.includes(
+          'CREATE OR REPLACE FUNCTION smarter_private.fn_cash_seat_receipts_from_request('
+        )
+      ) {
+        expect(m.sql, m.name).toContain('app.cash_waitlist_end_reason');
       }
     }
   });
