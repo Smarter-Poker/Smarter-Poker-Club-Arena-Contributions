@@ -158,6 +158,10 @@
       "fn": "fn_staking_statement(p_token uuid)",
       "reason": "public-read",
       "note": "World Hub public staking statement share-link reader (World Hub migration 20261128101849, shared pokeriq baseline 2026-12-03). Pure STABLE SQL taking a 122-bit random bearer UUID minted by the arrangement owner in public.staking_share_links (default 30-day expiry, revocable) and returning only (entry_date, category, gross_result, player_share, backer_share, makeup_before, makeup_after) for that single active shared arrangement; missing, revoked or expired tokens return zero rows. Returns no user_id, arrangement_id, ledger_entry_id, wallet balance, contact info, enumeration or write capability."
+    },
+    {
+      "fn": "fn_ca_can_read_tournament_roster(p_tournament_id uuid)",
+      "reason": "anon-policy"
     }
   ]
 }
