@@ -1,3 +1,6 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -12,6 +15,8 @@ import {
   LIGHTNING_EXCLUDED_VARIANTS,
 } from '../../src/lightning/lightningLobby';
 import { cashTemplateVariantAvailable } from '../../src/config/cashGames';
+import LobbyTable from '../../src/components/lobby/LobbyTable';
+import { arenaGameCardDataFromEntry } from '../../src/components/lobby/game-cards/arenaGameCardAdapter';
 import { cashEntry } from '../../src/components/lobby/lobbyEntries';
 
 // Dan, 2026-10-25 16:55 Central, verbatim:
@@ -101,20 +106,59 @@ describe('Short Deck, Omaha Hi-Lo and Pineapple never run Lightning (owner, 2026
   });
 
   it('the lobby gives the Lightning mark only to a variant that may run Lightning', () => {
-    const table = read('src/components/lobby/LobbyTable.tsx');
-    const entries = read('src/components/lobby/lobbyEntries.ts');
-    const identity = entries.match(
-      /export function isLightningCashRow\(entry: LobbyEntry\): boolean \{([\s\S]*?)\n\}/
-    )?.[1];
-    expect(table).toMatch(/import \{[^}]*isLightningCashRow,[^}]*\} from '\.\/lobbyEntries'/);
-    expect(identity).toContain("entry.kind === 'cash'");
-    expect(identity).toContain('!entry.game?.noLightning');
-    expect(identity).toContain("cashTemplateKey(entry.game?.template ?? '') === 'madness'");
-    /* Six reads since 2026-11-08: the style bay ("Lightning") and the rules
-       line under the title each ask the same identity. */
-    expect(table.match(/isLightningCashRow\(entry\)/g)?.length).toBe(6);
-    for (const v of EXCLUDED) expect(entry(v).game?.noLightning, v).toBe(true);
-    for (const v of ALLOWED) expect(entry(v).game?.noLightning, v).toBeUndefined();
+    const cases = [...EXCLUDED, ...ALLOWED].map((variant) => {
+      const data = { ...row(variant), id: variant, name: variant.toUpperCase() };
+      return { variant, entry: cashEntry(data as Parameters<typeof cashEntry>[0], 4) };
+    });
+    const ctx = {
+      waitlistedIds: new Set<string>(),
+      seatedIds: new Set<string>(),
+      registeredIds: new Set<string>(),
+      favoriteIds: new Set<string>(),
+    };
+    const markup = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(LobbyTable, {
+          entries: cases.map(({ entry }) => entry),
+          category: 'ALL',
+          selectedId: null,
+          onSelect: () => {},
+          onActivate: () => {},
+          ctx,
+        })
+      )
+    );
+    const board = new DOMParser().parseFromString(markup, 'text/html');
+    for (const { variant, entry } of cases) {
+      const eligible = ALLOWED.includes(variant);
+      const rows = board.querySelectorAll(`tr[data-id="${variant}"]`);
+      const headings = board.querySelectorAll(`tr[data-game-heading="${variant}"]`);
+      expect(rows, variant).toHaveLength(2);
+      expect(headings, variant).toHaveLength(2);
+      for (const heading of headings) {
+        expect(heading.hasAttribute('data-lightning-format'), variant).toBe(eligible);
+        expect(Boolean(heading.querySelector('[data-tournament-icon="lightning"]')), variant).toBe(
+          eligible
+        );
+      }
+      for (const row of rows) {
+        expect(row.hasAttribute('data-lightning-format'), variant).toBe(eligible);
+        const style = row.querySelector('.premium-cash-style')?.textContent;
+        expect(style, variant).toContain(eligible ? 'Lightning' : 'Madness');
+        if (!eligible) expect(style, variant).not.toMatch(/Lightning/i);
+        expect(row.querySelector('.premium-cash-waiting strong')?.textContent, variant).toBe(
+          eligible ? 'N/A' : '4'
+        );
+      }
+      const card = arenaGameCardDataFromEntry(entry);
+      expect(card.subtitle?.includes('Lightning'), variant).toBe(eligible);
+    }
+    const legacy = cashEntry({ ...row('short_deck'), cluster_template: 'action' } as Parameters<
+      typeof cashEntry
+    >[0]);
+    expect(arenaGameCardDataFromEntry(legacy).subtitle).toBe('Action');
   });
 
   it('the database refuses them by name at every Lightning door', () => {

@@ -202,108 +202,78 @@ export function registerCompactLobbyRowsCases() {
         body: await page.screenshot(),
         contentType: 'image/png',
       });
+      const classic = table.locator('tr[data-id="fixture-classic"]');
+      const heading = table.locator('tr[data-game-heading="fixture-classic"]');
+      const style = classic.locator('.premium-cash-style');
+      const rules = heading.locator('.lt-tournament-heading__format');
+      const waiting = classic.locator('.premium-cash-waiting');
+      await expect(style).toHaveText('Classic');
+      await expect(rules).toHaveText('Big Blind Ante - 50% Min VPIP');
+      await expect(waiting.locator('.premium-cash-waiting__label')).toHaveText('Waiting');
+      await expect(waiting.locator('strong')).toHaveText('0');
+      await expect(table.locator('tr[data-id="fixture-madness"] .premium-cash-style')).toHaveText(
+        'Lightning'
+      );
+
+      // Measure the actual font ink and each field's available glass, across
+      // both renderers. An ellipsis or clipped title must not count as a fit.
+      const paintedFields = () =>
+        table.evaluate((root) => {
+          const row = root.querySelector('tr[data-id="fixture-classic"]')!;
+          const title = root.querySelector('tr[data-game-heading="fixture-classic"]')!;
+          const fields = [
+            [
+              row.querySelector('.premium-cash-style > span')!,
+              row.querySelector('.premium-cash-style')!,
+            ],
+            [
+              row.querySelector('.premium-cash-waiting__label')!,
+              row.querySelector('.premium-cash-waiting')!,
+            ],
+            [
+              row.querySelector('.premium-cash-waiting strong')!,
+              row.querySelector('.premium-cash-waiting')!,
+            ],
+            [
+              title.querySelector('.lt-tournament-heading__format')!,
+              title.querySelector('.lt-tournament-heading__name')!,
+            ],
+          ];
+          return fields.map(([text, glass]) => {
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            const ink = range.getBoundingClientRect();
+            const box = glass.getBoundingClientRect();
+            return {
+              text: text.textContent,
+              fontSize: parseFloat(getComputedStyle(text).fontSize),
+              left: ink.left,
+              right: ink.right,
+              top: ink.top,
+              bottom: ink.bottom,
+              fits:
+                ink.width > 0 &&
+                ink.height > 0 &&
+                ink.left >= box.left - 1 &&
+                ink.right <= box.right + 1 &&
+                ink.top >= box.top - 1 &&
+                ink.bottom <= box.bottom + 1 &&
+                text.scrollWidth <= text.clientWidth + 1,
+            };
+          });
+        });
+      await expect.poll(async () => (await paintedFields()).every((item) => item.fits)).toBe(true);
+      const [styleInk, waitLabel, waitCount, ruleInk] = await paintedFields();
+      expect(styleInk.fontSize).toBeGreaterThanOrEqual(14);
+      expect(styleInk.right).toBeLessThanOrEqual(Math.min(waitLabel.left, waitCount.left) + 1);
+      expect(waitLabel.bottom).toBeLessThanOrEqual(waitCount.top + 1);
+      expect(ruleInk.bottom).toBeLessThan(styleInk.top);
+      await testInfo.attach(`cash-style-painted-fields-${width}px`, {
+        body: JSON.stringify([styleInk, waitLabel, waitCount, ruleInk]),
+        contentType: 'application/json',
+      });
       if (width <= 900) {
         expect(geometry.meta.every((meta) => meta.whiteSpace === 'normal')).toBe(true);
-        /* Dan 2026-11-08: a Lightning card's style bay prints one word, and
-           its rules move under the title. The three-line fit is proven on the
-           Classic PLO6 card, which still carries its ante and floor. */
-        await expect(
-          table.locator('tr[data-id="fixture-madness"] .premium-cash-style > span')
-        ).toHaveText(['Lightning']);
-        const styleCopy = table.locator('tr[data-id="fixture-classic"] .compact-lobby__meta');
-        await expect(styleCopy.locator('.premium-cash-style > span')).toHaveText([
-          'Classic',
-          'Big Blind Ante',
-          '50% Min VPIP',
-        ]);
-        const readPaintedStack = () =>
-          styleCopy.locator('.premium-cash-style').evaluate((glass) => {
-            const box = glass.getBoundingClientRect();
-            return [...glass.children].map((span) => {
-              const lineBox = span.getBoundingClientRect();
-              const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
-              const ink: { top: number; bottom: number; left: number; right: number }[] = [];
-              while (walker.nextNode()) {
-                if (!walker.currentNode.textContent?.trim()) continue;
-                const range = document.createRange();
-                range.selectNodeContents(walker.currentNode);
-                for (const rect of range.getClientRects())
-                  if (rect.width > 0 && rect.height > 0) {
-                    ink.push({
-                      top: rect.top,
-                      bottom: rect.bottom,
-                      left: rect.left,
-                      right: rect.right,
-                    });
-                  }
-              }
-              return {
-                text: span.textContent?.trim(),
-                top: lineBox.top,
-                bottom: lineBox.bottom,
-                painted: ink.length > 0,
-                insideGlass:
-                  ink.length > 0 &&
-                  ink.every(
-                    (rect) =>
-                      rect.left >= box.left - 1 &&
-                      rect.right <= box.right + 1 &&
-                      rect.top >= box.top - 1 &&
-                      rect.bottom <= box.bottom + 1
-                  ),
-                baselines: [...new Set(ink.map((rect) => Math.round(rect.top * 2) / 2))],
-                ink,
-              };
-            });
-          });
-        await expect
-          .poll(
-            async () => {
-              const lines = await readPaintedStack();
-              return (
-                lines.length === 3 &&
-                lines.every(
-                  (line, index) =>
-                    line.painted &&
-                    line.insideGlass &&
-                    line.baselines.length === 1 &&
-                    (!index ||
-                      (line.top > lines[index - 1].top && line.top >= lines[index - 1].bottom - 1))
-                )
-              );
-            },
-            {
-              message: `${width}px fitted cash descriptions must settle inside their native glass`,
-              timeout: 5000,
-            }
-          )
-          .toBe(true);
-        const paintedStack = await readPaintedStack();
-        await testInfo.attach(`cash-style-painted-lines-${width}px`, {
-          body: JSON.stringify(paintedStack),
-          contentType: 'application/json',
-        });
-        expect(paintedStack).toHaveLength(3);
-        for (const [index, line] of paintedStack.entries()) {
-          expect(line.painted, `${width}px ${line.text} must paint its actual text nodes`).toBe(
-            true
-          );
-          expect(
-            line.insideGlass,
-            `${width}px ${line.text} ink must fit its real style glass`
-          ).toBe(true);
-          expect(line.baselines).toHaveLength(1);
-          if (index) {
-            expect(line.top, `${width}px distinct ordered line boxes`).toBeGreaterThan(
-              paintedStack[index - 1].top
-            );
-            expect(
-              line.top,
-              `${width}px stacked line boxes must not overlap`
-            ).toBeGreaterThanOrEqual(paintedStack[index - 1].bottom - 1);
-          }
-        }
-        await expect(styleCopy.getByTitle('50% Minimum VPIP', { exact: true })).toBeVisible();
         await table.locator('.compact-lobby__open').first().click();
         await expect(page.locator('body')).toHaveAttribute('data-selected', 'true');
       }

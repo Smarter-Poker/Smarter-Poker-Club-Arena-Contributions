@@ -39,7 +39,7 @@ export function MttEventHeader({
             data-testid="tournament-invite-btn"
             onClick={onInvite}
           >
-            Invite To Game
+            Invite
           </TournamentRegisterButton>
           {close}
         </div>

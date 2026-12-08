@@ -27,6 +27,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -73,8 +74,13 @@ import { avatarService } from '../../services/AvatarService';
 import { ArenaEventCard } from './ArenaEventCard';
 import './PremiumGameLobbyPanel.css';
 import { formatPrizeAtUnit, formatTableChips } from '../../utils/format';
+import { mediaUrl } from '../../utils/mediaBase';
 import { PlayerNoteMarker } from '../common/PlayerNoteMarker';
 import { useNoteMarkerLookup } from '../../hooks/useNoteMarkerLookup';
+
+const cashLobbySurface = {
+  '--cash-lobby-quilt': `url("${mediaUrl('images/global-header/quilted-leather.370c7d78b5.webp')}")`,
+} as CSSProperties;
 
 export interface GameLobbyPanelProps {
   entry: LobbyEntry;
@@ -997,11 +1003,18 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
   // The page can establish a stacking context below the global header.
   // Keep the modal at the body layer so its close control stays reachable.
   return createPortal(
-    <div ref={backdropRef} className="glp-backdrop" onClick={onClose} role="presentation">
+    <div
+      ref={backdropRef}
+      className={`glp-backdrop${isCash ? ' glp-backdrop--cash' : ''}`}
+      onClick={onClose}
+      role="presentation"
+    >
       {privateInvite.element}
       <aside
         ref={panelRef}
         className={`glp${isCash ? ' glp--cash' : ''}`}
+        style={isCash ? cashLobbySurface : undefined}
+        data-popup-chassis={isCash ? 'none' : undefined}
         role="dialog"
         aria-modal="true"
         aria-label={`${entry.name} Lobby`}

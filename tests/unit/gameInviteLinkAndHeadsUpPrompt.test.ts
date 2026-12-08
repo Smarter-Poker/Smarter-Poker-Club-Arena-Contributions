@@ -206,7 +206,7 @@ describe('lobby and table invite wiring', () => {
     expect(eventHeader).toContain('data-testid="tournament-invite-btn"');
     expect(eventHeader).toContain('onClick={onInvite}');
     expect(details).toContain('data-testid="tournament-footer-invite-btn"');
-    expect(eventHeader).toContain('Invite To Game');
+    expect(eventHeader).toMatch(/>\s*Invite\s*<\/TournamentRegisterButton>/);
     // Opening a shared /t/:id link for a seat-first game (Heads-Up SNG / Spin)
     // must offer Take Seat to the live table rather than calling registerMtt.
     expect(details).toContain('if (isSeatFirstTournament)');
