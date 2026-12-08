@@ -1,0 +1,4 @@
+{
+  "_owner": "agent/one-record-and-wager-freq-v2-ad3eb4de. Migration 20261207233002_one_opponent_record_hands_page_speed_and_boot_page_by_eviden creates fn_horse_exact_profiles_boot_page (service_role only) and fn_opponent_hud_hands_page_v2 (expand step: the old hands page is unchanged); PROMISED, NOT INSTALLED until merged and applied through apply-merged-migration.",
+  "functions": ["fn_horse_exact_profiles_boot_page", "fn_opponent_hud_hands_page_v2"]
+}

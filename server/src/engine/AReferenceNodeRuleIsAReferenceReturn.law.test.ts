@@ -152,6 +152,12 @@ const LEDGER: ReadonlyArray<{ owner: string; kind: string; proof: string }> = [
       'holdemFacingBetIsTwoSidedAndRecencyPriced (default OFF): turn and river only, heads-up NLH cash, facing a wager or raise; returns the decision it was given unless the option is on and the two-sided EV verdict calls or folds (aHoldemCashBurlsParityIsPriced.law.test.ts)',
   },
   {
+    owner: 'holdemWagerFrequencyPriced',
+    kind: 'postflop',
+    proof:
+      "opponentWagerFrequencyPricesTheCall (default OFF): turn and river only, heads-up NLH cash, facing the street's first wager; returns the decision it was given unless the option is on, the decision is a fold or a call and the whole frequency band of the price lies on the other side of zero; never a raise (anOpponentWagerFrequencyPricesTheCall.law.test.ts)",
+  },
+  {
     owner: 'holdemTournamentBluffPriced',
     kind: 'postflop',
     proof:

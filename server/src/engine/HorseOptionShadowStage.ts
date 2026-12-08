@@ -382,6 +382,11 @@ export const OPTION_SHADOW_STAGE: OptionShadowStageTable = Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['river']),
   }),
+  // lead-14 2026-12-04 (lane AGGREAD): the facing-wager call priced two-sided on his lifetime wager frequency
+  opponentWagerFrequencyPricesTheCall: Object.freeze({
+    games: Object.freeze([4, 5, 'nlh_cash', 'nlh_lightning'] as const),
+    streets: Object.freeze(['turn', 'river']),
+  }),
   omahaMultiwayCallNeedsNutShare: Object.freeze({
     games: Object.freeze([4, 5] as const),
     streets: Object.freeze(['flop', 'turn', 'river']),

@@ -1,3 +1,4 @@
+import { warmOpponentRecordPlayers } from '../services/OpponentHudStore.js';
 import type { LightningObserverProjection } from './LightningObserverProjection.js';
 /**
  * ═══════════════════════════════════════════════════════════════════════════
@@ -491,6 +492,9 @@ export class LightningRegistry {
       }
       if (!this.rooms.has(roomId)) this.rooms.set(roomId, { userId, clusterId, sockets: 0 });
     }
+    // THE ONE OPPONENT RECORD (opponentRecordIsOnePerPlayer): his record loads when he enters the pool, before his
+    // first Lightning hand is formed (nothing while the option is off).
+    warmOpponentRecordPlayers([userId], 'lightning');
     // Its own pool session: a seated player's view, of their own room.
     return { allowed: true, reason: 'seated', clubId: null, banned: false, ipRestricted: false };
   }

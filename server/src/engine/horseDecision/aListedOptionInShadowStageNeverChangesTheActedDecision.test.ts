@@ -342,25 +342,19 @@ describe('the stage table', () => {
       const entry = OPTION_SHADOW_STAGE[name]!;
       expect(/plo6|plo8/i.test(name), name).toBe(false);
       expect(entry.games.length, name).toBeGreaterThan(0);
-      if (name.startsWith('omaha')) {
-        // an Omaha option is staged in PLO4/PLO5 cash, or 'plo5_bomb_pot' for PLO5 2-board bomb-pot options
-        const allowedGames: readonly (4 | 5 | 'plo5_bomb_pot')[] =
-          name === 'omahaBombPotFacingBetIsPriced' ? ['plo5_bomb_pot'] : [4, 5];
-        for (const g of entry.games) expect(allowedGames, name).toContain(g);
+      const allowed = name.startsWith('omaha')
+        ? name === 'omahaBombPotFacingBetIsPriced'
+          ? ['plo5_bomb_pot']
+          : [4, 5]
+        : name === 'opponentWagerFrequencyPricesTheCall'
+          ? [4, 5, 'nlh_cash', 'nlh_lightning']
+          : name.startsWith('horse') || name === 'preflopDecisionIsDeterministic'
+            ? [4, 5, 'nlh_cash', 'nlh_lightning', 'nlh_tournament']
+            : ['nlh_cash', 'nlh_lightning', 'nlh_tournament'];
+      for (const g of entry.games) expect(allowed as readonly unknown[], name).toContain(g);
+      if (name.startsWith('omaha'))
         for (const c of entry.companions ?? []) expect(c.startsWith('omaha'), c).toBe(true);
-      } else if (name.startsWith('horse') || name === 'preflopDecisionIsDeterministic') {
-        // GAME-AGNOSTIC (2026-12-05/06, MCSEED + Math-Core): a 'horse' option acts in every game it is scoped to
-        // (PLO4/PLO5 and hold'em), so it may be staged in both families; the stage reads entry.games.includes(game)
-        // per decision. Still no companion.
-        for (const g of entry.games)
-          expect([4, 5, 'nlh_cash', 'nlh_lightning', 'nlh_tournament'], name).toContain(g);
-        expect(entry.companions, name).toBeUndefined();
-      } else {
-        // HOLD'EM SHADOW (2026-11-24): any other option is staged in hold'em games only, with no companion
-        for (const g of entry.games)
-          expect(['nlh_cash', 'nlh_lightning', 'nlh_tournament'], name).toContain(g);
-        expect(entry.companions, name).toBeUndefined();
-      }
+      else expect(entry.companions, name).toBeUndefined();
       // a listed name is inert until the registry holds it; once it does, it must take on_shadow or shadow
       const reg = registered.get(name);
       if (reg) expect(reg.states.includes('on_shadow'), name).toBe(true);

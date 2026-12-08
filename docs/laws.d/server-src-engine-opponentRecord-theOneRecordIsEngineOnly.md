@@ -1,0 +1,3 @@
+# server/src/engine/opponentRecord/theOneRecordIsEngineOnly.law.test.ts
+
+The one opponent record (opponentRecordIsOnePerPlayer) is reachable by the engine only: every function the lane migrations create or redefine is executable by service_role only (revoked from PUBLIC, anon, authenticated) and no view, policy, table or column change is made; no client-facing module (handlers, transport, player HUD services) imports the record or reads its sections; nothing the record stores marks a Horse seat (no isHorse, origin or horse field). Mutation-checked: a client grant, a missing revoke or a column rename fails.

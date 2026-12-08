@@ -71,6 +71,8 @@ export interface LiveHorseDecisionSnapshot extends HorseDecisionFence {
    *  profile of every live opponent, attached by the engine only while the option is armed for a PLO4/PLO5 cash
    *  decision (services/OpponentHudStore.packetFor). Absent: the request and its key are exactly as before. */
   opponentHud?: import('../opponentHud/OpponentHud.js').OpponentHudPacket;
+  /** THE ONE OPPONENT RECORD (opponentRecordIsOnePerPlayer): every opponent's read for this context (main thread) */
+  opponentRecord?: import('../opponentRecord/OpponentRecordRead.js').OpponentRecordPacket;
 }
 
 type HorseDecisionKeyInput = Pick<
@@ -85,6 +87,7 @@ type HorseDecisionKeyInput = Pick<
   | 'handJournalContext'
   | 'handJournalCoordinate'
   | 'opponentHud'
+  | 'opponentRecord'
 >;
 
 function formatDecisionPath(segments: readonly (string | number)[]): string {
@@ -213,6 +216,8 @@ export function buildHorseDecisionKey(input: HorseDecisionKeyInput): string {
       : {}),
     // OPPONENT HUD: bound only when attached (absent leaves every key byte-identical)
     ...(input.opponentHud !== undefined ? { opponentHud: input.opponentHud } : {}),
+    // THE ONE OPPONENT RECORD: bound only when attached (absent leaves every key byte-identical)
+    ...(input.opponentRecord !== undefined ? { opponentRecord: input.opponentRecord } : {}),
   };
   const writer: CanonicalHashWriter = { hash, chunk: '' };
   streamCanonicalDecisionJson(writer, material, []);
@@ -276,7 +281,8 @@ export function validatedHorsePolicySamplingKey(
     gameState === input.gameState &&
     input.handJournalContext === undefined &&
     input.handJournalCoordinate === undefined &&
-    input.opponentHud === undefined
+    input.opponentHud === undefined &&
+    input.opponentRecord === undefined
     ? input.decisionKey
     : buildHorseDecisionKey({
         ...input,
@@ -287,6 +293,8 @@ export function validatedHorsePolicySamplingKey(
         handJournalCoordinate: undefined,
         // the opponent profiles are read through the accessor, never a source of the strategy draw
         opponentHud: undefined,
+        // the one record is read through its accessor, never a source of the strategy draw
+        opponentRecord: undefined,
       });
 }
 

@@ -17,6 +17,7 @@
     "src/**/*.spec.mts",
     "src/**/*.spec.cts",
     "src/**/*.test-support.*",
+    "src/**/*.fixture.json",
     "src/**/__tests__/**",
     "src/testing/**",
     "src/engine/testing/**",

@@ -1,0 +1,30 @@
+---
+group: Opponent Memory
+options: [opponentWagerFrequencyPricesTheCall]
+guards:
+  [
+    server/src/engine/anOpponentWagerFrequencyPricesTheCall.law.test.ts,
+    server/src/services/anOpponentWagerFrequencyRecordReachesEveryWorker.law.test.ts,
+    server/src/engine/opponentRecord/aPlayerIsReadFromHisOtherGameOnHisFirstHand.law.test.ts,
+    server/src/engine/opponentRecord/OpponentWagerRead.test.ts,
+  ]
+---
+
+### opponentWagerFrequencyPricesTheCall (lead-14 / lead-15 lane AGGREAD, 2026-12-04 to 2026-12-05, ships dark, Evidence NOT MET in every game)
+
+#### v1 (2026-12-04)
+
+- Symptom: owner, 5:03 PM Dec 3: players come in, win right away with pure aggression and leave; Horses must answer the same way from the first bet. The NEWPLAYER audit found no delay or identity branch, but every read that answers a specific bettor waits for evidence a pure aggressor never gives: a 100% bettor is read as an aggressor only at hand 15-28, at 70-80% never in PLO short-handed or heads-up.
+- Why: (1) the people priors (`HorseOmahaFacingBetPeoplePrior`, `HorseHoldemFacingBetPeoplePrior`) read his SHOWN wagers only, so a bettor the Horses fold to is never shown and the read locks itself; (2) his wager FREQUENCY, public at every opportunity, reaches a call price in one place only (`omahaRiverBetPriorReadsHisFrequency`: PLO heads-up river bets, fold -> call only), never the PLO turn, raises, multiway or NLH, and a rate below people's can never fold a call; (3) no decision read counts raises of a bet (the HUD counts `<s>.rBet`, nothing prices it); (4) the exploit read is judged against the Horse envelope at 90% credibility, and two ON NLH gates add 15-40-hand steps (`holdemManiacSampleGate`, `holdemCallDownNeedsStyleEvidence`); (5) the per-worker exploit counters reach the other seven workers through a mirror that sheds past `HORSE_MIND_MIRROR_MAX_PENDING`, and the bet reads are 72 hours.
+- How it got there: each frequency or people read was added by an over-folding order for one street and one direction, and each bar asked "does it add calls where Horses over-fold"; none asked whether the read reaches a bettor from his first opportunity, or whether it can remove a call.
+- Fix (v1): the bettor's LIFETIME public wager frequency from the one main-thread OPPONENT-HUD store (first wagers per opportunity by street, line and players; raises per bet faced; bets folded to counted) shrunk to people's measured rate by people's measured prior strength (no step), bridged two-sided to his non-value share (q = 1 - (1 - q0) f0 / rate), evaluated one posterior sd either side inside the existing prices (`omahaFacingBetEvVerdict`, `holdemFacingBetPrice`); call when the whole band is above zero, fold when below, else unchanged; never a raise. In NLH postflop decisions the maniac gate floors become the shrunk posterior width and the call-down withhold the weight n / (n + K).
+
+#### v2 (2026-12-05)
+
+- Symptom: v1 failed its grade (2026-12-04): against a pure aggressor it did not beat the brain it replaced, and on held-out people hands the calls it removed had won. The owner's complaint stands: a newcomer wins at once with pure aggression and leaves.
+- Why v1 broke: v1 turned his wager FREQUENCY into his non-value share (q = 1 - (1 - q0) f0 / rate): every wager above people's rate was presumed a bluff, so an honest frequent bettor and a pure bluffer with the same counts read the same, and q stayed anchored on people's pooled share whatever he had shown.
+- How it got there: the bridge assumption (his extra wagers are non-value) was written into the design as the only link from a public count to a composition, because no record of his RESOLVED wagers existed; the grade then measured the assumption, not the read.
+- Fix (v2, built, default OFF): `OpponentWagerRead.ts` reads his composition from his one record (frequency F, his called and resolved wagers S, his folds to a raise R; people prior with the measured composition-frequency slope; other games shrunk in; posterior on a fixed grid; no count floor). Graded once (BARS-V2 + lead-15 addendum): it FAILS A4 (S2, S4) in every game, the honest-bettor set B, calibration C and the people replays A5/A6. Nothing tuned.
+- Root cause of the v2 failure (from the grade's own output): (1) evidence: a shown-hand read holds about 1-2 resolved wagers by a newcomer's hand 25 in PLO (3-4 in NLH) and 5-8 by hand 100 in PLO, too little to separate a bluffer from a value bettor in the window the owner named; (2) calibration: on 916 held-out resolved people wagers the read predicts no better than people's cell (log-loss difference +0.0001 +/- 0.0012), so moving the price off people's cell adds noise; (3) the value line: the record's S cell counts a shown class below a straight (`STRONG_MIN`) as non-value, so in NLH two pair and sets read as non-value and the read ADDS calls against an honest bettor (B: 15 fold-to-call additions, turn calls 46 vs 43).
+- Guard: `server/src/engine/anOpponentWagerFrequencyPricesTheCall.law.test.ts` (no count-versus-constant comparison in the option's reads, the price moves on the first opportunity and monotonically; both directions on 22 real recorded PLO4/PLO5/NLH nodes, tables and Lightning; never a raise; off byte-identical; cost below 3x), `server/src/services/anOpponentWagerFrequencyRecordReachesEveryWorker.law.test.ts` (eight workers read the same record, the accepted hand is in the next packet, the record path is not the mirror), `server/src/engine/opponentRecord/aPlayerIsReadFromHisOtherGameOnHisFirstHand.law.test.ts`, and `server/src/engine/opponentRecord/OpponentWagerRead.test.ts`; the authority status line keeps it dark (Evidence NOT MET).
+- Gap (open): the defence in a newcomer's first 100 hands has to come from the default (what a Horse does against a bettor it knows nothing about), not from a read of his shown hands; that default is not changed here. NLH's value line for the S cell is not per-game. Hands before 2026-11-04 carry shown cards but not mucks in the grade's record. NLH raises and the NLH turn after a flop wager are not priced on this path; tournaments and preflop decisions are untouched.

@@ -3541,6 +3541,16 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     "Hold'em Strategy"
   ),
   flag(
+    'opponentRecordIsOnePerPlayer',
+    "PLO-OWNER lead-15 2026-12-05 (lane SEATJOIN; owner Dec 3 11:12-11:13 PM: 'new players to the TABLE that already have an established history' and 'Horses have a shared memory, and should be picked up from the very first hand'; audit l14-seatjoin/A-TRACE.md: every opponent read was filed by game, cash/tournament, table size and speed/ante, or kept per decision worker for 72 hours, so a known player was read as a stranger at a new size, game or speed). Default off (read === true), Evidence in docs/horse-option-authority.d. One record per player: the lifetime HUD profile (one main-thread store keyed by player and family) gains per-context sections (cash|tournament x hu|short|full x table|lightning: integer lifetime counts and a canonical 64-hand ring, a function of the SET of hands so a crash rebuild from hand_history is bit-identical), maintained by applyHudHand on every path; a seated player's rows of every family load at sit, registration, Lightning entry and boot; every decision carries each opponent's read for its context built on the main thread (no database call; cold counted). The read (OpponentRecordRead): his own cell updates a prior made from his other contexts and games, each moved by people's measured offset and weighed by the measured agreement, shrunk at the measured K; mean and sd, no count floor.",
+    'V94'
+  ),
+  flag(
+    'opponentWagerFrequencyPricesTheCall',
+    "PLO-OWNER lead-14 2026-12-04 (lane AGGREAD; owner 5:03 PM Dec 3: players win right away with pure aggression and leave, Horses must answer from the first bet; NEWPLAYER audit: a bettor's wager frequency never prices a call, the people priors read shown wagers only and lock themselves, no raise read, step gates of 15-40 hands). Default off (read === true), Evidence in docs/horse-option-authority.d. PLO4/PLO5 cash and NLH cash (table and Lightning), turn and river, facing a first wager (PLO heads-up and multiway river, NLH heads-up river and turn after a checked flop) or a raise (PLO heads-up): the bettor's lifetime public wager frequency from the OPPONENT-HUD packet (first wagers per opportunity by line and players, raises per bet faced; bets folded to counted; one store for every worker) shrunk to people's measured rate by people's measured prior strength, bridged to his non-value share (value arrives at people's rate), evaluated one posterior sd either side inside the existing price (omahaFacingBetEvVerdict; holdemFacingBetPrice): call when the whole band is above zero, fold when below, else unchanged; never a raise. NLH postflop decisions: the maniac sample gate and the call-down withhold read continuously (HorseOpponentWagerFrequency).",
+    'V94'
+  ),
+  flag(
     'holdemTurnBluffIsPricedOnPeople',
     "PLO-OWNER lead-9 2026-11-27 (lane nlzb; daily real-hand audits, NLH cash against people: missed turn bluffs are a top Hold'em chip leak; measured on people's answers: a heads-up turn barrel is not a profitable pure bluff, people fold 34% where break-even is 36%, while a small bet after a checked flop is, 39% where break-even is 22%; owner: late-street bluffs are math dependent and blocker dependent or have the range advantage, never random). Default off (read === true). No-limit hold'em cash, table and Lightning, one board, heads-up, turn, the flop checked through, not facing a wager (after a flop wager the option stands aside: people fold a turn bet at or below equilibrium there): the brain's check becomes a bluff at the legal priced size of highest EV only when the hand has no value size, the bluff prices above the check by more than the error of his fold, and the Horse's cards block his calling part or its line range outscores his. His fold is read size by size: his own lifetime turn record of that size, shrunk to people's measured turn fold for the Horse's line and that size (answers by people only), shrunk to equilibrium (HorseHoldemPeopleTurnFold). Off never runs it.",
     "Hold'em Strategy"
@@ -11754,6 +11764,150 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'HorseLogic.holdemRiverFacingBetOnPeople (holdemRiverFacingBetPriorIsPeopleMeasured)',
     "a fold facing the first bet of a heads-up river could not be priced on people's measured river first bets: the fold stands",
     "Hold'em Strategy"
+  ),
+  receipt(
+    'opponent_record_read',
+    'HorseMind.blendDurableRead (opponentRecordIsOnePerPlayer)',
+    "an exploit read took his counters from the decision's one-record field (his cell, his other contexts and games at people's measured agreement; per-hand receipt)",
+    'PLO Strategy'
+  ),
+  receipt(
+    'opponent_record_cold_read',
+    'HorseMind.blendDurableRead (opponentRecordIsOnePerPlayer)',
+    'the decision carried no record read of this opponent (his rows were not loaded): read as people, never a presumption or a worker row',
+    'PLO Strategy'
+  ),
+  receipt(
+    'opponent_record_call_down_weight_seen',
+    'HorseMind (opponentRecordIsOnePerPlayer)',
+    "NLH: the maniac call-down multiplier applied at the record's continuous weight n / (n + K) in place of holdemCallDownNeedsStyleEvidence's withhold",
+    'PLO Strategy'
+  ),
+  receipt(
+    'opponent_record_cold',
+    'OpponentHudStore.recordPacketFor (opponentRecordIsOnePerPlayer)',
+    'an opponent of a decision had no loaded rows when the record field was built (counted failure mode; warmed)',
+    'PLO Strategy'
+  ),
+  receipt(
+    'opponent_record_packet_error',
+    'OpponentHudStore.recordPacketFor (opponentRecordIsOnePerPlayer)',
+    'the record field could not be built; the decision carried none',
+    'PLO Strategy'
+  ),
+  receipt(
+    'opponent_record_reason_on',
+    'OpponentHudStore.setRecordReason (opponentRecordIsOnePerPlayer)',
+    'the one-record maintenance reason turned on (switch row not off)',
+    'PLO Strategy'
+  ),
+  receipt(
+    'opponent_record_reason_off',
+    'OpponentHudStore.setRecordReason (opponentRecordIsOnePerPlayer)',
+    'the one-record maintenance reason turned off',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_omaha_call',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    "PLO4/PLO5 cash facing a turn/river first wager or raise: the whole band of the price on the bettor's lifetime wager frequency (HUD) clears zero, so the call is made where the facing-bet verdict alone would not (per-hand receipt)",
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_omaha_fold',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    "PLO4/PLO5 cash facing a turn/river first wager or raise: the whole band of the price on the bettor's lifetime wager frequency (HUD) is below zero, so the fold is made where the facing-bet verdict alone would call (per-hand receipt)",
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_omaha_band_decided',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    'PLO4/PLO5: the frequency band of the facing-bet price was decisive (call or fold) for this decision',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_omaha_band_stands',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    'PLO4/PLO5: the frequency band of the facing-bet price straddles zero; the verdict stands',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_holdem_call',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    "NLH cash heads-up facing a turn/river first wager: the band of the price on the bettor's lifetime wager frequency clears zero, the fold became a call (per-hand receipt)",
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_holdem_fold',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    "NLH cash heads-up facing a turn/river first wager: the band of the price on the bettor's lifetime wager frequency is below zero, the call became a fold (per-hand receipt)",
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_holdem_stands',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    'NLH: the frequency band straddles zero or agrees with the decision; it stands',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_holdem_unpriced',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    'NLH: the facing-wager spot could not be priced on the frequency; the decision stands',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf2_evidence_own_shown',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    'v2: the read used his own called-and-resolved wagers on this street and line (shown classes and public mucks only)',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf2_evidence_fold_to_raise',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    'v2: the read used his own folds to a raise on this street (only where people fit has bluffs folding more than value)',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf2_evidence_other_game',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    'v2: the read used his record in another game (first hands in this game read his other games at the measured carry)',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf2_evidence_people',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    'v2: no record of his anywhere for this cell: the read is people (with its full spread)',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_evidence_none',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    'the frequency price read no opportunity of this bettor on this line (people rate with its full spread)',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_evidence_1_4',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    'the frequency price read 1 to 4 opportunities of this bettor on this line',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_evidence_5_19',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    'the frequency price read 5 to 19 opportunities of this bettor on this line',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_evidence_20_plus',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    'the frequency price read 20 or more opportunities of this bettor on this line',
+    'PLO Strategy'
+  ),
+  receipt(
+    'owf_call_down_weight_seen',
+    'HorseLogic (opponentWagerFrequencyPricesTheCall)',
+    "NLH: the legacy maniac call-down multiplier was applied at the continuous weight n / (n + K) in place of holdemCallDownNeedsStyleEvidence's withhold",
+    'PLO Strategy'
   ),
   receipt(
     'holdem_turn_plan_call',

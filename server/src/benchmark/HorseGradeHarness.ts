@@ -441,6 +441,8 @@ export interface GradeProbeResult {
   onMinusNoop: { mean: number; se: number } | null;
   illegal: number;
   truncated: number;
+  /** the Horses' net per deal, in deal order (ON arm, OFF arm): a grade can read any range of hands */
+  perDeal: { on: number[]; off: number[] };
 }
 
 /**
@@ -528,6 +530,7 @@ export function gradeProbe(spec: GradeProbeSpec): Promise<GradeProbeResult> {
       onMinusNoop: dn ? round2(gradeStat(d.map((x, i) => x - dn[i]!))) : null,
       illegal: counters.illegal,
       truncated: counters.truncated,
+      perDeal: { on: a, off: b },
     };
   });
 }

@@ -2949,6 +2949,46 @@
       "prefixes": ["holdem_flop_first_bet_"],
       "unlessOn": []
     },
+    "opponentRecordIsOnePerPlayer": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": [
+        "opponent_record_call_down_weight_seen",
+        "opponent_record_cold",
+        "opponent_record_cold_read",
+        "opponent_record_packet_error",
+        "opponent_record_read",
+        "opponent_record_reason_off",
+        "opponent_record_reason_on"
+      ],
+      "prefixes": [],
+      "unlessOn": []
+    },
+    "opponentWagerFrequencyPricesTheCall": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": [
+        "owf2_evidence_fold_to_raise",
+        "owf2_evidence_other_game",
+        "owf2_evidence_own_shown",
+        "owf2_evidence_people",
+        "owf_call_down_weight_seen",
+        "owf_evidence_1_4",
+        "owf_evidence_20_plus",
+        "owf_evidence_5_19",
+        "owf_evidence_none",
+        "owf_holdem_call",
+        "owf_holdem_fold",
+        "owf_holdem_stands",
+        "owf_holdem_unpriced",
+        "owf_omaha_band_decided",
+        "owf_omaha_band_stands",
+        "owf_omaha_call",
+        "owf_omaha_fold"
+      ],
+      "prefixes": [],
+      "unlessOn": []
+    },
     "holdemTurnBluffIsPricedOnPeople": {
       "releaseDefault": "off",
       "source": "ledger",

@@ -1,5 +1,9 @@
 import { verifiedSavedPresence } from './savedProfilePresence.js';
 import { clearDecisionHud, installDecisionHud } from '../opponentHud/OpponentHud.js';
+import {
+  clearDecisionRecord,
+  installDecisionRecord,
+} from '../opponentRecord/OpponentRecordDecision.js';
 import { withIcmTableSharedCacheReadOnly } from '../IcmModel.js';
 import { installOmahaTurn4bHudProviders } from '../opponentHud/OmahaTurn4bHudProviders.js';
 import { warmOmahaMathCore } from '../omahaMathCore/OmahaMathCoreWarmUp.js';
@@ -41,7 +45,8 @@ import {
 } from '../HorseTournamentFlagAuthority.js';
 import { computeHorseUpgradeActivationManifest } from '../HorseUpgradeActivationManifest.js';
 import {
-  readHorsePooledPublicBootstrap,
+  readHorsePooledPublicBootstrapByEvidence,
+  setPooledBootstrapFailureSink,
   type HorsePooledPublicBootstrap,
 } from '../../services/HorsePooledPublicBootstrap.js';
 import { admitHorsePhase8GuardAuthority } from '../HorseTournamentCatastropheGuardAuthority.js';
@@ -685,7 +690,10 @@ export async function startOwnedServices(shard?: {
        them has finished, exactly as before. */
     const bootLoads = await Promise.allSettled([
       step('pooled_public_profiles', async () => {
-        publicProfileBootstrap = await readHorsePooledPublicBootstrap();
+        setPooledBootstrapFailureSink((f) =>
+          noteFire(`horse_pooled_public_bootstrap_unavailable_${f}`)
+        );
+        publicProfileBootstrap = await readHorsePooledPublicBootstrapByEvidence();
         console.log(
           `[HorseDecisionWorker] shard ${shard?.index ?? 0} pooled public bootstrap ` +
             (publicProfileBootstrap
@@ -697,6 +705,8 @@ export async function startOwnedServices(shard?: {
             ? 'horse_pooled_public_bootstrap_loaded'
             : 'horse_pooled_public_bootstrap_unavailable'
         );
+        if (publicProfileBootstrap?.complete === false)
+          noteFire(`horse_pooled_public_bootstrap_partial_${publicProfileBootstrap.failure}`);
       }),
       step('opponent_memory_schema', () => horseOpponentMemorySchema()).then((opponentSchema) => {
         noteFire(`horse_opponent_memory_schema_${opponentSchema}`);
@@ -3434,6 +3444,7 @@ export class HorseDecisionWorkerRuntime {
     // OPPONENT HUD (2026-11-20, lane OPPONENT-HUD): this decision's lifetime opponent profiles, from its own request
     // (journaled with it); absent installs nothing, so every read answers as before.
     installDecisionHud(request.opponentHud);
+    installDecisionRecord(request.opponentRecord);
     installOmahaTurn4bHudProviders();
     try {
       let rangeCapture: HorseRangeConsumptionCapture | undefined;
@@ -4245,6 +4256,7 @@ export class HorseDecisionWorkerRuntime {
       }
       return captured.value.policyFallback === 'brain_exception' ? 'exception' : 'success';
     } finally {
+      clearDecisionRecord();
       clearDecisionHud();
     }
   }
@@ -4980,6 +4992,7 @@ export class HorseDecisionWorkerRuntime {
       // Re-enter the exact observer read view and HUD packet used by the acted decision so
       // deferred staged re-decisions never drift against ambient HorseMind state.
       installDecisionHud(task.request.opponentHud);
+      installDecisionRecord(task.request.opponentRecord);
       installOmahaTurn4bHudProviders();
       try {
         // RARE-SPOT ADMISSION (2026-12-01): a held eligible pick re-decided after other jobs ran reads its decision's
@@ -5116,6 +5129,7 @@ export class HorseDecisionWorkerRuntime {
           }
         }
       } finally {
+        clearDecisionRecord();
         clearDecisionHud();
       }
     }
@@ -5227,6 +5241,7 @@ export class HorseDecisionWorkerRuntime {
 
   private executeDeep(request: DeepHorseDecisionRequest): HorseLifecycleOutcome {
     installDecisionHud((request as { opponentHud?: unknown }).opponentHud);
+    installDecisionRecord((request as { opponentRecord?: unknown }).opponentRecord);
     installOmahaTurn4bHudProviders();
     try {
       let rangeCapture: HorseRangeConsumptionCapture | undefined;
@@ -5591,6 +5606,7 @@ export class HorseDecisionWorkerRuntime {
       }
       return decision.policyFallback === 'brain_exception' ? 'exception' : 'success';
     } finally {
+      clearDecisionRecord();
       clearDecisionHud();
     }
   }

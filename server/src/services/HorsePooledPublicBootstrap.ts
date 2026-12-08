@@ -15,9 +15,13 @@ import {
 export interface HorsePooledPublicBootstrap {
   availableAtMs: number;
   profiles: DurableOpponentProfile[];
+  /** false: the read stopped early (its budget or an error) and kept the pages already read, most evidence first */
+  complete?: boolean;
+  /** why it stopped early (timeout | http | invalid | order): counted, never silent */
+  failure?: HorsePooledBootstrapFailure;
 }
+export type HorsePooledBootstrapFailure = 'timeout' | 'http' | 'invalid' | 'order';
 
-/** The worker cache's capacity (pooledPublicProfiles.ts). */
 export const HORSE_POOLED_BOOTSTRAP_CAPACITY = 32768;
 /** One PostgREST page. */
 export const HORSE_POOLED_BOOTSTRAP_PAGE = 1000;
@@ -154,4 +158,134 @@ export async function readHorsePooledPublicBootstrap(
     /* unavailable remains distinct from an empty successful read */
   }
   return null;
+}
+
+/**
+ * THE BOOT READ THAT FAILED 4 TIMES IN 72 (lane SEATJOIN, 2026-12-05; root cause in docs/HORSE-OPTION-ROOT-CAUSES-AND-GUARDS.md
+ * "The Boot Read That Was All Or Nothing"). readHorsePooledPublicBootstrap reads the WHOLE saved table (34,423 rows,
+ * ~64 MB of JSON on 2026-12-05) in ~35 serial pages under one 30 s budget, and ANY failure (the budget running out
+ * while eight workers boot at once, one HTTP error) returned null and threw everything away, with the reason
+ * swallowed by an empty catch. The table grows every day, so the share of boots that ran out grew with it (Dec 1:
+ * 10 of 32 boots; Dec 2: 3 of 24; Dec 3: 4 of 48; 0 of the 357 boots before Nov 19 had failed). Every known player
+ * was then a stranger on that worker until his next accepted hand.
+ *
+ * The fix: read by EVIDENCE (observed hands, most first; keyset on the database function
+ * fn_horse_exact_profiles_boot_page, so pages never shift), keep every complete page read, and when the budget or an
+ * error stops the read, return what was read (the best-known players) marked incomplete with the reason, which the
+ * worker counts (horse_pooled_public_bootstrap_partial_<reason>). Nothing is retried in a loop and nothing runs later:
+ * accepted hands warm the rest as before. Before the function is installed, the legacy whole-table read answers.
+ */
+type EvidencePage = (
+  after: { obs: number; key: string } | null,
+  signal: AbortSignal
+) => Promise<{ data: unknown; error: { code?: string } | null | unknown }>;
+
+const readEvidencePage: EvidencePage = (after, signal) =>
+  supabase
+    .rpc('fn_horse_exact_profiles_boot_page', {
+      p_after_obs: after?.obs ?? null,
+      p_after_key: after?.key ?? null,
+      p_limit: HORSE_POOLED_BOOTSTRAP_PAGE,
+    })
+    .abortSignal(signal) as unknown as Promise<{ data: unknown; error: unknown }>;
+
+/** The keyset key of one row: the primary key in one text, as fn_horse_exact_profiles_boot_page orders it. */
+export function bootRowKey(row: {
+  user_id: string;
+  variant: string;
+  mode: string;
+  size: string;
+  boot_key?: unknown;
+}): string | null {
+  return typeof row.boot_key === 'string' ? row.boot_key : null;
+}
+
+export async function readHorsePooledPublicBootstrapByEvidence(
+  page: EvidencePage = readEvidencePage,
+  budgetMs = HORSE_POOLED_BOOTSTRAP_BUDGET_MS,
+  legacy: () => Promise<HorsePooledPublicBootstrap | null> = () => readHorsePooledPublicBootstrap()
+): Promise<HorsePooledPublicBootstrap | null> {
+  const profiles: DurableOpponentProfile[] = [];
+  const seen = new Set<string>();
+  const deadline = AbortSignal.timeout(budgetMs);
+  let after: { obs: number; key: string } | null = null;
+  const stop = (failure: HorsePooledBootstrapFailure): HorsePooledPublicBootstrap | null =>
+    profiles.length
+      ? { availableAtMs: Date.now(), profiles, complete: false, failure }
+      : ((lastFailure = failure), null);
+  let lastFailure: HorsePooledBootstrapFailure | null = null;
+  try {
+    while (profiles.length < HORSE_POOLED_BOOTSTRAP_CAPACITY) {
+      let res: { data: unknown; error: unknown };
+      try {
+        res = await page(after, deadline);
+      } catch {
+        return stop(deadline.aborted ? 'timeout' : 'http');
+      }
+      const code = (res.error as { code?: string } | null)?.code;
+      if (res.error) {
+        // not installed yet (the function arrives with this pull request's migration): the legacy read answers
+        if (after === null && (code === 'PGRST202' || code === '42883')) return legacy();
+        return stop(deadline.aborted ? 'timeout' : 'http');
+      }
+      const data = res.data;
+      if (!Array.isArray(data) || data.length > HORSE_POOLED_BOOTSTRAP_PAGE) return stop('invalid');
+      for (const row of data as Record<string, unknown>[]) {
+        const k = bootRowKey(row as never);
+        const obs = Number(row.observed_hands);
+        if (!k || !Number.isSafeInteger(obs)) return stop('invalid');
+        // strictly after the last row read, in (observed desc, key asc) order
+        if (after && (obs > after.obs || (obs === after.obs && k <= after.key)))
+          return stop('order');
+        after = { obs, key: k };
+        if (!validOpponentProfile(row)) continue; // one malformed row is skipped and counted, never all of them
+        const dk = JSON.stringify([
+          row.user_id,
+          row.variant,
+          row.mode,
+          row.size,
+          publicMemoryDomainKey(row.public_memory_domain),
+        ]);
+        if (seen.has(dk)) return stop('order');
+        seen.add(dk);
+        profiles.push(bootProfileOf(row as unknown as DurableOpponentProfile));
+        if (profiles.length >= HORSE_POOLED_BOOTSTRAP_CAPACITY) break;
+      }
+      if (data.length < HORSE_POOLED_BOOTSTRAP_PAGE) break;
+    }
+    return { availableAtMs: Date.now(), profiles, complete: true };
+  } finally {
+    if (lastFailure) noteBootFailure(lastFailure);
+  }
+}
+let noteBootFailure: (f: HorsePooledBootstrapFailure) => void = () => {};
+/** The worker installs its counter (horse_pooled_public_bootstrap_unavailable_<reason>). */
+export function setPooledBootstrapFailureSink(
+  sink: (f: HorsePooledBootstrapFailure) => void
+): void {
+  noteBootFailure = sink;
+}
+function bootProfileOf(row: DurableOpponentProfile): DurableOpponentProfile {
+  return {
+    user_id: row.user_id,
+    variant: row.variant,
+    mode: row.mode,
+    size: row.size,
+    counters: row.counters,
+    observed_hands: row.observed_hands,
+    initialized: row.initialized,
+    ...(row.public_memory_domain !== undefined
+      ? { public_memory_domain: row.public_memory_domain }
+      : {}),
+    ...(row.last_accepted_hand_id !== undefined
+      ? { last_accepted_hand_id: row.last_accepted_hand_id }
+      : {}),
+    ...copyLongCounters(row),
+    ...copyShownRiver(row),
+    ...copyStreetCounters(row),
+    ...copyReraiseResponseRecord(row),
+    ...copyFlopShownRecord(row),
+    ...copyStreetPriceRecord(row),
+    ...copyOpenerResponseRecord(row),
+  };
 }

@@ -24,7 +24,10 @@ import { publicMemoryDomainFromRules } from '../engine/HorsePublicMemoryDomain.j
  * The think time is mapped exactly as the physical engine maps it, including
  * the time-bank burn for a "tank" decision when the horse's bank is usable.
  */
-import { opponentHudSnapshotField } from '../services/OpponentHudStore.js';
+import {
+  opponentHudSnapshotField,
+  opponentRecordSnapshotField,
+} from '../services/OpponentHudStore.js';
 import { horseOptionsOn, recordHorseError } from '../services/HorseErrorLog.js';
 import { HorseLogic, type HorseGameStateV2 } from '../engine/HorseLogic.js';
 import { riverNutsRaise } from '../engine/HorseRiverNuts.js';
@@ -258,6 +261,7 @@ export function buildLightningHorseSnapshot(turn: LightningHorseTurn): LiveHorse
     ...(turn.horseOpts ? { opts: { ...turn.horseOpts } } : {}),
     // OPPONENT HUD (2026-11-20, lane OPPONENT-HUD): the opponents' lifetime public profiles while armed; {} otherwise.
     ...opponentHudSnapshotField(gameState, decisionPlayer.user_id, turn.now),
+    ...opponentRecordSnapshotField(gameState, decisionPlayer.user_id),
   };
   snapshot.decisionKey = buildHorseDecisionKey(snapshot);
   return snapshot;

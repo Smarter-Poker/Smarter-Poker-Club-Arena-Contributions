@@ -1,0 +1,255 @@
+{
+  "version": "fit:2026-11-04T00:00:00Z..2026-11-20T00:00:00Z:hands=19846",
+  "pop": {
+    "vpip": {
+      "nlh": {
+        "cash.full.table": 0.34850815133804985,
+        "any": 0.3346278317152104,
+        "cash.full.lightning": 0.2918552036199095,
+        "cash.short.lightning": 0.27586206896551724,
+        "cash.short.table": 0.511400651465798,
+        "cash.hu.table": 0.578125
+      },
+      "plo4": {
+        "cash.full.table": 0.6903765690376569,
+        "any": 0.6672008547008547,
+        "cash.short.table": 0.7159880834160874,
+        "cash.full.lightning": 0.6138613861386139,
+        "cash.short.lightning": 0.6075268817204301,
+        "cash.hu.table": 0.5913978494623656
+      },
+      "plo5": {
+        "cash.short.lightning": 0.7853107344632768,
+        "any": 0.7954336701220313,
+        "cash.full.lightning": 0.7869436201780415,
+        "cash.full.table": 0.7998496993987976,
+        "cash.short.table": 0.7954545454545454,
+        "cash.hu.table": 0.8102189781021898
+      }
+    },
+    "pfr": {
+      "nlh": {
+        "cash.full.table": 0.09412488465087665,
+        "any": 0.09805825242718447,
+        "cash.full.lightning": 0.11357466063348416,
+        "cash.short.lightning": 0.028735632183908046,
+        "cash.short.table": 0.08794788273615635,
+        "cash.hu.table": 0.1875
+      },
+      "plo4": {
+        "cash.full.table": 0.1802966907569418,
+        "any": 0.20637464387464388,
+        "cash.short.table": 0.1936444885799404,
+        "cash.full.lightning": 0.262046204620462,
+        "cash.short.lightning": 0.21236559139784947,
+        "cash.hu.table": 0.15053763440860216
+      },
+      "plo5": {
+        "cash.short.lightning": 0.5480225988700564,
+        "any": 0.5117438656344312,
+        "cash.full.lightning": 0.5756676557863502,
+        "cash.full.table": 0.48847695390781565,
+        "cash.short.table": 0.48119122257053293,
+        "cash.hu.table": 0.5474452554744526
+      }
+    },
+    "rfi": {
+      "nlh": {
+        "cash.full.table": 0.16644474034620507,
+        "any": 0.1807975222609369,
+        "cash.full.lightning": 0.24613220815752462,
+        "cash.short.lightning": 0.05142857142857143,
+        "cash.short.table": 0.12883435582822086
+      },
+      "plo4": {
+        "cash.full.table": 0.2409867172675522,
+        "any": 0.2742987606001305,
+        "cash.short.table": 0.25757575757575757,
+        "cash.full.lightning": 0.3861209964412811,
+        "cash.short.lightning": 0.3118811881188119,
+        "cash.hu.table": 0.16393442622950818
+      },
+      "plo5": {
+        "cash.short.lightning": 0.6348547717842323,
+        "any": 0.6323723882570749,
+        "cash.full.lightning": 0.6805349182763745,
+        "cash.full.table": 0.6321446018563752,
+        "cash.short.table": 0.5843621399176955,
+        "cash.hu.table": 0.6593406593406593
+      }
+    },
+    "threeBet": {
+      "nlh": {
+        "cash.full.table": 0.030885780885780884,
+        "any": 0.03853782941343157,
+        "cash.full.lightning": 0.05322128851540616,
+        "cash.short.lightning": 0.005405405405405406,
+        "cash.short.table": 0.03550295857988166
+      },
+      "plo4": {
+        "cash.full.table": 0.0636168691922802,
+        "any": 0.09860071591278881,
+        "cash.short.table": 0.04938271604938271,
+        "cash.full.lightning": 0.17898022892819979,
+        "cash.short.lightning": 0.07407407407407407
+      },
+      "plo5": {
+        "cash.short.lightning": 0.4725274725274725,
+        "any": 0.3994995829858215,
+        "cash.full.lightning": 0.5313531353135313,
+        "cash.full.table": 0.34378437843784376,
+        "cash.short.table": 0.33636363636363636
+      }
+    },
+    "foldTo3Bet": {
+      "nlh": {
+        "cash.full.table": 0.3888888888888889,
+        "any": 0.37719298245614036
+      },
+      "plo4": {
+        "cash.full.table": 0.05,
+        "any": 0.04132231404958678
+      },
+      "plo5": {
+        "any": 0.020316027088036117,
+        "cash.full.lightning": 0.011627906976744186,
+        "cash.full.table": 0.024390243902439025,
+        "cash.short.table": 0.007462686567164179
+      }
+    },
+    "betCheckedTo": {
+      "nlh": {
+        "cash.full.table": 0.24929577464788732,
+        "any": 0.2698589458054937,
+        "cash.full.lightning": 0.3269916765755054,
+        "cash.short.lightning": 0.17692307692307693,
+        "cash.short.table": 0.2301255230125523,
+        "cash.hu.table": 0.3125
+      },
+      "plo4": {
+        "cash.full.table": 0.3213213213213213,
+        "any": 0.30791450028885037,
+        "cash.short.table": 0.2922330097087379,
+        "cash.full.lightning": 0.302262443438914,
+        "cash.short.lightning": 0.26573426573426573,
+        "cash.hu.table": 0.2962962962962963
+      },
+      "plo5": {
+        "cash.short.lightning": 0.3352059925093633,
+        "any": 0.32150678931230836,
+        "cash.full.lightning": 0.3710455764075067,
+        "cash.full.table": 0.30557208011104503,
+        "cash.short.table": 0.31129653401797175,
+        "cash.hu.table": 0.29545454545454547
+      }
+    },
+    "foldToBet": {
+      "nlh": {
+        "cash.full.table": 0.4726190476190476,
+        "any": 0.4673202614379085,
+        "cash.full.lightning": 0.4722838137472284,
+        "cash.short.lightning": 0.5,
+        "cash.short.table": 0.4566929133858268
+      },
+      "plo4": {
+        "cash.full.table": 0.3985807214665878,
+        "any": 0.4022654661632297,
+        "cash.short.table": 0.38687150837988826,
+        "cash.full.lightning": 0.42487046632124353,
+        "cash.short.lightning": 0.43781094527363185,
+        "cash.hu.table": 0.2857142857142857
+      },
+      "plo5": {
+        "cash.short.lightning": 0.40202702702702703,
+        "any": 0.4389904610492846,
+        "cash.full.lightning": 0.40298507462686567,
+        "cash.full.table": 0.457602862254025,
+        "cash.short.table": 0.4375690607734807,
+        "cash.hu.table": 0.37755102040816324
+      }
+    },
+    "riverCall": {
+      "nlh": {
+        "cash.full.table": 0.5702479338842975,
+        "any": 0.5169491525423728,
+        "cash.full.lightning": 0.45714285714285713
+      },
+      "plo4": {
+        "cash.full.table": 0.367816091954023,
+        "any": 0.39097744360902253,
+        "cash.short.table": 0.4051724137931034,
+        "cash.full.lightning": 0.3942307692307692
+      },
+      "plo5": {
+        "any": 0.3069182389937107,
+        "cash.full.lightning": 0.41025641025641024,
+        "cash.full.table": 0.2574712643678161,
+        "cash.short.table": 0.3284671532846715
+      }
+    }
+  },
+  "K": {
+    "vpip": 6.37,
+    "pfr": 7.03,
+    "rfi": 6.25,
+    "threeBet": 4.07,
+    "foldTo3Bet": 11.16,
+    "betCheckedTo": 28.03,
+    "foldToBet": 37.88,
+    "riverCall": 645.32
+  },
+  "rhoContext": {
+    "vpip": 0.761,
+    "pfr": 0.864,
+    "rfi": 0.937,
+    "threeBet": 0.813,
+    "foldTo3Bet": 0,
+    "betCheckedTo": 0.672,
+    "foldToBet": 0.652,
+    "riverCall": 0.454
+  },
+  "rhoGame": {
+    "vpip": 0.818,
+    "pfr": 0.147,
+    "rfi": 0.047,
+    "threeBet": 0.244,
+    "foldTo3Bet": 0,
+    "betCheckedTo": 0.636,
+    "foldToBet": 0,
+    "riverCall": 0
+  },
+  "n": {
+    "vpip": {
+      "pairsContext": 52,
+      "pairsGame": 50
+    },
+    "pfr": {
+      "pairsContext": 52,
+      "pairsGame": 50
+    },
+    "rfi": {
+      "pairsContext": 32,
+      "pairsGame": 22
+    },
+    "threeBet": {
+      "pairsContext": 32,
+      "pairsGame": 28
+    },
+    "foldTo3Bet": {
+      "pairsContext": 3,
+      "pairsGame": 0
+    },
+    "betCheckedTo": {
+      "pairsContext": 49,
+      "pairsGame": 35
+    },
+    "foldToBet": {
+      "pairsContext": 34,
+      "pairsGame": 24
+    },
+    "riverCall": {
+      "pairsContext": 7,
+      "pairsGame": 3
+    }
+  }
+}

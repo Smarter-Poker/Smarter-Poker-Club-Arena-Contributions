@@ -114,7 +114,11 @@ describe('P12.2 Phase 12 policy digest', () => {
     // (HorseEquilibriumAnchor; lane prior-anchor, readers default OFF).
     // 89 since 2026-12-04: HorseEval scores the bomb-pot facing-bet read on the integer fast score
     // (HorseOmahaFastScore; omahaBombPotFacingBetIsPriced v2, default OFF).
-    expect(closure).toHaveLength(89);
+    // 104 since 2026-12-07: HorseMind and HorseOpponentExploit read opponentWagerFrequencyPricesTheCall
+    // (HorseOpponentWagerFrequency) and opponentRecordIsOnePerPlayer (opponentRecord/: Read, Sections, Decision,
+    // Constants .ts + .json, RecordBetRead, ShowdownReveal) plus the bet-read learners' closure (including
+    // HorseOmahaBetRead, HorseHoldemBetRead, recency modules, and HorseRecordKey).
+    expect(closure).toHaveLength(104);
     expect(closure).toContain('src/engine/HorseStyleShadow.ts');
     expect(HORSE_PHASE12_POLICY_SOURCE_FILES).toContain('src/engine/HorseStyleShadow.ts');
     expect(closure).toContain('src/engine/HorseOpponentStyle.ts');

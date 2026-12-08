@@ -183,6 +183,7 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   holdemFlopFirstBetIsPriced: 'engine/aHoldemFlopFirstBetIsPricedIsFast.law.test.ts',
   holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced:
     'engine/aHoldemTurnFacingBetAfterCheckedFlopIsPeoplePriced.law.test.ts',
+  opponentWagerFrequencyPricesTheCall: 'engine/anOpponentWagerFrequencyPricesTheCall.law.test.ts',
   holdemTournamentRiverBluffIsPriced: 'engine/aHoldemTournamentBluffPriceIsFast.law.test.ts',
   // 2026-12-04 lead-14 MTTBET: a few table lookups per heads-up tournament check (the brain's equity is reused)
   holdemTournamentFirstBetIsPricedOnPeople:
@@ -202,6 +203,8 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   // 2026-12-06 NLH cash Burls / Wave-2 parity: two-sided turn/river facing-bet & raise defence + cash adaptation parity
   holdemFacingBetIsTwoSidedAndRecencyPriced: 'engine/aHoldemCashBurlsParityIsFast.law.test.ts',
   holdemCashAdaptationParityIsPriced: 'engine/aHoldemCashBurlsParityIsFast.law.test.ts',
+  opponentRecordIsOnePerPlayer:
+    'engine/opponentRecord/anOpponentIsReadFromHisOneRecordOnHandOne.law.test.ts',
 });
 
 /** Option -> why it cannot add a decision cost worth a law. */

@@ -8,6 +8,7 @@
  *
  * Each test fails if its corresponding source fix is reverted and passes now.
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Card, CardRank, CardSuit, SeatPlayer } from '../types.js';
 import {
@@ -25,11 +26,37 @@ import {
 } from './HorseLogic.js';
 import { HorseMind } from './HorseMind.js';
 import {
+  HOLDEM_BET_READ_ROW_SLOTS,
+  holdemBetReadBarrelIncrementOf,
+  holdemBetReadIncrementOf,
+  holdemBetReadLearn,
+  holdemBetReadOf,
+  holdemBetReadRaiseIncrementsOf,
+  holdemBetReadRaiseOf,
+  holdemBetReadRecordRowsOf,
+  holdemBetReadReset,
+  holdemBetReadSetRecordRows,
+  holdemBetReadTurnIncrementOf,
+  holdemBetReadTurnLineIncrementOf,
+  holdemBetReadTurnLineOf,
+  holdemBetReadTurnOf,
+  holdemBetReadValidRow,
+  holdemBetReadWithRecency,
+} from './HorseHoldemBetRead.js';
+import {
+  omahaBetReadEpoch,
+  omahaBetReadIncrementsOf,
   omahaBetReadLearn,
+  omahaBetReadOf,
+  omahaBetReadRecordRowsOf,
   omahaBetReadReset,
+  omahaBetReadSetRecordRows,
+  omahaBetReadVersion,
   omahaBetReadWithRecency,
+  omahaBetReadWithRecordRows,
   omahaOwnRecordKeyOf,
   omahaOwnRecordOf,
+  takeOmahaRecordOwnCellRead,
 } from './HorseOmahaBetRead.js';
 import { OMAHA_RECENCY_SPIRAL_MAX_PSEUDO } from './HorseOmahaOwnRecordRecency.js';
 import { potFraction } from './HorseRecordKey.js';
@@ -48,9 +75,24 @@ import {
 } from './IcmModel.js';
 import { clearDecisionHud, installDecisionHud } from './opponentHud/OpponentHud.js';
 import {
+  clearDecisionRecord,
+  decisionRecordInstalled,
+  installDecisionRecord,
+} from './opponentRecord/OpponentRecordDecision.js';
+import {
+  HUD_NLH_FLOP_CONSUMERS,
+  HUD_NLH_PREFLOP_CONSUMERS,
+  HUD_NLH_RIVER_CONSUMERS,
+  HUD_NLH_TOURNAMENT_CONSUMERS,
+  HUD_NLH_TURN_CONSUMERS,
+  HUD_OMAHA_CONSUMERS,
+  OpponentHudStore,
   armOpponentHudFromSwitch,
   armOpponentHudFromTrial,
   opponentHudSnapshotField,
+  opponentRecordSnapshotField,
+  setOpponentHudStoreForTest,
+  supabaseHudDeps,
 } from '../services/OpponentHudStore.js';
 import { harnessStreamSeed } from './harnessStreamSeed.js';
 
@@ -107,12 +149,15 @@ afterEach(() => {
   drainFires();
   disarmBrainTelemetryForTest();
   clearDecisionHud();
+  clearDecisionRecord();
   HorseMind.reset();
   omahaBetReadReset();
+  holdemBetReadReset();
   resetIcmEstimatorCacheForTest();
   resetHandRemoteFieldSnapshotCacheForTest();
   clearPreflopEquitySeededCache();
   armOpponentHudFromTrial(null);
+  setOpponentHudStoreForTest(null);
 });
 
 describe('LAW: 2026-12-07 Forensic Hardening & Co-Activation Invariants', () => {
@@ -931,5 +976,499 @@ describe('LAW: 2026-12-07 Forensic Hardening & Co-Activation Invariants', () => 
     expect(dLoud.action).toBe(dSilent.action);
     expect(dLoud.amount).toBe(dSilent.amount);
     expect(rngLoud).toBe(rngSilent);
+  });
+
+  it('L9 (One-Record Worker Cleanup & Shadow/OWF Isolation): workerRuntime clears decision record in every finally; HorseLogic.decide masks recordRows unless opponentRecordIsOnePerPlayer === true and invalidates memo on packet change', () => {
+    // (a) Source invariant: every installDecisionRecord site in workerRuntime.ts clears in finally next to clearDecisionHud
+    const wr = readFileSync(new URL('./horseDecision/workerRuntime.ts', import.meta.url), 'utf8');
+    const installs = [...wr.matchAll(/\binstallDecisionRecord\(/g)];
+    const clears = [...wr.matchAll(/\bclearDecisionRecord\(\);/g)];
+    expect(installs.length).toBe(3);
+    expect(clears.length).toBe(3);
+    for (const m of clears) {
+      const idx = m.index!;
+      const window = wr.slice(Math.max(0, idx - 60), Math.min(wr.length, idx + 80));
+      expect(window).toMatch(/finally\s*\{\s*clearDecisionRecord\(\);\s*clearDecisionHud\(\);/);
+    }
+
+    // (b) Behavioral lifecycle + shadow/trial/OWF-only isolation in HorseLogic.decide:
+    // Store holds 14 honest value bets for iso-v; installed packet.bet holds 30 pure bluffs.
+    // With opponentRecordIsOnePerPlayer OFF, packet.bet MUST NOT leak into HorseLogic.decide.
+    const t0 = Date.UTC(2026, 11, 1, 0, 0, 0);
+    for (let i = 0; i < 14; i++) {
+      omahaBetReadLearn({
+        handKey: `iso-val-${i}`,
+        variant: 'plo5',
+        mode: 'cash',
+        boardCount: 1,
+        bombPot: false,
+        handTimestampMs: t0 + i * 60_000,
+        board: cards('AsKdQhJc9s'),
+        actions: [
+          {
+            stage: 'preflop',
+            userId: 'iso-v',
+            action: 'raise',
+            amount: 6,
+            timestamp: t0 + i * 60_000,
+          },
+          {
+            stage: 'preflop',
+            userId: 'iso-h',
+            action: 'call',
+            amount: 6,
+            timestamp: t0 + i * 60_000 + 1,
+          },
+          {
+            stage: 'river',
+            userId: 'iso-v',
+            action: 'bet',
+            amount: 12,
+            timestamp: t0 + i * 60_000 + 2,
+          },
+          {
+            stage: 'river',
+            userId: 'iso-h',
+            action: 'call',
+            amount: 12,
+            timestamp: t0 + i * 60_000 + 3,
+          },
+        ],
+        shown: new Map([['iso-v', cards('TsAh2d3c4h')]]), // Broadway straight (2 hole cards: T+A with KQJ)
+        showdown: [{ user_id: 'iso-v', mucked: false }],
+      });
+    }
+    const bluffRows = omahaBetReadRecordRowsOf(
+      Array.from({ length: 30 }, (_, i) => ({
+        handKey: `iso-blf-${i}`,
+        variant: 'plo5' as const,
+        mode: 'cash' as const,
+        boardCount: 1,
+        bombPot: false,
+        board: cards('AsKdQhJc9s'),
+        actions: [
+          { stage: 'preflop', seat: 1, userId: 'iso-v', action: 'raise', amount: 6 },
+          { stage: 'preflop', seat: 2, userId: 'iso-h', action: 'call', amount: 6 },
+          { stage: 'river', seat: 1, userId: 'iso-v', action: 'bet', amount: 12 },
+          { stage: 'river', seat: 2, userId: 'iso-h', action: 'call', amount: 12 },
+        ],
+        shown: new Map([['iso-v', cards('2c3d4h5s6c')]]), // bluff
+        showdown: [{ user_id: 'iso-v', mucked: false }],
+      })).flatMap(omahaBetReadIncrementsOf),
+      'plo5',
+      'table'
+    );
+    const bluffRecordObj = bluffRows.get('iso-v') ?? {};
+    const hero = seat({
+      seat: 2,
+      user_id: 'iso-h',
+      cards: cards('AcKc2d3h4s'), // top two pair bluff catcher on AKQJ9
+      stack: 100,
+      bet: 0,
+      totalInvested: 6,
+    });
+    const villain = seat({
+      seat: 1,
+      user_id: 'iso-v',
+      stack: 88,
+      bet: 12,
+      totalInvested: 18,
+    });
+    const gs = {
+      stage: 'river',
+      gameVariant: 'plo5',
+      gameMode: 'cash',
+      bettingStructure: 'pot_limit',
+      pot: 24,
+      currentBet: 12,
+      toCall: 12,
+      minRaise: 12,
+      minRaiseTo: 24,
+      maxRaiseTo: 60,
+      bigBlind: 2,
+      smallBlind: 1,
+      dealerSeat: 2,
+      communityCards: cards('AsKdQhJc9s'),
+      players: [villain, hero],
+      actionHistory: [
+        {
+          stage: 'preflop',
+          seat: 1,
+          userId: 'iso-v',
+          action: 'raise',
+          amount: 6,
+          timestamp: t0 + 999_000,
+        },
+        {
+          stage: 'preflop',
+          seat: 2,
+          userId: 'iso-h',
+          action: 'call',
+          amount: 6,
+          timestamp: t0 + 999_001,
+        },
+        {
+          stage: 'river',
+          seat: 1,
+          userId: 'iso-v',
+          action: 'bet',
+          amount: 12,
+          timestamp: t0 + 999_002,
+        },
+      ],
+      legalActions: ['fold', 'call', 'raise'],
+      stateSchemaVersion: 1,
+    } as unknown as HorseGameStateV2;
+
+    const baseOpts = {
+      omahaFacingBetEv: true,
+      omahaFacingBetPriorIsPeopleMeasured: true,
+      omahaBetReadIsPerOpponent: true,
+      telemetry: false,
+      decisionTimeMs: t0 + 1_000_000,
+    } as const;
+
+    seedFastRandom(harnessStreamSeed('iso-test', 0));
+    const dNoPacket = HorseLogic.decide(hero, gs, 'balanced', UNIT_MODS, baseOpts);
+
+    // Install packet with bluff bet rows, but leave opponentRecordIsOnePerPlayer OFF (shadow/trial/OWF-only case)
+    const packetWithBluffs = {
+      v: 1,
+      ctx: { family: 'plo5', mode: 'cash', size: 'hu', speed: 'table' },
+      constants: 'test',
+      opponents: { 'iso-v': {} },
+      bet: { 'iso-v': { o: bluffRecordObj, h: null } },
+      wag: {},
+    };
+    installDecisionRecord(packetWithBluffs);
+    expect(decisionRecordInstalled()).toBe(true);
+
+    seedFastRandom(harnessStreamSeed('iso-test', 0));
+    const dMasked = HorseLogic.decide(hero, gs, 'balanced', UNIT_MODS, baseOpts);
+    expect(dMasked.action).toBe(dNoPacket.action);
+    expect(dMasked.amount).toBe(dNoPacket.amount);
+
+    // Turning opponentRecordIsOnePerPlayer ON on the exact same (hero, gs) references MUST invalidate memo and see bluffs
+    seedFastRandom(harnessStreamSeed('iso-test', 0));
+    const dOneRecord = HorseLogic.decide(hero, gs, 'balanced', UNIT_MODS, {
+      ...baseOpts,
+      opponentRecordIsOnePerPlayer: true,
+    });
+    expect(dOneRecord.action).toBe('call');
+
+    // Swapping installed packet to empty bet rows on the SAME (hero, gs) references MUST NOT serve stale memo
+    installDecisionRecord({ ...packetWithBluffs, bet: { 'iso-v': { o: {}, h: null } } });
+    const eBeforeClear = omahaBetReadEpoch();
+    clearDecisionRecord();
+    expect(decisionRecordInstalled()).toBe(false);
+    expect(omahaBetReadEpoch()).toBeGreaterThan(eBeforeClear);
+  });
+
+  it('L10 (HorseOmahaBetRead Epoch, Leave-One-Out ownRow, & RecordRowsOf Restoration): recordRows bumps epoch/version, preserves popValShare leave-one-out under recency, and restores recency/pending state', () => {
+    const t0 = Date.UTC(2026, 11, 1, 0, 0, 0);
+    // Seed 20 population river bets (12 value, 8 bluff -> 0.60 value) from OTHER players; loo-v has 0 store rows.
+    for (let i = 0; i < 20; i++) {
+      const uid = `loo-pop-${i % 5}`;
+      const isVal = i < 12;
+      omahaBetReadLearn({
+        handKey: `loo-pop-h-${i}`,
+        variant: 'plo5',
+        mode: 'cash',
+        boardCount: 1,
+        bombPot: false,
+        handTimestampMs: t0 + i * 60_000,
+        board: cards('AsKdQhJc9s'),
+        actions: [
+          { stage: 'preflop', userId: uid, action: 'raise', amount: 6, timestamp: t0 + i * 60_000 },
+          {
+            stage: 'preflop',
+            userId: 'loo-c',
+            action: 'call',
+            amount: 6,
+            timestamp: t0 + i * 60_000 + 1,
+          },
+          {
+            stage: 'river',
+            userId: uid,
+            action: 'bet',
+            amount: 12,
+            timestamp: t0 + i * 60_000 + 2,
+          },
+          {
+            stage: 'river',
+            userId: 'loo-c',
+            action: 'call',
+            amount: 12,
+            timestamp: t0 + i * 60_000 + 3,
+          },
+        ],
+        shown: new Map([[uid, isVal ? cards('TsAh2d3c4h') : cards('2c3d4h5s6c')]]),
+        showdown: [{ user_id: uid, mucked: false }],
+      });
+    }
+
+    // Build 20 shown value bets in recordRows for loo-v (exceeds pop's 12 value bets!)
+    const looRowsMap = omahaBetReadRecordRowsOf(
+      Array.from({ length: 20 }, (_, i) => ({
+        handKey: `loo-rec-${i}`,
+        variant: 'plo5' as const,
+        mode: 'cash' as const,
+        boardCount: 1,
+        bombPot: false,
+        board: cards('AsKdQhJc9s'),
+        actions: [
+          { stage: 'preflop', seat: 1, userId: 'loo-v', action: 'raise', amount: 6 },
+          { stage: 'preflop', seat: 2, userId: 'loo-c', action: 'call', amount: 6 },
+          { stage: 'river', seat: 1, userId: 'loo-v', action: 'bet', amount: 12 },
+          { stage: 'river', seat: 2, userId: 'loo-c', action: 'call', amount: 12 },
+        ],
+        shown: new Map([['loo-v', cards('TsAh2d3c4h')]]),
+        showdown: [{ user_id: 'loo-v', mucked: false }],
+      })).flatMap(omahaBetReadIncrementsOf),
+      'plo5',
+      'table'
+    );
+    const looRows = {
+      'loo-v': looRowsMap.get('loo-v') ?? {},
+    };
+
+    // (a) Epoch & version bump on setRecordRows and withRecordRows
+    const e0 = omahaBetReadEpoch();
+    const v0 = omahaBetReadVersion();
+    omahaBetReadSetRecordRows(looRows);
+    const e1 = omahaBetReadEpoch();
+    const v1 = omahaBetReadVersion();
+    expect(e1).toBeGreaterThan(e0);
+    expect(v1).not.toBe(v0);
+    omahaBetReadSetRecordRows(null);
+    expect(omahaBetReadEpoch()).toBeGreaterThan(e1);
+
+    // (b) Leave-one-out under recency + recordRows must subtract store's ownRow (0), NOT recordRows (20)
+    const key = omahaOwnRecordKeyOf({
+      game: 'plo5',
+      street: 'river',
+      size: potFraction(1.0),
+      line: 'any',
+      countsHidden: false,
+    });
+    const rec = omahaBetReadWithRecordRows(looRows, () =>
+      omahaBetReadWithRecency(true, () => omahaOwnRecordOf('loo-v', key, false), t0 + 3_600_000)
+    );
+    expect(rec).not.toBeNull();
+    expect(rec!.shown).toBe(20);
+    expect(rec!.value).toBe(20);
+    expect(Number.isFinite(rec!.shown)).toBe(true);
+    expect(Number.isFinite(rec!.value)).toBe(true);
+
+    // (c) omahaBetReadRecordRowsOf inside an active recency frame restores activeRecency and ownCellPending
+    omahaBetReadWithRecency(
+      true,
+      () => {
+        omahaOwnRecordOf('loo-pop-0', key, true);
+        // pending flag is now true; building recordRows must NOT clobber it or disable recency
+        const built = omahaBetReadRecordRowsOf([], 'plo5', 'table');
+        expect(built.size).toBe(0);
+        expect(takeOmahaRecordOwnCellRead()).toBe(true);
+        // store read still works cleanly
+        expect(omahaBetReadOf('loo-pop-0', 'plo5', 'river', 1.0, false)).not.toBeNull();
+      },
+      t0 + 3_600_000
+    );
+  });
+
+  it('L11 (HorseHoldemBetRead 166-Slot & Tournament Isolation): 166-slot recordRowsOf validates cleanly and cash recordRows never contaminate tournament reads', () => {
+    // River (72) + Turn (24) + Barrel (2) + TurnLine (48) + Raise (12) + Freq (8) = 166 slots
+    expect(HOLDEM_BET_READ_ROW_SLOTS).toBe(166);
+
+    const t0 = Date.UTC(2026, 11, 1, 0, 0, 0);
+    const riverHand = (id: string, mode: 'cash' | 'tournament', hole: Card[], ts: number) => ({
+      handKey: id,
+      variant: 'nlh' as const,
+      mode,
+      boardCount: 1,
+      bombPot: false,
+      handTimestampMs: ts,
+      board: cards('AsKdQhJc2s'),
+      actions: [
+        { stage: 'preflop', seat: 1, userId: 'nlh-v', action: 'raise', amount: 6, timestamp: ts },
+        {
+          stage: 'preflop',
+          seat: 2,
+          userId: 'nlh-h',
+          action: 'call',
+          amount: 6,
+          timestamp: ts + 1,
+        },
+        { stage: 'flop', seat: 2, userId: 'nlh-h', action: 'check', amount: 0, timestamp: ts + 2 },
+        { stage: 'flop', seat: 1, userId: 'nlh-v', action: 'bet', amount: 6, timestamp: ts + 3 },
+        { stage: 'flop', seat: 2, userId: 'nlh-h', action: 'call', amount: 6, timestamp: ts + 4 },
+        { stage: 'turn', seat: 2, userId: 'nlh-h', action: 'check', amount: 0, timestamp: ts + 5 },
+        { stage: 'turn', seat: 1, userId: 'nlh-v', action: 'bet', amount: 12, timestamp: ts + 6 },
+        { stage: 'turn', seat: 2, userId: 'nlh-h', action: 'call', amount: 12, timestamp: ts + 7 },
+        { stage: 'river', seat: 2, userId: 'nlh-h', action: 'check', amount: 0, timestamp: ts + 8 },
+        { stage: 'river', seat: 1, userId: 'nlh-v', action: 'bet', amount: 24, timestamp: ts + 9 },
+        {
+          stage: 'river',
+          seat: 2,
+          userId: 'nlh-h',
+          action: 'call',
+          amount: 24,
+          timestamp: ts + 10,
+        },
+      ],
+      shown: new Map([['nlh-v', hole]]),
+      showdown: [{ user_id: 'nlh-v', mucked: false }],
+    });
+
+    // Learn 6 tournament value hands and 2 cash value hands in the store
+    for (let i = 0; i < 6; i++) {
+      holdemBetReadLearn(riverHand(`t-val-${i}`, 'tournament', cards('Ts9s'), t0 + i * 60_000));
+    }
+    for (let i = 0; i < 2; i++) {
+      holdemBetReadLearn(riverHand(`c-val-${i}`, 'cash', cards('Ts9s'), t0 + i * 60_000));
+    }
+
+    // Build 15 cash bluff hands via holdemBetReadRecordRowsOf (inside active recency to also test finally restore)
+    const row = new Array<number>(HOLDEM_BET_READ_ROW_SLOTS).fill(0);
+    holdemBetReadWithRecency(
+      true,
+      () => {
+        for (let i = 0; i < 15; i++) {
+          const h = riverHand(`rec-blf-${i}`, 'cash', cards('3c4d'), t0 + i * 60_000);
+          const perHand = holdemBetReadRecordRowsOf({
+            river: holdemBetReadIncrementOf(h),
+            turn: holdemBetReadTurnIncrementOf(h),
+            barrel: holdemBetReadBarrelIncrementOf(h),
+            turnLine: holdemBetReadTurnLineIncrementOf(h),
+            raises: holdemBetReadRaiseIncrementsOf(h),
+          });
+          const r = perHand.get('nlh-v');
+          expect(r).toBeDefined();
+          expect(r!.length).toBe(HOLDEM_BET_READ_ROW_SLOTS);
+          for (let j = 0; j < r!.length; j++) row[j] += r![j]!;
+        }
+      },
+      t0 + 3_600_000
+    );
+    expect(holdemBetReadValidRow(row)).toBe(true);
+
+    // Install cash recordRows: cash read MUST see the 15 bluffs; tournament reads MUST remain 100% isolated (6 value hands)!
+    holdemBetReadSetRecordRows({ 'nlh-v': row });
+    const cashRiver = holdemBetReadOf('nlh-v', 'b', 0.5, 'cash');
+    const tourneyRiver = holdemBetReadOf('nlh-v', 'b', 0.5, 'tournament');
+    const tourneyTurn = holdemBetReadTurnOf('nlh-v', 0.5, 'tournament');
+    const tourneyTurnLine = holdemBetReadTurnLineOf('nlh-v', 'b', 0.5, 'tournament');
+    const tourneyRaise = holdemBetReadRaiseOf('nlh-v', 'river', 'tournament');
+
+    const sumCell = (cell: readonly number[] | null | undefined): number =>
+      cell ? cell.reduce((a, b) => a + b, 0) : 0;
+    expect(sumCell(cashRiver)).toBe(15);
+    expect(sumCell(tourneyRiver)).toBe(6);
+    expect(sumCell(tourneyTurnLine)).toBe(6);
+    // Store-isolated checks never see cash's 15
+    expect(sumCell(tourneyTurn)).not.toBe(15);
+    expect(sumCell(tourneyRaise)).not.toBe(15);
+  });
+
+  it('L12 (OpponentHudStore 6-Consumer Preservation, Trial Record Arming, NLH Prewarm, & N-1 RPC Fallback)', async () => {
+    // (a) All 6 consumer lists preserved & opponentWagerFrequencyPricesTheCall wired into NLH river/turn
+    expect(HUD_OMAHA_CONSUMERS.length).toBeGreaterThanOrEqual(4);
+    expect(HUD_NLH_RIVER_CONSUMERS).toContain('opponentWagerFrequencyPricesTheCall');
+    expect(HUD_NLH_TURN_CONSUMERS).toContain('opponentWagerFrequencyPricesTheCall');
+    expect(HUD_NLH_FLOP_CONSUMERS).toContain('holdemCashAdaptationParityIsPriced');
+    expect(HUD_NLH_PREFLOP_CONSUMERS).toContain('holdemCashAdaptationParityIsPriced');
+    expect(HUD_NLH_TOURNAMENT_CONSUMERS).toContain('holdemTournamentPostflopParityIsPriced');
+
+    // (b) Source invariant: setRecordReason is called BEFORE setArmed in applyHudConsumerFlags
+    const storeSrc = readFileSync(
+      new URL('../services/OpponentHudStore.ts', import.meta.url),
+      'utf8'
+    );
+    const applyStart = storeSrc.indexOf('function applyHudConsumerFlags(');
+    const applyEnd = storeSrc.indexOf('\n}\n', applyStart);
+    const applyBody = storeSrc.slice(applyStart, applyEnd);
+    const idxSetRecord = applyBody.indexOf('store.setRecordReason(');
+    const idxSetArmed = applyBody.indexOf('store.setArmed(');
+    expect(idxSetRecord).toBeGreaterThan(0);
+    expect(idxSetArmed).toBeGreaterThan(idxSetRecord);
+
+    // (c) Trial-aware arming + NLH prewarm when recordOn() + coexistence of opponentHudSnapshotField & opponentRecordSnapshotField
+    const prewarmedFamilies: string[] = [];
+    const mockStore = new OpponentHudStore({
+      async read() {
+        return [];
+      },
+      async recent(family) {
+        prewarmedFamilies.push(family);
+        return [];
+      },
+      async upsert() {
+        return [];
+      },
+      async handsPage() {
+        return [];
+      },
+      now: () => Date.UTC(2026, 11, 7, 12, 0, 0),
+    });
+    setOpponentHudStoreForTest(mockStore);
+    armOpponentHudFromSwitch({
+      status: 'ok',
+      config: { version: 1, options: {} },
+    });
+    armOpponentHudFromTrial('opponentRecordIsOnePerPlayer');
+    expect(mockStore.recordOn()).toBe(true);
+    for (let i = 0; i < 40 && !mockStore.lastActivation; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(prewarmedFamilies).toContain('nlh');
+
+    // Both snapshot field helpers coexist cleanly on the same gameState
+    const sampleGs = {
+      stage: 'river',
+      gameVariant: 'plo5',
+      gameMode: 'cash',
+      players: [seat({ seat: 1, user_id: 'u-hero' }), seat({ seat: 2, user_id: 'u-prewarm-1' })],
+    } as unknown as HorseGameStateV2;
+    const hudField = opponentHudSnapshotField(sampleGs, 'u-hero', Date.UTC(2026, 11, 7, 12, 0, 0));
+    const recField = opponentRecordSnapshotField(sampleGs, 'u-hero');
+    expect(hudField).toBeDefined();
+    expect(recField).toBeDefined();
+
+    // Preserving tournament consumer arming without enabling recordOn
+    armOpponentHudFromTrial('holdemTournamentPostflopParityIsPriced');
+    expect(mockStore.recordOn()).toBe(false);
+
+    // (d) N-1 fallback: fn_opponent_hud_hands_page_v2 PGRST202 falls back cleanly to fn_opponent_hud_hands_page
+    const rpcsCalled: string[] = [];
+    const fakeClient = {
+      rpc(name: string) {
+        rpcsCalled.push(name);
+        const res =
+          name === 'fn_opponent_hud_hands_page_v2'
+            ? {
+                data: null,
+                error: {
+                  code: 'PGRST202',
+                  message:
+                    'Could not find the function public.fn_opponent_hud_hands_page_v2 in the schema cache',
+                },
+              }
+            : {
+                data: [{ id: 'fallback-hand-1', created_at: '2026-12-07T00:01:00Z' }],
+                error: null,
+              };
+        return { abortSignal: () => Promise.resolve(res) };
+      },
+    };
+    const deps = supabaseHudDeps(fakeClient);
+    const rows = await deps.handsPage!(
+      '2026-12-07T00:00:00Z',
+      '00000000-0000-0000-0000-000000000000',
+      10,
+      new AbortController().signal,
+      '2026-12-07T01:00:00Z'
+    );
+    expect(rpcsCalled).toEqual(['fn_opponent_hud_hands_page_v2', 'fn_opponent_hud_hands_page']);
+    expect(rows).toEqual([{ id: 'fallback-hand-1', created_at: '2026-12-07T00:01:00Z' }]);
   });
 });

@@ -261,6 +261,26 @@ export const HORSE_REFERENCE_DECISION_SOURCE_REASONS: Readonly<Record<string, st
       'the one opponent-profile accessor (hudStat, hudRecall) and the decision packet the worker installs from the request; shrinkage toward the population prior; pure, no database, no clock',
     'src/engine/HorseEquilibriumAnchor.ts':
       'the equilibrium anchor of the opponent reads (lane prior-anchor 2026-11-26): indifference anchors and stated reference frequencies, k >= 20, and the decision-scoped mode set only with omahaOpponentLifetimeHud and omahaOpponentLifetimeHudDecides or omahaPreflopReadIsPricedFromLifetime on (default OFF); the math core prices responders at its anchor fold; pure, no database, no clock',
+    'src/engine/opponentRecord/OpponentRecordRead.ts':
+      "the default-off one opponent record (lane SEATJOIN 2026-12-05, opponentRecordIsOnePerPlayer): his read for the decision's context from his own cell, his other contexts and games and people, at measured offsets and agreement; pure, no database, no clock",
+    'src/engine/opponentRecord/OpponentRecordSections.ts':
+      "the one opponent record's sections (opponentRecordIsOnePerPlayer, default off): per-context public counts and the derived bet-read rows; set-determined, public fields only",
+    'src/engine/opponentRecord/OpponentRecordDecision.ts':
+      'the decision-scoped install of the one opponent record packet (opponentRecordIsOnePerPlayer, default off): counters for the exploit read and the bet-read rows; absent packet installs nothing',
+    'src/engine/opponentRecord/OpponentRecordConstants.ts':
+      "the one opponent record's measured constants loader (people-only fit; opponentRecordIsOnePerPlayer, default off)",
+    'src/engine/opponentRecord/OpponentRecordConstants.json':
+      "the one opponent record's measured constants (K, context and game agreement and offsets; people only, fit window Nov 4-20 2026)",
+    'src/engine/opponentRecord/RecordBetRead.ts':
+      "the one opponent record's bet-read rows of a hand (opponentRecordIsOnePerPlayer, default off): the bet-read learners' own increments from the showdown reveal only; derived counts, no card",
+    'src/engine/opponentRecord/ShowdownReveal.ts':
+      "the one opponent record's only card input (opponentRecordIsOnePerPlayer, default off): holdings of unmucked showdown entries only",
+    'src/engine/opponentRecord/OpponentWagerRead.ts':
+      'the default-off read of his wagers from his one record (opponentWagerFrequencyPricesTheCall v2, lane AGGREAD lead-15 2026-12-05): first-wager rate, called and resolved wagers, folds to a raise; people prior, other games shrunk in; posterior on a fixed grid; pure, no database, no clock',
+    'src/engine/opponentRecord/OpponentWagerReadConstants.ts':
+      "the wager read's measured constants loader (people-only fit; opponentWagerFrequencyPricesTheCall, default off)",
+    'src/engine/opponentRecord/OpponentWagerReadConstants.json':
+      "the wager read's measured constants (people's rate and composition cells, composition-frequency slope, fold to a raise, cross-game carry; people only, fit window Nov 4-20 2026)",
     'src/engine/opponentHud/OpponentHudProfile.ts':
       'the lifetime public opponent profile: statistic registry, public hand record and recall keys read by the accessor; public fields only',
     'src/engine/HorseOmahaRiverCurrentNutsCallFloor.ts':
@@ -303,6 +323,8 @@ export const HORSE_REFERENCE_DECISION_SOURCE_REASONS: Readonly<Record<string, st
       "the default-off people-measured Hold'em river facing-bet prior (lead-9 2026-11-27, holdemRiverFacingBetPriorIsPeopleMeasured): what a heads-up NLH cash river first bet is, the bettor's own shown river bets shrunk to people's measured river first bets by size, line and pot type (shown cards only), shrunk to equilibrium; a fold becomes a call only when the call clears its sampling error",
     'src/engine/HorseHoldemTurnRiverPlan.ts':
       "the default-off Hold'em turn call priced with a river plan (lead-10 2026-11-28, holdemTurnFacingBetAfterCheckedFlopIsPeoplePriced): a heads-up NLH cash turn stab after a checked flop, his turn range from his own stabs shrunk to people's measured turn bets (hidden bets counted) and equilibrium, his river barrel from his own shown river bets shrunk to people's and equilibrium; a fold becomes a call only when the call is worth more than the fold with the river played to that plan, and the plan's river calls are made",
+    'src/engine/HorseOpponentWagerFrequency.ts':
+      "the default-off wager-frequency price (lead-14 2026-12-04, opponentWagerFrequencyPricesTheCall): the bettor's lifetime public first-wager and raise frequency (OPPONENT-HUD) shrunk to people's measured rate, bridged two-sided to his non-value share and evaluated one posterior sd either side inside the existing PLO and NLH facing-wager prices; call above the band, fold below it; never a raise",
     'src/engine/HorseHoldemBetRead.ts':
       "the per-player record behind HorseHoldemFacingBetPeoplePrior.ts (lead-9 2026-11-27): what a player's called heads-up NLH cash river first bets were shown to be, by line, size and region (showdown reveals only; memory only; read only while holdemRiverFacingBetPriorIsPeopleMeasured is on)",
     'src/engine/HorseHoldemFacingBetPeoplePriorTables.json':

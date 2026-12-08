@@ -124,6 +124,13 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   horse_estimates_seeded_decided: 'horseEstimatesAreSeededPerNode',
   // PLO-OWNER lead-9 lane RV (ported & hardened 2026-12-07): counting called-and-mucked river bets changed the river verdict
   omaha_river_mucked_bets_record_changed: 'omahaRiverRecordCountsMuckedBets',
+  // lead-15 SEATJOIN 2026-12-05: per-hand receipt when a decision read the player's one opponent record (before: none)
+  opponent_record_one_per_player_decided: 'opponentRecordIsOnePerPlayer',
+  // lead-14 AGGREAD 2026-12-04: the two-sided wager-frequency price (call -> fold and fold -> call)
+  owf_omaha_call: 'opponentWagerFrequencyPricesTheCall',
+  owf_omaha_fold: 'opponentWagerFrequencyPricesTheCall',
+  owf_holdem_call: 'opponentWagerFrequencyPricesTheCall',
+  owf_holdem_fold: 'opponentWagerFrequencyPricesTheCall',
 } as const;
 
 export const HAND_OPTION_RECEIPT_OPTIONS = [
@@ -186,6 +193,10 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'horseCoreEvIsDeterministic',
   'horseEstimatesAreSeededPerNode',
   'omahaRiverRecordCountsMuckedBets',
+  // lead-15 SEATJOIN 2026-12-05: one lifetime opponent record per player
+  'opponentRecordIsOnePerPlayer',
+  // lead-14 AGGREAD 2026-12-04: the two-sided wager-frequency price
+  'opponentWagerFrequencyPricesTheCall',
 ] as const;
 export type HandOptionReceiptOption = (typeof HAND_OPTION_RECEIPT_OPTIONS)[number];
 

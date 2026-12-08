@@ -34,6 +34,7 @@
  * Identity never enters: the same arithmetic for every bettor; only the data is people-only.
  */
 import { noteFire } from './BrainTelemetry.js';
+import { opponentWagerFrequencyPriorMeans, type OwfBridge } from './HorseOpponentWagerFrequency.js';
 import { omahaRiverPotCell, type OmahaRiverPotKey } from './HorseOmahaRiverPotPrior.js';
 import {
   noteRecordComparison,
@@ -69,6 +70,33 @@ import {
 export const OMAHA_PEOPLE_PRIOR_ANCHOR_BETS = 30;
 /** Pseudo-bets of the people share behind his own shown bets (OMAHA_EV_SIZE_READ_PRIOR). */
 export const OMAHA_PEOPLE_PRIOR_RECORD_BETS = 8;
+
+/**
+ * opponentWagerFrequencyPricesTheCall (default off): the prior means of his record's not-value rate (mean, and the
+ * edges least and most favourable to a call) that his wager-frequency bridge gives. The weight of the prior mean
+ * behind his shown record is read from THE ONE RATIO (omahaPeoplePriorRecordRatio is linear in the prior mean), so
+ * the record-versus-people arithmetic stays in that function (law aRecordReadOrWriteUsesTheSharedKey).
+ */
+export function omahaPeoplePriorFrequencyMeans(
+  br: OwfBridge,
+  record: { shown: number; value: number } | null | undefined,
+  ref: KeyedReference
+): { mean: number; lo: number; hi: number } | null {
+  const pNT = ref.value;
+  if (pNT === null || !(pNT > 0)) return null;
+  const rec = record ?? null;
+  const shown = rec && Number.isFinite(rec.shown) && rec.shown > 0 ? rec.shown : 0;
+  const nonValue = shown > 0 ? Math.max(0, shown - Math.max(0, Number(rec!.value) || 0)) : 0;
+  // w = weight of the prior mean in his record's rate: ratio(1) - ratio(0) = w / pNT
+  const w =
+    (omahaPeoplePriorRecordRatio(rec, ref, 1, 'peoplePrior').ratio -
+      omahaPeoplePriorRecordRatio(rec, ref, 0, 'peoplePrior').ratio) *
+    pNT;
+  if (!(w > 0) || w > 1 + 1e-9) return null;
+  // the pseudo-bets that weight implies (any value when nothing is shown: w is then 1)
+  const k = shown > 0 && w < 1 ? (w * shown) / (1 - w) : 1;
+  return opponentWagerFrequencyPriorMeans(br, shown, nonValue, k);
+}
 export const OMAHA_PEOPLE_PRIOR_MIN = 0.02;
 export const OMAHA_PEOPLE_PRIOR_MAX = 0.65;
 
@@ -109,6 +137,10 @@ export interface OmahaPeoplePriorInput {
    *  that line (HorseMind.omahaCheckedLineRecordOf); the non-value share it allows replaces people's as the prior mean
    *  of his shown record. Read only when `frequency` is absent (the caller prices the two separately). */
   lineFrequency?: { bets: number; opps: number } | null;
+  /** opponentWagerFrequencyPricesTheCall (default off): the prior mean of his record's not-value rate, in the record's
+   *  unit, set by his wager frequency (HorseOpponentWagerFrequency); replaces `frequency` / `lineFrequency` and is read
+   *  for a bet or a raise, turn or river, both directions (absent / null: unchanged). */
+  owfPriorMean?: number | null;
   /** Emit `omaha_record_own_cell_read` telemetry only when explicitly opted in (`telemetry === true`). Default false. */
   telemetry?: boolean;
 }
@@ -391,7 +423,12 @@ export function omahaPeoplePriorShare(input: OmahaPeoplePriorInput): OmahaPeople
     !freq && input.lineFrequency && input.street === 'river' && !input.isRaise
       ? omahaRiverLinePrior(input.lineFrequency, freqPnt)
       : null;
-  const priorMean = freq ? freq.nonValue : line ? line.nonValue : undefined;
+  const owf =
+    typeof input.owfPriorMean === 'number' && Number.isFinite(input.owfPriorMean)
+      ? input.owfPriorMean
+      : undefined;
+  const priorMean =
+    owf !== undefined ? owf : freq ? freq.nonValue : line ? line.nonValue : undefined;
   const { ratio, shown, ownCellRead } = omahaPeoplePriorRecordRatio(
     ownThin ? null : rec,
     ownThin ? peopleRef : ref,

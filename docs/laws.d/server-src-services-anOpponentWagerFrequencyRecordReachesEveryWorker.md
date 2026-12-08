@@ -1,0 +1,3 @@
+# server/src/services/anOpponentWagerFrequencyRecordReachesEveryWorker.law.test.ts
+
+The wager-frequency record (opponentWagerFrequencyPricesTheCall) is one record for every decision worker: packets built by the one OPPONENT-HUD store for eight decisions hold the same counts of the same opponent, counted from his first opportunity (a bet folded to included), and every packet built after the store accepts a hand includes it. The option's reads use only the decision's packet (never HorseMind's mirrored counters), and the store applies the accepted hand before the hand's observation is enqueued, so a mirror backlog cannot delay or drop it. NLH heads-up turn/river packets ride while the option's switch row is on, shadow or on_shadow, and not while off.

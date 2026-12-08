@@ -4,6 +4,7 @@ import {
   mergeMultiwayRiverStates,
   type MultiwayRiverReadState,
 } from './HorseMultiwayRiverRead.js';
+import { owfEvidenceWeight } from './HorseOpponentWagerFrequency.js';
 import { omahaTightRead, type OmahaTightRead } from './HorseOmahaTightOpponent.js';
 import { huTightFolderRead, type HuTightFolderRead } from './HorseHuTightBigBlindSteal.js';
 import { omahaReadConditional, type OmahaReadConditional } from './HorseOmahaReadConditional.js';
@@ -63,6 +64,13 @@ import {
   type HorseWinnerReadState,
 } from './HorseWinnerRead.js';
 import { hudExploitCounters } from './opponentHud/OpponentHudExploit.js';
+import {
+  decisionRecordIdentity,
+  recordEvidenceWeight,
+  recordExploitCounters,
+  recordStyleOf,
+} from './opponentRecord/OpponentRecordDecision.js';
+import { OPPONENT_RECORD_CONSTANTS } from './opponentRecord/OpponentRecordConstants.js';
 import { noteFire, withBrainTelemetrySuspended } from './BrainTelemetry.js';
 import { bettingStructureFor, type BettingStructure } from './BettingStructure.js';
 import {
@@ -138,6 +146,7 @@ import {
   looseCallerWidth,
   maniacRaiseWidth,
   withManiacSampleGate,
+  withManiacShrinkage,
   withManiacShortHandedReach,
   mergeExploitRows,
   mergeFlopStabRows,
@@ -173,6 +182,7 @@ import {
   preRepairDiscount,
   type PersistedHandForProvenance,
   riverFirstBetFractions,
+  STYLE_STRONG_HAND_NAMES,
   inFormatShownTallies,
   inFormatAggressionTallies,
   postflopAggressionIncrements,
@@ -445,6 +455,9 @@ export function aggressionShownAsValue(
 /** L-016 (2026-11-15): which style map an import fills; 'lightning' = the Lightning-only maps. */
 export type StyleMapTarget = 'pooled' | 'lightning';
 export interface DecisionReadOptions {
+  /** opponentRecordIsOnePerPlayer (lane SEATJOIN 2026-12-05): every exploit read's counters come from the decision's
+   *  one-record field (OpponentRecordDecision); no worker row, no size donor, no sample gate, no presumption. */
+  opponentRecordIsOnePerPlayer?: boolean;
   postflopFoldRate?: boolean;
   /** omahaManiacReRaiseWidthMeasured (2026-11-15): a maniac's re-raise is
    *  read at his own measured re-raise rate once it rests on
@@ -534,6 +547,10 @@ export interface DecisionReadOptions {
    *  lifetime read) and the style read used for the decision has no supported individual read, the lifetime maniac
    *  multiplier stays neutral. Only an explicit true engages. */
   holdemCallDownNeedsStyleEvidence?: boolean;
+  /** opponentWagerFrequencyPricesTheCall (PLO-OWNER lead-14 AGGREAD, default off): in no-limit hold'em the maniac
+   *  sample gate's floors become the continuous shrunk width (withManiacShrinkage) and the call-down withhold becomes
+   *  the continuous weight n / (n + K). Only an explicit true engages; absent, every read is what it was. */
+  opponentWagerFrequencyPricesTheCall?: boolean;
   /** L-016 (2026-11-15): HorseDecideOpts.lightningStyleReadSeparate, carried with the scope ONLY for a decision whose
    *  public memory domain is Lightning. The style read then takes postflop aggression, river size buckets and the
    *  Horse reference from the Lightning-only maps. Absent, the style read is what it was. */
@@ -862,17 +879,9 @@ export interface ExploitProfile {
 
 const NEUTRAL_EXPLOIT: ExploitProfile = { bluffMod: 1, callDownMod: 1, valueThinMod: 1 };
 
-/** V16: hand names that count as VALUE behind a big river bet. */
-const STRONG_HAND_NAMES = new Set([
-  'two pair',
-  'three of a kind',
-  'straight',
-  'flush',
-  'full house',
-  'four of a kind',
-  'straight flush',
-  'royal flush',
-]);
+/** V16: hand names that count as VALUE behind a big river bet (one definition: HorseOpponentStyle, also read by the
+ * one opponent record's style section). */
+const STRONG_HAND_NAMES = STYLE_STRONG_HAND_NAMES;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // BOARD TEXTURE
@@ -2720,6 +2729,14 @@ export class HorseMind {
     size: MemorySize,
     receipt = true
   ): ExploitCounters | undefined {
+    // THE ONE OPPONENT RECORD (opponentRecordIsOnePerPlayer): his counters for THIS decision's context from the one
+    // record (his cell, his other sizes, speeds and games at people's measured agreement); a player whose rows were
+    // not loaded reads as no evidence (people), never as a worker row of another size or a presumption.
+    if (this.decisionReadOptions.opponentRecordIsOnePerPlayer === true) {
+      const rec = recordExploitCounters(userId);
+      if (receipt) noteFire(rec ? 'opponent_record_read' : 'opponent_record_cold_read');
+      return rec ?? freshExploitCounters();
+    }
     const donorKeys = opponentMemoryDonors(this.decisionMode, size).map(([mode, donorSize]) =>
       opponentMemoryKey(userId, variant, mode, donorSize)
     );
@@ -3084,8 +3101,9 @@ export class HorseMind {
         : undefined;
     if (hudCounters) noteFire('opponent_hud_exploit_counters');
     const durableOrLifetime = hudCounters ?? durable;
+    const oneRecord = this.decisionReadOptions.opponentRecordIsOnePerPlayer === true;
     const siblings =
-      durable && variant
+      durable && variant && !oneRecord
         ? opponentMemoryDonors(this.decisionMode, size).map(([mode, donorSize]) =>
             opponentExploitRead(
               this.exploitCounters.get(opponentMemoryKey(userId, variant, mode, donorSize)),
@@ -3115,10 +3133,20 @@ export class HorseMind {
         : undefined
     );
     // MANIAC SAMPLE GATE (2026-11-15, option holdemManiacSampleGate, default off): no-limit hold'em only.
-    const gated =
-      this.decisionReadOptions.holdemManiacSampleGate === true &&
-      family === 'holdem' &&
-      memoryVariant(this.decisionVariant) === 'nlh'
+    // ONE RECORD: the counters carry their own uncertainty, so no hand-count gate stands in front of them
+    // OWF (opponentWagerFrequencyPricesTheCall): the shrunk maniac read replaces the sample gate where both are on;
+    // with the one record neither stands in front of the counters
+    const nlhRead = family === 'holdem' && memoryVariant(this.decisionVariant) === 'nlh';
+    const shrunk =
+      !oneRecord &&
+      this.decisionReadOptions.opponentWagerFrequencyPricesTheCall === true &&
+      nlhRead;
+    const gated = shrunk
+      ? withManiacShrinkage(ungated, readCounters, scope)
+      : !oneRecord &&
+          this.decisionReadOptions.holdemManiacSampleGate === true &&
+          family === 'holdem' &&
+          memoryVariant(this.decisionVariant) === 'nlh'
         ? withManiacSampleGate(ungated, readCounters, scope, this.decisionVariant)
         : ungated;
     if (gated !== ungated && maniacRaiseWidth(ungated) !== null && maniacRaiseWidth(gated) === null)
@@ -3126,6 +3154,7 @@ export class HorseMind {
     // SHORT-HANDED MANIAC REACH (2026-11-15, option holdemManiacShortHandedReach, default off): no-limit hold'em,
     // short-handed and heads-up scopes only; absent, the read is what it was.
     const read =
+      !oneRecord &&
       this.decisionReadOptions.holdemManiacShortHandedReach === true &&
       family === 'holdem' &&
       memoryVariant(this.decisionVariant) === 'nlh'
@@ -3145,6 +3174,8 @@ export class HorseMind {
       );
       return read;
     }
+    // ONE RECORD: no Omaha opponent is presumed a maniac; one with no record is read as people (no exploit engaged)
+    if (oneRecord) return read;
     // Owner update 2026-10-27: the same public-information policy applies
     // against people and horses. Every unknown Omaha opponent receives the
     // same presumption, withdrawn by that opponent's actual evidence.
@@ -3313,9 +3344,13 @@ export class HorseMind {
       this.decisionReadOptions.lightningStyleReadSeparate === true
         ? this.styleSizeShownLightning
         : this.styleSizeShown;
+    // R5: a covered opponent's river size cell from his one record
+    const recStyle = this.recordStyleRead(userId);
     const cell =
       street === 'river' && !isRaise && variant
-        ? (sizeShownMap.get(styleSizeKey(userId, variant, this.decisionMode, size))?.[
+        ? ((recStyle
+            ? recStyle.z
+            : sizeShownMap.get(styleSizeKey(userId, variant, this.decisionMode, size)))?.[
             sizeBucketOf(potFrac)
           ] as { shown: number; best?: number; second?: number } | undefined)
         : undefined;
@@ -3834,6 +3869,14 @@ export class HorseMind {
    * the default-off style flags call it, so with every flag off nothing here
    * runs.
    */
+  /** R5: the covered opponent's style from his one record while opponentRecordIsOnePerPlayer is on; else undefined
+   *  (the per-size maps are read, exactly as before). */
+  private static recordStyleRead(userId: string): ReturnType<typeof recordStyleOf> {
+    return this.decisionReadOptions.opponentRecordIsOnePerPlayer === true
+      ? recordStyleOf(userId)
+      : undefined;
+  }
+
   static styleRead(userId: string): OpponentStyleRead {
     // LATENCY (2026-11-13): the style read's own time per decision, against the pre-registered budget
     const t0 = performance.now();
@@ -3917,6 +3960,8 @@ export class HorseMind {
       // never serve a read computed under the other switch state. The decision's betting structure is keyed above
       // (decisionVariant and, for F1b, decisionStructure).
       this.fixedLimitBetsAreNeverProbes,
+      // R5: the decision's one-record field (a covered opponent's style is read from it)
+      decisionRecordIdentity(),
     ];
   }
   private static styleMemoValid(inputs: readonly unknown[]): boolean {
@@ -4001,14 +4046,19 @@ export class HorseMind {
           noteFire('style_lightning_separate_empty_seen');
       }
     }
-    const windowSizeBuckets = variant
-      ? (sizeShownMap.get(styleSizeKey(userId, variant, mode, size)) ?? null)
-      : null;
+    // R5 (opponentRecordIsOnePerPlayer, bar SJ13): a covered opponent's style comes from his ONE record (every size,
+    // speed, game and worker), never this worker's per-size maps; uncovered: the maps, as before.
+    const recStyle = this.recordStyleRead(userId);
+    const windowSizeBuckets = recStyle
+      ? recStyle.z
+      : variant
+        ? (sizeShownMap.get(styleSizeKey(userId, variant, mode, size)) ?? null)
+        : null;
     // LONG SHOWN RIVER MEMORY (2026-11-15): behind styleLongShownMemory, a bucket whose durable record (carried by
     // this decision's pooled row) holds more shown bets than the in-process 72-hour bucket is read from the record;
     // never the sum of the two (HorseLongShownMemory, the dedupe rule).
     const longShown =
-      variant && this.decisionReadOptions.styleLongShownMemory === true
+      !recStyle && variant && this.decisionReadOptions.styleLongShownMemory === true
         ? this.pooledShownRiver?.get(opponentMemoryKey(userId, variant, mode, size))
         : undefined;
     const longMerge = longShown ? mergeLongShownBuckets(windowSizeBuckets, longShown) : null;
@@ -4019,7 +4069,11 @@ export class HorseMind {
     }
     const s = carryWeight > 0 ? this.scoped.get(`${scope}|${userId}`) : undefined;
     const w = carryWeight;
-    const agg = variant ? aggressionMap.get(styleSizeKey(userId, variant, mode, size)) : undefined;
+    const agg = recStyle
+      ? (recStyle.a ?? undefined)
+      : variant
+        ? aggressionMap.get(styleSizeKey(userId, variant, mode, size))
+        : undefined;
     // Notes (review 15961b66): with carry 0 the recent-aggression window (rAggr/rPassive) is 0, so release comes from the
     // in-format fast-window counters only (L/M2). At carry > 0 the scoped tallies include this format too, so in-format
     // evidence is counted again at weight w (L4; default 0). The probe-aware adjustment of the counters still uses the
@@ -5699,7 +5753,24 @@ export class HorseMind {
             if (isValueBettor(vbStyle))
               noteStyleShadowEngaged('styleValueBettorNotManiac', vbStyle.confidenceCap);
           }
-          if (this.callDownLacksStyleEvidence(userId)) {
+          if (this.decisionReadOptions.opponentRecordIsOnePerPlayer === true) {
+            // ONE RECORD: no withhold step; the maniac call-down applies at the record's continuous weight n / (n + K)
+            const w = recordEvidenceWeight(
+              userId,
+              'betCheckedTo',
+              OPPONENT_RECORD_CONSTANTS.K.betCheckedTo
+            );
+            callDownMod = blend(1 + 0.2 * w);
+            noteFire('opponent_record_call_down_weight_seen');
+          } else if (
+            this.decisionReadOptions.opponentWagerFrequencyPricesTheCall === true &&
+            (this.decisionScope ?? '').split(':')[0] === 'holdem'
+          ) {
+            // opponentWagerFrequencyPricesTheCall (default off): no withhold; the multiplier in proportion to the
+            // evidence, n / (n + K), K people's measured prior strength
+            callDownMod = 1 + 0.2 * owfEvidenceWeight(s.hands);
+            noteFire('owf_call_down_weight_seen');
+          } else if (this.callDownLacksStyleEvidence(userId)) {
             // ONE READ ANSWERS THE CALL-DOWN (2026-11-15, C7 F2, holdemCallDownNeedsStyleEvidence, default off).
             noteFire('holdem_call_down_needs_style_evidence_seen');
           } else callDownMod = blend(1.2);
