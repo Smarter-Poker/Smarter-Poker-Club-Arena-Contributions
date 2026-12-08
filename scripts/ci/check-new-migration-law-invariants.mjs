@@ -7,14 +7,24 @@
  *      (or passed explicitly via --files).
  *   2. Rejects Dan's banned dash characters (em-dash U+2014 / en-dash U+2013)
  *      unless the line carries `-- dash-ok:`.
- *   3. Extracts every public.<fn> / smarter_private.<fn> modified by the new
+ *   3. Runs the install-budget cost-shape check (migrationCostRisks from
+ *      scripts/ci/migration-cost-shape.mjs, the SAME module the required CI
+ *      test tests/unit/aMigrationFitsTheInstallBudget.test.ts and the applier
+ *      call) on every new or modified migration, and refuses the push with
+ *      CI's exact reasons. Added 2026-12-08: migration 20261208134440 passed
+ *      this gate, then failed the required "Client Unit Tests (vitest)" check
+ *      on a probe that called a watcher with now(), and missed its merge
+ *      window. The gate imports the rule; it never re-implements it.
+ *   4. Extracts every public.<fn> / smarter_private.<fn> modified by the new
  *      migration(s), discovers every tests/*.law.test.ts referencing any of
  *      those functions, and runs them with Vitest immediately.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+import { isCostChecked, migrationCostRisks } from './migration-cost-shape.mjs';
 
 const BANNED_DASH_RE = /[\u2013\u2014]/;
 const FN_REF_RE =
@@ -44,6 +54,27 @@ export function extractTouchedFunctions(sql) {
     names.add(m[1].toLowerCase());
   }
   return [...names].sort();
+}
+
+/**
+ * The install-budget refusals CI would raise for these migrations. CI's test
+ * ("every migration from the cut-over on is free of the known budget killers")
+ * calls migrationCostRisks(<file name>, <sql>) for every file whose name
+ * isCostChecked, and the applier does the same before it sends anything, so
+ * this does exactly that and returns the same reason strings.
+ *
+ * @param {{ file: string, sql: string }[]} migrations file may be a path
+ * @returns {{ file: string, risks: string[] }[]} only the refused files
+ */
+export function installBudgetRefusals(migrations) {
+  const refused = [];
+  for (const { file, sql } of migrations) {
+    const name = basename(file);
+    if (!isCostChecked(name)) continue;
+    const risks = migrationCostRisks(name, sql);
+    if (risks.length) refused.push({ file, risks });
+  }
+  return refused;
 }
 
 function collectLawTestFiles(dir, prefix, out) {
@@ -94,7 +125,14 @@ export function parseCliArgs(argv) {
 function changedMigrationsAgainstBase(rootDir, baseRef) {
   const out = execFileSync(
     'git',
-    ['diff', '--name-only', '--diff-filter=AM', `${baseRef}...HEAD`, '--', 'supabase/migrations/*.sql'],
+    [
+      'diff',
+      '--name-only',
+      '--diff-filter=AM',
+      `${baseRef}...HEAD`,
+      '--',
+      'supabase/migrations/*.sql',
+    ],
     { cwd: rootDir, encoding: 'utf8' }
   );
   return out
@@ -115,16 +153,20 @@ function main() {
 
   const dashViolations = [];
   const touchedFunctions = new Set();
+  const migrations = [];
   for (const rel of files) {
     const abs = resolve(rootDir, rel);
     const sql = readFileSync(abs, 'utf8');
+    migrations.push({ file: rel, sql });
     const bad = findBannedDashLines(sql);
     if (bad.length) dashViolations.push({ file: rel, hits: bad });
     for (const fn of extractTouchedFunctions(sql)) touchedFunctions.add(fn);
   }
 
   if (dashViolations.length) {
-    console.error('[new-migration-law-gate] BLOCKED: banned em-dash/en-dash character in new migration:');
+    console.error(
+      '[new-migration-law-gate] BLOCKED: banned em-dash/en-dash character in new migration:'
+    );
     for (const v of dashViolations) {
       for (const h of v.hits) console.error(`  ${v.file}:${h.line}: ${h.text}`);
     }
@@ -132,15 +174,29 @@ function main() {
     process.exit(1);
   }
 
+  const budget = installBudgetRefusals(migrations);
+  if (budget.length) {
+    console.error(
+      "[new-migration-law-gate] BLOCKED: migration does not fit the install budget. CI's required " +
+        '"Client Unit Tests (vitest)" refuses it in tests/unit/aMigrationFitsTheInstallBudget.test.ts ' +
+        '("every migration from the cut-over on is free of the known budget killers"), and ' +
+        'apply-recorded-migration.mjs refuses to send it. Reasons (scripts/ci/migration-cost-shape.mjs):'
+    );
+    for (const { risks } of budget) for (const r of risks) console.error(`  ${r}`);
+    process.exit(1);
+  }
+
   const lawTests = findReferencingLawTests(rootDir, [...touchedFunctions]);
   console.log(
-    `[new-migration-law-gate] ${files.length} new migration(s), ${touchedFunctions.size} function(s), ${lawTests.length} referencing law test(s).`
+    `[new-migration-law-gate] ${files.length} new migration(s) fit the install budget; ${touchedFunctions.size} function(s), ${lawTests.length} referencing law test(s).`
   );
   if (!lawTests.length || dryRun) return;
 
   const vitestBin = join(rootDir, 'node_modules', '.bin', 'vitest');
   if (!existsSync(vitestBin)) {
-    console.warn('[new-migration-law-gate] vitest binary not present locally; skipping local run (CI will enforce).');
+    console.warn(
+      '[new-migration-law-gate] vitest binary not present locally; skipping local run (CI will enforce).'
+    );
     return;
   }
   execFileSync(vitestBin, ['run', ...lawTests], { cwd: rootDir, stdio: 'inherit' });

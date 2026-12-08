@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GIT_HISTORY_FETCH_TIMEOUT_MS, requireGitHistory } from './helpers/requiredGitHistory';
 
 // Subprocess contract suite: these tests drive REAL child processes, so their
 // wall time scales with machine load, not with the code under test. vitest's
@@ -2475,17 +2476,34 @@ describe('every host mutation path obeys the durable release authority', () => {
     expect(result.stderr).toContain('Ran 1 test');
   });
 
-  it('quarantines only the exact generated cache without weakening generation admission', () => {
-    const result = spawnSync('python3', ['-B', 'tests/operations/control-cache-quarantine.py'], {
-      cwd: ROOT,
-      env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
-      encoding: 'utf8',
-      timeout: 60_000,
-    });
-    expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(result.stderr).toContain('Ran 11 tests');
-    expect(result.stderr).not.toContain('skipped=');
-  }, 65_000);
+  it(
+    'quarantines only the exact generated cache without weakening generation admission',
+    () => {
+      // control-cache-quarantine.py bounds the real history OLD..origin/main and
+      // reads 41551479's trees from this checkout's object store.
+      requireGitHistory(ROOT, [
+        {
+          ancestor: '303d8cc7d38a97c3bcdc32a577b555232ad726bf',
+          ofOriginMain: true,
+          why: 'Q.OLD..origin/main in tests/operations/control-cache-quarantine.py',
+        },
+        {
+          commit: '41551479ba47a4f077d6ed83f1b388c2b068fdd3',
+          why: 'the prior supervisor installer tree read by tests/operations/control-cache-quarantine.py',
+        },
+      ]);
+      const result = spawnSync('python3', ['-B', 'tests/operations/control-cache-quarantine.py'], {
+        cwd: ROOT,
+        env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(result.stderr).toContain('Ran 11 tests');
+      expect(result.stderr).not.toContain('skipped=');
+    },
+    65_000 + 3 * GIT_HISTORY_FETCH_TIMEOUT_MS
+  );
 
   it('activates one complete control-plane generation atomically under the engine lock', () => {
     const lock = installer.indexOf('flock -w 600 9');

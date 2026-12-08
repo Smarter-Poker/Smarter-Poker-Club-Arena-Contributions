@@ -22,6 +22,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
 import { resolve } from 'path';
 import { spawnSync } from 'node:child_process';
+import { GIT_HISTORY_FETCH_TIMEOUT_MS, requireGitHistory } from './helpers/requiredGitHistory';
 
 const read = (p: string) => readFileSync(resolve(__dirname, '..', p), 'utf8');
 
@@ -576,6 +577,13 @@ it(
   'qualifies the global Phase1 cycle in isolated canonical state and actual shell admission',
   () => {
     const repo = resolve(__dirname, '..');
+    // engine-hourly-maintenance.py reads the serving release's sources by commit.
+    requireGitHistory(repo, [
+      {
+        commit: 'eed06fe51dea622069c661a6213d5b031ff3a9e3',
+        why: 'the eed06fe5 release sources read by tests/operations/engine-hourly-maintenance.py',
+      },
+    ]);
     const gitDir = spawnSync('git', ['-C', repo, 'rev-parse', '--absolute-git-dir'], {
       encoding: 'utf8',
       timeout: hourlyCycleGitContextTimeoutMs,
@@ -595,5 +603,8 @@ it(
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(result.stderr).toContain('Ran 32 tests');
   },
-  hourlyCycleGitContextTimeoutMs + hourlyCycleQualificationTimeoutMs + 5_000
+  GIT_HISTORY_FETCH_TIMEOUT_MS +
+    hourlyCycleGitContextTimeoutMs +
+    hourlyCycleQualificationTimeoutMs +
+    5_000
 );

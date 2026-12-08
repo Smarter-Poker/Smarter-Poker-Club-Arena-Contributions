@@ -1082,8 +1082,10 @@ if [ "$CASH_INPUT_CHANGED" = yes ]; then
   fi
 fi
 
-# FAST NEW-MIGRATION LAW INVARIANT CHECK (2026-12-02): catch banned dashes and
-# referencing migration-corpus law tests in ~2s BEFORE waiting in heavy-queue
+# FAST NEW-MIGRATION LAW INVARIANT CHECK (2026-12-02): catch banned dashes,
+# the install-budget cost shape CI's required vitest check refuses (2026-12-08,
+# migration-cost-shape.mjs) and referencing migration-corpus law tests in ~2s
+# BEFORE waiting in heavy-queue
 # (placed above CA_HEAVY_PATHS so prePushRunsOnlyRelatedTests selection slices stay pure).
 if [ -f "$CA_TREE_TOP/scripts/ci/check-new-migration-law-invariants.mjs" ]; then
   if ! node "$CA_TREE_TOP/scripts/ci/check-new-migration-law-invariants.mjs"; then

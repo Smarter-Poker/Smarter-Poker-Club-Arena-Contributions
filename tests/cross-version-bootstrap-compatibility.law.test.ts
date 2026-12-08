@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { GIT_HISTORY_FETCH_TIMEOUT_MS, requireGitHistory } from './helpers/requiredGitHistory';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -110,93 +111,104 @@ describe('cross-version bootstrap compatibility contract (Phase 2)', () => {
     expect(MAINTENANCE_BREAK_TS).toContain('this.secondBreakTimer = handle;');
   });
 
-  it('executes the Python cross-version bootstrap compatibility test cases in isolated state', () => {
-    const cases = [
-      'HourlyCycle.test_daily_predecessor_binds_only_its_source_and_chicago_cycle',
-      'HourlyCycle.test_daily_predecessor_certificate_and_lightning_predicates',
-      'HourlyCycle.test_old_early_timer_requires_installed_promise_and_exact_raw_custody',
-      'HourlyCycle.test_actual_countdown_consumers_keep_raw_budget_and_full_notice',
-      'HourlyCycle.test_owner_recovery_early_promise_reaches_initial_and_locked_admission',
-      'HourlyCycle.test_verified_completion_restores_daily_once',
-      'HourlyCycle.test_explicit_off_restores_daily_once',
-      'HourlyCycle.test_promise_reader_uses_one_bounded_get_and_requires_installed_contract',
-    ];
-    const res = spawnSync(
-      'python3',
-      ['-B', resolve(ROOT, 'tests/operations/engine-hourly-maintenance.py'), ...cases],
-      {
-        cwd: ROOT,
-        encoding: 'utf8',
-        timeout: 45_000,
-      }
-    );
-    expect(res.error).toBeUndefined();
-    expect(res.status, res.stderr || res.stdout).toBe(0);
-    expect(res.stderr).toContain(`Ran ${cases.length} tests`);
-    expect(res.stderr).toContain('OK');
-    // 4. Single-pass cohort pre-image validator unit suite (tests/operations/verify-cohort-preimage.test.py)
-    const preimageRes = spawnSync(
-      'python3',
-      ['-B', resolve(ROOT, 'tests/operations/verify-cohort-preimage.test.py')],
-      {
-        cwd: ROOT,
-        encoding: 'utf8',
-        timeout: 15_000,
-      }
-    );
-    expect(preimageRes.error).toBeUndefined();
-    expect(preimageRes.status, preimageRes.stderr || preimageRes.stdout).toBe(0);
-    expect(preimageRes.stderr).toContain('Ran 5 tests');
-    expect(preimageRes.stderr).toContain('OK');
+  it(
+    'executes the Python cross-version bootstrap compatibility test cases in isolated state',
+    () => {
+      // engine-hourly-maintenance.py reads the serving release's sources by commit.
+      requireGitHistory(ROOT, [
+        {
+          commit: 'eed06fe51dea622069c661a6213d5b031ff3a9e3',
+          why: 'the eed06fe5 release sources read by tests/operations/engine-hourly-maintenance.py',
+        },
+      ]);
+      const cases = [
+        'HourlyCycle.test_daily_predecessor_binds_only_its_source_and_chicago_cycle',
+        'HourlyCycle.test_daily_predecessor_certificate_and_lightning_predicates',
+        'HourlyCycle.test_old_early_timer_requires_installed_promise_and_exact_raw_custody',
+        'HourlyCycle.test_actual_countdown_consumers_keep_raw_budget_and_full_notice',
+        'HourlyCycle.test_owner_recovery_early_promise_reaches_initial_and_locked_admission',
+        'HourlyCycle.test_verified_completion_restores_daily_once',
+        'HourlyCycle.test_explicit_off_restores_daily_once',
+        'HourlyCycle.test_promise_reader_uses_one_bounded_get_and_requires_installed_contract',
+      ];
+      const res = spawnSync(
+        'python3',
+        ['-B', resolve(ROOT, 'tests/operations/engine-hourly-maintenance.py'), ...cases],
+        {
+          cwd: ROOT,
+          encoding: 'utf8',
+          timeout: 45_000,
+        }
+      );
+      expect(res.error).toBeUndefined();
+      expect(res.status, res.stderr || res.stdout).toBe(0);
+      expect(res.stderr).toContain(`Ran ${cases.length} tests`);
+      expect(res.stderr).toContain('OK');
+      // 4. Single-pass cohort pre-image validator unit suite (tests/operations/verify-cohort-preimage.test.py)
+      const preimageRes = spawnSync(
+        'python3',
+        ['-B', resolve(ROOT, 'tests/operations/verify-cohort-preimage.test.py')],
+        {
+          cwd: ROOT,
+          encoding: 'utf8',
+          timeout: 15_000,
+        }
+      );
+      expect(preimageRes.error).toBeUndefined();
+      expect(preimageRes.status, preimageRes.stderr || preimageRes.stdout).toBe(0);
+      expect(preimageRes.stderr).toContain('Ran 5 tests');
+      expect(preimageRes.stderr).toContain('OK');
 
-    // 5. Phase 3 First-event (`Proby` 2781bcd7-cc8a-4713-ab3e-0d0a81fdf110) settlement verifier suite
-    const probyRes = spawnSync(
-      'python3',
-      ['-B', resolve(ROOT, 'tests/operations/verify-proby-settlement.test.py')],
-      {
-        cwd: ROOT,
-        encoding: 'utf8',
-        timeout: 15_000,
-      }
-    );
-    expect(probyRes.error).toBeUndefined();
-    expect(probyRes.status, probyRes.stderr || probyRes.stdout).toBe(0);
-    expect(probyRes.stderr).toContain('Ran 6 tests');
-    expect(probyRes.stderr).toContain('OK');
+      // 5. Phase 3 First-event (`Proby` 2781bcd7-cc8a-4713-ab3e-0d0a81fdf110) settlement verifier suite
+      const probyRes = spawnSync(
+        'python3',
+        ['-B', resolve(ROOT, 'tests/operations/verify-proby-settlement.test.py')],
+        {
+          cwd: ROOT,
+          encoding: 'utf8',
+          timeout: 15_000,
+        }
+      );
+      expect(probyRes.error).toBeUndefined();
+      expect(probyRes.status, probyRes.stderr || probyRes.stdout).toBe(0);
+      expect(probyRes.stderr).toContain('Ran 6 tests');
+      expect(probyRes.stderr).toContain('OK');
 
-    // 6. Phase 4 Remaining 138 (and 139 total) equal-share settlements reconciliation verifier suite
-    const rem138Res = spawnSync(
-      'python3',
-      ['-B', resolve(ROOT, 'tests/operations/verify-remaining-138-settlements.test.py')],
-      {
-        cwd: ROOT,
-        encoding: 'utf8',
-        timeout: 15_000,
-      }
-    );
-    expect(rem138Res.error).toBeUndefined();
-    expect(rem138Res.status, rem138Res.stderr || rem138Res.stdout).toBe(0);
-    expect(rem138Res.stderr).toContain('Ran 6 tests');
-    expect(rem138Res.stderr).toContain('OK');
+      // 6. Phase 4 Remaining 138 (and 139 total) equal-share settlements reconciliation verifier suite
+      const rem138Res = spawnSync(
+        'python3',
+        ['-B', resolve(ROOT, 'tests/operations/verify-remaining-138-settlements.test.py')],
+        {
+          cwd: ROOT,
+          encoding: 'utf8',
+          timeout: 15_000,
+        }
+      );
+      expect(rem138Res.error).toBeUndefined();
+      expect(rem138Res.status, rem138Res.stderr || rem138Res.stdout).toBe(0);
+      expect(rem138Res.stderr).toContain('Ran 6 tests');
+      expect(rem138Res.stderr).toContain('OK');
 
-    // 7. Phase 5 Daily 04:00 Chicago schedule restoration, Attention14 closure & worktree cleanup verifier suite
-    const phase5Res = spawnSync(
-      'python3',
-      [
-        '-B',
-        resolve(ROOT, 'tests/operations/verify-phase5-completion-and-daily-restoration.test.py'),
-      ],
-      {
-        cwd: ROOT,
-        encoding: 'utf8',
-        timeout: 15_000,
-      }
-    );
-    expect(phase5Res.error).toBeUndefined();
-    expect(phase5Res.status, phase5Res.stderr || phase5Res.stdout).toBe(0);
-    expect(phase5Res.stderr).toContain('Ran 6 tests');
-    expect(phase5Res.stderr).toContain('OK');
-  });
+      // 7. Phase 5 Daily 04:00 Chicago schedule restoration, Attention14 closure & worktree cleanup verifier suite
+      const phase5Res = spawnSync(
+        'python3',
+        [
+          '-B',
+          resolve(ROOT, 'tests/operations/verify-phase5-completion-and-daily-restoration.test.py'),
+        ],
+        {
+          cwd: ROOT,
+          encoding: 'utf8',
+          timeout: 15_000,
+        }
+      );
+      expect(phase5Res.error).toBeUndefined();
+      expect(phase5Res.status, phase5Res.stderr || phase5Res.stdout).toBe(0);
+      expect(phase5Res.stderr).toContain('Ran 6 tests');
+      expect(phase5Res.stderr).toContain('OK');
+    },
+    120_000 + GIT_HISTORY_FETCH_TIMEOUT_MS
+  );
 
   it('verifies the promise migration SHA-256 matches the immutable historical record', () => {
     const sha256 = createHash('sha256')

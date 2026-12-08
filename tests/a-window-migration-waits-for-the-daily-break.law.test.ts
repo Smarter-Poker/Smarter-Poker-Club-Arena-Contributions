@@ -47,6 +47,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { migrationCorpus } from './helpers/migrationCorpus';
+import { GIT_HISTORY_FETCH_TIMEOUT_MS, requireGitHistory } from './helpers/requiredGitHistory';
 import {
   WINDOW_ANNOTATION,
   WINDOW_LOCK_TIMEOUT_MS,
@@ -738,17 +739,32 @@ describe('database-only windows cannot displace engine admission', () => {
 });
 
 describe('one explicit database-only certified maintenance operation', () => {
-  it('runs real Git and seal-journal refusal/replay qualification', () => {
-    const r = spawnSync(
-      'python3',
-      ['-B', 'tests/operations/database-maintenance-reservation.test.py'],
-      // The complete 38-case Git/seal suite measured 67.3s on the owner Mac.
-      // Keep every refusal/replay assertion and bounded process/test headroom.
-      // It ran past 120 s inside the pre-push hook on 2026-11-24 under shared load.
-      { encoding: 'utf8', timeout: 300000 }
-    );
-    expect(r.status, r.stdout + r.stderr).toBe(0);
-  }, 310000);
+  it(
+    'runs real Git and seal-journal refusal/replay qualification',
+    () => {
+      // The suite reads these commits from this checkout's history.
+      requireGitHistory(root, [
+        {
+          commit: '4e9c32285477176df8e4afcef4e743d5fe961047',
+          why: "the owner window's 'contains' commit (scripts/ci/database-maintenance-window.py)",
+        },
+        {
+          commit: 'ef1d921b635318263b66445c33fce425a415bae1',
+          why: 'PROMO_DATABASE_WINDOW_ANCHOR, the historical promo migration source',
+        },
+      ]);
+      const r = spawnSync(
+        'python3',
+        ['-B', 'tests/operations/database-maintenance-reservation.test.py'],
+        // The complete 38-case Git/seal suite measured 67.3s on the owner Mac.
+        // Keep every refusal/replay assertion and bounded process/test headroom.
+        // It ran past 120 s inside the pre-push hook on 2026-11-24 under shared load.
+        { encoding: 'utf8', timeout: 300000 }
+      );
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+    },
+    310000 + 2 * GIT_HISTORY_FETCH_TIMEOUT_MS
+  );
   it('retains the original lock, loopback request and thaw instead of replacing the engine', () => {
     const code = read('scripts/ci/database-maintenance-window.py');
     expect(code).toContain('/var/lock/club-arena-engine-up.lock');

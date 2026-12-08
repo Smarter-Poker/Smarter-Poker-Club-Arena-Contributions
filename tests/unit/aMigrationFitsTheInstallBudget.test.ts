@@ -23,8 +23,24 @@ import {
 } from '../../scripts/ci/migration-cost-shape.mjs';
 import { missingProbes } from '../../scripts/ci/migration-function-probes.mjs';
 import { migrationFiles, migrationNames } from '../helpers/migrationCorpus';
+import { GIT_HISTORY_FETCH_TIMEOUT_MS, requireGitHistory } from '../helpers/requiredGitHistory';
 
 const ROOT = resolve(__dirname, '../..');
+
+/**
+ * The exact merged bytes of a migration at a historical commit. The commit is
+ * made present first (tests/helpers/requiredGitHistory.ts): in a shallow clone
+ * it is fetched, or the test fails naming it. These reads used to sit in a
+ * try/catch that skipped the case when the commit was absent - and, because
+ * the assertions were inside the try, also swallowed a failing assertion.
+ */
+function historicalMigration(commit: string, file: string): string {
+  requireGitHistory(ROOT, [{ commit, why: `the exact merged bytes of ${file}` }]);
+  return execFileSync('git', ['show', `${commit}:supabase/migrations/${file}`], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+}
 
 describe('a migration fits the install budget', () => {
   it('every migration from the cut-over on is free of the known budget killers', () => {
@@ -34,23 +50,21 @@ describe('a migration fits the install budget', () => {
     for (const { name, sql } of files) expect(migrationCostRisks(name, sql), name).toEqual([]);
   });
 
-  it('catches the exact merged bytes that died in production on 2026-11-07', () => {
-    for (const [file, rev] of [
-      ['20261107133350_the_weekly_close_is_evidence_not_cache.sql', '978c425bef'],
-    ] as const) {
-      let sql = '';
-      try {
-        sql = execFileSync('git', ['show', `${rev}:supabase/migrations/${file}`], {
-          cwd: ROOT,
-          encoding: 'utf8',
-        });
-      } catch {
-        // A shallow checkout may not hold the commit; the synthetic cases below still pin the rule.
-        continue;
+  it(
+    'catches the exact merged bytes that died in production on 2026-11-07',
+    () => {
+      for (const [file, rev] of [
+        [
+          '20261107133350_the_weekly_close_is_evidence_not_cache.sql',
+          '978c425beff10bd6d7f8d394c592c355bb2f2c46',
+        ],
+      ] as const) {
+        const sql = historicalMigration(rev, file);
+        expect(migrationCostRisks(file, sql).length, file).toBeGreaterThan(0);
       }
-      expect(migrationCostRisks(file, sql).length, file).toBeGreaterThan(0);
-    }
-  });
+    },
+    30_000 + GIT_HISTORY_FETCH_TIMEOUT_MS
+  );
 
   it('refuses a LIKE prefix on chip_ledger.idempotency_key in code', () => {
     const sql =
@@ -78,40 +92,38 @@ describe('a migration fits the install budget', () => {
     for (const sql of ok) expect(migrationCostRisks('x.sql', sql), sql).toEqual([]);
   });
 
-  it('refuses an install-time call of a function measured past the budget (2026-11-19, run 44503916790)', () => {
-    // The exact probe 20261119083000 merged with: 238-264 s per call on production.
-    const refused =
-      "BEGIN;\n-- @probe-for: public.fn_sp_daily_metrics_compute\nDO $probe$\nBEGIN\n  PERFORM public.fn_sp_daily_metrics_compute(DATE '2099-01-01');\n  RAISE EXCEPTION 'probe-unwind';\nEXCEPTION WHEN raise_exception THEN\n  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;\nEND $probe$;\nCOMMIT;\n";
-    expect(migrationCostRisks('x.sql', refused)).toHaveLength(1);
-    expect(migrationCostRisks('x.sql', refused)[0]).toContain('public.fn_sp_daily_metrics_compute');
-    // Top-level and unqualified calls, and the snapshot that wraps it, count too.
-    expect(
-      migrationCostRisks(
-        'x.sql',
-        'BEGIN;\nSELECT fn_sp_daily_metrics_compute(current_date);\nCOMMIT;\n'
-      )
-    ).toHaveLength(1);
-    expect(
-      migrationCostRisks(
-        'x.sql',
-        'BEGIN;\nSELECT public.fn_sp_daily_metrics_snapshot();\nCOMMIT;\n'
-      )
-    ).toHaveLength(1);
-    // The refused bytes themselves, when the history is present.
-    try {
-      const sql = execFileSync(
-        'git',
-        [
-          'show',
-          'd3e6fe1fe:supabase/migrations/20261119083000_the_fleet_degraded_run_never_shadows_the_digest.sql',
-        ],
-        { cwd: ROOT, encoding: 'utf8' }
+  it(
+    'refuses an install-time call of a function measured past the budget (2026-11-19, run 44503916790)',
+    () => {
+      // The exact probe 20261119083000 merged with: 238-264 s per call on production.
+      const refused =
+        "BEGIN;\n-- @probe-for: public.fn_sp_daily_metrics_compute\nDO $probe$\nBEGIN\n  PERFORM public.fn_sp_daily_metrics_compute(DATE '2099-01-01');\n  RAISE EXCEPTION 'probe-unwind';\nEXCEPTION WHEN raise_exception THEN\n  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;\nEND $probe$;\nCOMMIT;\n";
+      expect(migrationCostRisks('x.sql', refused)).toHaveLength(1);
+      expect(migrationCostRisks('x.sql', refused)[0]).toContain(
+        'public.fn_sp_daily_metrics_compute'
+      );
+      // Top-level and unqualified calls, and the snapshot that wraps it, count too.
+      expect(
+        migrationCostRisks(
+          'x.sql',
+          'BEGIN;\nSELECT fn_sp_daily_metrics_compute(current_date);\nCOMMIT;\n'
+        )
+      ).toHaveLength(1);
+      expect(
+        migrationCostRisks(
+          'x.sql',
+          'BEGIN;\nSELECT public.fn_sp_daily_metrics_snapshot();\nCOMMIT;\n'
+        )
+      ).toHaveLength(1);
+      // The refused bytes themselves.
+      const sql = historicalMigration(
+        'd3e6fe1fe83fe039006a0104b677b980d9a867df',
+        '20261119083000_the_fleet_degraded_run_never_shadows_the_digest.sql'
       );
       expect(migrationCostRisks('20261119083000_x.sql', sql)).toHaveLength(1);
-    } catch {
-      // A shallow checkout may not hold the commit; the synthetic case above still pins the rule.
-    }
-  });
+    },
+    30_000 + GIT_HISTORY_FETCH_TIMEOUT_MS
+  );
 
   it('a function body, a view body, a DDL signature, a string literal or a comment naming the function is not an install-time call', () => {
     const ok = [
@@ -132,10 +144,12 @@ describe('a migration fits the install budget', () => {
     for (const sql of ok) expect(migrationCostRisks('x.sql', sql), sql).toEqual([]);
   });
 
-  it('catches the exact reverted bytes of incident 37a45c05 (20261126203947, run 45903772035) and PR #12141', () => {
-    // Even with a pre-cutover reserved timestamp (like PR #12141), calling
-    // bbj_drift_since + gating on wall-clock ms is refused before merge.
-    const pr12141Shape = `BEGIN;
+  it(
+    'catches the exact reverted bytes of incident 37a45c05 (20261126203947, run 45903772035) and PR #12141',
+    () => {
+      // Even with a pre-cutover reserved timestamp (like PR #12141), calling
+      // bbj_drift_since + gating on wall-clock ms is refused before merge.
+      const pr12141Shape = `BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '8s';
 DO $post$
@@ -149,32 +163,28 @@ BEGIN
   END IF;
 END $post$;
 COMMIT;`;
-    const prRisks = migrationCostRisks(
-      '20261126222226_the_bbj_drift_alarm_installs_inside_its_budget.sql',
-      pr12141Shape
-    );
-    expect(prRisks.some((r) => r.includes('public.bbj_drift_since'))).toBe(true);
-    expect(prRisks.some((r) => r.includes('wall-clock duration'))).toBe(true);
-
-    // The exact reverted commit 4dc04652224f bytes, when history is present.
-    try {
-      const sql = execFileSync(
-        'git',
-        [
-          'show',
-          '4dc04652224f:supabase/migrations/20261126203947_the_bbj_drift_alarm_reads_its_window_once.sql',
-        ],
-        { cwd: ROOT, encoding: 'utf8' }
+      const prRisks = migrationCostRisks(
+        '20261126222226_the_bbj_drift_alarm_installs_inside_its_budget.sql',
+        pr12141Shape
       );
-      const risks = migrationCostRisks(`${STATEMENT_TIMEOUT_CHECKED_FROM}_replayed_bbj.sql`, sql);
-      expect(risks.some((r) => r.includes('public.bbj_drift_since'))).toBe(true);
-      expect(risks.some((r) => r.includes('wall-clock duration'))).toBe(true);
-      expect(risks.some((r) => r.includes('public.rake_records'))).toBe(true);
-      expect(risks.some((r) => r.includes('statement_timeout'))).toBe(true);
-    } catch {
-      // A shallow checkout may not hold the commit; the synthetic case above still pins the rule.
-    }
-  });
+      expect(prRisks.some((r) => r.includes('public.bbj_drift_since'))).toBe(true);
+      expect(prRisks.some((r) => r.includes('wall-clock duration'))).toBe(true);
+
+      // The exact reverted commit 4dc04652224f bytes.
+      {
+        const sql = historicalMigration(
+          '4dc04652224fbe88bd60a6015f40f3a7fc60843d',
+          '20261126203947_the_bbj_drift_alarm_reads_its_window_once.sql'
+        );
+        const risks = migrationCostRisks(`${STATEMENT_TIMEOUT_CHECKED_FROM}_replayed_bbj.sql`, sql);
+        expect(risks.some((r) => r.includes('public.bbj_drift_since'))).toBe(true);
+        expect(risks.some((r) => r.includes('wall-clock duration'))).toBe(true);
+        expect(risks.some((r) => r.includes('public.rake_records'))).toBe(true);
+        expect(risks.some((r) => r.includes('statement_timeout'))).toBe(true);
+      }
+    },
+    30_000 + GIT_HISTORY_FETCH_TIMEOUT_MS
+  );
 
   it('catches the cousin spin-reserve view scan + wall-clock gate (run 45903604551) on any new file', () => {
     const sql = readFileSync(
@@ -357,8 +367,10 @@ COMMIT;`,
     }
   });
 
-  it('catches the exact #12217 unbounded watcher probe (20261127172908, run 46054847104) on any new file and accepts -- @probe-exempt', () => {
-    const pr12217Shape = `BEGIN;
+  it(
+    'catches the exact #12217 unbounded watcher probe (20261127172908, run 46054847104) on any new file and accepts -- @probe-exempt',
+    () => {
+      const pr12217Shape = `BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '8s';
 CREATE OR REPLACE FUNCTION public.fn_ca_free_buy_funding_watch()
@@ -384,50 +396,46 @@ EXCEPTION WHEN raise_exception THEN
 END $probe$;
 COMMIT;`;
 
-    // Caught even on an older reserved timestamp (closed historical grandfather set, not version cutoff).
-    const risks = migrationCostRisks('20261126000000_open_pr_watcher.sql', pr12217Shape);
-    expect(risks.some((r) => r.includes('public.fn_ca_free_buy_funding_watch'))).toBe(true);
-    // The structural guard independently catches it without relying on OVER_BUDGET_FUNCTIONS.
-    const structural = unboundedInstallTimeFunctionCalls(
-      '20261126000000_open_pr_watcher.sql',
-      pr12217Shape
-    );
-    expect(structural).toHaveLength(1);
-    expect(structural[0]).toContain("SET statement_timeout = '60s'");
-
-    // Replacing the live probe with -- @probe-exempt satisfies BOTH guards cleanly.
-    const fixed = pr12217Shape.replace(
-      /-- @probe-for:[\s\S]*END \$probe\$;/,
-      '-- @probe-exempt: public.fn_ca_free_buy_funding_watch zero-arg 14-day multi-table cron watcher exceeds 12 s install budget'
-    );
-    expect(migrationCostRisks('20261127200000_fixed_watcher.sql', fixed)).toEqual([]);
-    expect(missingProbes(fixed)).toEqual([]);
-
-    // The exact merged commit f9abf5eb78fb bytes, when history is present.
-    try {
-      const sql = execFileSync(
-        'git',
-        [
-          'show',
-          'f9abf5eb78fb:supabase/migrations/20261127172908_cron_watchers_materialize_and_prune_without_deadlock.sql',
-        ],
-        { cwd: ROOT, encoding: 'utf8' }
+      // Caught even on an older reserved timestamp (closed historical grandfather set, not version cutoff).
+      const risks = migrationCostRisks('20261126000000_open_pr_watcher.sql', pr12217Shape);
+      expect(risks.some((r) => r.includes('public.fn_ca_free_buy_funding_watch'))).toBe(true);
+      // The structural guard independently catches it without relying on OVER_BUDGET_FUNCTIONS.
+      const structural = unboundedInstallTimeFunctionCalls(
+        '20261126000000_open_pr_watcher.sql',
+        pr12217Shape
       );
-      const copyRisks = migrationCostRisks('20261127200000_replayed_cron_watchers.sql', sql);
-      expect(copyRisks.some((r) => r.includes('public.fn_ca_free_buy_funding_watch'))).toBe(true);
-      // Bounded sibling probes in the same file (future timestamp + 36500-day floor) are NOT flagged.
-      const copyStructural = unboundedInstallTimeFunctionCalls(
-        '20261127200000_replayed_cron_watchers.sql',
-        sql
+      expect(structural).toHaveLength(1);
+      expect(structural[0]).toContain("SET statement_timeout = '60s'");
+
+      // Replacing the live probe with -- @probe-exempt satisfies BOTH guards cleanly.
+      const fixed = pr12217Shape.replace(
+        /-- @probe-for:[\s\S]*END \$probe\$;/,
+        '-- @probe-exempt: public.fn_ca_free_buy_funding_watch zero-arg 14-day multi-table cron watcher exceeds 12 s install budget'
       );
-      expect(copyStructural).toHaveLength(1);
-      expect(copyStructural[0]).toContain('public.fn_ca_free_buy_funding_watch');
-      expect(copyStructural[0]).not.toContain('fn_ca_guarantee_funding_variance_scan');
-      expect(copyStructural[0]).not.toContain('fn_ca_diamond_prune_history');
-    } catch {
-      // A shallow checkout may not hold the commit; the synthetic case above still pins the rule.
-    }
-  });
+      expect(migrationCostRisks('20261127200000_fixed_watcher.sql', fixed)).toEqual([]);
+      expect(missingProbes(fixed)).toEqual([]);
+
+      // The exact merged commit f9abf5eb78fb bytes.
+      {
+        const sql = historicalMigration(
+          'f9abf5eb78fb780119217ee92bcc8866f71aac6a',
+          '20261127172908_cron_watchers_materialize_and_prune_without_deadlock.sql'
+        );
+        const copyRisks = migrationCostRisks('20261127200000_replayed_cron_watchers.sql', sql);
+        expect(copyRisks.some((r) => r.includes('public.fn_ca_free_buy_funding_watch'))).toBe(true);
+        // Bounded sibling probes in the same file (future timestamp + 36500-day floor) are NOT flagged.
+        const copyStructural = unboundedInstallTimeFunctionCalls(
+          '20261127200000_replayed_cron_watchers.sql',
+          sql
+        );
+        expect(copyStructural).toHaveLength(1);
+        expect(copyStructural[0]).toContain('public.fn_ca_free_buy_funding_watch');
+        expect(copyStructural[0]).not.toContain('fn_ca_guarantee_funding_variance_scan');
+        expect(copyStructural[0]).not.toContain('fn_ca_diamond_prune_history');
+      }
+    },
+    30_000 + GIT_HISTORY_FETCH_TIMEOUT_MS
+  );
 
   it('refuses unbounded install-time calls to over-budget-timeout routines and background watchers while allowing bounded empty probes', () => {
     const badCases: Array<[string, string]> = [
