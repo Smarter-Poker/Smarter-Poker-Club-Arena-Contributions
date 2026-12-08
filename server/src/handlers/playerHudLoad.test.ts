@@ -42,6 +42,7 @@ import {
   type PlayerHudSaveRow,
   type PlayerHudStoredRow,
 } from '../services/playerHud/PlayerHudFormatStore.js';
+import type { PlayerHudTablePacket } from '../services/playerHud/PlayerHudContract.js';
 import type { PlayerHudTableRecord } from '../services/playerHud/PlayerHudTable.js';
 
 /**
@@ -60,6 +61,8 @@ const LOAD_BUDGET = {
   popupMs: 0.4,
   /** bytes of one /hud/table answer, eight opponents with four plate statistics each (measured 3,412) */
   platesBytes: 4_300,
+  /** Six requested statistics for eight opponents, measured at 4,702 bytes. */
+  seatBoxBytes: 5_900,
   /** bytes of one /hud/player answer, every group with Versus You, By Position and Today (measured 5,203) */
   popupBytes: 5_600,
 } as const;
@@ -348,4 +351,80 @@ describe('the Smarter HUD under a busy nine-seat table', () => {
         expect(m.platesBytes).toBeLessThan(LOAD_BUDGET.platesBytes);
         expect(m.popupBytes).toBeLessThan(LOAD_BUDGET.popupBytes);
       }, 60_000);
+
+  it('serves concurrent six-stat boxes across tables and denies each signed-in spectator', async () => {
+    const tableCount = 24;
+    const ids = ['vpip', 'pfr', 'threeBet', 'af', 'cbetFlop', 'wtsd'];
+    const { deps, table } = bench(SEATS, 'cash');
+    const tables = new Map<string, PlayerHudTableRecord>();
+    const requests: { tableId: string; viewer: string; seated: boolean }[] = [];
+    for (let i = 0; i < tableCount; i++) {
+      const tableId = `full-ring-${i}`;
+      const seatedUserIds = Array.from({ length: SEATS }, (_, n) => U(i * SEATS + n + 1));
+      tables.set(tableId, { ...table, seatedUserIds, tournament: i % 2 === 1 });
+      for (const viewer of seatedUserIds) requests.push({ tableId, viewer, seated: true });
+      // A VIP at the next table watches this one. Concurrent requests must retain their own identity.
+      requests.push({ tableId, viewer: U(((i + 1) % tableCount) * SEATS + 1), seated: false });
+    }
+    deps.gameServer.playerHudTable = (id) => tables.get(id) ?? null;
+    const pending = new Set<string>();
+    const profiles = new Map<string, OpponentHudProfile>();
+    deps.store.profile = (id) => profiles.get(id) ?? null;
+    deps.store.warm = (users) => users.forEach((id) => pending.add(id));
+
+    const sessions = new WeakMap<ReturnType<typeof mockReq>, { userId: string; body: string }>();
+    vi.mocked(authenticateRequest).mockImplementation(async (req) => ({
+      userId: sessions.get(req)!.userId,
+    }));
+    vi.mocked(readBody).mockImplementation(async (req) => sessions.get(req)!.body);
+    const burst = () =>
+      Promise.all(
+        requests.map(async ({ tableId, viewer }) => {
+          const req = mockReq();
+          sessions.set(req, { userId: viewer, body: JSON.stringify({ tableId, plate: ids }) });
+          const { res, captured } = mockRes();
+          await handlePlayerHudTable(req, res, deps);
+          return captured;
+        })
+      );
+
+    for (const phase of ['cold', 'warm'] as const) {
+      const start = performance.now();
+      const responses = await burst();
+      const elapsedMs = performance.now() - start;
+      let maxBytes = 0;
+      for (const [i, { tableId, viewer, seated }] of requests.entries()) {
+        const { body, statusCode } = responses[i];
+        if (!seated) {
+          expect(statusCode).toBe(403);
+          expect(JSON.parse(body!)).toEqual({
+            success: false,
+            error: 'Only Seated Players Can See This',
+          });
+          continue;
+        }
+        expect(statusCode).toBe(200);
+        const packet: PlayerHudTablePacket = JSON.parse(body!);
+        expect(packet.tableId).toBe(tableId);
+        const expected =
+          phase === 'cold' ? [] : tables.get(tableId)!.seatedUserIds.filter((u) => u !== viewer);
+        expect(Object.keys(packet.seats).sort()).toEqual(expected.sort());
+        for (const seat of Object.values(packet.seats)) {
+          expect(seat.hands).toBe(500);
+          expect(seat.plate.map((s) => s.id)).toEqual(ids);
+          expect(seat.plate.every((s) => s.n <= 200)).toBe(true);
+        }
+        maxBytes = Math.max(maxBytes, Buffer.byteLength(body!));
+      }
+      // Deterministic bytes are a regression gate; shared runner wall time is diagnostic.
+      expect(maxBytes).toBeLessThan(LOAD_BUDGET.seatBoxBytes);
+      console.log(
+        `[hud-six-stat-burst] ${phase} tables=${tableCount} seated=${tableCount * SEATS} watching=${tableCount} ms=${elapsedMs.toFixed(1)} maxBytes=${maxBytes}`
+      );
+      if (phase === 'cold') {
+        expect(pending.size).toBe(tableCount * SEATS);
+        for (const id of pending) profiles.set(id, seasoned(id));
+      }
+    }
+  });
 });

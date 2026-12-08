@@ -142,8 +142,10 @@ import { lobbyTabLabel } from './support/lobbyGameTabs';
 
 async function expectNoOpponentHud(page: Page): Promise<void> {
   await expect(
-    page.locator('.mini-hud, .seat__style-badge, .ft-player__style'),
-    'Opponent statistics and playing-style classifications must never render'
+    page.locator(
+      '.mini-hud, .seat__style-badge, .ft-player__style, .hud-plate, .hud-box, [aria-label="Close Player HUD"]'
+    ),
+    'A spectator must never receive an opponent stat plate, seat box, player sheet or style badge'
   ).toHaveCount(0);
 }
 
@@ -2449,6 +2451,7 @@ test.describe('production mobile WebKit live-table realtime continuity', () => {
           .toBeGreaterThan(0);
         const initial = tablePageSnapshots().at(-1)!;
         expect(await subject()).toBe(fixture.id);
+        await expectNoOpponentHud(page);
         const before = await identity();
         const admission = admit(before);
         if (admission.outcome === SPECTATOR_NOT_OBSERVED_LATE) {
@@ -2572,6 +2575,7 @@ test.describe('production mobile WebKit live-table realtime continuity', () => {
         })
         .find((frame) => frame.socketId === socket);
       expect(restoredSnapshot).toBeDefined();
+      await expectNoOpponentHud(page);
       const final = await identity();
       expect(final.releaseSha).toBe(target);
       expect(final.instanceId).toBe(after.instanceId);
@@ -2592,6 +2596,7 @@ test.describe('production mobile WebKit live-table realtime continuity', () => {
           restoredAt: restoredSnapshot!.at,
           committedAt: hand.data!.created_at,
           sameAuthenticatedSpectator: true,
+          opponentHudAbsentBeforeAndAfter: true,
         })
       );
     });

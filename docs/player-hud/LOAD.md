@@ -89,3 +89,21 @@ answer on every machine), so their budget is tight: a packet that grows by a thi
 reviewed change with a new row in the table above.
 
 Rerun: `cd server && npx vitest run src/handlers/playerHudLoad.test.ts`; each case prints its `[hud-load]` line.
+
+## Concurrent six-stat seat boxes (2026-12-07)
+
+The same suite also runs a burst against 24 nine-seat Hold'em tables (12 cash, 12 tournament). All 216
+seated test viewers ask for VPIP, PFR, 3-Bet, Aggression, Flop C-Bet and Went To Showdown. At each table a
+VIP seated elsewhere also requests the packet. Each mock session and body belongs to its own request.
+The real handler, entitlement logic, format store, seat check, packet builder and sample caps run in-process.
+
+On the first burst the lifetime profile cache is empty. The test checks that each seated caller receives
+an empty seat map and that all 216 missing profiles are requested. After those fixture profiles load, the
+second burst checks each caller receives exactly the other eight players at that table, with the six requested
+IDs in order. Opponent hands are capped at 500 and statistic samples at 200. All 24 spectators must receive
+the same 403 refusal with no stats in each burst.
+
+The largest seated reply was 95 bytes cold and 4,702 bytes warm. The six-stat packet budget is 5,900 bytes
+(about 25% above that warm measurement). The test prints elapsed burst time for diagnosis. Production
+authentication, database latency, transport, mobile rendering and the rest of the live engine workload are
+outside this measurement. The four-stat recorder, CPU and packet budgets above remain independently enforced.
