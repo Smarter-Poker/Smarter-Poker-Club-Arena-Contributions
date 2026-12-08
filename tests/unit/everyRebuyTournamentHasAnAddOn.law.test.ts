@@ -154,6 +154,20 @@ describe('Every rebuy tournament includes an add-on (owner 2026-12-07 hardening 
     const svc = readFileSync(resolve(ROOT, 'src/services/TournamentService.ts'), 'utf8');
     expect(svc).toMatch(/addOnAvailable: Boolean\(config\.isRebuy \|\| config\.addOnAvailable\)/);
 
+    const tableConfigLib = readFileSync(
+      resolve(ROOT, 'src/lib/tournamentFromTableConfig.ts'),
+      'utf8'
+    );
+    expect(tableConfigLib).toMatch(
+      /addOnAvailable: isMtt && \(isRebuy \|\| config\.addOnMultiplier > 0\)/
+    );
+
+    const tableConfigPage = readFileSync(resolve(ROOT, 'src/pages/TableConfigPage.tsx'), 'utf8');
+    expect(tableConfigPage).toMatch(
+      /value=\{config\.entryRules === 'rebuy' \|\| config\.addOnMultiplier > 0\}/
+    );
+    expect(tableConfigPage).toMatch(/disabled=\{config\.entryRules === 'rebuy'\}/);
+
     const migration = readFileSync(
       resolve(
         ROOT,

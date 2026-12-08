@@ -344,7 +344,7 @@ describe('Table Config prints the same labels, options and controls', () => {
           "button||Save|",
           "button||Start|",
           "input|checkbox|Accelerated MTT|unchecked,value=on",
-          "input|checkbox|Add-On|checked,value=on",
+          "input|checkbox|Add-On|disabled,checked,value=on",
           "input|checkbox|All-In Or Fold|unchecked,value=on",
           "input|checkbox|Allow Smarter HUD In This Tournament|checked,value=on",
           "input|checkbox|Authorized To Register|unchecked,value=on",

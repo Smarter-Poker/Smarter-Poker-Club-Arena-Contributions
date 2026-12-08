@@ -1954,11 +1954,16 @@ export default function TableConfigPage({
                     are always the starting stack. */}
                 <Toggle
                   label="Add-On"
-                  value={config.addOnMultiplier > 0}
+                  value={config.entryRules === 'rebuy' || config.addOnMultiplier > 0}
                   onChange={(v) => updateConfig('addOnMultiplier', v ? 1 : 0)}
-                  tooltip="An Add-On Always Pays Exactly The Starting Stack."
+                  disabled={config.entryRules === 'rebuy'}
+                  tooltip={
+                    config.entryRules === 'rebuy'
+                      ? 'Included Automatically On All Rebuy Tournaments. Always Pays The Starting Stack.'
+                      : 'An Add-On Always Pays Exactly The Starting Stack.'
+                  }
                 />
-                {config.addOnMultiplier > 0 && (
+                {(config.entryRules === 'rebuy' || config.addOnMultiplier > 0) && (
                   <>
                     <Toggle
                       label="Custom Add-On"

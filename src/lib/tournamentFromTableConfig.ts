@@ -408,7 +408,8 @@ export function buildTournamentConfig(
     isReentry,
     rebuyCost,
     rebuyChips: config.startingChips,
-    addOnAvailable: isMtt && config.addOnMultiplier > 0,
+    // Owner 2026-12-07: every rebuy tournament includes an add-on.
+    addOnAvailable: isMtt && (isRebuy || config.addOnMultiplier > 0),
     addOnCost,
     /* AN ADD-ON PAYS THE STARTING STACK, EXACTLY (Dan 2026-11-01): "THE ADD ON
        SHOULD BE THE SAME AMOUNT OF CHIPS THAT YOU START WITH IN THE
