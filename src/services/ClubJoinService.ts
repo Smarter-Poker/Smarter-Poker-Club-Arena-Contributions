@@ -3,6 +3,9 @@ import { supabase } from '../lib/supabase';
 import { SHARK_CLUB_ID } from '../lib/constants';
 import { masterBus } from '../core/MasterBus';
 import { ClubEntryTrustService } from './ClubEntryTrustService';
+import { publicOrigin, WEB_ORIGIN } from '../lib/appBase';
+import { normalizeInviteCode } from '../lib/inviteCode';
+import { claimInvite, readPendingInviteCode, resolveInviteCode } from './ClubInviteService';
 import { isJoinableClubCode } from '../utils/clubCode';
 import { isEntityId } from '../utils/entityId';
 import { reportError } from '../utils/errorReporter';
@@ -25,6 +28,7 @@ export interface ClubJoinPreview {
   active_display_total?: number | null;
   requires_approval?: boolean;
   membership_status?: string | null;
+  invite?: JoinInvitation;
 }
 
 export interface ClubJoinResult {
@@ -45,37 +49,88 @@ export function isClubJoinIdentifier(value: string | null | undefined): value is
   return isJoinableClubCode(normalized) || isEntityId(normalized) || CLUB_SLUG_RE.test(normalized);
 }
 
+export interface JoinInvitation {
+  code: string;
+  firstSeen: number;
+}
+
 interface PendingJoin {
+  invite?: JoinInvitation;
+  accountId?: string;
   identifier: string;
   referralCode: string | null;
   requestId: string;
   createdAt: number;
 }
 
-export function parseClubJoinInput(
-  input: string
-): { identifier: string; referralCode: string | null } | null {
+interface JoinTarget {
+  identifier: string;
+  referralCode: string | null;
+}
+
+type JoinInput = JoinTarget | { inviteCode: string };
+
+function readJoinTarget(url: URL): JoinTarget | null {
+  const match = /^\/(?:hub\/club-arena\/)?invite\/([^/]+)\/?$/i.exec(url.pathname);
+  if (!match) return null;
+  const identifier = decodeURIComponent(match[1]);
+  return isClubJoinIdentifier(identifier)
+    ? { identifier, referralCode: url.searchParams.get('ref') }
+    : null;
+}
+
+export function parseClubJoinInput(input: string): JoinInput | null {
   const value = input.trim();
   if (isJoinableClubCode(value)) return { identifier: value, referralCode: null };
+  if (!value || value.includes('\\')) return null;
   try {
-    const url = new URL(value, window.location.origin);
-    const inviteMatch = url.pathname.match(/\/invite\/([^/]+)/i);
-    if (inviteMatch) {
-      const identifier = decodeURIComponent(inviteMatch[1]);
-      if (!isClubJoinIdentifier(identifier)) return null;
-      return {
-        identifier,
-        referralCode: url.searchParams.get('ref'),
-      };
+    const url = new URL(value, publicOrigin());
+    if (
+      (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+      url.username ||
+      url.password ||
+      (url.origin !== WEB_ORIGIN && url.origin !== publicOrigin())
+    )
+      return null;
+    const short = /^\/(?:hub\/club-arena\/)?i\/([^/]+)\/?$/i.exec(url.pathname);
+    const target = readJoinTarget(url);
+    if (short || (target && url.searchParams.has('i'))) {
+      const inviteCode = normalizeInviteCode(short ? short[1] : url.searchParams.get('i'));
+      return inviteCode ? { inviteCode } : null;
     }
+    if (target) return target;
     const code = url.searchParams.get('c');
-    if (code && isJoinableClubCode(code)) {
+    // The old owner share used /clubs?join=true&c=, and the list uses /clubs-list.
+    // Also accept a bare query or an explicit join/invite route inside either app base.
+    const queryEntry = /^(?:\/hub\/club-arena)?(?:\/(?:clubs(?:-list)?|join|invite))?\/?$/i;
+    if (code && isJoinableClubCode(code) && queryEntry.test(url.pathname)) {
       return { identifier: code, referralCode: url.searchParams.get('ref') };
     }
   } catch {
     return null;
   }
   return null;
+}
+
+async function resolveInvitationTarget(code: string): Promise<JoinTarget | null> {
+  const resolved = await resolveInviteCode(code, false);
+  return resolved && readJoinTarget(new URL(resolved.inAppPath, WEB_ORIGIN));
+}
+
+async function previewClubInvitation(invite: JoinInvitation): Promise<ClubJoinPreview> {
+  const target = await resolveInvitationTarget(invite.code);
+  if (!target) return { found: false };
+  const preview = await previewClubJoin(target.identifier);
+  if (!preview.found || preview.id !== target.identifier) return { found: false };
+
+  // A first touch may still live only in the World Hub cookie on this browser.
+  // It has priority only for its own club. Freeze the choice in the confirmed request.
+  const pending = readPendingInviteCode();
+  if (pending && pending.code !== invite.code && pending.firstSeen <= invite.firstSeen) {
+    const earlier = await resolveInvitationTarget(pending.code);
+    if (earlier?.identifier === target.identifier) return { ...preview, invite: pending };
+  }
+  return { ...preview, invite };
 }
 
 export async function previewClubJoin(identifier: string): Promise<ClubJoinPreview> {
@@ -120,6 +175,8 @@ export async function joinClubByIdentifier(options: {
   identifier: string;
   referralCode?: string | null;
   requestId?: string;
+  invite?: JoinInvitation;
+  accountId?: string;
 }): Promise<ClubJoinResult> {
   const startedAt = performance.now();
   const pending: PendingJoin = {
@@ -128,6 +185,17 @@ export async function joinClubByIdentifier(options: {
     requestId: options.requestId || crypto.randomUUID(),
     createdAt: Date.now(),
   };
+  if (options.invite) {
+    const { data, error } = await supabase.auth.getSession();
+    if (error) throw error;
+    const accountId = data.session?.user.id;
+    if (!accountId || (options.accountId && accountId !== options.accountId)) {
+      return { success: false, error: 'Sign In With The Account That Confirmed This Invitation.' };
+    }
+    pending.accountId = accountId;
+    pending.invite = options.invite;
+    savePending(pending);
+  }
   const { getArenaContext } = await import('./ArenaContextService');
   const context = await getArenaContext(pending.identifier);
   if (context?.automaticMembership) {
@@ -155,7 +223,34 @@ export async function joinClubByIdentifier(options: {
       },
     };
   }
-  savePending(pending);
+  if (pending.invite) {
+    const claim = await claimInvite(pending.invite.code, pending.invite.firstSeen);
+    if (!claim.success || claim.status === 'blocked') {
+      savePending(null);
+      return {
+        success: false,
+        code: claim.code || claim.status,
+        error: claim.error || 'This Invitation Cannot Be Used.',
+      };
+    }
+    if (claim.status === 'already_member') {
+      savePending(null);
+      if (claim.club?.id === pending.identifier && claim.club.name && claim.club.club_id != null) {
+        return { success: true, status: 'already_member', club: claim.club };
+      }
+      return { success: false, error: 'Could Not Verify Your Existing Club Membership.' };
+    }
+    // The claim names the winning sender, even when another link was imported.
+    const target = claim.joinPath && readJoinTarget(new URL(claim.joinPath, WEB_ORIGIN));
+    if (target && target.identifier === pending.identifier && target.referralCode) {
+      pending.referralCode = target.referralCode;
+    } else {
+      savePending(null);
+      return { success: false, error: 'Could Not Verify The Club And Sender For This Invitation.' };
+    }
+  } else {
+    savePending(pending);
+  }
   const { data, error } = await supabase.rpc('fn_join_club_atomic', {
     p_identifier: pending.identifier,
     p_request_id: pending.requestId,
@@ -210,6 +305,8 @@ export async function resumePendingClubJoin(): Promise<ClubJoinResult | null> {
       identifier: pending.identifier,
       referralCode: pending.referralCode,
       requestId: pending.requestId,
+      invite: pending.invite,
+      accountId: pending.accountId,
     });
   } catch {
     return null;
@@ -226,6 +323,7 @@ export const ClubJoinService = {
   isValidIdentifier: isClubJoinIdentifier,
   parseInput: parseClubJoinInput,
   preview: previewClubJoin,
+  previewInvite: previewClubInvitation,
   join: joinClubByIdentifier,
   resumePending: resumePendingClubJoin,
   cancelRequest: cancelClubJoinRequest,
