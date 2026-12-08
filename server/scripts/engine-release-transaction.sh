@@ -3945,6 +3945,7 @@ raw_ids = maint.get("unparkedTableIds")
 if not isinstance(raw_ids, list):
     raw_ids = []
 current = {}
+non_cia_current = {}
 for item in raw_ids:
     if not isinstance(item, dict):
         continue
@@ -3953,8 +3954,6 @@ for item in raw_ids:
     has_cia = (reason == "cards_in_air") or (
         isinstance(cia, (int, float)) and not isinstance(cia, bool) and cia > 0
     )
-    if not has_cia:
-        continue
     tid = item.get("tableId") or item.get("table_id") or item.get("id")
     if not isinstance(tid, str) or not tid.strip():
         continue
@@ -3971,9 +3970,19 @@ for item in raw_ids:
         if isinstance(v, str) and v.strip():
             variant = v.strip()
             break
-    current[tid] = {"game": game, "variant": variant}
+    if has_cia:
+        current[tid] = {"game": game, "variant": variant}
+    else:
+        reason_str = reason.strip() if isinstance(reason, str) and reason.strip() else "unknown"
+        non_cia_current[tid] = {"reason": reason_str, "game": game, "variant": variant}
+raw_reasons = maint.get("unparkedReasons")
+unparked_reasons = {}
+if isinstance(raw_reasons, dict):
+    for rk, rv in raw_reasons.items():
+        if isinstance(rk, str) and rk.strip() and isinstance(rv, (int, float)) and not isinstance(rv, bool) and rv > 0:
+            unparked_reasons[rk.strip()] = int(rv)
 phase = maint.get("phase")
-active = (maint.get("active") is True) or (phase in ("last_hand", "counting_down")) or bool(current)
+active = (maint.get("active") is True) or (phase in ("last_hand", "counting_down")) or bool(current) or bool(non_cia_current)
 try:
     with open(state_path, "r", encoding="utf-8") as fh:
         state = json.load(fh)
@@ -3988,7 +3997,7 @@ if not active:
     state["lastPollAt"] = now
 else:
     if not state.get("startedAt") or state.get("inBreak") is False:
-        state = {"startedAt": now, "inBreak": True, "tables": {}, "lastPollAt": now}
+        state = {"startedAt": now, "inBreak": True, "tables": {}, "nonCiaBlockers": {}, "lastUnparkedReasons": {}, "lastPollAt": now}
     else:
         state["inBreak"] = True
     tables = state.get("tables")
@@ -4012,6 +4021,30 @@ else:
         if tid not in current and rec.get("drainedAt") is None:
             rec["drainedAt"] = now
     state["tables"] = tables
+    non_cia = state.get("nonCiaBlockers")
+    if not isinstance(non_cia, dict):
+        non_cia = {}
+    for tid, meta in non_cia_current.items():
+        rec = non_cia.get(tid)
+        if not isinstance(rec, dict):
+            rec = {"tableId": tid, "reason": meta["reason"], "firstSeenAt": now, "lastSeenAt": now, "clearedAt": None}
+            non_cia[tid] = rec
+        else:
+            rec["lastSeenAt"] = now
+            rec["clearedAt"] = None
+            rec["reason"] = meta["reason"]
+        if meta.get("game") and not rec.get("game"):
+            rec["game"] = meta["game"]
+        if meta.get("variant") and not rec.get("variant"):
+            rec["variant"] = meta["variant"]
+    for tid, rec in non_cia.items():
+        if not isinstance(rec, dict):
+            continue
+        if tid not in non_cia_current and rec.get("clearedAt") is None:
+            rec["clearedAt"] = now
+    state["nonCiaBlockers"] = non_cia
+    if unparked_reasons:
+        state["lastUnparkedReasons"] = unparked_reasons
     state["lastPollAt"] = now
 tmp = state_path + ".tmp." + str(os.getpid())
 try:
@@ -4133,6 +4166,45 @@ payload = {
     "maxDrainSeconds": max_d, "remainingBlockers": remaining_blockers,
     "topSlowest": rows[:5],
 }
+non_cia = state.get("nonCiaBlockers") if isinstance(state.get("nonCiaBlockers"), dict) else {}
+non_cia_rows = []
+for tid, rec in non_cia.items():
+    if not isinstance(rec, dict):
+        continue
+    first_seen = rec.get("firstSeenAt")
+    if not isinstance(first_seen, int) or isinstance(first_seen, bool):
+        continue
+    cleared_at = rec.get("clearedAt")
+    if isinstance(cleared_at, int) and not isinstance(cleared_at, bool):
+        cleared = True
+        held_s = max(0, cleared_at - first_seen)
+    elif not timed_out:
+        cleared = True
+        cleared_at = now
+        held_s = max(0, now - first_seen)
+    else:
+        cleared = False
+        cleared_at = None
+        held_s = max(0, now - first_seen)
+    nc_entry = {
+        "tableId": str(rec.get("tableId") or tid),
+        "reason": str(rec.get("reason") or "unknown"),
+        "firstSeenAt": first_seen,
+        "clearedAt": cleared_at,
+        "heldSeconds": held_s,
+        "cleared": cleared,
+    }
+    if isinstance(rec.get("game"), str) and rec["game"]:
+        nc_entry["game"] = rec["game"]
+    if isinstance(rec.get("variant"), str) and rec["variant"]:
+        nc_entry["variant"] = rec["variant"]
+    non_cia_rows.append(nc_entry)
+non_cia_rows.sort(key=lambda r: (-r["heldSeconds"], r["firstSeenAt"], r["tableId"]))
+if non_cia_rows:
+    payload["nonCiaBlockers"] = non_cia_rows[:5]
+last_reasons = state.get("lastUnparkedReasons")
+if isinstance(last_reasons, dict) and last_reasons:
+    payload["lastUnparkedReasons"] = last_reasons
 print(json.dumps(payload, separators=(",", ":")))
 PY
   )"

@@ -1474,6 +1474,75 @@ freeze_drain_histogram_emit true 4425
         game: 'NLH',
       });
 
+      // Scenario 5 (Incident 9297e35e / run 48002892425): All cards_in_air tables drain,
+      // but a non-cards_in_air durability blocker holds the break shut past admission.
+      // Histogram must still expose nonCiaBlockers and lastUnparkedReasons without
+      // perturbing cards_in_air counts.
+      const stateNonCia = join(dir, 'non-cia.json');
+      const nonCiaScript = `
+set -Eeuo pipefail
+FREEZE_DRAIN_HISTOGRAM_FILE=${JSON.stringify(stateNonCia)}
+FREEZE_DRAIN_HISTOGRAM_EMITTED=0
+${histogramFns}
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'counting_down',
+          unparkedTables: 2,
+          unparkedReasons: { cards_in_air: 1, bank_park_write_incomplete: 1 },
+          unparkedTableIds: [
+            { tableId: T(1), reason: 'cards_in_air', game: 'NLH' },
+            { tableId: T(9), reason: 'bank_park_write_incomplete', game: 'PLO4' },
+          ],
+        },
+      })}' 5000
+freeze_drain_histogram_observe '${JSON.stringify({
+        running: true,
+        maintenance: {
+          active: true,
+          phase: 'counting_down',
+          unparkedTables: 1,
+          unparkedReasons: { bank_park_write_incomplete: 1 },
+          unparkedTableIds: [{ tableId: T(9), reason: 'bank_park_write_incomplete', game: 'PLO4' }],
+        },
+      })}' 5015
+freeze_drain_histogram_observe '{"running":true,"maintenance":{"active":true,"phase":"counting_down","unparkedTables":0,"unparkedReasons":{},"unparkedTableIds":[]}}' 5080
+freeze_drain_histogram_emit true 5400
+`;
+      const nonCiaRes = spawnSync('bash', ['-c', nonCiaScript], { encoding: 'utf8' });
+      expect(nonCiaRes.status, nonCiaRes.stderr).toBe(0);
+      const nonCiaLines = parseHistogramLines(nonCiaRes.stdout) as Array<
+        Record<string, unknown> & {
+          totalTablesTracked: number;
+          remainingBlockers: number;
+          nonCiaBlockers?: Array<{
+            tableId: string;
+            reason: string;
+            firstSeenAt: number;
+            clearedAt: number | null;
+            heldSeconds: number;
+            cleared: boolean;
+            game?: string;
+          }>;
+          lastUnparkedReasons?: Record<string, number>;
+        }
+      >;
+      expect(nonCiaLines).toHaveLength(1);
+      expect(nonCiaLines[0].totalTablesTracked).toBe(1);
+      expect(nonCiaLines[0].remainingBlockers).toBe(0);
+      expect(nonCiaLines[0].nonCiaBlockers).toHaveLength(1);
+      expect(nonCiaLines[0].nonCiaBlockers?.[0]).toMatchObject({
+        tableId: T(9),
+        reason: 'bank_park_write_incomplete',
+        firstSeenAt: 5000,
+        clearedAt: 5080,
+        heldSeconds: 80,
+        cleared: true,
+        game: 'PLO4',
+      });
+      expect(nonCiaLines[0].lastUnparkedReasons).toEqual({ bank_park_write_incomplete: 1 });
+
       // Scenario 5: Multi-break reset (Break 1 t=1000 -> idle t=1420 -> Break 2 t=11800, drains t=11815)
       // Must reset state on False -> True transition: totalDrainSeconds == 15 and zero Break 1 tables leak!
       const stateMulti = join(dir, 'multi-break.json');
