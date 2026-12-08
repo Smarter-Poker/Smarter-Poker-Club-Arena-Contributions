@@ -909,7 +909,9 @@ function ClubHomePageContent({
      natural refresh. No timer and no loop: the flag is consumed when used. */
   const openingSetupReadFailedRef = useRef(false);
   const [openingSetupReadRevision, setOpeningSetupReadRevision] = useState(0);
+  const refreshStandaloneWaitlistRef = useRef<(() => void) | null>(null);
   useVisibilityRefresh(() => {
+    refreshStandaloneWaitlistRef.current?.();
     if (openingSetupReadFailedRef.current) {
       openingSetupReadFailedRef.current = false;
       setOpeningSetupReadRevision((revision) => revision + 1);
@@ -2759,6 +2761,7 @@ function ClubHomePageContent({
     // 90 seconds later.
     const runFallback = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      refreshStandaloneWaitlistRef.current?.();
       reload();
     };
     const fallbackInterval = setInterval(runFallback, 90_000);
@@ -5124,15 +5127,15 @@ function ClubHomePageContent({
       loading = false;
       if (!cancelled && counts !== null) setWaitlistCounts(counts);
     };
+    // Reuse the lobby's visible 90-second fallback and foreground refresh.
+    // Local joins and departures also refresh the count through the bus.
+    refreshStandaloneWaitlistRef.current = load;
     void load();
-    const timer = window.setInterval(load, 60_000);
     const unsubscribe = masterBus.subscribeDebounced('WAITLIST_CHANGED', load, 300);
-    document.addEventListener('visibilitychange', load);
     return () => {
       cancelled = true;
+      refreshStandaloneWaitlistRef.current = null;
       unsubscribe();
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', load);
     };
   }, [standaloneTableKey]);
 
