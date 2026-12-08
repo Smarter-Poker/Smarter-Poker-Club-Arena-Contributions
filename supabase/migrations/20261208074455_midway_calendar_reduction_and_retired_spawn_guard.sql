@@ -157,6 +157,37 @@ REVOKE ALL ON FUNCTION smarter_private.fn_ca_midway_weekly_catalog_base_20261107
 REVOKE ALL ON FUNCTION public.fn_ca_midway_weekly_catalog() FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.fn_ca_midway_weekly_catalog() TO service_role;
 
+-- 2b. Optimize public.fn_schedule_time_zone_is_known(text) from an O(N_zones)
+--     pg_timezone_names filesystem scan (~90ms per call, which exceeded the
+--     12s transaction_timeout across 135+ tournament_schedules CHECK
+--     evaluations in run 48077871133) to an O(1) single-zone lookup via
+--     pg_catalog.timezone(), while preserving the exact IANA Area/Location
+--     regex filter, STABLE/SECURITY INVOKER posture, and service_role grant.
+CREATE OR REPLACE FUNCTION public.fn_schedule_time_zone_is_known(p_zone text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'pg_catalog'
+AS $function$
+BEGIN
+  IF p_zone IS NULL THEN
+    RETURN true;
+  END IF;
+  IF p_zone NOT IN ('UTC', 'GMT')
+     AND p_zone !~ '^[A-Z][A-Za-z]+/[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)?$' THEN
+    RETURN false;
+  END IF;
+  PERFORM pg_catalog.timezone(p_zone, '2000-01-01 00:00:00+00'::timestamptz);
+  RETURN true;
+EXCEPTION
+  WHEN invalid_parameter_value THEN
+    RETURN false;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.fn_schedule_time_zone_is_known(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_schedule_time_zone_is_known(text) TO service_role;
+
 -- 3. Touch only Midway rows in public.tournament_schedules whose active flag,
 --    name, days_of_week, or config changed, so the authoritative trigger
 --    a01_tournament_schedule_board_is_hard_coded materializes the reduced
@@ -257,6 +288,27 @@ BEGIN
   END IF;
 END
 $verify$;
+
+-- @probe-for: public.fn_schedule_time_zone_is_known
+DO $probe$
+BEGIN
+  IF NOT public.fn_schedule_time_zone_is_known(NULL)
+     OR NOT public.fn_schedule_time_zone_is_known('UTC')
+     OR NOT public.fn_schedule_time_zone_is_known('America/Chicago')
+     OR NOT public.fn_schedule_time_zone_is_known('Europe/London')
+     OR NOT public.fn_schedule_time_zone_is_known('Etc/GMT+5')
+     OR NOT public.fn_schedule_time_zone_is_known('America/Argentina/Buenos_Aires')
+     OR public.fn_schedule_time_zone_is_known('CST')
+     OR public.fn_schedule_time_zone_is_known('UTC+3')
+     OR public.fn_schedule_time_zone_is_known('Mars/Olympus_Mons')
+     OR public.fn_schedule_time_zone_is_known('')
+     OR public.fn_schedule_time_zone_is_known('america/chicago') THEN
+    RAISE EXCEPTION 'probe_schedule_time_zone_is_known_mismatch';
+  END IF;
+  RAISE EXCEPTION 'probe-unwind';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'probe-unwind' THEN RAISE; END IF;
+END $probe$;
 
 -- @probe-for: public.fn_ca_midway_weekly_catalog
 DO $probe$
