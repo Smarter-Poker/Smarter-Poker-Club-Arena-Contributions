@@ -1,7 +1,7 @@
 {
   "schema": "horse-option-switch-state/v1",
-  "asOfUtc": "2026-12-08T22:07:11.060Z",
-  "auditMax": 286,
+  "asOfUtc": "2026-12-08T23:07:21.796Z",
+  "auditMax": 287,
   "rows": {
     "cashDefenceTrimColdCalls": {
       "state": "on",
@@ -434,9 +434,9 @@
       "changedAt": "2026-11-21T00:08:07.676Z"
     },
     "omahaTurnBetPriorIsPotTypeSplit": {
-      "state": "shadow",
-      "auditId": 263,
-      "changedAt": "2026-12-03T08:26:19.284Z"
+      "state": "off",
+      "auditId": 287,
+      "changedAt": "2026-12-08T23:07:19.935Z"
     },
     "omahaTurnFacingBetPriorIsLineSplit": {
       "state": "on",
