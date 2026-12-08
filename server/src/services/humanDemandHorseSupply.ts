@@ -30,9 +30,9 @@
  * theirs), and every Spin and Sit & Go (not an MTT format, never read here).
  *
  * LIVE SWITCHES, NO CUTOVER (standing rule 2026-11-15; engine/runtimeSettings/registry.ts, read every 30 s):
- *   tournamentSupply.satelliteWaitsForHuman   0 off, 1 on                      compiled 1
+ *   tournamentSupply.satelliteWaitsForHuman   0 off, 1 on                      compiled 0
  *   tournamentSupply.mttNoHumanFieldScope     0 off, 1 events with no guarantee, 2 guaranteed events too
- *                                                                               compiled 1
+ *                                                                               compiled 0
  *   tournamentSupply.mttNoHumanFieldFraction  0.1 .. 1                          compiled 0.5
  *   tournamentSupply.guaranteedMttWaitsForHuman  0 off, 1 cancel at the start, 2 hold through late registration
  *                                                 (rule C below)               compiled 0
@@ -91,9 +91,9 @@ export const SPIN_WAITS_FOR_HUMAN_SETTING = 'tournamentSupply.spinWaitsForHuman'
  *     (topUpWithHorses).
  */
 
-/** Compiled defaults: A on, B on for events with no guarantee, half field. */
-export const SATELLITE_WAITS_FOR_HUMAN_COMPILED = 1 as const;
-export const MTT_NO_HUMAN_FIELD_SCOPE_COMPILED = 1 as const;
+/** Compiled defaults (owner directive 2026-12-07): all human-demand gates OFF — horse-only tournaments run normally. */
+export const SATELLITE_WAITS_FOR_HUMAN_COMPILED = 0 as const;
+export const MTT_NO_HUMAN_FIELD_SCOPE_COMPILED = 0 as const;
 export const MTT_NO_HUMAN_FIELD_FRACTION_COMPILED = 0.5 as const;
 /** Rule C ships OFF: it is switched on by publishing the setting, never by a deploy. */
 export const GUARANTEED_MTT_WAITS_FOR_HUMAN_COMPILED = 0 as const;

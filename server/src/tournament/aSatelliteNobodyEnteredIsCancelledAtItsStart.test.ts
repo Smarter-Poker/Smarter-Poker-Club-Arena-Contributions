@@ -15,6 +15,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameServer } from '../GameServer.js';
 import { supabase } from '../services/supabase.js';
 import { TournamentRecurringService } from '../services/TournamentRecurringService.js';
+import {
+  COMPILED_RUNTIME_SETTINGS,
+  engineRuntimeSettings,
+} from '../engine/runtimeSettings/index.js';
+import { SATELLITE_WAITS_FOR_HUMAN_SETTING } from '../services/humanDemandHorseSupply.js';
 import { resetTournamentHumanEntryForTests } from '../services/tournamentHumanEntry.js';
 import { LATE_START_HEADROOM_SECONDS, LATE_START_SECONDS } from '../services/TournamentMetrics.js';
 import {
@@ -214,6 +219,13 @@ function harness(rosterRows: Array<{ id: string; user_id: string }>) {
 describe('the discovery pass, with the real fleet service', () => {
   beforeEach(() => {
     resetTournamentHumanEntryForTests();
+    vi.spyOn(engineRuntimeSettings(), 'current').mockReturnValue({
+      ...COMPILED_RUNTIME_SETTINGS,
+      values: {
+        ...COMPILED_RUNTIME_SETTINGS.values,
+        [SATELLITE_WAITS_FOR_HUMAN_SETTING]: 1,
+      },
+    } as never);
     vi.spyOn(Date, 'now').mockReturnValue(NOW);
     vi.spyOn(console, 'log').mockImplementation(() => {});
   });

@@ -61,17 +61,17 @@ const satellite = {
 const ordinary = { format_contract: 'mtt-v2', name: 'Night Owl Special (NLH)', buy_in_amount: 18 };
 
 describe('horse supply follows human demand in tournaments', () => {
-  it('the three settings are registered, live, and compiled as the owner ordered', () => {
+  it('the three settings are registered, live, and compiled OFF per owner directive (2026-12-07)', () => {
     const spec = (key: string) => RUNTIME_SETTINGS_REGISTRY.find((s) => s.key === key);
     expect(spec(SATELLITE_WAITS_FOR_HUMAN_SETTING)).toMatchObject({
       min: 0,
       max: 1,
-      compiledDefault: 1,
+      compiledDefault: 0,
     });
     expect(spec(MTT_NO_HUMAN_FIELD_SCOPE_SETTING)).toMatchObject({
       min: 0,
       max: 2,
-      compiledDefault: 1,
+      compiledDefault: 0,
     });
     expect(spec(MTT_NO_HUMAN_FIELD_FRACTION_SETTING)).toMatchObject({
       kind: 'number',
@@ -79,8 +79,8 @@ describe('horse supply follows human demand in tournaments', () => {
       compiledDefault: 0.5,
     });
     expect(humanDemandSupplySettingsFrom(COMPILED_RUNTIME_SETTINGS)).toEqual({
-      satelliteWaitsForHuman: true,
-      mttNoHumanFieldScope: 1,
+      satelliteWaitsForHuman: false,
+      mttNoHumanFieldScope: 0,
       mttNoHumanFieldFraction: 0.5,
       // rule C (2026-12-07) is built and compiled OFF; aGuaranteedMttNobodyEnteredIsNotDealt.law.test.ts pins it
       guaranteedMttWaitsForHuman: false,

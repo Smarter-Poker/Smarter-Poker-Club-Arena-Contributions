@@ -277,7 +277,7 @@ export const RUNTIME_SETTINGS_REGISTRY: readonly RuntimeSettingSpec[] = Object.f
       kind: 'integer',
       min: 0,
       max: 1,
-      compiledDefault: 1,
+      compiledDefault: 0,
       consumer: 'tournament_horse_supply',
       source:
         'humanDemandHorseSupply.ts SATELLITE_WAITS_FOR_HUMAN_COMPILED (0 is off: horses fill a scheduled satellite whether or not a person is entered)',
@@ -289,7 +289,7 @@ export const RUNTIME_SETTINGS_REGISTRY: readonly RuntimeSettingSpec[] = Object.f
       kind: 'integer',
       min: 0,
       max: 2,
-      compiledDefault: 1,
+      compiledDefault: 0,
       consumer: 'tournament_horse_supply',
       source:
         'humanDemandHorseSupply.ts MTT_NO_HUMAN_FIELD_SCOPE_COMPILED (0 is off: every MTT gets its normal horse field)',

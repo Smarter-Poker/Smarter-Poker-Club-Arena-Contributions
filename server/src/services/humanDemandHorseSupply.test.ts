@@ -49,10 +49,10 @@ const guaranteed = {
 };
 
 describe('the switches', () => {
-  it('compiled defaults: satellites wait, events with no guarantee run half a field', () => {
+  it('compiled defaults: all human-demand gates are off so horse-only tournaments run normally', () => {
     expect(humanDemandSupplySettingsFrom(COMPILED_RUNTIME_SETTINGS)).toEqual({
-      satelliteWaitsForHuman: true,
-      mttNoHumanFieldScope: 1,
+      satelliteWaitsForHuman: false,
+      mttNoHumanFieldScope: 0,
       mttNoHumanFieldFraction: 0.5,
       guaranteedMttWaitsForHuman: false,
       spinWaitsForHuman: false,
