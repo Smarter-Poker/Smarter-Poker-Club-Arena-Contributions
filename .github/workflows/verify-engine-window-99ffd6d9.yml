@@ -1,0 +1,64 @@
+name: Verify engine window 99ffd6d9
+on:
+  push:
+    branches: [build/engine-window-99ffd6d9]
+    paths: [.github/workflows/verify-engine-window-99ffd6d9.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Smarter-Poker/Smarter-Poker-Club-Arena-Contributions' && github.ref == 'refs/heads/build/engine-window-99ffd6d9'
+    name: Seal, release controls, and owner alerts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CANDIDATE: 99ffd6d948b1255844972cf0f77a8f6348ad6150
+      PROTECTED_BASE: 131969fa25e92747a008db2a9b3fd2a1c82e96e2
+      HUSKY: '0'
+    steps:
+      - name: Checkout the immutable candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 99ffd6d948b1255844972cf0f77a8f6348ad6150
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify ancestry and prepare historical custody fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          git fetch --no-tags --filter=blob:none --unshallow origin "$CANDIDATE"
+          git fetch --no-tags --filter=blob:none https://github.com/Smarter-Software-PIQ/Smarter-Poker-Club-Arena.git '+refs/heads/main:refs/remotes/origin/main'
+          test "$(git rev-parse --is-shallow-repository)" = false
+          git merge-base --is-ancestor "$PROTECTED_BASE" "$CANDIDATE"
+          git merge-base --is-ancestor "$PROTECTED_BASE" origin/main
+          git cat-file -e '303d8cc7d38a97c3bcdc32a577b555232ad726bf:server/scripts'
+          git cat-file -e '41551479ba47a4f077d6ed83f1b388c2b068fdd3:server/scripts'
+          sudo -n true
+          mkdir -p "$RUNNER_TEMP/engine-window-test"
+          echo "TMPDIR=$RUNNER_TEMP/engine-window-test" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.2'
+      - name: Install the locked test dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run all release seal and native custody tests
+        run: node_modules/.bin/vitest run tests/engine-release-seal.law.test.ts
+      - name: Run related receiver and maintenance checks
+        if: success() || failure()
+        run: |
+          node_modules/.bin/vitest run \
+            tests/the-runbook-names-what-it-cites.law.test.ts \
+            tests/every-guard-has-a-reader.law.test.ts \
+            tests/a-release-control-change-merges-only-after-a-cycle.law.test.ts \
+            tests/cutover-spectator.law.test.ts tests/cutover-spectator-fallback.test.ts \
+            tests/the-break-clocks-agree.law.test.ts \
+            tests/every-cycle-gets-an-owner.law.test.ts \
+            tests/every-cycle-has-an-owner-or-says-so.law.test.ts
+      - name: Replay the looping, stale, and blind owner alert rules
+        if: success() || failure()
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=32m --memory 256m --cpus 1 \
+            -v "$GITHUB_WORKSPACE:/work:ro" --workdir /work/tests/monitoring --entrypoint /bin/promtool \
+            quay.io/prometheus/prometheus@sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3 \
+            test rules engine-release-owner.test.yml
