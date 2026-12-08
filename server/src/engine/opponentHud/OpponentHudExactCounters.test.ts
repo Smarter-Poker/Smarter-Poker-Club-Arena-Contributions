@@ -41,6 +41,7 @@ import {
   hudPreflopExactCounts,
   hudStat,
   installDecisionHud,
+  withHudRecencyBlend,
 } from './OpponentHud.js';
 
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -614,6 +615,57 @@ describe('exact counters on generated hands', () => {
             expect(sum).toBe(p.life[`${s}.${ln}.${pl}`]?.[1] ?? 0);
           }
     }
+  });
+  it("INVARIANT (PR #12822's option-free reader change): opps is the lifetime opportunity count exactly, the floor at bets never engages, and the recency blend cannot move it", () => {
+    // #12822 made hudFirstWagerSizeCounts read its denominator straight from the undecayed lifetime counts (lc) and
+    // floor it at the bets, with no option. That is a no-op exactly while (a) no blend is active, where the reader it
+    // replaced (hudLifetimeCount) read the same lc cell, and (b) the bins of a cell never sum above its
+    // opportunities, which the producer guarantees by counting both at one site. Production, read 2026-12-08:
+    // 3,400 stored profiles, 38,235 cells, 0 with bets above opps, 0 with bets unequal to the cell's hits. This
+    // holds both on every generated profile, cell by cell, so a producer that breaks (b) or a reader that goes back
+    // to a decayed denominator fails here.
+    let cells = 0;
+    let withBets = 0;
+    for (const p of profiles.values()) {
+      for (const street of ['flop', 'turn', 'river'] as const) {
+        const s = street[0];
+        const packet = buildHudPacket('plo5', [p], {}, T0 + 1e9, street);
+        for (const players of ['hu', 'mw'] as const) {
+          for (const line of ['stab', 'lead', undefined] as const) {
+            const lines: readonly ('stab' | 'lead')[] =
+              line === undefined ? ['stab', 'lead'] : [line];
+            const life = lines.map((ln) => p.life[`${s}.${ln}.${players}`] ?? [0, 0]);
+            const n = life.reduce((a, c) => a + c[0], 0);
+            const hits = life.reduce((a, c) => a + Math.min(c[0], c[1]), 0);
+            installDecisionHud(packet);
+            const plain = hudFirstWagerSizeCounts(p.user, 'plo5', { street, players, line })!;
+            // the computation before #12822, outside a blend: the context reader's opportunities, summed
+            const before = lines.reduce(
+              (a, ln) =>
+                a +
+                hudLifetimeCount(p.user, 'plo5', ln === 'stab' ? 'x.stab' : 'x.lead', {
+                  street,
+                  players,
+                }).n,
+              0
+            );
+            const blended = withHudRecencyBlend(true, T0 + 1e9, () =>
+              hudFirstWagerSizeCounts(p.user, 'plo5', { street, players, line })
+            )!;
+            expect(plain.opps).toBe(n);
+            expect(plain.opps).toBe(before);
+            expect(plain.bets).toBe(hits);
+            expect(plain.bets).toBeLessThanOrEqual(n);
+            expect(Number.isInteger(plain.opps)).toBe(true);
+            expect(blended).toEqual(plain);
+            cells += 1;
+            if (plain.bets > 0) withBets += 1;
+          }
+        }
+      }
+    }
+    expect(cells).toBe(profiles.size * 18);
+    expect(withBets).toBeGreaterThanOrEqual(50);
   });
   it('EQUALITY LAW: the continuation-bet counts equal the bench recorder row for row on hands without a short all-in', () => {
     const clean = hands.filter((h) => !h.short);
