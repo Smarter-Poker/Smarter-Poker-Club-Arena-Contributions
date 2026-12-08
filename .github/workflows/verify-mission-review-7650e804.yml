@@ -1,0 +1,70 @@
+name: Verify Daily Missions staff review
+on:
+  push:
+    branches:
+      - build/verified-mission-review-7650e804
+permissions:
+  contents: read
+jobs:
+  compile:
+    if: github.repository == 'Smarter-Poker/Smarter-Poker-Club-Arena-Contributions'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 7650e804c48ca206d12a79668bcdf9239a50962d
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Verify candidate source
+        run: test "$(git rev-parse HEAD)" = 7650e804c48ca206d12a79668bcdf9239a50962d && test "$(git rev-parse HEAD^{tree})" = c493b92f73f848a8dcde4d55a0dfbb3e2c9bb8a8
+      - run: npm ci
+      - name: Exercise Financial Workflows In Disposable Databases
+        env:
+          PGHOST: '127.0.0.1'
+          PGPORT: '55473'
+          PGUSER: postgres
+          PGPASSWORD: local-fixture-only
+        run: |
+          set -euo pipefail
+          docker run --detach --name mission-review-postgres --network host \
+            --env POSTGRES_USER=postgres --env POSTGRES_PASSWORD=local-fixture-only \
+            postgres:17.5 -c listen_addresses=127.0.0.1 -p 55473
+          trap 'docker rm -f mission-review-postgres >/dev/null' EXIT
+          for attempt in $(seq 1 60); do
+            if docker exec mission-review-postgres pg_isready -h 127.0.0.1 -p 55473 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          docker exec mission-review-postgres pg_isready -h 127.0.0.1 -p 55473 -U postgres
+          node scripts/ci/test-member-daily-rewards-postgres.mjs
+          node scripts/ci/test-mission-reserve-admission.mjs
+          node scripts/ci/test-mission-correction-wallet-caps.mjs
+      - name: Verify Staff Desk And Member Reward Interfaces
+        env:
+          NODE_OPTIONS: --max-old-space-size=3072
+        run: >-
+          node_modules/.bin/vitest run --maxWorkers=1
+          tests/every-diamond-staff-door-needs-a-live-session.law.test.ts
+          tests/components/diamondStaffMissionRecovery.test.tsx
+          tests/components/memberDailyRewardsPgContract.test.tsx
+          tests/components/memberDailyRewards.test.tsx
+          tests/components/dailyRewardsNavigation.test.tsx
+          tests/unit/diamondStaffDeskService.test.ts
+          tests/daily-mission-subscription-recovery.test.tsx
+          tests/daily-mission-freeze-interaction.test.tsx
+          tests/daily-mission-settlement-receipt-contract.test.ts
+          tests/unit/DailyBonusEntryDailyRewards.test.tsx
+      - name: Check all application types
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run typecheck
+      - name: Build full application
+        env:
+          NODE_ENV: production
+          NODE_OPTIONS: --max-old-space-size=4096
+          ROLLUP_MAX_FILE_OPS: 4
+          GOMAXPROCS: 2
+        run: npm run build:ci
