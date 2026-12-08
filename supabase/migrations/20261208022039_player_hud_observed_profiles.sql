@@ -14,7 +14,7 @@ CREATE TABLE public.player_hud_observed_profiles (
   profile jsonb NOT NULL,
   CHECK (k = (profile->>'family') || '|' || (profile->>'format') || '|' ||
              (profile->>'viewer') || '|' || (profile->>'opponent')),
-  CHECK (profile ?& ARRAY['family','format','viewer','opponent','v','hands','wm','ids','c'])
+  CHECK (profile ?& ARRAY['family','format','viewer','opponent','v','hands','wm','ids','c','receipts','floor'])
 );
 ALTER TABLE public.player_hud_observed_profiles ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.player_hud_observed_profiles FROM PUBLIC, anon, authenticated, service_role;
@@ -50,8 +50,8 @@ BEGIN
     key := coalesce(packet.r->>'k', '');
     p := packet.r->'profile';
     IF packet.n <> 1 OR jsonb_typeof(p) IS DISTINCT FROM 'object'
-       OR NOT (p ?& ARRAY['family','format','viewer','opponent','v','hands','wm','ids','c'])
-       OR p - ARRAY['family','format','viewer','opponent','v','hands','wm','ids','c','sv'] <> '{}'::jsonb
+       OR NOT (p ?& ARRAY['family','format','viewer','opponent','v','hands','wm','ids','c','receipts','floor'])
+       OR p - ARRAY['family','format','viewer','opponent','v','hands','wm','ids','c','receipts','floor','sv'] <> '{}'::jsonb
        OR (p->>'family') IS NULL OR p->>'family' NOT IN
          ('plo4','plo5','nlh','plo6','plo8','flh','flo8','pineapple','short_deck')
        OR (p->>'format') IS NULL OR p->>'format' NOT IN ('cash','tournament','spin')
@@ -63,9 +63,12 @@ BEGIN
        OR (packet.r->>'base_rev') !~ '^[0-9]{1,16}$'
        OR jsonb_typeof(p->'hands') IS DISTINCT FROM 'number' OR (p->>'hands') !~ '^[1-9][0-9]{0,15}$'
        OR jsonb_typeof(p->'wm') IS DISTINCT FROM 'number' OR (p->>'wm') !~ '^[0-9]{1,16}$'
+       OR p->'hands' > '9007199254740991'::jsonb OR p->'wm' > '9007199254740991'::jsonb
+       OR packet.r->'base_rev' > '9007199254740991'::jsonb
        OR packet.r->'hands' IS DISTINCT FROM p->'hands' OR packet.r->'wm_ms' IS DISTINCT FROM p->'wm'
        OR jsonb_typeof(p->'c') IS DISTINCT FROM 'object'
        OR jsonb_typeof(p->'ids') IS DISTINCT FROM 'array'
+       OR jsonb_typeof(p->'receipts') IS DISTINCT FROM 'array'
        OR (p ? 'sv' AND jsonb_typeof(p->'sv') IS DISTINCT FROM 'array') THEN
       refused := array_append(refused, key);
       CONTINUE;
@@ -77,14 +80,47 @@ BEGIN
        OR EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(p->'sv','[]')) AS s(token)
                   WHERE jsonb_typeof(token) <> 'string' OR length(token #>> '{}') NOT BETWEEN 1 AND 128)
        OR EXISTS (SELECT 1 FROM jsonb_each(p->'c') AS stat(name, counts)
-                  WHERE name !~ '^[sxfpvd]:[a-zA-Z0-9_.:-]{1,94}$' OR
+                  WHERE name !~ '^[sxfpvd]:[a-zA-Z0-9_.:@+-]{1,94}$' OR
                     CASE WHEN jsonb_typeof(counts) = 'array' THEN
                       jsonb_array_length(counts) <> 2
                       OR jsonb_typeof(counts->0) IS DISTINCT FROM 'number'
                       OR jsonb_typeof(counts->1) IS DISTINCT FROM 'number'
                       OR counts->>0 !~ '^[0-9]{1,16}$' OR counts->>1 !~ '^[0-9]{1,16}$'
-                      OR counts->0 < counts->1
+                      OR counts->0 > '9007199254740991'::jsonb OR counts->0 < counts->1
                     ELSE true END) THEN
+      refused := array_append(refused,key);
+      CONTINUE;
+    END IF;
+
+    -- The exact hand IDs and event times let two writers merge overlapping hands
+    -- and retain late arrivals newer than the oldest evicted receipt.
+    IF jsonb_array_length(p->'receipts') <> jsonb_array_length(p->'ids')
+       OR jsonb_array_length(p->'receipts') <> least((p->>'hands')::bigint, 128)
+       OR (p->'receipts'->-1->1) IS DISTINCT FROM p->'wm'
+       OR ((p->>'hands')::bigint > 128) <> (p->'floor' <> 'null'::jsonb)
+       OR EXISTS (
+         SELECT 1 FROM jsonb_array_elements(p->'receipts' ||
+           CASE WHEN p->'floor' = 'null'::jsonb THEN '[]'::jsonb ELSE jsonb_build_array(p->'floor') END) AS r(item)
+         WHERE CASE WHEN jsonb_typeof(item)='array' THEN
+           jsonb_array_length(item) <> 2 OR coalesce(item->>0,'') !~ uuid_pattern
+           OR jsonb_typeof(item->1) IS DISTINCT FROM 'number'
+           OR (item->>1) !~ '^[0-9]{1,16}$' OR item->1 > '9007199254740991'::jsonb ELSE true END
+       ) THEN
+      refused := array_append(refused,key);
+      CONTINUE;
+    END IF;
+    IF EXISTS (
+         SELECT 1 FROM (
+           SELECT item, ord, lag(item,1,p->'floor') OVER (ORDER BY ord) AS prev
+           FROM jsonb_array_elements(p->'receipts') WITH ORDINALITY AS r(item, ord)
+         ) AS ordered
+         WHERE right(item->>0,12) IS DISTINCT FROM p->'ids'->>(ord::integer-1)
+            OR (prev->1, (prev->>0) COLLATE "C") >= (item->1, (item->>0) COLLATE "C")
+       )
+       OR EXISTS (
+         SELECT 1 FROM jsonb_array_elements(p->'receipts') AS r(item)
+         GROUP BY item->>0 HAVING count(*) > 1
+       ) THEN
       refused := array_append(refused,key);
       CONTINUE;
     END IF;
@@ -144,7 +180,8 @@ BEGIN
   packet := jsonb_build_object('k',k,'base_rev',0,'hands',1,'wm_ms',100,'profile',
     jsonb_build_object('family','nlh','format','cash','viewer',viewer,'opponent',opponent,
       'v',1,'hands',1,'wm',100,'ids',jsonb_build_array('000000000001'),
-      'c',jsonb_build_object('s:vpip',jsonb_build_array(1,0),'d:2026-12-07:hands',jsonb_build_array(1,1))));
+      'receipts', jsonb_build_array(jsonb_build_array('30000000-0000-4000-8000-000000000001',100)), 'floor',NULL,
+      'c',jsonb_build_object('s:pf.vpip@BTN',jsonb_build_array(1,0),'d:2026-12-07:hands',jsonb_build_array(1,1))));
   IF public.fn_player_hud_observed_profiles_upsert(jsonb_build_array(packet)) <> '{}'::text[] THEN
     RAISE EXCEPTION 'observed insert failed'; END IF;
   SELECT * INTO STRICT readback FROM public.fn_player_hud_observed_profiles_read(ARRAY[k]);
