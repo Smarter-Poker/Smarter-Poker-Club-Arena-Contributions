@@ -84,6 +84,7 @@ import {
   type StateMutation,
 } from './StableHandState.js';
 import { closeStableHandStateAlert } from './stableHandStateAlert.js';
+import { findStuckWaitlistGames, reportWaitlistStuckHealth } from './waitlistDeliveryAlert.js';
 import { beatVerdict, lastBeatAt } from './StableHandBeats.js';
 import { seatBoosts, takeOpenOrders } from './StableHandPlanBus.js';
 import { stakeForBand } from './StableHandController.js';
@@ -1565,6 +1566,58 @@ export class HorseFleetManager {
       const queueNowMs = Date.now();
       const queueWeekday = chicagoNow().weekday;
       const queueToday = chicagoCounterDay(queueNowMs);
+      /* WAITLIST AUTO-START HEALTH ALERT (Dan 2026-12-07). Zero extra DB load:
+         inspect the exact open rows + tables already read above and alert if
+         any enabled non-Lightning full game holds >= 3 waiters for > 30s with
+         no opening feeder table. */
+      const stuckGames = findStuckWaitlistGames({
+        openRows: page.rows,
+        tables,
+        seatsByTable,
+        excludedGameIds: excluded,
+        nowMs: queueNowMs,
+      });
+      void reportWaitlistStuckHealth(stuckGames).catch(() => {});
+
+      /* HUMAN-JOIN 15s GRACE WINDOW (Dan 2026-12-07). When a human joins a full
+         game's cash_game_waitlist as #3 alongside 2 horses, hold off cancelling
+         those horses for 15s so the 5s cluster tick sees v_waiting >= 3 and
+         immediately auto-starts the 2nd table instead of dropping to 1. */
+      for (const r of page.rows) {
+        if (horseIdSet.has(String(r.user_id))) continue;
+        if (r.status !== 'waiting') continue;
+        const createdMs = Date.parse(r.created_at);
+        if (Number.isFinite(createdMs) && queueNowMs - createdMs < 15_000) {
+          humanWaitingGameIds.delete(String(r.game_id));
+        }
+      }
+
+      /* DO NOT STACK 3+ HORSES WHEN THE HOURLY CAP REFUSES A 2ND TABLE
+         (Dan 2026-12-07). Check fn_cash_hourly_feeder_admissible for each asked
+         game (typically 2-6 games); when false, cap horse-only waitlist depth
+         at MAX_CAPPED_HORSE_WAIT (2) so the fleet never churns 3rd-horse
+         inserts that fn_cash_cluster_tick_uncapped would immediately cancel. */
+      const cappedGameIds = new Set<string>();
+      const askGameIds = Array.from(
+        new Set(asks.filter((a) => a.gameId && a.waitTarget > 2).map((a) => a.gameId))
+      ).filter((id) => !excluded.has(id) && !humanWaitingGameIds.has(id));
+      if (askGameIds.length > 0 && shouldContinue?.() !== false) {
+        const checks = await Promise.all(
+          askGameIds.map(async (gameId) => {
+            try {
+              const { data, error } = await supabase.rpc('fn_cash_hourly_feeder_admissible', {
+                p_game: gameId,
+              });
+              return { gameId, admissible: !error && data === true };
+            } catch {
+              return { gameId, admissible: false };
+            }
+          })
+        );
+        for (const c of checks) {
+          if (!c.admissible) cappedGameIds.add(c.gameId);
+        }
+      }
       /* A REPEAT JOIN KEEPS ITS PLACE: a horse already holding an open place
          on a game's list is not put down for it again (HorseGameQueue). */
       const plan = keepHeldPlaces(
@@ -1575,6 +1628,7 @@ export class HorseFleetManager {
           excludedGameIds: excluded,
           humanWaitingGameIds,
           seatedByGame,
+          cappedGameIds,
           nowMs: Date.now(),
           gameInfo,
           seatedAnywhere,

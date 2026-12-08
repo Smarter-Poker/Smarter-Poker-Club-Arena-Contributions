@@ -240,6 +240,48 @@ describe('several lists at once (owner 2026-11-07)', () => {
     expect(plan.add).toEqual([]);
   });
 
+  it('caps horse-only waitlist depth at 2 when feeder_admissible is false (Dan 2026-12-07)', () => {
+    const twoRows = [
+      { id: 'r1', game_id: 'g1', user_id: 'h1', created_at: new Date(NOW - 60_000).toISOString() },
+      { id: 'r2', game_id: 'g1', user_id: 'h2', created_at: new Date(NOW - 30_000).toISOString() },
+    ];
+    // At 2 waiting on a capped game, waitTarget=5 must NOT add a 3rd horse.
+    const planAtCap = planHorseQueues({
+      ...base,
+      tables: [full('g1')],
+      asks: [{ gameId: 'g1', waitTarget: 5, pool: ['h1', 'h2', 'h3', 'h4'] }],
+      rows: twoRows,
+      cappedGameIds: new Set(['g1']),
+    });
+    expect(planAtCap.add).toEqual([]);
+    expect(planAtCap.cancel).toEqual([]);
+
+    // With 3 waiting on a capped game, newest excess row (r3) is cancelled.
+    const threeRows = [
+      ...twoRows,
+      { id: 'r3', game_id: 'g1', user_id: 'h3', created_at: new Date(NOW - 10_000).toISOString() },
+    ];
+    const planTrim = planHorseQueues({
+      ...base,
+      tables: [full('g1')],
+      asks: [{ gameId: 'g1', waitTarget: 5, pool: ['h1', 'h2', 'h3', 'h4'] }],
+      rows: threeRows,
+      cappedGameIds: new Set(['g1']),
+    });
+    expect(planTrim.cancel).toEqual(['r3']);
+    expect(planTrim.add).toEqual([]);
+
+    // Uncapped game still allows growing past 2.
+    const planUncapped = planHorseQueues({
+      ...base,
+      tables: [full('g1')],
+      asks: [{ gameId: 'g1', waitTarget: 5, pool: ['h1', 'h2', 'h3', 'h4'] }],
+      rows: twoRows,
+      cappedGameIds: new Set(),
+    });
+    expect(planUncapped.add).toHaveLength(1);
+  });
+
   it('leaving a list only changes list rows: the sync writes cash_game_waitlist and never a seat', () => {
     const src = readFileSync(join(__dirname, 'HorseFleetManager.ts'), 'utf8');
     const start = src.indexOf('private async syncHorseGameQueues(');

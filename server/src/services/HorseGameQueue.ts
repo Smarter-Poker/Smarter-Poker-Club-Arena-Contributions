@@ -191,6 +191,16 @@ export function comparableGames(
  * - at most ONE new horse per game per cycle, chosen from the asking tables'
  *   pools, never a horse already seated in that game or on its list.
  */
+/**
+ * Maximum horse-only waiting list depth when a game's 2nd table is refused by
+ * the hourly horse-only table cap (`fn_cash_hourly_feeder_admissible = false`).
+ * Matches the DB 3-player auto-start rule (Dan 2026-12-07): never stack 3+
+ * horses onto a full game that cannot open a 2nd table, avoiding wasted
+ * insert/cancel churn while leaving room for a real player joining as #3 to
+ * immediately trigger the 2nd table.
+ */
+export const MAX_CAPPED_HORSE_WAIT = 2;
+
 export function planHorseQueues(input: {
   asks: readonly HorseQueueAsk[];
   tables: readonly QueueGameTable[];
@@ -199,6 +209,8 @@ export function planHorseQueues(input: {
   humanWaitingGameIds: ReadonlySet<string>;
   seatedByGame: ReadonlyMap<string, ReadonlySet<string>>;
   nowMs: number;
+  /** Games whose 2nd table is currently refused by the hourly cap (cap at 2). */
+  cappedGameIds?: ReadonlySet<string>;
   /** Variant and big blind per game; a game missing here is never comparable. */
   gameInfo?: ReadonlyMap<string, HorseQueueGameInfo>;
   /** Horses seated at any open table, any game. */
@@ -209,6 +221,7 @@ export function planHorseQueues(input: {
 }): HorseQueuePlan {
   const gameInfo = input.gameInfo ?? new Map<string, HorseQueueGameInfo>();
   const seatedAnywhere = input.seatedAnywhere ?? new Set<string>();
+  const cappedGameIds = input.cappedGameIds ?? new Set<string>();
   const allFull = new Map<string, boolean>();
   for (const t of input.tables) {
     const full = t.maxPlayers > 0 && t.seated >= t.maxPlayers;
@@ -222,7 +235,11 @@ export function planHorseQueues(input: {
     if (a.gameId && a.variant !== undefined && !gameKind.has(a.gameId))
       gameKind.set(a.gameId, { variant: a.variant, bigBlind: a.bigBlind });
     if (!a.gameId || a.waitTarget <= 0) continue;
-    desired.set(a.gameId, Math.max(desired.get(a.gameId) ?? 0, Math.floor(a.waitTarget)));
+    const rawTarget = Math.floor(a.waitTarget);
+    const effectiveTarget = cappedGameIds.has(a.gameId)
+      ? Math.min(rawTarget, MAX_CAPPED_HORSE_WAIT)
+      : rawTarget;
+    desired.set(a.gameId, Math.max(desired.get(a.gameId) ?? 0, effectiveTarget));
     const p = pools.get(a.gameId) ?? [];
     p.push(...a.pool);
     pools.set(a.gameId, p);
