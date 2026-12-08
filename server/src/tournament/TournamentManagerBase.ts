@@ -14079,12 +14079,29 @@ export abstract class TournamentManagerBase {
         if (rotated.length === 0) return;
         const served = await this.offerAddOnsWhileTheFieldIsHeld(rotated, heldPurchaseEndsAt);
         completedOffers += served.completed;
-        if (served.taken > 0 || served.declined.size > 0) {
+        const declinedCount = [...served.declined.values()].reduce((sum, n) => sum + n, 0);
+        const unservedAtPassEnd = Math.max(0, rotated.length - served.completed);
+        if (served.taken > 0 || served.declined.size > 0 || unservedAtPassEnd > 0) {
           console.log(
-            `[Tournament:${this.tournamentId.slice(0, 8)}] ADD-ON BREAK: ${served.taken} taken of ${rotated.length}` +
+            `[Tournament:${this.tournamentId.slice(0, 8)}] ADD-ON BREAK: ${served.taken} taken, ${declinedCount} declined, ${unservedAtPassEnd} unserved of ${rotated.length}` +
               (served.declined.size > 0
                 ? ` - declined: ${[...served.declined.entries()].map(([m, n]) => `${m} x${n}`).join(', ')}`
                 : '')
+          );
+        }
+        if (unservedAtPassEnd > 0 && !this.addOnBreakHoldsTheField(Date.now())) {
+          reportError(
+            new Error(
+              `Add-on break closed with ${unservedAtPassEnd} of ${rotated.length} eligible horses unserved`
+            ),
+            'Tournament.addon_break_unserved_at_deadline',
+            {
+              tournamentId: this.tournamentId,
+              eligible: rotated.length,
+              taken: served.taken,
+              declined: declinedCount,
+              unserved: unservedAtPassEnd,
+            }
           );
         }
         return;

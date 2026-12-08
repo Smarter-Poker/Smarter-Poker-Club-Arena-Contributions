@@ -186,6 +186,41 @@ describe('Every rebuy tournament includes an add-on (owner 2026-12-07 hardening 
       expect(migration).toContain(id);
     }
     expect(migration).toContain('every rebuy tournament must include an add-on');
+
+    const weeklyFixture = JSON.parse(
+      readFileSync(resolve(ROOT, 'docs/tournament-schedules/midway-weekly-2026-11-07.json'), 'utf8')
+    ) as {
+      events: Array<{
+        id: string;
+        name: string;
+        config?: Record<string, unknown>;
+        terms?: Record<string, unknown>;
+      }>;
+    };
+    const rebuyFixtureEvents = weeklyFixture.events.filter(
+      (e) => e.config?.isRebuy === true || e.terms?.is_rebuy === true
+    );
+    expect(rebuyFixtureEvents.length).toBeGreaterThan(100);
+    for (const e of rebuyFixtureEvents) {
+      expect(e.config?.addOnAvailable, e.name).toBe(true);
+      expect(Number(e.config?.addonCost), e.name).toBeGreaterThan(0);
+      expect(e.terms?.add_on_available, e.name).toBe(true);
+      expect(Number(e.terms?.addon_cost), e.name).toBeGreaterThan(0);
+      expect(Number(e.terms?.addon_chips), e.name).toBeGreaterThan(0);
+      expect(Number(e.terms?.addon_levels), e.name).toBe(1);
+    }
+
+    const rewardsTab = readFileSync(
+      resolve(ROOT, 'src/components/tournament/details/RewardsTab.tsx'),
+      'utf8'
+    );
+    expect(rewardsTab).toContain('Prize Pool Builds From Add-Ons');
+
+    const manager = readFileSync(
+      resolve(ROOT, 'server/src/tournament/TournamentManagerBase.ts'),
+      'utf8'
+    );
+    expect(manager).toContain('Tournament.addon_break_unserved_at_deadline');
   });
 
   it('reconciles 20261208074455 Midway calendar reduction with installed 20261208055653 catalog preimage', () => {

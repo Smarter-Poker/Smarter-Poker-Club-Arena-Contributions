@@ -23,6 +23,8 @@ import {
   HORSE_ADDON_IMMEDIATE_RATE,
   HORSE_MAX_REBUYS,
   MIDWAY_FREE_BUY_HORSE_ADDON_RATE,
+  MIDWAY_FREE_BUY_UNIVERSAL_ADDON_FROM_MS,
+  auditCompletedRebuyAddOns,
   horseAddOnRateFor,
   projectedCollected,
 } from './FreeBuy.js';
@@ -1110,5 +1112,68 @@ describe('the watch audits each Midway slot against its own format (owner 2026-1
       start_time: new Date(chicagoWallClockToUtcMs('2026-11-04', 8, 30)).toISOString(),
     };
     expect(auditFreeBuyRow(before)).toEqual([]);
+  });
+});
+
+describe('auditCompletedRebuyAddOns (owner 2026-12-07 watchdog)', () => {
+  it('flags completed rebuy tournaments with add_on_available=false or 0 add-ons across 10+ entries', () => {
+    const afterCutoff = new Date(MIDWAY_FREE_BUY_UNIVERSAL_ADDON_FROM_MS + 60_000).toISOString();
+    const beforeCutoff = new Date(MIDWAY_FREE_BUY_UNIVERSAL_ADDON_FROM_MS - 60_000).toISOString();
+    const problems = auditCompletedRebuyAddOns([
+      {
+        id: '11111111-0000-0000-0000-000000000001',
+        name: 'Healthy Rebuy',
+        status: 'COMPLETED',
+        started_at: afterCutoff,
+        is_rebuy: true,
+        add_on_available: true,
+        entries: 50,
+        addons: 22,
+      },
+      {
+        id: '22222222-0000-0000-0000-000000000002',
+        name: 'Broken Disabled Add-On',
+        status: 'COMPLETED',
+        started_at: afterCutoff,
+        is_rebuy: true,
+        add_on_available: false,
+        entries: 46,
+        addons: 0,
+      },
+      {
+        id: '33333333-0000-0000-0000-000000000003',
+        name: 'Zero Add-On Big Field',
+        status: 'COMPLETED',
+        started_at: afterCutoff,
+        is_rebuy: true,
+        add_on_available: true,
+        entries: 40,
+        addons: 0,
+      },
+      {
+        id: '44444444-0000-0000-0000-000000000004',
+        name: 'Legacy Pre-Cutoff',
+        status: 'COMPLETED',
+        started_at: beforeCutoff,
+        is_rebuy: true,
+        add_on_available: false,
+        entries: 400,
+        addons: 0,
+      },
+      {
+        id: '55555555-0000-0000-0000-000000000005',
+        name: 'Freezeout',
+        status: 'COMPLETED',
+        started_at: afterCutoff,
+        is_rebuy: false,
+        add_on_available: false,
+        entries: 50,
+        addons: 0,
+      },
+    ]);
+    expect(problems).toEqual([
+      'Broken Disabled Add-On (22222222): completed rebuy tournament had add_on_available=false',
+      'Zero Add-On Big Field (33333333): completed rebuy tournament had 0 add-ons across 40 entries',
+    ]);
   });
 });

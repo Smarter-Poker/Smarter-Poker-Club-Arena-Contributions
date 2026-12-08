@@ -1366,6 +1366,17 @@ export default function RewardsTab({
               </span>
             </div>
           )
+        ) : bands.length === 0 &&
+          bountyOnly &&
+          tournament?.add_on_available === true &&
+          tournament?.prize_pool_finalized !== true ? (
+          <div className="tl-empty">
+            Prize Pool Builds From Add-Ons
+            <span className="tl-empty__hint">
+              Entries And Rebuys Fund Knockouts. Add-Ons Fund The Regular Place Prize Pool. Paid
+              Places Lock After The Add-On Break.
+            </span>
+          </div>
         ) : bands.length === 0 && bountyOnly ? (
           <div className="tl-empty">
             0 Places Paid. Bounties Only

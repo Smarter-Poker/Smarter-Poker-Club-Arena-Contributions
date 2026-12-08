@@ -1066,3 +1066,45 @@ export function auditFreeBuyBoard(
   }
   return { problems, checked: liveRows.length };
 }
+
+export interface CompletedRebuyAddOnAuditRow {
+  id: string;
+  name?: string | null;
+  status?: string | null;
+  started_at?: string | null;
+  is_rebuy?: boolean | null;
+  add_on_available?: boolean | null;
+  entries: number;
+  addons: number;
+}
+
+/**
+ * PURE. Flags any completed rebuy tournament starting at or after the universal
+ * add-on ruling (owner 2026-12-07) that either disabled add-ons or finished a
+ * meaningful field (10+ entries) with zero add-ons.
+ */
+export function auditCompletedRebuyAddOns(
+  rows: readonly CompletedRebuyAddOnAuditRow[],
+  minEntries = 10
+): string[] {
+  const problems: string[] = [];
+  for (const row of rows) {
+    if (row.is_rebuy !== true) continue;
+    if (String(row.status ?? '').toUpperCase() !== 'COMPLETED') continue;
+    const startedMs = Date.parse(String(row.started_at ?? ''));
+    if (Number.isFinite(startedMs) && startedMs < MIDWAY_FREE_BUY_UNIVERSAL_ADDON_FROM_MS) {
+      continue;
+    }
+    const label = `${String(row.name ?? 'unnamed')} (${row.id.slice(0, 8)})`;
+    if (row.add_on_available !== true) {
+      problems.push(`${label}: completed rebuy tournament had add_on_available=false`);
+      continue;
+    }
+    if (row.entries >= minEntries && row.addons <= 0) {
+      problems.push(
+        `${label}: completed rebuy tournament had 0 add-ons across ${row.entries} entries`
+      );
+    }
+  }
+  return problems;
+}
