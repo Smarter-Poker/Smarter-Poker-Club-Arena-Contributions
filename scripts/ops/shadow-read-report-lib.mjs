@@ -5,6 +5,8 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
+import { formatHorseErrors } from './horse-errors-lib.mjs';
+
 export const DEFAULT_HEALTH_URL = 'https://engine.smarter.poker/health';
 export const DEFAULT_FALLBACK_WINDOW_MINUTES = 60;
 export const COMPLETED_SHADOW_FLUSH_GRACE_MS = 90_000;
@@ -422,33 +424,6 @@ SELECT json_build_object(
         )
       LIMIT 100
     ) tf
-  ),
-  'errorLog', (
-    SELECT json_build_object(
-      -- Occurrences, not rows: services/HorseErrorLog.ts writes one row per
-      -- (type, reason, game, mode) per minute carrying how many it stands for.
-      'count', (
-        SELECT COALESCE(sum(
-                 CASE WHEN context->>'occurrences' ~ '^[0-9]{1,9}$'
-                      THEN (context->>'occurrences')::bigint ELSE 1 END), 0)::bigint
-        FROM public.horse_error_log
-        WHERE created_at >= ${sinceLit}::timestamptz
-          AND created_at <= ${untilLit}::timestamptz
-      ),
-      'recent', (
-        SELECT COALESCE(json_agg(row_to_json(el)), '[]'::json)
-        FROM (
-          SELECT id, horse_id, error_type, context->>'reason' AS reason,
-                 context->>'variant' AS variant, context->>'occurrences' AS occurrences,
-                 error_message, created_at
-          FROM public.horse_error_log
-          WHERE created_at >= ${sinceLit}::timestamptz
-            AND created_at <= ${untilLit}::timestamptz
-          ORDER BY created_at DESC
-          LIMIT 10
-        ) el
-      )
-    )
   ),
   'latency', (
     SELECT COALESCE(json_agg(row_to_json(gl)), '[]'::json)
@@ -1124,10 +1099,18 @@ export function buildShadowReadReport({
   }
   safetyFeatures.sort((a, b) => b.fires - a.fires || a.feature.localeCompare(b.feature));
 
+  // The three-source read of Horse errors (scripts/ops/horse-errors-lib.mjs readHorseErrors), made by the runner:
+  // dbSnapshot.errorLog above is its first source, and the whole read rides here so the report shows all three.
+  const horseErrors =
+    dbSnapshot.horseErrors && typeof dbSnapshot.horseErrors === 'object'
+      ? dbSnapshot.horseErrors
+      : null;
+
   const safety = {
     source: telemetrySource,
     horseErrorLogCount,
     horseErrorLogRecent,
+    horseErrors,
     counts: safetyCounts,
     features: safetyFeatures,
     totalAlerts:
@@ -1407,6 +1390,8 @@ export function formatShadowReportText(report) {
       `  Safety features: ${sf.features.map((f) => `${f.feature}=${f.fires}[${f.category}]`).join(', ')}`
     );
   }
+  if (sf.horseErrors) for (const line of formatHorseErrors(sf.horseErrors)) lines.push(line);
+  else lines.push('HORSE_ERRORS=UNKNOWN unread=no three-source read was handed to this report');
 
   const hl = report.latency.highlights;
   lines.push(

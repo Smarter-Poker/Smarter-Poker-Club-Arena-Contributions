@@ -183,7 +183,8 @@ describe('shadow-read-report-lib', () => {
       });
       expect(assertReadOnlySql(batchSql)).toContain('public.horse_brain_flush_receipts');
       expect(batchSql).toContain('public.horse_brain_telemetry');
-      expect(batchSql).toContain('public.horse_error_log');
+      // horse_error_log is read by the one shared three-source read (horse-errors-lib.mjs), not by this batch
+      expect(batchSql).not.toContain('horse_error_log');
       expect(batchSql).toContain('option\\_switch\\_holdemCallDownExcludesCurrentHand\\_%\\_seen');
       expect(batchSql).toContain('option_shadow_holdemCallDownExcludesCurrentHand_same_seen');
       expect(batchSql).toContain("'horse_decision_refused_isolated'");
@@ -861,15 +862,24 @@ describe('shadow-read-report-lib', () => {
       const healthMock = vi.fn().mockResolvedValue({ status: 200, body: HEALTHY_ENGINE });
 
       const jsonLines: string[] = [];
+      const metricsMock = vi
+        .fn()
+        .mockResolvedValue(
+          'poker_horse_decision_fallbacks_total{reason="expired"} 0\npoker_horse_legalizer_degraded_total{variant="nlh",mode="cash",reason="x"} 0\n'
+        );
       const okRes = await runCli(['holdemGearShiftReach', '--json'], {
         querySupabase: queryMock,
         fetchHealth: healthMock,
+        fetchMetricsText: metricsMock,
         now: () => Date.parse('2026-11-22T15:20:00Z'),
         stdout: (m: string) => jsonLines.push(m),
         stderr: (m: string) => err.push(m),
       });
       expect(okRes.exitCode).toBe(0);
-      expect(queryMock).toHaveBeenCalledTimes(2);
+      // the two of its own and the three SELECTs of the shared Horse error read
+      expect(queryMock).toHaveBeenCalledTimes(5);
+      expect(metricsMock).toHaveBeenCalledTimes(1);
+      expect(metricsMock.mock.calls[0]![0]).toMatch(/\/metrics$/);
       expect(healthMock).toHaveBeenCalledTimes(1);
       const parsed = JSON.parse(jsonLines.join('\n'));
       expect(parsed.verdict).toBe('HEALTHY_ACTIVE');
@@ -897,13 +907,13 @@ describe('shadow-read-report-lib', () => {
             },
           },
         ])
+        .mockResolvedValueOnce([{ snapshot: makeHealthySnapshot('holdemGearShiftReach') }])
+        // the shared Horse error read: horse_error_log, the failing receipt features, the receipt coverage
         .mockResolvedValueOnce([
-          {
-            snapshot: makeHealthySnapshot('holdemGearShiftReach', {
-              errorLog: { count: 1, recent: [{ id: 'e1', error_type: 'fatal' }] },
-            }),
-          },
-        ]);
+          { error_type: 'decision_fallback', reason: 'expired', log_rows: '1', occurrences: '1' },
+        ])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ receipts: '90', workers: '9', releases: '1' }]);
       const skippedHealthMock = vi.fn();
       const rbLines: string[] = [];
       const rbRes = await runCli(['holdemGearShiftReach', '--skip-health'], {
@@ -916,6 +926,12 @@ describe('shadow-read-report-lib', () => {
       expect(rbRes.exitCode).toBe(1);
       expect(skippedHealthMock).not.toHaveBeenCalled();
       expect(rbLines.join('\n')).toContain('Verdict: ROLLBACK_TRIGGERED');
+      expect(rbLines.join('\n')).toContain('horse_error_log=1');
+      // --skip-health reaches no engine: the live counters are a source NOT READ, never a zero
+      expect(rbLines.join('\n')).toMatch(/3\. live \/metrics: NOT READ \(skipped by the caller\)/);
+      expect(rbLines.join('\n')).toMatch(
+        /HORSE_ERRORS=ERRORS reasons=horse_error_log=1 \(1 rows\)/
+      );
     });
   });
 });

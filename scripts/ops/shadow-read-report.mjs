@@ -14,7 +14,8 @@
  *   4. Shadow re-decision counts (same/changed overall & person-present), exact change rate
  *      + 95% Wilson CI, and people-first share
  *   5. Shadow skip counters (backlog, budget, rate, stage_self_disabled, redecide_failed, etc.)
- *   6. Safety & latency since `since`: horse_error_log, alarm/config_error/illegal/exception/breaker,
+ *   6. Safety & latency since `since`: Horse errors from three sources (horse_error_log, failing features of the
+ *      flush receipts, live /metrics: scripts/ops/horse-errors-lib.mjs), alarm/config_error/illegal/exception/breaker,
  *      and horse_brain_flush_receipts latency (nlh / style_read / shadow avg/max/>100ms %)
  *   7. Deterministic verdict: HEALTHY_ACTIVE | HEALTHY_IDLE | ROLLBACK_TRIGGERED + ready-to-paste
  *      inbox receipt summary.
@@ -41,6 +42,7 @@ import {
   resolveLinkedSupabaseWorkdir,
   resolveShadowWindow,
 } from './shadow-read-report-lib.mjs';
+import { readHorseErrors } from './horse-errors-lib.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -199,6 +201,22 @@ export async function runCli(argv, injectedDeps = {}) {
   const batchRows = await querySupabase(batchSql);
   const firstBatch = Array.isArray(batchRows) ? batchRows[0] : batchRows;
   const dbSnapshot = firstBatch?.snapshot ?? firstBatch ?? {};
+
+  // Step 3: Horse errors, by the one shared three-source read (scripts/ops/horse-errors-lib.mjs). Its first source
+  // is the report's horse_error_log count; the batch above no longer counts that table itself.
+  const horseErrors = await readHorseErrors({
+    since: windowMeta.since,
+    until: windowMeta.until,
+    queryDb: (sql) => querySupabase(String(sql).replace(/;\s*$/, '')),
+    ...(injectedDeps.fetchMetricsText ? { fetchMetricsText: injectedDeps.fetchMetricsText } : {}),
+    metricsUrl: String(options.healthUrl).replace(/\/health\/?$/, '/metrics'),
+    skipMetrics: options.skipHealth === true,
+  });
+  dbSnapshot.horseErrors = horseErrors;
+  dbSnapshot.errorLog = {
+    count: horseErrors.sources.errorLog.occurrences,
+    recent: horseErrors.sources.errorLog.byReason.slice(0, 10),
+  };
 
   const report = buildShadowReadReport({
     option: options.option,

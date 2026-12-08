@@ -16,6 +16,25 @@ encoded, an error in `horse_error_log`, or 1% or more of re-decisions over 100 m
 (`option_shadow_<option>_<changed|same>[_person]_seen`, the direction counters, the stage latency scopes) and the
 guards are described in `docs/ops/horse-option-shadow-stage.md`.
 
+## Horse Errors Are Read From Three Sources (2026-12-08)
+
+The watch no longer counts `horse_error_log` itself. It calls the one shared read, `readHorseErrors` in
+`scripts/ops/horse-errors-lib.mjs`, and prints its three sources apart with their own line
+`HORSE_ERRORS=CLEAN|ERRORS|UNKNOWN`:
+
+1. `horse_error_log` occurrences in the window (the table has never held a row, so a zero here alone says little);
+2. the fires, in `horse_brain_flush_receipts` in the window, of every feature whose name holds `_failed`, `_threw`,
+   `exception`, `illegal`, `alarm`, `breaker`, `config_error`, `self_disabled`, `execution_fallback`
+   (`phase15_execution_fallback` and its per-path forms) or `horse_error_log_write_exception_seen`;
+3. the running engine's `/metrics` counters `poker_horse_decision_fallbacks_total` and
+   `poker_horse_legalizer_degraded_total` (since the last cutover: they reset when the engine restarts).
+
+`UNKNOWN` means no source shows an error but one could not be read, or the window holds no flush receipt. The
+trial's `VERDICT` rule is unchanged: an occurrence in `horse_error_log` makes it DIRTY (`errors`), and a watch
+that was handed no read is DIRTY (`horse_errors_unread`). The same read on its own:
+`node scripts/ops/horse-errors.mjs --since <ISO time> [--until <ISO time>] [--json]` (exit 0 CLEAN, 1 ERRORS,
+3 UNKNOWN).
+
 ## Acted Receipts Come From The Ledger (2026-11-26)
 
 In shadow the acted decision passes nothing for the option, so the receipts the option fires only when it acts must be

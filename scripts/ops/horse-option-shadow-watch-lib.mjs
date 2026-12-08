@@ -13,11 +13,14 @@
 //                                         option_shadow_stage_redecide_major_gc
 //   (fires, since 2026-12-02)             option_shadow_<option>_stage_<gc_profiled|major_gc|gc_only_slow>_seen and the
 //                                         acted decide's decide_gc_profiled_seen / decide_major_gc_seen (the live rate)
-//   horse_error_log                       errors in the window
+//   Horse errors                          the three-source read of scripts/ops/horse-errors-lib.mjs (horse_error_log,
+//                                         the failing features of the flush receipts, the live /metrics counters):
+//                                         the runner makes it with readHorseErrors and hands it in as rows.horseErrors
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { formatHorseErrors } from './horse-errors-lib.mjs';
 
 export const OPTION_NAME_RE = /^[A-Za-z][A-Za-z0-9]{0,99}$/;
 export const SINCE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
@@ -88,7 +91,9 @@ export const USAGE = `Usage:
 
 Read-only: SELECTs only, through \`supabase db query --linked\`. Prints the option's switch row, re-decisions,
 agree/disagree (all and with a person dealt in), disagreement by direction, the stage breaker and guards, acted
-leaks (must be 0), errors, re-decision latency over 100 ms, and one line VERDICT=CLEAN|DIRTY. Exit 0 CLEAN, 1 DIRTY,
+leaks (must be 0), Horse errors from three sources (horse_error_log, the failing features of the flush receipts, the
+live /metrics counters: scripts/ops/horse-errors-lib.mjs) with their own HORSE_ERRORS=CLEAN|ERRORS|UNKNOWN line,
+re-decision latency over 100 ms, and one line VERDICT=CLEAN|DIRTY. Exit 0 CLEAN, 1 DIRTY,
 2 when it cannot run.
 `;
 
@@ -189,9 +194,6 @@ export function buildWatchQueries({ option, since, release = null, actedPrefixes
     )} FROM horse_brain_flush_receipts r, LATERAL jsonb_array_elements(r.latency) e WHERE ${window} AND (e->>'scope' LIKE ${likeLit(
       'option_shadow_'
     )}) GROUP BY 1 ORDER BY 1;`,
-    errors: `SELECT error_type, count(*) AS n, max(created_at) AS last_at FROM horse_error_log WHERE created_at >= ${lit(
-      since
-    )}::timestamptz GROUP BY 1 ORDER BY 2 DESC;`,
   };
 }
 
@@ -321,12 +323,20 @@ export function evaluateWatch({ option, since, release = null, actedPrefixes = [
   const primarySamples = primary?.samples ?? 0;
   const over100 = primary?.over100 ?? 0;
   const over100Pct = primarySamples ? (100 * over100) / primarySamples : 0;
-  const errors = (rows.errors ?? []).map((r) => ({
-    errorType: String(r.error_type),
-    n: num(r.n),
-    lastAt: r.last_at ?? null,
-  }));
-  const errorTotal = errors.reduce((a, e) => a + e.n, 0);
+  // THE ONE READ OF HORSE ERRORS (scripts/ops/horse-errors-lib.mjs readHorseErrors), made by the runner. The DIRTY
+  // rule is what it was: an occurrence in horse_error_log. The other two sources are printed with the combined
+  // HORSE_ERRORS verdict; a watch that was handed no read cannot be CLEAN (horse_errors_unread).
+  const horseErrors = rows.horseErrors ?? null;
+  const errorLogRead = horseErrors?.sources?.errorLog?.read === true;
+  const errors = errorLogRead
+    ? horseErrors.sources.errorLog.byReason.map((r) => ({
+        errorType: r.errorType,
+        reason: r.reason,
+        n: r.occurrences,
+        lastAt: r.lastAt,
+      }))
+    : [];
+  const errorTotal = errorLogRead ? horseErrors.sources.errorLog.occurrences : 0;
   const w = (rows.workers ?? [])[0] ?? {};
 
   const gc = {
@@ -346,6 +356,7 @@ export function evaluateWatch({ option, since, release = null, actedPrefixes = [
   if (guards.redecideFailed > 0) reasons.push('redecide_failed');
   if (guards.unencodable > 0) reasons.push('unencodable');
   if (errorTotal > 0) reasons.push('errors');
+  if (!errorLogRead) reasons.push('horse_errors_unread');
   if (over100Pct >= OVER_100_MS_DIRTY_PCT) reasons.push('latency_over_100ms');
   return {
     option,
@@ -384,6 +395,7 @@ export function evaluateWatch({ option, since, release = null, actedPrefixes = [
     over100Pct,
     errors,
     errorTotal,
+    horseErrors,
     verdict: reasons.length === 0 ? 'CLEAN' : 'DIRTY',
     reasons,
   };
@@ -451,9 +463,9 @@ export function formatWatchReport(rep) {
       `  acted_leaks=${rep.actedLeaks} (${rep.actedSource}: ${[...rep.actedKeys, ...rep.actedPrefixes.map((p) => `${p}*`)].length} receipts${rep.actedPrefixes.length ? `, prefixes ${rep.actedPrefixes.join(', ')}` : ''})`
     );
   for (const r of rep.leakRows) L.push(`    ${r.feature} = ${r.n}`);
-  L.push('--- errors (horse_error_log) ---');
-  if (rep.errors.length === 0) L.push('  0');
-  for (const e of rep.errors) L.push(`  ${e.errorType} n=${e.n} last=${e.lastAt}`);
+  L.push('--- Horse errors (horse_error_log, flush receipts, live /metrics) ---');
+  if (rep.horseErrors) for (const line of formatHorseErrors(rep.horseErrors)) L.push(`  ${line}`);
+  else L.push('  NOT READ (no three-source read was handed to this report)');
   L.push('--- re-decision latency (over 100 ms) ---');
   if (rep.latency.length === 0) L.push('  (no re-decision timings in the window)');
   for (const l of rep.latency)

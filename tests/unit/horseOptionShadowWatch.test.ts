@@ -13,12 +13,27 @@ import {
   parseWatchArgs,
 } from '../../scripts/ops/horse-option-shadow-watch-lib.mjs';
 import { runWatch } from '../../scripts/ops/horse-option-shadow-watch.mjs';
+import { evaluateHorseErrors } from '../../scripts/ops/horse-errors-lib.mjs';
 
 const SINCE = '2026-11-24T15:00:00Z';
 const HOLDEM = 'holdemValueAndCallsArePriced';
 const PLO = 'omahaMathCorePlo5Flop';
 
 const fire = (feature: string, fires: number) => ({ feature, fires: String(fires) });
+const METRICS_ZERO =
+  'process_start_time_seconds 1796745642\npoker_horse_decision_fallbacks_total{reason="expired"} 0\npoker_horse_legalizer_degraded_total{variant="nlh",mode="cash",reason="pot_or_cap_max_raise"} 0\n';
+/** the one shared three-source read (scripts/ops/horse-errors-lib.mjs), as the runner hands it to the watch */
+const horseErrorsOf = (
+  errorLogRows: Record<string, unknown>[] = [],
+  receiptRows: Record<string, unknown>[] = []
+) =>
+  evaluateHorseErrors({
+    since: SINCE,
+    errorLogRows,
+    receiptRows,
+    coverageRows: [{ receipts: '120', workers: '8', releases: '1' }],
+    metricsText: METRICS_ZERO,
+  });
 const lat = (scope: string, buckets: number[], maxMs: number) => ({
   scope,
   samples: String(buckets.reduce((a, b) => a + b, 0)),
@@ -49,7 +64,7 @@ function cleanHoldemRows() {
       lat('option_shadow_stage_redecide_game_nlh_cash', [0, 8, 40, 20, 8, 0, 0, 0, 0, 0], 14),
       lat('option_shadow_stage_redecide_game_nlh_lightning', [0, 2, 10, 10, 2, 0, 0, 0, 0, 0], 12),
     ],
-    errors: [],
+    horseErrors: horseErrorsOf(),
   };
 }
 
@@ -151,7 +166,20 @@ describe('the report and the VERDICT', () => {
       ['breaker', (r) => r.fires.push(fire('option_shadow_stage_self_disabled_seen', 1))],
       ['breaker', (r) => r.fires.push(fire('option_shadow_inline_self_disabled_seen', 1))],
       ['redecide_failed', (r) => r.fires.push(fire('option_shadow_redecide_failed_seen', 1))],
-      ['errors', (r) => r.errors.push({ error_type: 'x', n: '1', last_at: SINCE } as never)],
+      [
+        'errors',
+        (r) => {
+          r.horseErrors = horseErrorsOf([
+            { error_type: 'decision_fallback', reason: 'expired', log_rows: '1', occurrences: '3' },
+          ]);
+        },
+      ],
+      [
+        'horse_errors_unread',
+        (r) => {
+          (r as { horseErrors: unknown }).horseErrors = null;
+        },
+      ],
       [
         'latency_over_100ms',
         (r) => r.latency.push(lat('option_shadow_redecide', [0, 0, 0, 0, 0, 0, 0, 0, 2, 0], 120)),
@@ -188,7 +216,7 @@ describe('the report and the VERDICT', () => {
       latency: [
         lat('option_shadow_stage_redecide', [0, 0, 100, 300, 200, 100, 22, 0, 5, 0], 195.8),
       ],
-      errors: [],
+      horseErrors: horseErrorsOf(),
     };
     const rep = evaluateWatch({ option: PLO, since: SINCE }, rows);
     expect(rep.redecisions).toBe(727);
@@ -280,26 +308,37 @@ describe('the CLI', () => {
     const byQuery = (sql: string) => {
       sent.push(sql);
       if (sql.includes('ca_horse_style_switch')) return rows.switchRows;
+      // the shared Horse error read: no log row, no failing feature, 120 receipts in the window
+      if (sql.includes('FROM public.horse_error_log')) return [];
+      if (sql.includes("e->>'feature' ~ ")) return [];
       if (sql.includes('count(DISTINCT')) return rows.workers;
       if (sql.includes('r.fires')) return rows.fires;
       if (sql.includes('r.latency')) return rows.latency;
-      return rows.errors;
+      return [];
     };
+    const fetchMetricsText = async () => METRICS_ZERO;
     const ok = await runWatch([HOLDEM, '--since', SINCE], {
       queryDb: byQuery,
+      fetchMetricsText,
       stdout: (s: string) => out.push(s),
     });
     expect(ok.exitCode).toBe(0);
-    expect(sent).toHaveLength(5);
+    // four of its own and the three of the shared Horse error read
+    expect(sent).toHaveLength(7);
+    expect(sent.filter((q) => q.includes('FROM public.horse_error_log'))).toHaveLength(1);
+    expect(out.join('\n')).toContain('1. horse_error_log: 0 occurrences in 0 rows');
+    expect(out.join('\n')).toContain('2. flush receipts: 0 failing fires');
+    expect(out.join('\n')).toContain('poker_horse_decision_fallbacks_total = 0');
     for (const s of sent) expect(s.startsWith('SELECT ')).toBe(true);
     expect(out.join('\n')).toMatch(/VERDICT=CLEAN/);
     rows.fires.push(fire('option_shadow_stage_self_disabled_seen', 1));
     const dirty = await runWatch([HOLDEM, '--since', SINCE], {
       queryDb: byQuery,
+      fetchMetricsText,
       stdout: () => {},
     });
     expect(dirty.exitCode).toBe(1);
-    const bad = await runWatch([HOLDEM], { queryDb: byQuery, stdout: () => {} });
+    const bad = await runWatch([HOLDEM], { queryDb: byQuery, fetchMetricsText, stdout: () => {} });
     expect(bad.exitCode).toBe(2);
   });
 });

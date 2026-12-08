@@ -3,11 +3,13 @@
 // Read-only watcher of one live Horse option shadow trial (PLO or hold'em). See docs/ops/horse-option-shadow-watch.md.
 //
 // Security invariant: SELECTs only, through `supabase db query --linked -o json --agent=no` (the switch CLI's
-// defaultQueryDb). Never reads, sources or prints `.env` or a key. Writes nothing anywhere.
+// defaultQueryDb), and one GET of the engine's public /metrics (the live Horse error counters). Never reads, sources
+// or prints `.env` or a key. Writes nothing anywhere.
 
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defaultQueryDb } from './horse-option-switch.mjs';
+import { readHorseErrors } from './horse-errors-lib.mjs';
 import {
   USAGE,
   buildWatchQueries,
@@ -36,6 +38,12 @@ export async function runWatch(argv, deps = {}) {
     if (!/^SELECT /.test(sql)) throw new Error(`refusing a non-SELECT query (${name})`);
     rows[name] = await queryDb(sql);
   }
+  // Horse errors: the one shared three-source read (never this watcher's own count of horse_error_log)
+  rows.horseErrors = await readHorseErrors({
+    since: args.since,
+    queryDb,
+    ...(deps.fetchMetricsText ? { fetchMetricsText: deps.fetchMetricsText } : {}),
+  });
   const report = evaluateWatch(args, rows);
   stdout(args.json ? JSON.stringify(report, null, 2) : formatWatchReport(report));
   if (args.json) stdout(formatWatchReport(report).split('\n').at(-1));
