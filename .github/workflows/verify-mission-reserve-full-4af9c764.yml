@@ -1,0 +1,35 @@
+name: Verify mission reserve application build
+on:
+  push:
+    branches:
+      - build/mission-reserve-full-4af9c764
+permissions:
+  contents: read
+jobs:
+  compile:
+    if: github.repository == 'Smarter-Poker/Smarter-Poker-Club-Arena-Contributions'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 4af9c7646955de79f4fc8fd3c7a35d327220fe34
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Verify candidate source
+        run: test "$(git rev-parse HEAD)" = 4af9c7646955de79f4fc8fd3c7a35d327220fe34 && test "$(git rev-parse HEAD^{tree})" = 665807fe54577c1eec5343447a653c2f1ee8243a
+      - run: npm ci
+      - name: Check all application types
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run typecheck
+      - name: Build full application
+        env:
+          NODE_ENV: production
+          NODE_OPTIONS: --max-old-space-size=4096
+          ROLLUP_MAX_FILE_OPS: 4
+          GOMAXPROCS: 2
+        run: npm run build:ci
