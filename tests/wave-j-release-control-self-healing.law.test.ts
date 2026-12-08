@@ -404,14 +404,31 @@ describe('Wave J Release-Control PR D: self-healing & atomic spectator guarantee
         MIGRATION_FILE: 'supabase/migrations/20261205120000_example.sql',
       };
 
-      const runCheck = (opts: { activeRuns: number; statusState: string; candidateSha?: string }) =>
+      const runCheck = (opts: {
+        activeRuns?: number;
+        activeRunLines?: string;
+        jobsCount?: string;
+        statusState: string;
+        candidateSha?: string;
+      }) =>
         withTmpDir('wave-j-wake-bin-', (binDir) => {
           const fakeGh = join(binDir, 'gh');
+          const lines =
+            opts.activeRunLines !== undefined
+              ? opts.activeRunLines
+              : opts.activeRuns && opts.activeRuns > 0
+                ? Array.from(
+                    { length: opts.activeRuns },
+                    (_, i) => `${9001 + i} in_progress 2026-12-07T20:00:00Z`
+                  ).join('\n')
+                : '';
+          const jobsCount = opts.jobsCount ?? '1';
           writeFileSync(
             fakeGh,
             `#!/usr/bin/env bash
 case "$*" in
-  *workflows/backup-engine.yml/runs*) echo "${opts.activeRuns}" ;;
+  *workflows/backup-engine.yml/runs*) printf '%s' '${lines}' ;;
+  */actions/runs/*/jobs*) echo "${jobsCount}" ;;
   */statuses*) echo "${opts.statusState}" ;;
   *) echo '{}' ;;
 esac
@@ -457,6 +474,27 @@ esac
       expect(resC.status, resC.stderr).toBe(0);
       expect(resC.output).toContain('wake=false');
       expect(resC.stdout).toContain('already holds');
+
+      // Case D (incident 87465f61): ghost-queued Backup run (>10 min old, 0 jobs) is ignored -> wake=true.
+      const resD = runCheck({
+        activeRunLines:
+          '47899596928 queued 2026-12-07T19:12:57Z\n47899635596 queued 2026-12-07T19:13:18Z\n',
+        jobsCount: '0',
+        statusState: 'failure',
+      });
+      expect(resD.status, resD.stderr).toBe(0);
+      expect(resD.output).toContain('wake=true');
+      expect(resD.stdout).toContain('Ignoring ghost-queued backup-engine.yml run 47899596928');
+
+      // Case E: queued Backup run (>10 min old) with unreadable job count stays active (fail-closed) -> wake=false.
+      const resE = runCheck({
+        activeRunLines: '47899596928 queued 2026-12-07T19:12:57Z\n',
+        jobsCount: 'unreadable',
+        statusState: 'failure',
+      });
+      expect(resE.status, resE.stderr).toBe(0);
+      expect(resE.output).toContain('wake=false');
+      expect(resE.stdout).toContain('1 active backup-engine.yml run(s)');
     });
   });
 

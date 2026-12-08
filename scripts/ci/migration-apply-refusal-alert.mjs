@@ -132,6 +132,47 @@ export function extractMigrationFile(run, jobs = []) {
   return null;
 }
 
+/**
+ * Pure. Extract the migration filename that ACTUALLY failed inside an apply
+ * job log when `[order]` (older pending) or `[drain]` (newer stranded) failed
+ * rather than the run's target file (2026-12-07, run 47899345646: target
+ * 20261207164003 APPLIED, then drained 20261207170249 timed out, and the
+ * reporter falsely blamed 20261207164003's PR). Returns null when the log
+ * does not name a distinct failed `[order]`/`[drain]` file.
+ */
+export function extractFailedMigrationFile(logText) {
+  if (typeof logText !== 'string' || !logText) return null;
+  let failed = null;
+  for (const raw of stripAnsi(logText).split(/\r?\n/)) {
+    const line = cleanLogLine(raw);
+    if (!line) continue;
+    if (
+      line.startsWith('#') ||
+      line.startsWith('echo ') ||
+      line.includes('echo "') ||
+      line.includes("echo '")
+    ) {
+      continue;
+    }
+    const orderOrDrain =
+      /^\[(?:order|drain)\]\s+(?:REFUSED|UNKNOWN):\s+(?:older|newer)\s+(\d{14}_[a-z0-9_]+\.sql)\s+did not install\b/i.exec(
+        line
+      );
+    if (orderOrDrain) {
+      failed = orderOrDrain[1];
+      continue;
+    }
+    const backlog =
+      /^\[order\]\s+REFUSED:\s+\d+\s+older migrations are pending\b.*Dispatch apply-merged-migration for\s+(\d{14}_[a-z0-9_]+\.sql)\s+first\b/i.exec(
+        line
+      );
+    if (backlog) {
+      failed = backlog[1];
+    }
+  }
+  return failed;
+}
+
 /** Pure. Strip ANSI codes, a byte-order mark and the GitHub Actions ISO timestamp prefix from a log line. */
 function cleanLogLine(line) {
   return stripAnsi(line)
@@ -206,21 +247,30 @@ export function logShowsApplierReached(logText) {
     .some((raw) => /^\[(?:apply|order)\]/.test(cleanLogLine(raw)));
 }
 
+export const MAX_SUMMARY_LINE_CHARS = 600;
+
+/** Pure. Redact credentials and cap a single log line without chopping normal refusal prose. */
+function sanitizeLogLine(line) {
+  const redacted = line
+    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, '<redacted-db-url>')
+    .replace(/(?:ghp|gho|ghs|github_pat)_[A-Za-z0-9_]+/g, '<redacted-token>');
+  return redacted.length > MAX_SUMMARY_LINE_CHARS
+    ? `${redacted.slice(0, MAX_SUMMARY_LINE_CHARS - 1)}…`
+    : redacted;
+}
+
 /**
  * Pure. The last `[order]` or `[apply]` line in the log (credential-redacted,
- * at most 280 characters), or null: where the applier was when it stopped.
+ * at most MAX_SUMMARY_LINE_CHARS characters), or null: where the applier was when it stopped.
  */
 export function lastApplierLine(logText) {
   let last = null;
   for (const raw of stripAnsi(logText).split(/\r?\n/)) {
     const line = cleanLogLine(raw);
-    if (/^\[(?:apply|order)\]/.test(line)) last = line;
+    if (/^\[(?:apply|order|drain)\]/.test(line)) last = line;
   }
   if (last == null) return null;
-  return last
-    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, '<redacted-db-url>')
-    .replace(/(?:ghp|gho|ghs|github_pat)_[A-Za-z0-9_]+/g, '<redacted-token>')
-    .slice(0, 280);
+  return sanitizeLogLine(last);
 }
 
 /** Pure. Milliseconds the job ran, or null when either end is unreadable. */
@@ -277,7 +327,7 @@ export function extractFailureSummary(logText) {
     }
 
     const isSignal =
-      /^\[apply\]\s+(?:REFUSED|UNKNOWN|ERROR|FATAL)\b/i.test(line) ||
+      /^\[(?:apply|order|drain)\]\s+(?:REFUSED|UNKNOWN|ERROR|FATAL)\b/i.test(line) ||
       /^(?:psql:.*)?(?:FATAL|ERROR|DETAIL|HINT):\s+/.test(line) ||
       /^::error::/.test(line) ||
       /\b(?:transaction_timeout|statement_timeout|lock_timeout|25P04|57014|55P03|migration_adds_a_shared_write|hand_path_door_missing)\b/i.test(
@@ -285,10 +335,7 @@ export function extractFailureSummary(logText) {
       );
 
     if (isSignal) {
-      const sanitized = line
-        .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, '<redacted-db-url>')
-        .replace(/(?:ghp|gho|ghs|github_pat)_[A-Za-z0-9_]+/g, '<redacted-token>')
-        .slice(0, 280);
+      const sanitized = sanitizeLogLine(line);
       if (!seen.has(sanitized)) {
         seen.add(sanitized);
         errorLines.push(sanitized);
@@ -623,7 +670,7 @@ export async function reportMigrationApplyRefusal({
   // cancel: that is reported as the refusal it is. Only a step stopped by the
   // cancel (or the timeout) leaves the outcome unread.
   const cancelled = jobCancelled && applyStepConclusion(failedJob) !== 'failure';
-  const migrationFile = extractMigrationFile(run, jobs);
+  const runMigrationFile = extractMigrationFile(run, jobs);
   const failedSteps = (failedJob.steps ?? [])
     .filter((s) => s?.conclusion === 'failure' || s?.conclusion === 'cancelled')
     .map((s) => s.name);
@@ -646,6 +693,11 @@ export async function reportMigrationApplyRefusal({
       detailUnread = `the job log could not be read (${describeReadError(err)}).`;
     }
   }
+  // If `[order]` or `[drain]` failed on an older/newer migration than the
+  // run's target file, report THAT failing migration and its owning PR so we
+  // never falsely blame an already-installed target file (run 47899345646).
+  const failedInLog = extractFailedMigrationFile(logText);
+  const migrationFile = failedInLog ?? runMigrationFile;
   // A cancel inside the step's queue wait sent nothing (42692313645). An
   // unread log is not that proof, so it is reported as UNKNOWN.
   if (cancelled && !detailUnread && !logShowsApplierReached(logText)) {

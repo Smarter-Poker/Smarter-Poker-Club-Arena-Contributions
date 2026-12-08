@@ -281,6 +281,25 @@ describe('the workflows carry the guarantee', () => {
     expect(afterTarget).toContain('if [[ "$code" == "0" ]]');
     expect(afterTarget).toContain('--drain-newer');
   });
+
+  it('refreshes the default branch after the queue wait and before install-older-merged-first (incident 87465f61)', () => {
+    // 2026-12-07: run 47899465909 waited in the queue while 20261207164125 and
+    // 20261207180824 merged during a GitHub Actions startup_failure/ghost-queue
+    // blip. Running install-older-merged-first against the stale checkout
+    // missed both older migrations and left them stranded for 3 hours.
+    const queueDone = APPLY_RUN.indexOf('  sleep 15\ndone');
+    const refresh = APPLY_RUN.indexOf('git fetch --no-tags --depth=1 origin "$default_branch"');
+    const older = APPLY_RUN.indexOf('node scripts/ci/install-older-merged-first.mjs');
+    expect(queueDone).toBeGreaterThan(0);
+    expect(refresh).toBeGreaterThan(queueDone);
+    expect(older).toBeGreaterThan(refresh);
+    const block = APPLY_RUN.slice(queueDone, older);
+    expect(block).toContain('git checkout --detach FETCH_HEAD');
+    expect(block).toContain('if [[ "${GITHUB_REF_NAME:-}" == "$default_branch" ]]');
+    expect(block).toContain(
+      '[apply] REFUSED: could not refresh $default_branch after the queue wait'
+    );
+  });
 });
 
 describe('fixing a head-of-queue migration drains stranded newer files without breaking freeze or cycle holds', () => {

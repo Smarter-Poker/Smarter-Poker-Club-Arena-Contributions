@@ -16,7 +16,7 @@
     "scripts/ci/contract-index-recovery.mjs": "f348be2a919456e08ec9293bfc0f36b6af0be254588d379bfd3cca297e55bd7c",
     "scripts/ci/contract-index-recovery.test.mjs": "d349c59e55f35a9f1f39b269664994f33df64fca4170ec209a5ae7d5b3c25fe6",
     "scripts/ci/apply-recorded-migration.mjs": "bc640a1735f6833dc735edd26e5664f2aec8787fd883263b4aee2f45325a3b51",
-    ".github/workflows/apply-merged-migration.yml": "eff9936a3e05750f51caaacd0cbbe30ef597d570aedfc3139ffacc773cfcc0fe",
+    ".github/workflows/apply-merged-migration.yml": "95275ae3ac1505a708db34031f787617812344a91c5817bfe682f1b796c44aeb",
     "docs/changelog/2026-10-28-cash-selector-bounded-build-recovery.md": "30ec99aca57f738f841167aefca2c47c8c68cda088f7b6189b3e46e532137f1e",
     "scripts/ci/fixtures/cash-link-union-proof-index/actual-function-cold-plans.py": "31974fb62fbb677047a80686903e6c96f8f11db1a64c8bc0daccb5242c17ac7d"
   },
@@ -280,5 +280,12 @@
     "after": "eff9936a3e05750f51caaacd0cbbe30ef597d570aedfc3139ffacc773cfcc0fe",
     "review": "Reviewed exact 1-line diff (Wave L release-custody). In the read-only non-secret post-apply job prepare-backup-wakeup (no environment, no secrets, contents/actions/statuses read), change actions/checkout@v4 persist-credentials from false to true so git fetch --no-tags -q origin main and blob:none lazy reads authenticate on this private repository. The apply job (its queue, older-first pre-step, apply-recorded-migration.mjs invocation, --drain-newer post-step, recovery arguments, permissions, environment, timeout), report-refusal job, wakeup-backup-as-estate-app job, and apply-recorded-migration.mjs are byte-identical. No SQL, installer behavior, financial, native or production qualification is restamped or claimed.",
     "reason": "Wave L: persist-credentials: false combined with filter: blob:none broke git fetch in prepare-backup-wakeup on private repository Smarter-Software-PIQ/Smarter-Poker-Club-Arena. Law: tests/wave-j-release-control-self-healing.law.test.ts."
+  },
+  "refreshDefaultBranchAndIgnoreGhostQueuedBackupRuns20261207": {
+    "path": ".github/workflows/apply-merged-migration.yml",
+    "before": "eff9936a3e05750f51caaacd0cbbe30ef597d570aedfc3139ffacc773cfcc0fe",
+    "after": "95275ae3ac1505a708db34031f787617812344a91c5817bfe682f1b796c44aeb",
+    "review": "Reviewed exact diff (incident 87465f61). Two bounded additions only: (1) inside jobs.apply strictly after the queue loop clears and strictly before install-older-merged-first.mjs, when running on the default branch, refresh the checkout to current origin/<default_branch> (3 bounded attempts, failing closed with [apply] REFUSED if unreadable) so migrations merged during the queue wait are installed in version order, fixes in place send their latest bytes, and reverted files are refused; (2) inside the read-only non-secret prepare-backup-wakeup job, apply the same fail-closed orphan filter already used in the applier queue loop (ignore backup-engine.yml runs queued > 600s whose jobs.total_count is literally 0; unreadable job counts stay active). Triggers, inputs, concurrency, permissions, environment, timeout, apply-recorded-migration.mjs invocation, recovery arguments, report-refusal job, wakeup-backup-as-estate-app job and apply-recorded-migration.mjs are byte-identical. No SQL, installer behavior, financial, native or production qualification is restamped or claimed.",
+    "reason": "Incident 87465f61 (2026-12-07): run 47899465909 waited in the queue while 20261207164125 and 20261207180824 merged during a GitHub Actions startup_failure/ghost-queue blip and missed both on its stale checkout, while ghost-queued backup-engine.yml runs 47899596928 and 47899635596 permanently suppressed prepare-backup-wakeup. Laws: tests/an-older-merged-migration-installs-first.law.test.ts and tests/wave-j-release-control-self-healing.law.test.ts."
   }
 }

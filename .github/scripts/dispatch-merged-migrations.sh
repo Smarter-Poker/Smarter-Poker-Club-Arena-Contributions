@@ -71,6 +71,29 @@ if [ "$PHASE" = send ]; then SUMMARY=/dev/null; fi
 
 say() { echo "$*" | tee -a "$SUMMARY"; }
 
+# Read-only GitHub API retry on transient 5xx / network blips (3 attempts,
+# bounded). Never used for the repository_dispatch POST, which is sent once
+# and never retried.
+gh_api_read_retry() {
+  local err rc attempt
+  err=$(mktemp)
+  for attempt in 1 2 3; do
+    rc=0
+    gh api "$@" 2>"$err" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      rm -f "$err"
+      return 0
+    fi
+    if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP 50[0234]|502 Bad Gateway|503 Service Unavailable|504 Gateway|EOF|connection reset|TLS handshake|timed? ?out' "$err"; then
+      sleep $(( attempt * 2 ))
+      continue
+    fi
+    cat "$err" >&2
+    rm -f "$err"
+    return "$rc"
+  done
+}
+
 {
   echo "### Merged migrations for #$PR"
   echo ""
@@ -93,7 +116,7 @@ if [ ! -f "$PLANNER" ]; then
 fi
 
 ADDED=$(mktemp)
-if ! gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+if ! gh_api_read_retry --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
     --jq '.[] | select(.status == "added" or .status == "renamed" or .status == "copied" or .status == "modified") | "\(.status)\t\(.filename)"' \
     > "$ADDED"; then
   say "- **COULD NOT TELL** which files #$PR added or modified: the PR file list was unreadable. Nothing was sent."
@@ -107,7 +130,7 @@ fi
 # daily + :50-:03 rules without ever blocking or dropping a migration.
 SCHEDULE_FREQUENCY="daily"
 if grep -qE "(^|$(printf '\t'))supabase/migrations/" "$ADDED"; then
-  HEALTH_FREQ=$(curl -fsS --max-time 10 "$ENGINE_HEALTH_URL" 2>/dev/null \
+  HEALTH_FREQ=$(curl -fsS --max-time 10 --retry 2 --retry-delay 2 --retry-all-errors "$ENGINE_HEALTH_URL" 2>/dev/null \
     | jq -r '.maintenance.schedule.frequency // "unknown"' 2>/dev/null || echo unknown)
   case "$HEALTH_FREQ" in
     three-hourly|daily)

@@ -12,6 +12,7 @@ import {
   alreadyReported,
   createGhDeps,
   dedupMarker,
+  extractFailedMigrationFile,
   extractFailureSummary,
   extractMigrationFile,
   formatLogIssueComment,
@@ -149,6 +150,33 @@ describe('migration-apply-refusal-alert pure helpers', () => {
     expect(body).toContain('20261126203947_the_bbj_drift_alarm_reads_its_window_once.sql');
     expect(body).toContain(dedupMarker('45903772035'));
   });
+
+  it('extracts the actual failed migration from [drain] / [order] logs and keeps full refusal timestamps (runs 47899345646 & 47906763851)', () => {
+    const drainLog = [
+      '2026-12-07T19:12:08.559Z [apply] APPLIED',
+      '2026-12-07T19:12:27.763Z [apply] REFUSED after 12085ms',
+      '2026-12-07T19:12:27.763Z [apply] FATAL 25P04: terminating connection due to transaction timeout',
+      '2026-12-07T19:12:27.768Z [drain] REFUSED: newer 20261207170249_the_daily_digest_carries_a_cost_watch.sql did not install (exit 1); stopping drain so later migrations stay in version order.',
+    ].join('\n');
+    expect(extractFailedMigrationFile(drainLog)).toBe(
+      '20261207170249_the_daily_digest_carries_a_cost_watch.sql'
+    );
+    const drainSummary = extractFailureSummary(drainLog);
+    expect(drainSummary.summaryLines.join('\n')).toContain(
+      '[drain] REFUSED: newer 20261207170249_the_daily_digest_carries_a_cost_watch.sql did not install'
+    );
+
+    const orderLog =
+      '2026-12-07T19:12:27.768Z [order] REFUSED: older 20261207164125_phase4_db_headroom_bloat_idle_txn_and_unused_indexes.sql did not install (exit 1), so target was NOT sent';
+    expect(extractFailedMigrationFile(orderLog)).toBe(
+      '20261207164125_phase4_db_headroom_bloat_idle_txn_and_unused_indexes.sql'
+    );
+
+    const longHoldLine =
+      '2026-12-07T20:04:07.649Z [apply] REFUSED: it is inside the 16:00 America/Chicago engine cutover hold (from 150 minutes before the cycle to 10 minutes after it); an install now makes the copy that cycle\'s candidate certified on lack it and the cycle keeps serving. The merge dispatcher sends held files at 16:10 (2026-12-07T22:10:00.000Z). Only an outage that cannot wait installs now, with --release-freeze-override "<at least 20 characters naming the outage>". Nothing was sent.';
+    const holdSummary = extractFailureSummary(longHoldLine);
+    expect(holdSummary.summaryLines[0]).toContain('16:10 (2026-12-07T22:10:00.000Z)');
+  });
 });
 
 describe('reportMigrationApplyRefusal orchestration', () => {
@@ -236,6 +264,37 @@ describe('reportMigrationApplyRefusal orchestration', () => {
     const res = await reportMigrationApplyRefusal({ repo: 'o/r', runId: '45903772035', deps });
     expect(res.status).toBe('skipped');
     expect(posted).toHaveLength(0);
+  });
+
+  it('reports the failed drained migration and its owning PR instead of blaming the already-installed target (run 47899345646)', async () => {
+    const lookedUpFiles: string[] = [];
+    const { deps, posted } = makeDeps({
+      getJobLog: async () =>
+        [
+          '2026-12-07T19:12:08.559Z [apply] APPLIED',
+          '2026-12-07T19:12:27.763Z [apply] REFUSED after 12085ms',
+          '2026-12-07T19:12:27.763Z [apply] FATAL 25P04: terminating connection due to transaction timeout',
+          '2026-12-07T19:12:27.768Z [drain] REFUSED: newer 20261207170249_the_daily_digest_carries_a_cost_watch.sql did not install (exit 1); stopping drain so later migrations stay in version order.',
+        ].join('\n'),
+      getMigrationCommits: async (_repo: string, file: string) => {
+        lookedUpFiles.push(file);
+        return [{ sha: '55d47c7d1745', commit: { message: 'feat(digest): cost watch (#12875)' } }];
+      },
+      getCommitPulls: async () => [
+        {
+          number: 12875,
+          merged_at: '2026-12-07T19:10:16Z',
+          html_url: 'https://github.com/o/r/pull/12875',
+        },
+      ],
+    });
+    const res = await reportMigrationApplyRefusal({ repo: 'o/r', runId: '45903772035', deps });
+    expect(res.status).toBe('reported');
+    expect(res.migrationFile).toBe('20261207170249_the_daily_digest_carries_a_cost_watch.sql');
+    expect(lookedUpFiles).toEqual(['20261207170249_the_daily_digest_carries_a_cost_watch.sql']);
+    expect(res.owningPrNumber).toBe(12875);
+    expect(posted.map((p) => String(p.issue))).toEqual(['12875', LOG_ISSUE]);
+    expect(posted[0].body).toContain('20261207170249_the_daily_digest_carries_a_cost_watch.sql');
   });
 });
 
