@@ -194,6 +194,7 @@ import {
   type SeatMoveOutcome,
 } from '../services/supabase/seatMoves.js';
 import { isMaintenanceFrozen, onMaintenanceThaw } from '../maintenance/freezeState.js';
+import { MaintenanceBreak } from '../maintenance/MaintenanceBreak.js';
 import { feederStartWaitsForVariety } from '../services/HorseVarietyFirst.js';
 import { wakeCluster } from '../cluster/ClusterController.js';
 import {
@@ -555,6 +556,7 @@ export abstract class ServerTableEngineBase {
     }
     const prepared = batch.sequence === 0 && batch.events.length === 0 && handStarted === false;
     if (prepared) this.preparedOriginalRetentionUnconfirmed = true;
+    const controller = this.handController;
     const retainCall = () =>
       retainHandContinuation(
         original,
@@ -563,8 +565,23 @@ export abstract class ServerTableEngineBase {
         batch,
         () =>
           this.lifecycleCanMutate() &&
-          this.isCurrentEngine() &&
-          this.handCount === Number(original.hand_number)
+          this.handController === controller &&
+          this.getEngineLeaseAuthority()?.generation === authority.generation &&
+          this.handCount === Number(original.hand_number),
+        undefined,
+        undefined,
+        {
+          maxWaitMs: MaintenanceBreak.PARK_BUDGET_MS,
+          waitForThaw: (remaining) => {
+            // A fresh refusal proves this original is waiting on maintenance.
+            // Keep the turn watchdog from inventing an action while the batch
+            // is withheld. Dispatch/publication still require the exact receipt.
+            this.markProgress();
+            return this.waitForRetainedHandThaw(
+              Math.min(remaining, ServerTableEngineBase.RETAINED_HAND_THAW_POLL_MAX_MS)
+            );
+          },
+        }
       );
     // Mid-hand action continuation batches (sequence >= 2) do not sit on the
     // between-hands gap critical path: route them to the 'midhand' bulkhead

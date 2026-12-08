@@ -424,3 +424,9 @@ Full record: `docs/ops/cutover-fix-verification-and-hardening.md`, section "2026
 | WE4 | Bound `ca-backup` image/BuildKit retention and overlap qualification tracks | `#12503` (`9175a37a2d90`) | Backup retention & qualification overlap guards       | Merged (`9175a37a2d90`)   |
 
 Full record: `docs/ops/cutover-fix-verification-and-hardening.md`, sections "Wave D" and "Wave E".
+
+## December 8, 2026 — selected-cycle ownership and frozen hand continuations
+
+Incident `1824c569-1d7b-4714-9cbd-8c5010f187e6` affected release `48002892425-1`. The receiver repair bounds routine certificate admission to the selected break. The engine repair retains the original hand continuation across the database maintenance freeze. The production checks track the Alertmanager resolution, the receiver's recorded deadline, the serving revision and later release cycles. Production verification is pending.
+
+[Incident evidence, regression coverage and verification procedure](../ops/cutover-fix-verification-and-hardening.md)

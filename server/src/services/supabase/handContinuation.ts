@@ -153,7 +153,8 @@ export async function retainHandContinuation(
   batch: HandContinuationBatch,
   current: () => boolean,
   transport: Transport = rpc,
-  wait: Sleep = sleep
+  wait: Sleep = sleep,
+  frozenOriginal?: { maxWaitMs: number; waitForThaw: Sleep }
 ): Promise<void> {
   if (!current()) throw new Error('Hand Continuation Owner Changed');
   const encoded = encodePrivateHandContinuation({ version: 1, original, seats, batch });
@@ -176,20 +177,39 @@ export async function retainHandContinuation(
     return error;
   };
   const RPC = 'fn_f06_retain_hand_continuation';
-  for (let attempt = 0; ; attempt++) {
-    if (attempt > 0) {
-      await wait(HAND_CONTINUATION_RETRY_DELAYS_MS[attempt - 1]);
-      if (!current()) throw unproven('owner_changed');
-    }
+  let transientRetries = 0;
+  let freezeDeadline: number | undefined;
+  for (;;) {
+    if (!current()) throw unproven('owner_changed');
+    if (freezeDeadline !== undefined && performance.now() >= freezeDeadline)
+      throw unproven('platform_frozen_timeout');
     const result = await transport('fn_f06_retain_hand_continuation', { ...args });
     if (!current()) throw unproven('owner_changed');
     if (result.error) {
       const code = (result.error as { code?: unknown }).code;
       const sqlstate = typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : 'unknown';
+      // This exact exception is raised before any continuation write, under the
+      // database's maintenance lock. A live original keeps its ordered batch.
+      // Other P0001 exceptions are distinct, final refusals.
+      if (
+        frozenOriginal &&
+        sqlstate === 'P0001' &&
+        (result.error as { message?: unknown }).message === 'PLATFORM_FROZEN'
+      ) {
+        const now = performance.now();
+        freezeDeadline ??= now + frozenOriginal.maxWaitMs;
+        const remaining = freezeDeadline - now;
+        if (remaining <= 0) throw unproven('platform_frozen_timeout');
+        await frozenOriginal.waitForThaw(remaining);
+        continue;
+      }
       const transient = isTransientHandContinuationSqlstate(sqlstate);
-      if (attempt < HAND_CONTINUATION_RETRY_DELAYS_MS.length && transient) {
-        console.warn(`[HandContinuation] retain retry attempt=${attempt + 2} sqlstate=${sqlstate}`);
+      if (transientRetries < HAND_CONTINUATION_RETRY_DELAYS_MS.length && transient) {
+        console.warn(
+          `[HandContinuation] retain retry attempt=${transientRetries + 2} sqlstate=${sqlstate}`
+        );
         recordDbRpcRetry(RPC, 'retry');
+        await wait(HAND_CONTINUATION_RETRY_DELAYS_MS[transientRetries++]);
         continue;
       }
       // Every allowed attempt lost its answer: DatabaseWriteRetriesExhausted.
@@ -205,7 +225,7 @@ export async function retainHandContinuation(
     if (row.sha256 !== encoded.sha256) throw unproven('receipt_sha256');
     if (row.writer_generation !== writerGeneration) throw unproven('receipt_writer_generation');
     // The receipt arrived after at least one retry: a warning, never critical.
-    if (attempt > 0) recordDbRpcRetry(RPC, 'recovered');
+    if (transientRetries > 0) recordDbRpcRetry(RPC, 'recovered');
     return;
   }
 }

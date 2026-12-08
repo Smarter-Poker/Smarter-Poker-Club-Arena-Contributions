@@ -30,6 +30,18 @@ Policy lives in Markdown in the repository. It never lives in `.env` or any othe
 
 ## Fix Records
 
+### December 8, 2026 — a routine release outlived its selected break
+
+Release `48002892425-1` selected `0cc7595e` to replace `6940ad1f` at 01:00 Chicago. One tournament hand had started before the last-hand notice and was still open during the break. At 07:00:10.248 UTC the database refused its continuation with `P0001 / PLATFORM_FROZEN`. The engine classified that answer as a transport failure and started rebuilding the table 133 ms later. The first recorded restart-ready reading left 211.983 seconds in the break. Ordinary admission required 260 seconds. The original engine served through the 07:05 UTC thaw, and the hand completed afterward.
+
+The receiver had checked the original Stage selection but gave the host a deadline based on the deploy job's start. An ordinary daily or three-hourly request could therefore hold a release unit after its slot, even when there was no longer an admissible certificate. Incident `1824c569-1d7b-4714-9cbd-8c5010f187e6` fired after that unit had been activating for 75 minutes.
+
+The corrected receiver carries the authenticated cutoff into the immutable host request. A request still waiting for a certificate expires at the selected close. A cutover already admitted retains its recovery reserve. A reconnect can observe the original run after close. The continuation writer handles the database's explicit freeze refusal by retaining the same sequence and bytes under the same live owner, waiting for thaw within the existing park budget, and requiring the original database receipt before delivering events.
+
+The two receiver regressions in `tests/engine-release-seal.law.test.ts` fail on the original workflow and pass on the corrected one. They cover queue delay, expiry and reattachment. The isolated Ubuntu run passed all 522 release-control tests on receiver commit `99ffd6d948b1` and the native Prometheus stale-owner, restart-loop and unreadable-collector fixtures. The continuation regressions exercise exact refusal classification, receipt and owner checks. Production verification requires the original Alertmanager resolution, a protected receiver run containing the corrected deadline, a serving engine containing the continuation fix, and subsequent cycle observations. Live proof for these changes is pending.
+
+[Receiver verification](https://github.com/Smarter-Poker/Smarter-Poker-Club-Arena-Contributions/actions/runs/48016854128/job/147307887604)
+
 Each record gives why it broke, how it was fixed, what stops it returning (files on `main`, or "none yet (OPEN)") and the live proof.
 
 ### Stage Election Clock Mismatch (2026-11-23 01:00 CST)

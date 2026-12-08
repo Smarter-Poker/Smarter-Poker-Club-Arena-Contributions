@@ -383,3 +383,120 @@ it('distinguishes lost ownership and missing receipt, preserving successful iden
   expect(absent).toHaveBeenCalledOnce();
   expect(rejected).toHaveBeenCalledOnce();
 });
+
+const frozenReply = { data: null, error: { code: 'P0001', message: 'PLATFORM_FROZEN' } };
+
+it('holds two ordered original batches through the freeze until their exact replies arrive', async () => {
+  const { ServerTableEngineBase } = await import('../../engine/ServerTableEngineBase.js');
+  const { HandContinuationLane } = await import('../../engine/HandContinuationLane.js');
+  let frozen = true;
+  let thaw!: () => void;
+  let waiting!: () => void;
+  const enteredWait = new Promise<void>((resolve) => {
+    waiting = resolve;
+  });
+  const waitForRetainedHandThaw = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        thaw = resolve;
+        waiting();
+      })
+  );
+  const table = {
+    handCount: Number(ids.hand_number),
+    handController: {},
+    retainedPublicHandState: null,
+    lifecycleCanMutate: () => true,
+    getEngineLeaseAuthority: () => ({ scope: 'tournament', verified: true, generation: writer }),
+    trackWeeklyPayoutOriginalWork: () => {},
+    markProgress: vi.fn(),
+    waitForRetainedHandThaw,
+  };
+  const dispatch = vi.fn(async () => {});
+  const fail = vi.fn();
+  fixture.rpc.mockImplementation(async (_name: string, args: Record<string, unknown>) =>
+    frozen
+      ? frozenReply
+      : { data: { ...okReceipt(args).data, sequence: args.p_sequence }, error: null }
+  );
+  const lane = new HandContinuationLane(
+    0,
+    () => JSON.stringify({ handStarted: true, state: {} }),
+    () => ({}),
+    (batch) =>
+      (ServerTableEngineBase.prototype as any).retainOriginalBatch.call(table, ids, [], batch),
+    dispatch,
+    () => true,
+    fail
+  );
+  const action = { type: 'TURN_CHANGE' as const, seat: 1, availableActions: [] };
+  lane.enqueue(action);
+  await enteredWait;
+  lane.enqueue({ ...action, seat: 2 });
+  await Promise.resolve();
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(fixture.rpc).toHaveBeenCalledTimes(1);
+  expect(table.retainedPublicHandState).toBeNull();
+  expect(table.markProgress).toHaveBeenCalledOnce();
+  expect(waitForRetainedHandThaw).toHaveBeenCalledWith(5000);
+  frozen = false;
+  thaw();
+  await lane.drainOwnedWork();
+  expect(fixture.rpc.mock.calls.map(([, args]) => args.p_sequence)).toEqual(['1', '1', '2']);
+  expect(fixture.rpc.mock.calls[1]).toEqual(fixture.rpc.mock.calls[0]);
+  expect(dispatch.mock.calls).toHaveLength(2);
+  expect(fail).not.toHaveBeenCalled();
+  lane.close();
+});
+
+it.each([
+  { code: 'P0001', message: 'PLATFORM_FROZEN_UNRELATED' },
+  { code: '42501', message: 'PLATFORM_FROZEN' },
+])('keeps nonmatching database refusals final during a pause', async (error) => {
+  const transport = vi.fn(async () => ({ data: null, error }));
+  const waitForThaw = vi.fn(async () => {});
+  await expect(
+    retainHandContinuation(ids, writer, [], privateBatch, () => true, transport, noWait, {
+      maxWaitMs: 300000,
+      waitForThaw,
+    })
+  ).rejects.toThrow('transport_error');
+  expect(transport).toHaveBeenCalledOnce();
+  expect(waitForThaw).not.toHaveBeenCalled();
+});
+
+it('fences a frozen original that lost its owner before thaw, without another write', async () => {
+  let current = true;
+  const transport = vi.fn(async () => frozenReply);
+  const waitForThaw = vi.fn(async () => {
+    current = false;
+  });
+  await expect(
+    retainHandContinuation(ids, writer, [], privateBatch, () => current, transport, noWait, {
+      maxWaitMs: 300000,
+      waitForThaw,
+    })
+  ).rejects.toThrow('[owner_changed]');
+  expect(transport).toHaveBeenCalledOnce();
+});
+
+it('expires at the first freeze deadline even when every subsequent reply is frozen', async () => {
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const transport = vi.fn(async () => frozenReply);
+    const waitForThaw = vi.fn(async () => {
+      now += 4000;
+    });
+    await expect(
+      retainHandContinuation(ids, writer, [], privateBatch, () => true, transport, noWait, {
+        maxWaitMs: 10000,
+        waitForThaw,
+      })
+    ).rejects.toThrow('[platform_frozen_timeout]');
+    expect(transport).toHaveBeenCalledTimes(3);
+    expect(waitForThaw.mock.calls).toEqual([[10000], [6000], [2000]]);
+  } finally {
+    clock.mockRestore();
+  }
+});
