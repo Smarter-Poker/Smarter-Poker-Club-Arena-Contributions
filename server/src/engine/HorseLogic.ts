@@ -1322,10 +1322,12 @@ import {
   type HoldemMultiwayOpponentProfile,
 } from './HorseHoldemRiverBluffMultiwayIsPriced.js';
 import {
+  HOLDEM_JAM_OVER_THREE_BET_OPTION,
   holdemPremiumAggressionVerdict,
   isPremiumMadeHand,
   type HoldemPremiumVerdict,
 } from './HorseHoldemPremiumAggression.js';
+import { horseOptionActsInMode } from './HorseOptionModeEvidence.js';
 import {
   holdemFlopTextureFromBoard,
   holdemFourFlushOneCardStatus,
@@ -5981,6 +5983,10 @@ export interface HorseDecideOpts {
   tokenCallPrice?: boolean;
   /** FIND15 (default OFF): a premium 4-bet over a 3-bet is priced and made at the one rule-2 size. */
   holdemPremiumFourBetIsOneSize?: boolean;
+  /** Default OFF, ungraded (split out of holdemPremiumFourBetIsOneSize 2026-12-08): rule 4a's depth test reads any
+   * live opponent, and a premium all-in over a 3-bet is made the one rule-2 size or a flat
+   * (HorseHoldemPremiumAggression.ts; docs/horse-option-authority.d/holdemJamOverThreeBetIsPricedOneSize.md). */
+  holdemJamOverThreeBetIsPricedOneSize?: boolean;
   /** FIND15 (default OFF): token-price Omaha equity drawn from a node-keyed stream at 3x budget. */
   omahaCheapCallEquityIsNodeKeyed?: boolean;
   /** PLO6 cash, the raiser faced is an observed maniac and not all in, the
@@ -12075,6 +12081,7 @@ export function holdemPremiumAggression(
       chipUnit: gs.chipUnit ?? (isTournamentMode(gs) ? 1 : 0.01),
       dominatedFold: opts.holdemDominatedFold !== false,
       fourBetIsOneSize: opts.holdemPremiumFourBetIsOneSize === true,
+      jamOverThreeBetIsPricedOneSize: opts.holdemJamOverThreeBetIsPricedOneSize === true,
       tournament: isTournamentMode(gs),
       openRaiseTo: () => holdemPremiumOpenRaiseTo(player, gs, opts),
       threeBetRaiseTo: (callers) => {
@@ -12106,7 +12113,11 @@ export function holdemPremiumAggression(
   }
   if (!verdict) return decision;
   if (telemetryOn(opts)) {
-    if (verdict.rule === 'dominated_3bet_fold') noteFire('holdem_dominated_3bet_fold');
+    // A verdict that exists only because holdemJamOverThreeBetIsPricedOneSize is on is counted under that option's
+    // own receipt, never under the legacy rule's or another option's.
+    if (verdict.byOption === HOLDEM_JAM_OVER_THREE_BET_OPTION)
+      noteFire('holdem_jam_over_three_bet_priced_one_size');
+    else if (verdict.rule === 'dominated_3bet_fold') noteFire('holdem_dominated_3bet_fold');
     else if (verdict.rule === 'premium_preflop_raise') noteFire('holdem_premium_preflop_raise');
     else if (verdict.rule === 'no_four_bet_bluff') noteFire('holdem_no_four_bet_bluff');
     else if (verdict.rule === 'four_bettor_continues') noteFire('holdem_four_bettor_continues');
@@ -12124,6 +12135,15 @@ export function holdemPremiumAggression(
   const next = verdict.decision;
   // FIND15 per-hand acted receipt (HorseHandOptionReceipts): the one-size 4-bet changed this decision.
   if (
+    verdict.byOption === HOLDEM_JAM_OVER_THREE_BET_OPTION &&
+    (next.action !== decision.action || next.amount !== decision.amount)
+  ) {
+    noteDecisionRuleReceipt(
+      'holdem_jam_over_three_bet_priced_one_size',
+      { action: decision.action, amount: decision.amount ?? null },
+      { action: next.action, amount: next.amount ?? null }
+    );
+  } else if (
     verdict.rule === 'premium_four_bet_one_size' &&
     (next.action !== decision.action || next.amount !== decision.amount)
   ) {
@@ -35282,6 +35302,7 @@ export class HorseLogic {
             : null;
         if (
           opts.horseSlowplayIsPriced === true &&
+          horseOptionActsInMode('horseSlowplayIsPriced', isTournamentMode(gs)) &&
           String(gs.gameVariant ?? '').toLowerCase() === 'nlh' &&
           !vi.isOmaha &&
           !vi.isFixedLimit &&

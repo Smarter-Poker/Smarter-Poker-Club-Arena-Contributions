@@ -3660,6 +3660,23 @@ export const DEVELOPMENT_LEAGUE_CARDS: readonly LeagueMatchup[] = Object.freeze(
     a: { holdemPremiumFourBetIsOneSize: true },
     b: {},
   },
+  // 2026-12-08 PLO lead-16 holdem-regrade. NOTE on the card above: since the per-mode re-grade of 2026-12-08 the
+  // option is refused in NLH cash and tournaments (HorseOptionModeEvidence.ts), so that card deals two equal arms
+  // until a mode is MET. This card deals holdemJamOverThreeBetIsPricedOneSize (default OFF, OFF ONLY under the
+  // owner preflop range hold, ungraded): the two behaviours #12873 had added under the one-size option's name. It
+  // exists so the flag is dealt, not as a grade: on real cash decisions the option fired at about 1 in 1,000
+  // decisions facing a 3-bet (its premium all-in arm only; its deep-field arm fired in tournaments only), see
+  // docs/horse-option-authority.d/holdemJamOverThreeBetIsPricedOneSize.md.
+  {
+    name: 'cash6_holdem_jam_over_three_bet_is_priced_one_size',
+    seats: 6,
+    pairs: 6000,
+    hybridBaseline: true,
+    moodClock: 'deal_seed',
+    handIdentity: 'deal_seed',
+    a: { holdemJamOverThreeBetIsPricedOneSize: true },
+    b: {},
+  },
   // 2026-12-05 lead-15 FIND15 (omahaCheapCallEquityIsNodeKeyed, default OFF, dark, PLO4/PLO5 only): the token-price
   // call priced on a node-keyed equity estimate; a adds the option to the live Omaha set, b is the live set. Graded by
   // the lane's real-node replay and the audited replay (docs/horse-option-authority.d/omahaCheapCallEquityIsNodeKeyed.md).

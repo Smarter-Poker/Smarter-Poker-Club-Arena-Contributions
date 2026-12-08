@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import FIXTURE from './horseComplaints/qq-big-blind-four-bet-then-fold-to-the-deeper-opener.fixture.json';
 import type { ComplaintFixture } from './HorseComplaintReplay.js';
+import { HORSE_OPTION_MODE_EVIDENCE } from './HorseOptionModeEvidence.js';
 
 const FX = FIXTURE as unknown as ComplaintFixture;
 const SERVER = process.cwd();
@@ -96,8 +97,16 @@ describe('complaint replay CLI', () => {
       '--with',
       'holdemPremiumFourBetIsOneSize=true'
     );
-    expect(fixed.status, fixed.err).toBe(0);
-    expect(fixed.out).toContain('taken by no profile at any seed');
+    // The CLI is a real process and reads the production mode table (HorseOptionModeEvidence.ts): while NLH cash is
+    // NOT MET for the option (re-grade of 2026-12-08) the option is refused and the path is still taken; once cash
+    // is MET it closes the path. The mechanism itself is pinned in aPremiumFourBetIsOneSize.law.test.ts.
+    if (HORSE_OPTION_MODE_EVIDENCE.holdemPremiumFourBetIsOneSize.cash === 'MET') {
+      expect(fixed.status, fixed.err).toBe(0);
+      expect(fixed.out).toContain('taken by no profile at any seed');
+    } else {
+      expect(fixed.status).not.toBe(0);
+      expect(fixed.out).toContain('STILL taken by balanced');
+    }
     expect(cli('--forbid', '9:raise,12:call').status).not.toBe(0);
   }, 60_000);
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Card, CardRank, CardSuit, HorseDecision, SeatPlayer } from '../types.js';
 import { drainFires, enableBrainTelemetry } from './BrainTelemetry.js';
 import { equityGovernor } from './EquityLoadGovernor.js';
@@ -84,6 +84,15 @@ import {
 import { clearDecisionHud, hudStat, installDecisionHud } from './opponentHud/OpponentHud.js';
 import { stateAt, type ComplaintFixture } from './HorseComplaintReplay.js';
 import BOMB_FIXTURE from './anOmahaBombPotFacingBetIsPriced.fixture.json';
+
+// MECHANISM TEST (2026-12-08): this file pins how the option decides WHEN IT ACTS. Since the per-mode re-grade of
+// 2026-12-08 the production table (HorseOptionModeEvidence.ts) refuses the option in the modes whose evidence is not
+// met, so here every mode is read as MET. That the production table is obeyed is pinned by
+// anOptionActsOnlyInAModeItsEvidenceIsMetFor.law.test.ts and aPremiumFourBetOneSizeStaysInItsGradedScope.law.test.ts.
+vi.mock('./HorseOptionModeEvidence.js', async (original) => ({
+  ...(await original<typeof import('./HorseOptionModeEvidence.js')>()),
+  horseOptionActsInMode: () => true,
+}));
 
 const SUITS: Record<string, CardSuit> = {
   h: 'hearts',
@@ -649,6 +658,7 @@ describe('Builder A2 forensic hardening regression tests', () => {
       openerStackBB: number;
       threeBettorStackBB: number;
       fourBetIsOneSize?: boolean;
+      jam?: boolean;
     }): HoldemPremiumInput {
       const bb = 2;
       const open = 5;
@@ -701,6 +711,7 @@ describe('Builder A2 forensic hardening regression tests', () => {
         maxRaiseTo: opts.heroStackBB * bb,
         chipUnit: 0.01,
         fourBetIsOneSize: opts.fourBetIsOneSize,
+        jamOverThreeBetIsPricedOneSize: opts.jam,
         actionHistory: [
           { stage: 'preflop', seat: 1, action: 'raise', amount: open },
           { stage: 'preflop', seat: 2, action: 'raise', amount: three },
@@ -708,40 +719,35 @@ describe('Builder A2 forensic hardening regression tests', () => {
       };
     }
 
-    it('M-C7: deepEnough checks deepest live opponent when short 3-bettor jams with deep opener behind (fourBetIsOneSize ON, flag-off byte-identical)', () => {
+    // 2026-12-08 (PLO lead-16 holdem-regrade): #12873 put the two behaviours below under holdemPremiumFourBetIsOneSize
+    // after that option's grade. They now belong to holdemJamOverThreeBetIsPricedOneSize (default OFF, ungraded); the
+    // one-size option alone leaves both spots exactly as with every option off.
+    it('M-C7: the any-live-opponent depth test belongs to holdemJamOverThreeBetIsPricedOneSize, never to the one-size option', () => {
       // 3-bettor is only 12bb (<=20bb), but opener is 150bb live behind!
-      const spot = threeWaySpot({
-        hole: 'As5s',
-        heroStackBB: 150,
-        openerStackBB: 150,
-        threeBettorStackBB: 12,
-        fourBetIsOneSize: true,
-      });
+      const base = { hole: 'As5s', heroStackBB: 150, openerStackBB: 150, threeBettorStackBB: 12 };
+      const spot = threeWaySpot({ ...base, jam: true });
       const v = holdemPremiumAggressionVerdict({ action: 'raise', amount: 45 }, spot);
       expect(v?.rule).toBe('no_four_bet_bluff');
+      expect(v?.byOption).toBe('holdemJamOverThreeBetIsPricedOneSize');
       expect(v?.decision.action).toBe('call');
       // M-M5: explicit call amount (never undefined!)
       expect(v?.decision.amount).toBe(spot.toCall);
-      // Flag OFF: preserves legacy last-raiser depth check (byte-identical)
-      const offSpot = threeWaySpot({
-        hole: 'As5s',
-        heroStackBB: 150,
-        openerStackBB: 150,
-        threeBettorStackBB: 12,
-        fourBetIsOneSize: false,
-      });
-      expect(holdemPremiumAggressionVerdict({ action: 'raise', amount: 45 }, offSpot)).toBeNull();
+      // Every option off, and the one-size option alone: the last-raiser depth test, so no verdict.
+      expect(
+        holdemPremiumAggressionVerdict({ action: 'raise', amount: 45 }, threeWaySpot(base))
+      ).toBeNull();
+      expect(
+        holdemPremiumAggressionVerdict(
+          { action: 'raise', amount: 45 },
+          threeWaySpot({ ...base, fourBetIsOneSize: true })
+        )
+      ).toBeNull();
     });
 
-    it('M-M8 & M-M5: fourBetIsOneSize normalizes all_in consistently and returns explicit call amounts', () => {
+    it('M-M8 & M-M5: a premium all-in over a 3-bet is re-made only by holdemJamOverThreeBetIsPricedOneSize', () => {
       // 60bb effective: rule2Size (2.3 * 18 = 41.4) is legal and commits -> all_in becomes raise to 41.4
-      const commitSpot = threeWaySpot({
-        hole: 'QsQh',
-        heroStackBB: 60,
-        openerStackBB: 60,
-        threeBettorStackBB: 60,
-        fourBetIsOneSize: true,
-      });
+      const commit = { hole: 'QsQh', heroStackBB: 60, openerStackBB: 60, threeBettorStackBB: 60 };
+      const commitSpot = threeWaySpot({ ...commit, fourBetIsOneSize: true, jam: true });
       const vRaise = holdemPremiumAggressionVerdict(
         { action: 'raise', amount: 50 } as HoldemPremiumDecision,
         commitSpot
@@ -751,29 +757,34 @@ describe('Builder A2 forensic hardening regression tests', () => {
         commitSpot
       );
       expect(vRaise?.rule).toBe('premium_four_bet_one_size');
+      expect(vRaise?.byOption).toBeUndefined();
       expect(vJam?.rule).toBe('premium_four_bet_one_size');
+      expect(vJam?.byOption).toBe('holdemJamOverThreeBetIsPricedOneSize');
       expect(vJam?.decision.action).toBe('raise');
       expect(vJam?.decision.amount).toBe(vRaise?.decision.amount);
 
-      // 250bb deep: rule2Size does NOT commit -> both raise AND all_in flat to explicit call amount!
-      const deepSpot = threeWaySpot({
-        hole: 'QsQh',
-        heroStackBB: 250,
-        openerStackBB: 250,
-        threeBettorStackBB: 250,
-        fourBetIsOneSize: true,
-      });
+      // 250bb deep: rule2Size does NOT commit -> the all_in flats to an explicit call amount
+      const deep = { hole: 'QsQh', heroStackBB: 250, openerStackBB: 250, threeBettorStackBB: 250 };
+      const deepSpot = threeWaySpot({ ...deep, jam: true });
       const vDeepJam = holdemPremiumAggressionVerdict(
         { action: 'all_in' } as HoldemPremiumDecision,
         deepSpot
       );
       expect(vDeepJam?.rule).toBe('premium_four_bet_one_size');
+      expect(vDeepJam?.byOption).toBe('holdemJamOverThreeBetIsPricedOneSize');
       expect(vDeepJam?.decision.action).toBe('call');
       expect(vDeepJam?.decision.amount).toBe(deepSpot.toCall);
 
-      // OFF: all_in is left untouched (byte-identical)
-      const offSpot = { ...deepSpot, fourBetIsOneSize: false };
-      expect(holdemPremiumAggressionVerdict({ action: 'all_in' }, offSpot)).toBeNull();
+      // Every option off, and the one-size option alone: an all_in is never changed.
+      for (const s of [commit, deep]) {
+        expect(holdemPremiumAggressionVerdict({ action: 'all_in' }, threeWaySpot(s))).toBeNull();
+        expect(
+          holdemPremiumAggressionVerdict(
+            { action: 'all_in' },
+            threeWaySpot({ ...s, fourBetIsOneSize: true })
+          )
+        ).toBeNull();
+      }
     });
 
     it('slowplayPricedCheck=true prevents Rule 3 from flipping an explicitly priced check into a bet', () => {

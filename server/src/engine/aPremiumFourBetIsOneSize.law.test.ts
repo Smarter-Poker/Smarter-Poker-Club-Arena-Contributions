@@ -10,7 +10,7 @@
  * 4-bets to exactly 2.3x the 3-bet at every stream; where it does not (the recorded stacks) every profile flats.
  * An acted decision names the option per hand. On costs less than 3x off.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HorseMind } from './HorseMind.js';
 import {
   horseNodes,
@@ -21,6 +21,15 @@ import {
 } from './HorseComplaintReplay.js';
 import { measureRelativeCost } from '../testing/relativeCost.js';
 import FIXTURE from './horseComplaints/qq-big-blind-four-bet-then-fold-to-the-deeper-opener.fixture.json';
+
+// MECHANISM TEST (2026-12-08): this file pins how the option decides WHEN IT ACTS. Since the per-mode re-grade of
+// 2026-12-08 the production table (HorseOptionModeEvidence.ts) refuses the option in the modes whose evidence is not
+// met, so here every mode is read as MET. That the production table is obeyed is pinned by
+// anOptionActsOnlyInAModeItsEvidenceIsMetFor.law.test.ts and aPremiumFourBetOneSizeStaysInItsGradedScope.law.test.ts.
+vi.mock('./HorseOptionModeEvidence.js', async (original) => ({
+  ...(await original<typeof import('./HorseOptionModeEvidence.js')>()),
+  horseOptionActsInMode: () => true,
+}));
 
 const ON = { holdemPremiumFourBetIsOneSize: true };
 const MIXED_200 = Array.from({ length: 200 }, (_, i) => i + 1);

@@ -677,6 +677,10 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   // 2026-12-05 PLO-OWNER lead-15 FIND15: a premium 4-bet over a 3-bet is priced (rule 4a) and made at the one rule-2
   // size, so whether it 4-bets or flats no longer rides the strength jitter and the 4-bet size draw (ships dark)
   'holdemPremiumFourBetIsOneSize',
+  // 2026-12-08 PLO lead-16 holdem-regrade: the two behaviours #12873 added under holdemPremiumFourBetIsOneSize after
+  // its grade (rule 4a's depth test on any live opponent; a premium all-in over a 3-bet re-made at the one size),
+  // moved here. Ungraded, a preflop range change: OFF ONLY under the owner preflop range hold.
+  'holdemJamOverThreeBetIsPricedOneSize',
   // 2026-12-06 registration (passed Look 1 +3.13 +/- 0.81 bb n=20, removes live V2-slowplay coin flip):
   // deterministic EV(check) vs EV(bet) monster slowplay pricing on NLH flop and turn (ships dark)
   'horseSlowplayIsPriced',
@@ -812,6 +816,14 @@ export const OPTION_SWITCH_OFF_ONLY: Readonly<Record<string, OptionSwitchOffOnly
     `${PREFLOP_HOLD_REASON}; also not significant in its evaluation, stays off (manifest section 4)`
   ),
   committedStackPricedIn: hold(PREFLOP_HOLD_SOURCE, PREFLOP_HOLD_REASON),
+  // 2026-12-08 PLO lead-16 holdem-regrade: split out of holdemPremiumFourBetIsOneSize (#12873 added it there after
+  // that option's grade). It flats every non-premium re-raise over a short 3-bet when any deeper player is live and
+  // re-makes a premium all-in over a 3-bet: a preflop range change nobody graded. The lift of 2026-12-05 names
+  // holdemPremiumFourBetIsOneSize alone and does not cover it.
+  holdemJamOverThreeBetIsPricedOneSize: hold(
+    PREFLOP_HOLD_SOURCE,
+    `${PREFLOP_HOLD_REASON}; ungraded (Evidence NOT MET), its non-premium arm is a blanket flat`
+  ),
   // holdemPremiumFourBetIsOneSize is NOT held (lifted BY NAME, 2026-12-05; OPTION_SWITCH_PREFLOP_HOLD_LIFTED below).
   // It removes a 4-bet-or-flat coin flip (a preflop range). Dan's message of 2026-12-03 18:16 America/Chicago, as
   // recorded verbatim by the PLO-OWNER lead-14 (LEAD14-STATE.md): "you never ask me, you tell me... you are running
@@ -1333,6 +1345,11 @@ const OVERRIDES: Readonly<Partial<Record<keyof HorseDecideOpts & string, Overrid
     HOLDEM,
     "Hold'em (NLH), preflop, a premium (QQ+, AK) facing exactly a 3-bet, deeper than push/fold",
     'the 4-bet is priced by rule 4a and made at one size (2.3x the 3-bet + one per caller): the same node always 4-bets or always flats',
+  ],
+  holdemJamOverThreeBetIsPricedOneSize: [
+    HOLDEM,
+    "Hold'em (NLH), preflop, facing a 3-bet or more with any live opponent deeper than push/fold",
+    'a re-raise over a short 3-bet is flatted by non-premiums; a premium all-in over a 3-bet becomes the 2.3x size or a flat',
   ],
   horseSlowplayIsPriced: [
     HOLDEM,

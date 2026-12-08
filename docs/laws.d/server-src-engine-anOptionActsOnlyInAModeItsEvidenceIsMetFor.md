@@ -1,0 +1,3 @@
+# server/src/engine/anOptionActsOnlyInAModeItsEvidenceIsMetFor.law.test.ts
+
+A Hold'em option acts only in a game mode (cash, tournament) its evidence is met for. Every row of HORSE_OPTION_MODE_EVIDENCE (HorseOptionModeEvidence.ts) equals the `- Mode evidence:` line of the option's authority doc, a doc whose status paragraph says "Evidence MET" has at least one MET mode, the read sites of the listed options go through the table (source pin), and HorseLogic.decide at a monster turn spot gives the option-off decision and no option receipt for horseSlowplayIsPriced in a mode that is NOT MET. Root cause: docs/horse-root-causes.d/an-option-was-regraded-by-nobody-after-its-code-changed.md.

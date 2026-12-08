@@ -3746,6 +3746,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     "Hold'em Strategy"
   ),
   flag(
+    'holdemJamOverThreeBetIsPricedOneSize',
+    'PLO lead-16 worker holdem-regrade 2026-12-08 (plo-lead16-01BNteGa/holdem-regrade/LOG.md). Default off (read === true), OFF ONLY under the owner preflop range hold, ungraded (Evidence NOT MET). The two behaviours #12873 (276ce82972c5, 2026-12-07) added under holdemPremiumFourBetIsOneSize after that option was graded, moved to their own name: (1) NLH preflop, facing a 3-bet or more, rule 4a is entered when ANY live opponent is deeper than push/fold instead of the last raiser only, so a sized re-raise over a short 3-bet with a deeper player live is flatted by every hand below QQ+/AK (a blanket flat: no price is read) and a premium is priced there; (2) a premium all-in over exactly a 3-bet becomes the one rule-2 size (2.3x the 3-bet plus one per caller) when that is a legal raise short of all in, or a flat when that size does not commit against every jammer. Calls it makes carry their amount. Reads only public state and the Horse own cards; no draw. HorseHoldemPremiumAggression.ts',
+    "Hold'em Strategy"
+  ),
+  flag(
     'holdemTournamentTurnBluffIsPriced',
     "PLO-OWNER lead-7 tourney-postflop 2026-11-26 (real-hand audit, NLH tournaments against people: missed turn bluffs the second tournament leak after the flop). Default off (read === true). The same as holdemTournamentRiverBluffIsPriced on the turn: heads-up in the pot, not facing a wager, the check becomes a blocker or range-advantage bluff only when it prices above the check (equity realization out of position as the cash opening side's), losses weighted by the pay-jump bubble factor; stands down where a live pay jump cannot be priced. Draws no random number. Off: byte-identical.",
     "Hold'em Strategy"
@@ -9298,6 +9303,12 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'holdem_premium_four_bet_one_size',
     'HorseLogic.decide (HorseHoldemPremiumAggression, holdemPremiumFourBetIsOneSize)',
     'default-off holdemPremiumFourBetIsOneSize: an NLH premium facing exactly a 3-bet was priced by rule 4a at the one rule-2 4-bet size and 4-bet at that size or flatted, whatever the strength jitter and the 4-bet size draw said',
+    'Hold em premium aggression'
+  ),
+  receipt(
+    'holdem_jam_over_three_bet_priced_one_size',
+    'HorseLogic.decide (HorseHoldemPremiumAggression, holdemJamOverThreeBetIsPricedOneSize)',
+    'default-off, off-only holdemJamOverThreeBetIsPricedOneSize: an NLH preflop verdict that exists only because that option is on (a re-raise over a short 3-bet flatted or priced because a deeper opponent is live, or a premium all-in over a 3-bet made the one rule-2 size or a flat); counted here and never under holdem_no_four_bet_bluff or holdem_premium_four_bet_one_size',
     'Hold em premium aggression'
   ),
   receipt(
