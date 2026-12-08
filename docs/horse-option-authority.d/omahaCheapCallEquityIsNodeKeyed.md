@@ -35,3 +35,19 @@ PLO4/PLO5 high cash, one ordinary board, no bomb pot, a postflop bet faced at an
 - B7 nodes whose fold-or-continue depends on the stream: off 26, on 1. PASS.
 - B8 receipt: law `server/src/engine/aCheapCallEquityIsNodeKeyed.law.test.ts`. PASS.
 - Live (14 days, read only): 70 recorded token-price folds in scope; 17 of them a 20x estimate calls; those 17 hands realised -180.93 +/- 26.53 bb each (-3,075.7 bb).
+
+## Re-grade On The Live Code (2026-12-08, PLO-OWNER lead-16)
+
+Why: #12873 (`276ce82972c5`, 2026-12-07) changed this option's node seed (v1 to v2 key, adding dealer seat, big blind, all-in and sit-out flags, dead cards and the full action history) and its sample budget (`max(iters, ceil(3*iters/depth))`) after the 2026-12-05 grade above, while the option was going on. A grade on older code does not describe the live option, so it was re-graded once on the code that is live.
+
+How: the same bars (`plo-lead7-01TLQer8/l15-find/BARS.md`, sha256 5b372e752ee308c0263da1d850b1bd7e9ef8a620dde6e2e574513995be2dcd5a), the same harness (`l15-find/diag/__find15/grade.test.ts`) and node extraction, run once on main `8e754ed18220b992aaf5f8d60a9d015f2130877f`, 2026-12-08 17:05-17:08Z. Results: lane record `plo-lead16-01BNteGa/validation/out/an-new/out/gradeB.json` (sha256 9055d453d90ff019ea6b6b334b9c4250cf3871e60e929d46075fcf1d47be44be), compared with the original run in `an-orig`.
+
+| Bar | Result on live code | Verdict |
+| --- | --- | --- |
+| B1, B2, B8 (off identity, determinism, receipts) | `aCheapCallEquityIsNodeKeyed.law.test.ts` and `HorseTokenCallPriceVariants` 19 of 19 | PASS |
+| B4 cost | 1.65x and 2.57x a normal decision, limit 3 | PASS |
+| B5 judged decisions | 0 newly wrong, 10 fixed (without the most frequent person: 0 newly wrong, 8 fixed) | PASS |
+| B6 scope | 396 changes, 0 outside the documented scope, 0 in PLO6 | PASS |
+| B7 stream-dependent nodes | 26 to 1 | PASS |
+
+Verdict: **Evidence MET for PLO5 and PLO4 holds on the live code.** The option stays on.
