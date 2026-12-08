@@ -27,6 +27,8 @@ import { usePlayerPreference } from '../../hooks/usePlayerPreference';
  * refusal is printed as the door named it, never guessed.
  */
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { chicagoDay, isCalendarDate } from '../../lib/clubDataDay';
+import { normalizeUuid } from '../../lib/inviteCode';
 import { confirmDialog } from '../../components/common/confirmDialog';
 import PageBar from '../../components/help/PageBar';
 import DiamondIncidentReviewService, {
@@ -1036,6 +1038,92 @@ function Adjustment({
   );
 }
 
+function MissionRecovery({ act, busy }: { act: ReturnType<typeof useAct>['act']; busy: boolean }) {
+  const [player, setPlayer] = useState('');
+  const [day, setDay] = useState('');
+  const [caseId, setCaseId] = useState('');
+  const playerId = normalizeUuid(player);
+  const verifiedCaseId = normalizeUuid(caseId);
+  const today = chicagoDay();
+  const validDay = isCalendarDate(day) && day <= today;
+  const reason =
+    validDay && verifiedCaseId ? `Daily Missions recovery ${day} case ${verifiedCaseId}` : null;
+
+  return (
+    <details className="admin-card" style={{ marginBottom: 12 }}>
+      <summary className="admin-card-subtitle">Recover a Daily Missions payout</summary>
+      <form
+        aria-label="Daily Missions recovery"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (busy || !playerId || !reason) return;
+          void act(async () => {
+            await adjusted(
+              proposeDiamondAdjustment({
+                targetKind: 'diamond_wallet',
+                targetId: playerId,
+                amount: 4,
+                reason,
+              })
+            );
+            setCaseId('');
+            return 'Recovery proposed. Another staff member must approve it before settlement.';
+          });
+        }}
+      >
+        <p>
+          Use the player, Chicago reward date and private case ID from the verified recovery case.
+        </p>
+        <fieldset disabled={busy} style={GRID}>
+          <legend>Recovery case</legend>
+          <label className="admin-label">
+            Player wallet UUID
+            <input
+              className="admin-input"
+              required
+              value={player}
+              onChange={(e) => setPlayer(e.target.value)}
+            />
+          </label>
+          <label className="admin-label">
+            Reward date (Chicago)
+            <input
+              className="admin-input"
+              required
+              type="date"
+              max={today}
+              value={day}
+              onChange={(e) => setDay(e.target.value)}
+            />
+          </label>
+          <label className="admin-label">
+            Private recovery case UUID
+            <input
+              className="admin-input"
+              required
+              value={caseId}
+              onChange={(e) => setCaseId(e.target.value)}
+            />
+          </label>
+        </fieldset>
+        {player.trim() && !playerId && <p>Enter the full player wallet UUID.</p>}
+        {day && !validDay && <p>Choose today or an earlier Chicago calendar day.</p>}
+        {caseId.trim() && !verifiedCaseId && <p>Enter the full private recovery case UUID.</p>}
+        {playerId && reason && (
+          <div className="admin-panel-soft" role="status">
+            <strong>For independent approval</strong>
+            <p>Credit 4 diamonds to player wallet {playerId}.</p>
+            <p>{reason}</p>
+          </div>
+        )}
+        <button className="admin-btn admin-btn-primary" disabled={busy || !playerId || !reason}>
+          Propose four-diamond recovery
+        </button>
+      </form>
+    </details>
+  );
+}
+
 function Adjustments() {
   const queue = useRead(readAdjustmentQueue);
   const { busy, note, act } = useAct(queue.load);
@@ -1056,6 +1144,7 @@ function Adjustments() {
                 .map((s) => `${titleWords(s)} ${num(q.counts[s] ?? 0)}`)
                 .join(' · ')}
             </div>
+            <MissionRecovery act={act} busy={busy} />
             <form
               className="admin-card"
               style={{ marginBottom: 12 }}

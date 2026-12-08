@@ -36,3 +36,15 @@ select * from smarter_private.daily_v1_release_status;
 -- Resume Using The Original Start Date.
 update smarter_private.daily_v1_rollout set mode = 'active' where singleton and mode = 'paused';
 ```
+
+## Recovering a verified Daily Missions payment
+
+A member who completes two board objectives keeps both accepted answers and the dated seal if the issuer refuses its database write with SQLSTATE 42501 or 55P03. The receipt records `issuer_unavailable`. A same-day Missions claim or sync retries the ordinary issuer with the same wallet reference. History continues to show the receipt after the Chicago date closes.
+
+For a verified case dated today or earlier, verify the signed-in gateway subject, the matching issuer-stage database event, the original date and persisted board proof. For an older rolled-back answer, establish that the wallet was reached after the second board-owned answer passed. Check the original allowance, mission caps, native wallet reference and any prior manual correction. Keep account identifiers and source logs in the private incident record. Calculate the SHA-256 of those exact reviewed bytes.
+
+The database operator registers one row per verified account/date in `smarter_private.daily_v1_recovery_cases`. Supply `user_id`, `reward_date`, `first_request_at`, `first_failure_at`, `failed_attempts` and `evidence_sha256`. The returned `case_id` accompanies that case in the private Staff Desk handoff. Registration records evidence only. A retry reads the original case and checks every source field for equality. A different evidence digest or timestamp requires review.
+
+In the Diamond Staff Desk, submit a positive four-diamond player correction using the reason `Daily Missions recovery YYYY-MM-DD case <case_uuid>`. The existing owner-designated correction source, live staff membership, separate approver and mint/freeze checks apply. During settlement, the dated journal, inventory, case link, wallet legs and immutable staff receipt commit together. A replay of the same adjustment returns its receipt. A second adjustment for the same case is refused. A member can still answer today's board after a correction. The shared lock and funded dated receipt keep the ordinary issuer and Staff Desk from crediting the same date twice. A fully paid native reward, a nontechnical policy refusal, a lost race or an affected rolling cap also prevents settlement.
+
+The earned date remains the original Chicago date. Existing journal entries retain their award numbers and items. A previously missing date receives the next unissued cumulative reward number and any milestone due at that number. Settle multiple missing dates for the same member oldest first. If a member has already answered part of today's board, finish that board or let the Chicago date change before adding a missing date. No answer is reconstructed. Verify the member's archived receipt has four diamonds and funding reason `staff_correction`, the earned items appear on the correct date, and the private case links to the original adjustment.

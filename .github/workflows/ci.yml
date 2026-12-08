@@ -3709,6 +3709,18 @@ jobs:
           PG_BIN: /usr/lib/postgresql/17/bin
         run: python3 scripts/ci/test-diamond-health-comparisons.py
 
+      - name: Daily Missions preserve accepted answers and reconcile verified Staff Desk corrections
+        if: matrix.shard == 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          export PGHOST="$(mktemp -d "$RUNNER_TEMP/mission-rewards.XXXXXX")" PGPORT=55321 PGUSER=postgres
+          initdb -D "$PGHOST/data" -U "$PGUSER" --auth-local=trust --auth-host=reject --no-locale --encoding=UTF8 >/dev/null
+          pg_ctl -D "$PGHOST/data" -l "$PGHOST/pg.log" -o "-k $PGHOST -p $PGPORT -c listen_addresses=''" -w start
+          trap 'pg_ctl -D "$PGHOST/data" -m fast -w stop' EXIT
+          node scripts/ci/test-member-daily-rewards-postgres.mjs
+
       - name: Diamond own hand history admits automatic membership and stays private
         if: matrix.shard == 3
         env:

@@ -37,12 +37,23 @@ try {
   if((await one('select exists(select from pg_roles where rolname=$1) found',[role])).found) fixture=fixture.replace('CREATE ROLE '+role+';','');
  }
  await first.query(fixture);
+ const desk=await slurp('../../supabase/migrations/20260930131500_every_diamond_staff_door_needs_a_live_session.sql');
+ const settlement=desk.match(/CREATE OR REPLACE FUNCTION public\.fn_ca_diamond_adjustment_settle\([\s\S]*?END \$function\$;/)?.[0];
+ assert.ok(settlement,'canonical live-session settlement definition');
+ await first.query(settlement);
+ assert.equal((await one("SELECT md5(pg_get_functiondef('public.fn_ca_diamond_adjustment_settle(uuid)'::regprocedure)) h")).h,
+  '909dd285ffdb39ea90ab00bb2302642d');
  const issuer=process.argv[2] ? await readFile(process.argv[2],'utf8') : await slurp('./fixtures/member-daily-rewards/issuers.sql');
  await first.query(issuer);
  const migration=await slurp('../../supabase/migrations/20261205234210_member_daily_rewards_share_one_journal.sql');
  await first.query(migration);
  const popupMigration=await slurp('../../supabase/migrations/20261206064019_suppress_arena_check_in_entry_prompt.sql');
  await first.query(popupMigration);
+ const recoveryMigration=await slurp('../../supabase/migrations/20261207235143_preserve_verified_daily_mission_progress.sql');
+ await first.query(recoveryMigration);
+ for(const [,expression] of recoveryMigration.matchAll(/^-- @live-proof: (.+)$/gm)) {
+  assert.equal((await one('SELECT ('+expression+') AS passed')).passed,true);
+ }
  const liveProofs=[...migration.matchAll(/^-- @live-proof: (.+)$/gm)].map(match=>match[1]);
  assert.equal(liveProofs.length,3);
  for (const expression of liveProofs) assert.equal((await one('SELECT ('+expression+') AS passed')).passed,true);
@@ -67,7 +78,7 @@ try {
  for (const role of ['anon','authenticated','service_role']) {
   const {rows:relations}=await first.query("SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='smarter_private' AND c.relkind IN ('r','v') AND starts_with(c.relname,'daily_v1_')");
   const {rows:helpers}=await first.query("SELECT p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='smarter_private' AND starts_with(p.proname,'daily_v1_')");
-  assert.equal(relations.length,11); assert.equal(helpers.length,14);
+  assert.equal(relations.length,12); assert.equal(helpers.length,16);
   for (const {oid} of relations) assert.equal((await one("SELECT has_table_privilege($1::name,$2::oid,'SELECT,INSERT,UPDATE,DELETE') AS allowed",[role,oid])).allowed,false);
   for (const {oid} of helpers) assert.equal((await one("SELECT has_function_privilege($1::name,$2::oid,'EXECUTE') AS allowed",[role,oid])).allowed,false);
  }
@@ -100,7 +111,40 @@ try {
  const answer=i=>({day,objective:i,answer:answers[i].correct || 'The River Completes A Straight.'});
  assert.equal((await rpc(first,'missions','answer',{day,objective:0,answer:'Incorrect'})).ok,false);
  await rpc(first,'missions','answer',answer(0));
- const paid=await Promise.all([rpc(first,'missions','answer',answer(1)),rpc(second,'missions','answer',answer(1))]);
+ // Fail the ledger INSERT *after* the wallet UPDATE, under a real member JWT and role.
+ await first.query(`CREATE FUNCTION public.test_refuse_mission_wallet() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RAISE EXCEPTION 'fixture wallet guard' USING ERRCODE='42501'; END $$;
+ CREATE TRIGGER test_refuse_mission_wallet BEFORE INSERT ON public.diamond_transactions FOR EACH ROW
+ WHEN (NEW.transaction_type='daily_v1_mission') EXECUTE FUNCTION public.test_refuse_mission_wallet();`);
+ const pending=await rpc(second,'missions','answer',answer(1));
+ assert.equal(pending.accepted,true);
+ assert.equal(pending.tasks.filter(t=>t.completed).length,2);
+ assert.equal(pending.receipt.fundingReason,'issuer_unavailable');
+ assert.deepEqual(pending.receipt.items,['mission-seal']);
+ assert.equal(pending.diamonds,0);
+ assert.equal((await rpc(second,'missions','history')).history[0].fundingReason,'issuer_unavailable');
+ assert.equal((await one('SELECT diamonds::int AS balance FROM public.profiles WHERE id=$1',[id])).balance,0);
+ await first.query('DROP TRIGGER test_refuse_mission_wallet ON public.diamond_transactions');
+ // An unexpected data-integrity error must still abort the issuer transaction.
+ await first.query(`CREATE FUNCTION public.test_journal_constraint() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RAISE EXCEPTION 'fixture constraint' USING ERRCODE='23514'; END $$;
+ CREATE TRIGGER test_journal_constraint BEFORE UPDATE ON smarter_private.daily_v1_days FOR EACH ROW
+ WHEN (NEW.diamonds=4) EXECUTE FUNCTION public.test_journal_constraint();`);
+ await assert.rejects(()=>rpc(second,'missions','claim',{day}),error=>error.code==='23514');
+ assert.equal((await one('SELECT diamonds::int AS balance FROM public.profiles WHERE id=$1',[id])).balance,0);
+ await first.query('DROP TRIGGER test_journal_constraint ON smarter_private.daily_v1_days');
+ // Move only the disposable member's synthetic rows across midnight, then unwind to retry today's receipt.
+ await first.query('BEGIN');
+ const yesterday=(await one("SELECT ($1::date-1)::text d",[day])).d;
+ await first.query("UPDATE smarter_private.daily_v1_days SET reward_date=$2 WHERE user_id=$1 AND lane='missions'",[id,yesterday]);
+ await first.query('UPDATE smarter_private.daily_v1_answers SET reward_date=$2 WHERE user_id=$1',[id,yesterday]);
+ const archivedPending=await rpc(first,'missions','history');
+ assert.equal(archivedPending.claimed,false);
+ assert.equal(archivedPending.history[0].date,yesterday);
+ assert.equal(archivedPending.history[0].fundingReason,'issuer_unavailable');
+ assert.equal((await rpc(first,'missions','claim',{day:yesterday})).error,'reward_date_changed');
+ await first.query('ROLLBACK');
+ const paid=await Promise.all([rpc(first,'missions','claim',{day}),rpc(second,'missions','sync')]);
  assert.deepEqual(paid[0].receipt,paid[1].receipt);
  assert.equal(paid[0].diamonds,4);assert.equal(paid[0].remaining7,8);
  await rpc(first,'missions','answer',answer(2));
@@ -153,6 +197,111 @@ try {
  await first.query("UPDATE public.ca_payout_freeze SET cleared_at=now() WHERE scope='diamond_issuance'");
  assert.equal((await rpc(ordinaryUser,'missions','claim',{day})).diamonds,4);
  assert.equal((await rpc(first,'missions','save_note',{item:'mission-worksheet',answer:'Private Tactical Note'})).ok,false);
+ // Run the production Staff Desk settlement against isolated staff sessions and a disposable mint ledger.
+ const recoverUser=randomUUID(), proposer=randomUUID(), approver=randomUUID();
+ const historyDay=(await one("SELECT ($1::date-2)::text d",[day])).d;
+ await first.query('INSERT INTO profiles(id) VALUES($1)',[recoverUser]);
+ await first.query('INSERT INTO auth.users(id) VALUES($1)',[recoverUser]);
+ const recoveryMember=await member(recoverUser);
+ await rpc(recoveryMember,'missions','sync');
+ await first.query("UPDATE smarter_private.daily_v1_members SET missions_baseline=6 WHERE user_id=$1",[recoverUser]);
+ await first.query("INSERT INTO smarter_private.daily_v1_answers VALUES($1,$2::date,0,'daily_v1',$2::date::text||':0',NULL)",[recoverUser,historyDay]);
+ const {case_id}=await one(`INSERT INTO smarter_private.daily_v1_recovery_cases
+  (user_id,reward_date,first_request_at,first_failure_at,evidence_sha256,failed_attempts)
+  VALUES($1,$2::date,$2::date::timestamp AT TIME ZONE 'America/Chicago',
+    ($2::date::timestamp AT TIME ZONE 'America/Chicago')+interval '10 milliseconds',repeat('a',64),3) RETURNING case_id`,[recoverUser,historyDay]);
+ const staff=await member(approver);
+ await first.query('INSERT INTO public.test_live_staff VALUES ($1,true),($2,true)',[proposer,approver]);
+ await first.query('INSERT INTO public.profiles(id) VALUES($1),($2)',[proposer,approver]);
+ async function proposeFixture({uid=recoverUser,date=historyDay,caseId=case_id,amount=4,approvedBy=approver}={}) {
+  const adjustment=randomUUID();
+  await first.query(`INSERT INTO public.ca_manual_adjustments(id,asset,target_kind,target_id,amount,status,reason,actor,approver,approved_at)
+   VALUES($1,'diamonds','diamond_wallet',$2,$3,'approved',$4,$5,$6,now())`,
+   [adjustment,uid,amount,'Daily Missions recovery '+date+' case '+caseId,proposer,approvedBy]);
+  return adjustment;
+ }
+ const settle=async(c,adjustment)=>(await c.query('SELECT public.fn_ca_diamond_adjustment_settle($1) r',[adjustment])).rows[0].r;
+ const valid=await proposeFixture();
+ assert.equal((await settle(recoveryMember,valid)).refused_reason,'platform_staff_only');
+ await first.query('UPDATE public.test_live_staff SET live=false WHERE user_id=$1',[approver]);
+ assert.equal((await settle(staff,valid)).refused_reason,'diamond_staff_session_required');
+ await first.query('UPDATE public.test_live_staff SET live=true WHERE user_id=$1',[approver]);
+ assert.equal((await settle(staff,valid)).refused_reason,'diamond_correction_source_not_authorized');
+ await first.query("INSERT INTO public.ca_diamond_correction_source VALUES(1,'new_issuance')");
+ async function correction(options) {
+  return settle(staff,await proposeFixture(options));
+ }
+ await assert.rejects(()=>correction({caseId:randomUUID()}),/verified|Missing/);
+ await assert.rejects(()=>correction({uid:id}),/Missing/);
+ await assert.rejects(()=>correction({amount:8}),/four-diamond/);
+ await assert.rejects(()=>correction({approvedBy:proposer}),/independent approval/);
+ const tomorrow=(await one("SELECT ($1::date+1)::text d",[day])).d;
+ await assert.rejects(()=>correction({date:tomorrow}),/future Chicago date/);
+ // A future funded endpoint can overlap the restored date's 7-day window.
+ await first.query(`INSERT INTO smarter_private.daily_v1_days(user_id,lane,reward_date,ordinal,items,diamonds)
+  SELECT $1,'missions',$2::date+i,i+15,ARRAY['mission-seal','mission-diamonds'],4 FROM generate_series(-1,2)i WHERE i<>0`,[recoverUser,historyDay]);
+ await assert.rejects(()=>correction(),/Funding limits/);
+ await first.query('DELETE FROM smarter_private.daily_v1_days WHERE user_id=$1',[recoverUser]);
+ await first.query("INSERT INTO smarter_private.daily_v1_answers VALUES($1,$2::date,0,'daily_v1',$2::date::text||':0',NULL)",[recoverUser,day]);
+ await assert.rejects(()=>correction(),/current board/);
+ await first.query("DELETE FROM smarter_private.daily_v1_answers WHERE user_id=$1 AND reward_date=$2",[recoverUser,day]);
+ assert.equal((await one('SELECT diamonds::int AS balance FROM public.profiles WHERE id=$1',[recoverUser])).balance,0);
+ assert.equal((await one('SELECT count(*)::int n FROM public.ca_mint_ledger')).n,0);
+ const retryStaff=await member(approver);
+ const outcomes=await Promise.all([settle(staff,valid),settle(retryStaff,valid)]);
+ assert.equal(outcomes.filter(r=>r.replayed).length,1);
+ assert.ok(outcomes.every(r=>r.ok && r.adjustment_id===valid));
+ const correctedId=valid;
+ await assert.rejects(()=>correction(),/already settled/);
+ const recovered=(await rpc(recoveryMember,'missions','history')).history[0];
+ assert.equal(recovered.date,historyDay);
+ assert.equal(recovered.day,7);
+ assert.equal(recovered.diamonds,4);
+ assert.deepEqual(recovered.items,['mission-seal','mission-missionace','mission-diamonds']);
+ assert.equal(recovered.fundingReason,'staff_correction');
+ assert.equal((await rpc(recoveryMember,'missions')).day,8);
+ assert.equal((await one('SELECT count(*)::int n FROM smarter_private.daily_v1_answers WHERE user_id=$1',[recoverUser])).n,1);
+ assert.equal((await one('SELECT count(*)::int n FROM public.ca_mint_ledger')).n,1);
+ assert.equal((await one('SELECT adjustment_id FROM smarter_private.daily_v1_recovery_cases WHERE case_id=$1',[case_id])).adjustment_id,correctedId);
+ assert.equal((await one('SELECT diamonds::int AS balance FROM public.profiles WHERE id=$1',[recoverUser])).balance,4);
+ // Today's native and staff paths share the member lock.
+ async function currentCase(offset) {
+  const uid=randomUUID();
+  await first.query('INSERT INTO profiles(id) VALUES($1)',[uid]);
+  await first.query('INSERT INTO auth.users(id) VALUES($1)',[uid]);
+  const client=await member(uid);
+  await client.query('SET ROLE authenticated');
+  await rpc(client,'missions','answer',answer(0));
+  const evidence=await one(`INSERT INTO smarter_private.daily_v1_recovery_cases
+   (user_id,reward_date,first_request_at,first_failure_at,evidence_sha256,failed_attempts)
+   VALUES ($1,$2::date,$2::date::timestamp AT TIME ZONE 'America/Chicago',
+     ($2::date::timestamp AT TIME ZONE 'America/Chicago')+$3::int*interval '1 second',repeat('b',64),1) RETURNING case_id`,
+   [uid,day,offset]);
+  return {uid,client,adjustment:await proposeFixture({uid,date:day,caseId:evidence.case_id})};
+ }
+ const nativeFirst=await currentCase(10);
+ await nativeFirst.client.query('BEGIN');
+ await rpc(nativeFirst.client,'missions','answer',answer(0));
+ await assert.rejects(()=>settle(staff,nativeFirst.adjustment),error=>error.code==='55P03');
+ assert.equal((await one('SELECT count(*)::int n FROM public.ca_mint_ledger')).n,1);
+ const nativePaid=await rpc(nativeFirst.client,'missions','answer',answer(1));
+ await nativeFirst.client.query('COMMIT');
+ assert.equal(nativePaid.diamonds,4);
+ await assert.rejects(()=>settle(staff,nativeFirst.adjustment),/already has funding/);
+ assert.equal((await one('SELECT diamonds::int AS balance FROM public.profiles WHERE id=$1',[nativeFirst.uid])).balance,4);
+
+ const staffFirst=await currentCase(20);
+ assert.equal((await settle(staff,staffFirst.adjustment)).ok,true);
+ const beforeSecond=await rpc(staffFirst.client,'missions');
+ assert.equal(beforeSecond.tasks.filter(t=>t.completed).length,1);
+ assert.equal(beforeSecond.receipt.day,1);
+ assert.equal(beforeSecond.receipt.diamonds,4);
+ const afterSecond=await rpc(staffFirst.client,'missions','answer',answer(1));
+ assert.equal(afterSecond.tasks.filter(t=>t.completed).length,2);
+ assert.deepEqual(afterSecond.receipt,beforeSecond.receipt);
+ assert.equal((await one('SELECT diamonds::int AS balance FROM public.profiles WHERE id=$1',[staffFirst.uid])).balance,4);
+ assert.equal((await one("SELECT count(*)::int n FROM public.diamond_transactions WHERE user_id=$1 AND transaction_type='daily_v1_mission'",[staffFirst.uid])).n,0);
+ assert.equal((await one('SELECT count(*)::int n FROM public.ca_diamond_adjustment_receipts WHERE target_id=$1',[staffFirst.uid])).n,1);
  if(process.env.REWARD_CONTRACT_OUTPUT) {
   await writeFile(process.env.REWARD_CONTRACT_OUTPUT,JSON.stringify({
    provenance:'Isolated PostgreSQL Synthetic Members Only',hubVisit:visits[0],hubSelection:chosen[0],
@@ -162,7 +311,7 @@ try {
  await first.query("UPDATE smarter_private.daily_v1_rollout SET mode='paused'");
  assert.equal((await rpc(first,'arena','claim',{day,item:'arena-bank'})).error,'program_paused');
  assert.equal((await rpc(first,'missions','collection')).receipt.diamonds,4);
- console.log('PASS PostgreSQL: Staged Defaults, Universal Human Eligibility, Legacy Baselines, Privileges, Two-Connection Races, Grant Replay, Actual Consumables, Exact VIP Payout, Legacy Issuer Guards, Paused Receipt Recovery');
+ console.log('PASS PostgreSQL: Staged Defaults, Universal Human Eligibility, Legacy Baselines, Privileges, Two-Connection Races, Retained Answers During Wallet Refusal, Verified Historical Progress, Grant Replay, Actual Consumables, Exact VIP Payout, Legacy Issuer Guards, Paused Receipt Recovery');
 } finally {
  for(const c of connections) await c.end();
  await admin.query('DROP DATABASE IF EXISTS '+db);await admin.end();

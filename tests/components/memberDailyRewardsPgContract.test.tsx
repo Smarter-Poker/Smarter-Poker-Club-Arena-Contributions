@@ -1,6 +1,6 @@
 // Generated SQL Results From Isolated PostgreSQL Test Accounts; No Production Member Data.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -16,7 +16,16 @@ const fixture = JSON.parse(
 const catalog = JSON.parse(
   readFileSync(resolve(process.cwd(), 'public/rewards/daily-v2/catalog.json'), 'utf8')
 );
-const m = vi.hoisted(() => ({ respond: vi.fn(), headers: vi.fn() }));
+const m = vi.hoisted(() => ({
+  respond: vi.fn(),
+  headers: vi.fn(),
+  balance: vi.fn(),
+  emit: vi.fn(),
+}));
+vi.mock('../../src/stores/useWalletStore', () => ({
+  useWalletStore: { getState: () => ({ loadDiamonds: m.balance }) },
+}));
+vi.mock('../../src/core/MasterBus', () => ({ masterBus: { emit: m.emit } }));
 vi.mock('../../src/stores/useUserStore', () => ({
   useUserStore: (fn: (state: unknown) => unknown) => fn({ user: { id: 'native-test' } }),
 }));
@@ -38,6 +47,8 @@ vi.mock('../../src/lib/supabase', () => ({
 beforeEach(() => {
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse(fixture.arenaEquip.equipped[0].equippedAt) + 10);
   m.respond.mockReset();
+  m.balance.mockReset();
+  m.emit.mockReset();
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => Response.json(catalog))
@@ -99,6 +110,8 @@ it('shows the actual outside-source seal, answers the remaining objective and re
     fireEvent.click(within(box).getByRole('button', { name: 'Submit Observation' }));
   } else fireEvent.click(within(box).getByRole('button', { name: task.options[0] }));
   expect(await screen.findByText('Daily Mission Payout Recorded · 4 Diamonds')).toBeTruthy();
+  expect(m.balance).toHaveBeenCalledWith('native-test', { force: true });
+  expect(m.emit).toHaveBeenCalledTimes(1);
   expect(screen.getByText('8 Of 12 Left')).toBeTruthy();
   expect(screen.getByText('44 Of 48 Left')).toBeTruthy();
   expect(m.respond.mock.calls[0][1]).toMatchObject({ p_action: 'sync' });
@@ -126,4 +139,75 @@ it('keeps the Arena wallet a read-only mirror for the actual four-Diamond settle
     screen.getByRole('link', { name: 'View World Hub Passport' }).getAttribute('href')
   ).toContain('from=wallet');
   expect(m.respond.mock.calls.map((x) => x[1].p_action)).toEqual(['status']);
+});
+
+function unpaidMission(reason: string) {
+  const state = structuredClone(fixture.missionSettlement);
+  state.diamonds = 0;
+  state.receipt.diamonds = 0;
+  state.receipt.fundingReason = reason;
+  state.receipt.items = state.receipt.items.filter((item: string) => item !== 'mission-diamonds');
+  state.history = [state.receipt];
+  return state;
+}
+it('retries a saved mission through the dated claim and refreshes the wallet once on success', async () => {
+  m.respond
+    .mockReturnValueOnce(unpaidMission('issuer_unavailable'))
+    .mockReturnValue(fixture.missionSettlement);
+  mount('missions');
+  expect(await screen.findByText('Mission Progress Saved · Diamond Payout Pending')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry Diamond Payout' }));
+  expect(await screen.findByText('Daily Mission Payout Recorded · 4 Diamonds')).toBeTruthy();
+  expect(m.respond.mock.calls[1][1]).toMatchObject({
+    p_action: 'claim',
+    p_day: fixture.missionSettlement.date,
+    p_lane: 'missions',
+  });
+  expect(screen.queryByRole('button', { name: 'Retry Diamond Payout' })).toBeNull();
+  expect(m.emit).toHaveBeenCalledTimes(1);
+  expect(m.balance).toHaveBeenCalledTimes(1);
+});
+it('shows the rolling limit without offering a payout retry', async () => {
+  m.respond.mockReturnValue(unpaidMission('rolling_cap'));
+  mount('missions');
+  expect(
+    await screen.findByText('Mission Progress Saved · Rolling Diamond Limit Reached')
+  ).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Retry Diamond Payout' })).toBeNull();
+  expect(m.balance).not.toHaveBeenCalled();
+});
+it('keeps a pending payout read-only in the wallet', async () => {
+  m.respond.mockReturnValue(unpaidMission('issuer_unavailable'));
+  mount('missions', true);
+  expect(await screen.findByText('Mission Progress Saved · Diamond Payout Pending')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Retry Diamond Payout' })).toBeNull();
+  expect(m.respond.mock.calls.map((x) => x[1].p_action)).toEqual(['status']);
+  expect(m.balance).not.toHaveBeenCalled();
+});
+
+it('refreshes a settled wallet only once when the board reconnects and retries a pending receipt', async () => {
+  m.respond
+    .mockReturnValueOnce(unpaidMission('issuer_unavailable'))
+    .mockReturnValue(fixture.missionSettlement);
+  mount('missions');
+  await screen.findByRole('button', { name: 'Retry Diamond Payout' });
+  fireEvent(window, new Event('online'));
+  await screen.findByText('Daily Mission Payout Recorded · 4 Diamonds');
+  fireEvent(window, new Event('online'));
+  await waitFor(() =>
+    expect(m.respond.mock.calls.map((x) => x[1].p_action)).toEqual(['sync', 'sync', 'sync'])
+  );
+  expect(m.balance).toHaveBeenCalledTimes(1);
+  expect(m.emit).toHaveBeenCalledTimes(1);
+});
+it('shows yesterday’s pending receipt in history without offering a claim for the previous date', async () => {
+  const today = structuredClone(fixture.missionAnswer);
+  const yesterday = unpaidMission('issuer_unavailable').receipt;
+  yesterday.date = '2026-01-01';
+  today.history = [yesterday];
+  m.respond.mockReturnValue(today);
+  mount('missions');
+  fireEvent.click(await screen.findByRole('button', { name: 'Receipts' }));
+  expect(await screen.findByText('Mission Progress Saved · Diamond Payout Pending')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Retry Diamond Payout' })).toBeNull();
 });

@@ -12,7 +12,13 @@ export type Action =
   | 'save_note'
   | 'sync'
   | 'legacy';
-export type Receipt = { date: string; day: number; items: string[]; diamonds: number };
+export type Receipt = {
+  date: string;
+  day: number;
+  items: string[];
+  diamonds: number;
+  fundingReason?: string | null;
+};
 export type Task = {
   index: number;
   title: string;

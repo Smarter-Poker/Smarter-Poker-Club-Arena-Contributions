@@ -90,11 +90,20 @@ export function MemberRewardCard({
   const dayNumber = state.day.toLocaleString('en-US');
   const tasks = state.tasks || [];
   const credited = (state.diamonds || receipt?.diamonds || 0) > 0;
+  const reason = receipt?.date === state.date ? receipt.fundingReason : null;
+  const pending = mission && !credited && reason === 'issuer_unavailable';
+  let receiptStatus = '';
+  if (pending) receiptStatus = 'Mission Progress Saved · Diamond Payout Pending';
+  else if (reason === 'rolling_cap')
+    receiptStatus = 'Mission Progress Saved · Rolling Diamond Limit Reached';
+  else if (reason && reason !== 'funded')
+    receiptStatus = 'Mission Progress Saved · Diamond Funding Unavailable';
   const fundingStatus = credited
     ? 'Daily Mission Payout Recorded · 4 Diamonds'
-    : state.funded
-      ? 'Eligible Mission Payout · 4 Diamonds'
-      : 'Diamond Funding Is Unavailable For This Reward Date';
+    : receiptStatus ||
+      (state.funded
+        ? 'Eligible Mission Payout · 4 Diamonds'
+        : 'Diamond Funding Is Unavailable For This Reward Date');
   const sealOnly = tasks.some((t) => t.completed && t.source && t.source !== 'daily_v1');
   const active = tasks.find((t) => t.index === objective && !t.completed);
   const closeArt = () => setDetails(null);
@@ -172,9 +181,10 @@ export function MemberRewardCard({
               <p>
                 {credited
                   ? 'Your 4 Daily Mission Diamonds Have Been Recorded.'
-                  : state.funded
-                    ? 'A Qualifying Mission Completion Can Earn 4 Diamonds Today.'
-                    : 'Your Seal And Collection Progress Are Available On Eligible Activities.'}
+                  : receiptStatus ||
+                    (state.funded
+                      ? 'A Qualifying Mission Completion Can Earn 4 Diamonds Today.'
+                      : 'Your Seal And Collection Progress Are Available On Eligible Activities.')}
               </p>
             </div>
             {award('mission-diamonds') && <Art item={award('mission-diamonds')!} large />}
@@ -276,7 +286,17 @@ export function MemberRewardCard({
                 <>
                   {funding}
                   <p className="mr-caption">{fundingStatus}</p>
-                  {sealOnly && !credited && state.funded && (
+                  {pending && (
+                    <button
+                      className="mr-cta"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => act('claim', {})}
+                    >
+                      Retry Diamond Payout
+                    </button>
+                  )}
+                  {sealOnly && !credited && !receiptStatus && state.funded && (
                     <p>
                       Your Outside Activity Counts Toward The Seal. Two Daily Mission Answers Can
                       Earn The Diamond Payout.
@@ -418,6 +438,9 @@ export function MemberRewardCard({
                     {row.date} · Day {row.day}
                   </strong>
                   <p>{row.diamonds || 0} Diamonds</p>
+                  {mission && !row.diamonds && row.fundingReason === 'issuer_unavailable' && (
+                    <p>Mission Progress Saved · Diamond Payout Pending</p>
+                  )}
                   {items(row.items).map((item) => objectButton(item, row.day))}
                 </article>
               ))}

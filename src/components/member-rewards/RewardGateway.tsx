@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useUserStore } from '../../stores/useUserStore';
 import { useWalletStore } from '../../stores/useWalletStore';
 import { masterBus } from '../../core/MasterBus';
@@ -54,6 +54,31 @@ function SignedInRewardGateway({
   const [reload, setReload] = useState(0);
   const version = useRef(0);
   const writeLock = useRef(false);
+  const observedProgram = useRef<RewardProgram | null>(initial || null);
+
+  const recordProgram = useCallback(
+    (next: RewardProgram, maySettle: boolean) => {
+      const previous = observedProgram.current;
+      observedProgram.current = next;
+      setProgram(next);
+      if (
+        !maySettle ||
+        next.program !== 'daily_v1' ||
+        !next.claimed ||
+        next.receipt?.date !== next.date ||
+        !next.receipt.diamonds
+      )
+        return;
+      const previousDay = previous?.program === 'daily_v1' && previous.date === next.date;
+      if (previousDay && previous.receipt?.diamonds === next.receipt.diamonds) return;
+      // A sync may settle a pending mission on the first visit. Refresh the wallet
+      // in that case too, but only announce a credit after observing a transition.
+      if (previousDay)
+        masterBus.emit('BALANCE_UPDATED', { source: 'daily_reward_claim', userId: member });
+      void useWalletStore.getState().loadDiamonds(member, { force: true });
+    },
+    [member]
+  );
   // This instance is keyed to one member; once it unmounts (sign-out or
   // account switch) a late claim response must not refresh anyone's wallet.
   const mounted = useRef(true);
@@ -71,14 +96,14 @@ function SignedInRewardGateway({
     setBusy(true);
     void (async () => {
       try {
+        const initialProgram = reload === 0 ? initial : undefined;
+        const syncMissions = lane === 'missions' && !wallet;
         const next =
-          initial && reload === 0
-            ? initial
-            : await rewardsRpc(member, lane, lane === 'missions' && !wallet ? 'sync' : 'status');
+          initialProgram ?? (await rewardsRpc(member, lane, syncMissions ? 'sync' : 'status'));
         const art = next.program === 'daily_v1' ? await readCatalog() : null;
         if (active && count === version.current) {
           setCatalog(art);
-          setProgram(next);
+          recordProgram(next, !initialProgram && syncMissions);
         }
       } catch (e) {
         if (active && count === version.current)
@@ -91,7 +116,7 @@ function SignedInRewardGateway({
       active = false;
       version.current = count + 1;
     };
-  }, [member, lane, reload, initial, wallet]);
+  }, [member, lane, reload, initial, wallet, recordProgram]);
   useEffect(() => {
     if (program?.program !== 'daily_v1') return;
     const expires = Date.parse(program.resetAt);
@@ -122,21 +147,8 @@ function SignedInRewardGateway({
     setError('');
     try {
       const next = await rewardsRpc(member, lane, action, { ...args, p_day: program.date });
-      // A confirmed claim that credited Diamonds changed the wallet on the
-      // server. The header and wallet stay inside their freshness window
-      // unless told, so publish the change and force the Diamond re-read -
-      // even when this card's view has since been superseded.
-      const creditedDiamonds =
-        next.program === 'daily_v1' &&
-        next.claimed &&
-        (action === 'claim' || !program.claimed) &&
-        (next.receipt?.diamonds ?? 0) > 0;
-      if (creditedDiamonds && mounted.current) {
-        masterBus.emit('BALANCE_UPDATED', { source: 'daily_reward_claim', userId: member });
-        void useWalletStore.getState().loadDiamonds(member, { force: true });
-      }
-      if (count === version.current) {
-        setProgram(next);
+      if (mounted.current && count === version.current) {
+        recordProgram(next, action === 'claim' || action === 'answer' || action === 'sync');
         if (action === 'equip') window.dispatchEvent(new Event('daily-reward-appearance'));
       }
     } catch (e) {

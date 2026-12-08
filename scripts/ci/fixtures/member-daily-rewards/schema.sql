@@ -24,3 +24,30 @@ CREATE TABLE public.daily_challenge_claim_batches(request_id uuid,user_id uuid,c
 
 CREATE TABLE public.ca_daily_bonus_claims(user_id uuid,bonus_date date,slot int,result jsonb,tile jsonb,granted jsonb,created_at timestamptz);
 CREATE TABLE public.diamond_bonus_spin_tickets(id uuid,user_id uuid,bonus_date date,streak int,entry_diamonds int,redeemed_at timestamptz);
+
+-- The real Staff Desk settlement is installed by the test. Its role/session checks and mint
+-- use isolated fixtures, with a row for each synthetic staff identity and each mint leg.
+ALTER TABLE public.profiles ADD COLUMN username text, ADD COLUMN full_name text;
+CREATE TABLE public.test_live_staff (user_id uuid PRIMARY KEY, live boolean NOT NULL);
+CREATE FUNCTION public.fn_is_platform_admin() RETURNS boolean LANGUAGE sql STABLE AS $$
+ SELECT EXISTS(SELECT FROM public.test_live_staff WHERE user_id=auth.uid()) $$;
+CREATE FUNCTION public.fn_caller_session_is_live() RETURNS boolean LANGUAGE sql STABLE AS $$
+ SELECT EXISTS(SELECT FROM public.test_live_staff WHERE user_id=auth.uid() AND live) $$;
+CREATE TABLE public.ca_manual_adjustments(
+ id uuid PRIMARY KEY, asset text NOT NULL, target_kind text NOT NULL, target_id uuid, amount numeric NOT NULL,
+ status text NOT NULL, reason text NOT NULL, actor uuid NOT NULL, approver uuid, actor_label text, approver_label text,
+ approved_at timestamptz
+);
+CREATE TABLE public.ca_diamond_correction_source(id smallint PRIMARY KEY,source text NOT NULL);
+CREATE TABLE public.ca_diamond_adjustment_receipts(
+ adjustment_id uuid PRIMARY KEY REFERENCES public.ca_manual_adjustments(id),target_kind text NOT NULL,target_id uuid,
+ amount numeric NOT NULL,source text NOT NULL CHECK(source IN ('diamond_house','new_issuance')),
+ settled_by uuid NOT NULL,settled_by_label text,receipt jsonb NOT NULL
+);
+CREATE TABLE public.ca_mint_ledger(op_id text PRIMARY KEY, asset text,amount numeric,action text,holder_type text);
+CREATE FUNCTION public.fn_ca_mint(text,text,uuid,numeric,text,text,text) RETURNS jsonb LANGUAGE plpgsql AS $$
+ BEGIN
+  INSERT INTO public.ca_mint_ledger VALUES($6,$1,$4,'mint',$2);
+  UPDATE public.profiles SET diamonds=diamonds+$4 WHERE id=$3;
+  RETURN jsonb_build_object('ok',true);
+ END $$;
