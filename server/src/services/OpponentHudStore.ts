@@ -115,6 +115,26 @@ export const HUD_PERSIST_BATCH_BYTES = 1_500_000;
 export const HUD_PERSIST_MERGE_ROUNDS = 3;
 export const HUD_BOOT_CATCHUP_MS = 45 * 60_000;
 export const HUD_BOOT_WINDOW_MS = 6 * 3600 * 1000;
+/**
+ * Boot pages (2026-12-08): rows per read and the page cap of one family. A stored profile is about 47 KB (PLO4/PLO5)
+ * to 57 KB (NLH) of JSON, so a 100-row page is at most about 6 MB to receive and parse on the main thread (the
+ * 500-row page it replaces was about 28 MB). The cap keeps the former bound of 20,000 rows per family (40 x 500).
+ */
+export const HUD_BOOT_PAGE_ROWS = 100;
+export const HUD_BOOT_MAX_PAGES = 200;
+/** One family's boot load (lastBoot): milliseconds are from the activation's start. */
+export interface HudBootFamilyStats {
+  loaded: number;
+  pages: number;
+  firstReadyMs: number | null;
+  doneMs: number | null;
+  failed: boolean;
+}
+export interface HudBootStats {
+  startedAt: number;
+  firstReadyMs: number | null;
+  families: Partial<Record<HudFamily, HudBootFamilyStats>>;
+}
 export const HUD_READY_DEADLINE_MS = 15_000;
 /** the stored row whose watermark is the sync point (user id not a uuid; never a profile) */
 export const HUD_SYNC_ROW = '#sync';
@@ -1006,6 +1026,9 @@ export class OpponentHudStore {
       const ms = Math.max(0, now - asked.at);
       noteFire(`opponent_hud_ready_ms_${bucket(ms)}`);
       noteFire(`opponent_hud_ready_${asked.event}_ms_${bucket(ms)}`);
+      // the boot load is measured per family as well, so a family added to the boot shows up as its own line
+      if (asked.event === 'boot')
+        noteFire(`opponent_hud_ready_boot_${family}_ms_${bucket(ms)}_seen`);
       this.readyLatencies.push(ms);
       if (this.readyLatencies.length > 5000) this.readyLatencies.splice(0, 1000);
       this.asked.delete(k);
@@ -1483,53 +1506,107 @@ export class OpponentHudStore {
     await this.catchUp(new Date(this.deps.now() - HUD_BOOT_CATCHUP_MS).toISOString());
     return n;
   }
-  /** The 'boot' trigger (activation at engine boot or cutover): every stored PLO4/PLO5 profile updated in the last
-   *  HUD_BOOT_WINDOW_MS is made ready; each one's readiness from `startedAt` is counted as opponent_hud_ready_boot_*. */
+  /** The 'boot' trigger (activation at engine boot or cutover): every stored profile of a boot family updated in the
+   *  last HUD_BOOT_WINDOW_MS is made ready; each one's readiness from `startedAt` is counted as
+   *  opponent_hud_ready_boot_* and, per family, opponent_hud_ready_boot_<family>_ms_*_seen (the per-boot counters
+   *  end in _seen: a bucket or a family that is quiet on a day is normal, BrainTelemetry noteFire rule 2).
+   *
+   *  EVERY FAMILY LOADS ON ITS OWN CHAIN (2026-12-08, docs/horse-root-causes.d/hud-boot-families-load-independently.md):
+   *  the families are read at the same time, each one page at a time (HUD_BOOT_PAGE_ROWS rows, HUD_BOOT_MAX_PAGES
+   *  pages), so a family added to the boot can never stand between another family and its tables: a slow, failed or
+   *  hung read of one family delays that family only. The seats of a table never wait for any of this: they are
+   *  loaded by their own seat and hand events (warm), ahead of and independent of the boot pages. */
   private async prewarmProfiles(startedAt: number): Promise<number> {
     if (!this.armedState) return 0;
-    let n = 0;
     const since = new Date(this.deps.now() - HUD_BOOT_WINDOW_MS).toISOString();
-    const families: readonly HudFamily[] =
-      this.recordOn() || this.anyNlhConsumer()
-        ? [...HUD_LIVE_SNAPSHOT_FAMILIES, 'nlh']
-        : HUD_LIVE_SNAPSHOT_FAMILIES;
-    for (const family of families) {
-      let after: string | null = null;
-      for (let page = 0; page < 40; page++) {
-        const ac = new AbortController();
-        const t = setTimeout(() => ac.abort(), HUD_DB_TIMEOUT_MS * 5);
-        (t as { unref?: () => void }).unref?.();
-        try {
-          const rows = await this.deps.recent(family, since, after, 500, ac.signal);
-          if (!Array.isArray(rows) || !rows.length) break;
-          const now = this.deps.now();
-          for (const r of rows) {
-            after = r.user_id;
-            if (r.user_id === '*') {
-              if (r.profile && typeof r.profile === 'object') this.setPriors(family, r.profile);
-              continue;
-            }
-            if (r.family !== family || !validHudProfile(r.profile) || r.profile.user !== r.user_id)
-              continue;
-            if (this.cache.get(key(family, r.user_id))?.state === 'ready') continue;
-            const k = key(family, r.user_id);
-            if (this.horseArmedState) {
-              if (!this.asked.has(k)) this.asked.set(k, { at: startedAt, event: 'boot' });
-            } else if (!this.maintainAsked.has(k)) this.maintainAsked.set(k, startedAt);
-            this.setReady(family, r.user_id, r.profile, now, storedRev(r));
-            n += 1;
+    const families = this.bootFamilies();
+    const boot: HudBootStats = { startedAt, firstReadyMs: null, families: {} };
+    const loaded = await Promise.all(
+      families.map((family) => this.prewarmFamily(family, since, startedAt, boot))
+    );
+    this.lastBoot = boot;
+    noteFire(this.horseArmedState ? 'opponent_hud_event_boot' : 'opponent_hud_maintain_event_boot');
+    return loaded.reduce((a, b) => a + b, 0);
+  }
+  /** The families the boot loads: PLO4/PLO5 always, NLH while the one record or an NLH consumer needs it. */
+  bootFamilies(): readonly HudFamily[] {
+    return this.recordOn() || this.anyNlhConsumer()
+      ? [...HUD_LIVE_SNAPSHOT_FAMILIES, 'nlh']
+      : HUD_LIVE_SNAPSHOT_FAMILIES;
+  }
+  /** the last boot load, per family: profiles loaded, pages read, milliseconds to its first and last ready profile */
+  lastBoot: HudBootStats | null = null;
+  /** One family's boot pages, in user order, one request in flight at a time. Never throws. */
+  private async prewarmFamily(
+    family: HudFamily,
+    since: string,
+    startedAt: number,
+    boot: HudBootStats
+  ): Promise<number> {
+    const stats: HudBootFamilyStats = {
+      loaded: 0,
+      pages: 0,
+      firstReadyMs: null,
+      doneMs: null,
+      failed: false,
+    };
+    boot.families[family] = stats;
+    let after: string | null = null;
+    for (let page = 0; page < HUD_BOOT_MAX_PAGES; page++) {
+      const ac = new AbortController();
+      const t = setTimeout(() => ac.abort(), HUD_DB_TIMEOUT_MS * 5);
+      (t as { unref?: () => void }).unref?.();
+      try {
+        const rows = await this.deps.recent(family, since, after, HUD_BOOT_PAGE_ROWS, ac.signal);
+        if (!Array.isArray(rows) || !rows.length) break;
+        stats.pages += 1;
+        const now = this.deps.now();
+        const before: string | null = after;
+        for (const r of rows) {
+          after = r.user_id;
+          if (r.user_id === '*') {
+            if (r.profile && typeof r.profile === 'object') this.setPriors(family, r.profile);
+            continue;
           }
-          if (rows.length < 500) break;
-        } catch {
-          noteFire('opponent_hud_prewarm_failed');
-          break;
-        } finally {
-          clearTimeout(t);
+          if (r.family !== family || !validHudProfile(r.profile) || r.profile.user !== r.user_id)
+            continue;
+          if (this.cache.get(key(family, r.user_id))?.state === 'ready') continue;
+          const k = key(family, r.user_id);
+          if (this.horseArmedState) {
+            if (!this.asked.has(k)) this.asked.set(k, { at: startedAt, event: 'boot' });
+          } else if (!this.maintainAsked.has(k)) this.maintainAsked.set(k, startedAt);
+          this.setReady(family, r.user_id, r.profile, now, storedRev(r));
+          stats.loaded += 1;
+          noteFire(`opponent_hud_boot_loaded_${family}_seen`);
+          if (stats.firstReadyMs === null) {
+            stats.firstReadyMs = Math.max(0, now - startedAt);
+            noteFire(
+              `opponent_hud_boot_first_ready_${family}_ms_${bucket(stats.firstReadyMs)}_seen`
+            );
+            if (boot.firstReadyMs === null) {
+              boot.firstReadyMs = stats.firstReadyMs;
+              noteFire(`opponent_hud_boot_first_ready_ms_${bucket(boot.firstReadyMs)}_seen`);
+            }
+          }
         }
+        if (rows.length < HUD_BOOT_PAGE_ROWS) break;
+        // a page that did not move the cursor would be read again for ever: stop (bounded, counted)
+        if (after === before) {
+          noteFire('opponent_hud_prewarm_cursor_stalled_seen');
+          break;
+        }
+      } catch {
+        stats.failed = true;
+        noteFire('opponent_hud_prewarm_failed');
+        noteFire(`opponent_hud_prewarm_failed_${family}_seen`);
+        break;
+      } finally {
+        clearTimeout(t);
       }
     }
-    noteFire(this.horseArmedState ? 'opponent_hud_event_boot' : 'opponent_hud_maintain_event_boot');
-    return n;
+    stats.doneMs = Math.max(0, this.deps.now() - startedAt);
+    noteFire(`opponent_hud_boot_done_${family}_ms_${bucket(stats.doneMs)}_seen`);
+    return stats.loaded;
   }
 
   /**
