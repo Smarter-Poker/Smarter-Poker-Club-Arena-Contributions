@@ -44,7 +44,7 @@ DECLARE
   v_base_src text;
 BEGIN
   IF md5(pg_get_functiondef('public.fn_ca_midway_weekly_catalog()'::regprocedure))
-     IS DISTINCT FROM 'e5aceb097afae77a6890e460e3c1d0e1'
+     IS DISTINCT FROM '4d3f67afc86d1ad3a0736e32038eaf51'
   THEN
     RAISE EXCEPTION 'MIDWAY_CATALOG_PREIMAGE_CHANGED';
   END IF;
