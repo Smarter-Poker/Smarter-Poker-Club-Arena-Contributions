@@ -197,7 +197,10 @@ describe('the engine and the trigger agree on who owns what', () => {
     const file = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort()
-      .filter((f) => readFileSync(join(migrationsDir, f), 'utf8').includes(CATALOG))
+      .filter((f) => {
+        const sql = readFileSync(join(migrationsDir, f), 'utf8');
+        return sql.includes(CATALOG) && sql.includes('$catalog$');
+      })
       .pop();
     expect(file, 'no migration defines the catalog').toBeTruthy();
     const text = readFileSync(join(migrationsDir, file!), 'utf8');
