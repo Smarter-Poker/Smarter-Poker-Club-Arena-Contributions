@@ -9,6 +9,7 @@ import {readFile,writeFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {Client} from 'pg';
 import {testMissionReserve} from './test-mission-correction-reserve.mjs';
+import { testMissionProposalReview } from './test-mission-proposal-review.mjs';
 
 const host=process.env.PGHOST || '127.0.0.1';
 assert.ok(['127.0.0.1','::1','localhost'].includes(host) || host.startsWith('/'), 'Local Cluster Required');
@@ -266,7 +267,7 @@ try {
  assert.equal((await one('SELECT adjustment_id FROM smarter_private.daily_v1_recovery_cases WHERE case_id=$1',[case_id])).adjustment_id,correctedId);
  assert.equal((await one('SELECT diamonds::int AS balance FROM public.profiles WHERE id=$1',[recoverUser])).balance,4);
  // Today's native and staff paths share the member lock.
- async function currentCase(offset) {
+ async function currentCase(offset, preapproved = true) {
   const uid=randomUUID();
   await first.query('INSERT INTO profiles(id) VALUES($1)',[uid]);
   await first.query('INSERT INTO auth.users(id) VALUES($1)',[uid]);
@@ -278,7 +279,8 @@ try {
    VALUES ($1,$2::date,$2::date::timestamp AT TIME ZONE 'America/Chicago',
      ($2::date::timestamp AT TIME ZONE 'America/Chicago')+$3::int*interval '1 second',repeat('b',64),1) RETURNING case_id`,
    [uid,day,offset]);
-  return {uid,client,adjustment:await proposeFixture({uid,date:day,caseId:evidence.case_id})};
+  return {uid,client,caseId:evidence.case_id,
+   adjustment:preapproved ? await proposeFixture({uid,date:day,caseId:evidence.case_id}) : null};
  }
  const nativeFirst=await currentCase(10);
  await nativeFirst.client.query('BEGIN');
@@ -310,6 +312,11 @@ try {
   },null,2));
  }
  await testMissionReserve({first, one, member, proposer, approver, currentCase, settle});
+ await testMissionProposalReview({
+  first, member, day, proposer, approver, nativeFirst, staffFirst,
+  createCase: offset => currentCase(offset, false),
+  earnMission: client => rpc(client,'missions','answer',answer(1)),
+ });
  await first.query("UPDATE smarter_private.daily_v1_rollout SET mode='paused'");
  assert.equal((await rpc(first,'arena','claim',{day,item:'arena-bank'})).error,'program_paused');
  assert.equal((await rpc(first,'missions','collection')).receipt.diamonds,4);

@@ -15,14 +15,17 @@ GRANT SELECT ON public.ca_diamond_house_earmarks TO service_role;
 GRANT SELECT,UPDATE,DELETE,TRUNCATE ON public.ca_diamond_house TO service_role;
 ALTER TABLE public.ca_manual_adjustments ALTER COLUMN id SET DEFAULT gen_random_uuid(),
  ALTER COLUMN status SET DEFAULT 'proposed', ADD COLUMN IF NOT EXISTS tournament_id uuid, ADD COLUMN IF NOT EXISTS decision_note text,
+ ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now(),
  ADD COLUMN IF NOT EXISTS rejected_by uuid, ADD COLUMN IF NOT EXISTS rejected_at timestamptz;
 CREATE TABLE IF NOT EXISTS public.test_financial_alerts(payload jsonb);
 CREATE TABLE IF NOT EXISTS public.financial_alerts(resolved boolean,resolved_at timestamptz,resolved_by uuid,source text,context jsonb);
 CREATE OR REPLACE FUNCTION public.fn_raise_server_financial_alert(text,text,text,jsonb,text) RETURNS void LANGUAGE sql AS $$
  INSERT INTO public.test_financial_alerts VALUES($4) $$;
-CREATE OR REPLACE FUNCTION public.fn_ca_caller_is_management() RETURNS boolean LANGUAGE sql STABLE AS $$
- SELECT public.fn_is_platform_admin() $$;
-CREATE OR REPLACE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'authenticated'::text $$;
+-- The canonical staff management check also considers club owners and incident recipients.
+ALTER TABLE public.club_members ADD COLUMN role text;
+CREATE TABLE public.unions(owner_id uuid);
+CREATE TABLE public.ca_incident_recipients(user_id uuid,active boolean);
+CREATE OR REPLACE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT coalesce(nullif(current_setting('request.jwt.claim.role',true),''), 'authenticated') $$;
 ALTER TABLE public.profiles ADD COLUMN role text;
 UPDATE public.profiles SET role='admin' WHERE id IN (SELECT user_id FROM public.test_live_staff);
 ALTER TABLE public.ca_mint_ledger ADD COLUMN holder_id uuid, ADD COLUMN holder_label text,

@@ -30,7 +30,7 @@ export async function installMissionReserveFixture(client) {
   await client.query('SET check_function_bodies=off');
   try {
     await installFunctions(client, '20260903003128_diamond_g_controls.sql', ['fn_ca_propose_manual_adjustment']);
-    await installFunctions(client, '20260902203000_chip_std_controls.sql', ['fn_ca_approve_manual_adjustment', 'fn_ca_reject_manual_adjustment']);
+    await installFunctions(client, '20260902203000_chip_std_controls.sql', ['fn_ca_caller_is_management', 'fn_ca_approve_manual_adjustment', 'fn_ca_reject_manual_adjustment']);
     await installFunctions(client, '20260930131500_every_diamond_staff_door_needs_a_live_session.sql', ['fn_ca_diamond_adjustment_propose', 'fn_ca_diamond_adjustment_approve', 'fn_ca_diamond_adjustment_reject']);
     await installFunctions(client, '20260904194036_the_mint_hardened.sql', ['fn_ca_mint_issued_24h', 'fn_ca_mint', 'fn_ca_burn']);
     await installFunctions(client, '20260905041033_one_mint_for_diamonds_the_register_follows_the_diamond_journ.sql', ['fn_ca_diamond_journal_origin', 'fn_ca_diamond_register_follows_journal']);
@@ -43,7 +43,11 @@ export async function installMissionReserveFixture(client) {
     await installFunctions(client, earmarksFile, ['fn_ca_diamond_house_available']);
     await installFunctions(client, '20260929163000_a_diamond_spin_draws_a_whole_prize.sql', ['fn_poker_diamond_create_spin']);
     await installFunctions(client, '20261007132503_the_diamond_tournament_lane_leaves_custody_without_a_wallet_.sql', ['fn_poker_diamond_spin_draw', 'fn_poker_diamond_tournament_settle_overlay']);
-    await client.query(`REVOKE ALL ON FUNCTION public.fn_ca_propose_manual_adjustment(text,numeric,text,uuid,uuid,uuid,text,text),
+    await client.query(`REVOKE ALL ON FUNCTION public.fn_ca_caller_is_management() FROM PUBLIC,anon,authenticated;
+      GRANT EXECUTE ON FUNCTION public.fn_ca_caller_is_management(),
+      public.fn_ca_propose_manual_adjustment(text,numeric,text,uuid,uuid,uuid,text,text),
+      public.fn_ca_approve_manual_adjustment(uuid,uuid,text,text) TO service_role;
+      REVOKE ALL ON FUNCTION public.fn_ca_propose_manual_adjustment(text,numeric,text,uuid,uuid,uuid,text,text),
       public.fn_ca_approve_manual_adjustment(uuid,uuid,text,text), public.fn_ca_reject_manual_adjustment(uuid,text,uuid,text), public.fn_ca_mint(text,text,uuid,numeric,text,text,text),
       public.fn_ca_burn(text,text,uuid,numeric,text,text,text) FROM PUBLIC,anon,authenticated;
       REVOKE ALL ON FUNCTION public.fn_ca_diamond_adjustment_propose(text,uuid,numeric,text),

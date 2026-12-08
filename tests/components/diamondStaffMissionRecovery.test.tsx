@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import DiamondStaffDeskPage from '../../src/pages/admin/DiamondStaffDeskPage';
 import {
+  readAdjustmentQueue,
   readMissionCorrectionReserve,
   type MissionCorrectionReserve,
 } from '../../src/services/DiamondStaffDeskService';
@@ -16,13 +17,15 @@ vi.mock('../../src/services/DiamondStaffDeskService', async (importOriginal) => 
   readMissionCorrectionReserve: vi.fn(),
   listDiamondTables: async () => [],
   listDiamondEvents: async () => [],
-  readAdjustmentQueue: async () => ({ correction_source: null, counts: {}, adjustments: [] }),
+  readAdjustmentQueue: vi.fn(),
 }));
 
 const player = 'aaaaaaaa-0000-4000-8000-000000000001';
 const caseId = 'bbbbbbbb-0000-4000-8000-000000000002';
 const propose = vi.mocked(proposeDiamondAdjustment);
 const readReserve = vi.mocked(readMissionCorrectionReserve);
+const readQueue = vi.mocked(readAdjustmentQueue);
+const adjustmentId = 'cccccccc-0000-4000-8000-000000000003';
 const reserve: MissionCorrectionReserve = {
   ok: true,
   donor_id: player,
@@ -41,6 +44,7 @@ beforeEach(() => {
   // 23:00 in Chicago on December 7, already December 8 UTC.
   vi.setSystemTime(new Date('2026-12-08T05:00:00Z'));
   readReserve.mockReset().mockResolvedValue(reserve);
+  readQueue.mockReset().mockResolvedValue({ correction_source: null, counts: {}, adjustments: [] });
   propose.mockReset().mockResolvedValue({
     ok: true,
     adjustmentId: 'test-adjustment',
@@ -132,6 +136,137 @@ it('retains the case after a server refusal and leaves general adjustments avail
       reason: generalReason,
     })
   );
+});
+
+async function submitRecovery(refusedReason: string, detail: Record<string, unknown> = {}) {
+  propose.mockResolvedValueOnce({ ok: false, refusedReason, detail });
+  const { form, input, button } = await openRecovery();
+  input('Player wallet UUID', player);
+  input('Reward date (Chicago)', '2026-12-06');
+  input('Private recovery case UUID', caseId);
+  fireEvent.click(button);
+  return { form, button };
+}
+
+it.each(['proposed', 'approved'] as const)(
+  'displays the existing %s adjustment and refreshes the staff queue when another request won',
+  async (status) => {
+    // A stale initial queue is possible when another staff session just submitted the same case.
+    readQueue.mockResolvedValueOnce({ correction_source: null, counts: {}, adjustments: [] });
+    readQueue.mockResolvedValue({
+      correction_source: null,
+      counts: { [status]: 1 },
+      adjustments: [
+        {
+          id: adjustmentId,
+          status,
+          target_kind: 'diamond_wallet',
+          target_id: player,
+          target_label: null,
+          amount: 4,
+          reason: `Daily Missions recovery 2026-12-06 case ${caseId}`,
+          proposed_by: 'staff-proposer',
+          proposed_by_label: null,
+          proposed_at: '2026-12-07T15:00:00Z',
+          approved_by: status === 'approved' ? 'staff-approver' : null,
+          approved_by_label: null,
+          approved_at: null,
+          rejected_by: null,
+          rejected_by_label: null,
+          rejected_at: null,
+          decision_note: null,
+          receipt: null,
+        },
+      ],
+    });
+    const { form } = await submitRecovery('mission_recovery_already_requested', {
+      adjustment_id: adjustmentId.toUpperCase(),
+      status,
+      internal_note: 'private detail',
+    });
+    const notice = await screen.findByText(
+      new RegExp('This Case Already Has.*' + adjustmentId + ' · ' + status, 'i')
+    );
+    expect(notice).toHaveClass('admin-error-banner');
+    expect(within(form).getByLabelText('Private recovery case UUID')).toHaveValue(caseId);
+    await waitFor(() => expect(readQueue).toHaveBeenCalledTimes(2));
+    expect(
+      await screen.findByText(
+        new RegExp('^Adjustment ' + adjustmentId + ' · Daily Missions recovery')
+      )
+    ).toBeVisible();
+    expect(propose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Recovery proposed|private detail/i)).toBeNull();
+  }
+);
+
+it.each([
+  [
+    'mission_recovery_staff_identity_mismatch',
+    'Open The Verified Case In Your Own Signed-In Staff Session And Try Again.',
+  ],
+  [
+    'invalid_mission_recovery_request',
+    'Check The Case ID, Reward Date, Wallet Target And Four-Diamond Amount On This Request.',
+  ],
+  [
+    'mission_recovery_not_verified',
+    'The Wallet, Reward Date And Case ID Could Not Be Verified Together. Check The Private Case Record.',
+  ],
+  ['mission_recovery_already_paid', 'This Daily Missions Payout Has Already Been Recorded.'],
+  [
+    'mission_recovery_ineligible',
+    'The Recorded Reward Policy Decision Makes This Case Ineligible For A Correction.',
+  ],
+  [
+    'mission_recovery_busy',
+    'A Reward Is Being Processed For This Wallet. Retry After It Finishes.',
+  ],
+])('keeps the entered case and shows only the named refusal for %s', async (reason, message) => {
+  const { form, button } = await submitRecovery(reason, {
+    adjustment_id: adjustmentId,
+    status: 'approved',
+  });
+  expect(await screen.findByText(message)).toHaveClass('admin-error-banner');
+  expect(within(form).getByLabelText('Private recovery case UUID')).toHaveValue(caseId);
+  expect(button).toBeEnabled();
+  expect(screen.queryByText(new RegExp(adjustmentId))).toBeNull();
+  expect(screen.queryByText(/Recovery proposed/i)).toBeNull();
+  expect(readQueue).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { adjustment_id: 'not-a-valid-adjustment', status: 'proposed' },
+  { adjustment_id: adjustmentId, status: 'settled' },
+])(
+  'displays only the generic duplicate message when its queue reference is invalid',
+  async (detail) => {
+    await submitRecovery('mission_recovery_already_requested', detail);
+    expect(
+      await screen.findByText('This Case Already Has An Adjustment In The Staff Queue.')
+    ).toBeVisible();
+    expect(screen.queryByText(new RegExp(detail.adjustment_id))).toBeNull();
+    expect(screen.queryByText(/already been recorded|Recovery proposed/i)).toBeNull();
+  }
+);
+
+it('shows the same existing reference when the case is entered in the general adjustment form', async () => {
+  propose.mockResolvedValueOnce({
+    ok: false,
+    refusedReason: 'mission_recovery_already_requested',
+    detail: { adjustment_id: adjustmentId, status: 'approved' },
+  });
+  await openRecovery();
+  fireEvent.change(screen.getByLabelText('Player ID (Wallet Only)'), { target: { value: player } });
+  fireEvent.change(screen.getByLabelText('Diamonds (Minus To Take)'), { target: { value: '4' } });
+  fireEvent.change(screen.getByPlaceholderText('Reason (20 Characters Or More)'), {
+    target: { value: `Daily Missions recovery 2026-12-06 case ${caseId}` },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Propose', exact: true }));
+  expect(
+    await screen.findByText(new RegExp('Adjustment ' + adjustmentId + ' · Approved'))
+  ).toHaveClass('admin-error-banner');
+  expect(readQueue).toHaveBeenCalledTimes(2);
 });
 
 it('proposes exactly the fixed KingFish debit and displays the live limit before any settlement', async () => {

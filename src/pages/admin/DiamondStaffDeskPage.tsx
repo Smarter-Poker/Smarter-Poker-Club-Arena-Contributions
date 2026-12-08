@@ -943,10 +943,24 @@ function Books() {
 
 /* ── Adjustments ───────────────────────────────────────────────────────── */
 
-async function adjusted<T>(p: Promise<DiamondAdjustmentAnswer<T>>): Promise<T> {
+async function adjusted<T>(
+  p: Promise<DiamondAdjustmentAnswer<T>>,
+  refreshExisting?: () => void
+): Promise<T> {
   const a = await p;
   const refused = a as DiamondAdjustmentRefusal;
-  if (refused.ok === false) throw new Error(refusalWords(refused.refusedReason));
+  if (refused.ok === false) {
+    const message = refusalWords(refused.refusedReason);
+    if (refused.refusedReason === 'mission_recovery_already_requested') {
+      refreshExisting?.();
+      const id = normalizeUuid(refused.detail.adjustment_id);
+      const status = refused.detail.status;
+      if (id && (status === 'proposed' || status === 'approved')) {
+        throw new Error(`${message} Adjustment ${id} · ${titleWords(status)}`);
+      }
+    }
+    throw new Error(message);
+  }
   return a as T;
 }
 
@@ -971,6 +985,7 @@ function Adjustment({
         <Badge text={a.status} tone={tone(a.status)} />
       </div>
       <div className="admin-text-secondary">
+        {a.reason.startsWith('Daily Missions recovery ') && `Adjustment ${a.id} · `}
         {a.reason} · Proposed By {a.proposed_by_label || a.proposed_by} {when(a.proposed_at)}
         {a.approved_at ? ` · Approved By ${a.approved_by_label || a.approved_by}` : ''}
         {a.rejected_at ? ` · Rejected By ${a.rejected_by_label || a.rejected_by}` : ''}
@@ -1046,7 +1061,15 @@ function Adjustment({
   );
 }
 
-function MissionRecovery({ act, busy }: { act: ReturnType<typeof useAct>['act']; busy: boolean }) {
+function MissionRecovery({
+  act,
+  busy,
+  refreshQueue,
+}: {
+  act: ReturnType<typeof useAct>['act'];
+  busy: boolean;
+  refreshQueue: () => void;
+}) {
   const [player, setPlayer] = useState('');
   const [day, setDay] = useState('');
   const [caseId, setCaseId] = useState('');
@@ -1072,7 +1095,8 @@ function MissionRecovery({ act, busy }: { act: ReturnType<typeof useAct>['act'];
                 targetId: playerId,
                 amount: 4,
                 reason,
-              })
+              }),
+              refreshQueue
             );
             setCaseId('');
             return 'Recovery proposed. Another staff member must approve it before settlement.';
@@ -1227,7 +1251,7 @@ function Adjustments() {
             <Loaded read={reserve}>
               {(state) => <MissionReserve state={state} busy={busy} act={act} />}
             </Loaded>
-            <MissionRecovery act={act} busy={busy} />
+            <MissionRecovery act={act} busy={busy} refreshQueue={queue.load} />
             <form
               className="admin-card"
               style={{ marginBottom: 12 }}
@@ -1240,7 +1264,8 @@ function Adjustments() {
                       targetId: house ? null : field(f, 'player') || null,
                       amount: Number(field(f, 'amount')),
                       reason: field(f, 'reason'),
-                    })
+                    }),
+                    queue.load
                   );
                   return 'Proposed. A Different Staff Member Approves It.';
                 })

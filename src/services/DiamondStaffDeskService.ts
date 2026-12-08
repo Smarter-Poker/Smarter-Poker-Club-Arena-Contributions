@@ -182,8 +182,20 @@ const PLAIN: Readonly<Record<string, string>> = {
   insufficient_transferable_diamonds:
     'The wallet has insufficient spendable diamonds for this transfer.',
   diamond_issuance_frozen: 'Diamond settlements are paused.',
+  mission_recovery_staff_identity_mismatch:
+    'Open The Verified Case In Your Own Signed-In Staff Session And Try Again.',
+  invalid_mission_recovery_request:
+    'Check The Case ID, Reward Date, Wallet Target And Four-Diamond Amount On This Request.',
+  mission_recovery_not_verified:
+    'The Wallet, Reward Date And Case ID Could Not Be Verified Together. Check The Private Case Record.',
+  mission_recovery_already_paid: 'This Daily Missions Payout Has Already Been Recorded.',
+  mission_recovery_ineligible:
+    'The Recorded Reward Policy Decision Makes This Case Ineligible For A Correction.',
+  mission_recovery_busy: 'A Reward Is Being Processed For This Wallet. Retry After It Finishes.',
+  mission_recovery_already_requested: 'This Case Already Has An Adjustment In The Staff Queue.',
   invalid_mission_reserve_payment: 'Verify the four-diamond amount and the original mission case.',
-  mission_wallet_caps_not_installed: 'Wallet limit checks for mission corrections are awaiting installation. This payment is still pending.',
+  mission_wallet_caps_not_installed:
+    'Wallet limit checks for mission corrections are awaiting installation. This payment is still pending.',
   mission_reserve_insufficient: 'The mission reserve has insufficient deposited diamonds.',
   four_eyes_violated: 'Not Approved: A Different Staff Member Must Approve A Correction',
   reason_too_short: 'Write A Reason Of At Least 20 Characters',
