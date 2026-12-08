@@ -201,6 +201,32 @@ describe('the replay refuses to grade with memory off unless asked by name, and 
     expect(Object.values(lines[0]!.arms!.off!.kinds).reduce((a, b) => a + b, 0)).toBe(3);
   });
 
+  it('every replayed line carries the opponent traffic band; without a band file it says unbanded (adapt-audit build 1)', () => {
+    const run = (bands: Parameters<typeof replayJob>[2]['bands']) => {
+      const lines: ReplayLine[] = [];
+      const { meta } = replayJob(
+        { hands: [{ hand: extracted, nodes: [{ seat: 1, street: 'preflop', ord: 11 }] }] },
+        [],
+        {
+          seeds: [1],
+          memory: { history: new AsOfOpponentMemory(history(3)), betRead: new AsOfBetRead([]) },
+          onLine: (l) => lines.push(l),
+          bands,
+        }
+      );
+      return { meta, line: lines[0]! };
+    };
+    const off = run(undefined);
+    expect(off.meta.bands).toBe('none');
+    expect(off.line.opponentBand).toBe('unbanded');
+    const top = run({ [fx.variant.toLowerCase()]: new Map([['person-4', 'top1' as const]]) });
+    expect(top.meta.bands).toBe('file');
+    expect(top.line.error).toBeUndefined();
+    expect(top.line.opponentBand).toBe('top1');
+    expect(top.line.opponentPeople).toBe(1);
+    expect(run({}).line.opponentBand).toBe('rest');
+  });
+
   it('a memory-on run refuses a decision without its recorded time rather than replaying it without memory', () => {
     const lines: ReplayLine[] = [];
     const untimed = {

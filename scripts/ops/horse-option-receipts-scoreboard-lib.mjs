@@ -38,6 +38,22 @@
 // BEFORE #12468 SERVES (or for an option that never acted with a person) there are no per-hand rows: the option's
 // line then shows the counters only and says what is missing (no hand, no person flag, no direction, no chips).
 import { parseHand } from './horse-hand-audit-omaha-lib/hand.mjs';
+import { bandOfPeople } from './people-traffic-band-lib.mjs';
+
+/**
+ * TRAFFIC BANDS (PLO lead-16 people-tables, adapt-audit build 1). Every option's person receipts are also split by the
+ * traffic band of the hand's people (scripts/ops/people-traffic-band-lib.mjs: top1 / top3 / rest by contribution to the
+ * game's Omaha people fit data, the highest band among the hand's people; `unbanded` without --bands, `unread` when the
+ * hand row was not read), so "with and without the dominant player" is read off the board, not reconstructed by hand.
+ * The per-hand receipt names no seat: in a hand with two or more people the band is the highest of them (stated).
+ */
+export const RECEIPT_BANDS = Object.freeze(['top1', 'top3', 'rest', 'horse', 'unbanded', 'unread']);
+export function receiptBandOf(h, bandMaps) {
+  if (!bandMaps) return 'unbanded';
+  if (!h) return 'unread';
+  const people = h.players.filter((p) => !p.isHorse && h.known.has(p.uid)).map((p) => p.uid);
+  return bandOfPeople(bandMaps[String(h.gv).toLowerCase()] ?? new Map(), people);
+}
 
 export const GAMES = Object.freeze(['plo4', 'plo5', 'nlh']);
 export const ACTING_STATES = Object.freeze(['on', 'on_shadow']);
@@ -341,20 +357,19 @@ export function optionBoard({
   actedFor,
   fromMs,
   toMs,
+  bandMaps = null,
 }) {
   const byOption = new Map();
   for (const r of receiptRows) {
     const p = receiptParts(r.receipt);
     if (!p) continue;
     if (!byOption.has(p.option)) byOption.set(p.option, []);
-    byOption
-      .get(p.option)
-      .push({
-        ...r,
-        ...p,
-        t: ms(r.created_at),
-        venue: r.lightning === true ? 'lightning' : 'table',
-      });
+    byOption.get(p.option).push({
+      ...r,
+      ...p,
+      t: ms(r.created_at),
+      venue: r.lightning === true ? 'lightning' : 'table',
+    });
   }
   return picks.map((pk) => {
     const start = Math.max(pk.pickupMs, fromMs);
@@ -400,6 +415,24 @@ export function optionBoard({
       }))
       .sort((a, b) => GAMES.indexOf(a.gv) - GAMES.indexOf(b.gv) || b.hands - a.hands);
     const allHands = [...new Set(rows.map((r) => r.hand_id))];
+    const bandAcc = new Map();
+    for (const r of rows) {
+      const band = receiptBandOf(handsById.get(r.hand_id), bandMaps);
+      if (!bandAcc.has(band)) bandAcc.set(band, { hands: new Set(), decisions: 0 });
+      const b = bandAcc.get(band);
+      b.hands.add(r.hand_id);
+      b.decisions += Number(r.decisions ?? 1);
+    }
+    const byBand = Object.fromEntries(
+      RECEIPT_BANDS.filter((b) => bandAcc.has(b)).map((b) => [
+        b,
+        {
+          hands: bandAcc.get(b).hands.size,
+          decisions: bandAcc.get(b).decisions,
+          realised: realisedOf([...bandAcc.get(b).hands]),
+        },
+      ])
+    );
     const missing = [];
     if (!rows.length)
       missing.push(
@@ -420,6 +453,7 @@ export function optionBoard({
       personHands: allHands.length,
       horseOnly: counters ? counters.all - personDecisions : null,
       directions,
+      byBand,
       realised: realisedOf(allHands),
       missing,
     };
@@ -528,6 +562,16 @@ export function formatReport({ fromMs, toMs, options, cells, persons, flags, han
         `| ${o.option} | ${d.gv} | ${d.direction} | ${d.hands} | ${d.decisions} | ${d.tables} | ${d.lightning} | ${mse(d.realised)} | ${read} |`
       );
     }
+  L.push(
+    '',
+    "### By traffic band of the hand's people (top1 = the dominant player of the game's Omaha people fit data)",
+    '',
+    "| option | band | hands | decisions | Horses' net bb/hand ± SE (n) |",
+    '|---|---|---:|---:|---:|'
+  );
+  for (const o of options)
+    for (const [b, v] of Object.entries(o.byBand ?? {}))
+      L.push(`| ${o.option} | ${b} | ${v.hands} | ${v.decisions} | ${mse(v.realised)} |`);
   for (const g of GAMES) {
     L.push(
       '',

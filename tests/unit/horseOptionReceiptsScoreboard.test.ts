@@ -334,6 +334,41 @@ describe('the option board', () => {
     expect(o.missing.join(' ')).toMatch(/#12468/);
     expect(o.missing.join(' ')).toMatch(/flush counters only/);
   });
+
+  it("every person receipt is split by the traffic band of the hand's people (adapt-audit build 1)", () => {
+    const o = board.find((x) => x.option === OPT)!;
+    // no band file: the split cannot be read and says so, never `rest`
+    expect(o.byBand).toEqual({
+      unbanded: expect.objectContaining({ hands: 3, decisions: 4 }),
+    });
+    const banded = optionBoard({
+      picks,
+      receiptRows,
+      handsById,
+      counterRows: [],
+      actedFor: acted,
+      fromMs: T0 - 86_400_000,
+      toMs: T0 + 86_400_000,
+      bandMaps: { plo5: new Map([[P, 'top1']]) },
+    }).find((x) => x.option === OPT)!;
+    expect(banded.byBand.top1).toMatchObject({ hands: 2, decisions: 3 });
+    expect(banded.byBand.top1.realised.n).toBe(2);
+    expect(banded.byBand.unread).toMatchObject({ hands: 1, decisions: 1 });
+    expect(banded.byBand.rest).toBeUndefined();
+    const rest = optionBoard({
+      picks,
+      receiptRows,
+      handsById,
+      counterRows: [],
+      actedFor: acted,
+      fromMs: T0 - 86_400_000,
+      toMs: T0 + 86_400_000,
+      bandMaps: { plo5: new Map() },
+    }).find((x) => x.option === OPT)!;
+    expect(rest.byBand.rest).toMatchObject({ hands: 2, decisions: 3 });
+    const sum = Object.values(banded.byBand).reduce((a, b) => a + b.decisions, 0);
+    expect(sum).toBe(banded.personDecisions);
+  });
 });
 
 describe('the run', () => {

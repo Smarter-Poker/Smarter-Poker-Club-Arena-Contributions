@@ -4,7 +4,11 @@
  *
  *   npx tsx scripts/horse-memory-replay.ts --job job.json --switch switch-rows.json --out out.jsonl \
  *     --history <dir of partNNNNN.jsonl.gz history rows> --betread <dir of p-YYYY-MM-DD.json people-export days> \
- *     [--arms a=optA+optB,b=optC] [--seeds 1,7,42] [--allow-memory-off]
+ *     [--arms a=optA+optB,b=optC] [--seeds 1,7,42] [--allow-memory-off] [--bands <traffic band file>]
+ *
+ * --bands: the Omaha people traffic band file (scripts/ops/people-traffic-bands.mjs; kept outside the repository). Every
+ * output line then carries opponentBand top1 / top3 / rest / horse (ReplayTrafficBand.ts); without it every line says
+ * `unbanded` and meta.bands is "none", so a grade can split "with and without the dominant player" only with the file.
  *
  * Without --history and --betread it refuses unless --allow-memory-off is given; the first output line names the mode
  * ({"meta": {"memory": "on" | "off", "betRead": "production" | "none", ...}}). It imports the engine only from this
@@ -21,6 +25,7 @@ import {
   type ReplayJob,
   type SwitchRow,
 } from '../src/benchmark/MemoryOnRealNodeReplay.js';
+import { trafficBandMapsOf } from '../src/benchmark/ReplayTrafficBand.js';
 
 const args = process.argv.slice(2);
 const opt = (n: string): string | undefined => {
@@ -76,12 +81,16 @@ if (bd) {
   betRead = new AsOfBetRead(days);
 }
 
+const bf = opt('bands');
+const bands = bf ? trafficBandMapsOf(JSON.parse(readFileSync(bf, 'utf8'))) : null;
+
 const out = createWriteStream(need('out'));
 const lines: string[] = [];
 const { meta } = replayJob(job, rows, {
   seeds,
   armSpecs,
   memory: { history, betRead, allowMemoryOff: args.includes('--allow-memory-off') },
+  bands,
   onLine: (line) => lines.push(JSON.stringify(line)),
 });
 out.write(`${JSON.stringify({ meta })}\n`);

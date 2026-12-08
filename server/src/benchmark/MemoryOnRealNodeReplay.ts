@@ -48,6 +48,11 @@ import {
   replayAtWithMemory,
   withSeatIds,
 } from './ReplayOpponentMemory.js';
+import {
+  decisionTrafficBand,
+  type NodeTrafficBand,
+  type TrafficBandMaps,
+} from './ReplayTrafficBand.js';
 
 /** One hand of the people export (public actions; `shown` = cards a player SHOWED at showdown). */
 export interface PeopleExportHand {
@@ -194,6 +199,14 @@ export interface ReplayLine {
   /** the pot at the decision in big blinds (the unit a size change is judged in) */
   potBb?: number;
   /**
+   * The opponent's traffic band (ReplayTrafficBand.ts; adapt-audit build 1): top1 / top3 / rest by contribution to the
+   * game's Omaha people fit data, `horse` with no person left in the hand, `unbanded` when the run had no band file.
+   * On every line whose node was found, so every grade splits by it mechanically. Measurement only.
+   */
+  opponentBand?: NodeTrafficBand;
+  /** people still in the hand at the decision (the decider excluded) */
+  opponentPeople?: number;
+  /**
    * Per arm: the kind counts, the receipts, and per seed (in seed order) the kind and the amount of every wager in big
    * blinds. The amounts are required: a grade that compares arms by kind only is blind to a size change
    * (replayArmChanges; law aGradedReplayRecordsAmountsWhenBothArmsBet).
@@ -267,8 +280,17 @@ export function replayJob(
     armSpecs?: Readonly<Record<string, readonly string[]>>;
     memory: MemoryInputs;
     onLine: (line: ReplayLine) => void;
+    /** the band file's maps (horse-memory-replay.ts --bands); absent: every line says `unbanded` */
+    bands?: TrafficBandMaps | null;
   }
-): { meta: MemoryMode & { seeds: number[]; arms: string[]; dropped: string[] } } {
+): {
+  meta: MemoryMode & {
+    seeds: number[];
+    arms: string[];
+    dropped: string[];
+    bands: 'file' | 'none';
+  };
+} {
   const mode = memoryModeOf(opts.memory);
   const { style, arms, dropped } = armsOf(rows, opts.armSpecs);
   const brainOpts = (set: Record<string, 'on' | 'off'>, horseId: string) => ({
@@ -297,6 +319,16 @@ export function replayJob(
     };
     try {
       if (!node) throw new Error(`no action ord ${n.ord}`);
+      const ob = decisionTrafficBand(
+        opts.bands ?? null,
+        hand.variant,
+        hand.players,
+        hand.actions,
+        node.ord,
+        n.seat
+      );
+      line.opponentBand = ob.band;
+      line.opponentPeople = ob.people;
       const st0 = stateAt(hand, node);
       const history = opts.memory.history;
       if (history) {
@@ -328,7 +360,15 @@ export function replayJob(
     }
     opts.onLine(line);
   }
-  return { meta: { ...mode, seeds: [...opts.seeds], arms: Object.keys(arms), dropped } };
+  return {
+    meta: {
+      ...mode,
+      seeds: [...opts.seeds],
+      arms: Object.keys(arms),
+      dropped,
+      bands: opts.bands ? 'file' : 'none',
+    },
+  };
 }
 
 /** A size change is a difference of more than this share of the pot between two wagers at the same seed. */

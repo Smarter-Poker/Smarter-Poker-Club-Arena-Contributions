@@ -5,6 +5,7 @@
 //
 //   node scripts/ops/horse-option-receipts-scoreboard.mjs [--since <ISO>] [--until <ISO>] [--person <id prefix>]
 //        [--json] [--out <board.md>] [--save-json <rows.json>] [--from-json <rows.json>] [--supabase-workdir <dir>]
+//        [--bands <traffic band file, scripts/ops/people-traffic-bands.mjs>]
 //
 // For every Horse option ON (or on_shadow) now: since its worker pickup, the decisions it acted in (flush counters,
 // tables / Lightning), the decisions and hands it changed with a person (per-hand receipts, #12468), by direction,
@@ -38,6 +39,7 @@ import {
   personBoard,
   pickupsOf,
 } from './horse-option-receipts-scoreboard-lib.mjs';
+import { bandMapsOf } from './people-traffic-band-lib.mjs';
 
 const DAY = 86_400_000;
 const CHUNK_HOURS = 6;
@@ -81,6 +83,7 @@ export function parseArgs(argv) {
     else if (a === '--save-json') o.saveJson = val();
     else if (a === '--from-json') o.fromJson = val();
     else if (a === '--supabase-workdir') o.supabaseWorkdir = val();
+    else if (a === '--bands') o.bands = val();
     else if (a === '--help' || a === '-h') o.help = true;
     else throw new Error(`unknown argument ${a}`);
   }
@@ -220,6 +223,7 @@ export function buildBoard(o, rows, { actedFor = (x) => actedReceiptsFor(x) } = 
     actedFor,
     fromMs: o.since,
     toMs: o.until,
+    bandMaps: o.bands ? bandMapsOf(JSON.parse(readFileSync(o.bands, 'utf8'))) : null,
   });
   const cells = bettorCells(hands.flatMap(peopleBets));
   const persons = personBoard(hands);

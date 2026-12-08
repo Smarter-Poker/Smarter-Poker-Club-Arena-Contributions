@@ -121,6 +121,11 @@ const REGISTER = {
     kind: 'IDENTIFICATION',
     why: 'The offline opponent-memory replay labels each replayed Horse decision by who it faced (people, horse_only or mixed) so a replay result can be reported separately for decisions against people: the owner rule is that Horse-vs-Horse play never proves an improvement against people. It reads the flag as data for a report; it seats, pays, times and decides nothing for any horse, and no engine path imports it.',
   },
+  'server/src/benchmark/ReplayTrafficBand.ts': {
+    allowed: 2,
+    kind: 'IDENTIFICATION',
+    why: 'The offline replay labels each replayed Horse decision with the traffic band of the PERSON it faced (top1 / top3 / rest by contribution to the people fit data, or horse when no person is left), so a grade can be split with and without the dominant player. It reads the flag as data for a report; it seats, pays, times and decides nothing for any horse, and no engine path imports it.',
+  },
   'server/src/engine/HorseComplaintReplay.ts': {
     allowed: 1,
     kind: 'IDENTIFICATION',

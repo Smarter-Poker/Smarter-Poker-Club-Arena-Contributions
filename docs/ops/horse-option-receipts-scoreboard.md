@@ -87,3 +87,7 @@ realised chips. The report also says when no ON option has any per-hand receipt 
 | Do the Horses over-fold in a cell, and is the owner's fix ON?                                                     | `horse-overfold-scoreboard.mjs`                           |
 | Did a change open a hole (gate)?                                                                                  | `horse-exploit-report.mjs`                                |
 | Is a shadow option healthy before ON?                                                                             | `horse-option-shadow-watch.mjs`                           |
+
+## Traffic bands (adapt-audit build 1, 2026-12-08)
+
+`--bands <file>` (written by `node scripts/ops/people-traffic-bands.mjs --betread <people-export days> --from --to --out <outside the repository>`) splits every ON option's person receipts by the traffic band of the hand's people: `top1` (the person who contributed most to the game's Omaha people fit data), `top3` (ranks 2-3), `rest`, `horse`, `unread` (hand row not read). Without a band file the split says `unbanded`, never `rest`. The receipt row names no seat, so in a hand with two or more people the band is the highest of them. The memory-on replay takes the same file (`server/scripts/horse-memory-replay.ts --bands`) and labels each decision with its own opponent's band (`opponentBand`). Definition: `scripts/ops/people-traffic-band-lib.mjs`; record: `docs/horse-root-causes.d/a-grade-pooled-over-one-dominant-player-could-not-say-who-it-was-good-against.md`.
