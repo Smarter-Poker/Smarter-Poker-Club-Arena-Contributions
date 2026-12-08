@@ -36,13 +36,16 @@ import { useNavigate } from 'react-router-dom';
 import {
   ClubJoinService,
   type ClubJoinPreview,
+  type JoinInvitation,
   type ClubJoinResult,
 } from '../../services/ClubJoinService';
+import { readPendingInviteCode } from '../../services/ClubInviteService';
 import haptic from '../../services/HapticService';
 import { useToast } from '../common/Toast';
 import { useIsMounted } from '../../hooks/useIsMounted';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useDialogEscape } from '../../hooks/useDialogEscape';
+import { decodeClubInviteQr } from '../../utils/decodeClubInviteQr';
 import { reportError } from '../../utils/errorReporter';
 import { ClubEntryTrustService } from '../../services/ClubEntryTrustService';
 import { titleCase } from '../../utils/titleCase';
@@ -70,6 +73,7 @@ export default function JoinClubModal({
   const trapRef = useFocusTrap(isOpen);
   const [clubCode, setClubCode] = useState('');
   const [referralCode, setReferralCode] = useState<string | null>(null);
+  const [invite, setInvite] = useState<JoinInvitation | null>(null);
   const [preview, setPreview] = useState<ClubJoinPreview | null>(null);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
@@ -92,7 +96,7 @@ export default function JoinClubModal({
   );
 
   const loadPreview = useCallback(
-    async (identifier: string) => {
+    async (identifier: string, invitation: JoinInvitation | null = null) => {
       const normalized = identifier.trim();
       if (!ClubJoinService.isValidIdentifier(normalized)) return;
       const sequence = ++previewSequenceRef.current;
@@ -101,7 +105,9 @@ export default function JoinClubModal({
       setIsPreviewing(true);
       setStatusMessage(null);
       try {
-        const result = await ClubJoinService.preview(normalized);
+        const result = invitation
+          ? await ClubJoinService.previewInvite(invitation)
+          : await ClubJoinService.preview(normalized);
         if (!isMounted.current || sequence !== previewSequenceRef.current) return;
         setPreview(result.found ? result : null);
         verifiedIdentifierRef.current = result.found ? normalized : null;
@@ -124,6 +130,8 @@ export default function JoinClubModal({
     const code =
       initialCode && ClubJoinService.isValidIdentifier(initialCode) ? initialCode.trim() : '';
     setClubCode(code);
+    setInvite(null);
+    setIsPreviewing(false);
     setReferralCode(initialRef?.trim() || null);
     setPreview(null);
     verifiedIdentifierRef.current = null;
@@ -143,6 +151,7 @@ export default function JoinClubModal({
     resume();
     window.addEventListener('online', resume);
     return () => {
+      previewSequenceRef.current += 1;
       window.clearTimeout(focusTimer);
       window.removeEventListener('online', resume);
     };
@@ -157,9 +166,9 @@ export default function JoinClubModal({
       verifiedIdentifierRef.current = null;
       return;
     }
-    const timer = window.setTimeout(() => loadPreview(clubCode), 400);
+    const timer = window.setTimeout(() => loadPreview(clubCode, invite), 400);
     return () => window.clearTimeout(timer);
-  }, [clubCode, isOpen, loadPreview]);
+  }, [clubCode, invite, isOpen, loadPreview]);
 
   const handleJoinResult = (result: ClubJoinResult) => {
     if (!result.success) {
@@ -174,7 +183,7 @@ export default function JoinClubModal({
       setStatusMessage('Application Pending Owner Approval.');
       return;
     }
-    toast.success(titleCase(`Welcome to ${club.name}!`));
+    if (result.status !== 'already_member') toast.success(titleCase(`Welcome to ${club.name}!`));
     if (onSuccess) {
       onSuccess(club.id);
     } else {
@@ -191,7 +200,7 @@ export default function JoinClubModal({
       toast.error('Look up and confirm the club before joining.');
       return;
     }
-    if (preview.membership_status && preview.membership_status !== 'pending') {
+    if (!invite && preview.membership_status && preview.membership_status !== 'pending') {
       if (onSuccess) {
         onSuccess(preview.id);
       } else {
@@ -204,7 +213,12 @@ export default function JoinClubModal({
     setIsJoining(true);
     setStatusMessage(null);
     try {
-      const result = await ClubJoinService.join({ identifier: clubCode, referralCode });
+      if (invite && !preview.invite) throw new Error('Verify This Invitation Again.');
+      const result = await ClubJoinService.join(
+        preview.invite
+          ? { identifier: preview.id, invite: preview.invite }
+          : { identifier: clubCode, referralCode }
+      );
       if (!isMounted.current) return;
       handleJoinResult(result);
     } catch (error) {
@@ -226,24 +240,42 @@ export default function JoinClubModal({
 
   const consumeInput = (value: string) => {
     const parsed = ClubJoinService.parseInput(value);
-    if (!parsed || !ClubJoinService.isValidIdentifier(parsed.identifier)) {
-      setStatusMessage('Paste A 5-6 Digit Code Or A Valid Club Arena Invite Link.');
-      return false;
-    }
     previewSequenceRef.current += 1;
     verifiedIdentifierRef.current = null;
     setPreview(null);
-    setClubCode(parsed.identifier);
-    setReferralCode(parsed.referralCode);
-    setStatusMessage(parsed.referralCode ? 'Invitation Detected. Confirm The Club Below.' : null);
+    setIsPreviewing(false);
+    if (!parsed) {
+      setClubCode('');
+      setReferralCode(null);
+      setInvite(null);
+      setStatusMessage('Paste A 5-6 Digit Code Or A Valid Club Arena Invite Link.');
+      return false;
+    }
+    if ('inviteCode' in parsed) {
+      const pending = readPendingInviteCode();
+      setClubCode(parsed.inviteCode);
+      setReferralCode(null);
+      setInvite({
+        code: parsed.inviteCode,
+        firstSeen: pending?.code === parsed.inviteCode ? pending.firstSeen : Date.now(),
+      });
+    } else {
+      setInvite(null);
+      setClubCode(parsed.identifier);
+      setReferralCode(parsed.referralCode);
+      // Pasting the displayed identifier again does not restart the debounce.
+      if (clubCode === parsed.identifier && !invite) void loadPreview(parsed.identifier);
+    }
+    setStatusMessage('Invitation Detected. Confirm The Club Below.');
     return true;
   };
 
   const pasteFromClipboard = async () => {
     if (isBusyNow()) return;
     try {
+      const sequence = previewSequenceRef.current;
       const text = await navigator.clipboard.readText();
-      if (!isMounted.current) return;
+      if (!isMounted.current || sequence !== previewSequenceRef.current) return;
       consumeInput(text);
     } catch (error) {
       reportError(error, 'JoinClubModal.Clipboard');
@@ -258,28 +290,15 @@ export default function JoinClubModal({
     scanningRef.current = true;
     setIsScanning(true);
     try {
-      const Detector = (
-        window as unknown as {
-          BarcodeDetector?: new (options: { formats: string[] }) => {
-            detect(source: ImageBitmap): Promise<Array<{ rawValue: string }>>;
-          };
-        }
-      ).BarcodeDetector;
-      if (!Detector) throw new Error('QR scanning is not supported by this browser.');
-      const bitmap = await createImageBitmap(file);
-      let codes: Array<{ rawValue: string }>;
-      try {
-        codes = await new Detector({ formats: ['qr_code'] }).detect(bitmap);
-      } finally {
-        bitmap.close();
-      }
+      const value = await decodeClubInviteQr(file);
       if (!isMounted.current) return;
-      if (!codes[0]?.rawValue || !consumeInput(codes[0].rawValue)) {
+      if (!consumeInput(value || '')) {
         throw new Error('No Club Arena invite was found in that QR image.');
       }
       ClubEntryTrustService.track('join', 'qr_imported', { outcome: 'succeeded' });
     } catch (error) {
       if (isMounted.current) {
+        consumeInput('');
         setStatusMessage(error instanceof Error ? error.message : 'Could Not Read That QR Image.');
       }
     } finally {
@@ -335,7 +354,7 @@ export default function JoinClubModal({
   /* Two literal branches rather than one clever ternary: the plate label is
      what a test reads, and `Confirm Join <club>` is pinned by name. */
   const primaryPlate =
-    preview?.membership_status === 'pending'
+    preview?.membership_status === 'pending' && !invite
       ? {
           label: isCancelling ? 'Cancelling...' : 'Cancel Pending Request',
           ink: 'red' as const,
@@ -345,7 +364,7 @@ export default function JoinClubModal({
       : {
           label: isJoining
             ? 'Securing Access'
-            : preview?.membership_status
+            : !invite && preview?.membership_status && preview.membership_status !== 'pending'
               ? 'Enter Club'
               : preview
                 ? `Confirm Join ${titleCase(preview.name)}`
@@ -403,21 +422,21 @@ export default function JoinClubModal({
                 disabled={isBusy}
                 onPaste={(event) => {
                   const pasted = event.clipboardData.getData('text');
-                  if (ClubJoinService.parseInput(pasted)) {
-                    event.preventDefault();
-                    consumeInput(pasted);
-                  }
+                  event.preventDefault();
+                  consumeInput(pasted);
                 }}
                 onChange={(event) => {
                   previewSequenceRef.current += 1;
                   verifiedIdentifierRef.current = null;
                   setPreview(null);
+                  setInvite(null);
+                  setIsPreviewing(false);
                   setClubCode(event.target.value.replace(/\D/g, ''));
                   setReferralCode(null);
                   setStatusMessage(null);
                 }}
                 onKeyDown={(event) =>
-                  event.key === 'Enter' && (preview ? handleJoin() : loadPreview(clubCode))
+                  event.key === 'Enter' && (preview ? handleJoin() : loadPreview(clubCode, invite))
                 }
               />
             </div>

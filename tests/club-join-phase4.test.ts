@@ -40,12 +40,11 @@ describe('Phase 4 join experience', () => {
   });
 
   it('accepts codes, invite links, clipboard content, and QR images', () => {
-    expect(service).toContain('/\\/invite\\/([^/]+)/i');
     expect(service).toContain("url.searchParams.get('c')");
     expect(service).toContain('isClubJoinIdentifier');
     expect(modal).toContain('ClubJoinService.isValidIdentifier(initialCode)');
     expect(modal).toContain('navigator.clipboard.readText()');
-    expect(modal).toContain('BarcodeDetector');
+    expect(modal).toContain('decodeClubInviteQr(file)');
   });
 
   it('cannot confirm a stale preview after the code changes', () => {

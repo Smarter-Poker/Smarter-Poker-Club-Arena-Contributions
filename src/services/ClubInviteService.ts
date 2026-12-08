@@ -86,6 +86,7 @@ export interface ClaimResult {
   code?: string;
   error?: string;
   joinPath?: string | null;
+  club?: { id: string; club_id: number; slug?: string; name: string };
 }
 
 export { normalizeInviteCode };
@@ -379,6 +380,7 @@ export async function claimInvite(code: string, firstSeen?: number): Promise<Cla
     code?: string;
     error?: string;
     join_path?: string;
+    club?: ClaimResult['club'];
   };
   return {
     success: r.success === true,
@@ -386,6 +388,7 @@ export async function claimInvite(code: string, firstSeen?: number): Promise<Cla
     code: r.code,
     error: r.error,
     joinPath: r.join_path || null,
+    club: r.club,
   };
 }
 
@@ -414,12 +417,15 @@ export async function getPendingClubInvite(): Promise<PendingClubInvite | null> 
 }
 
 /** Signed-in lookup used by the in-app /i/:code route (deep links). */
-export async function resolveInviteCode(code: string): Promise<{ inAppPath: string } | null> {
+export async function resolveInviteCode(
+  code: string,
+  countClick = true
+): Promise<{ inAppPath: string } | null> {
   const normalized = normalizeInviteCode(code);
   if (!normalized) return null;
   const { data, error } = await supabase.rpc('fn_club_invite_resolve', {
     p_code: normalized,
-    p_count_click: true,
+    p_count_click: countClick,
   });
   if (error) throw new Error(error.message || 'Could Not Open That Invite');
   const r = (data || {}) as { found?: boolean; join_path?: string };
