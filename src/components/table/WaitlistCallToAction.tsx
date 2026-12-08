@@ -1,4 +1,5 @@
 import { useFitText } from '../lobby/game-cards/useFitText';
+import { formatWaitlistTableSpawnCallout } from '../../lib/waitlistUx';
 import './WaitlistCallToAction.css';
 
 /**
@@ -66,6 +67,10 @@ export function WaitlistCallToAction({
         : seatElsewhere
           ? String(openElsewhere)
           : String(waitingCount);
+  const spawnCallout =
+    !lightning && !queueState && !onList && !seatElsewhere
+      ? formatWaitlistTableSpawnCallout(waitingCount)
+      : null;
   const eyebrow = lightning
     ? 'Lightning Games'
     : queueState === 'loading'
@@ -76,7 +81,7 @@ export function WaitlistCallToAction({
           ? 'You Are On The Waiting List'
           : seatElsewhere
             ? `Table Full · ${openElsewhere} ${openElsewhere === 1 ? 'Seat' : 'Seats'} Open In This Game`
-            : `Table Full · ${waitingCount} Waiting`;
+            : spawnCallout || `Table Full · ${waitingCount} Waiting`;
   const title = lightning
     ? 'Join Lightning'
     : queueState || (onList && position == null)

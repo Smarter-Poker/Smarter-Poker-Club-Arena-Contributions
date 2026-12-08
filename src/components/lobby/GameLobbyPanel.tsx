@@ -1,4 +1,5 @@
 import { payoutSharePercent } from '../../utils/tournamentPrizeFunding';
+import { formatWaitlistTableSpawnCallout } from '../../lib/waitlistUx';
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
  * GAME LOBBY PANEL — the selected game's dedicated lobby (Lobby V2)
@@ -585,12 +586,17 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
         };
       if (status === 'paused') return { label: 'Game Paused', kind: 'disabled' as const };
       const full = !isLightning && entry.capacity > 0 && entry.players >= entry.capacity;
+      const spawnNote =
+        full && typeof entry.waitingCount === 'number'
+          ? (formatWaitlistTableSpawnCallout(entry.waitingCount) ?? undefined)
+          : undefined;
       if (full && waitlisted)
         return {
           label: 'Leave Waitlist',
           kind: 'danger' as const,
           run: () => onWaitlistToggle(entry.id, false),
           needsAuth: true,
+          note: spawnNote,
         };
       /* THE CLOSED GATE COMES BEFORE THE QUEUE (2026-09-12). This tested
          `full` first, so the one board that could still offer an action while
@@ -616,6 +622,7 @@ export default function GameLobbyPanel(props: GameLobbyPanelProps) {
           kind: 'secondary' as const,
           run: () => onWaitlistToggle(entry.id, true),
           needsAuth: true,
+          note: spawnNote,
         };
       /* LIGHTNING TRANSITION PHASE 5: the game is switching modes and its
          tables are halted until the switch commits. Shown, not offered. */

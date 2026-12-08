@@ -87,6 +87,11 @@ export interface BuyInModalProps {
    * player). The corner close still only closes. Omitted, nothing changes.
    */
   onLeave?: () => void;
+  /**
+   * True when this buy-in sheet was opened for an active waitlist seat offer.
+   * Labels the cancel plate "Pass Seat" so cancelling releases the hold immediately.
+   */
+  isWaitlistSeatOffer?: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -133,6 +138,7 @@ export function BuyInModal({
   onPlayDiamonds,
   onRetryBalance,
   onLeave,
+  isWaitlistSeatOffer = false,
 }: BuyInModalProps) {
   const rebuyDialogRef = useFocusTrap(isOpen && purchaseKind === 'rebuy', '#buy-in-modal-title');
   const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
@@ -759,6 +765,17 @@ export function BuyInModal({
                 disabled={isProcessing}
                 onClick={onTopUp}
                 aria-label="Top Up Account"
+              />
+            ) : isWaitlistSeatOffer ? (
+              <PlateButton
+                zone={BUY_IN_ZONES.secondaryAction}
+                canvasH={BUY_IN_DECK_H}
+                label="Pass Seat"
+                disabled={isProcessing}
+                onClick={() => {
+                  if (!confirmInFlightRef.current && !isProcessing) onClose();
+                }}
+                aria-label="Pass Seat"
               />
             ) : (
               <PlateButton

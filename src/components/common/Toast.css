@@ -529,3 +529,16 @@ body:has(.table-page[data-lightning-hud='true']) .toast-container {
   bottom: auto;
   max-height: 30dvh;
 }
+
+.toast__action {
+  background: rgba(0, 212, 255, 0.16);
+  border: 1px solid rgba(0, 212, 255, 0.45);
+  border-radius: 8px;
+  color: #e6f7ff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 5px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}

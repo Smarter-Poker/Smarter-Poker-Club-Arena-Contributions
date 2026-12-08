@@ -22,6 +22,11 @@ import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useIsMounted } from '../../hooks/useIsMounted';
 import { haptic } from '../../services/SoundService';
 import { SpadeConsole } from '../console/SpadeConsole';
+import {
+  formatWaitlistTableSpawnCallout,
+  getAutoBuyInOnWaitlistSeat,
+  setAutoBuyInOnWaitlistSeat,
+} from '../../lib/waitlistUx';
 import './WaitListModal.css';
 import { generateDefaultAvatar } from '../../utils/avatarGenerator';
 
@@ -123,6 +128,9 @@ export function WaitListModal({
   };
   const [showConfirmLeave, setShowConfirmLeave] = useState(false);
   const [visiblePlayers, setVisiblePlayers] = useState<Set<number>>(new Set());
+  const [autoBuyInOnSeat, setAutoBuyInOnSeat] = useState<boolean>(() =>
+    getAutoBuyInOnWaitlistSeat()
+  );
 
   // Same stale-confirm trap as SitOutModal: the confirm step survived a close,
   // so reopening the wait list dropped the destructive "Leave" button exactly
@@ -276,6 +284,31 @@ export function WaitListModal({
               <span className="sc-label sc-ink--blue">Blinds</span>
               <span className="wl-row__value sc-ink--silver">{blinds}</span>
             </div>
+            {formatWaitlistTableSpawnCallout(players.length) && (
+              <div className="wl-row" data-testid="wl-spawn-callout">
+                <span className="sc-label sc-ink--blue">Next Table</span>
+                <span className="wl-row__value sc-ink--silver">
+                  {formatWaitlistTableSpawnCallout(players.length)}
+                </span>
+              </div>
+            )}
+            <label
+              className="wl-row"
+              style={{ cursor: 'pointer', userSelect: 'none' }}
+              data-testid="wl-auto-buyin-toggle-row"
+            >
+              <span className="sc-label sc-ink--blue">Auto-Buy-In On Waitlist Seat</span>
+              <input
+                type="checkbox"
+                checked={autoBuyInOnSeat}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setAutoBuyInOnSeat(next);
+                  setAutoBuyInOnWaitlistSeat(next);
+                }}
+                aria-label="Auto-Buy-In On Waitlist Seat"
+              />
+            </label>
           </div>
 
           {showConfirmLeave ? (

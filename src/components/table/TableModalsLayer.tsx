@@ -405,6 +405,8 @@ export interface TableModalsLayerProps {
    * if they do not finish. TablePage owns the clock; this only displays it.
    */
   buyInSecondsLeft?: number | null;
+  buyInDefaultAmount?: number;
+  isWaitlistSeatOffer?: boolean;
   cashBuyInRecovery?: { p_amount: number; p_seat_number: number } | null;
   onCloseBuyInModal: () => void;
   onConfirmBuyIn: (amount: number, autoRebuy?: boolean) => Promise<BuyInConfirmation>;
@@ -724,6 +726,8 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
     // Buy-In
     showBuyInModal,
     buyInSecondsLeft,
+    buyInDefaultAmount,
+    isWaitlistSeatOffer,
     cashBuyInRecovery,
     selectedSeat,
     heroAvatarUrl,
@@ -1332,6 +1336,8 @@ function TableModalsLayerImpl(props: TableModalsLayerProps) {
           return cashoutMinBuyIn > minBuyIn ? cashoutMinBuyIn : minBuyIn;
         })()}
         maxBuyIn={maxBuyIn}
+        defaultBuyIn={buyInDefaultAmount}
+        isWaitlistSeatOffer={isWaitlistSeatOffer}
         accountBalance={accountBalance}
         onRetryBalance={onRetryAccountBalance}
         bigBlind={safeBB(blinds)}

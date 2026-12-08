@@ -80,6 +80,9 @@ export type BusEventType =
   | 'WAITLIST_POSITION_CHANGED'
   | 'WAITLIST_CHANGED'
   | 'WAITLIST_SEAT_OFFERED'
+  | 'WAITLIST_SEAT_DEFERRED'
+  | 'OPEN_WAITLIST_SEAT_TAB'
+  | 'WAITLIST_TRANSFER_LEAVE_TABLE'
   | 'SESSION_SUMMARY_DISMISSED'
   | 'ACHIEVEMENT_UNLOCKED'
   | 'MISSION_PROGRESS'
@@ -467,7 +470,12 @@ export interface BusPayloadMap {
   SYSTEM_ERROR: { message: string; code?: string };
   HORSE_BUG_REPORT: Record<string, unknown>;
   NOTIFICATION_READ: { notifId: string | null; allRead: boolean };
-  WAITLIST_POSITION_CHANGED: { tableId: string; position: number; tableName: string };
+  WAITLIST_POSITION_CHANGED: {
+    tableId: string;
+    position: number;
+    tableName: string;
+    waitingCount?: number;
+  };
   /**
    * An EXCLUSIVE seat hold has just been granted to this player (Dan
    * 2026-08-30: sixty seconds to get to the seat). `holdExpiresAt` is an ISO
@@ -476,6 +484,33 @@ export interface BusPayloadMap {
    * restarting the clock at sixty.
    */
   WAITLIST_SEAT_OFFERED: { tableId: string; tableName: string; holdExpiresAt: string | null };
+  WAITLIST_SEAT_DEFERRED: {
+    tableId: string;
+    tableName?: string;
+    expiresAtMs: number;
+    sourceTableId: string;
+    offer: {
+      id: string;
+      tableId: string;
+      userId: string;
+      notifiedAt: string;
+      holdExpiresAt: string;
+    };
+  };
+  OPEN_WAITLIST_SEAT_TAB: {
+    tableId: string;
+    offer: {
+      id: string;
+      tableId: string;
+      userId: string;
+      notifiedAt: string;
+      holdExpiresAt: string;
+    };
+  };
+  WAITLIST_TRANSFER_LEAVE_TABLE: {
+    sourceTableId: string;
+    destinationTableId: string;
+  };
   WAITLIST_CHANGED: void;
   SESSION_SUMMARY_DISMISSED: { tableId: string };
   ACHIEVEMENT_UNLOCKED: {
@@ -629,6 +664,8 @@ export interface BusPayloadMap {
     message: string;
     source?: string;
     durationMs?: number;
+    actionLabel?: string;
+    onAction?: () => void;
   };
   WS_METRICS: { reconnectDurationMs: number; totalReconnects: number; url: string };
   OFFLINE_QUEUE_METRICS: {
@@ -1482,6 +1519,9 @@ class MasterBusCore {
     'OPEN_LOBBY_TAB',
     'OPEN_HUB_TAB',
     'OPEN_OBSERVE_TABLE',
+    'OPEN_WAITLIST_SEAT_TAB',
+    'WAITLIST_SEAT_DEFERRED',
+    'WAITLIST_TRANSFER_LEAVE_TABLE',
     'OPEN_MUST_MOVE_LOBBY',
     'OPEN_TOURNAMENT_LOBBY',
     /* A menu press is carried out by the table in the window it was pressed in.

@@ -78,6 +78,7 @@ import { variantRank, UNLISTED_VARIANT_RANK } from './variantRank';
 import { lobbyLedAttributes } from './lobbyLedSchema';
 import { headingForOrder } from './lobbySortBridge';
 import { PlayerNoteMarker } from '../common/PlayerNoteMarker';
+import { formatWaitlistTableSpawnCallout } from '../../lib/waitlistUx';
 import './LobbyTable.css';
 import './LobbySortBar.css';
 import './CompactLobbyRows.css';
@@ -1857,17 +1858,29 @@ const COL_ACTIONS: ColumnDef = {
               LEAVE action reachable: a player already queued must always be
               able to get off. */}
           {!closed && full && ctx.onWaitlistToggle && !(ctx.seatsClosedLabel && !waiting) && (
-            <button
-              type="button"
-              className={`lt-act ${waiting ? 'lt-act--done' : 'lt-act--primary'}`}
-              data-act="waitlist"
-              onClick={actionBusy ? undefined : run}
-              disabled={actionBusy}
-              aria-busy={actionBusy || undefined}
-              aria-label={`${waiting ? 'Leave Waitlist For' : 'Join Waitlist For'} ${e.name}`}
-            >
-              {waiting ? 'Leave Waitlist' : 'Join Waitlist'}
-            </button>
+            <>
+              <button
+                type="button"
+                className={`lt-act ${waiting ? 'lt-act--done' : 'lt-act--primary'}`}
+                data-act="waitlist"
+                onClick={actionBusy ? undefined : run}
+                disabled={actionBusy}
+                aria-busy={actionBusy || undefined}
+                aria-label={`${waiting ? 'Leave Waitlist For' : 'Join Waitlist For'} ${e.name}`}
+              >
+                {waiting ? 'Leave Waitlist' : 'Join Waitlist'}
+              </button>
+              {typeof e.waitingCount === 'number' &&
+                formatWaitlistTableSpawnCallout(e.waitingCount) && (
+                  <span
+                    className="lt-waitlist-spawn-hint"
+                    data-testid="lobby-waitlist-spawn-callout"
+                    style={{ fontSize: '0.68rem', color: '#fbbf24', fontWeight: 700 }}
+                  >
+                    {formatWaitlistTableSpawnCallout(e.waitingCount)}
+                  </span>
+                )}
+            </>
           )}
           {/* A board nobody may sit at says so, rather than offering a seat the
               buy-in door will refuse. A player already seated still returns to

@@ -804,6 +804,13 @@ import { useCashSeatEntry } from '../components/table/useCashSeatEntry';
 import { cashSeatOfferKey, liveCashSeatOffer } from '../components/common/waitlistSeatOffer';
 import { recordCashSeatOfferStage } from '../lib/cashSeatOfferTiming';
 import { cashSeatReceipts, cashSeatRefusalKind } from '../lib/cashSeatReceipts';
+import {
+  checkWaitlistChipBalance,
+  computePreferredBuyInAmount,
+  consumeWaitlistTransferSource,
+  setPreferredBuyInBb,
+  setTableActiveHand,
+} from '../lib/waitlistUx';
 import { MustMoveLobbyModal } from '../components/table/MustMoveLobbyModal';
 import { CashClusterHUD } from '../components/table/CashClusterHUD';
 import TournamentInfoPanel from '../components/tournament/TournamentInfoPanel';
@@ -5269,8 +5276,24 @@ function LiveTablePage({
     // Seen means on a visible screen while the hold is live; a background tab
     // or a sleeping Home Screen app records it when it comes back, if ever.
     const shown = arrival ?? cashSeatReceipts.liveOfferFor(tableId);
+    if (shown) cashSeatReceipts.record(shown, 'buyin_opened');
     return shown ? cashSeatReceipts.markDisplayedWhenVisible(shown) : undefined;
   }, [showBuyInModal, location.state, tableId, userId]);
+
+  // Publish hero's active-hand flag so GlobalWaitlistListener never interrupts
+  // a live hand on this table when a waitlist seat opens elsewhere.
+  useEffect(() => {
+    if (!tableId) return;
+    const heroPlayer = tableState.heroSeat > 0 ? tableState.players[tableState.heroSeat - 1] : null;
+    const inActiveHand = Boolean(
+      heroPlayer &&
+      tableState.isHandInProgress &&
+      heroPlayer.status !== 'folded' &&
+      heroPlayer.status !== 'sitting_out'
+    );
+    setTableActiveHand(tableId, inActiveHand);
+    return () => setTableActiveHand(tableId, false);
+  }, [tableId, tableState.heroSeat, tableState.players, tableState.isHandInProgress]);
 
   /**
    * ═══ THE SEAT IS HELD FOR SIXTY SECONDS WHILE YOU BUY IN ═══
@@ -13770,6 +13793,33 @@ function LiveTablePage({
       leaveRequestActiveRef.current = false;
     }
   };
+
+  // Seamless table-to-table transfer: when hero waitlisted from this table
+  // and completes a buy-in on their new table, leave/stand up cleanly here.
+  useMasterBusSubscription('WAITLIST_TRANSFER_LEAVE_TABLE', (payload) => {
+    if (!tableId || payload?.sourceTableId !== tableId) return;
+    if (heroSeatRef.current <= 0) return;
+    void handleLeaveTable();
+  });
+
+  // Persist preferred buy-in BB per stake and complete any pending table-to-table
+  // waitlist transfer once hero is seated on this table.
+  useMasterBusSubscription('TABLE_SEATED', (payload) => {
+    if (!tableId || payload?.tableId !== tableId) return;
+    if (payload?.userId && payload.userId !== userId) return;
+    const bb = safeBB(tableStateRef.current.blinds);
+    const amount = pendingSeatStackRef.current;
+    if (bb > 0 && amount > 0) {
+      setPreferredBuyInBb(tableStateRef.current.blinds, amount / bb);
+    }
+    const transferSource = consumeWaitlistTransferSource(tableId, tableStateRef.current.clusterId);
+    if (transferSource) {
+      masterBus.emit('WAITLIST_TRANSFER_LEAVE_TABLE', {
+        sourceTableId: transferSource,
+        destinationTableId: tableId,
+      });
+    }
+  });
 
   // Once the requested final deal is visible, wait for the hero to finish it.
   const lightningHeroInLiveHand =
@@ -34736,6 +34786,16 @@ function LiveTablePage({
         onCloseWaitList={() => setShowWaitList(false)}
         onJoinWaitList={async () => {
           if (!tableId) return;
+          const balanceCheck = checkWaitlistChipBalance({
+            balance: accountBalance,
+            minBuyIn: tableState.minBuyIn,
+            gameId: tableState.clusterId,
+            tableId,
+          });
+          if (!balanceCheck.ok) {
+            toast.warning(balanceCheck.message);
+            return;
+          }
           const scope = `${userId}:${tableId}`;
           // Clustered cash games share one game-level waiting list
           // (`cash_game_waitlist`) so joining from inside a full table counts
@@ -34942,11 +35002,40 @@ function LiveTablePage({
            the bus round trip. */
 
         buyInSecondsLeft={buyInSecondsLeft}
+        isWaitlistSeatOffer={Boolean(
+          liveCashSeatOffer(location.state?.cashSeatOffer, tableId, userId) ||
+          cashSeatReceipts.liveOfferFor(tableId) ||
+          new URLSearchParams(location.search).get('buyin') === '1'
+        )}
+        buyInDefaultAmount={
+          computePreferredBuyInAmount({
+            stakeKey: tableState.blinds,
+            bigBlind: safeBB(tableState.blinds),
+            minBuyIn: cashoutMinBuyIn > tableState.minBuyIn ? cashoutMinBuyIn : tableState.minBuyIn,
+            maxBuyIn: tableState.maxBuyIn,
+            accountBalance,
+          }) ?? undefined
+        }
         cashBuyInRecovery={cashBuyInRecovery?.payload ?? null}
         onCloseBuyInModal={() => {
           // Releasing the modal must release the optimistic seat too, or the
           // player is locked out of every seat at the table by their own
           // abandoned reservation.
+          const activeOffer =
+            liveCashSeatOffer(location.state?.cashSeatOffer, tableId, userId) ??
+            cashSeatReceipts.liveOfferFor(tableId);
+          const openedViaWaitlist =
+            Boolean(activeOffer) || new URLSearchParams(location.search).get('buyin') === '1';
+          if (openedViaWaitlist && tableId && typeof supabase.rpc === 'function') {
+            void Promise.resolve(
+              supabase.rpc('fn_decline_cash_seat_offer', {
+                p_table_id: tableId,
+                p_reason: 'user_cancelled_buyin',
+              })
+            ).catch(() => {
+              /* Fail-soft if decline RPC is not yet deployed. */
+            });
+          }
           setShowBuyInModal(false);
           setPendingSeat(null);
           setSelectedSeat(null);
@@ -35107,6 +35196,7 @@ function LiveTablePage({
             }
             buyInCommitted = true;
             const paid = attempt.payload;
+            if (seatOffer) cashSeatReceipts.record(seatOffer, 'seated');
             // Every viewer's felt shows the committed chair now, not when the
             // hand in the air ends (Dan 2026-11-17, engine SeatArrivalDisplay).
             void sendSeatArrival(paid.p_table_id, 'seated');

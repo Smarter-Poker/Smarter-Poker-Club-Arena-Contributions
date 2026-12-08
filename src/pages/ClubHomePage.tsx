@@ -176,6 +176,7 @@ import { tableService } from '../services/TableService';
 import { getClubLevelInfoFromMembers, ClubLevelInfo } from '../utils/clubLevels';
 import { useToast } from '../components/common/Toast';
 import { joinCashGame, joinGameRefusalText, waitlistedText } from '../services/cashGameLobby';
+import { checkWaitlistChipBalance } from '../lib/waitlistUx';
 import { applyClubScope, inClubScope, type ClubScope } from '../utils/clubScope';
 import {
   reconcileTournamentLobbyRead,
@@ -4800,6 +4801,21 @@ function ClubHomePageContent({
         return;
       }
       if (row?.cluster_id && row.cluster_must_move !== false) {
+        if (
+          typeof checkWaitlistChipBalance === 'function' &&
+          typeof clubMemberBalance === 'number'
+        ) {
+          const balanceCheck = checkWaitlistChipBalance({
+            balance: clubMemberBalance,
+            minBuyIn: Number(row.min_buy_in),
+            gameId: row.cluster_id,
+            tableId,
+          });
+          if (!balanceCheck.ok) {
+            toast.warning(balanceCheck.message);
+            return;
+          }
+        }
         gameEntryScope.busy = true;
         setPreparingCashScope(gameEntryScope);
         const gameId = row.cluster_id;
@@ -4865,6 +4881,23 @@ function ClubHomePageContent({
   const handleLobbyWaitlistToggle = useCallback(
     (tableId: string, joining: boolean) => {
       const row = tablesRef.current.find((table) => table.id === tableId);
+      if (
+        joining &&
+        row &&
+        typeof checkWaitlistChipBalance === 'function' &&
+        typeof clubMemberBalance === 'number'
+      ) {
+        const balanceCheck = checkWaitlistChipBalance({
+          balance: clubMemberBalance,
+          minBuyIn: Number(row.min_buy_in),
+          gameId: row.cluster_id,
+          tableId,
+        });
+        if (!balanceCheck.ok) {
+          toast.warning(balanceCheck.message);
+          return;
+        }
+      }
       if (joining && row?.cluster_id && row.cluster_must_move !== false) {
         // A full Must-Move card still names Main 1. The game door, also used
         // by Join Game, owns admission and the queue that opens its feeder.
@@ -4878,7 +4911,14 @@ function ClubHomePageContent({
         if (succeeded && joining && gameEntryScope.active) void handleViewCashTable(tableId);
       });
     },
-    [handleJoinTable, handleWaitlistToggle, handleViewCashTable, gameEntryScope]
+    [
+      handleJoinTable,
+      handleWaitlistToggle,
+      handleViewCashTable,
+      gameEntryScope,
+      clubMemberBalance,
+      toast,
+    ]
   );
 
   const handleRegister = useCallback(

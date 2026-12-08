@@ -38,6 +38,11 @@ export type ToastType = 'success' | 'error' | 'warning' | 'info' | 'clock';
  */
 const TOAST_COOLDOWN_MS = 60_000;
 
+export interface ToastAction {
+  label: string;
+  onAction: () => void;
+}
+
 export interface Toast {
   id: string;
   type: ToastType;
@@ -45,6 +50,7 @@ export interface Toast {
   duration?: number;
   onClick?: () => void;
   receiptId?: string;
+  action?: ToastAction;
 }
 
 export interface ToastContextValue {
@@ -61,7 +67,8 @@ export interface ToastContextValue {
     type?: ToastType,
     duration?: number,
     onClick?: () => void,
-    receiptId?: string
+    receiptId?: string,
+    action?: ToastAction
   ) => void;
   success: (message: string, duration?: number, onClick?: () => void, receiptId?: string) => void;
   error: (message: string, duration?: number, onClick?: () => void) => void;
@@ -210,6 +217,34 @@ function ToastItem({ toast, onRemove }: ToastItemProps) {
       >
         {toast.message}
       </span>
+      {toast.action && (
+        <button
+          type="button"
+          className="toast__action"
+          data-testid="toast-action-button"
+          style={{
+            background: 'rgba(0, 212, 255, 0.16)',
+            border: '1px solid rgba(0, 212, 255, 0.45)',
+            borderRadius: 8,
+            color: '#e6f7ff',
+            fontSize: '0.72rem',
+            fontWeight: 700,
+            padding: '5px 10px',
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            flexShrink: 0,
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (isExiting) return;
+            toast.action?.onAction();
+            setIsExiting(true);
+            setTimeout(onRemove, 300);
+          }}
+        >
+          {formatPopupText(toast.action.label)}
+        </button>
+      )}
       <button
         type="button"
         className="toast__close"
@@ -325,7 +360,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       type: ToastType = 'info',
       duration = 4000,
       onClick?: () => void,
-      receiptId?: string
+      receiptId?: string,
+      action?: ToastAction
     ) => {
       // Dan's house rule (2026-08-20), enforced at the ONLY door every toast
       // walks through: Title Case every word, no em dashes. See popupStyle.ts.
@@ -410,7 +446,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           )
         )
           return prev;
-        const next = [...prev, { id, type, message: styled, duration, onClick, receiptId }];
+        const next = [...prev, { id, type, message: styled, duration, onClick, receiptId, action }];
         // Cap at 5 visible toasts; dismiss oldest if overflow
         return next.length > 5 ? next.slice(-5) : next;
       });

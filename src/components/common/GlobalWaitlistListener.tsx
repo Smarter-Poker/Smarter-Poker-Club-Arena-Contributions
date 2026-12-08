@@ -14,7 +14,7 @@
  */
 
 import { useEffect, useRef, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useAuthUser } from '../../hooks/useAuthUser';
 import { masterBus } from '../../core/MasterBus';
@@ -26,6 +26,7 @@ import {
   decideSeatOffer,
   holdDeadline,
   liveCashSeatOffer,
+  type CashSeatOfferArrival,
 } from './waitlistSeatOffer';
 
 const WAITLIST_CHANNEL_KEY = 'global-waitlist-auto-seat';
@@ -37,6 +38,7 @@ const WAITLIST_SEAT_NOTIFICATION_TYPES = new Set([
 ]);
 const WAITLIST_FALLBACK_POLL_MS = 5000;
 const WAITLIST_FALLBACK_WINDOW_MS = 180_000;
+const WAITLIST_HEARTBEAT_MS = 120_000;
 const OFFER_BROADCAST_CHANNEL = 'ca-waitlist-seat-offer-v1';
 
 const MAX_RETRIES = 5;
@@ -49,8 +51,15 @@ export default function GlobalWaitlistListener() {
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
+  const location = useLocation();
+  const locationRef = useRef(location);
+  locationRef.current = location;
   const openedOffersRef = useRef(new Set<string>());
   const offerBroadcastRef = useRef<BroadcastChannel | null>(null);
+  const deferredOfferRef = useRef<{ offer: CashSeatOfferArrival; sourceTableId: string } | null>(
+    null
+  );
+  const hasActiveWaitingRef = useRef(false);
   // A committed offer finishes the player's earlier Join action. It opens
   // the purchase door, never purchases chips or follows a turn clock.
   const openOfferedSeat = useCallback(
@@ -112,6 +121,34 @@ export default function GlobalWaitlistListener() {
           /* Audio/haptic cue is best-effort and never blocks navigation. */
         });
       const destination = `/table/${row.table_id}`;
+      const currentTableMatch = locationRef.current.pathname.match(/^\/table\/([^/?#]+)/);
+      const otherTableId = currentTableMatch?.[1];
+      if (otherTableId && otherTableId !== offer.tableId) {
+        const g =
+          typeof window !== 'undefined'
+            ? (window as unknown as {
+                __CA_ACTIVE_HAND_TABLES__?: Set<string>;
+                __CA_MULTI_TABLE_ACTIVE__?: boolean;
+              })
+            : null;
+        if (g?.__CA_MULTI_TABLE_ACTIVE__ === true) {
+          masterBus.emit('OPEN_WAITLIST_SEAT_TAB', {
+            tableId: offer.tableId,
+            offer,
+          });
+          return;
+        }
+        if (g?.__CA_ACTIVE_HAND_TABLES__?.has?.(otherTableId)) {
+          deferredOfferRef.current = { offer, sourceTableId: otherTableId };
+          masterBus.emit('WAITLIST_SEAT_DEFERRED', {
+            tableId: offer.tableId,
+            expiresAtMs: Date.parse(offer.holdExpiresAt),
+            sourceTableId: otherTableId,
+            offer,
+          });
+          return;
+        }
+      }
       // A mounted spectator may have spent its first buy-in attempt on the
       // waitlist. The same URL is not evidence that THIS offer was consumed.
       navigateRef.current(`${destination}?buyin=1`, { state: { cashSeatOffer: offer } });
@@ -429,6 +466,7 @@ export default function GlobalWaitlistListener() {
           notified_at?: string | null;
         };
         const rows = (data || []) as WatchedRow[];
+        hasActiveWaitingRef.current = rows.some((r) => r.status === 'waiting');
 
         /* SEED THE OFFER MEMORY FROM THE AUTHORITATIVE READ.
          Two things depend on this. A player who reloads mid-hold gets the
@@ -573,11 +611,23 @@ export default function GlobalWaitlistListener() {
               const hadLiveHold = offeredHoldsRef.current.has(decision.tableId);
               offeredHoldsRef.current.delete(decision.tableId);
               if (hadLiveHold && newRow?.status === 'expired') {
+                const expiredTableId = decision.tableId;
                 masterBus.emit('SHOW_TOAST', {
                   severity: 'warning',
-                  message: 'Your Held Seat Expired. Return To The Lobby To Rejoin.',
+                  message: 'Your Held Seat Expired. Tap Re-Join List To Queue Again.',
                   source: 'GlobalWaitlistListener',
-                  durationMs: 6000,
+                  durationMs: 8000,
+                  actionLabel: 'Re-Join List',
+                  onAction: () => {
+                    void import('../../services/WaitlistService')
+                      .then(({ waitlistService }) => waitlistService.joinWaitlist(expiredTableId))
+                      .then(() => {
+                        masterBus.emit('WAITLIST_CHANGED', undefined);
+                      })
+                      .catch(() => {
+                        /* Re-join failure is surfaced by WaitlistService or ignored fail-soft. */
+                      });
+                  },
                 });
               }
             } else if (decision.action === 'offer' || decision.action === 'reseed') {
@@ -635,6 +685,8 @@ export default function GlobalWaitlistListener() {
     openedOffersRef.current.clear();
     offeredHoldsRef.current.clear();
     watchedTableIdsRef.current = [];
+    deferredOfferRef.current = null;
+    hasActiveWaitingRef.current = false;
 
     // Register channel factories so MasterBus health monitor can auto-recover
     // BOTH the per-table queue channel AND the user's own seat-offer channel.
@@ -695,6 +747,41 @@ export default function GlobalWaitlistListener() {
       void refreshWatchedTables();
     });
 
+    // When hero finishes a hand at their current table, immediately auto-navigate
+    // to any deferred waitlist seat offer whose hold is still live.
+    const unsubHandCompleted = masterBus.subscribe('HAND_COMPLETED', (event) => {
+      if (cleanedUpRef.current || activeUserIdRef.current !== user?.id) return;
+      const pending = deferredOfferRef.current;
+      if (!pending) return;
+      const completedTableId = (event?.payload as { tableId?: string } | undefined)?.tableId;
+      if (completedTableId && completedTableId !== pending.sourceTableId) return;
+      deferredOfferRef.current = null;
+      const live = liveCashSeatOffer(pending.offer, pending.offer.tableId, activeUserIdRef.current);
+      if (!live) return;
+      navigateRef.current(`/table/${live.tableId}?buyin=1`, { state: { cashSeatOffer: live } });
+    });
+
+    // Lightweight 2-minute waitlist heartbeat while the player has any active
+    // `waiting` entry. Loaded lazily so it adds zero static imports to the entry
+    // chunk and keeps raw intervals out of channel-owning listeners.
+    let stopHeartbeat: (() => void) | null = null;
+    void import('../../lib/waitlistUx')
+      .then(({ startWaitlistHeartbeat }) => {
+        if (cleanedUpRef.current) return;
+        stopHeartbeat = startWaitlistHeartbeat(
+          () =>
+            !cleanedUpRef.current &&
+            Boolean(activeUserIdRef.current) &&
+            hasActiveWaitingRef.current &&
+            typeof (supabase as { rpc?: unknown }).rpc === 'function',
+          () => supabase.rpc('fn_cash_waitlist_heartbeat'),
+          WAITLIST_HEARTBEAT_MS
+        );
+      })
+      .catch(() => {
+        /* Fail-soft when heartbeat helper cannot load. */
+      });
+
     const handleWakeOrOnline = () => {
       if (cleanedUpRef.current || activeUserIdRef.current !== user?.id) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -726,6 +813,8 @@ export default function GlobalWaitlistListener() {
       stopFallbackPoll();
       unsubNotif();
       unsubWaitlistChanged();
+      unsubHandCompleted();
+      stopHeartbeat?.();
       if (bc) {
         try {
           bc.close();

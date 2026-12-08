@@ -30,8 +30,10 @@ import {
 export type CashSeatReceiptStage =
   | 'delivered'
   | 'displayed'
+  | 'buyin_opened'
   | 'buy_in_submitted'
-  | 'buy_in_refused';
+  | 'buy_in_refused'
+  | 'seated';
 export type CashSeatRefusal = 'insufficient_funds' | 'other';
 
 export interface CashSeatReceiptSend {

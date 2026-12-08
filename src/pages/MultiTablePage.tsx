@@ -117,6 +117,7 @@ import { soundService, haptic } from '../services/SoundService';
 import { setSitOut, submitAction } from '../services/GameServerAPI';
 import { useServerCashSessionProfit } from '../hooks/useServerCashSessionProfit';
 import './MultiTablePage.css';
+import { setMultiTableMounted } from '../lib/waitlistUx';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { resolveLobbyClubId } from '../utils/clubQuickLink';
 import {
@@ -2175,6 +2176,54 @@ export default function MultiTablePage() {
       setActiveIndex(slot.index);
     }
   );
+
+  // Mark multi-table container as mounted so GlobalWaitlistListener opens
+  // incoming waitlist offers in a new table tab instead of replacing the active hand.
+  useEffect(() => {
+    setMultiTableMounted(true);
+    return () => setMultiTableMounted(false);
+  }, []);
+
+  useMasterBusSubscription('OPEN_WAITLIST_SEAT_TAB', (payload) => {
+    if (!payload?.tableId || !payload?.offer) return;
+    const prev = tablesRef.current;
+    const existingIdx = prev.findIndex((t) => t.id === payload.tableId);
+    if (existingIdx !== -1) {
+      activeIndexRef.current = existingIdx;
+      setActiveIndex(existingIdx);
+      navigateRef.current(`/table/${payload.tableId}?buyin=1`, {
+        state: { cashSeatOffer: payload.offer },
+      });
+      return;
+    }
+    if (prev.length >= MAX_TABLES) {
+      // Multi-table cap reached: fall back to deferred banner so the current
+      // hand is never interrupted.
+      masterBus.emit('WAITLIST_SEAT_DEFERRED', {
+        tableId: payload.tableId,
+        expiresAtMs: Date.parse(payload.offer.holdExpiresAt),
+        sourceTableId: routeTableIdRef.current || '',
+        offer: payload.offer,
+      });
+      return;
+    }
+    const newTab: TableInstance = {
+      id: payload.tableId,
+      name: `Table ${prev.length + 1}`,
+      stakes: '',
+      isMyTurn: false,
+      pot: 0,
+      kind: 'table',
+    };
+    const next = [...prev, newTab];
+    tablesRef.current = next;
+    activeIndexRef.current = next.length - 1;
+    setTables(next);
+    setActiveIndex(next.length - 1);
+    navigateRef.current(`/table/${payload.tableId}?buyin=1`, {
+      state: { cashSeatOffer: payload.offer },
+    });
+  });
 
   // Owner October 30: a player-specific Watch gesture follows that player's seat.
   // Background follows update their own tab without stealing the current view.

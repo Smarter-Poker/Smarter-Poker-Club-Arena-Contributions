@@ -24,9 +24,26 @@ export function BusToastBridge() {
     const actualPayload =
       payload && 'severity' in payload
         ? payload
-        : (payload as unknown as { severity: string; message: string; durationMs?: number });
+        : (payload as unknown as {
+            severity: string;
+            message: string;
+            durationMs?: number;
+            actionLabel?: string;
+            onAction?: () => void;
+          });
     const type = SEVERITY_TO_TYPE[actualPayload.severity] || 'info';
-    showToast(actualPayload.message, type, actualPayload.durationMs || 5000);
+    const action =
+      actualPayload.actionLabel && typeof actualPayload.onAction === 'function'
+        ? { label: actualPayload.actionLabel, onAction: actualPayload.onAction }
+        : undefined;
+    showToast(
+      actualPayload.message,
+      type,
+      actualPayload.durationMs || 5000,
+      undefined,
+      undefined,
+      action
+    );
   });
 
   return null; // Invisible bridge component

@@ -1,0 +1,4 @@
+{
+  "_owner": "Migration 20261208072628_waitlist_heartbeat_decline_cooldown_telemetry.sql merged in PR #12934 (b8b01cfdf2): declares public.fn_cash_waitlist_heartbeat and public.fn_decline_cash_seat_offer.",
+  "functions": ["fn_cash_waitlist_heartbeat", "fn_decline_cash_seat_offer"]
+}
