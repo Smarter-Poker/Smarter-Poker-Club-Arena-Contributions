@@ -393,6 +393,12 @@
       "status": "found",
       "verifiedOn": "2026-11-27",
       "where": "lane-folder relative (/Volumes/SmarterWork/agent-work/shared-capacity/plo-lead7-01TLQer8/l8-flopraise/), not a repository path"
+    },
+    {
+      "doc": "bountyOverlayCountsLiveBounties.UNREGISTERED.md",
+      "path": "/Volumes/SmarterArchives/agent-evidence/extreme-archive/plo-lead16-pko-bounty-01BNteGa/BARS.md",
+      "status": "found",
+      "verifiedOn": "2026-12-08"
     }
   ]
 }

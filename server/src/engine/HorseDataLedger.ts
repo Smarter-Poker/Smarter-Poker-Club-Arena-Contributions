@@ -3606,6 +3606,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V17'
   ),
   flag(
+    'bountyOverlayCountsLiveBounties',
+    'PLO lead-16 worker pko-bounty 2026-12-08 (dark, default OFF read === true, held in OPTION_SWITCH_REFUSED / zero SQL migrations): the V86 preflop bounty overlay (HorseLogic bountyOverlayBB, every variant; PKO, flat knockout and active mystery bounty events) prices one chip on the regular prize pool PLUS the bounty money still on live heads (IcmModel.bountyChipEquivalence allRemainingEquity; the mean live head times the players left, or the chests left times their mean), read from the tournament context, never guessed. Off: the regular prize pool alone, bit for bit as before #12873. On, the overlay is no larger than off wherever the event has a prize pool or is a free buy. Zero RNG, public tournament state only. Root cause: docs/horse-root-causes.d/an-ungated-pko-bounty-change-passed-the-flag-off-check.md',
+    'V86'
+  ),
+  flag(
     'omahaTightOpponentSteal',
     '2026-11-14 owner ruling 17:42 Chicago (Omaha tight requirement stays; a defensible response must be built and evaluated): Omaha high variants in OMAHA_TIGHT_STEAL_VARIANTS (six-card only), the STEAL half of omahaTightOpponent alone (first in from late position or the small blind, every player left to act a PROVEN tight folder: the open bar comes down by half the fold-equity surplus over a pot-sized open break-even, at most 0.10); the respect half is excluded because, measured alone on six-card, it is undecided with a negative cash point estimate. Default OFF (read === true). Evaluation: plo6-audit-01TLQer9Hdf/phase1-play/tight-plo6-league (development persona fields; production reach against people was 0 of 12 six-card records on 2026-11-14). Default-on needs docs/horse-default-on.d/omahaTightOpponentSteal.md with the eight rows.',
     'Omaha tight steal'
@@ -11668,6 +11673,12 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'HorseLogic decidePostflop Short Deck multiway shift (v17ShortDeckIsPriced)',
     'Short Deck priced shift could not be priced (equity not finite, no live opponent, or a street other than flop/turn/river): delta 0, the fixed overlay is not re-applied',
     'V17'
+  ),
+  receipt(
+    'bounty_overlay_counts_live_bounties_priced',
+    'HorseLogic V86 preflop bounty overlay bountyOverlayBB (bountyOverlayCountsLiveBounties)',
+    'tournament preflop with a collectible bounty on a covered target: the overlay was priced with one chip worth the regular prize pool plus the live bounty money per chip in play, instead of the regular prize pool alone',
+    'V86'
   ),
   receipt(
     'v17_pos_priced_trim',

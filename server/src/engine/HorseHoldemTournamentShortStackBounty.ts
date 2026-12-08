@@ -151,7 +151,10 @@ export function holdemTourneyBountyChipOverlay(input: {
       mysteryMeanCents: t.mysteryMeanCents ?? 0,
       buyInCents,
       prizePoolCents: t.prizePoolCents,
-      bountyPoolCents: t.bountyPoolCents,
+      // The all-equity chip value, as this option has priced it since #12873 (N-C5), from the pool the context
+      // carries. A context without the figure hands over "unknown" (NaN), never a guess: the value is then the
+      // buy-in per starting chip (IcmModel.bountyChipEquivalence).
+      allRemainingEquity: { remainingBountyCents: t.bountyPoolCents ?? Number.NaN },
       totalChipsInPlay: totalChipsInPlay > 0 ? totalChipsInPlay : undefined,
       startingStackChips: startStack,
       bigBlind: input.bigBlind > 0 ? input.bigBlind : 1,

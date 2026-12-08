@@ -1880,11 +1880,29 @@ export interface BountyChipEquivalence {
 }
 
 /**
- * Converts a target player's PKO / KO / active Mystery Bounty head into exact
- * chip-equivalent pot overlay (`bountyOverlayChips` / `bountyOverlayBB`).
- * At tournament start a standard 50% PKO head equals ~0.25-0.33 starting stacks;
- * as the regular prize pool concentrates per remaining chip, chip value rises
- * and bounty chip-equivalence scales proportionally.
+ * Converts a covered target's PKO / KO / active Mystery Bounty head into a chip-equivalent pot overlay
+ * (`bountyOverlayChips` / `bountyOverlayBB`): the cash won for the knockout divided by the cash value of one chip.
+ *
+ * TWO CHIP VALUES, AND THE CALLER SAYS WHICH (2026-12-08, docs/horse-root-causes.d/
+ * an-ungated-pko-bounty-change-passed-the-flag-off-check.md):
+ *
+ *  - No `allRemainingEquity` (every live decision until an option says otherwise): the regular-pool value this
+ *    function has computed since #10454. One chip is worth `prizePoolCents / totalChipsInPlay`; without pool totals,
+ *    the buy-in (half of it in a PKO) per starting chip. It prices a chip on the regular prize pool alone, so a PKO
+ *    head comes out about (prize pool + live bounties) / prize pool too large (0.5 starting stacks for a 50/50 PKO
+ *    head at the first hand where the all-equity value is 0.25). It is kept bit for bit because it is what the
+ *    Horses play; #12873 changed it for PKO events with no option (it doubled the chip value by GUESSING that the
+ *    bounty pool equals the prize pool whenever a caller passed none) and that is reverted here.
+ *  - `allRemainingEquity: { remainingBountyCents }`: one chip is worth every cent still to be won with chips, the
+ *    regular prize pool plus the bounties still on live heads, per chip in play. The caller hands over the
+ *    remaining bounty money; nothing is guessed. `remainingBountyCents` is the sum of the heads still in play
+ *    (tournament_players.current_bounty of the live players), NOT `tournaments.bounty_pool`, which is everything
+ *    ever collected and never shrinks. When the pool totals are unreadable (not finite, negative, no chips in play,
+ *    nothing left to win) the value is the whole buy-in per starting chip, which is the same figure at the first
+ *    hand; with no buy-in either the value is unknown and there is no overlay.
+ *
+ * The cash won is half the head in a PKO (the other half goes onto the winner's own head), the whole head in a
+ * flat knockout, and the mean chest of an active mystery bounty.
  */
 export function bountyChipEquivalence(input: {
   headBountyCents: number;
@@ -1894,12 +1912,12 @@ export function bountyChipEquivalence(input: {
   mysteryMeanCents?: number;
   buyInCents: number;
   prizePoolCents?: number;
-  /** Remaining bounty prize pool in cents (N-C5: combined with `prizePoolCents` so total equity backs total chips). */
-  bountyPoolCents?: number;
   totalChipsInPlay?: number;
   startingStackChips: number;
   bigBlind: number;
   heroCoversTarget: boolean;
+  /** Present: price one chip on the regular pool plus this remaining bounty money. Absent: the regular pool alone. */
+  allRemainingEquity?: { remainingBountyCents: number };
 }): BountyChipEquivalence {
   if (!input.heroCoversTarget) {
     return { collectibleCents: 0, bountyOverlayChips: 0, bountyOverlayBB: 0 };
@@ -1914,19 +1932,33 @@ export function bountyChipEquivalence(input: {
   if (collectibleCents <= 0 || input.startingStackChips <= 0) {
     return { collectibleCents: 0, bountyOverlayChips: 0, bountyOverlayBB: 0 };
   }
-  // N-C5: Total remaining equity (regular prize pool + remaining bounty pool) backs chips in play;
-  // fallback uses total buyInCents / startingStackChips (NOT regularBuyInCents) so a level-1 50/50 PKO
-  // head continuously yields ~0.25-0.33 starting stacks instead of a 2x overcount.
-  const remainingBountyPoolCents =
-    (input.bountyPoolCents ?? 0) > 0
-      ? input.bountyPoolCents!
-      : input.isPko && (input.prizePoolCents ?? 0) > 0
-        ? input.prizePoolCents!
+  let centsPerChip: number;
+  if (input.allRemainingEquity === undefined) {
+    // Cents of regular prize pool backing each chip currently in play; falls back
+    // to starting-stack buy-in density when live pool totals are absent.
+    const regularBuyInCents = Math.max(1, input.buyInCents * (input.isPko ? 0.5 : 1));
+    centsPerChip =
+      (input.prizePoolCents ?? 0) > 0 && (input.totalChipsInPlay ?? 0) > 0
+        ? input.prizePoolCents! / input.totalChipsInPlay!
+        : regularBuyInCents / input.startingStackChips;
+  } else {
+    const prize = input.prizePoolCents ?? 0;
+    const bounties = input.allRemainingEquity.remainingBountyCents;
+    const chips = input.totalChipsInPlay ?? 0;
+    const poolsReadable =
+      Number.isFinite(prize) &&
+      prize >= 0 &&
+      Number.isFinite(bounties) &&
+      bounties >= 0 &&
+      Number.isFinite(chips) &&
+      chips > 0 &&
+      prize + bounties > 0;
+    centsPerChip = poolsReadable
+      ? (prize + bounties) / chips
+      : Number.isFinite(input.buyInCents) && input.buyInCents > 0
+        ? input.buyInCents / input.startingStackChips
         : 0;
-  const centsPerChip =
-    (input.prizePoolCents ?? 0) > 0 && (input.totalChipsInPlay ?? 0) > 0
-      ? (input.prizePoolCents! + remainingBountyPoolCents) / input.totalChipsInPlay!
-      : Math.max(1, input.buyInCents) / input.startingStackChips;
+  }
   const bountyOverlayChips = centsPerChip > 0 ? collectibleCents / centsPerChip : 0;
   const bb = input.bigBlind > 0 ? input.bigBlind : 1;
   return {

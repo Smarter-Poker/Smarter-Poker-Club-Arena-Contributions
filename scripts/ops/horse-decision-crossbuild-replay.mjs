@@ -28,6 +28,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import {
   AUGMENT_VERSION,
   DEFAULT_MEMORY_HANDS,
@@ -54,12 +55,42 @@ const REPO_ROOT = resolve(__dirname, '..', '..');
 const ENGINE_ENTRY = join(__dirname, 'horse-decision-crossbuild-replay-engine.mjs');
 export const DEFAULT_OPTIONS_FILE = join(REPO_ROOT, 'docs', 'horse-option-switch-state.json');
 export const MAX_JOBS = 3;
+/**
+ * Committed real tournament decisions (public state only): `states-journal_<shape>.ndjson.gz`, one recorded Horse
+ * decision per line, built by server/scripts/horse-real-tournament-nodes.ts. The generated set deals no bounty
+ * event, rebuy or add-on period, satellite, sit and go or spin; `capture` adds these to every full or quick set.
+ */
+export const REAL_NODE_DIR = join(REPO_ROOT, 'scripts', 'ops', 'horse-flag-off-real-nodes');
+/** quick keeps every QUICK_REAL_NODE_STEP-th recorded decision (about the 21% the generated groups keep). */
+export const QUICK_REAL_NODE_STEP = 5;
+
+/** Copies the committed real-node groups into a captured state set. Returns { group: states }. */
+export function addRealNodeGroups(out, { set = 'quick', groups = null, dir = REAL_NODE_DIR } = {}) {
+  const counts = {};
+  if (!existsSync(dir)) return counts;
+  for (const f of readdirSync(dir)
+    .filter((name) => /^states-journal_[a-z0-9_]+\.ndjson\.gz$/.test(name))
+    .sort()) {
+    const group = f.replace(/^states-|\.ndjson\.gz$/g, '');
+    if (groups && !groups.includes(group)) continue;
+    const lines = gunzipSync(readFileSync(join(dir, f)))
+      .toString('utf8')
+      .split('\n')
+      .filter((line) => line.trim());
+    const kept = set === 'full' ? lines : lines.filter((_, i) => i % QUICK_REAL_NODE_STEP === 0);
+    if (!kept.length) continue;
+    writeFileSync(join(out, `states-${group}.ndjson`), kept.join('\n') + '\n');
+    counts[group] = kept.length;
+  }
+  return counts;
+}
 
 export const USAGE = `Usage: node scripts/ops/horse-decision-crossbuild-replay.mjs <command> [options]
 
   capture --build <worktree> --out <states dir>
-          [--options <file>] [--variant +option=on]... [--set quick|full] [--scale <n>] [--groups a,b] [--jobs 1..${MAX_JOBS}]
-      Plays seeded league hands on <worktree> and records every decision state.
+          [--options <file>] [--variant +option=on]... [--set quick|full] [--scale <n>] [--groups a,b] [--real-nodes no] [--jobs 1..${MAX_JOBS}]
+      Plays seeded league hands on <worktree> and records every decision state, then adds the committed recorded
+      real tournament decisions (scripts/ops/horse-flag-off-real-nodes; --groups journal_<shape> picks them).
       quick = about 3,000 states (default); full = about 14,000 (the 2026-11-22 set).
 
   replay  --build <worktree> --states <states dir> --out <replay dir>
@@ -218,11 +249,11 @@ export async function capture(args) {
   const out = resolve(need(args, 'out'));
   const options = loadOptions(args);
   const set = args.set ?? 'quick';
-  const targets = planTargets(
-    set,
-    args.scale ?? null,
-    args.groups ? args.groups.split(',').filter(Boolean) : null
-  );
+  const asked = args.groups ? args.groups.split(',').filter(Boolean) : null;
+  const askedGenerated = asked ? asked.filter((g) => !g.startsWith('journal_')) : null;
+  // `--groups journal_pko_real` alone asks for recorded decisions only: nothing is generated then.
+  const targets =
+    asked && !askedGenerated.length ? {} : planTargets(set, args.scale ?? null, askedGenerated);
   mkdirSync(out, { recursive: true });
   const jobs = Object.entries(targets).map(([group, target]) => ({
     kind: 'capture',
@@ -235,8 +266,24 @@ export async function capture(args) {
   const started = Date.now();
   const results = await runJobs(build, jobs, jobsOf(args), join(out, '.jobs'), 'capture');
   const identity = buildIdentity(build);
-  const counts = Object.fromEntries(results.map((r) => [r.group, r.total]));
-  const total = results.reduce((a, r) => a + r.total, 0);
+  // recorded real tournament decisions ride with every set unless a scale or --real-nodes no asks otherwise
+  const realNodes =
+    args['real-nodes'] === 'no' || (args.scale && !asked?.some((g) => g.startsWith('journal_')))
+      ? {}
+      : addRealNodeGroups(out, {
+          set: args.scale ? 'full' : set,
+          groups: asked ? asked.filter((g) => g.startsWith('journal_')) : null,
+        });
+  if (asked)
+    for (const g of asked.filter((name) => name.startsWith('journal_')))
+      if (!realNodes[g])
+        throw new Error(`unknown real-node group "${g}" (none in ${REAL_NODE_DIR})`);
+  const counts = {
+    ...Object.fromEntries(results.map((r) => [r.group, r.total])),
+    ...realNodes,
+  };
+  const total =
+    results.reduce((a, r) => a + r.total, 0) + Object.values(realNodes).reduce((a, n) => a + n, 0);
   const manifest = {
     schema: STATE_SET_SCHEMA,
     id: `${args.scale ? 'scale' + args.scale : set}@${(identity.commit ?? 'unknown').slice(0, 12)}/${options.rowsDigest}/${total}`,
@@ -244,6 +291,7 @@ export async function capture(args) {
     total,
     targets,
     counts,
+    realNodes,
     streets: Object.fromEntries(results.map((r) => [r.group, r.kept])),
     weak: Object.fromEntries(
       Object.entries(GROUP_PLANS)
@@ -270,6 +318,14 @@ export async function capture(args) {
   writeFileSync(join(out, 'manifest.json'), JSON.stringify(manifest, null, 1) + '\n');
   rmSync(join(out, '.jobs'), { recursive: true, force: true });
   console.log(`captured ${total} states in ${manifest.seconds}s -> ${out} (set ${manifest.id})`);
+  const realTotal = Object.values(realNodes).reduce((a, n) => a + n, 0);
+  console.log(
+    realTotal
+      ? `  of which ${realTotal} recorded real tournament decisions: ${Object.entries(realNodes)
+          .map(([g, n]) => `${g} ${n}`)
+          .join(', ')}`
+      : '  NO recorded real tournament decisions in this set (bounty, satellite, sit and go and spin events are then not covered)'
+  );
   if (manifest.handErrors)
     console.log(
       `WARNING: ${manifest.handErrors} hands threw while being dealt (${manifest.firstHandError})`

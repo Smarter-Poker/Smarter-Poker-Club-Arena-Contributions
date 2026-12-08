@@ -791,7 +791,8 @@ describe('Asymmetric Cover ICM, Satellite Cliffs, Bounty Chip Equivalence & Phas
 
   it('converts PKO / KO / active Mystery bounties into exact chip & BB overlays', () => {
     // $100 PKO ($50 regular + $50 bounty), 10,000 starting stack, BB = 100
-    // N-C5: Collectible bounty = $25 divided by total $100/10,000 = $0.01/chip -> 2,500 chips (25 BB, 0.25 starting stacks) at start!
+    // The live value (no `allRemainingEquity`), as before #12873: a chip is priced on the regular pool alone.
+    // Collectible bounty = $25 = 50% of $50 regular buy-in = 5,000 chips (50 BB) at start.
     const pko = bountyChipEquivalence({
       headBountyCents: 5_000,
       isPko: true,
@@ -801,19 +802,32 @@ describe('Asymmetric Cover ICM, Satellite Cliffs, Bounty Chip Equivalence & Phas
       heroCoversTarget: true,
     });
     expect(pko.collectibleCents).toBe(2_500);
-    expect(pko.bountyOverlayChips).toBeCloseTo(2_500, 6);
-    expect(pko.bountyOverlayBB).toBeCloseTo(25, 6);
+    expect(pko.bountyOverlayChips).toBeCloseTo(5_000, 6);
+    expect(pko.bountyOverlayBB).toBeCloseTo(50, 6);
+    // The all-equity value (N-C5, now asked for by name): $25 over $100 / 10,000 chips = 2,500 chips (0.25 stacks).
+    // The pool totals are unreadable (NaN: the caller knows nothing), so the whole buy-in per starting chip is used.
+    const pkoAll = bountyChipEquivalence({
+      headBountyCents: 5_000,
+      isPko: true,
+      buyInCents: 10_000,
+      startingStackChips: 10_000,
+      bigBlind: 100,
+      heroCoversTarget: true,
+      allRemainingEquity: { remainingBountyCents: Number.NaN },
+    });
+    expect(pkoAll.bountyOverlayChips).toBeCloseTo(2_500, 6);
+    expect(pkoAll.bountyOverlayBB).toBeCloseTo(25, 6);
     // Live pool at level 1 (50% regular + 50% bounty pool) matches buy-in fallback continuously (0.25 starting stacks)
     const pkoLiveStart = bountyChipEquivalence({
       headBountyCents: 5_000,
       isPko: true,
       buyInCents: 10_000,
       prizePoolCents: 500_000,
-      bountyPoolCents: 500_000,
       totalChipsInPlay: 1_000_000,
       startingStackChips: 10_000,
       bigBlind: 100,
       heroCoversTarget: true,
+      allRemainingEquity: { remainingBountyCents: 500_000 },
     });
     expect(pkoLiveStart.bountyOverlayChips).toBeCloseTo(2_500, 6);
     // Mid-tournament when half the bounty pool has been knocked out -> ~0.333 starting stacks
@@ -822,11 +836,11 @@ describe('Asymmetric Cover ICM, Satellite Cliffs, Bounty Chip Equivalence & Phas
       isPko: true,
       buyInCents: 10_000,
       prizePoolCents: 500_000,
-      bountyPoolCents: 250_000,
       totalChipsInPlay: 1_000_000,
       startingStackChips: 10_000,
       bigBlind: 100,
       heroCoversTarget: true,
+      allRemainingEquity: { remainingBountyCents: 250_000 },
     });
     expect(pkoMid.bountyOverlayChips).toBeCloseTo(10_000 / 3, 4);
 

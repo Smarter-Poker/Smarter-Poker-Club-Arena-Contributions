@@ -1692,6 +1692,8 @@ export const OPTION_SWITCH_REFUSED: Readonly<Record<string, string>> = Object.fr
     'dark zero-migration priced replacement for the unowned V17 Short Deck multiway overlay (HORSE DECISIONS lane, 2026-11-22): default OFF, held out of SQL switch until people evidence and switch-list registration',
   v17PosIsPriced:
     'dark zero-migration priced replacement for the unowned V17 players-behind bluff multiplier, single-board NLH flop and turn (HORSE DECISIONS lane, 2026-11-22): default OFF, held out of SQL switch until real-human evidence (people n >= 20) and switch-list registration',
+  bountyOverlayCountsLiveBounties:
+    'dark zero-migration correction of the V86 preflop bounty overlay chip value (PLO lead-16 worker pko-bounty, 2026-12-08): default OFF, held out of SQL switch until its value grade passes (authority file states Evidence NOT MET) and a switch-list migration registers it',
   nashCallVsTightJammerRespect:
     'prototype hold: default-OFF prototype without a switch-list migration during the 4 PM hold; register in a follow-up migration PR',
   // 2026-11-22 Horse Switch lane: built dark. Registering it needs a switch-list migration after

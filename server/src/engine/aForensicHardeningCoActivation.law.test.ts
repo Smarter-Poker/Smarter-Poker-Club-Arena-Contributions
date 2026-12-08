@@ -793,11 +793,11 @@ describe('LAW: 2026-12-07 Forensic Hardening & Co-Activation Invariants', () => 
       isPko: true,
       buyInCents: 10_000,
       prizePoolCents: 500_000,
-      bountyPoolCents: 500_000,
       totalChipsInPlay: 1_000_000,
       startingStackChips: 10_000,
       bigBlind: 100,
       heroCoversTarget: true,
+      allRemainingEquity: { remainingBountyCents: 500_000 },
     });
     expect(eq.bountyOverlayChips).toBeGreaterThanOrEqual(2400);
     expect(eq.bountyOverlayChips).toBeLessThanOrEqual(3400);

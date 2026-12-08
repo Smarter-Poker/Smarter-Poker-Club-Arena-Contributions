@@ -688,6 +688,46 @@ function bigBlindAnteMttContext(seats: number, stackBB: number): LeagueGameConte
 }
 
 /**
+ * 2026-12-08: a PKO event mid-field for the bounty overlay card: the big-blind-ante MTT above, a 30-chip buy-in of
+ * which 15 goes on each head (one starting stack is `stackBB` big blinds here), 180 of 300 left, and the pools and
+ * live heads the production context states (TournamentBrainContext): prize pool, collected bounty pool, the mean
+ * live head and each seat's head.
+ */
+function pkoMttContext(seats: number, stackBB: number): LeagueGameContext {
+  const ctx = bigBlindAnteMttContext(seats, stackBB);
+  const start = stackBB * BB;
+  const entrants = 300;
+  const playersLeft = 180;
+  const headCents = 1_500;
+  // every head taken so far paid half and moved half: 120 knockouts of a 15.00 head leave 180 heads of 20.00
+  const meanBountyCents = Math.round(
+    (entrants * headCents - (entrants - playersLeft) * (headCents / 2)) / playersLeft
+  );
+  return {
+    ...ctx,
+    tournament: {
+      ...ctx.tournament!,
+      isPko: true,
+      isBounty: true,
+      isMysteryBounty: false,
+      mysteryBountyStage: 'none',
+      bountyFactor: 0.5,
+      buyInCents: 3_000,
+      startingStackChips: start,
+      prizePoolCents: entrants * 1_500,
+      bountyPoolCents: entrants * headCents,
+      meanBountyCents,
+      bountyByUser: Object.fromEntries(
+        Array.from({ length: seats }, (_, s) => [`league-${s + 1}`, meanBountyCents])
+      ),
+      stacks: Array.from({ length: playersLeft }, () =>
+        Math.round((entrants * start) / playersLeft)
+      ),
+    },
+  };
+}
+
+/**
  * 2026-11-24: a six-handed Sit & Go (six entrants, two paid 65 / 35, no ante), for the hold'em tournament raise
  * defence card in the Sit & Go format.
  */
@@ -3951,6 +3991,23 @@ export const DEVELOPMENT_LEAGUE_CARDS: readonly LeagueMatchup[] = Object.freeze(
     moodClock: 'deal_seed',
     handIdentity: 'deal_seed',
     a: { holdemTournamentShortStackAndBountyIsPriced: true },
+    b: {},
+  },
+  // 2026-12-08 PLO lead-16 worker pko-bounty (bountyOverlayCountsLiveBounties, default OFF, OPTION_SWITCH_REFUSED,
+  // 0 migrations): the V86 preflop bounty overlay prices a chip on the prize pool plus the live bounties. A PKO
+  // event mid-field: 20 bb, half the buy-in on heads. The option changed 0 of 98,082 replayed real PKO decisions
+  // (docs/horse-option-authority.d/bountyOverlayCountsLiveBounties.UNREGISTERED.md); an inert card here says the same.
+  {
+    name: 'mtt6_pko_bounty_overlay_counts_live_bounties',
+    variant: 'nlh',
+    seats: 6,
+    stackBB: 20,
+    context: pkoMttContext(6, 20),
+    pairs: 6000,
+    hybridBaseline: true,
+    moodClock: 'deal_seed',
+    handIdentity: 'deal_seed',
+    a: { bountyOverlayCountsLiveBounties: true },
     b: {},
   },
   {

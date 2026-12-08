@@ -7352,6 +7352,16 @@ export interface HorseDecideOpts {
    */
   holdemTournamentShortStackAndBountyIsPriced?: boolean;
   /**
+   * bountyOverlayCountsLiveBounties (2026-12-08, PLO lead-16 worker pko-bounty; default OFF, read === true,
+   * OPTION_SWITCH_REFUSED until its evidence is met): the V86 preflop bounty overlay (`bountyOverlayBB`, every
+   * variant, PKO / flat knockout / active mystery bounty) prices one chip on the regular prize pool PLUS the bounty
+   * money still in play (IcmModel.bountyChipEquivalence `allRemainingEquity`), read from the tournament context.
+   * Off: the regular prize pool alone, exactly as before #12873. On, the overlay is no larger than off wherever
+   * the event has a prize pool or is a free buy (every recorded PKO node), so a covered raise is not called wider
+   * there. docs/horse-option-authority.d/bountyOverlayCountsLiveBounties.UNREGISTERED.md
+   */
+  bountyOverlayCountsLiveBounties?: boolean;
+  /**
    * 2026-12-06 ICM Cache Steps 2 & 3 (default OFF, read === true; IcmModel.ts + HorseTournamentUtility.ts):
    * Step 2 captures one remote-field snapshot per hand so mid-hand remote table settlements do not bust cache entries
    * between streets; Step 3 shares ONE Plackett-Luce clock population across all 9 seats on the same table (omitting
@@ -28621,7 +28631,19 @@ export class HorseLogic {
                     (s, v) => s + Math.max(0, v),
                     0
                   );
-                  bountyOverlayBB = bountyChipEquivalence({
+                  // bountyOverlayCountsLiveBounties (default OFF, read === true): one chip is priced on
+                  // the regular prize pool PLUS the bounty money still in play, which the context states
+                  // (mystery: chests left times their mean; PKO and flat knockouts: the mean live head
+                  // times the players left). Off: the regular pool alone, as before #12873.
+                  const liveBountyCents =
+                    opts.bountyOverlayCountsLiveBounties === true
+                      ? gs.tournament.isMysteryBounty === true
+                        ? (gs.tournament.mysteryChestsLeft ?? Number.NaN) *
+                          (gs.tournament.mysteryMeanCents ?? Number.NaN)
+                        : (gs.tournament.meanBountyCents ?? Number.NaN) *
+                          (gs.tournament.playersLeft ?? Number.NaN)
+                      : null;
+                  const bountyEq = bountyChipEquivalence({
                     headBountyCents,
                     isPko: gs.tournament.isPko === true,
                     isMysteryBounty: gs.tournament.isMysteryBounty === true,
@@ -28633,7 +28655,17 @@ export class HorseLogic {
                     startingStackChips: gs.tournament.startingStackChips ?? 0,
                     bigBlind: bb,
                     heroCoversTarget: heroTotalChips >= targetTotalChips,
-                  }).bountyOverlayBB;
+                    ...(liveBountyCents !== null
+                      ? { allRemainingEquity: { remainingBountyCents: liveBountyCents } }
+                      : {}),
+                  });
+                  bountyOverlayBB = bountyEq.bountyOverlayBB;
+                  if (
+                    liveBountyCents !== null &&
+                    telemetryOn(opts) &&
+                    bountyEq.collectibleCents > 0
+                  )
+                    noteFire('bounty_overlay_counts_live_bounties_priced');
                 }
               }
             }
