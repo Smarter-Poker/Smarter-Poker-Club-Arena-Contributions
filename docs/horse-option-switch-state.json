@@ -1,7 +1,7 @@
 {
   "schema": "horse-option-switch-state/v1",
-  "asOfUtc": "2026-12-08T17:07:23.865Z",
-  "auditMax": 283,
+  "asOfUtc": "2026-12-08T18:09:22.846Z",
+  "auditMax": 284,
   "rows": {
     "cashDefenceTrimColdCalls": {
       "state": "on",
@@ -99,9 +99,9 @@
       "changedAt": "2026-11-16T02:55:24.020Z"
     },
     "horseSlowplayIsPriced": {
-      "state": "on",
-      "auditId": 280,
-      "changedAt": "2026-12-08T11:17:44.068Z"
+      "state": "off",
+      "auditId": 284,
+      "changedAt": "2026-12-08T18:09:20.988Z"
     },
     "huBbDefendsUnreadToPrice": {
       "state": "on",
