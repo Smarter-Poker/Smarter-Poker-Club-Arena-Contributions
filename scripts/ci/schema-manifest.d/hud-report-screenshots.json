@@ -1,0 +1,6 @@
+{
+  "_owner": "Optional screenshots on HUD problem reports. Admission, readback and release state are verified by migration 20261207235553 and the protected publisher.",
+  "tables": ["player_hud_report_screenshots"],
+  "functions": ["fn_player_hud_report_with_screenshot", "fn_player_hud_staff_report_screenshot"],
+  "columns": { "player_hud_report_screenshots": ["report_id", "user_id", "request_id", "png"] }
+}
