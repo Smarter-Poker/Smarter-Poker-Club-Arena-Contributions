@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 async function main() {
   const repo = process.env.QA_REPO!;
-  const { retainHandContinuation, claimHandContinuation, handContinuationWriteRefusal } =
+  const { retainHandContinuation, claimHandContinuation, HandContinuationClaimFrozenError, handContinuationWriteRefusal } =
     await import(pathToFileURL(repo + '/server/src/services/supabase/handContinuation.ts').href);
   const {original, successor, seats} = JSON.parse(process.env.QA_NATIVE_CONTEXT!);
   const [psql, ...psqlArgs] = JSON.parse(process.env.QA_PSQL!);
@@ -57,6 +57,10 @@ async function main() {
   sql("update public.engine_tournament_leases set lease_generation='"+successor+"',heartbeat_at=clock_timestamp()");
   const expectedFrozen=await call('fn_f06_claim_hand_continuation',claimArgs);
   assert.equal(expectedFrozen.error?.message,'PLATFORM_FROZEN');assert.equal(expectedFrozen.error?.code,'P0001');assert.equal(state(),advanced);
+  await assert.rejects(claimHandContinuation(original.tournament_id,successor,original.table_id,()=>true,call),
+    (error:unknown)=>error instanceof HandContinuationClaimFrozenError && error.tableId===original.table_id);
+  assert.equal(state(),advanced);
+  console.log('PASS successor converts only the authoritative native freeze into its table-scoped admission wait');
   thaw();
   const claimed=await claimHandContinuation(original.tournament_id,successor,original.table_id,()=>true,call);
   assert.equal(claimed?.batch.sequence,1);
