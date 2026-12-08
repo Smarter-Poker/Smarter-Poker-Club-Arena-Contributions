@@ -4,8 +4,11 @@ import { join } from 'node:path';
 import {
   comparableGames,
   horseListCap,
+  needsTable2AntiStallBridge,
   planHorseQueues,
   queuePatienceMs,
+  TABLE2_ANTI_STALL_WINDOW_MS,
+  table2AntiStallBridgeSeats,
   variantFamily,
 } from './HorseGameQueue.js';
 
@@ -295,5 +298,79 @@ describe('several lists at once (owner 2026-11-07)', () => {
     // The seats this cycle just took count as seated (horseTables).
     // ...and so do the chairs it filled (seatedThisCycleByTable, 2026-11-22).
     expect(src).toMatch(/readIsCurrent,\s*horseTables,\s*book,\s*seatedThisCycleByTable\s*\);/);
+  });
+});
+
+describe('Table-2 anti-stall bridge on initial spawn', () => {
+  const freshTableBase = {
+    clusterId: 'g1',
+    clusterTableCount: 2,
+    isPrimaryMain: false,
+    createdAt: iso(90_000),
+    nowMs: NOW,
+    seatedHumans: 2,
+    seatedHorses: 0,
+    pendingOffers: 0,
+    maxPlayers: 9,
+  };
+
+  it('allows a single liquidity bridge horse when a fresh Table 2 has 1 or 2 humans and 0 pending offers', () => {
+    expect(needsTable2AntiStallBridge({ ...freshTableBase, seatedHumans: 1 })).toBe(true);
+    expect(table2AntiStallBridgeSeats({ ...freshTableBase, seatedHumans: 1 })).toBe(1);
+    expect(needsTable2AntiStallBridge({ ...freshTableBase, seatedHumans: 2 })).toBe(true);
+    expect(table2AntiStallBridgeSeats({ ...freshTableBase, seatedHumans: 2 })).toBe(1);
+  });
+
+  it('does NOT over-fill once 1 bridge horse is already seated', () => {
+    expect(needsTable2AntiStallBridge({ ...freshTableBase, seatedHorses: 1 })).toBe(false);
+    expect(table2AntiStallBridgeSeats({ ...freshTableBase, seatedHorses: 1 })).toBe(0);
+  });
+
+  it('resumes normal policy once a 3rd human joins or when pending offers exist', () => {
+    expect(needsTable2AntiStallBridge({ ...freshTableBase, seatedHumans: 3 })).toBe(false);
+    expect(needsTable2AntiStallBridge({ ...freshTableBase, seatedHumans: 0 })).toBe(false);
+    expect(needsTable2AntiStallBridge({ ...freshTableBase, pendingOffers: 1 })).toBe(false);
+  });
+
+  it('resumes normal policy once the table ages past the 5-minute initial spawn window', () => {
+    expect(
+      needsTable2AntiStallBridge({
+        ...freshTableBase,
+        createdAt: iso(TABLE2_ANTI_STALL_WINDOW_MS),
+      })
+    ).toBe(true);
+    expect(
+      needsTable2AntiStallBridge({
+        ...freshTableBase,
+        createdAt: iso(TABLE2_ANTI_STALL_WINDOW_MS + 1),
+      })
+    ).toBe(false);
+  });
+
+  it('never triggers on Table 1 (single-table cluster or primary Main) or full tables', () => {
+    expect(needsTable2AntiStallBridge({ ...freshTableBase, clusterTableCount: 1 })).toBe(false);
+    expect(needsTable2AntiStallBridge({ ...freshTableBase, isPrimaryMain: true })).toBe(false);
+    expect(needsTable2AntiStallBridge({ ...freshTableBase, clusterId: null })).toBe(false);
+    expect(needsTable2AntiStallBridge({ ...freshTableBase, seatedHumans: 2, maxPlayers: 2 })).toBe(
+      false
+    );
+  });
+
+  it('never violates the horse waitlist cap when a cluster has a freshly spawned Table 2', () => {
+    const plan = planHorseQueues({
+      ...base,
+      asks: [{ gameId: 'g1', waitTarget: 5, pool: ['h1', 'h2', 'h3'] }],
+      tables: [
+        { gameId: 'g1', maxPlayers: 9, seated: 9 },
+        { gameId: 'g1', maxPlayers: 9, seated: 2 },
+      ],
+      rows: [
+        { id: 'r1', game_id: 'g1', user_id: 'h1', created_at: iso(60_000) },
+        { id: 'r2', game_id: 'g1', user_id: 'h2', created_at: iso(30_000) },
+      ],
+      cappedGameIds: new Set(['g1']),
+    });
+    expect(plan.add).toEqual([]);
+    expect(plan.cancel).toEqual([]);
   });
 });

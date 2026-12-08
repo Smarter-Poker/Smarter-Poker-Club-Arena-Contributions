@@ -84,7 +84,11 @@ import {
   type StateMutation,
 } from './StableHandState.js';
 import { closeStableHandStateAlert } from './stableHandStateAlert.js';
-import { findStuckWaitlistGames, reportWaitlistStuckHealth } from './waitlistDeliveryAlert.js';
+import {
+  findStuckWaitlistGames,
+  maybeCheckWaitlistDeliverySla,
+  reportWaitlistStuckHealth,
+} from './waitlistDeliveryAlert.js';
 import { beatVerdict, lastBeatAt } from './StableHandBeats.js';
 import { seatBoosts, takeOpenOrders } from './StableHandPlanBus.js';
 import { stakeForBand } from './StableHandController.js';
@@ -116,6 +120,7 @@ import {
 } from './HorseVarietyFirst.js';
 import {
   keepHeldPlaces,
+  needsTable2AntiStallBridge,
   OPEN_LIST_STATUSES,
   planHorseQueues,
   type HorseQueueAsk,
@@ -1578,6 +1583,7 @@ export class HorseFleetManager {
         nowMs: queueNowMs,
       });
       void reportWaitlistStuckHealth(stuckGames).catch(() => {});
+      void maybeCheckWaitlistDeliverySla(queueNowMs).catch(() => {});
 
       /* HUMAN-JOIN 15s GRACE WINDOW (Dan 2026-12-07). When a human joins a full
          game's cash_game_waitlist as #3 alongside 2 horses, hold off cancelling
@@ -3905,6 +3911,13 @@ export class HorseFleetManager {
         occupiedByTable: occupiedCountOf,
         pendingArrivalsByTable: pendingCountOf,
       });
+      const clusterTableCounts = new Map<string, number>();
+      for (const t of orderedTables) {
+        if (!t?.cluster_id) continue;
+        if (t.lifecycle && t.lifecycle !== 'live' && t.lifecycle !== 'opening') continue;
+        const cid = String(t.cluster_id);
+        clusterTableCounts.set(cid, (clusterTableCounts.get(cid) ?? 0) + 1);
+      }
       const seatedThisCycleByTable = new Map<string, number>();
       let lastChairLeftOpen = 0;
       let lastChairPaired = 0;
@@ -4128,7 +4141,24 @@ export class HorseFleetManager {
              the number. `humanAtTable` is the same boolean it always was. */
           const humansAtTable = tableOccupiedSeats.filter((x) => !horseIdSet.has(x.user_id)).length;
           const humanAtTable = humansAtTable > 0;
+          const horsesAtTable = tableOccupiedSeats.length - humansAtTable;
+          const pendingOffersHere =
+            (humansWaitingByTable.get(table.id) ?? 0) + (pendingMovesByTable.get(table.id) ?? 0);
+          const antiStallBridge = needsTable2AntiStallBridge({
+            clusterId: table.cluster_id,
+            clusterTableCount: table.cluster_id
+              ? (clusterTableCounts.get(String(table.cluster_id)) ?? 0)
+              : 0,
+            isPrimaryMain: table.role === 'main' && Number(table.main_index) === 1,
+            createdAt: table.created_at,
+            nowMs: Date.now(),
+            seatedHumans: humansAtTable,
+            seatedHorses: horsesAtTable,
+            pendingOffers: pendingOffersHere,
+            maxPlayers: Number(table.max_players) || 0,
+          });
           if (
+            !antiStallBridge &&
             !horseUnionCashTableAllowed(
               table,
               playingHumansAtCashTable(tableOccupiedSeats, horseIdSet),
@@ -4352,6 +4382,9 @@ export class HorseFleetManager {
           const seedToDealable = !!table.cluster_id && currentCount < DEALABLE_MINIMUM;
           if (openingFeeder || seedToDealable) {
             seatTarget = Math.min(table.max_players, Math.max(seatTarget, DEALABLE_MINIMUM));
+          }
+          if (antiStallBridge) {
+            seatTarget = Math.min(table.max_players, Math.max(seatTarget, currentCount + 1));
           }
           const seatsAllowed = capBySeatedCount(seatTarget, currentCount, policy.maxPerTable);
           if (seatsAllowed <= 0) {

@@ -11,6 +11,7 @@
 
 import { supabase } from './client.js';
 import { pushFinancialUpdate } from '../financialPush.js';
+import { pushWaitlistSeatOpen } from '../waitlistSeatPush.js';
 import { reportError } from '../errorReporter.js';
 import { tableCountChangedFilter } from './tables.js';
 import type { LeavePendingOperation } from '../../observability/LeavePendingDiagnostic.js';
@@ -521,6 +522,8 @@ export async function notifyWaitlistSeatOpen(tableId: string): Promise<void> {
       reason?: string;
       user_id?: string;
       table_name?: string;
+      notification_id?: string;
+      hold_expires_in_seconds?: number;
       offers_expired?: number;
     };
 
@@ -538,6 +541,15 @@ export async function notifyWaitlistSeatOpen(tableId: string): Promise<void> {
         console.log(`[Waitlist] no offer at ${tableId.slice(0, 8)}: ${result.reason}`);
       }
       return;
+    }
+
+    if (result.user_id) {
+      pushWaitlistSeatOpen(result.user_id, {
+        tableId,
+        tableName: result.table_name ?? null,
+        holdSeconds: result.hold_expires_in_seconds ?? null,
+        notificationId: result.notification_id ?? null,
+      });
     }
 
     console.log(

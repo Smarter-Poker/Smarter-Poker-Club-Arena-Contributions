@@ -395,3 +395,68 @@ export function planHorseQueues(input: {
   }
   return { cancel, add };
 }
+
+/**
+ * TABLE-2 ANTI-STALL BRIDGE ON INITIAL SPAWN.
+ *
+ * When a freshly spawned secondary cash table (created within the last 5
+ * minutes in a cluster with >= 2 active tables) has 1 or 2 seated humans and
+ * 0 pending offers (for example because one of the 3 initial spawn waiters
+ * expired or declined), allow a single liquidity bridge horse to sit there so
+ * the 1-2 seated humans immediately get dealt cards instead of stalling
+ * short-handed. Once a 3rd human joins, a bridge horse is already seated, or
+ * the table ages past initial launch, normal horse policy resumes.
+ */
+export const TABLE2_ANTI_STALL_WINDOW_MS = 5 * 60_000;
+export const TABLE2_ANTI_STALL_MIN_CLUSTER_TABLES = 2;
+export const TABLE2_ANTI_STALL_MIN_HUMANS = 1;
+export const TABLE2_ANTI_STALL_MAX_HUMANS = 2;
+export const TABLE2_ANTI_STALL_BRIDGE_HORSES = 1;
+
+export interface Table2AntiStallInput {
+  clusterId: string | null | undefined;
+  clusterTableCount: number;
+  isPrimaryMain?: boolean;
+  createdAt: string | number | null | undefined;
+  nowMs: number;
+  seatedHumans: number;
+  seatedHorses: number;
+  pendingOffers: number;
+  maxPlayers: number;
+}
+
+/**
+ * PURE. Returns true when a freshly spawned secondary cluster table should
+ * accept a single liquidity bridge horse so 1-2 seated humans can be dealt
+ * cards without stalling short-handed.
+ */
+export function needsTable2AntiStallBridge(input: Table2AntiStallInput): boolean {
+  if (!input.clusterId) return false;
+  if (input.isPrimaryMain === true) return false;
+  if (input.clusterTableCount < TABLE2_ANTI_STALL_MIN_CLUSTER_TABLES) return false;
+  if (
+    input.seatedHumans < TABLE2_ANTI_STALL_MIN_HUMANS ||
+    input.seatedHumans > TABLE2_ANTI_STALL_MAX_HUMANS
+  ) {
+    return false;
+  }
+  if (input.pendingOffers > 0) return false;
+  if (input.seatedHorses >= TABLE2_ANTI_STALL_BRIDGE_HORSES) return false;
+  if (input.maxPlayers <= 0 || input.seatedHumans + input.seatedHorses >= input.maxPlayers) {
+    return false;
+  }
+  const createdMs =
+    typeof input.createdAt === 'number'
+      ? input.createdAt
+      : typeof input.createdAt === 'string'
+        ? Date.parse(input.createdAt)
+        : NaN;
+  if (!Number.isFinite(createdMs) || !Number.isFinite(input.nowMs)) return false;
+  const ageMs = input.nowMs - createdMs;
+  return ageMs >= 0 && ageMs <= TABLE2_ANTI_STALL_WINDOW_MS;
+}
+
+/** PURE. Returns 1 when the Table-2 anti-stall bridge applies, 0 otherwise. */
+export function table2AntiStallBridgeSeats(input: Table2AntiStallInput): number {
+  return needsTable2AntiStallBridge(input) ? TABLE2_ANTI_STALL_BRIDGE_HORSES : 0;
+}

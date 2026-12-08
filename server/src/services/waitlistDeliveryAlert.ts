@@ -9,6 +9,7 @@
  * sanctioned `raiseEngineAlert` path and auto-resolves it once clear.
  */
 import { raiseEngineAlert, resolveEngineAlert } from './engineAlerts.js';
+import { supabase } from './supabase/client.js';
 
 export const WAITLIST_STUCK_THRESHOLD = 3;
 export const WAITLIST_STUCK_GRACE_MS = 30_000;
@@ -113,5 +114,186 @@ export async function reportWaitlistStuckHealth(
       ALERT_COMPONENT,
       'All full cash games with >= 3 waiters have opened a 2nd table or cleared below threshold'
     );
+  }
+}
+
+/**
+ * WAITLIST DELIVERY SLA PRODUCTION ALERT (`WaitlistDeliverySlaDegraded`).
+ *
+ * Evaluates rolling 24h human `smarter_private.cash_seat_receipts` metrics
+ * (via `fn_cash_seat_service_report` on a lightweight 5-minute cadence, zero
+ * hot-path overhead):
+ *   - Fires when `totalHumanOffers >= 5` AND
+ *     (`expiredUnseen / totalHumanOffers > 0.10` OR `medianDisplayLatencyMs > 3000`).
+ *   - Auto-resolves via `resolveEngineAlert` when healthy.
+ */
+export const WAITLIST_SLA_ALERT_NAME = 'WaitlistDeliverySlaDegraded';
+export const WAITLIST_SLA_COMPONENT = 'cash-waitlist-delivery';
+export const WAITLIST_SLA_MIN_HUMAN_OFFERS = 5;
+export const WAITLIST_SLA_MAX_EXPIRED_UNSEEN_RATE = 0.1;
+export const WAITLIST_SLA_MAX_MEDIAN_DISPLAY_MS = 3_000;
+export const WAITLIST_SLA_POLL_INTERVAL_MS = 5 * 60_000;
+export const WAITLIST_SLA_WINDOW_MS = 24 * 60 * 60_000;
+
+export interface WaitlistDeliverySlaMetrics {
+  totalHumanOffers: number;
+  expiredUnseen: number;
+  medianDisplayLatencyMs: number | null;
+}
+
+export interface WaitlistDeliverySlaEvaluation {
+  degraded: boolean;
+  unseenRate: number;
+  expiredUnseenBreached: boolean;
+  displayLatencyBreached: boolean;
+  reasons: string[];
+}
+
+/**
+ * PURE. Evaluates rolling 24h human receipt metrics against the waitlist
+ * delivery SLA thresholds.
+ */
+export function evaluateWaitlistDeliverySla(
+  metrics: WaitlistDeliverySlaMetrics
+): WaitlistDeliverySlaEvaluation {
+  const total = Number.isFinite(metrics.totalHumanOffers)
+    ? Math.max(0, Math.floor(metrics.totalHumanOffers))
+    : 0;
+  const expiredUnseen = Number.isFinite(metrics.expiredUnseen)
+    ? Math.max(0, Math.floor(metrics.expiredUnseen))
+    : 0;
+  const unseenRate = total > 0 ? expiredUnseen / total : 0;
+
+  if (total < WAITLIST_SLA_MIN_HUMAN_OFFERS) {
+    return {
+      degraded: false,
+      unseenRate,
+      expiredUnseenBreached: false,
+      displayLatencyBreached: false,
+      reasons: [],
+    };
+  }
+
+  const expiredUnseenBreached = unseenRate > WAITLIST_SLA_MAX_EXPIRED_UNSEEN_RATE;
+  const displayLatencyBreached =
+    metrics.medianDisplayLatencyMs !== null &&
+    Number.isFinite(metrics.medianDisplayLatencyMs) &&
+    metrics.medianDisplayLatencyMs > WAITLIST_SLA_MAX_MEDIAN_DISPLAY_MS;
+
+  const reasons: string[] = [];
+  if (expiredUnseenBreached) {
+    reasons.push(
+      `Expired Unseen Rate ${(unseenRate * 100).toFixed(1)}% (${expiredUnseen}/${total}) Exceeds 10%`
+    );
+  }
+  if (displayLatencyBreached && metrics.medianDisplayLatencyMs !== null) {
+    reasons.push(
+      `Median Display Latency ${Math.round(metrics.medianDisplayLatencyMs)}ms Exceeds ${WAITLIST_SLA_MAX_MEDIAN_DISPLAY_MS}ms`
+    );
+  }
+
+  return {
+    degraded: expiredUnseenBreached || displayLatencyBreached,
+    unseenRate,
+    expiredUnseenBreached,
+    displayLatencyBreached,
+    reasons,
+  };
+}
+
+/**
+ * PURE. Extracts `WaitlistDeliverySlaMetrics` from the JSONB payload returned
+ * by `public.fn_cash_seat_service_report(p_from, p_to)`.
+ */
+export function parseCashSeatServiceReportMetrics(
+  report: unknown
+): WaitlistDeliverySlaMetrics | null {
+  if (!report || typeof report !== 'object' || Array.isArray(report)) return null;
+  const obj = report as Record<string, unknown>;
+  if (obj.valid_window === false) return null;
+  const humans = obj.humans;
+  if (!humans || typeof humans !== 'object' || Array.isArray(humans)) return null;
+  const h = humans as Record<string, unknown>;
+
+  const totalHumanOffers = Number(h.offered ?? 0);
+  if (!Number.isFinite(totalHumanOffers) || totalHumanOffers < 0) return null;
+
+  const endReasons =
+    h.end_reasons && typeof h.end_reasons === 'object' && !Array.isArray(h.end_reasons)
+      ? (h.end_reasons as Record<string, unknown>)
+      : {};
+  const expiredUnseen = Number(endReasons.expired_unseen ?? 0);
+
+  const p50Seconds = h.display_after_offer_p50_s;
+  const medianDisplayLatencyMs =
+    p50Seconds !== null && p50Seconds !== undefined && Number.isFinite(Number(p50Seconds))
+      ? Number(p50Seconds) * 1000
+      : null;
+
+  return {
+    totalHumanOffers: Math.max(0, Math.floor(totalHumanOffers)),
+    expiredUnseen: Number.isFinite(expiredUnseen) ? Math.max(0, Math.floor(expiredUnseen)) : 0,
+    medianDisplayLatencyMs,
+  };
+}
+
+let slaCurrentlyFiring = false;
+let lastSlaCheckMs = 0;
+
+/** Test helper to reset module-level SLA alert and cadence state. */
+export function resetWaitlistDeliverySlaStateForTests(): void {
+  slaCurrentlyFiring = false;
+  lastSlaCheckMs = 0;
+}
+
+/**
+ * Evaluates human receipt metrics and raises or auto-resolves the
+ * `WaitlistDeliverySlaDegraded` production alert.
+ */
+export async function reportWaitlistDeliverySla(
+  metrics: WaitlistDeliverySlaMetrics
+): Promise<WaitlistDeliverySlaEvaluation> {
+  const evaluation = evaluateWaitlistDeliverySla(metrics);
+  if (evaluation.degraded) {
+    slaCurrentlyFiring = true;
+    await raiseEngineAlert({
+      alertname: WAITLIST_SLA_ALERT_NAME,
+      component: WAITLIST_SLA_COMPONENT,
+      severity: 'warning',
+      summary: 'Waitlist Seat Offer Delivery SLA Degraded Over Rolling 24h Window',
+      description: `Human Offers: ${metrics.totalHumanOffers}. ${evaluation.reasons.join('. ')}. Check Push Dispatch And Realtime Offer Delivery.`,
+    });
+  } else if (slaCurrentlyFiring) {
+    slaCurrentlyFiring = false;
+    await resolveEngineAlert(
+      WAITLIST_SLA_ALERT_NAME,
+      WAITLIST_SLA_COMPONENT,
+      'Waitlist Seat Offer Delivery SLA Recovered Within Thresholds Over Rolling 24h Window'
+    );
+  }
+  return evaluation;
+}
+
+/**
+ * Lightweight 5-minute cadence check against `fn_cash_seat_service_report`
+ * over the rolling 24h window. Returns null when throttled or unreadable so
+ * callers have zero hot-path overhead and never throw.
+ */
+export async function maybeCheckWaitlistDeliverySla(
+  nowMs: number = Date.now()
+): Promise<WaitlistDeliverySlaEvaluation | null> {
+  if (nowMs - lastSlaCheckMs < WAITLIST_SLA_POLL_INTERVAL_MS) return null;
+  lastSlaCheckMs = nowMs;
+  try {
+    const { data, error } = await supabase.rpc('fn_cash_seat_service_report', {
+      p_from: new Date(nowMs - WAITLIST_SLA_WINDOW_MS).toISOString(),
+      p_to: new Date(nowMs).toISOString(),
+    });
+    if (error) return null;
+    const metrics = parseCashSeatServiceReportMetrics(data);
+    if (!metrics) return null;
+    return await reportWaitlistDeliverySla(metrics);
+  } catch {
+    return null;
   }
 }
