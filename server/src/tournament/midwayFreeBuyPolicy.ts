@@ -1,17 +1,17 @@
-/** THE MIDWAY UNION'S DAILY FREE BUY ROTATION (owner rulings 2026-11-02 and
- * 2026-11-04). Five Free Buys a day, each with its own format:
+/** THE MIDWAY UNION'S DAILY FREE BUY ROTATION (owner rulings 2026-11-02,
+ * 2026-11-04, and 2026-12-07). Five Free Buys a day, each with its own format:
  *
  *   08:30 Morning     regular  250 guarantee, 1-chip rebuys and add-ons
- *   12:30 Midday      pko      promo-funded 1-chip PKO heads, 1-chip rebuys
- *   16:30 Afternoon   aiof     all-in-or-fold, 500 guarantee, 1-chip rebuys
- *   20:30 Prime Time  mystery  every chip splits 0.50 bounty / 0.50 prize pool
+ *   12:30 Midday      pko      promo-funded 1-chip PKO heads, 1-chip rebuys and add-ons
+ *   16:30 Afternoon   aiof     all-in-or-fold, 500 guarantee, 1-chip rebuys and add-ons
+ *   20:30 Prime Time  mystery  every chip splits 0.50 bounty / 0.50 prize pool, 1-chip rebuys and add-ons
  *   00:30 Midnight    pko      same as Midday
  *
  * Midway funds every free initial one-chip entry from its promo wallet; every
  * rebuy and add-on is the player's own chip and goes to the event's pools. No
  * entry rake. Funding belongs to registration's atomic database transaction,
- * never to this creation-time policy. Rebuys (and add-ons, where offered) run
- * for the first hour: late registration, plus the one add-on break. */
+ * never to this creation-time policy. Rebuys and add-ons run for the first
+ * hour: late registration, plus the one add-on break. */
 export const MIDWAY_FREE_BUY_UNION_ID = 'fade0000-0000-0000-0000-000000000001';
 
 export type MidwayFreeBuyFormatKey = 'regular' | 'pko' | 'aiof' | 'mystery';
@@ -25,21 +25,15 @@ const ENTRY = {
 } as const;
 
 /** One add-on of the starting stack, open from sit-down through the add-on
- * break at the end of the first hour (addon_levels 1 past late registration). */
+ * break at the end of the first hour (addon_levels 1 past late registration).
+ * Owner 2026-12-07: every rebuy tournament includes an add-on, including all
+ * four Midway Free Buy formats. */
 const ADD_ON = {
   addOnAvailable: true,
   addonFromStart: true,
   addonCost: 1,
   addonChips: 3000,
   addonLevels: 1,
-} as const;
-
-const NO_ADD_ON = {
-  addOnAvailable: false,
-  addonFromStart: false,
-  addonCost: null,
-  addonChips: null,
-  addonLevels: null,
 } as const;
 
 const NO_BOUNTY = {
@@ -49,7 +43,7 @@ const NO_BOUNTY = {
   bountyAmount: 0,
 } as const;
 
-/** The 2026-11-02 promo-funded PKO, unchanged (Midday and Midnight). */
+/** The promo-funded PKO (Midday and Midnight), with mandatory 1-chip add-on (owner 2026-12-07). */
 export const MIDWAY_FREE_BUY_SCHEDULE_POLICY = {
   midwayFreeBuyFormat: 'promo-pko-v1',
   ...ENTRY,
@@ -58,7 +52,7 @@ export const MIDWAY_FREE_BUY_SCHEDULE_POLICY = {
   isPko: true,
   isMysteryBounty: false,
   bountyAmount: 1,
-  ...NO_ADD_ON,
+  ...ADD_ON,
 } as const;
 
 /** The tournament_schedules.config keys each format writes (camelCase, as the
@@ -78,7 +72,7 @@ export const MIDWAY_FREE_BUY_FORMATS = {
     ...ENTRY,
     guaranteedPrize: 500,
     ...NO_BOUNTY,
-    ...NO_ADD_ON,
+    ...ADD_ON,
     allInOrFold: true,
   },
   mystery: {
@@ -124,10 +118,10 @@ export function midwayFreeBuyPolicyFor(name: unknown): MidwayFreeBuySchedulePoli
 }
 
 export const MIDWAY_FREE_BUY_DESCRIPTIONS: Readonly<Record<MidwayFreeBuyFormatKey, string>> = {
-  pko: 'Free Entry. Midway Promo Funds Your 1-Chip Bounty. 1-Chip Rebuys. No Add-Ons Or Rake. All Prizes Are Bounties: 50% To Your Wallet, 50% To Your Head. The Winner Keeps Their Bounty.',
+  pko: 'Free Entry. Midway Promo Funds Your 1-Chip Bounty. 1-Chip Rebuys And Add-Ons For The First Hour. No Rake. Bounties Split 50% To Your Wallet, 50% To Your Head. The Winner Keeps Their Bounty.',
   regular:
     'Free Entry. Midway Promo Funds Your Entry. 250 Chip Guarantee. 1-Chip Rebuys And Add-Ons For The First Hour. No Rake.',
-  aiof: 'All-In Or Fold. Free Entry. Midway Promo Funds Your Entry. 500 Chip Guarantee. 1-Chip Rebuys For The First Hour. No Add-Ons Or Rake.',
+  aiof: 'All-In Or Fold. Free Entry. Midway Promo Funds Your Entry. 500 Chip Guarantee. 1-Chip Rebuys And Add-Ons For The First Hour. No Rake.',
   mystery:
     'Mystery Bounty. Free Entry. Midway Promo Funds Your 1-Chip Entry: Half To The Mystery Bounty Pool, Half To The Prize Pool. 1-Chip Rebuys And Add-Ons For The First Hour Split The Same Way. No Rake.',
 };

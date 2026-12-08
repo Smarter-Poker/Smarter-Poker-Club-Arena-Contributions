@@ -2370,7 +2370,8 @@ export class ScheduledTournamentService {
 
     const isRebuy = type === 'rebuy' || asBool(cfg.isRebuy) || asBool(cfg.rebuy);
     const isReentry = type === 'reentry' || isRebuy || asBool(cfg.isReentry);
-    const addOn = asBool(cfg.addOnAvailable) || asBool(cfg.addOn);
+    // Owner 2026-12-07: every rebuy tournament includes an add-on.
+    const addOn = isRebuy || asBool(cfg.addOnAvailable) || asBool(cfg.addOn);
     const lateRegLevels = isSng || isSpin ? 0 : clampInt(cfg.lateRegistrationLevels, 0, 100, 8);
 
     const restartEveryRaw = Number(cfg.restartEveryMinutes);
@@ -2456,7 +2457,7 @@ export class ScheduledTournamentService {
       addon_cost: addOn
         ? isSatellite
           ? buyInAmount + buyInFee
-          : wholeChips(cfg.addOnCost ?? cfg.addonCost) || split.total
+          : wholeChips(cfg.addOnCost ?? cfg.addonCost) || wholeChips(cfg.rebuyCost) || split.total
         : null,
       /* AN ADD-ON PAYS THE STARTING STACK, EXACTLY (Dan 2026-11-01): "THE ADD
          ON SHOULD BE THE SAME AMOUNT OF CHIPS THAT YOU START WITH IN THE

@@ -3154,7 +3154,8 @@ export function recurringMttRow(
     config.type === 'mystery_bounty' ? Math.round(bountyAmount * MYSTERY_MAX_MULT * 100) / 100 : 0;
   const lateRegLevels = owner.xmtt ? 10 : 8;
   const rebuy = (config as { rebuy?: boolean }).rebuy === true;
-  const addOn = (config as { addOn?: boolean }).addOn === true;
+  // Owner 2026-12-07: every rebuy tournament includes an add-on.
+  const addOn = rebuy || (config as { addOn?: boolean }).addOn === true;
   return {
     club_id: owner.clubId,
     union_id: owner.unionId,
@@ -5232,10 +5233,21 @@ export class TournamentRecurringService {
             rebuy_levels: (config as { rebuy?: boolean }).rebuy ? 6 : null,
             max_rebuys: (config as { rebuy?: boolean }).rebuy ? 2 : null,
             max_reentries: (config as { rebuy?: boolean }).rebuy ? 1 : null,
-            add_on_available: (config as { addOn?: boolean }).addOn === true,
-            addon_cost: (config as { addOn?: boolean }).addOn ? split.total : null,
-            addon_chips: (config as { addOn?: boolean }).addOn ? config.startingStack : null,
-            addon_levels: (config as { addOn?: boolean }).addOn ? 1 : null,
+            add_on_available:
+              (config as { rebuy?: boolean }).rebuy === true ||
+              (config as { addOn?: boolean }).addOn === true,
+            addon_cost:
+              (config as { rebuy?: boolean }).rebuy || (config as { addOn?: boolean }).addOn
+                ? split.total
+                : null,
+            addon_chips:
+              (config as { rebuy?: boolean }).rebuy || (config as { addOn?: boolean }).addOn
+                ? config.startingStack
+                : null,
+            addon_levels:
+              (config as { rebuy?: boolean }).rebuy || (config as { addOn?: boolean }).addOn
+                ? 1
+                : null,
             // FREEROLLS ARE FREE BUY (Dan 2026-09-02): 0 to enter, rebuys and
             // add-ons on at 1 chip each. Spread LAST so it wins over the
             // template's opt-in keys above. Empty for any paid event.
@@ -5473,10 +5485,21 @@ export class TournamentRecurringService {
             rebuy_levels: (config as { rebuy?: boolean }).rebuy ? 6 : null,
             max_rebuys: (config as { rebuy?: boolean }).rebuy ? 2 : null,
             max_reentries: (config as { rebuy?: boolean }).rebuy ? 1 : null,
-            add_on_available: (config as { addOn?: boolean }).addOn === true,
-            addon_cost: (config as { addOn?: boolean }).addOn ? split.total : null,
-            addon_chips: (config as { addOn?: boolean }).addOn ? config.startingStack : null,
-            addon_levels: (config as { addOn?: boolean }).addOn ? 1 : null,
+            add_on_available:
+              (config as { rebuy?: boolean }).rebuy === true ||
+              (config as { addOn?: boolean }).addOn === true,
+            addon_cost:
+              (config as { rebuy?: boolean }).rebuy || (config as { addOn?: boolean }).addOn
+                ? split.total
+                : null,
+            addon_chips:
+              (config as { rebuy?: boolean }).rebuy || (config as { addOn?: boolean }).addOn
+                ? config.startingStack
+                : null,
+            addon_levels:
+              (config as { rebuy?: boolean }).rebuy || (config as { addOn?: boolean }).addOn
+                ? 1
+                : null,
             // FREEROLLS ARE FREE BUY (Dan 2026-09-02): 0 to enter, rebuys and
             // add-ons on at 1 chip each. Spread LAST so it wins over the
             // template's opt-in keys above. Empty for any paid event.

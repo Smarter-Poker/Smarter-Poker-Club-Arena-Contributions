@@ -1151,9 +1151,16 @@ class TournamentService {
       isReentry: config.isReentry || false,
       rebuyCost: config.rebuyCost || 0,
       rebuyChips: config.rebuyChips || 0,
-      addOnAvailable: config.addOnAvailable || false,
-      addOnCost: config.addOnCost || 0,
-      addOnChips: config.addOnChips || 0,
+      // Owner 2026-12-07: every rebuy tournament includes an add-on.
+      addOnAvailable: Boolean(config.isRebuy || config.addOnAvailable),
+      addOnCost:
+        config.isRebuy || config.addOnAvailable
+          ? config.addOnCost || config.rebuyCost || config.buyIn || 0
+          : 0,
+      addOnChips:
+        config.isRebuy || config.addOnAvailable
+          ? config.addOnChips || config.startingStack || 0
+          : 0,
       addOnLevels: config.addOnLevels || 1,
       freeBuy: config.freeBuy === true,
       addOnFromStart: config.addOnFromStart === true,

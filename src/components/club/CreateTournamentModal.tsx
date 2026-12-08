@@ -475,12 +475,15 @@ export default function CreateTournamentModal({
     startingStack: parseInt(startingChips),
     rebuyChips: isRebuy || isReentry ? parseInt(rebuyChips) || parseInt(startingChips) : undefined,
     rebuyLevels: isRebuy || isReentry ? parseInt(lateRegLevels) || 8 : undefined,
-    addOnChips: addOnAvailable
-      ? parseInt(startingChips)
-      : undefined /* Dan 2026-11-01: an add-on pays the starting stack, exactly */,
-    addOnLevels: addOnAvailable ? 1 : undefined,
+    addOnChips:
+      addOnAvailable || isRebuy
+        ? parseInt(startingChips)
+        : undefined /* Dan 2026-11-01: an add-on pays the starting stack, exactly */,
+    addOnLevels: addOnAvailable || isRebuy ? 1 : undefined,
   });
   const isFreeBuy = freeBuyTerms.freeBuy === true;
+  // Owner 2026-12-07: every rebuy tournament includes an add-on.
+  const effectiveAddOnAvailable = addOnAvailable || isRebuy || isFreeBuy;
   const showCustomBlinds =
     !isSngOrSpin && mttPreset !== null
       ? mttPreset === 'custom'
@@ -941,7 +944,7 @@ export default function CreateTournamentModal({
               [string, string, boolean]
             >)
           : []),
-        ...(addOnAvailable && addOnCost.trim()
+        ...(effectiveAddOnAvailable && addOnCost.trim()
           ? ([['Add-on cost', addOnCost, true]] as Array<[string, string, boolean]>)
           : []),
         ...(isBountyFormat
@@ -1084,15 +1087,17 @@ export default function CreateTournamentModal({
         rebuyChips:
           isRebuy || isReentry ? parseInt(rebuyChips) || parseInt(startingChips) : undefined,
         rebuyCost: isRebuy || isReentry ? Math.round(Number(rebuyCost)) || parsedBuyIn : undefined,
-        addOnAvailable,
-        addOnChips: addOnAvailable
+        addOnAvailable: effectiveAddOnAvailable,
+        addOnChips: effectiveAddOnAvailable
           ? parseInt(startingChips)
           : undefined /* Dan 2026-11-01: an add-on pays the starting stack, exactly */,
-        addOnCost: addOnAvailable ? Math.round(Number(addOnCost)) || parsedBuyIn : undefined,
+        addOnCost: effectiveAddOnAvailable
+          ? Math.round(Number(addOnCost)) || Math.round(Number(rebuyCost)) || parsedBuyIn
+          : undefined,
         // Exactly one 60-second add-on period begins when rebuys close.
         // `addonBreakMinutes` carries the duration; addonLevels remains one
         // only for compatibility with older database rows.
-        addOnLevels: addOnAvailable ? 1 : undefined,
+        addOnLevels: effectiveAddOnAvailable ? 1 : undefined,
         freeBuy: mttEntryRules === 'free_buy',
         // One window, opening at sit-down and staying open through the break.
         addOnFromStart: mttEntryRules === 'free_buy',
@@ -1163,7 +1168,7 @@ export default function CreateTournamentModal({
           maxSeatsTheDeckAllows(gameVariant.toLowerCase()),
           fieldCap ?? 10
         ),
-        addonBreakMinutes: addOnAvailable ? 1 : undefined,
+        addonBreakMinutes: effectiveAddOnAvailable ? 1 : undefined,
         earlyBirdEnabled,
         earlyBirdChips: earlyBirdEnabled
           ? Math.max(0, Math.round(Number(earlyBirdChips) || 0))
@@ -2230,10 +2235,15 @@ export default function CreateTournamentModal({
                     <div className={styles.toggleRow}>
                       <Toggle
                         label="Allow Add-Ons"
-                        value={addOnAvailable || isFreeBuy}
+                        value={effectiveAddOnAvailable}
                         onChange={setAddOnAvailable}
-                        disabled={isFreeBuy}
+                        disabled={isRebuy || isFreeBuy}
                       />
+                      {isRebuy && !isFreeBuy && (
+                        <span className={styles.helperText}>
+                          Included Automatically On All Rebuy Tournaments
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -2300,7 +2310,7 @@ export default function CreateTournamentModal({
                   </>
                 )}
 
-                {(addOnAvailable || isFreeBuy) && (
+                {effectiveAddOnAvailable && (
                   <div className={styles.row} style={{ marginTop: 8 }}>
                     <div className={styles.col}>
                       <div className={styles.formGroup}>

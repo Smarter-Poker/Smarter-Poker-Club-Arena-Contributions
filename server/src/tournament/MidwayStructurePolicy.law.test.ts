@@ -106,7 +106,8 @@ describe('Midway standard structures through the actual scheduled creator', () =
       if (config.guaranteedPrize != null && !row.free_buy)
         expect(row.guaranteed_prize).toBe(config.guaranteedPrize);
       expect(row.is_rebuy).toBe(true);
-      if (!row.free_buy) expect(row.add_on_available).toBe(!/^Sunday[ -]?200(?:\b|$)/i.test(name));
+      // Owner 2026-12-07: every rebuy tournament includes an add-on.
+      expect(row.add_on_available).toBe(true);
       if (row.is_rebuy) {
         expect(row.rebuy_levels).toBe(row.late_reg_levels);
         expect(row.rebuy_chips).toBe(row.starting_chips);
@@ -229,12 +230,14 @@ describe('Midway standard structures through the actual scheduled creator', () =
       });
     }
     expect(
-      withMidwayStructure({ ...base, name: 'Sunday 200', add_on_available: true })
+      withMidwayStructure({ ...base, name: 'Sunday 200', add_on_available: false })
     ).toMatchObject({
       is_rebuy: true,
       rebuy_cost: 20,
-      add_on_available: false,
-      addon_cost: null,
+      add_on_available: true,
+      addon_cost: 20,
+      addon_chips: 5000,
+      addon_levels: 1,
     });
     expect(withMidwayStructure({ ...base, rebuy_cost: 7, addon_cost: 9 })).toMatchObject({
       rebuy_cost: 7,

@@ -549,14 +549,15 @@ describe('the row a Free Buy is created as', () => {
     expect(row.free_buy).toBe(true);
   });
 
-  it('funds the Midday and Midnight PKO head with no fixed guarantee or add-on', () => {
+  it('funds the Midday and Midnight PKO head with 1-chip rebuys and add-ons (owner 2026-12-07)', () => {
     for (const hour of [12, 0]) {
       const row = rowFor(0, hour);
       expect(row.guaranteed_prize).toBe(0);
       expect(row.starting_chips).toBe(3000);
       expect(row.rebuy_cost).toBe(1);
-      expect(row.addon_cost).toBeNull();
-      expect(row.addon_chips).toBeNull();
+      expect(row.add_on_available).toBe(true);
+      expect(row.addon_cost).toBe(1);
+      expect(row.addon_chips).toBe(3000);
     }
   });
 
@@ -578,13 +579,14 @@ describe('the row a Free Buy is created as', () => {
     });
   });
 
-  it('runs the Afternoon all-in-or-fold at 500 with rebuys only', () => {
+  it('runs the Afternoon all-in-or-fold at 500 with 1-chip rebuys and add-ons (owner 2026-12-07)', () => {
     expect(rowFor(0, 16)).toMatchObject({
       guaranteed_prize: 500,
       is_bounty: false,
       all_in_or_fold: true,
-      add_on_available: false,
-      addon_cost: null,
+      add_on_available: true,
+      addon_cost: 1,
+      addon_chips: 3000,
     });
   });
 
@@ -612,10 +614,10 @@ describe('the row a Free Buy is created as', () => {
     expect(Number(row.rebuy_cost)).toBeGreaterThan(0);
   });
 
-  it('disables add-ons throughout the PKO', () => {
+  it('enables add-ons on the PKO (owner 2026-12-07)', () => {
     const row = rowFor(0, 12);
-    expect(row.add_on_available).toBe(false);
-    expect(row.addon_from_start).toBe(false);
+    expect(row.add_on_available).toBe(true);
+    expect(row.addon_from_start).toBe(true);
   });
 
   it('rebuys close exactly when late registration does', () => {

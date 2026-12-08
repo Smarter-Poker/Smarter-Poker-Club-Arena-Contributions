@@ -184,6 +184,11 @@ export const FREE_BUY_PREVIOUS_GUARANTEES: Record<FreeBuyTier, number> = {
  * both shapes. auditFreeBuyRow reads every Midway event from here on against
  * its slot's own format (midwayFreeBuyPolicy.ts). */
 export const MIDWAY_FREE_BUY_ROTATION_FROM_MS = Date.parse('2026-11-05T14:30:00Z');
+/** Owner 2026-12-07: every rebuy tournament includes an add-on, including all
+ * four Midway Free Buy formats (pko and aiof joined regular and mystery).
+ * Events starting before this timestamp ran under the old no-addon rule and
+ * stay valid during the rolling 24-hour audit window. */
+export const MIDWAY_FREE_BUY_UNIVERSAL_ADDON_FROM_MS = Date.parse('2026-12-08T06:00:00Z');
 
 /**
  * 20261108212837 (2026-11-08 21:28 UTC) stripped the repeated opening blind
@@ -947,15 +952,13 @@ export function auditFreeBuyRow(
           : `the ${format} Free Buy is all-in-or-fold`
       );
   }
-  if (bountyOnly || format === 'aiof') {
-    if (bountyOnly) say(num(row.bounty_amount) === 1, 'initial bounty is not one chip');
-    say(
-      row.add_on_available === false && row.addon_from_start === false,
-      bountyOnly
-        ? 'bounty-only Free Buy allows add-ons'
-        : 'the all-in-or-fold Free Buy allows add-ons'
-    );
-  } else {
+  if (bountyOnly) say(num(row.bounty_amount) === 1, 'initial bounty is not one chip');
+  const legacyNoAddonAllowed =
+    (bountyOnly || format === 'aiof') &&
+    startMs < MIDWAY_FREE_BUY_UNIVERSAL_ADDON_FROM_MS &&
+    row.add_on_available === false &&
+    row.addon_from_start === false;
+  if (!legacyNoAddonAllowed) {
     say(
       num(row.addon_cost) === cfg.addOnCost,
       `add-on ${row.addon_cost}, the ${slot.tier} tier is ${cfg.addOnCost}`

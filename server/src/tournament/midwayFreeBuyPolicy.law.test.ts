@@ -38,7 +38,7 @@ describe('the Midway daily Free Buy rotation (owner 2026-11-04)', () => {
     expect(midwayFreeBuyPolicyFor('Night Owl Special (NLH)')).toBeNull();
   });
 
-  it('keeps the 12:30 PM and 12:30 AM PKO exactly as published on 2026-11-02', () => {
+  it('runs the 12:30 PM and 12:30 AM PKO with 1-chip rebuys and add-ons (owner 2026-12-07)', () => {
     for (const name of ['Midday Free Buy (NLH)', 'Midnight Free Buy (NLH)']) {
       const row = named(name);
       expect(row).toMatchObject({
@@ -52,17 +52,17 @@ describe('the Midway daily Free Buy rotation (owner 2026-11-04)', () => {
         rebuy_cost: 1,
         is_rebuy: true,
         is_reentry: true,
-        add_on_available: false,
-        addon_from_start: false,
-        addon_cost: null,
-        addon_chips: null,
-        addon_levels: null,
+        add_on_available: true,
+        addon_from_start: true,
+        addon_cost: 1,
+        addon_chips: 3000,
+        addon_levels: 1,
         all_in_or_fold: false,
         starting_chips: 3000,
         late_reg_levels: 12,
         rebuy_levels: 12,
         short_description:
-          'Free Entry. Midway Promo Funds Your 1-Chip Bounty. 1-Chip Rebuys. No Add-Ons Or Rake. All Prizes Are Bounties: 50% To Your Wallet, 50% To Your Head. The Winner Keeps Their Bounty.',
+          'Free Entry. Midway Promo Funds Your 1-Chip Bounty. 1-Chip Rebuys And Add-Ons For The First Hour. No Rake. Bounties Split 50% To Your Wallet, 50% To Your Head. The Winner Keeps Their Bounty.',
       });
       expect(withMidwayFreeBuyPolicy(row)).toEqual(row);
     }
@@ -94,7 +94,7 @@ describe('the Midway daily Free Buy rotation (owner 2026-11-04)', () => {
     expect(withMidwayFreeBuyPolicy(row)).toEqual(row);
   });
 
-  it('runs the 4:30 PM as all-in-or-fold, 500 guarantee, rebuys only', () => {
+  it('runs the 4:30 PM as all-in-or-fold, 500 guarantee, 1-chip rebuys and add-ons (owner 2026-12-07)', () => {
     const row = named('Afternoon Free Buy (NLH)');
     expect(row).toMatchObject({
       guaranteed_prize: 500,
@@ -104,14 +104,14 @@ describe('the Midway daily Free Buy rotation (owner 2026-11-04)', () => {
       bounty_amount: 0,
       rebuy_cost: 1,
       is_rebuy: true,
-      add_on_available: false,
-      addon_from_start: false,
-      addon_cost: null,
-      addon_chips: null,
-      addon_levels: null,
+      add_on_available: true,
+      addon_from_start: true,
+      addon_cost: 1,
+      addon_chips: 3000,
+      addon_levels: 1,
       all_in_or_fold: true,
       short_description:
-        'All-In Or Fold. Free Entry. Midway Promo Funds Your Entry. 500 Chip Guarantee. 1-Chip Rebuys For The First Hour. No Add-Ons Or Rake.',
+        'All-In Or Fold. Free Entry. Midway Promo Funds Your Entry. 500 Chip Guarantee. 1-Chip Rebuys And Add-Ons For The First Hour. No Rake.',
     });
     expect(withMidwayFreeBuyPolicy(row)).toEqual(row);
   });
@@ -182,7 +182,14 @@ describe('the persistent fixed board carries each slot its own Midway format', (
     }
     expect(
       fixedBoardRowFor(club, FIXED_BOARD.find((e) => e.name === 'Afternoon Free Buy (NLH)')!).config
-    ).toMatchObject({ allInOrFold: true, guaranteedPrize: 500, addOnAvailable: false });
+    ).toMatchObject({
+      allInOrFold: true,
+      guaranteedPrize: 500,
+      addOnAvailable: true,
+      addonCost: 1,
+      addonChips: 3000,
+      addonLevels: 1,
+    });
     expect(
       fixedBoardRowFor(club, FIXED_BOARD.find((e) => e.name === 'Prime Time Free Buy (NLH)')!)
         .config

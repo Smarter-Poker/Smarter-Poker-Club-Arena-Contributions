@@ -587,7 +587,9 @@ describe('creator controls describe the committed purchase and mystery contracts
       expect(purchaseField(label)).not.toBeDisabled();
       fireEvent.change(purchaseField(label), { target: { value } });
     }
-    expect(screen.getByRole('switch', { name: 'Allow Add-Ons' })).not.toBeDisabled();
+    // Owner 2026-12-07: every rebuy tournament includes an add-on (locked ON), while price remains editable.
+    expect(screen.getByRole('switch', { name: 'Allow Add-Ons' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Allow Add-Ons' })).toBeDisabled();
     expect(screen.getByText('One 60-Second Period When The Rebuy Period Closes')).toBeVisible();
     const config = tournamentService.buildRpcConfig(await submitDraft(container));
     expect(config).toMatchObject({

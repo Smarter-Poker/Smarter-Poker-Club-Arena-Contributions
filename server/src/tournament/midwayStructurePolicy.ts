@@ -88,7 +88,8 @@ export function withMidwayStructure<T extends Record<string, unknown>>(
     /\bfreeze[ -]?out\b/i.test(String(authored.name ?? row.name));
   const rebuy = !explicitFreezeout;
   const reentry = rebuy;
-  const addon = rebuy && !/^Sunday[ -]?200(?:\b|$)/i.test(String(row.name));
+  // Owner 2026-12-07: every rebuy tournament includes an add-on (no Sunday 200 carve-out).
+  const addon = rebuy;
   const purchaseCost = (value: unknown): number => {
     const existing = Number(value);
     return Number.isFinite(existing) && existing > 0 ? existing : free ? 1 : netEntry + entryFee;
