@@ -27,10 +27,11 @@ export interface WaitlistSeatPushPayload {
   type: 'waitlist_seat_open';
   priority: 'high';
   title: string;
-  body: string;
+  message: string;
   url: string;
   data: {
     type: 'waitlist_seat_open';
+    priority: 'high';
     table_id: string;
     url: string;
     notification_id: string | null;
@@ -70,10 +71,11 @@ export function buildWaitlistSeatOpenPushPayload(
     type: 'waitlist_seat_open',
     priority: 'high',
     title: cleanName ? `Seat Open: ${cleanName}` : 'Seat Open',
-    body: `Your Seat At ${displayTable} Is Held For ${holdSeconds} Seconds. Tap To Sit Down Now.`,
+    message: `Your Seat At ${displayTable} Is Held For ${holdSeconds} Seconds. Tap To Sit Down Now.`,
     url,
     data: {
       type: 'waitlist_seat_open',
+      priority: 'high',
       table_id: opts.tableId,
       url,
       notification_id: opts.notificationId ?? null,
@@ -96,14 +98,10 @@ function resolvePushConfig(env: Record<string, string | undefined>): {
   url: string;
   secret: string;
 } | null {
-  const secret =
-    env.PUSH_DISPATCH_SECRET?.trim() ||
-    env.INTERNAL_PUSH_SECRET?.trim() ||
-    env.PUSH_WEBHOOK_SECRET?.trim() ||
-    '';
+  const secret = env.ADMIN_ROUTE_SECRET?.trim() || '';
   if (!secret) return null;
   const url =
-    env.PUSH_DISPATCH_URL?.trim() || env.WORLD_HUB_PUSH_URL?.trim() || DEFAULT_PUSH_DISPATCH_URL;
+    env.WORLD_HUB_PUSH_URL?.trim() || env.PUSH_DISPATCH_URL?.trim() || DEFAULT_PUSH_DISPATCH_URL;
   return { url, secret };
 }
 
@@ -143,16 +141,13 @@ export async function pushWaitlistSeatOpenNow(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.secret}`,
-        'x-push-secret': config.secret,
+        'x-admin-secret': config.secret,
       },
       body: JSON.stringify({
-        userId,
-        type: payload.type,
-        priority: payload.priority,
         title: payload.title,
-        body: payload.body,
+        message: payload.message,
         url: payload.url,
+        externalUserIds: [userId],
         data: payload.data,
       }),
       signal: ctl.signal,

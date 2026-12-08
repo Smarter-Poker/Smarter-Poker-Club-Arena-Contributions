@@ -373,4 +373,23 @@ describe('Table-2 anti-stall bridge on initial spawn', () => {
     expect(plan.add).toEqual([]);
     expect(plan.cancel).toEqual([]);
   });
+
+  it('HorseFleetManager computes pendingOffersHere from humansNotifiedByTable only (never waiting rows)', () => {
+    const src = readFileSync(join(__dirname, 'HorseFleetManager.ts'), 'utf8');
+    // pendingOffersHere must use humansNotifiedByTable, NOT humansWaitingByTable
+    expect(src).toMatch(
+      /const pendingOffersHere\s*=\s*\(humansNotifiedByTable\.get\(table\.id\)\s*\?\?\s*0\)\s*\+\s*\(pendingMovesByTable\.get\(table\.id\)\s*\?\?\s*0\);/
+    );
+    expect(src).not.toMatch(
+      /const pendingOffersHere\s*=\s*\(humansWaitingByTable\.get\(table\.id\)/
+    );
+    // humansNotifiedByTable must only count status === 'notified'
+    const loaderStart = src.indexOf('private async humansWaitingByTable(');
+    const loaderBody = src.slice(
+      loaderStart,
+      src.indexOf('private humansWaitingReadComplete', loaderStart)
+    );
+    expect(loaderBody).toContain("if (r.status === 'notified')");
+    expect(loaderBody).toContain('this.humansNotifiedByTable = notified;');
+  });
 });

@@ -1133,11 +1133,13 @@ export class HorseFleetManager {
     seatedRows?: readonly { table_id?: string | null; user_id?: string | null }[]
   ): Promise<Map<string, number>> {
     const out = new Map<string, number>();
+    const notified = new Map<string, number>();
     // True only when every waiting list was read in full this cycle. An empty
     // map is also what a failed or partial read returns (fail closed for the
     // release rule), so a reader that must not mistake "unread" for "nobody
     // waiting" (the variety drain) checks this flag instead.
     this.humansWaitingReadComplete = false;
+    this.humansNotifiedByTable = new Map();
     try {
       /* PAGED (2026-09-06). A bare `.select()` is capped at db-max-rows (1,000)
          by PostgREST WITHOUT erroring - the truncation this file documents
@@ -1148,7 +1150,12 @@ export class HorseFleetManager {
          `occupancyTargetFor` never subtracts their seat, and the 2026-09-02
          release rule - the ONLY thing that stands a horse up - silently stops
          working for them. Keyset on id. */
-      const page = await fetchAllRows<{ id: string; table_id: string; user_id: string }>(
+      const page = await fetchAllRows<{
+        id: string;
+        table_id: string;
+        user_id: string;
+        status?: string | null;
+      }>(
         (cursor, want) => {
           let q = supabase
             .from('table_waitlist')
@@ -1175,6 +1182,9 @@ export class HorseFleetManager {
         if (!r.table_id || !r.user_id) continue;
         if (horseIdSet.has(r.user_id)) continue;
         out.set(r.table_id, (out.get(r.table_id) ?? 0) + 1);
+        if (r.status === 'notified') {
+          notified.set(r.table_id, (notified.get(r.table_id) ?? 0) + 1);
+        }
       }
       /* A PERSON ON A GAME'S LIST (2026-10-22). A game whose tick cannot open
          a table for its list (a Lightning Cluster stands down) owes that
@@ -1203,12 +1213,15 @@ export class HorseFleetManager {
       reportError(err, 'HorseFleet.humansWaitingByTable');
       return new Map();
     }
+    this.humansNotifiedByTable = notified;
     this.humansWaitingReadComplete = true;
     return out;
   }
 
   /** Set by humansWaitingByTable: every waiting list was read in full this cycle. */
   private humansWaitingReadComplete = false;
+  /** Set by humansWaitingByTable: humans strictly in status === 'notified' on table_waitlist. */
+  private humansNotifiedByTable = new Map<string, number>();
 
   /**
    * The games with anyone 'waiting' on their list (HorseListFeedsTable).
@@ -3334,6 +3347,7 @@ export class HorseFleetManager {
         allActiveSeats
       );
       if (!readIsCurrent()) return;
+      const humansNotifiedByTable = this.humansNotifiedByTable;
 
       /* HORSES DO NOT QUEUE ANY MORE (Dan 2026-09-02): every horse row comes
          out of every waiting list, on a full table as much as a sparse one.
@@ -4143,7 +4157,7 @@ export class HorseFleetManager {
           const humanAtTable = humansAtTable > 0;
           const horsesAtTable = tableOccupiedSeats.length - humansAtTable;
           const pendingOffersHere =
-            (humansWaitingByTable.get(table.id) ?? 0) + (pendingMovesByTable.get(table.id) ?? 0);
+            (humansNotifiedByTable.get(table.id) ?? 0) + (pendingMovesByTable.get(table.id) ?? 0);
           const antiStallBridge = needsTable2AntiStallBridge({
             clusterId: table.cluster_id,
             clusterTableCount: table.cluster_id

@@ -487,6 +487,58 @@ describe('the fleet subtracts the game-list person from exactly one table', () =
     expect([...out.entries()]).toEqual([[T_C, 1]]);
     expect(calls).not.toContain('cash_game_waitlist');
   });
+
+  it('tracks humansNotifiedByTable strictly for status === notified so waiting rows never suppress Table-2 anti-stall bridge', async () => {
+    fakeDb(
+      lightningFloor({
+        gameWaitlist: [gameRow()],
+        tableWaitlist: [
+          { id: 'tw-wait', table_id: T_B, user_id: PERSON2, status: 'waiting' },
+          { id: 'tw-notif', table_id: T_C, user_id: PERSON2, status: 'notified' },
+          { id: 'tw-horse-notif', table_id: T_B, user_id: HORSE_WAITER, status: 'notified' },
+        ],
+      })
+    );
+    const f = fleet();
+    const waiting: Map<string, number> = await f.humansWaitingByTable(
+      new Set([...HORSES, HORSE_WAITER]),
+      () => true,
+      gameTables,
+      []
+    );
+    const notified: Map<string, number> = f.humansNotifiedByTable;
+    // humansWaitingByTable counts game waitlist (T_A), table waiting (T_B), and table notified (T_C)
+    expect(waiting.get(T_A)).toBe(1);
+    expect(waiting.get(T_B)).toBe(1);
+    expect(waiting.get(T_C)).toBe(1);
+    // humansNotifiedByTable ONLY counts human table_waitlist rows with status === 'notified'
+    expect(notified.get(T_A) ?? 0).toBe(0);
+    expect(notified.get(T_B) ?? 0).toBe(0);
+    expect(notified.get(T_C)).toBe(1);
+
+    // Waiting rows (T_B) and game-waitlist rows (T_A) do NOT suppress needsTable2AntiStallBridge;
+    // an actual notified offer (T_C) DOES suppress it.
+    const { needsTable2AntiStallBridge } = await import('./HorseGameQueue.js');
+    const baseBridge = {
+      clusterId: 'g1',
+      clusterTableCount: 2,
+      isPrimaryMain: false,
+      createdAt: new Date(NOW - 60_000).toISOString(),
+      nowMs: NOW,
+      seatedHumans: 2,
+      seatedHorses: 0,
+      maxPlayers: 9,
+    };
+    expect(
+      needsTable2AntiStallBridge({ ...baseBridge, pendingOffers: notified.get(T_A) ?? 0 })
+    ).toBe(true);
+    expect(
+      needsTable2AntiStallBridge({ ...baseBridge, pendingOffers: notified.get(T_B) ?? 0 })
+    ).toBe(true);
+    expect(
+      needsTable2AntiStallBridge({ ...baseBridge, pendingOffers: notified.get(T_C) ?? 0 })
+    ).toBe(false);
+  });
 });
 
 describe("Stable Hand's human_yield applies yieldCount once, on one table", () => {
