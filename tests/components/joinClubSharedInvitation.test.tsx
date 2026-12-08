@@ -249,6 +249,7 @@ describe('Join Club shared invitations', () => {
     for (const value of [
       'https://example.org/invite/48291',
       'https://example.org/?c=48291',
+      'https://smarter.poker/help?c=48291',
       'https://user@smarter.poker/i/ACE2345',
       '/i/INVALID',
       '/invite/x?i=bad',
@@ -259,10 +260,20 @@ describe('Join Club shared invitations', () => {
       identifier: '48291',
       referralCode: null,
     });
-    expect(ClubJoinService.parseInput('/?c=48291&ref=55555')).toEqual({
-      identifier: '48291',
-      referralCode: '55555',
-    });
+    for (const value of [
+      '/?c=48291&ref=55555',
+      '?c=48291&ref=55555',
+      'clubs?join=true&c=48291&ref=55555',
+      '/clubs-list?c=48291&ref=55555',
+      'https://smarter.poker/hub/club-arena/clubs-list/?c=48291&ref=55555',
+      '/join?c=48291&ref=55555',
+      '/invite?c=48291&ref=55555',
+    ]) {
+      expect(ClubJoinService.parseInput(value)).toEqual({
+        identifier: '48291',
+        referralCode: '55555',
+      });
+    }
     expect(ClubJoinService.parseInput('/invite/river-room?ref=55555')).toEqual({
       identifier: 'river-room',
       referralCode: '55555',

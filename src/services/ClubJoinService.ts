@@ -82,10 +82,11 @@ function readJoinTarget(url: URL): JoinTarget | null {
 export function parseClubJoinInput(input: string): JoinInput | null {
   const value = input.trim();
   if (isJoinableClubCode(value)) return { identifier: value, referralCode: null };
-  if (!/^(?:https?:\/\/|\/(?!\/)|\?)/i.test(value) || value.includes('\\')) return null;
+  if (!value || value.includes('\\')) return null;
   try {
     const url = new URL(value, publicOrigin());
     if (
+      (url.protocol !== 'https:' && url.protocol !== 'http:') ||
       url.username ||
       url.password ||
       (url.origin !== WEB_ORIGIN && url.origin !== publicOrigin())
@@ -99,11 +100,10 @@ export function parseClubJoinInput(input: string): JoinInput | null {
     }
     if (target) return target;
     const code = url.searchParams.get('c');
-    if (
-      code &&
-      isJoinableClubCode(code) &&
-      !/^\/(?:hub\/club-arena\/)?(?:invite|i)\//i.test(url.pathname)
-    ) {
+    // The old owner share used /clubs?join=true&c=, and the list uses /clubs-list.
+    // Also accept a bare query or an explicit join/invite route inside either app base.
+    const queryEntry = /^(?:\/hub\/club-arena)?(?:\/(?:clubs(?:-list)?|join|invite))?\/?$/i;
+    if (code && isJoinableClubCode(code) && queryEntry.test(url.pathname)) {
       return { identifier: code, referralCode: url.searchParams.get('ref') };
     }
   } catch {
