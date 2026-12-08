@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import DiamondStaffDeskPage from '../../src/pages/admin/DiamondStaffDeskPage';
+import {
+  readMissionCorrectionReserve,
+  type MissionCorrectionReserve,
+} from '../../src/services/DiamondStaffDeskService';
 import { proposeDiamondAdjustment } from '../../src/services/DiamondAdjustmentService';
 
 vi.mock('../../src/components/help/PageBar', () => ({ default: () => null }));
@@ -9,6 +13,7 @@ vi.mock('../../src/services/DiamondAdjustmentService', () => ({
 }));
 vi.mock('../../src/services/DiamondStaffDeskService', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/services/DiamondStaffDeskService')>()),
+  readMissionCorrectionReserve: vi.fn(),
   listDiamondTables: async () => [],
   listDiamondEvents: async () => [],
   readAdjustmentQueue: async () => ({ correction_source: null, counts: {}, adjustments: [] }),
@@ -17,11 +22,25 @@ vi.mock('../../src/services/DiamondStaffDeskService', async (importOriginal) => 
 const player = 'aaaaaaaa-0000-4000-8000-000000000001';
 const caseId = 'bbbbbbbb-0000-4000-8000-000000000002';
 const propose = vi.mocked(proposeDiamondAdjustment);
+const readReserve = vi.mocked(readMissionCorrectionReserve);
+const reserve: MissionCorrectionReserve = {
+  ok: true,
+  donor_id: player,
+  authorized: 2_000_000,
+  deposited: 0,
+  spent: 0,
+  remaining: 0,
+  single_mint_cap: 1_000_000,
+  deposit_reason: 'KingFish Daily Missions correction reserve',
+  funding_adjustment_id: null,
+  funding_status: null,
+};
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   // 23:00 in Chicago on December 7, already December 8 UTC.
   vi.setSystemTime(new Date('2026-12-08T05:00:00Z'));
+  readReserve.mockReset().mockResolvedValue(reserve);
   propose.mockReset().mockResolvedValue({
     ok: true,
     adjustmentId: 'test-adjustment',
@@ -113,4 +132,62 @@ it('retains the case after a server refusal and leaves general adjustments avail
       reason: generalReason,
     })
   );
+});
+
+it('proposes exactly the fixed KingFish debit and displays the live limit before any settlement', async () => {
+  readReserve
+    .mockResolvedValueOnce(reserve)
+    .mockResolvedValue({ ...reserve, funding_status: 'proposed', funding_adjustment_id: caseId });
+  render(<DiamondStaffDeskPage />);
+  fireEvent.click(screen.getByRole('tab', { name: 'Adjustments' }));
+  const box = await screen.findByRole('region', { name: 'KingFish correction reserve' });
+  expect(within(box).getByText(/single-operation limit of 1,000,000/i)).toBeVisible();
+  expect(within(box).getByText('Available for corrections').nextElementSibling).toHaveTextContent(
+    '0 diamonds'
+  );
+  fireEvent.click(within(box).getByRole('button', { name: 'Propose KingFish reserve deposit' }));
+  await waitFor(() =>
+    expect(propose).toHaveBeenCalledExactlyOnceWith({
+      targetKind: 'diamond_wallet',
+      targetId: player,
+      amount: -2000000,
+      reason: reserve.deposit_reason,
+    })
+  );
+  await screen.findByText(new RegExp(caseId + ' · Proposed', 'i'));
+  expect(screen.queryByRole('button', { name: 'Propose KingFish reserve deposit' })).toBeNull();
+});
+it('displays the settled reserve and only the balance available after recorded payments', async () => {
+  readReserve.mockResolvedValue({
+    ...reserve,
+    deposited: 2000000,
+    spent: 12,
+    remaining: 1999988,
+    funding_status: 'settled',
+    funding_adjustment_id: caseId,
+  });
+  render(<DiamondStaffDeskPage />);
+  fireEvent.click(screen.getByRole('tab', { name: 'Adjustments' }));
+  const box = await screen.findByRole('region', { name: 'KingFish correction reserve' });
+  expect(within(box).getByText('Paid to players').nextElementSibling).toHaveTextContent(
+    '12 diamonds'
+  );
+  expect(within(box).getByText('Available for corrections').nextElementSibling).toHaveTextContent(
+    '1,999,988 diamonds'
+  );
+  expect(within(box).queryByRole('button')).toBeNull();
+});
+it('keeps the adjustment queue available if the reserve read fails and sends no deposit for a missing donor', async () => {
+  readReserve
+    .mockRejectedValueOnce(new Error('Reserve unavailable'))
+    .mockResolvedValue({ ...reserve, donor_id: null });
+  render(<DiamondStaffDeskPage />);
+  fireEvent.click(screen.getByRole('tab', { name: 'Adjustments' }));
+  expect(await screen.findByText(/Could Not Be Read: Reserve unavailable/i)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Propose', exact: true })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }));
+  expect(
+    await screen.findByRole('button', { name: 'Propose KingFish reserve deposit' })
+  ).toBeDisabled();
+  expect(propose).not.toHaveBeenCalled();
 });

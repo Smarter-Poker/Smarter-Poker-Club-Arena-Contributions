@@ -40,6 +40,7 @@ import {
   readAdjustmentQueue,
   readDiamondBooks,
   readHealthReading,
+  readMissionCorrectionReserve,
   refusalWords,
   removeDiamondEntry,
   setDiamondBombPot,
@@ -117,6 +118,7 @@ describe('the Diamond staff desk service', () => {
     expect(refusalWords('diamond_table_must_be_empty_to_edit')).toBe(
       'Diamond Table Must Be Empty To Edit'
     );
+    expect(refusalWords('mission_wallet_caps_not_installed')).toMatch(/wallet limit checks.*awaiting installation/i);
     expect(refusalWords('Tournament is already cancelled')).toBe('Tournament Is Already Cancelled');
     expect(refusalWords('diamond_correction_source_not_authorized')).toMatch(
       /^Not Settled: What Pays For A Diamond Correction Has Not Been Authorized Yet/
@@ -129,5 +131,39 @@ describe('the Diamond staff desk service', () => {
     await expect(removeDiamondEntry('e', 'u')).rejects.toThrow('Tournament Started');
     rpc.next = { data: { ok: false, refused_reason: 'platform_staff_only' }, error: null };
     await expect(readDiamondBooks()).rejects.toThrow('Only Platform Staff Can Do That');
+  });
+});
+
+describe('restricted mission reserve status', () => {
+  const state = {
+    ok: true,
+    authorized: 2_000_000,
+    donor_id: null,
+    deposited: 0,
+    spent: 0,
+    remaining: 0,
+    single_mint_cap: 1_000_000,
+    deposit_reason: 'KingFish Daily Missions correction reserve',
+    funding_status: null,
+    funding_adjustment_id: null,
+  };
+
+  it('reads the fixed mandate through the staff status door', async () => {
+    rpc.next = { data: state, error: null };
+    await expect(readMissionCorrectionReserve()).resolves.toEqual(state);
+    expect(rpc.calls).toEqual([{ fn: 'fn_ca_mission_correction_reserve_status', args: {} }]);
+  });
+
+  it.each([
+    { remaining: 2_000_000 },
+    { deposit_reason: 'another transfer' },
+    { spent: -4 },
+    { funding_status: 'settled', funding_adjustment_id: 'fake', deposited: 0 },
+    { authorized: 1_000_000 },
+    { remaining: null },
+    { single_mint_cap: null },
+  ])('rejects inconsistent settlement and balances %j', async (fields) => {
+    rpc.next = { data: { ...state, ...fields }, error: null };
+    await expect(readMissionCorrectionReserve()).rejects.toThrow(/totals could not be verified/i);
   });
 });

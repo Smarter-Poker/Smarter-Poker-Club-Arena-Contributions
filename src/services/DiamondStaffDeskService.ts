@@ -139,8 +139,23 @@ export interface QueuedAdjustment {
   } | null;
 }
 
+export const MISSION_RESERVE_DEPOSIT_REASON = 'KingFish Daily Missions correction reserve';
+
+export interface MissionCorrectionReserve {
+  ok: true;
+  donor_id: string | null;
+  authorized: number;
+  deposited: number;
+  spent: number;
+  remaining: number;
+  single_mint_cap: number;
+  deposit_reason: string;
+  funding_adjustment_id: string | null;
+  funding_status: 'proposed' | 'approved' | 'settled' | null;
+}
+
 export interface AdjustmentQueue {
-  /** Null until what pays for a correction is authorized: every settle is refused. */
+  /** The source for general adjustments, separate from the restricted mission reserve. */
   correction_source: {
     source: 'diamond_house' | 'new_issuance';
     authorized_by: string;
@@ -157,6 +172,19 @@ const PLAIN: Readonly<Record<string, string>> = {
   diamond_staff_session_required: 'Your Session Has Ended. Sign In Again.',
   diamond_correction_source_not_authorized:
     'Not Settled: What Pays For A Diamond Correction Has Not Been Authorized Yet, So Nothing Moved',
+  invalid_mission_reserve_funding:
+    'Verify the KingFish wallet and the exact two-million-diamond deposit.',
+  mission_reserve_funding_already_requested:
+    'An existing reserve proposal is in the adjustment queue.',
+  mission_reserve_already_funded: 'The reserve deposit is already recorded.',
+  amount_over_the_single_mint_cap:
+    'The amount exceeds the single-operation limit. No diamonds moved.',
+  insufficient_transferable_diamonds:
+    'The wallet has insufficient spendable diamonds for this transfer.',
+  diamond_issuance_frozen: 'Diamond settlements are paused.',
+  invalid_mission_reserve_payment: 'Verify the four-diamond amount and the original mission case.',
+  mission_wallet_caps_not_installed: 'Wallet limit checks for mission corrections are awaiting installation. This payment is still pending.',
+  mission_reserve_insufficient: 'The mission reserve has insufficient deposited diamonds.',
   four_eyes_violated: 'Not Approved: A Different Staff Member Must Approve A Correction',
   reason_too_short: 'Write A Reason Of At Least 20 Characters',
   not_proposed: 'Only A Proposed Correction Can Be Approved Or Rejected',
@@ -328,5 +356,27 @@ function staffBooks<T>(view: 'adjustments' | 'health' | 'books'): Promise<T> {
 }
 
 export const readAdjustmentQueue = () => staffBooks<AdjustmentQueue>('adjustments');
+
+export async function readMissionCorrectionReserve(): Promise<MissionCorrectionReserve> {
+  const reserve = await answered<MissionCorrectionReserve>(
+    'fn_ca_mission_correction_reserve_status',
+    {},
+    'refused_reason'
+  );
+  const balances = [reserve.deposited, reserve.spent, reserve.remaining, reserve.single_mint_cap];
+  if (
+    reserve.authorized !== 2_000_000 ||
+    reserve.deposit_reason !== MISSION_RESERVE_DEPOSIT_REASON ||
+    !balances.every((amount) => Number.isSafeInteger(amount) && amount >= 0) ||
+    reserve.spent + reserve.remaining !== reserve.deposited ||
+    ![0, reserve.authorized].includes(reserve.deposited) ||
+    ![null, 'proposed', 'approved', 'settled'].includes(reserve.funding_status) ||
+    Boolean(reserve.funding_adjustment_id) !== Boolean(reserve.funding_status) ||
+    (reserve.funding_status === 'settled') !== (reserve.deposited === reserve.authorized)
+  ) {
+    throw new Error('The mission reserve totals could not be verified.');
+  }
+  return reserve;
+}
 export const readHealthReading = () => staffBooks<HealthReading>('health');
 export const readDiamondBooks = () => staffBooks<DiamondBooks>('books');

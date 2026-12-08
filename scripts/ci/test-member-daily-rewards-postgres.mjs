@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {Client} from 'pg';
+import {testMissionReserve} from './test-mission-correction-reserve.mjs';
 
 const host=process.env.PGHOST || '127.0.0.1';
 assert.ok(['127.0.0.1','::1','localhost'].includes(host) || host.startsWith('/'), 'Local Cluster Required');
@@ -308,6 +309,7 @@ try {
    arenaClaim:granted,arenaEquip:trial,missionAnswer:synced,missionSettlement:paid[0],arenaArchive:archive
   },null,2));
  }
+ await testMissionReserve({first, one, member, proposer, approver, currentCase, settle});
  await first.query("UPDATE smarter_private.daily_v1_rollout SET mode='paused'");
  assert.equal((await rpc(first,'arena','claim',{day,item:'arena-bank'})).error,'program_paused');
  assert.equal((await rpc(first,'missions','collection')).receipt.diamonds,4);

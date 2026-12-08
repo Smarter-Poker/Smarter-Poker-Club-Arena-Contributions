@@ -3720,6 +3720,8 @@ jobs:
           pg_ctl -D "$PGHOST/data" -l "$PGHOST/pg.log" -o "-k $PGHOST -p $PGPORT -c listen_addresses=''" -w start
           trap 'pg_ctl -D "$PGHOST/data" -m fast -w stop' EXIT
           node scripts/ci/test-member-daily-rewards-postgres.mjs
+          node scripts/ci/test-mission-reserve-admission.mjs
+          node scripts/ci/test-mission-correction-wallet-caps.mjs
 
       - name: Diamond own hand history admits automatic membership and stays private
         if: matrix.shard == 3

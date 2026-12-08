@@ -50,6 +50,7 @@ import {
 } from '../../services/DiamondAdjustmentService';
 import {
   DIAMOND_CASH_GAMES,
+  MISSION_RESERVE_DEPOSIT_REASON,
   cancelDiamondEvent,
   closeDiamondTable,
   editDiamondTable,
@@ -58,6 +59,8 @@ import {
   listDiamondTables,
   openDiamondTable,
   readAdjustmentQueue,
+  readMissionCorrectionReserve,
+  type MissionCorrectionReserve,
   readDiamondBooks,
   readHealthReading,
   refusalWords,
@@ -962,8 +965,8 @@ function Adjustment({
     <div className="admin-panel-soft">
       <div style={ROW}>
         <strong>
-          {a.amount > 0 ? '+' : ''}
-          {num(a.amount)} Diamonds To {target}
+          {a.amount > 0 ? '+' : '−'}
+          {num(Math.abs(a.amount))} Diamonds {a.amount > 0 ? 'To' : 'From'} {target}
         </strong>
         <Badge text={a.status} tone={tone(a.status)} />
       </div>
@@ -973,7 +976,7 @@ function Adjustment({
         {a.rejected_at ? ` · Rejected By ${a.rejected_by_label || a.rejected_by}` : ''}
         {a.decision_note ? ` · ${a.decision_note}` : ''}
         {a.receipt
-          ? ` · Settled By ${a.receipt.settled_by_label || a.receipt.settled_by} ${when(a.receipt.settled_at)} From ${titleWords(a.receipt.source)}, Supply Moved ${num(a.receipt.supply_moved)}`
+          ? ` · Settled By ${a.receipt.settled_by_label || a.receipt.settled_by} ${when(a.receipt.settled_at)} · Funding Source ${titleWords(a.receipt.source)} · Supply Moved ${num(a.receipt.supply_moved)}`
           : ''}
       </div>
       {(a.status === 'proposed' || a.status === 'approved') && (
@@ -985,7 +988,12 @@ function Adjustment({
                 if (
                   !(await confirmDialog({
                     title: 'Settle Adjustment',
-                    message: `Move ${num(a.amount)} Diamonds For ${target} Now?`,
+                    message:
+                      a.reason === MISSION_RESERVE_DEPOSIT_REASON &&
+                      a.target_kind === 'diamond_wallet' &&
+                      a.amount === -2_000_000
+                        ? `Transfer ${num(Math.abs(a.amount))} diamonds from KingFish to the Daily Missions correction reserve now?`
+                        : `Move ${num(Math.abs(a.amount))} diamonds ${a.amount < 0 ? 'from' : 'to'} ${target} now?`,
                     confirmText: 'Settle',
                   }))
                 )
@@ -1124,9 +1132,81 @@ function MissionRecovery({ act, busy }: { act: ReturnType<typeof useAct>['act'];
   );
 }
 
+function MissionReserve({
+  state,
+  busy,
+  act,
+}: {
+  state: MissionCorrectionReserve;
+  busy: boolean;
+  act: ReturnType<typeof useAct>['act'];
+}) {
+  const donor = normalizeUuid(state.donor_id || '');
+  const overLimit = state.authorized > state.single_mint_cap;
+  return (
+    <section className="admin-card" aria-label="KingFish correction reserve">
+      <h3 className="admin-card-subtitle">KingFish Daily Missions reserve</h3>
+      <dl style={GRID}>
+        {[
+          ['Requested', state.authorized],
+          ['Deposited', state.deposited],
+          ['Paid to players', state.spent],
+          ['Available for corrections', state.remaining],
+        ].map(([label, amount]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{num(amount)} diamonds</dd>
+          </div>
+        ))}
+      </dl>
+      {state.funding_status && (
+        <p>
+          Funding adjustment {state.funding_adjustment_id} · {titleWords(state.funding_status)}
+        </p>
+      )}
+      {!state.deposited && overLimit && (
+        <p>
+          Settlement requires the full deposit. The requested deposit exceeds the current
+          single-operation limit of {num(state.single_mint_cap)} diamonds.
+        </p>
+      )}
+      {!state.funding_status && (
+        <>
+          {!donor && <p>The KingFish wallet could not be verified.</p>}
+          <button
+            type="button"
+            className="admin-btn admin-btn-primary"
+            disabled={busy || !donor}
+            onClick={() => {
+              if (!donor || state.funding_status || busy) return;
+              void act(async () => {
+                await adjusted(
+                  proposeDiamondAdjustment({
+                    targetKind: 'diamond_wallet',
+                    targetId: donor,
+                    amount: -state.authorized,
+                    reason: state.deposit_reason,
+                  })
+                );
+                return 'Reserve deposit proposed. A different staff member must approve it before settlement.';
+              });
+            }}
+          >
+            Propose KingFish reserve deposit
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
 function Adjustments() {
   const queue = useRead(readAdjustmentQueue);
-  const { busy, note, act } = useAct(queue.load);
+  const reserve = useRead(readMissionCorrectionReserve);
+  const { busy, note, act } = useAct(() => {
+    queue.load();
+    reserve.load();
+  });
   return (
     <section>
       <h2 className="admin-section-title">Diamond Adjustments</h2>
@@ -1136,14 +1216,17 @@ function Adjustments() {
           <>
             <div className={q.correction_source ? 'admin-panel-soft' : 'admin-error-banner'}>
               {q.correction_source
-                ? `Corrections Are Paid By ${titleWords(q.correction_source.source)}, Authorized By ${q.correction_source.authorized_by} ${when(q.correction_source.authorized_at)}`
-                : 'Settling Is Refused Until What Pays For A Diamond Correction Is Authorized. Proposing, Approving And Rejecting Work Now.'}
+                ? `General Corrections Are Paid By ${titleWords(q.correction_source.source)}, Authorized By ${q.correction_source.authorized_by} ${when(q.correction_source.authorized_at)}`
+                : 'General corrections need an authorized funding source before settlement.'}
             </div>
             <div className="admin-text-secondary" style={{ margin: '8px 0' }}>
               {(['proposed', 'approved', 'rejected', 'settled'] as const)
                 .map((s) => `${titleWords(s)} ${num(q.counts[s] ?? 0)}`)
                 .join(' · ')}
             </div>
+            <Loaded read={reserve}>
+              {(state) => <MissionReserve state={state} busy={busy} act={act} />}
+            </Loaded>
             <MissionRecovery act={act} busy={busy} />
             <form
               className="admin-card"
