@@ -123,3 +123,11 @@ Numbers, from `smarter_private.reliability_incident_events` for every incident o
 | `DatabaseRepliesLost` (warning)    | 14       | p50 720, p90 720, max 3718  | 5 / 13             | 1052                                   | 900 s, or 6 episodes in 3600 s; quiet 1800 s  |
 
 Every measured post-commit episode converged by itself, so none would have paged; one stuck past 20 minutes, or flapping faster than ever measured, still does. The `DatabaseRepliesLost` episodes of 1320 s and 3718 s would still escalate (as a warning they also need 30 minutes since opening, and send nothing in `critical_only`). Severity, `is_incident` and every other row are unchanged.
+
+## 8. One Host Outage, One Incident (2026-12-08, migration `20261208225116`)
+
+A producer that runs on a heartbeat host cannot report while that host is down, and what it reports around the outage is the outage seen from another side. On 2026-12-07 one Mac Studio outage reached the owner as several critical alerts, one incident each.
+
+`smarter_private.reliability_producer_hosts` declares which producer (`operational_alert_events.source`) runs on which host in `smarter_private.host_heartbeats`, with the reason. Seeded for `ops-mac-studio` from its LaunchAgents: `install-queue`, `mac-studio-git-maintenance`, `mac-studio.ssd-watch`, `local.series-runtime`, `local.tours-runtime`, `local.tournaments-runtime`. PokerAtlas (`local.pokeratlas-runtime`, and the `workers.scraper-watchdog` rows about it) is not mapped: it moves off the Mac.
+
+While a host's heartbeat is missing (`host_heartbeats.silence_event_key` set) and its `HostHeartbeatMissing` member is firing on an open incident, `reliability_apply_signal` gives a NEW firing record from a mapped producer the host incident's fingerprint. It joins that incident (one escalation, through the existing route) and leaves a `host_outage_member` event naming the host, member, source and alert. A record already known keeps its incident, a resolve never moves, and with the host up nothing changes. The host incident stays open until its joined members resolve, like any incident with several members. When a producer moves onto or off a host, add or delete its row: no code changes. Pinned by `tests/a-host-outage-is-one-incident.law.test.ts`.
