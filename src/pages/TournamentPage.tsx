@@ -59,6 +59,13 @@ import { TournamentClock } from '../components/tournament/TournamentClock';
    come with it. */
 import RankingTab from '../components/tournament/details/RankingTab';
 import {
+  satelliteLeftOverLine,
+  satelliteNextSeatLine,
+  satellitePlanMoney,
+  satelliteSeatsLine,
+  useSatellitePlanFor,
+} from '../components/tournament/details/useSatelliteAwardPlan';
+import {
   effectivePlaceLadderPool,
   placePrize,
   resolvePayoutStructure,
@@ -1404,6 +1411,13 @@ export default function TournamentPage() {
     selectedTournament,
   ]);
 
+  /* A satellite pays seats, not the stored ladder: the arena page prints the
+     plan Rewards prints, frozen or provisional (2026-12-09). */
+  const selectedSatellitePlan = useSatellitePlanFor(
+    selectedIsSatellite ? selectedTournament : null
+  ).plan;
+  const selectedPlanMoney = satellitePlanMoney(selectedUnitCents);
+
   const rankingTables = useMemo<TournamentTable[]>(
     () =>
       tourneyTables.map((t) => ({
@@ -2041,7 +2055,26 @@ export default function TournamentPage() {
           {/* Payout Structure */}
           <h3 className="tourn-heading">Payouts</h3>
           <div className="tourn-rows">
-            {selectedPayouts.slice(0, 5).map((payout, i) => {
+            {selectedIsSatellite && (
+              <div className="tourn-row arena-ledger-row" data-testid="arena-satellite-plan">
+                <span className="sc-label">Seats</span>
+                <span className="tourn-value">
+                  {selectedSatellitePlan
+                    ? [
+                        satelliteSeatsLine(selectedSatellitePlan),
+                        satelliteLeftOverLine(selectedSatellitePlan, selectedPlanMoney),
+                        satelliteNextSeatLine(selectedSatellitePlan, selectedPlanMoney),
+                        selectedSatellitePlan.provisional ? 'Provisional' : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : Number(selectedTournament?.satellite_seats) > 0
+                      ? `${Math.floor(Number(selectedTournament?.satellite_seats))} Guaranteed. More As The Prize Pool Funds Them`
+                      : 'Awarded As The Prize Pool Funds Them'}
+                </span>
+              </div>
+            )}
+            {(selectedIsSatellite ? [] : selectedPayouts.slice(0, 5)).map((payout, i) => {
               const pos = payout.place;
               /* The shared place calculation (residual rule, bubble reserve,
                  satellite carve-out): a player is never shown one number and

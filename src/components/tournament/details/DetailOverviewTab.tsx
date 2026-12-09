@@ -102,6 +102,13 @@ import {
   topBountyCents,
 } from '../../../services/MysteryBountyService';
 import { useMyPlayers } from './useMyPlayers';
+import {
+  satelliteLeftOverLine,
+  satelliteNextSeatLine,
+  satellitePlanMoney,
+  satelliteSeatsLine,
+  useSatellitePlanFor,
+} from './useSatelliteAwardPlan';
 import MyPlayersCard from './MyPlayersCard';
 import {
   describeMttStructure,
@@ -244,6 +251,10 @@ export default function DetailOverviewTab({
     Boolean(tournament?.satellite_target_id || tournament?.satellite_target);
 
   const awardEvidence = useSatelliteAwards(tournament, entries, providedAwards, currentUserId);
+  /* The seats the satellite pays (frozen) or the current pool would pay
+     (provisional): the plan Rewards prints, never the advertised count alone
+     (2026-12-09). */
+  const satellitePlan = useSatellitePlanFor(isSatellite ? tournament : null).plan;
 
   /**
    * A finished event has nothing left that moves, and an event three days out
@@ -740,6 +751,24 @@ export default function DetailOverviewTab({
       });
     }
 
+    if (satellitePlan) {
+      const planMoney = satellitePlanMoney(overviewUnitCents);
+      rows.push({
+        key: 'satellite-seats',
+        label: satellitePlan.provisional ? 'Seats At Current Pool' : 'Seats Awarded',
+        value: [
+          satelliteSeatsLine(satellitePlan),
+          satelliteLeftOverLine(satellitePlan, planMoney),
+          satelliteNextSeatLine(satellitePlan, planMoney),
+          satellitePlan.provisional ? 'Provisional' : null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        wide: true,
+        tone: 'accent',
+      });
+    }
+
     if (isBountyEvent && (prize.places > 0 || prize.bounties > 0)) {
       rows.push({
         key: 'place-pool',
@@ -840,6 +869,7 @@ export default function DetailOverviewTab({
     isOpeningBba,
     prize.places,
     prize.bounties,
+    satellitePlan,
     clockPaused,
     maintenanceBreak.active,
     tick,

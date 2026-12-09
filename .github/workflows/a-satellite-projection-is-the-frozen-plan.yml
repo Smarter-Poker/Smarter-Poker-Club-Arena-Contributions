@@ -1,0 +1,42 @@
+name: A satellite projection is the frozen plan
+
+# fn_ca_satellite_projected_plan (migration 20261209012118) shows players the
+# seats a satellite's current pool would pay while late registration and
+# rebuys are open. Runs scripts/ci/test-satellite-projection-postgres.py
+# against a throwaway PostgreSQL 17 cluster, never production: the LATEST
+# migration definitions of fn_materialize_satellite_entitlements_locked and
+# fn_ca_satellite_award_plan, then the unmodified projection migration, over a
+# grid of pools, tickets, configured seats and fields; the projection (open and
+# closed) must equal the plan the materializer freezes and next_seat_gap must
+# be exact. Any migration change runs it, so a later materializer edit that
+# drifts from the projection fails here. No timer: pull_request only.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - supabase/migrations/**
+      - tests/sql/satellite-projection-*.sql
+      - scripts/ci/test-satellite-projection-postgres.py
+      - .github/workflows/a-satellite-projection-is-the-frozen-plan.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a-satellite-projection-is-the-frozen-plan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  a-satellite-projection-is-the-frozen-plan:
+    name: A satellite projection is the frozen plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install PostgreSQL 17 from the signed PGDG source only
+        uses: ./.github/actions/install-postgres-17
+      - name: The projection equals the materialized plan
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+          TMPDIR: ${{ runner.temp }}
+        run: python3 -B scripts/ci/test-satellite-projection-postgres.py

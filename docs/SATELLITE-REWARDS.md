@@ -1,0 +1,78 @@
+# Satellite Rewards: What Every Screen Shows
+
+The award plan of a satellite is decided once, when entry closes, by
+`fn_materialize_satellite_entitlements_locked`: `seats` tickets at the frozen
+ticket value, and whatever the final pool leaves over paid in cash to the next
+place. It is read by clients through `fn_ca_satellite_award_plan` (PR #12993).
+
+## Client lane, 2026-12-09: projected seats, next seat, bust now, left over, every screen
+
+### Cause
+
+1. While late registration and rebuys were open there was no plan to read, so
+   every screen fell back to the advertised `satellite_seats` ("1 Seat
+   Advertised" on satellite 414b178c, which froze 19 seats and 2 left over).
+2. Nothing said how far the pool was from the next seat.
+3. A live player's "If You Bust Now" priced the stored percentage ladder, which
+   a satellite never pays; on a satellite it now prices the frozen plan.
+4. A finished satellite printed its left-over recipient as plain "Cash".
+5. The lobby panel, the Details tab, the arena tournaments page and the table
+   HUD never read the plan at all (the arena page printed the stored ladder).
+
+### Fix (root, one source for each figure)
+
+- `fn_ca_satellite_plan_from_pool(pool, ticket, configured, field)` (migration
+  `20261209012118`): the materializer's formula as one pure function, plus
+  `next_seat_gap`, the pool still needed for one more seat.
+  `fn_ca_satellite_projected_plan(tournament)`: read-only, SECURITY DEFINER,
+  same visibility rule as `fn_ca_satellite_award_plan`; the plan the current
+  pool would freeze to (`provisional: true`), and once entry closes the plan
+  from the receipt's final pool (`provisional: false`), which equals the frozen
+  plan. The materializer is settlement code owned by another lane and is not
+  edited; its equality with the projection is proven instead (below).
+- `useSatelliteAwardPlan(id, enabled, entryOpen)`: the projection while entry
+  is open, re-read on every `subscribeTournamentStandings` event (one in
+  flight plus one trailing, a failed refresh keeps the last plan, no timer);
+  the frozen plan once entry closes, read once. `useSatellitePlanFor(row)`
+  derives the phase from the row for screens that hold only the row.
+- The same module (`useSatelliteAwardPlan.ts`, one lazy chunk) holds the one wording (`17 Seats At Current Pool`,
+  `Left Over 10.50 To 18th Place`, `14.50 More In The Pool Adds Another Seat`,
+  `19 Seats · 3 Off The Seats`, bust now `Seat` / `Left Over 2` / `Nothing`)
+  and the one unit formatter `satellitePlanMoney` (chips keep cents, Diamond
+  events print whole Diamonds through `formatPrizeAtUnit`).
+- Rewards: Provisional tiles and plan rows, Next Seat tile, the satellite
+  bust-now card from the frozen plan only, and a `Left Over` badge on the
+  finished list's left-over row (by the frozen plan's `remainder_position`).
+- Lobby panel, Details tab, arena tournaments page and table HUD read the same
+  plan through `useSatellitePlanFor` and print it with the same wording.
+
+### Tests (fail before, pass after)
+
+- `tests/unit/aSatelliteRewardsTabShowsSeats.test.tsx`: projection tiles and
+  rows labelled Provisional, refresh on a standings event, a failed refresh
+  keeps the last plan, frozen plan replaces the projection at close (and the
+  subscription ends), Diamond figures, bust now Seat / Left Over / Nothing
+  (chips and Diamonds), the finished list's Left Over badge.
+- `tests/unit/aSatellitePlanReadsTheSameOnEveryScreen.test.tsx`: the wording
+  and unit formatter, the projection parser, the hook's phase selection
+  (none before start, cancelled, guests or other events), and pins that every
+  surface reads the plan through the hook and that the HUD imports nothing
+  heavy.
+- `scripts/ci/test-satellite-projection-postgres.py`
+  (`.github/workflows/a-satellite-projection-is-the-frozen-plan.yml`, runs on
+  any migration change): the LATEST migration source of the materializer and
+  `fn_ca_satellite_award_plan`, then the unmodified projection migration, on a
+  private PostgreSQL 17, over 592 satellites; the projection (open and closed)
+  equals the frozen plan and `next_seat_gap` is exact to the cent. A deliberately
+  wrong formula fails it.
+- The migration's probe refuses to install unless the shared formula
+  reproduces every plan already frozen in production (3,136 on 2026-12-09).
+
+### Method for later agents (from the owner's hardening standard)
+
+After a set of fixes: check every surface that shows the same figure for gaps,
+stubs and wiring (here: five screens), confirm each fix is in the source (the
+database function or the shared hook, never a per-screen guess), then for each
+defect record why it broke and add the guard that fails the build if it
+returns (here: the Postgres equality proof that runs on any migration change,
+the install-time probe, and the source pins). No cron, watcher or repair loop.
