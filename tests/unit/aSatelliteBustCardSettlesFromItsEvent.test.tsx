@@ -10,13 +10,15 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const io = vi.hoisted(() => ({
   event: null as Record<string, unknown> | null,
   entry: null as Record<string, unknown> | null,
+  readEntry: vi.fn(),
+  userId: 'hero',
   plan: null as unknown,
   payout: null as Record<string, unknown> | null,
   listeners: [] as Array<() => void>,
   report: vi.fn(),
 }));
 vi.mock('../../src/utils/errorReporter', () => ({ reportError: io.report }));
-vi.mock('../../src/lib/authUtils', () => ({ readLocalSession: () => ({ userId: 'hero' }) }));
+vi.mock('../../src/lib/authUtils', () => ({ readLocalSession: () => ({ userId: io.userId }) }));
 vi.mock('../../src/services/tournamentStandingsUpdates', () => ({
   subscribeTournamentStandings: (_id: string, listener: () => void) => {
     io.listeners.push(listener);
@@ -37,6 +39,7 @@ vi.mock('../../src/lib/supabase', () => ({
         },
         abortSignal: () => b,
         maybeSingle: () =>
+          (table === 'tournament_players' && io.readEntry()) ||
           Promise.resolve({
             data:
               table === 'tournaments'
@@ -66,6 +69,7 @@ vi.mock('../../src/components/tournament/TournamentRankingCard', () => ({
 import TournamentRankingHost from '../../src/components/tournament/TournamentRankingHost';
 import {
   clearSessionSummary,
+  peekSessionSummary,
   publishSessionSummary,
 } from '../../src/services/pendingSessionSummary';
 
@@ -83,7 +87,7 @@ const PLAN = {
   remainder_value: 2,
   remainder_position: 20,
 };
-const publish = (finishPlace: number, isSatellite = true) =>
+const publish = (finishPlace: number, isSatellite = true, finishSequence?: string) =>
   publishSessionSummary({
     duration: 0,
     handsPlayed: 0,
@@ -94,7 +98,8 @@ const publish = (finishPlace: number, isSatellite = true) =>
     peakStack: 0,
     tournament: {
       tournamentId: '414b178c',
-      userId: 'hero',
+      userId: io.userId,
+      finishSequence,
       name: 'Satellite Into 25 Chip Bankroll Builder',
       finishPlace,
       entrants: 43,
@@ -112,7 +117,9 @@ const flush = async () => {
   });
 };
 beforeEach(() => {
+  io.userId = 'hero';
   clearSessionSummary();
+  io.readEntry.mockReset();
   io.listeners = [];
   io.report.mockReset();
   io.plan = PLAN;
@@ -221,3 +228,77 @@ it.each([
   await waitFor(() => expect(screen.getByTestId('rank')).toHaveTextContent('pending'));
   expect(io.listeners).toHaveLength(1);
 });
+
+it('keeps a sequenced card pending until its own standing and exact receipt agree', async () => {
+  io.event = { ...SATELLITE, status: 'RUNNING' };
+  io.entry = { position: 20, prize: 2, elimination_sequence: 70 };
+  io.payout = PAID;
+  mount();
+  await act(async () => publish(19, true, '71'));
+  await waitFor(() => expect(screen.getByTestId('rank')).toHaveTextContent('pending'));
+  expect(io.listeners).toHaveLength(1);
+
+  io.entry = { ...io.entry, elimination_sequence: 71 };
+  await act(async () => io.listeners[0]());
+  await waitFor(() => expect(screen.getByTestId('rank')).toHaveTextContent('20:2'));
+  expect(io.listeners).toHaveLength(0);
+});
+
+function deferFirstStanding() {
+  let resolve!: (row: { data: Record<string, unknown>; error: null }) => void;
+  io.readEntry.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    })
+  );
+  return (position: number, prize: number, sequence: number) =>
+    resolve({ data: { position, prize, elimination_sequence: sequence }, error: null });
+}
+
+it('switches the on-screen watcher when the next entry in the same event becomes visible', async () => {
+  io.event = { ...SATELLITE, status: 'COMPLETED' };
+  const finishFirst = deferFirstStanding();
+  io.entry = { position: 20, prize: 2, elimination_sequence: 72 };
+  mount();
+  await act(async () => publish(31, true, '71'));
+  await waitFor(() => expect(io.readEntry).toHaveBeenCalledTimes(1));
+
+  // The second exit waits in the report queue until the first is cleared.
+  await act(async () => {
+    publish(19, true, '72');
+    clearSessionSummary();
+  });
+  await act(async () => finishFirst(31, 0, 71));
+  await waitFor(() => expect(screen.getByTestId('rank')).toHaveTextContent('20:2'));
+  expect(peekSessionSummary()?.tournament?.finishSequence).toBe('72');
+  expect(io.readEntry).toHaveBeenCalledTimes(2);
+  expect(io.listeners).toHaveLength(0);
+});
+
+it.each(['another owner', 'another entry'])(
+  'discards an in-flight standing when %s takes over the same event before host cleanup',
+  async (replacement) => {
+    const { watchSatelliteBust } = await import('../../src/services/satelliteBustWatch');
+    io.event = { ...SATELLITE, status: 'COMPLETED' };
+    const finishFirst = deferFirstStanding();
+    publish(31, true, '71');
+    const stop = watchSatelliteBust('414b178c', io.userId, '71');
+    try {
+      await waitFor(() => expect(io.readEntry).toHaveBeenCalledTimes(1));
+      if (replacement === 'another owner') io.userId = 'second-player';
+      publish(19, true, replacement === 'another owner' ? '71' : '72');
+      if (replacement === 'another entry') clearSessionSummary();
+      finishFirst(31, 0, 71);
+      await flush();
+      expect(peekSessionSummary()?.tournament).toMatchObject({
+        finishPlace: 19,
+        prize: 0,
+        userId: io.userId,
+        finishSequence: replacement === 'another owner' ? '71' : '72',
+      });
+      expect(io.listeners).toHaveLength(0);
+    } finally {
+      stop();
+    }
+  }
+);

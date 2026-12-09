@@ -1,4 +1,7 @@
-import { satelliteAwardTotalLabel } from '../../src/components/tournament/details/useSatelliteAwards';
+import {
+  satelliteAwardLabel,
+  satelliteAwardTotalLabel,
+} from '../../src/components/tournament/details/useSatelliteAwards';
 import { describe, expect, it } from 'vitest';
 import {
   recordedSatelliteAwardKind,
@@ -18,7 +21,7 @@ const kind = (rows = [receipt], amount: unknown = 35) =>
   recordedSatelliteAwardKind(rows, 'event', target, 'winner', amount);
 describe('recorded satellite delivery evidence', () => {
   it('recognizes a delivered seat and a stored ticket, preserving numeric strings', () => {
-    expect(kind()).toBe('ticket');
+    expect(kind()).toBe('seat');
     expect(
       kind([
         {
@@ -40,7 +43,7 @@ describe('recorded satellite delivery evidence', () => {
         { ...receipt, source: 'satellite_ticket', recorded_by: 'credit_and_log', metadata: null },
       ])
     ).toBe('cash');
-    expect(kind([{ ...receipt, source: 'satellite_remainder', metadata: null }])).toBe('cash');
+    expect(kind([{ ...receipt, source: 'satellite_remainder', metadata: null }])).toBe('remainder');
   });
   it.each([
     { tournament_id: 'other' },
@@ -70,8 +73,24 @@ describe('recorded satellite delivery evidence', () => {
 });
 
 it('keeps a ticket separate from cash bounty when a satellite result is totaled', () => {
-  expect(satelliteAwardTotalLabel('ticket', 35, 4, String)).toBe('1 Ticket (35) + Cash 4');
-  expect(satelliteAwardTotalLabel('cash', 3, 2, String)).toBe('Cash 5');
-  expect(satelliteAwardTotalLabel('unknown', 35, 2, String)).toBe('Value 37');
-  expect(satelliteAwardTotalLabel('unknown', 0, 5, String)).toBe('Cash 5');
+  expect(satelliteAwardTotalLabel('ticket', 35, 4, String, '')).toBe('1 Ticket (35) + Cash 4');
+  expect(satelliteAwardTotalLabel('cash', 3, 2, String, '')).toBe('Cash 5');
+  expect(satelliteAwardTotalLabel('unknown', 35, 2, String, '')).toBe('Value 37');
+  expect(satelliteAwardTotalLabel('unknown', 0, 5, String, '')).toBe('Cash 5');
+});
+
+it('uses the event asset while retaining each kind of delivery', () => {
+  expect(satelliteAwardLabel('seat', '2,000', ' Diamonds')).toBe(
+    'Registered Seat (2,000 Diamonds)'
+  );
+  expect(satelliteAwardLabel('ticket', '2,000', ' Diamonds')).toBe('1 Ticket (2,000 Diamonds)');
+  expect(satelliteAwardLabel('cash', '160', ' Diamonds')).toBe('160 Diamonds');
+  expect(satelliteAwardLabel('remainder', '160', ' Diamonds')).toBe('Left Over 160 Diamonds');
+  expect(satelliteAwardLabel('unknown', '160', ' Diamonds')).toBe('Value 160 Diamonds');
+  expect(satelliteAwardTotalLabel('remainder', 160, 4, String, ' Diamonds')).toBe(
+    'Left Over 160 Diamonds + 4 Diamonds'
+  );
+  expect(satelliteAwardTotalLabel('seat', 2000, 4, String, ' Diamonds')).toBe(
+    'Registered Seat (2000 Diamonds) + 4 Diamonds'
+  );
 });

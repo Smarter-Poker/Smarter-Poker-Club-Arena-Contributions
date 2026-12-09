@@ -8,7 +8,7 @@ export interface SatellitePayoutEvidence {
   metadata: unknown;
 }
 
-export type SatelliteAwardKind = 'ticket' | 'cash' | 'unknown';
+export type SatelliteAwardKind = 'seat' | 'ticket' | 'cash' | 'remainder' | 'unknown';
 
 /** Interpret immutable payout evidence, never standings or today's target state. */
 export function recordedSatelliteAwardKind(
@@ -26,7 +26,7 @@ export function recordedSatelliteAwardKind(
   );
   if (exact.length !== 1) return 'unknown';
   const row = exact[0];
-  if (row.source === 'satellite_remainder') return 'cash';
+  if (row.source === 'satellite_remainder') return 'remainder';
   // The maintained cash writer credits money before recording this row.
   if (row.source === 'satellite_ticket' && row.recorded_by === 'credit_and_log') return 'cash';
   const metadata =
@@ -34,7 +34,7 @@ export function recordedSatelliteAwardKind(
       ? (row.metadata as Record<string, unknown>)
       : null;
   if (typeof targetId !== 'string' || metadata?.satellite_target_id !== targetId) return 'unknown';
-  if (row.source === 'satellite_seat') return 'ticket';
+  if (row.source === 'satellite_seat') return 'seat';
   if (
     row.source === 'satellite_ticket' &&
     metadata?.delivery_kind === 'ticket' &&

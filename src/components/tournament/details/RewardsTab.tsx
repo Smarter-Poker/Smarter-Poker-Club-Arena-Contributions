@@ -977,7 +977,7 @@ export default function RewardsTab({
               <span className="tl-num">
                 {heroSettled
                   ? isSatellite && heroPrize > 0
-                    ? satelliteAwardLabel(heroAwardKind, unitMoney(heroPrize))
+                    ? satelliteAwardLabel(heroAwardKind, unitMoney(heroPrize), unitSuffix)
                     : unitMoney(heroPrize)
                   : heroSatelliteBustNow !== null
                     ? heroSatelliteBustNow
@@ -989,7 +989,10 @@ export default function RewardsTab({
             {isBountyEvent && (
               <span className="rk-hero__figure">
                 <span className="tl-stat__label">Bounties</span>
-                <span className="tl-num">{unitMoney(heroBounties)}</span>
+                <span className="tl-num">
+                  {unitMoney(heroBounties)}
+                  {isSatellite && heroSettled ? unitSuffix : ''}
+                </span>
               </span>
             )}
             <span className="rk-hero__figure">
@@ -998,6 +1001,7 @@ export default function RewardsTab({
               </span>
               <span className="tl-num tl-num--accent">
                 {unitMoney(cents((heroSettled ? heroPrize : 0) + heroBounties))}
+                {isSatellite && heroSettled ? unitSuffix : ''}
               </span>
             </span>
           </div>
@@ -1389,13 +1393,13 @@ export default function RewardsTab({
                   [...satelliteAwards.seatWinners, ...satelliteAwards.finishers].some(
                     (e) => awardEvidence.kindFor(e.user_id, e.prize) === 'unknown'
                   )
-                ? 'Ticket Or Cash Details Are Unavailable In This View. Recorded Values Are Shown.'
+                ? 'Award Details Are Unavailable In This View. Recorded Values Are Shown.'
                 : null}
           </p>
         )}
         {isSatellite ? (
           satelliteAwards ? (
-            <ul className="tl-list rw-list">
+            <ul className="tl-list rw-list rw-list--satellite-results">
               {heroFirst(
                 [
                   ...satelliteAwards.seatWinners.map((e) => ({ ...e, wonSeat: true })),
@@ -1406,14 +1410,30 @@ export default function RewardsTab({
                 const wonSeat = e.wonSeat;
                 const isHeroRow = !!currentUserId && e.user_id === currentUserId;
                 const awardKind = awardEvidence.kindFor(e.user_id, e.prize);
-                /* The left-over recipient, by the frozen plan's own place
-                   (2026-12-09): labelled as the left over, not plain cash. */
+                // The recorded delivery wins. The frozen plan can still identify
+                // the left-over place when the viewer cannot read the receipt.
                 const isLeftOverRow =
-                  !wonSeat &&
-                  !!awardPlan &&
-                  !awardPlan.provisional &&
-                  leftOverIsOwnPlace &&
-                  Number(e.position) === leftOverPlace;
+                  awardKind === 'remainder' ||
+                  (awardKind === 'unknown' &&
+                    !wonSeat &&
+                    !!awardPlan &&
+                    !awardPlan.provisional &&
+                    leftOverIsOwnPlace &&
+                    Number(e.position) === leftOverPlace);
+                const deliveryRank = {
+                  seat: 'Seat',
+                  ticket: 'Ticket',
+                  cash: 'Win',
+                  remainder: 'Win',
+                  unknown: 'Win',
+                }[awardKind];
+                const deliveryBadge = {
+                  seat: 'Registered',
+                  ticket: 'Ticket Winner',
+                  cash: unitSuffix ? 'Diamond Award' : 'Cash Award',
+                  remainder: 'Left Over',
+                  unknown: 'Qualified',
+                }[awardKind];
                 return (
                   <li
                     key={e.id}
@@ -1422,7 +1442,7 @@ export default function RewardsTab({
                       .join(' ')}
                   >
                     <span className="tl-rank rw-rank">
-                      {wonSeat ? (awardKind === 'ticket' ? 'Seat' : 'Win') : ordinal(e.position)}
+                      {wonSeat ? deliveryRank : ordinal(e.position)}
                     </span>
                     <span className="rw-row__mid">
                       <span className="tl-name">
@@ -1434,23 +1454,18 @@ export default function RewardsTab({
                           Left Over
                         </span>
                       )}
-                      {!isLeftOverRow && (wonSeat || awardKind === 'ticket') && (
-                        <span className="tl-badge rw-tag">
-                          {awardKind === 'ticket'
-                            ? 'Ticket Winner'
-                            : awardKind === 'cash'
-                              ? 'Cash Award'
-                              : 'Qualified'}
-                        </span>
-                      )}
+                      {!isLeftOverRow &&
+                        (wonSeat || awardKind === 'seat' || awardKind === 'ticket') && (
+                          <span className="tl-badge rw-tag">{deliveryBadge}</span>
+                        )}
                       {isHeroRow && (
                         <span className="tl-badge tl-badge--action rw-tag">Your Finish</span>
                       )}
                     </span>
                     <span className="tl-num tl-num--accent rw-prize">
                       {isLeftOverRow
-                        ? unitMoney(e.prize)
-                        : satelliteAwardLabel(awardKind, unitMoney(e.prize))}
+                        ? unitMoney(e.prize) + unitSuffix
+                        : satelliteAwardLabel(awardKind, unitMoney(e.prize), unitSuffix)}
                     </span>
                   </li>
                 );

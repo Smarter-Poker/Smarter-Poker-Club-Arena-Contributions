@@ -121,12 +121,24 @@ export function useSatelliteAwards(
   return provided ?? view;
 }
 
-export function satelliteAwardLabel(kind: SatelliteAwardKind, value: string): string {
-  return kind === 'ticket'
-    ? `1 Ticket (${value})`
-    : kind === 'cash'
-      ? `Cash ${value}`
-      : `Value ${value}`;
+export function satelliteAwardLabel(
+  kind: SatelliteAwardKind,
+  value: string,
+  unitSuffix: string
+): string {
+  const display = value + unitSuffix;
+  switch (kind) {
+    case 'seat':
+      return `Registered Seat (${display})`;
+    case 'ticket':
+      return `1 Ticket (${display})`;
+    case 'remainder':
+      return `Left Over ${display}`;
+    case 'cash':
+      return unitSuffix ? display : `Cash ${value}`;
+    case 'unknown':
+      return `Value ${display}`;
+  }
 }
 
 export function satelliteAwardNotice(
@@ -138,7 +150,7 @@ export function satelliteAwardNotice(
     view.failed ||
     entries.some((e) => Number(e.prize) > 0 && view.kindFor(e.user_id, e.prize) === 'unknown')
   )
-    return 'Ticket Or Cash Details Are Unavailable In This View. Recorded Values Are Shown.';
+    return 'Award Details Are Unavailable In This View. Recorded Values Are Shown.';
   return null;
 }
 
@@ -146,12 +158,16 @@ export function satelliteAwardTotalLabel(
   kind: SatelliteAwardKind,
   prize: number,
   bounty: number,
-  amount: (n: number) => string
+  amount: (n: number) => string,
+  unitSuffix: string
 ): string {
-  if (prize <= 0) return `Cash ${amount(bounty)}`;
-  if (kind === 'ticket')
+  if (prize <= 0) return satelliteAwardLabel('cash', amount(bounty), unitSuffix);
+  if (bounty > 0 && (kind === 'seat' || kind === 'ticket' || kind === 'remainder')) {
     return (
-      satelliteAwardLabel(kind, amount(prize)) + (bounty > 0 ? ` + Cash ${amount(bounty)}` : '')
+      satelliteAwardLabel(kind, amount(prize), unitSuffix) +
+      ' + ' +
+      satelliteAwardLabel('cash', amount(bounty), unitSuffix)
     );
-  return satelliteAwardLabel(kind, amount(prize + bounty));
+  }
+  return satelliteAwardLabel(kind, amount(prize + bounty), unitSuffix);
 }

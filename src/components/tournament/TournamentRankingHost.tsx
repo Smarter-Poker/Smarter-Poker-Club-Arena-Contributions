@@ -263,7 +263,7 @@ export function TournamentRankingHost() {
     let cancelled = false;
     import('../../services/satelliteBustWatch').then(
       (m) => {
-        if (!cancelled) stop = m.watchSatelliteBust(tournamentId, reportUserId);
+        if (!cancelled) stop = m.watchSatelliteBust(tournamentId, reportUserId, finishSequence);
       },
       (err) => reportError(err, 'TournamentRankingHost.satellite_bust_watch_load_failed')
     );
@@ -271,7 +271,7 @@ export function TournamentRankingHost() {
       cancelled = true;
       stop?.();
     };
-  }, [tournamentId, reportIsSatellite, reportUserId, satelliteQualification]);
+  }, [tournamentId, reportIsSatellite, reportUserId, finishSequence, satelliteQualification]);
 
   /* ═══════════════════════════════════════════════════════════════════════
      HEADS UP REMATCH (Dan 2026-11-08). See src/services/headsUpRematch.ts.

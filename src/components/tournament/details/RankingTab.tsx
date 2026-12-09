@@ -1,6 +1,6 @@
 import { isSatelliteEvent } from '../../../../server/src/tournament/isSatelliteEvent';
 import { tournamentTableLabel } from '../../../utils/tournamentTableLabel';
-import { formatPrizeAtUnit } from '../../../utils/format';
+import { moneySuffixAtUnit, formatPrizeAtUnit } from '../../../utils/format';
 import { displayTotalPool } from '../../../utils/tournamentPrizeFunding';
 import {
   useSatelliteAwards,
@@ -512,6 +512,7 @@ function RankingTabForTournament({
   /* The viewer's private notes: one shared feed, asked once per row. */
   const noteColorFor = useNoteMarkerLookup();
   const isSatellite = isSatelliteEvent(tournament);
+  const awardUnitCents = tournamentRowUnitCents(tournament);
   const toast = useToast();
   const isMounted = useIsMounted();
   /** Distinguishes this mount's realtime channel; see the subscription effect. */
@@ -1259,7 +1260,8 @@ function RankingTabForTournament({
                 isSatellite && isFinished && Number(entry.prize) > 0
                   ? satelliteAwardLabel(
                       awardEvidence.kindFor(entry.user_id, entry.prize),
-                      formatPrizeAtUnit(Number(entry.prize), tournamentRowUnitCents(tournament))
+                      formatPrizeAtUnit(Number(entry.prize), awardUnitCents),
+                      moneySuffixAtUnit(awardUnitCents)
                     )
                   : undefined
               }

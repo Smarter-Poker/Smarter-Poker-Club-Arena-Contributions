@@ -41,7 +41,8 @@ export { isSatelliteEvent };
 export async function readSatelliteBustResult(
   tournamentId: string,
   userId: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  finishSequence?: string
 ): Promise<SatelliteBustResult> {
   const { data: event, error: eventError } = await runWithRequestDeadline(
     (s) =>
@@ -65,7 +66,7 @@ export async function readSatelliteBustResult(
     (s) =>
       supabase
         .from('tournament_players')
-        .select('position, prize')
+        .select('position, prize, elimination_sequence')
         .eq('tournament_id', tournamentId)
         .eq('user_id', userId)
         .abortSignal(s)
@@ -73,6 +74,12 @@ export async function readSatelliteBustResult(
     { signal }
   );
   if (entryError) throw entryError;
+  // Re-entry reuses this player's row. A sequenced report can settle only from its own bust.
+  if (
+    finishSequence !== undefined &&
+    (entry?.elimination_sequence == null || String(entry.elimination_sequence) !== finishSequence)
+  )
+    return { state: 'awaiting_result' };
   const rawPlace = Number((entry as { position?: unknown } | null)?.position);
   const place = Number.isSafeInteger(rawPlace) && rawPlace >= 1 ? rawPlace : null;
   const rawPrize = (entry as { prize?: unknown } | null)?.prize;

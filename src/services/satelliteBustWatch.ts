@@ -1,3 +1,4 @@
+import { readLocalSession } from '../lib/authUtils';
 import { reportError } from '../utils/errorReporter';
 import { peekSessionSummary, publishSessionSummary } from './pendingSessionSummary';
 import { readSatelliteBustResult, SATELLITE_RERANK_MARGIN } from './satelliteBustResult';
@@ -16,13 +17,18 @@ import { subscribeTournamentStandings } from './tournamentStandingsUpdates';
  *
  * Returns the stop function.
  */
-export function watchSatelliteBust(tournamentId: string, userId: string): () => void {
+export function watchSatelliteBust(
+  tournamentId: string,
+  userId: string,
+  finishSequence?: string
+): () => void {
   let stopped = false;
   let inFlight = false;
   let again = false;
   const controller = new AbortController();
   let unsubscribe: () => void = () => {};
   const stop = () => {
+    if (stopped) return;
     stopped = true;
     controller.abort();
     unsubscribe();
@@ -35,11 +41,25 @@ export function watchSatelliteBust(tournamentId: string, userId: string): () => 
     }
     inFlight = true;
     try {
-      const answer = await readSatelliteBustResult(tournamentId, userId, controller.signal);
+      const answer = await readSatelliteBustResult(
+        tournamentId,
+        userId,
+        controller.signal,
+        finishSequence
+      );
       if (stopped) return;
       const current = peekSessionSummary();
       const t = current?.tournament;
-      if (!current || !t || t.tournamentId !== tournamentId || t.satelliteQualification) {
+      // The next entry can already be on screen before React cleans up this watch.
+      if (
+        !current ||
+        !t?.isSatellite ||
+        t.tournamentId !== tournamentId ||
+        readLocalSession()?.userId !== userId ||
+        (t.userId !== undefined && t.userId !== userId) ||
+        t.finishSequence !== finishSequence ||
+        t.satelliteQualification
+      ) {
         stop();
         return;
       }

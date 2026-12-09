@@ -100,6 +100,25 @@ source and idempotency key. When the receipt is missing, the result stays
 pending. After settlement, an unread prize stays pending and a recorded zero
 displays as zero. This client read cannot credit a wallet.
 
+The finish report belongs to one player and one entry. When a re-entry report
+moves to the front of the queue, the ranking host starts a new standings read.
+A delayed response can update the card only while its owner, tournament and
+finish sequence still match. A report carrying a finish sequence waits for the
+same `elimination_sequence` on the player's standing. Historical reports that
+predate finish sequences keep their existing lookup by tournament and player.
+Deferred-response tests in
+`tests/unit/aSatelliteBustCardSettlesFromItsEvent.test.tsx` exercise the real
+host and report queue. Tests for current and historical standings live in
+`tests/components/aSatelliteBustCardWaitsForTheSettlement.test.tsx`.
+
+Completed results use the payout receipt to distinguish a registered seat, a
+reusable ticket and the left over. Amounts use the event currency. For the
+Diamond satellite with one 2,000-Diamond seat and a 160-Diamond remainder,
+the receipts display as `Registered Seat (2,000 Diamonds)` and
+`Left Over 160 Diamonds`. The receipt and rendering regressions run in
+`tests/unit/satelliteAwardEvidence.test.ts` and
+`tests/unit/aSatelliteRewardsTabShowsSeats.test.tsx`.
+
 The identity cases and routing checks run in
 `tests/unit/satelliteEventIdentity.test.ts`. Client and engine tests cover
 restart at the seat line, simultaneous eliminations, cash-deal exclusion and

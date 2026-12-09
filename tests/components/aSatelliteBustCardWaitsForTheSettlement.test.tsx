@@ -149,6 +149,31 @@ describe('readSatelliteBustResult', () => {
     });
   });
 
+  it.each([
+    ['RUNNING', 72],
+    ['COMPLETED', 72],
+    ['COMPLETED', null],
+  ])(
+    'waits for the requested entry when a %s standing has sequence %s',
+    async (status, sequence) => {
+      h.event = { ...SATELLITE, status };
+      h.entry = { position: 20, prize: 2, elimination_sequence: sequence };
+      await expect(readSatelliteBustResult('t', 'u', signal, '71')).resolves.toEqual({
+        state: 'awaiting_result',
+      });
+    }
+  );
+
+  it('keeps historical reports without a finish sequence readable', async () => {
+    h.event = { ...SATELLITE, status: 'COMPLETED' };
+    h.entry = { position: 20, prize: '2.00', elimination_sequence: 71 };
+    await expect(readSatelliteBustResult('t', 'u', signal)).resolves.toEqual({
+      state: 'settled',
+      place: 20,
+      prize: 2,
+    });
+  });
+
   it('leaves every other event alone', async () => {
     h.event = { status: 'RUNNING', variant: 'freezeout', tournament_type: 'MTT' };
     await expect(readSatelliteBustResult('t', 'u', signal)).resolves.toEqual({

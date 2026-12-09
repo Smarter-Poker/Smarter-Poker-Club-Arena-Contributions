@@ -164,6 +164,23 @@
   letter-spacing: -0.2px;
 }
 
+/* Settled award descriptions include both their delivery and the event currency. */
+.rw-list--satellite-results .rw-row {
+  grid-template-columns: 54px minmax(0, 1fr) fit-content(48%);
+}
+
+.rw-list--satellite-results .rw-prize {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.rw-list--satellite-results .rw-tag {
+  max-width: 100%;
+  white-space: normal;
+}
+
 /* ── THE PODIUM ───────────────────────────────────────────────────────────
    Three steps of the same accent, each one sitting slightly lower and lit
    slightly less than the one above it. No metal, no yellow: the hierarchy is

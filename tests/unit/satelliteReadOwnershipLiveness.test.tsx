@@ -154,7 +154,7 @@ it('aborts an award read on unmount without reporting a stale error', async () =
   expect(m.signals[0].aborted).toBe(true);
   expect(m.report).not.toHaveBeenCalled();
 });
-it('retains authoritative cash evidence and unknown recipients after a successful read', async () => {
+it('retains authoritative remainder evidence and unknown recipients after a successful read', async () => {
   m.from.mockReturnValue(
     query([
       {
@@ -175,6 +175,6 @@ it('retains authoritative cash evidence and unknown recipients after a successfu
   );
   await waitFor(() => expect(result.current.ready).toBe(true));
   expect(result.current.failed).toBe(false);
-  expect(result.current.kindFor('winner', 10)).toBe('cash');
+  expect(result.current.kindFor('winner', 10)).toBe('remainder');
   expect(result.current.kindFor('other', 10)).toBe('unknown');
 });

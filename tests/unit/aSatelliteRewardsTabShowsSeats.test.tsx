@@ -194,7 +194,7 @@ const rows = (container: HTMLElement) =>
 describe('Rewards on a finished satellite', () => {
   it('does not print the percentage ladder the settlement never paid', async () => {
     const { container } = render(<RewardsTab {...props()} />);
-    await waitFor(() => expect(container.textContent).toContain('1 Ticket (100)'));
+    await waitFor(() => expect(container.textContent).toContain('Registered Seat (100)'));
     const text = container.textContent ?? '';
     expect(text).not.toContain('63.52%');
     expect(text).not.toContain('36.48%');
@@ -205,19 +205,21 @@ describe('Rewards on a finished satellite', () => {
     expect(text).not.toContain('Of The Field Paid');
   });
 
-  it('prints the recorded ticket winners and recorded cash substitutions', async () => {
+  it('prints registered seats, cash substitutions and the leftover', async () => {
     const { container } = render(<RewardsTab {...props()} />);
-    await waitFor(() => expect(container.textContent).toContain('1 Ticket (100)'));
+    await waitFor(() => expect(container.textContent).toContain('Registered Seat (100)'));
     expect(tiles(container)).toMatchObject({ 'Total Prize Pool': '810', 'Qualified Players': '7' });
     expect(container.textContent).toContain('9 Players Awarded');
     expect(container.textContent).toContain('Satellite Awards');
-    expect(container.querySelectorAll('.rw-tag')).toHaveLength(7);
-    expect(container.textContent).toContain('Ticket Winner');
+    expect(container.querySelectorAll('.rw-tag')).toHaveLength(8);
+    expect(container.textContent).toContain('Registered');
 
     const list = rows(container);
     expect(list).toHaveLength(9);
     expect(
-      list.slice(0, 7).every(([rank, , prize]) => rank === 'Seat' && prize === '1 Ticket (100)')
+      list
+        .slice(0, 7)
+        .every(([rank, , prize]) => rank === 'Seat' && prize === 'Registered Seat (100)')
     ).toBe(true);
     expect(
       list
@@ -226,7 +228,7 @@ describe('Rewards on a finished satellite', () => {
         .sort()
     ).toEqual(SEAT_WINNERS.map(([name]) => name).sort());
     expect(list[7]).toEqual(['8th', 'areyes', 'Cash 100']);
-    expect(list[8]).toEqual(['9th', 'tali', 'Cash 10']);
+    expect(list[8]).toEqual(['9th', 'tali', '10']);
   });
 
   it('shows the exact recorded cash in the finishing row and the hero result', async () => {
@@ -237,12 +239,54 @@ describe('Rewards on a finished satellite', () => {
       <RewardsTab {...props({}, entries)} currentUserId={payee.user_id} />
     );
     await waitFor(() =>
-      expect(container.querySelector('.rw-row.tl-row--hero .rw-prize')?.textContent).toBe(
-        'Cash 10.50'
+      expect(container.querySelector('.rw-row.tl-row--hero .rw-prize')?.textContent).toBe('10.50')
+    );
+    expect(container.querySelector('.rw-hero .tl-num')?.textContent).toBe('Left Over 10.50');
+    expect(container.querySelector('.rw-hero .tl-num--accent')?.textContent).toBe('10.50');
+  });
+
+  it('identifies a settled Diamond remainder and the seat registered into the target', async () => {
+    const entries = [
+      entry(1, 'Seat Player', 'winner', 100, 1, 2000),
+      entry(2, 'Bubble Player', 'eliminated', 0, 2, 160),
+    ];
+    const event = props(
+      { prize_pool: 2160, arena: { asset: 'diamonds', is_platform: true, union_id: null } },
+      entries
+    );
+    h.rows = [
+      {
+        id: 'a',
+        tournament_id: event.tournament.id,
+        user_id: entries[0].user_id,
+        source: 'satellite_seat',
+        amount: '2000.00',
+        recorded_by: 'settlement',
+        metadata: { satellite_target_id: TARGET },
+      },
+      {
+        id: 'b',
+        tournament_id: event.tournament.id,
+        user_id: entries[1].user_id,
+        source: 'satellite_remainder',
+        amount: '160.00',
+        recorded_by: 'settlement',
+        metadata: {},
+      },
+    ];
+    const { container } = render(<RewardsTab {...event} currentUserId={entries[1].user_id} />);
+    await waitFor(() =>
+      expect(container.querySelector('.rw-hero .tl-num')?.textContent).toBe(
+        'Left Over 160 Diamonds'
       )
     );
-    expect(container.querySelector('.rw-hero .tl-num')?.textContent).toBe('Cash 10.50');
-    expect(container.querySelector('.rw-hero .tl-num--accent')?.textContent).toBe('10.50');
+    expect(container.querySelector('.rw-hero .tl-num--accent')?.textContent).toBe('160 Diamonds');
+    expect(container.querySelector('.rw-row.tl-row--hero .rw-prize')?.textContent).toBe(
+      '160 Diamonds'
+    );
+    expect(container.querySelector('.rw-row.tl-row--hero')?.textContent).toContain('Left Over');
+    expect(container.textContent).toContain('Registered Seat (2,000 Diamonds)');
+    expect(container.textContent).not.toContain('Cash 160');
   });
 
   it('says it awards seats, and no more, when no award was recorded per player', () => {
@@ -282,18 +326,14 @@ describe('satellite award delivery is proven, not guessed from qualification', (
   it('does not claim tickets when RLS supplies no receipt rows', async () => {
     h.rows = [];
     const { container } = render(<RewardsTab {...props()} />);
-    await waitFor(() =>
-      expect(container.textContent).toContain('Ticket Or Cash Details Are Unavailable')
-    );
+    await waitFor(() => expect(container.textContent).toContain('Award Details Are Unavailable'));
     expect(container.textContent).toContain('Value 100');
     expect(container.textContent).not.toContain('1 Ticket');
   });
   it('reports a failed read and keeps recorded values without a ticket claim', async () => {
     h.error = { message: 'receipt read unavailable' };
     const { container } = render(<RewardsTab {...props()} />);
-    await waitFor(() =>
-      expect(container.textContent).toContain('Ticket Or Cash Details Are Unavailable')
-    );
+    await waitFor(() => expect(container.textContent).toContain('Award Details Are Unavailable'));
     expect(container.textContent).not.toContain('1 Ticket');
   });
   it('does not let an old event response erase the new event receipt', async () => {
@@ -314,12 +354,12 @@ describe('satellite award delivery is proven, not guessed from qualification', (
         )}
       />
     );
-    await waitFor(() => expect(container.textContent).toContain('1 Ticket (45)'));
+    await waitFor(() => expect(container.textContent).toContain('Registered Seat (45)'));
     await act(async () => {
       finishOld({ data: receipts(), error: null });
     });
-    expect(container.textContent).toContain('1 Ticket (45)');
-    expect(container.textContent).not.toContain('1 Ticket (100)');
+    expect(container.textContent).toContain('Registered Seat (45)');
+    expect(container.textContent).not.toContain('Registered Seat (100)');
   });
 });
 

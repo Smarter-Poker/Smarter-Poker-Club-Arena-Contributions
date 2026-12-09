@@ -1092,7 +1092,7 @@ export default function DetailOverviewTab({
                 {qualifiers.map((player) => (
                   <li key={player.user_id} className="dov-finisher dov-finisher--qualified">
                     <span className="dov-finisher__pos">
-                      {awardEvidence.kindFor(player.user_id, player.prize) === 'ticket'
+                      {awardEvidence.kindFor(player.user_id, player.prize) === 'seat'
                         ? 'Seat'
                         : 'Win'}
                     </span>
@@ -1102,7 +1102,8 @@ export default function DetailOverviewTab({
                         {Number(player.prize) > 0
                           ? satelliteAwardLabel(
                               awardEvidence.kindFor(player.user_id, player.prize),
-                              formatPrizeAtUnit(Number(player.prize), overviewUnitCents)
+                              formatPrizeAtUnit(Number(player.prize), overviewUnitCents),
+                              moneySuffixAtUnit(overviewUnitCents)
                             )
                           : 'Award Details Unavailable'}
                       </div>
@@ -1130,7 +1131,8 @@ export default function DetailOverviewTab({
                       ? isSatellite
                         ? satelliteAwardLabel(
                             awardEvidence.kindFor(player.user_id, player.prize),
-                            formatPrizeAtUnit(prizeValue, overviewUnitCents)
+                            formatPrizeAtUnit(prizeValue, overviewUnitCents),
+                            moneySuffixAtUnit(overviewUnitCents)
                           )
                         : podiumPrize(prizeValue)
                       : '-'}

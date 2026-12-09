@@ -1128,7 +1128,8 @@ export default function TournamentResultsPage() {
                               satelliteAwards.kindFor(topEarner.user_id, topEarner.prize),
                               topEarner.prize,
                               topEarner.bounty_winnings,
-                              unitAmount
+                              unitAmount,
+                              selectedUnitSuffix
                             )
                           : `${unitAmount(totalPayout(topEarner))}${selectedUnitSuffix}`}
                         , More Than The Champion
@@ -1229,7 +1230,8 @@ export default function TournamentResultsPage() {
                                   ? selectedIsSatellite
                                     ? satelliteAwardLabel(
                                         satelliteAwards.kindFor(r.user_id, r.prize),
-                                        unitAmount(r.prize)
+                                        unitAmount(r.prize),
+                                        selectedUnitSuffix
                                       )
                                     : unitAmount(r.prize)
                                   : '-'}
@@ -1267,7 +1269,8 @@ export default function TournamentResultsPage() {
                                         satelliteAwards.kindFor(r.user_id, r.prize),
                                         r.prize,
                                         r.bounty_winnings,
-                                        unitAmount
+                                        unitAmount,
+                                        selectedUnitSuffix
                                       )
                                     : unitAmount(total)
                                   : '-'}
