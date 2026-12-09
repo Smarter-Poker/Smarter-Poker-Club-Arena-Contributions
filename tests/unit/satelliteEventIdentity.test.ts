@@ -43,6 +43,11 @@ describe('the satellite identity that owns a tournament payout', () => {
     }
   });
 
+  it('can be imported by player screens without loading engine or database modules', () => {
+    const source = readFileSync('server/src/tournament/isSatelliteEvent.ts', 'utf8');
+    expect(source).not.toMatch(/^\s*(?:import\b|export\s+.*?\s+from\s+['"])/m);
+  });
+
   it('keeps independent marker comparisons out of payout, recovery and display paths', () => {
     for (const path of [
       'server/src/tournament/TournamentManagerEliminations.ts',

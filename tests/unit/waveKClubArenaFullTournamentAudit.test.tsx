@@ -1031,7 +1031,12 @@ describe('Wave K static hygiene and regression laws', () => {
 
     // No Wave K file imports or mutates BLIND_STRUCTURES, and any server/** import
     // is restricted to pure shared tournament descriptor/unit modules.
-    const allowedServerImports = new Set(['mttStructureDescription', 'tournamentUnit', 'rakeRate']);
+    const allowedServerImports = new Set([
+      'mttStructureDescription',
+      'tournamentUnit',
+      'rakeRate',
+      'isSatelliteEvent',
+    ]);
     for (const rel of WAVE_K_CODE_FILES) {
       const src = stripCommentsAndDashRegexes(readFileSync(resolve(ROOT, rel), 'utf8'), false);
       expect(src, `${rel} must not mutate BLIND_STRUCTURES`).not.toMatch(/\bBLIND_STRUCTURES\b/);
