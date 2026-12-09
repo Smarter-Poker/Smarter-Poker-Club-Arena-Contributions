@@ -26,7 +26,7 @@
 
 BEGIN;
 SET LOCAL lock_timeout = '1s';
-SET LOCAL statement_timeout = '15s';
+SET LOCAL statement_timeout = '8s';
 
 CREATE OR REPLACE FUNCTION public.fn_ca_satellite_plan_from_pool(
   p_pool numeric,
