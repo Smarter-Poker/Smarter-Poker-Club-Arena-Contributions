@@ -332,28 +332,62 @@ def verified_satellite_thaw(result):
     return peak
 
 
+class _QualificationFailure:
+    """Keep the initiating error before cancellation makes a sibling fail."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.error = None
+
+    def record(self, error):
+        with self.lock:
+            if self.error is None:
+                self.error = error
+
+    def origin(self, fallback):
+        with self.lock:
+            return self.error if self.error is not None else fallback
+
+
+def _qualification_failure(cancel_event):
+    # Nested native probes share their track's cause only for the same run.
+    if getattr(_CURRENT_CANCEL_EVENT, 'event', None) is cancel_event:
+        inherited = getattr(_CURRENT_CANCEL_EVENT, 'failure', None)
+        if inherited is not None:
+            return inherited
+    return _QualificationFailure()
+
+
 def run_native_probes(probe_jobs, probe_containers, cancel_event=None):
     """Run native PG17 probe containers with bounded concurrency and fail-fast cancellation."""
     cancel_event = cancel_event if cancel_event is not None else threading.Event()
+    failure = _qualification_failure(cancel_event)
 
     def _run_probe(argv, log_path):
         if cancel_event.is_set():
             return ''
         prev = getattr(_CURRENT_CANCEL_EVENT, 'event', None)
+        prev_failure = getattr(_CURRENT_CANCEL_EVENT, 'failure', None)
         _CURRENT_CANCEL_EVENT.event = cancel_event
+        _CURRENT_CANCEL_EVENT.failure = failure
         try:
             return run(argv, log=log_path)
-        except BaseException:
+        except BaseException as error:
+            failure.record(error)
             cancel_event.set()
             cancel_active_subprocesses()
             raise
         finally:
             _CURRENT_CANCEL_EVENT.event = prev
+            _CURRENT_CANCEL_EVENT.failure = prev_failure
 
     pool = ThreadPoolExecutor(max_workers=MAX_NATIVE_PROBE_WORKERS)
     try:
         futures = [pool.submit(_run_probe, argv, log_path) for argv, log_path in probe_jobs]
         for future in as_completed(futures):
+            error = future.exception()
+            if error is not None:
+                raise failure.origin(error)
             future.result()
     except BaseException:
         # Fail fast: set cancel_event, cancel queued futures, and terminate
@@ -385,26 +419,34 @@ def run_qualification_tracks(node_track, native_track, all_containers, cancel_ev
     disposable container across both tracks is force-removed before shutdown.
     """
     cancel_event = cancel_event if cancel_event is not None else threading.Event()
+    failure = _qualification_failure(cancel_event)
 
     def _run_track(fn):
         if cancel_event.is_set():
             return None
         prev = getattr(_CURRENT_CANCEL_EVENT, 'event', None)
+        prev_failure = getattr(_CURRENT_CANCEL_EVENT, 'failure', None)
         _CURRENT_CANCEL_EVENT.event = cancel_event
+        _CURRENT_CANCEL_EVENT.failure = failure
         try:
             return fn()
-        except BaseException:
+        except BaseException as error:
+            failure.record(error)
             cancel_event.set()
             cancel_active_subprocesses()
             raise
         finally:
             _CURRENT_CANCEL_EVENT.event = prev
+            _CURRENT_CANCEL_EVENT.failure = prev_failure
 
     pool = ThreadPoolExecutor(max_workers=2)
     try:
         node_future = pool.submit(_run_track, node_track)
         native_future = pool.submit(_run_track, native_track)
         for future in as_completed([node_future, native_future]):
+            error = future.exception()
+            if error is not None:
+                raise failure.origin(error)
             future.result()
         return node_future.result(), native_future.result()
     except BaseException:

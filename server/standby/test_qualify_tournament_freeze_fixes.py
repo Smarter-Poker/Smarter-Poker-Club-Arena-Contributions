@@ -564,6 +564,159 @@ class QualificationBuildCachingAndParallelProbes(unittest.TestCase):
             with qualification.ACTIVE_PROCS_LOCK:
                 self.assertEqual(len(qualification.ACTIVE_PROCS), 0, 'ACTIVE_PROCS leaked after cancellation')
 
+    def _assert_origin_survives_cancelled_sibling_finishing_first(self, origin_track):
+        import signal
+        import threading
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / 'started.marker'
+            build_log = Path(tmp) / 'sibling-build.log'
+            origin = RuntimeError(f'{origin_track} originating failure')
+            cause = ValueError('original qualification evidence failed')
+            origin_thread = []
+            cancelled_future_done = threading.Event()
+            origin_waits = []
+            completed_errors = []
+            children = []
+            cancel_event = threading.Event()
+            real_cancel = qualification.cancel_active_subprocesses
+            real_run = qualification.run
+            real_popen = subprocess.Popen
+
+            def is_cancelled_child(error):
+                return (isinstance(error, RuntimeError)
+                        and isinstance(error.__cause__, subprocess.CalledProcessError)
+                        and error.__cause__.returncode == -signal.SIGTERM)
+
+            class ObservedPool(ThreadPoolExecutor):
+                def submit(self, fn, *args, **kwargs):
+                    future = super().submit(fn, *args, **kwargs)
+
+                    def completed(done):
+                        if not done.cancelled():
+                            error = done.exception()
+                            if error is not None:
+                                completed_errors.append(error)
+                                if is_cancelled_child(error):
+                                    cancelled_future_done.set()
+
+                    future.add_done_callback(completed)
+                    return future
+
+            def tracked_popen(*args, **kwargs):
+                child = real_popen(*args, **kwargs)
+                children.append(child)
+                return child
+
+            def cancel_then_hold_origin():
+                real_cancel()
+                if origin_thread == [threading.get_ident()]:
+                    # Force the cancelled sibling's Future to finish before the
+                    # initiating handler returns, without a scheduling sleep.
+                    origin_waits.append(cancelled_future_done.wait(timeout=2.0))
+
+            def fail_origin():
+                deadline = time.monotonic() + 5.0
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(marker.exists(), 'sibling subprocess never started')
+                origin_thread.append(threading.get_ident())
+                raise origin from cause
+
+            def run_command(argv, **kwargs):
+                if argv == ['failing-native-probe']:
+                    return fail_origin()
+                return real_run(argv, **kwargs)
+
+            def long_build():
+                script = (f'from pathlib import Path; import time; '
+                          f'Path({str(marker)!r}).write_text("started"); time.sleep(30)')
+                return qualification.run([qualification.sys.executable, '-c', script], log=build_log)
+
+            def native_probes():
+                return qualification.run_native_probes(
+                    [(['failing-native-probe'], Path(tmp) / 'probe.log')],
+                    ['native-probe'], cancel_event=cancel_event)
+
+            node = fail_origin if origin_track == 'node' else long_build
+            native = long_build if origin_track == 'node' else native_probes
+            started = time.monotonic()
+            with patch.object(qualification, 'DEADLINE', time.monotonic() + 60), \
+                 patch.object(qualification, 'COMMANDS', []), \
+                 patch.object(qualification, 'ThreadPoolExecutor', ObservedPool), \
+                 patch.object(qualification, 'cancel_active_subprocesses', side_effect=cancel_then_hold_origin), \
+                 patch.object(qualification, 'run', side_effect=run_command), \
+                 patch.object(subprocess, 'Popen', side_effect=tracked_popen), \
+                 patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '', '')):
+                with self.assertRaises(RuntimeError) as caught:
+                    qualification.run_qualification_tracks(node, native, ['node', 'native'], cancel_event)
+
+            self.assertLess(time.monotonic() - started, 3.0, 'fail-fast waited for the long build')
+            self.assertTrue(cancel_event.is_set())
+            self.assertEqual(origin_waits, [True], 'cancelled Future did not finish before the origin')
+            self.assertTrue(is_cancelled_child(completed_errors[0]))
+            self.assertIn(origin, completed_errors)
+            self.assertEqual(len(children), 1)
+            self.assertIsNotNone(children[0].poll(), 'cancelled child survived qualification')
+            with qualification.ACTIVE_PROCS_LOCK:
+                self.assertEqual(len(qualification.ACTIVE_PROCS), 0)
+            self.assertIs(caught.exception, origin)
+            self.assertIs(caught.exception.__cause__, cause)
+
+    def test_node_failure_survives_cancelled_sibling_future_finishing_first(self):
+        self._assert_origin_survives_cancelled_sibling_finishing_first('node')
+
+    def test_nested_probe_failure_survives_cancelled_node_future_finishing_first(self):
+        self._assert_origin_survives_cancelled_sibling_finishing_first('native probe')
+
+    def test_coordinator_interrupt_is_not_replaced_by_worker_failure(self):
+        import threading
+
+        for mode in ('tracks', 'probes'):
+            for interrupt in (SystemExit(143), KeyboardInterrupt()):
+                with self.subTest(mode=mode, interrupt=type(interrupt).__name__):
+                    cancelling = threading.Event()
+                    release_worker = threading.Event()
+                    cancel_event = threading.Event()
+                    removed = []
+
+                    def worker_failure(*_args, **_kwargs):
+                        raise RuntimeError('worker failure before coordinator interrupt')
+
+                    def hold_worker_cleanup():
+                        if threading.current_thread() is not threading.main_thread():
+                            cancelling.set()
+                            self.assertTrue(release_worker.wait(timeout=2.0))
+
+                    def interrupt_coordinator(_futures):
+                        try:
+                            self.assertTrue(cancelling.wait(timeout=2.0))
+                            raise interrupt
+                        finally:
+                            release_worker.set()
+
+                    def remove_container(argv, **_kwargs):
+                        removed.append(argv)
+                        return subprocess.CompletedProcess(argv, 0, '', '')
+
+                    with patch.object(qualification, 'as_completed', side_effect=interrupt_coordinator), \
+                         patch.object(qualification, 'cancel_active_subprocesses', side_effect=hold_worker_cleanup), \
+                         patch.object(qualification, 'run', side_effect=worker_failure), \
+                         patch.object(subprocess, 'run', side_effect=remove_container):
+                        with self.assertRaises(type(interrupt)) as caught:
+                            if mode == 'tracks':
+                                qualification.run_qualification_tracks(
+                                    worker_failure, lambda: cancel_event.wait(1.0), ['worker'], cancel_event)
+                            else:
+                                qualification.run_native_probes(
+                                    [(['worker'], Path('unused.log'))], ['worker'], cancel_event)
+                    self.assertIs(caught.exception, interrupt)
+                    self.assertEqual(removed, [['docker', 'rm', '-f', 'worker']] * 2)
+                    with qualification.ACTIVE_PROCS_LOCK:
+                        self.assertEqual(len(qualification.ACTIVE_PROCS), 0)
+
     def test_sigterm_ignored_during_finally_cleanup_and_archive_omits_dockerignored_dirs(self):
         src = Path(__file__).with_name('qualify-tournament-freeze-fixes.py').read_text()
         main_src = src[src.index('def main():'):]
