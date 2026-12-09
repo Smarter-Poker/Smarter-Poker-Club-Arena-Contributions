@@ -242,6 +242,7 @@ import {
   omahaRiverOpeningBetRule,
   omahaRiverOpeningPeopleVerdict,
 } from './HorseOmahaRiverOpeningBet.js';
+import { plo6RiverBluffRule } from './HorsePlo6RiverBluff.js';
 import { omahaOpeningBluffRule } from './HorseOmahaOpeningBluff.js';
 import { omahaMultiwayRiverBluffRule } from './HorseOmahaMultiwayRiverBluff.js';
 import { omahaPeopleFoldLineOf, omahaPeopleRiverCurve } from './HorseOmahaPeopleFold.js';
@@ -4593,6 +4594,12 @@ export interface HorseDecideOpts {
    * blocker leg did not hold (HorseOmahaRiverOpeningBet.ts omahaRiverOpeningMathBluff). Only a check into a bet.
    */
   omahaRiverBluffIsPricedOnPeopleFolds?: boolean;
+  /**
+   * plo6RiverBluffIsPricedOnPeopleFolds (plo6-bluff 2026-12-08, default off): the PLO6 heads-up river check priced as a
+   * bluff with the six-card card-removal model, people's fold shares and his own river fold record
+   * (HorsePlo6RiverBluff.ts). Only a check into a bet.
+   */
+  plo6RiverBluffIsPricedOnPeopleFolds?: boolean;
   /**
    * PLO-OWNER lead-11 lane bluff 2026-11-29 (default off, read `=== true`): PLO4/PLO5 cash in the priced scope, heads-up
    * flop and turn, nothing to call: the V38 EV engine prices his fold to every bet size on people's measured heads-up
@@ -25000,7 +25007,29 @@ export class HorseLogic {
       };
       const openingBluffAny =
         openingBluffOn.turnBlockers || openingBluffOn.turnRange || openingBluffOn.riverRange;
-      const openingBluff = omahaOpeningBluffRule(opening.decision, player, gs, openingBluffOn, {
+      // plo6RiverBluffIsPricedOnPeopleFolds (plo6-bluff 2026-12-08, default off): the PLO6 heads-up river check
+      // priced as a bluff with the six-card card-removal model, people's fold shares (PLO6 cells unless one person
+      // dominates them, then the PLO5 line-and-size prior) and his own river fold record (HorsePlo6RiverBluff.ts).
+      // It changes only a check into a bet; off it returns the decision it was given (the same object).
+      const plo6BluffOn = opts.plo6RiverBluffIsPricedOnPeopleFolds === true;
+      const plo6Bluff = plo6RiverBluffRule(
+        opening.decision,
+        player,
+        gs,
+        plo6BluffOn,
+        plo6BluffOn ? omahaPricedDeps(player, gs).rake : 0,
+        (d) => this.legalize(d, player, gs, vi),
+        (opponent) => HorseMind.riverBetFoldRecordOf(opponent.user_id)
+      );
+      if (plo6Bluff.changed && tele) {
+        noteFire('plo6_river_bluff_priced_on_people_folds');
+        noteDecisionRuleReceipt(
+          'plo6_river_bluff_priced_on_people_folds',
+          opening.decision,
+          plo6Bluff.decision
+        );
+      }
+      const openingBluff = omahaOpeningBluffRule(plo6Bluff.decision, player, gs, openingBluffOn, {
         rake: openingBluffAny ? omahaPricedDeps(player, gs).rake : 0,
         realization: openingBluffAny ? omahaPricedDeps(player, gs).realization : 1,
         legalize: (d) => this.legalize(d, player, gs, vi),
@@ -25024,21 +25053,21 @@ export class HorseLogic {
           noteFire('omaha_turn_bluff_priced_on_blockers');
           noteDecisionRuleReceipt(
             'omaha_turn_bluff_priced_on_blockers',
-            opening.decision,
+            plo6Bluff.decision,
             openingBluff.decision
           );
         } else if (openingBluff.kind === 'turn_range') {
           noteFire('omaha_turn_bluff_priced_on_range');
           noteDecisionRuleReceipt(
             'omaha_turn_bluff_priced_on_range',
-            opening.decision,
+            plo6Bluff.decision,
             openingBluff.decision
           );
         } else {
           noteFire('omaha_river_bluff_priced_on_range');
           noteDecisionRuleReceipt(
             'omaha_river_bluff_priced_on_range',
-            opening.decision,
+            plo6Bluff.decision,
             openingBluff.decision
           );
         }

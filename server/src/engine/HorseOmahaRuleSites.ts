@@ -895,6 +895,9 @@ export const OMAHA_OPTION_CLASSES: Readonly<Record<string, OmahaOptionRuling>> =
   omahaTournamentFirstIn: outside('tournaments'),
   omahaHiLoTournamentFirstIn: outside('hi-lo tournaments'),
   plo6ManiacPriceRefusalToRangePlay: outside('PLO6'),
+  plo6RiverBluffIsPricedOnPeopleFolds: outside(
+    'PLO6 (the heads-up river bluff priced on people folds and six-card blockers; default off)'
+  ),
   plo6TopSetNutRealization: outside('PLO6'),
   plo6NoMultiwayBetWithWeakMadeHand: outside('PLO6'),
   plo6FacingBetIsPriced: outside('PLO6 (priced facing a bet; owner-held off, audit-fix batch 1)'),

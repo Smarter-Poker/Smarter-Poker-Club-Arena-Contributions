@@ -3704,6 +3704,18 @@ export const DEVELOPMENT_LEAGUE_CARDS: readonly LeagueMatchup[] = Object.freeze(
   ...PLO_RIVER_OPENING_GRADE_CARDS,
   ...PLO_OPENING_BLUFF_GRADE_CARDS,
   ...PLO_MULTIWAY_RIVER_BLUFF_GRADE_CARDS,
+  // 2026-12-08 PLO lead-16 plo6-bluff (plo6RiverBluffIsPricedOnPeopleFolds, default OFF, dark, PLO6 only): the
+  // heads-up PLO6 river check priced as a bluff; a adds the option, b is the same field without it. Graded on real
+  // PLO6 river nodes and people's answers (docs/horse-option-authority.d/plo6RiverBluffIsPricedOnPeopleFolds.md).
+  {
+    name: 'plo6_river_bluff_is_priced_on_people_folds_hu',
+    variant: 'plo6',
+    seats: 2,
+    pairs: 3000,
+    productionStyles: true,
+    a: { plo6RiverBluffIsPricedOnPeopleFolds: true },
+    b: {},
+  },
   ...VALUE_LEADER_FIELD_CARDS,
   ...HOLDEM_BLANKET_OFF_CANDIDATE_CARDS,
   ...PLO_FACING_BET_PRICED_GRADE_CARDS,

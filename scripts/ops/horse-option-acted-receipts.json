@@ -1533,6 +1533,13 @@
       "prefixes": ["omaha_turn_pot_"],
       "unlessOn": []
     },
+    "plo6RiverBluffIsPricedOnPeopleFolds": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": ["plo6_river_bluff_priced_on_people_folds"],
+      "prefixes": ["plo6_river_bluff_priced_on_people_folds"],
+      "unlessOn": []
+    },
     "omahaRecordReadsItsOwnCell": {
       "releaseDefault": "off",
       "source": "ledger",

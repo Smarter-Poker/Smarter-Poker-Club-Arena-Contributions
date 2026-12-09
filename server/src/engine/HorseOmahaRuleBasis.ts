@@ -1065,6 +1065,10 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
     'other_game',
     'PLO6, tournaments or hi-lo: outside PLO4/PLO5 cash'
   ),
+  plo6RiverBluffIsPricedOnPeopleFolds: exempt(
+    'other_game',
+    'PLO6, tournaments or hi-lo: outside PLO4/PLO5 cash'
+  ),
   plo6TopSetNutRealization: exempt(
     'other_game',
     'PLO6, tournaments or hi-lo: outside PLO4/PLO5 cash'

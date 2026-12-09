@@ -1,0 +1,15 @@
+---
+group: PLO6
+options: [plo6RiverBluffIsPricedOnPeopleFolds]
+guards: [aPlo6RiverBluffIsPricedOnPeopleFolds.law.test.ts]
+---
+
+### plo6RiverBluffIsPricedOnPeopleFolds (PR pending, plo6-bluff 2026-12-08)
+
+Owner order 2026-12-08 2:44 PM CST: PLO6 Horse play is audited and improved fully; this supersedes the 2026-11-19 "PLO6 never" notes for this option.
+
+- Symptom: Horses essentially never bluff the PLO6 river: 0.2% air in 806 called-and-shown heads-up Horse river bets (30 days), while people fold 64.8-70.0% to Horse river bets of a third of the pot or more (n 596, break-even 30-51%); 397 heads-up Horse river checks against people covered 23,051 bb of pot (lane audit `plo6-audit/REPORT.md`).
+- Why and how: the priced heads-up river bluff (`HorseOmahaRiverOpeningBet.ts`; `omahaRiverBluffIsPricedOnPeopleFolds` and `omahaRiverBluffIsPricedOnBlockers`, live in PLO4/PLO5) was built for four and five hole cards only, and every input it reads stops at five: its spot needs `omahaNoCategoricalRulesInScope` and `omahaCardImpactScope` (PLO4/PLO5), its exact card-removal bins (`omahaOpeningBinsOnBoard`) return null for six hole cards, its range and people-fold tables hold PLO4/PLO5 cells only, and his fold record reader (`HorseMind.omahaStrongHandCheckRecordsOf`, OPPONENT-HUD) has no PLO6 family. The 2026-11-19 "PLO6 never" order kept every later river price out of PLO6, so PLO6 kept only the unpriced decidePostflop river tables, whose air bets almost never fire. Nothing in PLO6 priced a river bluff.
+- Fix: `HorsePlo6RiverBluff.ts` (default OFF): the PLO6 heads-up river check is priced with the same arithmetic (`omahaRiverOpeningPrice`) on six-card exact card removal (`omahaOpeningBinsOnBoard(..., six)`, the six-card holding counter and the bit-identical board scorer), his range from the PLO6 people cell (`HorsePlo6RiverBluffTables.json`, `scripts/ops/plo6-river-bluff-fit.mjs`) unless one person dominates it, people's fold share from PLO6 answers to Horse river bets unless dominated (one person over 1/3 of a cell or the top three over 2/3; every cell today), then the PLO5 line-and-size prior with no answers behind it, moved by his own river answers (`HorseMind.riverBetFoldRecordOf`). The best bluff amount that beats the check by more than its error is bet; never a raise, never a random size.
+- Guard: `aPlo6RiverBluffIsPricedOnPeopleFolds.law.test.ts` (the real node of hand a7bdb14b checks in every stream without the option and bets one priced amount with it; a calling station is not bluffed; dominated cells read the prior; six-card bins exact on both counters; PLO5, facing-bet and multiway untouched; cost < 3x). Proven to fail with the wiring removed (1 failing test) and with six-card bins refused (3 failing tests).
+- Gap (open): no PLO6 people cell is usable today (each is dominated by one person), so the fold share is a PLO5 prior; a PLO6 cell is read only once the traffic spreads. His record is the generic river-aggression answer count, not split by size or line (no PLO6 OPPONENT-HUD family).
