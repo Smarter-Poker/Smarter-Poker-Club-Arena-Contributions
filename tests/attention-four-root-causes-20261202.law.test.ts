@@ -80,8 +80,13 @@ describe('Needs Your Attention (4) root-cause fixes and hardening (2026120219294
   });
 
   it('LAW 1: fn_sp_original_alert_proof proves local.%-runtime alerts strictly from matching :resolved twins', () => {
+    // The newest file that carries the local-runtime branch must prove it
+    // strictly. A later anchored edit that does not touch the branch (for
+    // example 20261208224511, which only adds the recovered answer at the
+    // RETURN) leaves it as it was; one that did touch it would carry the
+    // branch text and be the file read here.
     const latest = newestMigrationMatching(
-      /(?:CREATE OR REPLACE FUNCTION public\.fn_sp_original_alert_proof\(|'public\.fn_sp_original_alert_proof\(bigint\)'::regprocedure)/
+      /(?:CREATE OR REPLACE FUNCTION public\.fn_sp_original_alert_proof\(|'public\.fn_sp_original_alert_proof\(bigint\)'::regprocedure)[\s\S]*original\.source LIKE 'local\.%-runtime'/
     );
     expect(latest.sql).toContain(
       "original.source LIKE 'local.%-runtime' AND original.status='firing'"
