@@ -18,6 +18,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { isSatelliteEvent } from '../server/src/tournament/isSatelliteEvent';
 import { sliceMethod, sliceSqlStatement, sliceDollarQuoted } from './helpers/sourceWindow';
 
 const ROOT = join(__dirname, '..');
@@ -733,6 +734,30 @@ describe('a tournament pays every place or none', () => {
     );
   });
 
+  it.each([
+    { variant: 'Satellite' },
+    { tournament_type: 'satellite' },
+    { satellite_target_id: 'target' },
+    { satellite_target: 'target' },
+    { format_contract: 'seat-first-satellite-v1' },
+    { format_contract: 'mtt-v2', tournament_type: 'MTT', satellite_target: 'target' },
+  ])('each persisted satellite identity selects its settlement contract', (row) => {
+    expect(isSatelliteEvent(row)).toBe(true);
+  });
+
+  it('an ordinary event retains its contract when its title or advertised seats resemble a satellite', () => {
+    for (const row of [
+      null,
+      undefined,
+      {},
+      { variant: 'freezeout', satellite_seats: 19 },
+      { format_contract: 'mtt-v2', name: 'Satellite Reunion' },
+      { satellite_target: '' },
+    ]) {
+      expect(isSatelliteEvent(row)).toBe(false);
+    }
+  });
+
   it('satellites and final-table deals are rejected by both place RPCs and bypass the normal gate', () => {
     for (const fn of [PREPARE, SETTLE]) {
       expect(fn).toContain("'reason', 'satellite_has_its_own_settlement'");
@@ -744,16 +769,8 @@ describe('a tournament pays every place or none', () => {
     expect(exclusion).toBeGreaterThan(-1);
     expect(GUARD).toMatch(/p\.source = 'final_table_deal'/);
     expect(exclusion).toBeLessThan(batchGate);
-    expect(ELIMINATE).toMatch(
-      /String\(\(tournament as any\)\?\.variant \?\? ''\)\.toLowerCase\(\) === 'satellite'/
-    );
-    expect(FINISH).toMatch(
-      /String\(tournament\.variant \?\? ''\)\.toLowerCase\(\) === 'satellite'/
-    );
-    for (const source of [ELIMINATE, FINISH]) {
-      expect(source).toMatch(/tournament_type[\s\S]*?SATELLITE/);
-      expect(source).toMatch(/satellite_target_id/);
-    }
+    expect(ELIMINATE).toContain('isSatelliteEvent(tournament)');
+    expect(FINISH).toContain('isSatelliteEvent(tournament)');
   });
 
   it('browser roles cannot enter or bypass the settlement door', () => {

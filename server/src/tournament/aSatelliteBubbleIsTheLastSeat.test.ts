@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from './isSatelliteEvent.js';
 /**
  * A SATELLITE'S BUBBLE IS ITS LAST SEAT (Dan 2026-12-08).
  *
@@ -30,6 +31,7 @@ const compiled = ts.transpileModule(`async function stage() {${stageNode.getText
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
 const stageFactory = new Function(
+  'isSatelliteEvent',
   'supabase',
   'parsePayoutStructure',
   'deepestCanonicalPaidPlace',
@@ -91,6 +93,7 @@ function fixture(active: boolean, io: Io) {
   };
   const report = vi.fn();
   const stage = stageFactory(
+    isSatelliteEvent,
     {
       from,
       rpc: async () => ({

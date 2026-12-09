@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from './isSatelliteEvent.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -79,6 +80,7 @@ function setup() {
     isRunning: vi.fn().mockReturnValue(true),
   };
   const Probe = new Function(
+    'isSatelliteEvent',
     'supabase',
     'UUID',
     'isMaintenanceFrozen',
@@ -94,6 +96,7 @@ function setup() {
     'TournamentManagerBase',
     compiled
   )(
+    isSatelliteEvent,
     { rpc, from },
     UUID,
     () => false,

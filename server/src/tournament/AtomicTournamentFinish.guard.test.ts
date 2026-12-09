@@ -130,11 +130,7 @@ describe('terminal means complete, not merely ok', () => {
     const poll = code(sliceMethod(SOURCE, 'protected async checkFinalTableDeal'));
     const launch = poll.indexOf('completeFinalTableDealAtBoundary');
     expect(launch).toBeGreaterThan(0);
-    expect(poll.slice(0, launch)).toMatch(/variant[\s\S]*=== 'satellite'/);
-    expect(poll.slice(0, launch)).toMatch(/tournament_type[\s\S]*=== 'SATELLITE'/);
-    expect(poll.slice(0, launch)).toMatch(
-      /Boolean\(t\.satellite_target_id \|\| t\.satellite_target\)/
-    );
+    expect(poll.slice(0, launch)).toContain('isSatelliteEvent(t)');
     expect(poll.slice(0, launch)).toMatch(/if \(isSatelliteDeal\) return/);
     const boundary = code(sliceMethod(SOURCE, 'private async completeFinalTableDealAtBoundary'));
     expect(boundary).toMatch(

@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from './isSatelliteEvent.js';
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
  *  MYSTERY BOUNTY TERMS: CHESTS ONLY, AT THE MONEY, 50/50 (Dan 2026-10-22)
@@ -51,8 +52,7 @@ export function mysteryBountyDescription(bountyAmount: number, entryTotal: numbe
 export function isPaidMysteryMttRow(row: Record<string, unknown>): boolean {
   if (row.is_mystery_bounty !== true || row.is_pko === true) return false;
   if (String(row.tournament_type ?? 'MTT').toUpperCase() !== 'MTT') return false;
-  if (String(row.variant ?? '').toLowerCase() === 'satellite') return false;
-  if (row.satellite_target_id != null && row.satellite_target_id !== '') return false;
+  if (isSatelliteEvent(row)) return false;
   return num(row.buy_in_amount) + num(row.buy_in_fee) > 0;
 }
 

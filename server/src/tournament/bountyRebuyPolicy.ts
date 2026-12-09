@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from './isSatelliteEvent.js';
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
  *  A BOUNTY TOURNAMENT IS NEVER A FREEZEOUT (Dan 2026-10-21, BINDING)
@@ -34,8 +35,7 @@ export function isBountyMttRow(row: Record<string, unknown>): boolean {
   const bounty = row.is_bounty === true || row.is_pko === true || row.is_mystery_bounty === true;
   if (!bounty) return false;
   if (String(row.tournament_type ?? 'MTT').toUpperCase() !== 'MTT') return false;
-  if (String(row.variant ?? '').toLowerCase() === 'satellite') return false;
-  if (row.satellite_target_id != null && row.satellite_target_id !== '') return false;
+  if (isSatelliteEvent(row)) return false;
   const total = num(row.buy_in_amount) + num(row.buy_in_fee);
   return total > 0;
 }
@@ -47,13 +47,15 @@ export function withBountyRebuyUntilRegistrationCloses(
   const total = num(row.buy_in_amount) + num(row.buy_in_fee);
   const startingChips = Math.floor(num(row.starting_chips));
   const lateRegLevels = Math.floor(num(row.late_reg_levels));
-  const rebuyLevels = lateRegLevels > 0 ? lateRegLevels : Math.max(1, Math.floor(num(row.rebuy_levels)) || 6);
+  const rebuyLevels =
+    lateRegLevels > 0 ? lateRegLevels : Math.max(1, Math.floor(num(row.rebuy_levels)) || 6);
   return {
     ...row,
     is_rebuy: true,
     is_reentry: true,
     rebuy_cost: num(row.rebuy_cost) > 0 ? row.rebuy_cost : total,
-    rebuy_chips: num(row.rebuy_chips) > 0 ? row.rebuy_chips : startingChips > 0 ? startingChips : 10000,
+    rebuy_chips:
+      num(row.rebuy_chips) > 0 ? row.rebuy_chips : startingChips > 0 ? startingChips : 10000,
     rebuy_levels: rebuyLevels,
     // Zero means "no rebuys at all" to fn_open_tournament_rebuy_decisions;
     // a bounty event's cap is the window, not a count.

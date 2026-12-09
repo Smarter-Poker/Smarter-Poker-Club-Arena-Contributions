@@ -1,3 +1,4 @@
+import { isSatelliteEvent } from './isSatelliteEvent.js';
 import { readDurableTerminalRequest } from './terminalDurableRequest.js';
 import { UUID_SHAPE as UUID } from '../lib/uuidShape.js';
 
@@ -53,14 +54,6 @@ interface RecoveryPlayer {
   chips: number | null;
   eliminated_at: string | null;
   elimination_sequence: number | string | null;
-}
-
-function satellite(tournament: RecoveryTournament): boolean {
-  return (
-    String(tournament.variant ?? '').toLowerCase() === 'satellite' ||
-    String(tournament.tournament_type ?? '').toUpperCase() === 'SATELLITE' ||
-    Boolean(tournament.satellite_target_id)
-  );
 }
 
 function canonicalWinner(rows: RecoveryPlayer[]): string | null {
@@ -209,7 +202,7 @@ export async function recoverStuckCompletingTournaments(
 ): Promise<void> {
   try {
     const stuck = await readCompletingBoard<RecoveryTournament>(
-      'format_contract, id, name, status, payout_structure, variant, tournament_type, satellite_target_id, started_at',
+      'format_contract, id, name, status, payout_structure, variant, tournament_type, satellite_target, satellite_target_id, started_at',
       { tournamentId: onlyTournamentId }
     );
     if (!stuck) {
@@ -229,7 +222,7 @@ export async function recoverStuckCompletingTournaments(
         if (await readDurableTerminalRequest(tournament.id)) continue;
         if (tournament.status !== 'COMPLETING')
           throw new Error('Terminal recovery did not read COMPLETING authority');
-        const isSatellite = satellite(tournament);
+        const isSatellite = isSatelliteEvent(tournament);
         const field = await readRecoveryField(tournament.id);
         if (!field.rows || field.rows.length < 1) {
           reportError(
