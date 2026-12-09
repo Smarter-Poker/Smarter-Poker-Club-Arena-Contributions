@@ -1320,6 +1320,13 @@
       "prefixes": ["omaha_flop_people_priced_equity"],
       "unlessOn": []
     },
+    "plo6EquityBudgetIsMeasured": {
+      "releaseDefault": "off",
+      "source": "declared",
+      "keys": ["plo6_equity_budget_measured"],
+      "prefixes": ["plo6_equity_budget_measured"],
+      "unlessOn": []
+    },
     "omahaCheapCallEquityIsNodeKeyed": {
       "releaseDefault": "off",
       "source": "declared",

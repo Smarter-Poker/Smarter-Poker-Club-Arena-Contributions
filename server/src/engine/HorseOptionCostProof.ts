@@ -100,6 +100,8 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   omahaTurnBetPriorIsPotTypeSplit: 'engine/anOmahaTurnPotPriorIsFast.law.test.ts',
   // 2026-12-05 lead-15 FIND15: the token-price equity at 3x budget on a node-keyed stream
   omahaCheapCallEquityIsNodeKeyed: 'engine/aCheapCallEquityIsNodeKeyed.law.test.ts',
+  // 2026-12-08 plo6-bluff: the PLO6 postflop decision at the measured equity depth 2.5x (on against off, same node)
+  plo6EquityBudgetIsMeasured: 'engine/aPlo6EquityBudgetIsMeasured.law.test.ts',
   // the record's own-cell reference (2026-12-03): one population-row cell read beside the record cell already read
   omahaRecordReadsItsOwnCell: 'engine/anOmahaRecordOwnCellIsFast.law.test.ts',
   // the people-priced flop facing-bet equity (2026-11-28): one scope check and a scan of the flop actions on the

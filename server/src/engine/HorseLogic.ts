@@ -587,6 +587,7 @@ import {
   tokenCallEquityIsNodeKeyedApplies,
   tokenCallNodeSeed,
 } from './HorseTokenCallNodeKeyedEquity.js';
+import { plo6EquityBudgetDepth } from './HorsePlo6EquityBudget.js';
 import { plo6TopSetIsCurrentNuts } from './HorsePlo6TopSetNut.js';
 import { plo6NoMultiwayBetWithWeakMadeHand } from './HorsePlo6MultiwayWeakBet.js';
 import {
@@ -7168,6 +7169,12 @@ export interface HorseDecideOpts {
    *  already going to spend; see ServerTableEngineTurns.scheduleHorseAction.
    *  Never set on the fast path. */
   deepEquity?: number;
+  /**
+   * plo6EquityBudgetIsMeasured (default OFF, plo6-bluff 2026-12-08): a PLO6 high cash postflop decision runs every Monte
+   * Carlo estimate at the measured equity depth (HorsePlo6EquityBudget.ts, PLO6_EQUITY_BUDGET_DEPTH x the 120-sample
+   * budget). Off: the variant's own budget.
+   */
+  plo6EquityBudgetIsMeasured?: boolean;
   /** V87 (2026-11-10): Hold'em Cash & Tournament Elite Strategy Overhaul,
    *  anti-LAG Bully-Breaker counter-play, OOP river block-bet balancing, and
    *  Hollywood tank timing balance. Default true; explicit false restores
@@ -10837,6 +10844,8 @@ let holdemTourneyAggroPricedCheckPending = false;
 let holdemFlopFirstBetPricedCheckPending = false;
 /** FIND15 (omahaCheapCallEquityIsNodeKeyed): the postflop decision priced a node-keyed token-price estimate. */
 let nodeKeyedTokenEquityPending = false;
+/** plo6EquityBudgetIsMeasured: the decision runs at the measured PLO6 equity depth (set by decideCaptured's bracket). */
+let plo6EquityBudgetActive = false;
 // holdemTournamentFirstBetIsPricedOnPeople (lead-14 MTTBET, default off): the brain's own equity of this postflop
 // decision, handed from decidePostflop to the option's hook in the reference (set only while the option is on, read
 // once by the same decision: keyed by the state object and seat, cleared per decide and on read).
@@ -22162,10 +22171,17 @@ export class HorseLogic {
       // V44 SECOND LOOK: a deep replay runs the same path at a larger
       // sample. Bracketed so a throw cannot leave the depth raised for the
       // next horse to act.
-      if (opts.deepEquity !== undefined && opts.deepEquity > 1) {
-        setEquityDepth(opts.deepEquity);
+      // plo6EquityBudgetIsMeasured (default OFF, plo6-bluff 2026-12-08): a PLO6 high cash postflop decision runs at
+      // the measured equity depth (HorsePlo6EquityBudget.ts) through the same bracket; the second look keeps its own.
+      const deepRequested = opts.deepEquity !== undefined && opts.deepEquity > 1;
+      const plo6Depth = deepRequested
+        ? 1
+        : plo6EquityBudgetDepth(opts.plo6EquityBudgetIsMeasured === true, gameState);
+      if (deepRequested || plo6Depth > 1) {
+        setEquityDepth(deepRequested ? (opts.deepEquity as number) : plo6Depth);
+        plo6EquityBudgetActive = plo6Depth > 1;
         try {
-          return omahaRecordOwnCellDecided(
+          const depthDecided = omahaRecordOwnCellDecided(
             omahaSettleReceipts(
               omahaMultiwayIsPricedInTournamentsOutsideGraph(
                 omahaRaiseNeedsNutsOutsideGraph(
@@ -22203,8 +22219,10 @@ export class HorseLogic {
             ),
             opts
           );
+          return depthDecided;
         } finally {
           setEquityDepth(1);
+          plo6EquityBudgetActive = false;
         }
       }
       return omahaRecordOwnCellDecided(
@@ -22829,6 +22847,12 @@ export class HorseLogic {
           rangeCapture,
           planReadCapture
         );
+        // PER-HAND OPTION RECEIPT (plo6EquityBudgetIsMeasured, telemetry only): the option-off decision is the same
+        // path at the variant's own budget, so the receipt names the action decided at the measured depth.
+        if (plo6EquityBudgetActive && tele) {
+          noteFire('plo6_equity_budget_measured');
+          noteDecisionRuleReceipt('plo6_equity_budget_measured', null, decision);
+        }
         if (nodeKeyedTokenEquityPending) {
           nodeKeyedTokenEquityPending = false;
           // PER-HAND OPTION RECEIPT (telemetry only): the option-off estimate is a draw on the shared stream, so the

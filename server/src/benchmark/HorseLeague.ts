@@ -3689,6 +3689,18 @@ export const DEVELOPMENT_LEAGUE_CARDS: readonly LeagueMatchup[] = Object.freeze(
     a: { ...OMAHA_LIVE_OPTIONS_20261126, omahaCheapCallEquityIsNodeKeyed: true },
     b: { ...OMAHA_LIVE_OPTIONS_20261126 },
   })),
+  // 2026-12-08 PLO lead-16 plo6-bluff (plo6EquityBudgetIsMeasured, default OFF, dark, PLO6 only): PLO6 postflop
+  // Monte Carlo at the measured depth 2.5x; a adds the option, b is the same field without it. Graded on real PLO6
+  // nodes against a 20x reference (docs/horse-option-authority.d/plo6EquityBudgetIsMeasured.md).
+  {
+    name: 'plo6_equity_budget_is_measured_6max',
+    variant: 'plo6',
+    seats: 6,
+    pairs: 3000,
+    productionStyles: true,
+    a: { plo6EquityBudgetIsMeasured: true },
+    b: {},
+  },
   ...PLO_RIVER_OPENING_GRADE_CARDS,
   ...PLO_OPENING_BLUFF_GRADE_CARDS,
   ...PLO_MULTIWAY_RIVER_BLUFF_GRADE_CARDS,

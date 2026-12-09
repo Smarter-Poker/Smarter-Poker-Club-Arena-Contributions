@@ -347,6 +347,8 @@ export const HORSE_REFERENCE_DECISION_SOURCE_REASONS: Readonly<Record<string, st
       "the default-off people-measured Hold'em turn fold (lead-9 2026-11-27, holdemTurnBluffIsPricedOnPeople): his fold to a heads-up NLH cash turn first bet read size by size, his own lifetime turn record of that size shrunk to people's measured fold for the Horse's line and that size, shrunk to equilibrium; off never runs it and the reference decision does not consume it",
     'src/engine/HorseHoldemPeopleTurnFoldTables.json':
       'the people-only turn fold table behind HorseHoldemPeopleTurnFold.ts (answers by people only; scripts/ops/holdem-people-turn-fold-fit.mjs)',
+    'src/engine/HorsePlo6EquityBudget.ts':
+      'the default-off PLO6 postflop equity budget (PLO lead-16 plo6-bluff 2026-12-08, plo6EquityBudgetIsMeasured): PLO6 high cash postflop decisions run every Monte Carlo estimate at the measured depth 2.5x; off never runs',
     'src/engine/HorseTokenCallNodeKeyedEquity.ts':
       'the default-off token-price Omaha equity on a node-keyed stream (PLO-OWNER lead-15 FIND15 2026-12-05, omahaCheapCallEquityIsNodeKeyed): PLO4/PLO5 cash token-price facing-bet nodes draw the priced equity estimate from a stream keyed by the node at 3x budget; off never runs',
     'src/engine/HorseHoldemTournamentFirstBet.ts':

@@ -1397,6 +1397,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'plo6EquityBudgetIsMeasured',
+    "PLO lead-16 worker plo6-bluff 2026-12-08 (owner order 2026-12-08 2:44 PM CST: PLO6 Horse play audited and improved fully). PLO6 high cash (one board, no bomb pot, not a tournament); default off (read === true); PLO4, PLO5, hold'em and every other game untouched. A postflop decision runs every Monte Carlo estimate at equity depth 2.5 (300 samples instead of 120) through the second look's depth bracket; the load governor still applies after it. Budget only: no rule, bar or range changes. HorsePlo6EquityBudget.ts",
+    'V94'
+  ),
+  flag(
     'omahaCheapCallEquityIsNodeKeyed',
     "PLO-OWNER lead-15 worker FIND15 2026-12-05 (plo-lead7-01TLQer8/l15-find/BUILD.md; the derived token-price call spots of PLO6-AUDIT-010 folded on the node-mixed stream of #12701). PLO4/PLO5 cash (one board, high only, no bomb pot); default off (read === true); PLO6, tournaments, hold'em and every other game untouched. A postflop bet faced at an effective price under 0.15: the equity estimate the decision prices is drawn from a stream keyed by the node (public state and own cards; save/restore of the shared stream) at 3x the variant's budget without the early exit, so the same node never calls in one stream and folds in another. HorseTokenCallNodeKeyedEquity.ts",
     'V94'
@@ -9335,6 +9340,12 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'Hold em premium aggression'
   ),
   receipt(
+    'plo6_equity_budget_measured',
+    'HorseLogic.decideCaptured (HorsePlo6EquityBudget, plo6EquityBudgetIsMeasured)',
+    'default-off plo6EquityBudgetIsMeasured: a PLO6 high cash postflop decision ran its Monte Carlo estimates at the measured equity depth 2.5x',
+    'V89'
+  ),
+  receipt(
     'omaha_token_call_equity_node_keyed',
     'HorseLogic.decidePostflop (HorseTokenCallNodeKeyedEquity, omahaCheapCallEquityIsNodeKeyed)',
     'default-off omahaCheapCallEquityIsNodeKeyed: a PLO4/PLO5 cash token-price facing-bet decision priced an equity estimate drawn from a node-keyed stream at 3x the budget without the early exit',
@@ -12795,6 +12806,8 @@ export const OPTION_ACTED_RECEIPTS_DECLARED: Readonly<
   omahaFlopFacingBetEquityIsPeoplePriced: { prefixes: ['omaha_flop_people_priced_equity'] },
   // FIND15: the node-keyed token-price estimate names its own receipt; declared by prefix
   omahaCheapCallEquityIsNodeKeyed: { prefixes: ['omaha_token_call_equity_node_keyed'] },
+  // plo6-bluff: the measured PLO6 equity budget names its own receipt; declared by prefix
+  plo6EquityBudgetIsMeasured: { prefixes: ['plo6_equity_budget_measured'] },
   // the re-raised flop fold price names its own receipts in their descriptions; declared by prefix
   omahaReraisedFlopFoldIsPriced: { prefixes: ['omaha_reraised_flop_fold_priced'] },
   // the re-raised flop fold at its realised price names its own receipts in their descriptions; declared by prefix
