@@ -229,6 +229,22 @@ describe('Rewards on a finished satellite', () => {
     expect(list[8]).toEqual(['9th', 'tali', 'Cash 10']);
   });
 
+  it('shows the exact recorded cash in the finishing row and the hero result', async () => {
+    const payee = ENTRIES.find((e) => e.position === 9)!;
+    const entries = ENTRIES.map((e) => (e === payee ? { ...e, prize: 10.5 } : e));
+    h.rows = h.rows.map((r) => (r.user_id === payee.user_id ? { ...r, amount: 10.5 } : r));
+    const { container } = render(
+      <RewardsTab {...props({}, entries)} currentUserId={payee.user_id} />
+    );
+    await waitFor(() =>
+      expect(container.querySelector('.rw-row.tl-row--hero .rw-prize')?.textContent).toBe(
+        'Cash 10.50'
+      )
+    );
+    expect(container.querySelector('.rw-hero .tl-num')?.textContent).toBe('Cash 10.50');
+    expect(container.querySelector('.rw-hero .tl-num--accent')?.textContent).toBe('10.50');
+  });
+
   it('says it awards seats, and no more, when no award was recorded per player', () => {
     const { container } = render(
       <RewardsTab

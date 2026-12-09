@@ -354,29 +354,19 @@ export default function RewardsTab({
   const isMystery = !!t.is_mystery_bounty;
   const isBountyEvent = !!t.is_bounty || isPko || isMystery;
 
-  /**
-   * THE GRID THIS EVENT PAYS ON (2026-09-20). Read once, from the tournament's
-   * own arena embed, by the same rule the place ladder below already uses.
-   *
-   * `unitMoney` is `chips` at a chip event - the same function, so every chip
-   * figure on this tab is byte-identical by construction rather than by
-   * inspection - and whole Diamonds at a Diamond event. `unitWord` is the noun
-   * beside it: a Diamond bounty pool that reads "Chips" is the same defect as
-   * one that reads in cents, one level up.
-   */
+  const isSatellite = isSatelliteEvent(t);
   const unitCents = useMemo(() => tournamentRowUnitCents(tournament), [tournament]);
   const unitSuffix = moneySuffixAtUnit(unitCents);
-  const unitMoney = useCallback(
-    (n: number | null | undefined) =>
-      normalizeUnitCents(unitCents) === CHIP_UNIT_CENTS
-        ? chips(n)
-        : formatPrizeAtUnit(n, unitCents),
-    [unitCents]
-  );
-  /* A satellite plan's amounts keep their cents at a chip event (a 10.50 left
-     over is 10.50, not 11) and are whole Diamonds at a Diamond event: the
-     one unit formatter every screen prints the plan with (2026-12-09). */
   const planMoney = useMemo(() => satellitePlanMoney(unitCents), [unitCents]);
+  const unitMoney = useCallback(
+    (n: number | null | undefined) => {
+      if (isSatellite) return planMoney(n ?? 0);
+      return normalizeUnitCents(unitCents) === CHIP_UNIT_CENTS
+        ? chips(n)
+        : formatPrizeAtUnit(n, unitCents);
+    },
+    [isSatellite, planMoney, unitCents]
+  );
 
   const [ownedLedger, setLedger] = useState<BountyLedger>(EMPTY_LEDGER);
   const ledger = ownedLedger.tournamentId === tournamentId ? ownedLedger : EMPTY_LEDGER;
@@ -624,8 +614,6 @@ export default function RewardsTab({
     const value = depth > 0 && depth <= 100 ? depth : legacy > 0 && legacy <= 100 ? legacy : NaN;
     return Number.isFinite(value) ? Math.round(value * 100) / 100 : null;
   }, [t.payout_depth_percent, t.payout_percent, t.tournament_type, t.variant]);
-
-  const isSatellite = isSatelliteEvent(t);
 
   const awardEvidence = useSatelliteAwards(tournament, entries, providedAwards, currentUserId);
   const awardTypesReady = awardEvidence.ready;
@@ -1005,7 +993,9 @@ export default function RewardsTab({
               </span>
             )}
             <span className="rk-hero__figure">
-              <span className="tl-stat__label">Total</span>
+              <span className="tl-stat__label">
+                {isSatellite && !heroSettled ? 'Paid So Far' : 'Total'}
+              </span>
               <span className="tl-num tl-num--accent">
                 {unitMoney(cents((heroSettled ? heroPrize : 0) + heroBounties))}
               </span>
