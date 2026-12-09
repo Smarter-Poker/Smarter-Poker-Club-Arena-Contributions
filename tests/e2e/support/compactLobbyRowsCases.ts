@@ -145,6 +145,7 @@ export function registerCompactLobbyRowsCases() {
     expect(fontStylesheet, 'Load the same approved fonts as the real application').toBeTruthy();
     const sheets = [
       ...new Set([
+        'src/components/common/PlayerNoteMarker.css',
         'src/components/lobby/LobbyTable.css',
         'src/components/lobby/CompactLobbyRows.css',
         'src/components/lobby/PremiumMttRows.css',
@@ -153,7 +154,7 @@ export function registerCompactLobbyRowsCases() {
       .map((file) => readFileSync(file, 'utf8'))
       .join('\n');
     await page.route('https://fixture.invalid/**', (route) => route.fulfill({ json: null }));
-    for (const width of [320, 393, 1024]) {
+    for (const width of [320, 393, 616, 1024]) {
       await page.setViewportSize({ width, height: 800 });
       await page.setContent(
         `<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="${fontStylesheet}"><style>html,body{margin:0;background:#000}*{box-sizing:border-box}${sheets}</style><div id="root"></div>`
@@ -161,7 +162,7 @@ export function registerCompactLobbyRowsCases() {
       await page.addScriptTag({ content: bundle.outputFiles[0].text });
       const table = page.locator(width <= 900 ? '.compact-lobby' : '.lobby-table');
       await expect(table).toBeVisible();
-      await expect(table.locator('.lt-seats--game')).toHaveCount(3);
+      await expect(table.locator('.lt-seats--game')).toHaveCount(5);
       await page.evaluate(async () => {
         const loaded = await document.fonts.load('600 12px "Roboto Condensed"');
         await document.fonts.ready;
@@ -209,11 +210,91 @@ export function registerCompactLobbyRowsCases() {
       const waiting = classic.locator('.premium-cash-waiting');
       await expect(style).toHaveText('Classic');
       await expect(rules).toHaveText('Big Blind Ante - 50% Min VPIP');
+      await expect(heading.locator('.lt-mine--heading')).toHaveText('You Are Waitlisted');
+      await expect(heading.locator('.lt-heading-badges .player-note-marker')).toHaveCount(2);
+      await expect(heading.locator('.lt-heading-badges .lt-tagged')).toBeVisible();
       await expect(waiting.locator('.premium-cash-waiting__label')).toHaveText('Waiting');
       await expect(waiting.locator('strong')).toHaveText('0');
       await expect(table.locator('tr[data-id="fixture-madness"] .premium-cash-style')).toHaveText(
         'Lightning'
       );
+      await expect(
+        table.locator('tr[data-id="fixture-straight-madness"] .premium-cash-style')
+      ).toHaveText('Madness');
+      await expect(
+        table.locator('tr[data-game-heading="fixture-straight-madness"] .lt-mine--heading')
+      ).toHaveText('You Are Seated');
+
+      await expect(async () => {
+        const titles = await table.locator('tr[data-game-heading]').evaluateAll((rows) =>
+          Object.fromEntries(
+            rows.map((row) => {
+              const title = row.querySelector('.premium-lobby-title-fit')!;
+              const style = row.nextElementSibling!.querySelector('.premium-cash-style > span')!;
+              const rules = row.querySelector('.lt-tournament-heading__format');
+              const badges = row
+                .querySelector('.lt-heading-badges:not(:empty)')
+                ?.getBoundingClientRect();
+              const plate = row.querySelector('.lt-tournament-heading__guarantee')!;
+              const icon = row.querySelector('.lt-tournament-icon')!.getBoundingClientRect();
+              const card = row.getBoundingClientRect();
+              const line = document.createRange();
+              line.selectNodeContents(title);
+              const ink = line.getBoundingClientRect();
+              return [
+                row.getAttribute('data-game-heading')!,
+                {
+                  text: title.textContent,
+                  size: parseFloat(getComputedStyle(title).fontSize),
+                  styleSize: parseFloat(getComputedStyle(style).fontSize),
+                  plateSize: parseFloat(getComputedStyle(plate).fontSize),
+                  lines: line.getClientRects().length,
+                  clipped: title.scrollWidth > title.clientWidth + 1,
+                  // Cash chip artwork has transparent padding. Its painted right edge is
+                  // at 85.3% of the image, and the buy-in rim starts at 65.2% of the card.
+                  fitsFrame:
+                    ink.left >= icon.left + icon.width * 0.853 + 2 &&
+                    ink.right <= card.left + card.width * 0.652 - 2 &&
+                    ink.top >= card.top + 2 &&
+                    ink.bottom <= card.bottom - 2,
+                  fitsAboveRules:
+                    !rules ||
+                    title.getBoundingClientRect().bottom <= rules.getBoundingClientRect().top + 0.5,
+                  badgesFit:
+                    !badges ||
+                    (badges.top >= (rules ?? title).getBoundingClientRect().bottom - 0.5 &&
+                      badges.bottom <= card.bottom - 2 &&
+                      badges.left >= icon.left + icon.width * 0.853 + 2 &&
+                      badges.right <= card.left + card.width * 0.652 - 2),
+                },
+              ] as const;
+            })
+          )
+        );
+        for (const [id, gameTitle] of [
+          ['fixture-plain-classic', 'PLO 1/2'],
+          ['fixture-classic', 'PLO6 1/2'],
+          ['fixture-straight-madness', 'PLO5 1/2'],
+          ['fixture-madness', 'Lightning PLO 0.25/0.50'],
+        ]) {
+          expect(titles[id], `${width}px ${gameTitle}`).toMatchObject({
+            text: gameTitle,
+            lines: 1,
+            clipped: false,
+            fitsFrame: true,
+            fitsAboveRules: true,
+            badgesFit: true,
+          });
+        }
+        for (const id of ['fixture-plain-classic', 'fixture-classic']) {
+          expect(titles[id].size, `${width}px ${id}`).toBeCloseTo(titles[id].styleSize, 1);
+        }
+        expect(titles['fixture-straight-madness'].size).toBeGreaterThan(
+          titles['fixture-classic'].size
+        );
+        const lightning = titles['fixture-madness'];
+        expect(lightning.size).toBeGreaterThan(lightning.plateSize * 1.08);
+      }).toPass({ timeout: 5_000 });
 
       // Measure the actual font ink and each field's available glass, across
       // both renderers. An ellipsis or clipped title must not count as a fit.

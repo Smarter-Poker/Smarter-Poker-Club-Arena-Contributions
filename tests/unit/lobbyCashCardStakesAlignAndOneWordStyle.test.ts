@@ -32,6 +32,7 @@ describe('the cash lobby card lines up and fills its bays', () => {
     const single = rule(
       '.has-premium-chassis tbody tr[data-id] .premium-cash-style--single > span'
     );
-    expect(single).toContain('clamp(15px, 4.9cqw, 36px) * var(--fit, 1)');
+    expect(rule('.has-premium-chassis')).toContain('--cash-style-size: clamp(15px, 4.9cqw, 36px)');
+    expect(single).toContain('var(--cash-style-size) * var(--fit, 1)');
   });
 });

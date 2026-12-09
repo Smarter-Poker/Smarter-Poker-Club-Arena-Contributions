@@ -8,6 +8,7 @@
   margin-inline: auto;
 }
 .has-premium-chassis {
+  --cash-style-size: clamp(15px, 4.9cqw, 36px);
   --cash-card-columns: [game] 24% [waiting] 14% [price] 15% [players] 14% [actions] 9% [status] 24%;
   width: 100%;
   border: 0 !important;
@@ -606,6 +607,75 @@
   white-space: normal;
 }
 
+/* The cash card's upper glass ends before the bevel around the buy-in.
+   Measure the full game name on one line inside this face. */
+.has-premium-chassis tr[data-game-heading][data-kind='cash'] .lt-tournament-heading__name {
+  top: 20%;
+  height: 68%;
+  left: 18.4%;
+  width: 45.5%;
+  row-gap: max(2.5px, 0.6cqw);
+}
+.has-premium-chassis tr[data-kind='cash'] .lt-tournament-heading__guarantee {
+  top: 32.4%;
+  height: 48.1%;
+}
+.has-premium-chassis tr[data-kind='cash'] .lt-heading-badges:empty {
+  display: none;
+}
+.has-premium-chassis tr[data-kind='cash'] .premium-lobby-title-fit {
+  width: max-content;
+  flex: none;
+  font-size: calc(var(--cash-game-title-size, var(--cash-style-size)) * var(--fit, 1));
+  line-height: 1.05;
+  letter-spacing: -0.025em;
+}
+.has-premium-chassis tr:is([data-lightning-format='true'], [data-cash-style='Madness']) {
+  --cash-game-title-size: clamp(18px, 6.4cqw, 48px);
+}
+/* A seated or waitlisted player can also have notes and a tag. Keep all
+   marks together and give a three-line heading enough glass for its title. */
+.has-premium-chassis
+  tr[data-kind='cash']
+  .lt-tournament-heading__name:has(.lt-heading-badges:not(:empty)) {
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
+  grid-auto-rows: max-content;
+  justify-content: start;
+  justify-items: center;
+  align-content: center;
+}
+.has-premium-chassis tr[data-kind='cash'] .lt-heading-badges .lt-tagged {
+  margin-left: 0;
+}
+.has-premium-chassis tr[data-kind='cash'] .lt-heading-badges .player-note-marker {
+  /* The marker supplies a 12px inline size. Constrain its box and its SVG
+     together so several notes fit beside a waitlist badge on a phone. */
+  --player-note-size: clamp(7px, 2cqw, 12px) !important;
+  max-width: var(--player-note-size);
+  max-height: var(--player-note-size);
+  margin-inline: 0;
+}
+.has-premium-chassis
+  tbody
+  tr[data-game-heading][data-kind='cash']:has(.lt-heading-badges:not(:empty)) {
+  --cash-heading-height: max(50px, 14.34cqw);
+  height: var(--cash-heading-height) !important;
+}
+.has-premium-chassis
+  tbody
+  tr[data-game-heading][data-kind='cash']:has(.lt-tournament-heading__format):has(
+    .lt-heading-badges:not(:empty)
+  ) {
+  --cash-heading-height: max(70px, calc(18.6cqw + 6px));
+}
+.has-premium-chassis tbody tr[data-game-heading][data-kind='cash']::before,
+.has-premium-chassis tbody tr[data-game-heading][data-kind='cash']::after {
+  /* Use the 282px heading crop even when a third text line needs more room. */
+  background-size: 100.814% calc(var(--cash-heading-height, 14.34cqw) * 793 / 282);
+  background-position: center calc(var(--cash-heading-height, 14.34cqw) * -125 / 282);
+}
+
 .has-premium-chassis tr[data-id][data-kind='cash'] > td > .lt-lightning-icon {
   display: none;
 }
@@ -797,7 +867,7 @@
 .has-premium-chassis tbody tr[data-id] .premium-cash-style--single > span {
   display: block;
   max-width: 100%;
-  font-size: calc(clamp(15px, 4.9cqw, 36px) * var(--fit, 1));
+  font-size: calc(var(--cash-style-size) * var(--fit, 1));
   line-height: 1;
   letter-spacing: -0.025em;
   white-space: nowrap;
@@ -1028,7 +1098,7 @@
   background-image: url('/assets/club-buttons/lobby/chrome-arena-emblems-v2/card-featured.png');
 }
 .has-premium-chassis tr[data-game-heading][data-kind='cash'] .lt-tournament-icon {
-  top: 0cqw;
+  top: calc((var(--cash-heading-height, 14.34cqw) - 14.34cqw) / 2);
   left: 3.9%;
   width: 15%;
   height: 15cqw;

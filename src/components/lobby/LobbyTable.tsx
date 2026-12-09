@@ -36,6 +36,7 @@ import { tournamentBlinds, tournamentLevel } from './tournamentFigures';
 import { compactChips } from '../../utils/format';
 import {
   cashTitleLines,
+  cashStyleLabel,
   isLightningCashRow,
   cashStyleNote,
   formatClock,
@@ -1086,12 +1087,18 @@ function TournamentHeadingRow({
           ? `${entry.capacity} Seats`
           : `${entry.buyInLabel} Buy-In`;
   const freeBuyKind = freeBuyKindLabel(entry) ?? cashTitleRules(entry);
-  const titleRef = useFitText<HTMLSpanElement>(heading, 1, 0.5, { wrapBelow: 0.84, maxLines: 2 });
+  const cash = entry.kind === 'cash';
+  const titleRef = useFitText<HTMLSpanElement>(
+    heading,
+    1,
+    0.5,
+    cash ? undefined : { wrapBelow: 0.84, maxLines: 2 }
+  );
   const headingCellRef = useRef<HTMLTableCellElement>(null);
   useLayoutEffect(() => {
     const title = titleRef.current;
     const cell = headingCellRef.current;
-    if (!title || !cell) return;
+    if (cash || !title || !cell) return;
     // Use the existing batched text fitter. The plate shares the final title
     // size so its guarantee never becomes a differently sized secondary badge.
     const sync = () =>
@@ -1100,11 +1107,12 @@ function TournamentHeadingRow({
     const observer = new MutationObserver(sync);
     observer.observe(title, { attributes: true, attributeFilter: ['style'] });
     return () => observer.disconnect();
-  }, [heading, titleRef]);
+  }, [cash, heading, titleRef]);
   return (
     <tr
       className={`lt-tournament-header ${tournamentRowClasses(entry)}${entry.featured ? ' is-featured' : ''}`}
       data-game-heading={entry.id}
+      data-cash-style={cash ? (cashStyleLabel(entry) ?? undefined) : undefined}
       {...lobbyLedAttributes(entry)}
       data-cash-format={
         entry.kind === 'cash' && entry.game?.template
@@ -1173,16 +1181,20 @@ function TournamentHeadingRow({
             {freeBuyKind && <span className="lt-tournament-heading__format">{freeBuyKind}</span>}
             {/* One line under the title for both (2026-12-05): the glass holds two
                 lines, so a pill and the post-its stacked would push the title out. */}
-            {playerState && notedCtx?.notedSeatColours?.(entry)?.length ? (
+            {cash || (playerState && notedCtx?.notedSeatColours?.(entry)?.length) ? (
               <span className="lt-heading-badges">
-                <PlayerStateChip state={playerState} heading />
-                <NotedSeatMarks
-                  entry={entry}
-                  ctx={notedCtx}
-                  heading
-                  shown={NOTED_SEAT_MARKS_BESIDE_PILL}
-                />
-                <TaggedSeatMark entry={entry} ctx={notedCtx} />
+                {playerState && <PlayerStateChip state={playerState} heading />}
+                {notedCtx && (
+                  <>
+                    <NotedSeatMarks
+                      entry={entry}
+                      ctx={notedCtx}
+                      heading
+                      shown={playerState ? NOTED_SEAT_MARKS_BESIDE_PILL : undefined}
+                    />
+                    <TaggedSeatMark entry={entry} ctx={notedCtx} />
+                  </>
+                )}
               </span>
             ) : (
               <>
