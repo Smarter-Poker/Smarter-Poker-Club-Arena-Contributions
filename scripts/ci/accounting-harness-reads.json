@@ -2004,6 +2004,7 @@
     "supabase/migrations/20261203204514_new_weekly_agent_invoices_retain_the_closing_wallet_basis.sql",
     "supabase/migrations/20261203204845_weekly_club_invoices_apply_each_advance_once.sql",
     "supabase/migrations/20261204015150_reconcile_new_weekly_invoices_before_delivery.sql",
+    "supabase/migrations/20261208213000_diamond_spins_never_return_more_than_they_take_in.sql",
     "supabase/tests/fixed_limit_buyin_policy.sql",
     "tests/fixtures/accounting-agreement-history/bootstrap.sql",
     "tests/fixtures/accounting-agreement-history/eco-bootstrap.sql",

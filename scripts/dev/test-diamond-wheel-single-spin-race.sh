@@ -5,7 +5,7 @@ pgbin=${PG_BIN:-/opt/homebrew/opt/postgresql@17/bin}
 fixture=${1:?private accounting fixture directory required}
 template=${2:-diamond_games_probe}
 door=${3:-fn_wheel_spin_v2}
-case "$door" in fn_wheel_spin_v2|fn_wheel_spin_v5) ;; *) echo 'Unknown wheel test endpoint' >&2; exit 1 ;; esac
+case "$door" in fn_wheel_spin_v2|fn_wheel_spin_v5|fn_wheel_spin_v6) ;; *) echo 'Unknown wheel test endpoint' >&2; exit 1 ;; esac
 socket="$fixture/socket"
 psql_base=("$pgbin/psql" -Xq -v ON_ERROR_STOP=1 -h "$socket" -p 55487 -U postgres)
 fixture_identity=$("${psql_base[@]}" -At -d "$template" -c "SELECT count(*) FROM public.ca_financial_epochs WHERE name='Isolated Diamond financial probe' AND is_current")

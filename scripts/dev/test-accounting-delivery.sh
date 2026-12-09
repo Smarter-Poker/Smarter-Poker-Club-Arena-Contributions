@@ -478,3 +478,11 @@ bash "$root/scripts/dev/test-diamond-wheel-single-spin-race.sh" "$fixture" diamo
   -f "$root/supabase/migrations/20261125171024_daily_bonus_boost_window_and_week_history.sql"
 "${diamond_psql[@]}" -At -f "$diamond/snapshot.sql" > "$fixture/diamond-before.jsonl"
 run_game_probe daily-bonus-progressive-ladder 'NOTICE:  PASS Daily Bonus progressive ladder: 100 consecutive days + 400 reset dates zero repeats, strict weekly/perk/chest progression, Mystery Vault 1x-5x reveal, Day 3 VIP gate, Day 30 150-diamond + shield + spin chest, boost window + week history + shield recovery + unclaimed reset, private ACLs'
+
+# Diamond Spins never return more than they take in (Dan 2026-12-08): paid wheel
+# contract 6, Crash v7 and rounded-down guarantees, then the concurrent-spin race
+# on the new paid door.
+"${diamond_psql[@]}" -f "$root/supabase/migrations/20261208213000_diamond_spins_never_return_more_than_they_take_in.sql"
+"${diamond_psql[@]}" -At -f "$diamond/snapshot.sql" > "$fixture/diamond-before.jsonl"
+run_game_probe diamond-spins-never-overpay 'NOTICE:  PASS Diamond Spins never overpay:'
+bash "$root/scripts/dev/test-diamond-wheel-single-spin-race.sh" "$fixture" diamond_games_probe fn_wheel_spin_v6
