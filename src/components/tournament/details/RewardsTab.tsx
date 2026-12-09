@@ -867,6 +867,10 @@ export default function RewardsTab({
   /* Places plus the bounty pool: every buy-in, rebuy and add-on net of rake.
      46 x 40-chip entries (26 / 10 / 4) read 1,656, never 1,656 + overlay. */
   const totalPrizePool = effectivePool + bountyShare;
+  const poolFigure =
+    normalizeUnitCents(unitCents) === CHIP_UNIT_CENTS
+      ? exactChips(totalPrizePool)
+      : unitMoney(totalPrizePool);
 
   const composition = useMemo(() => {
     let rebuyCount = 0;
@@ -1090,7 +1094,7 @@ export default function RewardsTab({
           <div className="tl-stat tl-stat--feature rw-pool">
             <span className="tl-stat__label">Total Prize Pool</span>
             <span className="tl-stat__value tl-stat__value--accent rw-pool__value">
-              {totalPrizePool > 0 ? chips(totalPrizePool) : 'Set By Entries'}
+              {totalPrizePool > 0 ? poolFigure : 'Set By Entries'}
             </span>
             <span className="tl-stat__sub">
               {/* A cancelled event's pool is not "Still Growing". */}
