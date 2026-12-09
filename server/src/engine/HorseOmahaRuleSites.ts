@@ -899,6 +899,9 @@ export const OMAHA_OPTION_CLASSES: Readonly<Record<string, OmahaOptionRuling>> =
   plo6FacingBetIsPricedV2: outside(
     'PLO6 (six-card native facing-bet pricing model V2; default off)'
   ),
+  plo6FacingBetIsLinePriced: outside(
+    'PLO6 (turn/river facing-bet price against the bettor line range; default off; owner order 2026-12-08)'
+  ),
   omahaMultiwayIsPricedInTournaments: outside(
     'tournaments, a format outside PLO4/PLO5 cash (prices multiway calls; audit-fix batch 1)'
   ),

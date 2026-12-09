@@ -396,6 +396,11 @@ import {
   plo6FacingBetPricedV2Scope,
   type Plo6FacingBetPricedV2Verdict,
 } from './HorsePlo6FacingBetPricedV2.js';
+import {
+  plo6FacingBetLinePriced,
+  plo6FacingBetLinePricedScope,
+  type Plo6LinePricedVerdict,
+} from './HorsePlo6FacingBetLinePriced.js';
 import { omahaFlopEvBehindContinue } from './HorseOmahaFlopFacingBetEv.js';
 import { omahaShownFieldMixUnit } from './HorseOmahaFacingBetEvShownField.js';
 import { omahaRiverBluffCatchMixUnit } from './HorseOmahaRiverBluffCatch.js';
@@ -6774,6 +6779,14 @@ export interface HorseDecideOpts {
    * priors, paired-board fold preservation, and two-way priced folds.
    */
   plo6FacingBetIsPricedV2?: boolean;
+  /**
+   * plo6FacingBetIsLinePriced (PLO lead-16 2026-12-08, default OFF, read `=== true`; HorsePlo6FacingBetLinePriced.ts;
+   * owner order 2026-12-08 2:44 PM CST, PLO6 improved fully, supersedes the 2026-11-19 "PLO6 never" notes). PLO6 cash
+   * turn and river facing a wager: the final fold, call or raise is priced by equity against the bettor's
+   * line-conditioned range versus the price; V58/V59 (plo6RiverNutDiscipline) and the paired-board fold do not run
+   * there. Off: every decision as before.
+   */
+  plo6FacingBetIsLinePriced?: boolean;
   /** NLH barrel outlook excludes shared board improvements and dirty outs.
    * False retains the previous algorithm for paired offline measurement. */
   drawOutlookQuality?: boolean;
@@ -11334,12 +11347,28 @@ function plo6RiverNutDiscipline(
     // A shove for no more than the call is a call, not a raise.
     const isRaise =
       decision.action === 'raise' || (decision.action === 'all_in' && stack > toCall + 0.005);
+    // plo6FacingBetIsLinePriced (default off): in its scope this random-hand rule does not act; the priced verdict
+    // answers outermost (plo6FacingBetIsLinePricedRule).
+    const linePricedOwns =
+      opts.plo6FacingBetIsLinePriced === true && plo6FacingBetLinePricedScope(player, gs) !== null;
+    const linePricedStands = (would: 'fold' | 'call'): HorseDecision => {
+      if (telemetryOn(opts)) noteFire('plo6_facing_bet_line_priced_river_nut_rule_not_run');
+      // per-hand receipt (HorseHandOptionReceipts): the action V58/V59 would have made, and the one that stands
+      noteDecisionRuleReceipt(
+        'plo6_facing_bet_line_priced_changed',
+        { action: would, amount: null },
+        { action: decision.action, amount: decision.amount ?? null }
+      );
+      return decision;
+    };
     if (beaten >= foldAt) {
       if (price <= PLO6_RIVER_CHEAP_PRICE) {
         if (!isRaise) return decision;
+        if (linePricedOwns) return linePricedStands('call');
         noteFlat();
         return callFor();
       }
+      if (linePricedOwns) return linePricedStands('fold');
       noteFold();
       return { ...decision, action: 'fold', amount: undefined };
     }
@@ -11366,6 +11395,7 @@ function plo6RiverNutDiscipline(
       ) {
         return decision;
       }
+      if (linePricedOwns) return linePricedStands('call');
       noteFlat();
       return callFor();
     }
@@ -11655,6 +11685,145 @@ function plo6FacingBetIsPricedV2Rule(
   return raised;
 }
 
+let plo6FacingBetLinePricedMemo: {
+  player: SeatPlayer;
+  gs: HorseGameStateV2;
+  stage: unknown;
+  toCall: unknown;
+  pot: unknown;
+  answer: Plo6LinePricedVerdict | null;
+} | null = null;
+
+/** The plo6FacingBetIsLinePriced verdict at this node (memoized on the node; reads no option). */
+export function plo6FacingBetLinePricedVerdictOf(
+  player: SeatPlayer,
+  gs: HorseGameStateV2
+): Plo6LinePricedVerdict | null {
+  const memo = plo6FacingBetLinePricedMemo;
+  if (
+    memo &&
+    memo.player === player &&
+    memo.gs === gs &&
+    memo.stage === gs.stage &&
+    memo.toCall === gs.toCall &&
+    memo.pot === gs.pot
+  )
+    return memo.answer;
+  let answer: Plo6LinePricedVerdict | null = null;
+  try {
+    if (plo6FacingBetLinePricedScope(player, gs) !== null)
+      answer = plo6FacingBetLinePriced(
+        player,
+        gs,
+        actsLastPostflop(player.seat, gs.dealerSeat, gs.players ?? [])
+      );
+  } catch {
+    answer = null;
+  }
+  plo6FacingBetLinePricedMemo = {
+    player,
+    gs,
+    stage: gs.stage,
+    toCall: gs.toCall,
+    pot: gs.pot,
+    answer,
+  };
+  return answer;
+}
+
+/**
+ * plo6FacingBetIsLinePriced (default off; HorsePlo6FacingBetLinePriced.ts): outermost on the PLO6 cash turn and
+ * river facing a wager. A fold becomes the call when the equity against the line range beats the price by more than
+ * the band; a call or a raise becomes the fold when the price beats the equity by more than the band; a raise that
+ * is not a value raise becomes the call. It never makes a raise. Inside the band the decision stands.
+ */
+function plo6FacingBetIsLinePricedRule(
+  decision: HorseDecision,
+  player: SeatPlayer,
+  gs: HorseGameStateV2,
+  opts: HorseDecideOpts
+): HorseDecision {
+  if (opts.plo6FacingBetIsLinePriced !== true) return decision;
+  if (
+    decision.action !== 'fold' &&
+    decision.action !== 'call' &&
+    decision.action !== 'raise' &&
+    decision.action !== 'all_in'
+  )
+    return decision;
+  let v: Plo6LinePricedVerdict | null = null;
+  try {
+    v = plo6FacingBetLinePricedVerdictOf(player, gs);
+  } catch {
+    v = null;
+  }
+  if (!v) return decision;
+  const tele = telemetryOn(opts);
+  // per-hand receipt (HorseHandOptionReceipts): every change this rule makes names it
+  const changed = (out: HorseDecision): HorseDecision => {
+    noteDecisionRuleReceipt(
+      'plo6_facing_bet_line_priced_changed',
+      { action: decision.action, amount: decision.amount ?? null },
+      { action: out.action, amount: out.amount ?? null }
+    );
+    return out;
+  };
+  const stack = Number.isFinite(player.stack) ? Math.max(0, player.stack) : 0;
+  const isCall =
+    decision.action === 'call' ||
+    (decision.action === 'all_in' && (player.bet || 0) + stack <= (gs.currentBet || 0) + 0.005);
+  const isRaise = decision.action === 'raise' || (decision.action === 'all_in' && !isCall);
+  const callFor = (): HorseDecision => {
+    const d: HorseDecision = v!.allInCall
+      ? { ...decision, action: 'all_in' }
+      : { ...decision, action: 'call', amount: Math.round(v!.paid * 100) / 100 };
+    if (d.action === 'all_in') delete d.amount;
+    delete d.continuationGuard;
+    return d;
+  };
+  const foldFor = (): HorseDecision => {
+    const d: HorseDecision = { ...decision, action: 'fold' };
+    delete d.amount;
+    delete d.continuationGuard;
+    return d;
+  };
+  if (decision.action === 'fold') {
+    if (!v.callPriced) return decision;
+    if (tele) noteFire('plo6_facing_bet_line_priced_called');
+    return changed(callFor());
+  }
+  if (isCall) {
+    if (!v.foldPriced) return decision;
+    if (tele) noteFire('plo6_facing_bet_line_priced_folded');
+    return changed(foldFor());
+  }
+  if (isRaise) {
+    if (v.foldPriced) {
+      if (tele) noteFire('plo6_facing_bet_line_priced_raise_folded');
+      return changed(foldFor());
+    }
+    if (v.raiseHolds) return decision;
+    if (tele) noteFire('plo6_facing_bet_line_priced_raise_to_call');
+    return changed(callFor());
+  }
+  return decision;
+}
+
+/** plo6FacingBetIsPricedV2, then plo6FacingBetIsLinePriced outermost (each off: its input unchanged). */
+function plo6FacingBetIsPricedV2ThenLinePriced(
+  decision: HorseDecision,
+  player: SeatPlayer,
+  gs: HorseGameStateV2,
+  opts: HorseDecideOpts
+): HorseDecision {
+  return plo6FacingBetIsLinePricedRule(
+    plo6FacingBetIsPricedV2Rule(decision, player, gs, opts),
+    player,
+    gs,
+    opts
+  );
+}
+
 /**
  * Dan 2026-10-25: in PLO4/PLO5/PLO6 a horse without a full house never calls or
  * raises a committing bet on a paired flop, turn or river. See
@@ -11691,6 +11860,20 @@ function pairedBoardFold(
     v86MultiStreetUnblocked: opts.v86MultiStreetUnblocked !== false,
   });
   if (!mustFold) return decision;
+  // plo6FacingBetIsLinePriced (default off): PLO6 cash turn and river, the fold does not run; the priced verdict
+  // answers outermost (plo6FacingBetIsLinePricedRule).
+  if (
+    opts.plo6FacingBetIsLinePriced === true &&
+    plo6FacingBetLinePricedScope(player, gs) !== null
+  ) {
+    if (telemetryOn(opts)) noteFire('plo6_facing_bet_line_priced_paired_fold_not_run');
+    noteDecisionRuleReceipt(
+      'plo6_facing_bet_line_priced_changed',
+      { action: 'fold', amount: null },
+      { action: decision.action, amount: decision.amount ?? null }
+    );
+    return decision;
+  }
   // plo6FacingBetIsPriced (default off): PLO6 cash, the fold is a price test on the exact six cards against
   // the bettor's line range; where the call is priced the reference decision stands.
   if (opts.plo6FacingBetIsPriced === true) {
@@ -24249,7 +24432,7 @@ export class HorseLogic {
       const ownersFinal = publicSized(
         omahaMultiwayIsPricedInTournamentsRule(
           bluffPriced(
-            plo6FacingBetIsPricedV2Rule(
+            plo6FacingBetIsPricedV2ThenLinePriced(
               plo6FacingBetIsPricedRule(
                 omahaTurnRiverRaiseNeedsNutsRule(
                   omahaOwnerRuledFinal(

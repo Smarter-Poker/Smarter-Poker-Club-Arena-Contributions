@@ -6637,6 +6637,18 @@ export const LEAGUE_MATCHUPS: LeagueMatchup[] = [
     a: { plo6FacingBetIsPricedV2: true },
     b: {},
   },
+  // 2026-12-08 (PLO lead-16, owner order 2:44 PM CST: PLO6 improved fully) PLO6 FACING A BET IS PRICED AGAINST THE
+  // BETTOR'S LINE (plo6FacingBetIsLinePriced, HorsePlo6FacingBetLinePriced.ts), default OFF: turn and river fold, call
+  // or keep-raise priced by equity against the line range; V58/V59 and the paired-board fold stand aside.
+  {
+    name: 'plo6_facing_bet_is_line_priced',
+    variant: 'plo6',
+    seats: 6,
+    pairs: 6000,
+    productionStyles: true,
+    a: { plo6FacingBetIsLinePriced: true },
+    b: {},
+  },
   // 2026-11-16 (PLO6-AUDIT-013) PLO6 MANIAC PRICE REFUSAL TO THE RANGE PLAY
   // (plo6ManiacPriceRefusalToRangePlay), opt-in since 2026-11-16 because its
   // production reach row was not met by the deadline Hand Analysis set: arm A

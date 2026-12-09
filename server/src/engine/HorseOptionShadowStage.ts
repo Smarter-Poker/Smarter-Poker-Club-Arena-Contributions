@@ -715,6 +715,7 @@ export const OPTION_SHADOW_STAGE_UNSTAGED: Readonly<Record<string, string>> = Ob
   omahaPricedInLightning: PREDATES,
   plo6ManiacPriceRefusalToRangePlay: PLO6,
   plo6FacingBetIsPricedV2: PLO6,
+  plo6FacingBetIsLinePriced: PLO6,
   holdemRiverFullHouseValueIsPriced: PREDATES,
   huBbDefendsUnreadToPrice: PREDATES,
 });

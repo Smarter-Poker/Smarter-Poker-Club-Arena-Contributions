@@ -2498,6 +2498,20 @@
       "prefixes": [],
       "unlessOn": []
     },
+    "plo6FacingBetIsLinePriced": {
+      "releaseDefault": "off",
+      "source": "ledger",
+      "keys": [
+        "plo6_facing_bet_line_priced_called",
+        "plo6_facing_bet_line_priced_folded",
+        "plo6_facing_bet_line_priced_paired_fold_not_run",
+        "plo6_facing_bet_line_priced_raise_folded",
+        "plo6_facing_bet_line_priced_raise_to_call",
+        "plo6_facing_bet_line_priced_river_nut_rule_not_run"
+      ],
+      "prefixes": [],
+      "unlessOn": []
+    },
     "plo6FacingBetIsPricedV2": {
       "releaseDefault": "off",
       "source": "ledger",

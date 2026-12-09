@@ -1,0 +1,3 @@
+# server/src/engine/aPlo6FacingBetIsPricedAgainstTheLine.law.test.ts
+
+PLO6 turn and river answer to a wager priced against the bettor's line (plo6FacingBetIsLinePriced, default OFF; owner order 2026-12-08 2:44 PM CST, PLO6 improved fully): on five real PLO6 cash nodes the option turns one fold the line range prices as a call into the call and three calls it prices as folds into folds, with the verdict clear of the price by more than its band, and on a paired turn the paired-board fold stands aside inside the band; without the rule (V58/V59 and the paired-board fold acting) they fail. Off is identical on every fixture node; the verdict is node-seeded; every on decision is admitted under its own gate; the option is PLO6-only and not game-scopable.

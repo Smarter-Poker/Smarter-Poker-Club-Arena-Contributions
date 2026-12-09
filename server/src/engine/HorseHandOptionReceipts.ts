@@ -135,6 +135,9 @@ export const HAND_OPTION_RULE_RECEIPTS = {
   owf_omaha_fold: 'opponentWagerFrequencyPricesTheCall',
   owf_holdem_call: 'opponentWagerFrequencyPricesTheCall',
   owf_holdem_fold: 'opponentWagerFrequencyPricesTheCall',
+  // PLO lead-16 plo6-facing 2026-12-08: PLO6 turn/river facing-bet price against the bettor line (and the V58/V59 /
+  // paired-board folds standing aside for it)
+  plo6_facing_bet_line_priced_changed: 'plo6FacingBetIsLinePriced',
 } as const;
 
 export const HAND_OPTION_RECEIPT_OPTIONS = [
@@ -204,6 +207,7 @@ export const HAND_OPTION_RECEIPT_OPTIONS = [
   'opponentRecordIsOnePerPlayer',
   // lead-14 AGGREAD 2026-12-04: the two-sided wager-frequency price
   'opponentWagerFrequencyPricesTheCall',
+  'plo6FacingBetIsLinePriced',
 ] as const;
 export type HandOptionReceiptOption = (typeof HAND_OPTION_RECEIPT_OPTIONS)[number];
 

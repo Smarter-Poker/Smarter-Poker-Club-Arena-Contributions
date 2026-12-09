@@ -1045,6 +1045,17 @@ export const OMAHA_OPTION_BASIS: Readonly<Record<string, OmahaRuleBasis>> = Obje
     price:
       'two-way EV(call) and river EV(raise) against the pot after projected rake and jackpot deduction',
   },
+  plo6FacingBetIsLinePriced: {
+    kind: 'priced',
+    range:
+      'the bettor line range: top valueShare of unseen six-card holdings by made score with weight 1 - priorBluff and the rest with priorBluff, both from the public line (plo6V2Spot); every other live opponent the top min(0.6, 2 x valueShare); no people-measured cell qualifies (concentration rule)',
+    equity:
+      'node-seeded sample: river exact per holding set (40,000 holdings heads-up), turn over one sampled river card (HorsePlo6FacingBetLinePriced.ts)',
+    realization:
+      'river showdown; turn 0.9 out of position with chips behind (unmeasured), 1 otherwise',
+    price:
+      'call / (winnable pot + call); a change only outside a band of max(0.01, 2 x the estimate standard error)',
+  },
   plo6ManiacPriceRefusalToRangePlay: exempt(
     'other_game',
     'PLO6, tournaments or hi-lo: outside PLO4/PLO5 cash'

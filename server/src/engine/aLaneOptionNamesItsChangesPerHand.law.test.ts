@@ -35,6 +35,8 @@ import {
 } from './BrainTelemetry.js';
 import { HorseLogic, receiptWagerRuleStage, type HorseGameStateV2 } from './HorseLogic.js';
 import { HorseMind } from './HorseMind.js';
+import { stateAt, type ComplaintAction, type ExtractedHand } from './HorseComplaintReplay.js';
+import { plo6FacingBetLinePricedScope } from './HorsePlo6FacingBetLinePriced.js';
 import { seedFastRandom } from './HorseEval.js';
 import {
   HAND_OPTION_RECEIPT_OPTIONS,
@@ -191,7 +193,40 @@ const RAISE_LIVE = {
   omahaFacingBetEv: true,
 };
 
+/** PLO lead-16 plo6-facing: the real PLO6 cash nodes of Plo6FacingBetIsPriced.fixture.json (fast look). */
+function loadPlo6LinePricedNodes(): Node[] {
+  const fx = JSON.parse(
+    readFileSync(new URL('./Plo6FacingBetIsPriced.fixture.json', import.meta.url), 'utf8')
+  ) as { hands: { hand: ExtractedHand; ords: number[] }[] };
+  const out: Node[] = [];
+  fx.hands.forEach((h, hi) => {
+    // every Horse decision of the hand on the turn or river facing a wager with the Horse's own cards known
+    h.hand.actions.forEach((a, i) => {
+      const act = a as unknown as { origin?: string; stage?: string; ord?: number };
+      if (act.origin !== 'horse_policy' || (act.stage !== 'turn' && act.stage !== 'river')) return;
+      let st: ReturnType<typeof stateAt>;
+      try {
+        st = stateAt(h.hand, a as ComplaintAction);
+      } catch {
+        return;
+      }
+      if (!st || plo6FacingBetLinePricedScope(st.hero, st.gs) === null) return;
+      out.push({ k: `plo6-line:${hi}:${act.ord ?? i}`, player: st.hero, gs: st.gs });
+    });
+  });
+  return out;
+}
+
 const LANES: readonly Lane[] = [
+  {
+    option: 'plo6FacingBetIsLinePriced',
+    nodes: loadPlo6LinePricedNodes,
+    mods: LIVE_MODS,
+    base: () => ({}),
+    kinds: (r) =>
+      ['fold', 'call', 'raise', 'all_in'].includes(String(r.before)) &&
+      ['fold', 'call', 'all_in', 'raise'].includes(String(r.after)),
+  },
   {
     option: 'omahaReraisedFlopFoldIsPriced',
     nodes: loadReraisedFlopFoldNodes,

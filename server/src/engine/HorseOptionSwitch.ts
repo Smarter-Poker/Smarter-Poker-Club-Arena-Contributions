@@ -646,6 +646,7 @@ export const OPTION_SWITCH_RELEASE_DEFAULT_OFF: readonly string[] = Object.freez
   'omahaHiLoTournamentFirstIn',
   'plo6TopSetNutRealization',
   'plo6ManiacPriceRefusalToRangePlay',
+  'plo6FacingBetIsLinePriced',
   'plo6FacingBetIsPriced',
   'plo6FacingBetIsPricedV2',
   // 2026-12-08 PLO lead-16 plo6-bluff (owner order 2026-12-08 2:44 PM CST, PLO6 audited and improved fully): PLO6
@@ -1563,6 +1564,11 @@ const OVERRIDES: Readonly<Partial<Record<keyof HorseDecideOpts & string, Overrid
   lightningEarlyFoldNeedsFoldThrough: ['Lightning', 'Lightning early folds before the river'],
   lightningCheapEntryHoldem: ['Lightning', 'Lightning NLH small blind complete / over-limp'],
   lightningCheapEntryOmaha: ['Lightning', 'Lightning PLO4/PLO5 small blind complete / over-limp'],
+  plo6FacingBetIsLinePriced: [
+    'PLO6',
+    'PLO6 cash turn and river facing a bet or a raise (table and Lightning), heads-up and multiway',
+    'fold, call or keep-raise priced by equity against the bettor line range versus the price; V58/V59 and the paired-board fold stand aside (owner order 2026-12-08)',
+  ],
   fixedLimitBetsAreNeverProbes: [
     'Fixed-Limit',
     'Fixed limit (flh, flo8), opponent probe tallies, every Horse process',

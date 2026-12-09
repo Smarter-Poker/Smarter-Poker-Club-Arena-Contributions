@@ -104,6 +104,8 @@ export const OPTION_COST_LAWS: Readonly<Record<string, string>> = Object.freeze(
   plo6EquityBudgetIsMeasured: 'engine/aPlo6EquityBudgetIsMeasured.law.test.ts',
   // the record's own-cell reference (2026-12-03): one population-row cell read beside the record cell already read
   omahaRecordReadsItsOwnCell: 'engine/anOmahaRecordOwnCellIsFast.law.test.ts',
+  // 2026-12-08 plo6-facing (Evidence NOT MET, cost bar H failed): a regression guard on the five changed real nodes
+  plo6FacingBetIsLinePriced: 'engine/aPlo6FacingBetIsPricedAgainstTheLine.law.test.ts',
   // the people-priced flop facing-bet equity (2026-11-28): one scope check and a scan of the flop actions on the
   // number the priced flop pressure cap has already computed
   omahaFlopFacingBetEquityIsPeoplePriced: 'engine/anOmahaFlopPeoplePricedEquityIsFast.law.test.ts',

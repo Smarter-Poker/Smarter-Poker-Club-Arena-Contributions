@@ -2555,6 +2555,11 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'V94'
   ),
   flag(
+    'plo6FacingBetIsLinePriced',
+    'PLO lead-16 (2026-12-08, owner order 2:44 PM CST: PLO6 improved fully; default OFF, read === true; HorsePlo6FacingBetLinePriced.ts): PLO6 cash turn and river facing a bet or raise (table and Lightning; never tournament, bomb pot, All-In-Or-Fold, hi-lo or multi-board), heads-up and multiway: fold, call or keep-raise priced by node-seeded equity against the bettor line range versus the price; V58/V59 and the paired-board fold stand aside. Off: byte-identical. League card plo6_facing_bet_is_line_priced.',
+    'V94'
+  ),
+  flag(
     'plo6FacingBetIsPricedV2',
     'PLO6 root-cause V2 (2026-11-21, default OFF, read === true; HorsePlo6FacingBetPricedV2.ts): six-card native facing-bet pricing model for PLO6 cash (table and Lightning; never tournament, bomb pot, All-In-Or-Fold, hi-lo or multi-board) fixing V1 valueShare blowup, low-SPR jam bucketing, six-card bluff priors, paired-board fold preservation, and river-only call->fold. Off: byte-identical to base brain. League card plo6_facing_bet_is_priced_v2.',
     'V94'
@@ -8533,6 +8538,42 @@ export const HORSE_DATA_LEDGER: LedgerEntry[] = [
     'plo6_facing_bet_priced_paired_river_check_priced',
     'HorseLogic (wager_rules, plo6FacingBetIsPriced; HorsePlo6FacingBetIsPriced)',
     'PLO6 cash river: the paired-river check held and EV(check) beats EV(bet), so the bet became the check by price',
+    'V94'
+  ),
+  receipt(
+    'plo6_facing_bet_line_priced_called',
+    'HorseLogic (wager_rules, plo6FacingBetIsLinePriced; HorsePlo6FacingBetLinePriced)',
+    'PLO6 cash turn/river facing a wager: a fold became the call because the equity against the bettor line range beats the price by more than the band',
+    'V94'
+  ),
+  receipt(
+    'plo6_facing_bet_line_priced_folded',
+    'HorseLogic (wager_rules, plo6FacingBetIsLinePriced; HorsePlo6FacingBetLinePriced)',
+    'PLO6 cash turn/river facing a wager: a call became the fold because the price beats the equity against the bettor line range by more than the band',
+    'V94'
+  ),
+  receipt(
+    'plo6_facing_bet_line_priced_raise_folded',
+    'HorseLogic (wager_rules, plo6FacingBetIsLinePriced; HorsePlo6FacingBetLinePriced)',
+    'PLO6 cash turn/river facing a wager: a raise became the fold because even the call is priced below the band',
+    'V94'
+  ),
+  receipt(
+    'plo6_facing_bet_line_priced_raise_to_call',
+    'HorseLogic (wager_rules, plo6FacingBetIsLinePriced; HorsePlo6FacingBetLinePriced)',
+    'PLO6 cash turn/river facing a wager: a raise that is not a value raise against the line range became the call',
+    'V94'
+  ),
+  receipt(
+    'plo6_facing_bet_line_priced_river_nut_rule_not_run',
+    'HorseLogic (wager_rules, plo6FacingBetIsLinePriced; HorsePlo6FacingBetLinePriced)',
+    'PLO6 cash river facing a wager: V58/V59 (plo6RiverNutDiscipline) would have folded or flattened; it stands aside for the priced verdict',
+    'V94'
+  ),
+  receipt(
+    'plo6_facing_bet_line_priced_paired_fold_not_run',
+    'HorseLogic (wager_rules, plo6FacingBetIsLinePriced; HorsePlo6FacingBetLinePriced)',
+    'PLO6 cash turn/river facing a wager: the paired-board fold would have folded; it stands aside for the priced verdict',
     'V94'
   ),
   receipt(
