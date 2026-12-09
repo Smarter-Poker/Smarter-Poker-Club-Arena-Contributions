@@ -47,7 +47,9 @@ export async function readSatelliteBustResult(
     (s) =>
       supabase
         .from('tournaments')
-        .select('status, format_contract, variant, tournament_type, satellite_target_id, satellite_target')
+        .select(
+          'status, format_contract, variant, tournament_type, satellite_target_id, satellite_target'
+        )
         .eq('id', tournamentId)
         .abortSignal(s)
         .maybeSingle(),
@@ -121,7 +123,6 @@ export async function readSatelliteBustResult(
   }
   // A completed satellite with no recorded place for this player is not yet
   // readable as a result; the card stays Pending rather than guess.
-  if (place === null || !Number.isFinite(prize) || prize < 0)
-    return { state: 'awaiting_result' };
+  if (place === null || !Number.isFinite(prize) || prize < 0) return { state: 'awaiting_result' };
   return { state: 'settled', place, prize };
 }
