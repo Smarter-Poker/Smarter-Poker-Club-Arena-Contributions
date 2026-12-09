@@ -233,6 +233,11 @@ export class ServerTableEngine extends ServerTableEngineHandEvents {
    * `waiting_for_bb_user_ids` off it, and scrubbing it would break the table
    * rather than anonymise it. A user id is not a name on screen.
    *
+   * 2026-12-08 (review F4.3): that holds inside the engine and no longer on
+   * the wire. Any signed-in client can turn an account id into a username, so
+   * TableStateHub replaces every other seat's id with a per-table alias as
+   * each frame is sent (transport/SeatAliasBook.ts). The viewer keeps its own.
+   *
    * UNIFORM, not per-viewer, and that is deliberate: broadcastCurrentState
    * publishes ONE payload through TableStateHub to every subscriber
    * ("public-scrubbed shape - so there is nothing per-subscriber to
@@ -528,6 +533,7 @@ export class ServerTableEngine extends ServerTableEngineHandEvents {
    */
   protected broadcastCurrentState(): Promise<void> {
     if (!this.tableInfo) return Promise.resolve();
+    this.syncSeatAliases();
     // IDLE BROADCAST (2026-08-22): this used to hard-return when
     // handController was null — which made the "clean state" publish at the
     // end of every hand a silent no-op, and meant an idle table (waiting for

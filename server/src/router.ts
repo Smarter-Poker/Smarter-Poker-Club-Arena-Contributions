@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { handleTournamentOriginalRecoveryPrepare } from './handlers/tournamentOriginalRecovery.js';
 import { handleGtoV31Reload } from './handlers/gtoV31Reload.js';
 import { handlePlatformControl } from './handlers/platformControl.js';
@@ -174,7 +175,23 @@ function verifyInternalKey(req: IncomingMessage): boolean {
   if (typeof auth !== 'string') return false;
   const parts = auth.split(' ');
   if (parts.length !== 2 || parts[0]?.toLowerCase() !== 'bearer') return false;
-  return parts[1] === INTERNAL_API_KEY;
+  // Constant time (review F4.12): compare digests, so neither the length nor
+  // the first differing byte of the key shows in how long a refusal takes.
+  const offered = createHash('sha256')
+    .update(parts[1] ?? '')
+    .digest();
+  const expected = createHash('sha256').update(INTERNAL_API_KEY).digest();
+  return timingSafeEqual(offered, expected);
+}
+
+/**
+ * A caller who arrived through the public proxy and did not prove the internal
+ * key. Such a caller is never told how the seats divide between people and
+ * horses (review F4.10; the same rule /metrics has followed since 2026-10-05).
+ */
+function isPublicStranger(req: IncomingMessage): boolean {
+  if (!arrivedThroughThePublicProxy(req)) return false;
+  return typeof req.headers['authorization'] !== 'string' || !verifyInternalKey(req);
 }
 
 const DIAGNOSTIC_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -592,7 +609,8 @@ export function createRouter(
       // public proxy GET /health requests for 1,000 ms so a client storm cannot
       // saturate the single authoritative event loop. Internal/loopback probes and
       // any parameterized request (?cb=, ?nocache, ?liveness_table_ids=) always read fresh.
-      if (method === 'GET' && rawQuery.length === 0 && arrivedThroughThePublicProxy(req)) {
+      const stranger = isPublicStranger(req);
+      if (method === 'GET' && rawQuery.length === 0 && stranger) {
         const now = Date.now();
         if (publicHealthCache && now < publicHealthCache.expiresAt) {
           res.writeHead(publicHealthCache.statusCode, {
@@ -623,7 +641,9 @@ export function createRouter(
             }
           },
         } as unknown as ServerResponse;
-        handleHealth(captureRes, { gameServer }, new URLSearchParams());
+        handleHealth(captureRes, { gameServer }, new URLSearchParams(), {
+          withoutSeatMix: true,
+        });
         if (capturedCode === 200 || capturedCode === 503) {
           publicHealthCache = {
             statusCode: capturedCode,
@@ -635,7 +655,9 @@ export function createRouter(
         res.end(capturedBody);
         return;
       }
-      return handleHealth(res, { gameServer }, new URLSearchParams(rawQuery));
+      return handleHealth(res, { gameServer }, new URLSearchParams(rawQuery), {
+        withoutSeatMix: stranger,
+      });
     }
     // Operation Stable Hand Section 15. Read-only: it plans and reports, and
     // deliberately never executes what it plans.
@@ -658,7 +680,7 @@ export function createRouter(
         res,
         { gameServer },
         // A stranger is not told how the seats divide between humans and horses.
-        { withoutSeatMix: arrivedThroughThePublicProxy(req) && !verifyInternalKey(req) }
+        { withoutSeatMix: isPublicStranger(req) }
       );
 
     // ─────────────────────────────────────────────────────────────────────────

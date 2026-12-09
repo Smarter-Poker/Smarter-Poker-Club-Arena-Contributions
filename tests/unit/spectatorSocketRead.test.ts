@@ -113,7 +113,8 @@ describe('production observer socket boundary', () => {
       JOIN_CLUB: ['joinClubIfMember'],
       LEAVE_CLUB: ['cancelClubJoin', 'leaveClub'],
       JOIN_TOURNAMENT: ['joinTournament'],
-      LEAVE_TOURNAMENT: ['leaveTournament'],
+      // Leaving also cancels a join still waiting on its access read (F4.9).
+      LEAVE_TOURNAMENT: ['cancelTournamentJoin', 'leaveTournament'],
     };
     const actual: Record<string, string[]> = {};
     const visit = (node: ts.Node) => {

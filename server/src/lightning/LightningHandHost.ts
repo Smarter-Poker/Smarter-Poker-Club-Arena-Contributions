@@ -259,6 +259,8 @@ export interface LightningHub {
   publish(roomId: string, payload: Record<string, unknown>): unknown;
   emitEvent(roomId: string, payload: Record<string, unknown>): void;
   sendToUser(roomId: string, userId: string, payload: Record<string, unknown>): number;
+  /** Anonymous pool: open the room's alias book and register this hand's players (F4.3). */
+  registerSeatUsers?(roomId: string, userIds: Iterable<unknown>, anonymousRoom?: boolean): void;
 }
 
 /** The host table's engine lease, which settlement fences on. */
@@ -1240,8 +1242,16 @@ export class LightningHandHost {
   private emitAll(frame: Record<string, unknown> | null): void {
     if (!frame) return;
     this.deps.onPublicEvent?.(this, frame);
-    for (const [, room] of this.rooms())
+    // Anonymous pool (review F4.3): this hand's players are registered with each
+    // room's alias book before the first frame that could name them.
+    const anonymousIds =
+      this.rules?.is_anonymous === true
+        ? (this.hc?.getState().players ?? []).map((p) => p.user_id)
+        : null;
+    for (const [, room] of this.rooms()) {
+      if (anonymousIds) this.deps.hub.registerSeatUsers?.(room, anonymousIds, true);
       this.deps.hub.emitEvent(room, { ...frame, table_id: room });
+    }
   }
 
   private publishState(): void {

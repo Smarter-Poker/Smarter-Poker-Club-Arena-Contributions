@@ -309,18 +309,23 @@ describe('club subscriptions survive temporary reads without reviving retired in
 });
 
 describe('tournament presentation on the authenticated channel', () => {
+  // Review F4.9 (2026-12-08): the join now waits for its access read, so each
+  // case admits the viewer through the injected rule and lets the read settle.
+  // Every assertion is unchanged; aTournamentChannelNeedsTheLobbysReadRule.test.ts
+  // covers the refusals.
   const tournamentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const joinTournament = { type: 'JOIN_TOURNAMENT', tournamentId };
-  it('reads after subscribing and returns the current snapshot on every reconnect', () => {
+  it('reads after subscribing and returns the current snapshot on every reconnect', async () => {
     let active: boolean | null = true;
     const observe = vi.fn((id: string) => {
       expect(id).toBe(tournamentId);
       expect(channelHub.tournamentSubscriberCount(id)).toBe(1);
       return active;
     });
-    server = new ChannelWebSocketServer(observe);
+    server = new ChannelWebSocketServer(observe, async () => 'allowed');
     const first = socket();
     first.receive(joinTournament);
+    await flush();
     expect(first.sent.at(-1)).toMatchObject({
       type: 'TOURNAMENT_EVENT',
       tournamentId,
@@ -330,16 +335,18 @@ describe('tournament presentation on the authenticated channel', () => {
     active = false;
     const replacement = socket();
     replacement.receive(joinTournament);
+    await flush();
     expect(replacement.sent.at(-1).event.payload).toEqual({ handForHand: false });
     active = null;
     replacement.receive(joinTournament);
+    await flush();
     expect(replacement.sent.at(-1).event.payload).toEqual({ handForHand: null });
     expect(observe).toHaveBeenCalledTimes(3);
   });
 
-  it('rejects malformed tournament IDs with INVALID_TOURNAMENT_ID and zero map growth', () => {
+  it('rejects malformed tournament IDs with INVALID_TOURNAMENT_ID and zero map growth', async () => {
     const observe = vi.fn(() => true);
-    server = new ChannelWebSocketServer(observe);
+    server = new ChannelWebSocketServer(observe, async () => 'allowed');
     const ws = socket();
     const hubMaps = channelHub as unknown as {
       tournamentSubs: Map<string, Set<string>>;
@@ -350,6 +357,7 @@ describe('tournament presentation on the authenticated channel', () => {
 
     for (const badId of ['not-a-uuid', '', '../../etc/passwd', '12345']) {
       ws.receive({ type: 'JOIN_TOURNAMENT', tournamentId: badId });
+      await flush();
       expect(ws.sent.at(-1)).toMatchObject({
         type: 'CHANNEL_ERROR',
         code: 'INVALID_TOURNAMENT_ID',
@@ -361,9 +369,9 @@ describe('tournament presentation on the authenticated channel', () => {
     expect(channelHub.userTournamentSubscriptionCount(user)).toBe(0);
   });
 
-  it('enforces per-user tournament subscription cap and releases slots on leave and close', () => {
+  it('enforces per-user tournament subscription cap and releases slots on leave and close', async () => {
     const observe = vi.fn(() => false);
-    server = new ChannelWebSocketServer(observe);
+    server = new ChannelWebSocketServer(observe, async () => 'allowed');
     const ws = socket();
     const tid = (i: number) => 'dddddddd-dddd-4ddd-8ddd-' + i.toString(16).padStart(12, '0');
     const hubMaps = channelHub as unknown as {
@@ -374,6 +382,7 @@ describe('tournament presentation on the authenticated channel', () => {
     for (let i = 0; i < 64; i++) {
       vi.setSystemTime(Date.now() + 1001);
       ws.receive({ type: 'JOIN_TOURNAMENT', tournamentId: tid(i) });
+      await flush();
     }
     expect(channelHub.userTournamentSubscriptionCount(user)).toBe(64);
     expect(observe).toHaveBeenCalledTimes(64);
@@ -381,6 +390,7 @@ describe('tournament presentation on the authenticated channel', () => {
     // 65th distinct tournament is refused with zero map growth
     vi.setSystemTime(Date.now() + 1001);
     ws.receive({ type: 'JOIN_TOURNAMENT', tournamentId: tid(64) });
+    await flush();
     expect(ws.sent.at(-1)).toMatchObject({
       type: 'CHANNEL_ERROR',
       code: 'TOURNAMENT_JOIN_LIMIT',
@@ -392,6 +402,7 @@ describe('tournament presentation on the authenticated channel', () => {
     // Re-joining an already-subscribed tournament while at the cap remains idempotent
     vi.setSystemTime(Date.now() + 1001);
     ws.receive({ type: 'JOIN_TOURNAMENT', tournamentId: tid(0) });
+    await flush();
     expect(ws.sent.at(-1)).toMatchObject({ type: 'TOURNAMENT_EVENT', tournamentId: tid(0) });
     expect(observe).toHaveBeenCalledTimes(65);
 
@@ -402,6 +413,7 @@ describe('tournament presentation on the authenticated channel', () => {
     expect(channelHub.userTournamentSubscriptionCount(user)).toBe(63);
 
     ws.receive({ type: 'JOIN_TOURNAMENT', tournamentId: tid(64) });
+    await flush();
     expect(channelHub.userTournamentSubscriptionCount(user)).toBe(64);
     expect(hubMaps.tournamentSubs.get(tid(64))?.has(user)).toBe(true);
 

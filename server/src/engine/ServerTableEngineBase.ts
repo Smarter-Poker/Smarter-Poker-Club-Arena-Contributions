@@ -815,6 +815,28 @@ export abstract class ServerTableEngineBase {
   });
   protected tableInfo: TableInfo | null = null;
   protected seatedPlayers: SeatedPlayer[] = [];
+
+  /**
+   * ANONYMOUS TABLE, ON THE WIRE (review F4.3, 2026-12-08). Tell the hub whether
+   * this table is anonymous and hand it the roster, so every frame it sends
+   * carries a per-table alias in place of each other seat's account id
+   * (transport/SeatAliasBook.ts). Called when the table row is loaded, when a
+   * roster is adopted and before every state publish. Every seat alike: nothing
+   * here reads whether a seat is a horse.
+   */
+  protected syncSeatAliases(): void {
+    const hub = this.hub;
+    if (!hub || !this.tableInfo || typeof hub.declareAnonymous !== 'function') return;
+    const anonymous = this.tableInfo.is_anonymous === true;
+    if (!anonymous && !hub.isAnonymous(this.tableId)) return;
+    hub.declareAnonymous(this.tableId, anonymous);
+    if (anonymous) {
+      hub.registerSeatUsers(
+        this.tableId,
+        this.seatedPlayers.map((p) => p.user_id)
+      );
+    }
+  }
   /** Taps and committed buy-ins shown before the hand boundary adopts them (SeatArrivalDisplay). */
   protected readonly seatArrivals = new SeatArrivalDisplay();
   /** Tracks busted users who explicitly rejected a rebuy in the current hand (Dan 2026-08-24). */
@@ -4896,6 +4918,7 @@ export abstract class ServerTableEngineBase {
       });
       if (!this.lifecycleCanMutate()) return;
       this.tableInfo = tableData as TableInfo;
+      this.syncSeatAliases();
       /* Lightning 2.0 Phase 5: a halted table must come back HALTED. The
          engine is new, the row is not - this is the read that makes a reaped
          and rebuilt engine honour a conversion that started before it existed,
@@ -6942,6 +6965,7 @@ export abstract class ServerTableEngineBase {
     if (!this.lifecycleCanMutate()) return [];
     const previous = new Map(this.seatedPlayers.map((p) => [p.user_id, p.occupancy_id]));
     this.seatedPlayers = nextRoster;
+    this.syncSeatAliases();
     // OPPONENT HUD (2026-11-20, lane OPPONENT-HUD; owner 3:20 PM: "AS SOON AS A PLAYER JOINS A TABLE ... AS WELL AS
     // WHEN THEY MOVE TABLES"): every seated player's lifetime profile is warmed now, ahead of his first hand. Fire and
     // forget; PLO4/PLO5 cash and tournaments; never throws. A player arriving by a table move (a cash seat-move or a

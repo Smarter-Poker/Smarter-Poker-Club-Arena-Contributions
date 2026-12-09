@@ -476,3 +476,63 @@ describe('handleMetrics', () => {
     expect(captured.headers).not.toHaveProperty('Access-Control-Allow-Origin');
   });
 });
+
+describe('what /health tells a stranger (review F4.10)', () => {
+  const body = () => ({
+    status: 'ok',
+    liveness: 'ok',
+    dealerPrerequisitesReady: true,
+    liveHorseDecision: { phase: 'ready' },
+    releaseSha: 'a'.repeat(40),
+    humansSeatedTotal: 3,
+    handsInFlightTotal: 5,
+    stalledTableCount: 1,
+    maintenance: { phase: 'idle', readyForRestart: false },
+    stalledTables: [{ tableId: 't1', humans: 2, dealable: 6, msSinceProgress: 9 }],
+    tableLivenessSummary: { tables: 4 },
+  });
+  const run = (withoutSeatMix: boolean) => {
+    const { res, captured } = mockRes();
+    handleHealth(
+      res,
+      {
+        gameServer: { getStatus: () => body() } as never,
+        horseJournal: () => null,
+        horseDiamondSpins: () => null,
+      },
+      new URLSearchParams(),
+      { withoutSeatMix }
+    );
+    return { captured, json: parseJson(captured) as Record<string, any>, text: captured.body! };
+  };
+
+  it('does not say how many seats are people, or how many horses a game is allotted', () => {
+    const { json, text, captured } = run(true);
+    expect(captured.statusCode).toBe(200);
+    expect(json).not.toHaveProperty('humansSeatedTotal');
+    expect(json).not.toHaveProperty('horseWorkSchedule');
+    expect(json.stalledTables[0]).not.toHaveProperty('humans');
+    expect(text).not.toMatch(/"humans/);
+  });
+
+  it('still gives a stranger every field the release route and the drain gate read', () => {
+    const { json } = run(true);
+    expect(json).toMatchObject({
+      status: 'ok',
+      liveness: 'ok',
+      releaseSha: 'a'.repeat(40),
+      handsInFlightTotal: 5,
+      stalledTableCount: 1,
+      maintenance: { phase: 'idle', readyForRestart: false },
+      tableLivenessSummary: { tables: 4 },
+    });
+    expect(json.stalledTables[0]).toMatchObject({ tableId: 't1', dealable: 6 });
+  });
+
+  it('gives a caller on the host the whole body, as before', () => {
+    const { json } = run(false);
+    expect(json.humansSeatedTotal).toBe(3);
+    expect(json.stalledTables[0].humans).toBe(2);
+    expect(json).toHaveProperty('horseWorkSchedule');
+  });
+});

@@ -61,7 +61,7 @@ beforeEach(() => {
   leaveTable.mockResolvedValue({ success: true, immediate: false });
   mocks.from.mockImplementation((name: string) => {
     const chain: any = {};
-    for (const m of ['select', 'eq']) chain[m] = vi.fn(() => chain);
+    for (const m of ['select', 'eq', 'in']) chain[m] = vi.fn(() => chain);
     chain.maybeSingle = async () =>
       name === 'tables'
         ? { data: mocks.table, error: null }

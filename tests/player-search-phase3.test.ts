@@ -78,6 +78,13 @@ describe('global locator and observer experience', () => {
     expect(stateHandler).toContain('authorizeTableViewer(tableId, auth.userId)');
     expect(stateHandler).toContain('CLUB_MEMBERSHIP_REQUIRED');
     expect(stateHandler).toContain('OBSERVERS_RESTRICTED');
-    expect(socketServer.match(/this\.authorizeConnection\(tableId,/g)).toHaveLength(2);
+    // Upgrade and SUBSCRIBE admit a viewer; the third call is the periodic
+    // re-check that ends a subscription whose access was withdrawn (review F4.8).
+    expect(socketServer.match(/this\.authorizeConnection\(tableId,/g)).toHaveLength(3);
+    const recheck = socketServer.slice(socketServer.indexOf('private recheckTableAccess('));
+    expect(recheck.slice(0, recheck.indexOf('\n  }\n'))).toContain(
+      'this.authorizeConnection(tableId, conn.userId)'
+    );
+    expect(socketServer).toContain('stillValid: (_ws, conn) => this.recheckTableAccess(conn)');
   });
 });

@@ -355,3 +355,47 @@ describe('second audit: durable session expires during private replay', () => {
     expect(replayFrames(ws).map((frame) => frame.event?.frame)).toEqual(['META']);
   });
 });
+
+describe('the replay of a hand from an anonymous table (review F4.3)', () => {
+  const ME = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const stored = (anonymous: boolean) => ({
+    id: 'hand',
+    players: [
+      { userId: ME, seat: 1, username: 'Player 1', ...(anonymous ? { anonymous: true } : {}) },
+      { userId: OTHER, seat: 2, username: 'Player 2', ...(anonymous ? { anonymous: true } : {}) },
+    ],
+    actions: [
+      { userId: OTHER, action: 'bet' },
+      { userId: ME, action: 'call' },
+    ],
+    winners: [{ userId: OTHER, amount: 10 }],
+    ended_at: '2026-09-13T12:00:00Z',
+  });
+  async function replay(anonymous: boolean): Promise<string> {
+    readHand.mockResolvedValue({ data: stored(anonymous), error: null });
+    const ws = socket(ME);
+    request(ws);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const frames = replayFrames(ws);
+    expect(frames.at(-1)?.event?.frame).toBe('END');
+    return JSON.stringify(frames);
+  }
+
+  it('sends the requester their own id and nobody else account id', async () => {
+    const wire = await replay(true);
+    expect(wire).toContain(ME);
+    expect(wire).not.toContain(OTHER);
+    // The other seat is still one consistent player across the frames.
+    const meta = JSON.parse(wire)[0].event;
+    const alias = meta.players[1].userId;
+    expect(alias).toMatch(/^[0-9a-f-]{36}$/);
+    expect(meta.winners[0].userId).toBe(alias);
+    expect(JSON.parse(wire)[1].event.action.userId).toBe(alias);
+  });
+
+  it('leaves the replay of an ordinary hand as it was', async () => {
+    const wire = await replay(false);
+    expect(wire).toContain(OTHER);
+  });
+});

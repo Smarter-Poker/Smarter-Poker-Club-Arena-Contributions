@@ -52,7 +52,7 @@ beforeEach(() => {
   mock.receipt.mockResolvedValue(receipt);
   mock.from.mockImplementation((name: string) => {
     const chain: any = {};
-    for (const key of ['select', 'eq']) chain[key] = () => chain;
+    for (const key of ['select', 'eq', 'in']) chain[key] = () => chain;
     chain.maybeSingle = async () => ({
       error: null,
       data: name === 'tables' ? { club_id: 'club', union_id: null } : { role: 'admin' },

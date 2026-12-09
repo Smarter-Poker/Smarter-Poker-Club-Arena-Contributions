@@ -1918,7 +1918,76 @@ export class EngineWebSocketServer {
       intervalMs: REAUTH_INTERVAL_MS,
       maxPerSweep: REAUTH_MAX_PER_SWEEP,
       closeCode: CLOSE_AUTH_FAILED,
+      stillValid: (_ws, conn) => this.recheckTableAccess(conn),
     });
+  }
+
+  /**
+   * AN OPEN SUBSCRIPTION IS RE-CHECKED WHEN ACCESS IS WITHDRAWN (review F4.8,
+   * 2026-12-08). The viewer gate ran at upgrade and at SUBSCRIBE and never
+   * again, so someone removed from a club, banned from it, or watching a table
+   * that was since closed to observers kept the stream until their socket
+   * dropped. The periodic re-auth now asks the same gate again for every table
+   * the socket holds.
+   *
+   * A seated player is always allowed by that gate, so a seat is never
+   * dropped here. Only a definitive refusal ends a subscription:
+   * `check_failed` and `table_not_found` are "could not tell" and leave it
+   * alone, because an access outage must never close a live table.
+   */
+  private recheckTableAccess(conn: ConnectionState): void {
+    const tables = conn.isMux
+      ? Array.from(conn.subs ?? [])
+          .filter(([, sub]) => typeof sub !== 'symbol')
+          .map(([tableId]) => tableId)
+      : conn.tableId
+        ? [conn.tableId]
+        : [];
+    for (const tableId of tables) {
+      void this.authorizeConnection(tableId, conn.userId)
+        .then((access) => {
+          if (this.closing || this.connections.get(conn.ws) !== conn) return;
+          const withdrawn =
+            access.banned ||
+            (!access.allowed &&
+              (access.reason === 'membership_required' ||
+                access.reason === 'observers_restricted'));
+          if (!withdrawn) return;
+          if (!conn.isMux) {
+            // The client reconnects, and the upgrade gives it the refusal it
+            // already knows how to show (403, or 4403 for a ban).
+            this.retireConnection(
+              conn,
+              access.banned ? CLOSE_BANNED : 1008,
+              access.banned ? 'banned' : `access:${access.reason}`
+            );
+            return;
+          }
+          const sub = conn.subs?.get(tableId);
+          if (!sub || typeof sub === 'symbol') return;
+          conn.subs?.delete(tableId);
+          this.hub.unsubscribe(tableId, sub);
+          this.notifyDisconnectIfLast(tableId, conn.userId);
+          const code = access.banned
+            ? 'BANNED'
+            : access.reason === 'observers_restricted'
+              ? 'OBSERVERS_RESTRICTED'
+              : 'CLUB_MEMBERSHIP_REQUIRED';
+          this.sendMuxError(
+            conn,
+            tableId,
+            code,
+            access.banned
+              ? 'You are not permitted at this table'
+              : access.reason === 'observers_restricted'
+                ? 'This table is open to seated players only'
+                : 'Join this club before watching its live games'
+          );
+        })
+        .catch(() => {
+          /* could not ask: the subscription stays */
+        });
+    }
   }
 
   private heartbeatSweep(): void {

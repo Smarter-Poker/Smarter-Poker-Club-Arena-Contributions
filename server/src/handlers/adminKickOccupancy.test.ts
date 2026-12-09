@@ -44,7 +44,7 @@ beforeEach(() => {
   mocks.from.mockImplementation((table: string) => {
     if (table === 'anti_cheat_events') return { insert: mocks.insert };
     const chain: any = {};
-    for (const name of ['select', 'eq']) chain[name] = vi.fn(() => chain);
+    for (const name of ['select', 'eq', 'in']) chain[name] = vi.fn(() => chain);
     chain.maybeSingle = async () => ({
       error: null,
       data: table === 'tables' ? { club_id: 'club', union_id: null } : { role },

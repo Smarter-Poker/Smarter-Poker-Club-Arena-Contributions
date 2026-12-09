@@ -42,6 +42,7 @@ vi.mock('../services/supabase.js', () => ({
       const b: any = {
         select: () => b,
         eq: () => b,
+        in: () => b,
         maybeSingle: async () =>
           table === 'tables'
             ? sb.tablesResult

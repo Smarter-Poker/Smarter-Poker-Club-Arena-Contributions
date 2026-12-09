@@ -269,6 +269,13 @@ export interface ReauthSweepOptions<W, C extends ReauthableConnection> {
   intervalMs: number;
   maxPerSweep: number;
   closeCode: number;
+  /**
+   * Review F4.8/F4.9 (2026-12-08): the session is still good, so re-ask what
+   * that session may still watch. Same slot, same stagger, same cap: no second
+   * timer. The callee follows the same rule as above: only a definitive "no"
+   * ends a subscription, never "could not ask".
+   */
+  stillValid?: (ws: W, conn: C) => void;
 }
 
 /**
@@ -298,7 +305,15 @@ export function runReauthSweep<W, C extends ReauthableConnection>(
       .then((verdict) => {
         if (!opts.connections.has(ws)) return; // gone while we asked
         const denial = tokenDenial(verdict);
-        if (!denial) return; // still good
+        if (!denial) {
+          // Still signed in: renew what this socket is allowed to watch.
+          try {
+            opts.stillValid?.(ws, conn);
+          } catch {
+            /* an access re-check that throws is "could not ask", not a refusal */
+          }
+          return;
+        }
         if (denial.denied !== 'invalid') return; // could not ask: not a refusal
         recordWsAuthRefusal(opts.path(conn), 'invalid');
         recordWsReauthClose();

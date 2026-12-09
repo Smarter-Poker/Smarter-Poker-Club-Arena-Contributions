@@ -1,3 +1,9 @@
+import { SeatAliasBook } from './SeatAliasBook.js';
+import { storedHandIsAnonymous } from '../engine/presentation/anonymousSeat.js';
+import {
+  tournamentViewerVerdict,
+  type TournamentViewerVerdict,
+} from '../services/TournamentViewerAccess.js';
 import { defaultOpenSession } from '../services/supabase/pgListenSession.js';
 import { resolveEngineListenConnectionString } from '../services/leaseHeartbeatSession.js';
 import { privateRecordTransportReady } from '../services/supabase/privateRecordTransportReady.js';
@@ -137,6 +143,8 @@ interface ConnectionState {
   privateRecords?: PrivateRecordSubscriptions;
   handReplays: Map<string, PendingHandReplay>;
   clubJoins: Map<string, PendingClubJoin>;
+  /** Tournament joins waiting on their access read (review F4.9). */
+  tournamentJoins: Map<string, PendingClubJoin>;
   userId: string;
   ws: WebSocket;
   lastPongAt: number;
@@ -268,7 +276,14 @@ export class ChannelWebSocketServer {
   // charge on disconnect would let reconnects multiply unresolved requests.
   private activeHandReplays = new Set<PendingHandReplay>();
 
-  constructor(private readonly tournamentHandForHand?: (tournamentId: string) => boolean | null) {
+  constructor(
+    private readonly tournamentHandForHand?: (tournamentId: string) => boolean | null,
+    /** Who may subscribe to a tournament's channel (review F4.9); injectable for tests. */
+    private readonly tournamentAccess: (
+      tournamentId: string,
+      userId: string
+    ) => Promise<TournamentViewerVerdict> = tournamentViewerVerdict
+  ) {
     this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_PAYLOAD_BYTES });
   }
 
@@ -382,6 +397,7 @@ export class ChannelWebSocketServer {
     for (const conn of this.connections.values()) {
       this.cancelHandReplays(conn);
       for (const clubId of [...conn.clubJoins.keys()]) this.cancelClubJoin(conn, clubId);
+      for (const id of [...conn.tournamentJoins.keys()]) this.cancelTournamentJoin(conn, id);
       conn.privateRecords?.clear();
     }
     if (this.heartbeatTimer) {
@@ -457,6 +473,7 @@ export class ChannelWebSocketServer {
     const conn: ConnectionState = {
       handReplays: new Map(),
       clubJoins: new Map(),
+      tournamentJoins: new Map(),
       userId,
       ws,
       lastPongAt: Date.now(),
@@ -518,6 +535,8 @@ export class ChannelWebSocketServer {
    * the feed promptly and long enough to collapse a burst.
    */
   private clubMembershipCache: Map<string, { member: boolean; readAt: number }> = new Map();
+  /** The same short memory for tournament access verdicts; never holds an unknown. */
+  private tournamentAccessCache: Map<string, { member: boolean; readAt: number }> = new Map();
 
   private cancelClubJoin(conn: ConnectionState, clubId: string): void {
     const normalizedClubId = UUID_RE.test(clubId) ? clubId.toLowerCase() : clubId;
@@ -681,6 +700,88 @@ export class ChannelWebSocketServer {
     }
     const normalizedId = tournamentId.toLowerCase();
     const { userId } = conn;
+    if (
+      !channelHub.isInTournament(userId, normalizedId) &&
+      channelHub.userTournamentSubscriptionCount(userId) >= MAX_TOURNAMENT_SUBSCRIPTIONS_PER_USER
+    ) {
+      channelHub.sendWs(conn.ws, {
+        type: 'CHANNEL_ERROR',
+        code: 'TOURNAMENT_JOIN_LIMIT',
+        message: 'Too Many Active Tournament Subscriptions',
+      });
+      return;
+    }
+    /* THE LOBBY'S READ RULE, BEFORE THE FEED (review F4.9, 2026-12-08). This
+       subscribed whoever asked: any signed-in account could receive any club's
+       tournament presentation events and settled standings. The club channel
+       got its membership check on 2026-08-20; this is the same check for the
+       tournament channel (services/TournamentViewerAccess.ts). An account the
+       hub already holds on this tournament is re-read too, so a withdrawn
+       grant ends at the client's next reassert. */
+    if (conn.tournamentJoins.has(normalizedId)) return;
+    const pending: PendingClubJoin = { failures: 0 };
+    conn.tournamentJoins.set(normalizedId, pending);
+    void this.resolveTournamentJoin(conn, normalizedId, pending);
+  }
+
+  private cancelTournamentJoin(conn: ConnectionState, tournamentId: string): void {
+    const id = tournamentId.toLowerCase();
+    const pending = conn.tournamentJoins.get(id);
+    if (pending?.timer) clearTimeout(pending.timer);
+    conn.tournamentJoins.delete(id);
+  }
+
+  private async resolveTournamentJoin(
+    conn: ConnectionState,
+    normalizedId: string,
+    pending: PendingClubJoin
+  ): Promise<void> {
+    const current = () =>
+      this.connections.get(conn.ws) === conn &&
+      conn.ws.readyState === WebSocket.OPEN &&
+      conn.tournamentJoins.get(normalizedId) === pending;
+    if (!current()) return;
+    const { userId } = conn;
+    const key = `${userId}|${normalizedId}`;
+    const hit = this.tournamentAccessCache.get(key);
+    let allowed: boolean;
+    if (hit && Date.now() - hit.readAt < CLUB_MEMBERSHIP_TTL_MS) {
+      allowed = hit.member;
+    } else {
+      if (hit) this.tournamentAccessCache.delete(key);
+      const verdict = await this.tournamentAccess(normalizedId, userId);
+      if (!current()) return;
+      if (verdict === 'unavailable') {
+        // Could not ask is not an answer: nothing is joined, nothing is
+        // cached, and the same intent asks again with bounded backoff.
+        const delay = Math.min(30_000, 1_000 * 2 ** Math.min(pending.failures++, 5));
+        pending.timer = setTimeout(
+          () => {
+            pending.timer = undefined;
+            void this.resolveTournamentJoin(conn, normalizedId, pending);
+          },
+          delay + Math.floor(Math.random() * 500)
+        );
+        pending.timer.unref?.();
+        return;
+      }
+      allowed = verdict === 'allowed';
+      if (this.tournamentAccessCache.size >= CLUB_MEMBERSHIP_CACHE_MAX) {
+        const oldest = this.tournamentAccessCache.keys().next().value;
+        if (oldest !== undefined) this.tournamentAccessCache.delete(oldest);
+      }
+      this.tournamentAccessCache.set(key, { member: allowed, readAt: Date.now() });
+    }
+    conn.tournamentJoins.delete(normalizedId);
+    if (!allowed) {
+      channelHub.leaveTournament(userId, normalizedId);
+      channelHub.sendWs(conn.ws, {
+        type: 'CHANNEL_ERROR',
+        code: 'TOURNAMENT_ACCESS_REQUIRED',
+        message: 'Join This Club To Follow Its Tournaments',
+      });
+      return;
+    }
     if (
       !channelHub.isInTournament(userId, normalizedId) &&
       channelHub.userTournamentSubscriptionCount(userId) >= MAX_TOURNAMENT_SUBSCRIPTIONS_PER_USER
@@ -881,6 +982,7 @@ export class ChannelWebSocketServer {
 
       case 'LEAVE_TOURNAMENT':
         if (typeof msg.tournamentId === 'string' && msg.tournamentId) {
+          this.cancelTournamentJoin(conn, msg.tournamentId);
           channelHub.leaveTournament(userId, msg.tournamentId);
         }
         return;
@@ -1043,10 +1145,23 @@ export class ChannelWebSocketServer {
         return;
       }
 
+      // AN ANONYMOUS HAND REPLAYS ANONYMOUS (review F4.3, 2026-12-08). The stored
+      // roster of a hand dealt at an anonymous table carries `Player <seat>`
+      // for every name and still every account id, and this replay sent the
+      // roster, the winners and each action's `userId` as stored. The replay
+      // now names every other seat by an alias minted for this one replay;
+      // the requester keeps their own id.
+      const replayAliases = storedHandIsAnonymous(rows) ? new SeatAliasBook() : null;
+      if (replayAliases) for (const id of participantIds) replayAliases.register(id);
+      const forViewer = <T>(value: T): T =>
+        replayAliases
+          ? (JSON.parse(replayAliases.viewerText(JSON.stringify(value), userId)) as T)
+          : value;
+
       // Build a sequence of replay events from the hand's action log.
       // Each action in the `actions` array becomes one HAND_REPLAY_EVENT frame.
-      const actions: unknown[] = Array.isArray(rows.actions) ? rows.actions : [];
-      const meta = {
+      const actions: unknown[] = forViewer(Array.isArray(rows.actions) ? rows.actions : []);
+      const meta = forViewer({
         handId,
         handNumber: rows.hand_number,
         gameVariant: rows.game_variant,
@@ -1057,7 +1172,7 @@ export class ChannelWebSocketServer {
         winners: rows.winners,
         startedAt: rows.started_at,
         endedAt: rows.ended_at,
-      };
+      });
 
       // First frame: hand meta
       channelHub.sendWs(conn.ws, {
@@ -1112,6 +1227,7 @@ export class ChannelWebSocketServer {
     if (!conn) return;
     this.cancelHandReplays(conn);
     for (const clubId of conn.clubJoins.keys()) this.cancelClubJoin(conn, clubId);
+    for (const id of [...conn.tournamentJoins.keys()]) this.cancelTournamentJoin(conn, id);
     // Pass the closing socket so ChannelHub can ignore this teardown if the user
     // has already reconnected on a newer socket (reconnect race).
     conn.privateRecords?.clear();

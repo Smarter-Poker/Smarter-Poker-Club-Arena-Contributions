@@ -51,6 +51,15 @@ export interface AdminDeps {
 const PLATFORM_STAFF_ROLES = ['admin', 'superadmin', 'god'];
 
 /**
+ * A staff role counts only on a membership that is in force (review F4.7,
+ * 2026-12-08). The role lookups below read `club_members.role` with no status
+ * filter, so a suspended, removed or left member whose row kept its role could
+ * still pause, resume and kick. The same two statuses the observer gate
+ * (TableViewerAccess) accepts; a read error still refuses.
+ */
+const ACTIVE_MEMBER_STATUSES = ['active', 'approved'];
+
+/**
  * A table in the Diamond Arena, by the arena its club row names. Anything that
  * says Diamonds is treated as the arena: at such a table the club-role checks
  * below must never be the authority, so an arena row that is not the platform
@@ -184,6 +193,7 @@ async function authorizeTableAdmin(
         .from('club_members')
         .select('club_id, role')
         .eq('user_id', auth.userId)
+        .in('status', ACTIVE_MEMBER_STATUSES)
         .in('club_id', clubIds);
       const adminRow = (roles ?? []).find((r) =>
         ['owner', 'co_owner', 'admin', 'super_agent'].includes(String(r.role))
@@ -205,6 +215,7 @@ async function authorizeTableAdmin(
     .select('role')
     .eq('club_id', tableRow.club_id)
     .eq('user_id', auth.userId)
+    .in('status', ACTIVE_MEMBER_STATUSES)
     .maybeSingle();
   if (mErr || !membership) {
     return { ok: false, status: 403, error: 'Not a club member' };

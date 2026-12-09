@@ -135,7 +135,9 @@ export interface WsMetricsDeps {
 export function handleHealth(
   res: ServerResponse,
   deps: HealthDeps,
-  params = new URLSearchParams()
+  params = new URLSearchParams(),
+  /** True for a caller from the public proxy with no internal key (review F4.10). */
+  opts: { withoutSeatMix?: boolean } = {}
 ): void {
   const parsed = parsePublicTableLivenessQuery(params);
   if (!parsed.ok) {
@@ -183,7 +185,7 @@ export function handleHealth(
   const horseDiamondSpins = (deps.horseDiamondSpins ?? horseDiamondSpinsStatus)();
   const horseDecisionLatency = (deps.horseDecisionLatency ?? horseDecisionLatencyHealth)();
   const longUptimeMemory = (deps.longUptimeMemory ?? longUptimeMemoryHealth)();
-  const status = {
+  const fullStatus = {
     ...snapshot,
     ...(horseJournal ? { horseJournal } : {}),
     ...(horseDiamondSpins ? { horseDiamondSpins } : {}),
@@ -201,7 +203,37 @@ export function handleHealth(
     // Read-only diagnostic; never moves dealer routing readiness.
     ...(longUptimeMemory ? { longUptimeMemory } : {}),
   };
+  // One body for 200 and 503 (tests/a-degraded-engine-can-still-be-replaced):
+  // the reduction depends only on who asked, never on the routing verdict.
+  const status = opts.withoutSeatMix ? healthWithoutSeatMix(fullStatus) : fullStatus;
   sendJSON(res, dealerReady ? 200 : 503, status);
+}
+
+/**
+ * WHAT A STRANGER IS NOT TOLD (review F4.10, 2026-12-08). `/health` is public
+ * and unauthenticated, and its body said how many seats were people
+ * (`humansSeatedTotal`, each table's `humans`) and how many horses each game
+ * was allotted (`horseWorkSchedule`). At a quiet hour the fleet total is one
+ * table's worth, which tells a seated player how many opponents are horses.
+ * `/metrics` has dropped the same facts for a stranger since 2026-10-05.
+ *
+ * Only those fields go. Everything the release route, the drain gate and the
+ * public liveness readers use (`status`, `liveness`, `releaseSha`,
+ * `maintenance`, `handsInFlightTotal`, `stalledTableCount`, the liveness
+ * summary) is untouched, and a caller on the host or with the internal key
+ * still receives the whole body.
+ */
+const SEAT_MIX_HEALTH_KEYS = new Set(['humansSeatedTotal', 'humans', 'horseWorkSchedule']);
+
+export function healthWithoutSeatMix(value: unknown, depth = 0): unknown {
+  if (value === null || typeof value !== 'object' || depth > 6) return value;
+  if (Array.isArray(value)) return value.map((item) => healthWithoutSeatMix(item, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    if (SEAT_MIX_HEALTH_KEYS.has(key)) continue;
+    out[key] = healthWithoutSeatMix(child, depth + 1);
+  }
+  return out;
 }
 
 /**

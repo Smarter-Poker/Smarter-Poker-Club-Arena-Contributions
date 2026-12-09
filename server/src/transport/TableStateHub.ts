@@ -38,6 +38,7 @@
 // default import, so destructure `compare` from the default export.
 import jsonPatch from 'fast-json-patch';
 import { ObservedHands } from './ObservedHands.js';
+import { SeatAliasBook, withoutSeatNames } from './SeatAliasBook.js';
 import type { ObservedHandReceipt } from './ObservedHands.js';
 import { WEBSOCKET_HARD_BACKPRESSURE_BYTES as HUB_HARD_BACKPRESSURE_BYTES } from './webSocketBackpressure.js';
 import type { Operation as JsonPatchOperation } from 'fast-json-patch';
@@ -390,6 +391,81 @@ export class TableStateHub {
   private rooms: Map<string, TableRoom> = new Map();
   /** A virtual public hand temporarily owns a halted physical observer room. */
   private projections = new Map<string, { owner: object; active: () => boolean }>();
+  /**
+   * Anonymous tables (review F4.3, 2026-12-08): one alias book per room. Every
+   * frame a room sends passes through its book at the send itself, so no seat's
+   * account id reaches another viewer. See SeatAliasBook.ts.
+   */
+  private aliasBooks = new Map<string, SeatAliasBook>();
+
+  /**
+   * The owning dealer states whether its table is anonymous. `true` holds for
+   * the life of the process (a retained event may still replay after the
+   * engine is torn down); `false` ends it.
+   */
+  declareAnonymous(tableId: string, anonymous: boolean): void {
+    if (!anonymous) {
+      this.aliasBooks.delete(tableId);
+      return;
+    }
+    this.aliasBook(tableId).declared = true;
+  }
+
+  /** The dealer's own roster, registered before any frame can name it. */
+  registerSeatUsers(tableId: string, userIds: Iterable<unknown>, anonymousRoom = false): void {
+    // `anonymousRoom` opens a book that lasts as long as its room (a Lightning
+    // player room), for a dealer whose first frame of a hand is an event.
+    const book = anonymousRoom ? this.aliasBook(tableId) : this.aliasBooks.get(tableId);
+    if (!book) return;
+    for (const id of userIds) book.register(id);
+  }
+
+  /** True when this room's frames are sent through an alias book. */
+  isAnonymous(tableId: string): boolean {
+    return this.aliasBooks.has(tableId);
+  }
+
+  /**
+   * One viewer's copy of a JSON text about this table (GET /state uses it):
+   * unchanged at an ordinary table, aliased at an anonymous one.
+   */
+  viewerText(
+    tableId: string,
+    json: string,
+    viewerId: string | null | undefined,
+    payload?: unknown
+  ): string {
+    if ((payload as { is_anonymous?: unknown } | null | undefined)?.is_anonymous === true) {
+      this.aliasBook(tableId);
+    }
+    const book = this.aliasBooks.get(tableId);
+    if (!book) return json;
+    if (payload !== undefined) book.learn(payload);
+    return book.viewerText(json, viewerId);
+  }
+
+  private aliasBook(tableId: string): SeatAliasBook {
+    let book = this.aliasBooks.get(tableId);
+    if (!book) {
+      book = new SeatAliasBook();
+      this.aliasBooks.set(tableId, book);
+    }
+    return book;
+  }
+
+  /** A published state that says it is anonymous makes its room anonymous, whoever dealt it. */
+  private learnAliases(tableId: string, payload: unknown, isState: boolean): void {
+    if (isState && (payload as { is_anonymous?: unknown } | null)?.is_anonymous === true) {
+      this.aliasBook(tableId);
+    }
+    this.aliasBooks.get(tableId)?.learn(payload);
+  }
+
+  /** An inferred book goes with its room once nothing retained could still replay through it. */
+  private dropInferredAliases(tableId: string): void {
+    const book = this.aliasBooks.get(tableId);
+    if (book && !book.declared && !this.retained.has(tableId)) this.aliasBooks.delete(tableId);
+  }
 
   claimPublicProjection(tableId: string, owner: object, active: () => boolean): void {
     if (this.projections.get(tableId)?.owner !== owner) {
@@ -468,6 +544,7 @@ export class TableStateHub {
     // in one pass (cloneJsonWire) before touching room state, avoiding a
     // full JSON.stringify + JSON.parse round trip on every publish.
     const wireState = cloneJsonWire(state) as GameStateSnapshot;
+    this.learnAliases(tableId, wireState, true);
     const room = this.getOrCreateRoom(tableId);
     room.lazySnapshotProvider = null;
     room.lazySnapshotOwner = undefined;
@@ -582,6 +659,7 @@ export class TableStateHub {
     }
     if (!raw) return null;
     const wireState = cloneJsonWire(raw) as GameStateSnapshot;
+    this.learnAliases(room.tableId, wireState, true);
     const nextSeated = extractSeatedUserIds(wireState);
     if (nextSeated !== null) {
       room.seatedUserIds = nextSeated;
@@ -648,6 +726,7 @@ export class TableStateHub {
       this.observedHands.clear(tableId);
       this.rooms.delete(tableId);
       this.eventSeqs.delete(tableId);
+      this.dropInferredAliases(tableId);
     }
   }
 
@@ -681,6 +760,11 @@ export class TableStateHub {
     // between reconnects), and that is precisely the case this exists for. An
     // event nobody could receive still happened, and for the reveal window it
     // is still worth receiving.
+    // Anonymous table (review F4.3): learn who the event names, then drop every
+    // name and picture from the copy that is retained and sent. The captures
+    // above read the engine's own object and are unaffected.
+    this.learnAliases(tableId, payload, false);
+    if (this.aliasBooks.has(tableId)) payload = withoutSeatNames(payload);
     const retention = this.retainIfReplayable(tableId, payload);
 
     if (payload.type === 'hand_started') {
@@ -739,6 +823,17 @@ export class TableStateHub {
       if (data === undefined) {
         const message: UserEventMessage = { type: 'USER_EVENT', tableId, payload };
         data = JSON.stringify(message);
+        // A private frame can still name the other seats (an offer, a result).
+        const book = this.aliasBooks.get(tableId);
+        if (book) {
+          book.learn(payload);
+          const scrubbed: UserEventMessage = {
+            type: 'USER_EVENT',
+            tableId,
+            payload: withoutSeatNames(payload),
+          };
+          data = book.viewerText(JSON.stringify(scrubbed), userId);
+        }
       }
       // Private cards are recovery data, like snapshots: exempt from SOFT,
       // but never allowed to keep growing a socket that has crossed HARD.
@@ -812,6 +907,7 @@ export class TableStateHub {
       // Review fix 2026-08-25: the event-seq counter goes with the room, or
       // long-lived processes accumulate one entry per dead table forever.
       this.eventSeqs.delete(tableId);
+      this.dropInferredAliases(tableId);
       return;
     }
     room.lastSnapshot = null;
@@ -1222,7 +1318,8 @@ export class TableStateHub {
       return false;
     }
     try {
-      sub.send(payload);
+      const book = this.aliasBooks.get(tableId);
+      sub.send(book ? book.viewerText(payload, sub.userId) : payload);
       return true;
     } catch {
       // A failed replay remains undelivered and can retry if the socket lives.
