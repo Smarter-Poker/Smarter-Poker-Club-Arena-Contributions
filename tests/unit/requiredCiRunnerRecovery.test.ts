@@ -32,6 +32,7 @@ const censusStep = {
   if: 'matrix.shard == 2',
   run: `npm test -- ${censusWrapper}`,
 };
+const hudWrapper = 'src/handlers/playerHudLoad.test.ts';
 const normalizeServer8ShardExpansion = (job: {
   name?: string;
   strategy?: { 'max-parallel'?: number; matrix?: { shard?: number[] } };
@@ -55,8 +56,16 @@ const normalizeRetainedOwnerScheduling = (job: { steps: Array<Record<string, unk
   expect(job.steps[index - 1]).toStrictEqual(censusStep);
   const full = job.steps[index + 1];
   expect(full?.name).toBe('Full server test suite');
+  // Pin the exact isolated HUD run and exclusion before retaining every
+  // historical job fingerprint. The executable HUD law also checks failure.
   expect(full.run).toBe(
-    `[[ "$SERVER_TEST_SHARD" =~ ^[1-8]$ ]]\nnpm test -- --exclude ${retainedWrapper} --shard="$SERVER_TEST_SHARD/8" --exclude ${censusWrapper}\n`
+    `[[ "$SERVER_TEST_SHARD" =~ ^[1-8]$ ]]\n` +
+      '# Match release qualification: measure all HUD CPU and payload budgets\n' +
+      '# before the shared suite starts competing workers on this runner.\n' +
+      'if [ "$SERVER_TEST_SHARD" = 8 ]; then\n' +
+      `  npm test -- ${hudWrapper}\n` +
+      'fi\n' +
+      `npm test -- --exclude ${retainedWrapper} --shard="$SERVER_TEST_SHARD/8" --exclude ${censusWrapper} --exclude ${hudWrapper}\n`
   );
   full.run = '[[ "$SERVER_TEST_SHARD" =~ ^[1-4]$ ]]\nnpm test -- --shard="$SERVER_TEST_SHARD/4"\n';
   job.steps.splice(index - 1, 2);
@@ -2144,6 +2153,25 @@ it('refuses missing, duplicated, moved or broadened retained-owner scheduling', 
     },
     (job: any, index: number) => {
       job.steps[index - 1]['continue-on-error'] = true;
+    },
+    // HUD isolation cannot move shards, disappear, or run twice.
+    (job: any, index: number) => {
+      job.steps[index + 1].run = job.steps[index + 1].run.replace(
+        '[ "$SERVER_TEST_SHARD" = 8 ]',
+        '[ "$SERVER_TEST_SHARD" = 7 ]'
+      );
+    },
+    (job: any, index: number) => {
+      job.steps[index + 1].run = job.steps[index + 1].run.replace(
+        `  npm test -- ${hudWrapper}\n`,
+        ''
+      );
+    },
+    (job: any, index: number) => {
+      job.steps[index + 1].run += `npm test -- ${hudWrapper}\n`;
+    },
+    (job: any, index: number) => {
+      job.steps[index + 1].run = job.steps[index + 1].run.replace(` --exclude ${hudWrapper}`, '');
     },
   ]) {
     const job = structuredClone(ci.jobs.server_shards);
