@@ -1425,6 +1425,54 @@ gh() {
         expect(lines.some((l) => l.includes('kernel.node'))).toBe(false);
         expect(f.identity(f.shas.c1).stdout.trim()).toBe(identity);
       });
+      it('checks each directory prefix once while preserving ignored descendants and adjacent runtime paths', () => {
+        const result = spawnSync(
+          'python3',
+          [
+            '-c',
+            `import ast, json, re, sys
+program = sys.stdin.read().split("python3 -B - <<'PY'\\n", 1)[1].rsplit("\\nPY", 1)[0]
+functions = [node for node in ast.parse(program).body if isinstance(node, ast.FunctionDef) and node.name == 'is_ignored']
+examined = []
+pattern = re.compile(r'^src/ignored$')
+class CountingPattern:
+    def match(self, path):
+        examined.append(path)
+        return pattern.match(path)
+scope = {'re': re, 'ignored_prefixes': {}}
+exec(compile(ast.Module(body=functions, type_ignores=[]), 'engine-source-identity.sh', 'exec'), scope)
+check = scope['is_ignored']
+patterns = [CountingPattern()]
+paths = [
+    'src/runtime/deep/one.ts',
+    'src/runtime/deep/two.ts',
+    'src/runtime/deep/one.ts',
+    'src/ignored/nested/one.ts',
+    'src/ignored/nested/two.ts',
+    'src/ignored-extra/keep.ts',
+    'src/runtime/deep/three.ts',
+]
+print(json.dumps({'values': [check(path, patterns) for path in paths], 'examined': examined}))
+`,
+          ],
+          { input: identityScript, encoding: 'utf8' }
+        );
+        expect(result.status, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual({
+          values: [false, false, false, true, true, false, false],
+          examined: [
+            'src',
+            'src/runtime',
+            'src/runtime/deep',
+            'src/runtime/deep/one.ts',
+            'src/runtime/deep/two.ts',
+            'src/ignored',
+            'src/ignored-extra',
+            'src/ignored-extra/keep.ts',
+            'src/runtime/deep/three.ts',
+          ],
+        });
+      });
       it('stays identical when only .dockerignore-excluded test, testing-helper or sparring files change', () => {
         const id = (s: string) => f.identity(s).stdout.trim();
         expect(id(f.shas.c0)).not.toBe(id(f.shas.c1));
