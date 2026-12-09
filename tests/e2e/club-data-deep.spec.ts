@@ -608,15 +608,11 @@ test('keeps Cashier, Players and Club Data realtime connected with tools open an
       ],
     },
     {
-      // The everyday figures use a timed read. The inline report owns these feeds.
+      // The report owns invoice and member feeds. Tables and tournaments use
+      // MasterBus invalidations and the 60-second RPC recovery read.
       path: 'data?report=open',
       root: '[data-club-data-mode]',
-      prefixes: [
-        'realtime:club-data-tables-',
-        'realtime:club-data-tournaments-',
-        'realtime:club-data-invoices-',
-        'realtime:club-data-members-',
-      ],
+      prefixes: ['realtime:club-data-invoices-', 'realtime:club-data-members-'],
     },
   ];
   for (const width of [375, 1440]) {
@@ -708,16 +704,16 @@ test('keeps Cashier, Players and Club Data realtime connected with tools open an
           'simple',
           { timeout: 60_000 }
         );
-        const allJoined = () =>
-          surface.prefixes.every((prefix) =>
-            [...acknowledged].some((topic) => topic.startsWith(prefix))
+        const unacknowledgedPrefixes = () =>
+          surface.prefixes.filter(
+            (prefix) => ![...acknowledged].some((topic) => topic.startsWith(prefix))
           );
         await expect
-          .poll(allJoined, {
+          .poll(unacknowledgedPrefixes, {
             timeout: 80_000,
             message: surface.path + ' requires actual join acknowledgments',
           })
-          .toBe(true);
+          .toEqual([]);
         observing = true;
         const observeMode = async (mode: string) => {
           if (hasTools) await expectToolsOpen(page, surface.root, mode === 'tools-open');
@@ -726,7 +722,7 @@ test('keeps Cashier, Players and Club Data realtime connected with tools open an
           // 35 seconds in each state spans multiple native SDK heartbeats and
           // the existing 60-second report refresh while the tools are opened.
           await page.waitForTimeout(35_000);
-          expect(allJoined(), surface.path + ' lost an acknowledged feed').toBe(true);
+          expect(unacknowledgedPrefixes(), surface.path + ' lost an acknowledged feed').toEqual([]);
           expect(interruptions, surface.path + ' interrupted during observation').toEqual([]);
           const geometry = await page.evaluate(() => ({
             width: document.documentElement.clientWidth,
@@ -757,7 +753,7 @@ test('keeps Cashier, Players and Club Data realtime connected with tools open an
           await expect(
             page.getByRole('region', { name: 'Club Report', exact: true })
           ).toBeVisible();
-          await expect.poll(allJoined, { timeout: 80_000 }).toBe(true);
+          await expect.poll(unacknowledgedPrefixes, { timeout: 80_000 }).toEqual([]);
           observing = true;
         } else {
           await observeMode('tools-closed');
