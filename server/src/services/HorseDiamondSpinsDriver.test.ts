@@ -47,6 +47,12 @@ class FakeWheel implements HorseSpinDoors {
   async loadMembers(maxChips: number) {
     return this.member.chips < maxChips ? [{ ...this.member }] : [];
   }
+  async loadMembersWithOpenWork() {
+    const w = this.work;
+    const busy =
+      w.cards.length + w.awards.length + w.crashRounds.length + w.choiceRounds.length > 0;
+    return busy ? [{ ...this.member }] : [];
+  }
   async loadMember() {
     return { ...this.member };
   }
@@ -253,5 +259,44 @@ describe('the freeze and refusals', () => {
     const before = wheel.calls.length;
     await wheel.pass(); // 31s later: still inside the 30-minute back-off
     expect(wheel.calls.length).toBe(before);
+  });
+});
+
+describe('a horse finishes every game it started, whatever its wallet holds now', () => {
+  // 2026-12-08: eleven earned rounds and nine awards had sat open since
+  // 2026-11-02 because the roster read only wallets under the seat bar, so a
+  // horse paid back above its bar mid-game was never asked to finish.
+  it('finishes an open Mines round and a pending award above its bar, and spins no more', async () => {
+    wheel.member.chips = 5_000; // far above the gambler's 200 bar
+    wheel.work.choiceRounds.push({
+      id: 'stranded-round',
+      userId: HORSE,
+      clubId: CLUB,
+      game: 'mines',
+      picked: [10, 11],
+      maxSteps: 18,
+    });
+    wheel.work.awards.push({
+      id: 'stranded-award',
+      userId: HORSE,
+      clubId: CLUB,
+      game: 'crossing',
+      baseDiamonds: 1000,
+      createdAt: new Date(wheel.clock).toISOString(),
+    });
+    for (let i = 0; i < 40; i++) await wheel.pass();
+    const actions = wheel.calls.map((c) => c.action);
+    expect(actions).toContain('choice_act');
+    expect(actions).toContain('bonus_start');
+    expect(wheel.work.awards).toEqual([]);
+    expect(wheel.work.choiceRounds).toEqual([]);
+    // Finishing is not a reason to spin: the wallet is above its bar.
+    expect(actions).not.toContain('wheel_spin');
+  });
+
+  it('reads no horse at all when nobody is short and nothing is open', async () => {
+    wheel.member.chips = 5_000;
+    for (let i = 0; i < 3; i++) await wheel.pass();
+    expect(wheel.calls).toEqual([]);
   });
 });

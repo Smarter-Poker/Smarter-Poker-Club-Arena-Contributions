@@ -103,6 +103,12 @@ export interface HorseSpinDoors {
    *  `maxChips`, with their chips on the felt and their Diamonds. Null when
    *  the read was incomplete (fail closed: no pass). */
   loadMembers(maxChips: number): Promise<SpinMember[] | null>;
+  /** Horse memberships at the host's wallets with a card, a bonus award or a
+   *  round still unplayed, WHATEVER the wallet holds. A horse that started a
+   *  game and was paid back above its bar must still finish it (2026-12-08:
+   *  eleven rounds and nine awards sat open from 2026-11-02 because the
+   *  roster only ever read wallets under the bar). Null when incomplete. */
+  loadMembersWithOpenWork(): Promise<SpinMember[] | null>;
   /** One horse's membership as it stands now: 'gone' when it is no longer an
    *  active membership of a horse, null when the read failed. */
   loadMember(userId: string, clubId: string): Promise<SpinMember | 'gone' | null>;
@@ -220,6 +226,78 @@ const rpcDoors: HorseSpinDoors = {
     if (!felt) return null;
     return rows
       .filter((r) => diamonds.has(String(r.user_id)))
+      .map((r) => ({
+        userId: String(r.user_id),
+        clubId: String(r.club_id),
+        chips: num(r.chip_balance),
+        feltChips: felt.get(`${r.user_id}:${r.club_id}`) ?? 0,
+        diamonds: diamonds.get(String(r.user_id)) ?? 0,
+      }));
+  },
+  async loadMembersWithOpenWork() {
+    const wallets = WALLETS_FOR_HOST[MIDWAY_UNION_ID] ?? [];
+    if (wallets.length === 0) return [];
+    const open = await Promise.all([
+      supabase
+        .from('wheel_card_awards')
+        .select('user_id, club_id')
+        .eq('status', 'pending')
+        .in('club_id', wallets)
+        .limit(5000),
+      supabase
+        .from('wheel_bonus_awards')
+        .select('user_id, club_id')
+        .eq('status', 'pending')
+        .in('club_id', wallets)
+        .limit(5000),
+      supabase
+        .from('crash_rounds')
+        .select('user_id, club_id')
+        .eq('status', 'open')
+        .in('club_id', wallets)
+        .limit(5000),
+      supabase
+        .from('diamond_choice_rounds')
+        .select('user_id, club_id')
+        .eq('status', 'open')
+        .in('club_id', wallets)
+        .limit(5000),
+    ]);
+    if (open.some((r) => r.error || !r.data)) return null;
+    const pairs = new Map<string, { userId: string; clubId: string }>();
+    for (const r of open)
+      for (const row of (r.data ?? []) as Array<{ user_id: string; club_id: string }>)
+        pairs.set(`${row.user_id}:${row.club_id}`, {
+          userId: String(row.user_id),
+          clubId: String(row.club_id),
+        });
+    if (pairs.size === 0) return [];
+    const userIds = [...new Set([...pairs.values()].map((p) => p.userId))];
+    const [members, horses] = await Promise.all([
+      selectInChunks<{ user_id: string; club_id: string; chip_balance: unknown }>(
+        userIds,
+        (batch) =>
+          supabase
+            .from('club_members')
+            .select('user_id, club_id, chip_balance')
+            .in('club_id', wallets)
+            .in('status', MEMBER_STATUSES)
+            .in('user_id', batch),
+        'HorseDiamondSpins.openWorkMembers'
+      ),
+      selectInChunks<{ id: string; diamonds: unknown }>(
+        userIds,
+        (batch) =>
+          supabase.from('profiles').select('id, diamonds').eq('is_horse', true).in('id', batch),
+        'HorseDiamondSpins.openWorkHorses'
+      ),
+    ]);
+    if (!members.complete || !horses.complete) return null;
+    const diamonds = new Map(horses.rows.map((h) => [String(h.id), num(h.diamonds)]));
+    const felt = await loadFelt([...diamonds.keys()]);
+    if (!felt) return null;
+    return members.rows
+      .filter((r) => diamonds.has(String(r.user_id)) && pairs.has(`${r.user_id}:${r.club_id}`))
       .map((r) => ({
         userId: String(r.user_id),
         clubId: String(r.club_id),
@@ -451,8 +529,16 @@ export async function readRoster(): Promise<Roster | null> {
   if (!game) return null;
   // A wallet at or above the highest bar can never be under any horse's bar,
   // felt or no felt, so the read stops there.
-  const members = await doors.loadMembers(maxSpinTargetChips(game));
-  if (!members) return null;
+  const [short, working] = await Promise.all([
+    doors.loadMembers(maxSpinTargetChips(game)),
+    doors.loadMembersWithOpenWork(),
+  ]);
+  if (!short || !working) return null;
+  // One state per (horse, club): an unfinished game is finished whatever the
+  // wallet now holds; only a new spin still needs the horse to be short.
+  const byKey = new Map<string, SpinMember>();
+  for (const m of [...short, ...working]) byKey.set(`${m.userId}:${m.clubId}`, m);
+  const members = [...byKey.values()];
   const empty = { at: doors.now(), game, states: [], cannotBeSeated: 0, cannotSpinNoDiamonds: 0 };
   if (members.length === 0) return empty;
   const ids = [...new Set(members.map((m) => m.userId))];
