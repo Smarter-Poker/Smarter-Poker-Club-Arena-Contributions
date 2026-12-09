@@ -68,7 +68,7 @@ BEGIN
   IF (SELECT count(*) FROM public.social_messages WHERE conversation_id=new_thread)<>4
      OR NOT EXISTS (SELECT 1 FROM public.social_messages WHERE conversation_id=new_thread AND content LIKE '%Ticket Is Ready To Use.')
      OR NOT EXISTS (SELECT 1 FROM public.social_messages WHERE conversation_id=new_thread AND content LIKE '25 Chips Credited%In Place Of A Seat.')
-     OR NOT EXISTS (SELECT 1 FROM public.social_messages WHERE conversation_id=new_thread AND content='2.5 Chips Left Over Credited From Rehearsal Satellite.') THEN
+     OR NOT EXISTS (SELECT 1 FROM public.social_messages WHERE conversation_id=new_thread AND content='2.50 Chips Left Over Credited From Rehearsal Satellite.') THEN
     RAISE EXCEPTION 'VERIFY FAILED: duplicate, missing or wrong Messenger award';
   END IF;
   INSERT INTO public.messenger_blocked(blocker_id,blocked_id) VALUES(recipient,v_sender);
