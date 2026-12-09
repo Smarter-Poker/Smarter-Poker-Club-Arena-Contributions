@@ -4334,7 +4334,12 @@ jobs:
           SERVER_TEST_SHARD: ${{ matrix.shard }}
         run: |
           [[ "$SERVER_TEST_SHARD" =~ ^[1-8]$ ]]
-          npm test -- --exclude src/engine/RetainedHistoricalCheckpointQualification.test.ts --shard="$SERVER_TEST_SHARD/8" --exclude src/maintenance/legacyCensusNativeQualification.test.ts
+          # Match release qualification: measure all HUD CPU and payload budgets
+          # before the shared suite starts competing workers on this runner.
+          if [ "$SERVER_TEST_SHARD" = 8 ]; then
+            npm test -- src/handlers/playerHudLoad.test.ts
+          fi
+          npm test -- --exclude src/engine/RetainedHistoricalCheckpointQualification.test.ts --shard="$SERVER_TEST_SHARD/8" --exclude src/maintenance/legacyCensusNativeQualification.test.ts --exclude src/handlers/playerHudLoad.test.ts
 
       # Guards the single highest-impact line of the freeze fix. The all-in
       # dead-buttons bug (production hand #1315: 30.1s between a river shove

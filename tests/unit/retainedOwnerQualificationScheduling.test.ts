@@ -10,6 +10,7 @@ const wrapper = 'src/engine/RetainedHistoricalCheckpointQualification.test.ts';
 // shard 5): inside the sharded run its container lost its unchanged 30-second
 // deadline to the other workers (run 46266222140) and the 10:00 cycle with it.
 const census = 'src/maintenance/legacyCensusNativeQualification.test.ts';
+const hud = 'src/handlers/playerHudLoad.test.ts';
 const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
 const receiver = parse(readFileSync('.github/workflows/auto-deploy-hetzner.yml', 'utf8'));
 
@@ -83,7 +84,8 @@ it('executes the declared CI and receiver commands with exact-once historical co
       const expected = [1, 2, 3, 4, 5, 6, 7, 8].flatMap((shard) => [
         ...(shard === censusShard ? [`test -- ${census}`] : []),
         ...(shard === retainedShard ? [`test -- ${wrapper}`] : []),
-        `test -- --exclude ${wrapper} --shard=${shard}/8 --exclude ${census}`,
+        ...(shard === 8 ? [`test -- ${hud}`] : []),
+        `test -- --exclude ${wrapper} --shard=${shard}/8 --exclude ${census} --exclude ${hud}`,
       ]);
       expect(calls).toEqual(expected);
     }

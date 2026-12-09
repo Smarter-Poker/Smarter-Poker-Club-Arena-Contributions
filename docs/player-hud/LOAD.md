@@ -89,3 +89,21 @@ answer on every machine), so their budget is tight: a packet that grows by a thi
 reviewed change with a new row in the table above.
 
 Rerun: `cd server && npx vitest run src/handlers/playerHudLoad.test.ts`; each case prints its `[hud-load]` line.
+
+## Engine qualification isolation, December 9, 2026
+
+The full parallel engine qualification recorded tournament one-viewer plate costs of
+0.515 to 0.560 ms against the 0.5 ms budget. Four isolated runs of the parent and
+candidate passed all 24 cases. The failed fixture uses a null tournament row and
+returns its tournament format before reaching the satellite classification change.
+
+`engine-release-prequalification.yml` and the required Server Engine job in `ci.yml`
+run this benchmark once in its own Vitest process on shard 8, before starting the
+parallel suite. The fixture executes all six
+configurations and their CPU, response-content and byte-budget assertions there.
+The remaining shard commands exclude that already-executed file.
+
+`tests/a-hud-load-budget-runs-alone-before-engine-qualification.law.test.ts` executes
+both workflows' shell commands with a recording npm substitute across all eight shards.
+It proves one isolated benchmark, its order before the parallel suite, continued
+execution of every shard, and qualification failure when the benchmark fails.

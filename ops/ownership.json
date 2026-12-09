@@ -180,6 +180,7 @@
         ".github/workflows/ci.yml",
         ".github/workflows/ci-supersede.yml",
         ".github/workflows/ownership-map.yml",
+        "tests/a-hud-load-budget-runs-alone-before-engine-qualification.law.test.ts",
         "docs/agent-policy/**",
         "ops/ownership.json"
       ],

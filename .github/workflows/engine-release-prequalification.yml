@@ -76,7 +76,13 @@ jobs:
           if [ "$RELEASE_TEST_SHARD" = 5 ]; then
             npm test -- src/maintenance/legacyCensusNativeQualification.test.ts
           fi
-          npm test -- --exclude src/engine/RetainedHistoricalCheckpointQualification.test.ts --shard="$RELEASE_TEST_SHARD/8" --exclude src/maintenance/legacyCensusNativeQualification.test.ts
+          # Measure the HUD CPU budget in its own Vitest process before other
+          # shard workers compete for CPU. The fixture exercises all six
+          # cash/tournament and viewer configurations with its existing budgets.
+          if [ "$RELEASE_TEST_SHARD" = 8 ]; then
+            npm test -- src/handlers/playerHudLoad.test.ts
+          fi
+          npm test -- --exclude src/engine/RetainedHistoricalCheckpointQualification.test.ts --shard="$RELEASE_TEST_SHARD/8" --exclude src/maintenance/legacyCensusNativeQualification.test.ts --exclude src/handlers/playerHudLoad.test.ts
 
   prestage:
     if: github.ref == 'refs/heads/main' && !((github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (github.actor == 'github-actions[bot]' || github.triggering_actor == 'github-actions[bot]')) && !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]')
