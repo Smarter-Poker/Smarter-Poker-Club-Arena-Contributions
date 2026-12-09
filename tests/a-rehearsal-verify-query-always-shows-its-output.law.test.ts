@@ -180,6 +180,34 @@ describe('LAW: a rehearsal verify query always shows its output', () => {
     }
   });
 
+  it('accepts a long verify query: the statement check never dies of a broken pipe', () => {
+    // 2026-12-09: `grep -v ... | grep -q` under pipefail refused every query
+    // longer than one pipe write as "no executable SQL statements".
+    const dir = mkdtempSync(join(tmpdir(), 'rehearsal-verify-long-'));
+    try {
+      const long = join(dir, 'long.verify.sql');
+      const lines = ['-- a long, real verify query'];
+      for (let i = 0; i < 2000; i++)
+        lines.push(`SELECT ${i} AS step, 'the verify query keeps going';`);
+      writeFileSync(long, lines.join('\n') + '\n');
+      writeFileSync(join(dir, 'psql.sh'), 'cat > /dev/null\necho "SELECT 1"\nexit 0\n');
+      const r = spawnSync('bash', ['-e', resolve(ROOT, RUNNER)], {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH ?? '',
+          TMPDIR: dir,
+          VERIFY_SQL: long,
+          REHEARSAL_PSQL: `bash ${join(dir, 'psql.sh')}`,
+          GITHUB_STEP_SUMMARY: join(dir, 'summary.md'),
+        },
+      });
+      expect(r.stdout + r.stderr).not.toContain('contains no executable SQL statements');
+      expect(r.status).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('the workflow step runs the script and no longer runs psql inline', () => {
     const wf = parse(read(WF)) as {
       jobs: Record<string, { steps: Array<{ name?: string; run?: string; shell?: string }> }>;
